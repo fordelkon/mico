@@ -141,6 +141,79 @@ function partialPendingStream(signal: AbortSignal): AsyncIterable<UIMessageChunk
 }
 
 describe('Coding agent turns', () => {
+  it('user resumes work when a checkpoint omits the handoff, then the latest session progress is still readable', async () => {
+    const cwd = await createTemporaryWorkspace('mico-progress-')
+    const { runtime, database, session } = await createSession('Progress', { projectId: 'p', cwd })
+    const progress = {
+      goal: 'Ship parser',
+      completed: ['Parser unit tests pass'],
+      next: ['Test the importer'],
+      blockers: []
+    }
+    const done = () => streamFrom([textChunk, providerFinish({ reason: 'stop' })])
+    const writer = await createConfiguredExecutor(async (input) => {
+      if (isTitleStream(input) || input.messages.some((message) => message.role === 'tool'))
+        return done()
+      return streamFrom([
+        {
+          type: 'tool-input-available',
+          toolName: 'RecordTaskProgress',
+          toolCallId: 'save',
+          input: progress
+        },
+        providerFinish({ reason: 'tool-calls' })
+      ])
+    }, runtime)
+    const saved = collectEvents()
+    writer.startTurn({ ownerId: 'w', request: { ...request, sessionId: session.id } }, saved.emit)
+    await saved.terminal
+    expect(saved.events.at(-1)?.type).toBe('finish')
+    await writer.drain()
+
+    const reopened = new SessionRuntimeService({ database })
+    const observed: string[] = []
+    const reader = await createConfiguredExecutor(async (input) => {
+      if (!input.tools?.length || isTitleStream(input)) return done()
+      const result = input.messages
+        .flatMap((message) => (message.role === 'tool' ? message.parts : []))
+        .find((part) => part.toolName === 'ReadTaskProgress')
+      if (result) {
+        observed.push(result.output)
+        return done()
+      }
+      return streamFrom([
+        {
+          type: 'tool-input-available',
+          toolName: 'ReadTaskProgress',
+          toolCallId: 'read',
+          input: {}
+        },
+        providerFinish({ reason: 'tool-calls' })
+      ])
+    }, reopened)
+    try {
+      expect((await reader.compact(session.id)).status).toBe('accepted')
+      const other = reopened.createSession({
+        title: 'Other',
+        defaultProfile: null,
+        projectId: 'p',
+        cwd
+      })
+      for (const sessionId of [session.id, other.id]) {
+        const resumed = collectEvents()
+        reader.startTurn(
+          { ownerId: 'w', request: { ...request, requestId: 'resume', sessionId } },
+          resumed.emit
+        )
+        await resumed.terminal
+        expect(resumed.events.at(-1)?.type).toBe('finish')
+      }
+      expect(observed.map((value) => JSON.parse(value))).toEqual([progress, null])
+    } finally {
+      await reader.drain()
+    }
+  })
+
   it('user invokes a manual skill when retrying after reload, then accepted instructions stay durable', async () => {
     const cwd = await createTemporaryWorkspace('mico-explicit-skill-')
     const base = join(cwd, '.agents/skills/manual')
@@ -935,6 +1008,58 @@ describe('Coding agent turns', () => {
       ],
       metadata: { completionState: 'complete' }
     })
+  })
+
+  it('user delegates a project question when investigating files, then the saved turn contains the worker report', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegated-turn-')
+    await writeFile(join(cwd, 'notes.txt'), 'intermediate file contents')
+    const { runtime, session } = await createSession('Project chat', { projectId: 'p', cwd })
+    const history: string[] = []
+    const service = await createConfiguredExecutor(async (input) => {
+      if (isTitleStream(input)) return streamFrom([])
+      const observations = input.messages.flatMap((message) =>
+        message.role === 'tool' ? message.parts : []
+      )
+      if (input.tools?.some((tool) => tool.name === 'DelegateResearch')) {
+        history.push(JSON.stringify(input.messages))
+        if (observations.some((result) => result.toolName === 'DelegateResearch'))
+          return streamFrom([textChunk])
+        return streamFrom([
+          {
+            type: 'tool-input-available',
+            toolCallId: 'delegate',
+            toolName: 'DelegateResearch',
+            input: { tasks: ['Inspect notes'] }
+          }
+        ])
+      }
+      if (observations.some((result) => result.output === 'intermediate file contents'))
+        return streamFrom([{ type: 'text-delta', id: 'report', delta: 'Findings from notes.txt' }])
+      return streamFrom([
+        {
+          type: 'tool-input-available',
+          toolCallId: 'child-read',
+          toolName: 'Read',
+          input: { file_path: 'notes.txt' }
+        }
+      ])
+    }, runtime)
+    const recorded = collectEvents()
+    try {
+      service.startTurn(
+        { ownerId: 'w', request: { ...request, sessionId: session.id } },
+        recorded.emit
+      )
+      await recorded.terminal
+      expect(recorded.events.at(-1)?.type).toBe('finish')
+      expect(history.at(-1)).toContain('Findings from notes.txt')
+      expect(history.join('')).not.toContain('intermediate file contents')
+      const saved = JSON.stringify(runtime.loadSession(session.id).messages)
+      expect(saved).toContain('Findings from notes.txt')
+      expect(saved).not.toContain('intermediate file contents')
+    } finally {
+      await service.drain()
+    }
   })
 
   it('user stops between tool rounds when output interleaves, then settled parts keep their order', async () => {

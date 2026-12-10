@@ -86,6 +86,37 @@ describe('Memories', () => {
     })
   })
 
+  it('user asks about a saved topic when reopening a project, then only matching knowledge summaries accompany preferences', async () => {
+    const { owner, context } = await createOwner()
+    await context.remember(preference)
+    await context.remember({
+      scope: 'project',
+      category: 'reference',
+      key: 'cache-policy',
+      summary: '缓存失效规则',
+      content: 'Full record with changeable implementation details.'
+    })
+    await context.remember({
+      scope: 'project',
+      category: 'project',
+      key: 'release-guide',
+      summary: 'Desktop release checklist.',
+      content: 'Mentions cache-policy here.'
+    })
+    const recalled = await context.preferences('如何验证缓存失效？')
+    expect(recalled).toContain('缓存失效规则')
+    expect(recalled).toContain('Answer in Chinese.')
+    expect(recalled).not.toContain('implementation details')
+    expect(recalled).not.toContain('release-guide')
+    expect(await context.preferences('Inspect cache-policy.')).toContain('缓存失效规则')
+    expect(
+      await owner.openContext({ projectId: 'other' }).preferences('cache-policy')
+    ).not.toContain('缓存失效规则')
+    expect((await context.search({ query: 'cache-policy', limit: 1 })).records[0]?.key).toBe(
+      'cache-policy'
+    )
+  })
+
   it('user switches projects when memories exist, then only shared and bound project records are visible', async () => {
     const { owner, directory, context } = await createOwner()
     await context.remember(preference)

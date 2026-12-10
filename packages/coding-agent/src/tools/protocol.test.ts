@@ -40,6 +40,7 @@ describe('workspace tool protocol', () => {
       'Glob',
       'Grep',
       'Read',
+      'RunToolProgram',
       'Write'
     ])
     expect(registry.definitions.find(({ name }) => name === 'Edit')?.inputSchema).toMatchObject({

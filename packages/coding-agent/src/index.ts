@@ -19,6 +19,11 @@ export {
 } from './conversation/tool-trace-presentation'
 export { createSkillSnapshot, skillCatalog, skillSettingsCatalog } from './skills/snapshot'
 export { createWorkspaceTools } from './tools/workspace-tools'
+export {
+  RECORD_TASK_PROGRESS,
+  TaskProgressSchema,
+  type TaskProgress
+} from './tools/task-progress-tool'
 export type { ToolApprovalRequest } from './tools/permissions'
 export {
   MAX_MEMORY_SEARCH_BYTES,

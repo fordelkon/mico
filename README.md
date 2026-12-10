@@ -22,7 +22,8 @@ Mico is an early-stage, open-source project built with Electron, React, and Type
 - **Choose your models.** Connect Ollama, LM Studio, or endpoints using OpenAI Responses, Chat Completions, and Anthropic Messages. Adjust reasoning effort where supported.
 - **Bring project context and skills.** Use project instructions and invoke discovered skills with `$`. Use `/` for conversation commands, including manual context compaction.
 - **Continue longer conversations.** Mico can summarize completed history before accepting a new turn above its application input budget.
-- **Reuse saved preferences.** Ask Mico to remember, find, or forget user and project knowledge. Memory writes require approval, and new turns can reuse saved preferences.
+- **Reuse saved knowledge.** Ask Mico to remember, find, or forget user and project knowledge. Memory writes require approval. New turns can recall preferences and topic summaries relevant to your request.
+- **Split up project research.** The agent can delegate independent questions to read-only workers, chain file searches and reads, and record a handoff for later turns in the same conversation.
 - **Make the workspace comfortable.** Choose light, dark, or system appearance, theme presets, and code highlighting themes. Resize the sidebar and navigate with keyboard shortcuts.
 
 ## See what changed

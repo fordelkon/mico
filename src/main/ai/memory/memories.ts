@@ -20,12 +20,12 @@ import {
 } from '@mico/coding-agent'
 import {
   MAX_MEMORY_DOCUMENT_BYTES,
-  MAX_MEMORY_PREFERENCES_BYTES,
   MAX_MEMORY_RECORDS,
   MemoryDocumentSchema,
   type MemoryDocument,
   type StoredRecord
 } from './schema'
+import { recallSummaries } from './recall'
 
 interface MemoriesOptions {
   directory: string
@@ -77,24 +77,8 @@ class Memories {
       return project
     }
     return {
-      preferences: async () => {
-        const records = await this.#records(scopes)
-        const seen = new Set<string>()
-        const lines: string[] = []
-        let bytes = 0
-        for (const record of records) {
-          if (record.category !== 'user' && record.category !== 'feedback') continue
-          if (seen.has(record.key)) continue
-          seen.add(record.key)
-          const { content: _content, ...summary } = record
-          const line = JSON.stringify(summary)
-          const nextBytes = Buffer.byteLength(line, 'utf8') + (lines.length ? 1 : 0)
-          if (bytes + nextBytes > MAX_MEMORY_PREFERENCES_BYTES) continue
-          lines.push(line)
-          bytes += nextBytes
-        }
-        return lines.join('\n')
-      },
+      preferences: async (requestText = '') =>
+        recallSummaries(await this.#records(scopes), requestText),
       search: async (input) => this.#search(input, scopes, select),
       remember: async (input, signal) => {
         const parsed = MemoryRememberInputSchema.parse(input)
@@ -119,6 +103,9 @@ class Memories {
       return terms.every((term) => text.includes(term))
     })
     const result: MemorySearchResult = { records: [], truncated: false }
+    // An exact key must survive a narrow limit even if a newer record mentions it.
+    const key = query.toLowerCase()
+    matches.sort((a, b) => Number(b.key === key) - Number(a.key === key))
     for (const record of matches) {
       const candidate = { records: [...result.records, record], truncated: true }
       if (

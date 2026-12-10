@@ -56,6 +56,7 @@ class ToolRegistry {
       if (!tool) result = this.errorResult(call, `Tool "${call.toolName}" is unavailable.`)
       else {
         prepared = await tool.prepare(snapshot.input, {
+          toolCallId: snapshot.toolCallId,
           cwd: this.#cwd,
           signal,
           onOutputDelta: (delta) => {

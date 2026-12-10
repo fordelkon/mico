@@ -14,7 +14,7 @@ describe('workspace file tools', () => {
 
   async function createContext() {
     const cwd = await createTemporaryWorkspace('mico-file-tool-')
-    return { cwd, signal: new AbortController().signal }
+    return { cwd, toolCallId: 'file', signal: new AbortController().signal }
   }
 
   async function createStreamingContext() {

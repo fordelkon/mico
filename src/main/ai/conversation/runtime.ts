@@ -9,6 +9,7 @@ import {
   SessionRecoverySchema
 } from '@mico/coding-agent/contracts'
 import { SessionDatabase } from '@main/data/session-database'
+import { RECORD_TASK_PROGRESS, TaskProgressSchema, type TaskProgress } from '@mico/coding-agent'
 import type { ToolExecutionTrace } from '@mico/agent-core'
 import type {
   SessionStore,
@@ -17,6 +18,7 @@ import type {
 } from '@mico/coding-agent'
 import {
   CheckpointBoundaryRejected,
+  assertPayloadDigest,
   type CompactionNotice,
   CompactionNoticeSchema,
   ContextCheckpointSchema,
@@ -202,6 +204,24 @@ class SessionRuntimeService implements SessionStore {
       existing: existing !== undefined,
       profile: existing ? this.eventLog.getExecutionProfile(existing.id) : undefined
     }
+  }
+
+  readTaskProgress(sessionId: string): TaskProgress | null {
+    // SAFETY: the fixed query selects only settlements from this session.
+    const row = this.dependencies.database.connection
+      .prepare(`
+      SELECT payload_json, payload_digest FROM runtime_events
+      WHERE session_id = ? AND kind = 'tool_execution_settled'
+        AND json_extract(payload_json, '$.result.toolName') = ?
+        AND json_extract(payload_json, '$.result.isError') = 0
+      ORDER BY session_sequence DESC LIMIT 1
+    `)
+      .get(sessionId, RECORD_TASK_PROGRESS) as
+      | { payload_json: string; payload_digest: string }
+      | undefined
+    if (!row) return null
+    assertPayloadDigest(row)
+    return TaskProgressSchema.parse(JSON.parse(JSON.parse(row.payload_json).result.output))
   }
 
   getLatestCheckpointCoverage(sessionId: string): number {

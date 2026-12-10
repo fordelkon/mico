@@ -30,6 +30,10 @@ agent.startTurn({ ownerId, request }, deliver)
 
 Use `abortTurn({ ownerId, requestId })` to cancel a turn and await settlement. Use `compact(sessionId)` to request a checkpoint. At shutdown the desktop host stops compaction, saves pending drafts, and awaits `drain()` before closing storage. See the [desktop adapter](../../src/main/ai/conversation/conversations.ts) and [session lifecycle](../../docs/design.md#main-ai-modules).
 
+## Workspace research and handoffs
+
+Project sessions can chain dependent reads with `RunToolProgram` and assign independent workspace questions with `DelegateResearch`. Hosts that implement `SessionStore.readTaskProgress` also expose session-scoped handoffs through `RecordTaskProgress` and `ReadTaskProgress`. The desktop host reads these from successful tool settlements.
+
 ## Share data with the UI
 
 Use the Node [package root](src/index.ts) for execution. Import message, skill, permission, and session data from [`@mico/coding-agent/contracts`](src/contracts/index.ts) in shared code, preload, and renderer. This entry exposes types and runtime validators such as `TurnStartRequestSchema` and `TurnStreamEventSchema`. Electron owns IPC registration, sender validation, and event delivery.

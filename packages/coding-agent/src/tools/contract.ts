@@ -16,6 +16,7 @@ type ToolOutputDelta = {
   delta: string
 }
 type ToolExecutionContext = {
+  toolCallId: string
   cwd: string
   signal: AbortSignal
   /**

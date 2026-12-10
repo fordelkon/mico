@@ -1,19 +1,26 @@
+import type { ChatProvider } from '@mico/ai-providers'
 import type { MemoryContext } from '../memory/schema'
 import type { SkillSnapshot } from '../skills/snapshot'
 import { createBashTool } from './bash-tool'
 import { registerTool, type RegisteredAgentTool } from './contract'
 import { createEditTool } from './edit-tool'
+import { createDelegateResearchTool } from './delegate-research-tool'
 import { createMemoryTools } from './memory-tools'
 import { createReadTool } from './read-tool'
 import { ToolRegistry, type ToolRegistryOptions } from './registry'
 import { createGlobTool, createGrepTool } from './search-tool'
 import { createLoadSkillTool, createReadSkillResourceTool } from './skill-tools'
 import { createWriteTool } from './write-tool'
+import { createToolProgram } from './tool-program'
+import { createTaskProgressTools, type TaskProgress } from './task-progress-tool'
 
 type WorkspaceToolOptions = ToolRegistryOptions & {
   skills?: SkillSnapshot
   authorizedSkillIds?: readonly string[]
   memory?: MemoryContext
+  researchProvider?: ChatProvider
+  projectInstructions?: string
+  readTaskProgress?: () => TaskProgress | null
 }
 
 /** Composes capabilities; the registry only owns authorization and execution. */
@@ -21,16 +28,45 @@ function createWorkspaceTools(
   cwd: string | null,
   options: WorkspaceToolOptions = {}
 ): ToolRegistry {
-  const tools: RegisteredAgentTool[] = cwd
-    ? [
-        registerTool(createReadTool()),
-        registerTool(createGlobTool()),
-        registerTool(createGrepTool()),
-        registerTool(createEditTool()),
-        registerTool(createWriteTool()),
-        registerTool(createBashTool())
-      ]
-    : []
+  const tools: RegisteredAgentTool[] = []
+  if (cwd) {
+    const reads = [
+      registerTool(createReadTool()),
+      registerTool(createGlobTool()),
+      registerTool(createGrepTool())
+    ]
+    const { requestApproval } = options
+    // The desktop shows approvals beside the pending model call. Keep the child's
+    // actual tool name and resolved arguments visible to the user.
+    const readRegistry = (parentToolCallId: string) =>
+      new ToolRegistry(cwd, reads, {
+        ...options,
+        requestApproval:
+          requestApproval &&
+          ((call, signal) => requestApproval({ ...call, toolCallId: parentToolCallId }, signal))
+      })
+    tools.push(
+      ...reads,
+      registerTool(createEditTool()),
+      registerTool(createWriteTool()),
+      registerTool(createBashTool()),
+      registerTool(createToolProgram(readRegistry))
+    )
+    if (options.researchProvider)
+      tools.push(
+        registerTool(
+          createDelegateResearchTool(
+            options.researchProvider,
+            readRegistry,
+            options.projectInstructions
+          )
+        )
+      )
+    if (options.readTaskProgress) {
+      const [read, record] = createTaskProgressTools(options.readTaskProgress)
+      tools.push(registerTool(read), registerTool(record))
+    }
+  }
   if (options.skills) {
     tools.push(
       registerTool(createLoadSkillTool(options.skills, options.authorizedSkillIds)),

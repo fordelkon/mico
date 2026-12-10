@@ -45,6 +45,7 @@ type TurnExecutorOptions = {
     | 'renameSessionIfCurrentTitle'
     | 'getRetryProfile'
     | 'previewTurn'
+    | 'readTaskProgress'
     | 'getCompactionSource'
     | 'getLatestCheckpointCoverage'
   >
@@ -245,7 +246,9 @@ class TurnExecutor {
         if (!turn.canPersist) throw new Error('Turn setup cannot continue after shutdown.')
       }
       const preparationOptions: TurnContextOptions = {
+        researchProvider: provider,
         memories: this.memories,
+        readTaskProgress: this.runtime.readTaskProgress?.bind(this.runtime, request.sessionId),
         permissionMode: request.permissionMode ?? 'default',
         hooks: this.toolHooks,
         requestApproval: (call, signal) =>

@@ -45,6 +45,7 @@ async function captureTurnContext(
     cwd || memory
       ? createWorkspaceTools(cwd, {
           ...toolOptions,
+          projectInstructions: workspace?.projectInstructions ?? undefined,
           skills: workspace?.skills,
           authorizedSkillIds: invocation ? [invocation.data.skillId] : [],
           memory
@@ -53,7 +54,11 @@ async function captureTurnContext(
   let memoryPreferences = ''
   if (memory) {
     try {
-      memoryPreferences = await memory.preferences()
+      const requestText = userMessage.parts
+        .filter((part) => part.type === 'text')
+        .map((part) => part.text)
+        .join('\n')
+      memoryPreferences = await memory.preferences(requestText)
     } catch {
       memoryPreferences =
         'Saved memory is unavailable. Use SearchMemory to inspect the error before relying on it.'

@@ -15,7 +15,7 @@ describe('bash tool', () => {
 
   async function createContext() {
     const cwd = await createTemporaryWorkspace('mico-bash-tool-')
-    return { cwd, signal: new AbortController().signal }
+    return { cwd, toolCallId: 'bash', signal: new AbortController().signal }
   }
 
   async function createStreamingContext() {
@@ -24,6 +24,7 @@ describe('bash tool', () => {
     const deltas: Array<{ stream: string; delta: string }> = []
     return {
       cwd,
+      toolCallId: 'bash',
       signal: controller.signal,
       controller,
       deltas,
@@ -179,6 +180,7 @@ describe('bash tool', () => {
       { command },
       {
         cwd,
+        toolCallId: 'bash',
         signal: controller.signal,
         onOutputDelta: (delta) => {
           if (delta.stream !== 'stdout') return

@@ -106,6 +106,13 @@ describe('Conversation memory', () => {
     await first.drain()
 
     const memories = new Memories({ directory })
+    await memories.openContext({ projectId: 'alpha' }).remember({
+      scope: 'project',
+      category: 'reference',
+      key: 'import-policy',
+      summary: 'Check the importer contract.',
+      content: 'Full importer record stays on demand.'
+    })
     const reopened = new Conversations({ database, models, memories })
     try {
       const sameProject = reopened.createSession({
@@ -114,10 +121,15 @@ describe('Conversation memory', () => {
         cwd: alpha,
         defaultProfile: null
       })
-      expect((await send(reopened, request(sameProject.id, 'reuse'))).at(-1)?.type).toBe('finish')
+      const reuse = request(sameProject.id, 'reuse')
+      reuse.userMessage.parts = [{ type: 'text', text: 'Continue with import-policy.' }]
+      expect((await send(reopened, reuse)).at(-1)?.type).toBe('finish')
       expect(includesPreference(inputs.at(-1)!)).toBe(true)
+      const projection = JSON.stringify(inputs.at(-1)?.messages)
+      expect(projection).toContain('Check the importer contract.')
+      expect(projection).not.toContain('Full importer record stays on demand.')
       expect(reopened.loadSession(sameProject.id).messages[0]?.parts).toEqual([
-        { type: 'text', text: 'Continue with this project.' }
+        { type: 'text', text: 'Continue with import-policy.' }
       ])
 
       const otherProject = reopened.createSession({

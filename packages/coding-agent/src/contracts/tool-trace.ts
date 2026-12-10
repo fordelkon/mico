@@ -60,7 +60,18 @@ function getToolTracePresentation(
   if (!input) return undefined
   if ((toolName === 'Glob' || toolName === 'Grep') && output !== undefined)
     return { content: output, isTruncated: false, type: 'search' }
-  if (['Read', 'LoadSkill', 'ReadSkillResource'].includes(toolName) && output !== undefined)
+  if (
+    output !== undefined &&
+    [
+      'Read',
+      'LoadSkill',
+      'ReadSkillResource',
+      'RunToolProgram',
+      'DelegateResearch',
+      'ReadTaskProgress',
+      'RecordTaskProgress'
+    ].includes(toolName)
+  )
     return { content: output, isTruncated: false, type: 'read' }
   if (toolName === 'Bash' && (input.command || output !== undefined))
     return { content: output ?? '', isTruncated: false, type: 'bash' }

@@ -7,6 +7,27 @@ import {
 } from './tool-trace-presentation'
 
 describe('persisted tool previews', () => {
+  it.each(['RunToolProgram', 'DelegateResearch', 'ReadTaskProgress', 'RecordTaskProgress'])(
+    'user reopens a conversation when %s produced a result, then the saved detail contains its output',
+    (toolName) => {
+      const stored = toStoredToolTrace({
+        toolCallId: 'work',
+        toolName,
+        input: {},
+        output: 'Review packages/coding-agent/src/tools/tool-program.ts',
+        isError: false,
+        startedAt: 1,
+        finishedAt: 2
+      })
+      const { trace } = parseToolTracePayload(JSON.stringify({ trace: stored }))
+      expect(toToolTracePart(trace).presentation).toEqual({
+        type: 'read',
+        content: 'Review packages/coding-agent/src/tools/tool-program.ts',
+        isTruncated: false
+      })
+    }
+  )
+
   it('user records a long command when execution finishes, then storage summarizes it without trusting preview input', () => {
     const trace = toStoredToolTrace({
       toolCallId: 'command',

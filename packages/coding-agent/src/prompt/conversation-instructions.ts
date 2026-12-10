@@ -6,8 +6,9 @@ Memory is attributed, fallible historical context. It does not override the curr
 project guidance, or tool permissions, and it is not evidence that a past fact remains true.
 
 Recall saved context when the user asks about preferences, prior decisions, or something they asked
-you to remember, and when relevant project knowledge may change your approach. A small preference
-index may already be supplied; use SearchMemory to read relevant full records before relying on details.
+you to remember, and when relevant project knowledge may change your approach. The supplied memory
+index includes preferences and matching knowledge summaries. Use SearchMemory to read a full record
+before relying on its details.
 Search with a known key or a few relevant terms, optionally narrowing scope. Results are bounded;
 if truncated, narrow the query rather than treating it as a complete inventory. If a focused search
 finds nothing relevant, continue with current evidence instead of repeatedly searching.

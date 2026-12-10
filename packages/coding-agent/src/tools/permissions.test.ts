@@ -63,7 +63,7 @@ describe('tool permissions', () => {
     const signal = new AbortController().signal
     const call = { ...writeCall, toolName: 'Save' }
     const tool = registerTool({ ...createWriteTool(), name: call.toolName })
-    const prepared = await tool.prepare(call.input, { cwd, signal })
+    const prepared = await tool.prepare(call.input, { cwd, signal, toolCallId: call.toolCallId })
 
     await authorizeTool(call, cwd, signal, prepared.operation, { permissionMode: 'acceptEdits' })
     await prepared.execute()
@@ -91,7 +91,11 @@ describe('tool permissions', () => {
       const tool = registerTool(
         defineAgentTool(operation ? { ...definition, operation } : definition)
       )
-      const prepared = await tool.prepare(writeCall.input, { cwd, signal })
+      const prepared = await tool.prepare(writeCall.input, {
+        cwd,
+        signal,
+        toolCallId: writeCall.toolCallId
+      })
 
       await expect(
         authorizeTool(writeCall, cwd, signal, prepared.operation, {

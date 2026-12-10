@@ -70,7 +70,7 @@ interface MemoryReceipt {
 }
 
 interface MemoryContext {
-  preferences(): Promise<string>
+  preferences(requestText?: string): Promise<string>
   search(input: MemorySearchInput): Promise<MemorySearchResult>
   remember(input: MemoryRememberInput, signal?: AbortSignal): Promise<MemoryReceipt>
   forget(input: MemoryForgetInput, signal?: AbortSignal): Promise<MemoryReceipt>

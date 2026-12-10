@@ -1,5 +1,6 @@
 import type { AgentStep, ExecutionJournal } from '@mico/agent-core'
 import type { ChatProviderMessage } from '@mico/ai-providers'
+import type { TaskProgress } from '../tools/task-progress-tool'
 import type {
   ChatMessage,
   ExecutionProfileSnapshot,
@@ -56,6 +57,8 @@ interface CheckpointReference {
 
 /** Persistence supplied by the host for turn admission, recovery, and compaction. */
 interface SessionStore {
+  /** Latest acknowledged handoff in this session, including after a checkpoint or restart. */
+  readTaskProgress?(sessionId: string): TaskProgress | null
   previewTurn(sessionId: string, requestId: string, userMessage: ChatMessage): PendingTurnContext
   beginTurn(input: {
     sessionId: string
