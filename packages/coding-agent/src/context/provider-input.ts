@@ -9,6 +9,16 @@ import type { ContextMeasurement } from '../contracts'
 import { estimatePreparedContextTokens } from './context-estimator'
 
 const DEFAULT_TOOL_RESULT_HISTORY_BYTES = 64 * 1024
+const RECENT_OBSERVATION_BYTES = 96 * 1024
+const OLDER_OBSERVATION_PREVIEW_BYTES = 512
+const OBSERVATION_TOOLS = new Set([
+  'Read',
+  'Glob',
+  'Grep',
+  'Bash',
+  'RunToolProgram',
+  'SearchMemory'
+])
 const TOOL_RESULT_TRUNCATION_MARKER = '\n\n[Tool output shortened for model context.]\n\n'
 // Application resource ceiling, not a claim about any provider's context window.
 const MAX_SUMMARY_INPUT_BYTES = 1024 * 1024
@@ -57,11 +67,7 @@ class ProviderInputLimitExceeded extends Error {}
 /** Projects accepted values into one request; source lifetimes belong to the caller. */
 function prepareTurnInput(input: TurnInput): PreparedProviderInput {
   input.signal.throwIfAborted()
-  const history = input.history.map((message) =>
-    message.role === 'tool'
-      ? { ...message, parts: projectToolResults(message.parts, input.toolContext) }
-      : message
-  )
+  const history = projectToolHistory(input.history, input.toolContext)
   const request: ChatProviderStreamInput = {
     messages: input.prepareMessages(history),
     thinkingEffort: input.thinkingEffort,
@@ -88,27 +94,68 @@ function prepareTextInput(input: TextInput | SummaryInput): ChatProviderStreamIn
 }
 
 /** Request-only budgets apply equally to fresh and replayed results; facts stay complete. */
-function projectToolResults(
-  results: readonly ChatProviderToolResultPart[],
+function projectToolHistory(
+  history: readonly ChatProviderMessage[],
   toolContext?: Pick<ToolContext, 'historyBudgets'>
-): ChatProviderToolResultPart[] {
-  return results.map((result) => {
-    const maxBytes =
-      toolContext?.historyBudgets.get(result.toolName) ?? DEFAULT_TOOL_RESULT_HISTORY_BYTES
-    if (Buffer.byteLength(result.output) <= maxBytes) return result
-    const bytes = Buffer.from(result.output)
-    const contentBytes = maxBytes - Buffer.byteLength(TOOL_RESULT_TRUNCATION_MARKER)
-    const headBytes = Math.floor(contentBytes * 0.75)
-    const tailBytes = contentBytes - headBytes
-    let headEnd = headBytes
-    while (headEnd > 0 && (bytes[headEnd] & 0xc0) === 0x80) headEnd -= 1
-    let tailStart = bytes.byteLength - tailBytes
-    while (tailStart < bytes.byteLength && (bytes[tailStart] & 0xc0) === 0x80) tailStart += 1
-    return {
-      ...result,
-      output: `${bytes.subarray(0, headEnd).toString()}${TOOL_RESULT_TRUNCATION_MARKER}${bytes.subarray(tailStart).toString()}`
+): ChatProviderMessage[] {
+  const projected = [...history]
+  let remaining = RECENT_OBSERVATION_BYTES
+  let newestBatch = true
+  let firstShortened = history.length
+  for (let index = history.length - 1; index >= 0; index--) {
+    const message = history[index]
+    if (message.role !== 'tool') continue
+    const parts = message.parts.map((result) => {
+      const limit =
+        toolContext?.historyBudgets.get(result.toolName) ?? DEFAULT_TOOL_RESULT_HISTORY_BYTES
+      const size = Buffer.byteLength(result.output)
+      let budget = limit
+      if (!result.isError && OBSERVATION_TOOLS.has(result.toolName)) {
+        remaining -= Math.min(size, limit)
+        if (
+          !newestBatch &&
+          remaining < 0 &&
+          Math.min(size, limit) > OLDER_OBSERVATION_PREVIEW_BYTES
+        ) {
+          budget = OLDER_OBSERVATION_PREVIEW_BYTES
+          firstShortened = index
+        }
+      }
+      return size > budget ? shortenToolResult(result, budget) : result
+    })
+    projected[index] = { ...message, parts }
+    newestBatch = false
+  }
+  // A Responses anchor after an edited result would silently restore the old
+  // output from provider-owned state. Anchors before it still describe a valid prefix.
+  for (let index = firstShortened + 1; index < projected.length; index++) {
+    const message = projected[index]
+    if (message.role === 'assistant' && message.replay?.provider === 'openai-responses') {
+      const { replay: _replay, ...explicit } = message
+      projected[index] = explicit
     }
-  })
+  }
+  return projected
+}
+
+function shortenToolResult(
+  result: ChatProviderToolResultPart,
+  budget: number
+): ChatProviderToolResultPart {
+  const bytes = Buffer.from(result.output)
+  const contentBytes = budget - Buffer.byteLength(TOOL_RESULT_TRUNCATION_MARKER)
+  if (contentBytes <= 0)
+    return { ...result, output: TOOL_RESULT_TRUNCATION_MARKER.slice(0, budget) }
+  const headBytes = Math.floor(contentBytes * 0.75)
+  const tailBytes = contentBytes - headBytes
+  let headEnd = headBytes
+  while (headEnd > 0 && (bytes[headEnd] & 0xc0) === 0x80) headEnd -= 1
+  let tailStart = bytes.byteLength - tailBytes
+  while (tailStart < bytes.byteLength && (bytes[tailStart] & 0xc0) === 0x80) tailStart += 1
+  return {
+    ...result,
+    output: `${bytes.subarray(0, headEnd).toString()}${TOOL_RESULT_TRUNCATION_MARKER}${bytes.subarray(tailStart).toString()}`
+  }
 }
 
 /** Keep all summary evidence or refuse before dispatch; never silently accept a partial source. */

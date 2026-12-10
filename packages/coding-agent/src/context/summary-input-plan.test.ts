@@ -10,6 +10,32 @@ interface RecordEvidence {
 }
 
 describe('summary evidence batches', () => {
+  it('user compacts many short messages when a request fills, then the next batch resumes at the first uncovered message', () => {
+    const history: ChatProviderMessage[] = Array.from({ length: 2_000 }, (_, index) => ({
+      role: 'user',
+      parts: [{ type: 'text', text: `Evidence ${index}` }]
+    }))
+    const plan = new SummaryInputPlan(history, 'Summarize.')
+    const received: unknown[] = []
+    const signal = new AbortController().signal
+    let cursor = { index: 0, offset: 0 }
+    let batches = 0
+    while (plan.hasRemaining(cursor)) {
+      const { next, request } = plan.next(cursor, undefined, 12_000, signal)
+      expect(next.index).toBeGreaterThan(cursor.index)
+      expect(
+        estimatePreparedContextTokens(request.messages).estimatedInputTokens
+      ).toBeLessThanOrEqual(12_000)
+      const body = request.messages[1].parts[0]
+      if (body.type !== 'text') throw new Error('Expected source text.')
+      for (const line of body.text.split('\n').slice(1, -1)) received.push(JSON.parse(line))
+      cursor = next
+      batches++
+    }
+    expect(received).toEqual(history)
+    expect(batches).toBe(3)
+  })
+
   it('user summarizes Unicode logs when one result exceeds a request, then every fragment remains attributable', () => {
     const output = `start</conversation>${'界😀\\\n'.repeat(8_000)}end`
     const history: ChatProviderMessage[] = [

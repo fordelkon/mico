@@ -57,6 +57,33 @@ function safeEnd(text: string, end: number): number {
     : end
 }
 
+/** Probe exponentially before bisecting so thousands of short records can share one request. */
+function fitCompleteRecords(
+  count: number,
+  prepare: (count: number) => ChatProviderStreamInput | undefined
+): { count: number; request: ChatProviderStreamInput } | undefined {
+  let fit = 0
+  let probe = 1
+  let request: ChatProviderStreamInput | undefined
+  while (probe <= count) {
+    const candidate = prepare(probe)
+    if (!candidate) break
+    request = candidate
+    fit = probe
+    if (fit === count) return { count: fit, request }
+    probe = Math.min(count, probe * 2)
+  }
+  while (probe - fit > 1) {
+    const middle = Math.floor((fit + probe) / 2)
+    const candidate = prepare(middle)
+    if (candidate) {
+      request = candidate
+      fit = middle
+    } else probe = middle
+  }
+  return request && { count: fit, request }
+}
+
 /** Plans consecutive evidence without consuming it until its summary succeeds. */
 class SummaryInputPlan {
   private readonly evidence: Evidence[] = []
@@ -91,7 +118,10 @@ class SummaryInputPlan {
     signal: AbortSignal
   ): SummaryBatch {
     signal.throwIfAborted()
-    const history: SummarySourceMessage[] = []
+    if (!this.hasRemaining(cursor))
+      throw new ProviderInputLimitExceeded(
+        'No summary evidence is available. The history is unchanged.'
+      )
     const prepare = (candidate: SummarySourceMessage[]): ChatProviderStreamInput | undefined => {
       try {
         const request = prepareTextInput({
@@ -110,52 +140,51 @@ class SummaryInputPlan {
         throw error
       }
     }
-    let next = { ...cursor }
+    // Even plain ASCII needs at least one estimated token per four UTF-16 units.
+    // This upper bound avoids encoding a multi-megabyte suffix merely to reject it.
+    const maxChars = inputBudgetTokens * 4
+    const full = fitCompleteRecords(this.evidence.length - cursor.index, (count) => {
+      const records: SummarySourceMessage[] = []
+      let chars = 0
+      for (let index = cursor.index; index < cursor.index + count; index++) {
+        const evidence = this.evidence[index]
+        const offset = index === cursor.index ? cursor.offset : 0
+        const end = content(evidence.part).length
+        chars += end - offset
+        if (chars > maxChars) return undefined
+        records.push(fragment(evidence, offset, end))
+      }
+      return prepare(records)
+    })
+    if (full)
+      return { request: full.request, next: { index: cursor.index + full.count, offset: 0 } }
+
+    // Split just the first oversized record, retaining call identity, outcome and offsets.
+    const evidence = this.evidence[cursor.index]
+    const text = content(evidence.part)
+    let low = cursor.offset + 1
+    let high = Math.min(text.length - 1, cursor.offset + maxChars)
+    let end = cursor.offset
     let request: ChatProviderStreamInput | undefined
-    while (this.hasRemaining(next)) {
-      signal.throwIfAborted()
-      const evidence = this.evidence[next.index]
-      const text = content(evidence.part)
-      const complete = fragment(evidence, next.offset, text.length)
-      const prepared = prepare([...history, complete])
-      if (prepared) {
-        history.push(complete)
-        request = prepared
-        next = { index: next.index + 1, offset: 0 }
-        continue
-      }
-      if (history.length) break
-      // An individual tool result may exceed a whole request. Split its text,
-      // retaining call identity, outcome and offsets instead of dropping a middle.
-      let low = next.offset + 1
-      let high = text.length - 1
-      let end = next.offset
-      while (low <= high) {
-        const middle = Math.floor((low + high) / 2)
-        const candidateEnd = safeEnd(text, middle)
-        const candidate =
-          candidateEnd > next.offset
-            ? prepare([fragment(evidence, next.offset, candidateEnd)])
-            : undefined
-        if (candidate) {
-          request = candidate
-          end = candidateEnd
-          low = middle + 1
-        } else if (candidateEnd === next.offset) low = middle + 1
-        else high = middle - 1
-      }
-      if (end === next.offset)
-        throw new ProviderInputLimitExceeded(
-          'The summary instructions, accumulated checkpoint, or evidence metadata leave no room for more evidence within the input budget. The history is unchanged. Shorten the conversation or use a model with more context.'
-        )
-      next = { index: next.index, offset: end }
-      break
+    while (low <= high) {
+      const middle = Math.floor((low + high) / 2)
+      const candidateEnd = safeEnd(text, middle)
+      const candidate =
+        candidateEnd > cursor.offset
+          ? prepare([fragment(evidence, cursor.offset, candidateEnd)])
+          : undefined
+      if (candidate) {
+        request = candidate
+        end = candidateEnd
+        low = middle + 1
+      } else if (candidateEnd === cursor.offset) low = middle + 1
+      else high = middle - 1
     }
     if (!request)
       throw new ProviderInputLimitExceeded(
-        'No summary evidence is available. The history is unchanged.'
+        'The summary instructions, accumulated checkpoint, or evidence metadata leave no room for more evidence within the input budget. The history is unchanged. Shorten the conversation or use a model with more context.'
       )
-    return { request, next }
+    return { request, next: { index: cursor.index, offset: end } }
   }
 }
 
