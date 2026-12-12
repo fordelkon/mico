@@ -14,8 +14,10 @@ import {
   FilePenLineIcon,
   FilePlus2Icon,
   FileSearchIcon,
+  ListChecksIcon,
   SearchIcon,
   TerminalIcon,
+  UsersIcon,
   WrenchIcon
 } from 'lucide-react'
 import * as React from 'react'
@@ -29,6 +31,7 @@ import {
 import { stripTerminalControlSequences } from './terminal-output'
 import { ToolPermissionCard } from './tool-permission-card'
 import { ToolTracePresentationView } from './tool-trace-renderers'
+import { getWorkTrace } from './work-trace'
 
 type ToolDescription = {
   accessibleDetail?: string
@@ -343,6 +346,8 @@ function ToolIcon({ toolName }: { toolName: string }): React.JSX.Element {
   const Icon = {
     command: TerminalIcon,
     edit: FilePenLineIcon,
+    handoff: ListChecksIcon,
+    research: UsersIcon,
     search: SearchIcon,
     read: FileSearchIcon,
     skill: BookOpenIcon,
@@ -461,6 +466,7 @@ function ToolTrace({
         }
       : null
   const isRunning = nodeState === 'running'
+  const work = getWorkTrace(part, presentation, isRunning)
   const elapsedSeconds = useElapsedSeconds(isRunning && part.toolName === 'Bash')
   // The bare status words cover the whole summary for approval and interruption;
   // repeating both would make a screen reader announce the same state twice.
@@ -470,15 +476,17 @@ function ToolTrace({
     activityState === 'denied'
   const summary: ToolSummary | null = isStateWordSummary
     ? null
-    : getToolSummary(
-        part,
-        activityState,
-        input.success ? input.data : undefined,
-        output?.success ? output.data : undefined,
-        presentation,
-        part.liveOutput,
-        elapsedSeconds
-      )
+    : work
+      ? { kind: 'message', text: work.text, isError: work.isError }
+      : getToolSummary(
+          part,
+          activityState,
+          input.success ? input.data : undefined,
+          output?.success ? output.data : undefined,
+          presentation,
+          part.liveOutput,
+          elapsedSeconds
+        )
   // Failed mutations must not render their proposed edits as successfully applied.
   const isFileTool = ['Read', 'Edit', 'Write', 'LoadSkill', 'ReadSkillResource'].includes(
     part.toolName
@@ -486,10 +494,12 @@ function ToolTrace({
   const liveProposal = isActive && (presentation?.type === 'write' || presentation?.type === 'edit')
   const hasPanel =
     activityState !== 'denied' &&
-    ((presentation != null &&
-      (activityState !== 'failed' || part.toolName === 'Bash') &&
-      (!isFileTool || liveProposal || activityState === 'completed')) ||
-      genericDetails != null)
+    (work
+      ? work.details != null
+      : (presentation != null &&
+          (activityState !== 'failed' || part.toolName === 'Bash') &&
+          (!isFileTool || liveProposal || activityState === 'completed')) ||
+        genericDetails != null)
   const contentId = `tool-trace-${part.toolCallId}`
   const stateWord =
     part.toolName === 'Bash' ? getBashActionVerb(activityState) : getToolStateWord(activityState)
@@ -520,7 +530,7 @@ function ToolTrace({
   const isExpanded = userExpanded ?? (isFailed && hasPanel)
   const header = (
     <>
-      <ToolNode state={nodeState} toolName={part.toolName} />
+      <ToolNode state={work?.isError ? 'error' : nodeState} toolName={part.toolName} />
       <span className="agent-activity__action">{toolLabel(part.toolName)}</span>
       {tool.detail ? (
         <span className="agent-activity__summary font-mono" title={tool.fullDetail ?? tool.detail}>
@@ -595,20 +605,22 @@ function ToolTrace({
             id={contentId}
             inert={!isExpanded}
           >
-            {presentation != null
-              ? (hasOpened || isExpanded) && (
-                  <ToolTracePresentationView
-                    command={input.success ? input.data.command : undefined}
-                    isDraft={activityState !== 'completed'}
-                    isStreaming={isRunning}
-                    liveOutput={part.liveOutput}
-                    path={input.success ? input.data.path : undefined}
-                    presentation={presentation}
-                  />
-                )
-              : genericDetails && (
-                  <GenericToolTrace input={genericDetails.input} output={genericDetails.output} />
-                )}
+            {work
+              ? (hasOpened || isExpanded) && work.details
+              : presentation != null
+                ? (hasOpened || isExpanded) && (
+                    <ToolTracePresentationView
+                      command={input.success ? input.data.command : undefined}
+                      isDraft={activityState !== 'completed'}
+                      isStreaming={isRunning}
+                      liveOutput={part.liveOutput}
+                      path={input.success ? input.data.path : undefined}
+                      presentation={presentation}
+                    />
+                  )
+                : genericDetails && (
+                    <GenericToolTrace input={genericDetails.input} output={genericDetails.output} />
+                  )}
           </div>
         </div>
       ) : null}

@@ -87,6 +87,132 @@ describe('ThinkingTrace', () => {
 })
 
 describe('ToolTrace', () => {
+  it('user follows parallel research when a worker fails, then the other report stays open', () => {
+    const part = {
+      type: 'dynamic-tool' as const,
+      toolName: 'DelegateResearch',
+      toolCallId: 'parallel',
+      input: { tasks: ['Find login flow', 'Check tests'] }
+    }
+    const { rerender } = render(
+      <ToolTrace
+        part={{
+          ...part,
+          state: 'input-available',
+          liveOutput: {
+            stderr: '',
+            stdout: '',
+            preview: 'Started research task 1.\nStarted research task 2.\nFailed research task 2.\n'
+          }
+        }}
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: /1 running · 1 failed/ }))
+    const tasks = screen.getAllByRole('listitem')
+    expect(tasks[0]).toHaveTextContent('Running')
+    expect(tasks[1]).toHaveTextContent('Failed')
+
+    rerender(
+      <ToolTrace
+        part={{
+          ...part,
+          state: 'output-available',
+          output: JSON.stringify([
+            { task: 'Find login flow', status: 'completed', report: 'See login.ts.' },
+            { task: 'Check tests', status: 'failed', error: 'Worker timed out.' }
+          ])
+        }}
+      />
+    )
+    expect(screen.getByRole('button', { name: /1 completed · 1 failed/ })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    )
+    expect(screen.getByText('See login.ts.')).toBeVisible()
+    expect(screen.getByText('Worker timed out.')).toBeVisible()
+  })
+
+  it('user reopens failed research when the summary is generic, then each error is visible', () => {
+    const content = JSON.stringify([
+      { task: 'Find routes', status: 'failed', error: 'Input budget reached.' }
+    ])
+    render(
+      <ToolTrace
+        part={{
+          type: 'dynamic-tool',
+          toolName: 'DelegateResearch',
+          toolCallId: 'research-failed',
+          input: { __micoPresentation: { type: 'read', isTruncated: false, content } },
+          state: 'output-error',
+          errorText: 'Tool execution failed.'
+        }}
+      />
+    )
+    expect(screen.getByText('Find routes')).toBeVisible()
+    expect(screen.getByText('Input budget reached.')).toBeVisible()
+  })
+
+  it('user checks a saved handoff when work is blocked, then evidence and next steps stay distinct', () => {
+    const content = JSON.stringify({
+      goal: 'Repair login',
+      completed: ['Verified login.ts'],
+      next: ['Run tests'],
+      blockers: ['Missing test fixture']
+    })
+    render(
+      <ToolTrace
+        part={{
+          type: 'dynamic-tool',
+          toolName: 'RecordTaskProgress',
+          toolCallId: 'saved-handoff',
+          input: { __micoPresentation: { type: 'read', isTruncated: false, content } },
+          state: 'output-available',
+          output: 'RecordTaskProgress completed.'
+        }}
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: /1 completed · 1 next · 1 blocker/ }))
+    expect(screen.getByText('Repair login')).toBeVisible()
+    expect(screen.getByRole('list', { name: 'Completed' })).toHaveTextContent('Verified login.ts')
+    expect(screen.getByRole('list', { name: 'Next steps' })).toHaveTextContent('Run tests')
+    expect(screen.getByRole('list', { name: 'Blockers' })).toHaveTextContent('Missing test fixture')
+  })
+
+  it('user reads progress when no handoff exists, then sees an empty state', () => {
+    render(
+      <ToolTrace
+        part={{
+          type: 'dynamic-tool',
+          toolName: 'ReadTaskProgress',
+          toolCallId: 'empty-handoff',
+          input: {},
+          state: 'output-available',
+          output: 'null'
+        }}
+      />
+    )
+    expect(screen.getByText('No handoff recorded yet.')).toBeVisible()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('user checks a truncated report when returning to chat, then sees the saved fragment', () => {
+    const content = '[{"task":"Read logs","report":"Partial'
+    render(
+      <ToolTrace
+        part={{
+          type: 'dynamic-tool',
+          toolName: 'DelegateResearch',
+          toolCallId: 'truncated-report',
+          input: { __micoPresentation: { type: 'read', isTruncated: true, content } },
+          state: 'output-available',
+          output: 'DelegateResearch completed.'
+        }}
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Preview truncated/ }))
+    expect(screen.getByText(content)).toBeVisible()
+  })
+
   it('user follows a command when it completes, then Bash keeps its identity and the expanded output stays open', () => {
     const part = {
       type: 'dynamic-tool' as const,
@@ -893,6 +1019,38 @@ describe('AgentActivityTimeline', () => {
     expect(run).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByText('Output')).toBeVisible()
     expect(screen.getAllByText('Tests passed').length).toBeGreaterThan(0)
+  })
+
+  it('user finishes a long run when one researcher fails, then the partial failure stays visible', () => {
+    const commands = ['one', 'two', 'three'].map((command) => ({
+      type: 'dynamic-tool' as const,
+      toolName: 'Bash',
+      toolCallId: command,
+      input: { command },
+      state: 'output-available' as const,
+      output: 'ok'
+    }))
+    render(
+      <AgentActivityTimeline
+        id="partial-failure"
+        isStreaming={false}
+        parts={[
+          ...commands,
+          {
+            type: 'dynamic-tool',
+            toolName: 'DelegateResearch',
+            toolCallId: 'mixed',
+            input: {},
+            state: 'output-available',
+            output: JSON.stringify([
+              { task: 'Find login flow', status: 'completed', report: 'See login.ts.' },
+              { task: 'Check tests', status: 'failed', error: 'Worker timed out.' }
+            ])
+          }
+        ]}
+      />
+    )
+    expect(screen.getByRole('button', { name: /1 completed · 1 failed/ })).toBeVisible()
   })
 
   it('user finishes a long tool run when reading the answer, then one summary opens all commands', () => {

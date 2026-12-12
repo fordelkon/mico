@@ -120,8 +120,15 @@ function AgentActivityTimeline({
     .join(' · ')
   // A long, successful run can yield the reading column to the answer. If the
   // user inspected a row while it ran, keep that row and its viewport mounted.
+  // Successful delegations and handoffs can still report failures or blockers.
   const canFold =
-    !isLive && segments.length >= 4 && tools.length > 0 && completed.length === tools.length
+    !isLive &&
+    segments.length >= 4 &&
+    tools.length > 0 &&
+    completed.length === tools.length &&
+    !tools.some(({ toolName }) =>
+      ['DelegateResearch', 'RecordTaskProgress', 'ReadTaskProgress'].includes(toolName)
+    )
   const waitingForNextPart = isLive && liveLabel === 'Working'
   return (
     <section
