@@ -30,6 +30,20 @@ import { toTurnFailure } from './turn-failure'
 
 class StepBudgetExceeded extends ContextAdmissionError {}
 
+/** Read-only setup may use a host lookup without cancellation support.
+ * Never detach journal writes, tool executions or compaction this way. */
+async function waitForSetup<T>(signal: AbortSignal, pending: Promise<T>): Promise<T> {
+  const cancelled = Promise.withResolvers<never>()
+  const abort = (): void => cancelled.reject(signal.reason)
+  signal.addEventListener('abort', abort, { once: true })
+  if (signal.aborted) abort()
+  try {
+    return await Promise.race([pending, cancelled.promise])
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
+}
+
 type ActiveTurn = {
   assembler: TurnDisplayAssembler
   controller: AbortController
@@ -280,9 +294,9 @@ class TurnExecutor {
       let effectiveThinkingEffort = requestedThinkingEffort
       const { configuration, modelEntryId } = selection
       if (!isRetry && !preview?.existing) {
-        effectiveThinkingEffort = await resolveEffectiveThinkingEffort(
-          provider,
-          requestedThinkingEffort
+        effectiveThinkingEffort = await waitForSetup(
+          turn.controller.signal,
+          resolveEffectiveThinkingEffort(provider, requestedThinkingEffort)
         )
         turn.controller.signal.throwIfAborted()
         if (!turn.canPersist) throw new Error('Turn setup cannot continue after shutdown.')
@@ -312,14 +326,19 @@ class TurnExecutor {
               })
           )
       }
+      const capture = (source: Parameters<typeof captureTurnContext>[1]) =>
+        waitForSetup(
+          turn.controller.signal,
+          captureTurnContext(
+            request.userMessage,
+            source,
+            preparationOptions,
+            turn.controller.signal
+          )
+        )
       let captured: CapturedTurnContext | undefined
       if (preview && !preview.existing) {
-        captured = await captureTurnContext(
-          request.userMessage,
-          preview,
-          preparationOptions,
-          turn.controller.signal
-        )
+        captured = await capture(preview)
         this.assertCanAccept(turn)
         await compactPendingContext({
           sessionId: request.sessionId,
@@ -356,12 +375,7 @@ class TurnExecutor {
         )
       effectiveThinkingEffort = handle.profile.thinkingEffort
 
-      captured ??= await captureTurnContext(
-        request.userMessage,
-        handle,
-        preparationOptions,
-        turn.controller.signal
-      )
+      captured ??= await capture(handle)
       const context = captured.accept(handle)
       turn.controller.signal.throwIfAborted()
       if (handle.shouldGenerateTitle)

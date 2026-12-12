@@ -80,6 +80,7 @@ class TurnDisplayAssembler {
   }
 
   #observeTool(toolCallId: string): void {
+    this.#segment++
     const key = `${++this.#toolCount}:${toolCallId}`
     this.#toolPositions.set(toolCallId, key)
     this.#sequence = { value: { type: 'tool', key }, previous: this.#sequence }

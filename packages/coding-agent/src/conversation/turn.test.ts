@@ -148,6 +148,36 @@ async function startPendingTurns() {
 }
 
 describe('TurnExecutor event delivery', () => {
+  it('user cancels when model discovery stalls, then the session is released before discovery completes', async () => {
+    const started = Promise.withResolvers<void>()
+    const pending = Promise.withResolvers<null>()
+    const stream = vi.fn<ChatProvider['stream']>(async () => streamFrom([textChunk]))
+    const service = createExecutor({
+      stream,
+      getModelCapabilities: () => {
+        started.resolve()
+        return pending.promise
+      }
+    })
+    const events = collectEvents()
+    service.startTurn({ ownerId: 'w', request }, events.emit)
+    await started.promise
+    const abort = service.abortTurn({ ownerId: 'w', requestId: request.requestId })
+    try {
+      const first = await Promise.race([
+        abort.then(() => 'cancelled'),
+        new Promise<string>((resolve) => setImmediate(() => resolve('still pending')))
+      ])
+      expect(first).toBe('cancelled')
+      expect(service.isSessionExecuting(request.sessionId)).toBe(false)
+    } finally {
+      pending.resolve(null)
+      await abort
+    }
+    expect(stream).not.toHaveBeenCalled()
+    expect(events.events).toEqual([{ type: 'cancelled', requestId: request.requestId }])
+  })
+
   it('user aborts only the matching run when targeting it, then one terminal event is emitted', async () => {
     const { service, signals, events } = await startPendingTurns()
 

@@ -11,6 +11,24 @@ const trace = (output: string) => ({
   finishedAt: 2
 })
 describe('TurnDisplayAssembler', () => {
+  it('user sees reused stream IDs when a tool separates replies, then the saved text stays in execution order', () => {
+    const assembler = new TurnDisplayAssembler(1000)
+    assembler.observeChunk({ type: 'text-delta', id: 'text', delta: 'Before' })
+    assembler.observeChunk({
+      type: 'tool-input-available',
+      toolCallId: 'same',
+      toolName: 'Glob',
+      input: {},
+      dynamic: true
+    })
+    assembler.recordTrace(trace('result'))
+    assembler.observeChunk({ type: 'text-delta', id: 'text', delta: 'After' })
+    expect(assembler.buildMessage('complete')?.parts).toMatchObject([
+      { text: 'Before' },
+      { output: 'result' },
+      { text: 'After' }
+    ])
+  })
   it('user sees a repeated call identity when two steps settle, then each position keeps its own result', () => {
     const assembler = new TurnDisplayAssembler(1000)
     assembler.observeChunk({
