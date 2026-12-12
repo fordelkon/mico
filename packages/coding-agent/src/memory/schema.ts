@@ -14,6 +14,11 @@ const MemoryKeySchema = z
     'Use a stable lowercase key with letters, digits, dots, underscores, or hyphens.'
   )
 const MemoryRevisionSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
+const MemoryVersionSchema = z.object({
+  scope: MemoryScopeSchema,
+  key: MemoryKeySchema,
+  revision: MemoryRevisionSchema
+})
 const MemorySearchInputSchema = z.strictObject({
   query: z.string().trim().min(1).max(256),
   scope: MemoryScopeSchema.optional(),
@@ -70,6 +75,7 @@ interface MemoryReceipt {
 }
 
 interface MemoryContext {
+  /** One JSON line per summary with scope, key and revision enables in-turn invalidation. */
   preferences(requestText?: string): Promise<string>
   search(input: MemorySearchInput): Promise<MemorySearchResult>
   remember(input: MemoryRememberInput, signal?: AbortSignal): Promise<MemoryReceipt>
@@ -78,6 +84,7 @@ interface MemoryContext {
 
 export {
   MAX_MEMORY_SEARCH_BYTES,
+  MemoryVersionSchema,
   MemorySearchInputSchema,
   MemoryRememberInputSchema,
   MemoryForgetInputSchema

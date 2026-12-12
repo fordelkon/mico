@@ -66,6 +66,8 @@ function getToolTracePresentation(
     output !== undefined &&
     [
       'Read',
+      'ReadToolResult',
+      'SearchSkills',
       'LoadSkill',
       'ReadSkillResource',
       'SearchMcpTools',

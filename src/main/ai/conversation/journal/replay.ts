@@ -47,8 +47,9 @@ function getSessionReplay(
       journal.rows(prior.id).some((row) => row.kind === 'model_step_accepted')
     )
   )
-    return { messages: eventLog.getReplayMessages(target), checkpointCoverage: 0 }
+    return { ...eventLog.getReplayMessages(target), checkpointCoverage: 0 }
   const messages: ChatProviderMessage[] = []
+  let turnContextEnd: number | undefined
   const seenTurns = new Map<string, boolean>()
   for (const prior of relevant) {
     if (!seenTurns.has(prior.turn_id)) {
@@ -56,6 +57,7 @@ function getSessionReplay(
         toProviderReplayContext(eventLog.getTurnUserMessage(prior.turn_id)),
         ...(eventLog.getTurnContext(prior.turn_id) ?? [])
       )
+      if (prior.turn_id === run?.turn_id) turnContextEnd = summary.length + messages.length
       const priorCheckpoint = checkpoint ? eventLog.getTurnCheckpoint(prior.turn_id) : undefined
       seenTurns.set(
         prior.turn_id,
@@ -87,7 +89,11 @@ function getSessionReplay(
   } else if ('userMessage' in target) {
     messages.push(toProviderReplayContext(target.userMessage))
   }
-  return { messages: [...summary, ...messages], checkpointCoverage: throughSequence }
+  return {
+    messages: [...summary, ...messages],
+    checkpointCoverage: throughSequence,
+    turnContextEnd: turnContextEnd ?? summary.length + messages.length
+  }
 }
 
 export { getSessionReplay }

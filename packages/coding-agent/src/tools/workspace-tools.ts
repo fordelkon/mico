@@ -11,12 +11,19 @@ import { rememberDenials } from './permissions'
 import { createReadTool } from './read-tool'
 import { ToolRegistry, type ToolRegistryOptions } from './registry'
 import { createGlobTool, createGrepTool } from './search-tool'
-import { createLoadSkillTool, createReadSkillResourceTool } from './skill-tools'
+import {
+  createLoadSkillTool,
+  createReadSkillResourceTool,
+  createSearchSkillsTool
+} from './skill-tools'
+import { createReadToolResult } from './read-tool-result'
+import type { TurnObservations } from '../context/observations'
 import { createWriteTool } from './write-tool'
 import { createToolProgram } from './tool-program'
 import { createTaskProgressTools, type TaskProgress } from './task-progress-tool'
 
 type WorkspaceToolOptions = ToolRegistryOptions & {
+  observations?: TurnObservations
   skills?: SkillSnapshot
   authorizedSkillIds?: readonly string[]
   memory?: MemoryContext
@@ -55,6 +62,7 @@ function createWorkspaceTools(
       registerTool(createBashTool()),
       registerTool(createToolProgram(readRegistry))
     )
+    if (options.observations) tools.push(registerTool(createReadToolResult(options.observations)))
     if (options.researchProvider)
       tools.push(
         registerTool(
@@ -72,6 +80,8 @@ function createWorkspaceTools(
     if (options.mcpTools?.length) tools.push(...createMcpTools(options.mcpTools))
   }
   if (options.skills) {
+    if (options.skills.skills.some((skill) => !skill.disableModelInvocation))
+      tools.push(registerTool(createSearchSkillsTool(options.skills)))
     tools.push(
       registerTool(createLoadSkillTool(options.skills, options.authorizedSkillIds)),
       registerTool(createReadSkillResourceTool(options.skills, options.authorizedSkillIds))

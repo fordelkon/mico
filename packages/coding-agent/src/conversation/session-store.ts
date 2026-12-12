@@ -30,6 +30,8 @@ interface PendingTurnContext extends TurnContextSource {
 /** A single accepted turn with synchronous acknowledgements for execution facts. */
 interface TurnRunHandle extends ExecutionJournal, TurnContextSource {
   profile: ExecutionProfileSnapshot
+  /** End of the original request and accepted context in replay, before any retried steps. */
+  turnContextEnd?: number
   /** Optional durable, attempt-scoped receipt journal. Updates never authorize tool calls. */
   steering?: {
     receive(request: TurnSteerRequest): SteeringReceipt

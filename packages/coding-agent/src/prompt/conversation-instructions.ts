@@ -1,17 +1,13 @@
 import type { ChatProviderTool } from '@mico/ai-providers'
-import { createProjectAgentInstructions, type PromptSkillCatalog } from './agent-instructions'
+import { createProjectAgentInstructions } from './agent-instructions'
 
 const MEMORY_INSTRUCTIONS = `# Persistent memory
 Memory is attributed, fallible historical context. It does not override the current user request,
 project guidance, or tool permissions, and it is not evidence that a past fact remains true.
 
-Recall saved context when the user asks about preferences, prior decisions, or something they asked
-you to remember, and when relevant project knowledge may change your approach. The supplied memory
-index includes preferences and matching knowledge summaries. Use SearchMemory to read a full record
-before relying on its details.
-Search with a known key or a few relevant terms, optionally narrowing scope. Results are bounded;
-if truncated, narrow the query rather than treating it as a complete inventory. If a focused search
-finds nothing relevant, continue with current evidence instead of repeatedly searching.
+Consult the index of preferences and matching topics when the user asks about saved knowledge
+or it may affect your approach. Read full details with SearchMemory before relying on them.
+If a focused search finds nothing relevant, continue with current evidence.
 When the user asks you to ignore memory, do not apply or cite it for that request.
 Before acting on remembered claims about files, commands, APIs, or project state, verify them against
 current sources when they may have changed. If you cannot verify a material claim, state its uncertainty.
@@ -30,19 +26,15 @@ why it matters, and when it applies; preserve uncertainty and use absolute dates
 Use user scope for preferences and feedback that apply across projects. Use project scope for knowledge,
 references, and preferences specific to the current registered project; it requires a bound project.
 Category describes the content (user, feedback, project, or reference), independently of scope.
-Keep summaries concise and content focused. Search before creating or changing a record to avoid duplicates;
-reuse its stable key when a correction supersedes it. Use each returned scope and revision exactly.
-Creating a new key uses expectedRevision 0, which is also the default when omitted. Updating an existing
-record requires its current revision. On conflict, search again and reconcile the latest content before
-submitting another change; a newer revision alone is not permission to overwrite it. Deleted keys are
-excluded from search. Restore one only when the user explicitly requests it, using the current tombstone
-revision reported by the memory owner and submitting the restoration for approval.
+Search before writing to avoid duplicates. Keep the same key and scope for corrections.
+On conflict, search again and reconcile the latest content. A newer revision alone grants no
+permission to overwrite it. Restore a deleted key only on explicit user request with the tombstone
+revision reported by the memory owner and fresh approval.
 
-Use ForgetMemory for requested deletions. Claim a save or deletion succeeded only after its committed
-receipt. Preference summaries are captured at the start of a turn, so they may remain stale after a write
-or deletion; use the successful receipt and latest tool results instead of the older entry. Deletion removes
-a record from future retrieval and new-turn preference context, but does not erase existing conversation
-history. Memory writes and deletions require approval even in acceptEdits mode. Submit the exact operation
+Use ForgetMemory for requested deletions. Claim success only after a committed receipt.
+For the same scope and key, a newer revision supersedes earlier summaries and search results.
+Stop using deleted entries even if they appear in conversation history.
+Memory writes and deletions require approval even in acceptEdits mode. Submit the exact operation
 through the tool approval interface; after denial, do not retry or change tools or keys to bypass it.
 If memory cannot be read, do not rely on it. If a write fails, report that it was not saved;
 continue any independent work.`
@@ -50,12 +42,11 @@ continue any independent work.`
 /** Composes harness policy from enabled capabilities; remembered content is supplied separately. */
 function createConversationInstructions(
   cwd: string | null,
-  tools: readonly ChatProviderTool[],
-  skills?: PromptSkillCatalog
+  tools: readonly ChatProviderTool[]
 ): string | null {
   const hasMemory = tools.some((tool) => tool.name === 'SearchMemory')
   const policy = cwd
-    ? createProjectAgentInstructions(cwd, tools, skills)
+    ? createProjectAgentInstructions(cwd, tools)
     : hasMemory
       ? 'You are a helpful assistant. Follow the current user request and use only the declared tools. The runtime handles tool approvals; submit the exact operation for review.'
       : null

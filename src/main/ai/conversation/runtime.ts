@@ -253,21 +253,32 @@ class SessionRuntimeService implements SessionStore {
   }
 
   readTaskProgress(sessionId: string, coveredThrough?: number): TaskProgress | null {
-    // SAFETY: the fixed query selects only settlements from this session.
+    // Applied corrections can change the goal. Retire earlier automatic reminders,
+    // but keep the last saved handoff available for an explicit historical read.
+    // SAFETY: the query selects only the indicated event kinds in this session.
     const row = this.dependencies.database.connection
       .prepare(`
-      SELECT session_sequence, payload_json, payload_digest FROM runtime_events
-      WHERE session_id = ? AND kind = 'tool_execution_settled'
-        AND json_extract(payload_json, '$.result.toolName') = ?
-        AND json_extract(payload_json, '$.result.isError') = 0
+      SELECT kind, session_sequence, payload_json, payload_digest FROM runtime_events
+      WHERE session_id = ? AND (
+        (kind = 'steering_applied' AND ? IS NOT NULL) OR
+        (kind = 'tool_execution_settled'
+          AND json_extract(payload_json, '$.result.toolName') = ?
+          AND json_extract(payload_json, '$.result.isError') = 0)
+      )
       ORDER BY session_sequence DESC LIMIT 1
     `)
-      .get(sessionId, RECORD_TASK_PROGRESS) as
-      | { session_sequence: number; payload_json: string; payload_digest: string }
+      .get(sessionId, coveredThrough ?? null, RECORD_TASK_PROGRESS) as
+      | {
+          kind: 'steering_applied' | 'tool_execution_settled'
+          session_sequence: number
+          payload_json: string
+          payload_digest: string
+        }
       | undefined
     // A newer handoff supersedes the old one, even if the newer run cannot be replayed.
     if (!row || (coveredThrough !== undefined && row.session_sequence > coveredThrough)) return null
     assertPayloadDigest(row)
+    if (row.kind === 'steering_applied') return null
     return TaskProgressSchema.parse(JSON.parse(JSON.parse(row.payload_json).result.output))
   }
 
@@ -606,6 +617,7 @@ class SessionRuntimeService implements SessionStore {
       cwd,
       projectId,
       replayMessages: replay.messages,
+      turnContextEnd: replay.turnContextEnd,
       checkpointTaskProgress:
         cwd && replay.checkpointCoverage
           ? this.readTaskProgress(input.sessionId, replay.checkpointCoverage)

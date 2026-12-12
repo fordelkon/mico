@@ -8,17 +8,21 @@ import type {
 import type { ContextMeasurement } from '../contracts'
 import { ResearchResultsSchema } from '../contracts/research'
 import { estimatePreparedContextTokens, estimateTextTokens } from './context-estimator'
+import {
+  LOCAL_OBSERVATIONS,
+  pagePreview,
+  searchPreview,
+  type TurnObservations
+} from './observations'
 
 const DEFAULT_TOOL_RESULT_HISTORY_BYTES = 64 * 1024
 const RECENT_OBSERVATION_BYTES = 96 * 1024
 const OLDER_OBSERVATION_PREVIEW_BYTES = 512
 const MIN_OBSERVATION_PREVIEW_BYTES = 128
 const OBSERVATION_TOOLS = new Set([
-  'Read',
-  'Glob',
-  'Grep',
-  'Bash',
-  'RunToolProgram',
+  ...LOCAL_OBSERVATIONS,
+  'ReadToolResult',
+  'SearchSkills',
   'SearchMcpTools',
   'SearchMemory'
 ])
@@ -27,6 +31,7 @@ const TOOL_RESULT_TRUNCATION_MARKER = '\n\n[Tool output shortened for model cont
 const MAX_SUMMARY_INPUT_BYTES = 1024 * 1024
 
 interface ToolContext {
+  observations?: TurnObservations
   definitions: readonly ChatProviderTool[]
   historyBudgets: ReadonlyMap<string, number>
 }
@@ -80,12 +85,30 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
   }
   if (input.toolContext && input.toolsAllowed !== false)
     request.tools = input.toolContext.definitions
-  const measurement = estimatePreparedContextTokens(request.messages, request.tools)
+  let measurement = estimatePreparedContextTokens(request.messages, request.tools)
   const budget = input.applicationInputBudgetTokens
   if (budget) {
-    measurement.applicationInputBudgetTokens = budget
+    const observations = input.toolContext?.observations
     if (measurement.estimatedInputTokens > budget)
-      fitObservations(request.messages, measurement, budget)
+      fitObservations(request.messages, measurement, budget, history, observations)
+    if (measurement.estimatedInputTokens > budget && observations) {
+      const archived = observations.archiveWrites(
+        request.messages,
+        measurement.estimatedInputTokens - budget
+      )
+      if (archived) {
+        // Spend the reclaimed room on recent evidence again. Only the projection changes.
+        request.messages = projectToolHistory(
+          request.messages.map((message, i) => (message.role === 'tool' ? history[i] : message)),
+          input.toolContext
+        )
+        measurement = estimatePreparedContextTokens(request.messages, request.tools)
+        measurement.archivedToolInputs = archived
+        if (measurement.estimatedInputTokens > budget)
+          fitObservations(request.messages, measurement, budget, history, observations)
+      }
+    }
+    measurement.applicationInputBudgetTokens = budget
   }
   const shortened = finalizeHistory(history, request.messages)
   if (shortened) measurement.shortenedToolResults = shortened
@@ -111,9 +134,10 @@ function prepareTextInput(input: TextInput | SummaryInput): ChatProviderStreamIn
 /** Request-only budgets apply equally to fresh and replayed results; facts stay complete. */
 function projectToolHistory(
   history: readonly ChatProviderMessage[],
-  toolContext?: Pick<ToolContext, 'historyBudgets'>
+  toolContext?: ToolContext
 ): ChatProviderMessage[] {
   const projected = [...history]
+  const seen = new Set<string>()
   let remaining = RECENT_OBSERVATION_BYTES
   let newestBatch = true
   for (let index = history.length - 1; index >= 0; index--) {
@@ -124,22 +148,34 @@ function projectToolHistory(
         toolContext?.historyBudgets.get(result.toolName) ?? DEFAULT_TOOL_RESULT_HISTORY_BYTES
       const size = Buffer.byteLength(result.output)
       let budget = limit
+      const handle =
+        size > OLDER_OBSERVATION_PREVIEW_BYTES
+          ? toolContext?.observations?.index(result)
+          : undefined
       if (!result.isError && OBSERVATION_TOOLS.has(result.toolName)) {
-        remaining -= Math.min(size, limit)
-        if (
+        if (handle && seen.has(handle)) {
+          budget = Math.min(limit, MIN_OBSERVATION_PREVIEW_BYTES)
+        } else if (
           !newestBatch &&
-          remaining < 0 &&
+          remaining < Math.min(size, limit) &&
           Math.min(size, limit) > OLDER_OBSERVATION_PREVIEW_BYTES
         ) {
           budget = OLDER_OBSERVATION_PREVIEW_BYTES
         }
+        remaining -= Math.min(size, budget)
+        if (handle) seen.add(handle)
       }
       if (size <= budget) return result
+      if (!result.isError) {
+        const preview =
+          result.toolName === 'ReadToolResult' ? pagePreview(result) : searchPreview(result)
+        if (preview) return preview(budget)
+      }
       if (result.toolName === 'DelegateResearch' && !result.isError) {
         const preview = researchPreview(result)?.(Math.floor(budget / 8))
         if (preview && Buffer.byteLength(preview.output) <= budget) return preview
       }
-      return shortenToolResult(result, budget)
+      return shortenToolResult(result, budget, handle)
     })
     projected[index] = { ...message, parts }
     newestBatch = false
@@ -172,18 +208,28 @@ function researchPreview(result: ChatProviderToolResultPart) {
 function fitObservations(
   projected: ChatProviderMessage[],
   measurement: ContextMeasurement,
-  budget: number
+  budget: number,
+  history: readonly ChatProviderMessage[],
+  observations?: TurnObservations
 ): void {
-  for (const message of projected) {
+  for (const [messageIndex, message] of projected.entries()) {
     if (message.role !== 'tool') continue
     for (const [index, result] of message.parts.entries()) {
       if (measurement.estimatedInputTokens <= budget) return
       if (result.isError) continue
       const research = result.toolName === 'DelegateResearch' ? researchPreview(result) : undefined
       if (!research && !OBSERVATION_TOOLS.has(result.toolName)) continue
-      const previewAt = research ?? ((bytes: number) => shortenToolResult(result, bytes))
       const size = Buffer.byteLength(result.output)
       if (size <= MIN_OBSERVATION_PREVIEW_BYTES) continue
+      const original = history[messageIndex].parts[index]
+      const handle = original.type === 'tool-result' ? observations?.index(original) : undefined
+      const page =
+        result.toolName === 'ReadToolResult' ? pagePreview(result) : searchPreview(result)
+      const previewAt =
+        page ??
+        research ??
+        ((bytes: number) =>
+          shortenToolResult(original.type === 'tool-result' ? original : result, bytes, handle))
       const current = estimateTextTokens(result.output)
       const target = current - (measurement.estimatedInputTokens - budget)
       let preview = previewAt(MIN_OBSERVATION_PREVIEW_BYTES)
@@ -215,9 +261,11 @@ function finalizeHistory(
   projected: ChatProviderMessage[]
 ): number {
   let shortened = 0
+  let archived = false
   for (let index = 0; index < projected.length; index++) {
     const message = projected[index]
     const original = history[index]
+    if (message.role === 'assistant' && message !== original) archived = true
     if (message.role === 'tool' && original.role === 'tool') {
       for (const [partIndex, part] of message.parts.entries()) {
         if (part !== original.parts[partIndex]) shortened++
@@ -225,7 +273,7 @@ function finalizeHistory(
     }
     // A later Responses anchor would restore stale output from provider-owned state.
     if (
-      shortened &&
+      (shortened || archived) &&
       message.role === 'assistant' &&
       message.replay?.provider === 'openai-responses'
     ) {
@@ -238,10 +286,14 @@ function finalizeHistory(
 
 function shortenToolResult(
   result: ChatProviderToolResultPart,
-  budget: number
+  budget: number,
+  handle?: string
 ): ChatProviderToolResultPart {
+  const marker = handle
+    ? `\n\n[Tool output shortened. ReadToolResult handle=${handle}]\n\n`
+    : TOOL_RESULT_TRUNCATION_MARKER
   const bytes = Buffer.from(result.output)
-  const contentBytes = budget - Buffer.byteLength(TOOL_RESULT_TRUNCATION_MARKER)
+  const contentBytes = budget - Buffer.byteLength(marker)
   if (contentBytes <= 0)
     return { ...result, output: TOOL_RESULT_TRUNCATION_MARKER.slice(0, budget) }
   const headBytes = Math.floor(contentBytes * 0.75)
@@ -252,7 +304,7 @@ function shortenToolResult(
   while (tailStart < bytes.byteLength && (bytes[tailStart] & 0xc0) === 0x80) tailStart += 1
   return {
     ...result,
-    output: `${bytes.subarray(0, headEnd).toString()}${TOOL_RESULT_TRUNCATION_MARKER}${bytes.subarray(tailStart).toString()}`
+    output: `${bytes.subarray(0, headEnd).toString()}${marker}${bytes.subarray(tailStart).toString()}`
   }
 }
 

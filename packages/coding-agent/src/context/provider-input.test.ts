@@ -1,9 +1,166 @@
 import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
 import { estimatePreparedContextTokens } from './context-estimator'
+import { TurnObservations } from './observations'
 import { prepareTextInput, prepareTurnInput, ProviderInputLimitExceeded } from './provider-input'
 
 describe('tool history projection', () => {
+  it.each([
+    ['SearchMemory', 'records'],
+    ['SearchMcpTools', 'tools'],
+    ['SearchSkills', 'skills']
+  ])(
+    'user searches with %s when space runs low, then the model gets only whole entries and a truncation notice',
+    (toolName, key) => {
+      const matches = [
+        { name: 'exact', description: 'A complete match' },
+        { name: 'other', description: 'partial'.repeat(2000) }
+      ]
+      const output = JSON.stringify({ [key]: matches, nextOffset: 50 })
+      const { request, measurement } = prepareTurnInput({
+        history: [
+          {
+            role: 'tool',
+            parts: [{ type: 'tool-result', toolName, toolCallId: 'query', isError: false, output }]
+          }
+        ],
+        prepareMessages: (messages) => [...messages],
+        thinkingEffort: 'none',
+        signal: new AbortController().signal,
+        applicationInputBudgetTokens: 200
+      })
+      const result = request.messages[0].parts[0]
+      if (result.type !== 'tool-result') throw new Error('Expected a search result')
+      const page = JSON.parse(result.output)
+      expect(page[key]).toEqual(matches.slice(0, 1))
+      expect(page.truncated).toBe(true)
+      expect(page.nextOffset).toBeUndefined()
+      expect(measurement.estimatedInputTokens).toBeLessThanOrEqual(200)
+    }
+  )
+
+  it.each([false, true])(
+    'user reviews an edit when tools are available (%s), then only successful paired arguments can be archived',
+    (toolsAllowed) => {
+      const argumentsJson = JSON.stringify({
+        file_path: 'file',
+        old_string: 'x'.repeat(2000),
+        new_string: 'changed'
+      })
+      const calls = ['denied', 'success', 'missing'].map((toolCallId) => ({
+        type: 'tool-call' as const,
+        toolName: 'Edit',
+        toolCallId,
+        argumentsJson
+      }))
+      const history: ChatProviderMessage[] = [
+        {
+          role: 'assistant',
+          parts: calls,
+          replay: { provider: 'openai-responses', responseId: 'old' }
+        },
+        {
+          role: 'tool',
+          parts: ['denied', 'success'].map((toolCallId) => ({
+            type: 'tool-result',
+            toolName: 'Edit',
+            toolCallId,
+            isError: toolCallId === 'denied',
+            output: toolCallId
+          }))
+        }
+      ]
+      const observations = new TurnObservations()
+      const { request, measurement } = prepareTurnInput({
+        history,
+        toolsAllowed,
+        toolContext: { observations, definitions: [], historyBudgets: new Map() },
+        prepareMessages: (messages) => [...messages],
+        thinkingEffort: 'none',
+        signal: new AbortController().signal,
+        applicationInputBudgetTokens: 1200
+      })
+      const message = request.messages[0]
+      expect(message.parts).toMatchObject([
+        calls[0],
+        { toolCallId: 'success', argumentsJson: expect.stringContaining('archivedArguments') },
+        calls[2]
+      ])
+      expect(message).not.toHaveProperty('replay')
+      expect(request.messages[1]).toEqual(history[1])
+      expect(measurement.archivedToolInputs).toBe(1)
+      expect(measurement.estimatedInputTokens).toBeLessThanOrEqual(1200)
+      expect(measurement.estimatedInputTokens).toBe(
+        estimatePreparedContextTokens(request.messages).estimatedInputTokens
+      )
+      expect(calls[1].argumentsJson).toBe(argumentsJson)
+    }
+  )
+
+  it('user retrieves evidence when a page exceeds the remaining budget, then the next page starts after the last intact character', () => {
+    const text = '😀"'.repeat(500)
+    const output = JSON.stringify({ offset: 33, text, nextOffset: null })
+    const { request, measurement } = prepareTurnInput({
+      history: [
+        {
+          role: 'tool',
+          parts: [
+            {
+              type: 'tool-result',
+              toolCallId: 'page',
+              toolName: 'ReadToolResult',
+              output,
+              isError: false
+            }
+          ]
+        }
+      ],
+      prepareMessages: (messages) => [...messages],
+      applicationInputBudgetTokens: 100,
+      signal: new AbortController().signal,
+      thinkingEffort: 'none'
+    })
+    const part = request.messages[0].parts[0]
+    if (part.type !== 'tool-result') throw new Error('Expected a retrieved page')
+    const page = JSON.parse(part.output)
+    expect(page.offset).toBe(33)
+    expect(page.text.length).toBeGreaterThan(0)
+    expect(page.text.isWellFormed()).toBe(true)
+    expect(page.text).toBe(text.slice(0, page.nextOffset - 33))
+    expect(measurement.estimatedInputTokens).toBeLessThanOrEqual(100)
+    expect(measurement.estimatedInputTokens).toBe(
+      estimatePreparedContextTokens(request.messages).estimatedInputTokens
+    )
+  })
+
+  it('user repeats a large read when call IDs are reused, then one copy stays visible and exact evidence is scoped', () => {
+    const output = 'x'.repeat(16_384)
+    const read = (output: string): ChatProviderMessage => ({
+      role: 'tool',
+      parts: [{ type: 'tool-result', toolName: 'Read', toolCallId: 'same', output, isError: false }]
+    })
+    const observations = new TurnObservations()
+    const history = [read(output), read(output + 'changed'), read(output)]
+    const { measurement, request } = prepareTurnInput({
+      history,
+      prepareMessages: (messages) => [...messages],
+      toolContext: { definitions: [], historyBudgets: new Map(), observations },
+      signal: new AbortController().signal,
+      thinkingEffort: 'none'
+    })
+    const outputs = request.messages.flatMap((message) =>
+      message.role === 'tool' ? message.parts.map((part) => part.output) : []
+    )
+    expect(Buffer.byteLength(outputs[0])).toBeLessThanOrEqual(128)
+    expect(outputs.slice(1)).toEqual([output + 'changed', output])
+    const handle = /handle=([a-f0-9]+)/.exec(outputs[0])?.[1] ?? ''
+    expect(observations.get(handle)).toBe(output)
+    expect(new TurnObservations().get(handle)).toBeUndefined()
+    expect(measurement.shortenedToolResults).toBe(1)
+    expect(measurement.estimatedInputTokens).toBe(
+      estimatePreparedContextTokens(request.messages).estimatedInputTokens
+    )
+  })
   it('user delegates when long reports exceed the budget, then reports shrink and worker errors stay intact', () => {
     const failed = { task: 'Second', status: 'failed', error: 'Could not read file.' }
     const report = 'start' + '界'.repeat(8000) + 'end'

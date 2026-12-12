@@ -10,6 +10,43 @@ import type { ToolCall } from '@mico/agent-core'
 afterEach(removeTemporaryPaths)
 
 describe('skill tools', () => {
+  it('user searches when the catalog spans pages, then exact matches lead and manual skills stay hidden', async () => {
+    const cwd = await createTemporaryWorkspace('mico-catalog-')
+    const home = await createTemporaryWorkspace('mico-home-')
+    for (const name of ['hidden', 'review', ...Array.from({ length: 12 }, (_, i) => 'other' + i)]) {
+      const base = join(cwd, '.agents/skills', name)
+      await mkdir(base, { recursive: true })
+      await writeFile(
+        join(base, 'SKILL.md'),
+        `---\nname: ${name}\ndescription: review ${'例'.repeat(950)}\ndisable-model-invocation: ${name === 'hidden'}\n---\nPrivate body`
+      )
+    }
+    const registry = createWorkspaceTools(cwd, { skills: await createSkillSnapshot(cwd, home) })
+    const ids: string[] = []
+    let offset = 0
+    do {
+      const { result } = await registry.execute(
+        {
+          toolName: 'SearchSkills',
+          toolCallId: 'search',
+          input: { query: 'review', offset }
+        },
+        new AbortController().signal
+      )
+      expect(result.isError).toBe(false)
+      expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(16 * 1024)
+      expect(result.output).not.toContain('Private body')
+      expect(result.output).not.toContain('baseDirectory')
+      const page = JSON.parse(result.output)
+      for (const skill of page.skills) ids.push(skill.id)
+      offset = page.nextOffset
+    } while (offset && ids.length <= 13)
+    expect(ids[0]).toBe('project-agents:review')
+    expect(ids).not.toContain('project-agents:hidden')
+    expect(new Set(ids).size).toBe(13)
+    expect(ids).toHaveLength(13)
+  })
+
   it('user selects a manual skill when tools run, then only that request gains access', async () => {
     const cwd = await createTemporaryWorkspace('mico-manual-skill-')
     const home = await createTemporaryWorkspace('mico-manual-home-')

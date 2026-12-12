@@ -252,9 +252,7 @@ class SessionEventLog {
     return ContextPayloadSchema.parse(JSON.parse(row.payload_json)).messages
   }
 
-  getReplayMessages(
-    target: RunRow | { sessionId: string; userMessage: ChatMessage }
-  ): ChatProviderMessage[] {
+  getReplayMessages(target: RunRow | { sessionId: string; userMessage: ChatMessage }) {
     const run = 'id' in target ? target : undefined
     const runId = run?.id ?? null
     const sessionId = 'id' in target ? target.session_id : target.sessionId
@@ -288,16 +286,17 @@ class SessionEventLog {
     if (!run) {
       if (!('userMessage' in target)) throw new Error('Pending replay requires a user message.')
       messages.push(toProviderReplayContext(target.userMessage))
-      return messages
+      return { messages, turnContextEnd: messages.length }
     }
     messages.push(toProviderReplayContext(this.getTurnUserMessage(run.turn_id)))
     messages.push(...(this.getTurnContext(run.turn_id) ?? []))
+    const turnContextEnd = messages.length
     // SAFETY: the fixed query selects only the declared run identity column.
     const retryRuns = this.dependencies.database.connection
       .prepare('SELECT id FROM runs WHERE turn_id = ? AND attempt < ? ORDER BY attempt')
       .all(run.turn_id, run.attempt) as Array<{ id: string }>
     for (const retry of retryRuns) messages.push(...this.getRunReplayEvents(retry.id))
-    return messages
+    return { messages, turnContextEnd }
   }
 
   getLatestCheckpoint(sessionId: string): ContextCheckpoint | undefined {

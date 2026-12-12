@@ -1,6 +1,6 @@
 import { PermissionRequests } from './tool-approvals'
 import { CodingAgent } from '@mico/coding-agent'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -141,6 +141,165 @@ function partialPendingStream(signal: AbortSignal): AsyncIterable<UIMessageChunk
 }
 
 describe('Coding agent turns', () => {
+  it('user revises one file repeatedly when no check intervenes, then a verification reminder appears only at the third mutation', async () => {
+    const cwd = await createTemporaryWorkspace('mico-edits-')
+    const { runtime, session } = await createSession('Edits', { projectId: 'p', cwd })
+    const reminders: boolean[] = []
+    const agent = await createConfiguredExecutor(async (input) => {
+      if (isTitleStream(input)) return streamFrom([textChunk])
+      reminders.push(JSON.stringify(input.messages.at(-1)).includes('Repeated file changes'))
+      if (reminders.length > 3) return streamFrom([textChunk])
+      return streamFrom([
+        {
+          type: 'tool-input-available',
+          toolName: 'Write',
+          toolCallId: 'save-' + reminders.length,
+          input: { file_path: 'file.txt', content: String(reminders.length) }
+        },
+        providerFinish({ reason: 'tool-calls' })
+      ])
+    }, runtime)
+    const recorded = collectEvents()
+    agent.startTurn(
+      {
+        ownerId: 'w',
+        request: { ...request, sessionId: session.id, permissionMode: 'acceptEdits' }
+      },
+      recorded.emit
+    )
+    await recorded.terminal
+    await agent.drain()
+    expect(await readFile(join(cwd, 'file.txt'), 'utf8')).toBe('3')
+    expect(reminders).toEqual([false, false, false, true])
+    expect(JSON.stringify(runtime.getCompactionSource(session.id)?.messages)).not.toContain(
+      'Repeated file changes'
+    )
+  })
+
+  it('user writes past the input budget when transport fails, then a retry can inspect the original edit without writing twice', async () => {
+    const cwd = await createTemporaryWorkspace('mico-write-budget-')
+    const { runtime, session } = await createSession('Large output', { projectId: 'p', cwd })
+    const content = 'x'.repeat(65_000) + 'exact-end'
+    const approvals: string[] = []
+    const requests: Parameters<ChatProvider['stream']>[0][] = []
+    const models = await createModels(() =>
+      createProvider(async (input) => {
+        if (isTitleStream(input)) return streamFrom([textChunk])
+        requests.push(input)
+        if (requests.length === 1)
+          return streamFrom([
+            {
+              type: 'tool-input-available',
+              toolName: 'Write',
+              toolCallId: 'save',
+              input: { file_path: 'large.txt', content }
+            },
+            providerFinish({
+              reason: 'tool-calls',
+              continuation: { provider: 'openai-responses', responseId: 'full-write' }
+            })
+          ])
+        if (requests.length === 2) throw new TypeError('fetch failed')
+        if (requests.length === 3) {
+          const handle = /handle=([a-f0-9]+)/.exec(JSON.stringify(input.messages))?.[1] ?? ''
+          return streamFrom([
+            {
+              type: 'tool-input-available',
+              toolName: 'ReadToolResult',
+              toolCallId: 'verify',
+              input: { handle, find: 'exact-end' }
+            },
+            providerFinish({ reason: 'tool-calls' })
+          ])
+        }
+        return streamFrom([textChunk])
+      })
+    )
+    const agent = new CodingAgent({
+      runtime,
+      models,
+      applicationInputBudgetTokens: 12_000,
+      retryDelayMs: 0,
+      requestApproval: async (call) => {
+        approvals.push(call.toolName)
+        return true
+      }
+    })
+    const recorded = collectEvents()
+    agent.startTurn({ ownerId: 'w', request: { ...request, sessionId: session.id } }, recorded.emit)
+    await recorded.terminal
+    await agent.drain()
+    expect(recorded.events.at(-1)?.type).toBe('finish')
+    expect(approvals).toEqual(['Write'])
+    expect(await readFile(join(cwd, 'large.txt'), 'utf8')).toBe(content)
+    expect(requests).toHaveLength(4)
+    expect(requests[1].messages).toEqual(requests[2].messages)
+    expect(JSON.stringify(requests[1].messages)).not.toContain('full-write')
+    expect(requests[1].messages.find((m) => m.role === 'tool')?.parts).toMatchObject([
+      { toolCallId: 'save', output: 'Created large.txt.' }
+    ])
+    expect(requests[3].messages.findLast((m) => m.role === 'tool')?.parts[0].output).toContain(
+      'exact-end'
+    )
+    expect(
+      runtime.getCompactionSource(session.id)?.messages.find((m) => m.role === 'assistant')?.parts
+    ).toMatchObject([
+      { toolCallId: 'save', argumentsJson: JSON.stringify({ file_path: 'large.txt', content }) }
+    ])
+    expect(
+      recorded.events.filter((e) => e.type === 'context-measurement').map((e) => e.measurement)
+    ).toMatchObject([{}, { archivedToolInputs: 1 }, { archivedToolInputs: 1 }])
+  })
+
+  it('user revisits a shortened read when the file changed, then the original page survives without rerunning the read', async () => {
+    const cwd = await createTemporaryWorkspace('mico-recall-')
+    const path = join(cwd, 'log.txt')
+    const middle = 'target😀原始证据'
+    await writeFile(path, 'a'.repeat(50_000) + middle + 'b'.repeat(50_000))
+    const { runtime, session } = await createSession('Archive', { projectId: 'p', cwd })
+    const results: string[] = []
+    const agent = await createConfiguredExecutor(async (input) => {
+      if (isTitleStream(input)) return streamFrom([textChunk])
+      const observation = input.messages.findLast((message) => message.role === 'tool')
+      if (observation) results.push(observation.parts[0].output)
+      if (results.length === 2) return streamFrom([textChunk])
+      if (observation) await writeFile(path, 'replacement')
+      return streamFrom([
+        observation
+          ? {
+              type: 'tool-input-available',
+              toolName: 'ReadToolResult',
+              toolCallId: 'page',
+              input: {
+                handle: /handle=([a-f0-9]+)/.exec(results[0])?.[1] ?? '',
+                find: 'target',
+                limit: 12
+              }
+            }
+          : {
+              type: 'tool-input-available',
+              toolName: 'Read',
+              toolCallId: 'source',
+              input: { file_path: 'log.txt' }
+            },
+        providerFinish({ reason: 'tool-calls' })
+      ])
+    }, runtime)
+    const recorded = collectEvents()
+    agent.startTurn({ ownerId: 'w', request: { ...request, sessionId: session.id } }, recorded.emit)
+    await recorded.terminal
+    await agent.drain()
+    expect(results[0]).not.toContain(middle)
+    expect(results[1]).toContain(middle)
+    expect(JSON.parse(results[1])).toMatchObject({ text: middle, nextOffset: 50_012 })
+    expect(
+      runtime
+        .loadSession(session.id)
+        .messages[1].parts.filter((part) => part.type === 'tool-trace')
+        .map((part) => part.toolName)
+    ).toEqual(['Read', 'ReadToolResult'])
+  })
+
   it('user reads a large file when a turn nears its budget, then only the model gets a shortened result', async () => {
     const cwd = await createTemporaryWorkspace('mico-context-')
     const text = 'start-' + 'x'.repeat(60_000) + '-end'
@@ -1260,7 +1419,11 @@ describe('Coding agent turns', () => {
               toolCallId: 'skill-call',
               toolName: 'LoadSkill',
               input: { skill_id: 'mico-turn-review' }
-            } as UIMessageChunk
+            } as UIMessageChunk,
+            providerFinish({
+              reason: 'tool-calls',
+              continuation: { provider: 'openai-responses', responseId: 'original-guidance' }
+            })
           ])
         return streamFrom([{ type: 'text-delta', id: 'answer', delta: 'Done.' }])
       },
@@ -1297,6 +1460,13 @@ describe('Coding agent turns', () => {
       ]
     })
     expect(calls[1]?.tools?.some((tool) => tool.name === 'LoadSkill')).toBe(true)
+    expect(JSON.stringify(calls[1]?.messages[0])).not.toContain('Review project')
+    expect(JSON.stringify(calls[1]?.messages.slice(1))).toContain('Review project')
+    expect(calls[2]?.messages.slice(0, calls[1].messages.length)).toEqual(calls[1].messages)
+    expect(calls[2]?.messages.at(-1)?.role).toBe('tool')
+    expect(calls[2].messages.find((m) => m.role === 'assistant')?.replay).toMatchObject({
+      responseId: 'original-guidance'
+    })
     expect(JSON.stringify(calls[2]?.messages)).toContain('Original skill body')
     expect(JSON.stringify(calls[2]?.messages)).not.toContain('Changed skill body')
     const persisted = JSON.stringify(runtime.loadSession(session.id).messages)
@@ -1313,6 +1483,7 @@ describe('Coding agent turns', () => {
     await next.terminal
     expect(next.events.at(-1)?.type).toBe('finish')
     expect(JSON.stringify(calls.at(-1)?.messages)).toContain('Changed project guidance')
+    expect(JSON.stringify(calls.at(-1)?.messages)).not.toContain('original-guidance')
     expect(JSON.stringify(runtime.loadSession(session.id).messages)).toContain(
       'Original skill body'
     )

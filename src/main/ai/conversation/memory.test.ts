@@ -37,6 +37,16 @@ async function* remember(): AsyncIterable<ProviderStreamPart> {
   yield providerFinish({ reason: 'tool-calls' })
 }
 
+async function* forget(): AsyncIterable<ProviderStreamPart> {
+  yield {
+    type: 'tool-input-available',
+    toolCallId: 'forget',
+    toolName: 'ForgetMemory',
+    input: { scope: 'project', key: 'answer-style', expectedRevision: 1 }
+  }
+  yield providerFinish({ reason: 'tool-calls' })
+}
+
 function send(conversations: Conversations, request: TurnStartRequest): Promise<TurnStreamEvent[]> {
   return new Promise((resolve) => {
     const events: TurnStreamEvent[] = []
@@ -88,7 +98,9 @@ describe('Conversation memory', () => {
         if (isTitleStream(input)) return answer()
         inputs.push(input)
         calls += 1
-        return calls === 1 ? remember() : answer()
+        if (calls === 1) return remember()
+        if (calls === 4) return forget()
+        return answer()
       }
     }))
     const first = new Conversations({ database, models, memories: new Memories({ directory }) })
@@ -115,23 +127,6 @@ describe('Conversation memory', () => {
     })
     const reopened = new Conversations({ database, models, memories })
     try {
-      const sameProject = reopened.createSession({
-        title: 'New chat in alpha',
-        projectId: 'alpha',
-        cwd: alpha,
-        defaultProfile: null
-      })
-      const reuse = request(sameProject.id, 'reuse')
-      reuse.userMessage.parts = [{ type: 'text', text: 'Continue with import-policy.' }]
-      expect((await send(reopened, reuse)).at(-1)?.type).toBe('finish')
-      expect(includesPreference(inputs.at(-1)!)).toBe(true)
-      const projection = JSON.stringify(inputs.at(-1)?.messages)
-      expect(projection).toContain('Check the importer contract.')
-      expect(projection).not.toContain('Full importer record stays on demand.')
-      expect(reopened.loadSession(sameProject.id).messages[0]?.parts).toEqual([
-        { type: 'text', text: 'Continue with import-policy.' }
-      ])
-
       const otherProject = reopened.createSession({
         title: 'Other project',
         projectId: 'beta',
@@ -143,9 +138,25 @@ describe('Conversation memory', () => {
       )
       expect(includesPreference(inputs.at(-1)!)).toBe(false)
 
-      await memories
-        .openContext({ projectId: 'alpha' })
-        .forget({ scope: 'project', key: 'answer-style', expectedRevision: 1 })
+      const sameProject = reopened.createSession({
+        title: 'New chat in alpha',
+        projectId: 'alpha',
+        cwd: alpha,
+        defaultProfile: null
+      })
+      const reuse = request(sameProject.id, 'reuse')
+      const correction = 'Forget answer-style and continue with import-policy.'
+      reuse.userMessage.parts = [{ type: 'text', text: correction }]
+      expect((await send(reopened, reuse)).at(-1)?.type).toBe('finish')
+      expect(includesPreference(inputs.at(-2)!)).toBe(true)
+      expect(includesPreference(inputs.at(-1)!)).toBe(false)
+      const projection = JSON.stringify(inputs.at(-1)?.messages)
+      expect(projection).toContain('Check the importer contract.')
+      expect(projection).not.toContain('Full importer record stays on demand.')
+      expect(reopened.loadSession(sameProject.id).messages[0]?.parts).toEqual([
+        { type: 'text', text: correction }
+      ])
+
       const afterDeletion = reopened.createSession({
         title: 'After deletion',
         projectId: 'alpha',
@@ -156,6 +167,20 @@ describe('Conversation memory', () => {
         'finish'
       )
       expect(includesPreference(inputs.at(-1)!)).toBe(false)
+
+      // The deletion receipt remains in replay when this key is later restored.
+      await memories.openContext({ projectId: 'alpha' }).remember({
+        scope: 'project',
+        category: 'feedback',
+        key: 'answer-style',
+        expectedRevision: 2,
+        summary: 'Prefer detailed explanations.',
+        content: 'Provide reasons behind recommendations.'
+      })
+      expect((await send(reopened, request(sameProject.id, 'restored'))).at(-1)?.type).toBe(
+        'finish'
+      )
+      expect(JSON.stringify(inputs.at(-1)?.messages)).toContain('Prefer detailed explanations.')
     } finally {
       await reopened.drain()
     }

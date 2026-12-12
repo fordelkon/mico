@@ -6,6 +6,7 @@ const ContextMeasurementSchema = z.object({
   estimatedInputTokens: z.number().int().nonnegative().finite(),
   applicationInputBudgetTokens: z.number().int().positive().optional(),
   shortenedToolResults: z.number().int().positive().optional(),
+  archivedToolInputs: z.number().int().positive().optional(),
   schemaTruncated: z.boolean().optional()
 })
 

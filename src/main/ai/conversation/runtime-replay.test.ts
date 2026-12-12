@@ -71,6 +71,82 @@ function response(
 }
 
 describe('Session runtime replay', () => {
+  it('user redirects work when a handoff is saved, then only an applied update retires its reminder until refreshed', async () => {
+    const { service } = await setup()
+    const cwd = await mkdtemp(join(tmpdir(), 'mico-handoff-'))
+    paths.push(cwd)
+    const { id: sessionId } = service.createSession({
+      title: 'Handoff',
+      defaultProfile: profile,
+      projectId: 'project',
+      cwd
+    })
+    const begin = (requestId: string, retry = false) =>
+      service.beginTurn({ sessionId, requestId, userMessage: prompt, profile, retry })
+    const answer = { role: 'assistant' as const, parts: [{ type: 'text' as const, text: 'Done.' }] }
+    const checkpoint = () => {
+      const source = service.getCompactionSource(sessionId)!
+      service.acceptContextCheckpoint({
+        sessionId,
+        sourceDigest: source.sourceDigest,
+        coverage: { throughSequence: source.throughSequence },
+        summary: 'Work in progress.'
+      })
+    }
+    const save = async (run: ReturnType<typeof begin>, goal: string) => {
+      await runModelLoop({
+        provider: scripted([
+          [
+            {
+              type: 'tool-input-available',
+              toolCallId: 'save',
+              toolName: 'RecordTaskProgress',
+              input: { goal, completed: [], next: ['Inspect file'], blockers: [] }
+            },
+            providerFinish({ reason: 'tool-calls' })
+          ],
+          response('Done.', 'final')
+        ]),
+        messages: run.replayMessages,
+        registry: createWorkspaceTools(cwd, {
+          readTaskProgress: () => service.readTaskProgress(sessionId)
+        }),
+        journal: run,
+        thinkingEffort: 'none',
+        signal: new AbortController().signal,
+        emit: () => undefined,
+        onStep: run.recordStep
+      })
+      run.complete(answer)
+      checkpoint()
+    }
+
+    await save(begin('save'), 'Edit the file')
+    const first = begin('first')
+    const correction = { sessionId, requestId: 'first', id: 'pending', text: 'Review only' }
+    first.steering.receive(correction)
+    expect(
+      service.readTaskProgress(sessionId, service.getLatestCheckpointCoverage(sessionId))?.goal
+    ).toBe('Edit the file')
+    first.fail({ code: 'provider_error', message: 'Offline' })
+    const retry = begin('retry', true)
+    expect(retry.checkpointTaskProgress?.goal).toBe('Edit the file')
+    retry.recordModelStep({ index: 1, assistant: answer })
+    retry.steering.receive({ ...correction, requestId: 'retry', id: 'applied' })
+    retry.steering.apply(['applied'])
+    retry.complete(answer)
+
+    expect(
+      service.readTaskProgress(sessionId, service.getLatestCheckpointCoverage(sessionId))
+    ).toBeNull()
+    checkpoint()
+    const revised = begin('revised')
+    expect(revised.checkpointTaskProgress).toBeNull()
+    expect(service.readTaskProgress(sessionId)?.goal).toBe('Edit the file')
+    await save(revised, 'Review only')
+    expect(begin('continue').checkpointTaskProgress?.goal).toBe('Review only')
+  })
+
   it('user retries after restart when context was accepted, then the original snapshot replays once', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'mico-context-'))
     paths.push(directory)

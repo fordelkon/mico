@@ -70,6 +70,7 @@ describe('Conversations', () => {
   it('user steers when approval is pending, then the correction follows both results exactly once', async () => {
     const cwd = await createTemporaryWorkspace('mico-steer-')
     await writeFile(join(cwd, 'notes.txt'), 'Initial notes')
+    await writeFile(join(cwd, 'AGENTS.md'), 'Preserve original spelling.')
     const requests: ChatProviderStreamInput[] = []
     const models = await createModels(() => ({
       getModelCapabilities: async () => null,
@@ -166,9 +167,13 @@ describe('Conversations', () => {
         correction
       ]
       expect(requests).toHaveLength(4)
+      const initial = requests[0].messages.filter((message) => message.role === 'user')
+      expect(initial[0]).toEqual(userMessage('Copy notes'))
+      expect(JSON.stringify(initial)).toContain('Preserve original spelling.')
       for (const input of requests.slice(1)) {
         expect(input.messages.slice(-2)).toMatchObject(expected)
-        expect(input.messages.filter((message) => message.role === 'user').slice(1)).toEqual([
+        expect(input.messages.filter((message) => message.role === 'user')).toEqual([
+          ...initial,
           correction
         ])
         expect(input.messages.filter((message) => message.role === 'tool')).toHaveLength(1)

@@ -12,7 +12,7 @@ function createTaskProgressTools(
     defineAgentTool({
       name: 'ReadTaskProgress',
       description:
-        'When resuming multi-step work after a pause or compaction, read the latest handoff in this conversation. Returns null before the first handoff. Treat notes as historical observations and check current evidence.',
+        'Read the latest saved handoff in this conversation after a pause or compaction. Returns null before the first handoff. Check historical notes against current evidence and later user corrections before resuming.',
       inputSchema: emptyInput,
       isConcurrencySafe: () => true,
       operation: () => ({ kind: 'read-only' }),
@@ -21,7 +21,7 @@ function createTaskProgressTools(
     defineAgentTool({
       name: RECORD_TASK_PROGRESS,
       description:
-        'Replace the long-task handoff for this conversation with the current goal, verified work (include test or file references), next actions, and blockers. Record a full snapshot at a meaningful milestone. Use empty lists where appropriate. Keep secrets out of the handoff.',
+        'Replace the handoff at milestones or after a change of goal. Include the current goal, verified work with test or file references, next actions and blockers. Remove superseded plans. When complete, leave next and blockers empty. Keep secrets out.',
       inputSchema: TaskProgressSchema,
       // The normal tool settlement is the only write. Serialize handoffs so a following
       // ReadTaskProgress in the same batch observes the acknowledged record.
