@@ -10,6 +10,62 @@ interface RecordEvidence {
 }
 
 describe('summary evidence batches', () => {
+  it.each([
+    { size: 400, firstBatchCalls: 0 },
+    { size: 1_000, firstBatchCalls: 1 }
+  ])(
+    'user summarizes a $size-character log when a batch fills, then the call accompanies its first result record',
+    ({ size, firstBatchCalls }) => {
+      const call = { toolCallId: 'build', toolName: 'Bash' }
+      // Distinct CJK characters expose overlaps even if two fragments have the expected total length.
+      const output = Array.from({ length: size }, (_, index) =>
+        String.fromCharCode(0x4e00 + index)
+      ).join('')
+      const plan = new SummaryInputPlan(
+        [
+          { role: 'user', parts: [{ type: 'text', text: '验'.repeat(650) }] },
+          {
+            role: 'assistant',
+            parts: [{ type: 'tool-call', ...call, argumentsJson: '{"command":"pnpm build"}' }]
+          },
+          { role: 'tool', parts: [{ type: 'tool-result', ...call, output, isError: true }] }
+        ],
+        'Summarize.'
+      )
+      const signal = new AbortController().signal
+      const batches: ChatProviderMessage[][] = []
+      let cursor = { index: 0, offset: 0 }
+      while (plan.hasRemaining(cursor)) {
+        const { request, next } = plan.next(cursor, undefined, 1_000, signal)
+        expect(
+          estimatePreparedContextTokens(request.messages).estimatedInputTokens
+        ).toBeLessThanOrEqual(1_000)
+        const source = request.messages[1].parts[0]
+        if (source.type !== 'text') throw new Error('Expected evidence.')
+        // SAFETY: The summary encoder emits one JSON record per line.
+        batches.push(
+          source.text
+            .split('\n')
+            .slice(1, -1)
+            .map((line) => JSON.parse(line) as ChatProviderMessage)
+        )
+        cursor = next
+      }
+      expect(batches).toHaveLength(2)
+      expect(batches[0].filter((record) => record.role === 'assistant')).toHaveLength(
+        firstBatchCalls
+      )
+      const firstResult = batches.find((batch) => batch.some((record) => record.role === 'tool'))
+      expect(firstResult).toContainEqual(
+        expect.objectContaining({ role: 'assistant', parts: [expect.objectContaining(call)] })
+      )
+      const records = batches.flat()
+      expect(records.filter((record) => record.role === 'assistant')).toHaveLength(1)
+      const results = records.filter((record) => record.role === 'tool')
+      expect(results.map((record) => record.parts[0].output).join('')).toBe(output)
+    }
+  )
+
   it('user compacts many short messages when a request fills, then the next batch resumes at the first uncovered message', () => {
     const history: ChatProviderMessage[] = Array.from({ length: 2_000 }, (_, index) => ({
       role: 'user',

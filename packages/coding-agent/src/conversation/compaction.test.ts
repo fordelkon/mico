@@ -156,6 +156,39 @@ describe('SessionCompactor', () => {
     expect(runtime.endCompaction).toHaveBeenCalledWith(sessionId)
   })
 
+  it('user compacts when a large provisional checkpoint precedes overflow, then smaller requests retain it and cover the remaining log', async () => {
+    const previous = '进'.repeat(7_000)
+    const output = '验'.repeat(5_000)
+    const delivered: string[] = []
+    const { compactor, runtime, stream } = setup({
+      stream: async ({ messages }) => {
+        const source = messages[1].parts[0]
+        if (source.type !== 'text') throw new Error('Expected evidence.')
+        if (!source.text.includes('<previous-checkpoint>')) return summaryStream(previous)
+        if (source.text.length > 10_500) throw new ProviderError('context_overflow')
+        delivered.push(source.text)
+        return summaryStream(previous)
+      }
+    })
+    runtime.getCompactionSource.mockReturnValue({
+      throughSequence: 4,
+      sourceDigest: 'source',
+      messages: [
+        { role: 'user', parts: [{ type: 'text', text: '史'.repeat(29_000) }] },
+        { role: 'assistant', parts: [{ type: 'text', text: output }] }
+      ]
+    })
+    runtime.acceptContextCheckpoint.mockReturnValue({ checkpointEventId: 'checkpoint' })
+
+    await expect(compactor.compact(sessionId)).resolves.toMatchObject({ status: 'accepted' })
+
+    expect(stream.mock.calls.length).toBeGreaterThan(delivered.length + 1)
+    expect(delivered.length).toBeGreaterThan(1)
+    for (const batch of delivered) expect(batch).toContain(previous)
+    expect(delivered.flatMap((batch) => batch.match(/验+/gu) ?? []).join('')).toBe(output)
+    expect(runtime.acceptContextCheckpoint).toHaveBeenCalledOnce()
+  })
+
   it.each([
     { size: 80_000, requests: 5 },
     { size: 10, requests: 1 }
@@ -198,15 +231,21 @@ describe('SessionCompactor', () => {
     )
   })
 
-  it('user changes the session model when a summary runs, then the summary is discarded', async () => {
+  it('user changes the session model when a summary runs, then no further history reaches the old model', async () => {
     const released = Promise.withResolvers<AsyncIterable<ProviderStreamPart>>()
-    const { compactor, runtime } = setup({ stream: () => released.promise })
+    const { compactor, runtime, stream } = setup({ stream: () => released.promise })
+    runtime.getCompactionSource.mockReturnValue({
+      throughSequence: 4,
+      sourceDigest: 'source',
+      messages: [{ role: 'user', parts: [{ type: 'text', text: '界'.repeat(80_000) }] }]
+    })
 
     const pending = compactor.compact(sessionId)
-    runtime.getDefaultProfile.mockReturnValue({ ...profile, thinkingEffort: 'low' })
+    runtime.getDefaultProfile.mockReturnValue({ ...profile, modelEntryId: 'other' })
     released.resolve(summaryStream())
 
     await expect(pending).resolves.toMatchObject({ status: 'failed' })
+    expect(stream).toHaveBeenCalledOnce()
     expect(runtime.recordCompactionNotice).toHaveBeenCalledWith(
       expect.objectContaining({ reason: 'profile_changed' })
     )

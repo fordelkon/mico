@@ -182,26 +182,17 @@ class SessionCompactor {
           selection.modelEntryId,
           'none'
         )
-        const summary = await this.generateSummary({ provider: selection.provider, source, signal })
+        const checkProfile = (): void =>
+          this.assertProfileUnchanged(sessionId, capturedProfile, providerProfile)
+        const summary = await this.generateSummary({
+          provider: selection.provider,
+          source,
+          signal,
+          checkProfile
+        })
         signal.throwIfAborted()
         this.assertSourceUnchanged(sessionId, latest)
-        this.assertProfileUnchanged(sessionId, capturedProfile)
-        const currentSelection = this.dependencies.modelProfile.resolveForSession(sessionId)
-        if (
-          !currentSelection.configuration ||
-          !currentSelection.modelEntryId ||
-          JSON.stringify(providerProfile) !==
-            JSON.stringify(
-              this.dependencies.modelProfile.toProfile(
-                currentSelection.configuration,
-                currentSelection.modelEntryId,
-                'none'
-              )
-            )
-        )
-          throw new CompactionProfileChanged(
-            'The provider configuration changed during summary generation. Start the summary again.'
-          )
+        checkProfile()
         signal.throwIfAborted()
         const { checkpointEventId } = this.dependencies.runtime.acceptContextCheckpoint({
           sessionId,
@@ -253,11 +244,13 @@ class SessionCompactor {
   private async generateSummary({
     provider,
     source,
-    signal
+    signal,
+    checkProfile
   }: {
     provider: ChatProvider
     source: CompactionSource
     signal: AbortSignal
+    checkProfile: () => void
   }): Promise<string> {
     const plan = new SummaryInputPlan(
       source.messages,
@@ -275,6 +268,9 @@ class SessionCompactor {
         throw new ProviderInputLimitExceeded(
           'The conversation could not be summarized within the 64-request safety limit. The history is unchanged. Start a new conversation with the relevant details.'
         )
+      // An earlier batch or overflow can yield long enough for the user to
+      // switch providers. Do not send any more evidence to the old selection.
+      if (requests > 0) checkProfile()
       const batch = plan.next(cursor, summary, budget, signal)
       const inputTokens = estimatePreparedContextTokens(batch.request.messages).estimatedInputTokens
       if (lastOverflow && inputTokens >= lastOverflow.inputTokens) throw lastOverflow.error
@@ -298,7 +294,10 @@ class SessionCompactor {
           throw error
         overflowRetries += 1
         lastOverflow = { inputTokens, error }
-        budget = Math.floor(Math.min(budget, inputTokens) / 2)
+        // Only evidence can shrink. Halving the entire request can leave less
+        // room than the checkpoint itself, even when a smaller batch would fit.
+        const fixed = plan.fixedInputTokens(summary, signal)
+        budget = fixed + Math.floor((inputTokens - fixed) / 2)
       }
     }
     if (!summary) throw new TextGenerationRejected('The model returned empty text.', 'empty')
@@ -320,12 +319,26 @@ class SessionCompactor {
 
   private assertProfileUnchanged(
     sessionId: string,
-    captured: ExecutionProfileSnapshot | null
+    captured: ExecutionProfileSnapshot | null,
+    providerProfile: ExecutionProfileSnapshot
   ): void {
     const current = this.dependencies.runtime.getDefaultProfile(sessionId)
     if (JSON.stringify(current) !== JSON.stringify(captured))
       throw new CompactionProfileChanged(
         'The session model changed while the summary was being generated. Start the summary again.'
+      )
+    const { configuration, modelEntryId } =
+      this.dependencies.modelProfile.resolveForSession(sessionId)
+    if (
+      !configuration ||
+      !modelEntryId ||
+      JSON.stringify(providerProfile) !==
+        JSON.stringify(
+          this.dependencies.modelProfile.toProfile(configuration, modelEntryId, 'none')
+        )
+    )
+      throw new CompactionProfileChanged(
+        'The provider configuration changed during summary generation. Start the summary again.'
       )
   }
 

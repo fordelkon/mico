@@ -15,6 +15,7 @@ interface Evidence {
   part: EvidencePart
   messageIndex: number
   partIndex: number
+  exchange?: { start: number; end: number }
 }
 
 interface SummaryCursor {
@@ -25,6 +26,11 @@ interface SummaryCursor {
 interface SummaryBatch {
   request: ChatProviderStreamInput
   next: SummaryCursor
+}
+
+interface CompleteRecords {
+  request: ChatProviderStreamInput
+  records: SummarySourceMessage[]
 }
 
 function content(part: EvidencePart): string {
@@ -60,28 +66,28 @@ function safeEnd(text: string, end: number): number {
 /** Probe exponentially before bisecting so thousands of short records can share one request. */
 function fitCompleteRecords(
   count: number,
-  prepare: (count: number) => ChatProviderStreamInput | undefined
-): { count: number; request: ChatProviderStreamInput } | undefined {
+  prepare: (count: number) => CompleteRecords | undefined
+): CompleteRecords | undefined {
   let fit = 0
   let probe = 1
-  let request: ChatProviderStreamInput | undefined
+  let best: CompleteRecords | undefined
   while (probe <= count) {
     const candidate = prepare(probe)
     if (!candidate) break
-    request = candidate
+    best = candidate
     fit = probe
-    if (fit === count) return { count: fit, request }
+    if (fit === count) return best
     probe = Math.min(count, probe * 2)
   }
   while (probe - fit > 1) {
     const middle = Math.floor((fit + probe) / 2)
     const candidate = prepare(middle)
     if (candidate) {
-      request = candidate
+      best = candidate
       fit = middle
     } else probe = middle
   }
-  return request && { count: fit, request }
+  return best
 }
 
 /** Plans consecutive evidence without consuming it until its summary succeeds. */
@@ -93,15 +99,25 @@ class SummaryInputPlan {
     private readonly instructions: string
   ) {
     let bytes = 0
+    let exchange: Evidence['exchange']
     for (const [messageIndex, message] of history.entries()) {
+      if (message.role !== 'tool') exchange = undefined
       for (const [partIndex, part] of message.parts.entries()) {
         if (part.type === 'reasoning') continue
-        const record = { role: message.role, part, messageIndex, partIndex }
+        const record: Evidence = { role: message.role, part, messageIndex, partIndex }
         bytes += Buffer.byteLength(JSON.stringify(record).replaceAll('<', '\\u003c'))
         if (bytes > MAX_SUMMARY_SOURCE_BYTES)
           throw new ProviderInputLimitExceeded(
             'The conversation summary source exceeds the 8 MiB application safety limit. The history is unchanged. Start a new conversation with the relevant details.'
           )
+        // One assistant response can request multiple calls. Keep the whole
+        // exchange together where possible, independent of result order.
+        if (part.type === 'tool-call' && !exchange)
+          exchange = { start: this.evidence.length, end: this.evidence.length }
+        if (exchange) {
+          exchange.end++
+          record.exchange = exchange
+        }
         this.evidence.push(record)
       }
     }
@@ -109,6 +125,17 @@ class SummaryInputPlan {
 
   hasRemaining(cursor: SummaryCursor): boolean {
     return cursor.index < this.evidence.length
+  }
+
+  fixedInputTokens(previousSummary: string | undefined, signal: AbortSignal): number {
+    const request = prepareTextInput({
+      purpose: 'summary',
+      instructions: this.instructions,
+      history: [],
+      previousSummary,
+      signal
+    })
+    return estimatePreparedContextTokens(request.messages).estimatedInputTokens
   }
 
   next(
@@ -143,10 +170,10 @@ class SummaryInputPlan {
     // Even plain ASCII needs at least one estimated token per four UTF-16 units.
     // This upper bound avoids encoding a multi-megabyte suffix merely to reject it.
     const maxChars = inputBudgetTokens * 4
-    const full = fitCompleteRecords(this.evidence.length - cursor.index, (count) => {
+    const prepareRange = (start: number, stop: number): CompleteRecords | undefined => {
       const records: SummarySourceMessage[] = []
       let chars = 0
-      for (let index = cursor.index; index < cursor.index + count; index++) {
+      for (let index = start; index < stop; index++) {
         const evidence = this.evidence[index]
         const offset = index === cursor.index ? cursor.offset : 0
         const end = content(evidence.part).length
@@ -154,37 +181,55 @@ class SummaryInputPlan {
         if (chars > maxChars) return undefined
         records.push(fragment(evidence, offset, end))
       }
-      return prepare(records)
-    })
-    if (full)
-      return { request: full.request, next: { index: cursor.index + full.count, offset: 0 } }
+      const request = prepare(records)
+      return request && { request, records }
+    }
+    const full = fitCompleteRecords(this.evidence.length - cursor.index, (count) =>
+      prepareRange(cursor.index, cursor.index + count)
+    )
+    const prefix = full?.records ?? []
+    const index = cursor.index + prefix.length
+    const evidence = this.evidence[index]
+    const exchange = evidence?.exchange
+    if (full) {
+      if (!exchange || exchange.start >= index || exchange.start < cursor.index)
+        return { request: full.request, next: { index, offset: 0 } }
+      // Avoid asking a provisional summary to carry the only copy of a call
+      // until the result arrives. Defer a whole exchange if it can fit alone.
+      if (exchange.start > cursor.index && prepareRange(exchange.start, exchange.end)) {
+        const request = prepare(prefix.slice(0, exchange.start - cursor.index))
+        if (request) return { request, next: { index: exchange.start, offset: 0 } }
+      }
+    }
 
-    // Split just the first oversized record, retaining call identity, outcome and offsets.
-    const evidence = this.evidence[cursor.index]
+    // If the exchange itself is oversized, use any remaining space to
+    // include the beginning of its first uncovered record alongside the calls.
+    const offset = index === cursor.index ? cursor.offset : 0
     const text = content(evidence.part)
-    let low = cursor.offset + 1
-    let high = Math.min(text.length - 1, cursor.offset + maxChars)
-    let end = cursor.offset
+    let low = offset + 1
+    let high = Math.min(text.length - 1, offset + maxChars)
+    let end = offset
     let request: ChatProviderStreamInput | undefined
     while (low <= high) {
       const middle = Math.floor((low + high) / 2)
       const candidateEnd = safeEnd(text, middle)
       const candidate =
-        candidateEnd > cursor.offset
-          ? prepare([fragment(evidence, cursor.offset, candidateEnd)])
+        candidateEnd > offset
+          ? prepare([...prefix, fragment(evidence, offset, candidateEnd)])
           : undefined
       if (candidate) {
         request = candidate
         end = candidateEnd
         low = middle + 1
-      } else if (candidateEnd === cursor.offset) low = middle + 1
+      } else if (candidateEnd === offset) low = middle + 1
       else high = middle - 1
     }
+    if (!request && full) return { request: full.request, next: { index, offset: 0 } }
     if (!request)
       throw new ProviderInputLimitExceeded(
         'The summary instructions, accumulated checkpoint, or evidence metadata leave no room for more evidence within the input budget. The history is unchanged. Shorten the conversation or use a model with more context.'
       )
-    return { request, next: { index: cursor.index, offset: end } }
+    return { request, next: { index, offset: end } }
   }
 }
 
