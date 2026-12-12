@@ -18,12 +18,13 @@ Mico is an early-stage, open-source project built with Electron, React, and Type
 
 - **Keep conversations with their projects.** Switch workspaces, revisit saved conversations, and search your history.
 - **Follow a response as it arrives.** Read streaming Markdown and highlighted code, expand reasoning when the provider supplies it, or stop an answer and continue the conversation.
+- **Queue follow-ups while Mico works.** Type a plain-text message and press Ctrl+Enter (Cmd+Enter on macOS) or choose **Queue message**. Edit, remove, or pause pending messages above the composer. They run in order after a successful reply. After a stop, failure, or restart, choose **Resume queue** to continue.
 - **Inspect the work behind the answer.** Browse file reads, edits, search results, and shell output in expandable tool details.
 - **Choose your models.** Connect Ollama, LM Studio, or endpoints using OpenAI Responses, Chat Completions, and Anthropic Messages. Adjust reasoning effort where supported.
 - **Bring project context and skills.** Use project instructions and invoke discovered skills with `$`. Use `/` for conversation commands, including manual context compaction.
-- **Continue longer conversations.** Mico can summarize completed history before accepting a new turn above its application input budget.
+- **Continue longer conversations.** Mico can summarize completed history and shorten large tool results for later model requests. Hover over or focus the input estimate to check budget use and how many results were shortened.
 - **Reuse saved knowledge.** Ask Mico to remember, find, or forget user and project knowledge. Memory writes require approval. New turns can recall preferences and topic summaries relevant to your request.
-- **Split up project research.** The agent can delegate independent questions to read-only workers, chain file searches and reads, and record a handoff for later turns in the same conversation.
+- **Split up project research.** Follow read-only workers as they finish, inspect individual reports and failures, and expand a saved handoff to see completed work, next steps, and blockers.
 - **Make the workspace comfortable.** Choose light, dark, or system appearance, theme presets, and code highlighting themes. Resize the sidebar and navigate with keyboard shortcuts.
 
 ## See what changed
@@ -34,7 +35,7 @@ Tool calls stay alongside the conversation. Open a file diff to review an edit, 
 
 ## Review actions before they run
 
-When the selected permission mode requires approval, Mico shows the requested operation and lets you allow or deny it. The conversation keeps the tool's outcome available for inspection.
+When the selected permission mode requires approval, Mico shows the requested operation and lets you allow or deny it. A shield in the sidebar identifies conversations and collapsed projects with pending approvals. If you deny an operation, Mico suppresses further prompts for that exact tool and input during the same attempt. You can review the outcome in the conversation.
 
 <details>
 <summary>Preview a command approval</summary>
@@ -85,6 +86,7 @@ For packaging, use `pnpm build:mac`, `pnpm build:win`, or `pnpm build:linux` on 
 The Electron host owns storage, approvals, and event delivery. [`@mico/coding-agent`](packages/coding-agent/README.md) orchestrates coding sessions, tools, skills, and context compaction. It runs the model loop from [`@mico/agent-core`](packages/agent-core/README.md) against [`@mico/ai-providers`](packages/ai-providers/README.md). The renderer uses shared components from [`@mico/ui`](packages/ui/README.md).
 
 - [Design and ownership](docs/design.md)
+- [Harness evaluation and open capabilities](docs/harness-evaluation.md)
 - [Development and verification](docs/agent-guide.md)
 - [Electron testing and isolation](tests/e2e/README.md)
 - [Contribution instructions for AI agents](AGENTS.md) and [optional context loading](docs/agent-context-loading.md)
