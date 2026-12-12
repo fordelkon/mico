@@ -8,53 +8,72 @@ const commonWords = new Set(
   )
 )
 
-function terms(text: string): Set<string> {
+function terms(text: string, query?: ReadonlySet<string>): Set<string> {
   const words = new Set<string>()
-  const normalized = text.normalize('NFKC').toLowerCase()
-  for (const { segment, isWordLike } of segmenter.segment(normalized)) {
-    if (isWordLike && segment.length > 1 && !commonWords.has(segment)) words.add(segment)
+  const normalized = text
+    .normalize('NFKC')
+    .replace(/([a-z0-9])([A-Z])/gu, '$1 $2')
+    .toLowerCase()
+  const eligible = (word: string) => !commonWords.has(word) && (!query || query.has(word))
+  // Match ordinary language to technical identifiers such as cache_policy or cachePolicy.
+  const prose = normalized.replace(/[._\p{Script=Han}]+/gu, ' ')
+  for (const { segment, isWordLike } of segmenter.segment(prose)) {
+    if (isWordLike && segment.length > 1 && eligible(segment)) words.add(segment)
   }
-  // ICU can split technical terms such as 缓存 into single characters.
-  for (const [, pair] of normalized.matchAll(/(?=(\p{Script=Han}{2}))/gu)) {
-    if (!commonWords.has(pair)) words.add(pair)
+  // Index all query pairs, but count only independent hits in each summary.
+  // Otherwise the overlap in 数据库 alone qualifies both backups and migrations.
+  let end = 0
+  for (const match of normalized.matchAll(/(?=(\p{Script=Han}{2}))/gu)) {
+    const pair = match[1]
+    if (match.index < end || words.has(pair) || !eligible(pair)) continue
+    words.add(pair)
+    if (query) end = match.index + pair.length
   }
   return words
 }
 
 /** A named topic gets first claim on space, followed by preferences and other relevant topics. */
 function recallSummaries(records: MemoryRecord[], requestText: string): string {
-  const query = requestText.slice(0, 4096).normalize('NFKC').toLowerCase()
+  // Long pastes often precede the actual question. Keep both ends in the same budget.
+  const query =
+    requestText.length <= 4096
+      ? requestText
+      : requestText.slice(0, 2048) + '\n' + requestText.slice(-2047)
   const queryTerms = terms(query)
   const mentionedKeys = new Set(
-    query.match(/[a-z0-9][a-z0-9._-]*/gu)?.map((key) => key.replace(/\.+$/u, ''))
+    query
+      .normalize('NFKC')
+      .toLowerCase()
+      .match(/[a-z0-9][a-z0-9._-]*/gu)
+      ?.map((key) => key.replace(/\.+$/u, ''))
   )
   const preferences: MemoryRecord[] = []
   const related: { record: MemoryRecord; matches: number; exactKey: boolean }[] = []
+  // Resolve project overrides before scoring. A shared record cannot displace
+  // the project version by matching more words or by using another category.
+  const seen = new Set<string>()
   for (const record of records) {
+    if (seen.has(record.key)) continue
+    seen.add(record.key)
     if (record.category === 'user' || record.category === 'feedback') {
       preferences.push(record)
       continue
     }
     const exactKey = mentionedKeys.has(record.key)
     if (!queryTerms.size && !exactKey) continue
-    const matches = [...terms(record.key + ' ' + record.summary)].filter((word) =>
-      queryTerms.has(word)
-    )
-    if (exactKey || matches.length >= 2) related.push({ record, matches: matches.length, exactKey })
+    const matches = terms(record.key + ' ' + record.summary, queryTerms).size
+    if (exactKey || matches >= 2) related.push({ record, matches, exactKey })
   }
   related.sort(
     (left, right) => Number(right.exactKey) - Number(left.exactKey) || right.matches - left.matches
   )
-  const seen = new Set<string>()
   const lines: string[] = []
   let bytes = 0
   function append(record: MemoryRecord): boolean {
-    if (seen.has(record.key)) return false
     const { content: _content, ...summary } = record
     const line = JSON.stringify(summary)
     const nextBytes = Buffer.byteLength(line) + (lines.length ? 1 : 0)
     if (bytes + nextBytes > MAX_MEMORY_PREFERENCES_BYTES) return false
-    seen.add(record.key)
     lines.push(line)
     bytes += nextBytes
     return true
@@ -65,9 +84,9 @@ function recallSummaries(records: MemoryRecord[], requestText: string): string {
     if (append(record)) topics++
   }
   for (const record of preferences) append(record)
-  for (const { record } of related) {
+  for (const { record, exactKey } of related) {
     if (topics === 3) break
-    if (append(record)) topics++
+    if (!exactKey && append(record)) topics++
   }
   return lines.join('\n')
 }

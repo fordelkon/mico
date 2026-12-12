@@ -97,25 +97,31 @@ class Memories {
     select: (scope: MemoryScope) => BoundScope
   ): Promise<MemorySearchResult> {
     const { query, scope, limit = 10 } = MemorySearchInputSchema.parse(input)
-    const terms = query.toLocaleLowerCase('en').split(/\s+/u)
+    const key = query.normalize('NFKC').trim().toLowerCase()
+    const terms = key.split(/\s+/u)
     const matches = (await this.#records(scope ? [select(scope)] : scopes)).filter((record) => {
-      const text = `${record.key}\n${record.summary}\n${record.content}`.toLocaleLowerCase('en')
+      const text = `${record.key}\n${record.summary}\n${record.content}`
+        .normalize('NFKC')
+        .toLowerCase()
       return terms.every((term) => text.includes(term))
     })
     const result: MemorySearchResult = { records: [], truncated: false }
     // An exact key must survive a narrow limit even if a newer record mentions it.
-    const key = query.toLowerCase()
     matches.sort((a, b) => Number(b.key === key) - Number(a.key === key))
+    // Reserve the longer 'false' flag. An untruncated response must fit too.
+    let bytes = Buffer.byteLength(JSON.stringify(result))
     for (const record of matches) {
-      const candidate = { records: [...result.records, record], truncated: true }
-      if (
-        result.records.length >= limit ||
-        Buffer.byteLength(JSON.stringify(candidate), 'utf8') > MAX_MEMORY_SEARCH_BYTES
-      ) {
+      if (result.records.length >= limit) {
+        result.truncated = true
+        break
+      }
+      const size = Buffer.byteLength(JSON.stringify(record)) + (result.records.length ? 1 : 0)
+      if (bytes + size > MAX_MEMORY_SEARCH_BYTES) {
         result.truncated = true
         continue
       }
       result.records.push(record)
+      bytes += size
     }
     return result
   }
@@ -149,12 +155,12 @@ class Memories {
       // Check inside the shared queue: an earlier write may have changed this key.
       signal?.throwIfAborted()
       const existing = current.records.find(({ key }) => key === input.key)
-      if (!existing && current.records.length >= MAX_MEMORY_RECORDS)
+      if (!existing && !deleted && current.records.length >= MAX_MEMORY_RECORDS)
         throw new Error(
           'This memory scope has reached its 200-key limit, including deleted keys. Update an existing key instead.'
         )
       const revision = existing?.revision ?? 0
-      if ((input.expectedRevision ?? 0) !== revision) {
+      if ((input.expectedRevision ?? 0) !== revision || (deleted && existing?.deleted)) {
         if (existing?.deleted)
           throw new Error(
             `Memory "${input.key}" was deleted (current revision ${revision}). Only recreate it when explicitly requested by the user, using expectedRevision ${revision}.`
@@ -163,6 +169,10 @@ class Memories {
           `Memory "${input.key}" changed (current revision ${revision}). Search again and retry with its revision.`
         )
       }
+      if (deleted && !existing)
+        throw new Error(
+          `Memory "${input.key}" was not found in ${scope.scope} memory. Check the key and scope with SearchMemory.`
+        )
       if (revision === Number.MAX_SAFE_INTEGER)
         throw new Error('This memory reached its revision limit. Use a new memory key.')
       const metadata = { key: input.key, revision: revision + 1, updatedAt: Date.now() }

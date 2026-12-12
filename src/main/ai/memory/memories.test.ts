@@ -147,6 +147,69 @@ describe('Memories', () => {
     expect((await readdir(directory)).every((name) => !name.includes('project-b'))).toBe(true)
   })
 
+  it('user names a topic when both scopes match, then project guidance takes precedence', async () => {
+    const { context } = await createOwner()
+    const topic = { ...preference, key: 'deploy', category: 'reference' as const }
+    await context.remember({ ...topic, summary: 'Production release checklist.' })
+    await context.remember({ ...topic, scope: 'project', summary: 'Use staging first.' })
+
+    const index = await context.preferences('Check the production release checklist for deploy.')
+    expect(index).toContain('Use staging first.')
+    expect(index).not.toContain('Production release checklist.')
+    expect((await context.search({ query: 'deploy' })).records.map(({ scope }) => scope)).toEqual([
+      'project',
+      'user'
+    ])
+  })
+
+  it('user requests a migration when several topics mention the database, then unrelated notes stay private', async () => {
+    const { context } = await createOwner()
+    const topic = { ...preference, category: 'project' as const }
+    await context.remember({ ...topic, key: 'backup', summary: '数据库备份策略' })
+    await context.remember({ ...topic, key: 'upgrade', summary: '数据库迁移步骤' })
+
+    const index = await context.preferences('如何执行数据库迁移？')
+    expect(index).toContain('数据库迁移步骤')
+    expect(index).not.toContain('数据库备份策略')
+  })
+
+  it('user names an identifier after a long paste when asking for guidance, then its topic is recalled', async () => {
+    const { context } = await createOwner()
+    await context.remember({
+      ...preference,
+      key: 'cache_invalidation',
+      category: 'reference',
+      summary: 'Check TTL before flushing.'
+    })
+    const index = await context.preferences('log '.repeat(1200) + '\nReview cache invalidation.')
+    expect(index).toContain('Check TTL before flushing.')
+  })
+
+  it('user searches with full-width text when results are limited, then the named record comes first', async () => {
+    const { context } = await createOwner()
+    await context.remember({ ...preference, key: 'cache-policy' })
+    await context.remember({ ...preference, scope: 'project', content: 'Read cache-policy too.' })
+    expect(await context.search({ query: 'ＣＡＣＨＥ－ＰＯＬＩＣＹ', limit: 1 })).toMatchObject({
+      records: [{ key: 'cache-policy' }],
+      truncated: true
+    })
+  })
+
+  it('user forgets an unknown key when no record exists, then a later save can create it', async () => {
+    const { context } = await createOwner()
+    await expect(
+      context.forget({ scope: 'user', key: preference.key, expectedRevision: 0 })
+    ).rejects.toThrow(/not found/)
+    await expect(context.remember(preference)).resolves.toMatchObject({ revision: 1 })
+    await context.forget({ scope: 'user', key: preference.key, expectedRevision: 1 })
+    await expect(
+      context.forget({ scope: 'user', key: preference.key, expectedRevision: 2 })
+    ).rejects.toThrow(/was deleted/)
+    await expect(context.remember({ ...preference, expectedRevision: 2 })).resolves.toMatchObject({
+      revision: 3
+    })
+  })
+
   it('user saves from concurrent sessions when storage is cold, then all distinct keys survive restart', async () => {
     const { owner, directory } = await createOwner()
     const first = owner.openContext({ projectId: 'project-a' })
@@ -287,5 +350,30 @@ describe('Memories', () => {
     expect(
       await context.remember({ ...preference, key: 'deleted-0', expectedRevision: 2 })
     ).toMatchObject({ revision: 3 })
+  })
+
+  it('user searches when all matches exceed the response budget by one byte, then only complete records fit', async () => {
+    const { context, directory } = await createOwner()
+    const records = Array.from({ length: 4 }, (_, index) => ({
+      ...preference,
+      key: `topic-${index}`,
+      revision: 1,
+      updatedAt: 0,
+      content: index === 3 ? '' : 'x'.repeat(4096)
+    }))
+    const fullSize = Buffer.byteLength(JSON.stringify({ records, truncated: false }))
+    records[3].content = 'x'.repeat(MAX_MEMORY_SEARCH_BYTES - fullSize + 1)
+    await writeFile(
+      join(directory, 'user.json'),
+      JSON.stringify({
+        version: 1,
+        records: records.map(({ scope: _scope, ...record }) => ({ ...record, deleted: false }))
+      })
+    )
+
+    const result = await context.search({ query: 'topic' })
+    expect(result.records).toHaveLength(3)
+    expect(result.truncated).toBe(true)
+    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(MAX_MEMORY_SEARCH_BYTES)
   })
 })
