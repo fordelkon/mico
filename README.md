@@ -29,6 +29,16 @@ Mico is an early-stage, open-source project built with Electron, React, and Type
 - **Split up project research.** Follow read-only workers, expand their reports and inspect failures. Open a read sequence to see how one step supplies the next. When the agent saves progress, open **Handoff** beside the project name to review blockers, copy next steps and check completed work.
 - **Make the workspace comfortable.** Choose light, dark, or system appearance, theme presets, and code highlighting themes. Resize the sidebar and navigate with keyboard shortcuts.
 
+## How the coding agent works
+
+Follow a CI investigation from the first message through tool approval, context compaction and recovery. The guide explains when a correction reaches the model and how the agent can inspect an earlier tool result without rerunning the command.
+
+| Guide | English | 简体中文 |
+| --- | --- | --- |
+| Execution and recovery | [Coding agent harness](docs/agent-harness.md) | [编程代理如何执行与恢复任务](docs/agent-harness.zh-CN.md) |
+| Evidence and limits | [Harness evaluation](docs/harness-evaluation.md) | [评测方法与能力边界](docs/harness-evaluation.zh-CN.md) |
+| Host integration | [Coding agent package](packages/coding-agent/README.md) | [宿主接入指南](packages/coding-agent/README.zh-CN.md) |
+
 ## See what changed
 
 Tool calls stay alongside the conversation. Open a file diff to review an edit, or inspect the command and its output without leaving the app. During streaming, expanding a read or a reasoning step preserves that view as more steps arrive.
@@ -88,7 +98,7 @@ For packaging, use `pnpm build:mac`, `pnpm build:win`, or `pnpm build:linux` on 
 The Electron host owns storage, approvals, and event delivery. [`@mico/coding-agent`](packages/coding-agent/README.md) orchestrates coding sessions, tools, skills, and context compaction. It runs the model loop from [`@mico/agent-core`](packages/agent-core/README.md) against [`@mico/ai-providers`](packages/ai-providers/README.md). The renderer uses shared components from [`@mico/ui`](packages/ui/README.md).
 
 - [Design and ownership](docs/design.md)
-- [Harness evaluation and open capabilities](docs/harness-evaluation.md)
+- [Coding agent guides](#how-the-coding-agent-works)
 - [Development and verification](docs/agent-guide.md)
 - [Electron testing and isolation](tests/e2e/README.md)
 - [Contribution instructions for AI agents](AGENTS.md) and [optional context loading](docs/agent-context-loading.md)
