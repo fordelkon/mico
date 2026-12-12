@@ -29,6 +29,8 @@ For tool-enabled requests, supply tool definitions in `prepareStep` and a `ToolE
 
 If the same batch of calls fails completely three times in a row, the loop asks the model to change its approach. After five failures it requests a summary and disables tools for the rest of the response. The second argument of `prepareStep(history, toolsAllowed)` tells the host when to omit tool definitions from the request and its input estimate. Calls that ignore the restriction receive error results without execution, and the loop stops with `ToolLoopError`.
 
+Use `getSteering` to supply pending user text at a settled step boundary. Return `undefined` when no correction is waiting. A batch can extend a text-only reply by another step. Its synchronous `apply()` runs once after request preparation and before dispatch. Transport retries reuse the same request.
+
 The comparison uses tool names and arguments in call order, ignoring call IDs and object key order. Malformed arguments are grouped by tool name. A different batch starts a new count, and any successful result clears the count.
 
 For a bounded title or summary, `TextGeneration.generate` returns plain text and rejects tool calls, incomplete streams, and output beyond the caller's character limit. The owner can cancel outstanding requests with `dispose()` and await their settlement with `drain()`. See the [public exports](src/index.ts) and [provider guide](../ai-providers/README.md).

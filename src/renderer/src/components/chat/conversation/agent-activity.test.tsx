@@ -87,6 +87,159 @@ describe('ThinkingTrace', () => {
 })
 
 describe('ToolTrace', () => {
+  it('user inspects a saved MCP result when output contains markup, then arguments and plain text remain distinct', () => {
+    const content = JSON.stringify({
+      serverName: 'Build service',
+      text: '<a href="https://example.org">Download</a>',
+      isTruncated: true
+    })
+    render(
+      <ToolTrace
+        part={{
+          type: 'dynamic-tool',
+          state: 'output-available',
+          toolName: 'CallMcpTool',
+          toolCallId: 'build',
+          input: {
+            serverId: '34710ed7-1966-47ad-9c03-7971e2c26817',
+            tool: 'lookup',
+            arguments: { build: 31 },
+            __micoPresentation: { type: 'read', content, isTruncated: false }
+          },
+          output: 'MCP tool completed.'
+        }}
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: /MCP tool lookup.*Build service/ }))
+    const details = screen.getByRole('region', { name: 'MCP tool result' })
+    expect(details).toHaveTextContent('"build": 31')
+    expect(details).toHaveTextContent('<a href="https://example.org">Download</a>')
+    expect(details).toHaveTextContent('Result truncated')
+    expect(within(details).queryByRole('link')).toBeNull()
+  })
+
+  it('user reviews an MCP catalog page when more matches exist, then it shows the tools and expandable schemas', () => {
+    render(
+      <ToolTrace
+        part={{
+          type: 'dynamic-tool',
+          state: 'output-available',
+          toolName: 'SearchMcpTools',
+          toolCallId: 'catalog',
+          input: { query: 'build' },
+          output: JSON.stringify({
+            tools: [
+              {
+                serverId: '34710ed7-1966-47ad-9c03-7971e2c26817',
+                serverName: 'Build service',
+                name: 'lookup',
+                description: 'Find a build.',
+                inputSchema: { required: ['buildNumber'] }
+              }
+            ],
+            nextOffset: 1
+          })
+        }}
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Search MCP tools.*more available/i }))
+    const catalog = screen.getByRole('region', { name: 'MCP tool catalog' })
+    expect(catalog).toHaveTextContent('Build service')
+    expect(catalog).toHaveTextContent('Find a build.')
+    fireEvent.click(within(catalog).getByText('Input schema'))
+    expect(within(catalog).getByText(/buildNumber/)).toBeVisible()
+  })
+
+  it('user stops parallel research when one worker is done, then open tasks show the last known outcomes', () => {
+    const part = {
+      type: 'dynamic-tool' as const,
+      state: 'input-available' as const,
+      toolName: 'DelegateResearch',
+      toolCallId: 'stopped',
+      input: { tasks: ['Find routes', 'Review tests'] },
+      liveOutput: {
+        stderr: '',
+        stdout: '',
+        preview: 'Started research task 1.\nStarted research task 2.\nCompleted research task 1.\n'
+      }
+    }
+    const { rerender } = render(<ToolTrace part={part} />)
+    fireEvent.click(screen.getByRole('button', { name: /Parallel research/ }))
+    const details = screen.getByRole('region', { name: 'Research tasks' })
+    details.focus()
+    rerender(<ToolTrace part={part} isActive={false} />)
+    expect(details).toHaveFocus()
+    const tasks = within(details).getAllByRole('listitem')
+    expect(tasks[0]).toHaveTextContent('Completed')
+    expect(tasks[1]).toHaveTextContent('Interrupted')
+    expect(details).not.toHaveTextContent(/Running|Queued/)
+  })
+
+  it('user expands a long report when another task fails, then the report stays open across updates', () => {
+    const part = {
+      type: 'dynamic-tool' as const,
+      state: 'output-available' as const,
+      toolName: 'DelegateResearch',
+      toolCallId: 'reports',
+      input: {},
+      output: JSON.stringify([
+        { task: 'Find routes', status: 'completed', report: 'a'.repeat(3000) + 'end of report' },
+        { task: 'Check tests', status: 'failed', error: 'No findings.' }
+      ])
+    }
+    const { rerender } = render(<ToolTrace part={part} />)
+    const research = screen.getByRole('button', { name: /Parallel research/ })
+    fireEvent.click(research)
+    expect(screen.queryByText(/end of report/)).not.toBeInTheDocument()
+    expect(screen.getByText('No findings.')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Show full report for task 1' }))
+    fireEvent.click(research)
+    rerender(<ToolTrace part={part} isActive={false} />)
+    fireEvent.click(research)
+    expect(screen.getByText(/end of report/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Show less for task 1' })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    )
+  })
+
+  it('user inspects a read sequence when its second step fails, then the error and dependency stay visible', () => {
+    const part = {
+      type: 'dynamic-tool' as const,
+      toolName: 'RunToolProgram',
+      toolCallId: 'read-chain',
+      input: {
+        steps: [
+          { tool: 'Glob', input: { pattern: '*.txt' }, select: { skip: 1, take: 1 } },
+          { tool: 'Read', input: { file_path: { from_step: 1 } } }
+        ]
+      }
+    }
+    const { rerender } = render(
+      <ToolTrace
+        part={{
+          ...part,
+          state: 'input-available',
+          liveOutput: { stderr: '', stdout: '', preview: 'Started step 2.\n' }
+        }}
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Read sequence Step 2 of 2/ }))
+    const sequence = screen.getByRole('region', { name: 'Read sequence' })
+    expect(sequence).toHaveTextContent('From step 1')
+    rerender(
+      <ToolTrace
+        part={{ ...part, state: 'output-error', errorText: 'Step 2 (Read) failed. Missing file.' }}
+      />
+    )
+    expect(sequence).toHaveTextContent('Missing file.')
+    expect(sequence).not.toHaveTextContent('Final result')
+    expect(screen.getByRole('button', { name: /Read sequence Failed/ })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    )
+  })
+
   it('user follows parallel research when a worker fails, then the other report stays open', () => {
     const part = {
       type: 'dynamic-tool' as const,

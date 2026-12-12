@@ -3,6 +3,7 @@ import { ToolPermissionDataSchema } from '@mico/coding-agent/contracts'
 import type {
   ContextMeasurement,
   PermissionMode,
+  SteeringReceipt,
   ChatUserMessage,
   ThinkingSelection,
   TurnStartRequest
@@ -49,6 +50,8 @@ type ElectronChatTransportOptions = {
   onStatusChange?: (status: TurnTransportStatus) => void
   onApprovalChange?: (pending: boolean) => void
   onCancelled?: () => void
+  onRequestChange?: (requestId: string | undefined) => void
+  onSteering?: (receipt: SteeringReceipt) => void
   onContextMeasurement?: (measurement: ContextMeasurement) => void
 }
 
@@ -66,6 +69,8 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
   readonly #onStatusChange?: ElectronChatTransportOptions['onStatusChange']
   readonly #onApprovalChange?: ElectronChatTransportOptions['onApprovalChange']
   readonly #onCancelled?: () => void
+  readonly #onRequestChange?: ElectronChatTransportOptions['onRequestChange']
+  readonly #onSteering?: ElectronChatTransportOptions['onSteering']
   readonly #onContextMeasurement?: ElectronChatTransportOptions['onContextMeasurement']
 
   constructor(
@@ -78,6 +83,8 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
       onStatusChange,
       onApprovalChange,
       onCancelled,
+      onRequestChange,
+      onSteering,
       onContextMeasurement
     }: ElectronChatTransportOptions
   ) {
@@ -89,6 +96,8 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
     this.#onStatusChange = onStatusChange
     this.#onApprovalChange = onApprovalChange
     this.#onCancelled = onCancelled
+    this.#onRequestChange = onRequestChange
+    this.#onSteering = onSteering
     this.#onContextMeasurement = onContextMeasurement
   }
 
@@ -174,7 +183,19 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
         const unsubscribe = this.#api.onTurnEvent((event) => {
           if (!active || event.requestId !== requestId) return
 
+          if (event.type === 'steering') {
+            if (
+              event.receipt.requestId !== requestId ||
+              event.receipt.sessionId !== this.#sessionId
+            )
+              return
+            if (event.receipt.status === 'applied')
+              enqueueChunk({ type: 'data-steering', id: event.receipt.id, data: event.receipt })
+            this.#onSteering?.(event.receipt)
+            return
+          }
           if (event.type === 'context-measurement') {
+            this.#onRequestChange?.(requestId)
             this.#onContextMeasurement?.(event.measurement)
             return
           }
@@ -235,6 +256,7 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
           if (!active) return
 
           active = false
+          this.#onRequestChange?.(undefined)
           if (pendingApprovals.size) this.#onApprovalChange?.(false)
           clearPendingTextDelta()
           options.abortSignal?.removeEventListener('abort', abort)

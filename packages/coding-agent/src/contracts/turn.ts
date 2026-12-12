@@ -4,7 +4,12 @@ import { type ContextMeasurement, ContextMeasurementSchema } from './context-mea
 import { PermissionModeSchema } from './permissions'
 
 import { ChatUserMessageSchema, ThinkingSelectionSchema } from './chat'
-import { SessionIdSchema } from './session'
+import {
+  SessionIdSchema,
+  TurnRequestIdSchema,
+  SteeringReceiptSchema,
+  type SteeringReceipt
+} from './session'
 
 type TurnTerminalEvent =
   | { type: 'cancelled'; requestId: string }
@@ -19,6 +24,7 @@ type ToolOutputDeltaData = {
 }
 type TurnStreamEvent =
   | { type: 'chunk'; requestId: string; chunk: UIMessageChunk }
+  | { type: 'steering'; requestId: string; receipt: SteeringReceipt }
   | { type: 'context-measurement'; requestId: string; measurement: ContextMeasurement }
   | {
       type: 'retry'
@@ -29,7 +35,6 @@ type TurnStreamEvent =
     }
   | TurnTerminalEvent
 
-const TurnRequestIdSchema = z.string().trim().min(1)
 const TurnStartRequestSchema = z.object({
   requestId: TurnRequestIdSchema,
   sessionId: SessionIdSchema,
@@ -40,6 +45,11 @@ const TurnStartRequestSchema = z.object({
   retryRunId: z.string().trim().min(1).optional()
 })
 const TurnStreamEventSchema: z.ZodType<TurnStreamEvent> = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('steering'),
+    requestId: TurnRequestIdSchema,
+    receipt: SteeringReceiptSchema
+  }),
   z.object({
     type: z.literal('chunk'),
     requestId: TurnRequestIdSchema,
@@ -70,7 +80,6 @@ type TurnStartRequest = z.infer<typeof TurnStartRequestSchema>
 
 export {
   type ToolOutputDeltaData,
-  TurnRequestIdSchema,
   type TurnStartRequest,
   TurnStartRequestSchema,
   type TurnStreamEvent,

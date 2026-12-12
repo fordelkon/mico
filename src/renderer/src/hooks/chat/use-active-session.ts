@@ -267,7 +267,8 @@ function useActiveSession(options: { sessions: ChatSessionsStore }): Omit<
             },
             project,
             persisted.recovery,
-            persisted.followUps
+            persisted.followUps,
+            persisted.steering
           )
           setPermissionModeState(instance.requestConfig.permissionMode)
           thinkingEffortRef.current = instance.requestConfig.thinkingEffort ?? 'default'

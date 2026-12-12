@@ -5,14 +5,20 @@ import {
   ChatDocumentPartSchema,
   type ChatMessage,
   ChatMessageRoleSchema,
+  SteeringMarkerSchema,
   ChatReasoningPartSchema,
   type ChatToolTracePart,
   ChatToolTracePartSchema
 } from '@mico/coding-agent/contracts'
 import * as z from 'zod'
-import type { AgentStep } from '@mico/agent-core'
+import type { AgentStep, ModelStepAccepted } from '@mico/agent-core'
 
-import { parseToolTracePayload, toToolTracePart } from '@mico/coding-agent'
+import {
+  type InterruptedDisplayEntry,
+  parseToolTracePayload,
+  restoreInterruptedReply,
+  toToolTracePart
+} from '@mico/coding-agent'
 
 /**
  * The renderer-visible form of a persisted chat message: the parts that carry
@@ -26,6 +32,7 @@ type VisibleMessage = {
     | { type: 'reasoning'; text: string }
     | ChatToolTracePart
     | ChatSkillInvocationPart
+    | z.infer<typeof SteeringMarkerSchema>
   >
   metadata?: { completionState?: 'complete' | 'stopped' }
 }
@@ -49,6 +56,8 @@ type LoadEventRow = {
     | 'assistant_output_finalized'
     | 'assistant_output_snapshot'
     | 'agent_step_recorded'
+    | 'model_step_accepted'
+    | 'steering_applied'
     | 'tool_trace_recorded'
     | 'tool_trace_summary_recorded'
     | 'user_message_recorded'
@@ -64,6 +73,7 @@ const VisibleMessageSchema: z.ZodType<VisibleMessage> = z.object({
       ChatDocumentPartSchema,
       ChatReasoningPartSchema,
       ChatToolTracePartSchema,
+      SteeringMarkerSchema,
       ChatSkillInvocationPartSchema
     ])
   ),
@@ -100,7 +110,12 @@ function visibleMessage(message: ChatMessage): VisibleMessage {
     if (part.type === 'text') parts.push({ type: 'text', text: part.text })
     else if (part.type === 'document') parts.push(part)
     else if (part.type === 'reasoning') parts.push({ type: 'reasoning', text: part.text })
-    else if (part.type === 'tool-trace' || part.type === 'data-skill-invocation') parts.push(part)
+    else if (
+      part.type === 'tool-trace' ||
+      part.type === 'data-skill-invocation' ||
+      part.type === 'data-steering'
+    )
+      parts.push(part)
   }
   const visible: VisibleMessage = {
     role: message.role,
@@ -140,8 +155,22 @@ function toReplayAssistant(
  * stream order; event reassembly only fills legacy or interrupted runs.
  */
 function assembleTranscript(rows: LoadEventRow[]): VisibleMessage[] {
+  // The host selects applied markers only for interrupted runs, which have no terminal snapshot.
+  const interrupted = new Map<string, InterruptedDisplayEntry[]>()
+  for (const row of rows) if (row.kind === 'steering_applied') interrupted.set(row.run_id, [])
   const activityPartsByRun = new Map<string, ChatMessage['parts']>()
   for (const row of rows) {
+    const entries = interrupted.get(row.run_id)
+    if (entries) {
+      if (row.kind === 'steering_applied')
+        entries.push({ steeringId: JSON.parse(row.payload_json).id })
+      else if (row.kind === 'model_step_accepted') {
+        // SAFETY: this digest-checked event contains the accepted provider response.
+        entries.push((JSON.parse(row.payload_json) as ModelStepAccepted).assistant)
+      } else if (row.kind === 'tool_trace_recorded')
+        entries.push(parseToolTracePayload(row.payload_json).trace)
+      continue
+    }
     const current = activityPartsByRun.get(row.run_id) ?? []
     if (row.kind === 'agent_step_recorded') {
       const assistant = parseAgentStepPayload(row.payload_json).step.assistant
@@ -172,6 +201,14 @@ function assembleTranscript(rows: LoadEventRow[]): VisibleMessage[] {
   )
   const fallbackRuns = new Set<string>()
   return rows.flatMap((row) => {
+    const entries = interrupted.get(row.run_id)
+    if (entries && row.kind !== 'user_message_recorded') {
+      if (fallbackRuns.has(row.run_id)) return []
+      fallbackRuns.add(row.run_id)
+      const restored = restoreInterruptedReply(entries)
+      return restored ? [visibleMessage(restored)] : []
+    }
+    if (row.kind === 'model_step_accepted') return []
     if (
       row.kind === 'tool_trace_recorded' &&
       !outputRuns.has(row.run_id) &&

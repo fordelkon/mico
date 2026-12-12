@@ -11,7 +11,11 @@ import type {
   ContextMeasurement
 } from '@mico/coding-agent/contracts'
 import * as React from 'react'
-import { type ChatCompactionsStore, useChatSessions } from './chat-session-instances'
+import {
+  type ChatCompactionsStore,
+  useChatSessions,
+  useTurnSteering
+} from './chat-session-instances'
 import { type ChatActiveSessionSlice, useActiveSession } from './use-active-session'
 import { useConversationList } from './use-conversation-list'
 import type { FollowUpQueueView } from './follow-up-queue'
@@ -24,6 +28,7 @@ type ChatSendInput = {
 
 /** Response control for the workspace: state, and the actions that drive it. */
 type ChatResponseSlice = {
+  steering?: ReturnType<typeof useTurnSteering>
   followUps?: FollowUpQueueView
   response: ChatResponseState
   contextMeasurement?: ContextMeasurement
@@ -211,8 +216,10 @@ function useChatWorkspaceState(): ChatWorkspace {
   const canRetry = Boolean(
     errorMessage && response.status === 'error' && response.canRetry !== false
   )
+  const steering = useTurnSteering(activeSession?.transcript)
   const responseSlice = React.useMemo(
     () => ({
+      steering,
       followUps: activeSession ? sessions.queues.get(activeSession.conversationId) : undefined,
       response,
       isTurnActive,
@@ -230,6 +237,7 @@ function useChatWorkspaceState(): ChatWorkspace {
       stopResponse
     }),
     [
+      steering,
       response,
       isTurnActive,
       composerMode,

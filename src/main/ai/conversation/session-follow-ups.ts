@@ -29,6 +29,7 @@ class SessionFollowUps {
       const db = this.database.connection
       if (input.action === 'list') return this.list(sessionId)
       if (input.action === 'remove') this.remove(sessionId, input.id)
+      else if (input.action === 'swap') this.swap(sessionId, input.firstId, input.secondId)
       else if (input.action === 'edit') {
         const result = db
           .prepare('UPDATE session_follow_ups SET text = ? WHERE session_id = ? AND id = ?')
@@ -55,6 +56,28 @@ class SessionFollowUps {
       }
       return this.list(sessionId)
     })
+  }
+
+  private swap(sessionId: string, firstId: string, secondId: string): void {
+    const db = this.database.connection
+    // Positions are global rowids. Two neighbors in one queue may be far apart.
+    const rows = db
+      .prepare<[string], { id: string; position: number }>(
+        'SELECT id, position FROM session_follow_ups WHERE session_id = ? ORDER BY position'
+      )
+      .all(sessionId)
+    const index = rows.findIndex(({ id }) => id === firstId)
+    if (index < 0 || rows[index + 1]?.id !== secondId)
+      throw new Error('The queue changed. Refresh the queue before moving a message.')
+
+    // SQLite assigns positive positions on insert. Reserve zero only inside
+    // this transaction so the primary key stays unique throughout the swap.
+    const move = db.prepare(
+      'UPDATE session_follow_ups SET position = ? WHERE session_id = ? AND id = ?'
+    )
+    move.run(0, sessionId, firstId)
+    move.run(rows[index].position, sessionId, secondId)
+    move.run(rows[index + 1].position, sessionId, firstId)
   }
 
   checkHead(sessionId: string, requestId: string, message: ChatMessage): FollowUp {

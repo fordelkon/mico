@@ -6,6 +6,7 @@ import { registerTool, type RegisteredAgentTool } from './contract'
 import { createEditTool } from './edit-tool'
 import { createDelegateResearchTool } from './delegate-research-tool'
 import { createMemoryTools } from './memory-tools'
+import { createMcpTools, type McpTool } from './mcp-tools'
 import { rememberDenials } from './permissions'
 import { createReadTool } from './read-tool'
 import { ToolRegistry, type ToolRegistryOptions } from './registry'
@@ -19,6 +20,7 @@ type WorkspaceToolOptions = ToolRegistryOptions & {
   skills?: SkillSnapshot
   authorizedSkillIds?: readonly string[]
   memory?: MemoryContext
+  mcpTools?: readonly McpTool[]
   researchProvider?: ChatProvider
   projectInstructions?: string
   readTaskProgress?: () => TaskProgress | null
@@ -67,6 +69,7 @@ function createWorkspaceTools(
       const [read, record] = createTaskProgressTools(options.readTaskProgress)
       tools.push(registerTool(read), registerTool(record))
     }
+    if (options.mcpTools?.length) tools.push(...createMcpTools(options.mcpTools))
   }
   if (options.skills) {
     tools.push(

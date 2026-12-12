@@ -11,6 +11,7 @@ import {
 } from 'electron'
 import type { Conversations } from './ai/conversation'
 import type { Models } from './ai/models'
+import type { McpServers } from './ai/mcp/servers'
 import type { Workspaces } from './ai/workspace'
 import { TurnSenderGate } from './ipc/turn-sender-gate'
 import {
@@ -23,6 +24,7 @@ import type { PreferenceService } from './services/preference-service'
 
 type IpcMainRegistrar = Pick<IpcMain, 'handle'>
 type IpcDependencies = CodeDocumentPickerDependencies & {
+  confirmMcpProgram: (window: BrowserWindow, command: string, args: string[]) => Promise<boolean>
   getWindow: typeof BrowserWindow.fromWebContents
   ipcMain: IpcMainRegistrar
   openPath: (fullPath: string) => Promise<string>
@@ -30,11 +32,14 @@ type IpcDependencies = CodeDocumentPickerDependencies & {
 }
 
 interface IpcServices {
+  mcp: Pick<McpServers, 'list' | 'save' | 'discover' | 'remove'>
   conversations: Pick<
     Conversations,
     | 'abortAllTurns'
     | 'abortTurn'
     | 'startTurn'
+    | 'steerTurn'
+    | 'listSteering'
     | 'respondToPermission'
     | 'getCapabilities'
     | 'setSessionModelEntry'
@@ -45,6 +50,7 @@ interface IpcServices {
     | 'deleteSession'
     | 'listSessions'
     | 'loadSession'
+    | 'getSessionDiagnostics'
     | 'updateFollowUps'
     | 'renameSession'
   >
@@ -74,10 +80,21 @@ interface IpcServices {
 }
 
 function registerIpc(
-  { conversations, mainWindow, preference, models, workspace }: IpcServices,
+  { conversations, mainWindow, preference, models, workspace, mcp }: IpcServices,
   dependencies: IpcDependencies = {
     getWindow: (webContents) => BrowserWindow.fromWebContents(webContents),
     ipcMain,
+    confirmMcpProgram: async (window, command, args) => {
+      const { response } = await dialog.showMessageBox(window, {
+        type: 'warning',
+        buttons: ['Cancel', 'Run program'],
+        defaultId: 0,
+        cancelId: 0,
+        message: 'Run this local MCP server to discover its tools?',
+        detail: `This program runs outside a sandbox with your account's permissions. Only continue if you trust it.\n\nExecutable: ${command}\nArguments: ${JSON.stringify(args)}`
+      })
+      return response === 1
+    },
     openPath: (fullPath) => shell.openPath(fullPath),
     pickDirectory: async (window) => {
       const result = await dialog.showOpenDialog(window, { properties: ['openDirectory'] })
@@ -108,6 +125,21 @@ function registerIpc(
   const senderGate = new TurnSenderGate()
   const register = <C extends InvokeChannel>(definition: ChannelDefinition<C>): void =>
     registerChannel(dependencies.ipcMain, getCallingWindow, definition)
+
+  register({ channel: IpcChannel.Mcp_List, handle: () => mcp.list() })
+  register({
+    channel: IpcChannel.Mcp_Discover,
+    handle: async (server, { window }) => {
+      if (
+        server.transport === 'stdio' &&
+        !(await dependencies.confirmMcpProgram(window, server.command, server.args))
+      )
+        return null
+      return mcp.discover(server)
+    }
+  })
+  register({ channel: IpcChannel.Mcp_Save, handle: (server) => mcp.save(server) })
+  register({ channel: IpcChannel.Mcp_Remove, handle: (id) => mcp.remove(id) })
 
   register({
     channel: IpcChannel.Skills_List,
@@ -208,6 +240,17 @@ function registerIpc(
       conversations.respondToPermission(String(event.sender.id), response)
   })
   register({
+    channel: IpcChannel.Chat_SteerTurn,
+    invalidMessage: 'Invalid steering request',
+    handle: (request, { event }) =>
+      conversations.steerTurn({ ownerId: String(event.sender.id), request })
+  })
+  register({
+    channel: IpcChannel.Chat_ListSteering,
+    invalidMessage: 'Invalid session ID',
+    handle: (sessionId) => conversations.listSteering(sessionId)
+  })
+  register({
     channel: IpcChannel.Chat_AbortTurn,
     invalidMessage: 'Invalid turn request',
     handle: (requestId, { event }) =>
@@ -305,6 +348,10 @@ function registerIpc(
     channel: IpcChannel.Sessions_Load,
     invalidMessage: 'Invalid session ID',
     handle: (sessionId) => conversations.loadSession(sessionId)
+  })
+  register({
+    channel: IpcChannel.Sessions_Diagnostics,
+    handle: (id) => conversations.getSessionDiagnostics(id)
   })
   register({
     channel: IpcChannel.Sessions_FollowUps,

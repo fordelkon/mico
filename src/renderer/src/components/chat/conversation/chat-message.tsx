@@ -14,6 +14,8 @@ import {
   MessageFooter
 } from '@mico/ui'
 import type { MicoUIMessage } from '@renderer/types/chat'
+import type { SteeringReceipt } from '@mico/coding-agent/contracts'
+import { SteeringReceiptRow } from './steering-receipts'
 import { CheckIcon, CopyIcon, FileTextIcon } from 'lucide-react'
 import * as React from 'react'
 
@@ -35,6 +37,7 @@ type ChatMessageProps = {
 const textEncoder = new TextEncoder()
 
 type AssistantBlock =
+  | { type: 'steering'; receipt: SteeringReceipt }
   | { parts: AgentActivityPart[]; type: 'activity' }
   | { text: string; type: 'text' }
 
@@ -65,6 +68,8 @@ function groupAssistantParts(parts: ReadonlyArray<AssistantSourcePart>): Assista
       if (activityPart.type === 'dynamic-tool') toolsById.set(activityPart.toolCallId, activityPart)
       if (previous?.type === 'activity') previous.parts.push(activityPart)
       else blocks.push({ parts: [activityPart], type: 'activity' })
+    } else if (part.type === 'data-steering') {
+      blocks.push({ type: 'steering', receipt: part.data })
     } else if (part.type === 'data-tool-permission') {
       const target = toolsById.get(part.data.toolCallId)
       if (target) target.permission = part.data
@@ -164,7 +169,9 @@ function ChatMessageComponent({
         {!isUser
           ? assistantBlocks.map((block, index) => (
               <div className="min-w-0" key={`${message.id}-${index}`}>
-                {block.type === 'activity' ? (
+                {block.type === 'steering' ? (
+                  <SteeringReceiptRow receipt={block.receipt} />
+                ) : block.type === 'activity' ? (
                   <AgentActivityTimeline
                     id={`${message.id}-${index}`}
                     // Any later block — interim or final text — closed this step,

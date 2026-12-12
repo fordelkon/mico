@@ -5,8 +5,10 @@ import {
   getWriteOperation,
   ToolTraceSourceInputSchema
 } from '../contracts/tool-trace'
-import { toolLabel } from '../contracts'
+import { parseResearchResults, toolLabel } from '../contracts'
+import { McpCallInputSchema } from '../contracts/mcp'
 import {
+  ChatToolTraceInputSchema,
   ChatToolTracePresentationSchema,
   type ChatToolTraceInput,
   type ChatToolTracePresentation,
@@ -29,14 +31,7 @@ type TruncatedToolPresentationText = { isTruncated: boolean; text: string }
 const StoredToolTraceSchema: z.ZodType<StoredToolTrace> = z.object({
   toolCallId: z.string().trim().min(1).max(200),
   toolName: z.string().trim().min(1).max(64),
-  input: z.object({
-    command: z.string().trim().min(1).max(240).optional(),
-    query: z.string().min(1).max(512).optional(),
-    mode: z.enum(['files', 'content']).optional(),
-    glob: z.string().min(1).max(512).optional(),
-    editCount: z.number().int().positive().max(100).optional(),
-    path: z.string().trim().min(1).max(4_096).optional()
-  }),
+  input: ChatToolTraceInputSchema,
   presentation: ChatToolTracePresentationSchema.optional(),
   status: z.enum(['completed', 'failed']),
   summary: z.string().trim().min(1).max(500),
@@ -51,6 +46,14 @@ function toStoredToolTrace(trace: ToolExecutionTrace): StoredToolTrace {
   const parsed = ToolTraceSourceInputSchema.safeParse(trace.input)
   const source = parsed.success ? parsed.data : undefined
   const input = toToolTraceInput(source)
+  if (toolName === 'CallMcpTool') {
+    const call = McpCallInputSchema.safeParse(trace.input)
+    if (call.success) Object.assign(input, call.data)
+  }
+  if (toolName === 'RunToolProgram') {
+    const steps = ChatToolTraceInputSchema.safeParse(trace.input).data?.steps
+    if (steps) input.steps = steps
+  }
   const status = trace.isError ? 'failed' : 'completed'
   const startedAt = Math.max(0, Math.trunc(trace.startedAt))
   const finishedAt = Math.max(startedAt, Math.trunc(trace.finishedAt))
@@ -91,6 +94,32 @@ function truncateToolPresentationText(text: string): TruncatedToolPresentationTe
     truncated = truncated.slice(0, -1)
   return { isTruncated: true, text: truncated }
 }
+
+// Clipping the serialized array can hide later workers entirely. Shorten long
+// reports inside the preview only, keeping the journal's tool result intact.
+function shortenResearchPreview(output: string): string | undefined {
+  const tasks = parseResearchResults(output)
+  if (!tasks) return
+  let limit = Math.max(
+    ...tasks.map((task) => (task.status === 'completed' ? task.report.length : 0))
+  )
+  while (limit > 1) {
+    limit = Math.floor(limit / 2)
+    const preview = JSON.stringify(
+      tasks.map((task) =>
+        task.status === 'completed' && task.report.length > limit
+          ? {
+              ...task,
+              report: `${task.report.slice(0, limit).toWellFormed()}… [Preview shortened]`
+            }
+          : task
+      )
+    )
+    if (Buffer.byteLength(preview) <= TOOL_TRACE_PRESENTATION_MAX_BYTES) return preview
+  }
+  return undefined
+}
+
 function toToolTracePresentation(
   toolName: string,
   input: z.infer<typeof ToolTraceSourceInputSchema> | undefined,
@@ -107,6 +136,13 @@ function toToolTracePresentation(
     const isTruncated =
       Buffer.byteLength(JSON.stringify(presentation.edits)) > TOOL_TRACE_PRESENTATION_MAX_BYTES
     return { ...presentation, edits: isTruncated ? [] : presentation.edits, isTruncated }
+  }
+  if (
+    toolName === 'DelegateResearch' &&
+    Buffer.byteLength(output) > TOOL_TRACE_PRESENTATION_MAX_BYTES
+  ) {
+    const content = shortenResearchPreview(output)
+    if (content) return { ...presentation, content, isTruncated: true }
   }
   const preview = truncateToolPresentationText(presentation.content)
   return { ...presentation, content: preview.text, isTruncated: preview.isTruncated }

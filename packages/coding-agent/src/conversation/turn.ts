@@ -1,9 +1,15 @@
-import type { ToolPermissionData } from '../contracts'
+import {
+  TurnSteerRequestSchema,
+  type SteeringReceipt,
+  type ToolPermissionData,
+  type TurnSteerRequest
+} from '../contracts'
 import type { TurnStartRequest, TurnStreamEvent, TurnTerminalEvent } from '../contracts/turn'
 import type { SessionStore, TurnRunHandle } from './session-store'
 import { runModelLoop, TextGeneration } from '@mico/agent-core'
 import type { ToolApprovalRequest } from '../tools/permissions'
 import type { ToolHooks } from '../tools/hooks'
+import type { McpToolSource } from '../tools/mcp-tools'
 import type { TurnMemory } from './turn-context'
 import { getMessageText } from './provider-messages'
 import { resolveEffectiveThinkingEffort, SessionModelProfile } from './model-profile'
@@ -19,7 +25,7 @@ import {
   ContextAdmissionError,
   validateApplicationInputBudget
 } from './auto-compaction'
-import { TurnDisplayAssembler } from './display'
+import { DEFAULT_MAX_ASSISTANT_TEXT_CHARS, TurnDisplayAssembler } from './display'
 import { toTurnFailure } from './turn-failure'
 
 class StepBudgetExceeded extends ContextAdmissionError {}
@@ -32,6 +38,7 @@ type ActiveTurn = {
   ownerId: string
   requestId: string
   sessionId: string
+  pending: Map<string, SteeringReceipt>
   terminal: boolean
   canPersist: boolean
 }
@@ -58,14 +65,12 @@ type TurnExecutorOptions = {
   compactor?: Pick<SessionCompactor, 'compact'>
   applicationInputBudgetTokens?: number | false
   memories?: TurnMemory
+  mcp?: McpToolSource
   toolHooks?: ToolHooks
   maxAssistantTextChars?: number
   maxAttempts?: number
   retryDelayMs?: number
 }
-
-// The same ceiling must bound persisted text and renderer deltas so either process cannot grow alone.
-const DEFAULT_MAX_ASSISTANT_TEXT_CHARS = 256 * 1024
 
 class TurnExecutor {
   private readonly requestApproval: RequestApproval
@@ -82,6 +87,7 @@ class TurnExecutor {
   private readonly runtime: TurnExecutorOptions['runtime']
   private readonly toolHooks: ToolHooks
   private readonly memories: TurnMemory | undefined
+  private readonly mcp?: McpToolSource
   private readonly compactor: TurnExecutorOptions['compactor']
   private readonly applicationInputBudgetTokens: number | false
 
@@ -92,6 +98,7 @@ class TurnExecutor {
     compactor,
     applicationInputBudgetTokens = false,
     memories,
+    mcp,
     toolHooks = {},
     maxAttempts,
     maxAssistantTextChars = DEFAULT_MAX_ASSISTANT_TEXT_CHARS,
@@ -103,6 +110,7 @@ class TurnExecutor {
     this.compactor = compactor
     this.applicationInputBudgetTokens = validateApplicationInputBudget(applicationInputBudgetTokens)
     this.memories = memories
+    this.mcp = mcp
     this.toolHooks = toolHooks
     this.maxAttempts = maxAttempts
     this.maxAssistantTextChars = maxAssistantTextChars
@@ -149,6 +157,7 @@ class TurnExecutor {
       ownerId,
       requestId: request.requestId,
       sessionId: request.sessionId,
+      pending: new Map<string, SteeringReceipt>(),
       terminal: false,
       canPersist: true
     }
@@ -166,6 +175,27 @@ class TurnExecutor {
 
   isSessionExecuting(sessionId: string): boolean {
     return [...this.activeTurns.values()].some((turn) => turn.sessionId === sessionId)
+  }
+
+  steerTurn(input: { ownerId: string; request: TurnSteerRequest }): SteeringReceipt {
+    const request = TurnSteerRequestSchema.parse(input.request)
+    const turn = this.activeTurns.get(this.getTurnKey(input.ownerId, request.requestId))
+    if (
+      !turn?.handle?.steering ||
+      turn.sessionId !== request.sessionId ||
+      turn.terminal ||
+      turn.controller.signal.aborted ||
+      this.admissionClosed
+    )
+      throw new Error(
+        'No matching active reply can accept this update. Check the conversation and send again.'
+      )
+    const receipt = turn.handle.steering.receive(request)
+    if (receipt.status === 'pending' && !turn.pending.has(receipt.id)) {
+      turn.pending.set(receipt.id, receipt)
+      turn.emit({ type: 'steering', requestId: request.requestId, receipt })
+    }
+    return receipt
   }
 
   async abortTurn({ ownerId, requestId }: { ownerId: string; requestId: string }): Promise<void> {
@@ -261,6 +291,7 @@ class TurnExecutor {
         applicationInputBudgetTokens: this.applicationInputBudgetTokens,
         researchProvider: provider,
         memories: this.memories,
+        mcp: this.mcp,
         readTaskProgress: this.runtime.readTaskProgress?.bind(this.runtime, request.sessionId),
         permissionMode: request.permissionMode ?? 'default',
         hooks: this.toolHooks,
@@ -348,6 +379,26 @@ class TurnExecutor {
         provider,
         messages: context.history,
         registry: context.registry,
+        getSteering: () => {
+          const journal = handle.steering
+          if (!journal || !turn.pending.size) return undefined
+          const batch = [...turn.pending.values()]
+          return {
+            texts: batch.map((item) => item.text),
+            apply: () => {
+              journal.apply(batch.map((item) => item.id))
+              for (const item of batch) turn.pending.delete(item.id)
+              for (const item of batch) {
+                turn.assembler.recordSteering(item.id)
+                emit({
+                  type: 'steering',
+                  requestId: request.requestId,
+                  receipt: { ...item, status: 'applied' }
+                })
+              }
+            }
+          }
+        },
         prepareStep: (history, toolsAllowed) => {
           const prepared = context.prepareStep(history, effectiveThinkingEffort, toolsAllowed)
           const { estimatedInputTokens, applicationInputBudgetTokens } = prepared.measurement
@@ -449,6 +500,12 @@ class TurnExecutor {
   private emitTerminal(turn: ActiveTurn, event: TurnTerminalEvent): void {
     if (turn.terminal) return
     turn.terminal = true
+    for (const item of turn.pending.values())
+      turn.emit({
+        type: 'steering',
+        requestId: turn.requestId,
+        receipt: { ...item, status: 'expired' }
+      })
     turn.emit(event)
   }
 }

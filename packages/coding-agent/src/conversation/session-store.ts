@@ -4,6 +4,8 @@ import type { TaskProgress } from '../tools/task-progress-tool'
 import type {
   ChatMessage,
   ExecutionProfileSnapshot,
+  SteeringReceipt,
+  TurnSteerRequest,
   SessionSummary,
   TurnFailure
 } from '../contracts'
@@ -28,6 +30,11 @@ interface PendingTurnContext extends TurnContextSource {
 /** A single accepted turn with synchronous acknowledgements for execution facts. */
 interface TurnRunHandle extends ExecutionJournal, TurnContextSource {
   profile: ExecutionProfileSnapshot
+  /** Optional durable, attempt-scoped receipt journal. Updates never authorize tool calls. */
+  steering?: {
+    receive(request: TurnSteerRequest): SteeringReceipt
+    apply(ids: string[]): void
+  }
   /** The latest successful handoff, only if covered by this turn's pinned checkpoint. */
   checkpointTaskProgress?: TaskProgress | null
   shouldGenerateTitle: boolean

@@ -23,6 +23,7 @@ class PermissionRequests {
       toolCallId: request.toolCallId,
       toolName: request.toolName,
       input: structuredClone(request.input),
+      ...(request.mcp && { mcp: { ...request.mcp } }),
       cwd: request.cwd,
       reason: request.reason,
       state: 'pending'

@@ -70,7 +70,15 @@ Pending follow-ups belong to the desktop session. SQLite stores up to ten plain-
 
 Only the live renderer session advances its queue after successful completion. Editing temporarily holds dispatch. Cancellation, failure and reopening a saved conversation pause pending work until the user resumes it. Native quit closes admission before waiting for draft saves. Controls for queuing and stopping are separate from tool approvals.
 
+Steering binds a plain-text correction to the calling window, session and current request. The host accepts up to 32 corrections per attempt, each at most 8,192 UTF-16 code units after trimming. A client ID identifies one correction across acknowledgements. The host journals receipt first. After the pending tool batch settles, it prepares the next request with corrections in arrival order, checks the input budget and commits the entire batch before provider dispatch. A correction waiting at a text-only finish starts another model step. Applying an update confirms inclusion in the prepared request. A provider can still fail or ignore the instruction.
+
+The display stores a marker at each applied correction so consecutive text replies remain distinct. Interrupted attempts can display receipts from the journal even without a finalized assistant message. Unused corrections expire with the attempt and never enter provider history or a later queue. If the renderer misses an acknowledgement it checks the journal before retrying, and clears only the matching draft. Local cancellation also reconciles pending receipts after the host acknowledges the stop.
+
 Shared tool presentation owns environment-neutral facts used by multiple views. Renderer icons and running, completed, and disclosure projections remain with their presentation owners; trace persistence and normalization keep their existing contracts.
+
+Run history is a read-only view of the local session journal. The renderer requests a snapshot on open or refresh. Aggregate counts cover recorded attempts, while step details cover up to 128 recent events of at most 8 KiB each for each of the last ten attempts. A missing duration or token measurement stays unknown. Tool denials count denied results, including suppressed repeats. Repeated failures count later failures of the same named tool in an attempt. No prompt, argument or tool output crosses this diagnostics channel.
+
+The [MCP host](mcp.md) owns the reviewed server catalog and transport lifetime. A project turn pins a local snapshot and exposes a search and a call tool. The approval request names the host-resolved target. The model cannot choose a new endpoint or process. Local discovery requires native confirmation, and an external call requires its own approval. The host verifies the reviewed definition again before dispatch. Replaying a recorded result performs no new external action.
 
 ## Verify the Changed Contract
 

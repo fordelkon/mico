@@ -86,8 +86,10 @@ asserts `app.isPackaged` to reject accidentally testing the development binary.
 | Launch and composer | Window opens, editable composer, Shift+Enter preserves an unsent multiline draft |
 | Appearance | Dark theme survives application restart |
 | Chat | Two completed turns, partial stream versus completion, stop then send, authentication failure and retry across restart, stop during Retry-After waiting |
-| Follow-ups | Editing a queue during streaming, ordered dispatch while viewing another chat, removing a pending item and resuming explicitly after stop and restart |
-| Agent activity | Concurrent research, partial failure and task handoff after restart, pending approval in a background conversation |
+| Follow-ups | Preview, pause, keyboard editing and reordering, dispatch while viewing another chat, removing a pending item and resuming in the saved order after stop and restart |
+| MCP | Discover tools on a loopback server, enable selected tools, inspect approval, verify calls at the external boundary, reopen and remove settings |
+| Steering | Correcting a text reply in place, independent approval decisions, tool result ordering, unused corrections after cancellation and replay across restart |
+| Agent activity | Concurrent research, partial failure, saved handoff and dependent read sequence after restart, pending approval in a background conversation |
 | Persistence | Completed answer and conversation title survive restart; partial answer and failure survive clean EOF without a native completion marker |
 | Sessions | Rename and delete remain effective after restart |
 | Native Quit | Pending provider URL edit survives Quit and relaunch before debounce saves |

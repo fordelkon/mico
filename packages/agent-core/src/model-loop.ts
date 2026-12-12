@@ -37,6 +37,8 @@ interface ModelLoopInput {
   onStep?: (step: AgentStep) => void
   onToolResult?: (trace: ToolExecutionTrace) => void
   journal?: ExecutionJournal
+  /** Snapshot updates after the preceding step settles. Commit after request admission, once per logical step. */
+  getSteering?: () => { texts: readonly string[]; apply(): void } | undefined
   prepareStep?: (
     history: readonly ChatProviderMessage[],
     toolsAllowed: boolean
@@ -95,6 +97,7 @@ async function runModelLoop({
   onStep,
   onToolResult,
   journal,
+  getSteering,
   prepareStep = (history) => ({ messages: [...history] }),
   maxAttempts = 5,
   retryDelayMs = 1_000,
@@ -105,12 +108,22 @@ async function runModelLoop({
   const failures = new RepeatedToolFailures()
   let outputTokenRecoveries = 0
   let responseCount = 0
+  let finished = false
   for (;;) {
     signal.throwIfAborted()
+    const steering = responseCount > 0 ? getSteering?.() : undefined
+    if (finished && !steering?.texts.length) return
+    finished = false
+    if (steering) {
+      for (const text of steering.texts)
+        history.push({ role: 'user', parts: [{ type: 'text', text }] })
+    }
     // Projection runs once per logical step; retries reuse this exact request.
     const { toolsAllowed } = failures
     const request = { ...prepareStep(history, toolsAllowed), thinkingEffort, signal }
     if (!toolsAllowed) request.tools = undefined
+    signal.throwIfAborted()
+    steering?.apply()
     const stream = retry.stream(provider, request)
     const invalidResults: ChatProviderToolResultPart[] = []
     const calls: ToolCall[] = []
@@ -222,7 +235,12 @@ async function runModelLoop({
       }
       if (shouldContinue) step.continuationPrompt = OUTPUT_TOKEN_RECOVERY_MESSAGE
       onStep?.(step)
-      if (finishReason !== 'length') return
+      if (finishReason !== 'length') {
+        if (!getSteering) return
+        finished = true
+        history = [...history, replayAssistant]
+        continue
+      }
       if (outputTokenRecoveries >= MAX_OUTPUT_TOKEN_RECOVERIES)
         throw new OutputTokenLimitError(
           'The model reached its output token limit twice. Lower thinking effort or increase the model output limit and try again.'

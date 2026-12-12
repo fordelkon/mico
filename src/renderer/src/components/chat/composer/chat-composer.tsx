@@ -14,19 +14,28 @@ import {
   Spinner,
   Textarea
 } from '@mico/ui'
-import type {
-  PermissionMode,
-  ChatSkillInvocationPart,
-  ChatDocumentPart,
-  ModelReasoningCapabilities,
-  ThinkingSelection
+import {
+  MAX_STEERING_LENGTH,
+  type PermissionMode,
+  type ChatSkillInvocationPart,
+  type ChatDocumentPart,
+  type ModelReasoningCapabilities,
+  type ThinkingSelection
 } from '@mico/coding-agent/contracts'
 
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-import { ArrowUpIcon, ListPlusIcon, ShieldCheckIcon, ShieldIcon, SquareIcon } from 'lucide-react'
+import {
+  ArrowUpIcon,
+  ListPlusIcon,
+  ShieldCheckIcon,
+  ShieldIcon,
+  SignpostIcon,
+  SquareIcon
+} from 'lucide-react'
 import * as React from 'react'
 import { ChatModelSelector } from './chat-model-selector'
 import { ComposerAttachmentList, ComposerAttachments } from './composer-attachments'
+import { readCompactCommand } from './composer-commands'
 import { deleteTextareaRange, insertTextareaText } from './composer-edit-commands'
 import { arrowTokenJump, backspaceDeletion, wordBackspaceDeletion } from './composer-editing'
 import { ComposerTokenHighlight } from './composer-token-highlight'
@@ -39,6 +48,7 @@ import { useComposerSkills } from './use-composer-skills'
 import './chat-composer.css'
 
 type ChatComposerMode = 'disabled' | 'send' | 'stop'
+type FollowUpAction = (text: string, onRecovered?: () => void) => Promise<boolean>
 
 type ChatComposerProps = {
   approval?: React.ReactNode
@@ -72,7 +82,8 @@ type ChatComposerProps = {
   // Its absence hides the command; availability is gated by the composer mode.
   onCompact?: () => void
   onStop: () => void
-  onQueue?: (text: string) => Promise<boolean>
+  onQueue?: FollowUpAction
+  onSteer?: FollowUpAction
   reasoningCapabilities: ModelReasoningCapabilities | null
   thinkingEffort: ThinkingSelection
   onThinkingEffortChange: (selection: ThinkingSelection) => void
@@ -126,6 +137,7 @@ function ChatComposer({
   onCompact,
   onStop,
   onQueue,
+  onSteer,
   reasoningCapabilities,
   thinkingEffort,
   onThinkingEffortChange
@@ -149,8 +161,11 @@ function ChatComposer({
   const commandCount = firstSkillIndex === -1 ? skills.matches.length : firstSkillIndex
   const projection = projectComposerDraft(draft, skills.knownSkillNames)
   const canSubmitDraft = projection.isCompactCommand || (hasSelectedModel && projection.hasContent)
-  const canQueue =
-    mode === 'stop' && onQueue && !projection.isCompactCommand && projection.hasContent
+  const showFollowUps =
+    mode === 'stop' &&
+    Boolean(onQueue || onSteer) &&
+    !projection.isCompactCommand &&
+    projection.hasContent
   const skillMenuId = React.useId()
   const capabilityHintId = React.useId()
   const activeSkillRef = React.useRef<HTMLButtonElement>(null)
@@ -177,19 +192,24 @@ function ChatComposer({
   const mountedRef = React.useRef(false)
   const previousFocusKeyRef = React.useRef(focusKey)
   const previousModeRef = React.useRef(mode)
+  const followUpFocus = React.useRef<string | null>(null)
   const isDisabled = mode === 'disabled' || draft.isSending
   const configurationDisabled = mode !== 'send' || draft.isSending
   const showCompletions = skills.isOpen && !configurationDisabled
   const hasSkills = skills.knownSkillNames.size > 0
   const hasCommands = onCompact !== undefined
   const capabilityHint =
-    hasCommands && hasSkills
-      ? 'Use / for commands, $ for skills.'
-      : hasCommands
-        ? 'Use / for commands.'
-        : hasSkills
-          ? 'Use $ for skills.'
-          : 'Ask a question or describe a task.'
+    mode === 'stop' && onQueue
+      ? onSteer
+        ? 'Queue a follow-up or steer this reply.'
+        : 'Queue a follow-up for the next turn.'
+      : hasCommands && hasSkills
+        ? 'Use / for commands, $ for skills.'
+        : hasCommands
+          ? 'Use / for commands.'
+          : hasSkills
+            ? 'Use $ for skills.'
+            : 'Ask a question or describe a task.'
 
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
@@ -237,6 +257,15 @@ function ChatComposer({
     }
   }, [focusKey, mode])
 
+  React.useEffect(() => {
+    if (!followUpFocus.current) return
+    if (followUpFocus.current !== draftKey) followUpFocus.current = null
+    else if (!draft.isSending) {
+      followUpFocus.current = null
+      if (document.activeElement === document.body) textareaRef.current?.focus()
+    }
+  }, [draftKey, draft.isSending])
+
   React.useLayoutEffect(() => {
     const textarea = textareaRef.current
     if (!textarea) return
@@ -255,22 +284,26 @@ function ChatComposer({
     })
   }
 
-  const queueDraft = (): void => {
-    if (!canQueue || !onQueue) return
-    void draftActions
-      .submit({
-        canSend: true,
-        hasSelectedModel: true,
-        resolveInvocation: skills.resolveInvocation,
-        onSend: async ({ text, documents, skillInvocation }) => {
-          if (documents.length || skillInvocation)
-            throw new Error(
-              'Only plain text can be queued. Send skills and attachments after this response.'
-            )
-          return onQueue(text)
-        }
-      })
-      .then(() => textareaRef.current?.focus())
+  const submitFollowUp = (intent: 'queue' | 'steer'): void => {
+    const deliver = intent === 'queue' ? onQueue : onSteer
+    if (!showFollowUps || !deliver || isComposing) return
+    followUpFocus.current = draftKey
+    void draftActions.submit({
+      canSend: true,
+      hasSelectedModel: true,
+      resolveInvocation: skills.resolveInvocation,
+      onSend: async ({ text, documents, skillInvocation }) => {
+        if (documents.length || skillInvocation || readCompactCommand(text))
+          throw new Error(
+            'Only plain text is supported during a reply. Send commands, skills and attachments after it finishes.'
+          )
+        if (intent === 'steer' && text.trim().length > MAX_STEERING_LENGTH)
+          throw new Error(
+            `Shorten the correction to ${MAX_STEERING_LENGTH.toLocaleString()} characters or queue it as a follow-up.`
+          )
+        return deliver(text, draftActions.acknowledge)
+      }
+    })
   }
 
   const selectCompletion = (item: (typeof skills.matches)[number]): void => {
@@ -366,14 +399,15 @@ function ChatComposer({
       }
     }
     if (
-      canQueue &&
+      showFollowUps &&
+      onQueue &&
       event.key === 'Enter' &&
       (event.ctrlKey || event.metaKey) &&
       !event.altKey &&
       !event.shiftKey
     ) {
       event.preventDefault()
-      queueDraft()
+      submitFollowUp('queue')
       return
     }
     // Enter submits only when submission is actually possible; otherwise the
@@ -814,19 +848,45 @@ function ChatComposer({
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
-            {canQueue && (
-              <IconTooltipButton
-                type="button"
-                className="ml-auto size-9 shrink-0"
-                label="Queue message"
-                tooltip="Send after this response (Ctrl/⌘ + Enter)"
-                icon={<ListPlusIcon aria-hidden="true" />}
-                disabled={draft.isSending || isComposing}
-                onClick={queueDraft}
-              />
+            {showFollowUps && (
+              <div className="ml-auto flex shrink-0 items-center gap-0.5">
+                {onQueue && (
+                  <IconTooltipButton
+                    type="button"
+                    className="chat-composer-footer__follow-up gap-1.5 text-xs"
+                    label="Queue message"
+                    aria-keyshortcuts="Control+Enter Meta+Enter"
+                    tooltip={`Send after a successful reply (${window.api.windowControls.platform === 'darwin' ? '⌘' : 'Ctrl'} + Enter)`}
+                    icon={
+                      <>
+                        <ListPlusIcon aria-hidden="true" />
+                        <span>Queue</span>
+                      </>
+                    }
+                    disabled={draft.isSending || isComposing}
+                    onClick={() => submitFollowUp('queue')}
+                  />
+                )}
+                {onSteer && (
+                  <IconTooltipButton
+                    type="button"
+                    className="chat-composer-footer__follow-up gap-1.5 text-xs"
+                    label="Steer current reply"
+                    tooltip="Guide the next model step. Running tools and pending approvals continue unchanged."
+                    icon={
+                      <>
+                        <SignpostIcon aria-hidden="true" />
+                        <span>Steer</span>
+                      </>
+                    }
+                    disabled={draft.isSending || isComposing}
+                    onClick={() => submitFollowUp('steer')}
+                  />
+                )}
+              </div>
             )}
             <IconTooltipButton
-              className={canQueue ? 'size-9 shrink-0' : 'ml-auto size-9 shrink-0'}
+              className={showFollowUps ? 'size-9 shrink-0' : 'ml-auto size-9 shrink-0'}
               disabled={
                 mode === 'disabled' || (mode === 'send' && (draft.isSending || !canSubmitDraft))
               }

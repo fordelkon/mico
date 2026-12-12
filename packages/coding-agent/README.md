@@ -30,11 +30,25 @@ agent.startTurn({ ownerId, request }, deliver)
 
 Use `abortTurn({ ownerId, requestId })` to cancel a turn and await settlement. Use `compact(sessionId)` to request a checkpoint. At shutdown the desktop host calls `beginShutdown()` to close turn admission and stop compaction, saves pending drafts, and awaits `drain()` before closing storage. See the [desktop adapter](../../src/main/ai/conversation/conversations.ts) and [session lifecycle](../../docs/design.md#main-ai-modules).
 
+## Update an active reply
+
+Hosts that implement `TurnRunHandle.steering` can call `steerTurn({ ownerId, request })` after admission. Set the request's `sessionId` and `requestId` to the active attempt. Give each plain-text correction a unique client `id` and reuse that ID if the same submission needs confirmation. Listen for `steering` events and reconcile receipts from host storage after a disconnect.
+
+An update stays pending through tool execution and approval. Once the next request fits the input budget, the host records the correction as applied before dispatch. This records inclusion in model input. Provider delivery and the model's response are separate outcomes. Unused updates expire with their target attempt.
+
 ## Workspace research and handoffs
 
 Project sessions can chain dependent reads with `RunToolProgram` and assign independent workspace questions with `DelegateResearch`. Hosts that implement `SessionStore.readTaskProgress` also expose session-scoped handoffs through `RecordTaskProgress` and `ReadTaskProgress`. The desktop host reads these from successful tool settlements.
 
 To restore pending work after compaction, hosts can supply `TurnRunHandle.checkpointTaskProgress` when the latest handoff is covered by the turn's pinned checkpoint. The agent includes it only when it fits the remaining input budget. Context measurements report the active application budget and any shortened tool results. See [context and replay contracts](../../docs/design.md#owned-contracts-in-src).
+
+## Connect MCP tools
+
+Pass an optional `mcp` source in `CodingAgentOptions`. Import the [`McpToolSource` and `McpTool` contracts](src/tools/mcp-tools.ts) from `@mico/coding-agent`. For a project turn, `snapshot()` returns the locally cached tools the user enabled. It can return an array or a promise. Keep discovery separate from turn setup so preparing a request never launches a server. An empty or unavailable catalog leaves local workspace tools usable.
+
+- `SearchMcpTools` searches the snapshot by optional `query` and `serverId`. Each page contains complete input schemas within 32 KiB. Supply the returned `nextOffset` as `offset` with the same filters for the next page.
+- `CallMcpTool` takes the exact `serverId`, `tool` name and an `arguments` object of up to 16 KiB. Both permission modes require approval for each call. The host receives the configured server name, ID and credential-free target alongside the proposed input.
+- The host's `call(args, signal)` must recheck the enabled tool, server identity and argument schema before sending, honor cancellation and return text or throw a safe error. The agent treats server output as untrusted data. It stores a JSON result with `serverName`, `text` and `isTruncated` within 32 KiB. Check for partial effects before repeating a failed or interrupted call.
 
 ## Share data with the UI
 

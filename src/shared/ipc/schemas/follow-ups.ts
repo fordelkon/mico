@@ -11,6 +11,12 @@ const FollowUpsSchema = z.array(z.object({ id, text })).max(FOLLOW_UP_LIMIT)
 const FollowUpRequestSchema = z.discriminatedUnion('action', [
   z.strictObject({ sessionId: SessionIdSchema, action: z.literal('add'), id, text }),
   z.strictObject({ sessionId: SessionIdSchema, action: z.literal('edit'), id, text }),
+  z.strictObject({
+    sessionId: SessionIdSchema,
+    action: z.literal('swap'),
+    firstId: id,
+    secondId: id
+  }),
   z.strictObject({ sessionId: SessionIdSchema, action: z.literal('remove'), id }),
   z.strictObject({ sessionId: SessionIdSchema, action: z.literal('list') })
 ])

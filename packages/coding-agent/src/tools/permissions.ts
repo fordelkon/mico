@@ -1,9 +1,10 @@
-import type { PermissionMode } from '../contracts'
+import type { PermissionMode, ToolPermissionData } from '../contracts'
 import { toolRequestKey, type ToolCall } from '@mico/agent-core'
 import type { ToolOperation } from './contract'
 import { resolveWorkspacePath, type WorkspacePath } from './path-policy'
 
-type ToolApprovalRequest = Readonly<ToolCall> & { cwd: string; reason: string }
+type ToolApprovalRequest = Readonly<ToolCall> &
+  Pick<ToolPermissionData, 'mcp'> & { cwd: string; reason: string }
 type ToolPermissionOptions = {
   permissionMode?: PermissionMode
   requestApproval?: (request: ToolApprovalRequest, signal: AbortSignal) => Promise<boolean>
@@ -50,21 +51,36 @@ async function authorizeTool(
       return
   }
   const reason =
-    (hookAskReason !== undefined
-      ? hookAskReason.trim() || 'A preToolUse hook requires your approval.'
-      : undefined) ??
-    (operation.kind === 'command'
-      ? 'This command runs on your computer without a sandbox and may access files outside this workspace.'
-      : operation.kind === 'memory-write'
-        ? `This operation changes persistent ${operation.scope} memory and requires your approval.`
-        : target?.isProtected
-          ? 'This operation changes a protected configuration path and requires your approval.'
-          : 'This operation changes workspace files and requires your approval.')
+    operation.kind === 'mcp'
+      ? [
+          'This sends the arguments to an external MCP server. It may access data or make changes outside the workspace.',
+          hookAskReason?.trim()
+        ]
+          .filter(Boolean)
+          .join(' ')
+      : ((hookAskReason !== undefined
+          ? hookAskReason.trim() || 'A preToolUse hook requires your approval.'
+          : undefined) ??
+        (operation.kind === 'command'
+          ? 'This command runs on your computer without a sandbox and may access files outside this workspace.'
+          : operation.kind === 'memory-write'
+            ? `This operation changes persistent ${operation.scope} memory and requires your approval.`
+            : target?.isProtected
+              ? 'This operation changes a protected configuration path and requires your approval.'
+              : 'This operation changes workspace files and requires your approval.'))
   if (!options.requestApproval)
     throw new Error(
       `Permission required for ${call.toolName}. No approval interface is available; the operation was not executed.`
     )
-  const approved = await options.requestApproval({ ...call, cwd, reason }, signal)
+  const approved = await options.requestApproval(
+    {
+      ...call,
+      cwd,
+      reason,
+      ...(operation.kind === 'mcp' && { mcp: operation.server })
+    },
+    signal
+  )
   signal.throwIfAborted()
   if (!approved)
     throw new Error(

@@ -7,6 +7,7 @@ import {
   useProviderLibraryActions
 } from './components/settings/providers/provider-library'
 import { AppSidebar } from './components/sidebar/app-sidebar'
+import type { SettingsPage } from './components/settings/settings-main'
 import { WindowControls } from './components/window-controls/window-controls'
 import { useChatWorkspaceState } from './hooks/chat'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
@@ -19,9 +20,7 @@ function AppContent(): React.JSX.Element {
   const workspace = useChatWorkspaceState()
   const { commitProviderDrafts } = useProviderLibraryActions()
   const [activePage, setActivePage] = React.useState<'chat' | 'settings'>('chat')
-  const [settingsPage, setSettingsPage] = React.useState<
-    'providers' | 'appearance' | 'workspaces' | 'skills'
-  >('providers')
+  const [settingsPage, setSettingsPage] = React.useState<SettingsPage>('providers')
 
   const { startNewChat, selectConversation, activeConversation, refreshProjects } =
     workspace.session
@@ -70,7 +69,7 @@ function AppContent(): React.JSX.Element {
   )
 
   const handleSelectSettingsPage = React.useCallback(
-    (page: 'providers' | 'appearance' | 'workspaces' | 'skills'): void => {
+    (page: SettingsPage): void => {
       if (page === settingsPage) return
 
       transitionSettingsPage(() => setSettingsPage(page))

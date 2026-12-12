@@ -1,4 +1,5 @@
 export { CodingAgent, type CodingAgentOptions } from './conversation/coding-agent'
+export { restoreInterruptedReply, type InterruptedDisplayEntry } from './conversation/display'
 export { ModelSelectionError, type ModelSelection } from './conversation/model-selection'
 export type { SessionTitleUpdate } from './conversation/title-generator'
 export type {
@@ -19,6 +20,7 @@ export {
 } from './conversation/tool-trace-presentation'
 export { createSkillSnapshot, skillCatalog, skillSettingsCatalog } from './skills/snapshot'
 export { createWorkspaceTools } from './tools/workspace-tools'
+export type { McpTool, McpToolSource } from './tools/mcp-tools'
 export {
   RECORD_TASK_PROGRESS,
   TaskProgressSchema,

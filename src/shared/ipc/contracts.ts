@@ -14,6 +14,8 @@ import {
   SessionSummarySchema,
   SessionTitleSchema,
   TurnRequestIdSchema,
+  TurnSteerRequestSchema,
+  SteeringReceiptSchema,
   TurnStartRequestSchema
 } from '@mico/coding-agent/contracts'
 import { AppearancePreferenceSchema } from '../data/schemas/preference'
@@ -28,6 +30,13 @@ import { WorkspaceProjectSchema } from '../data/schemas/workspace'
 import { IpcChannel } from '../IpcChannel'
 import { CodeDocumentPartsSchema } from './schemas/attachments'
 import { FollowUpRequestSchema, FollowUpsSchema } from './schemas/follow-ups'
+import { SessionDiagnosticsSchema } from './schemas/diagnostics'
+import {
+  McpServerIdSchema,
+  McpServerSchema,
+  McpServersSchema,
+  McpDiscoverySchema
+} from './schemas/mcp'
 import {
   AddModelRequestSchema,
   DiscoveredModelSchema,
@@ -45,6 +54,11 @@ const completion = z.void()
 
 /** One canonical request and result contract for each renderer invoke task. */
 const taskSchemas = {
+  [IpcChannel.Sessions_Diagnostics]: { input: SessionIdSchema, output: SessionDiagnosticsSchema },
+  [IpcChannel.Mcp_List]: { input: empty, output: McpServersSchema },
+  [IpcChannel.Mcp_Discover]: { input: McpServerSchema, output: McpDiscoverySchema.nullable() },
+  [IpcChannel.Mcp_Save]: { input: McpServerSchema, output: McpServersSchema },
+  [IpcChannel.Mcp_Remove]: { input: McpServerIdSchema, output: McpServersSchema },
   [IpcChannel.Skills_List]: { input: SkillCatalogRequestSchema, output: SkillCatalogSchema },
   [IpcChannel.Skills_ReadDocument]: {
     input: SkillDocumentRequestSchema,
@@ -69,6 +83,11 @@ const taskSchemas = {
   },
   [IpcChannel.Attachments_PickCodeDocuments]: { input: empty, output: CodeDocumentPartsSchema },
   [IpcChannel.Chat_StartTurn]: { input: TurnStartRequestSchema, output: completion },
+  [IpcChannel.Chat_SteerTurn]: { input: TurnSteerRequestSchema, output: SteeringReceiptSchema },
+  [IpcChannel.Chat_ListSteering]: {
+    input: SessionIdSchema,
+    output: z.array(SteeringReceiptSchema)
+  },
   [IpcChannel.Chat_GetSkillCatalog]: {
     input: SkillCatalogRequestSchema,
     output: SkillCatalogSchema

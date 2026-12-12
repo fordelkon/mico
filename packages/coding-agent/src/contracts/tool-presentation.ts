@@ -20,6 +20,24 @@ type ToolPresentation = {
 // These identities are shared by invocation labels and activity summaries.
 // Execution state, running messages, and detail projections retain their own owners.
 const TOOL_PRESENTATIONS = {
+  SearchMcpTools: {
+    label: 'Search MCP tools',
+    iconKind: 'search',
+    activityLabel: 'Finding MCP tools',
+    completedSummary: { group: 'mcp-search', unit: 'MCP search', verb: 'Ran' }
+  },
+  CallMcpTool: {
+    label: 'MCP tool',
+    iconKind: 'tool',
+    activityLabel: 'Calling MCP tool',
+    completedSummary: { group: 'mcp-tool', unit: 'MCP tool', verb: 'Called' }
+  },
+  RunToolProgram: {
+    label: 'Read sequence',
+    iconKind: 'read',
+    activityLabel: 'Running read sequence',
+    completedSummary: { group: 'program', unit: 'read sequence', verb: 'Ran' }
+  },
   DelegateResearch: {
     label: 'Parallel research',
     iconKind: 'research',

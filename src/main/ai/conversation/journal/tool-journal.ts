@@ -9,6 +9,7 @@ import type {
 import { assertPayloadDigest, canonicalJson, type RunRow, type SessionEventLog } from './event-log'
 import { assembleReplayEvents, parseAgentStepPayload, parseMessagePayload } from './transcript'
 import { toStoredToolTrace } from '@mico/coding-agent'
+import { TurnSteerRequestSchema } from '@mico/coding-agent/contracts'
 
 type JournalRow = {
   kind: string
@@ -114,6 +115,7 @@ class SessionToolJournal {
     // SAFETY: schema-owned event writers and fixed SQL columns establish this stored row shape.
     const steps = [
       ...accepted,
+      ...rows.filter((row) => row.kind === 'steering_applied'),
       ...legacy.filter(
         (row) =>
           !accepted.some(
@@ -124,7 +126,19 @@ class SessionToolJournal {
       )
     ].sort((a, b) => a.session_sequence - b.session_sequence)
     const messages: ChatProviderMessage[] = []
+    const updates = new Map<string, string>()
+    for (const row of rows) {
+      if (row.kind !== 'steering_received') continue
+      const update = TurnSteerRequestSchema.parse(JSON.parse(row.payload_json))
+      updates.set(update.id, update.text)
+    }
     for (const row of steps) {
+      if (row.kind === 'steering_applied') {
+        const text = updates.get(JSON.parse(row.payload_json).id)
+        if (!text) throw new Error('Missing steering receipt for this reply.')
+        messages.push({ role: 'user', parts: [{ type: 'text', text }] })
+        continue
+      }
       // SAFETY: schema-owned event writers and fixed SQL columns establish this stored row shape.
       const step =
         row.kind === 'agent_step_recorded'

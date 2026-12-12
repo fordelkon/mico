@@ -95,7 +95,8 @@ describe('Session migrations', () => {
         'runtime_events_model_step',
         'runtime_events_tool_start',
         'runtime_events_tool_settlement',
-        'runtime_events_context_checkpoint'
+        'runtime_events_context_checkpoint',
+        'runtime_events_steering'
       ])
     )
   })

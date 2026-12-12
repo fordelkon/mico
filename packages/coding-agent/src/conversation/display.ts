@@ -1,10 +1,22 @@
 import type { ChatMessage } from '../contracts'
 import type { UIMessageChunk } from 'ai'
-import { toDisplayToolTrace } from './tool-trace-presentation'
+import {
+  toDisplayToolTrace,
+  toToolTracePart,
+  type StoredToolTrace
+} from './tool-trace-presentation'
+import type { ChatProviderAssistantMessage } from '@mico/ai-providers'
 import type { ToolExecutionTrace } from '@mico/agent-core'
 
 type Chain<T> = { readonly value: T; readonly previous: Chain<T> | undefined }
-type DisplayPart = { type: 'text' | 'reasoning'; key: string } | { type: 'tool'; key: string }
+type DisplayPart = { type: 'text' | 'reasoning' | 'tool' | 'steering'; key: string }
+type InterruptedDisplayEntry =
+  | ChatProviderAssistantMessage
+  | StoredToolTrace
+  | { steeringId: string }
+
+// The same ceiling bounds live deltas, saved text and reconstruction after an interruption.
+const DEFAULT_MAX_ASSISTANT_TEXT_CHARS = 256 * 1024
 
 const TRUNCATION_MARKER = '…'
 
@@ -16,12 +28,32 @@ class TurnDisplayAssembler {
   readonly #maxLength: number
   #sequence: Chain<DisplayPart> | undefined
   readonly #segments = new Map<string, Chain<string>>()
-  readonly #traces = new Map<string, ToolExecutionTrace>()
+  readonly #traces = new Map<string, ToolExecutionTrace | StoredToolTrace>()
   readonly #toolPositions = new Map<string, string>()
   #toolCount = 0
+  #segment = 0
 
   constructor(maxLength: number) {
     this.#maxLength = maxLength
+  }
+
+  /** Recover only durable output. Place settlements at the original tool intents even when reads raced. */
+  static restore(this: void, entries: readonly InterruptedDisplayEntry[]): ChatMessage | undefined {
+    const display = new TurnDisplayAssembler(DEFAULT_MAX_ASSISTANT_TEXT_CHARS)
+    let segment = 0
+    for (const entry of entries) {
+      if ('steeringId' in entry) display.recordSteering(entry.steeringId)
+      else if ('role' in entry) {
+        for (const part of entry.parts) {
+          if (part.type === 'tool-call') display.#observeTool(part.toolCallId)
+          else {
+            const visible = part.type === 'text' ? display.#appendText(part.text) : part.text
+            if (visible) display.#appendPart(part.type, String(++segment), visible)
+          }
+        }
+      } else display.recordTrace(entry)
+    }
+    return display.buildMessage('stopped')
   }
 
   observeChunk(chunk: UIMessageChunk): UIMessageChunk | null {
@@ -36,26 +68,35 @@ class TurnDisplayAssembler {
     } else if (chunk.type === 'reasoning-delta') {
       this.#appendPart('reasoning', chunk.id, chunk.delta)
     } else if (chunk.type === 'tool-input-available' || chunk.type === 'tool-input-error') {
-      const key = `${++this.#toolCount}:${chunk.toolCallId}`
-      this.#toolPositions.set(chunk.toolCallId, key)
-      this.#sequence = {
-        value: { type: 'tool', key },
-        previous: this.#sequence
-      }
+      this.#observeTool(chunk.toolCallId)
     }
     return chunk
   }
 
-  recordTrace(trace: ToolExecutionTrace): void {
+  recordSteering(id: string): void {
+    // A provider may reuse its text chunk IDs across the two model calls.
+    this.#segment++
+    this.#sequence = { value: { type: 'steering', key: id }, previous: this.#sequence }
+  }
+
+  #observeTool(toolCallId: string): void {
+    const key = `${++this.#toolCount}:${toolCallId}`
+    this.#toolPositions.set(toolCallId, key)
+    this.#sequence = { value: { type: 'tool', key }, previous: this.#sequence }
+  }
+
+  recordTrace(trace: ToolExecutionTrace | StoredToolTrace): void {
     const key = this.#toolPositions.get(trace.toolCallId)
     if (key) this.#traces.set(key, trace)
   }
 
   buildMessage(completionState: 'complete' | 'stopped'): ChatMessage | undefined {
     const parts = ordered(this.#sequence).flatMap<ChatMessage['parts'][number]>((part) => {
+      if (part.type === 'steering') return [{ type: 'data-steering', data: part.key }]
       if (part.type === 'tool') {
         const trace = this.#traces.get(part.key)
-        return trace ? [toDisplayToolTrace(trace)] : []
+        if (!trace) return []
+        return ['status' in trace ? toToolTracePart(trace) : toDisplayToolTrace(trace)]
       }
       const text = ordered(this.#segments.get(part.key)).join('')
       return text.trim() ? [{ type: part.type, text }] : []
@@ -91,7 +132,7 @@ class TurnDisplayAssembler {
   }
 
   #appendPart(type: 'text' | 'reasoning', id: string, text: string): void {
-    const key = `${type}:${id}`
+    const key = `${this.#segment}:${type}:${id}`
     const previous = this.#segments.get(key)
     if (!previous) this.#sequence = { value: { type, key }, previous: this.#sequence }
     this.#segments.set(key, { value: text, previous })
@@ -105,4 +146,10 @@ function ordered<T>(head: Chain<T> | undefined): T[] {
   return Array.from(values()).reverse()
 }
 
-export { TurnDisplayAssembler }
+const restoreInterruptedReply = TurnDisplayAssembler.restore
+export {
+  TurnDisplayAssembler,
+  DEFAULT_MAX_ASSISTANT_TEXT_CHARS,
+  restoreInterruptedReply,
+  type InterruptedDisplayEntry
+}

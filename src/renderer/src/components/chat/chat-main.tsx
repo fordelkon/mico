@@ -1,5 +1,5 @@
-import { Button, Spinner, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@mico/ui'
-import type { ContextMeasurement } from '@mico/coding-agent/contracts'
+import { Button, Spinner } from '@mico/ui'
+import { ChatContextEstimate } from './conversation/context-estimate'
 import type {
   ChatCompactionState,
   ChatCompactionsStore,
@@ -12,6 +12,8 @@ import { ChatApproval } from './composer/chat-approval'
 import { ChatComposer } from './composer/chat-composer'
 import { FollowUpPanel } from './composer/follow-up-panel'
 import { ProjectSelector } from './composer/project-selector'
+import { LatestHandoff } from './conversation/latest-handoff'
+import { RunHistory } from './conversation/run-history'
 import { EmptyConversation } from './empty-conversation'
 import './chat-main.css'
 
@@ -125,63 +127,6 @@ function ChatCompactionStatus({
   )
 }
 
-function ChatContextEstimate({
-  estimatedInputTokens,
-  applicationInputBudgetTokens: budget,
-  shortenedToolResults: shortened
-}: ContextMeasurement): React.JSX.Element {
-  const percent = budget ? (estimatedInputTokens / budget) * 100 : 0
-  return (
-    <div className="mx-auto w-full max-w-[50rem] px-4 text-xs text-text-secondary sm:px-6">
-      <TooltipProvider>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span
-              tabIndex={0}
-              className="inline-flex cursor-help items-center gap-2 rounded-sm tabular-nums focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              {budget && (
-                <span
-                  aria-hidden="true"
-                  className="h-1 w-10 overflow-hidden rounded-full bg-current/20"
-                >
-                  <span
-                    className="block h-full rounded-full bg-current"
-                    style={{ width: `${Math.min(100, percent)}%` }}
-                  />
-                </span>
-              )}
-              Approximate input: {estimatedInputTokens.toLocaleString()} tokens
-            </span>
-          </TooltipTrigger>
-          <TooltipContent
-            align="start"
-            className="flex-col items-start leading-relaxed"
-            sideOffset={6}
-          >
-            {budget && (
-              <span className="font-medium">
-                {percent > 0 && percent < 1 ? '<1' : Math.round(percent)}% of the{' '}
-                {budget.toLocaleString()}-token application budget used
-              </span>
-            )}
-            {shortened && (
-              <span>
-                {shortened} tool {shortened === 1 ? 'result' : 'results'} shortened for this
-                request. The original results remain in the conversation.
-              </span>
-            )}
-            <span>
-              Token counts vary by provider and exclude hidden state. The model context limit is
-              unknown.
-            </span>
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
-    </div>
-  )
-}
-
 function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX.Element {
   const { isTurnActive: isActiveResponse, composerMode, errorMessage, retry } = responses
   const scrollToEndRef = React.useRef<(() => void) | null>(null)
@@ -244,6 +189,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
       }
       onStop={responses.stopResponse}
       onQueue={responses.followUps?.add}
+      onSteer={responses.steering?.submit}
       projectLabel={session.activeProject?.name ?? null}
       projectPath={session.activeProject?.rootPath ?? null}
       projects={session.projects}
@@ -258,23 +204,34 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
       {session.activationError && <p role="alert">{session.activationError}</p>}
       {session.activeConversation ? (
         <>
-          {session.activeProject && (
-            <header
-              aria-label="Conversation workspace"
-              className="shrink-0 px-4 py-2 sm:px-6"
-              role="group"
-            >
-              <div className="mx-auto w-full max-w-[50rem]">
-                <ProjectSelector
-                  canAddProject={false}
-                  projectId={session.activeProject.id}
-                  projectLabel={session.activeProject.name}
-                  projectPath={session.activeProject.rootPath}
-                  projects={session.projects}
-                />
+          <header
+            aria-label="Conversation workspace"
+            className="shrink-0 px-4 py-2 sm:px-6"
+            role="group"
+          >
+            <div className="mx-auto flex w-full max-w-[50rem] items-center gap-2">
+              {session.activeProject && (
+                <div className="min-w-0">
+                  <ProjectSelector
+                    canAddProject={false}
+                    projectId={session.activeProject.id}
+                    projectLabel={session.activeProject.name}
+                    projectPath={session.activeProject.rootPath}
+                    projects={session.projects}
+                  />
+                </div>
+              )}
+              <div
+                key={session.activeConversation.id}
+                className="ml-auto flex shrink-0 items-center gap-1"
+              >
+                {session.activeProject && session.transcript && (
+                  <LatestHandoff source={session.transcript} />
+                )}
+                <RunHistory sessionId={session.activeConversation.id} />
               </div>
-            </header>
-          )}
+            </div>
+          </header>
           <div
             className="chat-paper__conversation flex min-h-0 flex-1"
             key={session.activeConversation.id}
@@ -293,6 +250,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
                   conversationId={session.activeConversation.id}
                   errorMessage={errorMessage}
                   failureCode={responses.failureCode}
+                  receipts={responses.steering?.receipts}
                   isResponding={isActiveResponse}
                   isThinkingEnabled={session.thinkingEffort !== 'none'}
                   onRetry={responses.canRetry ? responses.retryResponse : undefined}
@@ -302,11 +260,21 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
               </React.Suspense>
             )}
           </div>
-          {responses.contextMeasurement && (
-            <ChatContextEstimate {...responses.contextMeasurement} />
+          {responses.contextMeasurement && conversationId && (
+            <ChatContextEstimate
+              key={`context-${conversationId}`}
+              measurement={responses.contextMeasurement}
+              canCompact={composerMode === 'send'}
+              onCompact={() => void compactions.startCompaction(conversationId)}
+            />
           )}
+          {responses.steering && <SteeringFeedback steering={responses.steering} />}
           {responses.followUps && (
-            <FollowUpPanel queue={responses.followUps} disabled={composerMode === 'disabled'} />
+            <FollowUpPanel
+              key={`queue-${conversationId}`}
+              queue={responses.followUps}
+              disabled={composerMode === 'disabled'}
+            />
           )}
           {composer}
         </>
@@ -317,6 +285,40 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
         </div>
       )}
     </div>
+  )
+}
+
+function SteeringFeedback({
+  steering
+}: {
+  steering: NonNullable<ChatResponseSlice['steering']>
+}): React.JSX.Element {
+  const last = steering.receipts.at(-1)
+  return (
+    <>
+      {/* The transcript is aria-busy while a response streams. Announce the acknowledgement immediately. */}
+      <span aria-live="polite" className="sr-only">
+        {last &&
+          `Correction ${steering.receipts.length} ${last.status === 'expired' ? 'not applied' : last.status}.`}
+      </span>
+      {steering.error && (
+        <div
+          className="mx-auto flex w-full max-w-[50rem] items-center gap-2 px-4 text-xs sm:px-6"
+          role="alert"
+        >
+          <p className="min-w-0 flex-1 text-destructive">{steering.error}</p>
+          {steering.dismiss ? (
+            <Button variant="ghost" size="sm" onClick={steering.dismiss}>
+              Dismiss
+            </Button>
+          ) : (
+            <Button variant="outline" size="sm" onClick={() => void steering.refresh()}>
+              Check status
+            </Button>
+          )}
+        </div>
+      )}
+    </>
   )
 }
 

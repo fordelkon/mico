@@ -3,6 +3,7 @@ import { IpcChannel } from '@shared/IpcChannel'
 import {
   type InvokeChannel,
   type IpcArgs,
+  type IpcMethod,
   type IpcOutput,
   outputSchema
 } from '@shared/ipc/contracts'
@@ -99,6 +100,8 @@ const attachments: AttachmentsAPI = {
 }
 
 const chat: ChatAPI = {
+  steerTurn: (request) => invoke(IpcChannel.Chat_SteerTurn, request),
+  listSteering: (sessionId) => invoke(IpcChannel.Chat_ListSteering, sessionId),
   respondToPermission: (response) => invoke(IpcChannel.Chat_RespondToPermission, response),
   abortTurn: (requestId) => invoke(IpcChannel.Chat_AbortTurn, requestId),
   getCapabilities: (sessionId) => invoke(IpcChannel.Chat_GetCapabilities, sessionId),
@@ -130,6 +133,7 @@ const providers: ProvidersAPI = {
 }
 
 const sessions: SessionsAPI = {
+  diagnostics: (id) => invoke(IpcChannel.Sessions_Diagnostics, id),
   compact: (request) => invoke(IpcChannel.Sessions_Compact, request),
   cancelCompact: (request) => invoke(IpcChannel.Sessions_CancelCompact, request),
   create: (input) => invoke(IpcChannel.Sessions_Create, input),
@@ -165,7 +169,21 @@ const skills: SkillsAPI = {
   readDocument: (request) => invoke(IpcChannel.Skills_ReadDocument, request)
 }
 
+type McpAPI = {
+  list: IpcMethod<IpcChannel.Mcp_List>
+  discover: IpcMethod<IpcChannel.Mcp_Discover>
+  save: IpcMethod<IpcChannel.Mcp_Save>
+  remove: IpcMethod<IpcChannel.Mcp_Remove>
+}
+const mcp: McpAPI = {
+  list: () => invoke(IpcChannel.Mcp_List),
+  discover: (server) => invoke(IpcChannel.Mcp_Discover, server),
+  save: (server) => invoke(IpcChannel.Mcp_Save, server),
+  remove: (id) => invoke(IpcChannel.Mcp_Remove, id)
+}
+
 const api = {
+  mcp,
   appearance,
   attachments,
   chat,

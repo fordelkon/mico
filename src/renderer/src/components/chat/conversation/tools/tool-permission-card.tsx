@@ -41,9 +41,11 @@ function ToolPermissionCard({
     >
       <p className={pending ? 'text-sm font-medium' : 'text-xs'} role="status">
         {pending
-          ? permission.toolName === 'Bash'
-            ? 'Allow Mico to run this command?'
-            : `Allow Mico to use ${permission.toolName}?`
+          ? permission.mcp
+            ? `Allow MCP tool ${input?.tool ?? permission.toolName}?`
+            : permission.toolName === 'Bash'
+              ? 'Allow Mico to run this command?'
+              : `Allow Mico to use ${permission.toolName}?`
           : permission.state === 'pending' || permission.state === 'cancelled'
             ? 'Approval cancelled. The operation was not executed.'
             : permission.state === 'denied'
@@ -59,7 +61,18 @@ function ToolPermissionCard({
             role="region"
           >
             <p className="text-xs text-muted-foreground">{permission.reason}</p>
-            <p className="break-all font-mono text-xs">{permission.cwd}</p>
+            {permission.mcp ? (
+              <div className="space-y-1 wrap-anywhere text-xs">
+                <p>
+                  Server <bdi className="font-medium">{permission.mcp.serverName}</bdi>
+                </p>
+                <p className="font-mono" dir="ltr">
+                  {permission.mcp.target}
+                </p>
+              </div>
+            ) : (
+              <p className="break-all font-mono text-xs">{permission.cwd}</p>
+            )}
             {input?.file_path !== undefined && (
               <p className="break-all font-mono text-xs">{input.file_path}</p>
             )}
@@ -82,7 +95,11 @@ function ToolPermissionCard({
                 aria-label="Tool arguments"
                 className="whitespace-pre-wrap break-all rounded-md bg-muted p-2 font-mono text-xs"
               >
-                {JSON.stringify(permission.input, null, 2)}
+                {JSON.stringify(
+                  permission.mcp ? permission.input.arguments : permission.input,
+                  null,
+                  2
+                )}
               </pre>
             )}
           </div>

@@ -28,6 +28,22 @@
   min-width: 0;
 }
 
+.chat-composer-footer__follow-up {
+  width: auto;
+  padding-inline: 0.5rem;
+}
+
+@container (max-width: 34rem) {
+  .chat-composer-footer__follow-up {
+    width: 2rem;
+    padding-inline: 0;
+  }
+
+  .chat-composer-footer__follow-up > span {
+    display: none;
+  }
+}
+
 /* Keep the selected model readable in cramped panes. Reasoning keeps its
    current value available through the trigger's hover and focus tooltip. */
 @container (max-width: 28rem) {

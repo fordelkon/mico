@@ -90,6 +90,56 @@ function failRun(
 }
 
 describe('SessionRuntimeService', () => {
+  it('user reopens when a turn was interrupted, then an unapplied update never transfers to a retry', async () => {
+    const { database, service, session } = await createSession()
+    const request = { sessionId: session.id, requestId: 'draft', id: 'steer', text: 'Review tests' }
+    const run = service.beginTurn({
+      sessionId: session.id,
+      requestId: request.requestId,
+      userMessage,
+      profile,
+      retry: false
+    })
+    const receipt = run.steering.receive(request)
+    const reopened = new SessionRuntimeService({ database })
+    expect(reopened.recoverInterruptedRuns()).toBe(1)
+    expect(reopened.listSteering(session.id)).toEqual([{ ...receipt, status: 'expired' }])
+    const retry = reopened.beginTurn({
+      sessionId: session.id,
+      requestId: 'retry',
+      userMessage,
+      profile,
+      retry: true
+    })
+    expect(retry.replayMessages).toEqual([userMessage])
+    expect(() => retry.steering.receive({ ...request, requestId: 'retry' })).toThrow(/already/)
+  })
+
+  it('user reorders messages when a move is stale, then saved edits and other queues stay intact', async () => {
+    const { service, session } = await createSession()
+    const sessionId = session.id
+    const other = service.createSession({ title: 'Other', defaultProfile: profile })
+    const first = { id: 'one', text: 'first prompt' }
+    const second = { id: 'two', text: 'second prompt' }
+    const third = { id: 'three', text: 'third prompt' }
+    for (const item of [first, second, third]) {
+      service.updateFollowUps({ sessionId, action: 'add', ...item })
+      service.updateFollowUps({ sessionId: other.id, action: 'add', ...item })
+    }
+    const move = (firstId: string, secondId: string) =>
+      service.updateFollowUps({ sessionId, action: 'swap', firstId, secondId })
+    expect(() => move(first.id, third.id)).toThrow(/queue/i)
+    const edited = { ...first, text: 'revised prompt' }
+    service.updateFollowUps({ sessionId, action: 'edit', ...edited })
+    expect(move(first.id, second.id)).toEqual([second, edited, third])
+    expect(() => move(first.id, second.id)).toThrow(/queue/i)
+    const run = startTurn(service, session, 'follow-up:two', secondPrompt)
+    expect(() => move(second.id, first.id)).toThrow(/queue/i)
+    expect(service.loadSession(sessionId).followUps).toEqual([edited, third])
+    expect(service.loadSession(other.id).followUps).toEqual([first, second, third])
+    completeRun(service, run)
+  })
+
   it('user queues follow-ups when a turn is busy, then only the current head can become a turn once', async () => {
     const { database, service, session } = await createSession()
     const sessionId = session.id

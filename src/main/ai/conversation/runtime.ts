@@ -5,6 +5,7 @@ import {
   type ExecutionProfileSnapshot,
   type PersistedSession,
   type SessionSummary,
+  type SteeringReceipt,
   type SessionRecovery,
   SessionRecoverySchema
 } from '@mico/coding-agent/contracts'
@@ -15,6 +16,8 @@ import {
   type FollowUpRequest
 } from '@shared/ipc/schemas/follow-ups'
 import { SessionFollowUps } from './session-follow-ups'
+import { getSessionDiagnostics } from './diagnostics'
+import type { SessionDiagnostics } from '@shared/ipc/schemas/diagnostics'
 import { RECORD_TASK_PROGRESS, TaskProgressSchema, type TaskProgress } from '@mico/coding-agent'
 import type { ToolExecutionTrace } from '@mico/agent-core'
 import type {
@@ -36,6 +39,7 @@ import {
 } from './journal/event-log'
 import { getSessionReplay } from './journal/replay'
 import { SessionToolJournal } from './journal/tool-journal'
+import { SessionSteering } from './journal/steering'
 import { type AgentStep, sanitizeAgentStep, visibleMessage } from './journal/transcript'
 
 type StartedRun = {
@@ -56,6 +60,7 @@ type RunOutcome =
   | { status: 'cancelled'; assistant?: ChatMessage }
 interface TurnRunHandle extends AgentTurnHandle {
   runId: string
+  steering: NonNullable<AgentTurnHandle['steering']>
   recordTrace(this: void, trace: ToolExecutionTrace): void
 }
 type SessionRuntimeServiceDependencies = {
@@ -76,6 +81,7 @@ class SessionRuntimeService implements SessionStore {
   private readonly eventLog: SessionEventLog
   private readonly journal: SessionToolJournal
   private readonly followUps: SessionFollowUps
+  private readonly steering: SessionSteering
   /**
    * Sessions whose summary operation currently owns the per-session gate. The
    * active-run gate stays authoritative in the database; this in-memory set
@@ -93,6 +99,7 @@ class SessionRuntimeService implements SessionStore {
     this.eventLog = new SessionEventLog(this.dependencies)
     this.journal = new SessionToolJournal(database, this.eventLog)
     this.followUps = new SessionFollowUps(database, this.eventLog)
+    this.steering = new SessionSteering(database, this.eventLog)
   }
 
   createSession({
@@ -152,15 +159,27 @@ class SessionRuntimeService implements SessionStore {
     return this.followUps.update(input)
   }
 
+  listSteering(sessionId: string): SteeringReceipt[] {
+    this.findSession(sessionId)
+    return this.steering.list(sessionId)
+  }
+
+  getSessionDiagnostics(sessionId: string): SessionDiagnostics {
+    this.findSession(sessionId)
+    return getSessionDiagnostics(this.dependencies.database, sessionId)
+  }
+
   loadSession(sessionId: string): PersistedSession & { followUps?: FollowUp[] } {
     const session = this.findSession(sessionId)
     const followUps = this.followUps.list(sessionId)
+    const steering = this.steering.list(sessionId)
     const loaded: PersistedSession & { followUps?: FollowUp[] } = {
       ...toSessionSummary(session),
       messages: this.eventLog.getTranscript(sessionId),
       recovery: this.getRecovery(sessionId)
     }
     if (followUps.length) loaded.followUps = followUps
+    if (steering.length) loaded.steering = steering
     return loaded
   }
 
@@ -579,6 +598,10 @@ class SessionRuntimeService implements SessionStore {
     return {
       runId,
       profile: started.profile,
+      steering: {
+        receive: (request) => this.steering.receive(runId, request),
+        apply: (ids) => this.steering.apply(this.getRunRow(runId), ids)
+      },
       shouldGenerateTitle: started.shouldGenerateTitle,
       cwd,
       projectId,

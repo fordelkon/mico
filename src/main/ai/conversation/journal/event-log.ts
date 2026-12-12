@@ -3,6 +3,7 @@ import type { ChatProviderMessage } from '@mico/ai-providers'
 import {
   toolLabel,
   type ChatMessage,
+  type TurnSteerRequest,
   type ExecutionProfileSnapshot
 } from '@mico/coding-agent/contracts'
 import * as z from 'zod'
@@ -91,6 +92,8 @@ type RuntimeEventPayloads = {
     retryRunId?: string
   }
   user_message_recorded: { message: VisibleMessage }
+  steering_received: TurnSteerRequest
+  steering_applied: { id: string }
   model_request_started: Record<string, never>
   assistant_output_finalized: { message: VisibleMessage }
   tool_trace_recorded: { trace: StoredToolTrace; index?: number }
@@ -216,17 +219,22 @@ class SessionEventLog {
          FROM runtime_events
          JOIN runs ON runs.id = runtime_events.run_id
          JOIN turns ON turns.id = runs.turn_id
-         WHERE turns.session_id = ? AND runtime_events.kind IN (
+         WHERE turns.session_id = ? AND (runtime_events.kind IN (
            'user_message_recorded',
            'assistant_output_finalized',
            'assistant_output_snapshot',
            'agent_step_recorded',
            'tool_trace_recorded',
            'tool_trace_summary_recorded'
-         )
+         ) OR (runs.status = 'interrupted' AND runtime_events.kind IN (
+           'model_step_accepted', 'steering_applied'
+         )))
          ORDER BY turns.ordinal, runs.attempt, runtime_events.session_sequence`
       )
       .all(sessionId) as LoadEventRow[]
+    for (const row of rows)
+      if (row.kind === 'model_step_accepted' || row.kind === 'steering_applied')
+        assertPayloadDigest(row)
     return assembleTranscript(rows)
   }
 

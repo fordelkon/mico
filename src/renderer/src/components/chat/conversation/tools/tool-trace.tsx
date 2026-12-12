@@ -117,7 +117,7 @@ function firstErrorLine(errorText: string | undefined): string {
 
 type ToolSummary =
   | { detail: string | null; kind: 'failure'; text: string }
-  | { kind: 'message'; isError: boolean; text: string }
+  | { kind: 'message'; isError: boolean; text: string; announce?: boolean }
   | { kind: 'output'; text: string }
 
 function displayBashCommand(command: string): string {
@@ -266,6 +266,10 @@ function getToolSummary(
 function describeTool(toolName: string, input: ToolTraceInput): ToolDescription {
   // The invocation-label convention: ToolName(key input), e.g. Bash(npm test).
   switch (toolName) {
+    case 'CallMcpTool':
+      return { title: toolLabel(toolName), detail: input.tool ?? null }
+    case 'SearchMcpTools':
+      return { title: toolLabel(toolName), detail: input.query ?? null }
     case 'Glob':
     case 'Grep':
       return {
@@ -386,6 +390,7 @@ function ToolSummaryLine({ summary }: { summary: ToolSummary }): React.JSX.Eleme
   if (summary.kind === 'message') {
     return (
       <div
+        aria-live={summary.announce ? 'polite' : undefined}
         className={
           summary.isError
             ? 'agent-activity__result agent-activity__result--error'
@@ -427,6 +432,17 @@ function getToolActivityLabel(part: ToolActivityPart): string {
 }
 
 /** Compact invocation with opt-in details; failures remain visible for recovery. */
+function genericToolDetails(part: ToolActivityPart) {
+  const input = GenericToolPayloadValueSchema.safeParse(part.input)
+  const output = GenericToolPayloadValueSchema.safeParse(
+    'output' in part ? part.output : part.errorText
+  )
+  return {
+    input: formatGenericToolPayload(input.success ? input.data : undefined),
+    output: formatGenericToolPayload(output.success ? output.data : undefined)
+  }
+}
+
 function ToolTrace({
   part,
   isActive = true
@@ -454,19 +470,12 @@ function ToolTrace({
     input.success ? input.data : undefined,
     output?.success ? output.data : undefined
   )
-  const genericInput = GenericToolPayloadValueSchema.safeParse(part.input)
-  const genericOutput = GenericToolPayloadValueSchema.safeParse(
-    'output' in part ? part.output : part.errorText
-  )
   const genericDetails =
     presentation == null && !getToolPresentation(part.toolName).known
-      ? {
-          input: formatGenericToolPayload(genericInput.success ? genericInput.data : undefined),
-          output: formatGenericToolPayload(genericOutput.success ? genericOutput.data : undefined)
-        }
+      ? genericToolDetails(part)
       : null
   const isRunning = nodeState === 'running'
-  const work = getWorkTrace(part, presentation, isRunning)
+  const work = getWorkTrace(part, presentation, activityState)
   const elapsedSeconds = useElapsedSeconds(isRunning && part.toolName === 'Bash')
   // The bare status words cover the whole summary for approval and interruption;
   // repeating both would make a screen reader announce the same state twice.
@@ -477,7 +486,7 @@ function ToolTrace({
   const summary: ToolSummary | null = isStateWordSummary
     ? null
     : work
-      ? { kind: 'message', text: work.text, isError: work.isError }
+      ? { kind: 'message', text: work.text, isError: work.isError, announce: true }
       : getToolSummary(
           part,
           activityState,
@@ -500,7 +509,7 @@ function ToolTrace({
           (activityState !== 'failed' || part.toolName === 'Bash') &&
           (!isFileTool || liveProposal || activityState === 'completed')) ||
         genericDetails != null)
-  const contentId = `tool-trace-${part.toolCallId}`
+  const contentId = React.useId()
   const stateWord =
     part.toolName === 'Bash' ? getBashActionVerb(activityState) : getToolStateWord(activityState)
   const accessibleSummary =
@@ -633,6 +642,7 @@ export {
   getToolActivityLabel,
   getToolActivityState,
   type ToolActivityPart,
+  type ToolActivityState,
   ToolNode,
   type ToolNodeState,
   ToolTrace

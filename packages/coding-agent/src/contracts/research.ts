@@ -16,6 +16,15 @@ const ResearchResultsSchema = z
   .max(MAX_TASKS_PER_BATCH)
 type ResearchResult = z.infer<typeof ResearchResultsSchema>[number]
 
+function parseResearchResults(content: string): ResearchResult[] | undefined {
+  try {
+    return ResearchResultsSchema.safeParse(JSON.parse(content)).data
+  } catch {
+    // Plain-text errors and older preview fragments are not worker reports.
+    return
+  }
+}
+
 const progressVerbs = { started: 'Started', completed: 'Completed', failed: 'Failed' }
 
 function formatResearchProgress(index: number, status: keyof typeof progressVerbs): string {
@@ -34,6 +43,7 @@ function getResearchTaskState(index: number, preview: string) {
 export {
   formatResearchProgress,
   getResearchTaskState,
+  parseResearchResults,
   ResearchInputSchema,
   ResearchResultsSchema,
   type ResearchResult

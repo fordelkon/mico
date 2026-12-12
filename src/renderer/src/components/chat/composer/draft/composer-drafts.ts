@@ -49,7 +49,6 @@ function acceptDraft(key: string, submitted: ChatComposerDraft): void {
     current.pasteTokens === submitted.pasteTokens
   )
     clearDraft(key)
-  else updateDraft(key, (draft) => ({ ...draft, isSending: false, sendError: null }))
 }
 
 type SubmitOptions = {
@@ -129,6 +128,7 @@ const chatComposerDrafts = { subscribe, getDraft, updateDraft, clearDraft }
 type ComposerDraftActions = ReturnType<typeof createComposerDraftEditor> & {
   setDocuments: (documents: ChatDocumentPart[]) => void
   submit: (options: SubmitOptions) => Promise<void>
+  acknowledge: () => void
 }
 
 /** Drafts and every action remain bound to their conversation key across navigation. */
@@ -146,6 +146,8 @@ function useChatComposerDraft(key: string): readonly [ChatComposerDraft, Compose
     setDocuments(documents: ChatDocumentPart[]): void {
       updateDraft(key, (current) => ({ ...current, documents, sendError: null }))
     },
+    // A later host refresh can recover a lost receipt after the user has moved on.
+    acknowledge: () => acceptDraft(key, draft),
     submit(options: SubmitOptions): Promise<void> {
       return submitDraft(key, options)
     }

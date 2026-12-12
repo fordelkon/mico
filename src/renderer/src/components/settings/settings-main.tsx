@@ -15,6 +15,9 @@ import { ProvidersSection } from './providers/providers-section'
 import { AppearanceSettings } from './appearances/appearance-settings'
 import { WorkspaceSettings } from './workspaces/workspace-settings'
 import { SkillsSettings } from './skills/skills-settings'
+import { McpSettings } from './mcp/mcp-settings'
+
+type SettingsPage = 'providers' | 'appearance' | 'workspaces' | 'skills' | 'mcp'
 
 function SettingsContent(): React.JSX.Element {
   const initialProviderId = builtInProviderIds[0] ?? 'ollama'
@@ -100,14 +103,15 @@ function SettingsMain({
   page = 'providers',
   initialProjectId
 }: {
-  page?: 'providers' | 'appearance' | 'workspaces' | 'skills'
+  page?: SettingsPage
   initialProjectId?: string
 }): React.JSX.Element {
   if (page === 'appearance') return <AppearanceSettings />
   if (page === 'workspaces') return <WorkspaceSettings />
   if (page === 'skills') return <SkillsSettings initialProjectId={initialProjectId} />
+  if (page === 'mcp') return <McpSettings />
   return <SettingsContent />
 }
 
-export { SettingsMain }
+export { SettingsMain, type SettingsPage }
 export default SettingsMain

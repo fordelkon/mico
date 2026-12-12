@@ -1,0 +1,246 @@
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createServer, type RequestListener } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import * as z from 'zod'
+import { type McpServer, McpServerSchema } from '@shared/ipc/schemas/mcp'
+import { McpServers } from './servers'
+
+const cleanup: Array<() => Promise<void>> = []
+let root: string
+let servers: McpServers
+const signal = new AbortController().signal
+const fields = { id: randomUUID(), name: 'Notes', enabled: false, allowedTools: [] }
+const lookup = {
+  name: 'lookup',
+  description: 'Read a note',
+  inputSchema: { type: 'object', properties: { key: { type: 'string' } }, required: ['key'] }
+}
+const requestSchema = z.object({
+  id: z.number(),
+  method: z.string(),
+  params: z.record(z.string(), z.json())
+})
+const modern = {
+  supportedVersions: ['2026-07-28'],
+  capabilities: { tools: {} },
+  _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'Notes server', version: '1' } }
+}
+
+async function listen(handler: RequestListener): Promise<McpServer> {
+  const server = createServer(handler)
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  cleanup.push(async () => {
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  })
+  const address = server.address()
+  if (!(address instanceof Object)) throw new Error('Missing test port.')
+  return { ...fields, transport: 'http', url: `http://127.0.0.1:${address.port}/mcp` }
+}
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'mico-mcp-'))
+  servers = new McpServers(root)
+  await servers.initialize()
+})
+
+afterEach(async () => {
+  servers.close()
+  for (const close of cleanup.splice(0)) await close()
+  await rm(root, { recursive: true, force: true })
+})
+
+describe('MCP servers', () => {
+  it('user reopens a tested server when enabled, then only a reviewed tool can run against its pinned definition', async () => {
+    let title = lookup.description
+    const annotated = {
+      ...lookup,
+      inputSchema: {
+        ...lookup.inputSchema,
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        properties: {
+          key: { type: 'string', 'x-mcp-header': 'Note' },
+          details: {
+            type: 'object',
+            properties: { number: { type: 'integer', 'x-mcp-header': 'Number' } }
+          }
+        }
+      }
+    }
+    const requests: string[] = []
+    const calls: z.output<typeof requestSchema>[] = []
+    const server = await listen(async (req, res) => {
+      let body = ''
+      for await (const chunk of req) body += chunk
+      const rpc = requestSchema.parse(JSON.parse(body))
+      requests.push(rpc.method)
+      if (
+        req.headers['mcp-method'] !== rpc.method ||
+        req.headers['mcp-protocol-version'] !== '2026-07-28' ||
+        req.headers.authorization ||
+        !JSON.stringify(rpc.params._meta ?? {}).includes('2026-07-28')
+      ) {
+        res.writeHead(400).end()
+        return
+      }
+      if (rpc.method === 'tools/call') {
+        if (
+          req.headers['mcp-name'] !== 'lookup' ||
+          req.headers['mcp-param-number'] !== '0' ||
+          req.headers['mcp-param-note'] !== '=?base64?5rWL6K+V?='
+        ) {
+          res.writeHead(400).end()
+          return
+        }
+        calls.push(rpc)
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+        const result = { content: [], structuredContent: ['Read note'] }
+        res.end(
+          `event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result })}\n\n`
+        )
+        return
+      }
+      const result =
+        rpc.method === 'server/discover'
+          ? modern
+          : rpc.params.cursor
+            ? {
+                tools: [
+                  { ...annotated, description: title },
+                  {
+                    ...lookup,
+                    name: 'regex',
+                    inputSchema: {
+                      type: 'object',
+                      properties: { value: { type: 'string', pattern: 'a+' } }
+                    }
+                  },
+                  {
+                    ...lookup,
+                    name: 'recursive',
+                    inputSchema: { type: 'object', properties: { next: { $ref: '#' } } }
+                  },
+                  {
+                    ...lookup,
+                    name: 'invalid',
+                    inputSchema: {
+                      type: 'object',
+                      properties: { value: { type: 'number', 'x-mcp-header': 'Value' } }
+                    }
+                  }
+                ]
+              }
+            : { tools: [{ ...lookup, name: 'write' }], nextCursor: 'second' }
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }))
+    })
+    const enabled = { ...server, enabled: true, allowedTools: ['lookup'] }
+    await expect(servers.save(enabled)).rejects.toThrow(/test/i)
+    expect(requests).toEqual([])
+    const discovery = await servers.discover(server)
+    expect(discovery.excluded).toBe(3)
+    expect(discovery.tools.map((tool) => tool.name)).toEqual(['write', 'lookup'])
+    const { catalogId } = discovery
+    await expect(servers.save({ ...enabled, catalogId: randomUUID() })).rejects.toThrow(/test/i)
+    await servers.save({ ...server, catalogId })
+    expect(servers.snapshot()).toEqual([])
+    await servers.save({ ...enabled, catalogId })
+    servers.close()
+    servers = new McpServers(root)
+    await servers.initialize()
+    const tools = servers.snapshot()
+    expect(tools.map((tool) => tool.name)).toEqual(['lookup'])
+    expect(requests).toEqual(['server/discover', 'tools/list', 'tools/list'])
+    await expect(tools[0].call({ key: 1 }, signal)).rejects.toThrow(/arguments/i)
+    expect(calls).toHaveLength(0)
+    const args = { key: '测试', details: { number: 0 } }
+    await expect(tools[0].call(args, signal)).resolves.toBe('["Read note"]')
+    expect(calls).toMatchObject([{ params: { name: 'lookup', arguments: args } }])
+    title = 'Changed definition'
+    await expect(tools[0].call({ key: 'test' }, signal)).rejects.toThrow(/changed/i)
+    expect(calls).toHaveLength(1)
+    await servers.discover(server)
+    const [disabled] = await servers.save({ ...server, catalogId })
+    expect(disabled.discovery).toEqual(discovery)
+    await servers.remove(server.id)
+    const before = requests.length
+    await expect(tools[0].call({ key: 'test' }, signal)).rejects.toThrow(/changed/i)
+    expect(requests).toHaveLength(before)
+  })
+
+  it('user connects a local tool when it needs initialization, then discovery and calls omit private environment variables', async () => {
+    const script = join(root, 'notes.cjs')
+    await writeFile(
+      script,
+      `
+let ready = false
+require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+  const { id, method, params } = JSON.parse(line)
+  const reply = payload => console.log(JSON.stringify({jsonrpc:'2.0',id, ...payload}))
+  if (method === 'initialize') reply({result:{protocolVersion:params.protocolVersion, serverInfo:{name:'local',version:'1'},capabilities:{tools:{}}}})
+  else if (method === 'notifications/initialized') ready = true
+  else if (ready && method === 'tools/list') reply({result:{tools:[${JSON.stringify(lookup)}]}})
+  else if (ready && method === 'tools/call') reply({result:{content:[{type:'text',text:process.env.MICO_MCP_TEST_SECRET || 'isolated'}]}})
+  else reply({error:{code:-32601,message:'Unknown method'}})
+})
+`
+    )
+    const server: McpServer = {
+      ...fields,
+      transport: 'stdio',
+      command: process.execPath,
+      args: [script]
+    }
+    process.env.MICO_MCP_TEST_SECRET = 'private'
+    try {
+      const { catalogId } = await servers.discover(server)
+      await servers.save({ ...server, catalogId, enabled: true, allowedTools: ['lookup'] })
+      await expect(servers.snapshot()[0].call({ key: 'test' }, signal)).resolves.toBe('isolated')
+    } finally {
+      delete process.env.MICO_MCP_TEST_SECRET
+    }
+  })
+
+  it('user cancels discovery when a connection hangs, then the request closes and no tool is exposed', async () => {
+    const received = Promise.withResolvers<void>()
+    const closed = Promise.withResolvers<void>()
+    const server = await listen((_req, res) => {
+      res.once('close', closed.resolve)
+      received.resolve()
+    })
+    const cancel = new AbortController()
+    const pending = servers.discover(server, cancel.signal)
+    await received.promise
+    cancel.abort()
+    await expect(pending).rejects.toThrow(/cancel/i)
+    await closed.promise
+    expect(servers.snapshot()).toEqual([])
+  })
+
+  it('user tests an endpoint when it rejects access, then server diagnostics stay private', async () => {
+    const server = await listen((_req, res) => res.writeHead(401).end('private diagnostic'))
+    await expect(servers.discover(server)).rejects.toThrow(/^(?!.*private).*MCP/i)
+  })
+
+  it('user tests an oversized MCP endpoint when discovery exceeds the limit, then the response is discarded', async () => {
+    const server = await listen((_req, res) =>
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(' '.repeat(1024 * 1024 + 1))
+    )
+    await expect(servers.discover(server)).rejects.toThrow(/1 MiB/)
+  })
+
+  it.each([
+    'http://remote.test',
+    'https://user:password@remote.test',
+    'https://remote.test?key=X',
+    'https://remote.test#key'
+  ])(
+    'user enters %s when adding a remote endpoint, then insecure or credential-bearing addresses are rejected',
+    (url) => {
+      expect(McpServerSchema.safeParse({ ...fields, transport: 'http', url }).success).toBe(false)
+    }
+  )
+})

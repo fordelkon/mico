@@ -1,5 +1,6 @@
 import type {
   ToolPermissionData,
+  SteeringReceipt,
   ChatSkillInvocationPart,
   TurnFailureCode,
   ChatDocumentPart,
@@ -21,6 +22,7 @@ type MicoUIMessage = UIMessage<
     'skill-invocation': ChatSkillInvocationPart['data']
     'tool-output-delta': ToolOutputDeltaData
     'tool-permission': ToolPermissionData
+    steering: SteeringReceipt
   }
 >
 

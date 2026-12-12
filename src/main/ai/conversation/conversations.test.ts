@@ -2,7 +2,11 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ChatProvider, ChatProviderStreamInput, ProviderStreamPart } from '@mico/ai-providers'
 import { providerFinish } from '@mico/ai-providers'
-import type { TurnStartRequest, TurnStreamEvent } from '@mico/coding-agent/contracts'
+import {
+  ToolPermissionDataSchema,
+  type TurnStartRequest,
+  type TurnStreamEvent
+} from '@mico/coding-agent/contracts'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Conversations } from './index'
 import { SessionRuntimeService } from './runtime'
@@ -62,6 +66,227 @@ interface InputBudgetScenario {
 
 describe('Conversations', () => {
   afterEach(removeTemporaryPaths)
+
+  it('user steers when approval is pending, then the correction follows both results exactly once', async () => {
+    const cwd = await createTemporaryWorkspace('mico-steer-')
+    await writeFile(join(cwd, 'notes.txt'), 'Initial notes')
+    const requests: ChatProviderStreamInput[] = []
+    const models = await createModels(() => ({
+      getModelCapabilities: async () => null,
+      stream: async (input) => {
+        if (isTitleStream(input)) return response('Notes')
+        requests.push(input)
+        if (requests.length === 2 || requests.length === 3) throw new Error('Unavailable')
+        if (requests.length > 1) return response('Revised')
+        return (async function* (): AsyncIterable<ProviderStreamPart> {
+          yield {
+            type: 'tool-input-available',
+            toolName: 'Read',
+            toolCallId: 'read',
+            input: { file_path: 'notes.txt' }
+          }
+          yield {
+            type: 'tool-input-available',
+            toolName: 'Write',
+            toolCallId: 'save',
+            input: { file_path: 'copy.txt', content: 'Notes' }
+          }
+          yield providerFinish({ reason: 'tool-calls' })
+        })()
+      }
+    }))
+    const { database } = await createRuntime()
+    const conversations = new Conversations({ database, models })
+    const sessionId = conversations.createSession({
+      title: 'Read',
+      defaultProfile: null,
+      projectId: 'p',
+      cwd
+    }).id
+    const requestId = 'read-and-write'
+    const ownerId = 'window'
+    const approval = deferred<string>()
+    const done = deferred<void>()
+    const events: TurnStreamEvent[] = []
+    const request = { sessionId, requestId, id: 'one', text: 'Only review the file.' }
+    conversations.startTurn(
+      { ownerId, request: { sessionId, requestId, userMessage: userMessage('Copy notes') } },
+      (event) => {
+        events.push(event)
+        if (event.type === 'chunk' && event.chunk.type === 'data-tool-permission') {
+          const data = ToolPermissionDataSchema.parse(event.chunk.data)
+          if (data.state === 'pending') approval.resolve(data.approvalId)
+        }
+        if (event.type === 'finish' || event.type === 'error' || event.type === 'cancelled')
+          done.resolve()
+      }
+    )
+    try {
+      const approvalId = await approval.promise
+      expect(() => conversations.steerTurn({ ownerId: 'other', request })).toThrow(/active/i)
+      expect(() =>
+        conversations.steerTurn({ ownerId, request: { ...request, sessionId: 'other' } })
+      ).toThrow(/active/i)
+      const received = conversations.steerTurn({ ownerId, request })
+      expect(received).toMatchObject({ ...request, turnOrdinal: 1, status: 'pending' })
+      expect(conversations.steerTurn({ ownerId, request })).toEqual(received)
+      expect(() =>
+        conversations.steerTurn({ ownerId, request: { ...request, text: 'Replace it' } })
+      ).toThrow(/already/i)
+      expect(conversations.listSteering(sessionId)).toEqual([received])
+      expect(requests).toHaveLength(1)
+      conversations.respondToPermission(ownerId, { approvalId, decision: 'deny' })
+      await done.promise
+      expect(events.at(-1)?.type).toBe('error')
+      const applied = { ...received, status: 'applied' }
+      expect(
+        events.filter((event) => event.type === 'steering').map((event) => event.receipt)
+      ).toEqual([received, applied])
+      const reopened = new SessionRuntimeService({ database })
+      expect(reopened.loadSession(sessionId).steering).toEqual([applied])
+      for (const outcome of ['error', 'finish']) {
+        const retryRunId = reopened.loadSession(sessionId).recovery?.runId
+        const retry = await runTurn(conversations, {
+          sessionId,
+          requestId: 'retry-' + outcome,
+          retryRunId,
+          userMessage: userMessage('Copy notes')
+        })
+        expect(retry.at(-1)?.type).toBe(outcome)
+      }
+      const correction = userMessage(request.text)
+      const expected = [
+        {
+          role: 'tool',
+          parts: [
+            { toolCallId: 'read', isError: false },
+            { toolCallId: 'save', isError: true }
+          ]
+        },
+        correction
+      ]
+      expect(requests).toHaveLength(4)
+      for (const input of requests.slice(1)) {
+        expect(input.messages.slice(-2)).toMatchObject(expected)
+        expect(input.messages.filter((message) => message.role === 'user').slice(1)).toEqual([
+          correction
+        ])
+        expect(input.messages.filter((message) => message.role === 'tool')).toHaveLength(1)
+      }
+      const history = reopened.getCompactionSource(sessionId)?.messages
+      expect(history?.slice(-3, -1)).toMatchObject(expected)
+      expect(history?.filter((message) => message.role === 'user')).toEqual([
+        userMessage('Copy notes'),
+        correction
+      ])
+      expect(() =>
+        conversations.steerTurn({ ownerId, request: { ...request, id: 'late' } })
+      ).toThrow(/active/i)
+    } finally {
+      await conversations.drain()
+    }
+  })
+
+  it('user steers when a text reply is streaming, then a retry includes the same corrections in order', async () => {
+    const started = deferred<void>()
+    const release = deferred<void>()
+    const requests: ChatProviderStreamInput[] = []
+    const models = await createModels(() => ({
+      getModelCapabilities: async () => null,
+      stream: async (input) => {
+        if (isTitleStream(input)) return response('Discussion')
+        requests.push(input)
+        if (requests.length === 2) throw new Error('Unavailable')
+        started.resolve()
+        await release.promise
+        return response('Draft')
+      }
+    }))
+    const { database } = await createRuntime()
+    const conversations = new Conversations({ database, models })
+    const sessionId = conversations.createSession({ title: 'Discussion', defaultProfile: null }).id
+    const request = { sessionId, requestId: 'draft', userMessage: userMessage('Draft a plan') }
+    const pending = runTurn(conversations, request)
+    await started.promise
+    const corrections = ['Focus on Windows', 'Include tests']
+    for (const text of corrections)
+      conversations.steerTurn({
+        ownerId: 'window',
+        request: { sessionId, requestId: request.requestId, id: text, text }
+      })
+    release.resolve()
+    expect((await pending).at(-1)?.type).toBe('error')
+    await conversations.drain()
+    const reopened = new Conversations({ database, models })
+    const retryRunId = reopened.loadSession(sessionId).recovery?.runId
+    expect(
+      (await runTurn(reopened, { ...request, requestId: 'retry', retryRunId })).at(-1)?.type
+    ).toBe('finish')
+    await reopened.drain()
+    const expected = [
+      request.userMessage,
+      { role: 'assistant', parts: [{ type: 'text', text: 'Draft' }] },
+      ...corrections.map(userMessage)
+    ]
+    for (const input of requests.slice(1))
+      expect(input.messages.filter((message) => message.role !== 'system')).toEqual(expected)
+    expect(requests).toHaveLength(3)
+  })
+
+  it.each(['cancel', 'budget'] as const)(
+    'user steers when a turn stops for $0, then unused text stays out of history',
+    async (reason) => {
+      const started = deferred<void>()
+      const release = deferred<void>()
+      const requests: ChatProviderStreamInput[] = []
+      const models = await createModels(() => ({
+        getModelCapabilities: async () => null,
+        stream: async (input) => {
+          if (isTitleStream(input)) return response('Discussion')
+          requests.push(input)
+          started.resolve()
+          await release.promise
+          return response('Draft')
+        }
+      }))
+      const { database } = await createRuntime()
+      const conversations = new Conversations({
+        database,
+        models,
+        applicationInputBudgetTokens: 1000
+      })
+      const sessionId = conversations.createSession({
+        title: 'Discussion',
+        defaultProfile: null
+      }).id
+      const requestId = 'draft'
+      const turn = runTurn(conversations, {
+        sessionId,
+        requestId,
+        userMessage: userMessage('Draft a plan')
+      })
+      await started.promise
+      const receipt = conversations.steerTurn({
+        ownerId: 'window',
+        request: { sessionId, requestId, id: 'one', text: 'x'.repeat(7000) }
+      })
+      const abort =
+        reason === 'cancel' ? conversations.abortTurn({ ownerId: 'window', requestId }) : undefined
+      release.resolve()
+      await abort
+      const events = await turn
+      expect(events.at(-1)?.type).toBe(reason === 'cancel' ? 'cancelled' : 'error')
+      await conversations.drain()
+      expect(requests).toHaveLength(1)
+      const expired = { ...receipt, status: 'expired' }
+      expect(events.at(-2)).toMatchObject({ type: 'steering', receipt: expired })
+      const reopened = new SessionRuntimeService({ database })
+      expect(reopened.listSteering(sessionId)).toEqual([expired])
+      expect(
+        reopened.previewTurn(sessionId, 'new', userMessage('Start again')).replayMessages
+      ).not.toContainEqual(userMessage(receipt.text))
+    }
+  )
 
   it('user quits when a follow-up is being admitted, then the message stays queued during draft saving', async () => {
     const models = await createModels(() => ({

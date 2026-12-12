@@ -29,6 +29,7 @@ describe('read-only tool programs', () => {
     )
     expect(result).toMatchObject({ isError: false, output: 'PASS unit\nPASS build' })
     expect(trace.output).toBe(result.output)
+    expect(deltas.join('')).toContain('Started step 2.')
     expect(deltas.join('')).not.toMatch(/Temporary manifest|private/)
   })
 

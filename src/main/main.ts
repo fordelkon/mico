@@ -3,6 +3,7 @@ import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { app } from 'electron'
 import { Conversations } from './ai/conversation'
 import { Models } from './ai/models'
+import { McpServers } from './ai/mcp/servers'
 import { Memories } from './ai/memory'
 import { Workspaces } from './ai/workspace'
 import { SessionDatabase } from './data/session-database'
@@ -18,6 +19,7 @@ type MainServices = {
   conversations: Conversations
   preference: PreferenceService
   models: Models
+  mcp: McpServers
   sessionDatabase: SessionDatabase
   tray: TrayService
   workspace: Workspaces
@@ -34,15 +36,18 @@ async function createMainServices(): Promise<MainServices> {
   const models = new Models()
   const sessionDatabase = new SessionDatabase()
   const workspace = new Workspaces()
+  const mcp = new McpServers(app.getPath('userData'))
 
   await preference.initialize()
   await models.initialize()
   await sessionDatabase.initialize()
   await workspace.initialize()
+  await mcp.initialize()
 
   const memories = new Memories({ directory: join(app.getPath('userData'), 'memory') })
   const conversations = new Conversations({
     database: sessionDatabase,
+    mcp,
     models,
     memories
   })
@@ -63,6 +68,7 @@ async function createMainServices(): Promise<MainServices> {
   return {
     mainWindow,
     conversations,
+    mcp,
     preference,
     models,
     sessionDatabase,
@@ -73,6 +79,7 @@ async function createMainServices(): Promise<MainServices> {
 
 function startApp(services: MainServices): void {
   registerIpc({
+    mcp: services.mcp,
     conversations: services.conversations,
     mainWindow: services.mainWindow,
     preference: services.preference,
@@ -149,6 +156,7 @@ if (gotTheLock) {
       await startup
       services?.tray.beginQuit()
       services?.conversations.beginShutdown()
+      services?.mcp.close()
       try {
         await services?.mainWindow.prepareToQuit()
       } finally {

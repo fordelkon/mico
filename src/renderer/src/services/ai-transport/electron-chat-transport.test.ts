@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ElectronChatTransport } from './electron-chat-transport'
 
 class FakeChatAPI implements ChatAPI {
+  readonly steerTurn = vi.fn<ChatAPI['steerTurn']>()
+  readonly listSteering = vi.fn<ChatAPI['listSteering']>()
   async getSkillCatalog(): Promise<Awaited<ReturnType<ChatAPI['getSkillCatalog']>>> {
     return { skills: [], diagnostics: [] }
   }

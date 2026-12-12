@@ -1,5 +1,11 @@
 import type { ModelReasoningCapabilities } from '@mico/ai-providers'
-import type { ExecutionProfileSnapshot, TurnStartRequest, TurnStreamEvent } from '../contracts'
+import type {
+  ExecutionProfileSnapshot,
+  SteeringReceipt,
+  TurnStartRequest,
+  TurnSteerRequest,
+  TurnStreamEvent
+} from '../contracts'
 import type { SessionStore } from './session-store'
 import { SessionModelProfile, type SessionModels } from './model-profile'
 import { TurnExecutor, type TurnExecutorOptions } from './turn'
@@ -55,6 +61,10 @@ class CodingAgent {
 
   abortTurn(input: { ownerId: string; requestId: string }): Promise<void> {
     return this.executor.abortTurn(input)
+  }
+
+  steerTurn(input: { ownerId: string; request: TurnSteerRequest }): SteeringReceipt {
+    return this.executor.steerTurn(input)
   }
 
   abortAllTurns(ownerId: string): void {

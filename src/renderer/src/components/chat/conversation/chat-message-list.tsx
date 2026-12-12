@@ -11,11 +11,12 @@ import {
 } from '@mico/ui'
 import { type ConversationTranscriptSource, useConversationTranscript } from '@renderer/hooks/chat'
 import type { ChatRetryState, MicoUIMessage } from '@renderer/types/chat'
-import type { TurnFailureCode } from '@mico/coding-agent/contracts'
+import type { SteeringReceipt, TurnFailureCode } from '@mico/coding-agent/contracts'
 import { ArrowDownIcon, CircleAlertIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { ChatMessage } from './chat-message'
+import { groupReceipts, SteeringReceiptRow } from './steering-receipts'
 
 // A bounded commit rate keeps long streamed Markdown from exhausting the renderer.
 const STREAMING_UPDATE_THROTTLE_MS = 50
@@ -40,6 +41,7 @@ const OUTCOME_HEADINGS = {
 } satisfies Record<TurnFailureCode, string>
 
 type ChatMessageListProps = {
+  receipts?: readonly SteeringReceipt[]
   conversationId: string
   scrollToEndRef?: React.Ref<() => void>
   errorMessage?: string
@@ -112,6 +114,7 @@ function ChatRetryStatus({ retry }: { retry: ChatRetryState }): React.JSX.Elemen
 }
 
 function ChatMessageList({
+  receipts,
   conversationId,
   scrollToEndRef,
   errorMessage,
@@ -124,6 +127,7 @@ function ChatMessageList({
   status
 }: ChatMessageListProps): React.JSX.Element {
   const latestMessage = messages.at(-1)
+  const corrections = groupReceipts(messages, receipts)
   // Once the assistant exists, its own visible content determines the pending
   // state so empty protocol events do not replace the mounted message.
   const showPendingActivity = isResponding && latestMessage?.role !== 'assistant'
@@ -155,6 +159,9 @@ function ChatMessageList({
                       message.id === latestMessage?.id
                     }
                   />
+                  {corrections.get(message.id)?.map((receipt) => (
+                    <SteeringReceiptRow key={receipt.id} receipt={receipt} />
+                  ))}
                 </MessageScrollerItem>
               ))}
               {showPendingActivity && (

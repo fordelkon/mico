@@ -1,5 +1,7 @@
 export * from './skills'
 export * from './research'
+export { McpCallResultSchema, McpSearchResultsSchema } from './mcp'
+export { formatProgramProgress, type ToolProgramStep } from './tool-program'
 export * from './task-progress'
 export {
   PermissionResponseSchema,
@@ -14,7 +16,9 @@ export {
   ChatDocumentPartSchema,
   ChatMessageRoleSchema,
   ChatMessageSchema,
+  SteeringMarkerSchema,
   ChatReasoningPartSchema,
+  ChatToolTraceInputSchema,
   ChatToolTracePartSchema,
   ChatUserMessageSchema,
   CodeDocumentExtensions,
@@ -35,7 +39,6 @@ export * from './session'
 export { getToolTracePresentation, ToolTraceInputSchema, type ToolTraceInput } from './tool-trace'
 export * from './tool-presentation'
 export {
-  TurnRequestIdSchema,
   TurnStartRequestSchema,
   TurnStreamEventSchema,
   type TurnStartRequest,

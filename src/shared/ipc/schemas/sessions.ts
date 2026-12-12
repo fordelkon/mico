@@ -5,6 +5,7 @@ import { IpcChannel } from '../../IpcChannel'
 import type { IpcMethod } from '../contracts'
 
 interface SessionsAPI {
+  diagnostics: IpcMethod<IpcChannel.Sessions_Diagnostics>
   compact: IpcMethod<IpcChannel.Sessions_Compact>
   cancelCompact: IpcMethod<IpcChannel.Sessions_CancelCompact>
   create: IpcMethod<IpcChannel.Sessions_Create>

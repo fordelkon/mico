@@ -28,6 +28,7 @@ import {
   FolderOpen,
   Moon,
   Palette,
+  Plug,
   PanelLeft,
   ScrollText,
   Search,
@@ -36,8 +37,17 @@ import {
 } from 'lucide-react'
 import * as React from 'react'
 import { useAppearance } from '../appearance-provider'
+import type { SettingsPage } from '../settings/settings-main'
 import { ConversationNavigation } from './conversation-navigation'
 import './app-sidebar.css'
+
+const settingsItems = [
+  { page: 'providers', label: 'Providers', Icon: Bot },
+  { page: 'workspaces', label: 'Workspaces', Icon: FolderOpen },
+  { page: 'appearance', label: 'Appearance', Icon: Palette },
+  { page: 'skills', label: 'Skills', Icon: ScrollText },
+  { page: 'mcp', label: 'MCP servers', Icon: Plug }
+] as const
 
 type AppSidebarProps = {
   awaitingApprovalIds?: ReadonlySet<string>
@@ -53,8 +63,8 @@ type AppSidebarProps = {
   onRenameConversation: (conversationId: string, title: string) => Promise<void>
   onSelectConversation: (conversationId: string, options?: { focusComposer?: boolean }) => void
   onSelectProject: (project: WorkspaceProject) => void
-  onSelectSettingsPage?: (page: 'providers' | 'appearance' | 'workspaces' | 'skills') => void
-  settingsPage?: 'providers' | 'appearance' | 'workspaces' | 'skills'
+  onSelectSettingsPage?: (page: SettingsPage) => void
+  settingsPage?: SettingsPage
   settingsActive: boolean
 }
 
@@ -190,66 +200,24 @@ function AppSidebar({
                   {...settingsHighlight.highlightProps}
                   className={`${settingsHighlight.highlightProps.className} inset-x-1.5 rounded-lg bg-sidebar-row-hover`}
                 />
-                <SidebarMenuItem
-                  {...settingsHighlight.getItemProps(0)}
-                  className="relative z-10 mx-1.5 my-px"
-                >
-                  <SidebarMenuButton
-                    aria-current={settingsPage === 'providers' ? 'page' : undefined}
-                    className="h-[34px] rounded-lg px-[10px] text-[13px] font-normal text-text-secondary transition-colors hover:bg-transparent hover:text-text-primary data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary"
-                    isActive={settingsPage === 'providers'}
-                    onClick={() => onSelectSettingsPage?.('providers')}
-                    tooltip="Providers"
+                {settingsItems.map(({ page, label, Icon }, index) => (
+                  <SidebarMenuItem
+                    key={page}
+                    {...settingsHighlight.getItemProps(index)}
+                    className="relative z-10 mx-1.5 my-px"
                   >
-                    <Bot aria-hidden="true" />
-                    <span>Providers</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-                <SidebarMenuItem
-                  {...settingsHighlight.getItemProps(1)}
-                  className="relative z-10 mx-1.5 my-px"
-                >
-                  <SidebarMenuButton
-                    aria-current={settingsPage === 'workspaces' ? 'page' : undefined}
-                    className="h-[34px] rounded-lg px-[10px] text-[13px] font-normal text-text-secondary transition-colors hover:bg-transparent hover:text-text-primary data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary"
-                    isActive={settingsPage === 'workspaces'}
-                    onClick={() => onSelectSettingsPage?.('workspaces')}
-                    tooltip="Workspaces"
-                  >
-                    <FolderOpen aria-hidden="true" />
-                    <span>Workspaces</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-                <SidebarMenuItem
-                  {...settingsHighlight.getItemProps(2)}
-                  className="relative z-10 mx-1.5 my-px"
-                >
-                  <SidebarMenuButton
-                    aria-current={settingsPage === 'appearance' ? 'page' : undefined}
-                    className="h-[34px] rounded-lg px-[10px] text-[13px] font-normal text-text-secondary transition-colors hover:bg-transparent hover:text-text-primary data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary"
-                    isActive={settingsPage === 'appearance'}
-                    onClick={() => onSelectSettingsPage?.('appearance')}
-                    tooltip="Appearance"
-                  >
-                    <Palette aria-hidden="true" />
-                    <span>Appearance</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-                <SidebarMenuItem
-                  {...settingsHighlight.getItemProps(3)}
-                  className="relative z-10 mx-1.5 my-px"
-                >
-                  <SidebarMenuButton
-                    aria-current={settingsPage === 'skills' ? 'page' : undefined}
-                    className="h-[34px] rounded-lg px-[10px] text-[13px] font-normal text-text-secondary transition-colors hover:bg-transparent hover:text-text-primary data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary"
-                    isActive={settingsPage === 'skills'}
-                    onClick={() => onSelectSettingsPage?.('skills')}
-                    tooltip="Skills"
-                  >
-                    <ScrollText aria-hidden="true" />
-                    <span>Skills</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
+                    <SidebarMenuButton
+                      aria-current={settingsPage === page ? 'page' : undefined}
+                      className="h-[34px] rounded-lg px-[10px] text-[13px] font-normal text-text-secondary transition-colors hover:bg-transparent hover:text-text-primary data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary"
+                      isActive={settingsPage === page}
+                      onClick={() => onSelectSettingsPage?.(page)}
+                      tooltip={label}
+                    >
+                      <Icon aria-hidden="true" />
+                      <span>{label}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                ))}
               </SidebarMenu>
             ) : (
               <ConversationNavigation

@@ -1,4 +1,9 @@
 export enum IpcChannel {
+  Sessions_Diagnostics = 'sessions:diagnostics',
+  Mcp_List = 'mcp:list',
+  Mcp_Discover = 'mcp:discover',
+  Mcp_Save = 'mcp:save',
+  Mcp_Remove = 'mcp:remove',
   /** Returns all effective skills in a registered workspace for browsing. */
   Skills_List = 'skills:list',
   /** Reads the current SKILL.md for an exact skill ID in a registered workspace. */
@@ -17,6 +22,10 @@ export enum IpcChannel {
 
   /** Cancels a turn owned by the invoking renderer. */
   Chat_AbortTurn = 'chat:abort-turn',
+  /** Submit a correction for one running request. */
+  Chat_SteerTurn = 'chat:steer-turn',
+  /** Recover correction receipts after local cancellation or lost delivery. */
+  Chat_ListSteering = 'chat:list-steering',
   /** Streams a turn lifecycle event to its owning renderer. */
   Chat_TurnEvent = 'chat:turn-event',
   /** Returns the session model's reasoning capabilities, or the global selection when no session is specified. */

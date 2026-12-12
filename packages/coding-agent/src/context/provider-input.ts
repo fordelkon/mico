@@ -19,6 +19,7 @@ const OBSERVATION_TOOLS = new Set([
   'Grep',
   'Bash',
   'RunToolProgram',
+  'SearchMcpTools',
   'SearchMemory'
 ])
 const TOOL_RESULT_TRUNCATION_MARKER = '\n\n[Tool output shortened for model context.]\n\n'

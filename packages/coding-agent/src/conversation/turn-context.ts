@@ -4,6 +4,7 @@ import { prepareWorkspaceSources } from '../workspace/sources'
 import type { MemoryContext } from '../memory/schema'
 import { createWorkspaceTools, type WorkspaceToolOptions } from '../tools/workspace-tools'
 import type { ToolRegistry } from '../tools/registry'
+import type { McpToolSource } from '../tools/mcp-tools'
 import { createConversationInstructions } from '../prompt/conversation-instructions'
 import { estimatePreparedContextTokens } from '../context/context-estimator'
 import { prepareTurnInput, type PreparedProviderInput } from '../context/provider-input'
@@ -15,7 +16,11 @@ interface TurnMemory {
   openContext(binding: { projectId: string | null }): MemoryContext
 }
 
-type TurnContextOptions = Omit<WorkspaceToolOptions, 'skills' | 'authorizedSkillIds' | 'memory'> & {
+type TurnContextOptions = Omit<
+  WorkspaceToolOptions,
+  'skills' | 'authorizedSkillIds' | 'memory' | 'mcpTools'
+> & {
+  mcp?: McpToolSource
   memories?: TurnMemory
   applicationInputBudgetTokens?: number | false
 }
@@ -43,12 +48,23 @@ async function captureTurnContext(
 ): Promise<CapturedTurnContext> {
   const invocation = userMessage.parts.find((part) => part.type === 'data-skill-invocation')
   const workspace = cwd ? await prepareWorkspaceSources(cwd) : undefined
-  const { memories, applicationInputBudgetTokens, ...toolOptions } = options
+  const { memories, mcp, applicationInputBudgetTokens, ...toolOptions } = options
   const memory = memories?.openContext({ projectId })
+  let mcpTools: WorkspaceToolOptions['mcpTools']
+  let catalogFailed = false
+  if (cwd && projectId && mcp) {
+    try {
+      mcpTools = await mcp.snapshot()
+    } catch {
+      catalogFailed = true
+    }
+    signal.throwIfAborted()
+  }
   const registry =
     cwd || memory
       ? createWorkspaceTools(cwd, {
           ...toolOptions,
+          mcpTools,
           projectInstructions: workspace?.projectInstructions ?? undefined,
           skills: workspace?.skills,
           authorizedSkillIds: invocation ? [invocation.data.skillId] : [],
@@ -104,6 +120,13 @@ async function captureTurnContext(
   const prefix = system ? [textMessage('system', system)] : []
   // Fresh guidance stays ephemeral; accepted skill content already lives in replay.
   const suffix: ChatProviderMessage[] = []
+  if (catalogFailed)
+    suffix.push(
+      textMessage(
+        'user',
+        'MCP tools are unavailable for this turn. If relevant, ask the user to check MCP settings before retrying.'
+      )
+    )
   const projectInstructions = workspace?.projectInstructions
   if (projectInstructions)
     suffix.push(

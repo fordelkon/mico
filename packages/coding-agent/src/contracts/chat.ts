@@ -1,6 +1,8 @@
 import type { ProviderMetadata } from 'ai'
 import * as z from 'zod'
 import { type ChatSkillInvocationPart, ChatSkillInvocationPartSchema } from './skills'
+import { type ToolProgramStep, ToolProgramStepsSchema } from './tool-program'
+import { type McpCallInputSchema, mcpTraceFields } from './mcp'
 
 type ChatTextPart = { type: 'text'; text: string }
 type ChatDocumentPart = { type: 'document'; name: string; text: string }
@@ -9,7 +11,8 @@ type ChatReasoningPart = {
   text: string
   providerMetadata?: ProviderMetadata
 }
-type ChatToolTraceInput = {
+type ChatToolTraceInput = Partial<z.infer<typeof McpCallInputSchema>> & {
+  steps?: ToolProgramStep[]
   command?: string
   editCount?: number
   path?: string
@@ -40,6 +43,10 @@ type ChatToolTracePartBase = {
 type ChatToolTracePart =
   | (ChatToolTracePartBase & { state: 'output-available'; output: string })
   | (ChatToolTracePartBase & { state: 'output-error'; errorText: string })
+const SteeringMarkerSchema = z.object({
+  type: z.literal('data-steering'),
+  data: z.string().min(1).max(128)
+})
 type ChatMessageMetadata = { completionState?: 'complete' | 'stopped' }
 type ChatMessage = {
   role: 'system' | 'user' | 'assistant'
@@ -49,6 +56,7 @@ type ChatMessage = {
     | ChatReasoningPart
     | ChatToolTracePart
     | ChatSkillInvocationPart
+    | z.infer<typeof SteeringMarkerSchema>
   >
   metadata?: ChatMessageMetadata
   providerMetadata?: ProviderMetadata
@@ -127,6 +135,10 @@ const ChatReasoningPartSchema: z.ZodType<ChatReasoningPart> = z.object({
   providerMetadata: z.custom<ProviderMetadata>().optional()
 })
 const ChatToolTraceInputSchema: z.ZodType<ChatToolTraceInput> = z.object({
+  ...mcpTraceFields,
+  steps: ToolProgramStepsSchema.refine(
+    (steps) => textEncoder.encode(JSON.stringify(steps)).byteLength <= 16 * 1024
+  ).optional(),
   query: z.string().min(1).max(512).optional(),
   mode: z.enum(['files', 'content']).optional(),
   glob: z.string().min(1).max(512).optional(),
@@ -185,6 +197,7 @@ const ChatMessagePartsSchema = z
       ChatDocumentPartSchema,
       ChatReasoningPartSchema,
       ChatToolTracePartSchema,
+      SteeringMarkerSchema,
       ChatSkillInvocationPartSchema
     ])
   )
@@ -209,12 +222,16 @@ const ChatMessageObjectSchema = z.object({
 })
 const ChatMessageSchema: z.ZodType<ChatMessage> = ChatMessageObjectSchema.refine(
   (message) =>
+    message.role === 'assistant' || message.parts.every((part) => part.type !== 'data-steering'),
+  { message: 'Only assistant output can contain steering markers.' }
+).refine(
+  (message) =>
     message.role === 'user' || message.parts.every((part) => part.type !== 'data-skill-invocation'),
   { message: 'Only user messages may invoke skills.' }
 )
 const ChatUserMessageSchema: z.ZodType<ChatUserMessage> = ChatMessageObjectSchema.extend({
   role: z.literal('user')
-})
+}).refine((message) => message.parts.every((part) => part.type !== 'data-steering'))
 type ModelReasoningCapabilities = z.infer<typeof ModelReasoningCapabilitiesSchema>
 type ThinkingSelection = z.infer<typeof ThinkingSelectionSchema>
 
@@ -229,10 +246,12 @@ export type {
   ThinkingSelection
 }
 export {
+  SteeringMarkerSchema,
   ChatDocumentPartSchema,
   ChatMessageRoleSchema,
   ChatMessageSchema,
   ChatReasoningPartSchema,
+  ChatToolTraceInputSchema,
   ChatToolTracePartSchema,
   ChatToolTracePresentationSchema,
   ChatUserMessageSchema,

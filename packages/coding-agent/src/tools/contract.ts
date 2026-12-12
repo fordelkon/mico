@@ -1,4 +1,5 @@
 import type { ChatProviderTool, JsonObject } from '@mico/ai-providers'
+import type { ToolPermissionData } from '../contracts/permissions'
 
 import * as z from 'zod'
 
@@ -33,6 +34,7 @@ type ToolOperation =
   | { kind: 'file-read'; path: string }
   | { kind: 'file-write'; path: string; allowMissing: boolean }
   | { kind: 'command' }
+  | { kind: 'mcp'; server: NonNullable<ToolPermissionData['mcp']> }
   | { kind: 'memory-write'; scope: 'user' | 'project' }
   | { kind: 'unknown' }
 /** A semantic rejection with a model-facing hint for recovering on retry. */

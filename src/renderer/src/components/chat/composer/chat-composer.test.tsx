@@ -330,6 +330,71 @@ describe('ChatComposer', () => {
     expect(onSend).not.toHaveBeenCalled()
   })
 
+  it('user queues a draft when the receipt arrives late, then only the unchanged draft clears', async () => {
+    const user = userEvent.setup()
+    const confirmations: (() => void)[] = []
+    const onQueue: React.ComponentProps<typeof ChatComposer>['onQueue'] = async (_, confirm) => {
+      if (confirm) confirmations.push(confirm)
+      return false
+    }
+    renderWithLibrary(<ChatComposer {...props} mode="stop" onQueue={onQueue} />)
+    const input = screen.getByRole('textbox')
+    await user.type(input, 'Check failures')
+    await user.keyboard('{Control>}{Enter}{/Control}')
+    expect(input).toHaveValue('Check failures')
+    act(() => confirmations[0]())
+    expect(input).toHaveValue('')
+    await user.type(input, 'Check logs')
+    await user.keyboard('{Meta>}{Enter}{/Meta}')
+    await user.type(input, ' from Windows')
+    act(() => confirmations[1]())
+    expect(input).toHaveValue('Check logs from Windows')
+  })
+
+  it('user changes chats when queuing, then the receipt does not move focus in the new chat', async () => {
+    const user = userEvent.setup()
+    const receipt = Promise.withResolvers<boolean>()
+    const { rerender } = renderWithLibrary(
+      <ChatComposer
+        {...props}
+        mode="stop"
+        onQueue={() => receipt.promise}
+        draftConversationId="conversation-1"
+      />
+    )
+    await user.type(screen.getByRole('textbox'), 'Run tests')
+    await user.click(screen.getByRole('button', { name: 'Queue message' }))
+    rerenderWithLibrary(
+      rerender,
+      <ChatComposer {...props} mode="stop" draftConversationId="conversation-2" />
+    )
+    const stop = screen.getByRole('button', { name: 'Stop response' })
+    stop.focus()
+    await act(async () => receipt.resolve(true))
+    expect(stop).toHaveFocus()
+  })
+
+  it('user steers when a paste is too long, then the full draft stays available to queue', async () => {
+    const user = userEvent.setup()
+    const onSteer = vi
+      .fn<NonNullable<React.ComponentProps<typeof ChatComposer>['onSteer']>>()
+      .mockResolvedValue(true)
+    const onQueue = vi
+      .fn<NonNullable<React.ComponentProps<typeof ChatComposer>['onQueue']>>()
+      .mockResolvedValue(true)
+    renderWithLibrary(<ChatComposer {...props} mode="stop" onQueue={onQueue} onSteer={onSteer} />)
+    const input = screen.getByRole('textbox')
+    const longText = 'Windows log excerpt\n'.repeat(500)
+    await user.click(input)
+    await user.paste(longText)
+    await user.click(screen.getByRole('button', { name: 'Steer current reply' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(/shorten/i)
+    expect(onSteer).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Queue message' }))
+    expect(onQueue.mock.calls[0][0]).toBe(longText)
+    expect(input).toHaveValue('')
+  })
+
   it('user presses Enter when the menu has no matching entry, then the half-typed token stays unsent', async () => {
     const user = userEvent.setup()
     const onSend = vi

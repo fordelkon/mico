@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useChatWorkspaceState, useConversationTranscript } from '.'
 
 class FakeChatAPI implements ChatAPI {
+  readonly steerTurn = vi.fn<ChatAPI['steerTurn']>()
+  readonly listSteering = vi.fn<ChatAPI['listSteering']>()
   async getSkillCatalog(): Promise<Awaited<ReturnType<ChatAPI['getSkillCatalog']>>> {
     return { skills: [], diagnostics: [] }
   }
@@ -36,6 +38,7 @@ class FakeChatAPI implements ChatAPI {
   }))
   workspaceProjects: WorkspaceProject[] = []
   readonly sessions: SessionsAPI = {
+    diagnostics: vi.fn<SessionsAPI['diagnostics']>(),
     followUps: vi.fn<SessionsAPI['followUps']>(),
     compact: (sessionId) => this.compact(sessionId),
     cancelCompact: (sessionId) => this.cancelCompact(sessionId),
@@ -157,7 +160,89 @@ afterEach(() => {
 })
 
 describe('useChatWorkspaceState', () => {
-  it.each(['stop', 'error'])(
+  it('user checks status when acknowledgement fails, then recovers the correction without resending', async () => {
+    const { api, result } = renderWorkspaceState()
+    await act(async () => {
+      await result.current.responses.sendMessage({ text: 'Check tests', documents: [] })
+    })
+    await waitFor(() => expect(api.startedRequests).toHaveLength(1))
+    act(() =>
+      api.emit({
+        type: 'context-measurement',
+        requestId: api.startedRequests[0].requestId,
+        measurement: { policyId: 'unicode-heuristic-v1', estimatedInputTokens: 42 }
+      })
+    )
+    await waitFor(() => expect(result.current.responses.steering?.submit).toBeDefined())
+    const submit = result.current.responses.steering?.submit
+    api.steerTurn.mockRejectedValueOnce(new Error('Disconnected'))
+    api.listSteering.mockRejectedValueOnce(new Error('Disconnected'))
+    const recovered = vi.fn<() => void>()
+    await act(async () => expect(await submit?.('Only Windows', recovered)).toBe(false))
+    const request = api.steerTurn.mock.calls[0][0]
+    expect(request.requestId).toBe(api.startedRequests[0].requestId)
+    const receipt = { ...request, turnId: 'turn-1', turnOrdinal: 1, status: 'applied' as const }
+    api.listSteering.mockResolvedValueOnce([receipt])
+    await act(async () => {
+      await result.current.responses.steering?.refresh()
+    })
+    expect(recovered).toHaveBeenCalledOnce()
+    act(() => {
+      api.emit({
+        type: 'steering',
+        requestId: request.requestId,
+        receipt: { ...receipt, status: 'pending' }
+      })
+      api.emit({ type: 'finish', requestId: request.requestId })
+    })
+    await waitFor(() => expect(result.current.responses.steering?.submit).toBeUndefined())
+    expect(result.current.responses.steering?.receipts).toEqual([receipt])
+    await act(async () => expect(await submit?.('Stale correction')).toBe(false))
+    expect(api.steerTurn).toHaveBeenCalledOnce()
+  })
+
+  it('user stops when admission is pending, then the next turn waits for the saved transcript', async () => {
+    const saved = Promise.withResolvers<Awaited<ReturnType<SessionsAPI['load']>>>()
+    const { api, result } = renderWorkspaceState()
+    const prior = await api.sessions.load('session-new')
+    api.sessions.load = () => saved.promise
+    act(
+      () => void result.current.responses.sendMessage({ text: 'Before admission', documents: [] })
+    )
+    await waitFor(() => expect(api.startedRequests).toHaveLength(1))
+    await act(async () => result.current.responses.stopResponse())
+    expect(result.current.responses.composerMode).toBe('disabled')
+    await act(async () =>
+      saved.resolve({ ...prior, id: 'session-new', messages: [], recovery: null })
+    )
+    await waitFor(() => expect(result.current.responses.composerMode).toBe('send'))
+    expect(result.current.transcriptMessages).toHaveLength(0)
+  })
+
+  it('user moves the queue head when admission has started, then the pending order stays intact', async () => {
+    const first = { id: 'first', text: 'Read logs' }
+    const second = { id: 'second', text: 'Report findings' }
+    const { api, result } = renderWorkspaceState((api) => {
+      const load = api.sessions.load
+      api.sessions.load = async (id) => ({
+        ...(await load(id)),
+        recovery: null,
+        followUps: [first, second]
+      })
+      api.sessions.list = async () => [await load('session-1')]
+    })
+    act(() => result.current.session.selectConversation('session-1'))
+    await waitFor(() => expect(result.current.responses.followUps?.paused).toBe(true))
+    const prior = result.current.responses.followUps
+    act(() => prior?.setPaused(false))
+    await waitFor(() => expect(api.startedRequests).toHaveLength(1))
+    await act(async () => prior?.swap(first.id, second.id))
+    expect(api.sessions.followUps).not.toHaveBeenCalled()
+    expect(result.current.responses.followUps?.items).toEqual([second])
+    expect(api.startedRequests[0].requestId).toBe('follow-up:first')
+  })
+
+  it.each(['stop', 'error', 'host cancellation'])(
     'user sees a queued turn interrupted by %s when admission is pending, then the message returns to the queue only',
     async (outcome) => {
       const item = { id: 'saved', text: 'Check Windows' }
@@ -178,6 +263,8 @@ describe('useChatWorkspaceState', () => {
       expect(result.current.transcriptMessages.at(-1)?.parts[0]).toMatchObject({ text: item.text })
       act(() => {
         if (outcome === 'stop') result.current.responses.stopResponse()
+        else if (outcome === 'host cancellation')
+          api.emit({ type: 'cancelled', requestId: 'follow-up:saved' })
         else
           api.emit({
             type: 'error',
@@ -188,7 +275,7 @@ describe('useChatWorkspaceState', () => {
       await waitFor(() => expect(result.current.transcriptMessages).toHaveLength(2))
       expect(result.current.responses.followUps).toMatchObject({ paused: true, items: [item] })
       expect(result.current.responses.errorMessage).toBe(
-        outcome === 'stop' ? undefined : 'Input budget exceeded.'
+        outcome === 'error' ? 'Input budget exceeded.' : undefined
       )
       expect(api.startedRequests).toHaveLength(1)
     }
@@ -196,6 +283,7 @@ describe('useChatWorkspaceState', () => {
 
   it('user repeats a task when the first queue receipt was lost, then the new task has its own identity', async () => {
     const adds: string[] = []
+    const recovered = vi.fn<() => void>()
     const { api, result } = renderWorkspaceState((api) => {
       api.sessions.followUps = async (input) => {
         if (input.action === 'add') {
@@ -209,9 +297,20 @@ describe('useChatWorkspaceState', () => {
     act(() => void result.current.responses.sendMessage({ text: 'First', documents: [] }))
     await waitFor(() => expect(api.startedRequests).toHaveLength(1))
     await act(async () => {
-      expect(await result.current.responses.followUps?.add('Run tests')).toBe(false)
+      expect(await result.current.responses.followUps?.add('Run tests', recovered)).toBe(false)
     })
+    expect(result.current.responses.followUps?.error).toMatch(/refresh/i)
+    await act(async () => {
+      expect(await result.current.responses.followUps?.add('Other task')).toBe(false)
+    })
+    expect(adds).toHaveLength(1)
+    expect(recovered).not.toHaveBeenCalled()
     await act(async () => result.current.responses.followUps?.refresh())
+    expect(recovered).toHaveBeenCalledOnce()
+    expect(result.current.responses.followUps).toMatchObject({
+      paused: true,
+      items: [{ id: adds[0], text: 'Run tests' }]
+    })
     act(() => result.current.responses.followUps?.setPaused(false))
     act(() => api.emit({ type: 'finish', requestId: api.startedRequests[0].requestId }))
     await waitFor(() => expect(api.startedRequests).toHaveLength(2))
@@ -220,6 +319,7 @@ describe('useChatWorkspaceState', () => {
     })
     expect(new Set(adds).size).toBe(2)
   })
+
   it('user queues a message when the reply ends during save, then the acknowledged text starts exactly once', async () => {
     const pending = Promise.withResolvers<void>()
     let sentId = ''
@@ -252,6 +352,9 @@ describe('useChatWorkspaceState', () => {
   it('user queues a message when the host cancels during save, then it stays paused after acknowledgement', async () => {
     const pending = Promise.withResolvers<void>()
     const { api, result } = renderWorkspaceState((api) => {
+      // Admission was cancelled before the first turn was recorded.
+      const load = api.sessions.load
+      api.sessions.load = async (id) => ({ ...(await load(id)), id, messages: [], recovery: null })
       api.sessions.followUps = async (input) => {
         if (input.action !== 'add') throw new Error('Expected an add')
         await pending.promise

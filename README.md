@@ -18,13 +18,15 @@ Mico is an early-stage, open-source project built with Electron, React, and Type
 
 - **Keep conversations with their projects.** Switch workspaces, revisit saved conversations, and search your history.
 - **Follow a response as it arrives.** Read streaming Markdown and highlighted code, expand reasoning when the provider supplies it, or stop an answer and continue the conversation.
-- **Queue follow-ups while Mico works.** Type a plain-text message and press Ctrl+Enter (Cmd+Enter on macOS) or choose **Queue message**. Edit, remove, or pause pending messages above the composer. They run in order after a successful reply. After a stop, failure, or restart, choose **Resume queue** to continue.
+- **Adjust a running reply.** Type a plain-text correction and choose **Steer**. Mico waits for the current model step and any tools to finish. Decide pending approvals separately. Check the correction in the conversation to see whether it reached the next step. If the reply stops first, you can copy the correction and send it again.
+- **Queue a separate task.** Press Ctrl+Enter (Cmd+Enter on macOS) or choose **Queue** to send plain text after a successful reply. Preview, edit or remove pending messages above the composer. Reorder a focused item with Alt+Up or Alt+Down. In the editor, Ctrl+Enter or Cmd+Enter saves and Esc cancels. Choose **Pause queue** to keep messages on hold after editing. After a stop, failure or restart, choose **Resume queue** to continue.
 - **Inspect the work behind the answer.** Browse file reads, edits, search results, and shell output in expandable tool details.
 - **Choose your models.** Connect Ollama, LM Studio, or endpoints using OpenAI Responses, Chat Completions, and Anthropic Messages. Adjust reasoning effort where supported.
 - **Bring project context and skills.** Use project instructions and invoke discovered skills with `$`. Use `/` for conversation commands, including manual context compaction.
-- **Continue longer conversations.** Mico can summarize completed history and shorten large tool results for later model requests. Hover over or focus the input estimate to check budget use and how many results were shortened.
+- **Continue longer conversations.** Open the input estimate to inspect the last request and summarize completed history without replacing your draft. Open **Runs** to see attempts, tool outcomes, checkpoints, corrections and available usage.
+- **Connect MCP tools.** Open **Settings → MCP servers** to discover and select tools from a trusted local program or HTTP service. Review each call before it runs. See [setup and limits](docs/mcp.md).
 - **Reuse saved knowledge.** Ask Mico to remember, find, or forget user and project knowledge. Memory writes require approval. New turns can recall preferences and topic summaries relevant to your request.
-- **Split up project research.** Follow read-only workers as they finish, inspect individual reports and failures, and expand a saved handoff to see completed work, next steps, and blockers.
+- **Split up project research.** Follow read-only workers, expand their reports and inspect failures. Open a read sequence to see how one step supplies the next. When the agent saves progress, open **Handoff** beside the project name to review blockers, copy next steps and check completed work.
 - **Make the workspace comfortable.** Choose light, dark, or system appearance, theme presets, and code highlighting themes. Resize the sidebar and navigate with keyboard shortcuts.
 
 ## See what changed

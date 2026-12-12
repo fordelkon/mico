@@ -9,6 +9,7 @@ import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 import type { Conversations } from './ai/conversation'
 import { Models } from './ai/models'
+import type { McpServers } from './ai/mcp/servers'
 import { ProviderDatabase } from './data/provider-database'
 import { Workspaces } from './ai/workspace'
 import { registerIpc } from './ipc'
@@ -57,6 +58,8 @@ function createHarness() {
   const turnExecutor = {
     respondToPermission: vi.fn<Conversations['respondToPermission']>(),
     abortTurn: vi.fn<Conversations['abortTurn']>(),
+    steerTurn: vi.fn<Conversations['steerTurn']>(),
+    listSteering: vi.fn<Conversations['listSteering']>(),
     abortAllTurns: vi.fn<Conversations['abortAllTurns']>(),
     startTurn: vi.fn<Conversations['startTurn']>()
   }
@@ -86,6 +89,7 @@ function createHarness() {
     deleteSession: vi.fn<Conversations['deleteSession']>(),
     listSessions: vi.fn<Conversations['listSessions']>(),
     loadSession: vi.fn<Conversations['loadSession']>(),
+    getSessionDiagnostics: vi.fn<Conversations['getSessionDiagnostics']>(),
     updateFollowUps: vi.fn<Conversations['updateFollowUps']>(),
     renameSession: vi.fn<Conversations['renameSession']>()
   }
@@ -114,8 +118,18 @@ function createHarness() {
   const openFile = vi.fn<(filePath: string) => Promise<IpcFileHandle>>()
   const stat = vi.fn<(filePath: string) => Promise<{ size: number }>>()
 
+  const confirmMcpProgram = vi
+    .fn<(owner: BrowserWindow, command: string, args: string[]) => Promise<boolean>>()
+    .mockResolvedValue(false)
+  const discover = vi.fn<McpServers['discover']>()
   registerIpc(
     {
+      mcp: {
+        list: vi.fn<McpServers['list']>(),
+        discover,
+        save: vi.fn<McpServers['save']>(),
+        remove: vi.fn<McpServers['remove']>()
+      },
       mainWindow,
       preference,
       models: provider,
@@ -132,6 +146,7 @@ function createHarness() {
     },
     {
       ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
+      confirmMcpProgram,
       // SAFETY: The chat handlers only use this value to establish a trusted calling window.
       getWindow: () => window,
       openPath,
@@ -143,6 +158,8 @@ function createHarness() {
   )
 
   return {
+    confirmMcpProgram,
+    discover,
     turnExecutor,
     modelProfile,
     handlers,
@@ -223,6 +240,24 @@ const startTurnRequest = {
   requestId: 'request-1',
   userMessage: { role: 'user', parts: [{ type: 'text', text: 'Hello' }] }
 }
+
+describe('MCP discovery', () => {
+  it('user cancels when asked to run an MCP program, then discovery never starts', async () => {
+    const { handlers, event, confirmMcpProgram, discover } = createHarness()
+    const request = {
+      id: crypto.randomUUID(),
+      name: 'Local',
+      transport: 'stdio',
+      command: 'node',
+      args: ['server.js'],
+      allowedTools: [],
+      enabled: false
+    }
+    await expect(handlers.get(IpcChannel.Mcp_Discover)?.(event, request)).resolves.toBeNull()
+    expect(confirmMcpProgram).toHaveBeenCalledWith(expect.anything(), 'node', ['server.js'])
+    expect(discover).not.toHaveBeenCalled()
+  })
+})
 
 describe('registerIpc provider library', () => {
   const emptyLibrary = {
@@ -667,6 +702,23 @@ describe('registerIpc chat handlers', () => {
       })
     ).toThrow('Invalid turn request')
     expect(turnExecutor.startTurn).not.toHaveBeenCalled()
+  })
+
+  it('user sends a correction when a reply is active, then only valid input reaches its owner', () => {
+    const { turnExecutor, handlers, event } = createHarness()
+    const steer = handlers.get(IpcChannel.Chat_SteerTurn)
+    const request = {
+      sessionId: 'session-1',
+      requestId: 'request-1',
+      id: 'correction-1',
+      text: 'Read only.'
+    }
+    expect(() => steer?.(event, { ...request, text: '   ' })).toThrow('Invalid steering request')
+    expect(turnExecutor.steerTurn).not.toHaveBeenCalled()
+    const receipt = { ...request, turnId: 'turn-1', turnOrdinal: 1, status: 'pending' as const }
+    turnExecutor.steerTurn.mockReturnValue(receipt)
+    expect(steer?.(event, request)).toEqual(receipt)
+    expect(turnExecutor.steerTurn).toHaveBeenCalledWith({ ownerId: '42', request })
   })
 
   it('user aborts a turn when requested, then the abort is scoped to that sender', () => {

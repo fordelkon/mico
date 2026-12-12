@@ -48,6 +48,90 @@ const assistant = {
   ]
 }
 describe('Session recovery', () => {
+  it('user retries when a correction survived a crash, then it stays between the original text and later tools', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mico-steer-reopen-'))
+    paths.push(directory)
+    const { database, session, run } = await setup(directory)
+    const request = {
+      sessionId: session.id,
+      requestId: 'first',
+      id: 'correction',
+      text: 'Read both files'
+    }
+    run.steering.receive(request)
+    const draft = {
+      role: 'assistant' as const,
+      parts: [{ type: 'text' as const, text: 'First draft' }]
+    }
+    run.recordModelStep({ index: 1, assistant: draft })
+    run.recordStep({ index: 1, assistant: draft, toolResults: [] })
+    run.steering.apply([request.id])
+    const calls = ['a', 'b'].map((id) => ({
+      type: 'tool-call' as const,
+      toolCallId: id,
+      toolName: 'Read',
+      argumentsJson: JSON.stringify({ file_path: id })
+    }))
+    const reads = { role: 'assistant' as const, parts: calls }
+    run.recordModelStep({ index: 2, assistant: reads })
+    for (const call of calls)
+      run.recordToolExecutionStarted({ index: 2, toolCallId: call.toolCallId, startedAt: 1 })
+    // Completions race. The transcript must retain call order even without a final snapshot.
+    for (const toolCallId of ['b', 'a']) {
+      const result = { toolName: 'Read', toolCallId, output: 'File ' + toolCallId, isError: false }
+      run.recordToolExecutionSettled({
+        index: 2,
+        result: { type: 'tool-result', ...result },
+        trace: { ...result, input: { file_path: toolCallId }, startedAt: 1, finishedAt: 2 }
+      })
+    }
+    databases.splice(databases.indexOf(database), 1)
+    database.close()
+    const reopened = new SessionDatabase({ getUserDataPath: () => directory })
+    databases.push(reopened)
+    await reopened.initialize()
+    const restored = new SessionRuntimeService({ database: reopened })
+    expect(restored.recoverInterruptedRuns()).toBe(1)
+    const interrupted = {
+      role: 'assistant',
+      metadata: { completionState: 'stopped' },
+      parts: [
+        ...draft.parts,
+        { type: 'data-steering', data: request.id },
+        { type: 'tool-trace', toolCallId: 'a' },
+        { type: 'tool-trace', toolCallId: 'b' }
+      ]
+    }
+    expect(restored.loadSession(session.id)).toMatchObject({
+      steering: [{ ...request, status: 'applied' }],
+      messages: [userMessage, interrupted]
+    })
+    const retry = restored.beginTurn({
+      sessionId: session.id,
+      requestId: 'retry',
+      userMessage,
+      profile,
+      retry: true
+    })
+    expect(retry.replayMessages).toMatchObject([
+      userMessage,
+      draft,
+      { role: 'user', parts: [{ type: 'text', text: request.text }] },
+      reads,
+      { role: 'tool', parts: [{ toolCallId: 'a' }, { toolCallId: 'b' }] }
+    ])
+    const final = {
+      role: 'assistant' as const,
+      parts: [{ type: 'text' as const, text: 'Revised draft' }]
+    }
+    retry.complete(final)
+    expect(restored.loadSession(session.id).messages).toMatchObject([
+      userMessage,
+      interrupted,
+      final
+    ])
+  })
+
   it('user repeats a retry request when its source changes, then the reused request is rejected', async () => {
     const { service, session, run } = await setup()
     run.fail({ code: 'provider_error', message: 'Offline' })

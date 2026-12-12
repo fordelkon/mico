@@ -7,6 +7,52 @@ import {
 } from './tool-trace-presentation'
 
 describe('persisted tool previews', () => {
+  it('user revisits large reports when the preview fills, then the last worker and its error are still readable', () => {
+    const error = { task: 'Review', status: 'failed', error: 'No findings.' }
+    const stored = toStoredToolTrace({
+      toolCallId: 'research',
+      toolName: 'DelegateResearch',
+      input: {},
+      output: JSON.stringify([
+        { task: 'Read', status: 'completed', report: '界'.repeat(8192) },
+        { task: 'Inspect', status: 'completed', report: '\u0001'.repeat(8192) },
+        error
+      ]),
+      isError: false,
+      startedAt: 1,
+      finishedAt: 2
+    })
+    const { trace } = parseToolTracePayload(JSON.stringify({ trace: stored }))
+    const preview = toToolTracePart(trace).presentation
+    if (preview?.type !== 'read') throw new Error('Missing research preview.')
+    expect(preview.isTruncated).toBe(true)
+    expect(Buffer.byteLength(preview.content)).toBeLessThanOrEqual(64 * 1024)
+    expect(JSON.parse(preview.content)).toMatchObject([
+      { task: 'Read', status: 'completed', report: expect.stringContaining('界') },
+      { task: 'Inspect', status: 'completed', report: expect.stringContaining('\u0001') },
+      error
+    ])
+  })
+
+  it('user submits a large read sequence when inputs exceed preview limits, then the result remains available', () => {
+    const trace = toStoredToolTrace({
+      toolCallId: 'long-sequence',
+      toolName: 'RunToolProgram',
+      input: {
+        steps: Array.from({ length: 8 }, () => ({
+          tool: 'Grep',
+          input: { pattern: '界'.repeat(4096) }
+        }))
+      },
+      output: 'No files found.',
+      isError: false,
+      startedAt: 1,
+      finishedAt: 2
+    })
+    expect(trace.input).toEqual({})
+    expect(trace.presentation).toMatchObject({ content: 'No files found.' })
+  })
+
   it.each(['RunToolProgram', 'DelegateResearch', 'ReadTaskProgress', 'RecordTaskProgress'])(
     'user reopens a conversation when %s produced a result, then the saved detail contains its output',
     (toolName) => {

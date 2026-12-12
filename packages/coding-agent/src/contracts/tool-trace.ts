@@ -1,4 +1,5 @@
 import * as z from 'zod'
+import { mcpTraceFields } from './mcp'
 
 import { type ChatToolTracePresentation, ChatToolTracePresentationSchema } from './chat'
 
@@ -35,6 +36,7 @@ function normalizeInput<T extends z.infer<typeof SourceInputSchema>>(input: T) {
 // Execution traces retain full input until the persistence boundary applies its budget.
 const ToolTraceSourceInputSchema = SourceInputSchema.transform(normalizeInput)
 const ToolTraceInputSchema = SourceInputSchema.extend({
+  tool: mcpTraceFields.tool,
   command: z
     .string()
     .max(64 * 1024)
@@ -66,6 +68,8 @@ function getToolTracePresentation(
       'Read',
       'LoadSkill',
       'ReadSkillResource',
+      'SearchMcpTools',
+      'CallMcpTool',
       'RunToolProgram',
       'DelegateResearch',
       'ReadTaskProgress',

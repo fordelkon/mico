@@ -10,12 +10,14 @@ import type {
   PermissionMode,
   ChatMessage,
   ContextMeasurement,
+  SteeringReceipt,
   ThinkingSelection,
   SessionRecovery
 } from '@mico/coding-agent/contracts'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import type { FollowUp } from '@shared/ipc/schemas/follow-ups'
 import { FollowUpQueue, type FollowUpQueueView } from './follow-up-queue'
+import { TurnSteering, type SteeringView } from './turn-steering'
 import * as React from 'react'
 
 // A conversation's response in any state other than idle: the map only holds
@@ -81,7 +83,17 @@ type ConversationTranscriptSource = {
   readonly [transcriptSourceBrand]: true
 }
 
-const transcriptChats = new WeakMap<ConversationTranscriptSource, Chat<MicoUIMessage>>()
+const transcriptChats = new WeakMap<ConversationTranscriptSource, ChatSession>()
+const subscribeToNothing = (): (() => void) => () => {}
+const noSteering = (): undefined => undefined
+
+function useTurnSteering(source?: ConversationTranscriptSource): SteeringView | undefined {
+  const steering = source ? transcriptChats.get(source)?.steering : undefined
+  return React.useSyncExternalStore(
+    steering?.subscribe ?? subscribeToNothing,
+    steering?.getSnapshot ?? noSteering
+  )
+}
 const emptyTranscriptChat = new Chat<MicoUIMessage>({ id: 'empty-transcript', messages: [] })
 
 type ConversationTranscript = { messages: readonly MicoUIMessage[] }
@@ -91,7 +103,7 @@ function useConversationTranscript(
   source: ConversationTranscriptSource | null,
   options?: { throttleMs?: number }
 ): ConversationTranscript {
-  const chat = source ? transcriptChats.get(source) : undefined
+  const chat = source ? transcriptChats.get(source)?.chat : undefined
   const { messages } = useChat<MicoUIMessage>({
     chat: chat ?? emptyTranscriptChat,
     throttle: options?.throttleMs
@@ -119,6 +131,7 @@ type ChatSession = {
   chat: Chat<MicoUIMessage>
   transport: ElectronChatTransport
   queue: FollowUpQueue
+  steering: TurnSteering
   stopping?: Promise<void>
   deleting?: boolean
   cancellationFailed?: boolean
@@ -132,12 +145,17 @@ type ChatSession = {
   retryInProgress?: boolean
 }
 
-function toUiMessages(messages: ChatMessage[]): MicoUIMessage[] {
+function toUiMessages(messages: ChatMessage[], receipts: SteeringReceipt[] = []): MicoUIMessage[] {
+  const byId = new Map(receipts.map((receipt) => [receipt.id, receipt]))
   return messages.map((message) => ({
     id: crypto.randomUUID(),
     role: message.role,
     metadata: message.metadata,
     parts: message.parts.flatMap<MicoUIMessage['parts'][number]>((part) => {
+      if (part.type === 'data-steering') {
+        const receipt = byId.get(part.data)
+        return receipt ? [{ type: 'data-steering', data: receipt }] : []
+      }
       if (part.type === 'document') return [{ type: 'data-document', data: part }]
       if (part.type === 'data-skill-invocation') return [{ type: part.type, data: part.data }]
       if (part.type === 'tool-trace') {
@@ -222,7 +240,8 @@ type ChatSessionsStore = {
     selection?: SessionRequestConfig,
     project?: WorkspaceProject | null,
     recovery?: SessionRecovery | null,
-    followUps?: FollowUp[]
+    followUps?: FollowUp[],
+    receipts?: SteeringReceipt[]
   ) => ChatSessionView
   setRequestConfig: (conversationId: string, config: Partial<SessionRequestConfig>) => void
   updateConversationTitle: (conversationId: string, title: string) => void
@@ -408,11 +427,12 @@ function useChatSessions(): ChatSessionsStore {
         }
       }
       const currentResponse = getResponse(conversationId)
+      const reconcilingStop = currentResponse?.status === 'settling' && !instance.stopping
       if (
         instance.stopping ||
         instance.deleting ||
         compactionsRef.current.get(conversationId)?.status === 'pending' ||
-        (currentResponse && isActiveChatResponse(currentResponse))
+        (!reconcilingStop && currentResponse && isActiveChatResponse(currentResponse))
       )
         return
       const revision = instance.recoveryRevision
@@ -421,11 +441,14 @@ function useChatSessions(): ChatSessionsStore {
         instance.recoveryRevision === revision &&
         !instance.stopping &&
         !instance.deleting &&
-        !isActiveChatResponse(getResponse(conversationId) ?? { status: 'idle' })
+        (reconcilingStop
+          ? getResponse(conversationId) === currentResponse
+          : !isActiveChatResponse(getResponse(conversationId) ?? { status: 'idle' }))
       try {
         const persisted = await window.api.sessions.load(conversationId)
         if (!isCurrent()) return
-        instance.chat.messages = toUiMessages(persisted.messages)
+        instance.chat.messages = toUiMessages(persisted.messages, persisted.steering)
+        for (const receipt of persisted.steering ?? []) instance.steering.receive(receipt)
         instance.recovery = persisted.recovery
         instance.recoveryNeedsRefresh = false
         if (persisted.recovery)
@@ -470,15 +493,22 @@ function useChatSessions(): ChatSessionsStore {
       },
       project: WorkspaceProject | null = null,
       recovery?: SessionRecovery | null,
-      followUps: FollowUp[] = []
+      followUps: FollowUp[] = [],
+      receipts: SteeringReceipt[] = []
     ): ChatSessionView => {
       const conversationId = conversation.id
       const queue = new FollowUpQueue(conversationId, followUps, (view) => {
         if (sessionsRef.current.get(conversationId)?.queue === queue)
           setQueues((current) => new Map(current).set(conversationId, view))
       })
+      const steering = new TurnSteering(conversationId, receipts)
+      // A host cancellation closes the SDK stream normally. Resolve optimistic
+      // queued text against the journal once that stream has drained.
+      let cancelledByHost = false
       const transport = new ElectronChatTransport(window.api.chat, {
         sessionId: conversationId,
+        onRequestChange: steering.setRequest,
+        onSteering: steering.receive,
         onApprovalChange: (pending) => {
           if (sessionsRef.current.get(conversationId)?.transport !== transport) return
           setAwaitingApprovalIds((current) => {
@@ -489,7 +519,9 @@ function useChatSessions(): ChatSessionsStore {
             return next
           })
         },
-        onCancelled: () => queue.reconcile(),
+        onCancelled: () => {
+          cancelledByHost = true
+        },
         getRetryRunId: () => sessionsRef.current.get(conversationId)?.recovery?.runId,
         getThinkingEffort: () =>
           sessionsRef.current.get(conversationId)?.thinkingEffort ?? 'default',
@@ -524,13 +556,19 @@ function useChatSessions(): ChatSessionsStore {
       })
       const chat = new Chat<MicoUIMessage>({
         id: conversationId,
-        messages: toUiMessages(messages),
+        messages: toUiMessages(messages, receipts),
         transport,
         onFinish: ({ isError, isAbort, isDisconnect }) => {
+          if (!sessionsRef.current.get(conversationId)?.stopping) steering.reconcile()
+          const interrupted = isAbort || isDisconnect || cancelledByHost
+          cancelledByHost = false
           if (!isError && !sessionsRef.current.get(conversationId)?.stopping) {
-            if (isAbort || isDisconnect) queue.reconcile()
-            else queue.finish()
-            onResponseSettled(conversationId)
+            const wasQueued = interrupted && queue.reconcile()
+            if (!interrupted) queue.finish()
+            if (wasQueued || (interrupted && chat.messages.at(-1)?.role === 'user')) {
+              onResponseState({ status: 'settling', conversationId })
+              void refreshRecovery(conversationId)
+            } else onResponseSettled(conversationId)
           }
         },
         onError: (error) => {
@@ -552,8 +590,8 @@ function useChatSessions(): ChatSessionsStore {
         conversationId,
         [transcriptSourceBrand]: true
       }
-      transcriptChats.set(transcript, chat)
       const session: ChatSession = {
+        steering,
         queue,
         conversation,
         transcript,
@@ -565,6 +603,7 @@ function useChatSessions(): ChatSessionsStore {
         ...selection
       }
       sessionsRef.current.set(conversationId, session)
+      transcriptChats.set(transcript, session)
       const initialQueue = queue.snapshot()
       setQueues((current) => new Map(current).set(conversationId, initialQueue))
       if (recovery)
@@ -648,6 +687,7 @@ function useChatSessions(): ChatSessionsStore {
         return
       }
       instance.recoveryRevision = (instance.recoveryRevision ?? 0) + 1
+      const wasRetrying = instance.retryInProgress
       instance.retryInProgress = false
       if (instance.stopping) return
       instance.queue.pause()
@@ -655,6 +695,7 @@ function useChatSessions(): ChatSessionsStore {
       instance.stopping = (async () => {
         await instance.chat.stop()
         await instance.transport.awaitCancellation()
+        instance.steering.reconcile()
       })()
       void instance.stopping.then(
         () => {
@@ -668,8 +709,14 @@ function useChatSessions(): ChatSessionsStore {
           )
           instance.stopping = undefined
           const wasQueued = instance.queue.reconcile()
-          onResponseSettled(conversationId)
-          if (wasQueued) void refreshRecovery(conversationId)
+          // A stopped admission can leave an optimistic user message. Regeneration also
+          // hides the previous attempt. Restore both before another turn can start.
+          if (
+            !instance.deleting &&
+            (wasQueued || wasRetrying || instance.chat.messages.at(-1)?.role === 'user')
+          )
+            void refreshRecovery(conversationId)
+          else onResponseSettled(conversationId)
         },
         () => {
           instance.cancellationFailed = true
@@ -804,5 +851,6 @@ export {
   type ChatSessionsStore,
   type ConversationTranscriptSource,
   useChatSessions,
+  useTurnSteering,
   useConversationTranscript
 }
