@@ -1,5 +1,6 @@
 import { lstat, readlink, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { INSTRUCTION_FILES, PROJECT_SKILL_ROOTS } from '../workspace/project-paths'
 
 type ResolveWorkspacePathOptions = { allowMissing?: boolean }
 type WorkspacePath = {
@@ -11,6 +12,7 @@ type WorkspacePath = {
 
 const PROTECTED_DIRECTORIES = new Set(['.git', '.mico', '.claude', '.vscode'])
 const PROTECTED_FILES = new Set([
+  ...INSTRUCTION_FILES.map((name) => name.toLowerCase()),
   '.bashrc',
   '.bash_profile',
   '.bash_login',
@@ -25,10 +27,11 @@ const PROTECTED_FILES = new Set([
 ])
 
 function isProtectedPath(cwd: string, path: string): boolean {
-  const segments = relative(cwd, path).split(sep)
+  const localPath = relative(cwd, path).toLowerCase()
   const name = basename(path).toLowerCase()
   return (
-    segments.some((segment) => PROTECTED_DIRECTORIES.has(segment.toLowerCase())) ||
+    localPath.split(sep).some((segment) => PROTECTED_DIRECTORIES.has(segment)) ||
+    PROJECT_SKILL_ROOTS.some(({ directory }) => localPath.startsWith(directory + sep)) ||
     name === '.env' ||
     name.startsWith('.env.') ||
     PROTECTED_FILES.has(name)

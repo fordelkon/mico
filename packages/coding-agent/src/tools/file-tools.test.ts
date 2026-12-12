@@ -42,6 +42,33 @@ describe('workspace file tools', () => {
     ])
   })
 
+  it('user reads a large file when a line exceeds the page budget, then it continues on that line', async () => {
+    const context = await createContext()
+    const line = 'Ψ'.repeat(70_000)
+    await writeFile(join(context.cwd, 'large.txt'), [line, line, 'final'].join('\n'))
+    const tool = createReadTool()
+    const first = await tool.execute({ file_path: 'large.txt' }, context)
+    expect(first.output).toBe(line + '\n\n[More content available. Use offset=2.]')
+    const second = await tool.execute({ file_path: 'large.txt', offset: 2 }, context)
+    expect(second.output).toBe(line + '\nfinal')
+  })
+
+  it('user skips an oversized line when reading a log, then later lines stay accessible', async () => {
+    const context = await createContext()
+    await writeFile(join(context.cwd, 'log.txt'), 'Ψ'.repeat(150_000) + '\nfinal\n')
+    const tool = createReadTool()
+    await expect(tool.execute({ file_path: 'log.txt' }, context)).rejects.toThrow(
+      /line 1.*offset=2/i
+    )
+    const tail = await tool.execute({ file_path: 'log.txt', offset: 2 }, context)
+    expect(tail.output).toBe('final\n')
+    const empty = await tool.execute({ file_path: 'log.txt', offset: 3 }, context)
+    expect(empty.output).toBe('')
+    await expect(tool.execute({ file_path: 'log.txt', offset: 4 }, context)).rejects.toThrow(
+      /beyond the end/
+    )
+  })
+
   it('user gets an error when an edit is ambiguous, then the file is unchanged', async () => {
     const context = await createContext()
     await writeFile(join(context.cwd, 'a.txt'), 'same\nsame\n')

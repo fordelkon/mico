@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { open, type FileHandle } from 'node:fs/promises'
 
 import * as z from 'zod'
 
@@ -23,37 +24,90 @@ const ReadInputSchema = z.strictObject({
 })
 type ReadInput = z.infer<typeof ReadInputSchema>
 
+/** Scan for the requested offset without retaining skipped bytes or decoding partial lines. */
+async function readWindow(file: FileHandle, offset: number, limit: number, signal: AbortSignal) {
+  const stats = await file.stat()
+  if (!stats.isFile()) throw new Error('Read requires a regular UTF-8 text file.')
+  const buffer = Buffer.alloc(Math.min(stats.size, MAX_READ_BYTES + 1))
+  let position = 0
+  let line = 1
+  let used = 0
+  let lastBreak = -1
+  while (position < stats.size && used < buffer.length) {
+    if (position) signal.throwIfAborted()
+    const length = Math.min(stats.size - position, buffer.length - used)
+    const { bytesRead } = await file.read(buffer, used, length, position)
+    if (!bytesRead) break
+    position += bytesRead
+    let cursor = used
+    used += bytesRead
+    if (line < offset) {
+      const chunk = buffer.subarray(0, used)
+      while (line < offset && cursor < used) {
+        const next = chunk.indexOf(10, cursor)
+        if (next === -1) {
+          cursor = used
+          break
+        }
+        line++
+        cursor = next + 1
+      }
+      buffer.copyWithin(0, cursor, used)
+      used -= cursor
+      cursor = 0
+    }
+    const window = buffer.subarray(0, used)
+    while (cursor < used) {
+      const next = window.indexOf(10, cursor)
+      if (next === -1) break
+      lastBreak = next
+      line++
+      if (line - offset === limit) return decodeWindow(buffer, next, offset, line)
+      cursor = next + 1
+    }
+  }
+  if (line < offset) throw new Error(`Offset ${offset} is beyond the end of the file.`)
+  if (used <= MAX_READ_BYTES) return decodeWindow(buffer, used, offset)
+  if (lastBreak < 0)
+    throw new Error(
+      `Line ${offset} exceeds the ${MAX_READ_BYTES / 1024} KiB read limit. Use offset=${offset + 1} to skip it.`
+    )
+  return decodeWindow(buffer, lastBreak, offset, line)
+}
+
+function decodeWindow(buffer: Buffer, end: number, offset: number, next?: number): string {
+  let text: string
+  try {
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: offset !== 1 }).decode(
+      buffer.subarray(0, end)
+    )
+  } catch {
+    throw new Error('Selected lines are not valid UTF-8 text.')
+  }
+  return next === undefined ? text : `${text}\n\n[More content available. Use offset=${next}.]`
+}
+
 function createReadTool(): AgentTool<ReadInput> {
   return defineAgentTool({
     name: 'Read',
     description:
-      'Read a UTF-8 text file in the project workspace. Use offset and limit for large files.',
+      'Read a window of complete UTF-8 lines in the workspace. Use 1-based offset and limit (up to 2,000 lines or 256 KiB). Follow the returned offset to continue.',
     // Pure read with no side effects: always safe to run alongside other reads.
     isConcurrencySafe: () => true,
     operation: ({ file_path }) => ({ kind: 'file-read', path: file_path }),
     inputSchema: ReadInputSchema,
     async execute({ file_path, offset = 1, limit = MAX_READ_LINES }, context) {
       context.signal.throwIfAborted()
-      const { path: target } = await resolveWorkspacePath(context.cwd, file_path)
-      const bytes = await readFile(target)
-      if (bytes.byteLength > MAX_READ_BYTES)
-        throw new Error(`File is larger than the ${MAX_READ_BYTES / 1024} KiB read limit.`)
-      let text: string
+      const target = await resolveWorkspacePath(context.cwd, file_path)
+      const file = await open(target.path, constants.O_RDONLY | constants.O_NONBLOCK)
       try {
-        text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-      } catch {
-        throw new Error('File is not valid UTF-8 text.')
+        await target.revalidate()
+        const output = await readWindow(file, offset, limit, context.signal)
+        emitToolOutputDelta(context, { stream: 'preview', delta: output })
+        return { output }
+      } finally {
+        await file.close()
       }
-      const lines = text.split('\n')
-      const start = offset - 1
-      if (start >= lines.length) throw new Error(`Offset ${offset} is beyond the end of the file.`)
-      const selected = lines.slice(start, start + limit)
-      const nextOffset = start + selected.length + 1
-      const suffix =
-        nextOffset <= lines.length ? `\n\n[More content available. Use offset=${nextOffset}.]` : ''
-      const output = selected.join('\n') + suffix
-      emitToolOutputDelta(context, { stream: 'preview', delta: output })
-      return { output }
     }
   })
 }

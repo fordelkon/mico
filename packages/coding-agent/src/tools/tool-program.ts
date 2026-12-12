@@ -29,10 +29,6 @@ function resolveInput(input: ToolProgramStep['input'], outputs: string[]): ToolI
     Object.entries(input).map(([name, value]) => {
       if (!(value instanceof Object)) return [name, value]
       const output = outputs[value.from_step - 1]
-      if (output === undefined)
-        throw new Error(
-          `Argument "${name}" must reference a completed step. Step numbers start at 1.`
-        )
       if (output.length > MAX_ARGUMENT_CHARS)
         throw new Error(
           `Select a shorter result from step ${value.from_step} before passing it to "${name}".`
@@ -57,6 +53,18 @@ function createToolProgram(createReadRegistry: (parentToolCallId: string) => Too
     description:
       'Run 1–8 sequential Read, Glob or Grep calls and return the last step only (16 KiB). Use the individual tool input fields. An argument {"from_step":1} uses the selected text of a previous step as a string. Optional select filters lines by literal contains, skips then takes lines, and optionally returns their count. For example, Glob with select {"skip":1,"take":1} yields the first path after its header for a subsequent Read.',
     inputSchema: z.strictObject({ steps: ToolProgramStepsSchema }),
+    async validateInput({ steps }) {
+      // Check dependencies before requesting approval or reading an unrelated file.
+      for (const [index, step] of steps.entries()) {
+        for (const [name, value] of Object.entries(step.input)) {
+          if (value instanceof Object && value.from_step > index)
+            return {
+              message: `Step ${index + 1} argument "${name}" must reference an earlier step. Step numbers start at 1.`
+            }
+        }
+      }
+      return null
+    },
     operation: () => ({ kind: 'read-only' }),
     isConcurrencySafe: () => true,
     async execute({ steps }, context) {

@@ -27,6 +27,24 @@ afterEach(() => {
 })
 
 describe('MCP tools', () => {
+  it('user searches by tool name when descriptions also match, then the exact tool appears first', async () => {
+    const others = Array.from({ length: 3 }, (_, index) => ({
+      ...entry,
+      name: 'lookup_' + index,
+      description: 'See also add_comment.',
+      inputSchema: { type: 'object', description: 'a'.repeat(15000) }
+    }))
+    const registry = createWorkspaceTools('/project', { mcpTools: [...others, entry] })
+    const { result } = await registry.execute(
+      { toolName: 'SearchMcpTools', toolCallId: 'find', input: { query: 'ADD_COMMENT' } },
+      new AbortController().signal
+    )
+    const page = McpSearchResultsSchema.parse(JSON.parse(result.output))
+    expect(page.tools[0].name).toBe('add_comment')
+    expect(page.nextOffset).toBeDefined()
+    expect(entry.call).not.toHaveBeenCalled()
+  })
+
   it('user searches a large catalog when names match, then pages preserve schemas without calling a server', async () => {
     const tools = Array.from({ length: 4 }, (_, index) => ({
       ...entry,

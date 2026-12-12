@@ -1,8 +1,8 @@
 import { constants } from 'node:fs'
 import { open, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
+import { INSTRUCTION_FILES } from './project-paths'
 
-const INSTRUCTION_FILES = ['AGENTS.override.md', 'AGENTS.md', 'CLAUDE.md'] as const
 const MAX_INSTRUCTION_BYTES = 64 * 1024
 
 /** Root guidance is attributed user context, never privileged system policy. */

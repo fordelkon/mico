@@ -37,21 +37,20 @@ type BashInput = z.infer<typeof BashInputSchema>
 // read-only only when EVERY segment is in the read sets (or the neutral set,
 // whose members have no side effects but do not make a command a read).
 // Anything unclassifiable — including any redirect — fails closed to serial.
-const BASH_SEARCH_SEGMENTS = new Set(['grep', 'rg', 'find', 'fd'])
-const BASH_READ_SEGMENTS = new Set(['cat', 'head', 'tail', 'wc', 'jq', 'file', 'stat'])
-const BASH_LIST_SEGMENTS = new Set(['ls', 'tree', 'du', 'df'])
+// Programs with arbitrary execution or file output options (find, fd, tree)
+// stay serial. This scheduling hint never grants command permission.
+const BASH_SEARCH_SEGMENTS = new Set(['grep', 'rg'])
+const BASH_READ_SEGMENTS = new Set(['cat', 'head', 'tail', 'wc', 'jq', 'stat'])
+const BASH_LIST_SEGMENTS = new Set(['ls', 'du', 'df'])
 const BASH_NEUTRAL_SEGMENTS = new Set(['echo', 'printf'])
 // git is writable overall, but these read-only subcommands are common in agent turns.
 const BASH_GIT_READ_SUBCOMMANDS = new Set(['status', 'log', 'diff', 'show', 'ls-files'])
 
-/**
- * Concurrency-safety classification for a bash command. Splitting is plain and
- * conservative: quoted operators over-split, which lands unknown segments in
- * the serial bucket — a performance loss, never a safety one.
- */
+/** Only parallelize simple, recognized commands. */
 function isReadOnlyBashCommand(command: string): boolean {
-  // Any redirect writes, wherever it appears in a segment.
-  if (/[<>]/.test(command)) return false
+  // Shell expansion and quoting can hide an additional command or output option.
+  if (/[<>&$`()"'\\%^]/.test(command.replaceAll('&&', ''))) return false
+  if (/\s--(?:output|pre|ext-diff|textconv)/.test(command)) return false
   const segments = command.split(/&&|\|\||[;|\n]/)
   return segments.every((segment) => {
     const program = segment.trim().split(/\s+/).filter(Boolean)[0]
@@ -90,7 +89,13 @@ function getShellConfig(): ShellConfig {
 
 function truncateOutput(output: string): string {
   if (Buffer.byteLength(output) <= MAX_BASH_OUTPUT_BYTES) return output || '(no output)'
-  return `${Buffer.from(output).subarray(-MAX_BASH_OUTPUT_BYTES).toString()}\n\n[Output truncated.]`
+  const bytes = Buffer.from(output)
+  const marker = '\n\n[Output truncated.]\n\n'
+  const headBytes = MAX_BASH_OUTPUT_BYTES / 4
+  const head = new TextDecoder().decode(bytes.subarray(0, headBytes), { stream: true })
+  let tailStart = bytes.length - (MAX_BASH_OUTPUT_BYTES - headBytes - Buffer.byteLength(marker))
+  while ((bytes[tailStart] & 0xc0) === 0x80) tailStart++
+  return head + marker + bytes.subarray(tailStart).toString()
 }
 
 function executeShell(
@@ -108,16 +113,29 @@ function executeShell(
       windowsHide: true
     })
     let output = ''
+    let outputBytes = 0
+    let previewLeft = MAX_BASH_OUTPUT_BYTES
     let aborted = false
     let timedOut = false
     let settled = false
     let timeout: NodeJS.Timeout | undefined
-    const append = (stream: 'stdout' | 'stderr', chunk: Buffer) => {
-      const remainingBytes = MAX_BASH_OUTPUT_BYTES - Buffer.byteLength(output)
-      if (remainingBytes <= 0) return
-      const text = chunk.subarray(0, remainingBytes).toString()
+    const append = (stream: 'stdout' | 'stderr', text: string) => {
+      if (!text || settled) return
+      const size = Buffer.byteLength(text)
       output += text
-      emitToolOutputDelta(context, { stream, delta: text })
+      outputBytes += size
+      // Amortize trimming for noisy commands while retaining late diagnostics.
+      if (outputBytes > MAX_BASH_OUTPUT_BYTES * 2) {
+        output = truncateOutput(output)
+        outputBytes = Buffer.byteLength(output)
+      }
+      if (previewLeft <= 0) return
+      const delta =
+        size <= previewLeft
+          ? text
+          : new TextDecoder().decode(Buffer.from(text).subarray(0, previewLeft), { stream: true })
+      previewLeft -= size
+      if (delta) emitToolOutputDelta(context, { stream, delta })
     }
     let termination: Promise<void> | undefined
     const terminate = () => (termination ??= terminateProcessTree(child))
@@ -139,8 +157,13 @@ function executeShell(
         )
       )
     }, timeoutMs)
-    child.stdout.on('data', (chunk: Buffer) => append('stdout', chunk))
-    child.stderr.on('data', (chunk: Buffer) => append('stderr', chunk))
+    for (const stream of ['stdout', 'stderr'] as const) {
+      const decoder = new TextDecoder()
+      child[stream].on('data', (chunk: Buffer) =>
+        append(stream, decoder.decode(chunk, { stream: true }))
+      )
+      child[stream].once('end', () => append(stream, decoder.decode()))
+    }
     child.once('error', (error) => {
       settle(() => reject(error))
     })

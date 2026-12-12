@@ -115,6 +115,18 @@ describe('bash tool', () => {
     expect(result.output).toContain('err')
   })
 
+  it('user inspects a long command log when it overflows, then both ends survive within the budget', async () => {
+    const context = await createStreamingContext()
+    const command = `node -e "process.stdout.write('begin:' + String.fromCodePoint(0x1f600).repeat(100000) + ':finished')"`
+    const { output } = await createBashTool().execute({ command }, context)
+    expect(Buffer.byteLength(output)).toBeLessThanOrEqual(256 * 1024)
+    expect(output).toMatch(/^begin:.*truncated.*:finished$/s)
+    expect(output).not.toContain('\uFFFD')
+    const preview = context.deltas.map(({ delta }) => delta).join('')
+    expect(Buffer.byteLength(preview)).toBeLessThanOrEqual(256 * 1024)
+    expect(preview).not.toContain('\uFFFD')
+  })
+
   it('user diagnoses a failed command when it exits non-zero, then both streams and the code remain available', async () => {
     const context = await createContext()
     const command =
@@ -212,6 +224,10 @@ describe('bash tool', () => {
     ['ls -la', true],
     ['cat a.md && grep pattern b.md', true],
     ['git status', true],
+    ['echo $(node script.js)', false],
+    ['ls & node script.js', false],
+    ['find . -exec node script.js {} +', false],
+    ['git diff --output=changes.patch', false],
     ['rm -rf build/', false],
     ['ls; rm x', false],
     ['echo hi > f.txt', false],

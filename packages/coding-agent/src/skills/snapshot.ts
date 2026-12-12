@@ -2,6 +2,7 @@ import { readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import type { SkillCatalog, SkillDocument, SkillSource } from '../contracts'
+import { PROJECT_SKILL_ROOTS } from '../workspace/project-paths'
 import { parseSkillDocument } from './document'
 import {
   assertContained,
@@ -268,36 +269,11 @@ async function createSkillSnapshot(
   // Root order defines shadow precedence: project roots outrank user roots, and
   // within a tier the Agent Skills default leads, then compatibility catalogs.
   const roots: readonly SkillRoot[] = [
-    {
-      source: 'project-agents',
-      path: join(resolve(cwd), '.agents', 'skills'),
+    ...PROJECT_SKILL_ROOTS.map(({ source, directory }) => ({
+      source,
+      path: resolve(cwd, directory),
       owner: resolve(cwd)
-    },
-    {
-      source: 'project-claude',
-      path: join(resolve(cwd), '.claude', 'skills'),
-      owner: resolve(cwd)
-    },
-    {
-      source: 'project-gemini',
-      path: join(resolve(cwd), '.gemini', 'skills'),
-      owner: resolve(cwd)
-    },
-    {
-      source: 'project-cursor',
-      path: join(resolve(cwd), '.cursor', 'skills'),
-      owner: resolve(cwd)
-    },
-    {
-      source: 'project-github',
-      path: join(resolve(cwd), '.github', 'skills'),
-      owner: resolve(cwd)
-    },
-    {
-      source: 'project-skills',
-      path: join(resolve(cwd), 'skills'),
-      owner: resolve(cwd)
-    },
+    })),
     {
       source: 'user-agents',
       path: join(resolve(userHome), '.agents', 'skills'),

@@ -188,6 +188,31 @@ describe('tool permissions', () => {
     }
   )
 
+  it.each([
+    'AGENTS.md',
+    'AGENTS.override.md',
+    'CLAUDE.md',
+    '.agents/skills/demo/SKILL.md',
+    '.github/skills/demo/reference.txt',
+    'skills/demo/SKILL.md'
+  ])(
+    'user changes %s when accepting edits, then project guidance still needs approval',
+    async (file_path) => {
+      const cwd = await createTemporaryWorkspace('mico-permissions-')
+      const requestApproval = vi.fn<() => Promise<boolean>>(async () => false)
+      const { result } = await createWorkspaceTools(cwd, {
+        permissionMode: 'acceptEdits',
+        requestApproval
+      }).execute(
+        { ...writeCall, input: { file_path, content: 'changed' } },
+        new AbortController().signal
+      )
+      expect(requestApproval).toHaveBeenCalledOnce()
+      expect(result.output).toContain('Permission denied')
+      await expect(access(join(cwd, file_path))).rejects.toThrow('ENOENT')
+    }
+  )
+
   it('user rejects a Bash call when accepting edits, then the command creates no file', async () => {
     const cwd = await createTemporaryWorkspace('mico-permissions-')
     const { result } = await createWorkspaceTools(cwd, {

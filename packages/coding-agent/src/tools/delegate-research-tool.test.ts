@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ChatProvider, ChatProviderStreamInput, ProviderStreamPart } from '@mico/ai-providers'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { estimatePreparedContextTokens } from '../context/context-estimator'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 import { createWorkspaceTools } from './workspace-tools'
 import type { ToolApprovalRequest } from './permissions'
@@ -24,6 +25,76 @@ const delegate = (tasks: string[]) => ({
 const answer = (delta: string) => response({ type: 'text-delta', id: 'report', delta })
 
 describe('Delegated research', () => {
+  it('user delegates broad research when one read remains, then the worker sees its remaining allowance', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-')
+    await writeFile(join(cwd, 'notes.txt'), 'observed fact')
+    const inputs: ChatProviderStreamInput[] = []
+    const registry = createWorkspaceTools(cwd, {
+      researchProvider: provider(async (input) => {
+        inputs.push(input)
+        if (inputs.length === 1)
+          return response(
+            ...Array.from({ length: 7 }, (_, index) => ({
+              type: 'tool-input-available' as const,
+              toolCallId: 'child-' + index,
+              toolName: 'Read',
+              input: { file_path: 'notes.txt' }
+            }))
+          )
+        if (inputs.length === 2)
+          return response({
+            type: 'tool-input-available',
+            toolCallId: 'last',
+            toolName: 'Read',
+            input: { file_path: 'notes.txt' }
+          })
+        return answer('Finished')
+      })
+    })
+    const { result } = await registry.execute(
+      delegate(['Read notes']),
+      new AbortController().signal
+    )
+    expect(result.isError).toBe(false)
+    expect(inputs[1].tools).toBeDefined()
+    expect(inputs[1].messages.at(-1)).toMatchObject({
+      role: 'user',
+      parts: [{ text: expect.stringMatching(/1 read call/) }]
+    })
+    expect(inputs[2].tools).toBeUndefined()
+  })
+
+  it('user delegates a large read when space runs low, then the worker keeps bounded evidence', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-')
+    await writeFile(join(cwd, 'notes.txt'), 'first' + 'Ψ'.repeat(2_000) + 'last')
+    const inputs: ChatProviderStreamInput[] = []
+    const registry = createWorkspaceTools(cwd, {
+      projectInstructions: 'Ψ'.repeat(30_000),
+      researchProvider: provider(async (input) => {
+        inputs.push(input)
+        const message = input.messages.find((entry) => entry.role === 'tool')
+        if (message) return answer(message.parts[0].output)
+        return response({
+          type: 'tool-input-available',
+          toolCallId: 'child',
+          toolName: 'Read',
+          input: { file_path: 'notes.txt' }
+        })
+      })
+    })
+    const { result } = await registry.execute(
+      delegate(['Read notes']),
+      new AbortController().signal
+    )
+    expect(result.isError).toBe(false)
+    expect(JSON.parse(result.output)[0].report).toMatch(/^first.*shortened.*last$/s)
+    expect(inputs).toHaveLength(2)
+    for (const { messages, tools } of inputs)
+      expect(
+        estimatePreparedContextTokens(messages, tools).estimatedInputTokens
+      ).toBeLessThanOrEqual(32_000)
+  })
+
   it('user delegates independent questions when one worker fails, then sibling findings survive in order', async () => {
     const cwd = await createTemporaryWorkspace('mico-delegate-')
     await writeFile(join(cwd, 'notes.txt'), 'observed fact')

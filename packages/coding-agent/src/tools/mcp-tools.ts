@@ -31,12 +31,22 @@ function catalogPage(
   tools: readonly McpTool[],
   { query, serverId, offset = 0 }: z.infer<typeof SearchInput>
 ): string {
-  const terms = query?.toLowerCase().split(/\s+/) ?? []
+  const normalized = query?.toLowerCase()
+  const terms = normalized?.split(/\s+/) ?? []
   const matches = tools.filter((entry) => {
     if (serverId && serverId !== entry.serverId) return false
     const searchable = [entry.serverName, entry.name, entry.description].join(' ').toLowerCase()
     return terms.every((term) => searchable.includes(term))
   })
+  if (normalized) {
+    // Prefer exact tools before spending the page on incidental description matches.
+    const rank = ({ name }: McpTool): number => {
+      const key = name.toLowerCase()
+      if (key === normalized) return 0
+      return terms.every((term) => key.includes(term)) ? 1 : 2
+    }
+    matches.sort((a, b) => rank(a) - rank(b))
+  }
   const page: Omit<McpTool, 'call' | 'target'>[] = []
   let bytes = 64
   for (const { serverId, serverName, name, description, inputSchema } of matches.slice(offset)) {

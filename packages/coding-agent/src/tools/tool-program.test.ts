@@ -14,6 +14,35 @@ function program(steps: ToolInput[]) {
 describe('read-only tool programs', () => {
   afterEach(() => removeTemporaryPaths())
 
+  it('user supplies a forward reference when chaining reads, then no workspace access is requested', async () => {
+    const cwd = await createTemporaryWorkspace('mico-program-')
+    await writeFile(join(cwd, 'manifest.txt'), 'report.txt')
+    const approvals: ToolApprovalRequest[] = []
+    const registry = createWorkspaceTools(cwd, {
+      hooks: {
+        preToolUse: [
+          async ({ toolName }) =>
+            toolName === 'Read' ? { behavior: 'ask', reason: 'Check this read.' } : undefined
+        ]
+      },
+      requestApproval: async (call) => {
+        approvals.push(call)
+        return true
+      }
+    })
+    const { result } = await registry.execute(
+      program([
+        { tool: 'Read', input: { file_path: 'manifest.txt' } },
+        { tool: 'Read', input: { file_path: { from_step: 3 } } },
+        { tool: 'Read', input: { file_path: 'report.txt' } }
+      ]),
+      new AbortController().signal
+    )
+    expect(approvals).toHaveLength(0)
+    expect(result.isError).toBe(true)
+    expect(result.output).toMatch(/step 2.*file_path.*earlier step/i)
+  })
+
   it('user follows a path from an earlier read when filtering a report, then only the selected lines reach the conversation', async () => {
     const cwd = await createTemporaryWorkspace('mico-program-')
     await writeFile(join(cwd, 'manifest.txt'), 'Temporary manifest\r\nreport.txt')
