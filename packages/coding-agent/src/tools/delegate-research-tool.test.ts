@@ -51,10 +51,18 @@ describe('Delegated research', () => {
         throw new Error('upstream credential details')
       })
     })
+    const progress: string[] = []
     const result = await registry.execute(
       delegate(['Inspect notes', 'Inspect settings']),
-      new AbortController().signal
+      new AbortController().signal,
+      ({ delta }) => progress.push(delta)
     )
+    expect(progress).toEqual([
+      'Started research task 1.\n',
+      'Started research task 2.\n',
+      'Failed research task 2.\n',
+      'Completed research task 1.\n'
+    ])
     expect(result.result.isError).toBe(false)
     expect(JSON.parse(result.result.output)).toEqual([
       { task: 'Inspect notes', status: 'completed', report: 'observed fact' },
@@ -155,7 +163,10 @@ describe('Delegated research', () => {
         return answer('Done')
       })
     })
-    const pending = registry.execute(delegate(['One', 'Two']), controller.signal)
+    const progress: string[] = []
+    const pending = registry.execute(delegate(['One', 'Two']), controller.signal, ({ delta }) =>
+      progress.push(delta)
+    )
     try {
       await active.promise
     } finally {
@@ -163,6 +174,7 @@ describe('Delegated research', () => {
     }
     await expect(pending).rejects.toThrow(/abort/i)
     expect(signals.map((signal) => signal.aborted)).toEqual([true, true])
+    expect(progress).toEqual(['Started research task 1.\n', 'Started research task 2.\n'])
   })
 
   it('user receives a bounded failure when a worker sends oversized complete arguments, then no read starts', async () => {

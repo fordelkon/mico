@@ -1,20 +1,19 @@
 import { runModelLoop } from '@mico/agent-core'
 import type { ChatProvider, ChatProviderMessage, ProviderStreamPart } from '@mico/ai-providers'
-import * as z from 'zod'
 import { prepareTurnInput } from '../context/provider-input'
+import {
+  formatResearchProgress,
+  ResearchInputSchema,
+  type ResearchResult
+} from '../contracts/research'
 import { defineAgentTool, emitToolOutputDelta } from './contract'
 import type { ToolRegistry } from './registry'
 
-const MAX_TASKS_PER_BATCH = 3
 const MAX_TASKS_PER_TURN = 6
 const MAX_MODEL_STEPS = 5
 const MAX_TOOL_CALLS = 8
 const MAX_REPORT_CHARS = 8_192
 const TASK_TIMEOUT_MS = 120_000
-
-const researchInput = z.strictObject({
-  tasks: z.array(z.string().trim().min(1).max(2_048)).min(1).max(MAX_TASKS_PER_BATCH)
-})
 
 class ResearchWorkerError extends Error {}
 
@@ -75,13 +74,14 @@ async function investigate(
     signal,
     thinkingEffort: 'none',
     maxAttempts: 1,
-    prepareStep(history) {
+    prepareStep(history, toolsAllowed) {
       if (++steps > MAX_MODEL_STEPS)
         throw new ResearchWorkerError('The research step limit was reached.')
-      canRead = steps < MAX_MODEL_STEPS && callsLeft > 0
+      canRead = toolsAllowed && steps < MAX_MODEL_STEPS && callsLeft > 0
       const { request, measurement } = prepareTurnInput({
         history,
         toolContext,
+        toolsAllowed: canRead,
         thinkingEffort: 'none',
         signal,
         prepareMessages: (projected) =>
@@ -104,7 +104,7 @@ async function investigate(
         throw new ResearchWorkerError(
           'The research input budget was reached. Narrow the assignment.'
         )
-      return { messages: request.messages, tools: canRead ? request.tools : undefined }
+      return request
     },
     registry: {
       executeBatch(calls, childSignal, onDelta, callbacks) {
@@ -145,7 +145,7 @@ function createDelegateResearchTool(
     name: 'DelegateResearch',
     description:
       'Delegate up to three independent workspace questions in parallel to read-only research workers. Each gets only its assignment and project guidance. Include relevant paths and constraints. Returns ordered findings or failures. A turn can start six workers total.',
-    inputSchema: researchInput,
+    inputSchema: ResearchInputSchema,
     // Independent workers run together inside the call. Separate delegations and mutations stay ordered.
     isConcurrencySafe: () => false,
     operation: () => ({ kind: 'read-only' }),
@@ -157,18 +157,24 @@ function createDelegateResearchTool(
       tasksLeft -= tasks.length
       const reads = readRegistry(context.toolCallId)
       const results = await Promise.all(
-        tasks.map(async (task, index) => {
+        tasks.map(async (task, index): Promise<ResearchResult> => {
           const controller = new AbortController()
           const timer = setTimeout(() => controller.abort(), TASK_TIMEOUT_MS)
           const signal = AbortSignal.any([context.signal, controller.signal])
-          emitToolOutputDelta(context, {
-            stream: 'preview',
-            delta: `Started research task ${index + 1}.\n`
-          })
+          const progress = (status: 'started' | ResearchResult['status']): void => {
+            if (!context.signal.aborted)
+              emitToolOutputDelta(context, {
+                stream: 'preview',
+                delta: formatResearchProgress(index, status)
+              })
+          }
+          progress('started')
           try {
             const report = await investigate(provider, reads, task, signal, projectInstructions)
+            progress('completed')
             return { task, status: 'completed', report }
           } catch (error) {
+            progress('failed')
             const reason = signal.aborted
               ? 'The research worker was interrupted or timed out.'
               : error instanceof ResearchWorkerError

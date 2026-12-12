@@ -12,6 +12,7 @@ import { isProviderFinish, ProviderError } from '@mico/ai-providers'
 import type { ProviderMetadata, UIMessageChunk } from 'ai'
 import * as z from 'zod'
 import { ModelStepRetry, type RetryEvent } from './model-step-retry'
+import { RepeatedToolFailures, ToolLoopError } from './repeated-tool-failures'
 import type {
   AgentStep,
   ExecutionJournal,
@@ -37,7 +38,8 @@ interface ModelLoopInput {
   onToolResult?: (trace: ToolExecutionTrace) => void
   journal?: ExecutionJournal
   prepareStep?: (
-    history: readonly ChatProviderMessage[]
+    history: readonly ChatProviderMessage[],
+    toolsAllowed: boolean
   ) => Pick<ChatProviderStreamInput, 'messages' | 'tools'>
   maxAttempts?: number
   retryDelayMs?: number
@@ -100,12 +102,15 @@ async function runModelLoop({
 }: ModelLoopInput): Promise<void> {
   let history = messages
   const retry = new ModelStepRetry({ maxAttempts, retryDelayMs, onRetry })
+  const failures = new RepeatedToolFailures()
   let outputTokenRecoveries = 0
   let responseCount = 0
   for (;;) {
     signal.throwIfAborted()
     // Projection runs once per logical step; retries reuse this exact request.
-    const request = { ...prepareStep(history), thinkingEffort, signal }
+    const { toolsAllowed } = failures
+    const request = { ...prepareStep(history, toolsAllowed), thinkingEffort, signal }
+    if (!toolsAllowed) request.tools = undefined
     const stream = retry.stream(provider, request)
     const invalidResults: ChatProviderToolResultPart[] = []
     const calls: ToolCall[] = []
@@ -230,7 +235,18 @@ async function runModelLoop({
       outputTokenRecoveries += 1
       continue
     }
-    if (!registry && calls.length)
+    if (!toolsAllowed) {
+      // A provider can still emit calls after definitions are withdrawn.
+      // Settle those intents without recording a start or invoking the dispatcher.
+      for (const call of calls)
+        invalidResults.push({
+          type: 'tool-result',
+          toolCallId: call.toolCallId,
+          toolName: call.toolName,
+          output: 'This call did not run. Tools were disabled after repeated tool failures.',
+          isError: true
+        })
+    } else if (!registry && calls.length)
       throw new Error('The model requested a tool outside a project session.')
     responseCount += 1
     for (const result of invalidResults) {
@@ -238,7 +254,7 @@ async function runModelLoop({
       const trace: ToolExecutionTrace = {
         toolCallId: result.toolCallId,
         toolName: result.toolName,
-        input: {},
+        input: calls.find((call) => call.toolCallId === result.toolCallId)?.input ?? {},
         output: result.output,
         isError: true,
         startedAt: now,
@@ -248,29 +264,30 @@ async function runModelLoop({
       onToolResult?.(trace)
       emitToolResult(result, emit)
     }
-    const executions = registry
-      ? await registry.executeBatch(
-          calls,
-          signal,
-          (delta) => {
-            const parsed = ToolOutputDeltaSchema.safeParse(delta)
-            if (!parsed.success) return
-            emit({ type: 'data-tool-output-delta', data: parsed.data })
-          },
-          {
-            onExecutionStarted: (call, startedAt) =>
-              journal?.recordToolExecutionStarted({
-                index: responseCount,
-                toolCallId: call.toolCallId,
-                startedAt
-              }),
-            onExecutionSettled: (execution) => {
-              journal?.recordToolExecutionSettled({ index: responseCount, ...execution })
-              onToolResult?.(execution.trace)
+    const executions =
+      registry && toolsAllowed && calls.length
+        ? await registry.executeBatch(
+            calls,
+            signal,
+            (delta) => {
+              const parsed = ToolOutputDeltaSchema.safeParse(delta)
+              if (!parsed.success) return
+              emit({ type: 'data-tool-output-delta', data: parsed.data })
+            },
+            {
+              onExecutionStarted: (call, startedAt) =>
+                journal?.recordToolExecutionStarted({
+                  index: responseCount,
+                  toolCallId: call.toolCallId,
+                  startedAt
+                }),
+              onExecutionSettled: (execution) => {
+                journal?.recordToolExecutionSettled({ index: responseCount, ...execution })
+                onToolResult?.(execution.trace)
+              }
             }
-          }
-        )
-      : []
+          )
+        : []
     const results = parts.flatMap((part) =>
       part.type === 'tool-call'
         ? [...invalidResults, ...executions.map((execution) => execution.result)].filter(
@@ -279,9 +296,21 @@ async function runModelLoop({
         : []
     )
     // Facts and history retain complete evidence; prepareStep owns request-only budgets.
-    onStep?.({ index: responseCount, assistant: replayAssistant, toolResults: results })
+    const step: AgentStep = {
+      index: responseCount,
+      assistant: replayAssistant,
+      toolResults: results
+    }
+    const prompt = toolsAllowed ? failures.observe(calls, results) : undefined
+    if (prompt) step.continuationPrompt = prompt
+    onStep?.(step)
+    if (!toolsAllowed)
+      throw new ToolLoopError(
+        'The model kept requesting tools after repeated tool failures. Review the failed calls and provide more details before continuing.'
+      )
     for (const { result } of executions) emitToolResult(result, emit)
     history = [...history, replayAssistant, { role: 'tool', parts: results }]
+    if (prompt) history.push({ role: 'user', parts: [{ type: 'text', text: prompt }] })
   }
 }
 

@@ -95,6 +95,12 @@ class CodingAgent {
     this.compactor.dispose()
   }
 
+  /** Close admission before the host awaits draft saves. Active turns settle during drain. */
+  beginShutdown(): void {
+    this.executor.stopAdmission()
+    this.stopCompactions()
+  }
+
   /** Stops turns and settles all persistence before storage can close. */
   async drain(timeoutMs?: number): Promise<void> {
     try {

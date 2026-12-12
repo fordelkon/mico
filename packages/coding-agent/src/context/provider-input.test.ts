@@ -1,8 +1,99 @@
 import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
+import { estimatePreparedContextTokens } from './context-estimator'
 import { prepareTextInput, prepareTurnInput, ProviderInputLimitExceeded } from './provider-input'
 
 describe('tool history projection', () => {
+  it('user delegates when long reports exceed the budget, then reports shrink and worker errors stay intact', () => {
+    const failed = { task: 'Second', status: 'failed', error: 'Could not read file.' }
+    const report = 'start' + '界'.repeat(8000) + 'end'
+    const output = JSON.stringify([{ task: 'First', status: 'completed', report }, failed])
+    const { request, measurement } = prepareTurnInput({
+      history: [
+        {
+          role: 'tool',
+          parts: [
+            {
+              type: 'tool-result',
+              toolCallId: 'delegate',
+              toolName: 'DelegateResearch',
+              output,
+              isError: false
+            }
+          ]
+        }
+      ],
+      prepareMessages: (history) => [...history],
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      applicationInputBudgetTokens: 1000
+    })
+    expect(measurement.estimatedInputTokens).toBeLessThanOrEqual(1000)
+    const result = request.messages[0].parts[0]
+    if (result.type !== 'tool-result') throw new Error('Expected a research result')
+    expect(JSON.parse(result.output)).toEqual([
+      {
+        task: 'First',
+        status: 'completed',
+        report: expect.stringMatching(/^start.*shortened.*end$/s)
+      },
+      failed
+    ])
+  })
+  it('user reaches the input budget when reading files, then earlier observations shrink before recent evidence', () => {
+    const read = (toolCallId: string, output: string): ChatProviderToolResultPart => ({
+      type: 'tool-result',
+      toolCallId,
+      toolName: 'Read',
+      output,
+      isError: false
+    })
+    const first = read('first', 'start-' + '界'.repeat(1_000) + '-end')
+    const failed = { ...read('error', 'failure'.repeat(100)), isError: true }
+    const receipt = { ...read('edit', 'commit'.repeat(100)), toolName: 'Edit' }
+    const last = read('last', 'new evidence'.repeat(100))
+    const history: ChatProviderMessage[] = [
+      { role: 'tool', parts: [first, failed, receipt] },
+      {
+        role: 'assistant',
+        replay: { provider: 'openai-responses', responseId: 'previous' },
+        parts: [{ type: 'tool-call', toolCallId: 'last', toolName: 'Read', argumentsJson: '{}' }]
+      },
+      { role: 'tool', parts: [last] }
+    ]
+    const { request, measurement } = prepareTurnInput({
+      history,
+      prepareMessages: (messages) => [
+        { role: 'system', parts: [{ type: 'text', text: 'Extra instructions.'.repeat(50) }] },
+        ...messages
+      ],
+      applicationInputBudgetTokens: 1_400,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+    expect(measurement).toMatchObject({
+      applicationInputBudgetTokens: 1_400,
+      shortenedToolResults: 1
+    })
+    expect(measurement.estimatedInputTokens).toBeLessThanOrEqual(1_400)
+    expect(measurement.estimatedInputTokens).toBe(
+      estimatePreparedContextTokens(request.messages).estimatedInputTokens
+    )
+    expect(request.messages[1]).toMatchObject({
+      parts: [
+        {
+          toolCallId: 'first',
+          output: expect.stringMatching(/^start-界+\n\n.*shortened.*\n\n界+-end$/)
+        },
+        failed,
+        receipt
+      ]
+    })
+    expect(request.messages[2]).not.toHaveProperty('replay')
+    expect(request.messages[3]).toEqual(history[2])
+    expect(first.output).toHaveLength(1_010)
+  })
+
   it('user continues a long tool chain when old observations fill context, then recent evidence and failures survive', () => {
     const output = 'start-' + '界'.repeat(17_000) + '-end'
     const result = (

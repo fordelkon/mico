@@ -31,6 +31,34 @@ describe('tool permissions', () => {
     await expect(access(join(cwd, 'created.txt'))).rejects.toThrow('ENOENT')
   })
 
+  it('user denies a write when the model repeats it, then only changed inputs or a new turn prompt again', async () => {
+    const cwd = await createTemporaryWorkspace('mico-permissions-')
+    const signal = new AbortController().signal
+    const decisions = vi
+      .fn<() => Promise<boolean>>()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValue(true)
+    const turn = createWorkspaceTools(cwd, { requestApproval: decisions })
+    const retry = {
+      ...writeCall,
+      toolCallId: 'write-2',
+      input: { content: writeCall.input.content, file_path: writeCall.input.file_path }
+    }
+    const denied = await turn.executeBatch([writeCall, retry], signal)
+    expect(denied.map((item) => item.result.isError)).toEqual([true, true])
+    await expect(access(join(cwd, 'created.txt'))).rejects.toThrow('ENOENT')
+    expect(decisions).toHaveBeenCalledTimes(1)
+    const changed = {
+      ...writeCall,
+      toolCallId: 'write-3',
+      input: { ...writeCall.input, file_path: 'other.txt' }
+    }
+    expect((await turn.execute(changed, signal)).result.isError).toBe(false)
+    const fresh = createWorkspaceTools(cwd, { requestApproval: decisions })
+    expect((await fresh.execute(writeCall, signal)).result.isError).toBe(false)
+    expect(decisions).toHaveBeenCalledTimes(3)
+  })
+
   it('user approves a pending write when prompted, then only the approved content is written', async () => {
     const cwd = await createTemporaryWorkspace('mico-permissions-')
     const pending = Promise.withResolvers<boolean>()

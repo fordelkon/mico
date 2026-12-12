@@ -1,6 +1,12 @@
 import type { ChatProvider, ChatProviderStreamInput, ProviderStreamPart } from '@mico/ai-providers'
 import { describe, expect, it, vi } from 'vitest'
-import { runModelLoop, type ModelLoopInput, type ToolExecutionPort } from './index'
+import {
+  runModelLoop,
+  type AgentStep,
+  type ExecutionJournal,
+  type ModelLoopInput,
+  type ToolExecutionPort
+} from './index'
 
 function scriptedInput(
   turns: ProviderStreamPart[][],
@@ -101,5 +107,61 @@ describe('runModelLoop', () => {
     ])
 
     await expect(runModelLoop(input)).rejects.toThrow('output token limit twice')
+  })
+
+  it('user encounters repeated invalid calls when a model ignores the final prompt, then further tools cannot run', async () => {
+    const requests: ChatProviderStreamInput[] = []
+    const steps: AgentStep[] = []
+    const dispatch = vi.fn<ToolExecutionPort['executeBatch']>(async () => [])
+    const settle = vi.fn<ExecutionJournal['recordToolExecutionSettled']>()
+    const invalid: ProviderStreamPart[][] = Array.from({ length: 5 }, (_, index) => [
+      {
+        type: 'tool-input-error',
+        toolName: 'Read',
+        toolCallId: `invalid-${index}`,
+        input: '{',
+        errorText: 'Invalid JSON.'
+      }
+    ])
+    const input = scriptedInput(
+      [
+        ...invalid,
+        [
+          {
+            type: 'tool-input-available',
+            toolName: 'Write',
+            toolCallId: 'late',
+            input: { path: 'x' }
+          }
+        ]
+      ],
+      requests
+    )
+    await expect(
+      runModelLoop({
+        ...input,
+        registry: { executeBatch: dispatch },
+        onStep: (step) => steps.push(step),
+        journal: {
+          recordModelStep: () => {},
+          recordToolExecutionStarted: () => {},
+          recordToolExecutionSettled: settle
+        }
+      })
+    ).rejects.toThrow(/repeated tool failures/i)
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(settle).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        index: 6,
+        result: expect.objectContaining({ toolCallId: 'late', isError: true }),
+        trace: expect.objectContaining({ input: { path: 'x' } })
+      })
+    )
+    expect(steps[2].continuationPrompt).toMatch(/different approach/i)
+    expect(steps[4].continuationPrompt).toMatch(/summarize/i)
+    expect(requests[5].messages.slice(-2)).toEqual([
+      { role: 'tool', parts: steps[4].toolResults },
+      { role: 'user', parts: [{ type: 'text', text: steps[4].continuationPrompt }] }
+    ])
   })
 })

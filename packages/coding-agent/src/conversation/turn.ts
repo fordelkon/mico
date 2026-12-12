@@ -14,9 +14,15 @@ import {
   type TurnContextOptions
 } from './turn-context'
 import { CompactionPersistenceFailed, type SessionCompactor } from './compaction'
-import { compactPendingContext, validateApplicationInputBudget } from './auto-compaction'
+import {
+  compactPendingContext,
+  ContextAdmissionError,
+  validateApplicationInputBudget
+} from './auto-compaction'
 import { TurnDisplayAssembler } from './display'
 import { toTurnFailure } from './turn-failure'
+
+class StepBudgetExceeded extends ContextAdmissionError {}
 
 type ActiveTurn = {
   assembler: TurnDisplayAssembler
@@ -67,7 +73,7 @@ class TurnExecutor {
   private readonly textGeneration = new TextGeneration()
   private readonly activeTurns = new Map<string, ActiveTurn>()
   private readonly executions = new Map<Promise<void>, ActiveTurn>()
-  private isDisposed = false
+  private admissionClosed = false
   private readonly maxAttempts?: number
   private readonly maxAssistantTextChars: number
   private readonly retryDelayMs?: number
@@ -104,7 +110,9 @@ class TurnExecutor {
     this.titleGenerator = new TitleGenerator({
       textGeneration: this.textGeneration,
       renameIfCurrentTitle: (sessionId, currentTitle, title) =>
-        this.isDisposed ? null : runtime.renameSessionIfCurrentTitle(sessionId, currentTitle, title)
+        this.admissionClosed
+          ? null
+          : runtime.renameSessionIfCurrentTitle(sessionId, currentTitle, title)
     })
   }
 
@@ -113,7 +121,7 @@ class TurnExecutor {
     emit: (event: TurnStreamEvent) => void,
     onTitleUpdated?: (update: SessionTitleUpdate) => void
   ): void {
-    if (this.isDisposed)
+    if (this.admissionClosed)
       throw new Error('The application is shutting down. New turns cannot start.')
     const previous: Promise<void>[] = []
     for (const [execution, turn] of this.executions) {
@@ -194,8 +202,12 @@ class TurnExecutor {
     }
   }
 
+  stopAdmission(): void {
+    this.admissionClosed = true
+  }
+
   dispose(): void {
-    this.isDisposed = true
+    this.stopAdmission()
     this.textGeneration.dispose()
     for (const turn of this.activeTurns.values()) {
       this.cancelTurn(turn)
@@ -246,6 +258,7 @@ class TurnExecutor {
         if (!turn.canPersist) throw new Error('Turn setup cannot continue after shutdown.')
       }
       const preparationOptions: TurnContextOptions = {
+        applicationInputBudgetTokens: this.applicationInputBudgetTokens,
         researchProvider: provider,
         memories: this.memories,
         readTaskProgress: this.runtime.readTaskProgress?.bind(this.runtime, request.sessionId),
@@ -335,8 +348,13 @@ class TurnExecutor {
         provider,
         messages: context.history,
         registry: context.registry,
-        prepareStep: (history) => {
-          const prepared = context.prepareStep(history, effectiveThinkingEffort)
+        prepareStep: (history, toolsAllowed) => {
+          const prepared = context.prepareStep(history, effectiveThinkingEffort, toolsAllowed)
+          const { estimatedInputTokens, applicationInputBudgetTokens } = prepared.measurement
+          if (applicationInputBudgetTokens && estimatedInputTokens > applicationInputBudgetTokens)
+            throw new StepBudgetExceeded(
+              `This turn needs about ${estimatedInputTokens} input tokens, above the ${applicationInputBudgetTokens}-token application input budget. Mico stopped before sending another request. Review completed actions and use /compact before continuing.`
+            )
           if (!turn.controller.signal.aborted && !turn.terminal)
             emit({
               type: 'context-measurement',
@@ -386,7 +404,13 @@ class TurnExecutor {
         const failure = toTurnFailure(
           error instanceof Error ? error : new Error('Unknown chat provider error')
         )
-        if (turn.canPersist) turn.handle?.fail(failure, turn.assembler.buildMessage('stopped'))
+        if (turn.canPersist && turn.handle) {
+          const stopped = turn.assembler.buildMessage('stopped')
+          // This guard runs between fully settled steps. Close that prefix for replay and
+          // compaction, but signal an error so the client pauses pending follow-ups.
+          if (error instanceof StepBudgetExceeded && stopped) turn.handle.complete(stopped)
+          else turn.handle.fail(failure, stopped)
+        }
         this.emitTerminal(turn, {
           type: 'error',
           requestId: request.requestId,
@@ -402,7 +426,7 @@ class TurnExecutor {
 
   private assertCanAccept(turn: ActiveTurn): void {
     turn.controller.signal.throwIfAborted()
-    if (this.isDisposed || !turn.canPersist)
+    if (this.admissionClosed || !turn.canPersist)
       throw new Error('Turn setup cannot continue after shutdown.')
   }
 

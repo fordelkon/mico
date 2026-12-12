@@ -1,5 +1,5 @@
 import type { PermissionMode } from '../contracts'
-import type { ToolCall } from '@mico/agent-core'
+import { toolRequestKey, type ToolCall } from '@mico/agent-core'
 import type { ToolOperation } from './contract'
 import { resolveWorkspacePath, type WorkspacePath } from './path-policy'
 
@@ -7,6 +7,21 @@ type ToolApprovalRequest = Readonly<ToolCall> & { cwd: string; reason: string }
 type ToolPermissionOptions = {
   permissionMode?: PermissionMode
   requestApproval?: (request: ToolApprovalRequest, signal: AbortSignal) => Promise<boolean>
+}
+
+/** One workspace tool set belongs to a single turn attempt, including its nested reads. */
+function rememberDenials(
+  request: ToolPermissionOptions['requestApproval']
+): ToolPermissionOptions['requestApproval'] {
+  if (!request) return undefined
+  const denied = new Set<string>()
+  return async (call, signal) => {
+    const key = toolRequestKey(call.toolName, call.input)
+    if (denied.has(key)) return false
+    const approved = await request(call, signal)
+    if (!approved && !signal.aborted) denied.add(key)
+    return approved
+  }
 }
 
 async function authorizeTool(
@@ -53,9 +68,9 @@ async function authorizeTool(
   signal.throwIfAborted()
   if (!approved)
     throw new Error(
-      `Permission denied by the user for ${call.toolName}. The operation was not executed. Ask the user before attempting the same operation again.`
+      `Permission denied by the user for ${call.toolName}. The operation was not executed. Do not repeat this operation during this turn.`
     )
   await target?.revalidate()
 }
 
-export { authorizeTool, type ToolPermissionOptions, type ToolApprovalRequest }
+export { authorizeTool, rememberDenials, type ToolPermissionOptions, type ToolApprovalRequest }

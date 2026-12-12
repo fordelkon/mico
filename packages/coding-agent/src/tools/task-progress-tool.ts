@@ -1,15 +1,8 @@
 import * as z from 'zod'
+import { TaskProgressSchema, type TaskProgress } from '../contracts/task-progress'
 import { type AgentTool, defineAgentTool } from './contract'
 
 const RECORD_TASK_PROGRESS = 'RecordTaskProgress'
-const note = z.string().trim().min(1).max(400)
-const TaskProgressSchema = z.strictObject({
-  goal: note,
-  completed: z.array(note).max(12),
-  next: z.array(note).max(12),
-  blockers: z.array(note).max(6)
-})
-type TaskProgress = z.infer<typeof TaskProgressSchema>
 const emptyInput = z.strictObject({})
 
 function createTaskProgressTools(

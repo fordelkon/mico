@@ -28,11 +28,13 @@ const agent = new CodingAgent(host)
 agent.startTurn({ ownerId, request }, deliver)
 ```
 
-Use `abortTurn({ ownerId, requestId })` to cancel a turn and await settlement. Use `compact(sessionId)` to request a checkpoint. At shutdown the desktop host stops compaction, saves pending drafts, and awaits `drain()` before closing storage. See the [desktop adapter](../../src/main/ai/conversation/conversations.ts) and [session lifecycle](../../docs/design.md#main-ai-modules).
+Use `abortTurn({ ownerId, requestId })` to cancel a turn and await settlement. Use `compact(sessionId)` to request a checkpoint. At shutdown the desktop host calls `beginShutdown()` to close turn admission and stop compaction, saves pending drafts, and awaits `drain()` before closing storage. See the [desktop adapter](../../src/main/ai/conversation/conversations.ts) and [session lifecycle](../../docs/design.md#main-ai-modules).
 
 ## Workspace research and handoffs
 
 Project sessions can chain dependent reads with `RunToolProgram` and assign independent workspace questions with `DelegateResearch`. Hosts that implement `SessionStore.readTaskProgress` also expose session-scoped handoffs through `RecordTaskProgress` and `ReadTaskProgress`. The desktop host reads these from successful tool settlements.
+
+To restore pending work after compaction, hosts can supply `TurnRunHandle.checkpointTaskProgress` when the latest handoff is covered by the turn's pinned checkpoint. The agent includes it only when it fits the remaining input budget. Context measurements report the active application budget and any shortened tool results. See [context and replay contracts](../../docs/design.md#owned-contracts-in-src).
 
 ## Share data with the UI
 

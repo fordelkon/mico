@@ -1,4 +1,6 @@
 export * from './skills'
+export * from './research'
+export * from './task-progress'
 export {
   PermissionResponseSchema,
   ToolPermissionDataSchema,

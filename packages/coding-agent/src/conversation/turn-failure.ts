@@ -1,5 +1,5 @@
 import type { TurnFailure } from '../contracts'
-import { OutputTokenLimitError } from '@mico/agent-core'
+import { OutputTokenLimitError, ToolLoopError } from '@mico/agent-core'
 import { APICallError } from '@ai-sdk/provider'
 import { ProviderError } from '@mico/ai-providers'
 import { ModelSelectionError } from './model-selection'
@@ -9,7 +9,11 @@ class SkillInvocationError extends Error {}
 
 /** Session preparation errors are mapped here; provider retry policy belongs to execution. */
 function toTurnFailure(error: Error): TurnFailure {
-  if (error instanceof SkillInvocationError || error instanceof ContextAdmissionError)
+  if (
+    error instanceof SkillInvocationError ||
+    error instanceof ContextAdmissionError ||
+    error instanceof ToolLoopError
+  )
     return { code: 'provider_error', message: error.message }
   if (error instanceof ModelSelectionError) return { code: 'no_model', message: error.message }
   if (error instanceof OutputTokenLimitError) return { code: 'token_limit', message: error.message }

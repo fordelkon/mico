@@ -28,6 +28,8 @@ interface PendingTurnContext extends TurnContextSource {
 /** A single accepted turn with synchronous acknowledgements for execution facts. */
 interface TurnRunHandle extends ExecutionJournal, TurnContextSource {
   profile: ExecutionProfileSnapshot
+  /** The latest successful handoff, only if covered by this turn's pinned checkpoint. */
+  checkpointTaskProgress?: TaskProgress | null
   shouldGenerateTitle: boolean
   recordContext(messages: ProviderUserMessage[]): void
   recordStep(this: void, step: AgentStep): void

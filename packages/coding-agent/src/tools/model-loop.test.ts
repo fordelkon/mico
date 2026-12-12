@@ -12,6 +12,7 @@ import {
 import type { UIMessageChunk } from 'ai'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ContextMeasurement } from '../contracts'
+import { estimatePreparedContextTokens } from '../context/context-estimator'
 import { prepareTurnInput } from '../context/provider-input'
 import { createWorkspaceTools, type WorkspaceToolOptions } from './workspace-tools'
 import type { ToolRegistry } from './registry'
@@ -58,7 +59,7 @@ async function* streamFrom(chunks: ProviderStreamPart[]): AsyncIterable<Provider
 }
 
 function createScriptedProvider(
-  turns: Array<ProviderStreamPart[] | AsyncIterable<UIMessageChunk>>,
+  turns: Array<ProviderStreamPart[] | AsyncIterable<UIMessageChunk> | ProviderError>,
   requests: ChatProviderStreamInput[] = []
 ): ChatProvider {
   return {
@@ -66,6 +67,7 @@ function createScriptedProvider(
     stream: async (input) => {
       requests.push(input)
       const turn = turns[Math.min(requests.length, turns.length) - 1]
+      if (turn instanceof ProviderError) throw turn
       return Array.isArray(turn) ? streamFrom(turn) : turn
     }
   }
@@ -91,11 +93,12 @@ function createRunInput(
     ...inputOverrides
   }
   if (registry) input.registry = registry
-  input.prepareStep ??= (history) => {
+  input.prepareStep ??= (history, toolsAllowed) => {
     const { request, measurement } = prepareTurnInput({
       history,
       prepareMessages,
       toolContext: registry,
+      toolsAllowed,
       thinkingEffort: input.thinkingEffort,
       signal: input.signal
     })
@@ -301,6 +304,55 @@ describe('Model loop with workspace tools', () => {
       },
       toolResults: []
     })
+  })
+
+  it('user sees a summary when the same reads keep failing, then a transport retry keeps tools disabled', async () => {
+    const cwd = await createTemporaryWorkspace('mico-repeated-reads-')
+    await writeFile(join(cwd, 'exists'), 'fact')
+    const read = (index: number, name: string): ProviderStreamPart => ({
+      type: 'tool-input-available',
+      toolName: 'Read',
+      toolCallId: `read-${index}`,
+      input: index % 2 ? { file_path: name, limit: 2 } : { limit: 2, file_path: name }
+    })
+    const requests: ChatProviderStreamInput[] = []
+    const measurements: ContextMeasurement[] = []
+    const prompts: number[] = []
+    const text: string[] = []
+    const provider = createScriptedProvider(
+      [
+        [read(1, 'missing')],
+        [read(2, 'missing')],
+        [read(3, 'missing'), read(4, 'exists')],
+        [read(5, 'missing')],
+        [read(6, 'missing')],
+        ...Array.from({ length: 5 }, (_, index) => [read(index + 7, 'other')]),
+        new ProviderError('transport'),
+        [{ type: 'text-delta', id: 'summary', delta: 'Only one file could be read.' }]
+      ],
+      requests
+    )
+    await runModelLoop(
+      createRunInput(provider, 'Read the files.', {
+        registry: await createRegistry(cwd),
+        retryDelayMs: 0,
+        onStep: (step) => {
+          if (step.continuationPrompt) prompts.push(step.index)
+        },
+        emit: (chunk) => {
+          if (chunk.type === 'text-delta') text.push(chunk.delta)
+        },
+        onContextMeasurement: (measurement) => measurements.push(measurement)
+      })
+    )
+    expect(prompts).toEqual([8, 10])
+    expect(text).toEqual(['Only one file could be read.'])
+    expect(requests.slice(0, 10).every((request) => request.tools?.length)).toBe(true)
+    expect(requests[10].tools).toBeUndefined()
+    expect(requests[10].messages.filter(({ role }) => role === 'tool')).toHaveLength(10)
+    expect(requests[11]).toBe(requests[10])
+    expect(measurements).toHaveLength(11)
+    expect(measurements[10]).toEqual(estimatePreparedContextTokens(requests[10].messages))
   })
 
   it('user sees tool history replayed when the model is re-prompted, then it continues', async () => {

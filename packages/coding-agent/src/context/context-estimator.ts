@@ -3,6 +3,16 @@ import type { ContextMeasurement } from '../contracts'
 
 const MAX_SCHEMA_NODES = 100_000
 
+function estimateTextTokens(text: string): number {
+  let ascii = 0
+  let nonAscii = 0
+  for (const codepoint of text) {
+    if (codepoint.codePointAt(0)! <= 0x7f) ascii += 1
+    else nonAscii += 1
+  }
+  return Math.ceil(ascii / 4 + nonAscii)
+}
+
 /** Application projection only: excludes provider framing, metadata and hidden Responses state. */
 function estimatePreparedContextTokens(
   messages: readonly ChatProviderMessage[],
@@ -10,13 +20,7 @@ function estimatePreparedContextTokens(
 ): ContextMeasurement {
   let estimatedInputTokens = 0
   const count = (text: string): void => {
-    let ascii = 0
-    let nonAscii = 0
-    for (const codepoint of text) {
-      if (codepoint.codePointAt(0)! <= 0x7f) ascii += 1
-      else nonAscii += 1
-    }
-    estimatedInputTokens += Math.ceil(ascii / 4 + nonAscii)
+    estimatedInputTokens += estimateTextTokens(text)
   }
   for (const message of messages) {
     count(message.role)
@@ -60,4 +64,4 @@ function estimatePreparedContextTokens(
   return measurement
 }
 
-export { estimatePreparedContextTokens }
+export { estimatePreparedContextTokens, estimateTextTokens }

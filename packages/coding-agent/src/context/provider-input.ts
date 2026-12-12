@@ -6,11 +6,13 @@ import type {
   ThinkingSelection
 } from '@mico/ai-providers'
 import type { ContextMeasurement } from '../contracts'
-import { estimatePreparedContextTokens } from './context-estimator'
+import { ResearchResultsSchema } from '../contracts/research'
+import { estimatePreparedContextTokens, estimateTextTokens } from './context-estimator'
 
 const DEFAULT_TOOL_RESULT_HISTORY_BYTES = 64 * 1024
 const RECENT_OBSERVATION_BYTES = 96 * 1024
 const OLDER_OBSERVATION_PREVIEW_BYTES = 512
+const MIN_OBSERVATION_PREVIEW_BYTES = 128
 const OBSERVATION_TOOLS = new Set([
   'Read',
   'Glob',
@@ -32,6 +34,8 @@ interface TurnInput {
   history: readonly ChatProviderMessage[]
   prepareMessages: (history: readonly ChatProviderMessage[]) => ChatProviderMessage[]
   toolContext?: ToolContext
+  toolsAllowed?: boolean
+  applicationInputBudgetTokens?: number | false
   thinkingEffort: ThinkingSelection
   signal: AbortSignal
 }
@@ -67,14 +71,24 @@ class ProviderInputLimitExceeded extends Error {}
 /** Projects accepted values into one request; source lifetimes belong to the caller. */
 function prepareTurnInput(input: TurnInput): PreparedProviderInput {
   input.signal.throwIfAborted()
-  const history = projectToolHistory(input.history, input.toolContext)
+  const history = input.prepareMessages(input.history)
   const request: ChatProviderStreamInput = {
-    messages: input.prepareMessages(history),
+    messages: projectToolHistory(history, input.toolContext),
     thinkingEffort: input.thinkingEffort,
     signal: input.signal
   }
-  if (input.toolContext) request.tools = input.toolContext.definitions
-  return { request, measurement: estimatePreparedContextTokens(request.messages, request.tools) }
+  if (input.toolContext && input.toolsAllowed !== false)
+    request.tools = input.toolContext.definitions
+  const measurement = estimatePreparedContextTokens(request.messages, request.tools)
+  const budget = input.applicationInputBudgetTokens
+  if (budget) {
+    measurement.applicationInputBudgetTokens = budget
+    if (measurement.estimatedInputTokens > budget)
+      fitObservations(request.messages, measurement, budget)
+  }
+  const shortened = finalizeHistory(history, request.messages)
+  if (shortened) measurement.shortenedToolResults = shortened
+  return { request, measurement }
 }
 
 function prepareTextInput(input: TextInput | SummaryInput): ChatProviderStreamInput {
@@ -101,7 +115,6 @@ function projectToolHistory(
   const projected = [...history]
   let remaining = RECENT_OBSERVATION_BYTES
   let newestBatch = true
-  let firstShortened = history.length
   for (let index = history.length - 1; index >= 0; index--) {
     const message = history[index]
     if (message.role !== 'tool') continue
@@ -118,24 +131,108 @@ function projectToolHistory(
           Math.min(size, limit) > OLDER_OBSERVATION_PREVIEW_BYTES
         ) {
           budget = OLDER_OBSERVATION_PREVIEW_BYTES
-          firstShortened = index
         }
       }
-      return size > budget ? shortenToolResult(result, budget) : result
+      if (size <= budget) return result
+      if (result.toolName === 'DelegateResearch' && !result.isError) {
+        const preview = researchPreview(result)?.(Math.floor(budget / 8))
+        if (preview && Buffer.byteLength(preview.output) <= budget) return preview
+      }
+      return shortenToolResult(result, budget)
     })
     projected[index] = { ...message, parts }
     newestBatch = false
   }
-  // A Responses anchor after an edited result would silently restore the old
-  // output from provider-owned state. Anchors before it still describe a valid prefix.
-  for (let index = firstShortened + 1; index < projected.length; index++) {
+  return projected
+}
+
+/** Keep assignment names and failures intact, even when only a few lines of each report fit. */
+function researchPreview(result: ChatProviderToolResultPart) {
+  try {
+    const tasks = ResearchResultsSchema.parse(JSON.parse(result.output))
+    return (reportBytes: number): ChatProviderToolResultPart => ({
+      ...result,
+      output: JSON.stringify(
+        tasks.map((task) => {
+          if (task.status === 'failed' || Buffer.byteLength(task.report) <= reportBytes) return task
+          return {
+            ...task,
+            report: shortenToolResult({ ...result, output: task.report }, reportBytes).output
+          }
+        })
+      )
+    })
+  } catch {
+    return undefined
+  }
+}
+
+/** Only the projected tool arrays are editable. Spend older evidence first, even across batches. */
+function fitObservations(
+  projected: ChatProviderMessage[],
+  measurement: ContextMeasurement,
+  budget: number
+): void {
+  for (const message of projected) {
+    if (message.role !== 'tool') continue
+    for (const [index, result] of message.parts.entries()) {
+      if (measurement.estimatedInputTokens <= budget) return
+      if (result.isError) continue
+      const research = result.toolName === 'DelegateResearch' ? researchPreview(result) : undefined
+      if (!research && !OBSERVATION_TOOLS.has(result.toolName)) continue
+      const previewAt = research ?? ((bytes: number) => shortenToolResult(result, bytes))
+      const size = Buffer.byteLength(result.output)
+      if (size <= MIN_OBSERVATION_PREVIEW_BYTES) continue
+      const current = estimateTextTokens(result.output)
+      const target = current - (measurement.estimatedInputTokens - budget)
+      let preview = previewAt(MIN_OBSERVATION_PREVIEW_BYTES)
+      let cost = estimateTextTokens(preview.output)
+      if (cost >= current) continue
+      // Only the last affected observation needs a search. Retain as much of its
+      // head and tail as possible without assuming a fixed byte-to-token ratio.
+      let low = MIN_OBSERVATION_PREVIEW_BYTES
+      let high = size
+      while (cost < target && high - low > 1) {
+        const middle = Math.floor((low + high) / 2)
+        const candidate = previewAt(middle)
+        const tokens = estimateTextTokens(candidate.output)
+        if (tokens > target) high = middle
+        else {
+          low = middle
+          preview = candidate
+          cost = tokens
+        }
+      }
+      message.parts[index] = preview
+      measurement.estimatedInputTokens -= current - cost
+    }
+  }
+}
+
+function finalizeHistory(
+  history: readonly ChatProviderMessage[],
+  projected: ChatProviderMessage[]
+): number {
+  let shortened = 0
+  for (let index = 0; index < projected.length; index++) {
     const message = projected[index]
-    if (message.role === 'assistant' && message.replay?.provider === 'openai-responses') {
+    const original = history[index]
+    if (message.role === 'tool' && original.role === 'tool') {
+      for (const [partIndex, part] of message.parts.entries()) {
+        if (part !== original.parts[partIndex]) shortened++
+      }
+    }
+    // A later Responses anchor would restore stale output from provider-owned state.
+    if (
+      shortened &&
+      message.role === 'assistant' &&
+      message.replay?.provider === 'openai-responses'
+    ) {
       const { replay: _replay, ...explicit } = message
       projected[index] = explicit
     }
   }
-  return projected
+  return shortened
 }
 
 function shortenToolResult(

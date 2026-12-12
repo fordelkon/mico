@@ -6,6 +6,7 @@ import { registerTool, type RegisteredAgentTool } from './contract'
 import { createEditTool } from './edit-tool'
 import { createDelegateResearchTool } from './delegate-research-tool'
 import { createMemoryTools } from './memory-tools'
+import { rememberDenials } from './permissions'
 import { createReadTool } from './read-tool'
 import { ToolRegistry, type ToolRegistryOptions } from './registry'
 import { createGlobTool, createGrepTool } from './search-tool'
@@ -29,13 +30,13 @@ function createWorkspaceTools(
   options: WorkspaceToolOptions = {}
 ): ToolRegistry {
   const tools: RegisteredAgentTool[] = []
+  const requestApproval = rememberDenials(options.requestApproval)
   if (cwd) {
     const reads = [
       registerTool(createReadTool()),
       registerTool(createGlobTool()),
       registerTool(createGrepTool())
     ]
-    const { requestApproval } = options
     // The desktop shows approvals beside the pending model call. Keep the child's
     // actual tool name and resolved arguments visible to the user.
     const readRegistry = (parentToolCallId: string) =>
@@ -77,7 +78,7 @@ function createWorkspaceTools(
     const [search, remember, forget] = createMemoryTools(options.memory)
     tools.push(registerTool(search), registerTool(remember), registerTool(forget))
   }
-  return new ToolRegistry(cwd ?? '(no project workspace)', tools, options)
+  return new ToolRegistry(cwd ?? '(no project workspace)', tools, { ...options, requestApproval })
 }
 
 export { createWorkspaceTools }

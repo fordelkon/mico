@@ -27,6 +27,10 @@ export async function answer(provider: ChatProvider, question: string, signal: A
 
 For tool-enabled requests, supply tool definitions in `prepareStep` and a `ToolExecutionPort` in `registry`. The loop prepares each logical step once. An eligible transport retry reuses that request before the first provider chunk arrives. Completed tool rounds remain in history. For durable execution, supply an `ExecutionJournal` and have the dispatcher call the start and settlement callbacks around each tool invocation. A rejected model-step acknowledgement stops dispatch.
 
+If the same batch of calls fails completely three times in a row, the loop asks the model to change its approach. After five failures it requests a summary and disables tools for the rest of the response. The second argument of `prepareStep(history, toolsAllowed)` tells the host when to omit tool definitions from the request and its input estimate. Calls that ignore the restriction receive error results without execution, and the loop stops with `ToolLoopError`.
+
+The comparison uses tool names and arguments in call order, ignoring call IDs and object key order. Malformed arguments are grouped by tool name. A different batch starts a new count, and any successful result clears the count.
+
 For a bounded title or summary, `TextGeneration.generate` returns plain text and rejects tool calls, incomplete streams, and output beyond the caller's character limit. The owner can cancel outstanding requests with `dispose()` and await their settlement with `drain()`. See the [public exports](src/index.ts) and [provider guide](../ai-providers/README.md).
 
 ## Verify this package

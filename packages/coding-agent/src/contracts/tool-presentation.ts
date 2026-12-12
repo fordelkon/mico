@@ -1,4 +1,13 @@
-type ToolIconKind = 'command' | 'edit' | 'write' | 'read' | 'search' | 'skill' | 'tool'
+type ToolIconKind =
+  | 'command'
+  | 'edit'
+  | 'write'
+  | 'read'
+  | 'search'
+  | 'skill'
+  | 'tool'
+  | 'research'
+  | 'handoff'
 
 type ToolPresentation = {
   known: boolean
@@ -11,6 +20,24 @@ type ToolPresentation = {
 // These identities are shared by invocation labels and activity summaries.
 // Execution state, running messages, and detail projections retain their own owners.
 const TOOL_PRESENTATIONS = {
+  DelegateResearch: {
+    label: 'Parallel research',
+    iconKind: 'research',
+    activityLabel: 'Researching',
+    completedSummary: { group: 'research', unit: 'research request', verb: 'Ran' }
+  },
+  RecordTaskProgress: {
+    label: 'Save handoff',
+    iconKind: 'handoff',
+    activityLabel: 'Saving handoff',
+    completedSummary: { group: 'record-progress', unit: 'handoff', verb: 'Saved' }
+  },
+  ReadTaskProgress: {
+    label: 'Read handoff',
+    iconKind: 'handoff',
+    activityLabel: 'Reading handoff',
+    completedSummary: { group: 'read-progress', unit: 'handoff', verb: 'Read' }
+  },
   Bash: {
     label: 'Bash',
     iconKind: 'command',
