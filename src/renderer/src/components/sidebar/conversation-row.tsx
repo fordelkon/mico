@@ -23,7 +23,7 @@ import {
 } from '@mico/ui'
 import type { GlidingHighlightItemProps } from '@renderer/hooks/use-gliding-highlight'
 import type { Conversation } from '@renderer/types/chat'
-import { MoreHorizontalIcon, PencilIcon, Trash2Icon } from 'lucide-react'
+import { MoreHorizontalIcon, PencilIcon, ShieldQuestionMarkIcon, Trash2Icon } from 'lucide-react'
 import * as React from 'react'
 
 import './conversation-row.css'
@@ -37,6 +37,7 @@ type ConversationRowProps = {
   // Compaction feedback lives in the chat area; the row only protects deletion
   // while a summary is pending, without presenting any compaction state.
   isCompacting?: boolean
+  awaitingApproval?: boolean
   isResponding: boolean
   selected: boolean
   onDeleteConversation: (conversationId: string) => Promise<void>
@@ -44,6 +45,18 @@ type ConversationRowProps = {
   onSelectConversation: (conversationId: string, options?: { focusComposer?: boolean }) => void
   shortcutNumber?: number
   glidingHighlightItemProps?: GlidingHighlightItemProps<HTMLLIElement>
+}
+
+function ApprovalIndicator({ name }: { name: string }): React.JSX.Element {
+  return (
+    <span
+      aria-label={`Approval needed in ${name}`}
+      role="status"
+      className="shrink-0 text-sidebar-primary"
+    >
+      <ShieldQuestionMarkIcon aria-hidden="true" className="size-4" />
+    </span>
+  )
 }
 
 function ConversationRowStatus({
@@ -74,6 +87,7 @@ function ConversationRowStatus({
 function ConversationRowComponent({
   conversation,
   isCompacting = false,
+  awaitingApproval = false,
   isResponding,
   selected,
   onDeleteConversation,
@@ -265,7 +279,9 @@ function ConversationRowComponent({
             </div>
           ) : (
             <SidebarMenuButton
+              aria-label={awaitingApproval ? conversation.title : undefined}
               aria-pressed={selected}
+              title={awaitingApproval ? 'Approval needed' : undefined}
               className="h-[34px] rounded-lg px-[10px] pr-[34px] text-[13px] font-normal text-text-secondary transition-colors hover:bg-sidebar-row-hover hover:text-text-primary data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary"
               data-title-overflowing={titleOverflow > 0 || undefined}
               disabled={deleting}
@@ -275,6 +291,7 @@ function ConversationRowComponent({
               style={titleStyle}
               tooltip={conversation.title}
             >
+              {awaitingApproval && <ApprovalIndicator name={conversation.title} />}
               <span className="conversation-row__title-viewport" ref={titleViewportRef}>
                 <span className="conversation-row__title">{conversation.title}</span>
               </span>
@@ -313,9 +330,11 @@ function ConversationRowComponent({
               </IconMenuButton>
             </div>
           )}
-          {!editing && !deleting && shortcutNumber === undefined && isResponding && (
-            <ConversationRowStatus />
-          )}
+          {!editing &&
+            !deleting &&
+            shortcutNumber === undefined &&
+            isResponding &&
+            !awaitingApproval && <ConversationRowStatus />}
           {actionError && (
             <p className="px-2.5 py-1 text-xs text-destructive" id={errorId} role="alert">
               {actionError}
@@ -360,4 +379,4 @@ function ConversationRowComponent({
 
 const ConversationRow = React.memo(ConversationRowComponent)
 
-export { ConversationRow }
+export { ApprovalIndicator, ConversationRow }

@@ -23,7 +23,7 @@ import type {
 } from '@mico/coding-agent/contracts'
 
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-import { ArrowUpIcon, ShieldCheckIcon, ShieldIcon, SquareIcon } from 'lucide-react'
+import { ArrowUpIcon, ListPlusIcon, ShieldCheckIcon, ShieldIcon, SquareIcon } from 'lucide-react'
 import * as React from 'react'
 import { ChatModelSelector } from './chat-model-selector'
 import { ComposerAttachmentList, ComposerAttachments } from './composer-attachments'
@@ -72,6 +72,7 @@ type ChatComposerProps = {
   // Its absence hides the command; availability is gated by the composer mode.
   onCompact?: () => void
   onStop: () => void
+  onQueue?: (text: string) => Promise<boolean>
   reasoningCapabilities: ModelReasoningCapabilities | null
   thinkingEffort: ThinkingSelection
   onThinkingEffortChange: (selection: ThinkingSelection) => void
@@ -124,6 +125,7 @@ function ChatComposer({
   onSend,
   onCompact,
   onStop,
+  onQueue,
   reasoningCapabilities,
   thinkingEffort,
   onThinkingEffortChange
@@ -147,6 +149,8 @@ function ChatComposer({
   const commandCount = firstSkillIndex === -1 ? skills.matches.length : firstSkillIndex
   const projection = projectComposerDraft(draft, skills.knownSkillNames)
   const canSubmitDraft = projection.isCompactCommand || (hasSelectedModel && projection.hasContent)
+  const canQueue =
+    mode === 'stop' && onQueue && !projection.isCompactCommand && projection.hasContent
   const skillMenuId = React.useId()
   const capabilityHintId = React.useId()
   const activeSkillRef = React.useRef<HTMLButtonElement>(null)
@@ -251,6 +255,24 @@ function ChatComposer({
     })
   }
 
+  const queueDraft = (): void => {
+    if (!canQueue || !onQueue) return
+    void draftActions
+      .submit({
+        canSend: true,
+        hasSelectedModel: true,
+        resolveInvocation: skills.resolveInvocation,
+        onSend: async ({ text, documents, skillInvocation }) => {
+          if (documents.length || skillInvocation)
+            throw new Error(
+              'Only plain text can be queued. Send skills and attachments after this response.'
+            )
+          return onQueue(text)
+        }
+      })
+      .then(() => textareaRef.current?.focus())
+  }
+
   const selectCompletion = (item: (typeof skills.matches)[number]): void => {
     const textarea = textareaRef.current
     if (!textarea) return
@@ -342,6 +364,17 @@ function ChatComposer({
         textarea.setSelectionRange(jump, jump)
         return
       }
+    }
+    if (
+      canQueue &&
+      event.key === 'Enter' &&
+      (event.ctrlKey || event.metaKey) &&
+      !event.altKey &&
+      !event.shiftKey
+    ) {
+      event.preventDefault()
+      queueDraft()
+      return
     }
     // Enter submits only when submission is actually possible; otherwise the
     // browser's default newline applies. Stop-mode drafts stay editable, and
@@ -781,13 +814,24 @@ function ChatComposer({
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
+            {canQueue && (
+              <IconTooltipButton
+                type="button"
+                className="ml-auto size-9 shrink-0"
+                label="Queue message"
+                tooltip="Send after this response (Ctrl/⌘ + Enter)"
+                icon={<ListPlusIcon aria-hidden="true" />}
+                disabled={draft.isSending || isComposing}
+                onClick={queueDraft}
+              />
+            )}
             <IconTooltipButton
-              className="ml-auto size-9 shrink-0"
+              className={canQueue ? 'size-9 shrink-0' : 'ml-auto size-9 shrink-0'}
               disabled={
-                draft.isSending || mode === 'disabled' || (mode === 'send' && !canSubmitDraft)
+                mode === 'disabled' || (mode === 'send' && (draft.isSending || !canSubmitDraft))
               }
               icon={
-                draft.isSending ? (
+                draft.isSending && mode !== 'stop' ? (
                   <Spinner aria-hidden="true" />
                 ) : (
                   <IconSwap
@@ -798,7 +842,7 @@ function ChatComposer({
                 )
               }
               label={
-                draft.isSending
+                draft.isSending && mode !== 'stop'
                   ? 'Sending message'
                   : mode === 'stop'
                     ? 'Stop response'

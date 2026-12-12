@@ -141,6 +141,56 @@ function partialPendingStream(signal: AbortSignal): AsyncIterable<UIMessageChunk
 }
 
 describe('Coding agent turns', () => {
+  it('user reads a large file when a turn nears its budget, then only the model gets a shortened result', async () => {
+    const cwd = await createTemporaryWorkspace('mico-context-')
+    const text = 'start-' + 'x'.repeat(60_000) + '-end'
+    await writeFile(join(cwd, 'notes.txt'), text)
+    const { runtime, session } = await createSession('Notes', { projectId: 'p', cwd })
+    const modelInputs: string[] = []
+    const models = await createModels(() =>
+      createProvider(async (input) => {
+        if (isTitleStream(input)) return streamFrom([textChunk])
+        const result = input.messages.find((message) => message.role === 'tool')
+        if (result) {
+          modelInputs.push(result.parts[0].output)
+          return streamFrom([textChunk, providerFinish({ reason: 'stop' })])
+        }
+        return streamFrom([
+          {
+            type: 'tool-input-available',
+            toolName: 'Read',
+            toolCallId: 'notes',
+            input: { file_path: 'notes.txt' }
+          },
+          providerFinish({ reason: 'tool-calls' })
+        ])
+      })
+    )
+    const agent = new CodingAgent({
+      requestApproval: new PermissionRequests().request,
+      models,
+      runtime,
+      applicationInputBudgetTokens: 12_000
+    })
+    const recorded = collectEvents()
+    agent.startTurn({ ownerId: 'w', request: { ...request, sessionId: session.id } }, recorded.emit)
+    await recorded.terminal
+    await agent.drain()
+    expect(recorded.events.at(-1)?.type).toBe('finish')
+    const observations = recorded.events.filter((event) => event.type === 'context-measurement')
+    expect(observations).toHaveLength(2)
+    expect(observations[1].measurement).toMatchObject({
+      applicationInputBudgetTokens: 12_000,
+      shortenedToolResults: 1
+    })
+    expect(observations[1].measurement.estimatedInputTokens).toBeLessThanOrEqual(12_000)
+    expect(modelInputs).toEqual([expect.stringMatching(/^start-.*shortened.*-end$/s)])
+    const next = runtime.previewTurn(session.id, 'later', request.userMessage)
+    expect(next.replayMessages.find((message) => message.role === 'tool')?.parts[0].output).toBe(
+      text
+    )
+  })
+
   it('user resumes work when a checkpoint omits the handoff, then the latest session progress is still readable', async () => {
     const cwd = await createTemporaryWorkspace('mico-progress-')
     const { runtime, database, session } = await createSession('Progress', { projectId: 'p', cwd })
@@ -172,8 +222,18 @@ describe('Coding agent turns', () => {
 
     const reopened = new SessionRuntimeService({ database })
     const observed: string[] = []
+    const handoffs: string[][] = []
     const reader = await createConfiguredExecutor(async (input) => {
       if (!input.tools?.length || isTitleStream(input)) return done()
+      handoffs.push(
+        input.messages.flatMap((message) =>
+          message.role === 'user'
+            ? message.parts.flatMap((part) =>
+                part.type === 'text' && part.text.includes(progress.goal) ? [part.text] : []
+              )
+            : []
+        )
+      )
       const result = input.messages
         .flatMap((message) => (message.role === 'tool' ? message.parts : []))
         .find((part) => part.toolName === 'ReadTaskProgress')
@@ -209,6 +269,7 @@ describe('Coding agent turns', () => {
         expect(resumed.events.at(-1)?.type).toBe('finish')
       }
       expect(observed.map((value) => JSON.parse(value))).toEqual([progress, null])
+      expect(handoffs).toEqual([[expect.stringContaining(JSON.stringify(progress))], [], [], []])
     } finally {
       await reader.drain()
     }

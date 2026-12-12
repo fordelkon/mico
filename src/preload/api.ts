@@ -136,6 +136,7 @@ const sessions: SessionsAPI = {
   delete: (sessionId) => invoke(IpcChannel.Sessions_Delete, sessionId),
   list: () => invoke(IpcChannel.Sessions_List),
   load: (sessionId) => invoke(IpcChannel.Sessions_Load, sessionId),
+  followUps: (input) => invoke(IpcChannel.Sessions_FollowUps, input),
   rename: (input) => invoke(IpcChannel.Sessions_Rename, input),
   setThinkingEffort: (input) => invoke(IpcChannel.Sessions_SetThinkingEffort, input),
   setModelEntry: (input) => invoke(IpcChannel.Sessions_SetModelEntry, input),

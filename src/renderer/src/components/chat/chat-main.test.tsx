@@ -462,7 +462,7 @@ describe('ChatMain', () => {
     expect(within(transcript).queryByRole('status')).not.toBeInTheDocument()
   })
 
-  it('user views a measured request when it completes, then approximate input stays visible', () => {
+  it('user checks a measured request when it completes, then the budget and shortened results are explained', async () => {
     const { rerender } = render(
       <ProviderLibraryProvider>
         <ChatMain
@@ -473,12 +473,22 @@ describe('ChatMain', () => {
             response: { status: 'idle' },
             isTurnActive: false,
             composerMode: 'send',
-            estimatedInputTokens: 1234
+            contextMeasurement: {
+              policyId: 'unicode-heuristic-v1',
+              estimatedInputTokens: 1234,
+              applicationInputBudgetTokens: 10_000,
+              shortenedToolResults: 2
+            }
           }}
         />
       </ProviderLibraryProvider>
     )
-    expect(screen.getByText('Approximate input: 1,234 tokens')).toBeVisible()
+    const estimate = screen.getByText('Approximate input: 1,234 tokens')
+    expect(estimate).toBeVisible()
+    act(() => estimate.focus())
+    const tooltip = await screen.findByRole('tooltip')
+    expect(tooltip).toHaveTextContent('12% of the 10,000-token application budget')
+    expect(tooltip).toHaveTextContent('2 tool results shortened')
     rerender(
       <ProviderLibraryProvider>
         <ChatMain

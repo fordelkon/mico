@@ -9,6 +9,7 @@ type SessionMigration = {
     | '0007_tool_execution_journal'
     | '0008_context_checkpoints'
     | '0009_compaction_notices'
+    | '0010_session_follow_ups'
   sql: string
 }
 
@@ -300,7 +301,19 @@ const migrations: readonly SessionMigration[] = [
   ...sessionMigrations,
   journalMigration,
   checkpointMigration,
-  compactionNoticeMigration
+  compactionNoticeMigration,
+  {
+    id: '0010_session_follow_ups',
+    sql: `
+      CREATE TABLE session_follow_ups (
+        position INTEGER PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        text TEXT NOT NULL,
+        UNIQUE(session_id, id)
+      );
+    `
+  }
 ]
 
 export type { SessionMigration }

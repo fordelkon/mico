@@ -45,6 +45,7 @@ interface IpcServices {
     | 'deleteSession'
     | 'listSessions'
     | 'loadSession'
+    | 'updateFollowUps'
     | 'renameSession'
   >
   mainWindow: Pick<MainWindowService, 'isTrustedRendererUrl'>
@@ -304,6 +305,11 @@ function registerIpc(
     channel: IpcChannel.Sessions_Load,
     invalidMessage: 'Invalid session ID',
     handle: (sessionId) => conversations.loadSession(sessionId)
+  })
+  register({
+    channel: IpcChannel.Sessions_FollowUps,
+    invalidMessage: 'Invalid follow-up queue request',
+    handle: (input) => conversations.updateFollowUps(input)
   })
   register({
     channel: IpcChannel.Sessions_Rename,

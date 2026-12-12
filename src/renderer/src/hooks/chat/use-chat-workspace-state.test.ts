@@ -36,6 +36,7 @@ class FakeChatAPI implements ChatAPI {
   }))
   workspaceProjects: WorkspaceProject[] = []
   readonly sessions: SessionsAPI = {
+    followUps: vi.fn<SessionsAPI['followUps']>(),
     compact: (sessionId) => this.compact(sessionId),
     cancelCompact: (sessionId) => this.cancelCompact(sessionId),
     create: (input) => this.createSession(input),
@@ -156,6 +157,120 @@ afterEach(() => {
 })
 
 describe('useChatWorkspaceState', () => {
+  it.each(['stop', 'error'])(
+    'user sees a queued turn interrupted by %s when admission is pending, then the message returns to the queue only',
+    async (outcome) => {
+      const item = { id: 'saved', text: 'Check Windows' }
+      const { api, result } = renderWorkspaceState((api) => {
+        const load = api.sessions.load
+        api.sessions.load = async (id) => ({
+          ...(await load(id)),
+          recovery: null,
+          followUps: [item]
+        })
+        api.sessions.list = async () => [await load('session-1')]
+        api.sessions.followUps = async () => [item]
+      })
+      act(() => result.current.session.selectConversation('session-1'))
+      await waitFor(() => expect(result.current.responses.followUps?.paused).toBe(true))
+      act(() => result.current.responses.followUps?.setPaused(false))
+      await waitFor(() => expect(api.startedRequests).toHaveLength(1))
+      expect(result.current.transcriptMessages.at(-1)?.parts[0]).toMatchObject({ text: item.text })
+      act(() => {
+        if (outcome === 'stop') result.current.responses.stopResponse()
+        else
+          api.emit({
+            type: 'error',
+            requestId: 'follow-up:saved',
+            message: 'Input budget exceeded.'
+          })
+      })
+      await waitFor(() => expect(result.current.transcriptMessages).toHaveLength(2))
+      expect(result.current.responses.followUps).toMatchObject({ paused: true, items: [item] })
+      expect(result.current.responses.errorMessage).toBe(
+        outcome === 'stop' ? undefined : 'Input budget exceeded.'
+      )
+      expect(api.startedRequests).toHaveLength(1)
+    }
+  )
+
+  it('user repeats a task when the first queue receipt was lost, then the new task has its own identity', async () => {
+    const adds: string[] = []
+    const { api, result } = renderWorkspaceState((api) => {
+      api.sessions.followUps = async (input) => {
+        if (input.action === 'add') {
+          adds.push(input.id)
+          if (adds.length === 1) throw new Error('Lost reply')
+          return [{ id: input.id, text: input.text }]
+        }
+        return [{ id: adds[0], text: 'Run tests' }]
+      }
+    })
+    act(() => void result.current.responses.sendMessage({ text: 'First', documents: [] }))
+    await waitFor(() => expect(api.startedRequests).toHaveLength(1))
+    await act(async () => {
+      expect(await result.current.responses.followUps?.add('Run tests')).toBe(false)
+    })
+    await act(async () => result.current.responses.followUps?.refresh())
+    act(() => result.current.responses.followUps?.setPaused(false))
+    act(() => api.emit({ type: 'finish', requestId: api.startedRequests[0].requestId }))
+    await waitFor(() => expect(api.startedRequests).toHaveLength(2))
+    await act(async () => {
+      expect(await result.current.responses.followUps?.add('Run tests')).toBe(true)
+    })
+    expect(new Set(adds).size).toBe(2)
+  })
+  it('user queues a message when the reply ends during save, then the acknowledged text starts exactly once', async () => {
+    const pending = Promise.withResolvers<void>()
+    let sentId = ''
+    const { api, result } = renderWorkspaceState((api) => {
+      api.sessions.followUps = async (input) => {
+        if (input.action !== 'add') throw new Error('Expected an add')
+        sentId = input.id
+        await pending.promise
+        return [{ id: sentId, text: input.text }]
+      }
+    })
+    act(() => void result.current.responses.sendMessage({ text: 'First', documents: [] }))
+    await waitFor(() => expect(api.startedRequests).toHaveLength(1))
+    act(() => void result.current.responses.followUps?.add('Next'))
+    act(() => api.emit({ type: 'finish', requestId: api.startedRequests[0].requestId }))
+    await waitFor(() => expect(result.current.responses.response.status).toBe('idle'))
+    expect(api.startedRequests).toHaveLength(1)
+    await act(async () => pending.resolve())
+    await waitFor(() => expect(api.startedRequests).toHaveLength(2))
+    expect(api.startedRequests[1]).toMatchObject({
+      sessionId: 'session-new',
+      requestId: `follow-up:${sentId}`,
+      userMessage: { role: 'user', parts: [{ type: 'text', text: 'Next' }] }
+    })
+    act(() => api.emit({ type: 'finish', requestId: api.startedRequests[1].requestId }))
+    await waitFor(() => expect(result.current.responses.response.status).toBe('idle'))
+    expect(api.startedRequests).toHaveLength(2)
+  })
+
+  it('user queues a message when the host cancels during save, then it stays paused after acknowledgement', async () => {
+    const pending = Promise.withResolvers<void>()
+    const { api, result } = renderWorkspaceState((api) => {
+      api.sessions.followUps = async (input) => {
+        if (input.action !== 'add') throw new Error('Expected an add')
+        await pending.promise
+        return [{ id: input.id, text: input.text }]
+      }
+    })
+    act(() => void result.current.responses.sendMessage({ text: 'First', documents: [] }))
+    await waitFor(() => expect(api.startedRequests).toHaveLength(1))
+    act(() => void result.current.responses.followUps?.add('Next'))
+    act(() => api.emit({ type: 'cancelled', requestId: api.startedRequests[0].requestId }))
+    await waitFor(() => expect(result.current.responses.response.status).toBe('idle'))
+    await act(async () => pending.resolve())
+    expect(result.current.responses.followUps).toMatchObject({
+      paused: true,
+      items: [{ text: 'Next' }]
+    })
+    expect(api.startedRequests).toHaveLength(1)
+  })
+
   it('user navigates after measurement when sending again, then estimates stay isolated and reset', async () => {
     const { api, result } = renderWorkspaceState()
     act(() => void result.current.responses.sendMessage({ text: 'First', documents: [] }))
@@ -165,21 +280,32 @@ describe('useChatWorkspaceState', () => {
       api.emit({
         type: 'context-measurement',
         requestId: first,
-        measurement: { policyId: 'unicode-heuristic-v1', estimatedInputTokens: 42 }
+        measurement: {
+          policyId: 'unicode-heuristic-v1',
+          estimatedInputTokens: 42,
+          applicationInputBudgetTokens: 500,
+          shortenedToolResults: 1
+        }
       })
     )
-    expect(result.current.responses.estimatedInputTokens).toBe(42)
+    expect(result.current.responses.contextMeasurement).toMatchObject({
+      estimatedInputTokens: 42,
+      applicationInputBudgetTokens: 500,
+      shortenedToolResults: 1
+    })
     expect(result.current.responses.response.status).toBe('submitted')
     act(() => result.current.session.startNewChat())
-    expect(result.current.responses.estimatedInputTokens).toBeUndefined()
+    expect(result.current.responses.contextMeasurement).toBeUndefined()
     act(() => result.current.session.selectConversation('session-new'))
-    await waitFor(() => expect(result.current.responses.estimatedInputTokens).toBe(42))
+    await waitFor(() =>
+      expect(result.current.responses.contextMeasurement?.estimatedInputTokens).toBe(42)
+    )
     act(() => api.emit({ type: 'finish', requestId: first }))
     await waitFor(() => expect(result.current.responses.response.status).toBe('idle'))
     await act(async () => {
       await result.current.responses.sendMessage({ text: 'Next', documents: [] })
     })
-    expect(result.current.responses.estimatedInputTokens).toBeUndefined()
+    expect(result.current.responses.contextMeasurement).toBeUndefined()
     act(() =>
       api.emit({
         type: 'context-measurement',
@@ -187,7 +313,7 @@ describe('useChatWorkspaceState', () => {
         measurement: { policyId: 'unicode-heuristic-v1', estimatedInputTokens: 999 }
       })
     )
-    expect(result.current.responses.estimatedInputTokens).toBeUndefined()
+    expect(result.current.responses.contextMeasurement).toBeUndefined()
     act(() => api.emit({ type: 'finish', requestId: api.startedRequests[1].requestId }))
   })
   it('user deletes a responding conversation when cancellation is pending, then sending stays blocked through deletion', async () => {

@@ -86,6 +86,7 @@ function createHarness() {
     deleteSession: vi.fn<Conversations['deleteSession']>(),
     listSessions: vi.fn<Conversations['listSessions']>(),
     loadSession: vi.fn<Conversations['loadSession']>(),
+    updateFollowUps: vi.fn<Conversations['updateFollowUps']>(),
     renameSession: vi.fn<Conversations['renameSession']>()
   }
   const sessionCompactor = {

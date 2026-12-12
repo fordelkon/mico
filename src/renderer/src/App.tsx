@@ -107,6 +107,7 @@ function AppContent(): React.JSX.Element {
     >
       <div aria-hidden="true" className="home-workspace__titlebar" />
       <AppSidebar
+        awaitingApprovalIds={workspace.awaitingApprovalIds}
         compactingConversationIds={workspace.compactions.compactingConversationIds}
         activeConversationId={workspace.session.activeConversation?.id ?? null}
         conversations={workspace.conversations}

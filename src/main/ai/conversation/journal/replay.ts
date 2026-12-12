@@ -13,7 +13,7 @@ function getSessionReplay(
     | RunRow
     | { sessionId: string; userMessage: ChatMessage }
     | { sessionId: string; throughSequence: number }
-): ChatProviderMessage[] {
+) {
   const run = 'id' in target ? target : undefined
   const sessionId = 'id' in target ? target.session_id : target.sessionId
   const checkpoint = run
@@ -47,7 +47,7 @@ function getSessionReplay(
       journal.rows(prior.id).some((row) => row.kind === 'model_step_accepted')
     )
   )
-    return eventLog.getReplayMessages(target)
+    return { messages: eventLog.getReplayMessages(target), checkpointCoverage: 0 }
   const messages: ChatProviderMessage[] = []
   const seenTurns = new Map<string, boolean>()
   for (const prior of relevant) {
@@ -87,7 +87,7 @@ function getSessionReplay(
   } else if ('userMessage' in target) {
     messages.push(toProviderReplayContext(target.userMessage))
   }
-  return [...summary, ...messages]
+  return { messages: [...summary, ...messages], checkpointCoverage: throughSequence }
 }
 
 export { getSessionReplay }

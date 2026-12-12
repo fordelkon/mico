@@ -9,6 +9,12 @@ import {
   SessionRecoverySchema
 } from '@mico/coding-agent/contracts'
 import { SessionDatabase } from '@main/data/session-database'
+import {
+  FOLLOW_UP_PREFIX,
+  type FollowUp,
+  type FollowUpRequest
+} from '@shared/ipc/schemas/follow-ups'
+import { SessionFollowUps } from './session-follow-ups'
 import { RECORD_TASK_PROGRESS, TaskProgressSchema, type TaskProgress } from '@mico/coding-agent'
 import type { ToolExecutionTrace } from '@mico/agent-core'
 import type {
@@ -69,6 +75,7 @@ class SessionRuntimeService implements SessionStore {
   private readonly dependencies: Required<SessionRuntimeServiceDependencies>
   private readonly eventLog: SessionEventLog
   private readonly journal: SessionToolJournal
+  private readonly followUps: SessionFollowUps
   /**
    * Sessions whose summary operation currently owns the per-session gate. The
    * active-run gate stays authoritative in the database; this in-memory set
@@ -85,6 +92,7 @@ class SessionRuntimeService implements SessionStore {
     this.dependencies = { database, createId, now }
     this.eventLog = new SessionEventLog(this.dependencies)
     this.journal = new SessionToolJournal(database, this.eventLog)
+    this.followUps = new SessionFollowUps(database, this.eventLog)
   }
 
   createSession({
@@ -139,13 +147,21 @@ class SessionRuntimeService implements SessionStore {
       })
   }
 
-  loadSession(sessionId: string): PersistedSession {
+  updateFollowUps(input: FollowUpRequest): FollowUp[] {
+    this.findSession(input.sessionId)
+    return this.followUps.update(input)
+  }
+
+  loadSession(sessionId: string): PersistedSession & { followUps?: FollowUp[] } {
     const session = this.findSession(sessionId)
-    return {
+    const followUps = this.followUps.list(sessionId)
+    const loaded: PersistedSession & { followUps?: FollowUp[] } = {
       ...toSessionSummary(session),
       messages: this.eventLog.getTranscript(sessionId),
       recovery: this.getRecovery(sessionId)
     }
+    if (followUps.length) loaded.followUps = followUps
+    return loaded
   }
 
   recordToolTrace(runId: string, trace: ToolExecutionTrace): void {
@@ -179,6 +195,10 @@ class SessionRuntimeService implements SessionStore {
   }
 
   getReplayMessages(runId: string): ChatProviderMessage[] {
+    return this.getRunReplay(runId).messages
+  }
+
+  private getRunReplay(runId: string): ReturnType<typeof getSessionReplay> {
     return getSessionReplay(
       this.dependencies.database,
       this.eventLog,
@@ -191,6 +211,13 @@ class SessionRuntimeService implements SessionStore {
   previewTurn(sessionId: string, requestId: string, userMessage: ChatMessage): PendingTurnContext {
     const session = this.findSession(sessionId)
     const existing = this.eventLog.findRunByRequestId(sessionId, requestId)
+    if (requestId.startsWith(FOLLOW_UP_PREFIX)) {
+      if (existing)
+        throw new Error(
+          'This queued message was already sent. Reopen the conversation to see its reply.'
+        )
+      this.followUps.checkHead(sessionId, requestId, userMessage)
+    }
     return {
       cwd: session.cwd,
       projectId: session.project_id,
@@ -199,27 +226,28 @@ class SessionRuntimeService implements SessionStore {
         : getSessionReplay(this.dependencies.database, this.eventLog, this.journal, {
             sessionId,
             userMessage
-          }),
+          }).messages,
       contextMessages: existing ? this.eventLog.getTurnContext(existing.turn_id) : undefined,
       existing: existing !== undefined,
       profile: existing ? this.eventLog.getExecutionProfile(existing.id) : undefined
     }
   }
 
-  readTaskProgress(sessionId: string): TaskProgress | null {
+  readTaskProgress(sessionId: string, coveredThrough?: number): TaskProgress | null {
     // SAFETY: the fixed query selects only settlements from this session.
     const row = this.dependencies.database.connection
       .prepare(`
-      SELECT payload_json, payload_digest FROM runtime_events
+      SELECT session_sequence, payload_json, payload_digest FROM runtime_events
       WHERE session_id = ? AND kind = 'tool_execution_settled'
         AND json_extract(payload_json, '$.result.toolName') = ?
         AND json_extract(payload_json, '$.result.isError') = 0
       ORDER BY session_sequence DESC LIMIT 1
     `)
       .get(sessionId, RECORD_TASK_PROGRESS) as
-      | { payload_json: string; payload_digest: string }
+      | { session_sequence: number; payload_json: string; payload_digest: string }
       | undefined
-    if (!row) return null
+    // A newer handoff supersedes the old one, even if the newer run cannot be replayed.
+    if (!row || (coveredThrough !== undefined && row.session_sequence > coveredThrough)) return null
     assertPayloadDigest(row)
     return TaskProgressSchema.parse(JSON.parse(JSON.parse(row.payload_json).result.output))
   }
@@ -258,10 +286,15 @@ class SessionRuntimeService implements SessionStore {
       }
       // A new compaction uses the latest checkpoint, while retries keep their
       // original turn pin. Reopening an old pin here would resurrect covered logs.
-      const messages = getSessionReplay(this.dependencies.database, this.eventLog, this.journal, {
-        sessionId,
-        throughSequence: boundary.session_sequence
-      })
+      const { messages } = getSessionReplay(
+        this.dependencies.database,
+        this.eventLog,
+        this.journal,
+        {
+          sessionId,
+          throughSequence: boundary.session_sequence
+        }
+      )
       return {
         throughSequence: boundary.session_sequence,
         sourceDigest: this.eventLog.getSourceDigest(sessionId, boundary.session_sequence),
@@ -445,6 +478,8 @@ class SessionRuntimeService implements SessionStore {
         status: 'running'
       }
       const turnOrdinal = this.nextTurnOrdinal(input.sessionId)
+      if (input.requestId.startsWith(FOLLOW_UP_PREFIX))
+        this.followUps.consume(input.sessionId, input.requestId, input.userMessage)
       this.dependencies.database.connection
         .prepare(`INSERT INTO turns (id, session_id, ordinal, created_at, checkpoint_event_id)
           VALUES (?, ?, ?, ?, (SELECT id FROM runtime_events WHERE session_id = ?
@@ -540,13 +575,18 @@ class SessionRuntimeService implements SessionStore {
     this.markRequestStarted(started.runId)
     const { cwd, project_id: projectId } = this.findSession(input.sessionId)
     const runId = started.runId
+    const replay = this.getRunReplay(runId)
     return {
       runId,
       profile: started.profile,
       shouldGenerateTitle: started.shouldGenerateTitle,
       cwd,
       projectId,
-      replayMessages: this.getReplayMessages(runId),
+      replayMessages: replay.messages,
+      checkpointTaskProgress:
+        cwd && replay.checkpointCoverage
+          ? this.readTaskProgress(input.sessionId, replay.checkpointCoverage)
+          : null,
       recordModelStep: (step) =>
         this.dependencies.database.transaction(() =>
           this.journal.recordModelStep(this.getRunRow(runId), step)

@@ -90,6 +90,37 @@ function failRun(
 }
 
 describe('SessionRuntimeService', () => {
+  it('user queues follow-ups when a turn is busy, then only the current head can become a turn once', async () => {
+    const { database, service, session } = await createSession()
+    const sessionId = session.id
+    const first = { id: crypto.randomUUID(), text: 'first prompt' }
+    const second = { id: crypto.randomUUID(), text: 'second prompt' }
+    const active = startTurn(service, session)
+    const queueFirst = { sessionId, action: 'add' as const, ...first }
+    service.updateFollowUps(queueFirst)
+    service.updateFollowUps({ sessionId, action: 'add', ...second })
+    expect(service.updateFollowUps(queueFirst)).toEqual([first, second])
+    const send = (item: typeof first, message: ChatMessage) =>
+      startTurn(service, session, `follow-up:${item.id}`, message)
+    expect(() => send(first, userMessage)).toThrow(/active run/)
+    completeRun(service, active)
+    const reopened = new SessionRuntimeService({ database })
+    expect(reopened.loadSession(sessionId).followUps).toEqual([first, second])
+    expect(() => send(second, secondPrompt)).toThrow(/queue/i)
+    service.updateFollowUps({ sessionId, action: 'edit', id: first.id, text: 'changed' })
+    expect(() => send(first, userMessage)).toThrow(/queue/i)
+    service.updateFollowUps({ sessionId, action: 'remove', id: first.id })
+    expect(() => send(first, userMessage)).toThrow(/queue/i)
+    const sent = send(second, secondPrompt)
+    expect(send(second, secondPrompt).runId).toBe(sent.runId)
+    expect(reopened.updateFollowUps({ sessionId, action: 'add', ...second })).toEqual([])
+    expect(reopened.loadSession(sessionId).messages).toEqual([
+      userMessage,
+      assistantMessage,
+      secondPrompt
+    ])
+  })
+
   it('user sees reasoning replayed when reopening a session with tool steps, then reasoning and trace remain', async () => {
     const { service, session } = await createSession()
     const run = startTurn(service, session)

@@ -9,10 +9,13 @@ import {
 import type {
   PermissionMode,
   ChatMessage,
+  ContextMeasurement,
   ThinkingSelection,
   SessionRecovery
 } from '@mico/coding-agent/contracts'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
+import type { FollowUp } from '@shared/ipc/schemas/follow-ups'
+import { FollowUpQueue, type FollowUpQueueView } from './follow-up-queue'
 import * as React from 'react'
 
 // A conversation's response in any state other than idle: the map only holds
@@ -115,6 +118,7 @@ type ChatSession = {
   transcript: ConversationTranscriptSource
   chat: Chat<MicoUIMessage>
   transport: ElectronChatTransport
+  queue: FollowUpQueue
   stopping?: Promise<void>
   deleting?: boolean
   cancellationFailed?: boolean
@@ -205,9 +209,11 @@ type ChatCompactionsStore = {
 }
 
 type ChatSessionsStore = {
+  awaitingApprovalIds: ReadonlySet<string>
+  queues: ReadonlyMap<string, FollowUpQueueView>
   responseControl: ChatResponseControl
   compactions: ChatCompactionsStore
-  contextEstimates: ReadonlyMap<string, number>
+  contextEstimates: ReadonlyMap<string, ContextMeasurement>
   getSession: (conversationId: string) => ChatSessionView | undefined
   refreshRecoveryIfStale: (conversationId: string) => void
   createSession: (
@@ -215,7 +221,8 @@ type ChatSessionsStore = {
     messages?: ChatMessage[],
     selection?: SessionRequestConfig,
     project?: WorkspaceProject | null,
-    recovery?: SessionRecovery | null
+    recovery?: SessionRecovery | null,
+    followUps?: FollowUp[]
   ) => ChatSessionView
   setRequestConfig: (conversationId: string, config: Partial<SessionRequestConfig>) => void
   updateConversationTitle: (conversationId: string, title: string) => void
@@ -235,8 +242,8 @@ function useChatSessions(): ChatSessionsStore {
   } | null>(null)
   // Latest per-conversation approximate input observation; cleared when a conversation
   // starts a new request and never persisted as durable user text.
-  const contextEstimatesRef = React.useRef(new Map<string, number>())
-  const [contextEstimates, setContextEstimates] = React.useState<Map<string, number>>(
+  const contextEstimatesRef = React.useRef(new Map<string, ContextMeasurement>())
+  const [contextEstimates, setContextEstimates] = React.useState<Map<string, ContextMeasurement>>(
     () => new Map()
   )
 
@@ -245,6 +252,12 @@ function useChatSessions(): ChatSessionsStore {
   }, [pendingMessage])
   // Keep sessions alive across selection changes so background responses can continue.
   const sessionsRef = React.useRef(new Map<string, ChatSession>())
+  const [awaitingApprovalIds, setAwaitingApprovalIds] = React.useState<ReadonlySet<string>>(
+    () => new Set()
+  )
+  const [queues, setQueues] = React.useState<ReadonlyMap<string, FollowUpQueueView>>(
+    () => new Map()
+  )
   const compactionsRef = React.useRef(new Map<string, ChatCompactionState>())
   const [compactionStates, setCompactionStates] = React.useState<
     ReadonlyMap<string, ChatCompactionState>
@@ -327,6 +340,11 @@ function useChatSessions(): ChatSessionsStore {
 
   const removeSession = React.useCallback((conversationId: string): void => {
     sessionsRef.current.delete(conversationId)
+    setQueues((current) => {
+      const next = new Map(current)
+      next.delete(conversationId)
+      return next
+    })
     const hadCompaction = compactionsRef.current.delete(conversationId)
     if (hadCompaction) setCompactionStates(new Map(compactionsRef.current))
     setCompactingConversationIds((current) => {
@@ -340,9 +358,9 @@ function useChatSessions(): ChatSessionsStore {
   }, [])
 
   const setContextEstimate = React.useCallback(
-    (conversationId: string, tokens: number | null): void => {
-      if (tokens === null) contextEstimatesRef.current.delete(conversationId)
-      else contextEstimatesRef.current.set(conversationId, tokens)
+    (conversationId: string, measurement: ContextMeasurement | null): void => {
+      if (measurement === null) contextEstimatesRef.current.delete(conversationId)
+      else contextEstimatesRef.current.set(conversationId, measurement)
       setContextEstimates(new Map(contextEstimatesRef.current))
     },
     []
@@ -368,7 +386,7 @@ function useChatSessions(): ChatSessionsStore {
   )
 
   const refreshRecovery = React.useCallback(
-    async (conversationId: string): Promise<void> => {
+    async (conversationId: string, admissionError?: string): Promise<void> => {
       const instance = sessionsRef.current.get(conversationId)
       if (!instance) return
       const cancellationRevision = instance.recoveryRevision
@@ -383,6 +401,7 @@ function useChatSessions(): ChatSessionsStore {
             return
           instance.stopping = undefined
           instance.cancellationFailed = false
+          instance.queue.reconcile()
           onResponseSettled(conversationId)
         } catch {
           return
@@ -417,6 +436,13 @@ function useChatSessions(): ChatSessionsStore {
             canRetry: persisted.recovery.canRetry,
             failureCode: persisted.recovery.failure.code
           })
+        else if (admissionError)
+          onResponseState({
+            status: 'error',
+            conversationId,
+            message: admissionError,
+            canRetry: false
+          })
         else onResponseSettled(conversationId)
       } catch {
         if (!isCurrent()) return
@@ -443,11 +469,27 @@ function useChatSessions(): ChatSessionsStore {
         permissionMode: 'default'
       },
       project: WorkspaceProject | null = null,
-      recovery?: SessionRecovery | null
+      recovery?: SessionRecovery | null,
+      followUps: FollowUp[] = []
     ): ChatSessionView => {
       const conversationId = conversation.id
+      const queue = new FollowUpQueue(conversationId, followUps, (view) => {
+        if (sessionsRef.current.get(conversationId)?.queue === queue)
+          setQueues((current) => new Map(current).set(conversationId, view))
+      })
       const transport = new ElectronChatTransport(window.api.chat, {
         sessionId: conversationId,
+        onApprovalChange: (pending) => {
+          if (sessionsRef.current.get(conversationId)?.transport !== transport) return
+          setAwaitingApprovalIds((current) => {
+            if (current.has(conversationId) === pending) return current
+            const next = new Set(current)
+            if (pending) next.add(conversationId)
+            else next.delete(conversationId)
+            return next
+          })
+        },
+        onCancelled: () => queue.reconcile(),
         getRetryRunId: () => sessionsRef.current.get(conversationId)?.recovery?.runId,
         getThinkingEffort: () =>
           sessionsRef.current.get(conversationId)?.thinkingEffort ?? 'default',
@@ -477,20 +519,24 @@ function useChatSessions(): ChatSessionsStore {
           }
         },
         onContextMeasurement: (measurement) => {
-          setContextEstimate(conversationId, measurement.estimatedInputTokens)
+          setContextEstimate(conversationId, measurement)
         }
       })
       const chat = new Chat<MicoUIMessage>({
         id: conversationId,
         messages: toUiMessages(messages),
         transport,
-        onFinish: ({ isError }) => {
-          if (!isError && !sessionsRef.current.get(conversationId)?.stopping)
+        onFinish: ({ isError, isAbort, isDisconnect }) => {
+          if (!isError && !sessionsRef.current.get(conversationId)?.stopping) {
+            if (isAbort || isDisconnect) queue.reconcile()
+            else queue.finish()
             onResponseSettled(conversationId)
+          }
         },
         onError: (error) => {
           const instance = sessionsRef.current.get(conversationId)
           if (instance?.stopping) return
+          queue.reconcile()
           onResponseState({
             status: 'error',
             conversationId,
@@ -498,7 +544,7 @@ function useChatSessions(): ChatSessionsStore {
             canRetry: false
           })
           // A retried attempt has one terminal refresh owned by its awaited regeneration.
-          if (!instance?.retryInProgress) void refreshRecovery(conversationId)
+          if (!instance?.retryInProgress) void refreshRecovery(conversationId, error.message)
         }
       })
 
@@ -508,6 +554,7 @@ function useChatSessions(): ChatSessionsStore {
       }
       transcriptChats.set(transcript, chat)
       const session: ChatSession = {
+        queue,
         conversation,
         transcript,
         chat,
@@ -518,6 +565,8 @@ function useChatSessions(): ChatSessionsStore {
         ...selection
       }
       sessionsRef.current.set(conversationId, session)
+      const initialQueue = queue.snapshot()
+      setQueues((current) => new Map(current).set(conversationId, initialQueue))
       if (recovery)
         onResponseState({
           status: 'error',
@@ -542,7 +591,7 @@ function useChatSessions(): ChatSessionsStore {
   )
 
   const sendMessage = React.useCallback(
-    (conversationId: string, parts: MicoUIMessage['parts']): boolean => {
+    (conversationId: string, parts: MicoUIMessage['parts'], followUpId?: string): boolean => {
       const instance = sessionsRef.current.get(conversationId)
       const current = getResponse(conversationId)
       if (
@@ -559,11 +608,24 @@ function useChatSessions(): ChatSessionsStore {
       instance.retryInProgress = false
       setContextEstimate(conversationId, null)
       onResponseState({ status: 'submitted', conversationId })
-      void instance.chat.sendMessage({ parts })
+      if (followUpId) instance.queue.dispatch(followUpId)
+      void instance.chat.sendMessage({ parts }, followUpId ? { body: { followUpId } } : undefined)
       return true
     },
     [getResponse, onResponseState, setContextEstimate]
   )
+
+  // Defer dispatch until the SDK has released its previous stream. Read live state again
+  // because a save, stop, navigation or duplicate effect may have won the race.
+  React.useEffect(() => {
+    for (const [id, view] of queues) {
+      if (!view.items.length || isActiveChatResponse(getResponse(id) ?? { status: 'idle' }))
+        continue
+      const instance = sessionsRef.current.get(id)
+      const head = instance?.queue.next()
+      if (head) sendMessage(id, [{ type: 'text', text: head.text }], head.id)
+    }
+  }, [queues, responses, compactionStates, getResponse, sendMessage])
 
   const queueFirstMessage = React.useCallback(
     (conversationId: string, parts: MicoUIMessage['parts']): void => {
@@ -588,6 +650,7 @@ function useChatSessions(): ChatSessionsStore {
       instance.recoveryRevision = (instance.recoveryRevision ?? 0) + 1
       instance.retryInProgress = false
       if (instance.stopping) return
+      instance.queue.pause()
       onResponseState({ status: 'settling', conversationId })
       instance.stopping = (async () => {
         await instance.chat.stop()
@@ -604,7 +667,9 @@ function useChatSessions(): ChatSessionsStore {
               : message
           )
           instance.stopping = undefined
+          const wasQueued = instance.queue.reconcile()
           onResponseSettled(conversationId)
+          if (wasQueued) void refreshRecovery(conversationId)
         },
         () => {
           instance.cancellationFailed = true
@@ -619,7 +684,7 @@ function useChatSessions(): ChatSessionsStore {
         }
       )
     },
-    [getResponse, onResponseState, onResponseSettled]
+    [getResponse, onResponseState, onResponseSettled, refreshRecovery]
   )
 
   const retryResponse = React.useCallback(
@@ -714,6 +779,8 @@ function useChatSessions(): ChatSessionsStore {
   )
 
   return {
+    awaitingApprovalIds,
+    queues,
     getSession,
     refreshRecoveryIfStale,
     createSession,

@@ -2,10 +2,10 @@ import { CodingAgent, type CodingAgentOptions } from '@mico/coding-agent'
 import type {
   PermissionResponse,
   ExecutionProfileSnapshot,
-  PersistedSession,
   SessionSummary
 } from '@mico/coding-agent/contracts'
 import type { SessionDatabase } from '@main/data/session-database'
+import type { FollowUp, FollowUpRequest } from '@shared/ipc/schemas/follow-ups'
 import { SessionRuntimeService } from './runtime'
 import { PermissionRequests } from './tool-approvals'
 
@@ -47,8 +47,12 @@ class Conversations extends CodingAgent {
     return this.runtime.listSessions()
   }
 
-  loadSession(sessionId: string): PersistedSession {
+  loadSession(sessionId: string): ReturnType<SessionRuntimeService['loadSession']> {
     return this.runtime.loadSession(sessionId)
+  }
+
+  updateFollowUps(input: FollowUpRequest): FollowUp[] {
+    return this.runtime.updateFollowUps(input)
   }
 
   renameSession(sessionId: string, title: string): SessionSummary {

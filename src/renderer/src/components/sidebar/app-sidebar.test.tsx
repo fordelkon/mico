@@ -118,6 +118,27 @@ describe('AppSidebar', () => {
     )
   })
 
+  it('user opens a project when approval is needed, then the marker identifies the waiting chat', async () => {
+    const user = userEvent.setup()
+    renderSidebar({
+      activeConversationId: null,
+      projects: [{ id: 'mico', name: 'mico', rootPath: '/projects/mico', isDefault: false }],
+      conversations: [
+        { id: 'one', title: 'Testing', projectId: 'mico' },
+        { id: 'two', title: 'Editing', projectId: 'mico' }
+      ],
+      respondingConversationIds: new Set(['one', 'two']),
+      awaitingApprovalIds: new Set(['two'])
+    })
+    expect(screen.getByRole('status', { name: 'Approval needed in mico' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Toggle mico conversations' }))
+    expect(screen.getByRole('status', { name: 'Approval needed in Editing' })).toBeVisible()
+    expect(screen.getByRole('status', { name: 'Generating response' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Editing' })).toHaveAccessibleDescription(
+      'Approval needed'
+    )
+  })
+
   it('user searches a collapsed project when selecting a result, then that conversation opens', async () => {
     const user = userEvent.setup()
     const onSelectConversation =

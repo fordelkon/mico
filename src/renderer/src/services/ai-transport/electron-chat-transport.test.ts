@@ -76,6 +76,51 @@ afterEach(() => {
 })
 
 describe('ElectronChatTransport', () => {
+  it.each(['finish', 'error', 'cancelled'] as const)(
+    'user has parallel approvals when a turn ends with %s, then the marker clears only after the last decision or termination',
+    async (type) => {
+      const api = new FakeChatAPI()
+      const changes: boolean[] = []
+      const transport = new ElectronChatTransport(api, {
+        sessionId: 'conversation-1',
+        getThinkingEffort: () => 'default',
+        onApprovalChange: (pending) => changes.push(pending)
+      })
+      await transport.sendMessages(sendOptions)
+      const permission = (approvalId: string, state: 'pending' | 'approved' | 'denied'): void =>
+        api.emit({
+          type: 'chunk',
+          requestId,
+          chunk: {
+            type: 'data-tool-permission',
+            id: approvalId,
+            data: {
+              approvalId,
+              toolCallId: 'shared-parent',
+              toolName: 'Read',
+              cwd: '/project',
+              reason: 'Review access',
+              input: {},
+              state
+            }
+          }
+        })
+      const first = '00000000-0000-4000-8000-000000000002'
+      const second = '00000000-0000-4000-8000-000000000003'
+      permission(first, 'pending')
+      permission(second, 'pending')
+      permission(first, 'approved')
+      expect(changes).toEqual([true])
+      permission(second, 'denied')
+      expect(changes).toEqual([true, false])
+      permission('00000000-0000-4000-8000-000000000004', 'pending')
+      api.emit(
+        type === 'error' ? { type, requestId, message: 'Disconnected' } : { type, requestId }
+      )
+      expect(changes).toEqual([true, false, true, false])
+    }
+  )
+
   it('user receives a context observation when waiting, then stream lifecycle stays pending', async () => {
     const api = new FakeChatAPI()
     const observed: number[] = []

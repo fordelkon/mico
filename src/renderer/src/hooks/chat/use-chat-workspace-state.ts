@@ -5,11 +5,16 @@ import {
   type ChatRetryState,
   type MicoUIMessage
 } from '@renderer/types/chat'
-import type { ChatSkillInvocationPart, ChatDocumentPart } from '@mico/coding-agent/contracts'
+import type {
+  ChatSkillInvocationPart,
+  ChatDocumentPart,
+  ContextMeasurement
+} from '@mico/coding-agent/contracts'
 import * as React from 'react'
 import { type ChatCompactionsStore, useChatSessions } from './chat-session-instances'
 import { type ChatActiveSessionSlice, useActiveSession } from './use-active-session'
 import { useConversationList } from './use-conversation-list'
+import type { FollowUpQueueView } from './follow-up-queue'
 
 type ChatSendInput = {
   text: string
@@ -19,8 +24,9 @@ type ChatSendInput = {
 
 /** Response control for the workspace: state, and the actions that drive it. */
 type ChatResponseSlice = {
+  followUps?: FollowUpQueueView
   response: ChatResponseState
-  estimatedInputTokens?: number
+  contextMeasurement?: ContextMeasurement
   respondingConversationIds: ReadonlySet<string>
   isTurnActive: boolean
   composerMode: 'send' | 'stop' | 'disabled'
@@ -34,6 +40,7 @@ type ChatResponseSlice = {
 }
 
 type ChatWorkspace = {
+  awaitingApprovalIds: ReadonlySet<string>
   conversations: ReturnType<typeof useConversationList>['conversations']
   renameConversation: (conversationId: string, title: string) => Promise<void>
   deleteConversation: (conversationId: string) => Promise<void>
@@ -206,6 +213,7 @@ function useChatWorkspaceState(): ChatWorkspace {
   )
   const responseSlice = React.useMemo(
     () => ({
+      followUps: activeSession ? sessions.queues.get(activeSession.conversationId) : undefined,
       response,
       isTurnActive,
       composerMode,
@@ -213,7 +221,7 @@ function useChatWorkspaceState(): ChatWorkspace {
       failureCode,
       retry,
       canRetry,
-      estimatedInputTokens: activeSession
+      contextMeasurement: activeSession
         ? sessions.contextEstimates.get(activeSession.conversationId)
         : undefined,
       respondingConversationIds,
@@ -234,11 +242,13 @@ function useChatWorkspaceState(): ChatWorkspace {
       sendMessage,
       stopResponse,
       activeSession,
+      sessions.queues,
       sessions.contextEstimates
     ]
   )
 
   return {
+    awaitingApprovalIds: sessions.awaitingApprovalIds,
     conversations,
     compactions: sessions.compactions,
     renameConversation,

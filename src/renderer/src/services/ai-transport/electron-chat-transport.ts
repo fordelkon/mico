@@ -1,4 +1,5 @@
 import type { MicoUIMessage } from '@renderer/types/chat'
+import { ToolPermissionDataSchema } from '@mico/coding-agent/contracts'
 import type {
   ContextMeasurement,
   PermissionMode,
@@ -7,6 +8,7 @@ import type {
   TurnStartRequest
 } from '@mico/coding-agent/contracts'
 import type { ChatAPI } from '@shared/ipc/schemas/chat'
+import { FOLLOW_UP_PREFIX, FollowUpIdSchema } from '@shared/ipc/schemas/follow-ups'
 import type { ChatTransport, UIMessageChunk } from 'ai'
 
 function toLatestUserMessage(messages: MicoUIMessage[]): ChatUserMessage {
@@ -45,6 +47,8 @@ type ElectronChatTransportOptions = {
   getPermissionMode?: () => PermissionMode
   getRetryRunId?: () => string | undefined
   onStatusChange?: (status: TurnTransportStatus) => void
+  onApprovalChange?: (pending: boolean) => void
+  onCancelled?: () => void
   onContextMeasurement?: (measurement: ContextMeasurement) => void
 }
 
@@ -60,6 +64,8 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
   readonly #getPermissionMode: () => PermissionMode
   readonly #getRetryRunId: () => string | undefined
   readonly #onStatusChange?: ElectronChatTransportOptions['onStatusChange']
+  readonly #onApprovalChange?: ElectronChatTransportOptions['onApprovalChange']
+  readonly #onCancelled?: () => void
   readonly #onContextMeasurement?: ElectronChatTransportOptions['onContextMeasurement']
 
   constructor(
@@ -70,6 +76,8 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
       getPermissionMode = () => 'default',
       getRetryRunId = () => undefined,
       onStatusChange,
+      onApprovalChange,
+      onCancelled,
       onContextMeasurement
     }: ElectronChatTransportOptions
   ) {
@@ -79,6 +87,8 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
     this.#getPermissionMode = getPermissionMode
     this.#getRetryRunId = getRetryRunId
     this.#onStatusChange = onStatusChange
+    this.#onApprovalChange = onApprovalChange
+    this.#onCancelled = onCancelled
     this.#onContextMeasurement = onContextMeasurement
   }
 
@@ -98,7 +108,10 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
   async sendMessages(
     options: Parameters<ChatTransport<MicoUIMessage>['sendMessages']>[0]
   ): Promise<ReadableStream<UIMessageChunk>> {
-    const requestId = crypto.randomUUID()
+    const requestId =
+      options.trigger === 'submit-message' && options.body && 'followUpId' in options.body
+        ? FOLLOW_UP_PREFIX + FollowUpIdSchema.parse(options.body.followUpId)
+        : crypto.randomUUID()
     const thinkingEffort = this.#getThinkingEffort()
     const permissionMode = this.#getPermissionMode()
     let stop: (() => void) | undefined
@@ -107,6 +120,9 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
       cancel: () => stop?.(),
       start: (controller) => {
         let active = true
+        // Several workers may share one parent tool call. Publish only changes
+        // to whether this request has any outstanding decisions.
+        const pendingApprovals = new Set<string>()
         let pendingTextDelta: Extract<UIMessageChunk, { type: 'text-delta' }> | undefined
         let flushTimer: ReturnType<typeof setTimeout> | undefined
         const clearPendingTextDelta = (): void => {
@@ -164,6 +180,17 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
           }
           if (event.type === 'chunk') {
             this.#onStatusChange?.({ type: 'streaming' })
+            if (event.chunk.type === 'data-tool-permission') {
+              const permission = ToolPermissionDataSchema.safeParse(event.chunk.data)
+              if (permission.success) {
+                const { approvalId, state } = permission.data
+                const wasPending = pendingApprovals.size > 0
+                if (state === 'pending') pendingApprovals.add(approvalId)
+                else pendingApprovals.delete(approvalId)
+                const pending = pendingApprovals.size > 0
+                if (wasPending !== pending) this.#onApprovalChange?.(pending)
+              }
+            }
             enqueueChunk(event.chunk)
             return
           }
@@ -186,6 +213,9 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
               controller.error(new Error(event.message))
               return
             case 'cancelled':
+              this.#onCancelled?.()
+              controller.close()
+              return
             case 'finish':
               controller.close()
           }
@@ -205,6 +235,7 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
           if (!active) return
 
           active = false
+          if (pendingApprovals.size) this.#onApprovalChange?.(false)
           clearPendingTextDelta()
           options.abortSignal?.removeEventListener('abort', abort)
           unsubscribe()

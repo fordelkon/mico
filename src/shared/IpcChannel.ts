@@ -40,6 +40,7 @@ export enum IpcChannel {
   Sessions_List = 'sessions:list',
   /** Returns one session's visible persisted transcript. */
   Sessions_Load = 'sessions:load',
+  Sessions_FollowUps = 'sessions:follow-ups',
   /** Changes a session title. */
   Sessions_Rename = 'sessions:rename',
   /** Persists the requested thinking effort for a session. */

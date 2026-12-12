@@ -5,6 +5,7 @@ import { providerFinish } from '@mico/ai-providers'
 import type { TurnStartRequest, TurnStreamEvent } from '@mico/coding-agent/contracts'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Conversations } from './index'
+import { SessionRuntimeService } from './runtime'
 import {
   createModels,
   createRuntime,
@@ -61,6 +62,69 @@ interface InputBudgetScenario {
 
 describe('Conversations', () => {
   afterEach(removeTemporaryPaths)
+
+  it('user quits when a follow-up is being admitted, then the message stays queued during draft saving', async () => {
+    const models = await createModels(() => ({
+      getModelCapabilities: async () => null,
+      stream: async () => response('Unexpected reply')
+    }))
+    const { database } = await createRuntime()
+    const conversations = new Conversations({ database, models })
+    const sessionId = conversations.createSession({ title: 'Session', defaultProfile: null }).id
+    const item = { id: 'later', text: 'Review tests' }
+    conversations.updateFollowUps({ sessionId, action: 'add', ...item })
+    const request = { sessionId, requestId: 'follow-up:later', userMessage: userMessage(item.text) }
+    const turn = runTurn(conversations, request)
+    conversations.beginShutdown()
+    await turn
+    await expect(runTurn(conversations, request)).rejects.toThrow(/shutting down/)
+    expect(conversations.loadSession(sessionId)).toMatchObject({ messages: [], followUps: [item] })
+    await conversations.drain()
+  })
+
+  it('user runs out of input space when continuing a long answer, then the next request stops before dispatch', async () => {
+    let calls = 0
+    const models = await createModels(() => ({
+      getModelCapabilities: async () => null,
+      stream: async (input) => {
+        if (isTitleStream(input)) return response('Discussion')
+        calls += 1
+        return (async function* (): AsyncIterable<ProviderStreamPart> {
+          yield { type: 'text-delta', id: 'answer', delta: 'x'.repeat(5_000) }
+          yield providerFinish({ reason: 'length' })
+        })()
+      }
+    }))
+    const { database } = await createRuntime()
+    const conversations = new Conversations({
+      database,
+      models,
+      applicationInputBudgetTokens: 1_000
+    })
+    const session = conversations.createSession({ title: 'Session', defaultProfile: null })
+    const events = await runTurn(conversations, {
+      sessionId: session.id,
+      requestId: 'long-answer',
+      userMessage: userMessage('Continue')
+    })
+    await conversations.drain()
+    expect(events.at(-1)).toMatchObject({
+      type: 'error',
+      message: expect.stringMatching(/application input budget/i)
+    })
+    expect(events.filter((event) => event.type === 'context-measurement')).toHaveLength(1)
+    expect(calls).toBe(1)
+    const saved = conversations.loadSession(session.id)
+    expect(saved.recovery).toBeNull()
+    expect(saved.messages.at(-1)?.metadata?.completionState).toBe('stopped')
+    const reopened = new SessionRuntimeService({ database })
+    expect(reopened.getCompactionSource(session.id)?.messages).toContainEqual(
+      expect.objectContaining({
+        role: 'assistant',
+        parts: [{ type: 'text', text: 'x'.repeat(5_000) }]
+      })
+    )
+  })
 
   it.each([
     { budget: 10, outcome: 'error', calls: 0 },

@@ -10,9 +10,10 @@ import type { Conversation } from '@renderer/types/chat'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import { ChevronRight, FolderOpen } from 'lucide-react'
 import * as React from 'react'
-import { ConversationRow } from './conversation-row'
+import { ApprovalIndicator, ConversationRow } from './conversation-row'
 
 type ConversationNavigationProps = {
+  awaitingApprovalIds?: ReadonlySet<string>
   // Compaction lives in the chat area; the sidebar only receives which
   // conversations have a pending summary so deletion can stay protected.
   compactingConversationIds?: ReadonlySet<string>
@@ -46,6 +47,7 @@ function latestActivity(conversations: Conversation[]): number {
 }
 
 function ConversationList({
+  awaitingApprovalIds,
   compactingConversationIds,
   conversations,
   activeConversationId,
@@ -69,6 +71,7 @@ function ConversationList({
         <ConversationRow
           key={conversation.id}
           conversation={conversation}
+          awaitingApproval={awaitingApprovalIds?.has(conversation.id)}
           isCompacting={compactingConversationIds?.has(conversation.id) ?? false}
           isResponding={respondingConversationIds.has(conversation.id)}
           shortcutNumber={commandKeyPressed ? shortcutIndexes.get(conversation.id) : undefined}
@@ -100,6 +103,7 @@ function ProjectConversations({
   })
   const contentId = React.useId()
   const responding = group.conversations.some(({ id }) => props.respondingConversationIds.has(id))
+  const awaitingApproval = group.conversations.some(({ id }) => props.awaitingApprovalIds?.has(id))
 
   // Reset only the disclosure affected by external selection, before committing its rows.
   if (
@@ -150,11 +154,13 @@ function ProjectConversations({
                 if (project) onSelectProject(project)
                 else toggleDisclosure()
               }}
-              title={group.path ?? group.name}
+              title={!open && awaitingApproval ? 'Approval needed' : (group.path ?? group.name)}
             >
               <FolderOpen aria-hidden="true" className="size-3.5" />
               <span className="min-w-0 flex-1 truncate">{group.name}</span>
-              {!open && responding ? (
+              {!open && awaitingApproval ? (
+                <ApprovalIndicator name={group.name} />
+              ) : !open && responding ? (
                 <Spinner
                   aria-label={`Generating response in ${group.name}`}
                   className="size-3.5 shrink-0 text-text-tertiary"

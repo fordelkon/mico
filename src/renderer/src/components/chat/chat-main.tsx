@@ -1,4 +1,5 @@
 import { Button, Spinner, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@mico/ui'
+import type { ContextMeasurement } from '@mico/coding-agent/contracts'
 import type {
   ChatCompactionState,
   ChatCompactionsStore,
@@ -9,6 +10,7 @@ import { CheckIcon, CircleAlertIcon, CircleMinusIcon } from 'lucide-react'
 import * as React from 'react'
 import { ChatApproval } from './composer/chat-approval'
 import { ChatComposer } from './composer/chat-composer'
+import { FollowUpPanel } from './composer/follow-up-panel'
 import { ProjectSelector } from './composer/project-selector'
 import { EmptyConversation } from './empty-conversation'
 import './chat-main.css'
@@ -123,6 +125,63 @@ function ChatCompactionStatus({
   )
 }
 
+function ChatContextEstimate({
+  estimatedInputTokens,
+  applicationInputBudgetTokens: budget,
+  shortenedToolResults: shortened
+}: ContextMeasurement): React.JSX.Element {
+  const percent = budget ? (estimatedInputTokens / budget) * 100 : 0
+  return (
+    <div className="mx-auto w-full max-w-[50rem] px-4 text-xs text-text-secondary sm:px-6">
+      <TooltipProvider>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span
+              tabIndex={0}
+              className="inline-flex cursor-help items-center gap-2 rounded-sm tabular-nums focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              {budget && (
+                <span
+                  aria-hidden="true"
+                  className="h-1 w-10 overflow-hidden rounded-full bg-current/20"
+                >
+                  <span
+                    className="block h-full rounded-full bg-current"
+                    style={{ width: `${Math.min(100, percent)}%` }}
+                  />
+                </span>
+              )}
+              Approximate input: {estimatedInputTokens.toLocaleString()} tokens
+            </span>
+          </TooltipTrigger>
+          <TooltipContent
+            align="start"
+            className="flex-col items-start leading-relaxed"
+            sideOffset={6}
+          >
+            {budget && (
+              <span className="font-medium">
+                {percent > 0 && percent < 1 ? '<1' : Math.round(percent)}% of the{' '}
+                {budget.toLocaleString()}-token application budget used
+              </span>
+            )}
+            {shortened && (
+              <span>
+                {shortened} tool {shortened === 1 ? 'result' : 'results'} shortened for this
+                request. The original results remain in the conversation.
+              </span>
+            )}
+            <span>
+              Token counts vary by provider and exclude hidden state. The model context limit is
+              unknown.
+            </span>
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+    </div>
+  )
+}
+
 function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX.Element {
   const { isTurnActive: isActiveResponse, composerMode, errorMessage, retry } = responses
   const scrollToEndRef = React.useRef<(() => void) | null>(null)
@@ -184,6 +243,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
         conversationId ? () => void compactions.startCompaction(conversationId) : undefined
       }
       onStop={responses.stopResponse}
+      onQueue={responses.followUps?.add}
       projectLabel={session.activeProject?.name ?? null}
       projectPath={session.activeProject?.rootPath ?? null}
       projects={session.projects}
@@ -242,25 +302,11 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
               </React.Suspense>
             )}
           </div>
-          {responses.estimatedInputTokens !== undefined && (
-            <div className="mx-auto w-full max-w-[50rem] px-4 text-xs text-text-tertiary sm:px-6">
-              <TooltipProvider>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <span
-                      tabIndex={0}
-                      className="rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
-                    >
-                      Approximate input: {responses.estimatedInputTokens.toLocaleString()} tokens
-                    </span>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    Approximate application-visible input only. Tokenizers and provider formatting
-                    differ; hidden provider state is excluded. The model context limit is unknown.
-                  </TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
-            </div>
+          {responses.contextMeasurement && (
+            <ChatContextEstimate {...responses.contextMeasurement} />
+          )}
+          {responses.followUps && (
+            <FollowUpPanel queue={responses.followUps} disabled={composerMode === 'disabled'} />
           )}
           {composer}
         </>

@@ -40,6 +40,7 @@ import { ConversationNavigation } from './conversation-navigation'
 import './app-sidebar.css'
 
 type AppSidebarProps = {
+  awaitingApprovalIds?: ReadonlySet<string>
   compactingConversationIds?: ReadonlySet<string>
   conversations: Conversation[]
   projects?: WorkspaceProject[]
@@ -70,6 +71,7 @@ function nextAppearancePreference(preference: keyof typeof appearancePreferenceL
 }
 
 function AppSidebar({
+  awaitingApprovalIds,
   compactingConversationIds,
   conversations,
   projects = [],
@@ -251,6 +253,7 @@ function AppSidebar({
               </SidebarMenu>
             ) : (
               <ConversationNavigation
+                awaitingApprovalIds={awaitingApprovalIds}
                 compactingConversationIds={compactingConversationIds}
                 conversations={conversations}
                 projects={projects}

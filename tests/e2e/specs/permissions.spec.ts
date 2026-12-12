@@ -82,7 +82,7 @@ test('user denies then approves a write when reviewing operations, then only the
 test('user stops a pending command when approval is required, then the command never runs', async ({
   app,
   provider
-}) => {
+}, testInfo) => {
   await selectWorkspace(app)
   provider.enqueue({
     type: 'tool',
@@ -94,7 +94,18 @@ test('user stops a pending command when approval is required, then the command n
   await app.window.getByRole('button', { name: 'Send message' }).click()
   const approval = app.window.getByRole('group', { name: 'Approval for Bash', exact: true })
   await expect(approval.getByLabel('Command')).toHaveText('echo changed > cancelled.txt')
+  await app.window.getByRole('button', { name: 'New chat', exact: true }).click()
+  const sidebar = app.window.getByLabel('Sidebar', { exact: true })
+  const marker = sidebar.getByRole('status', { name: /^Approval needed in / })
+  await expect(marker).toBeVisible()
+  await app.window.screenshot({ path: testInfo.outputPath('approval-background.png') })
+  await sidebar
+    .getByRole('button')
+    .filter({ has: app.window.getByRole('status', { name: /^Approval needed in / }) })
+    .click()
+  await expect(approval).toBeVisible()
   await app.window.getByRole('button', { name: 'Stop response' }).click()
+  await expect(marker).toHaveCount(0)
   await expect(app.window.getByRole('button', { name: 'Allow once', exact: true })).toBeHidden()
   await expect(readFile(join(app.workspaceDir, 'cancelled.txt'), 'utf8')).rejects.toThrow('ENOENT')
 })

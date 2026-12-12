@@ -11,6 +11,7 @@ interface SessionsAPI {
   delete: IpcMethod<IpcChannel.Sessions_Delete>
   list: IpcMethod<IpcChannel.Sessions_List>
   load: IpcMethod<IpcChannel.Sessions_Load>
+  followUps: IpcMethod<IpcChannel.Sessions_FollowUps>
   rename: IpcMethod<IpcChannel.Sessions_Rename>
   setThinkingEffort: IpcMethod<IpcChannel.Sessions_SetThinkingEffort>
   setModelEntry: IpcMethod<IpcChannel.Sessions_SetModelEntry>

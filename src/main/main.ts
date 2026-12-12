@@ -148,7 +148,7 @@ if (gotTheLock) {
     prepareToQuit: async () => {
       await startup
       services?.tray.beginQuit()
-      services?.conversations.stopCompactions()
+      services?.conversations.beginShutdown()
       try {
         await services?.mainWindow.prepareToQuit()
       } finally {

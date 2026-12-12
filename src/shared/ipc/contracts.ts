@@ -27,6 +27,7 @@ import { ThemePreferencesSchema, ThemeStateSchema } from '../data/schemas/theme'
 import { WorkspaceProjectSchema } from '../data/schemas/workspace'
 import { IpcChannel } from '../IpcChannel'
 import { CodeDocumentPartsSchema } from './schemas/attachments'
+import { FollowUpRequestSchema, FollowUpsSchema } from './schemas/follow-ups'
 import {
   AddModelRequestSchema,
   DiscoveredModelSchema,
@@ -86,7 +87,11 @@ const taskSchemas = {
   [IpcChannel.Sessions_List]: { input: empty, output: z.array(SessionSummarySchema) },
   [IpcChannel.Sessions_Create]: { input: CreateSessionRequestSchema, output: SessionSummarySchema },
   [IpcChannel.Sessions_Delete]: { input: SessionIdSchema, output: completion },
-  [IpcChannel.Sessions_Load]: { input: SessionIdSchema, output: PersistedSessionSchema },
+  [IpcChannel.Sessions_Load]: {
+    input: SessionIdSchema,
+    output: PersistedSessionSchema.extend({ followUps: FollowUpsSchema.optional() })
+  },
+  [IpcChannel.Sessions_FollowUps]: { input: FollowUpRequestSchema, output: FollowUpsSchema },
   [IpcChannel.Sessions_Rename]: {
     input: z.object({ sessionId: SessionIdSchema, title: SessionTitleSchema }),
     output: SessionSummarySchema
