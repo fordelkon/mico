@@ -1,0 +1,386 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1140" width="1240" height="1140" role="img" aria-labelledby="title-02-execution-workflow desc-02-execution-workflow">
+  <title id="title-02-execution-workflow">Turn 生命周期、失败关闭安全闸门与工具批处理</title>
+  <desc id="desc-02-execution-workflow">从 Turn 准入、runModelLoop、截断调用防护、扩展拦截、权限重校验到实时日志落盘与下一轮转向的完整执行闭环。</desc>
+  <defs>
+    <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1" fill="var(--bg-dot)"/>
+    </pattern>
+    <filter id="card-shadow" x="-6%" y="-6%" width="112%" height="118%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-slate-stroke)"/>
+    </marker>
+    <marker id="arrow-indigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-indigo-stroke)"/>
+    </marker>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-teal-stroke)"/>
+    </marker>
+    <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-emerald-stroke)"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-amber-stroke)"/>
+    </marker>
+    <marker id="arrow-rose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-rose-stroke)"/>
+    </marker>
+    <marker id="arrow-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-violet-stroke)"/>
+    </marker>
+  </defs>
+  <style>
+    svg {
+      --bg-canvas: #FAF9F6;
+      --bg-dot: #E4E1DA;
+      --bg-card: #FFFFFF;
+      --bg-code: #F4F3EE;
+      --bg-pill: #FAF9F6;
+      --ink-primary: #18181B;
+      --ink-secondary: #52525B;
+      --ink-muted: #71717A;
+      --hairline: #E4E1DA;
+
+      --tone-slate-stroke: #64748B;
+      --tone-slate-border: #CBD5E1;
+      --tone-slate-group: #F1F5F9;
+      --tone-slate-badge-bg: #E2E8F0;
+      --tone-slate-badge-fg: #334155;
+
+      --tone-indigo-stroke: #4338CA;
+      --tone-indigo-border: #A5B4FC;
+      --tone-indigo-group: #EEF2FF;
+      --tone-indigo-badge-bg: #E0E7FF;
+      --tone-indigo-badge-fg: #3730A3;
+
+      --tone-teal-stroke: #0F766E;
+      --tone-teal-border: #5EEAD4;
+      --tone-teal-group: #F0FDFA;
+      --tone-teal-badge-bg: #CCFBF1;
+      --tone-teal-badge-fg: #115E59;
+
+      --tone-emerald-stroke: #047857;
+      --tone-emerald-border: #6EE7B7;
+      --tone-emerald-group: #ECFDF5;
+      --tone-emerald-badge-bg: #D1FAE5;
+      --tone-emerald-badge-fg: #065F46;
+
+      --tone-amber-stroke: #B45309;
+      --tone-amber-border: #FCD34D;
+      --tone-amber-group: #FFFBEB;
+      --tone-amber-badge-bg: #FEF3C7;
+      --tone-amber-badge-fg: #92400E;
+
+      --tone-rose-stroke: #BE123C;
+      --tone-rose-border: #FDA4AF;
+      --tone-rose-group: #FFF1F2;
+      --tone-rose-badge-bg: #FFE4E6;
+      --tone-rose-badge-fg: #9F1239;
+
+      --tone-violet-stroke: #6D28D9;
+      --tone-violet-border: #C4B5FD;
+      --tone-violet-group: #F5F3FF;
+      --tone-violet-badge-bg: #EDE9FE;
+      --tone-violet-badge-fg: #5B21B6;
+
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      svg {
+        --bg-canvas: #0F172A;
+        --bg-dot: #1E293B;
+        --bg-card: #1E293B;
+        --bg-code: #0F172A;
+        --bg-pill: #0F172A;
+        --ink-primary: #F1F5F9;
+        --ink-secondary: #94A3B8;
+        --ink-muted: #64748B;
+        --hairline: #334155;
+
+        --tone-slate-stroke: #94A3B8;
+        --tone-slate-border: #475569;
+        --tone-slate-group: #1E293B;
+        --tone-slate-badge-bg: #334155;
+        --tone-slate-badge-fg: #E2E8F0;
+
+        --tone-indigo-stroke: #818CF8;
+        --tone-indigo-border: #4F46E5;
+        --tone-indigo-group: #1E1B4B;
+        --tone-indigo-badge-bg: #312E81;
+        --tone-indigo-badge-fg: #C7D2FE;
+
+        --tone-teal-stroke: #2DD4BF;
+        --tone-teal-border: #0D9488;
+        --tone-teal-group: #042F2E;
+        --tone-teal-badge-bg: #115E59;
+        --tone-teal-badge-fg: #99F6E4;
+
+        --tone-emerald-stroke: #34D399;
+        --tone-emerald-border: #059669;
+        --tone-emerald-group: #022C22;
+        --tone-emerald-badge-bg: #065F46;
+        --tone-emerald-badge-fg: #A7F3D0;
+
+        --tone-amber-stroke: #FBBF24;
+        --tone-amber-border: #D97706;
+        --tone-amber-group: #451A03;
+        --tone-amber-badge-bg: #78350F;
+        --tone-amber-badge-fg: #FDE68A;
+
+        --tone-rose-stroke: #FB7185;
+        --tone-rose-border: #E11D48;
+        --tone-rose-group: #4C0519;
+        --tone-rose-badge-bg: #881337;
+        --tone-rose-badge-fg: #FECDD3;
+
+        --tone-violet-stroke: #A78BFA;
+        --tone-violet-border: #7C3AED;
+        --tone-violet-group: #2E1065;
+        --tone-violet-badge-bg: #4C1D95;
+        --tone-violet-badge-fg: #DDD6FE;
+      }
+    }
+    .title { font-size: 19px; font-weight: 700; fill: var(--ink-primary); letter-spacing: -0.015em; }
+    .subtitle { font-size: 12px; font-weight: 400; fill: var(--ink-secondary); }
+    .eyebrow { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; }
+    .legend-label { font-size: 10.5px; font-weight: 500; fill: var(--ink-secondary); }
+    .group-badge { font-size: 10px; font-weight: 700; letter-spacing: 0.04em; }
+    .group-label { font-size: 12px; font-weight: 600; fill: var(--ink-primary); paint-order: stroke; stroke: var(--bg-canvas); stroke-width: 5px; stroke-linejoin: round; }
+    .node-badge { font-size: 9.5px; font-weight: 700; letter-spacing: 0.03em; }
+    .node-title { font-size: 12.5px; font-weight: 700; fill: var(--ink-primary); }
+    .node-subtitle { font-size: 10.75px; font-weight: 400; fill: var(--ink-secondary); }
+    .node-code { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.75px; font-weight: 500; fill: var(--ink-primary); }
+    .edge-label { font-size: 10px; font-weight: 600; }
+    .footer-text { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; fill: var(--ink-muted); }
+  </style>
+  <rect width="1240" height="1140" fill="var(--bg-canvas)"/>
+  <rect width="1240" height="1140" fill="url(#dot-grid)"/>
+  <g id="diagram-header">
+    <rect x="36" y="18" width="94" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
+    <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">执行闭环 · 02</text>
+    <text x="142" y="34" class="title">Turn 生命周期、失败关闭安全闸门与工具批处理</text>
+    <text x="36" y="58" class="subtitle">从 Turn 准入、runModelLoop、截断调用防护、扩展拦截、权限重校验到实时日志落盘与下一轮转向的完整执行闭环。</text>
+    <rect x="36" y="74" width="86" height="20" rx="10" fill="var(--tone-indigo-group)" stroke="var(--tone-indigo-border)" stroke-width="1"/>
+    <circle cx="46" cy="84" r="3.5" fill="var(--tone-indigo-stroke)"/>
+    <text x="54" y="87.5" class="legend-label">准入与准备</text>
+    <rect x="130" y="74" width="109" height="20" rx="10" fill="var(--tone-teal-group)" stroke="var(--tone-teal-border)" stroke-width="1"/>
+    <circle cx="140" cy="84" r="3.5" fill="var(--tone-teal-stroke)"/>
+    <text x="148" y="87.5" class="legend-label">模型循环与重试</text>
+    <rect x="247" y="74" width="120" height="20" rx="10" fill="var(--tone-rose-group)" stroke="var(--tone-rose-border)" stroke-width="1"/>
+    <circle cx="257" cy="84" r="3.5" fill="var(--tone-rose-stroke)"/>
+    <text x="265" y="87.5" class="legend-label">失败关闭安全闸门</text>
+    <rect x="375" y="74" width="109" height="20" rx="10" fill="var(--tone-emerald-group)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
+    <circle cx="385" cy="84" r="3.5" fill="var(--tone-emerald-stroke)"/>
+    <text x="393" y="87.5" class="legend-label">受控执行与落盘</text>
+    <rect x="492" y="74" width="109" height="20" rx="10" fill="var(--tone-violet-group)" stroke="var(--tone-violet-border)" stroke-width="1"/>
+    <circle cx="502" cy="84" r="3.5" fill="var(--tone-violet-stroke)"/>
+    <text x="510" y="87.5" class="legend-label">转向与后续闭环</text>
+    <line x1="36" y1="106" x2="1204" y2="106" stroke="var(--hairline)" stroke-width="1"/>
+  </g>
+  <g id="diagram-groups">
+    <rect id="grp-stage-1" x="64" y="142" width="1140" height="200" rx="12" fill="var(--tone-indigo-group)" fill-opacity="0.62" stroke="var(--tone-indigo-border)" stroke-width="1.35"/>
+    <rect id="grp-stage-2" x="64" y="380" width="1140" height="200" rx="12" fill="var(--tone-rose-group)" fill-opacity="0.62" stroke="var(--tone-rose-border)" stroke-width="1.35"/>
+    <rect id="grp-stage-3" x="64" y="618" width="1140" height="200" rx="12" fill="var(--tone-emerald-group)" fill-opacity="0.62" stroke="var(--tone-emerald-border)" stroke-width="1.35"/>
+    <rect id="grp-stage-4" x="64" y="856" width="1140" height="200" rx="12" fill="var(--tone-violet-group)" fill-opacity="0.62" stroke="var(--tone-violet-border)" stroke-width="1.35"/>
+  </g>
+  <g id="diagram-nodes">
+    <g id="n-admission">
+      <rect x="82" y="186" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-indigo-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="83" y="194" width="3.5" height="126" rx="1.75" fill="var(--tone-indigo-stroke)"/>
+      <rect x="96" y="196" width="80" height="18" rx="5" fill="var(--tone-indigo-badge-bg)"/>
+      <text x="104" y="208.2" class="node-badge" fill="var(--tone-indigo-badge-fg)">1 · 准入检查</text>
+      <text x="96" y="232.5" class="node-title">Turn 准入与预算预压缩</text>
+      <text x="96" y="251.5" class="node-subtitle">previewTurn 评估输入预算，超限时触发有界预压缩，随后</text>
+      <text x="96" y="266.0" class="node-subtitle">beginTurn 落库立项。</text>
+      <rect x="96" y="275.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="102" y="287.7" class="node-code">previewTurn -&gt; compactPendingContext -&gt;</text>
+      <text x="102" y="300.7" class="node-code">beginTurn</text>
+    </g>
+    <g id="n-model-loop">
+      <rect x="468" y="186" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-teal-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="469" y="194" width="3.5" height="126" rx="1.75" fill="var(--tone-teal-stroke)"/>
+      <rect x="482" y="196" width="82" height="18" rx="5" fill="var(--tone-teal-badge-bg)"/>
+      <text x="490" y="208.2" class="node-badge" fill="var(--tone-teal-badge-fg)">2 · 模型循环</text>
+      <text x="482" y="232.5" class="node-title">runModelLoop 与重试熔断</text>
+      <text x="482" y="251.5" class="node-subtitle">控制 maxSteps 上限、ModelStepRetry 瞬态退避及重复失</text>
+      <text x="482" y="266.0" class="node-subtitle">败熔断。</text>
+      <rect x="482" y="275.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="488" y="287.7" class="node-code">runModelLoop / ModelStepRetry /</text>
+      <text x="488" y="300.7" class="node-code">RepeatedToolFailures</text>
+    </g>
+    <g id="n-length-guard">
+      <rect x="854" y="186" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="855" y="194" width="3.5" height="126" rx="1.75" fill="var(--tone-rose-stroke)"/>
+      <rect x="868" y="196" width="82" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
+      <text x="876" y="208.2" class="node-badge" fill="var(--tone-rose-badge-fg)">3 · 截断防护</text>
+      <text x="868" y="232.5" class="node-title">输出截断工具调用防护</text>
+      <text x="868" y="251.5" class="node-subtitle">命中 finishReason === &#39;length&#39; 时拦截不完整调用并注入</text>
+      <text x="868" y="266.0" class="node-subtitle">合成错误与恢复提示。</text>
+      <rect x="868" y="275.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="874" y="287.7" class="node-code">finishReason === &#39;length&#39; /</text>
+      <text x="874" y="300.7" class="node-code">OutputTokenLimitError</text>
+    </g>
+    <g id="n-ext-gate">
+      <rect x="82" y="424" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="83" y="432" width="3.5" height="126" rx="1.75" fill="var(--tone-rose-stroke)"/>
+      <rect x="96" y="434" width="82" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
+      <text x="104" y="446.2" class="node-badge" fill="var(--tone-rose-badge-fg)">4 · 失败关闭</text>
+      <text x="96" y="470.5" class="node-title">扩展前置工具拦截闸门</text>
+      <text x="96" y="489.5" class="node-subtitle">按序评估 allow/modify/ask/block；任何异常或超时均立</text>
+      <text x="96" y="504.0" class="node-subtitle">即阻断。</text>
+      <rect x="96" y="513.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="102" y="525.7" class="node-code">ExtensionRunner.runToolCall (fail-closed)</text>
+    </g>
+    <g id="n-batch-partition">
+      <rect x="468" y="424" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="469" y="432" width="3.5" height="126" rx="1.75" fill="var(--tone-amber-stroke)"/>
+      <rect x="482" y="434" width="82" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
+      <text x="490" y="446.2" class="node-badge" fill="var(--tone-amber-badge-fg)">5 · 并发分批</text>
+      <text x="482" y="470.5" class="node-title">修改后重分类并发批处理</text>
+      <text x="482" y="489.5" class="node-subtitle">拦截修改入参后重新评估 isConcurrencySafe；只读并行、</text>
+      <text x="482" y="504.0" class="node-subtitle">写操作串行。</text>
+      <rect x="482" y="513.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="488" y="525.7" class="node-code">executeBatch -&gt; partitionResolvedCalls</text>
+    </g>
+    <g id="n-auth-path">
+      <rect x="854" y="424" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="855" y="432" width="3.5" height="126" rx="1.75" fill="var(--tone-rose-stroke)"/>
+      <rect x="868" y="434" width="93" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
+      <text x="876" y="446.2" class="node-badge" fill="var(--tone-rose-badge-fg)">6 · 权限与路径</text>
+      <text x="868" y="470.5" class="node-title">路径边界、审批与重校验</text>
+      <text x="868" y="489.5" class="node-subtitle">符号链接规范化校验、敏感路径保护、审批决策及审批后</text>
+      <text x="868" y="504.0" class="node-subtitle">target.revalidate()。</text>
+      <rect x="868" y="513.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="874" y="525.7" class="node-code">resolveWorkspacePath / authorizeTool /</text>
+      <text x="874" y="538.7" class="node-code">revalidate()</text>
+    </g>
+    <g id="n-mutation-exec">
+      <rect x="82" y="662" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="83" y="670" width="3.5" height="126" rx="1.75" fill="var(--tone-emerald-stroke)"/>
+      <rect x="96" y="672" width="82" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="104" y="684.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">7 · 隔离执行</text>
+      <text x="96" y="708.5" class="node-title">写队列与进程组 Bash</text>
+      <text x="96" y="727.5" class="node-subtitle">同路径写串行队列防竞态，Bash 独立进程组确保超时/取消</text>
+      <text x="96" y="742.0" class="node-subtitle">整树终止。</text>
+      <rect x="96" y="751.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="102" y="763.7" class="node-code">withFileMutationQueue / terminateProcessTree</text>
+    </g>
+    <g id="n-after-tool">
+      <rect x="468" y="662" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="469" y="670" width="3.5" height="126" rx="1.75" fill="var(--tone-emerald-stroke)"/>
+      <rect x="482" y="672" width="82" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="490" y="684.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">8 · 实时回调</text>
+      <text x="482" y="708.5" class="node-title">后置钩子与实时结算</text>
+      <text x="482" y="727.5" class="node-subtitle">运行 onToolResult 裁剪、封装轨迹，并在下一个工具前即</text>
+      <text x="482" y="742.0" class="node-subtitle">时触发 onExecutionSettled。</text>
+      <rect x="482" y="751.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="488" y="763.7" class="node-code">runToolResult -&gt; callbacks.onExecutionSettled</text>
+    </g>
+    <g id="n-journal">
+      <rect x="854" y="662" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="855" y="670" width="3.5" height="126" rx="1.75" fill="var(--tone-emerald-stroke)"/>
+      <rect x="868" y="672" width="82" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="876" y="684.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">9 · 持久日志</text>
+      <text x="868" y="708.5" class="node-title">执行日志与崩溃恢复门禁</text>
+      <text x="868" y="727.5" class="node-subtitle">将工具结算与模型步进写入 SQLite runtime_events 或</text>
+      <text x="868" y="742.0" class="node-subtitle">SessionTree。</text>
+      <rect x="868" y="751.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="874" y="763.7" class="node-code">ExecutionJournal / SessionToolJournal</text>
+    </g>
+    <g id="n-steering">
+      <rect x="82" y="900" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="83" y="908" width="3.5" height="126" rx="1.75" fill="var(--tone-violet-stroke)"/>
+      <rect x="96" y="910" width="86" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="104" y="922.2" class="node-badge" fill="var(--tone-violet-badge-fg)">10 · 实时转向</text>
+      <text x="96" y="946.5" class="node-title">步间转向快照与提交</text>
+      <text x="96" y="965.5" class="node-subtitle">getSteering 捕获中途用户指令，仅在下一步模型请求准入</text>
+      <text x="96" y="980.0" class="node-subtitle">时提交一次。</text>
+      <rect x="96" y="989.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="102" y="1001.7" class="node-code">getSteering() -&gt; { texts, apply() }</text>
+    </g>
+    <g id="n-prepare-next">
+      <rect x="468" y="900" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="469" y="908" width="3.5" height="126" rx="1.75" fill="var(--tone-violet-stroke)"/>
+      <rect x="482" y="910" width="84" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="490" y="922.2" class="node-badge" fill="var(--tone-violet-badge-fg)">11 · 步间准备</text>
+      <text x="482" y="946.5" class="node-title">步间上下文变换与压缩</text>
+      <text x="482" y="965.5" class="node-subtitle">触发 onAfterStep、beforeModelStep、transformContext 与</text>
+      <text x="482" y="980.0" class="node-subtitle">步间自动压缩。</text>
+      <rect x="482" y="989.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="488" y="1001.7" class="node-code">prepareNextStep / onAfterStep /</text>
+      <text x="488" y="1014.7" class="node-code">runBeforeModelStep</text>
+    </g>
+    <g id="n-followup">
+      <rect x="854" y="900" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="855" y="908" width="3.5" height="126" rx="1.75" fill="var(--tone-violet-stroke)"/>
+      <rect x="868" y="910" width="86" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="876" y="922.2" class="node-badge" fill="var(--tone-violet-badge-fg)">12 · 追问收尾</text>
+      <text x="868" y="946.5" class="node-title">追问队列与终端结算</text>
+      <text x="868" y="965.5" class="node-subtitle">模型自然收敛后消费追问队列，执行 afterTurn 钩子并发送</text>
+      <text x="868" y="980.0" class="node-subtitle">终端事件。</text>
+      <rect x="868" y="989.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="874" y="1001.7" class="node-code">followUpQueue -&gt; runAfterTurn -&gt;</text>
+      <text x="874" y="1014.7" class="node-code">TurnDisplayAssembler</text>
+    </g>
+  </g>
+  <g id="diagram-edges">
+    <path id="e1-admit-loop" d="M 414 257 L 468 257" fill="none" stroke="var(--tone-indigo-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+    <path id="e2-loop-guard" d="M 800 257 L 854 257" fill="none" stroke="var(--tone-rose-stroke)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-rose)"/>
+    <path id="e3-guard-ext" d="M 1020 328 L 1020 351 Q 1020 361 1010 361 L 258 361 Q 248 361 248 371 L 248 424" fill="none" stroke="var(--tone-rose-stroke)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-rose)"/>
+    <path id="e4-ext-batch" d="M 414 495 L 468 495" fill="none" stroke="var(--tone-rose-stroke)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-rose)"/>
+    <path id="e5-batch-auth" d="M 800 495 L 854 495" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-amber)"/>
+    <path id="e6-auth-exec" d="M 1020 566 L 1020 589 Q 1020 599 1010 599 L 258 599 Q 248 599 248 609 L 248 662" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
+    <path id="e7-exec-after" d="M 414 733 L 468 733" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
+    <path id="e8-after-journal" d="M 800 733 L 854 733" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
+    <path id="e9-journal-steer" d="M 1020 804 L 1020 827 Q 1020 837 1010 837 L 258 837 Q 248 837 248 847 L 248 900" fill="none" stroke="var(--tone-violet-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-violet)"/>
+    <path id="e10-steer-prep" d="M 414 971 L 468 971" fill="none" stroke="var(--tone-violet-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-violet)"/>
+    <path id="e11-prep-followup" d="M 800 971 L 854 971" fill="none" stroke="var(--tone-violet-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-violet)"/>
+    <path id="e12-loop-back" d="M 634 1042 L 634 1070 Q 634 1080 624 1080 L 44 1080 Q 34 1080 34 1070 L 34 134 Q 34 124 44 124 L 697 124 Q 707 124 707.01 134 L 707.04 186" fill="none" stroke="var(--tone-teal-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-teal)"/>
+  </g>
+  <g id="diagram-edge-labels">
+    <g id="e3-guard-ext-label">
+      <rect x="555" y="351" width="158" height="20" rx="6" fill="var(--tone-rose-badge-bg)" stroke="var(--tone-rose-border)" stroke-width="1"/>
+      <text x="634" y="364.5" text-anchor="middle" class="edge-label" fill="var(--tone-rose-badge-fg)">完整工具调用进入拦截闸门</text>
+    </g>
+    <g id="e6-auth-exec-label">
+      <rect x="561" y="589" width="146" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
+      <text x="634" y="602.5" text-anchor="middle" class="edge-label" fill="var(--tone-emerald-badge-fg)">授权通过且路径复验一致</text>
+    </g>
+    <g id="e9-journal-steer-label">
+      <rect x="555" y="827" width="158" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-violet-border)" stroke-width="1"/>
+      <text x="634" y="840.5" text-anchor="middle" class="edge-label" fill="var(--tone-violet-badge-fg)">已落盘工具结果进入下一步</text>
+    </g>
+    <g id="e12-loop-back-label">
+      <rect x="261" y="1070" width="146" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-teal-border)" stroke-width="1"/>
+      <text x="334" y="1083.5" text-anchor="middle" class="edge-label" fill="var(--tone-teal-badge-fg)">循环进入下一步模型推理</text>
+    </g>
+  </g>
+  <g id="diagram-group-headers">
+    <g id="grp-stage-1-header">
+      <rect x="76" y="152" width="62" height="20" rx="6" fill="var(--tone-indigo-badge-bg)"/>
+      <text x="85" y="165.5" class="group-badge" fill="var(--tone-indigo-badge-fg)">步骤 1–3</text>
+      <text x="147" y="166" class="group-label">阶段 1 · Turn 准入、模型步进循环与截断输出防护</text>
+    </g>
+    <g id="grp-stage-2-header">
+      <rect x="76" y="390" width="64" height="20" rx="6" fill="var(--tone-rose-badge-bg)"/>
+      <text x="85" y="403.5" class="group-badge" fill="var(--tone-rose-badge-fg)">闸门 4–6</text>
+      <text x="149" y="404" class="group-label">阶段 2 · 失败关闭扩展拦截、并发重分批与路径权限重校验</text>
+    </g>
+    <g id="grp-stage-3-header">
+      <rect x="76" y="628" width="64" height="20" rx="6" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="85" y="641.5" class="group-badge" fill="var(--tone-emerald-badge-fg)">执行 7–9</text>
+      <text x="149" y="642" class="group-label">阶段 3 · 写队列串行化 / 进程组 Bash 与实时日志结算</text>
+    </g>
+    <g id="grp-stage-4-header">
+      <rect x="76" y="866" width="73" height="20" rx="6" fill="var(--tone-violet-badge-bg)"/>
+      <text x="85" y="879.5" class="group-badge" fill="var(--tone-violet-badge-fg)">续步 10–12</text>
+      <text x="158" y="880" class="group-label">阶段 4 · 转向快照提交、下一步上下文准备与追问收尾</text>
+    </g>
+  </g>
+  <g id="diagram-footer">
+    <line x1="36" y1="1106" x2="1204" y2="1106" stroke="var(--hairline)" stroke-width="1"/>
+    <text x="36" y="1127" class="footer-text">Mico Harness 架构图谱 · 基于 refactor/harness-foundation 源码实证生成</text>
+    <text x="1204" y="1127" text-anchor="end" class="footer-text">12 个组件 · 23 处已校验源码路径</text>
+  </g>
+</svg>

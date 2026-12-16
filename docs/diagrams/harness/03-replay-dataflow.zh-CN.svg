@@ -1,0 +1,392 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 904" width="1240" height="904" role="img" aria-labelledby="title-03-replay-dataflow desc-03-replay-dataflow">
+  <title id="title-03-replay-dataflow">重放投影、跨协议归一化、预算裁剪与提示词缓存数据流</title>
+  <desc id="desc-03-replay-dataflow">单次请求级投影在完整保全持久化事实的前提下，完成跨模型推理清洗、观测句柄去重、特性试探协商与四协议提示词缓存归一化。</desc>
+  <defs>
+    <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1" fill="var(--bg-dot)"/>
+    </pattern>
+    <filter id="card-shadow" x="-6%" y="-6%" width="112%" height="118%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-slate-stroke)"/>
+    </marker>
+    <marker id="arrow-indigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-indigo-stroke)"/>
+    </marker>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-teal-stroke)"/>
+    </marker>
+    <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-emerald-stroke)"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-amber-stroke)"/>
+    </marker>
+    <marker id="arrow-rose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-rose-stroke)"/>
+    </marker>
+    <marker id="arrow-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-violet-stroke)"/>
+    </marker>
+  </defs>
+  <style>
+    svg {
+      --bg-canvas: #FAF9F6;
+      --bg-dot: #E4E1DA;
+      --bg-card: #FFFFFF;
+      --bg-code: #F4F3EE;
+      --bg-pill: #FAF9F6;
+      --ink-primary: #18181B;
+      --ink-secondary: #52525B;
+      --ink-muted: #71717A;
+      --hairline: #E4E1DA;
+
+      --tone-slate-stroke: #64748B;
+      --tone-slate-border: #CBD5E1;
+      --tone-slate-group: #F1F5F9;
+      --tone-slate-badge-bg: #E2E8F0;
+      --tone-slate-badge-fg: #334155;
+
+      --tone-indigo-stroke: #4338CA;
+      --tone-indigo-border: #A5B4FC;
+      --tone-indigo-group: #EEF2FF;
+      --tone-indigo-badge-bg: #E0E7FF;
+      --tone-indigo-badge-fg: #3730A3;
+
+      --tone-teal-stroke: #0F766E;
+      --tone-teal-border: #5EEAD4;
+      --tone-teal-group: #F0FDFA;
+      --tone-teal-badge-bg: #CCFBF1;
+      --tone-teal-badge-fg: #115E59;
+
+      --tone-emerald-stroke: #047857;
+      --tone-emerald-border: #6EE7B7;
+      --tone-emerald-group: #ECFDF5;
+      --tone-emerald-badge-bg: #D1FAE5;
+      --tone-emerald-badge-fg: #065F46;
+
+      --tone-amber-stroke: #B45309;
+      --tone-amber-border: #FCD34D;
+      --tone-amber-group: #FFFBEB;
+      --tone-amber-badge-bg: #FEF3C7;
+      --tone-amber-badge-fg: #92400E;
+
+      --tone-rose-stroke: #BE123C;
+      --tone-rose-border: #FDA4AF;
+      --tone-rose-group: #FFF1F2;
+      --tone-rose-badge-bg: #FFE4E6;
+      --tone-rose-badge-fg: #9F1239;
+
+      --tone-violet-stroke: #6D28D9;
+      --tone-violet-border: #C4B5FD;
+      --tone-violet-group: #F5F3FF;
+      --tone-violet-badge-bg: #EDE9FE;
+      --tone-violet-badge-fg: #5B21B6;
+
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      svg {
+        --bg-canvas: #0F172A;
+        --bg-dot: #1E293B;
+        --bg-card: #1E293B;
+        --bg-code: #0F172A;
+        --bg-pill: #0F172A;
+        --ink-primary: #F1F5F9;
+        --ink-secondary: #94A3B8;
+        --ink-muted: #64748B;
+        --hairline: #334155;
+
+        --tone-slate-stroke: #94A3B8;
+        --tone-slate-border: #475569;
+        --tone-slate-group: #1E293B;
+        --tone-slate-badge-bg: #334155;
+        --tone-slate-badge-fg: #E2E8F0;
+
+        --tone-indigo-stroke: #818CF8;
+        --tone-indigo-border: #4F46E5;
+        --tone-indigo-group: #1E1B4B;
+        --tone-indigo-badge-bg: #312E81;
+        --tone-indigo-badge-fg: #C7D2FE;
+
+        --tone-teal-stroke: #2DD4BF;
+        --tone-teal-border: #0D9488;
+        --tone-teal-group: #042F2E;
+        --tone-teal-badge-bg: #115E59;
+        --tone-teal-badge-fg: #99F6E4;
+
+        --tone-emerald-stroke: #34D399;
+        --tone-emerald-border: #059669;
+        --tone-emerald-group: #022C22;
+        --tone-emerald-badge-bg: #065F46;
+        --tone-emerald-badge-fg: #A7F3D0;
+
+        --tone-amber-stroke: #FBBF24;
+        --tone-amber-border: #D97706;
+        --tone-amber-group: #451A03;
+        --tone-amber-badge-bg: #78350F;
+        --tone-amber-badge-fg: #FDE68A;
+
+        --tone-rose-stroke: #FB7185;
+        --tone-rose-border: #E11D48;
+        --tone-rose-group: #4C0519;
+        --tone-rose-badge-bg: #881337;
+        --tone-rose-badge-fg: #FECDD3;
+
+        --tone-violet-stroke: #A78BFA;
+        --tone-violet-border: #7C3AED;
+        --tone-violet-group: #2E1065;
+        --tone-violet-badge-bg: #4C1D95;
+        --tone-violet-badge-fg: #DDD6FE;
+      }
+    }
+    .title { font-size: 19px; font-weight: 700; fill: var(--ink-primary); letter-spacing: -0.015em; }
+    .subtitle { font-size: 12px; font-weight: 400; fill: var(--ink-secondary); }
+    .eyebrow { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; }
+    .legend-label { font-size: 10.5px; font-weight: 500; fill: var(--ink-secondary); }
+    .group-badge { font-size: 10px; font-weight: 700; letter-spacing: 0.04em; }
+    .group-label { font-size: 12px; font-weight: 600; fill: var(--ink-primary); paint-order: stroke; stroke: var(--bg-canvas); stroke-width: 5px; stroke-linejoin: round; }
+    .node-badge { font-size: 9.5px; font-weight: 700; letter-spacing: 0.03em; }
+    .node-title { font-size: 12.5px; font-weight: 700; fill: var(--ink-primary); }
+    .node-subtitle { font-size: 10.75px; font-weight: 400; fill: var(--ink-secondary); }
+    .node-code { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.75px; font-weight: 500; fill: var(--ink-primary); }
+    .edge-label { font-size: 10px; font-weight: 600; }
+    .footer-text { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; fill: var(--ink-muted); }
+  </style>
+  <rect width="1240" height="904" fill="var(--bg-canvas)"/>
+  <rect width="1240" height="904" fill="url(#dot-grid)"/>
+  <g id="diagram-header">
+    <rect x="36" y="18" width="94" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
+    <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">数据管道 · 03</text>
+    <text x="142" y="34" class="title">重放投影、跨协议归一化、预算裁剪与提示词缓存数据流</text>
+    <text x="36" y="58" class="subtitle">单次请求级投影在完整保全持久化事实的前提下，完成跨模型推理清洗、观测句柄去重、特性试探协商与四协议提示词缓存归一化。</text>
+    <rect x="36" y="74" width="117" height="20" rx="10" fill="var(--tone-slate-group)" stroke="var(--tone-slate-border)" stroke-width="1"/>
+    <circle cx="46" cy="84" r="3.5" fill="var(--tone-slate-stroke)"/>
+    <text x="54" y="87.5" class="legend-label">阶段 1 · 持久重放</text>
+    <rect x="161" y="74" width="131" height="20" rx="10" fill="var(--tone-teal-group)" stroke="var(--tone-teal-border)" stroke-width="1"/>
+    <circle cx="171" cy="84" r="3.5" fill="var(--tone-teal-stroke)"/>
+    <text x="179" y="87.5" class="legend-label">阶段 2 · 预算与协商</text>
+    <rect x="300" y="74" width="120" height="20" rx="10" fill="var(--tone-indigo-group)" stroke="var(--tone-indigo-border)" stroke-width="1"/>
+    <circle cx="310" cy="84" r="3.5" fill="var(--tone-indigo-stroke)"/>
+    <text x="318" y="87.5" class="legend-label">阶段 3 · 协议适配</text>
+    <rect x="428" y="74" width="131" height="20" rx="10" fill="var(--tone-emerald-group)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
+    <circle cx="438" cy="84" r="3.5" fill="var(--tone-emerald-stroke)"/>
+    <text x="446" y="87.5" class="legend-label">阶段 4 · 归一化输出</text>
+    <line x1="36" y1="106" x2="1204" y2="106" stroke="var(--hairline)" stroke-width="1"/>
+  </g>
+  <g id="diagram-groups">
+    <rect id="grp-col-1" x="36" y="124" width="270" height="732" rx="12" fill="var(--tone-slate-group)" fill-opacity="0.62" stroke="var(--tone-slate-border)" stroke-width="1.35"/>
+    <rect id="grp-col-2" x="334" y="124" width="270" height="732" rx="12" fill="var(--tone-teal-group)" fill-opacity="0.62" stroke="var(--tone-teal-border)" stroke-width="1.35"/>
+    <rect id="grp-col-3" x="632" y="124" width="276" height="732" rx="12" fill="var(--tone-indigo-group)" fill-opacity="0.62" stroke="var(--tone-indigo-border)" stroke-width="1.35"/>
+    <rect id="grp-col-4" x="936" y="124" width="268" height="732" rx="12" fill="var(--tone-emerald-group)" fill-opacity="0.62" stroke="var(--tone-emerald-border)" stroke-width="1.35"/>
+  </g>
+  <g id="diagram-nodes">
+    <g id="n-durable-sources">
+      <rect x="50" y="172" width="242" height="196" rx="10" fill="var(--bg-card)" stroke="var(--tone-slate-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="51" y="180" width="3.5" height="180" rx="1.75" fill="var(--tone-slate-stroke)"/>
+      <rect x="64" y="182" width="99" height="18" rx="5" fill="var(--tone-slate-badge-bg)"/>
+      <text x="72" y="194.2" class="node-badge" fill="var(--tone-slate-badge-fg)">持久源 · 不可变</text>
+      <text x="64" y="218.5" class="node-title">会话树与 SQLite 事件表</text>
+      <text x="64" y="237.5" class="node-subtitle">只追加 JSONL 与 runtime_events 完整保</text>
+      <text x="64" y="252.0" class="node-subtitle">存原始事实，绝不被预算裁剪改写。</text>
+      <rect x="64" y="261.5" width="216" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="70" y="273.7" class="node-code">SessionTree / runtime_events</text>
+    </g>
+    <g id="n-replay-bindings">
+      <rect x="50" y="404" width="242" height="196" rx="10" fill="var(--bg-card)" stroke="var(--tone-slate-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="51" y="412" width="3.5" height="180" rx="1.75" fill="var(--tone-slate-stroke)"/>
+      <rect x="64" y="414" width="76" height="18" rx="5" fill="var(--tone-slate-badge-bg)"/>
+      <text x="72" y="426.2" class="node-badge" fill="var(--tone-slate-badge-fg)">重放 · 锚点</text>
+      <text x="64" y="450.5" class="node-title">检查点重放投影</text>
+      <text x="64" y="469.5" class="node-subtitle">剥离检查点之前的 OpenAI responseId，</text>
+      <text x="64" y="484.0" class="node-subtitle">保留带签名推理与非破坏编辑。</text>
+      <rect x="64" y="493.5" width="216" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="70" y="505.7" class="node-code">buildReplayBindings /</text>
+      <text x="70" y="518.7" class="node-code">getSessionReplay</text>
+    </g>
+    <g id="n-transform-messages">
+      <rect x="50" y="636" width="242" height="198" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="51" y="644" width="3.5" height="182" rx="1.75" fill="var(--tone-rose-stroke)"/>
+      <rect x="64" y="646" width="87" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
+      <text x="72" y="658.2" class="node-badge" fill="var(--tone-rose-badge-fg)">清洗 · 跨模型</text>
+      <text x="64" y="682.5" class="node-title">跨协议消息清洗</text>
+      <text x="64" y="701.5" class="node-subtitle">跨模型剥离异源推理、为孤立 tool-call</text>
+      <text x="64" y="716.0" class="node-subtitle">补齐错误结果并规范化工具 ID。</text>
+      <rect x="64" y="725.5" width="216" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="70" y="737.7" class="node-code">transformMessages /</text>
+      <text x="70" y="750.7" class="node-code">clampPromptCacheKey</text>
+    </g>
+    <g id="n-provider-input">
+      <rect x="348" y="172" width="242" height="196" rx="10" fill="var(--bg-card)" stroke="var(--tone-teal-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="349" y="180" width="3.5" height="180" rx="1.75" fill="var(--tone-teal-stroke)"/>
+      <rect x="362" y="182" width="99" height="18" rx="5" fill="var(--tone-teal-badge-bg)"/>
+      <text x="370" y="194.2" class="node-badge" fill="var(--tone-teal-badge-fg)">预算 · 句柄去重</text>
+      <text x="362" y="218.5" class="node-title">请求预算与观测归档</text>
+      <text x="362" y="237.5" class="node-subtitle">TurnObservations SHA-256 句柄去重、</text>
+      <text x="362" y="252.0" class="node-subtitle">96 KiB 近期窗口与写参归档。</text>
+      <rect x="362" y="261.5" width="216" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="368" y="273.7" class="node-code">prepareTurnInput /</text>
+      <text x="368" y="286.7" class="node-code">TurnObservations</text>
+    </g>
+    <g id="n-read-tool-result">
+      <rect x="348" y="404" width="242" height="196" rx="10" fill="var(--bg-card)" stroke="var(--tone-teal-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="349" y="412" width="3.5" height="180" rx="1.75" fill="var(--tone-teal-stroke)"/>
+      <rect x="362" y="414" width="99" height="18" rx="5" fill="var(--tone-teal-badge-bg)"/>
+      <text x="370" y="426.2" class="node-badge" fill="var(--tone-teal-badge-fg)">按需恢复 · 分页</text>
+      <text x="362" y="450.5" class="node-title">ReadToolResult 句柄分页</text>
+      <text x="362" y="469.5" class="node-subtitle">按 24 位十六进制句柄与字面量查找分页</text>
+      <text x="362" y="484.0" class="node-subtitle">取回被缩短输出，免重复执行。</text>
+      <rect x="362" y="493.5" width="216" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="368" y="505.7" class="node-code">createReadToolResult (UTF-16</text>
+      <text x="368" y="518.7" class="node-code">safe)</text>
+    </g>
+    <g id="n-negotiator">
+      <rect x="348" y="636" width="242" height="198" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="349" y="644" width="3.5" height="182" rx="1.75" fill="var(--tone-amber-stroke)"/>
+      <rect x="362" y="646" width="99" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
+      <text x="370" y="658.2" class="node-badge" fill="var(--tone-amber-badge-fg)">协商 · 成功提交</text>
+      <text x="362" y="682.5" class="node-title">无污染特性试探协商</text>
+      <text x="362" y="701.5" class="node-subtitle">遇 400/422 试探降级，仅在 2xx 成功时</text>
+      <text x="362" y="716.0" class="node-subtitle">固化，绝不误禁用缓存特性。</text>
+      <rect x="362" y="725.5" width="216" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="368" y="737.7" class="node-code">createRequestNegotiator</text>
+    </g>
+    <g id="n-anthropic">
+      <rect x="646" y="172" width="248" height="152" rx="10" fill="var(--bg-card)" stroke="var(--tone-indigo-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="647" y="180" width="3.5" height="136" rx="1.75" fill="var(--tone-indigo-stroke)"/>
+      <rect x="660" y="182" width="114" height="18" rx="5" fill="var(--tone-indigo-badge-bg)"/>
+      <text x="668" y="194.2" class="node-badge" fill="var(--tone-indigo-badge-fg)">适配器 · Anthropic</text>
+      <text x="660" y="218.5" class="node-title">Anthropic 协议适配</text>
+      <text x="660" y="237.5" class="node-subtitle">三断点 cache_control（系统、末工具、末</text>
+      <text x="660" y="252.0" class="node-subtitle">用户）与 redacted_thinking。</text>
+      <rect x="660" y="261.5" width="222" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="666" y="273.7" class="node-code">anthropic-compatible.ts</text>
+    </g>
+    <g id="n-openai-responses">
+      <rect x="646" y="344" width="248" height="152" rx="10" fill="var(--bg-card)" stroke="var(--tone-indigo-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="647" y="352" width="3.5" height="136" rx="1.75" fill="var(--tone-indigo-stroke)"/>
+      <rect x="660" y="354" width="121" height="18" rx="5" fill="var(--tone-indigo-badge-bg)"/>
+      <text x="668" y="366.2" class="node-badge" fill="var(--tone-indigo-badge-fg)">适配器 · Responses</text>
+      <text x="660" y="390.5" class="node-title">OpenAI Responses 适配</text>
+      <text x="660" y="409.5" class="node-subtitle">output_text、多段 encrypted_content、增</text>
+      <text x="660" y="424.0" class="node-subtitle">量续传与 prompt_cache_key。</text>
+      <rect x="660" y="433.5" width="222" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="666" y="445.7" class="node-code">openai-responses.ts</text>
+    </g>
+    <g id="n-openai-compat">
+      <rect x="646" y="516" width="248" height="152" rx="10" fill="var(--bg-card)" stroke="var(--tone-indigo-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="647" y="524" width="3.5" height="136" rx="1.75" fill="var(--tone-indigo-stroke)"/>
+      <rect x="660" y="526" width="131" height="18" rx="5" fill="var(--tone-indigo-badge-bg)"/>
+      <text x="668" y="538.2" class="node-badge" fill="var(--tone-indigo-badge-fg)">适配器 · OpenAI 兼容</text>
+      <text x="660" y="562.5" class="node-title">OpenAI 兼容协议适配</text>
+      <text x="660" y="581.5" class="node-subtitle">reasoning_content 与标签思考提取、截断</text>
+      <text x="660" y="596.0" class="node-subtitle">保护及 stream_options 用量。</text>
+      <rect x="660" y="605.5" width="222" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="666" y="617.7" class="node-code">openai-compatible.ts</text>
+    </g>
+    <g id="n-ollama">
+      <rect x="646" y="688" width="248" height="146" rx="10" fill="var(--bg-card)" stroke="var(--tone-indigo-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="647" y="696" width="3.5" height="130" rx="1.75" fill="var(--tone-indigo-stroke)"/>
+      <rect x="660" y="698" width="98" height="18" rx="5" fill="var(--tone-indigo-badge-bg)"/>
+      <text x="668" y="710.2" class="node-badge" fill="var(--tone-indigo-badge-fg)">适配器 · Ollama</text>
+      <text x="660" y="734.5" class="node-title">Ollama 原生 NDJSON</text>
+      <text x="660" y="753.5" class="node-subtitle">自定义请求头、think 强度映射及原生</text>
+      <text x="660" y="768.0" class="node-subtitle">prompt_eval_count 统计。</text>
+      <rect x="660" y="777.5" width="222" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="666" y="789.7" class="node-code">ollama.ts / parseNdjson</text>
+    </g>
+    <g id="n-stream-guard">
+      <rect x="950" y="172" width="240" height="196" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="951" y="180" width="3.5" height="180" rx="1.75" fill="var(--tone-emerald-stroke)"/>
+      <rect x="964" y="182" width="99" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="972" y="194.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">输出 · 流式守卫</text>
+      <text x="964" y="218.5" class="node-title">完结守卫与流组装</text>
+      <text x="964" y="237.5" class="node-subtitle">组装流式工具参数、按需修复 JSON 并强</text>
+      <text x="964" y="252.0" class="node-subtitle">制校验终端 finish 分片。</text>
+      <rect x="964" y="261.5" width="214" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="970" y="273.7" class="node-code">withProviderFinish /</text>
+      <text x="970" y="286.7" class="node-code">repairJsonString</text>
+    </g>
+    <g id="n-provider-usage">
+      <rect x="950" y="404" width="240" height="196" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="951" y="412" width="3.5" height="180" rx="1.75" fill="var(--tone-emerald-stroke)"/>
+      <rect x="964" y="414" width="99" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="972" y="426.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">输出 · 缓存统计</text>
+      <text x="964" y="450.5" class="node-title">统一用量与缓存指标</text>
+      <text x="964" y="469.5" class="node-subtitle">统一映射各协议缓存读写计数至</text>
+      <text x="964" y="484.0" class="node-subtitle">cachedInputTokens 与</text>
+      <text x="964" y="498.5" class="node-subtitle">cacheWriteTokens。</text>
+      <rect x="964" y="508.0" width="214" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="970" y="520.2" class="node-code">ProviderUsage /</text>
+      <text x="970" y="533.2" class="node-code">ProviderPerformanceMetrics</text>
+    </g>
+    <g id="n-provider-error">
+      <rect x="950" y="636" width="240" height="198" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="951" y="644" width="3.5" height="182" rx="1.75" fill="var(--tone-rose-stroke)"/>
+      <rect x="964" y="646" width="99" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
+      <text x="972" y="658.2" class="node-badge" fill="var(--tone-rose-badge-fg)">输出 · 隐私安全</text>
+      <text x="964" y="682.5" class="node-title">隐私安全错误边界</text>
+      <text x="964" y="701.5" class="node-subtitle">结构化错误分类（鉴权、限流、溢出），</text>
+      <text x="964" y="716.0" class="node-subtitle">绝不留存上游原始报文。</text>
+      <rect x="964" y="725.5" width="214" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="970" y="737.7" class="node-code">ProviderError /</text>
+      <text x="970" y="750.7" class="node-code">safeProviderFetch</text>
+    </g>
+  </g>
+  <g id="diagram-edges">
+    <path id="e1-src-replay" d="M 171 368 L 171 404" fill="none" stroke="var(--tone-slate-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-slate)"/>
+    <path id="e2-replay-transform" d="M 171 600 L 171 636" fill="none" stroke="var(--tone-slate-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-slate)"/>
+    <path id="e3-replay-budget" d="M 292 502 L 310 502 Q 320 502 320 492 L 320 280 Q 320 270 330 270 L 348 270" fill="none" stroke="var(--tone-teal-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-teal)"/>
+    <path id="e4-budget-read" d="M 469 368 L 469 404" fill="none" stroke="var(--tone-teal-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-teal)"/>
+    <path id="e5-transform-neg" d="M 292 735 L 348 735" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-amber)"/>
+    <path id="e6-budget-neg" d="M 469 600 L 469 636" fill="none" stroke="var(--tone-teal-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-teal)"/>
+    <path id="e7-neg-anth" d="M 590 685.5 L 608 685.18 Q 618 685 618 675 L 618 258 Q 618 248 628 248 L 646 248" fill="none" stroke="var(--tone-indigo-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+    <path id="e8-neg-resp" d="M 590 719.16 L 608 719.06 Q 618 719 618 709 L 618 430 Q 618 420 628 420 L 646 420" fill="none" stroke="var(--tone-indigo-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+    <path id="e9-neg-compat" d="M 590 754.8 L 608 754.93 Q 618 755 618 745 L 618 602 Q 618 592 628 592 L 646 592" fill="none" stroke="var(--tone-indigo-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+    <path id="e10-neg-ollama" d="M 590 790.44 L 608 790.16 Q 618 790 618 780 L 618 771 Q 618 761 628 761 L 646 761" fill="none" stroke="var(--tone-indigo-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+    <path id="e11-anth-stream" d="M 894 248 L 918 248 Q 922 248 922 244 L 922 244 Q 922 240 926 240.09 L 950 240.6" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
+    <path id="e12-resp-stream" d="M 894 420 L 912 420 Q 922 420 922 410 L 922 310 Q 922 300 932 299.79 L 950 299.4" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
+    <path id="e13-compat-usage" d="M 894 592 L 912 592 Q 922 592 922 582 L 922 512 Q 922 502 932 502 L 950 502" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
+    <path id="e14-ollama-usage" d="M 894 761 L 912 761 Q 922 761 922 751 L 922 567 Q 922 557 932 556.96 L 950 556.88" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
+    <path id="e15-stream-usage" d="M 1070 368 L 1070 404" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
+    <path id="e16-usage-err" d="M 1070 600 L 1070 636" fill="none" stroke="var(--tone-rose-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-rose)"/>
+  </g>
+  <g id="diagram-edge-labels">
+    <g id="e4-budget-read-label">
+      <rect x="425" y="376" width="88" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-teal-border)" stroke-width="1"/>
+      <text x="469" y="389.5" text-anchor="middle" class="edge-label" fill="var(--tone-teal-badge-fg)">24位观测句柄</text>
+    </g>
+    <g id="e16-usage-err-label">
+      <rect x="1021" y="608" width="99" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-rose-border)" stroke-width="1"/>
+      <text x="1070" y="621.5" text-anchor="middle" class="edge-label" fill="var(--tone-rose-badge-fg)">异常归一化通道</text>
+    </g>
+  </g>
+  <g id="diagram-group-headers">
+    <g id="grp-col-1-header">
+      <rect x="48" y="134" width="23" height="20" rx="6" fill="var(--tone-slate-badge-bg)"/>
+      <text x="57" y="147.5" class="group-badge" fill="var(--tone-slate-badge-fg)">1</text>
+      <text x="80" y="148" class="group-label">源日志与跨协议清洗</text>
+    </g>
+    <g id="grp-col-2-header">
+      <rect x="346" y="134" width="25" height="20" rx="6" fill="var(--tone-teal-badge-bg)"/>
+      <text x="355" y="147.5" class="group-badge" fill="var(--tone-teal-badge-fg)">2</text>
+      <text x="380" y="148" class="group-label">预算裁剪与试探协商</text>
+    </g>
+    <g id="grp-col-3-header">
+      <rect x="644" y="134" width="25" height="20" rx="6" fill="var(--tone-indigo-badge-bg)"/>
+      <text x="653" y="147.5" class="group-badge" fill="var(--tone-indigo-badge-fg)">3</text>
+      <text x="678" y="148" class="group-label">四大协议适配器</text>
+    </g>
+    <g id="grp-col-4-header">
+      <rect x="948" y="134" width="25" height="20" rx="6" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="957" y="147.5" class="group-badge" fill="var(--tone-emerald-badge-fg)">4</text>
+      <text x="982" y="148" class="group-label">归一化流与缓存指标</text>
+    </g>
+  </g>
+  <g id="diagram-footer">
+    <line x1="36" y1="870" x2="1204" y2="870" stroke="var(--hairline)" stroke-width="1"/>
+    <text x="36" y="891" class="footer-text">Mico Harness 架构图谱 · 基于 refactor/harness-foundation 源码实证生成</text>
+    <text x="1204" y="891" text-anchor="end" class="footer-text">13 个组件 · 23 处已校验源码路径</text>
+  </g>
+</svg>

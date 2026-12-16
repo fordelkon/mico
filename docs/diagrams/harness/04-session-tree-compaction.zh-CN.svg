@@ -1,0 +1,413 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1060" width="1240" height="1060" role="img" aria-labelledby="title-04-session-tree-compaction desc-04-session-tree-compaction">
+  <title id="title-04-session-tree-compaction">只追加 SessionTree、JsonlSessionStore 与安全切点压缩</title>
+  <desc id="desc-04-session-tree-compaction">支持无损分支与回滚安全的只追加 JSONL 会话树（上），以及严格保护工具调用配对的安全切点压缩与文件操作跨轮传承（下）。</desc>
+  <defs>
+    <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1" fill="var(--bg-dot)"/>
+    </pattern>
+    <filter id="card-shadow" x="-6%" y="-6%" width="112%" height="118%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-slate-stroke)"/>
+    </marker>
+    <marker id="arrow-indigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-indigo-stroke)"/>
+    </marker>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-teal-stroke)"/>
+    </marker>
+    <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-emerald-stroke)"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-amber-stroke)"/>
+    </marker>
+    <marker id="arrow-rose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-rose-stroke)"/>
+    </marker>
+    <marker id="arrow-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-violet-stroke)"/>
+    </marker>
+  </defs>
+  <style>
+    svg {
+      --bg-canvas: #FAF9F6;
+      --bg-dot: #E4E1DA;
+      --bg-card: #FFFFFF;
+      --bg-code: #F4F3EE;
+      --bg-pill: #FAF9F6;
+      --ink-primary: #18181B;
+      --ink-secondary: #52525B;
+      --ink-muted: #71717A;
+      --hairline: #E4E1DA;
+
+      --tone-slate-stroke: #64748B;
+      --tone-slate-border: #CBD5E1;
+      --tone-slate-group: #F1F5F9;
+      --tone-slate-badge-bg: #E2E8F0;
+      --tone-slate-badge-fg: #334155;
+
+      --tone-indigo-stroke: #4338CA;
+      --tone-indigo-border: #A5B4FC;
+      --tone-indigo-group: #EEF2FF;
+      --tone-indigo-badge-bg: #E0E7FF;
+      --tone-indigo-badge-fg: #3730A3;
+
+      --tone-teal-stroke: #0F766E;
+      --tone-teal-border: #5EEAD4;
+      --tone-teal-group: #F0FDFA;
+      --tone-teal-badge-bg: #CCFBF1;
+      --tone-teal-badge-fg: #115E59;
+
+      --tone-emerald-stroke: #047857;
+      --tone-emerald-border: #6EE7B7;
+      --tone-emerald-group: #ECFDF5;
+      --tone-emerald-badge-bg: #D1FAE5;
+      --tone-emerald-badge-fg: #065F46;
+
+      --tone-amber-stroke: #B45309;
+      --tone-amber-border: #FCD34D;
+      --tone-amber-group: #FFFBEB;
+      --tone-amber-badge-bg: #FEF3C7;
+      --tone-amber-badge-fg: #92400E;
+
+      --tone-rose-stroke: #BE123C;
+      --tone-rose-border: #FDA4AF;
+      --tone-rose-group: #FFF1F2;
+      --tone-rose-badge-bg: #FFE4E6;
+      --tone-rose-badge-fg: #9F1239;
+
+      --tone-violet-stroke: #6D28D9;
+      --tone-violet-border: #C4B5FD;
+      --tone-violet-group: #F5F3FF;
+      --tone-violet-badge-bg: #EDE9FE;
+      --tone-violet-badge-fg: #5B21B6;
+
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      svg {
+        --bg-canvas: #0F172A;
+        --bg-dot: #1E293B;
+        --bg-card: #1E293B;
+        --bg-code: #0F172A;
+        --bg-pill: #0F172A;
+        --ink-primary: #F1F5F9;
+        --ink-secondary: #94A3B8;
+        --ink-muted: #64748B;
+        --hairline: #334155;
+
+        --tone-slate-stroke: #94A3B8;
+        --tone-slate-border: #475569;
+        --tone-slate-group: #1E293B;
+        --tone-slate-badge-bg: #334155;
+        --tone-slate-badge-fg: #E2E8F0;
+
+        --tone-indigo-stroke: #818CF8;
+        --tone-indigo-border: #4F46E5;
+        --tone-indigo-group: #1E1B4B;
+        --tone-indigo-badge-bg: #312E81;
+        --tone-indigo-badge-fg: #C7D2FE;
+
+        --tone-teal-stroke: #2DD4BF;
+        --tone-teal-border: #0D9488;
+        --tone-teal-group: #042F2E;
+        --tone-teal-badge-bg: #115E59;
+        --tone-teal-badge-fg: #99F6E4;
+
+        --tone-emerald-stroke: #34D399;
+        --tone-emerald-border: #059669;
+        --tone-emerald-group: #022C22;
+        --tone-emerald-badge-bg: #065F46;
+        --tone-emerald-badge-fg: #A7F3D0;
+
+        --tone-amber-stroke: #FBBF24;
+        --tone-amber-border: #D97706;
+        --tone-amber-group: #451A03;
+        --tone-amber-badge-bg: #78350F;
+        --tone-amber-badge-fg: #FDE68A;
+
+        --tone-rose-stroke: #FB7185;
+        --tone-rose-border: #E11D48;
+        --tone-rose-group: #4C0519;
+        --tone-rose-badge-bg: #881337;
+        --tone-rose-badge-fg: #FECDD3;
+
+        --tone-violet-stroke: #A78BFA;
+        --tone-violet-border: #7C3AED;
+        --tone-violet-group: #2E1065;
+        --tone-violet-badge-bg: #4C1D95;
+        --tone-violet-badge-fg: #DDD6FE;
+      }
+    }
+    .title { font-size: 19px; font-weight: 700; fill: var(--ink-primary); letter-spacing: -0.015em; }
+    .subtitle { font-size: 12px; font-weight: 400; fill: var(--ink-secondary); }
+    .eyebrow { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; }
+    .legend-label { font-size: 10.5px; font-weight: 500; fill: var(--ink-secondary); }
+    .group-badge { font-size: 10px; font-weight: 700; letter-spacing: 0.04em; }
+    .group-label { font-size: 12px; font-weight: 600; fill: var(--ink-primary); paint-order: stroke; stroke: var(--bg-canvas); stroke-width: 5px; stroke-linejoin: round; }
+    .node-badge { font-size: 9.5px; font-weight: 700; letter-spacing: 0.03em; }
+    .node-title { font-size: 12.5px; font-weight: 700; fill: var(--ink-primary); }
+    .node-subtitle { font-size: 10.75px; font-weight: 400; fill: var(--ink-secondary); }
+    .node-code { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.75px; font-weight: 500; fill: var(--ink-primary); }
+    .edge-label { font-size: 10px; font-weight: 600; }
+    .footer-text { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; fill: var(--ink-muted); }
+  </style>
+  <rect width="1240" height="1060" fill="var(--bg-canvas)"/>
+  <rect width="1240" height="1060" fill="url(#dot-grid)"/>
+  <g id="diagram-header">
+    <rect x="36" y="18" width="117" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
+    <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">会话树与压缩 · 04</text>
+    <text x="165" y="34" class="title">只追加 SessionTree、JsonlSessionStore 与安全切点压缩</text>
+    <text x="36" y="58" class="subtitle">支持无损分支与回滚安全的只追加 JSONL 会话树（上），以及严格保护工具调用配对的安全切点压缩与文件操作跨轮传承（下）。</text>
+    <rect x="36" y="74" width="97" height="20" rx="10" fill="var(--tone-indigo-group)" stroke="var(--tone-indigo-border)" stroke-width="1"/>
+    <circle cx="46" cy="84" r="3.5" fill="var(--tone-indigo-stroke)"/>
+    <text x="54" y="87.5" class="legend-label">只追加树节点</text>
+    <rect x="141" y="74" width="109" height="20" rx="10" fill="var(--tone-teal-group)" stroke="var(--tone-teal-border)" stroke-width="1"/>
+    <circle cx="151" cy="84" r="3.5" fill="var(--tone-teal-stroke)"/>
+    <text x="159" y="87.5" class="legend-label">分支与无损覆盖</text>
+    <rect x="258" y="74" width="137" height="20" rx="10" fill="var(--tone-emerald-group)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
+    <circle cx="268" cy="84" r="3.5" fill="var(--tone-emerald-stroke)"/>
+    <text x="276" y="87.5" class="legend-label">JSONL 持久化与回滚</text>
+    <rect x="403" y="74" width="132" height="20" rx="10" fill="var(--tone-rose-group)" stroke="var(--tone-rose-border)" stroke-width="1"/>
+    <circle cx="413" cy="84" r="3.5" fill="var(--tone-rose-stroke)"/>
+    <text x="421" y="87.5" class="legend-label">工具配对安全不变量</text>
+    <rect x="543" y="74" width="132" height="20" rx="10" fill="var(--tone-violet-group)" stroke="var(--tone-violet-border)" stroke-width="1"/>
+    <circle cx="553" cy="84" r="3.5" fill="var(--tone-violet-stroke)"/>
+    <text x="561" y="87.5" class="legend-label">切点压缩与文件传承</text>
+    <line x1="36" y1="106" x2="1204" y2="106" stroke="var(--hairline)" stroke-width="1"/>
+  </g>
+  <g id="diagram-groups">
+    <rect id="grp-session-tree" x="36" y="124" width="856" height="468" rx="12" fill="var(--tone-indigo-group)" fill-opacity="0.62" stroke="var(--tone-indigo-border)" stroke-width="1.35"/>
+    <rect id="grp-jsonl-store" x="916" y="124" width="288" height="468" rx="12" fill="var(--tone-emerald-group)" fill-opacity="0.62" stroke="var(--tone-emerald-border)" stroke-width="1.35"/>
+    <rect id="grp-cut-point" x="36" y="620" width="1168" height="392" rx="12" fill="var(--tone-violet-group)" fill-opacity="0.62" stroke="var(--tone-violet-border)" stroke-width="1.35"/>
+  </g>
+  <g id="diagram-nodes">
+    <g id="n-header">
+      <rect x="52" y="286" width="160" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-indigo-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="53" y="294" width="3.5" height="128" rx="1.75" fill="var(--tone-indigo-stroke)"/>
+      <rect x="66" y="296" width="76" height="18" rx="5" fill="var(--tone-indigo-badge-bg)"/>
+      <text x="74" y="308.2" class="node-badge" fill="var(--tone-indigo-badge-fg)">根头 · 首行</text>
+      <text x="66" y="332.5" class="node-title">SessionHeader</text>
+      <text x="66" y="351.5" class="node-subtitle">v1 会话头：id、cwd、</text>
+      <text x="66" y="366.0" class="node-subtitle">title 与创建时间。</text>
+      <rect x="66" y="375.5" width="134" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="387.7" class="node-code">SessionTreeHeader</text>
+    </g>
+    <g id="n-m1">
+      <rect x="236" y="286" width="160" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-indigo-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="237" y="294" width="3.5" height="128" rx="1.75" fill="var(--tone-indigo-stroke)"/>
+      <rect x="250" y="296" width="63" height="18" rx="5" fill="var(--tone-indigo-badge-bg)"/>
+      <text x="258" y="308.2" class="node-badge" fill="var(--tone-indigo-badge-fg)">节点 · m1</text>
+      <text x="250" y="332.5" class="node-title">m1 · 用户消息</text>
+      <text x="250" y="351.5" class="node-subtitle">parentId 为 null，可作为</text>
+      <text x="250" y="366.0" class="node-subtitle">分支分叉锚点。</text>
+      <rect x="250" y="375.5" width="134" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="256" y="387.7" class="node-code">appendMessage(user)</text>
+    </g>
+    <g id="n-m2">
+      <rect x="432" y="174" width="204" height="168" rx="10" fill="var(--bg-card)" stroke="var(--tone-indigo-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="433" y="182" width="3.5" height="152" rx="1.75" fill="var(--tone-indigo-stroke)"/>
+      <rect x="446" y="184" width="76" height="18" rx="5" fill="var(--tone-indigo-badge-bg)"/>
+      <text x="454" y="196.2" class="node-badge" fill="var(--tone-indigo-badge-fg)">分支 A · m2</text>
+      <text x="446" y="220.5" class="node-title">m2 · 助手与工具调用</text>
+      <text x="446" y="239.5" class="node-subtitle">分支 A 主路径助手回复，携带</text>
+      <text x="446" y="254.0" class="node-subtitle">tool-call 与重放元信息。</text>
+      <rect x="446" y="263.5" width="178" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="452" y="275.7" class="node-code">parentId: m1.id</text>
+    </g>
+    <g id="n-m3">
+      <rect x="666" y="174" width="210" height="168" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="667" y="182" width="3.5" height="152" rx="1.75" fill="var(--tone-violet-stroke)"/>
+      <rect x="680" y="184" width="121" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="688" y="196.2" class="node-badge" fill="var(--tone-violet-badge-fg)">分支 A · 结果与压缩</text>
+      <text x="680" y="220.5" class="node-title">m3 · 结果 -&gt; 压缩与标签</text>
+      <text x="680" y="239.5" class="node-subtitle">追加 compaction（指向</text>
+      <text x="680" y="254.0" class="node-subtitle">firstKeptEntryId）与 label 书签。</text>
+      <rect x="680" y="263.5" width="184" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="686" y="275.7" class="node-code">appendCompaction /</text>
+      <text x="686" y="288.7" class="node-code">appendLabel</text>
+    </g>
+    <g id="n-branch-b">
+      <rect x="432" y="408" width="204" height="168" rx="10" fill="var(--bg-card)" stroke="var(--tone-teal-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="433" y="416" width="3.5" height="152" rx="1.75" fill="var(--tone-teal-stroke)"/>
+      <rect x="446" y="418" width="86" height="18" rx="5" fill="var(--tone-teal-badge-bg)"/>
+      <text x="454" y="430.2" class="node-badge" fill="var(--tone-teal-badge-fg)">分支 B · 分叉</text>
+      <text x="446" y="454.5" class="node-title">b1 · 备选探索分支</text>
+      <text x="446" y="473.5" class="node-subtitle">通过 tree.branch(m1.id) 切回分叉</text>
+      <text x="446" y="488.0" class="node-subtitle">点，无损尝试备选方案。</text>
+      <rect x="446" y="497.5" width="178" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="452" y="509.7" class="node-code">tree.branch(m1.id)</text>
+    </g>
+    <g id="n-context-edit">
+      <rect x="666" y="408" width="210" height="168" rx="10" fill="var(--bg-card)" stroke="var(--tone-teal-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="667" y="416" width="3.5" height="152" rx="1.75" fill="var(--tone-teal-stroke)"/>
+      <rect x="680" y="418" width="99" height="18" rx="5" fill="var(--tone-teal-badge-bg)"/>
+      <text x="688" y="430.2" class="node-badge" fill="var(--tone-teal-badge-fg)">覆盖 · 无损编辑</text>
+      <text x="680" y="454.5" class="node-title">无损上下文编辑与分支摘要</text>
+      <text x="680" y="473.5" class="node-subtitle">在重放投影中替换或屏蔽 targetId</text>
+      <text x="680" y="488.0" class="node-subtitle">，同时保留原始节点不可变。</text>
+      <rect x="680" y="497.5" width="184" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="686" y="509.7" class="node-code">appendContextEdit /</text>
+      <text x="686" y="522.7" class="node-code">appendBranchSummary</text>
+    </g>
+    <g id="n-jsonl-write">
+      <rect x="932" y="174" width="256" height="168" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="933" y="182" width="3.5" height="152" rx="1.75" fill="var(--tone-emerald-stroke)"/>
+      <rect x="946" y="184" width="99" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="954" y="196.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">落盘 · 串行队列</text>
+      <text x="946" y="220.5" class="node-title">同步树更新 + 串行追加写盘</text>
+      <text x="946" y="239.5" class="node-subtitle">先同步更新内存树，再经 writeQueue 串行执</text>
+      <text x="946" y="254.0" class="node-subtitle">行懒创建与增量 appendFile。</text>
+      <rect x="946" y="263.5" width="230" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="952" y="275.7" class="node-code">JsonlSessionStore.open /</text>
+      <text x="952" y="288.7" class="node-code">appendMessage</text>
+    </g>
+    <g id="n-jsonl-rollback">
+      <rect x="932" y="408" width="256" height="168" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="933" y="416" width="3.5" height="152" rx="1.75" fill="var(--tone-rose-stroke)"/>
+      <rect x="946" y="418" width="87" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
+      <text x="954" y="430.2" class="node-badge" fill="var(--tone-rose-badge-fg)">原子性 · 回滚</text>
+      <text x="946" y="454.5" class="node-title">写失败级联回滚保护</text>
+      <text x="946" y="473.5" class="node-subtitle">磁盘写入异常时自动移除失败节点及其依赖</text>
+      <text x="946" y="488.0" class="node-subtitle">子树，并恢复 previousLeafId。</text>
+      <rect x="946" y="497.5" width="230" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="952" y="509.7" class="node-code">tree[ROLLBACK_ENTRY](entryId,</text>
+      <text x="952" y="522.7" class="node-code">prevLeaf)</text>
+    </g>
+    <g id="n-trigger">
+      <rect x="52" y="668" width="258" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="53" y="676" width="3.5" height="128" rx="1.75" fill="var(--tone-violet-stroke)"/>
+      <rect x="66" y="678" width="80" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="74" y="690.2" class="node-badge" fill="var(--tone-violet-badge-fg)">1 · 触发判断</text>
+      <text x="66" y="714.5" class="node-title">双源水位触发器</text>
+      <text x="66" y="733.5" class="node-subtitle">取估算与上报 Token 最大值，对比窗口预留</text>
+      <text x="66" y="748.0" class="node-subtitle">上限与预算阈值。</text>
+      <rect x="66" y="757.5" width="232" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="769.7" class="node-code">shouldTriggerCompaction</text>
+    </g>
+    <g id="n-cut-point">
+      <rect x="344" y="668" width="274" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="345" y="676" width="3.5" height="128" rx="1.75" fill="var(--tone-rose-stroke)"/>
+      <rect x="358" y="678" width="82" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
+      <text x="366" y="690.2" class="node-badge" fill="var(--tone-rose-badge-fg)">2 · 安全切点</text>
+      <text x="358" y="714.5" class="node-title">永不拆散工具配对切点</text>
+      <text x="358" y="733.5" class="node-subtitle">按 keepRecentTokens 反向累加；</text>
+      <text x="358" y="748.0" class="node-subtitle">isValidCutPoint 严格跳过 role: &#39;tool&#39;。</text>
+      <rect x="358" y="757.5" width="248" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="364" y="769.7" class="node-code">findSafeCutPoint / isValidCutPoint</text>
+    </g>
+    <g id="n-split-turn">
+      <rect x="652" y="668" width="258" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="653" y="676" width="3.5" height="128" rx="1.75" fill="var(--tone-violet-stroke)"/>
+      <rect x="666" y="678" width="82" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="674" y="690.2" class="node-badge" fill="var(--tone-violet-badge-fg)">3 · 跨轮切分</text>
+      <text x="666" y="714.5" class="node-title">轮内切分 turnPrefix 提取</text>
+      <text x="666" y="733.5" class="node-subtitle">切点落在轮内 assistant 时，拆分 prior</text>
+      <text x="666" y="748.0" class="node-subtitle">history、turnPrefix 与 toKeep。</text>
+      <rect x="666" y="757.5" width="232" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="672" y="769.7" class="node-code">{ toSummarize, turnPrefix, toKeep</text>
+      <text x="672" y="782.7" class="node-code">}</text>
+    </g>
+    <g id="n-compaction-node">
+      <rect x="944" y="668" width="244" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="945" y="676" width="3.5" height="128" rx="1.75" fill="var(--tone-violet-stroke)"/>
+      <rect x="958" y="678" width="93" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="966" y="690.2" class="node-badge" fill="var(--tone-violet-badge-fg)">4 · 写压缩节点</text>
+      <text x="958" y="714.5" class="node-title">生成压缩检查点条目</text>
+      <text x="958" y="733.5" class="node-subtitle">写入摘要、firstKeptEntryId、readFiles</text>
+      <text x="958" y="748.0" class="node-subtitle">与 modifiedFiles。</text>
+      <rect x="958" y="757.5" width="218" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="964" y="769.7" class="node-code">appendCompaction({</text>
+      <text x="964" y="782.7" class="node-code">firstKeptEntryId })</text>
+    </g>
+    <g id="n-extract-ops">
+      <rect x="52" y="852" width="354" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="53" y="860" width="3.5" height="128" rx="1.75" fill="var(--tone-amber-stroke)"/>
+      <rect x="66" y="862" width="99" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
+      <text x="74" y="874.2" class="node-badge" fill="var(--tone-amber-badge-fg)">文件追踪 · 提取</text>
+      <text x="66" y="898.5" class="node-title">工具调用文件操作提取</text>
+      <text x="66" y="917.5" class="node-subtitle">扫描 Read/Write/Edit 调用，自动去重排序并将已修改路径从</text>
+      <text x="66" y="932.0" class="node-subtitle">只读集提升。</text>
+      <rect x="66" y="941.5" width="328" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="953.7" class="node-code">extractFileOperations(messages, prior)</text>
+    </g>
+    <g id="n-format-ops">
+      <rect x="444" y="852" width="354" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="445" y="860" width="3.5" height="128" rx="1.75" fill="var(--tone-amber-stroke)"/>
+      <rect x="458" y="862" width="99" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
+      <text x="466" y="874.2" class="node-badge" fill="var(--tone-amber-badge-fg)">文件追踪 · 注入</text>
+      <text x="458" y="898.5" class="node-title">格式化与剥离文件清单块</text>
+      <text x="458" y="917.5" class="node-subtitle">在摘要末尾注入 &lt;read-files&gt; 与 &lt;modified-files&gt;，重压缩前剥</text>
+      <text x="458" y="932.0" class="node-subtitle">离防重复堆叠。</text>
+      <rect x="458" y="941.5" width="328" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="464" y="953.7" class="node-code">formatFileOperationsSection /</text>
+      <text x="464" y="966.7" class="node-code">stripFileOperationsSection</text>
+    </g>
+    <g id="n-carry-forward">
+      <rect x="836" y="852" width="352" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="837" y="860" width="3.5" height="128" rx="1.75" fill="var(--tone-emerald-stroke)"/>
+      <rect x="850" y="862" width="105" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="858" y="874.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">首轮 -&gt; 多轮传承</text>
+      <text x="850" y="898.5" class="node-title">跨多轮压缩无缝传承</text>
+      <text x="850" y="917.5" class="node-subtitle">结合条目字段与 parseFileOperationsSection 解析，确保多轮</text>
+      <text x="850" y="932.0" class="node-subtitle">压缩后文件记忆不丢。</text>
+      <rect x="850" y="941.5" width="326" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="856" y="953.7" class="node-code">getPriorCompactionFileOps /</text>
+      <text x="856" y="966.7" class="node-code">parseFileOperationsSection</text>
+    </g>
+  </g>
+  <g id="diagram-edges">
+    <path id="e1-hdr-m1" d="M 212 358 L 236 358" fill="none" stroke="var(--tone-indigo-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+    <path id="e2-m1-m2" d="M 396 329.2 L 405 329.1 Q 414 329 414 320 L 414 267 Q 414 258 423 258 L 432 258" fill="none" stroke="var(--tone-indigo-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+    <path id="e3-m2-m3" d="M 636 258 L 666 258" fill="none" stroke="var(--tone-indigo-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+    <path id="e4-m1-b1" d="M 396 389.68 L 405 389.84 Q 414 390 414 399 L 414 483 Q 414 492 423 492 L 432 492" fill="none" stroke="var(--tone-teal-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-teal)"/>
+    <path id="e5-b1-edit" d="M 636 492 L 666 492" fill="none" stroke="var(--tone-teal-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-teal)"/>
+    <path id="e6-tree-disk" d="M 876 258 L 932 258" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
+    <path id="e7-write-rollback" d="M 1060 342 L 1060 408" fill="none" stroke="var(--tone-rose-stroke)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-rose)"/>
+    <path id="e8-trig-cut" d="M 310 740 L 344 740" fill="none" stroke="var(--tone-violet-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-violet)"/>
+    <path id="e9-cut-split" d="M 618 740 L 652 740" fill="none" stroke="var(--tone-rose-stroke)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-rose)"/>
+    <path id="e10-split-commit" d="M 910 740 L 944 740" fill="none" stroke="var(--tone-violet-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-violet)"/>
+    <path id="e11-cut-extract" d="M 481 812 L 481 822 Q 481 832 471 832 L 239 832 Q 229 832 229 842 L 229 852" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-amber)"/>
+    <path id="e12-extract-fmt" d="M 406 924 L 444 924" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-amber)"/>
+    <path id="e13-fmt-carry" d="M 798 924 L 836 924" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
+    <path id="e14-carry-commit" d="M 1064.8 852 L 1066 812" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-emerald)"/>
+  </g>
+  <g id="diagram-edge-labels">
+    <g id="e7-write-rollback-label">
+      <rect x="1011" y="365" width="99" height="20" rx="6" fill="var(--tone-rose-badge-bg)" stroke="var(--tone-rose-border)" stroke-width="1"/>
+      <text x="1060" y="378.5" text-anchor="middle" class="edge-label" fill="var(--tone-rose-badge-fg)">磁盘写失败触发</text>
+    </g>
+    <g id="e11-cut-extract-label">
+      <rect x="306" y="822" width="99" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-amber-border)" stroke-width="1"/>
+      <text x="355" y="835.5" text-anchor="middle" class="edge-label" fill="var(--tone-amber-badge-fg)">待压缩消息切片</text>
+    </g>
+    <g id="e14-carry-commit-label">
+      <rect x="1011" y="822" width="111" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
+      <text x="1066" y="835.5" text-anchor="middle" class="edge-label" fill="var(--tone-emerald-badge-fg)">注入文件读写清单</text>
+    </g>
+  </g>
+  <g id="diagram-group-headers">
+    <g id="grp-session-tree-header">
+      <rect x="48" y="134" width="54" height="20" rx="6" fill="var(--tone-indigo-badge-bg)"/>
+      <text x="57" y="147.5" class="group-badge" fill="var(--tone-indigo-badge-fg)">会话树</text>
+      <text x="111" y="148" class="group-label">只追加 SessionTree — 无损分支、标签、非破坏编辑与压缩节点</text>
+    </g>
+    <g id="grp-jsonl-store-header">
+      <rect x="928" y="134" width="42" height="20" rx="6" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="937" y="147.5" class="group-badge" fill="var(--tone-emerald-badge-fg)">落盘</text>
+      <text x="979" y="148" class="group-label">JsonlSessionStore 持久化</text>
+    </g>
+    <g id="grp-cut-point-header">
+      <rect x="48" y="630" width="66" height="20" rx="6" fill="var(--tone-violet-badge-bg)"/>
+      <text x="57" y="643.5" class="group-badge" fill="var(--tone-violet-badge-fg)">切点压缩</text>
+      <text x="123" y="644" class="group-label">安全切点压缩流水线 — 永不拆散工具配对与多轮文件操作清单传承</text>
+    </g>
+  </g>
+  <g id="diagram-footer">
+    <line x1="36" y1="1026" x2="1204" y2="1026" stroke="var(--hairline)" stroke-width="1"/>
+    <text x="36" y="1047" class="footer-text">Mico Harness 架构图谱 · 基于 refactor/harness-foundation 源码实证生成</text>
+    <text x="1204" y="1047" text-anchor="end" class="footer-text">15 个组件 · 5 处已校验源码路径</text>
+  </g>
+</svg>

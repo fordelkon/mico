@@ -1,0 +1,360 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1054" width="1240" height="1054" role="img" aria-labelledby="title-05-mini-harness-roadmap desc-05-mini-harness-roadmap">
+  <title id="title-05-mini-harness-roadmap">Progressive Mini Harness Evolution Roadmap (Phase A -&gt; B -&gt; C)</title>
+  <desc id="desc-05-mini-harness-roadmap">From landed L0–L5 foundation on refactor/harness-foundation through near-term isolation &amp; observability upgrades to autonomous multi-worker eval horizons.</desc>
+  <defs>
+    <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1" fill="var(--bg-dot)"/>
+    </pattern>
+    <filter id="card-shadow" x="-6%" y="-6%" width="112%" height="118%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-slate-stroke)"/>
+    </marker>
+    <marker id="arrow-indigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-indigo-stroke)"/>
+    </marker>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-teal-stroke)"/>
+    </marker>
+    <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-emerald-stroke)"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-amber-stroke)"/>
+    </marker>
+    <marker id="arrow-rose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-rose-stroke)"/>
+    </marker>
+    <marker id="arrow-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--tone-violet-stroke)"/>
+    </marker>
+  </defs>
+  <style>
+    svg {
+      --bg-canvas: #FAF9F6;
+      --bg-dot: #E4E1DA;
+      --bg-card: #FFFFFF;
+      --bg-code: #F4F3EE;
+      --bg-pill: #FAF9F6;
+      --ink-primary: #18181B;
+      --ink-secondary: #52525B;
+      --ink-muted: #71717A;
+      --hairline: #E4E1DA;
+
+      --tone-slate-stroke: #64748B;
+      --tone-slate-border: #CBD5E1;
+      --tone-slate-group: #F1F5F9;
+      --tone-slate-badge-bg: #E2E8F0;
+      --tone-slate-badge-fg: #334155;
+
+      --tone-indigo-stroke: #4338CA;
+      --tone-indigo-border: #A5B4FC;
+      --tone-indigo-group: #EEF2FF;
+      --tone-indigo-badge-bg: #E0E7FF;
+      --tone-indigo-badge-fg: #3730A3;
+
+      --tone-teal-stroke: #0F766E;
+      --tone-teal-border: #5EEAD4;
+      --tone-teal-group: #F0FDFA;
+      --tone-teal-badge-bg: #CCFBF1;
+      --tone-teal-badge-fg: #115E59;
+
+      --tone-emerald-stroke: #047857;
+      --tone-emerald-border: #6EE7B7;
+      --tone-emerald-group: #ECFDF5;
+      --tone-emerald-badge-bg: #D1FAE5;
+      --tone-emerald-badge-fg: #065F46;
+
+      --tone-amber-stroke: #B45309;
+      --tone-amber-border: #FCD34D;
+      --tone-amber-group: #FFFBEB;
+      --tone-amber-badge-bg: #FEF3C7;
+      --tone-amber-badge-fg: #92400E;
+
+      --tone-rose-stroke: #BE123C;
+      --tone-rose-border: #FDA4AF;
+      --tone-rose-group: #FFF1F2;
+      --tone-rose-badge-bg: #FFE4E6;
+      --tone-rose-badge-fg: #9F1239;
+
+      --tone-violet-stroke: #6D28D9;
+      --tone-violet-border: #C4B5FD;
+      --tone-violet-group: #F5F3FF;
+      --tone-violet-badge-bg: #EDE9FE;
+      --tone-violet-badge-fg: #5B21B6;
+
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      svg {
+        --bg-canvas: #0F172A;
+        --bg-dot: #1E293B;
+        --bg-card: #1E293B;
+        --bg-code: #0F172A;
+        --bg-pill: #0F172A;
+        --ink-primary: #F1F5F9;
+        --ink-secondary: #94A3B8;
+        --ink-muted: #64748B;
+        --hairline: #334155;
+
+        --tone-slate-stroke: #94A3B8;
+        --tone-slate-border: #475569;
+        --tone-slate-group: #1E293B;
+        --tone-slate-badge-bg: #334155;
+        --tone-slate-badge-fg: #E2E8F0;
+
+        --tone-indigo-stroke: #818CF8;
+        --tone-indigo-border: #4F46E5;
+        --tone-indigo-group: #1E1B4B;
+        --tone-indigo-badge-bg: #312E81;
+        --tone-indigo-badge-fg: #C7D2FE;
+
+        --tone-teal-stroke: #2DD4BF;
+        --tone-teal-border: #0D9488;
+        --tone-teal-group: #042F2E;
+        --tone-teal-badge-bg: #115E59;
+        --tone-teal-badge-fg: #99F6E4;
+
+        --tone-emerald-stroke: #34D399;
+        --tone-emerald-border: #059669;
+        --tone-emerald-group: #022C22;
+        --tone-emerald-badge-bg: #065F46;
+        --tone-emerald-badge-fg: #A7F3D0;
+
+        --tone-amber-stroke: #FBBF24;
+        --tone-amber-border: #D97706;
+        --tone-amber-group: #451A03;
+        --tone-amber-badge-bg: #78350F;
+        --tone-amber-badge-fg: #FDE68A;
+
+        --tone-rose-stroke: #FB7185;
+        --tone-rose-border: #E11D48;
+        --tone-rose-group: #4C0519;
+        --tone-rose-badge-bg: #881337;
+        --tone-rose-badge-fg: #FECDD3;
+
+        --tone-violet-stroke: #A78BFA;
+        --tone-violet-border: #7C3AED;
+        --tone-violet-group: #2E1065;
+        --tone-violet-badge-bg: #4C1D95;
+        --tone-violet-badge-fg: #DDD6FE;
+      }
+    }
+    .title { font-size: 19px; font-weight: 700; fill: var(--ink-primary); letter-spacing: -0.015em; }
+    .subtitle { font-size: 12px; font-weight: 400; fill: var(--ink-secondary); }
+    .eyebrow { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; }
+    .legend-label { font-size: 10.5px; font-weight: 500; fill: var(--ink-secondary); }
+    .group-badge { font-size: 10px; font-weight: 700; letter-spacing: 0.04em; }
+    .group-label { font-size: 12px; font-weight: 600; fill: var(--ink-primary); paint-order: stroke; stroke: var(--bg-canvas); stroke-width: 5px; stroke-linejoin: round; }
+    .node-badge { font-size: 9.5px; font-weight: 700; letter-spacing: 0.03em; }
+    .node-title { font-size: 12.5px; font-weight: 700; fill: var(--ink-primary); }
+    .node-subtitle { font-size: 10.75px; font-weight: 400; fill: var(--ink-secondary); }
+    .node-code { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.75px; font-weight: 500; fill: var(--ink-primary); }
+    .edge-label { font-size: 10px; font-weight: 600; }
+    .footer-text { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; fill: var(--ink-muted); }
+  </style>
+  <rect width="1240" height="1054" fill="var(--bg-canvas)"/>
+  <rect width="1240" height="1054" fill="url(#dot-grid)"/>
+  <g id="diagram-header">
+    <rect x="36" y="18" width="100" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
+    <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">ROADMAP · 05</text>
+    <text x="148" y="34" class="title">Progressive Mini Harness Evolution Roadmap (Phase A -&gt; B -&gt; C)</text>
+    <text x="36" y="58" class="subtitle">From landed L0–L5 foundation on refactor/harness-foundation through near-term isolation &amp; observability upgrades to autonomous multi-worker eval horizons.</text>
+    <rect x="36" y="74" width="232" height="20" rx="10" fill="var(--tone-emerald-group)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
+    <circle cx="46" cy="84" r="3.5" fill="var(--tone-emerald-stroke)"/>
+    <text x="54" y="87.5" class="legend-label">LANDED · refactor/harness-foundation</text>
+    <rect x="276" y="74" width="176" height="20" rx="10" fill="var(--tone-amber-group)" stroke="var(--tone-amber-border)" stroke-width="1"/>
+    <circle cx="286" cy="84" r="3.5" fill="var(--tone-amber-stroke)"/>
+    <text x="294" y="87.5" class="legend-label">NEXT · Near-Term Evolution</text>
+    <rect x="460" y="74" width="197" height="20" rx="10" fill="var(--tone-violet-group)" stroke="var(--tone-violet-border)" stroke-width="1"/>
+    <circle cx="470" cy="84" r="3.5" fill="var(--tone-violet-stroke)"/>
+    <text x="478" y="87.5" class="legend-label">HORIZON · Autonomous Frontier</text>
+    <line x1="36" y1="106" x2="1204" y2="106" stroke="var(--hairline)" stroke-width="1"/>
+  </g>
+  <g id="diagram-groups">
+    <rect id="grp-phase-a" x="36" y="124" width="368" height="884" rx="12" fill="var(--tone-emerald-group)" fill-opacity="0.62" stroke="var(--tone-emerald-border)" stroke-width="1.35"/>
+    <rect id="grp-phase-b" x="436" y="124" width="368" height="884" rx="12" fill="var(--tone-amber-group)" fill-opacity="0.62" stroke="var(--tone-amber-border)" stroke-width="1.35"/>
+    <rect id="grp-phase-c" x="836" y="124" width="368" height="884" rx="12" fill="var(--tone-violet-group)" fill-opacity="0.62" stroke="var(--tone-violet-border)" stroke-width="1.35" stroke-dasharray="6 4"/>
+  </g>
+  <g id="diagram-nodes">
+    <g id="n-a-l0-l1">
+      <rect x="52" y="172" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="53" y="180" width="3.5" height="132" rx="1.75" fill="var(--tone-emerald-stroke)"/>
+      <rect x="66" y="182" width="111" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="74" y="194.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · L0 + L1</text>
+      <text x="66" y="218.5" class="node-title">Provider Substrate &amp; Policy-Free Core</text>
+      <text x="66" y="237.5" class="node-subtitle">4 adapters, FauxChatProvider, transformMessages &amp;</text>
+      <text x="66" y="252.0" class="node-subtitle">zero-Node AgentController.</text>
+      <rect x="66" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="273.7" class="node-code">@mico/ai-providers + @mico/agent-core</text>
+    </g>
+    <g id="n-a-l2">
+      <rect x="52" y="338" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="53" y="346" width="3.5" height="132" rx="1.75" fill="var(--tone-emerald-stroke)"/>
+      <rect x="66" y="348" width="87" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="74" y="360.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · L2</text>
+      <text x="66" y="384.5" class="node-title">createMinimalHarness (4-Tool)</text>
+      <text x="66" y="403.5" class="node-subtitle">Read/Write/Edit/Bash minimal profile, &lt;600t prompt,</text>
+      <text x="66" y="418.0" class="node-subtitle">WorkspaceOperations &amp; queues.</text>
+      <rect x="66" y="427.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="439.7" class="node-code">createMinimalHarness / createToolSet</text>
+    </g>
+    <g id="n-a-l3">
+      <rect x="52" y="504" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="53" y="512" width="3.5" height="132" rx="1.75" fill="var(--tone-emerald-stroke)"/>
+      <rect x="66" y="514" width="87" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="74" y="526.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · L3</text>
+      <text x="66" y="550.5" class="node-title">createWorkspaceHarness</text>
+      <text x="66" y="569.5" class="node-subtitle">Append-only SessionTree, JsonlSessionStore,</text>
+      <text x="66" y="584.0" class="node-subtitle">fail-closed Extensions &amp; Cut-Point.</text>
+      <rect x="66" y="593.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="605.7" class="node-code">createWorkspaceHarness / SessionTree</text>
+    </g>
+    <g id="n-a-l4">
+      <rect x="52" y="670" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="53" y="678" width="3.5" height="132" rx="1.75" fill="var(--tone-emerald-stroke)"/>
+      <rect x="66" y="680" width="87" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="74" y="692.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · L4</text>
+      <text x="66" y="716.5" class="node-title">Desktop CodingAgent &amp; Diagnostics</text>
+      <text x="66" y="735.5" class="node-subtitle">Electron SessionRuntimeService, SQLite runtime_events</text>
+      <text x="66" y="750.0" class="node-subtitle">&amp; structured errorKind.</text>
+      <rect x="66" y="759.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="771.7" class="node-code">CodingAgent / getSessionDiagnostics</text>
+    </g>
+    <g id="n-a-l5">
+      <rect x="52" y="836" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="53" y="844" width="3.5" height="132" rx="1.75" fill="var(--tone-emerald-stroke)"/>
+      <rect x="66" y="846" width="87" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="74" y="858.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · L5</text>
+      <text x="66" y="882.5" class="node-title">createTestHarness &amp; Coverage</text>
+      <text x="66" y="901.5" class="node-subtitle">Isolated tmpdir eval harness; 97.3% / 98.3% / 89.8%</text>
+      <text x="66" y="916.0" class="node-subtitle">package line coverage.</text>
+      <rect x="66" y="925.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="937.7" class="node-code">createTestHarness (zero live network)</text>
+    </g>
+    <g id="n-b-vfs">
+      <rect x="452" y="172" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="453" y="180" width="3.5" height="170" rx="1.75" fill="var(--tone-amber-stroke)"/>
+      <rect x="466" y="182" width="109" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
+      <text x="474" y="194.2" class="node-badge" fill="var(--tone-amber-badge-fg)">NEXT · Isolation</text>
+      <text x="466" y="218.5" class="node-title">Virtual / Sandboxed WorkspaceOps</text>
+      <text x="466" y="237.5" class="node-subtitle">Decouple resolveWorkspacePath host realpath to support</text>
+      <text x="466" y="252.0" class="node-subtitle">in-memory VFS, Seatbelt &amp; containers.</text>
+      <rect x="466" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="472" y="273.7" class="node-code">Seam: path-policy.ts + operations.ts</text>
+    </g>
+    <g id="n-b-desktop-tree">
+      <rect x="452" y="382" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="453" y="390" width="3.5" height="170" rx="1.75" fill="var(--tone-amber-stroke)"/>
+      <rect x="466" y="392" width="119" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
+      <text x="474" y="404.2" class="node-badge" fill="var(--tone-amber-badge-fg)">NEXT · Desktop UX</text>
+      <text x="466" y="428.5" class="node-title">Opt-In Mid-Turn Compact &amp; Tree UI</text>
+      <text x="466" y="447.5" class="node-subtitle">Expose L3 mid-turn cut-point compaction &amp; interactive</text>
+      <text x="466" y="462.0" class="node-subtitle">SessionTree branching in desktop chat.</text>
+      <rect x="466" y="471.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="472" y="483.7" class="node-code">Seam: session-tree.ts + runtime.ts</text>
+    </g>
+    <g id="n-b-telemetry">
+      <rect x="452" y="592" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="453" y="600" width="3.5" height="170" rx="1.75" fill="var(--tone-amber-stroke)"/>
+      <rect x="466" y="602" width="129" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
+      <text x="474" y="614.2" class="node-badge" fill="var(--tone-amber-badge-fg)">NEXT · Observability</text>
+      <text x="466" y="638.5" class="node-title">Explicit TelemetryContext</text>
+      <text x="466" y="657.5" class="node-subtitle">Zero-AsyncLocalStorage callback spans, cache-hit</text>
+      <text x="466" y="672.0" class="node-subtitle">accounting &amp; content-free latency metrics.</text>
+      <rect x="466" y="681.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="472" y="693.7" class="node-code">Seam: agent-core/contracts + diagnostics.ts</text>
+    </g>
+    <g id="n-b-subagent">
+      <rect x="452" y="802" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="453" y="810" width="3.5" height="170" rx="1.75" fill="var(--tone-amber-stroke)"/>
+      <rect x="466" y="812" width="115" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
+      <text x="474" y="824.2" class="node-badge" fill="var(--tone-amber-badge-fg)">NEXT · Delegation</text>
+      <text x="466" y="848.5" class="node-title">Programmable Subagent Runner</text>
+      <text x="466" y="867.5" class="node-subtitle">Generalize bounded worker runner with custom prompt, tool</text>
+      <text x="466" y="882.0" class="node-subtitle">profile &amp; model beyond DelegateResearch.</text>
+      <rect x="466" y="891.5" width="310" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="472" y="903.7" class="node-code">Seam: delegate-research-tool.ts +</text>
+      <text x="472" y="916.7" class="node-code">minimal-harness.ts</text>
+    </g>
+    <g id="n-c-worktree">
+      <rect x="852" y="172" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="853" y="180" width="3.5" height="170" rx="1.75" fill="var(--tone-violet-stroke)"/>
+      <rect x="866" y="182" width="143" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="874" y="194.2" class="node-badge" fill="var(--tone-violet-badge-fg)">HORIZON · Multi-Agent</text>
+      <text x="866" y="218.5" class="node-title">Worktree-Isolated Writable Workers</text>
+      <text x="866" y="237.5" class="node-subtitle">Per-worker git worktree sandboxes with structured diffs &amp;</text>
+      <text x="866" y="252.0" class="node-subtitle">explicit patch approval gates.</text>
+      <rect x="866" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="872" y="273.7" class="node-code">Builds on: Virtual WorkspaceOps + authorizeTool</text>
+    </g>
+    <g id="n-c-memory">
+      <rect x="852" y="382" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="853" y="390" width="3.5" height="170" rx="1.75" fill="var(--tone-violet-stroke)"/>
+      <rect x="866" y="392" width="118" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="874" y="404.2" class="node-badge" fill="var(--tone-violet-badge-fg)">HORIZON · Memory</text>
+      <text x="866" y="428.5" class="node-title">Semantic Memory Consolidation</text>
+      <text x="866" y="447.5" class="node-subtitle">Cross-session distillation &amp; semantic retrieval strictly</text>
+      <text x="866" y="462.0" class="node-subtitle">benchmarked against lexical baseline.</text>
+      <rect x="866" y="471.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="872" y="483.7" class="node-code">Builds on: memory/schema.ts + SessionTree</text>
+    </g>
+    <g id="n-c-evals">
+      <rect x="852" y="592" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="853" y="600" width="3.5" height="170" rx="1.75" fill="var(--tone-violet-stroke)"/>
+      <rect x="866" y="602" width="120" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="874" y="614.2" class="node-badge" fill="var(--tone-violet-badge-fg)">HORIZON · Grading</text>
+      <text x="866" y="638.5" class="node-title">Paired A/B Harness Eval Suite</text>
+      <text x="866" y="657.5" class="node-subtitle">Statistical pass-rate lift, prompt-cache hit ratio &amp;</text>
+      <text x="866" y="672.0" class="node-subtitle">token-cost grading on seeded repos.</text>
+      <rect x="866" y="681.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="872" y="693.7" class="node-code">Builds on: createTestHarness + TelemetryContext</text>
+    </g>
+    <g id="n-c-parked">
+      <rect x="852" y="802" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="853" y="810" width="3.5" height="170" rx="1.75" fill="var(--tone-violet-stroke)"/>
+      <rect x="866" y="812" width="129" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="874" y="824.2" class="node-badge" fill="var(--tone-violet-badge-fg)">HORIZON · Autonomy</text>
+      <text x="866" y="848.5" class="node-title">Durable Parked Tasks &amp; Schedulers</text>
+      <text x="866" y="867.5" class="node-subtitle">Crash-safe resumable goals parked across app restarts</text>
+      <text x="866" y="882.0" class="node-subtitle">with explicit budget &amp; recovery gates.</text>
+      <rect x="866" y="891.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="872" y="903.7" class="node-code">Builds on: runtime.ts + SessionTree + Subagent</text>
+    </g>
+  </g>
+  <g id="diagram-edges">
+    <path id="e1-l2-vfs" d="M 388 412 L 410 412 Q 420 412 420 402 L 420 275 Q 420 265 430 265 L 452 265" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
+    <path id="e2-l3-tree" d="M 388 578 L 410 578 Q 420 578 420 568 L 420 485 Q 420 475 430 475 L 452 475" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
+    <path id="e3-l4-tel" d="M 388 744 L 410 744 Q 420 744 420 734 L 420 695 Q 420 685 430 685 L 452 685" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
+    <path id="e4-l5-sub" d="M 388 910 L 412.5 910 Q 420 910 420 902.5 L 420 902.5 Q 420 895 427.5 895 L 452 895" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-emerald)"/>
+    <path id="e5-vfs-wt" d="M 788 265 L 852 265" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>
+    <path id="e6-tree-mem" d="M 788 475 L 852 475" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>
+    <path id="e7-tel-eval" d="M 788 685 L 852 685" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>
+    <path id="e8-sub-parked" d="M 788 895 L 852 895" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>
+  </g>
+  <g id="diagram-edge-labels">
+  </g>
+  <g id="diagram-group-headers">
+    <g id="grp-phase-a-header">
+      <rect x="48" y="134" width="63" height="20" rx="6" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="57" y="147.5" class="group-badge" fill="var(--tone-emerald-badge-fg)">LANDED</text>
+      <text x="120" y="148" class="group-label">Phase A · Foundation Complete</text>
+    </g>
+    <g id="grp-phase-b-header">
+      <rect x="448" y="134" width="48" height="20" rx="6" fill="var(--tone-amber-badge-bg)"/>
+      <text x="457" y="147.5" class="group-badge" fill="var(--tone-amber-badge-fg)">NEXT</text>
+      <text x="505" y="148" class="group-label">Phase B · Near-Term Evolution</text>
+    </g>
+    <g id="grp-phase-c-header">
+      <rect x="848" y="134" width="70" height="20" rx="6" fill="var(--tone-violet-badge-bg)"/>
+      <text x="857" y="147.5" class="group-badge" fill="var(--tone-violet-badge-fg)">HORIZON</text>
+      <text x="927" y="148" class="group-label">Phase C · Autonomous Horizon</text>
+    </g>
+  </g>
+  <g id="diagram-footer">
+    <line x1="36" y1="1020" x2="1204" y2="1020" stroke="var(--hairline)" stroke-width="1"/>
+    <text x="36" y="1041" class="footer-text">Mico Harness Architecture · Grounded in refactor/harness-foundation</text>
+    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 components · 27 verified source files</text>
+  </g>
+</svg>

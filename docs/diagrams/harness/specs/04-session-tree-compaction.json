@@ -1,0 +1,693 @@
+{
+  "id": "04-session-tree-compaction",
+  "diagramType": "tree-lifecycle",
+  "title": {
+    "en": "Append-Only SessionTree, JsonlSessionStore & Cut-Point Compaction",
+    "zh": "只追加 SessionTree、JsonlSessionStore 与安全切点压缩"
+  },
+  "subtitle": {
+    "en": "Non-destructive tree branching with rollback-safe JSONL persistence (top), paired with tool-pair-safe cut-point compaction & cumulative file carry-forward (bottom).",
+    "zh": "支持无损分支与回滚安全的只追加 JSONL 会话树（上），以及严格保护工具调用配对的安全切点压缩与文件操作跨轮传承（下）。"
+  },
+  "direction": "LR",
+  "canvas": {
+    "width": 1240,
+    "height": 1060,
+    "padding": 36
+  },
+  "legend": [
+    {
+      "role": "substrate",
+      "tone": "indigo",
+      "label": { "en": "Append-Only Tree Nodes", "zh": "只追加树节点" }
+    },
+    {
+      "role": "extension",
+      "tone": "teal",
+      "label": { "en": "Branch / Non-Destructive Overlay", "zh": "分支与无损覆盖" }
+    },
+    {
+      "role": "storage",
+      "tone": "emerald",
+      "label": { "en": "JSONL Persistence & Rollback", "zh": "JSONL 持久化与回滚" }
+    },
+    {
+      "role": "gate",
+      "tone": "rose",
+      "label": { "en": "Tool-Pair Safety Invariant", "zh": "工具配对安全不变量" }
+    },
+    {
+      "role": "harness",
+      "tone": "violet",
+      "label": { "en": "Compaction & File Carry-Forward", "zh": "切点压缩与文件传承" }
+    }
+  ],
+  "groups": [
+    {
+      "id": "grp-session-tree",
+      "label": {
+        "en": "Append-Only SessionTree — Branching, Labels, Context Edits & Compaction Nodes",
+        "zh": "只追加 SessionTree — 无损分支、标签、非破坏编辑与压缩节点"
+      },
+      "badge": { "en": "TREE", "zh": "会话树" },
+      "tone": "indigo",
+      "x": 36,
+      "y": 124,
+      "w": 856,
+      "h": 468,
+      "dashed": false
+    },
+    {
+      "id": "grp-jsonl-store",
+      "label": {
+        "en": "JsonlSessionStore",
+        "zh": "JsonlSessionStore 持久化"
+      },
+      "badge": { "en": "DISK", "zh": "落盘" },
+      "tone": "emerald",
+      "x": 916,
+      "y": 124,
+      "w": 288,
+      "h": 468,
+      "dashed": false
+    },
+    {
+      "id": "grp-cut-point",
+      "label": {
+        "en": "Cut-Point Compaction Pipeline — Zero Split Tool Pairs & Multi-Round File Operations Carry-Forward",
+        "zh": "安全切点压缩流水线 — 永不拆散工具配对与多轮文件操作清单传承"
+      },
+      "badge": { "en": "COMPACT", "zh": "切点压缩" },
+      "tone": "violet",
+      "x": 36,
+      "y": 620,
+      "w": 1168,
+      "h": 392,
+      "dashed": false
+    }
+  ],
+  "nodes": [
+    {
+      "id": "n-header",
+      "group": "grp-session-tree",
+      "role": "substrate",
+      "tone": "indigo",
+      "badge": { "en": "Root · Line 1", "zh": "根头 · 首行" },
+      "title": { "en": "SessionHeader", "zh": "SessionHeader" },
+      "subtitle": {
+        "en": "v1 header: id, cwd, title & createdAt.",
+        "zh": "v1 会话头：id、cwd、title 与创建时间。"
+      },
+      "code": "SessionTreeHeader",
+      "sources": [
+        "packages/coding-agent/src/session/session-tree.ts",
+        "packages/coding-agent/src/session/types.ts"
+      ],
+      "symbols": ["SessionTree", "SessionTreeHeader", "SessionTreeHeaderSchema"],
+      "invariants": {
+        "en": [
+          "Line 1 of every JSONL file is validated strictly by SessionTreeHeaderSchema.",
+          "Entries form an append-only DAG keyed by id and parentId."
+        ],
+        "zh": [
+          "每个 JSONL 文件首行必须通过 SessionTreeHeaderSchema 严格校验。",
+          "后续条目以 id 与 parentId 构成只追加有向无环树。"
+        ]
+      },
+      "x": 52,
+      "y": 286,
+      "w": 160,
+      "h": 144
+    },
+    {
+      "id": "n-m1",
+      "group": "grp-session-tree",
+      "role": "substrate",
+      "tone": "indigo",
+      "badge": { "en": "Entry · m1", "zh": "节点 · m1" },
+      "title": { "en": "m1 · user", "zh": "m1 · 用户消息" },
+      "subtitle": {
+        "en": "parentId: null; fork point for branches.",
+        "zh": "parentId 为 null，可作为分支分叉锚点。"
+      },
+      "code": "appendMessage(user)",
+      "sources": ["packages/coding-agent/src/session/session-tree.ts"],
+      "symbols": ["appendMessage", "MessageTreeEntry", "branch"],
+      "invariants": {
+        "en": [
+          "Every appended message is structuredClone'd so external mutations cannot corrupt history.",
+          "branch(m1.id) re-points currentLeafId without deleting any prior nodes."
+        ],
+        "zh": [
+          "写入消息均做 structuredClone 深拷贝，防止外部对象篡改历史。",
+          "branch(m1.id) 仅切换当前叶指针，绝不删除任何历史节点。"
+        ]
+      },
+      "x": 236,
+      "y": 286,
+      "w": 160,
+      "h": 144
+    },
+    {
+      "id": "n-m2",
+      "group": "grp-session-tree",
+      "role": "substrate",
+      "tone": "indigo",
+      "badge": { "en": "Branch A · m2", "zh": "分支 A · m2" },
+      "title": { "en": "m2 · assistant + toolCall", "zh": "m2 · 助手与工具调用" },
+      "subtitle": {
+        "en": "Active Branch A step emitting tool calls & replay metadata.",
+        "zh": "分支 A 主路径助手回复，携带 tool-call 与重放元信息。"
+      },
+      "code": "parentId: m1.id",
+      "sources": [
+        "packages/coding-agent/src/session/session-tree.ts",
+        "packages/coding-agent/src/session/types.ts"
+      ],
+      "symbols": ["MessageTreeEntry", "getBranch", "getChildren"],
+      "invariants": {
+        "en": [
+          "getBranch() walks parentId pointers from currentLeafId back to root in O(depth).",
+          "Tool-call messages stay strictly paired with their following tool-result entry."
+        ],
+        "zh": [
+          "getBranch() 沿 parentId 回溯路径，O(深度) 重建当前分支。",
+          "工具调用节点与后续工具结果节点严格保持配对顺序。"
+        ]
+      },
+      "x": 432,
+      "y": 174,
+      "w": 204,
+      "h": 168
+    },
+    {
+      "id": "n-m3",
+      "group": "grp-session-tree",
+      "role": "harness",
+      "tone": "violet",
+      "badge": { "en": "Branch A · m3 + c1", "zh": "分支 A · 结果与压缩" },
+      "title": { "en": "m3 · toolResult -> compaction", "zh": "m3 · 结果 -> 压缩与标签" },
+      "subtitle": {
+        "en": "Appends compaction (firstKeptEntryId) & bookmark label.",
+        "zh": "追加 compaction（指向 firstKeptEntryId）与 label 书签。"
+      },
+      "code": "appendCompaction / appendLabel",
+      "sources": ["packages/coding-agent/src/session/session-tree.ts"],
+      "symbols": ["appendCompaction", "appendLabel", "CompactionTreeEntry", "LabelTreeEntry"],
+      "invariants": {
+        "en": [
+          "Validates firstKeptEntryId exists before inserting a compaction entry.",
+          "buildReplayBindings projects summary + retained tail and strips old OpenAI responseId."
+        ],
+        "zh": [
+          "写入 compaction 前强校验 firstKeptEntryId 存在性。",
+          "重放时按最新压缩节点输出摘要+保留尾部并清理旧 responseId。"
+        ]
+      },
+      "x": 666,
+      "y": 174,
+      "w": 210,
+      "h": 168
+    },
+    {
+      "id": "n-branch-b",
+      "group": "grp-session-tree",
+      "role": "extension",
+      "tone": "teal",
+      "badge": { "en": "Branch B · Fork", "zh": "分支 B · 分叉" },
+      "title": { "en": "b1 · Option B Fork", "zh": "b1 · 备选探索分支" },
+      "subtitle": {
+        "en": "Created by tree.branch(m1.id); explores alternative path safely.",
+        "zh": "通过 tree.branch(m1.id) 切回分叉点，无损尝试备选方案。"
+      },
+      "code": "tree.branch(m1.id)",
+      "sources": ["packages/coding-agent/src/session/session-tree.ts"],
+      "symbols": ["branch", "getLeaves", "getChildren"],
+      "invariants": {
+        "en": [
+          "Multiple leaves coexist in one JSONL file; getLeaves() lists all tips.",
+          "Switching branches never rewrites or truncates prior history."
+        ],
+        "zh": [
+          "同一 JSONL 文件内可共存多条叶分支，getLeaves() 列出全部末端。",
+          "切换分支完全只读历史，不覆盖也不截断已有记录。"
+        ]
+      },
+      "x": 432,
+      "y": 408,
+      "w": 204,
+      "h": 168
+    },
+    {
+      "id": "n-context-edit",
+      "group": "grp-session-tree",
+      "role": "extension",
+      "tone": "teal",
+      "badge": { "en": "Overlay · Edit", "zh": "覆盖 · 无损编辑" },
+      "title": { "en": "context_edit / branch_summary", "zh": "无损上下文编辑与分支摘要" },
+      "subtitle": {
+        "en": "Replaces or omits targetId in replay without mutating original node.",
+        "zh": "在重放投影中替换或屏蔽 targetId，同时保留原始节点不可变。"
+      },
+      "code": "appendContextEdit / appendBranchSummary",
+      "sources": ["packages/coding-agent/src/session/session-tree.ts"],
+      "symbols": [
+        "appendContextEdit",
+        "appendBranchSummary",
+        "ContextEditTreeEntry",
+        "BranchSummaryTreeEntry"
+      ],
+      "invariants": {
+        "en": [
+          "replacement: null hides targetId from replay while preserving auditability.",
+          "branch_summary injects another branch's findings as synthetic user context."
+        ],
+        "zh": [
+          "replacement 置 null 可在重放中隐藏目标条目同时保留完整审计记录。",
+          "branch_summary 将其他分支结论以用户上下文注入当前路径。"
+        ]
+      },
+      "x": 666,
+      "y": 408,
+      "w": 210,
+      "h": 168
+    },
+    {
+      "id": "n-jsonl-write",
+      "group": "grp-jsonl-store",
+      "role": "storage",
+      "tone": "emerald",
+      "badge": { "en": "Persist · Queue", "zh": "落盘 · 串行队列" },
+      "title": { "en": "Sync Tree + Queued Append", "zh": "同步树更新 + 串行追加写盘" },
+      "subtitle": {
+        "en": "Mutates SessionTree synchronously, then serializes lazy creation & appendFile.",
+        "zh": "先同步更新内存树，再经 writeQueue 串行执行懒创建与增量 appendFile。"
+      },
+      "code": "JsonlSessionStore.open / appendMessage",
+      "sources": ["packages/coding-agent/src/session/jsonl-session-store.ts"],
+      "symbols": ["JsonlSessionStore", "flush", "persistAppendedEntry"],
+      "invariants": {
+        "en": [
+          "Lazy file creation defers disk writes until first real message or explicit flush().",
+          "Handles trailing-newline recovery automatically when reopening partial files."
+        ],
+        "zh": [
+          "懒创建策略在首条消息或显式 flush() 前不产生空会话文件。",
+          "重新打开缺少尾部换行的文件时自动补齐换行，避免 JSONL 粘连。"
+        ]
+      },
+      "x": 932,
+      "y": 174,
+      "w": 256,
+      "h": 168
+    },
+    {
+      "id": "n-jsonl-rollback",
+      "group": "grp-jsonl-store",
+      "role": "gate",
+      "tone": "rose",
+      "badge": { "en": "Atomicity · Safe", "zh": "原子性 · 回滚" },
+      "title": { "en": "Cascading ROLLBACK_ENTRY", "zh": "写失败级联回滚保护" },
+      "subtitle": {
+        "en": "On disk write error, removes failed entry + dependent descendants & restores leafId.",
+        "zh": "磁盘写入异常时自动移除失败节点及其依赖子树，并恢复 previousLeafId。"
+      },
+      "code": "tree[ROLLBACK_ENTRY](entryId, prevLeaf)",
+      "sources": [
+        "packages/coding-agent/src/session/jsonl-session-store.ts",
+        "packages/coding-agent/src/session/session-tree.ts"
+      ],
+      "symbols": ["ROLLBACK_ENTRY", "JsonlSessionStore", "SessionTree"],
+      "invariants": {
+        "en": [
+          "Cascades removal to children, labels, context_edits & compactions citing entryId.",
+          "Prevents in-memory SessionTree from diverging from persisted JSONL on disk."
+        ],
+        "zh": [
+          "级联清理引用该 entryId 的子节点、标签、编辑与压缩记录。",
+          "确保内存会话树与磁盘 JSONL 文件在 IO 故障时绝不产生状态分裂。"
+        ]
+      },
+      "x": 932,
+      "y": 408,
+      "w": 256,
+      "h": 168
+    },
+    {
+      "id": "n-trigger",
+      "group": "grp-cut-point",
+      "role": "harness",
+      "tone": "violet",
+      "badge": { "en": "1 · Trigger", "zh": "1 · 触发判断" },
+      "title": { "en": "shouldTriggerCompaction", "zh": "双源水位触发器" },
+      "subtitle": {
+        "en": "Compares max(estimated, reported) against min(contextWindow - reserve, budget).",
+        "zh": "取估算与上报 Token 最大值，对比窗口预留上限与预算阈值。"
+      },
+      "code": "shouldTriggerCompaction",
+      "sources": [
+        "packages/coding-agent/src/context/cut-point.ts",
+        "packages/coding-agent/src/harness/workspace-harness.ts"
+      ],
+      "symbols": ["shouldTriggerCompaction", "DEFAULT_COMPACTION_RESERVE_TOKENS"],
+      "invariants": {
+        "en": [
+          "Default reserveTokens is 16,384 so answer generation always retains headroom.",
+          "Uses provider-reported inputTokens whenever higher than local heuristic."
+        ],
+        "zh": [
+          "默认预留 16,384 reserveTokens，为模型输出保留安全余量。",
+          "当厂商真实上报输入 Token 高于本地估算时优先采信上报值。"
+        ]
+      },
+      "x": 52,
+      "y": 668,
+      "w": 258,
+      "h": 144
+    },
+    {
+      "id": "n-cut-point",
+      "group": "grp-cut-point",
+      "role": "gate",
+      "tone": "rose",
+      "badge": { "en": "2 · Safety Cut", "zh": "2 · 安全切点" },
+      "title": { "en": "findSafeCutPoint", "zh": "永不拆散工具配对切点" },
+      "subtitle": {
+        "en": "Walks backwards for keepRecentTokens; isValidCutPoint strictly skips role: 'tool'.",
+        "zh": "按 keepRecentTokens 反向累加；isValidCutPoint 严格跳过 role: 'tool'。"
+      },
+      "code": "findSafeCutPoint / isValidCutPoint",
+      "sources": ["packages/coding-agent/src/context/cut-point.ts"],
+      "symbols": ["findSafeCutPoint", "isValidCutPoint", "CutPointResult"],
+      "invariants": {
+        "en": [
+          "A kept suffix NEVER starts with role === 'tool', preventing orphaned tool results.",
+          "Falls back backwards if trailing entries are tool results so pairs stay atomic."
+        ],
+        "zh": [
+          "保留尾部绝不以 role === 'tool' 开头，彻底杜绝孤立工具结果。",
+          "末尾全为工具结果时自动回退至最近合法边界，确保调用/结果原子配对。"
+        ]
+      },
+      "x": 344,
+      "y": 668,
+      "w": 274,
+      "h": 144
+    },
+    {
+      "id": "n-split-turn",
+      "group": "grp-cut-point",
+      "role": "harness",
+      "tone": "violet",
+      "badge": { "en": "3 · Split Turn", "zh": "3 · 跨轮切分" },
+      "title": { "en": "Split-Turn turnPrefix", "zh": "轮内切分 turnPrefix 提取" },
+      "subtitle": {
+        "en": "When cut lands on mid-turn assistant, extracts turnPrefix separately from history.",
+        "zh": "切点落在轮内 assistant 时，拆分 prior history、turnPrefix 与 toKeep。"
+      },
+      "code": "{ toSummarize, turnPrefix, toKeep }",
+      "sources": [
+        "packages/coding-agent/src/context/cut-point.ts",
+        "packages/coding-agent/src/harness/workspace-harness.ts"
+      ],
+      "symbols": ["CutPointResult", "findSafeCutPoint", "SummaryInputPlan"],
+      "invariants": {
+        "en": [
+          "Preserves the active turn's initiating user goal in turnPrefix when splitting mid-turn.",
+          "Prevents losing in-flight constraints during long multi-tool turns."
+        ],
+        "zh": [
+          "在多步工具轮中间切分时，通过 turnPrefix 保留本轮原始用户目标。",
+          "避免长工具链执行中途压缩丢失正在进行的约束条件。"
+        ]
+      },
+      "x": 652,
+      "y": 668,
+      "w": 258,
+      "h": 144
+    },
+    {
+      "id": "n-compaction-node",
+      "group": "grp-cut-point",
+      "role": "storage",
+      "tone": "violet",
+      "badge": { "en": "4 · Commit", "zh": "4 · 写压缩节点" },
+      "title": { "en": "CompactionTreeEntry", "zh": "生成压缩检查点条目" },
+      "subtitle": {
+        "en": "Appends summary, firstKeptEntryId, readFiles & modifiedFiles to tree.",
+        "zh": "写入摘要、firstKeptEntryId、readFiles 与 modifiedFiles。"
+      },
+      "code": "appendCompaction({ firstKeptEntryId })",
+      "sources": [
+        "packages/coding-agent/src/session/session-tree.ts",
+        "packages/coding-agent/src/session/types.ts",
+        "packages/coding-agent/src/harness/workspace-harness.ts"
+      ],
+      "symbols": ["CompactionTreeEntry", "appendCompaction"],
+      "invariants": {
+        "en": [
+          "Links compaction to the exact entryId of the first kept message in tree.",
+          "Fires beforeCompact (cancellable) and afterCompact extension hooks."
+        ],
+        "zh": [
+          "精确记录首条保留消息的 entryId，支持无损回溯原始历史。",
+          "前后依次触发可取消的 beforeCompact 与 afterCompact 扩展钩子。"
+        ]
+      },
+      "x": 944,
+      "y": 668,
+      "w": 244,
+      "h": 144
+    },
+    {
+      "id": "n-extract-ops",
+      "group": "grp-cut-point",
+      "role": "harness",
+      "tone": "amber",
+      "badge": { "en": "File Ops · Extract", "zh": "文件追踪 · 提取" },
+      "title": { "en": "extractFileOperations", "zh": "工具调用文件操作提取" },
+      "subtitle": {
+        "en": "Scans Read/Write/Edit tool calls; promotes written/edited files out of read-only set.",
+        "zh": "扫描 Read/Write/Edit 调用，自动去重排序并将已修改路径从只读集提升。"
+      },
+      "code": "extractFileOperations(messages, prior)",
+      "sources": ["packages/coding-agent/src/context/cut-point.ts"],
+      "symbols": ["extractFileOperations", "SerializedFileOperations"],
+      "invariants": {
+        "en": [
+          "Modified files never duplicate in readFiles; both arrays stay deterministically sorted.",
+          "Merges prior compaction inventories directly via the optional prior parameter."
+        ],
+        "zh": [
+          "已修改文件不会重复出现在 readFiles 中，两个列表均按字典序稳定排列。",
+          "通过 prior 参数直接并入前序压缩留存的文件集合。"
+        ]
+      },
+      "x": 52,
+      "y": 852,
+      "w": 354,
+      "h": 144
+    },
+    {
+      "id": "n-format-ops",
+      "group": "grp-cut-point",
+      "role": "harness",
+      "tone": "amber",
+      "badge": { "en": "File Ops · Tag", "zh": "文件追踪 · 注入" },
+      "title": { "en": "format & stripFileOperationsSection", "zh": "格式化与剥离文件清单块" },
+      "subtitle": {
+        "en": "Appends deterministic <read-files> & <modified-files> blocks without summary bloat.",
+        "zh": "在摘要末尾注入 <read-files> 与 <modified-files>，重压缩前剥离防重复堆叠。"
+      },
+      "code": "formatFileOperationsSection / stripFileOperationsSection",
+      "sources": ["packages/coding-agent/src/context/cut-point.ts"],
+      "symbols": ["formatFileOperationsSection", "stripFileOperationsSection"],
+      "invariants": {
+        "en": [
+          "Strips old XML blocks before re-summarizing so sections never duplicate across rounds.",
+          "Re-attaches exact machine-extracted paths after LLM summary generation."
+        ],
+        "zh": [
+          "再次压缩前剥离旧标签块，防止摘要中出现多层嵌套清单。",
+          "在模型生成自然语言摘要后再追加精确的机器提取路径。"
+        ]
+      },
+      "x": 444,
+      "y": 852,
+      "w": 354,
+      "h": 144
+    },
+    {
+      "id": "n-carry-forward",
+      "group": "grp-cut-point",
+      "role": "harness",
+      "tone": "emerald",
+      "badge": { "en": "1st -> 2nd+ Rounds", "zh": "首轮 -> 多轮传承" },
+      "title": { "en": "Multi-Round Carry-Forward", "zh": "跨多轮压缩无缝传承" },
+      "subtitle": {
+        "en": "getPriorCompactionFileOps + parseFileOperationsSection preserves file memory indefinitely.",
+        "zh": "结合条目字段与 parseFileOperationsSection 解析，确保多轮压缩后文件记忆不丢。"
+      },
+      "code": "getPriorCompactionFileOps / parseFileOperationsSection",
+      "sources": [
+        "packages/coding-agent/src/harness/workspace-harness.ts",
+        "packages/coding-agent/src/context/cut-point.ts"
+      ],
+      "symbols": ["parseFileOperationsSection", "extractFileOperations", "CompactionTreeEntry"],
+      "invariants": {
+        "en": [
+          "Reads structured readFiles/modifiedFiles first; falls back to parsing XML tags in summary.",
+          "Guarantees 2nd, 3rd, and Nth compactions retain full workspace touch history."
+        ],
+        "zh": [
+          "优先读取结构化字段，兼容降级解析摘要内嵌标签，兼容旧记录。",
+          "确保第 2 次及后续任意轮次压缩均完整延续工作区读写轨迹。"
+        ]
+      },
+      "x": 836,
+      "y": 852,
+      "w": 352,
+      "h": 144
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1-hdr-m1",
+      "from": "n-header",
+      "to": "n-m1",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "solid",
+      "tone": "indigo"
+    },
+    {
+      "id": "e2-m1-m2",
+      "from": "n-m1",
+      "to": "n-m2",
+      "fromSide": "right",
+      "toSide": "left",
+      "fromOffset": 0.3,
+      "style": "solid",
+      "tone": "indigo",
+      "waypoints": [[414, 329], [414, 258]]
+    },
+    {
+      "id": "e3-m2-m3",
+      "from": "n-m2",
+      "to": "n-m3",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "solid",
+      "tone": "indigo"
+    },
+    {
+      "id": "e4-m1-b1",
+      "from": "n-m1",
+      "to": "n-branch-b",
+      "fromSide": "right",
+      "toSide": "left",
+      "fromOffset": 0.72,
+      "style": "dashed",
+      "tone": "teal",
+      "waypoints": [[414, 390], [414, 492]]
+    },
+    {
+      "id": "e5-b1-edit",
+      "from": "n-branch-b",
+      "to": "n-context-edit",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "dashed",
+      "tone": "teal"
+    },
+    {
+      "id": "e6-tree-disk",
+      "from": "n-m3",
+      "to": "n-jsonl-write",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "solid",
+      "tone": "emerald"
+    },
+    {
+      "id": "e7-write-rollback",
+      "from": "n-jsonl-write",
+      "to": "n-jsonl-rollback",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "style": "gate",
+      "tone": "rose",
+      "label": { "en": "On Write Failure", "zh": "磁盘写失败触发" },
+      "labelPos": [1060, 375]
+    },
+    {
+      "id": "e8-trig-cut",
+      "from": "n-trigger",
+      "to": "n-cut-point",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "solid",
+      "tone": "violet"
+    },
+    {
+      "id": "e9-cut-split",
+      "from": "n-cut-point",
+      "to": "n-split-turn",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "gate",
+      "tone": "rose"
+    },
+    {
+      "id": "e10-split-commit",
+      "from": "n-split-turn",
+      "to": "n-compaction-node",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "solid",
+      "tone": "violet"
+    },
+    {
+      "id": "e11-cut-extract",
+      "from": "n-cut-point",
+      "to": "n-extract-ops",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "style": "solid",
+      "tone": "amber",
+      "waypoints": [[481, 832], [229, 832]],
+      "label": { "en": "Summarized Slice", "zh": "待压缩消息切片" },
+      "labelPos": [355, 832]
+    },
+    {
+      "id": "e12-extract-fmt",
+      "from": "n-extract-ops",
+      "to": "n-format-ops",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "solid",
+      "tone": "amber"
+    },
+    {
+      "id": "e13-fmt-carry",
+      "from": "n-format-ops",
+      "to": "n-carry-forward",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "solid",
+      "tone": "emerald"
+    },
+    {
+      "id": "e14-carry-commit",
+      "from": "n-carry-forward",
+      "to": "n-compaction-node",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "fromOffset": 0.65,
+      "style": "dashed",
+      "tone": "emerald",
+      "label": { "en": "<read-files> + <modified-files>", "zh": "注入文件读写清单" },
+      "labelPos": [1066, 832]
+    }
+  ]
+}
