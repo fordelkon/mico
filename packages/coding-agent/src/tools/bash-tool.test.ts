@@ -261,7 +261,7 @@ describe('bash tool', () => {
     const { cwd } = await createContext()
     const controller = new AbortController()
     const command =
-      "node -e \"const { spawn } = require('node:child_process'); const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' }); process.stdout.write(JSON.stringify({ parent: process.pid, child: child.pid })); setTimeout(() => {}, 30000)\""
+      "node -e \"const { spawn } = require('node:child_process'); const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' }); process.on('SIGTERM', () => child.once('exit', () => process.exit(0))); process.stdout.write(JSON.stringify({ parent: process.pid, child: child.pid })); setTimeout(() => {}, 30000)\""
     let output = ''
     const ready = Promise.withResolvers<void>()
     let childPid: number | undefined
