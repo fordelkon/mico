@@ -155,7 +155,14 @@ function findSingleLineFuzzyMatches(
 
   for (const line of sourceLines) {
     if (line.normalized === targetNorm) {
-      spans.push({ start: line.start, end: line.end })
+      if (targetHasTrailingSpace) {
+        spans.push({ start: line.start, end: line.end })
+      } else {
+        const { entries } = buildLineGraphemeMap(line.raw)
+        const mapped = mapNormalizedRangeToRaw(entries, 0, targetNorm.length)
+        const rawEnd = mapped ? mapped.end : line.raw.replace(TRAILING_SPACES, '').length
+        spans.push({ start: line.start, end: line.start + rawEnd })
+      }
       continue
     }
     if (!line.normalized.includes(targetNorm)) continue

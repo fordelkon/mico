@@ -35,16 +35,107 @@ function isNegotiatedThinkingEffort(selection: ThinkingSelection): boolean {
   return isOptimisticThinkingEffort(selection) || selection === 'minimal' || selection === 'max'
 }
 
+type NegotiatedCandidate = {
+  includeThinking: boolean
+  useFallbackThinking: boolean
+  disabledFeatures: ReadonlySet<OptionalRequestFeature>
+  commitFallbackThinking: boolean
+  commitRejectedEffort: boolean
+}
+
+function buildFallbackCandidates(options: {
+  optimistic: boolean
+  thinkingEffort: ThinkingSelection | null
+  supportsFallbackThinking: boolean
+  thinkingFallbackRejected: boolean
+  rejectedFeatures: ReadonlySet<OptionalRequestFeature>
+  remainingFeatures: readonly OptionalRequestFeature[]
+}): NegotiatedCandidate[] {
+  const candidates: NegotiatedCandidate[] = []
+
+  const pushFeatureStrips = (mode: {
+    includeThinking: boolean
+    useFallbackThinking: boolean
+    includeBaseline: boolean
+    commitFallbackThinking: boolean
+    commitRejectedEffort: boolean
+  }): void => {
+    const disabled = new Set(options.rejectedFeatures)
+    if (mode.includeBaseline) {
+      candidates.push({
+        includeThinking: mode.includeThinking,
+        useFallbackThinking: mode.useFallbackThinking,
+        disabledFeatures: new Set(disabled),
+        commitFallbackThinking: mode.commitFallbackThinking,
+        commitRejectedEffort: mode.commitRejectedEffort
+      })
+    }
+    for (const feature of options.remainingFeatures) {
+      disabled.add(feature)
+      candidates.push({
+        includeThinking: mode.includeThinking,
+        useFallbackThinking: mode.useFallbackThinking,
+        disabledFeatures: new Set(disabled),
+        commitFallbackThinking: mode.commitFallbackThinking,
+        commitRejectedEffort: mode.commitRejectedEffort
+      })
+    }
+  }
+
+  pushFeatureStrips({
+    includeThinking: options.optimistic,
+    useFallbackThinking: options.thinkingFallbackRejected,
+    includeBaseline: false,
+    commitFallbackThinking: false,
+    commitRejectedEffort: false
+  })
+
+  if (options.optimistic && options.thinkingEffort !== null) {
+    let triedFallbackThinking = options.thinkingFallbackRejected
+    if (options.supportsFallbackThinking && !options.thinkingFallbackRejected) {
+      triedFallbackThinking = true
+      pushFeatureStrips({
+        includeThinking: true,
+        useFallbackThinking: true,
+        includeBaseline: true,
+        commitFallbackThinking: true,
+        commitRejectedEffort: false
+      })
+    }
+    pushFeatureStrips({
+      includeThinking: false,
+      useFallbackThinking: triedFallbackThinking,
+      includeBaseline: true,
+      commitFallbackThinking: false,
+      commitRejectedEffort: true
+    })
+  }
+
+  return candidates
+}
+
+function toRequestVariant(
+  candidate: NegotiatedCandidate,
+  useFallbackAuth: boolean,
+  hasActiveFeatures: boolean
+): RequestVariant {
+  const variant: RequestVariant = {
+    includeThinking: candidate.includeThinking,
+    useFallbackThinking: candidate.useFallbackThinking,
+    useFallbackAuth
+  }
+  if (hasActiveFeatures) variant.disabledFeatures = new Set(candidate.disabledFeatures)
+  return variant
+}
+
 /**
  * Owns the probe-reject-remember policy shared by optimistic providers.
- * Rejections are remembered on the provider instance (which is bound to one
- * endpoint and model), so later messages never pay the same rejected request:
- * authentication falls back at most once, each optional protocol feature falls
- * back at most once, the thinking request format falls back at most once, and a
- * rejected thinking effort is remembered per effort. Only parameter-validation
- * responses (400/422) identify an unsupported mapping (excluding explicit
- * context-overflow errors), so authentication, rate-limit, and server failures
- * remain observable.
+ * Rejections are tracked tentatively per request and committed to the provider
+ * instance only after a retry succeeds (2xx), so unrelated 400/422 errors or
+ * adaptive-thinking rejections never permanently poison optional features like
+ * prompt caching. Only parameter-validation responses (400/422) identify an
+ * unsupported mapping (excluding explicit context-overflow errors), so
+ * authentication, rate-limit, and server failures remain observable.
  */
 function createRequestNegotiator(options: {
   supportsFallbackAuth: boolean
@@ -62,46 +153,69 @@ function createRequestNegotiator(options: {
       isNegotiatedThinkingEffort(thinkingEffort) &&
       !rejectedEfforts.has(thinkingEffort)
     const activeFeatures = request.features ?? []
-    const variant: RequestVariant = {
+    const hasActiveFeatures = activeFeatures.length > 0
+    const remainingFeatures: OptionalRequestFeature[] = []
+    for (const feature of activeFeatures) {
+      if (!rejectedFeatures.has(feature) && !remainingFeatures.includes(feature)) {
+        remainingFeatures.push(feature)
+      }
+    }
+
+    let tentativeFallbackAuth = authRejected
+    let current: NegotiatedCandidate = {
       includeThinking: optimistic,
       useFallbackThinking: thinkingFallbackRejected,
-      useFallbackAuth: authRejected
+      disabledFeatures: new Set(rejectedFeatures),
+      commitFallbackThinking: false,
+      commitRejectedEffort: false
     }
-    if (activeFeatures.length > 0) variant.disabledFeatures = new Set(rejectedFeatures)
 
     request.signal?.throwIfAborted()
-    let response = await request.attempt(variant)
-    if (response.status === 401 && options.supportsFallbackAuth && !authRejected) {
-      authRejected = true
-      variant.useFallbackAuth = true
+    let response = await request.attempt(
+      toRequestVariant(current, tentativeFallbackAuth, hasActiveFeatures)
+    )
+    if (response.status === 401 && options.supportsFallbackAuth && !tentativeFallbackAuth) {
+      tentativeFallbackAuth = true
       request.signal?.throwIfAborted()
       void response.body?.cancel().catch(() => undefined)
-      response = await request.attempt(variant)
+      response = await request.attempt(
+        toRequestVariant(current, tentativeFallbackAuth, hasActiveFeatures)
+      )
     }
 
-    while (response.status === 400 || response.status === 422) {
-      const nextFeature = activeFeatures.find((feature) => !rejectedFeatures.has(feature))
-      const canFallbackThinking = variant.includeThinking && thinkingEffort !== null
-      if (!nextFeature && !canFallbackThinking) return response
-      try {
-        if (await responseHasContextOverflow(response, request.signal)) return response
-      } catch (cause) {
+    if (response.status === 400 || response.status === 422) {
+      const candidates = buildFallbackCandidates({
+        optimistic,
+        thinkingEffort,
+        supportsFallbackThinking: options.supportsFallbackThinking,
+        thinkingFallbackRejected,
+        rejectedFeatures,
+        remainingFeatures
+      })
+      for (const nextCandidate of candidates) {
+        if (response.status !== 400 && response.status !== 422) break
+        try {
+          if (await responseHasContextOverflow(response, request.signal)) return response
+        } catch (cause) {
+          void response.body?.cancel().catch(() => undefined)
+          throw cause
+        }
+        current = nextCandidate
+        request.signal?.throwIfAborted()
         void response.body?.cancel().catch(() => undefined)
-        throw cause
+        response = await request.attempt(
+          toRequestVariant(current, tentativeFallbackAuth, hasActiveFeatures)
+        )
       }
-      if (nextFeature) {
-        rejectedFeatures.add(nextFeature)
-        variant.disabledFeatures = new Set(rejectedFeatures)
-      } else if (options.supportsFallbackThinking && !thinkingFallbackRejected) {
-        thinkingFallbackRejected = true
-        variant.useFallbackThinking = true
-      } else if (thinkingEffort !== null) {
+    }
+
+    if (response.ok) {
+      if (tentativeFallbackAuth) authRejected = true
+      for (const feature of current.disabledFeatures) rejectedFeatures.add(feature)
+      if (current.commitFallbackThinking) thinkingFallbackRejected = true
+      if (current.commitRejectedEffort && thinkingEffort !== null) {
         rejectedEfforts.add(thinkingEffort)
-        variant.includeThinking = false
       }
-      request.signal?.throwIfAborted()
-      void response.body?.cancel().catch(() => undefined)
-      response = await request.attempt(variant)
     }
     return response
   }

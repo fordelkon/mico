@@ -185,7 +185,7 @@ describe('workspace file tools', () => {
       })
     )
     await expect(readFile(join(context.cwd, 'bom.txt'), 'utf8')).resolves.toBe(
-      '\uFEFFconst keep = \u201Cuntouched\u201D\r\nconst msg = "updated"\r\nconst end = 1\r\n'
+      '\uFEFFconst keep = \u201Cuntouched\u201D\r\nconst msg = "updated"  \r\nconst end = 1\r\n'
     )
   })
 

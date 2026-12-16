@@ -6,7 +6,9 @@ import {
   findSafeCutPoint,
   formatFileOperationsSection,
   isValidCutPoint,
-  shouldTriggerCompaction
+  parseFileOperationsSection,
+  shouldTriggerCompaction,
+  stripFileOperationsSection
 } from './cut-point'
 
 function systemMsg(text: string): ChatProviderMessage {
@@ -233,6 +235,59 @@ describe('extractFileOperations and formatFileOperationsSection', () => {
         modifiedFiles: ['c.ts']
       })
     ).toBe('<read-files>\na.ts\nb.ts\n</read-files>\n\n<modified-files>\nc.ts\n</modified-files>')
+  })
+
+  it('user parses file operation sections when summary has XML tags, then read and modified paths normalize without duplicates', () => {
+    expect(parseFileOperationsSection('Plain summary without tags.')).toEqual({
+      readFiles: [],
+      modifiedFiles: []
+    })
+
+    const summary = [
+      'Earlier summary.',
+      '',
+      '<read-files>',
+      '  src/b.ts  ',
+      'src/a.ts',
+      '',
+      'src/promoted.ts',
+      '</read-files>',
+      '',
+      '<modified-files>',
+      'src/z.ts\r',
+      'src/promoted.ts',
+      'src/z.ts',
+      '</modified-files>'
+    ].join('\n')
+
+    expect(parseFileOperationsSection(summary)).toEqual({
+      readFiles: ['src/a.ts', 'src/b.ts'],
+      modifiedFiles: ['src/promoted.ts', 'src/z.ts']
+    })
+  })
+
+  it('user strips file operation sections when model echoes tags, then surrounding prose stays clean', () => {
+    expect(stripFileOperationsSection('Plain summary.\n')).toBe('Plain summary.\n')
+
+    const trailing = [
+      'Summary of edits.',
+      '',
+      '<read-files>',
+      'src/a.ts',
+      '</read-files>',
+      '',
+      '<modified-files>',
+      'src/b.ts',
+      '</modified-files>'
+    ].join('\n')
+    expect(stripFileOperationsSection(trailing)).toBe('Summary of edits.')
+
+    const inline = ['Part one.', '', '<read-files>\nsrc/a.ts\n</read-files>', '', 'Part two.'].join(
+      '\n'
+    )
+    expect(stripFileOperationsSection(inline)).toBe('Part one.\n\nPart two.')
+
+    expect(stripFileOperationsSection('<modified-files>\nsrc/b.ts\n</modified-files>')).toBe('')
   })
 })
 

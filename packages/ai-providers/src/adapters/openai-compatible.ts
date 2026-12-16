@@ -372,6 +372,10 @@ function createOpenAICompatibleProvider(
               yield* assembler.completeJson(call.id, call.name, call.argumentsJson)
             }
             toolCalls.clear()
+          } else if (parsed.choices?.some((choice) => choice.finish_reason === 'length')) {
+            // Native output limits permit continuation, but partial tool arguments
+            // have no executable completion boundary and must remain deltas.
+            toolCalls.clear()
           }
         }
         if (toolCalls.size > 0) throw new ProviderError('incomplete_stream')

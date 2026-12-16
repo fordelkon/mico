@@ -76,6 +76,7 @@ export {
   type LabelTreeEntry,
   type MessageTreeEntry,
   type MetadataTreeEntry,
+  type SessionReplayBinding,
   type SessionTreeEntry,
   type SessionTreeEntryBase,
   type SessionTreeHeader,
@@ -134,7 +135,9 @@ export {
   findSafeCutPoint,
   formatFileOperationsSection,
   isValidCutPoint,
+  parseFileOperationsSection,
   shouldTriggerCompaction,
+  stripFileOperationsSection,
   type CutPointResult,
   type SerializedFileOperations,
   type ShouldTriggerCompactionInput
@@ -164,11 +167,11 @@ export {
   type ToolRegistryOptions
 } from './tools/registry'
 export type { ToolHooks } from './tools/hooks'
-export { createReadTool } from './tools/read-tool'
-export { createWriteTool } from './tools/write-tool'
-export { createEditTool } from './tools/edit-tool'
-export { createBashTool } from './tools/bash-tool'
-export { createGlobTool, createGrepTool } from './tools/search-tool'
+export { createReadTool, type ReadToolOptions } from './tools/read-tool'
+export { createWriteTool, type WriteToolOptions } from './tools/write-tool'
+export { createEditTool, type EditToolOptions } from './tools/edit-tool'
+export { createBashTool, type BashToolOptions } from './tools/bash-tool'
+export { createGlobTool, createGrepTool, type SearchToolOptions } from './tools/search-tool'
 export { withFileMutationQueue } from './tools/file-mutation-queue'
 export {
   truncateHead,
@@ -191,9 +194,12 @@ export {
   defaultReadOperations,
   defaultSearchOperations,
   defaultWriteOperations,
+  type BashExecOptions,
+  type BashExecResult,
   type BashOperations,
   type EditOperations,
   type ReadOperations,
+  type ReadWindowResult,
   type SearchOperations,
   type WorkspaceOperations,
   type WriteOperations

@@ -51,6 +51,7 @@ interface NextStepContext {
   step: number
   history: readonly ChatProviderMessage[]
   lastStep: AgentStep
+  toolsAllowed: boolean
 }
 
 interface AfterStepContext {
@@ -222,29 +223,31 @@ async function runModelLoop({
         `The agent reached its step limit (${maxSteps} steps). Review progress and continue if more work is needed.`
       )
     }
-    if (lastStep !== undefined && prepareNextStep !== undefined) {
-      const nextHistory = await prepareNextStep({
-        step: responseCount + 1,
-        history,
-        lastStep
-      })
-      signal.throwIfAborted()
-      if (nextHistory) history = [...nextHistory]
-    }
     if (!steering && responseCount > 0) {
       steering = getSteering?.()
     }
-    if (steering?.texts.length) {
-      history = [
-        ...history,
-        ...steering.texts.map(
+    const steeringMessages: ChatProviderMessage[] = steering?.texts.length
+      ? steering.texts.map(
           (text): ChatProviderMessage => ({ role: 'user', parts: [{ type: 'text', text }] })
         )
-      ]
+      : []
+    const stepHistory = steeringMessages.length > 0 ? [...history, ...steeringMessages] : history
+    const { toolsAllowed } = failures
+    if (lastStep !== undefined && prepareNextStep !== undefined) {
+      const nextHistory = await prepareNextStep({
+        step: responseCount + 1,
+        history: stepHistory,
+        lastStep,
+        toolsAllowed
+      })
+      signal.throwIfAborted()
+      if (nextHistory) history = [...nextHistory]
+      else if (steeringMessages.length > 0) history = stepHistory
+    } else if (steeringMessages.length > 0) {
+      history = stepHistory
     }
     const stepNumber = responseCount + 1
     // Projection runs once per logical step; retries reuse this exact request.
-    const { toolsAllowed } = failures
     const request: ChatProviderStreamInput = {
       ...prepareStep(history, toolsAllowed),
       thinkingEffort,
@@ -475,7 +478,7 @@ async function runModelLoop({
       onEvent?.({ type: 'tool_execution_end', step: responseCount, execution })
       emitToolResult(entry.result, emit)
     }
-    const settledToolCallIds = new Set<string>()
+    const settledToolCallCounts = new Map<string, number>()
     const executions =
       registry && toolsAllowed && calls.length
         ? await registry.executeBatch(
@@ -500,25 +503,39 @@ async function runModelLoop({
                 journal?.recordToolExecutionSettled({ index: responseCount, ...execution })
                 onToolResult?.(execution.trace)
                 onEvent?.({ type: 'tool_execution_end', step: responseCount, execution })
-                settledToolCallIds.add(execution.result.toolCallId)
+                const id = execution.result.toolCallId
+                settledToolCallCounts.set(id, (settledToolCallCounts.get(id) ?? 0) + 1)
                 emitToolResult(execution.result, emit)
               }
             }
           )
         : []
     for (const execution of executions) {
-      if (settledToolCallIds.has(execution.result.toolCallId)) continue
-      settledToolCallIds.add(execution.result.toolCallId)
+      const id = execution.result.toolCallId
+      const settledCount = settledToolCallCounts.get(id) ?? 0
+      if (settledCount > 0) {
+        settledToolCallCounts.set(id, settledCount - 1)
+        continue
+      }
+      journal?.recordToolExecutionSettled({ index: responseCount, ...execution })
+      onToolResult?.(execution.trace)
       onEvent?.({ type: 'tool_execution_end', step: responseCount, execution })
       emitToolResult(execution.result, emit)
     }
     const invalidResults = invalidEntries.map((entry) => entry.result)
     const allResults = [...invalidResults, ...executions.map((execution) => execution.result)]
-    const results = parts.flatMap((part) =>
-      part.type === 'tool-call'
-        ? allResults.filter((result) => result.toolCallId === part.toolCallId)
-        : []
-    )
+    const resultsByToolCallId = new Map<string, ChatProviderToolResultPart[]>()
+    for (const result of allResults) {
+      const queue = resultsByToolCallId.get(result.toolCallId)
+      if (queue) queue.push(result)
+      else resultsByToolCallId.set(result.toolCallId, [result])
+    }
+    const results: ChatProviderToolResultPart[] = []
+    for (const part of parts) {
+      if (part.type !== 'tool-call') continue
+      const next = resultsByToolCallId.get(part.toolCallId)?.shift()
+      if (next) results.push(next)
+    }
     // Facts and history retain complete evidence; prepareStep owns request-only budgets.
     const step: AgentStep = {
       index: responseCount,

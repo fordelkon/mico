@@ -15,8 +15,14 @@ import {
   type SessionTreeOptions
 } from './types'
 
+/** One projected replay message paired with its originating session tree entry ID. */
+type SessionReplayBinding = {
+  entryId: string
+  message: ChatProviderMessage
+}
+
 /** Internal rollback hook used by file-backed stores if an incremental disk write fails. */
-const ROLLBACK_LAST_ENTRY = Symbol('SessionTree.rollbackLastEntry')
+const ROLLBACK_ENTRY = Symbol('SessionTree.rollbackEntry')
 
 function parseJsonLine(line: string, lineNumber: number): JsonValue {
   try {
@@ -220,7 +226,7 @@ class SessionTree {
     return undefined
   }
 
-  buildReplayMessages(leafId?: string | null): ChatProviderMessage[] {
+  buildReplayBindings(leafId?: string | null): SessionReplayBinding[] {
     const path = this.getBranch(leafId)
     if (path.length === 0) return []
 
@@ -231,26 +237,40 @@ class SessionTree {
       }
     }
 
-    const messages: ChatProviderMessage[] = []
-    const emitWithEdit = (entryId: string, fallback: ChatProviderMessage): void => {
+    const bindings: SessionReplayBinding[] = []
+    const emitWithEdit = (
+      entryId: string,
+      fallback: ChatProviderMessage,
+      stripOpenAiContinuation: boolean
+    ): void => {
+      let source: ChatProviderMessage | null | undefined = fallback
       if (contextEdits.has(entryId)) {
-        const replacement = contextEdits.get(entryId)
-        if (replacement !== null && replacement !== undefined) {
-          messages.push(structuredClone(replacement))
-        }
-        return
+        source = contextEdits.get(entryId)
       }
-      messages.push(structuredClone(fallback))
+      if (source === null || source === undefined) return
+      const message = structuredClone(source)
+      if (
+        stripOpenAiContinuation &&
+        message.role === 'assistant' &&
+        message.replay?.provider === 'openai-responses'
+      ) {
+        delete message.replay
+      }
+      bindings.push({ entryId, message })
     }
 
-    const emitContentEntry = (entry: SessionTreeEntry): void => {
+    const emitContentEntry = (entry: SessionTreeEntry, stripOpenAiContinuation: boolean): void => {
       if (entry.type === 'message') {
-        emitWithEdit(entry.id, entry.message)
+        emitWithEdit(entry.id, entry.message, stripOpenAiContinuation)
       } else if (entry.type === 'branch_summary') {
-        emitWithEdit(entry.id, {
-          role: 'user',
-          parts: [{ type: 'text', text: `[Branch summary]\n${entry.summary}` }]
-        })
+        emitWithEdit(
+          entry.id,
+          {
+            role: 'user',
+            parts: [{ type: 'text', text: `[Branch summary]\n${entry.summary}` }]
+          },
+          stripOpenAiContinuation
+        )
       }
     }
 
@@ -264,14 +284,14 @@ class SessionTree {
 
     if (latestCompactionIndex === -1) {
       for (const entry of path) {
-        emitContentEntry(entry)
+        emitContentEntry(entry, false)
       }
-      return messages
+      return bindings
     }
 
     const compaction = path[latestCompactionIndex]
     if (compaction.type === 'compaction') {
-      emitWithEdit(compaction.id, toProviderCheckpointContext(compaction.summary))
+      emitWithEdit(compaction.id, toProviderCheckpointContext(compaction.summary), false)
 
       if (compaction.firstKeptEntryId !== null) {
         let keptStartIndex = -1
@@ -283,17 +303,23 @@ class SessionTree {
         }
         if (keptStartIndex !== -1) {
           for (let index = keptStartIndex; index < latestCompactionIndex; index += 1) {
-            emitContentEntry(path[index])
+            // Responses continuation IDs inherit the full provider chain, including covered history.
+            // Strip pre-compaction IDs from the retained tail while preserving reasoning and metadata.
+            emitContentEntry(path[index], true)
           }
         }
       }
     }
 
     for (let index = latestCompactionIndex + 1; index < path.length; index += 1) {
-      emitContentEntry(path[index])
+      emitContentEntry(path[index], false)
     }
 
-    return messages
+    return bindings
+  }
+
+  buildReplayMessages(leafId?: string | null): ChatProviderMessage[] {
+    return this.buildReplayBindings(leafId).map((binding) => binding.message)
   }
 
   serializeJsonl(): string {
@@ -354,17 +380,52 @@ class SessionTree {
     return tree
   }
 
-  [ROLLBACK_LAST_ENTRY](entryId: string, previousLeafId: string | null): void {
-    const last = this.orderedEntries.at(-1)
-    if (!last || last.id !== entryId) return
-    this.orderedEntries.pop()
-    this.entriesById.delete(entryId)
-    const siblings = this.childrenByParentId.get(last.parentId)
-    if (siblings && siblings.at(-1)?.id === entryId) {
-      siblings.pop()
-      if (siblings.length === 0) this.childrenByParentId.delete(last.parentId)
+  [ROLLBACK_ENTRY](entryId: string, previousLeafId: string | null): void {
+    if (!this.entriesById.has(entryId)) return
+
+    const removedIds = new Set<string>([entryId])
+    for (const candidate of this.orderedEntries) {
+      if (removedIds.has(candidate.id)) continue
+      const dependsOnRemoved =
+        (candidate.parentId !== null && removedIds.has(candidate.parentId)) ||
+        ((candidate.type === 'label' || candidate.type === 'context_edit') &&
+          removedIds.has(candidate.targetId)) ||
+        (candidate.type === 'compaction' &&
+          candidate.firstKeptEntryId !== null &&
+          removedIds.has(candidate.firstKeptEntryId))
+      if (dependsOnRemoved) {
+        removedIds.add(candidate.id)
+      }
     }
-    this.currentLeafId = previousLeafId
+
+    for (const id of removedIds) {
+      const removed = this.entriesById.get(id)
+      this.entriesById.delete(id)
+      this.childrenByParentId.delete(id)
+      if (removed && (removed.parentId === null || !removedIds.has(removed.parentId))) {
+        const siblings = this.childrenByParentId.get(removed.parentId)
+        if (siblings) {
+          const remaining = siblings.filter((sibling) => !removedIds.has(sibling.id))
+          if (remaining.length === 0) this.childrenByParentId.delete(removed.parentId)
+          else this.childrenByParentId.set(removed.parentId, remaining)
+        }
+      }
+    }
+
+    let writeIndex = 0
+    for (let readIndex = 0; readIndex < this.orderedEntries.length; readIndex += 1) {
+      const entry = this.orderedEntries[readIndex]
+      if (!removedIds.has(entry.id)) {
+        this.orderedEntries[writeIndex] = entry
+        writeIndex += 1
+      }
+    }
+    this.orderedEntries.length = writeIndex
+
+    if (this.currentLeafId !== null && removedIds.has(this.currentLeafId)) {
+      this.currentLeafId =
+        previousLeafId !== null && this.entriesById.has(previousLeafId) ? previousLeafId : null
+    }
   }
 
   private insertEntry<T extends SessionTreeEntry>(entry: T): T {
@@ -384,4 +445,5 @@ class SessionTree {
   }
 }
 
-export { ROLLBACK_LAST_ENTRY, SessionTree }
+export type { SessionReplayBinding }
+export { ROLLBACK_ENTRY, SessionTree }

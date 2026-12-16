@@ -29,7 +29,13 @@ type BeforeToolCallDecision =
   | { action: 'allow' }
   | { action: 'ask'; reason?: string }
   | { action: 'block'; reason: string }
-  | { action: 'modify'; input: ToolInput }
+  | { action: 'modify'; input: ToolInput; askReason?: string }
+
+type ResolvedBeforeToolCall =
+  | { kind: 'allow' }
+  | { kind: 'ask'; reason: string }
+  | { kind: 'block'; reason: string }
+  | { kind: 'modify'; input: ToolInput; askReason?: string }
 
 type AfterToolCallContext = {
   toolCallId: string
@@ -125,6 +131,16 @@ class ToolRegistry {
     onOutputDelta?: (delta: ToolOutputDelta) => void,
     callbacks?: ToolExecutionCallbacks
   ): Promise<ToolExecution> {
+    return this.executeCall(call, signal, onOutputDelta, callbacks)
+  }
+
+  private async executeCall(
+    call: ToolCall,
+    signal: AbortSignal,
+    onOutputDelta?: (delta: ToolOutputDelta) => void,
+    callbacks?: ToolExecutionCallbacks,
+    preResolvedBefore?: ResolvedBeforeToolCall
+  ): Promise<ToolExecution> {
     const startedAt = Date.now()
     const startedPerf = performance.now()
     let snapshot: ToolCall = { ...call, input: freezeInput(call.input) }
@@ -142,38 +158,18 @@ class ToolRegistry {
       result = this.errorResult(call, `Tool "${call.toolName}" is unavailable.`)
       errorKind = 'not_found'
     } else {
-      if (interceptors?.beforeToolCall) {
-        try {
-          const decision = await interceptors.beforeToolCall({
-            toolCallId: snapshot.toolCallId,
-            toolName: snapshot.toolName,
-            input: snapshot.input,
-            cwd: this.#cwd,
-            signal
-          })
-          signal.throwIfAborted()
-          if (decision?.action === 'block') {
-            result = this.errorResult(
-              call,
-              decision.reason || 'Tool call blocked by beforeToolCall interceptor.'
-            )
-            errorKind = 'blocked'
-          } else if (decision?.action === 'modify') {
-            snapshot = { ...call, input: freezeInput(decision.input) }
-          } else if (decision?.action === 'ask') {
-            interceptorAskReason = decision.reason ?? ''
-          }
-        } catch (error) {
-          if (signal.aborted) throw error
-          // Fail closed: interceptor errors block execution rather than bypassing checks.
-          result = this.errorResult(
-            call,
-            error instanceof Error
-              ? error.message
-              : 'Tool call blocked by beforeToolCall interceptor.'
-          )
-          errorKind = 'blocked'
+      const beforeDecision =
+        preResolvedBefore ?? (await this.resolveBeforeToolCall(snapshot, signal))
+      if (beforeDecision.kind === 'block') {
+        result = this.errorResult(call, beforeDecision.reason)
+        errorKind = 'blocked'
+      } else if (beforeDecision.kind === 'modify') {
+        snapshot = { ...call, input: beforeDecision.input }
+        if (beforeDecision.askReason !== undefined) {
+          interceptorAskReason = beforeDecision.askReason
         }
+      } else if (beforeDecision.kind === 'ask') {
+        interceptorAskReason = beforeDecision.reason
       }
 
       if (!result) {
@@ -335,12 +331,61 @@ class ToolRegistry {
     callbacks?: ToolExecutionCallbacks
   ): Promise<ToolExecution[]> {
     const results: ToolExecution[] = []
+    const hasBeforeToolCall = this.#options.interceptors?.beforeToolCall !== undefined
+
     for (const batch of partitionCalls(calls, (call) => this.isConcurrencySafe(call))) {
+      if (batch.isConcurrencySafe && batch.calls.length > 1 && hasBeforeToolCall) {
+        // Resolve beforeToolCall in submission order before committing to parallel dispatch so a
+        // modified input that is no longer concurrency-safe breaks out into serial execution.
+        const resolvedCalls: ResolvedPartitionedCall[] = []
+        for (const { index, toolCall } of batch.calls) {
+          signal.throwIfAborted()
+          const snapshot: ToolCall = { ...toolCall, input: freezeInput(toolCall.input) }
+          const beforeDecision = await this.resolveBeforeToolCall(snapshot, signal)
+          const isSafe =
+            beforeDecision.kind === 'modify'
+              ? this.isConcurrencySafe({ ...toolCall, input: beforeDecision.input })
+              : true
+          resolvedCalls.push({ index, toolCall, beforeDecision, isSafe })
+        }
+
+        for (const subBatch of partitionResolvedCalls(resolvedCalls)) {
+          if (subBatch.isConcurrencySafe && subBatch.calls.length > 1) {
+            signal.throwIfAborted()
+            const settlements = await Promise.allSettled(
+              subBatch.calls.map(async (call) => {
+                results[call.index] = await this.executeCall(
+                  call.toolCall,
+                  signal,
+                  onOutputDelta,
+                  callbacks,
+                  call.beforeDecision
+                )
+              })
+            )
+            const rejected = settlements.find((outcome) => outcome.status === 'rejected')
+            if (rejected?.status === 'rejected') throw rejected.reason
+          } else {
+            for (const call of subBatch.calls) {
+              signal.throwIfAborted()
+              results[call.index] = await this.executeCall(
+                call.toolCall,
+                signal,
+                onOutputDelta,
+                callbacks,
+                call.beforeDecision
+              )
+            }
+          }
+        }
+        continue
+      }
+
       if (batch.isConcurrencySafe) {
         signal.throwIfAborted()
         const settlements = await Promise.allSettled(
           batch.calls.map(async (call) => {
-            results[call.index] = await this.execute(
+            results[call.index] = await this.executeCall(
               call.toolCall,
               signal,
               onOutputDelta,
@@ -353,11 +398,55 @@ class ToolRegistry {
       } else {
         for (const { index, toolCall } of batch.calls) {
           signal.throwIfAborted()
-          results[index] = await this.execute(toolCall, signal, onOutputDelta, callbacks)
+          results[index] = await this.executeCall(toolCall, signal, onOutputDelta, callbacks)
         }
       }
     }
     return results
+  }
+
+  private async resolveBeforeToolCall(
+    snapshot: ToolCall,
+    signal: AbortSignal
+  ): Promise<ResolvedBeforeToolCall> {
+    const beforeToolCall = this.#options.interceptors?.beforeToolCall
+    if (!beforeToolCall) return { kind: 'allow' }
+    try {
+      const decision = await beforeToolCall({
+        toolCallId: snapshot.toolCallId,
+        toolName: snapshot.toolName,
+        input: snapshot.input,
+        cwd: this.#cwd,
+        signal
+      })
+      signal.throwIfAborted()
+      if (decision?.action === 'block') {
+        return {
+          kind: 'block',
+          reason: decision.reason || 'Tool call blocked by beforeToolCall interceptor.'
+        }
+      }
+      if (decision?.action === 'modify') {
+        const frozenInput = freezeInput(decision.input)
+        return decision.askReason !== undefined
+          ? { kind: 'modify', input: frozenInput, askReason: decision.askReason }
+          : { kind: 'modify', input: frozenInput }
+      }
+      if (decision?.action === 'ask') {
+        return { kind: 'ask', reason: decision.reason ?? '' }
+      }
+      return { kind: 'allow' }
+    } catch (error) {
+      if (signal.aborted) throw error
+      // Fail closed: interceptor errors block execution rather than bypassing checks.
+      return {
+        kind: 'block',
+        reason:
+          error instanceof Error
+            ? error.message
+            : 'Tool call blocked by beforeToolCall interceptor.'
+      }
+    }
   }
 
   private isConcurrencySafe(call: ToolCall): boolean {
@@ -383,6 +472,13 @@ function freezeInput(input: ToolInput): ToolInput {
 
 type PartitionedCall = { index: number; toolCall: ToolCall }
 type Batch = { isConcurrencySafe: boolean; calls: PartitionedCall[] }
+type ResolvedPartitionedCall = {
+  index: number
+  toolCall: ToolCall
+  beforeDecision: ResolvedBeforeToolCall
+  isSafe: boolean
+}
+type ResolvedBatch = { isConcurrencySafe: boolean; calls: ResolvedPartitionedCall[] }
 
 /** Greedy, order-preserving: consecutive safe calls merge; an unsafe call breaks the run. */
 function partitionCalls(
@@ -395,6 +491,15 @@ function partitionCalls(
     const last = batches.at(-1)
     if (safe && last?.isConcurrencySafe) last.calls.push(call)
     else batches.push({ isConcurrencySafe: safe, calls: [call] })
+    return batches
+  }, [])
+}
+
+function partitionResolvedCalls(calls: readonly ResolvedPartitionedCall[]): ResolvedBatch[] {
+  return calls.reduce((batches: ResolvedBatch[], call) => {
+    const last = batches.at(-1)
+    if (call.isSafe && last?.isConcurrencySafe) last.calls.push(call)
+    else batches.push({ isConcurrencySafe: call.isSafe, calls: [call] })
     return batches
   }, [])
 }

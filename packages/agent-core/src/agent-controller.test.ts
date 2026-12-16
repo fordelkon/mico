@@ -609,4 +609,99 @@ describe('AgentController', () => {
     await expect(limitedController.prompt('Exceed')).rejects.toThrow(StepLimitError)
     expect(() => createAgentController({ provider, maxSteps: 0 })).toThrow(RangeError)
   })
+
+  it('user clears queues and steers again when prepareNextStep is pending, then the new steer stays queued', async () => {
+    const hookEntered = deferred<void>()
+    const hookGate = deferred<void>()
+    let hookCalls = 0
+    const seenHookHistories: Array<readonly ChatProviderMessage[]> = []
+
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+        fauxResponse('Applied stale.'),
+        fauxResponse('Applied fresh.')
+      ]
+    })
+    const controller = createAgentController({
+      provider,
+      tools: [READ_TOOL],
+      registry: {
+        executeBatch: async (calls) => {
+          controller.steer('Stale steer')
+          return calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'ok'))
+        }
+      },
+      prepareNextStep: async ({ history }) => {
+        hookCalls += 1
+        seenHookHistories.push(history)
+        if (hookCalls === 1) {
+          hookEntered.resolve()
+          await hookGate.promise
+        }
+        return [...history]
+      }
+    })
+
+    const runPromise = controller.prompt('Start')
+    await hookEntered.promise
+    controller.clearQueues()
+    controller.steer('Fresh steer')
+    hookGate.resolve()
+
+    const result = await runPromise
+
+    expect(result.text).toBe('Applied fresh.')
+    expect(provider.getState().callCount).toBe(3)
+    expect(controller.getState().steeringQueue).toEqual([])
+    expect(seenHookHistories[0]?.at(-1)).toEqual({
+      role: 'user',
+      parts: [{ type: 'text', text: 'Stale steer' }]
+    })
+    const step2UserTexts = provider
+      .getState()
+      .requests[1].messages.filter((message) => message.role === 'user')
+      .map((message) => (message.parts[0]?.type === 'text' ? message.parts[0].text : ''))
+    expect(step2UserTexts).toEqual(['Start', 'Stale steer'])
+    const step3UserTexts = provider
+      .getState()
+      .requests[2].messages.filter((message) => message.role === 'user')
+      .map((message) => (message.parts[0]?.type === 'text' ? message.parts[0].text : ''))
+    expect(step3UserTexts).toEqual(['Start', 'Stale steer', 'Fresh steer'])
+  })
+
+  it('user hits output limit before the next step fails when prompting, then continuationPrompt persists on messages', async () => {
+    const failure = new ProviderError('http', { status: 500 })
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse('Partial answer.', { finishReason: 'length' }),
+        fauxError(failure),
+        fauxResponse('Resumed cleanly.')
+      ]
+    })
+    const controller = createAgentController({
+      provider,
+      maxAttempts: 1,
+      retryDelayMs: 0
+    })
+
+    await expect(controller.prompt('Write essay')).rejects.toBe(failure)
+
+    expect(controller.getState().messages).toEqual([
+      { role: 'user', parts: [{ type: 'text', text: 'Write essay' }] },
+      { role: 'assistant', parts: [{ type: 'text', text: 'Partial answer.' }] },
+      {
+        role: 'user',
+        parts: [
+          {
+            type: 'text',
+            text: 'Output token limit hit. Resume directly from where you stopped. Do not apologize or recap.'
+          }
+        ]
+      }
+    ])
+
+    const resumed = await controller.continue()
+    expect(resumed.text).toBe('Resumed cleanly.')
+  })
 })

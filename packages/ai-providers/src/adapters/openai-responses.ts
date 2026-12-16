@@ -16,8 +16,9 @@ import { providerFinish } from '../contracts'
 import { assertProviderResponse, ProviderError, providerApiError } from '../provider-error'
 import { createRequestNegotiator, type OptionalRequestFeature } from '../request-negotiator'
 import { parseEvent } from '../streaming/event-parse'
-import { createStreamSequencer } from '../streaming/sequencer'
+import { createReasoningChunkEmitter, type ReasoningChunkEmitter } from '../streaming/parts'
 import { parseSse } from '../streaming/sse'
+import { createTextChunkEmitter } from '../streaming/text-chunks'
 import { createToolCallAssembler } from '../streaming/tool-calls'
 import { getOptimisticThinkingCapabilities } from '../thinking-preferences'
 import {
@@ -272,6 +273,9 @@ function createOpenAIResponsesProvider(
       const features: OptionalRequestFeature[] =
         promptCacheKey || promptCacheRetention ? ['promptCacheKey'] : []
 
+      const includeEncryptedReasoning = !previousResponse && thinkingEffort !== 'none'
+      const serializedInput = toOpenAIInput(inputMessages, { includeEncryptedReasoning })
+
       // Responses uses a different stream vocabulary from Chat Completions, so
       // reasoning summaries and output text are parsed from response.* events below.
       const response = await negotiate({
@@ -279,12 +283,10 @@ function createOpenAIResponsesProvider(
         thinkingEffort,
         features,
         attempt: (variant) => {
-          const includeEncryptedReasoning =
-            !previousResponse && thinkingEffort !== 'none' && variant.includeThinking
           const body: OpenAIResponsesRequest = {
             model: configuration.modelId,
             stream: true,
-            input: toOpenAIInput(inputMessages, { includeEncryptedReasoning })
+            input: serializedInput
           }
           if (instructions) body.instructions = instructions
           if (previousResponse) body.previous_response_id = previousResponse.responseId
@@ -314,21 +316,61 @@ function createOpenAIResponsesProvider(
       await assertProviderResponse(response, signal)
       const stream = response.body!
       return (async function* (): AsyncIterable<ProviderStreamPart> {
-        const seq = createStreamSequencer(dependencies.createId)
+        const text = createTextChunkEmitter(dependencies.createId)
+        const reasoning = new Map<number | undefined, ReasoningChunkEmitter>()
         const assembler = createToolCallAssembler(
           'The OpenAI provider returned invalid tool arguments.'
         )
         const calls = new Map<number, { id?: string; name?: string; argumentsJson: string }>()
         let emittedToolCalls = false
-        let sawReasoningSummary = false
+
+        const finishAllReasoning = function* (): Generator<ProviderStreamPart> {
+          for (const emitter of reasoning.values()) {
+            yield* emitter.finish()
+          }
+          reasoning.clear()
+        }
+
+        const takeReasoningEmitter = (
+          outputIndex: number | undefined
+        ): ReasoningChunkEmitter | undefined => {
+          if (outputIndex !== undefined && reasoning.has(outputIndex)) {
+            const emitter = reasoning.get(outputIndex)
+            reasoning.delete(outputIndex)
+            return emitter
+          }
+          if (reasoning.has(undefined)) {
+            const emitter = reasoning.get(undefined)
+            reasoning.delete(undefined)
+            return emitter
+          }
+          if (outputIndex === undefined && reasoning.size === 1) {
+            const entry = reasoning.entries().next()
+            if (!entry.done) {
+              const [key, emitter] = entry.value
+              reasoning.delete(key)
+              return emitter
+            }
+          }
+          return undefined
+        }
+
         for await (const event of parseSse(stream)) {
           const data = parseEvent(OpenAIEventSchema, 'OpenAI', event.data)
           if (event.event === 'response.reasoning_summary_text.delta' && data.delta) {
-            sawReasoningSummary = true
-            yield* seq.emitReasoning(data.delta)
+            yield* text.finish()
+            let emitter = reasoning.get(data.output_index)
+            if (!emitter) {
+              yield* finishAllReasoning()
+              emitter = createReasoningChunkEmitter(dependencies.createId)
+              reasoning.set(data.output_index, emitter)
+            }
+            yield* emitter.emitDelta(data.delta)
           }
-          if (event.event === 'response.output_text.delta' && data.delta)
-            yield* seq.emitText(data.delta)
+          if (event.event === 'response.output_text.delta' && data.delta) {
+            yield* finishAllReasoning()
+            yield* text.emitDelta(data.delta)
+          }
           const outputIndex = data.output_index ?? 0
           if (event.event === 'response.output_item.added' && data.item?.type === 'function_call') {
             const call = {
@@ -346,20 +388,22 @@ function createOpenAIResponsesProvider(
               if (call.id) yield* assembler.delta(call.id, data.delta)
             }
           }
-          if (
-            event.event === 'response.output_item.done' &&
-            data.item?.type === 'reasoning' &&
-            data.item.encrypted_content
-          ) {
-            const openaiMetadata: JsonObject = {
-              reasoningEncryptedContent: data.item.encrypted_content
+          if (event.event === 'response.output_item.done' && data.item?.type === 'reasoning') {
+            let providerMetadata: ProviderMetadata | undefined
+            if (data.item.encrypted_content) {
+              const openaiMetadata: JsonObject = {
+                reasoningEncryptedContent: data.item.encrypted_content
+              }
+              if (data.item.id) openaiMetadata.itemId = data.item.id
+              if (data.item.summary) openaiMetadata.summary = data.item.summary
+              providerMetadata = { openai: openaiMetadata }
             }
-            if (data.item.id) openaiMetadata.itemId = data.item.id
-            if (data.item.summary) openaiMetadata.summary = data.item.summary
-            const providerMetadata: ProviderMetadata = { openai: openaiMetadata }
-            if (sawReasoningSummary) {
-              yield* seq.emitReasoning('', providerMetadata)
-            } else {
+            const emitter = takeReasoningEmitter(data.output_index)
+            if (emitter) {
+              yield* emitter.finish(providerMetadata)
+            } else if (providerMetadata) {
+              yield* finishAllReasoning()
+              yield* text.finish()
               const id = dependencies.createId()
               yield { type: 'reasoning-start', id, providerMetadata }
               yield { type: 'reasoning-end', id, providerMetadata }
@@ -380,7 +424,8 @@ function createOpenAIResponsesProvider(
             if (calls.size > 0) throw new ProviderError('incomplete_stream')
             if (data.response?.usage?.output_tokens !== undefined)
               onPerformanceMetrics?.({ outputTokens: data.response.usage.output_tokens })
-            yield* seq.finish()
+            yield* finishAllReasoning()
+            yield* text.finish()
             const finish = providerFinish({ reason: emittedToolCalls ? 'tool-calls' : 'stop' })
             if (data.response?.id)
               finish.continuation = { provider: 'openai-responses', responseId: data.response.id }
@@ -392,7 +437,8 @@ function createOpenAIResponsesProvider(
           if (event.event === 'response.incomplete') {
             // Native output limits permit continuation, but pending arguments
             // have no executable completion boundary and must remain deltas.
-            yield* seq.finish()
+            yield* finishAllReasoning()
+            yield* text.finish()
             const reason = data.response?.incomplete_details?.reason
             const finish = providerFinish({
               reason: reason === 'max_output_tokens' ? 'length' : 'unknown'

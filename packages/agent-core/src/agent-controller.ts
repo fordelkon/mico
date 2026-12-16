@@ -102,6 +102,7 @@ class AgentController {
   #messages: ChatProviderMessage[]
   #isRunning = false
   readonly #steeringQueue: string[] = []
+  #steeringGeneration = 0
   readonly #followUpQueue: string[] = []
   #totalUsage: AggregatedUsage = emptyAggregatedUsage()
   #error: Error | null = null
@@ -156,10 +157,11 @@ class AgentController {
       throw new Error('Cannot continue when the last message is a system message.')
     }
     if (lastMessage.role === 'assistant') {
-      const queued =
-        this.#steeringQueue.length > 0
-          ? takeQueuedItems(this.#steeringQueue, this.#steeringMode)
-          : takeQueuedItems(this.#followUpQueue, this.#followUpMode)
+      const drainedSteering = this.#steeringQueue.length > 0
+      const queued = drainedSteering
+        ? takeQueuedItems(this.#steeringQueue, this.#steeringMode)
+        : takeQueuedItems(this.#followUpQueue, this.#followUpMode)
+      if (drainedSteering) this.#steeringGeneration += 1
       if (queued.length === 0) {
         throw new Error(
           'Cannot continue from an assistant message without queued steering or follow-up messages.'
@@ -184,6 +186,7 @@ class AgentController {
 
   clearQueues(): void {
     this.#steeringQueue.length = 0
+    this.#steeringGeneration += 1
     this.#followUpQueue.length = 0
   }
 
@@ -201,6 +204,7 @@ class AgentController {
     }
     this.#messages = messages ? [...messages] : []
     this.#steeringQueue.length = 0
+    this.#steeringGeneration += 1
     this.#followUpQueue.length = 0
     this.#error = null
     this.#totalUsage = emptyAggregatedUsage()
@@ -296,6 +300,7 @@ class AgentController {
 
     try {
       for (;;) {
+        let pendingReplacedHistory: ChatProviderMessage[] | undefined
         const loopInput: ModelLoopInput = {
           provider: this.#provider,
           messages: this.#messages,
@@ -309,27 +314,55 @@ class AgentController {
             if (this.#steeringQueue.length === 0) return undefined
             const count = this.#steeringMode === 'one-at-a-time' ? 1 : this.#steeringQueue.length
             const batch = this.#steeringQueue.slice(0, count)
+            const snapshotGeneration = this.#steeringGeneration
+            let applied = false
             return {
               texts: batch,
               apply: () => {
-                this.#steeringQueue.splice(0, count)
+                if (applied) return
+                applied = true
+                if (this.#steeringGeneration !== snapshotGeneration) return
+                let matched = 0
+                while (
+                  matched < batch.length &&
+                  matched < this.#steeringQueue.length &&
+                  this.#steeringQueue[matched] === batch[matched]
+                ) {
+                  matched += 1
+                }
+                if (matched > 0) {
+                  this.#steeringQueue.splice(0, matched)
+                }
               }
             }
           },
           onStep: (step) => {
             collectedSteps.push(step)
+            const nextMessages: ChatProviderMessage[] = [...this.#messages, step.assistant]
+            if (step.toolResults.length > 0) {
+              nextMessages.push({ role: 'tool', parts: step.toolResults })
+            }
+            if (step.continuationPrompt) {
+              nextMessages.push(createUserMessage(step.continuationPrompt))
+            }
+            this.#messages = nextMessages
           },
           onEvent: (event) => {
             if (event.type === 'steering_applied') {
-              this.#messages = [...this.#messages, ...event.texts.map(createUserMessage)]
+              if (pendingReplacedHistory !== undefined) {
+                this.#messages = pendingReplacedHistory
+                pendingReplacedHistory = undefined
+              } else {
+                this.#messages = [...this.#messages, ...event.texts.map(createUserMessage)]
+              }
+            } else if (event.type === 'step_start') {
+              if (pendingReplacedHistory !== undefined) {
+                this.#messages = pendingReplacedHistory
+                pendingReplacedHistory = undefined
+              }
             } else if (event.type === 'step_end') {
               runUsage = addProviderUsage(runUsage, event.usage)
               this.#totalUsage = addProviderUsage(this.#totalUsage, event.usage)
-              const nextMessages: ChatProviderMessage[] = [...this.#messages, event.step.assistant]
-              if (event.step.toolResults.length > 0) {
-                nextMessages.push({ role: 'tool', parts: event.step.toolResults })
-              }
-              this.#messages = nextMessages
             } else if (event.type === 'agent_end') {
               this.#messages = [...event.messages]
             }
@@ -346,7 +379,7 @@ class AgentController {
           loopInput.prepareNextStep = async (context) => {
             const replaced = await prepareNextStep(context)
             if (replaced) {
-              this.#messages = [...replaced]
+              pendingReplacedHistory = [...replaced]
             }
             return replaced
           }

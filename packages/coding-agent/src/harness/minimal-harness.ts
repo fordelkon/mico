@@ -208,6 +208,7 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
 
   let running = false
   const steeringQueue: string[] = []
+  let steeringGeneration = 0
   const followUpQueue: string[] = []
   let totalUsage: AggregatedUsage = emptyAggregatedUsage()
   let abortController: AbortController | null = null
@@ -397,15 +398,37 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
               if (steeringQueue.length === 0) return undefined
               const count = steeringMode === 'one-at-a-time' ? 1 : steeringQueue.length
               const batch = steeringQueue.slice(0, count)
+              const snapshotGeneration = steeringGeneration
+              let applied = false
               return {
                 texts: batch,
                 apply: () => {
-                  steeringQueue.splice(0, count)
+                  if (applied) return
+                  applied = true
+                  if (steeringGeneration !== snapshotGeneration) return
+                  let matched = 0
+                  while (
+                    matched < batch.length &&
+                    matched < steeringQueue.length &&
+                    steeringQueue[matched] === batch[matched]
+                  ) {
+                    matched += 1
+                  }
+                  if (matched > 0) {
+                    steeringQueue.splice(0, matched)
+                  }
                 }
               }
             },
             onStep: (step) => {
               collectedSteps.push(step)
+              persistMessage(step.assistant)
+              if (step.toolResults.length > 0) {
+                persistMessage({ role: 'tool', parts: step.toolResults })
+              }
+              if (step.continuationPrompt) {
+                persistMessage(createUserMessage(step.continuationPrompt))
+              }
             },
             onToolResult: (trace) => {
               collectedTraces.push(trace)
@@ -421,10 +444,6 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
               } else if (event.type === 'step_end') {
                 runUsage = addProviderUsage(runUsage, event.usage)
                 totalUsage = addProviderUsage(totalUsage, event.usage)
-                persistMessage(event.step.assistant)
-                if (event.step.toolResults.length > 0) {
-                  persistMessage({ role: 'tool', parts: event.step.toolResults })
-                }
               }
               recordEvent(event)
             }
@@ -433,8 +452,8 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
           if (options.maxAttempts !== undefined) loopInput.maxAttempts = options.maxAttempts
           if (options.retryDelayMs !== undefined) loopInput.retryDelayMs = options.retryDelayMs
 
-          if (config.onPrepareNextStep || hasExtensions) {
-            loopInput.prepareNextStep = async ({ step, history, lastStep }) => {
+          if (config.onPrepareNextStep || hasExtensions || config.flushStore) {
+            loopInput.prepareNextStep = async ({ step, history, lastStep, toolsAllowed }) => {
               if (config.flushStore) await config.flushStore()
               let nextHistory = history
               let replaced: ChatProviderMessage[] | undefined
@@ -451,7 +470,7 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
                   replaced = candidate
                 }
               }
-              await prepareExtensionStep(step, nextHistory, true)
+              await prepareExtensionStep(step, nextHistory, toolsAllowed)
               return replaced
             }
           }
@@ -537,6 +556,7 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
     },
 
     reset(): void {
+      config.assertNotDisposed?.()
       if (running) {
         throw new Error('Cannot reset while the harness is running.')
       }
@@ -547,6 +567,7 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
       }
       sessionId = options.sessionId ?? tree.header.id
       steeringQueue.length = 0
+      steeringGeneration += 1
       followUpQueue.length = 0
       totalUsage = emptyAggregatedUsage()
       if (enableObservations) {

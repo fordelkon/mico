@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { defineAgentTool, type RegisteredAgentTool, registerTool } from '../tools/contract'
-import { runPostToolUse, runPreToolUse, type ToolHooks } from '../tools/hooks'
 import { createExtensionRunner, ExtensionRunner } from './runner'
 import { defineExtension, type ExtensionAPI, type ExtensionErrorEvent } from './types'
 
@@ -591,93 +590,5 @@ describe('ExtensionRunner', () => {
 
     expect(observed).toEqual(['before:s1:fix bug', 'after:3:false', 'compact:2:1'])
     expect(onError).toHaveBeenCalledTimes(3)
-  })
-
-  it('user bridges extension hooks to ToolHooks when composing with base hooks, then pre and post hooks interoperate', async () => {
-    const trace: string[] = []
-    const baseHooks: ToolHooks = {
-      preToolUse: [
-        async () => {
-          trace.push('base-pre')
-          return { behavior: 'continue' }
-        }
-      ],
-      postToolUse: [
-        async () => {
-          trace.push('base-post')
-        }
-      ],
-      postToolUseFailure: [
-        async () => {
-          trace.push('base-failure')
-        }
-      ]
-    }
-
-    const askExt = defineExtension({
-      name: 'ask-ext',
-      setup(api) {
-        api.onToolCall((event) => {
-          trace.push(`ext-pre:${event.toolName}`)
-          if (event.toolName === 'Bash') return { action: 'block', reason: 'Shell disabled' }
-          return { action: 'ask', reason: 'Confirm write' }
-        })
-        api.onToolResult((event) => {
-          trace.push(`ext-post:${event.toolName}:${event.isError}`)
-        })
-      }
-    })
-
-    const runner = await createExtensionRunner([askExt])
-    const bridged = runner.toToolHooks(baseHooks)
-    const signal = new AbortController().signal
-
-    const askReason = await runPreToolUse(bridged, {
-      toolCallId: 'c1',
-      toolName: 'Write',
-      input: { file_path: 'a.ts', content: 'hi' },
-      cwd: '/repo',
-      signal
-    })
-    await runPostToolUse(bridged, {
-      toolCallId: 'c1',
-      toolName: 'Write',
-      input: { file_path: 'a.ts', content: 'hi' },
-      output: 'Created a.ts.',
-      isError: false,
-      cwd: '/repo',
-      signal
-    })
-    await runPostToolUse(bridged, {
-      toolCallId: 'c2',
-      toolName: 'Bash',
-      input: { command: 'false' },
-      output: 'Command exited with code 1',
-      isError: true,
-      cwd: '/repo',
-      signal
-    })
-
-    await expect(
-      runPreToolUse(bridged, {
-        toolCallId: 'c3',
-        toolName: 'Bash',
-        input: { command: 'rm -rf /' },
-        cwd: '/repo',
-        signal
-      })
-    ).rejects.toThrowError(/Tool blocked by hook\. Shell disabled/)
-
-    expect(askReason).toBe('Confirm write')
-    expect(trace).toEqual([
-      'base-pre',
-      'ext-pre:Write',
-      'base-post',
-      'ext-post:Write:false',
-      'base-failure',
-      'ext-post:Bash:true',
-      'base-pre',
-      'ext-pre:Bash'
-    ])
   })
 })

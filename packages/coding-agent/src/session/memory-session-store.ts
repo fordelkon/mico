@@ -24,10 +24,7 @@ import {
   type TurnSteerRequest,
   TurnSteerRequestSchema
 } from '../contracts'
-import {
-  toProviderCheckpointContext,
-  toProviderReplayContext
-} from '../conversation/provider-messages'
+import { toProviderReplayContext } from '../conversation/provider-messages'
 import type {
   CompactionNoticeReason,
   PendingTurnContext,
@@ -128,9 +125,10 @@ interface CompactionBoundary {
   runId: string
 }
 
-type TaskProgressTimelineRecord =
-  | { sequence: number; kind: 'progress'; progress: TaskProgress }
-  | { sequence: number; kind: 'steering_applied' }
+interface ProjectedRunMessage {
+  message: ChatProviderMessage
+  isSteeringApplied?: boolean
+}
 
 interface SessionRecord {
   summary: SessionSummary
@@ -145,7 +143,7 @@ interface SessionRecord {
   orderedRunIds: string[]
   steeringReceipts: SteeringReceipt[]
   steeringById: Map<string, SteeringReceipt>
-  taskProgressRecords: TaskProgressTimelineRecord[]
+  steeringAppliedEntryIds: Set<string>
   compactionBoundaries: CompactionBoundary[]
   checkpointCoverageByEntryId: Map<string, number>
   compactionNotices: CompactionNoticeRecord[]
@@ -178,21 +176,39 @@ function toolKey(index: number, toolCallId: string): string {
   return `${index}:${toolCallId}`
 }
 
+function extractLatestTaskProgress(message: ChatProviderMessage): TaskProgress | null {
+  if (message.role !== 'tool') return null
+  for (let index = message.parts.length - 1; index >= 0; index -= 1) {
+    const part = message.parts[index]
+    if (part.toolName !== RECORD_TASK_PROGRESS || part.isError) continue
+    try {
+      const parsed = TaskProgressSchema.safeParse(JSON.parse(part.output))
+      if (parsed.success) return parsed.data
+    } catch {
+      // Malformed tool output does not update saved task progress.
+    }
+  }
+  return null
+}
+
 function projectRunMessages(
   run: RunRecord,
   fallbackDisplayAssistant?: ChatMessage
-): ChatProviderMessage[] {
-  const messages: ChatProviderMessage[] = []
+): ProjectedRunMessage[] {
+  const messages: ProjectedRunMessage[] = []
   const hasModelSteps = run.timeline.some((event) => event.kind === 'model_step')
 
   if (hasModelSteps) {
     for (const event of run.timeline) {
       if (event.kind === 'steering_applied') {
-        messages.push({ role: 'user', parts: [{ type: 'text', text: event.text }] })
+        messages.push({
+          message: { role: 'user', parts: [{ type: 'text', text: event.text }] },
+          isSteeringApplied: true
+        })
         continue
       }
       const { index, assistant } = event
-      messages.push(structuredClone(assistant))
+      messages.push({ message: structuredClone(assistant) })
 
       const toolResults: ChatProviderToolResultPart[] = []
       const agentStep = run.agentSteps.get(index)
@@ -233,12 +249,14 @@ function projectRunMessages(
       }
 
       if (toolResults.length > 0) {
-        messages.push({ role: 'tool', parts: toolResults })
+        messages.push({ message: { role: 'tool', parts: toolResults } })
       }
       if (agentStep?.continuationPrompt) {
         messages.push({
-          role: 'user',
-          parts: [{ type: 'text', text: agentStep.continuationPrompt }]
+          message: {
+            role: 'user',
+            parts: [{ type: 'text', text: agentStep.continuationPrompt }]
+          }
         })
       }
     }
@@ -248,14 +266,16 @@ function projectRunMessages(
   if (run.agentSteps.size > 0) {
     const sorted = [...run.agentSteps.values()].sort((a, b) => a.index - b.index)
     for (const step of sorted) {
-      messages.push(structuredClone(step.assistant))
+      messages.push({ message: structuredClone(step.assistant) })
       if (step.toolResults.length > 0) {
-        messages.push({ role: 'tool', parts: structuredClone(step.toolResults) })
+        messages.push({ message: { role: 'tool', parts: structuredClone(step.toolResults) } })
       }
       if (step.continuationPrompt) {
         messages.push({
-          role: 'user',
-          parts: [{ type: 'text', text: step.continuationPrompt }]
+          message: {
+            role: 'user',
+            parts: [{ type: 'text', text: step.continuationPrompt }]
+          }
         })
       }
     }
@@ -263,7 +283,7 @@ function projectRunMessages(
   }
 
   if (fallbackDisplayAssistant) {
-    messages.push(toProviderReplayContext(fallbackDisplayAssistant))
+    messages.push({ message: toProviderReplayContext(fallbackDisplayAssistant) })
   }
   return messages
 }
@@ -335,7 +355,7 @@ class InMemorySessionStore implements SessionStore {
       orderedRunIds: [],
       steeringReceipts: [],
       steeringById: new Map(),
-      taskProgressRecords: [],
+      steeringAppliedEntryIds: new Set(),
       compactionBoundaries: [],
       checkpointCoverageByEntryId: new Map(),
       compactionNotices: []
@@ -387,7 +407,14 @@ class InMemorySessionStore implements SessionStore {
 
   readTaskProgress(sessionId: string): TaskProgress | null {
     const session = this.requireSession(sessionId)
-    return this.readTaskProgressAt(session)
+    if (session.activeRunId !== null) {
+      const activeRun = this.requireRun(session, session.activeRunId)
+      const activeTurn = this.requireTurn(session, activeRun.turnId)
+      const inFlightProgress = this.readTaskProgressFromRuns(session, activeTurn.runIds)
+      if (inFlightProgress !== null) return inFlightProgress
+      return this.readTaskProgressFromBranch(session.tree.getBranch(activeTurn.baseLeafId))
+    }
+    return this.readTaskProgressFromBranch(session.tree.getBranch())
   }
 
   previewTurn(sessionId: string, requestId: string, userMessage: ChatMessage): PendingTurnContext {
@@ -443,7 +470,7 @@ class InMemorySessionStore implements SessionStore {
     const projectId = session.summary.projectId ?? null
     const checkpointTaskProgress =
       cwd !== null && turn.pinnedCheckpointCoverage > 0
-        ? this.readTaskProgressAt(session, turn.pinnedCheckpointCoverage)
+        ? this.readCheckpointTaskProgress(session, turn, run)
         : null
 
     return {
@@ -461,8 +488,7 @@ class InMemorySessionStore implements SessionStore {
       },
       recordModelStep: (step) => this.recordModelStep(run, step),
       recordToolExecutionStarted: (execution) => this.recordToolExecutionStarted(run, execution),
-      recordToolExecutionSettled: (execution) =>
-        this.recordToolExecutionSettled(session, run, execution),
+      recordToolExecutionSettled: (execution) => this.recordToolExecutionSettled(run, execution),
       recordContext: (messages) => this.recordTurnContext(turn, run, messages),
       recordStep: (step) => this.recordAgentStep(run, step),
       complete: (assistant) => this.completeRun(session, turn, run, assistant),
@@ -557,7 +583,6 @@ class InMemorySessionStore implements SessionStore {
 
       const messages = this.buildMessagesThroughBoundary(
         session,
-        branch,
         branchIndexById,
         latestCompaction,
         boundary.leafId
@@ -607,7 +632,6 @@ class InMemorySessionStore implements SessionStore {
     const latestCompaction = this.findLatestCompactionInPath(branch)
     const messages = this.buildMessagesThroughBoundary(
       session,
-      branch,
       branchIndexById,
       latestCompaction,
       boundary.leafId
@@ -694,6 +718,9 @@ class InMemorySessionStore implements SessionStore {
       ) {
         throw new Error('Request ID was already used with different turn input.')
       }
+      if (existingRun.status !== 'running' || session.activeRunId !== existingRun.id) {
+        throw new Error(`Request ID was already used by a ${existingRun.status} run.`)
+      }
       return existingRun
     }
 
@@ -760,6 +787,9 @@ class InMemorySessionStore implements SessionStore {
       }
       if (retryRunId !== undefined && existingRun.retryRunId !== retryRunId) {
         throw new Error('Request ID was already used with a different retry source.')
+      }
+      if (existingRun.status !== 'running' || session.activeRunId !== existingRun.id) {
+        throw new Error(`Request ID was already used by a ${existingRun.status} run.`)
       }
       return existingRun
     }
@@ -854,7 +884,9 @@ class InMemorySessionStore implements SessionStore {
     for (const priorRunId of turn.runIds) {
       if (priorRunId === run.id) break
       const priorRun = this.requireRun(session, priorRunId)
-      messages.push(...projectRunMessages(priorRun))
+      for (const projected of projectRunMessages(priorRun)) {
+        messages.push(projected.message)
+      }
     }
 
     return { messages, turnContextEnd }
@@ -924,10 +956,6 @@ class InMemorySessionStore implements SessionStore {
       pendingCursor += 1
       receipt.status = 'applied'
       run.timeline.push({ kind: 'steering_applied', id: receipt.id, text: receipt.text })
-      session.taskProgressRecords.push({
-        sequence: ++session.nextSequence,
-        kind: 'steering_applied'
-      })
     }
   }
 
@@ -987,11 +1015,7 @@ class InMemorySessionStore implements SessionStore {
     run.startedTools.set(key, structuredClone(execution))
   }
 
-  private recordToolExecutionSettled(
-    session: SessionRecord,
-    run: RunRecord,
-    execution: ToolExecutionSettled
-  ): void {
+  private recordToolExecutionSettled(run: RunRecord, execution: ToolExecutionSettled): void {
     if (run.status !== 'running') {
       throw new Error('Tool journal cannot be written after the run ended.')
     }
@@ -1016,21 +1040,6 @@ class InMemorySessionStore implements SessionStore {
       return
     }
     run.settledTools.set(key, structuredClone(execution))
-
-    if (result.toolName === RECORD_TASK_PROGRESS && !result.isError) {
-      try {
-        const parsed = TaskProgressSchema.safeParse(JSON.parse(result.output))
-        if (parsed.success) {
-          session.taskProgressRecords.push({
-            sequence: ++session.nextSequence,
-            kind: 'progress',
-            progress: parsed.data
-          })
-        }
-      } catch {
-        // Malformed tool output does not update saved task progress.
-      }
-    }
   }
 
   private recordAgentStep(run: RunRecord, step: AgentStep): void {
@@ -1130,6 +1139,10 @@ class InMemorySessionStore implements SessionStore {
     completingRun: RunRecord,
     displayAssistant?: ChatMessage
   ): void {
+    if (session.tree.leafId !== turn.baseLeafId) {
+      session.tree.branch(turn.baseLeafId)
+    }
+
     session.tree.appendMessage(toProviderReplayContext(turn.userMessage), {
       displayMessage: turn.userMessage,
       requestId: completingRun.requestId
@@ -1141,7 +1154,7 @@ class InMemorySessionStore implements SessionStore {
       }
     }
 
-    const stepMessages: ChatProviderMessage[] = []
+    const stepMessages: ProjectedRunMessage[] = []
     for (const runId of turn.runIds) {
       const attemptRun = this.requireRun(session, runId)
       const isFinalAttempt = runId === completingRun.id
@@ -1152,21 +1165,24 @@ class InMemorySessionStore implements SessionStore {
 
     let lastAssistantIndex = -1
     for (let index = stepMessages.length - 1; index >= 0; index -= 1) {
-      if (stepMessages[index].role === 'assistant') {
+      if (stepMessages[index].message.role === 'assistant') {
         lastAssistantIndex = index
         break
       }
     }
 
     for (let index = 0; index < stepMessages.length; index += 1) {
-      const message = stepMessages[index]
+      const projected = stepMessages[index]
       const extra: MessageTreeEntryExtra = {
         requestId: completingRun.requestId
       }
       if (index === lastAssistantIndex && displayAssistant !== undefined) {
         extra.displayMessage = displayAssistant
       }
-      session.tree.appendMessage(message, extra)
+      const entry = session.tree.appendMessage(projected.message, extra)
+      if (projected.isSteeringApplied) {
+        session.steeringAppliedEntryIds.add(entry.id)
+      }
     }
 
     if (lastAssistantIndex === -1 && displayAssistant !== undefined) {
@@ -1186,16 +1202,72 @@ class InMemorySessionStore implements SessionStore {
     }
   }
 
-  private readTaskProgressAt(session: SessionRecord, coveredThrough?: number): TaskProgress | null {
-    for (let index = session.taskProgressRecords.length - 1; index >= 0; index -= 1) {
-      const record = session.taskProgressRecords[index]
-      if (coveredThrough === undefined) {
-        if (record.kind === 'progress') return structuredClone(record.progress)
-        continue
+  private readTaskProgressFromRuns(
+    session: SessionRecord,
+    runIds: readonly string[]
+  ): TaskProgress | null {
+    for (let runIndex = runIds.length - 1; runIndex >= 0; runIndex -= 1) {
+      const run = this.requireRun(session, runIds[runIndex])
+      const projected = projectRunMessages(run)
+      for (let msgIndex = projected.length - 1; msgIndex >= 0; msgIndex -= 1) {
+        const progress = extractLatestTaskProgress(projected[msgIndex].message)
+        if (progress !== null) return progress
       }
-      if (record.sequence > coveredThrough) return null
-      if (record.kind === 'steering_applied') return null
-      return structuredClone(record.progress)
+    }
+    return null
+  }
+
+  private readTaskProgressFromBranch(branch: readonly SessionTreeEntry[]): TaskProgress | null {
+    for (let index = branch.length - 1; index >= 0; index -= 1) {
+      const entry = branch[index]
+      if (entry.type !== 'message') continue
+      const progress = extractLatestTaskProgress(entry.message)
+      if (progress !== null) return progress
+    }
+    return null
+  }
+
+  private readCheckpointTaskProgress(
+    session: SessionRecord,
+    turn: TurnRecord,
+    run: RunRecord
+  ): TaskProgress | null {
+    if (turn.pinnedCheckpointCoverage <= 0) return null
+    const boundary = this.findBoundaryBySequence(session, turn.pinnedCheckpointCoverage)
+    if (!boundary || boundary.leafId === null) return null
+
+    // Any handoff or applied steering recorded in an earlier attempt of this turn supersedes
+    // the handoff covered by the pinned checkpoint.
+    for (const priorRunId of turn.runIds) {
+      if (priorRunId === run.id) break
+      const priorRun = this.requireRun(session, priorRunId)
+      for (const projected of projectRunMessages(priorRun)) {
+        if (projected.isSteeringApplied || extractLatestTaskProgress(projected.message) !== null) {
+          return null
+        }
+      }
+    }
+
+    const branch = session.tree.getBranch(turn.baseLeafId)
+    let boundaryIndex = -1
+    for (let index = branch.length - 1; index >= 0; index -= 1) {
+      if (branch[index].id === boundary.leafId) {
+        boundaryIndex = index
+        break
+      }
+    }
+    if (boundaryIndex === -1) return null
+
+    for (let index = branch.length - 1; index >= 0; index -= 1) {
+      const entry = branch[index]
+      if (session.steeringAppliedEntryIds.has(entry.id)) {
+        return null
+      }
+      if (entry.type !== 'message') continue
+      const progress = extractLatestTaskProgress(entry.message)
+      if (progress !== null) {
+        return index <= boundaryIndex ? progress : null
+      }
     }
     return null
   }
@@ -1229,7 +1301,6 @@ class InMemorySessionStore implements SessionStore {
 
   private buildMessagesThroughBoundary(
     session: SessionRecord,
-    branch: readonly SessionTreeEntry[],
     branchIndexById: ReadonlyMap<string, number>,
     latestCompaction: { entry: CompactionTreeEntry; index: number } | null,
     boundaryLeafId: string
@@ -1241,41 +1312,19 @@ class InMemorySessionStore implements SessionStore {
       return session.tree.buildReplayMessages(boundaryLeafId)
     }
 
-    // When a prior compaction retained a suffix that contains this boundary,
-    // project from that compaction forward through boundaryLeafId without resurrecting earlier turns.
-    const contextEdits = new Map<string, ChatProviderMessage | null>()
-    for (let index = 0; index < branch.length; index += 1) {
-      const entry = branch[index]
-      if (entry.type === 'context_edit') {
-        contextEdits.set(entry.targetId, entry.replacement)
+    // When a prior compaction retained a suffix containing this boundary, slice the canonical
+    // replay bindings through boundaryLeafId without resurrecting earlier turns or duplicating
+    // SessionTree projection rules.
+    const bindings = session.tree.buildReplayBindings()
+    const messages: ChatProviderMessage[] = []
+    for (const binding of bindings) {
+      if (binding.entryId === latestCompaction.entry.id) {
+        messages.push(binding.message)
+        continue
       }
-    }
-
-    const messages: ChatProviderMessage[] = [
-      toProviderCheckpointContext(latestCompaction.entry.summary)
-    ]
-    const firstKeptId = latestCompaction.entry.firstKeptEntryId
-    if (firstKeptId === null) return messages
-
-    const keptStart = branchIndexById.get(firstKeptId)
-    if (keptStart === undefined || keptStart > boundaryIndex) return messages
-
-    for (let index = keptStart; index <= boundaryIndex; index += 1) {
-      const entry = branch[index]
-      if (entry.type === 'message') {
-        if (contextEdits.has(entry.id)) {
-          const replacement = contextEdits.get(entry.id)
-          if (replacement !== null && replacement !== undefined) {
-            messages.push(structuredClone(replacement))
-          }
-          continue
-        }
-        messages.push(structuredClone(entry.message))
-      } else if (entry.type === 'branch_summary') {
-        messages.push({
-          role: 'user',
-          parts: [{ type: 'text', text: `[Branch summary]\n${entry.summary}` }]
-        })
+      const entryIndex = branchIndexById.get(binding.entryId)
+      if (entryIndex !== undefined && entryIndex <= boundaryIndex) {
+        messages.push(binding.message)
       }
     }
     return messages

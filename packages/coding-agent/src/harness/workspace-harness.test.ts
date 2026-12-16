@@ -1,5 +1,11 @@
-import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import {
+  createFauxChatProvider,
+  fauxResponse,
+  fauxText,
+  fauxThinking,
+  fauxToolCall
+} from '@mico/ai-providers'
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
@@ -500,5 +506,140 @@ describe('createWorkspaceHarness', () => {
           message.parts[0].text === 'Short next question.'
       )
     ).toBe(true)
+  })
+
+  it('user compacts a session with retained OpenAI Responses tail when compact runs, then pre-checkpoint responseId is stripped', async () => {
+    const cwd = await createTemporaryWorkspace('mico-ws-responses-tail-')
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse('First turn answer to summarize.', {
+          continuation: { provider: 'openai-responses', responseId: 'resp_pre_1' }
+        }),
+        fauxResponse(
+          [
+            fauxThinking('Retained reasoning trace.', { signature: 'sig_keep_1' }),
+            fauxText('Second turn answer kept in tail.')
+          ],
+          {
+            continuation: { provider: 'openai-responses', responseId: 'resp_pre_2' }
+          }
+        ),
+        fauxResponse('Checkpoint summary for turn 1.'),
+        fauxResponse('Post-checkpoint turn 3 reply.', {
+          continuation: { provider: 'openai-responses', responseId: 'resp_post_3' }
+        })
+      ]
+    })
+
+    const harness = await createWorkspaceHarness({
+      provider,
+      cwd,
+      discoverGuidance: false,
+      discoverSkills: false
+    })
+
+    await harness.prompt('Turn one request')
+    await harness.prompt('Turn two request')
+
+    const compactResult = await harness.compact({ keepRecentTokens: 16 })
+    expect(compactResult.compacted).toBe(true)
+
+    const replayAfterCompact = harness.getMessages()
+    const retainedAssistant = replayAfterCompact.find((message) => message.role === 'assistant')
+    if (retainedAssistant?.role !== 'assistant') {
+      throw new Error('Expected retained assistant message.')
+    }
+    expect(retainedAssistant.replay).toBeUndefined()
+    expect(retainedAssistant.parts.some((part) => part.type === 'reasoning')).toBe(true)
+
+    const turn3 = await harness.prompt('Turn three request')
+    expect(turn3.text).toBe('Post-checkpoint turn 3 reply.')
+
+    const turn3Request = provider.getState().requests[3]
+    const sentAssistants = (turn3Request?.messages ?? []).filter(
+      (message) => message.role === 'assistant'
+    )
+    expect(sentAssistants).toHaveLength(1)
+    expect(sentAssistants[0]?.role === 'assistant' ? sentAssistants[0].replay : 'invalid').toBe(
+      undefined
+    )
+
+    const finalAssistants = harness.getMessages().filter((message) => message.role === 'assistant')
+    expect(finalAssistants).toHaveLength(2)
+    expect(finalAssistants[0]?.role === 'assistant' ? finalAssistants[0].replay : 'invalid').toBe(
+      undefined
+    )
+    expect(
+      finalAssistants[1]?.role === 'assistant' ? finalAssistants[1].replay : undefined
+    ).toEqual({ provider: 'openai-responses', responseId: 'resp_post_3' })
+
+    await harness.dispose()
+  })
+
+  it('user hits read-only session file during a tool step when JSONL persistence fails, then error surfaces without unhandled rejection', async () => {
+    const cwd = await createTemporaryWorkspace('mico-ws-readonly-jsonl-')
+    const sessionFile = join(cwd, 'session.jsonl')
+    await writeFile(join(cwd, 'file.txt'), 'content', 'utf8')
+
+    const unhandled: string[] = []
+    const onUnhandledRejection: NodeJS.UnhandledRejectionListener = (reason) => {
+      unhandled.push(reason instanceof Error ? reason.message : String(reason))
+    }
+    process.on('unhandledRejection', onUnhandledRejection)
+
+    const lockTool = registerTool(
+      defineAgentTool({
+        name: 'LockSessionFile',
+        description: 'Makes the session JSONL file read-only.',
+        inputSchema: z.strictObject({}),
+        isConcurrencySafe: () => false,
+        operation: () => ({ kind: 'read-only' }),
+        execute: async () => {
+          await chmod(sessionFile, 0o444)
+          return { output: 'locked' }
+        }
+      })
+    )
+
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('LockSessionFile', {}, 'call-lock')]),
+        fauxResponse('Should not run after persistence error.')
+      ]
+    })
+
+    const harness = await createWorkspaceHarness({
+      provider,
+      cwd,
+      sessionFile,
+      discoverGuidance: false,
+      discoverSkills: false,
+      customTools: [lockTool]
+    })
+
+    try {
+      await expect(harness.prompt('Run lock tool')).rejects.toThrow(/EACCES|permission denied/i)
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(unhandled).toEqual([])
+      expect(provider.getState().callCount).toBe(1)
+    } finally {
+      process.off('unhandledRejection', onUnhandledRejection)
+      await chmod(sessionFile, 0o644).catch(() => {})
+      await harness.dispose()
+    }
+  })
+
+  it('user resets a disposed workspace harness when calling reset, then an error is thrown', async () => {
+    const cwd = await createTemporaryWorkspace('mico-ws-reset-disposed-')
+    const provider = createFauxChatProvider({ responses: [] })
+    const harness = await createWorkspaceHarness({
+      provider,
+      cwd,
+      discoverGuidance: false,
+      discoverSkills: false
+    })
+
+    await harness.dispose()
+    expect(() => harness.reset()).toThrow(/disposed/i)
   })
 })

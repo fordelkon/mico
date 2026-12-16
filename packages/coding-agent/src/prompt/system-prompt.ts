@@ -39,7 +39,7 @@ const KNOWN_TOOL_SNIPPETS: ReadonlyMap<string, string> = new Map([
 
 const MCP_TOOL_NAMES = new Set(['SearchMcpTools', 'CallMcpTool'])
 const SKILL_TOOL_NAMES = new Set(['LoadSkill', 'SearchSkills', 'ReadSkillResource'])
-const MEMORY_TOOL_NAMES = new Set(['SearchMemory', 'SaveMemory', 'ForgetMemory'])
+const MEMORY_TOOL_NAMES = new Set(['SearchMemory', 'RememberMemory', 'ForgetMemory'])
 
 const CORE_MINIMAL_GUIDELINES: readonly string[] = [
   'Inspect targets before modifying them and verify outcomes with tests, lint, or diff after changes.',

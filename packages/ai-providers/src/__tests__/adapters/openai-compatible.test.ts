@@ -236,6 +236,45 @@ describe('OpenAI-compatible provider', () => {
     })
   })
 
+  it('user gets a rejected stream when DONE ends pending calls without length, then the stream fails', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(
+        new Response(
+          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read","arguments":"{\\"path\\":"}}]}}]}\n\ndata: [DONE]\n\n'
+        )
+      )
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+
+    await expect(collect(await provider.stream(streamInput('Read.')))).rejects.toMatchObject({
+      kind: 'incomplete_stream'
+    })
+  })
+
+  it('user sees a length finish when tokens run out mid-tool-call, then partial calls are not executed', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(
+        new Response(
+          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"write","arguments":"{\\"path\\":\\"a.ts\\""}}]}}]}\n\ndata: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":",\\"content\\":\\"cut"}}]},"finish_reason":"length"}]}\n\ndata: {"choices":[],"usage":{"prompt_tokens":40,"completion_tokens":12,"total_tokens":52}}\n\ndata: [DONE]\n\n'
+        )
+      )
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+
+    const parts = await collectProtocol(await provider.stream(streamInput('Write a file.')))
+
+    expect(parts).toEqual([
+      { type: 'tool-input-start', toolCallId: 'call_1', toolName: 'write' },
+      { type: 'tool-input-delta', toolCallId: 'call_1', inputTextDelta: '{"path":"a.ts"' },
+      { type: 'tool-input-delta', toolCallId: 'call_1', inputTextDelta: ',"content":"cut' },
+      {
+        type: 'provider-finish',
+        reason: 'length',
+        usage: { inputTokens: 40, outputTokens: 12, totalTokens: 52 }
+      }
+    ])
+  })
+
   it('user sees Chat Completions appended when the root is versioned, then it stays', async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()

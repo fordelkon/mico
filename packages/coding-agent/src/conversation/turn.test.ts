@@ -66,7 +66,10 @@ function collectEvents() {
 
 function createExecutor(
   provider: ChatProvider,
-  options: Pick<TurnExecutorOptions, 'maxAttempts' | 'retryDelayMs'> = {}
+  options: Pick<
+    TurnExecutorOptions,
+    'maxAttempts' | 'retryDelayMs' | 'extensions' | 'extensionHookTimeoutMs'
+  > = {}
 ) {
   // Host callbacks acknowledge execution facts; no transcript or SQL semantics are
   // simulated here. Desktop integration tests own persistence and recovery.
@@ -517,5 +520,309 @@ describe('TurnExecutor event delivery', () => {
       'afterTurn:2:false'
     ])
     expect(store.getDisplayMessages(session.id)).toHaveLength(2)
+  })
+
+  it('user drops earlier messages in onTransformContext when project guidance exists, then guidance stays before tool exchanges', async () => {
+    const cwd = await createTemporaryWorkspace('mico-turn-boundary-')
+    await writeFile(join(cwd, 'AGENTS.md'), 'PROJECT_GUIDANCE_MARKER', 'utf8')
+    await writeFile(join(cwd, 'note.txt'), 'hello workspace', 'utf8')
+    const store = new InMemorySessionStore()
+    const session = store.createSession({ cwd, title: 'Boundary Test' })
+
+    let turnNumber = 0
+    const extension = defineExtension({
+      name: 'trim-history',
+      setup(api) {
+        api.onBeforeTurn(() => {
+          turnNumber += 1
+        })
+        api.onTransformContext(({ messages }) => {
+          if (turnNumber === 2 && messages.length >= 5) {
+            return messages.slice(2)
+          }
+          return undefined
+        })
+      }
+    })
+
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse('Turn 1 reply.'),
+        fauxResponse([fauxToolCall('Read', { file_path: 'note.txt' }, 'call-read')]),
+        fauxResponse('Turn 2 complete.')
+      ]
+    })
+    const configuration = {
+      provider: 'ollama' as const,
+      baseUrl: 'http://localhost:11434',
+      modelId: 'qwen3'
+    }
+    const models: SessionModels = {
+      resolveForSession: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
+      resolveForProfile: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
+      getCapabilities: provider.getModelCapabilities,
+      getChatConfigurationForModelEntry: () => configuration,
+      toProfile: (_cfg, _entryId, thinkingEffort) => ({ ...profile, thinkingEffort })
+    }
+    const agent = new CodingAgent({
+      runtime: store,
+      models,
+      requestApproval: async () => true,
+      toolProfile: 'minimal',
+      extensions: [extension]
+    })
+    agents.push(agent)
+
+    const turn1 = collectEvents()
+    agent.startTurn(
+      {
+        ownerId: 'window-1',
+        request: {
+          sessionId: session.id,
+          requestId: 'req-b-1',
+          userMessage: { role: 'user', parts: [{ type: 'text', text: 'First turn' }] }
+        }
+      },
+      turn1.emit
+    )
+    await turn1.terminal
+
+    const turn2 = collectEvents()
+    agent.startTurn(
+      {
+        ownerId: 'window-1',
+        request: {
+          sessionId: session.id,
+          requestId: 'req-b-2',
+          userMessage: { role: 'user', parts: [{ type: 'text', text: 'Second turn' }] }
+        }
+      },
+      turn2.emit
+    )
+    await turn2.terminal
+
+    expect(turn2.events.at(-1)).toEqual({ type: 'finish', requestId: 'req-b-2' })
+    const step2Request = provider.getState().requests[2]
+    const step2Messages = step2Request?.messages ?? []
+    const guidanceIndex = step2Messages.findIndex(
+      (message) =>
+        message.role === 'user' &&
+        message.parts.some(
+          (part) => part.type === 'text' && part.text.includes('PROJECT_GUIDANCE_MARKER')
+        )
+    )
+    const toolCallIndex = step2Messages.findIndex(
+      (message) =>
+        message.role === 'assistant' &&
+        message.parts.some((part) => part.type === 'tool-call' && part.toolCallId === 'call-read')
+    )
+    const toolResultIndex = step2Messages.findIndex((message) => message.role === 'tool')
+
+    expect(guidanceIndex).toBeGreaterThan(-1)
+    expect(toolCallIndex).toBeGreaterThan(-1)
+    expect(toolResultIndex).toBeGreaterThan(toolCallIndex)
+    expect(guidanceIndex).toBeLessThan(toolCallIndex)
+  })
+
+  it('user aborts turn setup when extensions are installed, then onAfterTurn does not fire without onBeforeTurn', async () => {
+    const started = Promise.withResolvers<void>()
+    const pending = Promise.withResolvers<null>()
+    const hookEvents: string[] = []
+    const extension = defineExtension({
+      name: 'lifecycle-guard',
+      setup(api) {
+        api.onBeforeTurn(() => {
+          hookEvents.push('beforeTurn')
+        })
+        api.onAfterTurn(() => {
+          hookEvents.push('afterTurn')
+        })
+      }
+    })
+    const service = createExecutor(
+      {
+        stream: vi.fn<ChatProvider['stream']>(async () => streamFrom([textChunk])),
+        getModelCapabilities: () => {
+          started.resolve()
+          return pending.promise
+        }
+      },
+      { extensions: [extension] }
+    )
+
+    const recorded = collectEvents()
+    service.startTurn({ ownerId: 'window-1', request }, recorded.emit)
+    await started.promise
+    try {
+      await service.abortTurn({ ownerId: 'window-1', requestId: request.requestId })
+    } finally {
+      pending.resolve(null)
+    }
+
+    expect(hookEvents).toEqual([])
+    expect(recorded.events).toEqual([{ type: 'cancelled', requestId: request.requestId }])
+  })
+
+  it('user runs multiple turns on one CodingAgent when an extension holds state, then setup runs once and state persists', async () => {
+    const cwd = await createTemporaryWorkspace('mico-turn-cached-ext-')
+    const store = new InMemorySessionStore()
+    const session = store.createSession({ cwd, title: 'Cached Extension Test' })
+
+    let setupCount = 0
+    const seenTurnCounts: number[] = []
+    const extension = defineExtension({
+      name: 'stateful-ext',
+      setup(api) {
+        setupCount += 1
+        let turnCounter = 0
+        api.onBeforeTurn(() => {
+          turnCounter += 1
+        })
+        api.onAfterTurn(() => {
+          seenTurnCounts.push(turnCounter)
+        })
+      }
+    })
+
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse('Reply 1.'), fauxResponse('Reply 2.')]
+    })
+    const configuration = {
+      provider: 'ollama' as const,
+      baseUrl: 'http://localhost:11434',
+      modelId: 'qwen3'
+    }
+    const models: SessionModels = {
+      resolveForSession: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
+      resolveForProfile: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
+      getCapabilities: provider.getModelCapabilities,
+      getChatConfigurationForModelEntry: () => configuration,
+      toProfile: (_cfg, _entryId, thinkingEffort) => ({ ...profile, thinkingEffort })
+    }
+    const agent = new CodingAgent({
+      runtime: store,
+      models,
+      requestApproval: async () => true,
+      toolProfile: 'minimal',
+      extensions: [extension],
+      extensionHookTimeoutMs: 5_000
+    })
+    agents.push(agent)
+
+    const turn1 = collectEvents()
+    agent.startTurn(
+      {
+        ownerId: 'window-1',
+        request: {
+          sessionId: session.id,
+          requestId: 'req-cache-1',
+          userMessage: { role: 'user', parts: [{ type: 'text', text: 'Turn one' }] }
+        }
+      },
+      turn1.emit
+    )
+    await turn1.terminal
+
+    const turn2 = collectEvents()
+    agent.startTurn(
+      {
+        ownerId: 'window-1',
+        request: {
+          sessionId: session.id,
+          requestId: 'req-cache-2',
+          userMessage: { role: 'user', parts: [{ type: 'text', text: 'Turn two' }] }
+        }
+      },
+      turn2.emit
+    )
+    await turn2.terminal
+
+    expect(setupCount).toBe(1)
+    expect(seenTurnCounts).toEqual([1, 2])
+  })
+
+  it('user triggers repeated tool failures when extensions observe steps, then onBeforeModelStep receives toolsAllowed false', async () => {
+    const cwd = await createTemporaryWorkspace('mico-turn-tools-allowed-')
+    const store = new InMemorySessionStore()
+    const session = store.createSession({ cwd, title: 'Tools Allowed Test' })
+    const observedSteps: Array<{ step: number; toolsAllowed: boolean }> = []
+
+    const failingTool = registerTool(
+      defineAgentTool({
+        name: 'AlwaysFail',
+        description: 'Always throws an execution error.',
+        inputSchema: z.strictObject({ target: z.string() }),
+        isConcurrencySafe: () => true,
+        operation: () => ({ kind: 'read-only' }),
+        execute: async () => {
+          throw new Error('deterministic failure')
+        }
+      })
+    )
+    const extension = defineExtension({
+      name: 'step-observer',
+      setup(api) {
+        api.registerTool(failingTool)
+        api.onBeforeModelStep(({ step, toolsAllowed }) => {
+          observedSteps.push({ step, toolsAllowed })
+          return undefined
+        })
+      }
+    })
+
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('AlwaysFail', { target: 'x' }, 'f1')]),
+        fauxResponse([fauxToolCall('AlwaysFail', { target: 'x' }, 'f2')]),
+        fauxResponse([fauxToolCall('AlwaysFail', { target: 'x' }, 'f3')]),
+        fauxResponse([fauxToolCall('AlwaysFail', { target: 'x' }, 'f4')]),
+        fauxResponse([fauxToolCall('AlwaysFail', { target: 'x' }, 'f5')]),
+        fauxResponse('Tools disabled; summarizing blocker.')
+      ]
+    })
+    const configuration = {
+      provider: 'ollama' as const,
+      baseUrl: 'http://localhost:11434',
+      modelId: 'qwen3'
+    }
+    const models: SessionModels = {
+      resolveForSession: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
+      resolveForProfile: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
+      getCapabilities: provider.getModelCapabilities,
+      getChatConfigurationForModelEntry: () => configuration,
+      toProfile: (_cfg, _entryId, thinkingEffort) => ({ ...profile, thinkingEffort })
+    }
+    const agent = new CodingAgent({
+      runtime: store,
+      models,
+      requestApproval: async () => true,
+      toolProfile: 'minimal',
+      extensions: [extension]
+    })
+    agents.push(agent)
+
+    const recorded = collectEvents()
+    agent.startTurn(
+      {
+        ownerId: 'window-1',
+        request: {
+          sessionId: session.id,
+          requestId: 'req-repeat-fail',
+          userMessage: { role: 'user', parts: [{ type: 'text', text: 'Try failing tool' }] }
+        }
+      },
+      recorded.emit
+    )
+    await recorded.terminal
+
+    expect(recorded.events.at(-1)).toEqual({ type: 'finish', requestId: 'req-repeat-fail' })
+    expect(observedSteps).toEqual([
+      { step: 1, toolsAllowed: true },
+      { step: 2, toolsAllowed: true },
+      { step: 3, toolsAllowed: true },
+      { step: 4, toolsAllowed: true },
+      { step: 5, toolsAllowed: true },
+      { step: 6, toolsAllowed: false }
+    ])
   })
 })

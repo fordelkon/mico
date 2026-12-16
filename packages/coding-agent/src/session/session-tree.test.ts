@@ -175,6 +175,114 @@ describe('SessionTree', () => {
     expect(tree.getEntry(m6.id)?.id).toBe(m6.id)
   })
 
+  it('user compacts a branch with OpenAI Responses turns when retaining a tail, then pre-checkpoint IDs clear and later IDs stay', () => {
+    const tree = createTree()
+    tree.appendMessage(userMsg('turn 1'))
+    tree.appendMessage({
+      role: 'assistant',
+      provider: 'openai-responses',
+      replay: { provider: 'openai-responses', responseId: 'resp-covered' },
+      parts: [{ type: 'text', text: 'covered reply' }]
+    })
+
+    const keptUser = tree.appendMessage(userMsg('turn 2'))
+    const keptOpenAi = tree.appendMessage({
+      role: 'assistant',
+      provider: 'openai-responses',
+      modelId: 'gpt-5',
+      replay: { provider: 'openai-responses', responseId: 'resp-pre-tail' },
+      providerMetadata: { custom: { trace: 'keep-me' } },
+      parts: [
+        {
+          type: 'reasoning',
+          text: 'internal reasoning',
+          signature: 'sig-keep',
+          providerMetadata: { openai: { itemId: 'rs-1' } }
+        },
+        { type: 'text', text: 'retained reply' }
+      ]
+    })
+    const keptAnthropic = tree.appendMessage({
+      role: 'assistant',
+      provider: 'anthropic-compatible',
+      replay: {
+        provider: 'anthropic-compatible',
+        reasoningSignatures: { '0': 'anth-sig' }
+      },
+      parts: [{ type: 'text', text: 'anthropic reply' }]
+    })
+
+    // Before compaction exists on the branch, continuation IDs remain intact.
+    expect(tree.buildReplayMessages(keptOpenAi.id)[3]).toMatchObject({
+      role: 'assistant',
+      replay: { provider: 'openai-responses', responseId: 'resp-pre-tail' }
+    })
+
+    const compaction = tree.appendCompaction({
+      summary: 'Summary of turn 1',
+      firstKeptEntryId: keptUser.id,
+      tokensBefore: 1_000,
+      trigger: 'auto'
+    })
+    const postUser = tree.appendMessage(userMsg('turn 3'))
+    const postOpenAi = tree.appendMessage({
+      role: 'assistant',
+      provider: 'openai-responses',
+      replay: { provider: 'openai-responses', responseId: 'resp-post-checkpoint' },
+      parts: [{ type: 'text', text: 'post-checkpoint reply' }]
+    })
+
+    const bindings = tree.buildReplayBindings()
+    expect(bindings.map((binding) => binding.entryId)).toEqual([
+      compaction.id,
+      keptUser.id,
+      keptOpenAi.id,
+      keptAnthropic.id,
+      postUser.id,
+      postOpenAi.id
+    ])
+    expect(tree.buildReplayMessages()).toEqual(bindings.map((binding) => binding.message))
+
+    const replayedTailOpenAi = bindings[2]?.message
+    expect(replayedTailOpenAi).toEqual({
+      role: 'assistant',
+      provider: 'openai-responses',
+      modelId: 'gpt-5',
+      providerMetadata: { custom: { trace: 'keep-me' } },
+      parts: [
+        {
+          type: 'reasoning',
+          text: 'internal reasoning',
+          signature: 'sig-keep',
+          providerMetadata: { openai: { itemId: 'rs-1' } }
+        },
+        { type: 'text', text: 'retained reply' }
+      ]
+    })
+    expect('replay' in replayedTailOpenAi).toBe(false)
+
+    // Non-OpenAI-Responses continuation metadata and post-checkpoint IDs survive unchanged.
+    expect(bindings[3]?.message).toMatchObject({
+      role: 'assistant',
+      replay: {
+        provider: 'anthropic-compatible',
+        reasoningSignatures: { '0': 'anth-sig' }
+      }
+    })
+    expect(bindings[5]?.message).toMatchObject({
+      role: 'assistant',
+      replay: { provider: 'openai-responses', responseId: 'resp-post-checkpoint' }
+    })
+
+    // Raw stored tree entry stays unmutated.
+    expect(tree.getEntry(keptOpenAi.id)).toMatchObject({
+      type: 'message',
+      message: {
+        replay: { provider: 'openai-responses', responseId: 'resp-pre-tail' }
+      }
+    })
+  })
+
   it('user records a branch summary and metadata when switching branches, then replay includes formatted branch summary and ignores metadata', () => {
     const tree = createTree()
     const root = tree.appendMessage(userMsg('explore approach 1'))

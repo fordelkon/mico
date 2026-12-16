@@ -200,4 +200,90 @@ describe('JsonlSessionStore', () => {
 
     await expect(JsonlSessionStore.open(filePath)).rejects.toThrow('Invalid JSONL at line 1')
   })
+
+  it('user branches between concurrent appends when persisting to JSONL, then sibling lineage survives in memory and on reload', async () => {
+    const dir = await createTempDir()
+    const filePath = join(dir, 'concurrent-branch.jsonl')
+    let seq = 0
+    const store = await JsonlSessionStore.open(filePath, {
+      id: 'sess-branch-race',
+      createId: () => `e-${++seq}`
+    })
+
+    const root = await store.appendMessage(userMsg('root'))
+    const p1 = store.appendMessage(assistantMsg('branch A'))
+    store.branch(root.id)
+    const p2 = store.appendMessage(assistantMsg('branch B'))
+
+    const [branchA, branchB] = await Promise.all([p1, p2])
+
+    expect(branchA.parentId).toBe(root.id)
+    expect(branchB.parentId).toBe(root.id)
+    expect(store.tree.leafId).toBe(branchB.id)
+    expect(store.tree.getChildren(root.id).map((entry) => entry.id)).toEqual([
+      branchA.id,
+      branchB.id
+    ])
+    expect(store.buildReplayMessages()).toEqual([userMsg('root'), assistantMsg('branch B')])
+    expect(store.buildReplayMessages(branchA.id)).toEqual([
+      userMsg('root'),
+      assistantMsg('branch A')
+    ])
+
+    const reloaded = await JsonlSessionStore.open(filePath)
+    expect(reloaded.tree.getChildren(root.id).map((entry) => entry.id)).toEqual([
+      branchA.id,
+      branchB.id
+    ])
+    expect(reloaded.tree.getLeaves().map((entry) => entry.id)).toEqual([branchA.id, branchB.id])
+    expect(reloaded.buildReplayMessages(branchA.id)).toEqual([
+      userMsg('root'),
+      assistantMsg('branch A')
+    ])
+    expect(reloaded.buildReplayMessages(branchB.id)).toEqual([
+      userMsg('root'),
+      assistantMsg('branch B')
+    ])
+  })
+
+  it('user branches to another leaf when an in-flight append fails on disk, then rollback removes only the failed entry', async () => {
+    const dir = await createTempDir()
+    const filePath = join(dir, 'rollback-branch.jsonl')
+    let seq = 0
+    const store = await JsonlSessionStore.open(filePath, {
+      id: 'sess-rollback-branch',
+      createId: () => `e-${++seq}`
+    })
+
+    const root = await store.appendMessage(userMsg('root'))
+    const branchA = await store.appendMessage(assistantMsg('branch A'))
+    store.branch(root.id)
+    const branchB = await store.appendMessage(assistantMsg('branch B'))
+    expect(store.tree.leafId).toBe(branchB.id)
+
+    await chmod(filePath, 0o444)
+    try {
+      const failedAppend = store.appendMessage(userMsg('should fail on branch B'))
+      store.branch(branchA.id)
+
+      await expect(failedAppend).rejects.toThrow(/EACCES|permission/i)
+      expect(store.tree.leafId).toBe(branchA.id)
+      expect(store.tree.size).toBe(3)
+      expect(store.tree.getChildren(branchB.id)).toEqual([])
+      expect(store.buildReplayMessages()).toEqual([userMsg('root'), assistantMsg('branch A')])
+    } finally {
+      await chmod(filePath, 0o644)
+    }
+
+    const followUp = await store.appendMessage(userMsg('continue on branch A'))
+    expect(followUp.parentId).toBe(branchA.id)
+
+    const reloaded = await JsonlSessionStore.open(filePath)
+    expect(reloaded.tree.size).toBe(4)
+    expect(reloaded.buildReplayMessages(followUp.id)).toEqual([
+      userMsg('root'),
+      assistantMsg('branch A'),
+      userMsg('continue on branch A')
+    ])
+  })
 })

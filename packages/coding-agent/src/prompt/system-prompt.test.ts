@@ -183,6 +183,22 @@ describe('buildSystemPrompt', () => {
     expect(chatOnlySections.map((section) => section.id)).toEqual(['identity', 'tools', 'memory'])
   })
 
+  it('user enables only RememberMemory when building a standard prompt, then the persistent memory section is included', () => {
+    const rememberOnly = buildSystemPromptSections({
+      preset: 'standard',
+      cwd: '/repo',
+      tools: [{ name: 'RememberMemory' }]
+    })
+    const staleToolName = buildSystemPromptSections({
+      preset: 'standard',
+      cwd: '/repo',
+      tools: [{ name: 'SaveMemory' }]
+    })
+
+    expect(rememberOnly.map((section) => section.id)).toContain('memory')
+    expect(staleToolName.map((section) => section.id)).not.toContain('memory')
+  })
+
   it('user gets exact additions, updates, and removals when diffing prompt sections, then unchanged sections are omitted', () => {
     const previous = [
       { id: 'identity', heading: 'Identity', content: 'Agent in /repo' },

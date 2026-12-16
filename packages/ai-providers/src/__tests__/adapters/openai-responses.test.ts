@@ -764,4 +764,121 @@ describe('OpenAI Responses provider', () => {
       ]
     })
   })
+
+  it('user receives multiple encrypted reasoning items when text intervenes, then every item keeps its metadata', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        sseResponse(
+          'event: response.reasoning_summary_text.delta\ndata: {"output_index":0,"delta":"First thought."}\n\nevent: response.output_item.done\ndata: {"output_index":0,"item":{"type":"reasoning","id":"rs_1","encrypted_content":"enc_1","summary":[{"type":"summary_text","text":"First thought."}]}}\n\nevent: response.output_text.delta\ndata: {"output_index":1,"delta":"Middle."}\n\nevent: response.output_item.done\ndata: {"output_index":2,"item":{"type":"reasoning","id":"rs_2","encrypted_content":"enc_2"}}\n\nevent: response.reasoning_summary_text.delta\ndata: {"output_index":3,"delta":"Third thought."}\n\nevent: response.output_item.done\ndata: {"output_index":3,"item":{"type":"reasoning","id":"rs_3","encrypted_content":"enc_3","summary":[{"type":"summary_text","text":"Third thought."}]}}\n\nevent: response.output_text.delta\ndata: {"output_index":4,"delta":"Done."}\n\nevent: response.completed\ndata: {}\n\n'
+        )
+      )
+    let nextId = 0
+    const provider = createChatProvider(
+      providerConfig(),
+      streamDependencies(fetchMock, () => `part-${++nextId}`)
+    )
+
+    const chunks = await collect(
+      await provider.stream(streamInput('Think twice.', { thinkingEffort: 'high' }))
+    )
+
+    expect(chunks).toEqual([
+      { type: 'reasoning-start', id: 'part-1' },
+      { type: 'reasoning-delta', id: 'part-1', delta: 'First thought.' },
+      {
+        type: 'reasoning-end',
+        id: 'part-1',
+        providerMetadata: {
+          openai: {
+            itemId: 'rs_1',
+            reasoningEncryptedContent: 'enc_1',
+            summary: [{ type: 'summary_text', text: 'First thought.' }]
+          }
+        }
+      },
+      { type: 'text-start', id: 'part-2' },
+      { type: 'text-delta', id: 'part-2', delta: 'Middle.' },
+      { type: 'text-end', id: 'part-2' },
+      {
+        type: 'reasoning-start',
+        id: 'part-3',
+        providerMetadata: { openai: { itemId: 'rs_2', reasoningEncryptedContent: 'enc_2' } }
+      },
+      {
+        type: 'reasoning-end',
+        id: 'part-3',
+        providerMetadata: { openai: { itemId: 'rs_2', reasoningEncryptedContent: 'enc_2' } }
+      },
+      { type: 'reasoning-start', id: 'part-4' },
+      { type: 'reasoning-delta', id: 'part-4', delta: 'Third thought.' },
+      {
+        type: 'reasoning-end',
+        id: 'part-4',
+        providerMetadata: {
+          openai: {
+            itemId: 'rs_3',
+            reasoningEncryptedContent: 'enc_3',
+            summary: [{ type: 'summary_text', text: 'Third thought.' }]
+          }
+        }
+      },
+      { type: 'text-start', id: 'part-5' },
+      { type: 'text-delta', id: 'part-5', delta: 'Done.' },
+      { type: 'text-end', id: 'part-5' }
+    ])
+  })
+
+  it.each(['default', 'auto'] as const)(
+    'user replays encrypted reasoning statelessly when thinkingEffort is %s, then items stay in input',
+    async (thinkingEffort) => {
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(sseResponse('event: response.completed\ndata: {}\n\n'))
+      const provider = createChatProvider(providerConfig(), streamDependencies(fetchMock))
+
+      await collect(
+        await provider.stream(
+          streamInput('Continue.', {
+            thinkingEffort,
+            messages: [
+              {
+                role: 'assistant',
+                parts: [
+                  {
+                    type: 'reasoning',
+                    text: 'Inspect state.',
+                    providerMetadata: {
+                      openai: {
+                        itemId: 'rs_1',
+                        reasoningEncryptedContent: 'enc_state',
+                        summary: [{ type: 'summary_text', text: 'Inspect state.' }]
+                      }
+                    }
+                  },
+                  { type: 'text', text: 'Ready.' }
+                ]
+              },
+              { role: 'user', parts: [{ type: 'text', text: 'Continue.' }] }
+            ]
+          })
+        )
+      )
+
+      const body = await fetchCallRequestBody(fetchMock)
+      expect(body).not.toHaveProperty('reasoning')
+      expect(body).toMatchObject({
+        input: [
+          {
+            type: 'reasoning',
+            id: 'rs_1',
+            encrypted_content: 'enc_state',
+            summary: [{ type: 'summary_text', text: 'Inspect state.' }]
+          },
+          { role: 'assistant', content: [{ type: 'output_text', text: 'Ready.' }] },
+          { role: 'user', content: [{ type: 'input_text', text: 'Continue.' }] }
+        ]
+      })
+    }
+  )
 })

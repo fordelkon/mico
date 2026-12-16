@@ -45,10 +45,30 @@ describe('edit-diff utilities', () => {
     expect(replaced).toBe(
       [
         'const untouched = \u201Ckeep\u201D',
-        'const greeting = "updated"',
+        'const greeting = "updated"   ',
         'const tail = \u2018stay\u2019'
       ].join('\n')
     )
+  })
+
+  it('user fuzzy-matches a single line with trailing whitespace when target omits spaces, then trailing whitespace is preserved', () => {
+    const source = 'const msg = \u201Chello\u201D   \nconst next = 1'
+
+    const withoutTrailing = findEditMatches(source, 'const msg = "hello"')
+    expect(withoutTrailing.mode).toBe('fuzzy')
+    expect(withoutTrailing.spans).toHaveLength(1)
+    const [spanKeep] = withoutTrailing.spans
+    expect(`${source.slice(0, spanKeep.start)}const msg = "bye"${source.slice(spanKeep.end)}`).toBe(
+      'const msg = "bye"   \nconst next = 1'
+    )
+
+    const withTrailing = findEditMatches(source, 'const msg = "hello" ')
+    expect(withTrailing.mode).toBe('fuzzy')
+    expect(withTrailing.spans).toHaveLength(1)
+    const [spanConsume] = withTrailing.spans
+    expect(
+      `${source.slice(0, spanConsume.start)}const msg = "bye"${source.slice(spanConsume.end)}`
+    ).toBe('const msg = "bye"\nconst next = 1')
   })
 
   it('user searches for an ambiguous fuzzy pattern when multiple normalized matches exist, then all spans are reported', () => {

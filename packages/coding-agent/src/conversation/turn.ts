@@ -27,6 +27,7 @@ import { resolveEffectiveThinkingEffort, SessionModelProfile } from './model-pro
 import { type SessionTitleUpdate, TitleGenerator } from './title-generator'
 import {
   captureTurnContext,
+  resolveTransformedBoundary,
   type CapturedTurnContext,
   type TurnContextOptions
 } from './turn-context'
@@ -98,6 +99,7 @@ type TurnExecutorOptions = {
   retryDelayMs?: number
   extensions?: readonly Extension[]
   onExtensionError?: (event: ExtensionErrorEvent) => void
+  extensionHookTimeoutMs?: number
   customTools?: readonly RegisteredAgentTool[]
   toolProfile?: ToolProfile
   excludeTools?: readonly string[]
@@ -127,6 +129,8 @@ class TurnExecutor {
   private readonly applicationInputBudgetTokens: number | false
   private readonly extensions?: readonly Extension[]
   private readonly onExtensionError?: (event: ExtensionErrorEvent) => void
+  private readonly extensionHookTimeoutMs?: number
+  private extensionRunnerPromise?: Promise<ExtensionRunner>
   private readonly customTools?: readonly RegisteredAgentTool[]
   private readonly toolProfile?: ToolProfile
   private readonly excludeTools?: readonly string[]
@@ -149,6 +153,7 @@ class TurnExecutor {
     retryDelayMs,
     extensions,
     onExtensionError,
+    extensionHookTimeoutMs,
     customTools,
     toolProfile,
     excludeTools,
@@ -173,6 +178,7 @@ class TurnExecutor {
     this.retryDelayMs = retryDelayMs
     this.extensions = extensions
     this.onExtensionError = onExtensionError
+    this.extensionHookTimeoutMs = extensionHookTimeoutMs
     this.customTools = customTools
     this.toolProfile = toolProfile
     this.excludeTools = excludeTools
@@ -325,13 +331,14 @@ class TurnExecutor {
   }): Promise<void> {
     let extensionRunner: ExtensionRunner | undefined
     let stepCount = 0
+    let beforeTurnCompleted = false
     let afterTurnEmitted = false
     const emitAfterTurn = async (
       aborted: boolean,
       assistantText: string,
       errorMessage?: string
     ): Promise<void> => {
-      if (!extensionRunner || afterTurnEmitted) return
+      if (!extensionRunner || !beforeTurnCompleted || afterTurnEmitted) return
       afterTurnEmitted = true
       const event: Parameters<ExtensionRunner['runAfterTurn']>[0] = {
         sessionId: request.sessionId,
@@ -346,11 +353,9 @@ class TurnExecutor {
     try {
       await Promise.all(previous)
       this.assertCanAccept(turn)
-      if (this.extensions?.length) {
-        extensionRunner = await waitForSetup(
-          turn.controller.signal,
-          createExtensionRunner(this.extensions, { onError: this.onExtensionError })
-        )
+      const pendingRunner = this.getExtensionRunner()
+      if (pendingRunner) {
+        extensionRunner = await waitForSetup(turn.controller.signal, pendingRunner)
         turn.controller.signal.throwIfAborted()
       }
       const isRetry = request.retry === true || request.retryRunId !== undefined
@@ -473,6 +478,7 @@ class TurnExecutor {
             cwd: handle.cwd
           })
         )
+        beforeTurnCompleted = true
         turn.controller.signal.throwIfAborted()
       }
       if (handle.shouldGenerateTitle)
@@ -487,7 +493,9 @@ class TurnExecutor {
         if (turn.canPersist) action()
       }
 
-      let stepMessagesOverride: { baseLength: number; messages: ChatProviderMessage[] } | undefined
+      let stepMessagesOverride:
+        | { baseLength: number; boundary: number; messages: ChatProviderMessage[] }
+        | undefined
       const prepareExtensionStep = async (
         stepNumber: number,
         history: readonly ChatProviderMessage[],
@@ -500,7 +508,11 @@ class TurnExecutor {
           messages: transformed,
           toolsAllowed
         })
-        stepMessagesOverride = { baseLength: history.length, messages: outcome.messages }
+        stepMessagesOverride = {
+          baseLength: history.length,
+          boundary: resolveTransformedBoundary(history, context.boundary, outcome.messages),
+          messages: outcome.messages
+        }
       }
       await prepareExtensionStep(1, context.history, true)
       turn.controller.signal.throwIfAborted()
@@ -531,15 +543,22 @@ class TurnExecutor {
         },
         prepareStep: (history, toolsAllowed) => {
           let stepHistory = history
+          let stepBoundary: number | undefined
           if (stepMessagesOverride) {
             const extraTail = history.slice(stepMessagesOverride.baseLength)
             stepHistory =
               extraTail.length > 0
                 ? [...stepMessagesOverride.messages, ...extraTail]
                 : stepMessagesOverride.messages
+            stepBoundary = stepMessagesOverride.boundary
             stepMessagesOverride = undefined
           }
-          const prepared = context.prepareStep(stepHistory, effectiveThinkingEffort, toolsAllowed)
+          const prepared = context.prepareStep(
+            stepHistory,
+            effectiveThinkingEffort,
+            toolsAllowed,
+            stepBoundary
+          )
           const { estimatedInputTokens, applicationInputBudgetTokens } = prepared.measurement
           if (applicationInputBudgetTokens && estimatedInputTokens > applicationInputBudgetTokens)
             throw new StepBudgetExceeded(
@@ -582,8 +601,8 @@ class TurnExecutor {
       }
       if (this.maxSteps !== undefined) loopInput.maxSteps = this.maxSteps
       if (extensionRunner) {
-        loopInput.prepareNextStep = async ({ step, history }) => {
-          await prepareExtensionStep(step, history, true)
+        loopInput.prepareNextStep = async ({ step, history, toolsAllowed }) => {
+          await prepareExtensionStep(step, history, toolsAllowed)
         }
       }
 
@@ -629,6 +648,29 @@ class TurnExecutor {
       }
       if (this.activeTurns.get(key) === turn) this.activeTurns.delete(key)
     }
+  }
+
+  private getExtensionRunner(): Promise<ExtensionRunner> | undefined {
+    if (!this.extensions?.length) return undefined
+    if (!this.extensionRunnerPromise) {
+      const options =
+        this.onExtensionError !== undefined || this.extensionHookTimeoutMs !== undefined
+          ? {
+              onError: this.onExtensionError,
+              hookTimeoutMs: this.extensionHookTimeoutMs
+            }
+          : undefined
+      const pending = createExtensionRunner(this.extensions, options).catch((error) => {
+        if (this.extensionRunnerPromise === pending) {
+          this.extensionRunnerPromise = undefined
+        }
+        throw error
+      })
+      // Avoid an unhandled rejection if a turn aborts while extension setup fails.
+      void pending.catch(() => {})
+      this.extensionRunnerPromise = pending
+    }
+    return this.extensionRunnerPromise
   }
 
   private assertCanAccept(turn: ActiveTurn): void {

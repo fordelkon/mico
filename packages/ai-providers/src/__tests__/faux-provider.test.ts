@@ -371,6 +371,16 @@ describe('faux chat provider', () => {
       return finish?.usage
     }
 
+    const expectTokenAccounting = (usage: ReturnType<typeof finishUsage>) => {
+      expect(usage).toBeDefined()
+      expect(
+        (usage?.inputTokens ?? 0) +
+          (usage?.cachedInputTokens ?? 0) +
+          (usage?.cacheWriteTokens ?? 0) +
+          (usage?.outputTokens ?? 0)
+      ).toBe(usage?.totalTokens)
+    }
+
     const turn1Usage = finishUsage(
       await collectProtocol(
         await provider.stream(
@@ -382,12 +392,9 @@ describe('faux chat provider', () => {
         )
       )
     )
-    expect(turn1Usage).toMatchObject({ cachedInputTokens: 0 })
-    expect(turn1Usage?.inputTokens).toBeGreaterThan(0)
-    expect(turn1Usage?.cacheWriteTokens).toBe(turn1Usage?.inputTokens)
-    expect(turn1Usage?.totalTokens).toBe(
-      (turn1Usage?.inputTokens ?? 0) + (turn1Usage?.outputTokens ?? 0)
-    )
+    expectTokenAccounting(turn1Usage)
+    expect(turn1Usage).toMatchObject({ inputTokens: 0, cachedInputTokens: 0 })
+    expect(turn1Usage?.cacheWriteTokens).toBeGreaterThan(0)
 
     const extendedMessages: ChatProviderMessage[] = [
       ...baseMessages,
@@ -405,11 +412,12 @@ describe('faux chat provider', () => {
         )
       )
     )
+    expectTokenAccounting(turn2Usage)
+    expect(turn2Usage?.inputTokens).toBe(0)
     expect(turn2Usage?.cachedInputTokens).toBeGreaterThan(0)
-    expect(turn2Usage?.cacheWriteTokens).toBe(
-      (turn2Usage?.inputTokens ?? 0) - (turn2Usage?.cachedInputTokens ?? 0)
-    )
     expect(turn2Usage?.cacheWriteTokens).toBeGreaterThan(0)
+    const extendedPromptTokens =
+      (turn2Usage?.cachedInputTokens ?? 0) + (turn2Usage?.cacheWriteTokens ?? 0)
 
     const exactHitUsage = finishUsage(
       await collectProtocol(
@@ -422,7 +430,9 @@ describe('faux chat provider', () => {
         )
       )
     )
-    expect(exactHitUsage?.cachedInputTokens).toBe(exactHitUsage?.inputTokens)
+    expectTokenAccounting(exactHitUsage)
+    expect(exactHitUsage?.inputTokens).toBe(0)
+    expect(exactHitUsage?.cachedInputTokens).toBe(extendedPromptTokens)
     expect(exactHitUsage?.cacheWriteTokens).toBe(0)
 
     const otherSessionUsage = finishUsage(
@@ -436,8 +446,10 @@ describe('faux chat provider', () => {
         )
       )
     )
+    expectTokenAccounting(otherSessionUsage)
+    expect(otherSessionUsage?.inputTokens).toBe(0)
     expect(otherSessionUsage?.cachedInputTokens).toBe(0)
-    expect(otherSessionUsage?.cacheWriteTokens).toBe(otherSessionUsage?.inputTokens)
+    expect(otherSessionUsage?.cacheWriteTokens).toBe(extendedPromptTokens)
 
     const noCacheUsage = finishUsage(
       await collectProtocol(
@@ -450,6 +462,8 @@ describe('faux chat provider', () => {
         )
       )
     )
+    expectTokenAccounting(noCacheUsage)
+    expect(noCacheUsage?.inputTokens).toBe(extendedPromptTokens)
     expect(noCacheUsage?.cachedInputTokens).toBe(0)
     expect(noCacheUsage?.cacheWriteTokens).toBe(0)
 

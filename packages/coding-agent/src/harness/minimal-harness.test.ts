@@ -287,4 +287,155 @@ describe('createMinimalHarness', () => {
 
     await expect(limitedHarness.prompt('Exceed limit')).rejects.toThrow(StepLimitError)
   })
+
+  it('user hits repeated tool failures when running minimal harness, then continuation prompts persist and toolsAllowed turns false', async () => {
+    const cwd = await createTemporaryWorkspace('mico-min-tools-allowed-')
+    const observedSteps: Array<{ step: number; toolsAllowed: boolean }> = []
+    const failingTool = registerTool(
+      defineAgentTool({
+        name: 'AlwaysFail',
+        description: 'Always fails.',
+        inputSchema: z.strictObject({ target: z.string() }),
+        isConcurrencySafe: () => true,
+        operation: () => ({ kind: 'read-only' }),
+        execute: async () => {
+          throw new Error('boom')
+        }
+      })
+    )
+
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('AlwaysFail', { target: 'a' }, 'call-1')]),
+        fauxResponse([fauxToolCall('AlwaysFail', { target: 'a' }, 'call-2')]),
+        fauxResponse([fauxToolCall('AlwaysFail', { target: 'a' }, 'call-3')]),
+        fauxResponse([fauxToolCall('AlwaysFail', { target: 'a' }, 'call-4')]),
+        fauxResponse([fauxToolCall('AlwaysFail', { target: 'a' }, 'call-5')]),
+        fauxResponse('Summarizing after tools disabled.')
+      ]
+    })
+    const harness = createMinimalHarness({
+      provider,
+      cwd,
+      extensions: [
+        defineExtension({
+          name: 'observe-tools-allowed',
+          setup(api) {
+            api.registerTool(failingTool)
+            api.onBeforeModelStep(({ step, toolsAllowed }) => {
+              observedSteps.push({ step, toolsAllowed })
+              return undefined
+            })
+          }
+        })
+      ]
+    })
+
+    const result = await harness.prompt('Retry tool')
+
+    expect(result.text).toBe('Summarizing after tools disabled.')
+    expect(observedSteps).toEqual([
+      { step: 1, toolsAllowed: true },
+      { step: 2, toolsAllowed: true },
+      { step: 3, toolsAllowed: true },
+      { step: 4, toolsAllowed: true },
+      { step: 5, toolsAllowed: true },
+      { step: 6, toolsAllowed: false }
+    ])
+
+    const persisted = harness.getMessages()
+    const continuationIndices = persisted
+      .map((message, index) => ({ message, index }))
+      .filter(
+        ({ message }) =>
+          message.role === 'user' &&
+          message.parts[0]?.type === 'text' &&
+          message.parts[0].text.includes('The same tool requests failed repeatedly.')
+      )
+    expect(continuationIndices).toHaveLength(2)
+    expect(persisted[continuationIndices[0].index - 1]?.role).toBe('tool')
+    expect(persisted[continuationIndices[1].index - 1]?.role).toBe('tool')
+    const secondPrompt = continuationIndices[1].message.parts[0]
+    expect(secondPrompt?.type === 'text' ? secondPrompt.text : '').toContain('Tools are disabled')
+  })
+
+  it('user hits output token limit when running minimal harness, then recovery continuation prompt persists in session tree', async () => {
+    const cwd = await createTemporaryWorkspace('mico-min-length-continue-')
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse('First truncated chunk.', { finishReason: 'length' }),
+        fauxResponse('Continued remainder.')
+      ]
+    })
+    const harness = createMinimalHarness({ provider, cwd })
+
+    const result = await harness.prompt('Write a long response')
+
+    expect(result.text).toBe('Continued remainder.')
+    const messages = harness.getMessages()
+    expect(messages).toHaveLength(4)
+    expect(messages[0]?.role).toBe('user')
+    expect(messages[1]?.role).toBe('assistant')
+    expect(messages[2]?.role).toBe('user')
+    const recoveryPart = messages[2]?.parts[0]
+    expect(recoveryPart?.type === 'text' ? recoveryPart.text : '').toContain(
+      'Output token limit hit.'
+    )
+    expect(messages[3]?.role).toBe('assistant')
+  })
+
+  it('user resets and steers again when aborting during prepareNextStep, then stale steering never consumes fresh steering', async () => {
+    const cwd = await createTemporaryWorkspace('mico-min-steer-gen-')
+    await writeFile(join(cwd, 'a.txt'), 'hello', 'utf8')
+    let shouldAbortTransform = true
+
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { file_path: 'a.txt' }, 'c-1')]),
+        fauxResponse([fauxToolCall('Read', { file_path: 'a.txt' }, 'c-2')]),
+        fauxResponse('Applied fresh steering.')
+      ]
+    })
+    const harness = createMinimalHarness({
+      provider,
+      cwd,
+      extensions: [
+        defineExtension({
+          name: 'abort-on-step-2',
+          setup(api) {
+            api.onTransformContext(({ messages }) => {
+              if (shouldAbortTransform && messages.length > 1) {
+                shouldAbortTransform = false
+                harness.abort()
+              }
+              return undefined
+            })
+          }
+        })
+      ]
+    })
+
+    let queuedStale = false
+    harness.subscribe((event) => {
+      if (event.type === 'tool_execution_end' && !queuedStale) {
+        queuedStale = true
+        harness.steer('stale steering')
+      }
+    })
+
+    const abortedTurn = await harness.prompt('First attempt')
+    expect(abortedTurn.aborted).toBe(true)
+
+    harness.reset()
+    harness.steer('fresh steering')
+    const secondTurn = await harness.prompt('Second attempt')
+
+    expect(secondTurn.aborted).toBe(false)
+    expect(secondTurn.text).toBe('Applied fresh steering.')
+    const userTexts = harness
+      .getMessages()
+      .filter((message) => message.role === 'user')
+      .map((message) => (message.parts[0]?.type === 'text' ? message.parts[0].text : ''))
+    expect(userTexts).toEqual(['Second attempt', 'fresh steering'])
+  })
 })

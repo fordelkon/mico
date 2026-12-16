@@ -1,3 +1,4 @@
+import * as z from 'zod'
 import { createSessionSummaryInstructions } from '../prompt/summary-instructions'
 import { type ChatProvider, type ChatProviderMessage, ProviderError } from '@mico/ai-providers'
 import type { ExecutionProfileSnapshot } from '../contracts'
@@ -7,7 +8,14 @@ import { ProviderInputLimitExceeded } from '../context/provider-input'
 import { SummaryInputPlan } from '../context/summary-input'
 import { TextGeneration, TextGenerationRejected } from '@mico/agent-core'
 import { estimatePreparedContextTokens } from '../context/context-estimator'
-import { extractFileOperations, formatFileOperationsSection } from '../context/cut-point'
+import {
+  extractFileOperations,
+  formatFileOperationsSection,
+  parseFileOperationsSection,
+  stripFileOperationsSection,
+  type SerializedFileOperations
+} from '../context/cut-point'
+import { toProviderCheckpointContext } from './provider-messages'
 
 /** Hard ceiling for one accepted summary; accumulation stops here before memory can grow unbounded. */
 const DEFAULT_MAX_SUMMARY_CHARS = 20_000
@@ -17,6 +25,42 @@ const MAX_RETAINED_TURN_TOKENS = 8_000
 const SUMMARY_INPUT_BUDGET_TOKENS = 32_000
 const MAX_SUMMARY_REQUESTS = 64
 const MAX_OVERFLOW_RETRIES = 4
+const CheckpointSummarySchema = z.string()
+const CHECKPOINT_CONTEXT_PREFIX = (() => {
+  const sample = toProviderCheckpointContext('')
+  const part = sample.parts[0]
+  return part?.type === 'text' ? part.text.slice(0, -2) : ''
+})()
+
+function extractPriorFileOperations(
+  messages: readonly ChatProviderMessage[]
+): SerializedFileOperations | undefined {
+  if (!CHECKPOINT_CONTEXT_PREFIX) return undefined
+  const read = new Set<string>()
+  const modified = new Set<string>()
+
+  for (const message of messages) {
+    if (message.role !== 'user') continue
+    for (const part of message.parts) {
+      if (part.type !== 'text' || !part.text.startsWith(CHECKPOINT_CONTEXT_PREFIX)) continue
+      const encoded = part.text.slice(CHECKPOINT_CONTEXT_PREFIX.length)
+      try {
+        const parsed = CheckpointSummarySchema.safeParse(JSON.parse(encoded))
+        if (!parsed.success) continue
+        const ops = parseFileOperationsSection(parsed.data)
+        for (const filePath of ops.readFiles) read.add(filePath)
+        for (const filePath of ops.modifiedFiles) modified.add(filePath)
+      } catch {
+        // Ignore malformed checkpoint payloads and rely on tool-call extraction.
+      }
+    }
+  }
+
+  if (read.size === 0 && modified.size === 0) return undefined
+  const modifiedFiles = [...modified].sort()
+  const readFiles = [...read].filter((filePath) => !modified.has(filePath)).sort()
+  return { readFiles, modifiedFiles }
+}
 
 /**
  * What one manual summary operation ended as. `accepted` carries the durable
@@ -302,12 +346,16 @@ class SessionCompactor {
       }
     }
     if (!summary) throw new TextGenerationRejected('The model returned empty text.', 'empty')
-    const fileOpsSection = formatFileOperationsSection(extractFileOperations(source.messages))
+    const priorFileOps = extractPriorFileOperations(source.messages)
+    const fileOpsSection = formatFileOperationsSection(
+      extractFileOperations(source.messages, priorFileOps)
+    )
+    const cleanedSummary = stripFileOperationsSection(summary)
     if (fileOpsSection) {
-      const withFileOps = `${summary}\n\n${fileOpsSection}`
+      const withFileOps = cleanedSummary ? `${cleanedSummary}\n\n${fileOpsSection}` : fileOpsSection
       if (withFileOps.length <= this.maxSummaryChars) return withFileOps
     }
-    return summary
+    return cleanedSummary || summary
   }
 
   private assertSourceUnchanged(sessionId: string, captured: CompactionSource): void {

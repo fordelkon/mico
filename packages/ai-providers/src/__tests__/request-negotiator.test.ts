@@ -186,4 +186,110 @@ describe('request negotiator', () => {
     expect(variants[1]?.useFallbackThinking).toBe(false)
     expect(variants[1]?.disabledFeatures?.has('cacheControl')).toBe(true)
   })
+
+  it('user gets budget thinking with cacheControl kept when adaptive thinking returns 400, then caching survives', async () => {
+    const variants: RequestVariant[] = []
+    const attempt = async (variant: RequestVariant): Promise<Response> => {
+      variants.push({
+        ...variant,
+        disabledFeatures: variant.disabledFeatures ? new Set(variant.disabledFeatures) : undefined
+      })
+      if (variant.includeThinking && !variant.useFallbackThinking) return statusResponse(400)
+      return statusResponse(200)
+    }
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: true
+    })
+
+    const first = await negotiate({
+      thinkingEffort: 'high',
+      features: ['cacheControl'],
+      attempt
+    })
+    const second = await negotiate({
+      thinkingEffort: 'high',
+      features: ['cacheControl'],
+      attempt
+    })
+
+    expect(first.status).toBe(200)
+    expect(second.status).toBe(200)
+    const succeededFirst = variants.at(-2)
+    expect(succeededFirst?.includeThinking).toBe(true)
+    expect(succeededFirst?.useFallbackThinking).toBe(true)
+    expect(succeededFirst?.disabledFeatures?.has('cacheControl')).toBe(false)
+    const secondCall = variants.at(-1)
+    expect(secondCall?.includeThinking).toBe(true)
+    expect(secondCall?.useFallbackThinking).toBe(true)
+    expect(secondCall?.disabledFeatures?.has('cacheControl')).toBe(false)
+  })
+
+  it('user keeps promptCacheKey when a non-reasoning model rejects effort, then later calls retain caching', async () => {
+    const variants: RequestVariant[] = []
+    const attempt = async (variant: RequestVariant): Promise<Response> => {
+      variants.push({
+        ...variant,
+        disabledFeatures: variant.disabledFeatures ? new Set(variant.disabledFeatures) : undefined
+      })
+      return variant.includeThinking ? statusResponse(400) : statusResponse(200)
+    }
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: false
+    })
+
+    const first = await negotiate({
+      thinkingEffort: 'high',
+      features: ['promptCacheKey'],
+      attempt
+    })
+    const second = await negotiate({
+      thinkingEffort: 'high',
+      features: ['promptCacheKey'],
+      attempt
+    })
+
+    expect(first.status).toBe(200)
+    expect(second.status).toBe(200)
+    expect(variants.at(-2)?.includeThinking).toBe(false)
+    expect(variants.at(-2)?.disabledFeatures?.has('promptCacheKey')).toBe(false)
+    expect(variants.at(-1)?.includeThinking).toBe(false)
+    expect(variants.at(-1)?.disabledFeatures?.has('promptCacheKey')).toBe(false)
+  })
+
+  it('user gets no feature or thinking poisoning when an unrelated 400 fails all variants, then later calls stay intact', async () => {
+    let shouldFailAll = true
+    const variants: RequestVariant[] = []
+    const attempt = async (variant: RequestVariant): Promise<Response> => {
+      variants.push({
+        ...variant,
+        disabledFeatures: variant.disabledFeatures ? new Set(variant.disabledFeatures) : undefined
+      })
+      return shouldFailAll ? statusResponse(400, 'invalid_payload') : statusResponse(200)
+    }
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: true
+    })
+
+    const failed = await negotiate({
+      thinkingEffort: 'high',
+      features: ['cacheControl'],
+      attempt
+    })
+    shouldFailAll = false
+    const later = await negotiate({
+      thinkingEffort: 'high',
+      features: ['cacheControl'],
+      attempt
+    })
+
+    expect(failed.status).toBe(400)
+    expect(later.status).toBe(200)
+    const laterCall = variants.at(-1)
+    expect(laterCall?.includeThinking).toBe(true)
+    expect(laterCall?.useFallbackThinking).toBe(false)
+    expect(laterCall?.disabledFeatures?.has('cacheControl')).toBe(false)
+  })
 })

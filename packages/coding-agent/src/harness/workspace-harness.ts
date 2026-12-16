@@ -6,19 +6,20 @@ import {
   extractFileOperations,
   findSafeCutPoint,
   formatFileOperationsSection,
+  parseFileOperationsSection,
   shouldTriggerCompaction,
+  stripFileOperationsSection,
   type SerializedFileOperations,
   type ShouldTriggerCompactionInput
 } from '../context/cut-point'
 import { ProviderInputLimitExceeded } from '../context/provider-input'
 import { SummaryInputPlan } from '../context/summary-input'
-import { toProviderCheckpointContext } from '../conversation/provider-messages'
 import { createExtensionRunner } from '../extensions/runner'
 import { skillDiscovery } from '../prompt/agent-instructions'
 import { createSessionSummaryInstructions } from '../prompt/summary-instructions'
 import { JsonlSessionStore } from '../session/jsonl-session-store'
 import { SessionTree } from '../session/session-tree'
-import type { CompactionTreeEntry, SessionTreeEntry } from '../session/types'
+import type { CompactionTreeEntry } from '../session/types'
 import { createSkillSnapshot, type SkillSnapshot } from '../skills/snapshot'
 import { loadProjectInstructions } from '../workspace/project-guidance'
 import { createHarnessRuntime } from './minimal-harness'
@@ -36,101 +37,24 @@ const SUMMARY_INPUT_BUDGET_TOKENS = 32_000
 const MAX_SUMMARY_REQUESTS = 64
 const MAX_OVERFLOW_RETRIES = 4
 
-interface ReplayBinding {
-  entryId: string
-  entryType: 'message' | 'branch_summary' | 'compaction'
-  message: ChatProviderMessage
-}
-
-interface ReplayBindingSnapshot {
-  items: ReplayBinding[]
-  priorFileOps?: SerializedFileOperations
-}
-
-/** Mirrors SessionTree.buildReplayMessages while retaining entry IDs and prior file ops. */
-function collectReplayBindings(tree: SessionTree): ReplayBindingSnapshot {
+function getPriorCompactionFileOps(tree: SessionTree): SerializedFileOperations | undefined {
   const path = tree.getBranch()
-  if (path.length === 0) return { items: [] }
-
-  const contextEdits = new Map<string, ChatProviderMessage | null>()
-  for (const entry of path) {
-    if (entry.type === 'context_edit') {
-      contextEdits.set(entry.targetId, entry.replacement)
-    }
-  }
-
-  const items: ReplayBinding[] = []
-  const emitWithEdit = (
-    entryId: string,
-    entryType: ReplayBinding['entryType'],
-    fallback: ChatProviderMessage
-  ): void => {
-    if (contextEdits.has(entryId)) {
-      const replacement = contextEdits.get(entryId)
-      if (replacement !== null && replacement !== undefined) {
-        items.push({ entryId, entryType, message: structuredClone(replacement) })
-      }
-      return
-    }
-    items.push({ entryId, entryType, message: structuredClone(fallback) })
-  }
-
-  const emitContentEntry = (entry: SessionTreeEntry): void => {
-    if (entry.type === 'message') {
-      emitWithEdit(entry.id, 'message', entry.message)
-    } else if (entry.type === 'branch_summary') {
-      emitWithEdit(entry.id, 'branch_summary', {
-        role: 'user',
-        parts: [{ type: 'text', text: `[Branch summary]\n${entry.summary}` }]
-      })
-    }
-  }
-
-  let latestCompactionIndex = -1
   for (let index = path.length - 1; index >= 0; index -= 1) {
-    if (path[index].type === 'compaction') {
-      latestCompactionIndex = index
-      break
-    }
-  }
-
-  if (latestCompactionIndex === -1) {
-    for (const entry of path) emitContentEntry(entry)
-    return { items }
-  }
-
-  let priorFileOps: SerializedFileOperations | undefined
-  const compaction = path[latestCompactionIndex]
-  if (compaction.type === 'compaction') {
-    if (compaction.readFiles !== undefined || compaction.modifiedFiles !== undefined) {
-      priorFileOps = {
-        readFiles: [...(compaction.readFiles ?? [])],
-        modifiedFiles: [...(compaction.modifiedFiles ?? [])]
+    const entry = path[index]
+    if (entry.type !== 'compaction') continue
+    if (entry.readFiles !== undefined || entry.modifiedFiles !== undefined) {
+      return {
+        readFiles: [...(entry.readFiles ?? [])],
+        modifiedFiles: [...(entry.modifiedFiles ?? [])]
       }
     }
-    emitWithEdit(compaction.id, 'compaction', toProviderCheckpointContext(compaction.summary))
-
-    if (compaction.firstKeptEntryId !== null) {
-      let keptStartIndex = -1
-      for (let index = 0; index < latestCompactionIndex; index += 1) {
-        if (path[index].id === compaction.firstKeptEntryId) {
-          keptStartIndex = index
-          break
-        }
-      }
-      if (keptStartIndex !== -1) {
-        for (let index = keptStartIndex; index < latestCompactionIndex; index += 1) {
-          emitContentEntry(path[index])
-        }
-      }
+    const parsed = parseFileOperationsSection(entry.summary)
+    if (parsed.readFiles.length > 0 || parsed.modifiedFiles.length > 0) {
+      return parsed
     }
+    return undefined
   }
-
-  for (let index = latestCompactionIndex + 1; index < path.length; index += 1) {
-    emitContentEntry(path[index])
-  }
-
-  return priorFileOps ? { items, priorFileOps } : { items }
+  return undefined
 }
 
 function resolveCompactionThreshold(config: HarnessAutoCompactionOptions): number | undefined {
@@ -223,6 +147,9 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
   let pendingPersistenceError: Error | null = null
 
   const trackWrite = <T>(operation: Promise<T>): void => {
+    // Attach a rejection handler synchronously so a chained failure never triggers
+    // an UnhandledPromiseRejection before persistenceQueue advances to await it.
+    void operation.catch(() => {})
     persistenceQueue = persistenceQueue.then(async () => {
       try {
         await operation
@@ -317,8 +244,9 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
 
     const currentTree = runtimeRef ? runtimeRef.harness.getTree() : tree
     const sessionId = runtimeRef ? runtimeRef.getSessionId() : (options.sessionId ?? tree.header.id)
-    const snapshot = collectReplayBindings(currentTree)
-    const messages = snapshot.items.map((item) => item.message)
+    const bindings = currentTree.buildReplayBindings()
+    const messages = bindings.map((binding) => binding.message)
+    const priorFileOps = getPriorCompactionFileOps(currentTree)
     const tokensBefore = estimatePreparedContextTokens(messages).estimatedInputTokens
 
     if (messages.length === 0) {
@@ -352,10 +280,9 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
       return { compacted: false, tokensBefore, readFiles: [], modifiedFiles: [] }
     }
 
-    const firstKeptEntryId =
-      cut.cutIndex < snapshot.items.length ? snapshot.items[cut.cutIndex].entryId : null
+    const firstKeptEntryId = cut.cutIndex < bindings.length ? bindings[cut.cutIndex].entryId : null
 
-    const fileOps = extractFileOperations(messagesToSummarize, snapshot.priorFileOps)
+    const fileOps = extractFileOperations(messagesToSummarize, priorFileOps)
     const fileOpsSection = formatFileOperationsSection(fileOps)
 
     let instructions = createSessionSummaryInstructions(maxSummaryChars)
@@ -375,9 +302,16 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
     const rawSummary = await summarizeMessages(messagesToSummarize, instructions, signal)
     signal.throwIfAborted()
 
-    const candidateSummary = fileOpsSection ? `${rawSummary}\n\n${fileOpsSection}` : rawSummary
-    const finalSummary =
-      fileOpsSection && candidateSummary.length <= maxSummaryChars ? candidateSummary : rawSummary
+    const cleanedSummary = stripFileOperationsSection(rawSummary)
+    let finalSummary = cleanedSummary || rawSummary
+    if (fileOpsSection) {
+      const candidateSummary = cleanedSummary
+        ? `${cleanedSummary}\n\n${fileOpsSection}`
+        : fileOpsSection
+      if (candidateSummary.length <= maxSummaryChars) {
+        finalSummary = candidateSummary
+      }
+    }
 
     const compactionEntry: Omit<CompactionTreeEntry, 'type' | 'id' | 'parentId' | 'timestamp'> = {
       summary: finalSummary,
@@ -493,9 +427,31 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
           }
         : undefined,
     onStepUsage: (usage) => {
-      if (usage?.inputTokens !== undefined && Number.isFinite(usage.inputTokens)) {
-        lastReportedInputTokens = usage.inputTokens
-      }
+      if (!usage) return
+      const hasInputUsage =
+        usage.inputTokens !== undefined ||
+        usage.cachedInputTokens !== undefined ||
+        usage.cacheWriteTokens !== undefined
+      if (!hasInputUsage) return
+      const uncached =
+        usage.inputTokens !== undefined &&
+        Number.isFinite(usage.inputTokens) &&
+        usage.inputTokens >= 0
+          ? usage.inputTokens
+          : 0
+      const cached =
+        usage.cachedInputTokens !== undefined &&
+        Number.isFinite(usage.cachedInputTokens) &&
+        usage.cachedInputTokens >= 0
+          ? usage.cachedInputTokens
+          : 0
+      const cacheWrite =
+        usage.cacheWriteTokens !== undefined &&
+        Number.isFinite(usage.cacheWriteTokens) &&
+        usage.cacheWriteTokens >= 0
+          ? usage.cacheWriteTokens
+          : 0
+      lastReportedInputTokens = uncached + cached + cacheWrite
     },
     onReset: () => {
       lastReportedInputTokens = undefined

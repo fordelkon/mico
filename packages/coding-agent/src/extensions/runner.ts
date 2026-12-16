@@ -1,7 +1,6 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 
 import type { RegisteredAgentTool } from '../tools/contract'
-import type { ToolHooks } from '../tools/hooks'
 import type {
   AfterCompactHandler,
   AfterCompactHookEvent,
@@ -372,59 +371,6 @@ class ExtensionRunner {
         )
       }
     }
-  }
-
-  /** Bridges extension tool hooks onto the legacy `ToolHooks` interface used by `ToolRegistry`. */
-  toToolHooks(baseHooks?: ToolHooks): ToolHooks {
-    const preToolUse: NonNullable<ToolHooks['preToolUse']> = [
-      ...(baseHooks?.preToolUse ?? []),
-      async (context) => {
-        const decision = await this.runToolCall({
-          toolCallId: context.toolCallId,
-          toolName: context.toolName,
-          input: context.input,
-          cwd: context.cwd,
-          signal: context.signal
-        })
-        if (decision.action === 'block') return { behavior: 'deny', reason: decision.reason }
-        if (decision.askReason !== undefined) {
-          return { behavior: 'ask', reason: decision.askReason }
-        }
-        return { behavior: 'continue' }
-      }
-    ]
-
-    const postToolUse: NonNullable<ToolHooks['postToolUse']> = [
-      ...(baseHooks?.postToolUse ?? []),
-      async (context) => {
-        await this.runToolResult({
-          toolCallId: context.toolCallId,
-          toolName: context.toolName,
-          input: context.input,
-          output: context.output,
-          isError: false,
-          cwd: context.cwd,
-          signal: context.signal
-        })
-      }
-    ]
-
-    const postToolUseFailure: NonNullable<ToolHooks['postToolUseFailure']> = [
-      ...(baseHooks?.postToolUseFailure ?? []),
-      async (context) => {
-        await this.runToolResult({
-          toolCallId: context.toolCallId,
-          toolName: context.toolName,
-          input: context.input,
-          output: context.output,
-          isError: true,
-          cwd: context.cwd,
-          signal: context.signal
-        })
-      }
-    ]
-
-    return { preToolUse, postToolUse, postToolUseFailure }
   }
 
   #reportError(extensionName: string, hook: string, error: Error): Error {

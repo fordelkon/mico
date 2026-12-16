@@ -47,10 +47,12 @@ type TurnContextOptions = Omit<
 type PreparedTurnContext = {
   registry: ToolRegistry | undefined
   history: ChatProviderMessage[]
+  boundary: number
   prepareStep: (
     history: readonly ChatProviderMessage[],
     thinkingEffort: ThinkingSelection,
-    toolsAllowed: boolean
+    toolsAllowed: boolean,
+    stepBoundary?: number
   ) => PreparedProviderInput
 }
 interface CapturedTurnContext {
@@ -69,8 +71,6 @@ function bridgeExtensionsToToolOptions(
   baseHooks?: ToolHooks,
   baseInterceptors?: ToolInterceptors
 ): BridgedExtensionToolOptions {
-  const pendingAskReasons = new Map<string, string>()
-
   const interceptors: ToolInterceptors = {
     async beforeToolCall(context) {
       let currentInput = context.input
@@ -79,7 +79,10 @@ function bridgeExtensionsToToolOptions(
       if (baseInterceptors?.beforeToolCall) {
         const baseDecision = await baseInterceptors.beforeToolCall(context)
         if (baseDecision?.action === 'block') return baseDecision
-        if (baseDecision?.action === 'modify') currentInput = baseDecision.input
+        if (baseDecision?.action === 'modify') {
+          currentInput = baseDecision.input
+          if (baseDecision.askReason !== undefined) askReason = baseDecision.askReason
+        }
         if (baseDecision?.action === 'ask') askReason = baseDecision.reason ?? ''
       }
 
@@ -98,10 +101,9 @@ function bridgeExtensionsToToolOptions(
       const combinedAskReason = decision.askReason ?? askReason
       const inputChanged = JSON.stringify(decision.input) !== JSON.stringify(context.input)
       if (inputChanged) {
-        if (combinedAskReason !== undefined) {
-          pendingAskReasons.set(context.toolCallId, combinedAskReason)
-        }
-        return { action: 'modify', input: decision.input }
+        return combinedAskReason !== undefined
+          ? { action: 'modify', input: decision.input, askReason: combinedAskReason }
+          : { action: 'modify', input: decision.input }
       }
       if (combinedAskReason !== undefined) {
         return { action: 'ask', reason: combinedAskReason }
@@ -109,7 +111,6 @@ function bridgeExtensionsToToolOptions(
       return { action: 'allow' }
     },
     async afterToolCall(context) {
-      pendingAskReasons.delete(context.toolCallId)
       let output = context.output
       let details = context.details
       let isError = context.isError
@@ -149,23 +150,84 @@ function bridgeExtensionsToToolOptions(
     }
   }
 
-  const preToolUse: NonNullable<ToolHooks['preToolUse']> = [
-    ...(baseHooks?.preToolUse ?? []),
-    async (context) => {
-      const reason = pendingAskReasons.get(context.toolCallId)
-      if (reason === undefined) return { behavior: 'continue' }
-      pendingAskReasons.delete(context.toolCallId)
-      return { behavior: 'ask', reason }
-    }
-  ]
-
-  const hooks: ToolHooks = { preToolUse }
-  if (baseHooks?.postToolUse !== undefined) hooks.postToolUse = baseHooks.postToolUse
+  const hooks: ToolHooks = {}
+  if (baseHooks?.preToolUse !== undefined) hooks.preToolUse = [...baseHooks.preToolUse]
+  if (baseHooks?.postToolUse !== undefined) hooks.postToolUse = [...baseHooks.postToolUse]
   if (baseHooks?.postToolUseFailure !== undefined) {
-    hooks.postToolUseFailure = baseHooks.postToolUseFailure
+    hooks.postToolUseFailure = [...baseHooks.postToolUseFailure]
   }
 
   return { hooks, interceptors }
+}
+
+function collectTailToolCallIds(messages: readonly ChatProviderMessage[]): Set<string> {
+  const ids = new Set<string>()
+  for (const message of messages) {
+    if (message.role === 'assistant') {
+      for (const part of message.parts) {
+        if (part.type === 'tool-call') ids.add(part.toolCallId)
+      }
+    } else if (message.role === 'tool') {
+      for (const part of message.parts) {
+        ids.add(part.toolCallId)
+      }
+    }
+  }
+  return ids
+}
+
+function messageHasToolCallId(message: ChatProviderMessage, ids: ReadonlySet<string>): boolean {
+  if (message.role === 'assistant') {
+    return message.parts.some((part) => part.type === 'tool-call' && ids.has(part.toolCallId))
+  }
+  if (message.role === 'tool') {
+    return message.parts.some((part) => ids.has(part.toolCallId))
+  }
+  return false
+}
+
+/**
+ * Recomputes the workspace-guidance splice boundary after extension hooks transform
+ * conversation messages, ensuring guidance never lands after current-turn tool exchanges.
+ */
+function resolveTransformedBoundary(
+  originalHistory: readonly ChatProviderMessage[],
+  baseBoundary: number,
+  transformedHistory: readonly ChatProviderMessage[]
+): number {
+  const clampedBase = Math.max(0, Math.min(baseBoundary, originalHistory.length))
+  const tail = originalHistory.slice(clampedBase)
+  if (tail.length === 0) {
+    return transformedHistory.length
+  }
+
+  const tailRefs = new Set(tail)
+  const refIndex = transformedHistory.findIndex((message) => tailRefs.has(message))
+  if (refIndex !== -1) return refIndex
+
+  const tailToolCallIds = collectTailToolCallIds(tail)
+  if (tailToolCallIds.size > 0) {
+    const idIndex = transformedHistory.findIndex((message) =>
+      messageHasToolCallId(message, tailToolCallIds)
+    )
+    if (idIndex !== -1) return idIndex
+  }
+
+  const firstTailSerialized = JSON.stringify(tail[0])
+  const contentIndex = transformedHistory.findIndex(
+    (message) => JSON.stringify(message) === firstTailSerialized
+  )
+  if (contentIndex !== -1) return contentIndex
+
+  let trailingStart = transformedHistory.length
+  while (
+    trailingStart > 0 &&
+    (transformedHistory[trailingStart - 1].role === 'tool' ||
+      transformedHistory[trailingStart - 1].role === 'assistant')
+  ) {
+    trailingStart -= 1
+  }
+  return trailingStart
 }
 
 /** Captures ephemeral sources before acceptance; projection can be rebuilt after compaction. */
@@ -343,11 +405,13 @@ async function captureTurnContext(
       return {
         registry,
         history: initial,
-        prepareStep(history, thinkingEffort, toolsAllowed) {
+        boundary,
+        prepareStep(history, thinkingEffort, toolsAllowed, stepBoundary) {
+          const effectiveBoundary = Math.max(0, Math.min(stepBoundary ?? boundary, history.length))
           const reference = currentMemoryReference(memoryPreferences, history)
           const prepared = prepareTurnInput({
             ...shared,
-            prepareMessages: (messages) => prepareMessages(messages, boundary, reference),
+            prepareMessages: (messages) => prepareMessages(messages, effectiveBoundary, reference),
             history,
             thinkingEffort,
             toolsAllowed,
@@ -363,7 +427,7 @@ async function captureTurnContext(
           }
           const hasHandoff =
             handoff &&
-            !history.slice(boundary).some((message) => message.role === 'user') &&
+            !history.slice(effectiveBoundary).some((message) => message.role === 'user') &&
             !history.some(
               (message) =>
                 message.role === 'tool' &&
@@ -376,10 +440,10 @@ async function captureTurnContext(
             include(handoff)
           const hasCatalog = include(catalog)
           const { messages } = prepared.request
-          messages.splice(prefix.length + boundary, 0, ...extras)
+          messages.splice(prefix.length + effectiveBoundary, 0, ...extras)
           const reminder =
             toolsAllowed &&
-            repeatedFileChanges(history, boundary) &&
+            repeatedFileChanges(history, effectiveBoundary) &&
             fitsReference(prepared, verifyChanges)
           if (reminder) {
             messages.push(verifyChanges.message)
@@ -388,7 +452,14 @@ async function captureTurnContext(
           // A Responses continuation inherits earlier user-role context, even if
           // its local projection was refreshed, revoked or dropped under pressure.
           if (workspace || memory) {
-            const key = JSON.stringify([hasHandoff, hasCatalog, reference, toolsAllowed, reminder])
+            const key = JSON.stringify([
+              effectiveBoundary,
+              hasHandoff,
+              hasCatalog,
+              reference,
+              toolsAllowed,
+              reminder
+            ])
             if (previousContext !== key) explicitPrefixLength = messages.length
             // Re-evaluate the full prefix after a lossy projection. The next
             // request may have room to restore an earlier result in full.
@@ -398,7 +469,8 @@ async function captureTurnContext(
               reminder
                 ? undefined
                 : key
-            for (let i = 0; i < explicitPrefixLength; i++) {
+            const explicitLimit = Math.min(explicitPrefixLength, messages.length)
+            for (let i = 0; i < explicitLimit; i++) {
               const message = messages[i]
               if (message.role === 'assistant' && message.replay?.provider === 'openai-responses') {
                 const { replay: _replay, ...explicit } = message
@@ -446,5 +518,5 @@ function textMessage<Role extends 'system' | 'user'>(role: Role, text: string) {
   return { role, parts: [{ type: 'text' as const, text }] }
 }
 
-export { bridgeExtensionsToToolOptions, captureTurnContext }
+export { bridgeExtensionsToToolOptions, captureTurnContext, resolveTransformedBoundary }
 export type { CapturedTurnContext, TurnContextOptions, TurnMemory }

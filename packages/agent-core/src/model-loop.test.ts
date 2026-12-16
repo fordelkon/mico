@@ -405,7 +405,7 @@ describe('runModelLoop', () => {
     ).toEqual(['call-a', 'call-b'])
   })
 
-  it('user uses a custom tool port when onExecutionSettled is omitted, then results emit once at batch end', async () => {
+  it('user uses a custom tool port when onExecutionSettled is omitted, then results emit and journal once at batch end', async () => {
     const provider = createFauxChatProvider({
       responses: [
         fauxResponse([
@@ -417,6 +417,8 @@ describe('runModelLoop', () => {
     })
     const emittedOutputs: string[] = []
     const endedEventIds: string[] = []
+    const settledTraces: ToolExecutionTrace[] = []
+    const settledJournal = vi.fn<ExecutionJournal['recordToolExecutionSettled']>()
 
     const registry: ToolExecutionPort = {
       executeBatch: async (calls) =>
@@ -432,6 +434,12 @@ describe('runModelLoop', () => {
       emit: (chunk) => {
         if (chunk.type === 'tool-output-available') emittedOutputs.push(chunk.toolCallId)
       },
+      onToolResult: (trace) => settledTraces.push(trace),
+      journal: {
+        recordModelStep: () => {},
+        recordToolExecutionStarted: () => {},
+        recordToolExecutionSettled: settledJournal
+      },
       onEvent: (event) => {
         if (event.type === 'tool_execution_end') {
           endedEventIds.push(event.execution.result.toolCallId)
@@ -441,6 +449,22 @@ describe('runModelLoop', () => {
 
     expect(emittedOutputs).toEqual(['call-1', 'call-2'])
     expect(endedEventIds).toEqual(['call-1', 'call-2'])
+    expect(settledTraces.map((trace) => trace.toolCallId)).toEqual(['call-1', 'call-2'])
+    expect(settledJournal).toHaveBeenCalledTimes(2)
+    expect(settledJournal).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        index: 1,
+        result: expect.objectContaining({ toolCallId: 'call-1', output: 'out:call-1' })
+      })
+    )
+    expect(settledJournal).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        index: 1,
+        result: expect.objectContaining({ toolCallId: 'call-2', output: 'out:call-2' })
+      })
+    )
   })
 
   it('user receives empty signed or redacted reasoning when streaming, then the part is preserved for replay', async () => {
@@ -667,6 +691,194 @@ describe('runModelLoop', () => {
     })
     expect(stopProvider.getState().callCount).toBe(1)
     expect(stopEvents.at(-1)).toMatchObject({ type: 'agent_end', steps: 1 })
+  })
+
+  it('user queues steering before prepareNextStep when prepareStep rejects, then hook sees steering without applying it', async () => {
+    const budgetError = new Error('Step budget exceeded.')
+    const seenHistories: Array<readonly ChatProviderMessage[]> = []
+    const seenToolsAllowed: boolean[] = []
+    let applyCount = 0
+    let pendingSteering = ['Focus on edge cases.']
+
+    const failingProvider = createFauxChatProvider({
+      responses: [fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')])]
+    })
+    await expect(
+      runModelLoop({
+        provider: failingProvider,
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Start.' }] }],
+        registry: {
+          executeBatch: async (calls) =>
+            calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'ok'))
+        },
+        thinkingEffort: 'none',
+        signal: new AbortController().signal,
+        emit: () => undefined,
+        getSteering: () =>
+          pendingSteering.length > 0
+            ? {
+                texts: [...pendingSteering],
+                apply: () => {
+                  applyCount += 1
+                  pendingSteering = []
+                }
+              }
+            : undefined,
+        prepareNextStep: ({ history, toolsAllowed }) => {
+          seenHistories.push(history)
+          seenToolsAllowed.push(toolsAllowed)
+          return [...history]
+        },
+        prepareStep: (history) => {
+          if (history.length > 1) throw budgetError
+          return { messages: [...history] }
+        }
+      })
+    ).rejects.toBe(budgetError)
+
+    expect(applyCount).toBe(0)
+    expect(pendingSteering).toEqual(['Focus on edge cases.'])
+    expect(seenToolsAllowed).toEqual([true])
+    expect(seenHistories[0]?.at(-1)).toEqual({
+      role: 'user',
+      parts: [{ type: 'text', text: 'Focus on edge cases.' }]
+    })
+
+    const succeedingProvider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-2')]),
+        fauxResponse('Done.')
+      ]
+    })
+    await runModelLoop({
+      provider: succeedingProvider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Start.' }] }],
+      registry: {
+        executeBatch: async (calls) =>
+          calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'ok'))
+      },
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      emit: () => undefined,
+      getSteering: () =>
+        pendingSteering.length > 0
+          ? {
+              texts: [...pendingSteering],
+              apply: () => {
+                applyCount += 1
+                pendingSteering = []
+              }
+            }
+          : undefined,
+      prepareNextStep: ({ history }) => [...history]
+    })
+
+    expect(applyCount).toBe(1)
+    expect(pendingSteering).toEqual([])
+    const steeringMessages = succeedingProvider
+      .getState()
+      .requests[1].messages.filter(
+        (message) =>
+          message.role === 'user' &&
+          message.parts[0]?.type === 'text' &&
+          message.parts[0].text === 'Focus on edge cases.'
+      )
+    expect(steeringMessages).toHaveLength(1)
+  })
+
+  it('user triggers repeated tool failures when prepareNextStep runs before summary, then toolsAllowed is false', async () => {
+    const failedTurns: ProviderStreamPart[][] = Array.from({ length: 5 }, (_, index) => [
+      {
+        type: 'tool-input-error',
+        toolName: 'Read',
+        toolCallId: `bad-${index}`,
+        input: '{',
+        errorText: 'Invalid JSON.'
+      }
+    ])
+    const input = scriptedInput([
+      ...failedTurns,
+      [{ type: 'text-delta', id: 'summary', delta: 'Summary after disabling tools.' }]
+    ])
+    const observed: Array<{ step: number; toolsAllowed: boolean }> = []
+
+    await runModelLoop({
+      ...input,
+      prepareNextStep: ({ step, toolsAllowed }) => {
+        observed.push({ step, toolsAllowed })
+      }
+    })
+
+    expect(observed).toEqual([
+      { step: 2, toolsAllowed: true },
+      { step: 3, toolsAllowed: true },
+      { step: 4, toolsAllowed: true },
+      { step: 5, toolsAllowed: true },
+      { step: 6, toolsAllowed: false }
+    ])
+  })
+
+  it('user receives duplicate toolCallIds in one turn when the provider misbehaves, then each result pairs once', async () => {
+    const requests: ChatProviderStreamInput[] = []
+    const input = scriptedInput(
+      [
+        [
+          {
+            type: 'tool-input-available',
+            toolCallId: 'dup-1',
+            toolName: 'Read',
+            input: { path: 'a.ts' }
+          },
+          {
+            type: 'tool-input-available',
+            toolCallId: 'dup-1',
+            toolName: 'Read',
+            input: { path: 'b.ts' }
+          }
+        ],
+        [{ type: 'text-delta', id: 'done', delta: 'Done.' }]
+      ],
+      requests
+    )
+    const steps: AgentStep[] = []
+    const traces: ToolExecutionTrace[] = []
+    const settledJournal = vi.fn<ExecutionJournal['recordToolExecutionSettled']>()
+
+    await runModelLoop({
+      ...input,
+      registry: {
+        executeBatch: async (calls) =>
+          calls.map((call, index) => makeExecution(call.toolCallId, call.toolName, `out-${index}`))
+      },
+      onStep: (step) => steps.push(step),
+      onToolResult: (trace) => traces.push(trace),
+      journal: {
+        recordModelStep: () => {},
+        recordToolExecutionStarted: () => {},
+        recordToolExecutionSettled: settledJournal
+      }
+    })
+
+    expect(steps[0]?.toolResults).toEqual([
+      {
+        type: 'tool-result',
+        toolCallId: 'dup-1',
+        toolName: 'Read',
+        output: 'out-0',
+        isError: false
+      },
+      {
+        type: 'tool-result',
+        toolCallId: 'dup-1',
+        toolName: 'Read',
+        output: 'out-1',
+        isError: false
+      }
+    ])
+    expect(traces.map((trace) => trace.output)).toEqual(['out-0', 'out-1'])
+    expect(settledJournal).toHaveBeenCalledTimes(2)
+    const replayedTool = requests[1]?.messages.find((message) => message.role === 'tool')
+    expect(replayedTool?.role === 'tool' ? replayedTool.parts : []).toHaveLength(2)
   })
 })
 

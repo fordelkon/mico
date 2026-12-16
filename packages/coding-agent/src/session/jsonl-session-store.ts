@@ -3,7 +3,7 @@ import { dirname } from 'node:path'
 import type { ChatProviderMessage, JsonValue } from '@mico/ai-providers'
 import * as z from 'zod'
 import type { ChatMessage } from '../contracts/chat'
-import { ROLLBACK_LAST_ENTRY, SessionTree } from './session-tree'
+import { ROLLBACK_ENTRY, SessionTree } from './session-tree'
 import type {
   BranchSummaryTreeEntry,
   CompactionTreeEntry,
@@ -28,6 +28,7 @@ class JsonlSessionStore {
   private readonly _tree: SessionTree
   private persisted: boolean
   private needsLeadingNewline: boolean
+  private readonly deferredEntries: SessionTreeEntry[] = []
   private writeQueue: Promise<void> = Promise.resolve()
 
   private constructor(
@@ -75,69 +76,54 @@ class JsonlSessionStore {
   flush(): Promise<void> {
     return this.enqueue(async () => {
       if (this.persisted) return
-      await mkdir(dirname(this._filePath), { recursive: true })
-      await writeFile(this._filePath, this._tree.serializeJsonl(), 'utf8')
-      this.persisted = true
-      this.needsLeadingNewline = false
+      await this.writeInitialFile()
     })
   }
 
-  appendMessage(
+  async appendMessage(
     message: ChatProviderMessage,
     extra?: { displayMessage?: ChatMessage; requestId?: string }
   ): Promise<MessageTreeEntry> {
-    return this.enqueue(async () => {
-      const previousLeafId = this._tree.leafId
-      const entry = this._tree.appendMessage(message, extra)
-      return this.persistAppendedEntry(previousLeafId, entry, true)
-    })
+    const previousLeafId = this._tree.leafId
+    const entry = this._tree.appendMessage(message, extra)
+    return this.enqueue(() => this.persistAppendedEntry(previousLeafId, entry, true))
   }
 
-  appendCompaction(
+  async appendCompaction(
     input: Omit<CompactionTreeEntry, 'type' | 'id' | 'parentId' | 'timestamp'>
   ): Promise<CompactionTreeEntry> {
-    return this.enqueue(async () => {
-      const previousLeafId = this._tree.leafId
-      const entry = this._tree.appendCompaction(input)
-      return this.persistAppendedEntry(previousLeafId, entry, false)
-    })
+    const previousLeafId = this._tree.leafId
+    const entry = this._tree.appendCompaction(input)
+    return this.enqueue(() => this.persistAppendedEntry(previousLeafId, entry, false))
   }
 
-  appendBranchSummary(
+  async appendBranchSummary(
     input: Omit<BranchSummaryTreeEntry, 'type' | 'id' | 'parentId' | 'timestamp'>
   ): Promise<BranchSummaryTreeEntry> {
-    return this.enqueue(async () => {
-      const previousLeafId = this._tree.leafId
-      const entry = this._tree.appendBranchSummary(input)
-      return this.persistAppendedEntry(previousLeafId, entry, false)
-    })
+    const previousLeafId = this._tree.leafId
+    const entry = this._tree.appendBranchSummary(input)
+    return this.enqueue(() => this.persistAppendedEntry(previousLeafId, entry, false))
   }
 
-  appendContextEdit(
+  async appendContextEdit(
     targetId: string,
     replacement: ChatProviderMessage | null
   ): Promise<ContextEditTreeEntry> {
-    return this.enqueue(async () => {
-      const previousLeafId = this._tree.leafId
-      const entry = this._tree.appendContextEdit(targetId, replacement)
-      return this.persistAppendedEntry(previousLeafId, entry, false)
-    })
+    const previousLeafId = this._tree.leafId
+    const entry = this._tree.appendContextEdit(targetId, replacement)
+    return this.enqueue(() => this.persistAppendedEntry(previousLeafId, entry, false))
   }
 
-  appendLabel(targetId: string, label: string): Promise<LabelTreeEntry> {
-    return this.enqueue(async () => {
-      const previousLeafId = this._tree.leafId
-      const entry = this._tree.appendLabel(targetId, label)
-      return this.persistAppendedEntry(previousLeafId, entry, false)
-    })
+  async appendLabel(targetId: string, label: string): Promise<LabelTreeEntry> {
+    const previousLeafId = this._tree.leafId
+    const entry = this._tree.appendLabel(targetId, label)
+    return this.enqueue(() => this.persistAppendedEntry(previousLeafId, entry, false))
   }
 
-  appendMetadata(key: string, value: JsonValue): Promise<MetadataTreeEntry> {
-    return this.enqueue(async () => {
-      const previousLeafId = this._tree.leafId
-      const entry = this._tree.appendMetadata(key, value)
-      return this.persistAppendedEntry(previousLeafId, entry, false)
-    })
+  async appendMetadata(key: string, value: JsonValue): Promise<MetadataTreeEntry> {
+    const previousLeafId = this._tree.leafId
+    const entry = this._tree.appendMetadata(key, value)
+    return this.enqueue(() => this.persistAppendedEntry(previousLeafId, entry, false))
   }
 
   branch(entryId: string | null): void {
@@ -157,18 +143,38 @@ class JsonlSessionStore {
     return run
   }
 
+  private async writeInitialFile(trailingEntry?: SessionTreeEntry): Promise<void> {
+    const lines = [JSON.stringify(this._tree.header)]
+    for (const entry of this.deferredEntries) {
+      if (this._tree.getEntry(entry.id) !== undefined) {
+        lines.push(JSON.stringify(entry))
+      }
+    }
+    if (trailingEntry !== undefined) {
+      lines.push(JSON.stringify(trailingEntry))
+    }
+    await mkdir(dirname(this._filePath), { recursive: true })
+    await writeFile(this._filePath, `${lines.join('\n')}\n`, 'utf8')
+    this.deferredEntries.length = 0
+    this.persisted = true
+    this.needsLeadingNewline = false
+  }
+
   private async persistAppendedEntry<T extends SessionTreeEntry>(
     previousLeafId: string | null,
     entry: T,
     createFileIfUnpersisted: boolean
   ): Promise<T> {
+    if (this._tree.getEntry(entry.id) === undefined) {
+      throw new Error(`Session entry was rolled back before persistence: ${entry.id}`)
+    }
     try {
       if (!this.persisted) {
-        if (!createFileIfUnpersisted) return entry
-        await mkdir(dirname(this._filePath), { recursive: true })
-        await writeFile(this._filePath, this._tree.serializeJsonl(), 'utf8')
-        this.persisted = true
-        this.needsLeadingNewline = false
+        if (!createFileIfUnpersisted) {
+          this.deferredEntries.push(entry)
+          return entry
+        }
+        await this.writeInitialFile(entry)
         return entry
       }
       const prefix = this.needsLeadingNewline ? '\n' : ''
@@ -176,7 +182,7 @@ class JsonlSessionStore {
       this.needsLeadingNewline = false
       return entry
     } catch (error) {
-      this._tree[ROLLBACK_LAST_ENTRY](entry.id, previousLeafId)
+      this._tree[ROLLBACK_ENTRY](entry.id, previousLeafId)
       throw error
     }
   }

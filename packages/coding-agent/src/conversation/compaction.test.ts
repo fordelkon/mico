@@ -7,6 +7,7 @@ import {
 import { describe, expect, it, vi } from 'vitest'
 import type { ExecutionProfileSnapshot } from '../contracts'
 import { SessionCompactor } from './compaction'
+import { toProviderCheckpointContext } from './provider-messages'
 
 type Dependencies = ConstructorParameters<typeof SessionCompactor>[0]
 const sessionId = 'session'
@@ -441,6 +442,86 @@ describe('SessionCompactor', () => {
     expect(outcome).toEqual({ status: 'accepted', checkpointEventId: 'checkpoint-tight' })
     expect(runtime.acceptContextCheckpoint).toHaveBeenCalledWith(
       expect.objectContaining({ summary: 'Short summary.' })
+    )
+  })
+
+  it('user runs a second compaction when prior checkpoint lists files, then prior file ops carry forward without duplicate XML blocks', async () => {
+    const firstSummary = [
+      'First compaction summary.',
+      '',
+      '<read-files>',
+      'src/a.ts',
+      'src/b.ts',
+      '</read-files>',
+      '',
+      '<modified-files>',
+      'src/c.ts',
+      '</modified-files>'
+    ].join('\n')
+    const echoedModelSummary = [
+      'Second compaction summary.',
+      '',
+      '<read-files>',
+      'src/a.ts',
+      '</read-files>',
+      '',
+      '<modified-files>',
+      'src/c.ts',
+      '</modified-files>'
+    ].join('\n')
+    const { compactor, runtime } = setup({
+      stream: async () => summaryStream(echoedModelSummary)
+    })
+    runtime.getCompactionSource.mockReturnValue({
+      throughSequence: 10,
+      sourceDigest: 'source-second-compaction',
+      messages: [
+        toProviderCheckpointContext(firstSummary),
+        { role: 'user', parts: [{ type: 'text', text: 'Update b.ts and inspect d.ts' }] },
+        {
+          role: 'assistant',
+          parts: [
+            {
+              type: 'tool-call',
+              toolCallId: 'c1',
+              toolName: 'Edit',
+              argumentsJson: JSON.stringify({
+                file_path: 'src/b.ts',
+                old_string: 'old',
+                new_string: 'new'
+              })
+            },
+            {
+              type: 'tool-call',
+              toolCallId: 'c2',
+              toolName: 'Read',
+              argumentsJson: JSON.stringify({ file_path: 'src/d.ts' })
+            }
+          ]
+        }
+      ]
+    })
+    runtime.acceptContextCheckpoint.mockReturnValue({ checkpointEventId: 'checkpoint-second' })
+
+    const outcome = await compactor.compact(sessionId)
+
+    expect(outcome).toEqual({ status: 'accepted', checkpointEventId: 'checkpoint-second' })
+    expect(runtime.acceptContextCheckpoint).toHaveBeenCalledWith(
+      expect.objectContaining({
+        summary: [
+          'Second compaction summary.',
+          '',
+          '<read-files>',
+          'src/a.ts',
+          'src/d.ts',
+          '</read-files>',
+          '',
+          '<modified-files>',
+          'src/b.ts',
+          'src/c.ts',
+          '</modified-files>'
+        ].join('\n')
+      })
     )
   })
 })

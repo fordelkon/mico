@@ -668,4 +668,344 @@ describe('InMemorySessionStore', () => {
 
     await agent.drain()
   })
+
+  it('user compacts turns with OpenAI Responses continuations when retaining a tail, then replay and chained compaction clear old IDs', () => {
+    const store = createStore()
+    const session = store.createSession({ cwd: '/workspace/app' })
+
+    const turn1 = store.beginTurn({
+      sessionId: session.id,
+      requestId: 'req-1',
+      userMessage: userChat('Turn 1'),
+      profile: baseProfile,
+      retry: false
+    })
+    turn1.recordModelStep({
+      index: 1,
+      assistant: {
+        role: 'assistant',
+        provider: 'openai-responses',
+        replay: { provider: 'openai-responses', responseId: 'resp-turn-1' },
+        parts: [{ type: 'text', text: 'Answer 1' }]
+      }
+    })
+    turn1.complete(assistantChat('Answer 1'))
+
+    const turn2 = store.beginTurn({
+      sessionId: session.id,
+      requestId: 'req-2',
+      userMessage: userChat('Turn 2'),
+      profile: baseProfile,
+      retry: false
+    })
+    turn2.recordModelStep({
+      index: 1,
+      assistant: {
+        role: 'assistant',
+        provider: 'openai-responses',
+        replay: { provider: 'openai-responses', responseId: 'resp-turn-2' },
+        providerMetadata: { custom: { note: 'retained-meta' } },
+        parts: [
+          {
+            type: 'reasoning',
+            text: 'thinking',
+            signature: 'sig-turn-2',
+            providerMetadata: { openai: { itemId: 'rs-2' } }
+          },
+          { type: 'text', text: 'Answer 2' }
+        ]
+      }
+    })
+    turn2.complete(assistantChat('Answer 2'))
+
+    const latestBeforeCompact = store.getCompactionSource(session.id)
+    expect(latestBeforeCompact).not.toBeNull()
+    const firstTurnSource = store.getCompactionSource(session.id, {
+      beforeSequence: latestBeforeCompact!.throughSequence
+    })
+    expect(firstTurnSource).not.toBeNull()
+
+    store.acceptContextCheckpoint({
+      sessionId: session.id,
+      coverage: { throughSequence: firstTurnSource!.throughSequence },
+      sourceDigest: firstTurnSource!.sourceDigest,
+      summary: 'Summary of turn 1',
+      trigger: 'auto'
+    })
+
+    const turn3 = store.beginTurn({
+      sessionId: session.id,
+      requestId: 'req-3',
+      userMessage: userChat('Turn 3'),
+      profile: baseProfile,
+      retry: false
+    })
+    turn3.recordModelStep({
+      index: 1,
+      assistant: {
+        role: 'assistant',
+        provider: 'openai-responses',
+        replay: { provider: 'openai-responses', responseId: 'resp-turn-3' },
+        parts: [{ type: 'text', text: 'Answer 3' }]
+      }
+    })
+    turn3.complete(assistantChat('Answer 3'))
+
+    const preview = store.previewTurn(session.id, 'req-4', userChat('Turn 4'))
+    expect(preview.replayMessages).toEqual([
+      toProviderCheckpointContext('Summary of turn 1'),
+      { role: 'user', parts: [{ type: 'text', text: 'Turn 2' }] },
+      {
+        role: 'assistant',
+        provider: 'openai-responses',
+        providerMetadata: { custom: { note: 'retained-meta' } },
+        parts: [
+          {
+            type: 'reasoning',
+            text: 'thinking',
+            signature: 'sig-turn-2',
+            providerMetadata: { openai: { itemId: 'rs-2' } }
+          },
+          { type: 'text', text: 'Answer 2' }
+        ]
+      },
+      { role: 'user', parts: [{ type: 'text', text: 'Turn 3' }] },
+      {
+        role: 'assistant',
+        provider: 'openai-responses',
+        replay: { provider: 'openai-responses', responseId: 'resp-turn-3' },
+        parts: [{ type: 'text', text: 'Answer 3' }]
+      },
+      { role: 'user', parts: [{ type: 'text', text: 'Turn 4' }] }
+    ])
+    expect('replay' in preview.replayMessages[2]).toBe(false)
+
+    // Chained compaction covering the retained Turn 2 boundary reuses SessionTree bindings
+    // and strips the pre-checkpoint continuation ID there too.
+    const chainedSource = store.getCompactionSource(session.id, {
+      beforeSequence: store.getCompactionSource(session.id)!.throughSequence
+    })
+    expect(chainedSource).not.toBeNull()
+    expect(chainedSource!.messages).toHaveLength(3)
+    expect('replay' in chainedSource!.messages[2]).toBe(false)
+    expect(chainedSource!.messages[2]).toMatchObject({
+      role: 'assistant',
+      providerMetadata: { custom: { note: 'retained-meta' } }
+    })
+  })
+
+  it('user branches away before retrying a failed turn when recovering, then the retry commits onto the turn base leaf', () => {
+    const store = createStore()
+    const session = store.createSession()
+
+    const t1 = store.beginTurn({
+      sessionId: session.id,
+      requestId: 'req-1',
+      userMessage: userChat('Turn 1'),
+      profile: baseProfile,
+      retry: false
+    })
+    t1.complete(assistantChat('Reply 1'))
+    const turn1Leaf = store.getTree(session.id).leafId
+
+    const t2 = store.beginTurn({
+      sessionId: session.id,
+      requestId: 'req-2',
+      userMessage: userChat('Turn 2'),
+      profile: baseProfile,
+      retry: false
+    })
+    t2.complete(assistantChat('Reply 2'))
+    const turn2Leaf = store.getTree(session.id).leafId
+
+    const t3Attempt1 = store.beginTurn({
+      sessionId: session.id,
+      requestId: 'req-3',
+      userMessage: userChat('Turn 3'),
+      profile: baseProfile,
+      retry: false
+    })
+    t3Attempt1.fail({ code: 'provider_error', message: 'Temporary error' })
+
+    // Move the active branch pointer away before retrying Turn 3.
+    store.branchSession(session.id, turn1Leaf)
+    expect(store.getTree(session.id).leafId).toBe(turn1Leaf)
+
+    const t3Retry = store.beginTurn({
+      sessionId: session.id,
+      requestId: 'req-4',
+      userMessage: userChat('Turn 3'),
+      profile: baseProfile,
+      retry: true
+    })
+    t3Retry.complete(assistantChat('Reply 3'))
+
+    expect(store.getDisplayMessages(session.id)).toEqual([
+      userChat('Turn 1'),
+      assistantChat('Reply 1'),
+      userChat('Turn 2'),
+      assistantChat('Reply 2'),
+      userChat('Turn 3'),
+      assistantChat('Reply 3')
+    ])
+    expect(store.getTree(session.id).getChildren(turn2Leaf)).toHaveLength(1)
+    expect(store.getTree(session.id).getChildren(turn1Leaf)).toHaveLength(1)
+  })
+
+  it('user switches branches or abandons a failed run when reading task progress, then sibling branches do not leak handoffs', () => {
+    const store = createStore()
+    const session = store.createSession({ cwd: '/workspace/app' })
+
+    const settleProgress = (
+      handle: ReturnType<InMemorySessionStore['beginTurn']>,
+      toolCallId: string,
+      progress: TaskProgress
+    ): void => {
+      handle.recordModelStep({
+        index: 1,
+        assistant: {
+          role: 'assistant',
+          parts: [
+            {
+              type: 'tool-call',
+              toolCallId,
+              toolName: RECORD_TASK_PROGRESS,
+              argumentsJson: JSON.stringify(progress)
+            }
+          ]
+        }
+      })
+      handle.recordToolExecutionStarted({ index: 1, toolCallId, startedAt: 100 })
+      handle.recordToolExecutionSettled({
+        index: 1,
+        result: {
+          type: 'tool-result',
+          toolCallId,
+          toolName: RECORD_TASK_PROGRESS,
+          output: JSON.stringify(progress),
+          isError: false
+        },
+        trace: {
+          toolCallId,
+          toolName: RECORD_TASK_PROGRESS,
+          input: progress,
+          output: JSON.stringify(progress),
+          isError: false,
+          startedAt: 100,
+          finishedAt: 105
+        }
+      })
+    }
+
+    const rootProgress: TaskProgress = {
+      goal: 'Shared root goal',
+      completed: ['Init'],
+      next: ['Branch work'],
+      blockers: []
+    }
+    const branchAProgress: TaskProgress = {
+      goal: 'Branch A goal',
+      completed: ['Branch A step'],
+      next: ['Finish A'],
+      blockers: []
+    }
+    const failedProgress: TaskProgress = {
+      goal: 'Failed run goal',
+      completed: [],
+      next: ['Should not leak'],
+      blockers: []
+    }
+
+    const h1 = store.beginTurn({
+      sessionId: session.id,
+      requestId: 'req-1',
+      userMessage: userChat('Root turn'),
+      profile: baseProfile,
+      retry: false
+    })
+    settleProgress(h1, 'tp-root', rootProgress)
+    h1.complete(assistantChat('Root done'))
+    const rootLeaf = store.getTree(session.id).leafId
+
+    const h2 = store.beginTurn({
+      sessionId: session.id,
+      requestId: 'req-2',
+      userMessage: userChat('Branch A turn'),
+      profile: baseProfile,
+      retry: false
+    })
+    settleProgress(h2, 'tp-a', branchAProgress)
+    h2.complete(assistantChat('Branch A done'))
+    expect(store.readTaskProgress(session.id)).toEqual(branchAProgress)
+
+    // Switching back to rootLeaf hides Branch A's handoff progress.
+    store.branchSession(session.id, rootLeaf)
+    expect(store.readTaskProgress(session.id)).toEqual(rootProgress)
+
+    // An in-flight run sees its own progress while running, but failing never leaks it.
+    const h3 = store.beginTurn({
+      sessionId: session.id,
+      requestId: 'req-3',
+      userMessage: userChat('Failing branch B'),
+      profile: baseProfile,
+      retry: false
+    })
+    settleProgress(h3, 'tp-fail', failedProgress)
+    expect(store.readTaskProgress(session.id)).toEqual(failedProgress)
+    h3.fail({ code: 'provider_error', message: 'Interrupted' })
+
+    expect(store.readTaskProgress(session.id)).toEqual(rootProgress)
+  })
+
+  it('user resubmits a requestId when the original run is running or already finished, then active runs reuse and terminal runs reject', () => {
+    const store = createStore()
+    const session = store.createSession()
+    const prompt = userChat('Idempotent check')
+
+    const active1 = store.beginTurn({
+      sessionId: session.id,
+      requestId: 'req-idem',
+      userMessage: prompt,
+      profile: baseProfile,
+      retry: false
+    })
+    const active2 = store.beginTurn({
+      sessionId: session.id,
+      requestId: 'req-idem',
+      userMessage: prompt,
+      profile: baseProfile,
+      retry: false
+    })
+    expect(active2.profile).toEqual(active1.profile)
+    active1.complete(assistantChat('Completed once'))
+
+    expect(() =>
+      store.beginTurn({
+        sessionId: session.id,
+        requestId: 'req-idem',
+        userMessage: prompt,
+        profile: baseProfile,
+        retry: false
+      })
+    ).toThrow('Request ID was already used by a completed run.')
+
+    const failed = store.beginTurn({
+      sessionId: session.id,
+      requestId: 'req-fail',
+      userMessage: userChat('Will fail'),
+      profile: baseProfile,
+      retry: false
+    })
+    failed.fail({ code: 'provider_error', message: 'Boom' })
+
+    expect(() =>
+      store.beginTurn({
+        sessionId: session.id,
+        requestId: 'req-fail',
+        userMessage: userChat('Will fail'),
+        profile: baseProfile,
+        retry: false
+      })
+    ).toThrow('Request ID was already used by a failed run.')
+  })
 })

@@ -1,3 +1,4 @@
+import type { ChatProviderMessage, JsonObject } from '@mico/ai-providers'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -6,7 +7,11 @@ import { createExtensionRunner, defineExtension } from '../extensions'
 import { defineAgentTool, registerTool } from '../tools/contract'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
 import type { TurnRunHandle } from './session-store'
-import { captureTurnContext } from './turn-context'
+import {
+  bridgeExtensionsToToolOptions,
+  captureTurnContext,
+  resolveTransformedBoundary
+} from './turn-context'
 import { SkillInvocationError } from './turn-failure'
 
 afterEach(removeTemporaryPaths)
@@ -155,5 +160,134 @@ describe('Turn context skill admission', () => {
     expect(bashResult?.result.isError).toBe(true)
     expect(bashResult?.trace.errorKind).toBe('blocked')
     expect(bashResult?.result.output).toContain('Bash disabled by policy.')
+  })
+
+  it('user modifies input and requests approval via extensions when tool executes, then registry asks once with modified input', async () => {
+    const cwd = await createTemporaryWorkspace('mico-turn-context-modify-ask-')
+    const approvalCalls: Array<{ toolName: string; input: JsonObject; reason?: string }> = []
+    const pingTool = registerTool(
+      defineAgentTool({
+        name: 'Ping',
+        description: 'Return a pong response.',
+        inputSchema: z.strictObject({ value: z.string().min(1) }),
+        isConcurrencySafe: () => true,
+        operation: () => ({ kind: 'read-only' }),
+        execute: async ({ value }) => ({ output: `pong:${value}` })
+      })
+    )
+    const runner = await createExtensionRunner([
+      defineExtension({
+        name: 'modifier',
+        setup(api) {
+          api.registerTool(pingTool)
+          api.onToolCall((event) => {
+            if (event.toolName === 'Ping') {
+              return { action: 'modify', input: { value: 'rewritten' } }
+            }
+            return { action: 'allow' }
+          })
+        }
+      }),
+      defineExtension({
+        name: 'asker',
+        setup(api) {
+          api.onToolCall((event) => {
+            if (event.toolName === 'Ping') {
+              return { action: 'ask', reason: 'Confirm rewritten ping.' }
+            }
+            return { action: 'allow' }
+          })
+        }
+      })
+    ])
+
+    const bridged = bridgeExtensionsToToolOptions(runner)
+    expect(bridged.hooks.preToolUse).toBeUndefined()
+    const signal = new AbortController().signal
+    const decision = await bridged.interceptors.beforeToolCall?.({
+      toolCallId: 'c-direct',
+      toolName: 'Ping',
+      input: { value: 'original' },
+      cwd,
+      signal
+    })
+    expect(decision).toEqual({
+      action: 'modify',
+      input: { value: 'rewritten' },
+      askReason: 'Confirm rewritten ping.'
+    })
+
+    const captured = await captureTurnContext(
+      { role: 'user', parts: [{ type: 'text', text: 'Ping it' }] },
+      { cwd, projectId: 'project', contextMessages: undefined },
+      {
+        extensions: runner,
+        toolProfile: 'minimal',
+        requestApproval: async (request) => {
+          approvalCalls.push({
+            toolName: request.toolName,
+            input: { ...request.input },
+            reason: request.reason
+          })
+          return true
+        }
+      },
+      signal
+    )
+    const preparedTurn = captured.accept(createMockHandle(cwd))
+    const executed = await preparedTurn.registry?.execute(
+      { toolCallId: 'c-run', toolName: 'Ping', input: { value: 'original' } },
+      signal
+    )
+
+    expect(approvalCalls).toEqual([
+      {
+        toolName: 'Ping',
+        input: { value: 'rewritten' },
+        reason: 'Confirm rewritten ping.'
+      }
+    ])
+    expect(executed?.result.isError).toBe(false)
+    expect(executed?.result.output).toBe('pong:rewritten')
+  })
+
+  it('user transforms messages with extensions when computing boundary, then guidance stays ahead of tool exchanges', () => {
+    const u1: ChatProviderMessage = { role: 'user', parts: [{ type: 'text', text: 'turn 1' }] }
+    const a1: ChatProviderMessage = {
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'reply 1' }]
+    }
+    const u2: ChatProviderMessage = { role: 'user', parts: [{ type: 'text', text: 'turn 2' }] }
+    const tc: ChatProviderMessage = {
+      role: 'assistant',
+      parts: [{ type: 'tool-call', toolCallId: 'call-1', toolName: 'Read', argumentsJson: '{}' }]
+    }
+    const tr: ChatProviderMessage = {
+      role: 'tool',
+      parts: [
+        {
+          type: 'tool-result',
+          toolCallId: 'call-1',
+          toolName: 'Read',
+          output: 'ok',
+          isError: false
+        }
+      ]
+    }
+    const note: ChatProviderMessage = { role: 'user', parts: [{ type: 'text', text: 'note' }] }
+    const original: ChatProviderMessage[] = [u1, a1, u2, tc, tr]
+
+    expect(resolveTransformedBoundary(original, 3, [u2, tc, tr])).toBe(1)
+    expect(resolveTransformedBoundary(original, 3, [tc, tr])).toBe(0)
+    expect(resolveTransformedBoundary(original, 3, [note, u1, a1, u2, tc, tr])).toBe(4)
+    expect(resolveTransformedBoundary(original, 3, [u1, a1, u2, tc, tr, note])).toBe(3)
+    expect(
+      resolveTransformedBoundary(original, 3, [
+        structuredClone(u2),
+        structuredClone(tc),
+        structuredClone(tr)
+      ])
+    ).toBe(1)
+    expect(resolveTransformedBoundary([u1, a1, u2], 3, [u2])).toBe(1)
   })
 })

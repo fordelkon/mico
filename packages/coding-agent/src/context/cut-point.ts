@@ -181,6 +181,11 @@ function extractFileOperations(
   return { readFiles, modifiedFiles }
 }
 
+const READ_FILES_SECTION_RE = /<read-files>([\s\S]*?)<\/read-files>/g
+const MODIFIED_FILES_SECTION_RE = /<modified-files>([\s\S]*?)<\/modified-files>/g
+const FILE_OPS_SECTION_RE =
+  /<read-files>[\s\S]*?<\/read-files>|<modified-files>[\s\S]*?<\/modified-files>/g
+
 function formatFileOperationsSection(ops: SerializedFileOperations): string {
   const sections: string[] = []
   if (ops.readFiles.length > 0) {
@@ -190,6 +195,36 @@ function formatFileOperationsSection(ops: SerializedFileOperations): string {
     sections.push(`<modified-files>\n${ops.modifiedFiles.join('\n')}\n</modified-files>`)
   }
   return sections.join('\n\n')
+}
+
+function collectSectionPaths(text: string, pattern: RegExp, target: Set<string>): void {
+  for (const match of text.matchAll(pattern)) {
+    const body = match[1]
+    if (!body) continue
+    for (const rawLine of body.split(/\r?\n/)) {
+      const trimmed = rawLine.trim()
+      if (trimmed.length > 0) target.add(trimmed)
+    }
+  }
+}
+
+function parseFileOperationsSection(text: string): SerializedFileOperations {
+  const read = new Set<string>()
+  const modified = new Set<string>()
+  collectSectionPaths(text, READ_FILES_SECTION_RE, read)
+  collectSectionPaths(text, MODIFIED_FILES_SECTION_RE, modified)
+  const modifiedFiles = [...modified].sort()
+  const readFiles = [...read].filter((filePath) => !modified.has(filePath)).sort()
+  return { readFiles, modifiedFiles }
+}
+
+function stripFileOperationsSection(text: string): string {
+  const stripped = text.replace(FILE_OPS_SECTION_RE, '')
+  if (stripped === text) return text
+  return stripped
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
 }
 
 function shouldTriggerCompaction(input: ShouldTriggerCompactionInput): boolean {
@@ -241,5 +276,7 @@ export {
   findSafeCutPoint,
   formatFileOperationsSection,
   isValidCutPoint,
-  shouldTriggerCompaction
+  parseFileOperationsSection,
+  shouldTriggerCompaction,
+  stripFileOperationsSection
 }

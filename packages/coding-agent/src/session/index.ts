@@ -5,7 +5,7 @@ export {
   InMemorySessionStore,
   type InMemorySessionStoreOptions
 } from './memory-session-store'
-export { SessionTree } from './session-tree'
+export { type SessionReplayBinding, SessionTree } from './session-tree'
 export type {
   BranchSummaryTreeEntry,
   CompactionTreeEntry,

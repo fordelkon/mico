@@ -360,17 +360,16 @@ function createFauxChatProvider(options: FauxChatProviderOptions = {}): FauxChat
     content: readonly FauxContentPart[]
   ): ProviderUsage => {
     const serialized = serializePrompt(input)
-    const inputTokens = estimateTokensFromLength(serialized.length)
+    const rawInputTokens = estimateTokensFromLength(serialized.length)
     const outputTokens = estimateOutputTokens(content)
-    const totalTokens = inputTokens + outputTokens
 
     if (input.cacheRetention === 'none') {
       return {
-        inputTokens,
+        inputTokens: rawInputTokens,
         cachedInputTokens: 0,
         cacheWriteTokens: 0,
         outputTokens,
-        totalTokens
+        totalTokens: rawInputTokens + outputTokens
       }
     }
 
@@ -381,18 +380,18 @@ function createFauxChatProvider(options: FauxChatProviderOptions = {}): FauxChat
       const prefixChars = commonPrefixLength(previous, serialized)
       cachedInputTokens =
         prefixChars === serialized.length
-          ? inputTokens
-          : Math.min(inputTokens, Math.floor(prefixChars / 4))
+          ? rawInputTokens
+          : Math.min(rawInputTokens, Math.floor(prefixChars / 4))
     }
-    const cacheWriteTokens = inputTokens - cachedInputTokens
+    const cacheWriteTokens = rawInputTokens - cachedInputTokens
     promptCache.set(sessionKey, serialized)
 
     return {
-      inputTokens,
+      inputTokens: 0,
       cachedInputTokens,
       cacheWriteTokens,
       outputTokens,
-      totalTokens
+      totalTokens: cachedInputTokens + cacheWriteTokens + outputTokens
     }
   }
 
