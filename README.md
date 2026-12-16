@@ -35,10 +35,13 @@ Follow a CI investigation from the first message through tool approval, context 
 
 | Guide | English | 简体中文 |
 | --- | --- | --- |
+| Interactive architecture explorer | [Archify-style explorer (5 views, EN/中文, path trace)](docs/diagrams/harness-explorer.html) | [交互式架构浏览器（5 视图、中英切换、路径追踪）](docs/diagrams/harness-explorer.html) |
 | Progressive architecture | [Harness architecture (L0–L5)](docs/harness-architecture.md) | [渐进式 Harness 架构设计](docs/harness-architecture.zh-CN.md) |
 | Execution and recovery | [Coding agent harness](docs/agent-harness.md) | [编程代理如何执行与恢复任务](docs/agent-harness.zh-CN.md) |
 | Evidence and limits | [Harness evaluation](docs/harness-evaluation.md) | [评测方法与能力边界](docs/harness-evaluation.zh-CN.md) |
-| Host integration | [Coding agent package](packages/coding-agent/README.md) | [宿主接入指南](packages/coding-agent/README.zh-CN.md) |
+| Coding agent package | [Coding agent package](packages/coding-agent/README.md) | [Coding Agent 包指南](packages/coding-agent/README.zh-CN.md) |
+| Agent core loop | [Agent core loop](packages/agent-core/README.md) | [Agent Core 核心循环](packages/agent-core/README.zh-CN.md) |
+| AI providers | [AI providers](packages/ai-providers/README.md) | [AI Providers 协议基底](packages/ai-providers/README.zh-CN.md) |
 
 ## See what changed
 

@@ -1,6 +1,6 @@
 # @mico/coding-agent
 
-[简体中文](README.zh-CN.md) · [Architecture](../../docs/harness-architecture.md) · [Execution guide](../../docs/agent-harness.md) · [Evaluation and sources](../../docs/harness-evaluation.md)
+[简体中文](README.zh-CN.md) · [Architecture](../../docs/harness-architecture.md) · [Interactive explorer](../../docs/diagrams/harness-explorer.html) · [Execution guide](../../docs/agent-harness.md) · [Evaluation and sources](../../docs/harness-evaluation.md)
 
 This private workspace package provides a progressive spectrum of Node coding agent harnesses built on [`@mico/agent-core`](../agent-core/README.md) and [`@mico/ai-providers`](../ai-providers/README.md): from a zero-discovery 4-tool minimal harness (`createMinimalHarness`) to an extensible JSONL session harness (`createWorkspaceHarness`), a deterministic test harness (`createTestHarness`), and the durable host coordinator (`CodingAgent`). See the [progressive harness architecture](../../docs/harness-architecture.md) for layer boundaries and design rationale.
 
@@ -10,6 +10,10 @@ This private workspace package provides a progressive spectrum of Node coding ag
 | `createWorkspaceHarness` | L3 | Standalone CLI/SDK sessions with `SessionTree` / `JsonlSessionStore`, `defineExtension`, `branch()`, `label()`, `AGENTS.md` / skills discovery, and cut-point `compact()`. |
 | `CodingAgent` | L4 | Durable multi-session host over `SessionStore` (`InMemorySessionStore` or desktop SQLite), approvals, memory, steering, research workers, MCP, and shutdown drain. |
 | `createTestHarness` | L5 | Isolated temp workspace + `createFauxChatProvider` with event, trace, and cache-usage capture for fast zero-network tests. |
+
+![L0–L5 Progressive Harness Spectrum & Enforced Package Seams](../../docs/diagrams/harness/01-architecture-spectrum.svg)
+
+*L0–L5 progressive harness spectrum and enforced package seams. Open the offline [Interactive explorer](../../docs/diagrams/harness-explorer.html) to inspect module sources, symbols, and dependency traces.*
 
 ## Quick start: minimal harness (Level 2)
 

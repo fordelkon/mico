@@ -1,6 +1,6 @@
 # 如何评估长时间编程会话
 
-[English](harness-evaluation.md) · [渐进架构设计](harness-architecture.zh-CN.md) · [实现指南](agent-harness.zh-CN.md)
+[English](harness-evaluation.md) · [渐进架构设计](harness-architecture.zh-CN.md) · [交互式架构浏览器](diagrams/harness-explorer.html) · [实现指南](agent-harness.zh-CN.md)
 
 Mico 的[会话生命周期](design.md#main-ai-modules)定义了当前行为。下面的检查分别验证消息能否送达、任务能否恢复，以及界面如何展示结果。按脚本返回响应的模型服务可以复现时序竞争。要判断模型能否选对下一步，还需要单独评估它的决策。
 
@@ -97,6 +97,10 @@ pnpm test:e2e --project=electron tests/e2e/specs/tools.spec.ts tests/e2e/specs/a
 当时的投影保留了最近六份完整结果，其余每份保留 512 字节。分批输入为 `Evidence ` 后接从零开始的序号，指令为 `Summarize.`，预算为 12,000 个 token，无先前摘要。两版每批累计覆盖的记录数相同，依次为 750、1,491 和 2,000。测量使用 Node 24.19.0 和 Intel Core Ultra 9 275HX，每版预热两次，再交替进行五次计时。计时范围仅包括批次选择。
 
 ## 待实现能力与验收标准
+
+![渐进式 Mini Harness 演进路线图（阶段 A → B → C）](diagrams/harness/05-mini-harness-roadmap.zh-CN.svg)
+
+*阶段 A（L0–L5 基座：应用套件 1,407 用例、`@mico/coding-agent` 418 用例、`@mico/agent-core` 65 用例、`@mico/ai-providers` 239 用例）已在 `refactor/harness-foundation` 落地。下列开放验收标准对应阶段 B（虚拟化/沙箱 `WorkspaceOperations`、桌面 L4 步间压缩与会话树 UI、零 ALS `TelemetryContext`、可编程子代理）与阶段 C（Worktree 隔离可写 Worker、配对 A/B 评测套件、语义记忆整合、持久化挂起任务）。完整路线图见 [Mini Harness 演进路线图](harness-architecture.zh-CN.md#mini-harness-演进路线图阶段-a--阶段-b--阶段-c)与[交互式架构浏览器](diagrams/harness-explorer.html)。*
 
 1. **在运行中的回合内生成摘要检查点。** [Anthropic 的上下文工程指南](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents)讨论了精简历史与保留关键细节之间的取舍。L3 `createWorkspaceHarness` 已落地回合内切点自动压缩（`autoCompaction: { enabled: true, midTurn: true }`），在保持工具调用与结果配对完整的同时延续累积文件操作清单。在 L4 桌面宿主（`CodingAgent` + SQLite）中，请求投影可精简已结算的文件写入参数，必要上下文仍超限时目前仍默认在已结算边界停止，待桌面端可选开关 UI、回合内摘要中断恢复测试、变更单次执行验证及原始回执查阅补齐后再开放。
 2. **能独立编辑文件的子代理。** [Codex 工作流指南](https://developers.openai.com/blog/mastering-codex-remote-for-engineering)介绍了独立工作树。Mico 的研究子代理目前只有只读权限。允许写入时，需要隔离的工作副本、明确的权限范围、可审查的补丁和冲突处理机制。两个子代理编辑同一文件时，应各自产生一份可检查的方案，并保留用户尚未提交的改动。工作树本身无法限制 Shell 或网络访问。

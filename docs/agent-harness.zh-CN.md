@@ -1,6 +1,6 @@
 # Mico 如何执行一次编程会话
 
-[English](agent-harness.md) · [渐进架构设计](harness-architecture.zh-CN.md) · [评测与资料来源](harness-evaluation.zh-CN.md) · [宿主接入指南](../packages/coding-agent/README.zh-CN.md)
+[English](agent-harness.md) · [渐进架构设计](harness-architecture.zh-CN.md) · [交互式架构浏览器](diagrams/harness-explorer.html) · [评测与资料来源](harness-evaluation.zh-CN.md) · [宿主接入指南](../packages/coding-agent/README.zh-CN.md)
 
 你让 Mico「查一下 CI 为什么失败，先别改文件」。它读日志时，你得知 Linux 已经修好。要让它接下来只查 Windows，选 **Steer**。要等调查结束后再让它补回归测试，选 **Queue**。如果已有一笔写入正在等你审批，还要单独点 **Deny** 拒绝。
 
@@ -12,28 +12,14 @@
 
 一个会话包含多个用户回合。重试会让同一回合产生多次执行尝试。每次尝试又可以分成多个模型步骤，步骤之间可以执行工具。
 
-```mermaid
-flowchart TD
-  A[发送消息或投递队首] --> B[预览历史并捕获上下文]
-  B --> C{输入是否在预算内}
-  C -->|超预算| D[最多尝试一次安全压缩并重算]
-  D -->|仍超预算| E[在接受回合前拒绝]
-  D -->|符合预算| F[接受回合并固定执行配置与检查点]
-  C -->|符合预算| F
-  F --> G[准备并测量本次模型请求]
-  G -->|符合预算| H[确认纳入待处理的纠正并开始流式请求]
-  H --> I{模型是否请求工具}
-  I -->|是| J[记录意图、授权、执行并结算]
-  J --> G
-  I -->|否，但有待处理的纠正| G
-  I -->|没有后续工作| K[保存回复并结束]
-  G -->|仍超预算| L[发送前停止并暂停队列]
-```
+![Turn 生命周期、失败关闭安全闸门与工具批处理](diagrams/harness/02-execution-workflow.zh-CN.svg)
+
+*端到端回合执行流程：准入与循环防护（阶段 1）、失败关闭扩展与权限闸门（阶段 2，详见[第 5 节](#5-授权与外部工具)）、受控执行与实时日志结算（阶段 3）以及转向与追问收尾（阶段 4）。打开[交互式架构浏览器](diagrams/harness-explorer.html)可定位节点源码与不变量。*
 
 1. [输入框](../src/renderer/src/components/chat/composer/draft/composer-drafts.ts)还原长粘贴的正文。[传输层](../src/renderer/src/services/ai-transport/electron-chat-transport.ts)先订阅事件，再启动请求，按请求 ID 筛选返回内容。渲染进程只提交当前消息和选项，宿主从存储里重建历史。
 2. [CodingAgent](../packages/coding-agent/src/conversation/coding-agent.ts)协调活动请求与摘要任务。[TurnExecutor](../packages/coding-agent/src/conversation/turn.ts)解析模型能力和思考等级，捕获工作区信息，检查待发送的请求。同一会话同时只能有一条活动回复，其他会话可以独立运行。
 3. [桌面宿主](../src/main/ai/conversation/runtime.ts)在 SQLite 中接受新回合，固定本轮执行配置和检查点。准备期间用户切换了默认模型，后续新回合尊重这次选择。重试沿用原配置和原检查点。如果模型或端点配置已变，恢复可能被阻止。
-4. [模型循环](../packages/agent-core/src/model-loop.ts)通过[服务商适配器](../packages/ai-providers/README.md)发送请求——适配器先经 `transformMessages` 规整跨服务商历史并附加 Prompt Caching 提示（`cacheRetention` / `sessionId`）——再接收流式输出、收集完整工具调用，等工具结算后发起下一步。[标题生成](../packages/coding-agent/src/conversation/title-generator.ts)使用独立请求为新会话命名，失败不影响正文回复。
+4. [模型循环](../packages/agent-core/src/model-loop.ts)通过[服务商适配器](../packages/ai-providers/README.zh-CN.md)发送请求——适配器先经 `transformMessages` 规整跨服务商历史并附加 Prompt Caching 提示（`cacheRetention` / `sessionId`）——再接收流式输出、收集完整工具调用，等工具结算后发起下一步。[标题生成](../packages/coding-agent/src/conversation/title-generator.ts)使用独立请求为新会话命名，失败不影响正文回复。
 
 ## 2. 回复进行中如何改变方向
 
@@ -106,7 +92,7 @@ flowchart TD
 
 ## 5. 授权与外部工具
 
-Mico 在派发前记录模型提出的调用意图。[工具注册表](../packages/coding-agent/src/tools/registry.ts)校验参数、判断操作类型、运行钩子并取得所需审批。实际执行前记录开始，得到已知结果后先记录结算，再展示结果。并行操作可以按不同顺序结束，下一次模型请求仍按提交顺序配对调用和结果。
+Mico 在派发前记录模型提出的调用意图。如[第 1 节执行流程图](#1-从一条消息到一次模型请求)阶段 2–3（及[交互式架构浏览器](diagrams/harness-explorer.html)）所示，[工具注册表](../packages/coding-agent/src/tools/registry.ts)严格按失败关闭顺序执行：校验参数、运行 `beforeToolCall` 钩子（抛错或超时即阻断）、在改写入参后重新评估 `isConcurrencySafe`、解析规范路径、取得审批并在执行前复核目标。实际执行前记录开始，得到已知结果后逐工具实时记录结算再展示。并行操作可以按不同顺序结束，下一次模型请求仍按提交顺序配对调用和结果。
 
 * **本地文件。** [路径策略](../packages/coding-agent/src/tools/path-policy.ts)同时检查请求路径和解析后的真实路径，审批后再次核对目标。`acceptEdits` 可以自动允许普通工作区文件修改。项目指导文件、已登记的项目技能目录和其他受保护路径仍需审批。钩子可以拒绝操作或要求审批。
 * **命令。** 两种权限模式下，`Bash` 都需要审批。命令在宿主机执行，没有操作系统级沙箱。在 Unix 平台上，命令运行于独立进程组，取消或超时时会终止整个进程组而不遗留孤儿子进程。即使某个简单命令可以和读取并行运行，也不会获得额外权限。输出过长时，工具在 256 KiB 的采集额度内保留首尾。命令失败也可能已经产生部分影响。
@@ -141,6 +127,10 @@ Mico 在派发前记录模型提出的调用意图。[工具注册表](../packag
 ## 7. 检查点能保留什么
 
 会话空闲时可用 `/compact`。手动压缩和自动压缩共用一个[压缩器](../packages/coding-agent/src/conversation/compaction.ts)。检查点改变后续请求从哪里开始回放，原对话和事件日志仍然保留。
+
+![只追加 SessionTree、JsonlSessionStore 与安全切点压缩](diagrams/harness/04-session-tree-compaction.zh-CN.svg)
+
+*L3 `createWorkspaceHarness` 采用的只追加树状分支与工具配对安全切点压缩（`findSafeCutPoint` 与跨轮 `<read-files>` / `<modified-files>` 清单传承），并在 L4 桌面端 `SessionCompactor` 检查点中对齐相同的文件操作延续语义。打开[交互式架构浏览器](diagrams/harness-explorer.html)查看源码与不变量。*
 
 1. **选择覆盖范围。** 从最新检查点开始，找出其后可以安全纳入摘要的连续已完成历史。没有新的可覆盖内容就不发摘要请求。如果还有更早的未覆盖回合，且最近一个完整回合不超过 8,000 个估算 token，就尽量原样保留最近一轮。自动准入还为最大摘要、已捕获的上下文、工具和待发送消息预留空间。
 2. **规划批次。** [分批器](../packages/coding-agent/src/context/summary-input.ts)按顺序提供证据，略去推理内容，尽量让工具调用和结果留在同一批。整组过大时，可把结果的开头和调用一起发送。分片元数据记录消息、内容块和 UTF-16 位置范围。[摘要指令](../packages/coding-agent/src/prompt/summary-instructions.ts)要求保留约束、决定、验证缺口和未决调用。在篇幅允许时，检查点还会附带从覆盖历史提取的累积 `<read-files>` 与 `<modified-files>` 清单以延续文件脉络。重要结论仍要对照原始证据核实。

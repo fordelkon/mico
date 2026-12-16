@@ -1,8 +1,8 @@
 # @mico/coding-agent
 
-[English](README.md) · [渐进架构设计](../../docs/harness-architecture.zh-CN.md) · [执行指南](../../docs/agent-harness.zh-CN.md) · [评测与资料来源](../../docs/harness-evaluation.zh-CN.md)
+[English](README.md) · [渐进架构设计](../../docs/harness-architecture.zh-CN.md) · [交互式架构浏览器](../../docs/diagrams/harness-explorer.html) · [执行指南](../../docs/agent-harness.zh-CN.md) · [评测与资料来源](../../docs/harness-evaluation.zh-CN.md)
 
-这个工作区私有包基于 [`@mico/agent-core`](../agent-core/README.md) 与 [`@mico/ai-providers`](../ai-providers/README.md) 提供渐进式 Node 编程代理 Harness 光谱：从零磁盘自动发现的 4 工具极简 Harness（`createMinimalHarness`），到支持 JSONL 树状会话与扩展钩子的工作区 Harness（`createWorkspaceHarness`）、确定性测试 Harness（`createTestHarness`），以及耐用桌面宿主协调器（`CodingAgent`）。分层边界与架构取舍详见[渐进式 Coding Agent Harness 架构设计](../../docs/harness-architecture.zh-CN.md)。
+这个工作区私有包基于 [`@mico/agent-core`](../agent-core/README.zh-CN.md) 与 [`@mico/ai-providers`](../ai-providers/README.zh-CN.md) 提供渐进式 Node 编程代理 Harness 光谱：从零磁盘自动发现的 4 工具极简 Harness（`createMinimalHarness`），到支持 JSONL 树状会话与扩展钩子的工作区 Harness（`createWorkspaceHarness`）、确定性测试 Harness（`createTestHarness`），以及耐用桌面宿主协调器（`CodingAgent`）。分层边界与架构取舍详见[渐进式 Coding Agent Harness 架构设计](../../docs/harness-architecture.zh-CN.md)。
 
 | 入口 | 层级 | 适用场景 |
 | --- | --- | --- |
@@ -10,6 +10,10 @@
 | `createWorkspaceHarness` | L3 | 独立 CLI/SDK 会话，包含 `SessionTree` / `JsonlSessionStore`、`defineExtension`、`branch()`、`label()`、`AGENTS.md`/技能自动发现与切点 `compact()`。 |
 | `CodingAgent` | L4 | 面向 `SessionStore`（`InMemorySessionStore` 或桌面 SQLite）的耐用多会话宿主，支持审批、记忆、实时纠正、子代理调研、MCP 与关停排空。 |
 | `createTestHarness` | L5 | 隔离临时工作区 + `createFauxChatProvider`，自动录制事件、工具轨迹与缓存用量，用于零网络快速测试。 |
+
+![L0–L5 渐进式 Harness 光谱与强制包边界](../../docs/diagrams/harness/01-architecture-spectrum.zh-CN.svg)
+
+*L0–L5 渐进式 Harness 光谱与强制包边界。打开离线[交互式架构浏览器](../../docs/diagrams/harness-explorer.html)可交互定位源码、符号与依赖路径。*
 
 ## 快速开始：极简 Harness（Level 2）
 

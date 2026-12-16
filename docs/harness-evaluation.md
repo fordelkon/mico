@@ -1,6 +1,6 @@
 # Evaluating long coding sessions
 
-[简体中文](harness-evaluation.zh-CN.md) · [Architecture](harness-architecture.md) · [Execution guide](agent-harness.md)
+[简体中文](harness-evaluation.zh-CN.md) · [Architecture](harness-architecture.md) · [Interactive explorer](diagrams/harness-explorer.html) · [Execution guide](agent-harness.md)
 
 Mico's [session lifecycle](design.md#main-ai-modules) defines the current behavior. The checks below distinguish delivery, recovery and presentation from the quality of a model's decisions. A scripted provider can reproduce a timing race. It cannot tell us whether a model would choose the right next action.
 
@@ -97,6 +97,10 @@ The December 10 review compared the earlier projection and batch planner against
 The earlier projection kept six recent results and 512 bytes of each older one. Each planner input was `Evidence ` followed by its zero-based index, with `Summarize.`, a 12,000-token budget and no previous summary. Both versions reached the same cumulative counts of 750, 1,491 and 2,000 records. The measurements used Node 24.19.0 on an Intel Core Ultra 9 275HX, two warm-ups per version and five timed runs per version in alternating order. Timing covered batch selection alone.
 
 ## Open capabilities and acceptance criteria
+
+![Progressive Mini Harness Evolution Roadmap (Phase A -> B -> C)](diagrams/harness/05-mini-harness-roadmap.svg)
+
+*Phase A (L0–L5 foundation: 1,407 application tests, 418 `@mico/coding-agent`, 65 `@mico/agent-core`, 239 `@mico/ai-providers`) is landed on `refactor/harness-foundation`. The open criteria below gate Phase B (virtual/sandboxed `WorkspaceOperations`, desktop L4 mid-turn compaction & tree UI, zero-ALS `TelemetryContext`, programmable subagents) and Phase C (worktree writable workers, paired A/B evals, semantic memory consolidation, durable parked tasks). See the full [Mini Harness Evolution Roadmap](harness-architecture.md#mini-harness-evolution-roadmap-phase-a--phase-b--phase-c) and [Interactive explorer](diagrams/harness-explorer.html).*
 
 1. **Generative checkpoints inside an active turn.** [Anthropic's context engineering guidance](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents) describes the trade-off between reducing history and keeping crucial details. Cut-point mid-turn auto-compaction is now implemented in the Level-3 `createWorkspaceHarness` (`autoCompaction: { enabled: true, midTurn: true }`), preserving tool-call/result pairs and cumulative file operations. In the desktop Level-4 host (`CodingAgent` + SQLite), request-only projection covers settled file payloads and mandatory overflow still defaults to stopping at a settled boundary until opt-in UI controls, interruption tests during mid-turn summary generation, single-execution mutation verification, and original-receipt access land.
 2. **Independent workers that can edit.** The [Codex workflow guide](https://developers.openai.com/blog/mastering-codex-remote-for-engineering) describes separate worktrees. Mico's research workers are read-only. A writable worker needs an isolated checkout, explicit permission scope, a reviewable patch and conflict handling. Two workers editing one file should produce two inspectable proposals without touching the user's uncommitted changes. A worktree alone does not restrict shell or network access.

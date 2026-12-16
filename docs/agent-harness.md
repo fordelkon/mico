@@ -1,6 +1,6 @@
 # How Mico runs a coding session
 
-[简体中文](agent-harness.zh-CN.md) · [Architecture](harness-architecture.md) · [Evaluation and sources](harness-evaluation.md) · [Host integration](../packages/coding-agent/README.md)
+[简体中文](agent-harness.zh-CN.md) · [Architecture](harness-architecture.md) · [Interactive explorer](diagrams/harness-explorer.html) · [Evaluation and sources](harness-evaluation.md) · [Host integration](../packages/coding-agent/README.md)
 
 You ask Mico to diagnose a CI failure and leave the files alone. While it reads the logs, you learn that Linux is fixed. Choose **Steer** to narrow the current investigation to Windows. Choose **Queue** to ask for a regression test in a separate turn. If a write is already waiting for approval, **Deny** it separately.
 
@@ -12,23 +12,9 @@ Jump to [steering and queuing](#2-change-direction-during-a-reply) · [tools and
 
 A session contains user turns. Retrying a turn starts a new execution attempt. Each attempt can make several model requests, with tool work between them.
 
-```mermaid
-flowchart TD
-  A[Send or dispatch queue head] --> B[Preview history and capture sources]
-  B --> C{Input fits?}
-  C -->|Over budget| D[Try one safe compaction and remeasure]
-  D -->|Still too large| E[Reject before accepting the turn]
-  D -->|Fits| F[Accept turn and pin profile and checkpoint]
-  C -->|Fits| F
-  F --> G[Prepare and measure a model step]
-  G -->|Fits| H[Apply pending corrections and stream]
-  H --> I{Tool calls?}
-  I -->|Yes| J[Record intent, authorize, execute and settle]
-  J --> G
-  I -->|No, correction waiting| G
-  I -->|No more work| K[Save reply and finish]
-  G -->|Still too large| L[Stop before dispatch and pause queue]
-```
+![Turn Lifecycle, Fail-Closed Security Gates & Tool Batching](diagrams/harness/02-execution-workflow.svg)
+
+*End-to-end turn execution across admission (Stage 1), fail-closed extension & authorization gates (Stage 2, detailed in [Section 5](#5-authorization-and-external-tools)), sandboxed execution & journaling (Stage 3), and steering/follow-up closure (Stage 4). Open the [Interactive explorer](diagrams/harness-explorer.html) to inspect node sources and invariants.*
 
 1. The [composer](../src/renderer/src/components/chat/composer/draft/composer-drafts.ts) expands long pastes. The [transport](../src/renderer/src/services/ai-transport/electron-chat-transport.ts) subscribes before starting work and filters events by request ID. The host reconstructs history from storage. The renderer sends the current message and selections.
 2. [CodingAgent](../packages/coding-agent/src/conversation/coding-agent.ts) coordinates active requests and summaries. [TurnExecutor](../packages/coding-agent/src/conversation/turn.ts) resolves model capabilities and thinking effort, captures the workspace and checks the pending request. One session can have one active reply. Other sessions can continue independently.
@@ -106,7 +92,7 @@ Each worker gets the assignment and project guidance with the selected provider.
 
 ## 5. Authorization and external tools
 
-Mico records the model's intent before dispatch. The [registry](../packages/coding-agent/src/tools/registry.ts) validates arguments, derives the operation, runs hooks and obtains any required approval. It records execution start before running a tool and records a known result before displaying it. Parallel calls can finish in any order. The next request pairs results with calls in submission order.
+Mico records the model's intent before dispatch. As shown in Stage 2–3 of the [execution workflow diagram](#1-from-a-message-to-a-model-step) (and the [Interactive explorer](diagrams/harness-explorer.html)), the [registry](../packages/coding-agent/src/tools/registry.ts) enforces a fail-closed ordering: validate arguments, run `beforeToolCall` hooks (blocking on throw or timeout), re-evaluate `isConcurrencySafe` after any input modification, resolve canonical paths, obtain approval, and revalidate targets before running. It records execution start before running a tool and settles each tool in real time before displaying it. Parallel calls can finish in any order. The next request pairs results with calls in submission order.
 
 * **Local files.** The [path policy](../packages/coding-agent/src/tools/path-policy.ts) checks requested and resolved paths and rechecks targets after approval. `acceptEdits` can approve ordinary workspace file changes automatically. Project instruction files, registered project skill directories and other protected paths still require review. A hook can deny an operation or require approval.
 * **Commands.** `Bash` requires approval in both modes. It runs on the host without an OS sandbox. On Unix, commands run in detached process groups so cancellation or timeout terminates the entire process group rather than leaving orphaned children. Scheduling a simple command alongside another read gives it no extra authority. The tool keeps the head and tail of oversized output within a 256 KiB capture budget. A command can have partial effects even on failure.
@@ -141,6 +127,10 @@ The [in-memory index](../packages/coding-agent/src/context/observations.ts) cove
 ## 7. What a checkpoint preserves
 
 Use `/compact` when the session is idle. Manual and automatic compaction use the same [compactor](../packages/coding-agent/src/conversation/compaction.ts). A checkpoint changes the starting point for future requests. It leaves the original conversation and journal intact.
+
+![Append-Only SessionTree, JsonlSessionStore & Cut-Point Compaction](diagrams/harness/04-session-tree-compaction.svg)
+
+*Append-only tree branching and tool-pair-safe cut-point compaction (`findSafeCutPoint` + cumulative `<read-files>` / `<modified-files>` carry-forward) used in L3 `createWorkspaceHarness` and mirrored in L4 desktop `SessionCompactor` checkpoints. Open the [Interactive explorer](diagrams/harness-explorer.html) for source links and invariants.*
 
 1. **Choose coverage.** Start from the latest checkpoint and a safely completed prefix beyond it. With no new safe coverage, send no summary request. Keep the latest complete turn verbatim if an earlier uncovered prefix exists and the tail fits 8,000 estimated tokens. Automatic admission also reserves room for the largest projected summary, captured context, tools and the incoming request.
 2. **Plan batches.** The [planner](../packages/coding-agent/src/context/summary-input.ts) keeps evidence in order, omits reasoning and tries to keep a tool exchange together. For an oversized exchange it can include the start of the result with the call. Fragment metadata records the message, part and UTF-16 range. The [summary instructions](../packages/coding-agent/src/prompt/summary-instructions.ts) ask for constraints, decisions, verification gaps and unresolved calls. Cumulative `<read-files>` and `<modified-files>` sections extracted from covered tool calls are appended when space permits so file continuity survives compaction. Verify consequential claims against original evidence.
