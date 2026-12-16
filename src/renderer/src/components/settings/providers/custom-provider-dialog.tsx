@@ -11,16 +11,19 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
+  Field,
+  FieldLabel,
   Input,
   Textarea
 } from '@mico/ui'
 import { customProviderLogoSources } from '@renderer/assets/provider-logo-catalog'
+import lmStudioIcon from '@renderer/assets/providers/lmstudio.svg'
 import { isMonochromeProviderLogoSource } from '@renderer/components/providers/provider-icon'
 import { CustomProviderSchema, ProviderHeadersSchema } from '@shared/data/schemas/provider'
 import { BoxesIcon, ChevronDownIcon, CloudIcon, ServerIcon, TerminalIcon } from 'lucide-react'
 import * as React from 'react'
 
-import lmStudioIcon from '@renderer/assets/providers/lmstudio.svg'
+import { SettingsAlert } from '../settings-shell'
 import { GlidingRadioSelect } from './gliding-radio-select'
 import { useProviderLibraryActions } from './provider-library'
 
@@ -242,30 +245,30 @@ function CustomProviderDialog({
     <Dialog onOpenChange={handleOpenChange} open={open}>
       <DialogTrigger asChild>{children}</DialogTrigger>
       <DialogContent
-        className="max-h-[calc(100vh-2rem)] w-[34rem] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden p-6 font-sans"
+        className="max-h-[calc(100vh-2rem)] w-[34rem] sm:max-w-[34rem] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden p-6 font-sans"
         showCloseButton={false}
       >
         <DialogHeader>
-          <DialogTitle className="text-xl font-semibold text-text-primary">
+          <DialogTitle className="font-serif text-xl font-semibold text-text-primary">
             Add custom provider
           </DialogTitle>
           <DialogDescription className="text-text-secondary">
             Configure an OpenAI-compatible or Anthropic-compatible provider.
           </DialogDescription>
         </DialogHeader>
-        <div className="min-h-0 overflow-y-auto p-1">
-          <div className="space-y-5">
-            <label className="flex flex-col gap-2 text-sm" htmlFor="custom-provider-name">
-              <span>Provider name</span>
+        <div className="min-h-0 overflow-x-hidden overflow-y-auto p-2">
+          <div className="space-y-4">
+            <Field>
+              <FieldLabel htmlFor="custom-provider-name">Provider name</FieldLabel>
               <Input
                 id="custom-provider-name"
                 onChange={(event) => setCustomProviderName(event.target.value)}
                 placeholder="My Custom Provider"
                 value={customProviderName}
               />
-            </label>
-            <fieldset aria-label="Provider icon" className="space-y-1">
-              <legend className="text-sm">Icon</legend>
+            </Field>
+            <fieldset aria-label="Provider icon" className="space-y-1.5">
+              <legend className="text-sm font-medium text-foreground">Icon</legend>
               <DropdownMenu
                 onOpenChange={handleIconMenuOpenChange}
                 open={isCustomProviderIconMenuOpen}
@@ -352,19 +355,19 @@ function CustomProviderDialog({
                 </DropdownMenuContent>
               </DropdownMenu>
             </fieldset>
-            <label className="flex flex-col gap-2 text-sm" htmlFor="custom-provider-base-url">
-              <span>Base URL</span>
+            <Field>
+              <FieldLabel htmlFor="custom-provider-base-url">Base URL</FieldLabel>
               <Input
-                id="custom-provider-base-url"
                 className="font-mono"
+                id="custom-provider-base-url"
                 onChange={(event) => setCustomProviderBaseUrl(event.target.value)}
                 placeholder="https://api.example.com/v1"
                 type="url"
                 value={customProviderBaseUrl}
               />
-            </label>
-            <label className="flex flex-col gap-2 text-sm" htmlFor="custom-provider-api-key">
-              <span>API key (optional)</span>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="custom-provider-api-key">API key (optional)</FieldLabel>
               <Input
                 autoComplete="off"
                 className="font-mono"
@@ -374,9 +377,9 @@ function CustomProviderDialog({
                 type="password"
                 value={customProviderApiKey}
               />
-            </label>
-            <fieldset aria-label="API format" className="space-y-1">
-              <legend className="text-sm">API format</legend>
+            </Field>
+            <fieldset aria-label="API format" className="space-y-1.5">
+              <legend className="text-sm font-medium text-foreground">API format</legend>
               <GlidingRadioSelect
                 aria-label={selectedCustomProviderApiFormat.label}
                 onValueChange={setApiFormat}
@@ -384,8 +387,8 @@ function CustomProviderDialog({
                 value={customProviderApiFormat}
               />
             </fieldset>
-            <label className="flex flex-col gap-2 text-sm" htmlFor="custom-provider-headers">
-              <span>Custom headers (JSON)</span>
+            <Field>
+              <FieldLabel htmlFor="custom-provider-headers">Custom headers (JSON)</FieldLabel>
               <Textarea
                 className="min-h-24 font-mono"
                 id="custom-provider-headers"
@@ -394,11 +397,9 @@ function CustomProviderDialog({
                 spellCheck={false}
                 value={customProviderHeaders}
               />
-            </label>
+            </Field>
             {customProviderError ? (
-              <p className="text-sm text-destructive" role="alert">
-                {customProviderError}
-              </p>
+              <SettingsAlert variant="destructive">{customProviderError}</SettingsAlert>
             ) : null}
           </div>
         </div>
@@ -419,4 +420,4 @@ function CustomProviderDialog({
   )
 }
 
-export { customProviderApiFormats, CustomProviderDialog }
+export { CustomProviderDialog, customProviderApiFormats }

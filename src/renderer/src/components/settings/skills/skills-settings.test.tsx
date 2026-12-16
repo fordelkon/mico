@@ -75,9 +75,9 @@ describe('SkillsSettings', () => {
     expect(
       await within(dialog).findByRole('heading', { name: 'Review instructions' })
     ).toBeVisible()
-    await user.click(within(dialog).getByRole('button', { name: 'Code' }))
+    await user.click(within(dialog).getByRole('tab', { name: 'Code' }))
     expect(within(dialog).getByLabelText('SKILL.md source')).toHaveTextContent('name: review')
-    await user.click(within(dialog).getByRole('button', { name: 'Preview' }))
+    await user.click(within(dialog).getByRole('tab', { name: 'Preview' }))
     expect(within(dialog).getByRole('heading', { name: 'Review instructions' })).toBeVisible()
     await user.click(within(dialog).getByRole('button', { name: /^Close$/ }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -150,7 +150,7 @@ describe('SkillsSettings', () => {
 
     expect(within(dialog).queryByRole('button', { name: 'Copy' })).not.toBeInTheDocument()
 
-    await user.click(within(dialog).getByRole('button', { name: 'Code' }))
+    await user.click(within(dialog).getByRole('tab', { name: 'Code' }))
     await user.click(within(dialog).getByRole('button', { name: 'Copy' }))
 
     expect(writeText).toHaveBeenCalledWith('---\nname: review\n---\n# Review instructions')

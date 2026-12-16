@@ -1,7 +1,8 @@
 import {
-  ChatSkillInvocationPartSchema,
   type ChatSkillInvocationPart,
-  type SkillCatalog
+  ChatSkillInvocationPartSchema,
+  type SkillCatalog,
+  type SkillSource
 } from '@mico/coding-agent/contracts'
 import * as React from 'react'
 import { COMPACT_COMMAND } from './composer-commands'
@@ -28,6 +29,7 @@ type ComposerSkillItem = {
   id: string
   name: string
   description: string
+  source: SkillSource
 }
 
 type ComposerMenuItem = ComposerCommandItem | ComposerSkillItem
@@ -263,4 +265,4 @@ function useComposerSkills(
   }
 }
 
-export { useComposerSkills, type ComposerMenuItem, type ComposerQueryMode }
+export { type ComposerMenuItem, type ComposerQueryMode, useComposerSkills }

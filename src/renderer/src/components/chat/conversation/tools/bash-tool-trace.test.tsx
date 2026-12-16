@@ -83,4 +83,18 @@ describe('Terminal output following', () => {
       'deprecation warning'
     )
   })
+
+  it('user toggles terminal height when reading shell output, then the viewport expands and collapses', async () => {
+    const user = userEvent.setup()
+    render(<BashToolTrace command="pnpm test" output="line 1\nline 2" isTruncated={false} />)
+
+    const viewport = screen.getByRole('log', { name: 'Terminal output' })
+    expect(viewport).not.toHaveAttribute('data-expanded')
+
+    await user.click(screen.getByRole('button', { name: 'Expand terminal height' }))
+    expect(viewport).toHaveAttribute('data-expanded', 'true')
+
+    await user.click(screen.getByRole('button', { name: 'Collapse terminal height' }))
+    expect(viewport).not.toHaveAttribute('data-expanded')
+  })
 })

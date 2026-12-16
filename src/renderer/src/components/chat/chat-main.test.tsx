@@ -1,22 +1,22 @@
 import '@testing-library/jest-dom/vitest'
 
+import type {
+  ModelReasoningCapabilities,
+  ThinkingSelection,
+  ToolPermissionData,
+  TurnStreamEvent
+} from '@mico/coding-agent/contracts'
 import { ProviderLibraryProvider } from '@renderer/components/settings/providers/provider-library'
 import {
-  useChatWorkspaceState,
-  type ChatCompactionsStore,
   type ChatActiveSessionSlice,
-  type ChatResponseSlice
+  type ChatCompactionsStore,
+  type ChatResponseSlice,
+  useChatWorkspaceState
 } from '@renderer/hooks/chat'
-import type {
-  TurnStreamEvent,
-  ToolPermissionData,
-  ModelReasoningCapabilities,
-  ThinkingSelection
-} from '@mico/coding-agent/contracts'
-import type { ChatAPI } from '@shared/ipc/schemas/chat'
-import type { SessionsAPI } from '@shared/ipc/schemas/sessions'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
+import type { ChatAPI } from '@shared/ipc/schemas/chat'
+import type { SessionsAPI } from '@shared/ipc/schemas/sessions'
 import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -597,7 +597,10 @@ describe('ChatMain', () => {
       </ProviderLibraryProvider>
     )
     const approvalGroup = screen.getByRole('group', { name: 'Pending tool approval' })
-    expect(within(approvalGroup).getByText('1 of 2')).toBeVisible()
+    const approvalCounter = within(approvalGroup).getByText('1 of 2')
+    expect(approvalCounter).toBeVisible()
+    expect(approvalCounter).toHaveAttribute('data-slot', 'badge')
+    expect(approvalCounter).toHaveAttribute('data-variant', 'warning')
     expect(within(approvalGroup).getByLabelText('Command')).toHaveTextContent('echo approval-demo')
     await act(async () => {
       chat.publish([
@@ -796,5 +799,102 @@ describe('ChatMain', () => {
     const textareaAfter = screen.getByRole('textbox', { name: 'Message' })
     expect(textareaAfter).toBe(textareaBefore)
     expect(window.api.chat.getSkillCatalog).toHaveBeenCalledTimes(1)
+  })
+
+  it('user sees a steering error when steering fails, then a destructive alert offers dismiss or status check inside the bottom dock', async () => {
+    const user = userEvent.setup()
+    const dismiss = vi.fn<() => void>()
+    const refresh = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+    const session = createSessionSlice()
+    const baseResponses = createResponseSlice()
+
+    const { container, rerender } = render(
+      <ProviderLibraryProvider>
+        <ChatMain
+          compactions={createCompactions()}
+          session={session}
+          responses={{
+            ...baseResponses,
+            steering: {
+              receipts: [],
+              error: 'Could not confirm correction delivery.',
+              refresh,
+              dismiss
+            }
+          }}
+        />
+      </ProviderLibraryProvider>
+    )
+
+    const dock = container.querySelector('.chat-bottom-dock')
+    expect(dock).not.toBeNull()
+    const alert = screen.getByRole('alert')
+    expect(dock?.contains(alert)).toBe(true)
+    expect(alert).toHaveAttribute('data-slot', 'alert')
+    expect(alert).toHaveAttribute('data-variant', 'destructive')
+    expect(alert).toHaveTextContent('Could not confirm correction delivery.')
+
+    await user.click(within(alert).getByRole('button', { name: 'Dismiss' }))
+    expect(dismiss).toHaveBeenCalledOnce()
+
+    rerender(
+      <ProviderLibraryProvider>
+        <ChatMain
+          compactions={createCompactions()}
+          session={session}
+          responses={{
+            ...baseResponses,
+            steering: {
+              receipts: [],
+              error: 'Correction status unknown.',
+              refresh
+            }
+          }}
+        />
+      </ProviderLibraryProvider>
+    )
+
+    const retryAlert = screen.getByRole('alert')
+    await user.click(within(retryAlert).getByRole('button', { name: 'Check status' }))
+    expect(refresh).toHaveBeenCalledOnce()
+  })
+
+  it('user views queued follow-ups when messages are waiting, then the slip shows a badge counter, dashed separator, and keyboard hints', () => {
+    const session = createSessionSlice()
+    const { container } = render(
+      <ProviderLibraryProvider>
+        <ChatMain
+          compactions={createCompactions()}
+          session={session}
+          responses={{
+            ...createResponseSlice(),
+            followUps: {
+              items: [
+                { id: 'fu-1', text: 'First follow-up' },
+                { id: 'fu-2', text: 'Second follow-up' }
+              ],
+              paused: false,
+              busy: false,
+              add: vi.fn<() => Promise<boolean>>().mockResolvedValue(true),
+              edit: vi.fn<() => void>(),
+              save: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+              remove: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+              swap: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+              setPaused: vi.fn<() => void>(),
+              refresh: vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+            }
+          }}
+        />
+      </ProviderLibraryProvider>
+    )
+
+    const dock = container.querySelector('.chat-bottom-dock')
+    const queue = screen.getByRole('region', { name: 'Follow-up queue' })
+    expect(dock?.contains(queue)).toBe(true)
+    expect(queue.querySelector('[data-slot="paper"][data-stock="slip"]')).not.toBeNull()
+    const counter = queue.querySelector('[data-slot="badge"][data-variant="secondary"]')
+    expect(counter).toHaveTextContent('2')
+    expect(queue.querySelectorAll('[data-slot="separator"][data-variant="dashed"]')).toHaveLength(1)
+    expect(queue.querySelectorAll('kbd[data-slot="kbd"]').length).toBeGreaterThanOrEqual(3)
   })
 })

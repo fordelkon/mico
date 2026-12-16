@@ -440,9 +440,9 @@ describe('ToolTrace', () => {
     )
 
     const write = screen.getByRole('button', {
-      name: 'Write src/index.ts Wrote 1 line to src/index.ts.'
+      name: 'Write src/index.ts Wrote 1 line.'
     })
-    expect(screen.getByText('Wrote 1 line to src/index.ts.')).toBeVisible()
+    expect(screen.getByText('Wrote 1 line.')).toBeVisible()
     fireEvent.click(write)
     expect(screen.getByText('File preview')).toBeVisible()
     expect(screen.getByText('private implementation details')).toBeVisible()
@@ -470,7 +470,7 @@ describe('ToolTrace', () => {
 
     expect(
       screen.getByRole('button', {
-        name: `Write ${fullPath} Wrote 1 line to …/quicksort-demo/src/lib.rs.`
+        name: `Write ${fullPath} Wrote 1 line.`
       })
     ).toBeVisible()
     expect(screen.getByTitle(fullPath)).toHaveTextContent('…/quicksort-demo/src/lib.rs')
@@ -1655,5 +1655,51 @@ describe('Tool row status words and failure disclosure', () => {
     const diff = screen.getByRole('log', { name: 'File diff' })
     expect(diff).toHaveTextContent('+3')
     expect(diff).toHaveTextContent('-2')
+  })
+
+  it('user views activity traces when multiple tools and thoughts render, then no row mounts SVG ink chrome', () => {
+    const { container } = render(
+      <AgentActivityTimeline
+        id="zero-ink-traces"
+        isStreaming={false}
+        parts={[
+          { type: 'reasoning', text: 'Inspecting workspace files.' },
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'read-1',
+            toolName: 'Read',
+            state: 'output-available',
+            input: { file_path: 'a.ts' },
+            output: 'export const a = 1'
+          },
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'read-2',
+            toolName: 'Read',
+            state: 'output-available',
+            input: { file_path: 'b.ts' },
+            output: 'export const b = 2'
+          },
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'bash-1',
+            toolName: 'Bash',
+            state: 'output-available',
+            input: { command: 'pnpm test' },
+            output: 'ok'
+          },
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'write-1',
+            toolName: 'Write',
+            state: 'output-available',
+            input: { file_path: 'c.ts', content: 'export const c = 3' },
+            output: 'Created c.ts.'
+          }
+        ]}
+      />
+    )
+
+    expect(container.querySelectorAll('svg[data-ink]')).toHaveLength(0)
   })
 })

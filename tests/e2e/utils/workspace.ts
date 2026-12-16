@@ -1,3 +1,4 @@
+import { expect } from '@playwright/test'
 import type { TestApp } from '../fixtures/electron.fixture'
 
 /** Select the real fixture workspace at the native folder-chooser boundary. */
@@ -16,5 +17,5 @@ export async function selectWorkspace(app: TestApp): Promise<void> {
   await stubWorkspaceChooser(app)
   await app.window.getByRole('button', { name: /^Workspace:|^Choose workspace$/ }).click()
   await app.window.getByRole('button', { name: 'Add workspace', exact: true }).click()
-  await app.window.getByRole('textbox', { name: 'Search workspaces' }).press('Escape')
+  await expect(app.window.getByRole('textbox', { name: 'Search workspaces' })).toBeHidden()
 }

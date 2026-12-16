@@ -1,14 +1,15 @@
-import { Button, Textarea } from '@mico/ui'
 import {
-  MAX_STEERING_LENGTH,
-  type PermissionMode,
-  type ChatSkillInvocationPart,
   type ChatDocumentPart,
+  type ChatSkillInvocationPart,
+  MAX_STEERING_LENGTH,
   type ModelReasoningCapabilities,
+  type PermissionMode,
   type ThinkingSelection
 } from '@mico/coding-agent/contracts'
+import { Alert, Button, Paper, Textarea } from '@mico/ui'
 
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
+import { CircleAlertIcon, TriangleAlertIcon } from 'lucide-react'
 import * as React from 'react'
 import { ChatModelSelector } from './chat-model-selector'
 import { ComposerActionGroup } from './composer-action-group'
@@ -19,6 +20,7 @@ import { deleteTextareaRange, insertTextareaText } from './composer-edit-command
 import { arrowTokenJump, backspaceDeletion, wordBackspaceDeletion } from './composer-editing'
 import { ComposerPermissionSelector } from './composer-permission-selector'
 import { ComposerTokenHighlight } from './composer-token-highlight'
+import { ComposerTooltipGroup } from './composer-tooltip-context'
 import { projectComposerDraft } from './draft/composer-draft-model'
 import { composerDraftKey, useChatComposerDraft } from './draft/composer-drafts'
 import { ProjectSelector } from './project-selector'
@@ -146,6 +148,15 @@ function ChatComposer({
     Boolean(onQueue || onSteer) &&
     !projection.isCompactCommand &&
     projection.hasContent
+  const hasFollowUpSkill = projection.tokens.some((token) => token.kind === 'skill')
+  const followUpDisabledReason =
+    draft.documents.length > 0 && hasFollowUpSkill
+      ? 'Only plain text is supported during a reply. Remove skills and attachments, or send after it finishes.'
+      : draft.documents.length > 0
+        ? 'Attachments cannot be queued or used to steer during a reply. Send them after it finishes.'
+        : hasFollowUpSkill
+          ? 'Skills cannot be queued or used to steer during a reply. Invoke them after it finishes.'
+          : undefined
   const skillMenuId = React.useId()
   const capabilityHintId = React.useId()
   const [isFocused, setIsFocused] = React.useState(false)
@@ -160,7 +171,7 @@ function ChatComposer({
     },
     [draftKey]
   )
-  const surfaceRef = React.useRef<HTMLDivElement>(null)
+  const surfaceRef = React.useRef<HTMLElement>(null)
   const skillsMenuRef = React.useRef<HTMLDivElement>(null)
   const textareaRef = React.useRef<HTMLTextAreaElement>(null)
   // The mounted textarea element, so effects that render before the textarea
@@ -436,7 +447,7 @@ function ChatComposer({
         submit()
       }}
     >
-      <div className="mx-auto w-full max-w-[50rem]">
+      <div className="mx-auto w-full max-w-(--chat-column-max-width,50rem)">
         {approval}
         {canAddProject ? (
           // The workspace control lives above the input surface as its own
@@ -458,6 +469,7 @@ function ChatComposer({
               <Button
                 className="h-7 gap-1.5 rounded-full px-2.5 text-xs font-normal text-text-secondary"
                 disabled={configurationDisabled}
+                ink={false}
                 onClick={() => {
                   textareaRef.current?.focus()
                   insertTextareaText('$')
@@ -474,10 +486,14 @@ function ChatComposer({
             )}
           </div>
         ) : null}
-        <div
+        <Paper
           ref={surfaceRef}
+          stock="paper"
+          shadow="card"
+          ink={true}
+          seed="chat-composer"
           data-input-focused={isFocused ? 'true' : undefined}
-          className="chat-composer__surface relative flex w-full flex-col gap-2 rounded-[var(--radius-composer)] border bg-chat-composer p-3 transition-colors"
+          className="chat-composer__surface relative flex w-full flex-col gap-2 rounded-(--radius-composer) bg-chat-composer p-3 transition-colors"
           onClick={(event) => {
             const target = event.target
             if (
@@ -514,20 +530,28 @@ function ChatComposer({
             onDocumentsChange={draftActions.setDocuments}
           />
           {projection.canRepairPaste ? (
-            <div className="flex items-center gap-2 px-2 text-xs">
-              <span className="text-destructive" role="alert">
+            <Alert
+              variant="warning"
+              ink={false}
+              className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs"
+            >
+              <span aria-hidden="true" className="flex shrink-0 items-center text-warning">
+                <TriangleAlertIcon className="size-3.5" />
+              </span>
+              <span className="min-w-0 flex-1 leading-snug text-card-foreground">
                 {projection.pasteIssue}
               </span>
               <Button
                 type="button"
-                size="sm"
-                variant="ghost"
-                className="h-7 shrink-0 px-2 text-xs"
+                size="xs"
+                variant="outline"
+                ink={false}
+                className="shrink-0"
                 onClick={() => draftActions.repair(textareaRef.current)}
               >
                 Restore pasted text
               </Button>
-            </div>
+            </Alert>
           ) : null}
           <div className="relative">
             <ComposerTokenHighlight
@@ -550,6 +574,7 @@ function ChatComposer({
               </span>
             ) : null}
             <Textarea
+              ink={false}
               className="chat-composer__input field-sizing-fixed relative min-h-10 max-h-[min(30vh,20rem)] resize-none border-0 px-2 py-2 text-[15px] md:text-[15px] leading-6 shadow-none focus-visible:border-transparent focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent"
               ref={attachTextarea}
               aria-label="Message"
@@ -610,76 +635,100 @@ function ChatComposer({
             />
           </div>
           {visibleAttachmentError ? (
-            <p className="px-2 text-xs text-destructive" role="alert">
-              {visibleAttachmentError}
-            </p>
+            <Alert
+              variant="destructive"
+              ink={false}
+              className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs"
+            >
+              <span aria-hidden="true" className="flex shrink-0 items-center">
+                <CircleAlertIcon className="size-3.5" />
+              </span>
+              <span className="min-w-0 flex-1 leading-snug">{visibleAttachmentError}</span>
+            </Alert>
           ) : null}
           {selectionError ? (
-            <p className="px-2 text-xs text-destructive" role="alert">
-              {selectionError}
-            </p>
+            <Alert
+              variant="destructive"
+              ink={false}
+              className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs"
+            >
+              <span aria-hidden="true" className="flex shrink-0 items-center">
+                <CircleAlertIcon className="size-3.5" />
+              </span>
+              <span className="min-w-0 flex-1 leading-snug">{selectionError}</span>
+            </Alert>
           ) : null}
           {draft.sendError ? (
-            <p className="px-2 text-xs text-destructive" role="alert">
-              {draft.sendError}
-            </p>
+            <Alert
+              variant="destructive"
+              ink={false}
+              className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs"
+            >
+              <span aria-hidden="true" className="flex shrink-0 items-center">
+                <CircleAlertIcon className="size-3.5" />
+              </span>
+              <span className="min-w-0 flex-1 leading-snug">{draft.sendError}</span>
+            </Alert>
           ) : null}
-          <div
-            className="chat-composer-footer flex min-w-0 flex-nowrap items-center gap-1.5"
-            onFocusCapture={skills.dismiss}
-            onPointerDownCapture={skills.dismiss}
-          >
-            <ComposerAttachments
-              key={draftKey}
-              disabled={configurationDisabled}
-              documents={draft.documents}
-              onDocumentsChange={draftActions.setDocuments}
-              onErrorChange={handleAttachmentError}
-            />
-            <div className="chat-composer-footer__generation flex min-w-0 items-center gap-1.5">
-              <ChatModelSelector
+          <ComposerTooltipGroup>
+            <div
+              className="chat-composer-footer flex min-w-0 flex-nowrap items-center gap-1.5"
+              onFocusCapture={skills.dismiss}
+              onPointerDownCapture={skills.dismiss}
+            >
+              <ComposerAttachments
+                key={draftKey}
                 disabled={configurationDisabled}
-                library={library}
-                onSelect={selectModel}
-                selectedModelId={currentModelId}
+                documents={draft.documents}
+                onDocumentsChange={draftActions.setDocuments}
+                onErrorChange={handleAttachmentError}
               />
-              {reasoningCapabilities ? (
-                <ThinkingSelector
+              <div className="chat-composer-footer__generation flex min-w-0 items-center gap-1.5">
+                <ChatModelSelector
                   disabled={configurationDisabled}
-                  onValueChange={onThinkingEffortChange}
-                  reasoningCapabilities={reasoningCapabilities}
-                  value={thinkingEffort}
+                  library={library}
+                  onSelect={selectModel}
+                  selectedModelId={currentModelId}
                 />
-              ) : null}
-            </div>
-            {onPermissionModeChange && projectPath && (
-              <ComposerPermissionSelector
-                disabled={configurationDisabled}
-                mode={permissionMode}
-                onChange={onPermissionModeChange}
+                {reasoningCapabilities ? (
+                  <ThinkingSelector
+                    disabled={configurationDisabled}
+                    onValueChange={onThinkingEffortChange}
+                    reasoningCapabilities={reasoningCapabilities}
+                    value={thinkingEffort}
+                  />
+                ) : null}
+              </div>
+              {onPermissionModeChange && projectPath && (
+                <ComposerPermissionSelector
+                  disabled={configurationDisabled}
+                  mode={permissionMode}
+                  onChange={onPermissionModeChange}
+                />
+              )}
+              <ComposerActionGroup
+                mode={mode}
+                isSending={draft.isSending}
+                isComposing={isComposing}
+                canSubmitDraft={canSubmitDraft}
+                hasSelectedModel={hasSelectedModel}
+                isCompactCommand={projection.isCompactCommand}
+                showFollowUps={showFollowUps}
+                canQueue={Boolean(onQueue)}
+                canSteer={Boolean(onSteer)}
+                followUpDisabledReason={followUpDisabledReason}
+                onQueue={() => submitFollowUp('queue')}
+                onSteer={() => submitFollowUp('steer')}
+                onStop={onStop}
               />
-            )}
-            <ComposerActionGroup
-              mode={mode}
-              isSending={draft.isSending}
-              isComposing={isComposing}
-              canSubmitDraft={canSubmitDraft}
-              hasSelectedModel={hasSelectedModel}
-              isCompactCommand={projection.isCompactCommand}
-              showFollowUps={showFollowUps}
-              canQueue={Boolean(onQueue)}
-              canSteer={Boolean(onSteer)}
-              onQueue={() => submitFollowUp('queue')}
-              onSteer={() => submitFollowUp('steer')}
-              onStop={onStop}
-            />
-          </div>
+            </div>
+          </ComposerTooltipGroup>
           {draft.isSending ? (
             <span role="status" className="sr-only">
               Sending message
             </span>
           ) : null}
-        </div>
+        </Paper>
       </div>
     </form>
   )

@@ -7,6 +7,11 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AppSidebar, type AppSidebarProps } from './app-sidebar'
+import {
+  readPersistedSidebarWidth,
+  SIDEBAR_RESIZE_BOUNDS,
+  SIDEBAR_WIDTH_STORAGE_KEY
+} from './sidebar-width'
 
 const sidebarProps = {
   activeConversationId: 'conversation-1',
@@ -46,6 +51,8 @@ describe('AppSidebar', () => {
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
     if (apiDescriptor) Object.defineProperty(window, 'api', apiDescriptor)
     else Reflect.deleteProperty(window, 'api')
   })
@@ -457,5 +464,113 @@ describe('AppSidebar', () => {
       'aria-expanded',
       'false'
     )
+  })
+
+  it.each([
+    { label: 'Appearance settings', page: 'appearance' },
+    { label: 'Providers settings', page: 'providers' },
+    { label: 'Workspaces settings', page: 'workspaces' },
+    { label: 'Skills settings', page: 'skills' },
+    { label: 'MCP settings', page: 'mcp' }
+  ] as const)(
+    'user picks $label when opening command search from chat, then that settings page opens',
+    async ({ label, page }) => {
+      const user = userEvent.setup()
+      const onOpenSettings = vi.fn<() => void>()
+      const onSelectSettingsPage = vi.fn<NonNullable<AppSidebarProps['onSelectSettingsPage']>>()
+      renderSidebar({ onOpenSettings, onSelectSettingsPage, settingsActive: false })
+
+      await user.click(screen.getByRole('button', { name: 'Search threads' }))
+      await user.type(screen.getByRole('combobox'), label)
+      await user.click(screen.getByRole('option', { name: label }))
+
+      expect(onSelectSettingsPage).toHaveBeenCalledWith(page)
+      expect(onOpenSettings).toHaveBeenCalledOnce()
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    }
+  )
+
+  it('user picks New chat when opening command search, then a new chat starts', async () => {
+    const user = userEvent.setup()
+    const onNewChat = vi.fn<() => void>()
+    renderSidebar({ onNewChat })
+
+    await user.click(screen.getByRole('button', { name: 'Search threads' }))
+    await user.type(screen.getByRole('combobox'), 'New chat')
+    await user.click(screen.getByRole('option', { name: /New chat/ }))
+
+    expect(onNewChat).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('user uses a project quick add button when the project is empty, then a project chat starts', async () => {
+    const user = userEvent.setup()
+    const project = { id: 'mico', name: 'mico', rootPath: '/projects/mico', isDefault: true }
+    const onSelectProject = vi.fn<AppSidebarProps['onSelectProject']>()
+    renderSidebar({
+      activeConversationId: null,
+      conversations: [],
+      onSelectProject,
+      projects: [project]
+    })
+
+    expect(screen.getByText('No chats in this project')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'New chat in mico' }))
+
+    expect(onSelectProject).toHaveBeenCalledWith(project)
+  })
+
+  it('user opens the sidebar when no projects or conversations exist, then an empty state appears', () => {
+    renderSidebar({
+      activeConversationId: null,
+      conversations: [],
+      projects: []
+    })
+
+    expect(screen.getByText('No conversations yet')).toBeVisible()
+  })
+
+  it('user resizes the sidebar when storage is available, then the clamped width persists', async () => {
+    const user = userEvent.setup()
+    // Node's Vitest jsdom runner lacks a backed localStorage file, so supply an in-memory seam.
+    const backing = new Map<string, string>([[SIDEBAR_WIDTH_STORAGE_KEY, '240']])
+    const storage = {
+      getItem: (key: string): string | null => backing.get(key) ?? null,
+      setItem: (key: string, value: string): void => {
+        backing.set(key, value)
+      }
+    }
+    vi.stubGlobal('localStorage', storage)
+
+    render(
+      <SidebarProvider
+        resize={{ ...SIDEBAR_RESIZE_BOUNDS, defaultWidth: readPersistedSidebarWidth() }}
+      >
+        <AppSidebar {...sidebarProps} />
+      </SidebarProvider>
+    )
+
+    const handle = screen.getByRole('separator', { name: 'Resize Sidebar' })
+    handle.focus()
+    await user.keyboard('{ArrowRight}')
+
+    expect(backing.get(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('248')
+    expect(readPersistedSidebarWidth()).toBe(248)
+
+    backing.set(SIDEBAR_WIDTH_STORAGE_KEY, '999')
+    expect(readPersistedSidebarWidth()).toBe(SIDEBAR_RESIZE_BOUNDS.maxWidth)
+
+    backing.set(SIDEBAR_WIDTH_STORAGE_KEY, 'not-a-number')
+    expect(readPersistedSidebarWidth()).toBe(SIDEBAR_RESIZE_BOUNDS.defaultWidth)
+
+    vi.stubGlobal('localStorage', {
+      getItem: (): string | null => {
+        throw new Error('Storage denied')
+      },
+      setItem: (): void => {
+        throw new Error('Storage denied')
+      }
+    })
+    expect(readPersistedSidebarWidth()).toBe(SIDEBAR_RESIZE_BOUNDS.defaultWidth)
   })
 })

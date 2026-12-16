@@ -7,6 +7,16 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
+  Badge,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+  IconTooltipButton,
+  Separator,
   SidebarGroupLabel,
   SidebarMenu,
   SidebarMenuButton,
@@ -16,7 +26,7 @@ import {
 import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
 import type { Conversation } from '@renderer/types/chat'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-import { ChevronRight, FolderOpen } from 'lucide-react'
+import { ChevronRight, FolderOpen, Plus } from 'lucide-react'
 import * as React from 'react'
 import { ApprovalIndicator, ConversationRow } from './conversation-row'
 
@@ -142,7 +152,7 @@ function ConversationList({
     <SidebarMenu className="relative" {...highlight.containerProps}>
       <span
         {...highlight.highlightProps}
-        className={`${highlight.highlightProps.className} inset-x-1.5 rounded-lg bg-sidebar-row-hover`}
+        className={`${highlight.highlightProps.className} app-sidebar__gliding-highlight inset-x-1.5 rounded-lg bg-sidebar-row-hover`}
       />
       {conversations.map((conversation) => (
         <ConversationRow
@@ -176,65 +186,108 @@ function ProjectConversations({
   onToggle: () => void
   onSelectProject: (project: WorkspaceProject) => void
 }): React.JSX.Element {
-  const contentId = React.useId()
   const responding = group.conversations.some(({ id }) =>
     listProps.respondingConversationIds.has(id)
   )
   const awaitingApproval = group.conversations.some(({ id }) =>
     listProps.awaitingApprovalIds?.has(id)
   )
+  const hasCollapsedStatus = !open && (awaitingApproval || responding)
   const project = group.project
 
   return (
-    <section aria-label={group.name}>
-      <SidebarMenu>
-        <SidebarMenuItem className="mx-1.5 my-px">
-          <div className="flex items-center">
-            <SidebarMenuButton
-              aria-label={`Toggle ${group.name} conversations`}
-              aria-controls={contentId}
-              aria-expanded={open}
-              className="h-[34px] w-8 shrink-0 rounded-r-none px-2 text-[13px] font-normal text-text-secondary"
-              onClick={onToggle}
-            >
-              <ChevronRight
-                aria-hidden="true"
-                className={open ? 'size-3.5 rotate-90' : 'size-3.5'}
-              />
-            </SidebarMenuButton>
-            <SidebarMenuButton
-              aria-label={group.name}
-              className="h-[34px] min-w-0 flex-1 rounded-l-none px-[10px] text-[13px] font-medium text-text-primary"
-              onClick={() => {
-                if (project) onSelectProject(project)
-                else onToggle()
-              }}
-              title={!open && awaitingApproval ? 'Approval needed' : (group.path ?? group.name)}
-            >
-              <FolderOpen aria-hidden="true" className="size-3.5" />
-              <span className="min-w-0 flex-1 truncate">{group.name}</span>
-              {!open && awaitingApproval ? (
-                <ApprovalIndicator name={group.name} />
-              ) : !open && responding ? (
-                <Spinner
-                  aria-label={`Generating response in ${group.name}`}
-                  className="size-3.5 shrink-0 text-text-tertiary"
-                />
-              ) : (
-                <span className="text-[11px] text-text-tertiary">{group.conversations.length}</span>
+    <Collapsible
+      asChild
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (nextOpen !== open) onToggle()
+      }}
+    >
+      <section aria-label={group.name}>
+        <SidebarMenu>
+          <SidebarMenuItem className="project-group__header mx-1.5 my-px">
+            <div className="project-group__bar flex items-center rounded-lg">
+              <CollapsibleTrigger asChild>
+                <SidebarMenuButton
+                  aria-label={`Toggle ${group.name} conversations`}
+                  className="h-[34px] w-7 shrink-0 justify-center rounded-l-lg rounded-r-none px-1.5 text-[13px] font-normal text-text-secondary hover:bg-sidebar-row-hover"
+                >
+                  <ChevronRight
+                    aria-hidden="true"
+                    className={
+                      open
+                        ? 'size-3.5 rotate-90 transition-transform duration-200 motion-reduce:transition-none'
+                        : 'size-3.5 transition-transform duration-200 motion-reduce:transition-none'
+                    }
+                  />
+                </SidebarMenuButton>
+              </CollapsibleTrigger>
+              <SidebarMenuButton
+                aria-label={group.name}
+                className="project-group__main h-[34px] min-w-0 flex-1 rounded-l-none rounded-r-lg px-2 text-[13px] font-medium text-text-primary hover:bg-sidebar-row-hover"
+                data-has-status={hasCollapsedStatus || undefined}
+                onClick={() => {
+                  if (project) onSelectProject(project)
+                  else onToggle()
+                }}
+                title={!open && awaitingApproval ? 'Approval needed' : (group.path ?? group.name)}
+              >
+                <FolderOpen aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
+                <span className="min-w-0 flex-1 truncate">{group.name}</span>
+                {!open && awaitingApproval ? (
+                  <ApprovalIndicator name={group.name} />
+                ) : !open && responding ? (
+                  <Spinner
+                    aria-label={`Generating response in ${group.name}`}
+                    className="size-3.5 shrink-0 text-text-tertiary"
+                  />
+                ) : (
+                  <Badge
+                    className="project-group__count h-4 min-w-5 px-1 text-[11px] font-normal text-text-tertiary tabular-nums hover:bg-transparent"
+                    ink={false}
+                    size="sm"
+                    variant="ghost"
+                  >
+                    {group.conversations.length}
+                  </Badge>
+                )}
+              </SidebarMenuButton>
+              {project && (
+                <div className="project-group__new-chat">
+                  <IconTooltipButton
+                    className="text-text-tertiary hover:bg-sidebar-row-action hover:text-text-primary"
+                    icon={<Plus aria-hidden="true" />}
+                    ink={false}
+                    label={`New chat in ${group.name}`}
+                    onClick={() => onSelectProject(project)}
+                    size="icon-xs"
+                    tooltip={`New chat in ${group.name}`}
+                  />
+                </div>
               )}
-            </SidebarMenuButton>
-          </div>
-        </SidebarMenuItem>
-      </SidebarMenu>
-      <div id={contentId} hidden={!open} className="ml-3 mr-1">
-        {group.conversations.length ? (
-          <ConversationList {...listProps} conversations={group.conversations} />
-        ) : (
-          <p className="px-3 py-2 text-[11px] text-text-tertiary">No conversations yet.</p>
-        )}
-      </div>
-    </section>
+            </div>
+          </SidebarMenuItem>
+        </SidebarMenu>
+        <CollapsibleContent
+          className="ml-2.5"
+          marginRule="pencil"
+          seed={`project-margin-${group.id}`}
+        >
+          {group.conversations.length ? (
+            <ConversationList {...listProps} conversations={group.conversations} />
+          ) : (
+            <Empty
+              ink={false}
+              className="items-start gap-0.5 rounded-none border-0 px-2.5 py-2 text-left"
+            >
+              <EmptyDescription className="text-[11px] leading-snug text-text-tertiary">
+                No chats in this project
+              </EmptyDescription>
+            </Empty>
+          )}
+        </CollapsibleContent>
+      </section>
+    </Collapsible>
   )
 }
 
@@ -278,7 +331,12 @@ function ConversationNavigation({
       ))}
       {recent.length > 0 && (
         <>
-          <SidebarGroupLabel className="mt-3 px-3 text-[11px] font-medium tracking-wide text-text-tertiary">
+          {groups.length > 0 && (
+            <div className="px-3 py-2">
+              <Separator seed="sidebar-sections-rule" variant="pencil" />
+            </div>
+          )}
+          <SidebarGroupLabel className="px-3 text-[11px] font-medium tracking-wide text-text-tertiary">
             Recent chats
           </SidebarGroupLabel>
           <ConversationList
@@ -289,9 +347,19 @@ function ConversationNavigation({
         </>
       )}
       {!groups.length && !recent.length && (
-        <p className="px-3 py-3 text-[11px] text-text-tertiary">
-          No conversations yet. Start a new chat.
-        </p>
+        <Empty
+          ink={false}
+          className="mx-1.5 my-2 gap-1.5 rounded-lg border border-dashed border-border-subtle px-3 py-5 text-center"
+        >
+          <EmptyHeader className="gap-1">
+            <EmptyTitle className="font-serif text-[13px] font-medium text-text-secondary">
+              No conversations yet
+            </EmptyTitle>
+            <EmptyDescription className="text-[11px] leading-relaxed text-text-tertiary">
+              Start a new chat to begin a fresh page.
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
       )}
       <AlertDialog
         open={pendingDelete !== null}
@@ -326,4 +394,4 @@ function ConversationNavigation({
   )
 }
 
-export { ConversationNavigation, groupSidebarConversations, type ConversationGroup }
+export { type ConversationGroup, ConversationNavigation, groupSidebarConversations }

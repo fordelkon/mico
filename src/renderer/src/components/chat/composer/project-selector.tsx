@@ -6,17 +6,15 @@ import {
   SearchPopover,
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger
 } from '@mico/ui'
+import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
+import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import { ChevronDownIcon, FolderIcon, FolderPlusIcon } from 'lucide-react'
 import * as React from 'react'
 
-import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-
-import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
-
 import { handleComposerListNavigation } from './composer-list-navigation'
+import { EnsureComposerTooltipProvider } from './composer-tooltip-context'
 
 type ProjectSelectorProps = {
   canAddProject: boolean
@@ -78,13 +76,15 @@ function ProjectSelector({
       className={
         projectLabel
           ? isPill
-            ? 'h-7 max-w-full gap-1.5 rounded-full bg-surface-primary px-2.5 text-xs font-normal text-text-secondary'
+            ? 'h-7 max-w-full gap-1.5 rounded-full bg-surface-primary px-2.5 text-xs font-normal text-text-secondary data-[ink-ready]:bg-transparent'
             : 'h-8 max-w-full gap-1.5 px-2 text-xs font-normal text-text-secondary'
           : isPill
-            ? 'size-7'
+            ? 'size-7 rounded-full'
             : 'size-8'
       }
       disabled={disabled}
+      ink={isPill}
+      seed={isPill ? 'project-selector-pill' : undefined}
       onKeyDown={(event) => {
         if (
           (event.key === 'Enter' || event.key === ' ') &&
@@ -126,7 +126,7 @@ function ProjectSelector({
     >
       <SearchPopover
         align="start"
-        contentClassName="w-56 max-w-[calc(100vw-2rem)]"
+        contentClassName="w-60 max-w-[calc(100vw-2rem)] overflow-visible"
         open={menuOpen}
         onOpenChange={handleMenuOpenChange}
         searchLabel="Search workspaces"
@@ -149,13 +149,13 @@ function ProjectSelector({
               {visibleProjects.length ? (
                 <div
                   aria-label="Available workspaces"
-                  className="relative max-h-[min(20rem,calc(var(--radix-popover-content-available-height)-5.5rem))] overflow-y-auto p-1"
+                  className="relative max-h-[min(20rem,calc(var(--radix-popover-content-available-height)-5.5rem))] overflow-y-auto p-1.5"
                   onMouseLeave={clearHighlight}
                   role="listbox"
                 >
                   <span
                     {...highlightProps}
-                    className={`${highlightProps.className} inset-x-1 rounded-md bg-accent`}
+                    className={`${highlightProps.className} inset-x-1.5 rounded-md bg-accent`}
                   />
                   {visibleProjects.map((project, index) => (
                     <Button
@@ -163,6 +163,7 @@ function ProjectSelector({
                       aria-label={project.name}
                       aria-selected={project.id === projectId}
                       className="relative z-10 h-auto min-h-9 w-full justify-start gap-2 px-2 py-1 text-left hover:bg-transparent focus-visible:border-transparent focus-visible:bg-transparent focus-visible:ring-0"
+                      ink={false}
                       key={project.id}
                       disabled={disabled}
                       onClick={() => {
@@ -194,10 +195,11 @@ function ProjectSelector({
                     : 'No workspaces have been added yet.'}
                 </p>
               )}
-              <div className="border-t border-border/70 p-1">
+              <div className="border-t border-border-subtle p-1.5">
                 <Button
                   className="w-full justify-start"
                   disabled={disabled}
+                  ink={false}
                   onClick={() => {
                     if (disabled) return
                     close()
@@ -218,7 +220,12 @@ function ProjectSelector({
   ) : (
     <DropdownMenu open={menuOpen} onOpenChange={handleMenuOpenChange}>
       <DropdownMenuTrigger asChild>{triggerWithTooltip}</DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-fit min-w-44 max-w-64 p-2" side={side}>
+      <DropdownMenuContent
+        align="start"
+        className="w-fit min-w-48 max-w-72 p-2.5"
+        seed="project-selector-info"
+        side={side}
+      >
         <div className="grid gap-1 px-2 py-1.5" role="group" aria-label="Workspace">
           <p className="font-medium">{projectLabel}</p>
           {projectPath ? (
@@ -235,7 +242,7 @@ function ProjectSelector({
   if (!hasTooltip) return menu
 
   return (
-    <TooltipProvider delayDuration={500}>
+    <EnsureComposerTooltipProvider>
       <Tooltip
         open={tooltipOpen && !menuOpen}
         onOpenChange={(next) => setTooltipOpen(!menuOpen && next)}
@@ -247,7 +254,7 @@ function ProjectSelector({
           </TooltipContent>
         )}
       </Tooltip>
-    </TooltipProvider>
+    </EnsureComposerTooltipProvider>
   )
 }
 

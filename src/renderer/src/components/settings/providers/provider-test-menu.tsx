@@ -153,7 +153,7 @@ function ProviderTestMenu({
           ) : testState === 'success' ? (
             <CheckCircle2Icon
               aria-label={`${providerLabel} model test succeeded`}
-              className="text-emerald-600"
+              className="text-success"
             />
           ) : testState === 'error' ? (
             <CircleXIcon

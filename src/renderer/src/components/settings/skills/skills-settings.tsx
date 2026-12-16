@@ -1,9 +1,27 @@
-import { Button, InputGroup, InputGroupAddon, InputGroupInput, Separator, Spinner } from '@mico/ui'
-import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
 import type { SkillCatalog } from '@mico/coding-agent/contracts'
+import {
+  Badge,
+  Button,
+  Card,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  Spinner
+} from '@mico/ui'
+import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-import { RefreshCw, ScrollText, Search } from 'lucide-react'
+import { ChevronRight, RefreshCw, ScrollText, Search } from 'lucide-react'
 import * as React from 'react'
+
+import { SettingsAlert, SettingsPageShell, SettingsSectionCard } from '../settings-shell'
 import { SkillDetailDialog } from './skill-detail-dialog'
 import { loadError, sourceLabels } from './skill-presentation'
 import './skills-settings.css'
@@ -30,11 +48,11 @@ function SkillsList({ skills, onSelect }: SkillsListProps): React.JSX.Element {
           key={skill.id}
           aria-label={`View ${skill.name}`}
           type="button"
-          className="relative z-10 flex min-w-0 items-start gap-3 rounded-lg p-3 text-left hover:text-accent-foreground focus-visible:bg-transparent focus-visible:outline-2 focus-visible:outline-ring"
+          className="relative z-10 flex min-w-0 cursor-pointer items-start gap-3 rounded-lg p-3 text-left transition-colors hover:text-accent-foreground focus-visible:bg-transparent focus-visible:outline-2 focus-visible:outline-ring"
           onClick={(event) => onSelect(skill, event.currentTarget)}
         >
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-surface-secondary text-text-secondary">
-            <ScrollText aria-hidden="true" className="size-5" />
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-md border border-border-subtle bg-surface-primary text-brand shadow-ll-hair">
+            <ScrollText aria-hidden="true" className="size-4" />
           </span>
           <span className="flex min-w-0 flex-1 flex-col gap-1">
             <span className="break-words text-sm font-semibold text-text-primary">
@@ -43,10 +61,20 @@ function SkillsList({ skills, onSelect }: SkillsListProps): React.JSX.Element {
             <span className="line-clamp-2 break-words text-sm text-text-secondary">
               {skill.description}
             </span>
-            <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-text-tertiary">
-              <span>{sourceLabels[skill.source]}</span>
-              {!skill.userInvocable ? <span>Model only</span> : null}
-              {skill.disableModelInvocation ? <span>Explicit invocation</span> : null}
+            <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              <Badge ink={false} size="sm" variant="outline">
+                {sourceLabels[skill.source]}
+              </Badge>
+              {!skill.userInvocable ? (
+                <Badge ink={false} size="sm" variant="outline">
+                  Model only
+                </Badge>
+              ) : null}
+              {skill.disableModelInvocation ? (
+                <Badge ink={false} size="sm" variant="outline">
+                  Model-disabled
+                </Badge>
+              ) : null}
             </span>
           </span>
         </button>
@@ -82,10 +110,11 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
   }, [revision])
   const currentWorkspaces = workspaceResult?.revision === revision ? workspaceResult : null
   const projects = currentWorkspaces?.projects ?? []
-  const projectId =
-    projects.find(({ id }) => id === initialProjectId)?.id ??
-    projects.find(({ isDefault }) => isDefault)?.id ??
-    projects[0]?.id
+  const activeProject =
+    projects.find(({ id }) => id === initialProjectId) ??
+    projects.find(({ isDefault }) => isDefault) ??
+    projects[0]
+  const projectId = activeProject?.id
   const [query, setQuery] = React.useState('')
   const [selection, setSelection] = React.useState<{ projectId: string; skill: Skill } | null>(null)
   const selectedSkill = selection && selection.projectId === projectId ? selection.skill : null
@@ -133,130 +162,181 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
   }
 
   return (
-    <div className="paper-canvas flex min-h-0 flex-1 flex-col overflow-hidden">
-      <header className="shrink-0 px-8 py-6">
-        <div className="flex items-center gap-2">
-          <ScrollText aria-hidden="true" className="size-5 text-text-secondary" />
-          <h1 className="text-xl font-semibold text-text-primary">Skills</h1>
-        </div>
-      </header>
-      <Separator className="bg-border-subtle" />
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col p-6">
-        <section
+    <>
+      <SettingsPageShell
+        actions={
+          <Button
+            disabled={!currentWorkspaces}
+            onClick={refresh}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            <RefreshCw aria-hidden="true" />
+            Refresh
+          </Button>
+        }
+        description={
+          activeProject ? (
+            <>
+              Workspace and user skills for{' '}
+              <span className="font-medium text-text-secondary">{activeProject.name}</span>.
+            </>
+          ) : (
+            'Browse workspace and user skills available in conversations.'
+          )
+        }
+        icon={<ScrollText />}
+        title="Skills"
+      >
+        <SettingsSectionCard
           aria-label="Skill catalog"
-          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border-subtle bg-surface-primary shadow-sm"
+          contentClassName="flex flex-col gap-5"
+          stock="card"
         >
-          <div className="skills-settings__content flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-6">
-            <section
-              className="flex flex-wrap items-center gap-3"
-              aria-label="Skill catalog controls"
+          <section
+            aria-label="Skill catalog controls"
+            className="flex flex-wrap items-center justify-between gap-3"
+          >
+            <InputGroup className="min-w-0 flex-1 basis-52">
+              <InputGroupAddon>
+                <Search aria-hidden="true" />
+              </InputGroupAddon>
+              <InputGroupInput
+                aria-label="Search skills"
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search skills..."
+                value={query}
+              />
+            </InputGroup>
+            {current?.catalog ? (
+              <Badge ink={false} size="sm" variant="outline">
+                {current.catalog.skills.length}{' '}
+                {current.catalog.skills.length === 1 ? 'skill' : 'skills'}
+              </Badge>
+            ) : null}
+          </section>
+          {!currentWorkspaces ? (
+            <div className="flex min-h-40 items-center justify-center">
+              <Spinner aria-label="Loading workspaces" />
+            </div>
+          ) : currentWorkspaces.error ? (
+            <SettingsAlert
+              action={
+                <Button onClick={refresh} size="sm" type="button" variant="outline">
+                  Retry
+                </Button>
+              }
+              variant="destructive"
             >
-              <InputGroup className="min-w-0 flex-1 basis-48">
-                <InputGroupAddon>
-                  <Search aria-hidden="true" />
-                </InputGroupAddon>
-                <InputGroupInput
-                  aria-label="Search skills"
-                  placeholder="Search skills..."
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                />
-              </InputGroup>
-              <Button
-                variant="outline"
-                size="sm"
-                type="button"
-                disabled={!currentWorkspaces}
-                onClick={refresh}
-              >
-                <RefreshCw aria-hidden="true" />
-                Refresh
-              </Button>
-            </section>
-            {!currentWorkspaces ? (
-              <div className="flex min-h-40 items-center justify-center">
-                <Spinner aria-label="Loading workspaces" />
-              </div>
-            ) : currentWorkspaces.error ? (
-              <div className="flex flex-col items-start gap-3">
-                <p role="alert" className="text-sm text-destructive">
-                  {currentWorkspaces.error}
-                </p>
-                <Button type="button" variant="outline" size="sm" onClick={refresh}>
+              {currentWorkspaces.error}
+            </SettingsAlert>
+          ) : !projectId ? (
+            <Empty className="border bg-surface-primary/60 py-10">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <ScrollText aria-hidden="true" />
+                </EmptyMedia>
+                <EmptyTitle>No workspace selected</EmptyTitle>
+                <EmptyDescription>
+                  Add a workspace in Workspace Settings to browse skills.
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          ) : !current ? (
+            <div className="flex min-h-40 items-center justify-center">
+              <Spinner aria-label="Loading skills" />
+            </div>
+          ) : current.error ? (
+            <SettingsAlert
+              action={
+                <Button onClick={refresh} size="sm" type="button" variant="outline">
                   Retry
                 </Button>
-              </div>
-            ) : !projectId ? (
-              <p className="py-10 text-center text-sm text-text-tertiary">
-                Add a workspace in Workspace Settings to browse skills.
-              </p>
-            ) : !current ? (
-              <div className="flex min-h-40 items-center justify-center">
-                <Spinner aria-label="Loading skills" />
-              </div>
-            ) : current.error ? (
-              <div className="flex flex-col items-start gap-3">
-                <p role="alert" className="text-sm text-destructive">
-                  {current.error}
-                </p>
-                <Button type="button" variant="outline" size="sm" onClick={refresh}>
-                  Retry
-                </Button>
-              </div>
-            ) : (
-              <>
-                <p className="text-xs text-text-tertiary">
-                  {current.catalog?.skills.length ?? 0} skills · Workspace and user skills
-                </p>
+              }
+              variant="destructive"
+            >
+              {current.error}
+            </SettingsAlert>
+          ) : (
+            <>
+              {skills.length ? (
                 <SkillsList
-                  skills={skills}
                   onSelect={(skill, button) => {
                     selectedButton.current = button
                     setSelection({ projectId, skill })
                   }}
+                  skills={skills}
                 />
-                {!skills.length ? (
-                  <p className="py-10 text-center text-sm text-text-tertiary">
-                    {current.catalog?.skills.length
-                      ? 'No matching skills.'
-                      : 'No skills found in this workspace.'}
-                  </p>
-                ) : null}
-                {current.catalog?.diagnostics.length ? (
-                  <details className="rounded-2xl border border-border-subtle bg-card p-5">
-                    <summary className="cursor-pointer text-sm text-text-secondary">
-                      Discovery notices ({current.catalog.diagnostics.length})
-                    </summary>
-                    <ul className="mt-3 flex flex-col gap-3">
-                      {current.catalog.diagnostics.map(({ path, source, message }, index) => (
-                        <li
-                          key={`${path}:${index}`}
-                          className="break-words text-xs text-text-secondary"
-                        >
-                          <p className="font-medium">
-                            {sourceLabels[source]} · {path}
-                          </p>
-                          <p className="mt-1">{message}</p>
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                ) : null}
-              </>
-            )}
-          </div>
-        </section>
-      </div>
+              ) : (
+                <Empty className="border bg-surface-primary/60 py-10">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <ScrollText aria-hidden="true" />
+                    </EmptyMedia>
+                    <EmptyTitle>
+                      {current.catalog?.skills.length ? 'No matching skills' : 'No skills found'}
+                    </EmptyTitle>
+                    <EmptyDescription>
+                      {current.catalog?.skills.length
+                        ? 'No matching skills.'
+                        : 'No skills found in this workspace.'}
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              )}
+            </>
+          )}
+        </SettingsSectionCard>
+        {current?.catalog?.diagnostics.length ? (
+          <Card as="section" className="gap-0 py-0" stock="slip">
+            <Collapsible className="px-5 py-4">
+              <CollapsibleTrigger asChild>
+                <button
+                  className="flex w-full cursor-pointer items-center justify-between gap-3 text-left text-sm font-medium text-text-secondary transition-colors hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring"
+                  type="button"
+                >
+                  <span className="flex items-center gap-2">
+                    <ChevronRight
+                      aria-hidden="true"
+                      className="size-4 shrink-0 transition-transform duration-150 group-data-[state=open]/collapsible-trigger:rotate-90"
+                    />
+                    <span>Discovery notices</span>
+                  </span>
+                  <Badge ink={false} size="sm" variant="warning">
+                    {current.catalog.diagnostics.length}
+                  </Badge>
+                </button>
+              </CollapsibleTrigger>
+              <CollapsibleContent className="pt-3" marginRule="dashed">
+                <ul className="flex flex-col gap-3">
+                  {current.catalog.diagnostics.map(({ path, source, message }, index) => (
+                    <li
+                      className="break-words text-xs text-text-secondary"
+                      key={`${path}:${index}`}
+                    >
+                      <p className="font-mono font-medium text-text-primary">
+                        {sourceLabels[source]} · {path}
+                      </p>
+                      <p className="mt-1 leading-relaxed">{message}</p>
+                    </li>
+                  ))}
+                </ul>
+              </CollapsibleContent>
+            </Collapsible>
+          </Card>
+        ) : null}
+      </SettingsPageShell>
       {selectedSkill && projectId ? (
         <SkillDetailDialog
           key={`${projectId}:${selectedSkill.id}`}
-          projectId={projectId}
-          skill={selectedSkill}
           onClose={() => setSelection(null)}
           onCloseAutoFocus={restoreFocus}
+          projectId={projectId}
+          skill={selectedSkill}
         />
       ) : null}
-    </div>
+    </>
   )
 }
 

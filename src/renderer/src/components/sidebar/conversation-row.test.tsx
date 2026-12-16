@@ -311,4 +311,23 @@ describe('ConversationRow', () => {
     expect(remove).toHaveBeenCalledOnce()
     expect(remove).toHaveBeenCalledWith('conversation-1')
   })
+
+  it('user views conversation rows when listing chats, then row controls avoid per-row ink overlays', () => {
+    // Electron preload supplies platform metadata for shortcut labels.
+    vi.stubGlobal('api', { windowControls: { platform: 'darwin' } })
+
+    render(
+      <SidebarProvider>
+        <ConversationRow {...rowProps({ id: 'conversation-1', title: 'Design notes' })} />
+        <ConversationRow
+          {...rowProps({ id: 'conversation-2', title: 'Release notes' }, { shortcutNumber: 2 })}
+        />
+      </SidebarProvider>
+    )
+
+    expect(screen.getByRole('button', { name: 'More actions' })).not.toHaveAttribute(
+      'data-ink-host'
+    )
+    expect(screen.getByText('⌘ 2')).not.toHaveAttribute('data-ink-host')
+  })
 })

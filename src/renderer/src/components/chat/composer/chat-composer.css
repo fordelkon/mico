@@ -1,5 +1,51 @@
+.chat-bottom-dock {
+  position: relative;
+  z-index: 10;
+  isolation: isolate;
+}
+
+.chat-bottom-dock[data-conversation-open="true"]::before {
+  position: absolute;
+  top: -36px;
+  right: 0;
+  left: 0;
+  height: 36px;
+  z-index: -1;
+  content: "";
+  pointer-events: none;
+  background: var(--chat-composer-fade);
+}
+
+/* Inside the unified bottom dock, the dock owns stacking and the transcript
+   fade so queued slips, alerts, and approvals share one z-10 column. */
+.chat-bottom-dock .chat-composer {
+  z-index: auto;
+}
+
+.chat-bottom-dock .chat-composer::before {
+  content: none;
+}
+
 .chat-composer__surface {
   container-type: inline-size;
+  --ll-paper: var(--chat-composer);
+}
+
+/* Once Looseleaf draws the ink sheet, Paper owns the hand-drawn outline and
+   sheet shadow; clear legacy border/shadow declarations from chat-main.css. */
+.chat-composer__surface[data-ink-ready] {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.chat-composer__surface[data-ink-ready][data-input-focused="true"] {
+  border-color: transparent;
+}
+
+/* Keep focus styling strictly scoped to the textarea: deepen the hand-drawn
+   outline only while the message input itself has focus. */
+.chat-composer__surface[data-ink-ready][data-input-focused="true"] > svg[data-ink="card"] {
+  --ll-pencil: var(--ll-ink);
 }
 
 /* The textarea keeps native focus, caret, and selection while this composer

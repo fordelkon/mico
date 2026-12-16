@@ -1,4 +1,4 @@
-import { Button, IconTooltipButton, Textarea } from '@mico/ui'
+import { Alert, Badge, Button, IconTooltipButton, Kbd, Paper, Separator, Textarea } from '@mico/ui'
 import type { ChatResponseSlice } from '@renderer/hooks/chat'
 import { FOLLOW_UP_TEXT_LIMIT, type FollowUp } from '@shared/ipc/schemas/follow-ups'
 import {
@@ -38,14 +38,21 @@ function FollowUpPanel({
         : 'Up next'
   return (
     <section
-      className="relative z-[11] mx-auto mt-2 w-full max-w-[50rem] shrink-0 px-4 sm:px-6"
+      className="mx-auto w-full max-w-[calc(var(--chat-column-max-width,50rem)+2rem)] shrink-0 px-4 sm:max-w-[calc(var(--chat-column-max-width,50rem)+3rem)] sm:px-6"
       aria-label="Follow-up queue"
     >
-      <div className="rounded-xl border border-border bg-background px-2 py-1 text-xs">
-        <div className="flex items-center gap-1 text-text-secondary">
+      <Paper
+        stock="slip"
+        shadow="hair"
+        ink={true}
+        seed="follow-up-panel"
+        className="rounded-xl px-2.5 py-1.5 text-xs"
+      >
+        <div className="flex items-center gap-1.5 text-text-secondary">
           <IconTooltipButton
             type="button"
             size="icon-sm"
+            ink={false}
             label={open ? 'Collapse queue' : 'Expand queue'}
             icon={
               open ? (
@@ -59,15 +66,36 @@ function FollowUpPanel({
             disabled={isEditing || Boolean(error)}
             onClick={() => setCollapsed(open)}
           />
-          <span role="status" className="min-w-0 flex-1 truncate font-medium">
-            {label}
-            {!busy && ` · ${items.length}`}
+          <span role="status" className="flex min-w-0 flex-1 items-center gap-1.5 font-medium">
+            <span className="truncate">{label}</span>
+            {!busy && (
+              <Badge variant="secondary" size="sm" ink={false} className="ll-num min-w-5 px-1.5">
+                {items.length}
+              </Badge>
+            )}
           </span>
+          {open && items.length > 1 && !isEditing && (
+            <span
+              aria-hidden="true"
+              className="hidden items-center gap-1 pr-1 text-[11px] text-text-tertiary sm:inline-flex"
+            >
+              <Kbd ink={false} className="h-4 min-w-4 px-1 text-[10px]">
+                Alt
+              </Kbd>
+              <Kbd ink={false} className="h-4 min-w-4 px-1 text-[10px]">
+                ↑
+              </Kbd>
+              <Kbd ink={false} className="h-4 min-w-4 px-1 text-[10px]">
+                ↓
+              </Kbd>
+            </span>
+          )}
           {error ? (
             <Button
               type="button"
               variant="ghost"
               size="sm"
+              ink={false}
               className="text-xs"
               onClick={() => void queue.refresh()}
             >
@@ -78,6 +106,7 @@ function FollowUpPanel({
               type="button"
               variant="ghost"
               size="sm"
+              ink={false}
               className="text-xs"
               disabled={paused && (disabled || isEditing || busy)}
               onClick={() => queue.setPaused(!paused)}
@@ -88,20 +117,24 @@ function FollowUpPanel({
           )}
         </div>
         {error && (
-          <p className="px-2 py-1 text-destructive" role="alert">
-            {error}
-          </p>
+          <Alert
+            variant="destructive"
+            ink={false}
+            className="my-1 flex items-center rounded-lg px-2.5 py-1.5 text-xs"
+          >
+            <p className="min-w-0 flex-1 leading-snug">{error}</p>
+          </Alert>
         )}
         <ol
           id={listId}
           hidden={!open}
-          className="max-h-[22vh] overflow-y-auto overscroll-contain p-0.5"
+          className="max-h-[22vh] overflow-x-hidden overflow-y-auto overscroll-contain p-0.5"
         >
           {items.map((item, index) => (
             <QueueRow key={item.id} item={item} position={index + 1} queue={queue} />
           ))}
         </ol>
-      </div>
+      </Paper>
     </section>
   )
 }
@@ -155,92 +188,118 @@ function QueueRow({
     movingFrom.current = null
   }, [position, queue.busy])
   return (
-    <li className="flex min-w-0 items-start gap-1">
-      <span className="w-6 shrink-0 text-center leading-7 tabular-nums text-text-secondary">
-        {position}
-      </span>
-      {isEditing ? (
-        <QueueEditor key={item.id} queue={queue} item={item} />
-      ) : (
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1">
-            <Button
-              ref={previewButton}
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="min-w-0 flex-1 justify-start px-1 text-sm font-normal"
-              aria-label={`Preview message ${position}`}
-              aria-describedby={previewId}
-              aria-expanded={expanded}
-              aria-controls={contentId}
-              aria-keyshortcuts={movable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
-              onKeyDown={handleMoveKey}
-              onClick={() => setExpanded(!expanded)}
-            >
-              <span id={previewId} className="min-w-0 truncate">
-                {preview}
-                {preview.length < item.text.length ? '…' : ''}
-              </span>
-              {expanded ? (
-                <ChevronDownIcon aria-hidden="true" />
-              ) : (
-                <ChevronRightIcon aria-hidden="true" />
-              )}
-            </Button>
-            {movable && (
-              <>
-                <IconTooltipButton
-                  type="button"
-                  size="icon-sm"
-                  className="text-text-secondary"
-                  icon={<ArrowUpIcon aria-hidden="true" />}
-                  label={`Move message ${position} up`}
-                  tooltip="Move up (Alt + ↑)"
-                  disabled={locked || position === 1}
-                  onKeyDown={handleMoveKey}
-                  onClick={(event) => move(-1, event.currentTarget)}
-                />
-                <IconTooltipButton
-                  type="button"
-                  size="icon-sm"
-                  className="text-text-secondary"
-                  icon={<ArrowDownIcon aria-hidden="true" />}
-                  label={`Move message ${position} down`}
-                  tooltip="Move down (Alt + ↓)"
-                  disabled={locked || position === queue.items.length}
-                  onKeyDown={handleMoveKey}
-                  onClick={(event) => move(1, event.currentTarget)}
-                />
-              </>
-            )}
-            <IconTooltipButton
-              ref={editButton}
-              label={`Edit message ${position}`}
-              icon={<PencilIcon aria-hidden="true" />}
-              size="icon-sm"
-              type="button"
-              disabled={locked}
-              onClick={() => queue.edit(item.id)}
-            />
-            <IconTooltipButton
-              label={`Remove message ${position}`}
-              icon={<XIcon aria-hidden="true" />}
-              size="icon-sm"
-              type="button"
-              disabled={locked}
-              onClick={() => void queue.remove(item.id)}
-            />
-          </div>
-          <p
-            id={contentId}
-            hidden={!expanded}
-            className="px-1 pt-1 pb-2 text-sm leading-relaxed whitespace-pre-wrap text-text-secondary [overflow-wrap:anywhere]"
-          >
-            {expanded && item.text}
-          </p>
-        </div>
+    <li className="flex min-w-0 flex-col">
+      {position > 1 && (
+        <Separator variant="dashed" seed={`follow-up-sep-${item.id}`} className="my-0.5" />
       )}
+      <div className="flex min-w-0 items-start gap-1">
+        <span className="w-6 shrink-0 text-center leading-7 tabular-nums text-text-secondary">
+          {position}
+        </span>
+        {isEditing ? (
+          <QueueEditor key={item.id} queue={queue} item={item} />
+        ) : (
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1">
+              <Button
+                ref={previewButton}
+                type="button"
+                variant="ghost"
+                size="sm"
+                ink={false}
+                className="min-w-0 flex-1 justify-start px-1 text-sm font-normal"
+                aria-label={`Preview message ${position}`}
+                aria-describedby={previewId}
+                aria-expanded={expanded}
+                aria-controls={contentId}
+                aria-keyshortcuts={movable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+                onKeyDown={handleMoveKey}
+                onClick={() => setExpanded(!expanded)}
+              >
+                <span id={previewId} className="min-w-0 truncate">
+                  {preview}
+                  {preview.length < item.text.length ? '…' : ''}
+                </span>
+                {expanded ? (
+                  <ChevronDownIcon aria-hidden="true" />
+                ) : (
+                  <ChevronRightIcon aria-hidden="true" />
+                )}
+              </Button>
+              {movable && (
+                <>
+                  <IconTooltipButton
+                    type="button"
+                    size="icon-sm"
+                    ink={false}
+                    className="text-text-secondary"
+                    icon={<ArrowUpIcon aria-hidden="true" />}
+                    label={`Move message ${position} up`}
+                    tooltip={
+                      <span className="inline-flex items-center gap-1.5">
+                        <span>Move up</span>
+                        <span className="inline-flex items-center gap-0.5">
+                          <Kbd ink={false}>Alt</Kbd>
+                          <Kbd ink={false}>↑</Kbd>
+                        </span>
+                      </span>
+                    }
+                    disabled={locked || position === 1}
+                    onKeyDown={handleMoveKey}
+                    onClick={(event) => move(-1, event.currentTarget)}
+                  />
+                  <IconTooltipButton
+                    type="button"
+                    size="icon-sm"
+                    ink={false}
+                    className="text-text-secondary"
+                    icon={<ArrowDownIcon aria-hidden="true" />}
+                    label={`Move message ${position} down`}
+                    tooltip={
+                      <span className="inline-flex items-center gap-1.5">
+                        <span>Move down</span>
+                        <span className="inline-flex items-center gap-0.5">
+                          <Kbd ink={false}>Alt</Kbd>
+                          <Kbd ink={false}>↓</Kbd>
+                        </span>
+                      </span>
+                    }
+                    disabled={locked || position === queue.items.length}
+                    onKeyDown={handleMoveKey}
+                    onClick={(event) => move(1, event.currentTarget)}
+                  />
+                </>
+              )}
+              <IconTooltipButton
+                ref={editButton}
+                label={`Edit message ${position}`}
+                icon={<PencilIcon aria-hidden="true" />}
+                size="icon-sm"
+                ink={false}
+                type="button"
+                disabled={locked}
+                onClick={() => queue.edit(item.id)}
+              />
+              <IconTooltipButton
+                label={`Remove message ${position}`}
+                icon={<XIcon aria-hidden="true" />}
+                size="icon-sm"
+                ink={false}
+                type="button"
+                disabled={locked}
+                onClick={() => void queue.remove(item.id)}
+              />
+            </div>
+            <p
+              id={contentId}
+              hidden={!expanded}
+              className="px-1 pt-1 pb-2 text-sm leading-relaxed whitespace-pre-wrap text-text-secondary [overflow-wrap:anywhere]"
+            >
+              {expanded && item.text}
+            </p>
+          </div>
+        )}
+      </div>
     </li>
   )
 }
@@ -299,6 +358,7 @@ function QueueEditor({ queue, item }: { queue: Queue; item: FollowUp }): React.J
           className="text-xs"
           size="sm"
           variant="ghost"
+          ink={false}
           disabled={queue.busy}
           onClick={() => queue.edit()}
         >
@@ -308,6 +368,8 @@ function QueueEditor({ queue, item }: { queue: Queue; item: FollowUp }): React.J
           type="button"
           className="text-xs"
           size="sm"
+          ink={true}
+          seed={`follow-up-save-${item.id}`}
           aria-keyshortcuts="Control+Enter Meta+Enter"
           disabled={!canSave}
           onClick={() => void queue.save(item.id, text)}

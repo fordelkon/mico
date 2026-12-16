@@ -1,13 +1,13 @@
+import type { ToolPermissionData } from '@mico/coding-agent/contracts'
+import { Badge } from '@mico/ui'
 import {
+  type ConversationTranscriptSource,
   useConversationTranscript,
-  useHasPendingApproval,
-  type ConversationTranscriptSource
+  useHasPendingApproval
 } from '@renderer/hooks/chat'
 import type { MicoUIMessage } from '@renderer/types/chat'
-import * as React from 'react'
-
-import type { ToolPermissionData } from '@mico/coding-agent/contracts'
 import type { ChatAPI } from '@shared/ipc/schemas/chat'
+import * as React from 'react'
 import { ToolPermissionCard } from '../conversation/tools/tool-permission-card'
 
 const respondToPermission: ChatAPI['respondToPermission'] = (response) =>
@@ -64,11 +64,11 @@ function ActiveChatApproval({
   return (
     <section aria-label="Pending tool approval" className="mb-2" role="group">
       {pendingPermissions.length > 1 ? (
-        <div className="mb-1.5 flex items-center justify-between px-1 text-xs text-text-secondary">
+        <div className="mb-1.5 flex items-center justify-between gap-2 px-1 text-xs text-text-secondary">
           <span className="font-medium">Pending approvals</span>
-          <span className="rounded-full border border-border-subtle bg-surface-primary px-2 py-0.5 text-[11px] font-medium tabular-nums text-text-secondary">
+          <Badge variant="warning" size="sm" ink={false} className="ll-num">
             {`1 of ${pendingPermissions.length}`}
-          </span>
+          </Badge>
         </div>
       ) : null}
       <ToolPermissionCard

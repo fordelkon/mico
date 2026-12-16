@@ -1,14 +1,19 @@
+import type { PermissionMode } from '@mico/coding-agent/contracts'
 import {
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
-  IconTooltipButton
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger
 } from '@mico/ui'
-import type { PermissionMode } from '@mico/coding-agent/contracts'
 import { ShieldCheckIcon, ShieldIcon } from 'lucide-react'
 import * as React from 'react'
+
+import { EnsureComposerTooltipProvider } from './composer-tooltip-context'
 
 type ComposerPermissionSelectorProps = {
   disabled: boolean
@@ -22,48 +27,82 @@ function ComposerPermissionSelector({
   onChange
 }: ComposerPermissionSelectorProps): React.JSX.Element {
   const [open, setOpen] = React.useState(false)
-  const modeLabel = mode === 'acceptEdits' ? 'Accept edits' : 'Manual'
+  const [tooltipOpen, setTooltipOpen] = React.useState(false)
+  const isAcceptEdits = mode === 'acceptEdits'
+  const modeLabel = isAcceptEdits ? 'Accept edits' : 'Manual'
+
+  const handleOpenChange = React.useCallback((next: boolean): void => {
+    setOpen(next)
+    if (next) setTooltipOpen(false)
+  }, [])
 
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger asChild>
-        <IconTooltipButton
-          className="size-7 shrink-0"
-          disabled={disabled}
-          icon={
-            mode === 'acceptEdits' ? (
-              <ShieldCheckIcon aria-hidden="true" />
-            ) : (
-              <ShieldIcon aria-hidden="true" />
-            )
-          }
-          label={`Tool permissions: ${modeLabel}`}
-          // The menu opens above the trigger, so the tooltip reads
-          // below it and stays hidden while the menu is open.
-          tooltip={`Permissions: ${modeLabel}`}
-          tooltipDisabled={open}
-          tooltipSide="bottom"
-          tooltipAlign="start"
-          size="icon-sm"
-          type="button"
-        />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" side="top" sideOffset={8} className="min-w-40">
-        <DropdownMenuRadioGroup
-          value={mode}
-          onValueChange={(value) => {
-            if (!disabled && (value === 'default' || value === 'acceptEdits')) onChange(value)
-          }}
+    <EnsureComposerTooltipProvider>
+      <DropdownMenu open={open} onOpenChange={handleOpenChange}>
+        <Tooltip open={tooltipOpen && !open} onOpenChange={(next) => setTooltipOpen(!open && next)}>
+          <DropdownMenuTrigger asChild>
+            <TooltipTrigger asChild>
+              <Button
+                aria-label={`Tool permissions: ${modeLabel}`}
+                data-permission-mode={mode}
+                className={
+                  isAcceptEdits
+                    ? 'relative size-7 shrink-0 bg-warning-surface text-warning hover:bg-warning-surface/85 hover:text-warning'
+                    : 'relative size-7 shrink-0 text-text-secondary'
+                }
+                disabled={disabled}
+                ink={false}
+                size="icon-sm"
+                type="button"
+                variant="ghost"
+              >
+                {isAcceptEdits ? (
+                  <>
+                    <ShieldCheckIcon aria-hidden="true" />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-1 right-1 size-1.5 rounded-full bg-warning"
+                    />
+                  </>
+                ) : (
+                  <ShieldIcon aria-hidden="true" />
+                )}
+              </Button>
+            </TooltipTrigger>
+          </DropdownMenuTrigger>
+          {/* The menu opens above the trigger, so the tooltip reads
+              below it and stays hidden while the menu is open. */}
+          {open ? null : (
+            <TooltipContent align="start" side="bottom">
+              Permissions: {modeLabel}
+            </TooltipContent>
+          )}
+        </Tooltip>
+        <DropdownMenuContent
+          align="start"
+          side="top"
+          sideOffset={8}
+          seed="composer-permission-selector"
+          className="min-w-44 p-1.5"
         >
-          <DropdownMenuRadioItem disabled={disabled} value="default">
-            Manual
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem disabled={disabled} value="acceptEdits">
-            Accept edits
-          </DropdownMenuRadioItem>
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          <DropdownMenuRadioGroup
+            value={mode}
+            onValueChange={(value) => {
+              if (!disabled && (value === 'default' || value === 'acceptEdits')) onChange(value)
+            }}
+          >
+            <DropdownMenuRadioItem disabled={disabled} value="default">
+              <ShieldIcon aria-hidden="true" className="text-text-secondary" />
+              Manual
+            </DropdownMenuRadioItem>
+            <DropdownMenuRadioItem disabled={disabled} value="acceptEdits">
+              <ShieldCheckIcon aria-hidden="true" className="text-warning" />
+              Accept edits
+            </DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </EnsureComposerTooltipProvider>
   )
 }
 

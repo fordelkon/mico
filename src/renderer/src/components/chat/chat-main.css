@@ -6,7 +6,14 @@
 }
 
 .chat-paper__conversation {
+  position: relative;
   view-transition-name: conversation-paper;
+}
+
+.chat-assistant-prose
+  .mico-markdown
+  :is(p:not(:has(.mico-math--display)), ul, ol, blockquote, h1, h2, h3, h4, h5, h6, hr) {
+  max-width: 46rem;
 }
 
 .chat-message-scroller[data-streaming]
@@ -83,7 +90,7 @@
    state labels and elapsed time change. Thinking and grouped rows stay compact. */
 .agent-activity__trace[data-state] > .agent-activity__trigger {
   display: grid;
-  grid-template-columns: 1rem auto minmax(0, 1fr) auto 2.5rem 1rem;
+  grid-template-columns: 1rem auto minmax(0, 1fr) auto auto 1rem;
   column-gap: 0.5rem;
 }
 
@@ -116,6 +123,10 @@
   font-size: 0.6875rem;
   font-variant-numeric: tabular-nums;
   text-align: right;
+}
+
+.agent-activity__elapsed:not(:empty) {
+  min-width: 2.25rem;
 }
 
 .agent-activity__trace[data-state] > .agent-activity__trigger > .thinking-block__chevron {
@@ -319,6 +330,14 @@
   color: var(--chat-thinking-active-foreground);
 }
 
+.agent-activity__node[data-state="success"] {
+  color: var(--success);
+}
+
+.agent-activity__node[data-state="incomplete"] {
+  color: var(--warning);
+}
+
 .agent-activity__node[data-state="error"] {
   color: var(--destructive);
 }
@@ -443,10 +462,32 @@
 }
 
 .agent-activity__terminal-viewport {
-  max-height: 12rem;
+  max-height: 16rem;
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+}
+
+.agent-activity__terminal-viewport[data-expanded="true"] {
+  max-height: 36rem;
+}
+
+.agent-activity__terminal-viewport [data-stream="stderr"] {
+  border-top: 1px solid color-mix(in srgb, var(--destructive) 25%, transparent);
+  border-left: 2.5px solid color-mix(in srgb, var(--destructive) 72%, transparent);
+  background: color-mix(in srgb, var(--destructive) 6%, transparent);
+}
+
+.agent-activity__terminal-viewport [data-stream="stderr"]:first-child {
+  border-top: 0;
+}
+
+.agent-activity__terminal-viewport
+  [data-stream="stderr"]
+  [data-slot="code-block"]
+  > div:first-child
+  > span:first-child {
+  color: var(--destructive);
 }
 
 .agent-turn-outcome {
@@ -530,6 +571,12 @@
   color: var(--destructive);
 }
 
+.agent-activity__trace[data-state="awaiting-approval"] .agent-activity__state,
+.agent-activity__trace[data-state="incomplete"] .agent-activity__state,
+.agent-activity__trace[data-state="denied"] .agent-activity__state {
+  color: var(--warning);
+}
+
 /* Only pointer disclosure animates. State updates and keyboard access remain immediate. */
 .thinking-block[data-animate-disclosure="false"] > .thinking-block__panel,
 .thinking-block[data-animate-disclosure="false"]
@@ -540,7 +587,7 @@
 
 @container (max-width: 30rem) {
   .agent-activity__trace[data-state] > .agent-activity__trigger {
-    grid-template-columns: 1rem minmax(0, 1fr) auto 2.5rem 1rem;
+    grid-template-columns: 1rem minmax(0, 1fr) auto auto 1rem;
     row-gap: 0.125rem;
   }
 
@@ -614,7 +661,7 @@
   }
 }
 
-.chat-paper::before {
+.chat-paper__conversation::before {
   position: absolute;
   top: 0;
   right: 0;
@@ -627,7 +674,7 @@
   mix-blend-mode: multiply;
 }
 
-.dark .chat-paper::before {
+.dark .chat-paper__conversation::before {
   mix-blend-mode: normal;
 }
 

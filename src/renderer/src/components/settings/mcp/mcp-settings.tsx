@@ -1,11 +1,43 @@
-import { Button, IconTooltipButton, Input, Separator, Spinner, Textarea } from '@mico/ui'
 import {
-  McpServerSchema,
+  Alert,
+  AlertDescription,
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertTitle,
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  Checkbox,
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+  Field,
+  FieldDescription,
+  FieldLabel,
+  IconTooltipButton,
+  Input,
+  Spinner,
+  Textarea,
+  Toggle
+} from '@mico/ui'
+import {
   type McpDiscovery,
   type McpSavedServer,
-  type McpServer
+  type McpServer,
+  McpServerSchema
 } from '@shared/ipc/schemas/mcp'
 import {
+  AlertTriangleIcon,
   ArrowLeftIcon,
   CheckIcon,
   GlobeIcon,
@@ -18,6 +50,11 @@ import {
 } from 'lucide-react'
 import * as React from 'react'
 
+import { SettingsAlert, SettingsPageShell, SettingsSectionCard } from '../settings-shell'
+
+const MAX_SERVERS = 16
+const MAX_ALLOWED_TOOLS = 32
+
 function blankServer(): McpServer {
   return {
     id: crypto.randomUUID(),
@@ -29,12 +66,22 @@ function blankServer(): McpServer {
   }
 }
 
+function countSelectedTools(servers: readonly McpSavedServer[], excludeId?: string): number {
+  let count = 0
+  for (const server of servers) {
+    if (server.id === excludeId) continue
+    count += server.allowedTools.length
+  }
+  return count
+}
+
 function McpSettings(): React.JSX.Element {
   const [servers, setServers] = React.useState<McpSavedServer[]>()
   const [editing, setEditing] = React.useState<McpSavedServer>()
-  const [removeId, setRemoveId] = React.useState<string>()
+  const [serverToRemove, setServerToRemove] = React.useState<McpSavedServer | null>(null)
   const [busy, setBusy] = React.useState(true)
   const [error, setError] = React.useState('')
+
   const load = React.useCallback(() => {
     void window.api.mcp
       .list()
@@ -50,182 +97,292 @@ function McpSettings(): React.JSX.Element {
       )
       .finally(() => setBusy(false))
   }, [])
+
   React.useEffect(() => {
     load()
   }, [load])
+
   const remove = async (id: string): Promise<void> => {
     setBusy(true)
     setError('')
     try {
       setServers(await window.api.mcp.remove(id))
-      setRemoveId(undefined)
+      setServerToRemove(null)
     } catch {
+      setServerToRemove(null)
       setError('Could not confirm removal. Reload servers before trying again.')
     } finally {
       setBusy(false)
     }
   }
+
+  const toggleEnabled = async (server: McpSavedServer, enabled: boolean): Promise<void> => {
+    const parsed = McpServerSchema.safeParse({ ...server, enabled })
+    if (!parsed.success) {
+      setError('Server configuration is invalid. Edit the server before changing its status.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      setServers(await window.api.mcp.save(parsed.data))
+    } catch {
+      setError('Could not update server status. Reload servers before trying again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const serverCount = servers?.length ?? 0
+  const totalAllowedTools = servers ? countSelectedTools(servers) : 0
+  const showHeaderAdd = Boolean(!editing && servers && servers.length > 0)
+
   return (
-    <div className="paper-canvas flex min-h-0 flex-1 flex-col overflow-hidden">
-      <header className="flex shrink-0 items-center gap-2 px-8 py-6">
-        <PlugIcon aria-hidden="true" className="size-5 text-text-secondary" />
-        <h1 className="text-xl font-semibold">MCP servers</h1>
-      </header>
-      <Separator className="bg-border-subtle" />
-      <div className="min-h-0 flex-1 overflow-y-auto p-6 sm:p-8">
-        <div className="mx-auto max-w-3xl space-y-4">
-          {editing ? (
-            <ServerEditor
-              key={editing.id}
-              initial={editing}
-              onClose={(updated) => {
-                if (updated) setServers(updated)
-                setEditing(undefined)
-              }}
-            />
-          ) : (
+    <>
+      <SettingsPageShell
+        actions={
+          !editing && servers ? (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-base font-semibold">Tool access</h2>
+              <Badge ink={false} size="sm" variant="outline">
+                {serverCount} / {MAX_SERVERS} servers
+              </Badge>
+              <Badge ink={false} size="sm" variant="outline">
+                {totalAllowedTools} / {MAX_ALLOWED_TOOLS} tools
+              </Badge>
+              {showHeaderAdd ? (
                 <Button
-                  size="sm"
-                  disabled={busy || !servers || servers.length >= 16}
+                  disabled={busy || serverCount >= MAX_SERVERS}
                   onClick={() => {
-                    setRemoveId(undefined)
+                    setServerToRemove(null)
                     setEditing(blankServer())
                   }}
+                  size="sm"
+                  type="button"
                 >
-                  <PlusIcon aria-hidden="true" /> Add server
+                  <PlusIcon aria-hidden="true" />
+                  Add server
                 </Button>
-              </div>
-              <p className="text-sm leading-relaxed text-text-secondary">
-                Select tools for project conversations. Mico shows the destination and arguments for
-                approval before each call. Changes apply to new turns.
-              </p>
-              {error && (
-                <div role="alert" className="flex items-center gap-2 text-sm text-destructive">
-                  <p>{error}</p>
+              ) : null}
+            </>
+          ) : undefined
+        }
+        description="Select tools for project conversations. Mico shows the destination and arguments for approval before each call. Changes apply to new turns."
+        icon={<PlugIcon />}
+        title="MCP servers"
+      >
+        {editing ? (
+          <ServerEditor
+            initial={editing}
+            key={editing.id}
+            onClose={(updated) => {
+              if (updated) setServers(updated)
+              setEditing(undefined)
+            }}
+            otherServersToolCount={servers ? countSelectedTools(servers, editing.id) : 0}
+          />
+        ) : (
+          <>
+            {error ? (
+              <SettingsAlert
+                action={
                   <Button
-                    size="sm"
-                    variant="outline"
                     disabled={busy}
                     onClick={() => {
                       setBusy(true)
                       load()
                     }}
+                    size="sm"
+                    type="button"
+                    variant="outline"
                   >
                     Reload servers
                   </Button>
-                </div>
-              )}
-              {!servers && busy && <Spinner className="size-5" />}
-              {servers?.length === 0 && (
-                <section className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-border px-6 py-12 text-center">
-                  <PlugIcon aria-hidden="true" className="mb-1 size-6 text-text-secondary" />
-                  <h3 className="text-sm font-medium">No servers configured</h3>
-                  <p className="max-w-sm text-sm text-text-secondary">
+                }
+                variant="destructive"
+              >
+                {error}
+              </SettingsAlert>
+            ) : null}
+            {!servers && busy ? (
+              <div className="flex min-h-40 items-center justify-center">
+                <Spinner className="size-5 text-text-tertiary" />
+              </div>
+            ) : null}
+            {servers?.length === 0 ? (
+              <Empty className="border bg-card/60 py-12">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <PlugIcon aria-hidden="true" />
+                  </EmptyMedia>
+                  <EmptyTitle>No servers configured</EmptyTitle>
+                  <EmptyDescription>
                     Connect a Streamable HTTP endpoint or a trusted local program to discover its
                     tools.
-                  </p>
-                </section>
-              )}
-              {servers?.map((server) => (
-                <section
-                  key={server.id}
-                  aria-label={server.name}
-                  className="space-y-3 rounded-2xl border border-border-subtle bg-surface-primary p-4 shadow-hairline"
-                >
-                  <div className="flex items-start gap-3">
-                    {server.transport === 'http' ? (
-                      <GlobeIcon aria-hidden="true" className="mt-1 size-4 shrink-0" />
-                    ) : (
-                      <TerminalIcon aria-hidden="true" className="mt-1 size-4 shrink-0" />
-                    )}
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="wrap-anywhere text-sm font-semibold">{server.name}</h3>
-                        <span className="rounded-md bg-muted px-2 py-0.5 text-xs text-text-secondary">
-                          {server.enabled ? 'Enabled' : 'Disabled'}
-                        </span>
-                      </div>
-                      <p className="wrap-anywhere font-mono text-xs text-text-secondary" dir="ltr">
-                        {server.transport === 'http' ? server.url : server.command}
-                      </p>
-                      <p className="text-xs text-text-secondary">
-                        {server.allowedTools.length} of {server.discovery?.tools.length ?? 0} tools
-                        selected
-                      </p>
-                    </div>
-                    <IconTooltipButton
-                      label={`Edit ${server.name}`}
-                      icon={<PencilIcon aria-hidden="true" />}
-                      size="icon-sm"
-                      disabled={busy}
-                      onClick={() => {
-                        setRemoveId(undefined)
-                        setEditing(server)
-                      }}
-                    />
-                    <IconTooltipButton
-                      label={`Remove ${server.name}`}
-                      icon={<Trash2Icon aria-hidden="true" />}
-                      size="icon-sm"
-                      disabled={busy}
-                      onClick={() => setRemoveId(server.id)}
-                    />
-                  </div>
-                  {removeId === server.id && (
-                    <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-3">
-                      <p className="mr-auto text-sm">
-                        Remove this server and its tool permissions?
-                      </p>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => setRemoveId(undefined)}
-                      >
-                        Cancel
-                      </Button>
-                      <Button
-                        variant="destructive"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => void remove(server.id)}
-                      >
-                        Confirm removal
-                      </Button>
-                    </div>
-                  )}
-                </section>
-              ))}
-              {servers?.length === 16 && <p className="text-sm">Remove a server to add another.</p>}
-            </>
-          )}
-        </div>
-      </div>
-    </div>
+                  </EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent>
+                  <Button
+                    disabled={busy}
+                    onClick={() => {
+                      setServerToRemove(null)
+                      setEditing(blankServer())
+                    }}
+                    size="sm"
+                    type="button"
+                  >
+                    <PlusIcon aria-hidden="true" />
+                    Add server
+                  </Button>
+                </EmptyContent>
+              </Empty>
+            ) : null}
+            {servers && servers.length > 0 ? (
+              <div className="flex flex-col gap-3">
+                {servers.map((server) => {
+                  const canEnable = server.allowedTools.length > 0 && Boolean(server.catalogId)
+
+                  return (
+                    <Card
+                      aria-label={server.name}
+                      as="section"
+                      className="gap-0 py-0"
+                      key={server.id}
+                      seed={server.id}
+                      stock="card"
+                    >
+                      <CardContent className="px-5 py-4">
+                        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                          <div className="flex min-w-0 items-start gap-3">
+                            <span
+                              aria-hidden="true"
+                              className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border border-border-subtle bg-surface-primary text-brand shadow-ll-hair"
+                            >
+                              {server.transport === 'http' ? (
+                                <GlobeIcon className="size-4" />
+                              ) : (
+                                <TerminalIcon className="size-4" />
+                              )}
+                            </span>
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h3 className="wrap-anywhere text-sm font-semibold text-text-primary">
+                                  {server.name}
+                                </h3>
+                                <Badge
+                                  ink={false}
+                                  size="sm"
+                                  variant={server.enabled ? 'success' : 'secondary'}
+                                >
+                                  {server.enabled ? 'Enabled' : 'Disabled'}
+                                </Badge>
+                                <Badge ink={false} size="sm" variant="outline">
+                                  {server.allowedTools.length} /{' '}
+                                  {server.discovery?.tools.length ?? 0} tools
+                                </Badge>
+                              </div>
+                              <p
+                                className="wrap-anywhere font-mono text-xs text-text-secondary"
+                                dir="ltr"
+                              >
+                                {server.transport === 'http' ? server.url : server.command}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-2 self-end sm:self-center">
+                            <Toggle
+                              aria-label={`Enable ${server.name}`}
+                              checked={server.enabled}
+                              disabled={busy || (!server.enabled && !canEnable)}
+                              onCheckedChange={(enabled) => void toggleEnabled(server, enabled)}
+                            />
+                            <IconTooltipButton
+                              disabled={busy}
+                              icon={<PencilIcon aria-hidden="true" />}
+                              label={`Edit ${server.name}`}
+                              onClick={() => {
+                                setServerToRemove(null)
+                                setEditing(server)
+                              }}
+                              size="icon-sm"
+                            />
+                            <IconTooltipButton
+                              disabled={busy}
+                              icon={<Trash2Icon aria-hidden="true" />}
+                              label={`Remove ${server.name}`}
+                              onClick={() => setServerToRemove(server)}
+                              size="icon-sm"
+                            />
+                          </div>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  )
+                })}
+              </div>
+            ) : null}
+            {serverCount >= MAX_SERVERS ? (
+              <SettingsAlert role="note" variant="info">
+                Remove a server to add another.
+              </SettingsAlert>
+            ) : null}
+          </>
+        )}
+      </SettingsPageShell>
+      <AlertDialog
+        onOpenChange={(open) => {
+          if (!open) setServerToRemove(null)
+        }}
+        open={serverToRemove !== null}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove {serverToRemove?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This removes the server and its tool permissions. Existing conversations keep their
+              history.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={busy}
+              onClick={() => {
+                if (serverToRemove) void remove(serverToRemove.id)
+              }}
+              variant="destructive"
+            >
+              Confirm removal
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   )
 }
 
 function ServerEditor({
   initial,
-  onClose
+  onClose,
+  otherServersToolCount
 }: {
   initial: McpSavedServer
   onClose: (servers?: McpSavedServer[]) => void
+  otherServersToolCount: number
 }): React.JSX.Element {
   const [draft, setDraft] = React.useState<McpServer>(initial)
   const [catalog, setCatalog] = React.useState<McpDiscovery | undefined>(initial.discovery)
   const [busy, setBusy] = React.useState<'discover' | 'save'>()
   const [error, setError] = React.useState('')
   const [query, setQuery] = React.useState('')
+  const enableToggleId = React.useId()
+
   const changeTarget = (next: McpServer): void => {
     setDraft({ ...next, allowedTools: [], enabled: false, catalogId: undefined })
     setCatalog(undefined)
     setQuery('')
     setError('')
   }
+
   const submit = async (action: 'discover' | 'save'): Promise<void> => {
     const parsed = McpServerSchema.safeParse(draft)
     if (!parsed.success) {
@@ -259,201 +416,291 @@ function ServerEditor({
       setBusy(undefined)
     }
   }
+
   const filtered = catalog?.tools.filter((tool) =>
-    (tool.name + ' ' + tool.description).toLowerCase().includes(query.trim().toLowerCase())
+    `${tool.name} ${tool.description}`.toLowerCase().includes(query.trim().toLowerCase())
   )
+  const totalSelectedTools = otherServersToolCount + draft.allowedTools.length
+  const remainingQuota = Math.max(0, MAX_ALLOWED_TOOLS - otherServersToolCount)
+
+  const selectAllFiltered = (): void => {
+    if (!filtered?.length) return
+    const nextAllowed = [...draft.allowedTools]
+    for (const tool of filtered) {
+      if (nextAllowed.length >= remainingQuota) break
+      if (!nextAllowed.includes(tool.name)) nextAllowed.push(tool.name)
+    }
+    setDraft({ ...draft, allowedTools: nextAllowed })
+  }
+
+  const clearAllTools = (): void => {
+    setDraft({ ...draft, allowedTools: [], enabled: false })
+  }
+
+  const canSelectMore = Boolean(
+    filtered?.some((tool) => !draft.allowedTools.includes(tool.name)) &&
+      draft.allowedTools.length < remainingQuota
+  )
+
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
         <IconTooltipButton
-          label="Back to servers"
-          size="icon-sm"
           disabled={busy !== undefined}
           icon={<ArrowLeftIcon aria-hidden="true" />}
+          label="Back to servers"
           onClick={() => onClose()}
+          size="icon-sm"
         />
-        <h2 className="font-semibold">{initial.discovery ? 'Edit server' : 'Add server'}</h2>
+        <h2 className="font-serif text-lg font-semibold text-text-primary">
+          {initial.discovery ? 'Edit server' : 'Add server'}
+        </h2>
       </div>
-      <fieldset
-        disabled={busy !== undefined}
-        className="min-w-0 space-y-4 rounded-2xl border border-border-subtle bg-surface-primary p-5 text-sm shadow-hairline"
-      >
-        <div className="flex flex-wrap items-end gap-4">
-          <label className="min-w-40 flex-1 space-y-1.5">
-            Server name
-            <Input
-              value={draft.name}
-              maxLength={64}
-              placeholder="Build service"
-              onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-            />
-          </label>
-          <div
-            className="inline-flex rounded-lg bg-muted p-0.5"
-            role="group"
-            aria-label="Transport"
-          >
-            {(['http', 'stdio'] as const).map((transport) => (
-              <Button
-                key={transport}
-                type="button"
-                size="sm"
-                variant={draft.transport === transport ? 'outline' : 'ghost'}
-                aria-pressed={draft.transport === transport}
-                onClick={() => {
-                  if (draft.transport === transport) return
-                  changeTarget(
-                    transport === 'http'
-                      ? { ...draft, transport, url: '' }
-                      : { ...draft, transport, command: '', args: [] }
-                  )
-                }}
-              >
-                {transport === 'http' ? 'Streamable HTTP' : 'Local stdio'}
-              </Button>
-            ))}
-          </div>
-        </div>
-        {draft.transport === 'http' ? (
-          <div className="space-y-1.5">
-            <label htmlFor="mcp-url">Server URL</label>
-            <Input
-              id="mcp-url"
-              value={draft.url}
-              onChange={(e) => changeTarget({ ...draft, url: e.target.value })}
-              placeholder="https://example.com/mcp"
-              spellCheck={false}
-            />
-            <p className="text-xs leading-relaxed text-text-secondary">
-              Use HTTPS or local HTTP. Leave out credentials and query parameters.
-            </p>
-          </div>
-        ) : (
-          <>
-            <label className="block space-y-1.5">
-              Executable
+      <SettingsSectionCard contentClassName="space-y-4" stock="card">
+        <fieldset className="min-w-0 space-y-5 text-sm" disabled={busy !== undefined}>
+          <div className="flex flex-wrap items-end gap-4">
+            <Field className="min-w-48 flex-1">
+              <FieldLabel htmlFor="mcp-name">Server name</FieldLabel>
               <Input
-                value={draft.command}
-                onChange={(e) => changeTarget({ ...draft, command: e.target.value })}
-                placeholder="Absolute path or executable name"
-                spellCheck={false}
+                id="mcp-name"
+                maxLength={64}
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                placeholder="Build service"
+                value={draft.name}
               />
-            </label>
-            <label className="block space-y-1.5">
-              Arguments, one per line
-              <Textarea
-                rows={3}
-                value={draft.args.join('\n')}
-                onChange={(e) =>
-                  changeTarget({ ...draft, args: e.target.value ? e.target.value.split('\n') : [] })
-                }
-                className="font-mono text-xs"
-              />
-            </label>
-            <p className="text-xs leading-relaxed text-text-secondary">
-              Discovery runs this program outside a sandbox after you confirm. Arguments are saved
-              locally in plain text. Keep secrets out.
-            </p>
-          </>
-        )}
-        <div className="flex flex-wrap items-center gap-3">
-          <Button size="sm" variant="outline" onClick={() => void submit('discover')}>
-            {busy === 'discover' ? <Spinner /> : <RefreshCwIcon aria-hidden="true" />}
-            {busy === 'discover' ? 'Discovering…' : 'Discover tools'}
-          </Button>
-          {catalog && (
-            <p className="min-w-0 wrap-anywhere text-xs text-text-secondary" role="status">
-              {catalog.name} · {catalog.version} · {catalog.tools.length} tools
-              {catalog.excluded ? ` · ${catalog.excluded} excluded due to unsupported schemas` : ''}
-            </p>
-          )}
-        </div>
-        {catalog && (
-          <section
-            aria-label="Tool permissions"
-            className="space-y-3 border-t border-border-subtle pt-4"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-medium">Allowed tools · {draft.allowedTools.length}</h3>
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  className="size-4 accent-foreground"
-                  checked={draft.enabled}
-                  disabled={!draft.allowedTools.length}
-                  onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
-                />
-                Enable server
-              </label>
-            </div>
-            <p className="text-xs leading-relaxed text-text-secondary">
-              Only selected tools are available to the model. Refreshing discovery clears this
-              selection for review. Each call requires approval.
-            </p>
-            {catalog.tools.length > 6 && (
-              <Input
-                aria-label="Filter tools"
-                placeholder="Filter tools"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            )}
-            <div className="max-h-[30vh] divide-y divide-border-subtle overflow-y-auto overscroll-contain">
-              {!filtered?.length && (
-                <p className="py-2 text-xs text-text-secondary">
-                  {query ? 'No matching tools.' : 'No tools reported by this server.'}
-                </p>
-              )}
-              {filtered?.map((tool) => (
-                <label
-                  key={tool.name}
-                  className="flex cursor-pointer items-start gap-3 p-2 hover:bg-muted focus-within:bg-muted"
+            </Field>
+            <div
+              aria-label="Transport"
+              className="inline-flex rounded-lg border border-border-subtle bg-surface-secondary p-0.5"
+              role="group"
+            >
+              {(['http', 'stdio'] as const).map((transport) => (
+                <Button
+                  aria-pressed={draft.transport === transport}
+                  ink={false}
+                  key={transport}
+                  onClick={() => {
+                    if (draft.transport === transport) return
+                    changeTarget(
+                      transport === 'http'
+                        ? { ...draft, transport, url: '' }
+                        : { ...draft, transport, command: '', args: [] }
+                    )
+                  }}
+                  size="sm"
+                  type="button"
+                  variant={draft.transport === transport ? 'outline' : 'ghost'}
                 >
-                  <input
-                    type="checkbox"
-                    className="mt-0.5 size-4 shrink-0 accent-foreground"
-                    aria-label={tool.name}
-                    checked={draft.allowedTools.includes(tool.name)}
-                    onChange={(e) => {
-                      const allowedTools = e.target.checked
-                        ? [...draft.allowedTools, tool.name]
-                        : draft.allowedTools.filter((name) => name !== tool.name)
-                      setDraft({
-                        ...draft,
-                        allowedTools,
-                        enabled: draft.enabled && allowedTools.length > 0
-                      })
-                    }}
-                  />
-                  <span className="min-w-0 space-y-1 wrap-anywhere">
-                    <span className="block font-mono text-xs font-medium">{tool.name}</span>
-                    {tool.description && (
-                      <span className="block whitespace-pre-wrap text-xs leading-relaxed text-text-secondary">
-                        {tool.description}
-                      </span>
-                    )}
-                  </span>
-                </label>
+                  {transport === 'http' ? 'Streamable HTTP' : 'Local stdio'}
+                </Button>
               ))}
             </div>
-          </section>
-        )}
-      </fieldset>
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
+          </div>
+          {draft.transport === 'http' ? (
+            <Field>
+              <FieldLabel htmlFor="mcp-url">Server URL</FieldLabel>
+              <Input
+                className="font-mono"
+                id="mcp-url"
+                onChange={(e) => changeTarget({ ...draft, url: e.target.value })}
+                placeholder="https://example.com/mcp"
+                spellCheck={false}
+                value={draft.url}
+              />
+              <FieldDescription>
+                Use HTTPS or local HTTP. Leave out credentials and query parameters.
+              </FieldDescription>
+            </Field>
+          ) : (
+            <>
+              <Field>
+                <FieldLabel htmlFor="mcp-command">Executable</FieldLabel>
+                <Input
+                  className="font-mono"
+                  id="mcp-command"
+                  onChange={(e) => changeTarget({ ...draft, command: e.target.value })}
+                  placeholder="Absolute path or executable name"
+                  spellCheck={false}
+                  value={draft.command}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="mcp-args">Arguments, one per line</FieldLabel>
+                <Textarea
+                  className="font-mono text-xs"
+                  id="mcp-args"
+                  onChange={(e) =>
+                    changeTarget({
+                      ...draft,
+                      args: e.target.value ? e.target.value.split('\n') : []
+                    })
+                  }
+                  rows={3}
+                  value={draft.args.join('\n')}
+                />
+              </Field>
+              <Alert role="note" variant="warning">
+                <AlertTriangleIcon aria-hidden="true" />
+                <AlertTitle>Runs locally outside a sandbox</AlertTitle>
+                <AlertDescription>
+                  Discovery runs this program outside a sandbox after you confirm. Arguments are
+                  saved locally in plain text. Keep secrets out.
+                </AlertDescription>
+              </Alert>
+            </>
+          )}
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              onClick={() => void submit('discover')}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {busy === 'discover' ? <Spinner /> : <RefreshCwIcon aria-hidden="true" />}
+              {busy === 'discover' ? 'Discovering…' : 'Discover tools'}
+            </Button>
+            {catalog ? (
+              <p className="min-w-0 wrap-anywhere text-xs text-text-secondary" role="status">
+                {catalog.name} · {catalog.version} · {catalog.tools.length} tools
+                {catalog.excluded
+                  ? ` · ${catalog.excluded} excluded due to unsupported schemas`
+                  : ''}
+              </p>
+            ) : null}
+          </div>
+          {catalog ? (
+            <section
+              aria-label="Tool permissions"
+              className="space-y-3 border-t border-border-subtle pt-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-medium text-text-primary">Allowed tools</h3>
+                  <Badge ink={false} size="sm" variant="outline">
+                    {totalSelectedTools} / {MAX_ALLOWED_TOOLS} tools
+                  </Badge>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      disabled={!canSelectMore}
+                      onClick={selectAllFiltered}
+                      size="xs"
+                      type="button"
+                      variant="ghost"
+                    >
+                      Select all
+                    </Button>
+                    <Button
+                      disabled={draft.allowedTools.length === 0}
+                      onClick={clearAllTools}
+                      size="xs"
+                      type="button"
+                      variant="ghost"
+                    >
+                      Clear all
+                    </Button>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <FieldLabel className="cursor-pointer text-sm" htmlFor={enableToggleId}>
+                      Enable server
+                    </FieldLabel>
+                    <Toggle
+                      aria-label="Enable server"
+                      checked={draft.enabled}
+                      disabled={!draft.allowedTools.length}
+                      id={enableToggleId}
+                      onCheckedChange={(enabled) => setDraft({ ...draft, enabled })}
+                    />
+                  </div>
+                </div>
+              </div>
+              <p className="text-xs leading-relaxed text-text-secondary">
+                Only selected tools are available to the model. Refreshing discovery clears this
+                selection for review. Each call requires approval.
+              </p>
+              {catalog.tools.length > 6 ? (
+                <Input
+                  aria-label="Filter tools"
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Filter tools"
+                  value={query}
+                />
+              ) : null}
+              <div className="max-h-[30vh] divide-y divide-border-subtle overflow-y-auto overscroll-contain rounded-md border border-border-subtle bg-surface-primary">
+                {!filtered?.length ? (
+                  <p className="px-3 py-6 text-center text-xs text-text-secondary">
+                    {query ? 'No matching tools.' : 'No tools reported by this server.'}
+                  </p>
+                ) : null}
+                {filtered?.map((tool) => {
+                  const checkboxId = `mcp-tool-${tool.name}`
+                  const checked = draft.allowedTools.includes(tool.name)
+                  const atQuota = !checked && totalSelectedTools >= MAX_ALLOWED_TOOLS
+
+                  return (
+                    <div
+                      className="flex items-start gap-3 p-2.5 transition-colors hover:bg-muted/70 focus-within:bg-muted/70"
+                      key={tool.name}
+                    >
+                      <Checkbox
+                        aria-label={tool.name}
+                        checked={checked}
+                        className="mt-0.5"
+                        disabled={atQuota}
+                        id={checkboxId}
+                        onCheckedChange={(nextChecked) => {
+                          const isChecked = nextChecked === true
+                          const allowedTools = isChecked
+                            ? [...draft.allowedTools, tool.name]
+                            : draft.allowedTools.filter((name) => name !== tool.name)
+                          setDraft({
+                            ...draft,
+                            allowedTools,
+                            enabled: draft.enabled && allowedTools.length > 0
+                          })
+                        }}
+                      />
+                      <label
+                        className="min-w-0 flex-1 cursor-pointer space-y-1 wrap-anywhere"
+                        htmlFor={checkboxId}
+                      >
+                        <span className="block font-mono text-xs font-medium text-foreground">
+                          {tool.name}
+                        </span>
+                        {tool.description ? (
+                          <span className="block whitespace-pre-wrap text-xs leading-relaxed text-text-secondary">
+                            {tool.description}
+                          </span>
+                        ) : null}
+                      </label>
+                    </div>
+                  )
+                })}
+              </div>
+            </section>
+          ) : null}
+        </fieldset>
+      </SettingsSectionCard>
+      {error ? <SettingsAlert variant="destructive">{error}</SettingsAlert> : null}
       <div className="flex justify-end gap-2">
-        <Button size="sm" variant="ghost" disabled={busy !== undefined} onClick={() => onClose()}>
+        <Button
+          disabled={busy !== undefined}
+          onClick={() => onClose()}
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
           Cancel
         </Button>
         <Button
-          size="sm"
           disabled={!catalog || busy !== undefined}
           onClick={() => void submit('save')}
+          size="sm"
+          type="button"
         >
-          {busy === 'save' ? <Spinner /> : <CheckIcon aria-hidden="true" />}Save server
+          {busy === 'save' ? <Spinner /> : <CheckIcon aria-hidden="true" />}
+          Save server
         </Button>
       </div>
     </div>

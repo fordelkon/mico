@@ -1,7 +1,7 @@
 import { getToolPresentation } from '@mico/coding-agent/contracts'
 import { Button } from '@mico/ui'
 import type { ReasoningUIPart } from 'ai'
-import { ChevronRightIcon, ListChecksIcon } from 'lucide-react'
+import { ChevronDownIcon, ListChecksIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { ThinkingTrace } from './tools/thinking-trace'
@@ -147,18 +147,23 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
         <Button
           aria-controls={timelineId}
           aria-expanded={keepDetailsOpen}
-          className="max-w-full justify-start gap-2 px-1.5 text-xs font-medium text-text-secondary"
+          className="h-auto max-w-full justify-start gap-2 rounded-md border border-dashed border-border-subtle bg-surface-secondary/60 px-2.5 py-1.5 text-xs font-medium text-text-secondary hover:border-border-default hover:bg-surface-secondary"
+          ink={false}
           onClick={() => setKeepDetailsOpen(!keepDetailsOpen)}
           size="sm"
           variant="ghost"
         >
-          <ListChecksIcon aria-hidden="true" className="size-4" />
+          <ListChecksIcon aria-hidden="true" className="size-3.5 shrink-0 text-success" />
           <span className="truncate" title={label}>
             {label}
           </span>
-          <ChevronRightIcon
+          <ChevronDownIcon
             aria-hidden="true"
-            className={keepDetailsOpen ? 'size-3.5 rotate-90' : 'size-3.5'}
+            className={
+              keepDetailsOpen
+                ? 'size-3.5 shrink-0 rotate-180 text-text-tertiary transition-transform duration-200 motion-reduce:transition-none'
+                : 'size-3.5 shrink-0 text-text-tertiary transition-transform duration-200 motion-reduce:transition-none'
+            }
           />
         </Button>
       )}

@@ -16,6 +16,7 @@
 .window-control-group .titlebar-button:active {
   background: var(--window-control-active);
   transform: none;
+  translate: none;
 }
 
 .window-control-group .window-control-group__close[data-hovered="true"] {

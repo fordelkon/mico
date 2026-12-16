@@ -1,3 +1,4 @@
+import { type ChatDocumentPart, CodeDocumentsMaxTextBytes } from '@mico/coding-agent/contracts'
 import {
   Attachment,
   AttachmentAction,
@@ -11,12 +12,15 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuTrigger
+  DropdownMenuTrigger,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger
 } from '@mico/ui'
 import { FileTextIcon, PlusIcon, XIcon } from 'lucide-react'
 import * as React from 'react'
 
-import { CodeDocumentsMaxTextBytes, type ChatDocumentPart } from '@mico/coding-agent/contracts'
+import { EnsureComposerTooltipProvider } from './composer-tooltip-context'
 
 type ComposerAttachmentListProps = {
   disabled?: boolean
@@ -88,8 +92,14 @@ function ComposerAttachments({
   onErrorChange
 }: ComposerAttachmentsProps): React.JSX.Element {
   const [open, setOpen] = React.useState(false)
+  const [tooltipOpen, setTooltipOpen] = React.useState(false)
   const [picking, setPicking] = React.useState(false)
   const documentsRef = React.useRef(documents)
+
+  const handleOpenChange = React.useCallback((next: boolean): void => {
+    setOpen(next)
+    if (next) setTooltipOpen(false)
+  }, [])
 
   React.useLayoutEffect(() => {
     documentsRef.current = documents
@@ -126,32 +136,47 @@ function ComposerAttachments({
   }
 
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger asChild>
-        <Button
-          aria-label={open ? 'Close attachment menu' : 'Add attachment'}
-          disabled={disabled || picking}
-          size="icon-sm"
-          type="button"
-          variant="ghost"
+    <EnsureComposerTooltipProvider>
+      <DropdownMenu open={open} onOpenChange={handleOpenChange}>
+        <Tooltip open={tooltipOpen && !open} onOpenChange={(next) => setTooltipOpen(!open && next)}>
+          <DropdownMenuTrigger asChild>
+            <TooltipTrigger asChild>
+              <Button
+                aria-label={open ? 'Close attachment menu' : 'Add attachment'}
+                className="text-text-secondary"
+                disabled={disabled || picking}
+                ink={false}
+                size="icon-sm"
+                type="button"
+                variant="ghost"
+              >
+                <PlusIcon
+                  aria-hidden="true"
+                  className={`transition-transform duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none${open ? ' rotate-45' : ''}`}
+                />
+              </Button>
+            </TooltipTrigger>
+          </DropdownMenuTrigger>
+          {open ? null : (
+            <TooltipContent align="start" side="bottom">
+              Add attachment
+            </TooltipContent>
+          )}
+        </Tooltip>
+        <DropdownMenuContent
+          align="start"
+          seed="composer-attachments"
+          sideOffset={8}
+          className="w-fit min-w-36 p-1.5 duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:animate-none"
+          side="top"
         >
-          <PlusIcon
-            aria-hidden="true"
-            className={`transition-transform duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none${open ? ' rotate-45' : ''}`}
-          />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="start"
-        className="w-fit min-w-36 duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:animate-none"
-        side="top"
-      >
-        <DropdownMenuItem onSelect={() => void pickDocuments()}>
-          <FileTextIcon aria-hidden="true" />
-          Attach files
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          <DropdownMenuItem onSelect={() => void pickDocuments()}>
+            <FileTextIcon aria-hidden="true" />
+            Attach files
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </EnsureComposerTooltipProvider>
   )
 }
 

@@ -20,6 +20,10 @@
   line-height: 1.25;
 }
 
+.mico-markdown > :is(h1, h2, h3, h4):first-child {
+  margin-top: 0;
+}
+
 .mico-markdown h1 {
   font-size: 1.5rem;
 }
@@ -77,11 +81,62 @@
 }
 
 .mico-markdown :is(p, li, blockquote, th, td, h1, h2, h3, h4, h5, h6) > code {
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent);
   border-radius: 0.25rem;
   background: var(--surface-secondary);
   padding: 0.1em 0.3em;
   font-family: var(--font-mono);
   font-size: 0.875em;
+}
+
+.mico-markdown [data-slot="code-block"] {
+  border: 1px solid var(--border-subtle);
+}
+
+/* User bubbles sit on --chat-user; raise code surfaces and soften heading scale for legibility. */
+[data-slot="bubble"][data-align="end"] .mico-markdown :is(h1, h2, h3, h4) {
+  margin-top: 0.875rem;
+}
+
+[data-slot="bubble"][data-align="end"] .mico-markdown h1 {
+  font-size: 1.125rem;
+}
+
+[data-slot="bubble"][data-align="end"] .mico-markdown h2 {
+  font-size: 1.0625rem;
+}
+
+[data-slot="bubble"][data-align="end"] .mico-markdown :is(h3, h4) {
+  font-size: 0.9375rem;
+}
+
+[data-slot="bubble"][data-align="end"] .mico-markdown blockquote {
+  border-left-color: var(--border-strong);
+}
+
+[data-slot="bubble"][data-align="end"]
+  .mico-markdown
+  :is(p, li, blockquote, th, td, h1, h2, h3, h4, h5, h6)
+  > code {
+  border-color: var(--border-subtle);
+  background: color-mix(in srgb, var(--surface-primary) 78%, var(--chat-user));
+}
+
+.dark
+  [data-slot="bubble"][data-align="end"]
+  .mico-markdown
+  :is(p, li, blockquote, th, td, h1, h2, h3, h4, h5, h6)
+  > code {
+  background: color-mix(in srgb, var(--surface-tertiary) 72%, var(--chat-user));
+}
+
+[data-slot="bubble"][data-align="end"] .mico-markdown [data-slot="code-block"] {
+  border-color: var(--border-subtle);
+  background: var(--surface-primary);
+}
+
+.dark [data-slot="bubble"][data-align="end"] .mico-markdown [data-slot="code-block"] {
+  background: var(--surface-tertiary);
 }
 
 .mico-math {

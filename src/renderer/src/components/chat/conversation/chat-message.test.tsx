@@ -450,4 +450,28 @@ describe('ChatMessage', () => {
       'First chunk, second chunk, third chunk'
     )
   })
+
+  it('user reads assistant prose and a steering correction when rendered, then prose skips SVG ink and the correction stands apart', () => {
+    const { container } = renderAssistantMessage([
+      { type: 'text', text: 'First draft.' },
+      {
+        type: 'data-steering',
+        data: {
+          id: 'steer-1',
+          sessionId: 'session-1',
+          requestId: 'request-1',
+          turnId: 'turn-1',
+          turnOrdinal: 1,
+          text: 'Keep it concise.',
+          status: 'applied'
+        }
+      },
+      { type: 'text', text: 'Concise reply.' }
+    ])
+
+    expect(container.querySelectorAll('svg[data-ink]')).toHaveLength(0)
+    const correction = screen.getByRole('complementary', { name: 'Reply correction' })
+    expect(correction).toHaveTextContent('Applied to this reply')
+    expect(correction).toHaveTextContent('Keep it concise.')
+  })
 })

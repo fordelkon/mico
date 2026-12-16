@@ -1,3 +1,4 @@
+import type { SteeringReceipt, TurnFailureCode } from '@mico/coding-agent/contracts'
 import {
   Button,
   MessageScroller,
@@ -11,7 +12,6 @@ import {
 } from '@mico/ui'
 import { type ConversationTranscriptSource, useConversationTranscript } from '@renderer/hooks/chat'
 import type { ChatRetryState, MicoUIMessage } from '@renderer/types/chat'
-import type { SteeringReceipt, TurnFailureCode } from '@mico/coding-agent/contracts'
 import { ArrowDownIcon, CircleAlertIcon } from 'lucide-react'
 import * as React from 'react'
 
@@ -143,7 +143,7 @@ function ChatMessageList({
         <MessageScrollerViewport>
           <MessageScrollerContent
             aria-busy={isResponding}
-            className="mx-auto w-full max-w-[52rem] gap-8 px-4 pb-8 pt-6 sm:max-w-[53rem] sm:px-6"
+            className="mx-auto w-full max-w-[calc(var(--chat-column-max-width,50rem)+2rem)] gap-8 px-4 pb-8 pt-6 sm:max-w-[calc(var(--chat-column-max-width,50rem)+3rem)] sm:px-6"
           >
             {/* Preserve the mounted transcript when a response completes so the browser retains scroll position. */}
             <>

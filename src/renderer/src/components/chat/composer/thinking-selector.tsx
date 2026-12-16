@@ -1,3 +1,4 @@
+import type { ModelReasoningCapabilities, ThinkingSelection } from '@mico/coding-agent/contracts'
 import {
   Button,
   DropdownMenu,
@@ -8,13 +9,13 @@ import {
   DropdownMenuTrigger,
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger
 } from '@mico/ui'
 import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
-import type { ModelReasoningCapabilities, ThinkingSelection } from '@mico/coding-agent/contracts'
 import { ChevronDownIcon, CircleOffIcon, LightbulbIcon } from 'lucide-react'
 import * as React from 'react'
+
+import { EnsureComposerTooltipProvider } from './composer-tooltip-context'
 
 type ThinkingSelectorProps = {
   disabled: boolean
@@ -63,7 +64,7 @@ function ThinkingSelector({
 
   return (
     <DropdownMenu open={menuOpen} onOpenChange={handleMenuOpenChange}>
-      <TooltipProvider delayDuration={500}>
+      <EnsureComposerTooltipProvider>
         <Tooltip
           open={tooltipOpen && !menuOpen}
           onOpenChange={(next) => setTooltipOpen(!menuOpen && next)}
@@ -74,6 +75,7 @@ function ThinkingSelector({
                 aria-label={`Thinking effort: ${labels[selected]}`}
                 className="chat-thinking-selector__trigger h-7 min-w-0 shrink gap-1.5 px-2 text-xs font-normal text-text-secondary"
                 disabled={disabled}
+                ink={false}
                 type="button"
                 variant="ghost"
               >
@@ -94,14 +96,15 @@ function ThinkingSelector({
             <TooltipContent side="bottom">Thinking effort: {labels[selected]}</TooltipContent>
           )}
         </Tooltip>
-      </TooltipProvider>
+      </EnsureComposerTooltipProvider>
       <DropdownMenuContent
         align="end"
         className="w-80 max-w-[calc(100vw-2rem)] p-2"
+        seed="thinking-selector"
         side="top"
         sideOffset={8}
       >
-        <DropdownMenuLabel className="px-2 py-1.5">
+        <DropdownMenuLabel className="mb-1 border-b border-border-subtle px-2 pb-2 pt-1.5">
           <p className="text-sm font-semibold text-foreground">Reasoning</p>
           <p className="mt-1 text-xs font-normal leading-5 text-muted-foreground">
             Adjust the reasoning effort for models that support extended thinking.
@@ -110,7 +113,7 @@ function ThinkingSelector({
         <div className="relative" onMouseLeave={clearHighlight}>
           <span
             {...highlightProps}
-            className={`${highlightProps.className} inset-x-1 rounded-md bg-accent`}
+            className={`${highlightProps.className} inset-x-0 rounded-md bg-accent`}
           />
           <DropdownMenuRadioGroup
             value={selected}

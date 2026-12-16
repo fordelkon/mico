@@ -1,5 +1,11 @@
 import {
+  Badge,
   Button,
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
   Input,
   InputGroup,
   InputGroupAddon,
@@ -11,9 +17,10 @@ import { useListReorderAnimation } from '@renderer/hooks/use-list-reorder-animat
 import { sortByEnabledOrder } from '@renderer/utils/enabled-order'
 import type { ProviderConfiguration } from '@shared/data/schemas/provider'
 import type { AddModelRequest } from '@shared/ipc/schemas/providers'
-import { PlusIcon, SearchIcon, DownloadIcon } from 'lucide-react'
+import { DownloadIcon, PlusIcon, SearchIcon } from 'lucide-react'
 import * as React from 'react'
 
+import { SettingsSectionCard } from '../settings-shell'
 import { useProviderLibraryActions, useProviderLibraryState } from './provider-library'
 import type { ProviderId } from './providers-sidebar'
 
@@ -106,27 +113,39 @@ function ProviderModelsSection({
   }
 
   return (
-    <section aria-labelledby="models-heading" className="space-y-3">
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="font-medium" id="models-heading">
-            Models
-          </h3>
-        </div>
+    <SettingsSectionCard
+      action={
         <Button
           aria-label={`Fetch ${providerLabel} models`}
           disabled={isFetchingModels || isAddingModel}
           onClick={() => void fetchModels()}
           size="sm"
+          type="button"
           variant="outline"
         >
           <DownloadIcon aria-hidden="true" />
           {isFetchingModels ? 'Fetching' : 'Fetch'}
         </Button>
-      </div>
+      }
+      contentClassName="space-y-3"
+      headingId="models-heading"
+      headingLevel="h3"
+      shadow="hair"
+      stock="card"
+      title={
+        <span className="inline-flex items-center gap-2">
+          <span>Models</span>
+          {models.length > 0 ? (
+            <Badge ink={false} size="sm" variant="outline">
+              {models.length}
+            </Badge>
+          ) : null}
+        </span>
+      }
+    >
       {isCustomProvider ? (
         <form
-          className="flex items-center gap-2"
+          className="flex flex-wrap items-center gap-2"
           onSubmit={(event) => {
             event.preventDefault()
             void addManualModel()
@@ -134,6 +153,7 @@ function ProviderModelsSection({
         >
           <Input
             aria-label={`Model ID for ${providerLabel}`}
+            className="min-w-44 flex-1 font-mono"
             disabled={isFetchingModels || isAddingModel}
             onChange={(event) => setModelId(event.target.value)}
             placeholder="Model ID (e.g. gpt-4o)"
@@ -141,6 +161,7 @@ function ProviderModelsSection({
           />
           <Input
             aria-label={`Display name for ${providerLabel}`}
+            className="min-w-44 flex-1"
             disabled={isFetchingModels || isAddingModel}
             onChange={(event) => setDisplayName(event.target.value)}
             placeholder="Display Name (optional)"
@@ -174,29 +195,39 @@ function ProviderModelsSection({
       </InputGroup>
       <div
         aria-label={`${providerLabel} fetched models`}
-        className="max-h-48 overflow-y-auto rounded-md border border-border-subtle"
+        className={
+          hasModels && filteredModels.length > 0
+            ? 'max-h-52 overflow-y-auto rounded-md border border-border-subtle bg-surface-primary'
+            : undefined
+        }
       >
         {isFetchingModels ? (
-          <div className="flex items-center justify-center gap-2 px-3 py-8">
+          <div className="flex items-center justify-center gap-2 rounded-md border border-border-subtle bg-surface-primary px-3 py-8">
             <Spinner
               aria-hidden="true"
-              className="size-4 motion-reduce:animate-none text-text-secondary"
+              className="size-4 text-text-secondary motion-reduce:animate-none"
             />
             <span className="text-sm text-text-secondary">Loading Models</span>
           </div>
         ) : hasModels ? (
           filteredModels.length === 0 ? (
-            <p className="px-3 py-8 text-center text-sm text-text-secondary">
-              No models match your search.
-            </p>
+            <Empty className="border bg-surface-primary/60 py-8">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <SearchIcon aria-hidden="true" />
+                </EmptyMedia>
+                <EmptyTitle>No matching models</EmptyTitle>
+                <EmptyDescription>No models match your search.</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
           ) : (
             sortedModels.map((model) => (
               <div
-                className="flex items-center justify-between border-b border-border-subtle px-3 py-2.5 last:border-b-0"
+                className="flex items-center justify-between gap-3 border-b border-border-subtle px-3 py-2.5 last:border-b-0"
                 key={model.id}
                 ref={modelReorderAnimation.itemRef(model.id)}
               >
-                <span className="font-mono text-sm">{model.name}</span>
+                <span className="min-w-0 truncate font-mono text-sm">{model.name}</span>
                 <Toggle
                   aria-label={`Enable ${model.name}`}
                   checked={model.enabled}
@@ -209,12 +240,18 @@ function ProviderModelsSection({
             ))
           )
         ) : (
-          <p className="px-3 py-8 text-center text-sm text-text-secondary">
-            Fetch models to get started.
-          </p>
+          <Empty className="border bg-surface-primary/60 py-8">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <DownloadIcon aria-hidden="true" />
+              </EmptyMedia>
+              <EmptyTitle>No models yet</EmptyTitle>
+              <EmptyDescription>Fetch models to get started.</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
         )}
       </div>
-    </section>
+    </SettingsSectionCard>
   )
 }
 

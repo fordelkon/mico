@@ -4,6 +4,7 @@ import {
   formatProgramProgress,
   type ToolProgramStep
 } from '@mico/coding-agent/contracts'
+import { Spinner } from '@mico/ui'
 import type * as React from 'react'
 import type { ToolActivityPart } from './tool-trace'
 
@@ -28,25 +29,50 @@ function ReadStep({
   return (
     <li
       aria-current={active ? 'step' : undefined}
-      className="flex items-baseline gap-2 py-1.5 first:pt-0 last:pb-0"
+      className={
+        active
+          ? 'flex items-start gap-2 rounded-md bg-surface-secondary/75 px-2 py-2'
+          : 'flex items-start gap-2 py-2 first:pt-0 last:pb-0'
+      }
     >
-      <span className="shrink-0 tabular-nums text-text-secondary">{index + 1}.</span>
-      <div className="min-w-0 space-y-0.5">
-        <div className="flex flex-wrap items-baseline gap-x-3">
+      <span
+        className={
+          active
+            ? 'mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-brand/55 bg-surface-primary font-mono text-[11px] font-medium tabular-nums text-foreground'
+            : 'mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-border-subtle bg-surface-primary font-mono text-[11px] tabular-nums text-text-secondary'
+        }
+      >
+        {index + 1}
+      </span>
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex flex-wrap items-center gap-1.5">
           <span className="font-medium text-foreground">{step.tool}</span>
           {Object.entries(step.input).map(([key, value]) => (
-            <span key={key} className="min-w-0">
-              {key}{' '}
+            <span
+              className="inline-flex min-w-0 max-w-full items-baseline gap-1 rounded border border-border-subtle/80 bg-surface-primary/70 px-1.5 py-0.5 text-[11px]"
+              key={key}
+            >
+              <span className="text-text-tertiary">{key}:</span>
               {value instanceof Object ? (
-                <span className="font-medium text-foreground">From step {value.from_step}</span>
+                <span className="font-medium text-brand">From step {value.from_step}</span>
               ) : (
-                <code className="whitespace-pre-wrap text-foreground">{String(value)}</code>
+                <code className="whitespace-pre-wrap font-mono text-foreground">
+                  {String(value)}
+                </code>
               )}
             </span>
           ))}
-          {active && <span className="font-medium text-foreground">Running</span>}
+          {active && (
+            <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-foreground">
+              <Spinner
+                aria-hidden="true"
+                className="size-3 text-brand motion-reduce:animate-none"
+              />
+              Running
+            </span>
+          )}
         </div>
-        {filter && <p>{filter}</p>}
+        {filter && <p className="font-mono text-[11px] text-text-tertiary">{filter}</p>}
       </div>
     </li>
   )
@@ -83,19 +109,33 @@ function getProgramTrace(
         {steps && (
           <ol aria-label="Read steps" className="divide-y divide-border-subtle">
             {steps.map((step, index) => (
-              <ReadStep step={step} index={index} key={index} active={index === current} />
+              <ReadStep active={index === current} index={index} key={index} step={step} />
             ))}
           </ol>
         )}
         {settled && output !== undefined && (
-          <div className={steps ? 'mt-3 border-t border-border-subtle pt-2' : undefined}>
-            <p className="font-medium text-foreground">{failed ? 'Error' : 'Final result'}</p>
+          <div className={steps ? 'mt-3 border-t border-border-subtle pt-2.5' : undefined}>
+            <p
+              className={
+                failed
+                  ? 'mb-1 text-[11px] font-medium text-destructive'
+                  : 'mb-1 text-[11px] font-medium text-foreground'
+              }
+            >
+              {failed ? 'Error' : 'Final result'}
+            </p>
             <pre
-              className={failed ? 'whitespace-pre-wrap text-destructive' : 'whitespace-pre-wrap'}
+              className={
+                failed
+                  ? 'm-0 overflow-x-auto rounded-md border border-danger-border/40 bg-danger-surface/35 p-2.5 font-mono text-xs whitespace-pre-wrap text-destructive'
+                  : 'm-0 overflow-x-auto rounded-md border border-border-subtle bg-surface-primary/65 p-2.5 font-mono text-xs whitespace-pre-wrap text-foreground'
+              }
             >
               {output || '(No output)'}
             </pre>
-            {presentation?.isTruncated && <p>Preview truncated.</p>}
+            {presentation?.isTruncated && (
+              <p className="mt-1 text-[11px] text-text-tertiary">Preview truncated.</p>
+            )}
           </div>
         )}
       </>

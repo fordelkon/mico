@@ -5,10 +5,12 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  CommandSeparator,
   CommandShortcut,
   IconSwap,
   IconTooltipButton,
   Kbd,
+  Separator,
   Sidebar,
   SidebarContent,
   SidebarFooter,
@@ -28,8 +30,8 @@ import {
   FolderOpen,
   Moon,
   Palette,
-  Plug,
   PanelLeft,
+  Plug,
   ScrollText,
   Search,
   Settings,
@@ -39,19 +41,63 @@ import * as React from 'react'
 import { useAppearance } from '../appearance-provider'
 import type { SettingsPage } from '../settings/settings-main'
 import {
+  type ConversationGroup,
   ConversationNavigation,
-  groupSidebarConversations,
-  type ConversationGroup
+  groupSidebarConversations
 } from './conversation-navigation'
+import { writePersistedSidebarWidth } from './sidebar-width'
 import './app-sidebar.css'
 
 const settingsItems = [
-  { page: 'providers', label: 'Providers', Icon: Bot },
-  { page: 'workspaces', label: 'Workspaces', Icon: FolderOpen },
-  { page: 'appearance', label: 'Appearance', Icon: Palette },
-  { page: 'skills', label: 'Skills', Icon: ScrollText },
-  { page: 'mcp', label: 'MCP servers', Icon: Plug }
+  {
+    page: 'providers',
+    label: 'Providers',
+    commandLabel: 'Providers settings',
+    keywords: ['providers', 'models', 'api', 'settings'],
+    Icon: Bot
+  },
+  {
+    page: 'workspaces',
+    label: 'Workspaces',
+    commandLabel: 'Workspaces settings',
+    keywords: ['workspaces', 'projects', 'folders', 'settings'],
+    Icon: FolderOpen
+  },
+  {
+    page: 'appearance',
+    label: 'Appearance',
+    commandLabel: 'Appearance settings',
+    keywords: ['appearance', 'theme', 'preset', 'colors', 'settings'],
+    Icon: Palette
+  },
+  {
+    page: 'skills',
+    label: 'Skills',
+    commandLabel: 'Skills settings',
+    keywords: ['skills', 'instructions', 'settings'],
+    Icon: ScrollText
+  },
+  {
+    page: 'mcp',
+    label: 'MCP servers',
+    commandLabel: 'MCP settings',
+    keywords: ['mcp', 'servers', 'tools', 'settings'],
+    Icon: Plug
+  }
 ] as const
+
+const commandSettingsOrder: readonly SettingsPage[] = [
+  'appearance',
+  'providers',
+  'workspaces',
+  'skills',
+  'mcp'
+]
+
+const commandSettingsItems = commandSettingsOrder.flatMap((page) => {
+  const match = settingsItems.find((item) => item.page === page)
+  return match ? [match] : []
+})
 
 type AppSidebarProps = {
   awaitingApprovalIds?: ReadonlySet<string>
@@ -102,10 +148,22 @@ function AppSidebar({
   settingsPage = 'providers',
   settingsActive
 }: AppSidebarProps): React.JSX.Element {
-  const { isMobile, openMobile, state, toggleSidebar } = useSidebar()
+  const { isMobile, openMobile, resize, state, toggleSidebar } = useSidebar()
   const { preference, setPreference } = useAppearance()
   const collapsed = state === 'collapsed'
   const sidebarExpanded = isMobile ? openMobile : !collapsed
+  const lastSavedWidthRef = React.useRef<number | null>(resize ? resize.width : null)
+
+  React.useEffect(() => {
+    if (!resize || resize.isResizing) return
+    if (lastSavedWidthRef.current === null) {
+      lastSavedWidthRef.current = resize.width
+      return
+    }
+    if (lastSavedWidthRef.current === resize.width) return
+    lastSavedWidthRef.current = resize.width
+    writePersistedSidebarWidth(resize.width)
+  }, [resize])
   const shortcutModifier = window.api.windowControls.platform === 'darwin' ? '⌘' : 'Ctrl'
   const [searchOpen, setSearchOpen] = React.useState(false)
   const [commandKeyPressed, setCommandKeyPressed] = React.useState(false)
@@ -279,6 +337,15 @@ function AppSidebar({
     }
   }, [handleConversationSelection, shortcutTargets])
 
+  const handleSelectSettingsFromCommand = React.useCallback(
+    (page: SettingsPage): void => {
+      setSearchOpen(false)
+      onSelectSettingsPage?.(page)
+      if (!settingsActive) onOpenSettings()
+    },
+    [onOpenSettings, onSelectSettingsPage, settingsActive]
+  )
+
   return (
     <>
       <Sidebar
@@ -298,7 +365,7 @@ function AppSidebar({
               >
                 <span
                   {...settingsHighlight.highlightProps}
-                  className={`${settingsHighlight.highlightProps.className} inset-x-1.5 rounded-lg bg-sidebar-row-hover`}
+                  className={`${settingsHighlight.highlightProps.className} app-sidebar__gliding-highlight inset-x-1.5 rounded-lg bg-sidebar-row-hover`}
                 />
                 {settingsItems.map(({ page, label, Icon }) => (
                   <SidebarMenuItem
@@ -308,7 +375,7 @@ function AppSidebar({
                   >
                     <SidebarMenuButton
                       aria-current={settingsPage === page ? 'page' : undefined}
-                      className="h-[34px] rounded-lg px-[10px] text-[13px] font-normal text-text-secondary transition-colors hover:bg-transparent hover:text-text-primary data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary"
+                      className="h-[34px] rounded-lg px-[10px] text-[13px] font-normal text-text-secondary transition-colors hover:bg-transparent hover:text-text-primary data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow)"
                       isActive={settingsPage === page}
                       onClick={() => onSelectSettingsPage?.(page)}
                       tooltip={label}
@@ -339,6 +406,11 @@ function AppSidebar({
             )}
           </SidebarGroup>
         </SidebarContent>
+        {!settingsActive && (
+          <div className="px-3.5">
+            <Separator seed="sidebar-footer-rule" variant="pencil" />
+          </div>
+        )}
         <SidebarFooter>
           {!settingsActive && (
             <SidebarMenu>
@@ -359,6 +431,7 @@ function AppSidebar({
           aria-expanded={sidebarExpanded}
           className="app-sidebar__toggle titlebar-button"
           icon={<PanelLeft aria-hidden="true" className="app-sidebar__toggle-icon" />}
+          ink={false}
           label="Toggle sidebar"
           onClick={toggleSidebar}
           tooltip={sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'}
@@ -366,12 +439,13 @@ function AppSidebar({
         <IconTooltipButton
           className="titlebar-button"
           icon={<Search aria-hidden="true" />}
+          ink={false}
           label="Search threads"
           onClick={() => setSearchOpen(true)}
           tooltip={
             <>
               <span>Search threads and actions</span>
-              <Kbd>{shortcutModifier} K</Kbd>
+              <Kbd seed="shortcut-search">{shortcutModifier} K</Kbd>
             </>
           }
         />
@@ -385,6 +459,7 @@ function AppSidebar({
               to={<ArrowLeft />}
             />
           }
+          ink={false}
           label={settingsActive ? 'Back' : 'New chat'}
           onClick={settingsActive ? onBackFromSettings : onNewChat}
           tooltip={
@@ -393,7 +468,7 @@ function AppSidebar({
             ) : (
               <>
                 <span>New chat</span>
-                <Kbd>{shortcutModifier} N</Kbd>
+                <Kbd seed="shortcut-new-chat">{shortcutModifier} N</Kbd>
               </>
             )
           }
@@ -410,37 +485,56 @@ function AppSidebar({
         <CommandList>
           <CommandEmpty>No results found.</CommandEmpty>
           {searchOpen && conversations.length > 0 && (
-            <CommandGroup heading="Conversations">
-              {conversations.map((conversation) => {
-                const project = conversation.projectId
-                  ? projectsById.get(conversation.projectId)
-                  : undefined
-                const projectLabel =
-                  project?.name ?? (conversation.projectId ? 'Unavailable workspace' : 'Chats')
-                return (
-                  <CommandItem
-                    key={conversation.id}
-                    value={conversation.id}
-                    keywords={[
-                      conversation.title,
-                      projectLabel,
-                      project?.rootPath ?? conversation.cwd ?? ''
-                    ]}
-                    onSelect={() => {
-                      setSearchOpen(false)
-                      handleConversationSelection(conversation.id)
-                    }}
-                  >
-                    <span className="min-w-0 truncate">{conversation.title}</span>
-                    <span className="ml-auto max-w-32 truncate text-xs text-muted-foreground">
-                      {projectLabel}
-                    </span>
-                  </CommandItem>
-                )
-              })}
-            </CommandGroup>
+            <>
+              <CommandGroup heading="Conversations">
+                {conversations.map((conversation) => {
+                  const project = conversation.projectId
+                    ? projectsById.get(conversation.projectId)
+                    : undefined
+                  const projectLabel =
+                    project?.name ?? (conversation.projectId ? 'Unavailable workspace' : 'Chats')
+                  return (
+                    <CommandItem
+                      key={conversation.id}
+                      value={conversation.id}
+                      keywords={[
+                        conversation.title,
+                        projectLabel,
+                        project?.rootPath ?? conversation.cwd ?? ''
+                      ]}
+                      onSelect={() => {
+                        setSearchOpen(false)
+                        handleConversationSelection(conversation.id)
+                      }}
+                    >
+                      <span className="min-w-0 truncate">{conversation.title}</span>
+                      <span className="ml-auto max-w-32 truncate text-xs text-muted-foreground">
+                        {projectLabel}
+                      </span>
+                    </CommandItem>
+                  )
+                })}
+              </CommandGroup>
+              <CommandSeparator />
+            </>
           )}
           <CommandGroup heading="Quick Actions">
+            <CommandItem
+              keywords={['new', 'chat', 'conversation', 'compose']}
+              onSelect={() => {
+                setSearchOpen(false)
+                onNewChat()
+              }}
+              value="New chat"
+            >
+              <SquarePen aria-hidden="true" />
+              New chat
+              <CommandShortcut>
+                <Kbd className="h-5 px-1.5 text-[10px] tracking-normal" seed="cmd-new-chat">
+                  {shortcutModifier} N
+                </Kbd>
+              </CommandShortcut>
+            </CommandItem>
             <CommandItem
               onSelect={() => {
                 void setPreference(nextAppearancePreference(preference))
@@ -451,22 +545,34 @@ function AppSidebar({
               Theme
               <CommandShortcut>{appearancePreferenceLabels[preference]}</CommandShortcut>
             </CommandItem>
+            {commandSettingsItems.map(({ page, commandLabel, keywords, Icon }) => (
+              <CommandItem
+                key={page}
+                keywords={[...keywords]}
+                onSelect={() => handleSelectSettingsFromCommand(page)}
+                value={commandLabel}
+              >
+                <Icon aria-hidden="true" />
+                {commandLabel}
+              </CommandItem>
+            ))}
           </CommandGroup>
         </CommandList>
+        <Separator seed="command-footer-rule" variant="pencil" />
         <div aria-hidden="true" className="app-sidebar__search-command-footer">
           <span className="app-sidebar__search-command-hint">
             <span className="app-sidebar__search-command-key-pair">
-              <Kbd>↑</Kbd>
-              <Kbd>↓</Kbd>
+              <Kbd seed="cmd-up">↑</Kbd>
+              <Kbd seed="cmd-down">↓</Kbd>
             </span>
             navigate
           </span>
           <span className="app-sidebar__search-command-hint">
-            <Kbd>↵</Kbd>
+            <Kbd seed="cmd-enter">↵</Kbd>
             select
           </span>
           <span className="app-sidebar__search-command-hint">
-            <Kbd>esc</Kbd>
+            <Kbd seed="cmd-esc">esc</Kbd>
             close
           </span>
         </div>

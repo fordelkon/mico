@@ -176,6 +176,15 @@ function reconcileActivityBlock(
   return allReused ? previous : { parts: reconciledParts, type: 'activity' }
 }
 
+function isSettledActivityPart(part: ActivitySourcePart): boolean {
+  if (part.type === 'reasoning') return part.state === 'done'
+  return (
+    part.state === 'output-available' ||
+    part.state === 'output-error' ||
+    part.state === 'output-denied'
+  )
+}
+
 function groupAssistantParts(
   parts: ReadonlyArray<AssistantSourcePart>,
   cache?: AssistantPartsCache
@@ -205,22 +214,27 @@ function groupAssistantParts(
   const rawBlocks: AssistantBlock[] = []
   for (const part of parts) {
     if (isActivityPart(part)) {
+      // Snapshot in-flight activity parts so in-place SDK stream mutations do not alias
+      // previously reconciled renders, while settled parts keep zero-copy identity.
+      const settled = isSettledActivityPart(part)
+      const entryPart: AgentActivityPart = settled ? part : { ...part }
       const previous = rawBlocks.at(-1)
       // Consecutive tool/reasoning events share one model step. Any text part is
       // body copy — interim or final — and closes the step before it.
       let activityBlock: Extract<AssistantBlock, { type: 'activity' }>
       if (previous?.type === 'activity') {
         activityBlock = previous
-        activityBlock.parts.push(part)
+        activityBlock.parts.push(entryPart)
       } else {
-        activityBlock = { parts: [part], type: 'activity' }
+        activityBlock = { parts: [entryPart], type: 'activity' }
         rawBlocks.push(activityBlock)
       }
-      if (part.type === 'dynamic-tool') {
-        toolsById.set(part.toolCallId, {
+      if (entryPart.type === 'dynamic-tool') {
+        toolsById.set(entryPart.toolCallId, {
           block: activityBlock,
           index: activityBlock.parts.length - 1
         })
+        if (!settled) clonedToolIds.add(entryPart.toolCallId)
       }
     } else if (part.type === 'data-steering') {
       rawBlocks.push({ type: 'steering', receipt: part.data })
@@ -368,8 +382,8 @@ function ChatMessageComponent({
                     parts={block.parts}
                   />
                 ) : (
-                  <Bubble align="start" variant="ghost" className="w-full">
-                    <BubbleContent className="w-full max-w-[42rem] px-0 py-0 font-serif text-base leading-7">
+                  <Bubble align="start" ink={false} variant="ghost" className="w-full">
+                    <BubbleContent className="chat-assistant-prose w-full px-0 py-0 font-serif text-base leading-7">
                       <div data-testid="answer-content">
                         {/* Only the tail block still streams; settled interim
                             text must not carry the live caret. */}
@@ -389,21 +403,13 @@ function ChatMessageComponent({
         ) : null}
         {isUser && (text || !documents.length) ? (
           <Bubble
-            align={isUser ? 'end' : 'start'}
-            variant={isUser ? 'secondary' : 'ghost'}
-            className={
-              isUser
-                ? '*:data-[slot=bubble-content]:bg-chat-user *:data-[slot=bubble-content]:text-chat-user-foreground'
-                : undefined
-            }
+            align="end"
+            ink
+            seed={message.id}
+            variant="muted"
+            className="[--ll-paper-shade:var(--chat-user)] *:data-[slot=bubble-content]:bg-chat-user *:data-[slot=bubble-content]:text-chat-user-foreground *:data-[slot=bubble-content]:data-[ink-ready]:bg-transparent"
           >
-            <BubbleContent
-              className={
-                isUser
-                  ? 'rounded-[var(--radius-message)] px-4 py-2.5'
-                  : 'w-full max-w-[42rem] px-0 py-0 font-serif text-base leading-7'
-              }
-            >
+            <BubbleContent className="rounded-[var(--radius-message)] px-4 py-2.5">
               <div data-testid="answer-content">
                 <Markdown isStreaming={isStreaming} text={text} />
               </div>
@@ -427,6 +433,7 @@ function ChatMessageComponent({
                   to={<CheckIcon aria-hidden="true" />}
                 />
               }
+              ink={false}
               label="Copy message"
               size="icon-xs"
               tooltip={copyState === 'copied' ? 'Copied' : 'Copy message'}

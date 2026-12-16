@@ -4,7 +4,116 @@ import {
   McpCallResultSchema,
   McpSearchResultsSchema
 } from '@mico/coding-agent/contracts'
+import { Badge, Button, Collapsible, CollapsibleContent, CollapsibleTrigger } from '@mico/ui'
+import { CheckIcon, ChevronDownIcon, CopyIcon } from 'lucide-react'
+import * as React from 'react'
 import type { ToolActivityPart } from './tool-trace'
+
+function McpPayloadSection({
+  title,
+  content,
+  isError = false,
+  footer
+}: {
+  title: string
+  content: string
+  isError?: boolean
+  footer?: string
+}): React.JSX.Element {
+  const [copied, setCopied] = React.useState(false)
+  const copyTimerRef = React.useRef<number | undefined>(undefined)
+
+  React.useEffect(
+    () => () => {
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+    },
+    []
+  )
+
+  const handleCopy = React.useCallback(() => {
+    void navigator.clipboard?.writeText(content).then(() => {
+      setCopied(true)
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1600)
+    })
+  }, [content])
+
+  const copyLabel = copied ? `Copied ${title.toLowerCase()}` : `Copy ${title.toLowerCase()}`
+
+  return (
+    <div
+      className={
+        isError
+          ? 'overflow-hidden rounded-md border border-danger-border/40 bg-danger-surface/35'
+          : 'overflow-hidden rounded-md border border-border-subtle bg-surface-primary/65'
+      }
+    >
+      <div className="flex items-center justify-between gap-2 border-b border-border-subtle/80 px-2.5 py-1">
+        <p
+          className={
+            isError
+              ? 'text-[11px] font-medium text-destructive'
+              : 'text-[11px] font-medium text-foreground'
+          }
+        >
+          {title}
+        </p>
+        <Button
+          aria-label={copyLabel}
+          className="size-5 rounded-full text-text-tertiary hover:bg-background/70 hover:text-foreground"
+          ink={false}
+          size="icon-xs"
+          title={copyLabel}
+          type="button"
+          variant="ghost"
+          onClick={handleCopy}
+        >
+          {copied ? (
+            <CheckIcon aria-hidden="true" className="size-3" />
+          ) : (
+            <CopyIcon aria-hidden="true" className="size-3" />
+          )}
+        </Button>
+      </div>
+      <pre
+        className={
+          isError
+            ? 'm-0 overflow-x-auto p-2.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere text-destructive'
+            : 'm-0 overflow-x-auto p-2.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere text-foreground'
+        }
+      >
+        {content || '(No output)'}
+      </pre>
+      {footer ? (
+        <p className="border-t border-border-subtle/80 px-2.5 py-1 text-[11px] text-text-tertiary">
+          {footer}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+function McpSchemaDisclosure({ schemaText }: { schemaText: string }): React.JSX.Element {
+  return (
+    <Collapsible>
+      <CollapsibleTrigger asChild>
+        <button
+          className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs font-medium text-text-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          type="button"
+        >
+          <ChevronDownIcon
+            aria-hidden="true"
+            className="size-3.5 transition-transform duration-150 group-data-[state=open]/collapsible:rotate-180 motion-reduce:transition-none"
+          />
+          <span>Input schema</span>
+        </button>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="mt-1.5" ink={false}>
+        <McpPayloadSection content={schemaText} title="Schema" />
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
 
 // Display external text literally. It must not introduce clickable links or
 // executable markup, even if a server describes its response as Markdown.
@@ -30,22 +139,26 @@ function getMcpTrace(part: ToolActivityPart, presentation?: ChatToolTracePresent
             <ul className="divide-y divide-border-subtle">
               {tools.map((entry) => (
                 <li
+                  className="space-y-1.5 py-2.5 first:pt-0 last:pb-0"
                   key={`${entry.serverId}/${entry.name}`}
-                  className="space-y-1 py-2 first:pt-0 last:pb-0"
                 >
-                  <p className="flex flex-wrap items-baseline gap-x-2">
-                    <code className="font-medium text-foreground">{entry.name}</code>
-                    <span>{entry.serverName}</span>
-                  </p>
-                  {entry.description && <p className="whitespace-pre-wrap">{entry.description}</p>}
-                  <details>
-                    <summary className="cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-ring">
-                      Input schema
-                    </summary>
-                    <pre className="mt-1 whitespace-pre-wrap">
-                      {JSON.stringify(entry.inputSchema, null, 2)}
-                    </pre>
-                  </details>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <code className="font-mono text-xs font-medium text-foreground">
+                      {entry.name}
+                    </code>
+                    <Badge
+                      className="font-normal text-text-secondary"
+                      ink={false}
+                      size="sm"
+                      variant="outline"
+                    >
+                      {entry.serverName}
+                    </Badge>
+                  </div>
+                  {entry.description && (
+                    <p className="whitespace-pre-wrap text-text-secondary">{entry.description}</p>
+                  )}
+                  <McpSchemaDisclosure schemaText={JSON.stringify(entry.inputSchema, null, 2)} />
                 </li>
               ))}
             </ul>
@@ -67,20 +180,14 @@ function getMcpTrace(part: ToolActivityPart, presentation?: ChatToolTracePresent
     text: truncated ? `${text} · Truncated` : text,
     isError: failed,
     details: (
-      <div className="space-y-2">
-        {args && (
-          <div className="border-b border-border-subtle pb-2">
-            <p className="mb-1 font-medium text-foreground">Arguments</p>
-            <pre className="whitespace-pre-wrap">{JSON.stringify(args, null, 2)}</pre>
-          </div>
-        )}
-        <div>
-          <p className="mb-1 font-medium text-foreground">{failed ? 'Error' : 'Result'}</p>
-          <pre className={failed ? 'whitespace-pre-wrap text-destructive' : 'whitespace-pre-wrap'}>
-            {result || '(No output)'}
-          </pre>
-          {truncated && <p>Result truncated.</p>}
-        </div>
+      <div className="space-y-2.5">
+        {args && <McpPayloadSection content={JSON.stringify(args, null, 2)} title="Arguments" />}
+        <McpPayloadSection
+          content={result}
+          footer={truncated ? 'Result truncated.' : undefined}
+          isError={failed}
+          title={failed ? 'Error' : 'Result'}
+        />
       </div>
     )
   }

@@ -1,18 +1,21 @@
-import { Separator, SidebarInset, SidebarProvider, Spinner } from '@mico/ui'
+import { InkProvider, Separator, SidebarInset, SidebarProvider, Spinner } from '@mico/ui'
+import { selectConversationWithPaperTransition } from '@renderer/utils/conversation-paper-transition'
+import { transitionSettingsPage } from '@renderer/utils/settings-paper-transition'
+import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import * as React from 'react'
-
 import { ChatMain } from './components/chat/chat-main'
 import {
   ProviderLibraryProvider,
   useProviderLibraryActions
 } from './components/settings/providers/provider-library'
-import { AppSidebar } from './components/sidebar/app-sidebar'
 import type { SettingsPage } from './components/settings/settings-main'
+import { AppSidebar } from './components/sidebar/app-sidebar'
+import {
+  readPersistedSidebarWidth,
+  SIDEBAR_RESIZE_BOUNDS
+} from './components/sidebar/sidebar-width'
 import { WindowControls } from './components/window-controls/window-controls'
 import { useChatWorkspaceState } from './hooks/chat'
-import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-import { selectConversationWithPaperTransition } from '@renderer/utils/conversation-paper-transition'
-import { transitionSettingsPage } from '@renderer/utils/settings-paper-transition'
 
 const SettingsMain = React.lazy(() => import('./components/settings/settings-main'))
 
@@ -21,20 +24,31 @@ function AppContent(): React.JSX.Element {
   const { commitProviderDrafts } = useProviderLibraryActions()
   const [activePage, setActivePage] = React.useState<'chat' | 'settings'>('chat')
   const [settingsPage, setSettingsPage] = React.useState<SettingsPage>('providers')
+  const [sidebarResize] = React.useState(() => ({
+    ...SIDEBAR_RESIZE_BOUNDS,
+    defaultWidth: readPersistedSidebarWidth()
+  }))
+  const activePageRef = React.useRef<'chat' | 'settings'>(activePage)
+
+  React.useEffect(() => {
+    activePageRef.current = activePage
+  }, [activePage])
 
   const { startNewChat, selectConversation, activeConversation, refreshProjects } =
     workspace.session
   const handleOpenSettings = React.useCallback((): void => {
-    if (activePage === 'settings') return
+    if (activePageRef.current === 'settings') return
 
+    activePageRef.current = 'settings'
     transitionSettingsPage(() => setActivePage('settings'))
-  }, [activePage])
+  }, [])
 
   const leaveSettings = React.useCallback(
     async (changePage: () => void): Promise<void> => {
       // Every settings exit observes the same draft and workspace snapshot boundary.
       await commitProviderDrafts()
       await refreshProjects().catch(() => undefined)
+      activePageRef.current = 'chat'
       transitionSettingsPage(changePage)
     },
     [commitProviderDrafts, refreshProjects]
@@ -47,6 +61,7 @@ function AppContent(): React.JSX.Element {
 
   const handleNewChat = React.useCallback((): void => {
     const start = (): void => {
+      activePageRef.current = 'chat'
       setActivePage('chat')
       startNewChat()
     }
@@ -59,6 +74,7 @@ function AppContent(): React.JSX.Element {
   const handleSelectProject = React.useCallback(
     (project: WorkspaceProject): void => {
       const start = (): void => {
+        activePageRef.current = 'chat'
         setActivePage('chat')
         startNewChat(project)
       }
@@ -70,9 +86,13 @@ function AppContent(): React.JSX.Element {
 
   const handleSelectSettingsPage = React.useCallback(
     (page: SettingsPage): void => {
-      if (page === settingsPage) return
+      if (activePageRef.current === 'settings' && page === settingsPage) return
 
-      transitionSettingsPage(() => setSettingsPage(page))
+      activePageRef.current = 'settings'
+      transitionSettingsPage(() => {
+        setSettingsPage(page)
+        setActivePage('settings')
+      })
     },
     [settingsPage]
   )
@@ -102,7 +122,7 @@ function AppContent(): React.JSX.Element {
     <SidebarProvider
       className="home-workspace"
       data-platform={window.api.windowControls.platform}
-      resize={{ defaultWidth: 240, maxWidth: 320, minWidth: 180, collapseThreshold: 100 }}
+      resize={sidebarResize}
     >
       <div aria-hidden="true" className="home-workspace__titlebar" />
       <AppSidebar
@@ -125,7 +145,7 @@ function AppContent(): React.JSX.Element {
       />
       <WindowControls />
       <div aria-hidden="true" className="home-workspace__paper-feed">
-        <Separator className="home-workspace__paper-slot" />
+        <Separator className="home-workspace__paper-slot" ink={false} variant="hairline" />
       </div>
       <SidebarInset
         aria-label="Main content"
@@ -159,9 +179,11 @@ function AppContent(): React.JSX.Element {
 
 function App(): React.JSX.Element {
   return (
-    <ProviderLibraryProvider>
-      <AppContent />
-    </ProviderLibraryProvider>
+    <InkProvider tier="lo" density="calm">
+      <ProviderLibraryProvider>
+        <AppContent />
+      </ProviderLibraryProvider>
+    </InkProvider>
   )
 }
 

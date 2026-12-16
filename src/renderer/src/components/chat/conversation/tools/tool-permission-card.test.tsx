@@ -1,9 +1,8 @@
+import type { ToolPermissionData } from '@mico/coding-agent/contracts'
+import type { ChatAPI } from '@shared/ipc/schemas/chat'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-
-import type { ChatAPI } from '@shared/ipc/schemas/chat'
-import type { ToolPermissionData } from '@mico/coding-agent/contracts'
 import { ToolPermissionCard } from './tool-permission-card'
 
 const permission: ToolPermissionData = {
@@ -92,5 +91,41 @@ describe('tool permission card', () => {
     expect(diff).toHaveTextContent('-const ready = false')
     expect(diff).toHaveTextContent('+const ready = true')
     expect(screen.queryByLabelText('Tool arguments')).not.toBeInTheDocument()
+  })
+
+  it('user reviews an MCP approval slip when a server call awaits consent, then server metadata and controls remain clear', () => {
+    const mcpPermission: ToolPermissionData = {
+      approvalId: '00000000-0000-4000-8000-000000000010',
+      toolCallId: 'mcp-1',
+      toolName: 'CallMcpTool',
+      cwd: '/workspace',
+      input: {
+        serverId: '34710ed7-1966-47ad-9c03-7971e2c26817',
+        tool: 'lookup',
+        arguments: { build: 42 }
+      },
+      mcp: {
+        serverId: '34710ed7-1966-47ad-9c03-7971e2c26817',
+        serverName: 'Build service',
+        target: 'https://builds.example.internal/mcp'
+      },
+      reason: 'This tool sends arguments to an external MCP server.',
+      state: 'pending'
+    }
+
+    render(
+      <ToolPermissionCard
+        permission={mcpPermission}
+        isActive
+        onRespond={vi.fn<ChatAPI['respondToPermission']>()}
+      />
+    )
+
+    expect(screen.getByRole('group', { name: 'Approval for CallMcpTool' })).toBeVisible()
+    expect(screen.getByText('Build service')).toBeVisible()
+    expect(screen.getByText('https://builds.example.internal/mcp')).toBeVisible()
+    expect(screen.getByLabelText('Tool arguments')).toHaveTextContent('"build": 42')
+    expect(screen.getByRole('button', { name: 'Allow once' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeVisible()
   })
 })

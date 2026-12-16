@@ -92,6 +92,7 @@ const ToolTraceGroup = React.memo(function ToolTraceGroup({
           aria-expanded={isExpanded}
           aria-label={label}
           className="agent-activity__trigger hover:bg-transparent hover:text-text-secondary aria-expanded:bg-transparent aria-expanded:text-text-secondary"
+          ink={false}
           variant="ghost"
           onClick={(event) => {
             setAnimateDisclosure(event.detail > 0)

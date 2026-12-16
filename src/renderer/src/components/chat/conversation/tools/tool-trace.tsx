@@ -73,15 +73,21 @@ const ToolOutputSchema = z.union([
 
 const parsedInputCache = new WeakMap<
   ToolActivityPart,
-  ReturnType<typeof ToolTraceInputSchema.safeParse>
+  {
+    input: ToolActivityPart['input']
+    parsed: ReturnType<typeof ToolTraceInputSchema.safeParse>
+  }
 >()
 
-function parseToolInput(part: ToolActivityPart): ReturnType<typeof ToolTraceInputSchema.safeParse> {
+function parseToolInput(
+  part: ToolActivityPart,
+  rawInput: ToolActivityPart['input'] = part.input
+): ReturnType<typeof ToolTraceInputSchema.safeParse> {
   const cached = parsedInputCache.get(part)
-  if (cached) return cached
+  if (cached && cached.input === rawInput) return cached.parsed
 
-  const parsed = ToolTraceInputSchema.safeParse(part.input)
-  parsedInputCache.set(part, parsed)
+  const parsed = ToolTraceInputSchema.safeParse(rawInput)
+  parsedInputCache.set(part, { input: rawInput, parsed })
   return parsed
 }
 
@@ -268,11 +274,10 @@ function getToolSummary(
       // Restored traces strip input.content for storage; the presentation payload
       // retains it, so fall back before counting zero lines.
       const content = input?.content ?? (presentation?.type === 'write' ? presentation.content : '')
-      const target = input?.path ? ` to ${displayToolPath(input.path)}` : ''
       return {
         kind: 'message',
         isError: false,
-        text: `Wrote ${countUnits(countLines(content), 'line')}${target}.`
+        text: `Wrote ${countUnits(countLines(content), 'line')}.`
       }
     }
     case 'Bash': {
@@ -413,8 +418,8 @@ function ToolSummaryLine({ summary }: { summary: ToolSummary }): React.JSX.Eleme
   if (summary.kind === 'diff') {
     return (
       <div className="agent-activity__result flex items-center gap-2 font-mono text-xs tabular-nums">
-        <span className="text-[var(--chat-diff-added)]">+{summary.added}</span>
-        <span className="text-destructive">-{summary.removed}</span>
+        <span className="font-medium text-[var(--chat-diff-added)]">+{summary.added}</span>
+        <span className="font-medium text-danger">-{summary.removed}</span>
         <span className="sr-only">{summary.text}</span>
       </div>
     )
@@ -492,7 +497,7 @@ const ToolTrace = React.memo(function ToolTrace({
   const activityState = getToolActivityState(part, isActive)
   const isFailed = activityState === 'failed'
   const nodeState = getToolNodeState(activityState)
-  const input = React.useMemo(() => parseToolInput(part), [part])
+  const input = React.useMemo(() => parseToolInput(part, part.input), [part])
   const rawOutput = 'output' in part ? part.output : undefined
   const output = React.useMemo(
     () => (rawOutput !== undefined ? ToolOutputSchema.safeParse(rawOutput) : undefined),
@@ -629,6 +634,7 @@ const ToolTrace = React.memo(function ToolTrace({
           aria-controls={contentId}
           aria-expanded={isExpanded}
           className="agent-activity__trigger hover:bg-transparent hover:text-text-secondary aria-expanded:bg-transparent aria-expanded:text-text-secondary"
+          ink={false}
           variant="ghost"
           onClick={(event) => {
             setAnimateDisclosure(event.detail > 0)

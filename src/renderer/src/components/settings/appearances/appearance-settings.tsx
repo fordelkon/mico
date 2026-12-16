@@ -1,9 +1,16 @@
-import { Separator } from '@mico/ui'
-import { type Appearance, getCodeThemes, getThemePresets } from '@shared/theme/theme-registry'
+import { RadioCardItem, RadioGroup } from '@mico/ui'
+import {
+  type Appearance,
+  getCodeThemes,
+  getThemePresets,
+  isThemePresetId,
+  type ThemePreset
+} from '@shared/theme/theme-registry'
 import { Monitor, Moon, Palette, Sun } from 'lucide-react'
 import * as React from 'react'
 
 import { useAppearance } from '../../appearance-provider'
+import { SettingsAlert, SettingsPageShell, SettingsSectionCard } from '../settings-shell'
 import { CodeThemeMenu } from './code-theme-menu'
 import './appearance-settings.css'
 
@@ -14,86 +21,199 @@ const appearanceOptions = [
   { icon: Monitor, label: 'System', value: 'system' }
 ] as const
 
-function nextRadioIndex(key: string, index: number, count: number): number | null {
-  if (count <= 0) return null
-  if (key === 'ArrowRight' || key === 'ArrowDown') return (index + 1) % count
-  if (key === 'ArrowLeft' || key === 'ArrowUp') return (index - 1 + count) % count
-  if (key === 'Home') return 0
-  if (key === 'End') return count - 1
-  return null
+type AppearanceOptionValue = (typeof appearanceOptions)[number]['value']
+
+function isAppearanceOption(value: string): value is AppearanceOptionValue {
+  return value === 'light' || value === 'dark' || value === 'system'
 }
+
+function MiniatureSheetContent(): React.JSX.Element {
+  return (
+    <span className="appearance-settings__sheet-layout">
+      <span className="appearance-settings__sheet-rail">
+        <span className="appearance-settings__sheet-dot" />
+        <span className="appearance-settings__sheet-rail-line" />
+        <span className="appearance-settings__sheet-rail-line appearance-settings__sheet-rail-line--short" />
+      </span>
+      <span className="appearance-settings__sheet-page">
+        <span className="appearance-settings__sheet-accent" />
+        <span className="appearance-settings__sheet-line" />
+        <span className="appearance-settings__sheet-line appearance-settings__sheet-line--muted" />
+      </span>
+    </span>
+  )
+}
+
+function AppearanceModePreview({ mode }: { mode: AppearanceOptionValue }): React.JSX.Element {
+  if (mode === 'system') {
+    return (
+      <span
+        aria-hidden="true"
+        className="appearance-settings__theme-preview appearance-settings__theme-preview--system"
+        data-appearance="system"
+      >
+        <span className="appearance-settings__split-half" data-preview-mode="light">
+          <MiniatureSheetContent />
+        </span>
+        <span className="appearance-settings__split-half" data-preview-mode="dark">
+          <MiniatureSheetContent />
+        </span>
+        <span className="appearance-settings__mode-pill">
+          <Monitor className="size-3.5" />
+        </span>
+      </span>
+    )
+  }
+
+  return (
+    <span
+      aria-hidden="true"
+      className="appearance-settings__theme-preview"
+      data-appearance={mode}
+      data-preview-mode={mode}
+    >
+      <MiniatureSheetContent />
+    </span>
+  )
+}
+
+type PresetSheetPalette = {
+  canvas: string
+  accent: string
+  secondary: string
+  ink: string
+}
+
+function getPresetSheetPalette(preset: ThemePreset, appearance: Appearance): PresetSheetPalette {
+  const [
+    s0 = 'var(--surface-primary)',
+    s1 = 'var(--brand)',
+    s2 = 'var(--text-secondary)',
+    s3 = 'var(--text-primary)'
+  ] = preset.swatches
+  if (preset.id === 'mico-default') {
+    return appearance === 'dark'
+      ? { canvas: s2, accent: s0, secondary: s3, ink: s1 }
+      : { canvas: s1, accent: s0, secondary: s3, ink: s2 }
+  }
+  return { canvas: s0, accent: s1, secondary: s2, ink: s3 }
+}
+
+type PresetPreviewStyle = React.CSSProperties & {
+  '--preset-canvas': string
+  '--preset-accent': string
+  '--preset-secondary': string
+  '--preset-ink': string
+}
+
+function PresetSheetPreview({
+  appearance,
+  preset
+}: {
+  appearance: Appearance
+  preset: ThemePreset
+}): React.JSX.Element {
+  const palette = getPresetSheetPalette(preset, appearance)
+  const previewStyle: PresetPreviewStyle = {
+    '--preset-canvas': palette.canvas,
+    '--preset-accent': palette.accent,
+    '--preset-secondary': palette.secondary,
+    '--preset-ink': palette.ink
+  }
+
+  return (
+    <span aria-hidden="true" className="appearance-settings__preset-visual" style={previewStyle}>
+      <span className="appearance-settings__preset-sheet">
+        <span className="appearance-settings__preset-tab" />
+        <span className="appearance-settings__preset-lines">
+          <span className="appearance-settings__preset-line appearance-settings__preset-line--primary" />
+          <span className="appearance-settings__preset-line appearance-settings__preset-line--secondary" />
+        </span>
+      </span>
+      <span className="appearance-settings__swatches">
+        {preset.swatches.map((color, swatchIndex) => (
+          <i key={`${preset.id}-${swatchIndex}`} style={{ backgroundColor: color }} />
+        ))}
+      </span>
+    </span>
+  )
+}
+
+const radioNavigationKeys = new Set([
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'End',
+  'Home'
+])
 
 function ThemePreferenceSection(): React.JSX.Element {
   const { preference, setPreference } = useAppearance()
-  const buttonRefs = React.useRef<(HTMLButtonElement | null)[]>([])
-  const selectedIndex = Math.max(
-    0,
-    appearanceOptions.findIndex(({ value }) => value === preference)
-  )
+  const keyboardNavPendingRef = React.useRef(false)
 
   return (
-    <section aria-labelledby="theme-heading" className="appearance-settings__section">
-      <div className="appearance-settings__section-heading">
-        <Palette aria-hidden="true" />
-        <div>
-          <h2 id="theme-heading">Theme</h2>
-          <p>Choose how Mico matches your preferred appearance.</p>
-        </div>
-      </div>
-      <div
+    <SettingsSectionCard
+      className="appearance-settings__panel"
+      description="Choose how Mico matches your preferred appearance."
+      headingId="theme-heading"
+      icon={<Palette />}
+      title="Theme"
+    >
+      <RadioGroup
         aria-label="Theme preference"
         className="appearance-settings__theme-cards"
-        role="radiogroup"
+        onKeyDown={(event) => {
+          if (radioNavigationKeys.has(event.key)) {
+            keyboardNavPendingRef.current = true
+          }
+        }}
+        onPointerDown={() => {
+          keyboardNavPendingRef.current = false
+        }}
+        onValueChange={(nextValue) => {
+          keyboardNavPendingRef.current = false
+          if (isAppearanceOption(nextValue)) {
+            void setPreference(nextValue)
+          }
+        }}
+        value={preference}
       >
-        {appearanceOptions.map(({ icon: Icon, label, value }, index) => {
-          const selected = preference === value
-          return (
-            <button
-              aria-checked={selected}
-              className="appearance-settings__theme-card"
-              key={value}
-              onClick={() => void setPreference(value)}
-              onKeyDown={(event) => {
-                const nextIndex = nextRadioIndex(event.key, index, appearanceOptions.length)
-                if (nextIndex === null) return
-                event.preventDefault()
-                buttonRefs.current[nextIndex]?.focus()
-                void setPreference(appearanceOptions[nextIndex].value)
-              }}
-              ref={(element) => {
-                buttonRefs.current[index] = element
-              }}
-              role="radio"
-              tabIndex={index === selectedIndex ? 0 : -1}
-              type="button"
-            >
-              <span
-                aria-hidden="true"
-                className="appearance-settings__theme-preview"
-                data-appearance={value}
-              >
-                <Icon />
-              </span>
+        {appearanceOptions.map(({ icon: Icon, label, value }) => (
+          <RadioCardItem
+            className="appearance-settings__theme-card"
+            key={value}
+            onFocus={() => {
+              if (!keyboardNavPendingRef.current) return
+              keyboardNavPendingRef.current = false
+              if (preference !== value) {
+                void setPreference(value)
+              }
+            }}
+            tabIndex={preference === value ? 0 : -1}
+            tone="slip"
+            value={value}
+          >
+            <AppearanceModePreview mode={value} />
+            <span className="appearance-settings__theme-label">
+              <Icon aria-hidden="true" className="size-3.5 text-text-secondary" />
               <span>{label}</span>
-            </button>
-          )
-        })}
-      </div>
-    </section>
+            </span>
+          </RadioCardItem>
+        ))}
+      </RadioGroup>
+    </SettingsSectionCard>
   )
 }
 
 function AppearanceSection({ appearance }: { appearance: Appearance }): React.JSX.Element {
   const { setThemePreferences, theme } = useAppearance()
   const codeThemeLabelId = React.useId()
-  const buttonRefs = React.useRef<(HTMLButtonElement | null)[]>([])
+  const keyboardNavPendingRef = React.useRef(false)
   const presets = getThemePresets(appearance)
   const selectedPreset = appearance === 'light' ? theme.themePresetLight : theme.themePresetDark
   const selectedCodeTheme = appearance === 'light' ? theme.codeThemeLight : theme.codeThemeDark
-  const selectedIndex = Math.max(
-    0,
-    presets.findIndex(({ id }) => id === selectedPreset)
-  )
+
   const update = (
     change: Partial<
       Pick<
@@ -120,18 +240,8 @@ function AppearanceSection({ appearance }: { appearance: Appearance }): React.JS
   }
 
   return (
-    <section
-      className="appearance-settings__section"
-      aria-labelledby={`${appearance}-theme-heading`}
-    >
-      <div className="appearance-settings__section-header">
-        <div className="appearance-settings__section-heading">
-          {appearance === 'light' ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
-          <div>
-            <h2 id={`${appearance}-theme-heading`}>{modeLabels[appearance]}</h2>
-            <p>Select a color scheme for {appearance} mode.</p>
-          </div>
-        </div>
+    <SettingsSectionCard
+      action={
         <div className="appearance-settings__code-theme">
           <span id={codeThemeLabelId}>Code theme</span>
           <CodeThemeMenu
@@ -142,45 +252,55 @@ function AppearanceSection({ appearance }: { appearance: Appearance }): React.JS
             value={selectedCodeTheme}
           />
         </div>
-      </div>
-      <div
+      }
+      className="appearance-settings__panel"
+      description={`Select a color scheme for ${appearance} mode.`}
+      headingId={`${appearance}-theme-heading`}
+      icon={appearance === 'light' ? <Sun /> : <Moon />}
+      title={modeLabels[appearance]}
+    >
+      <RadioGroup
         aria-label={`${appearance} themes`}
         className="appearance-settings__cards"
-        role="radiogroup"
+        onKeyDown={(event) => {
+          if (radioNavigationKeys.has(event.key)) {
+            keyboardNavPendingRef.current = true
+          }
+        }}
+        onPointerDown={() => {
+          keyboardNavPendingRef.current = false
+        }}
+        onValueChange={(nextValue) => {
+          keyboardNavPendingRef.current = false
+          if (isThemePresetId(nextValue)) {
+            selectPreset(nextValue)
+          }
+        }}
+        value={selectedPreset}
       >
-        {presets.map((preset, index) => {
-          const selected = preset.id === selectedPreset
-          return (
-            <button
-              aria-checked={selected}
-              className="appearance-settings__card"
-              key={preset.id}
-              onClick={() => selectPreset(preset.id)}
-              onKeyDown={(event) => {
-                const nextIndex = nextRadioIndex(event.key, index, presets.length)
-                if (nextIndex === null) return
-                event.preventDefault()
-                buttonRefs.current[nextIndex]?.focus()
-                selectPreset(presets[nextIndex].id)
-              }}
-              ref={(element) => {
-                buttonRefs.current[index] = element
-              }}
-              role="radio"
-              tabIndex={index === selectedIndex ? 0 : -1}
-              type="button"
-            >
-              <span aria-hidden="true" className="appearance-settings__swatches">
-                {preset.swatches.map((color, swatchIndex) => (
-                  <i key={`${preset.id}-${swatchIndex}`} style={{ backgroundColor: color }} />
-                ))}
-              </span>
-              <span>{preset.label}</span>
-            </button>
-          )
-        })}
-      </div>
-    </section>
+        {presets.map((preset) => (
+          <RadioCardItem
+            className="appearance-settings__preset-card"
+            key={preset.id}
+            onFocus={() => {
+              if (!keyboardNavPendingRef.current) return
+              keyboardNavPendingRef.current = false
+              if (selectedPreset !== preset.id) {
+                selectPreset(preset.id)
+              }
+            }}
+            tabIndex={preset.id === selectedPreset ? 0 : -1}
+            tone="slip"
+            value={preset.id}
+          >
+            <PresetSheetPreview appearance={appearance} preset={preset} />
+            <span className="truncate text-sm font-medium text-card-foreground">
+              {preset.label}
+            </span>
+          </RadioCardItem>
+        ))}
+      </RadioGroup>
+    </SettingsSectionCard>
   )
 }
 
@@ -189,20 +309,15 @@ function AppearanceSettings(): React.JSX.Element {
   const selectedAppearance = preference === 'system' ? appearance : preference
 
   return (
-    <div className="paper-canvas flex min-h-0 flex-1 flex-col overflow-hidden">
-      <header className="shrink-0 px-8 py-6">
-        <div className="flex items-center gap-2">
-          <Palette aria-hidden="true" className="size-5 text-text-secondary" />
-          <h1 className="text-xl font-semibold text-text-primary">Appearance</h1>
-        </div>
-      </header>
-      <Separator className="bg-border-subtle" />
-      <div className="appearance-settings__content min-h-0 flex-1 overflow-y-auto p-6">
-        {error && <p role="alert">{error}</p>}
-        <ThemePreferenceSection />
-        <AppearanceSection appearance={selectedAppearance} />
-      </div>
-    </div>
+    <SettingsPageShell
+      description="Choose your lighting mode, paper palette, and code syntax theme."
+      icon={<Palette />}
+      title="Appearance"
+    >
+      {error ? <SettingsAlert variant="destructive">{error}</SettingsAlert> : null}
+      <ThemePreferenceSection />
+      <AppearanceSection appearance={selectedAppearance} />
+    </SettingsPageShell>
   )
 }
 

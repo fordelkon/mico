@@ -7,6 +7,7 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
+  Badge,
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
@@ -51,13 +52,16 @@ type ConversationRowProps = {
 
 function ApprovalIndicator({ name }: { name: string }): React.JSX.Element {
   return (
-    <span
+    <Badge
       aria-label={`Approval needed in ${name}`}
+      className="conversation-row__approval px-1.5"
       role="status"
-      className="shrink-0 text-sidebar-primary"
+      seed="approval"
+      size="sm"
+      variant="destructive"
     >
-      <ShieldQuestionMarkIcon aria-hidden="true" className="size-4" />
-    </span>
+      <ShieldQuestionMarkIcon aria-hidden="true" className="size-3" />
+    </Badge>
   )
 }
 
@@ -286,6 +290,7 @@ function ConversationRowComponent({
             <div className="px-1.5 py-px">
               <Input
                 className="border-border-subtle bg-sidebar-row-hover text-[13px]"
+                ink={false}
                 ref={inputRef}
                 aria-label="Conversation title"
                 aria-describedby={actionError ? errorId : undefined}
@@ -319,7 +324,7 @@ function ConversationRowComponent({
               aria-current={selected ? 'page' : undefined}
               aria-label={awaitingApproval ? conversation.title : undefined}
               title={awaitingApproval ? 'Approval needed' : undefined}
-              className="relative z-10 h-[34px] rounded-lg px-[10px] pr-[34px] text-[13px] font-normal text-text-secondary transition-colors hover:bg-transparent hover:text-text-primary data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary"
+              className="relative h-[34px] rounded-lg px-[10px] pr-[34px] text-[13px] font-normal text-text-secondary transition-colors hover:bg-transparent hover:text-text-primary data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow)"
               data-title-overflowing={titleOverflow > 0 || undefined}
               disabled={deleting}
               isActive={selected}
@@ -333,7 +338,7 @@ function ConversationRowComponent({
                 <span className="conversation-row__title">{conversation.title}</span>
               </span>
               {shortcutNumber !== undefined && (
-                <Kbd className="conversation-row__shortcut">
+                <Kbd className="conversation-row__shortcut" ink={false}>
                   {shortcutLabel} {shortcutNumber}
                 </Kbd>
               )}
@@ -348,6 +353,7 @@ function ConversationRowComponent({
               <IconMenuButton
                 className="text-text-tertiary hover:bg-sidebar-row-action hover:text-text-secondary aria-expanded:bg-sidebar-row-action aria-expanded:text-text-secondary"
                 icon={<MoreHorizontalIcon aria-hidden="true" />}
+                ink={false}
                 label="More actions"
                 size="icon-xs"
               >
