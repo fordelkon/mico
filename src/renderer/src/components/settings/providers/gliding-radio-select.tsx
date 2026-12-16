@@ -31,7 +31,7 @@ function GlidingRadioSelect<Value extends string>({
   value
 }: GlidingRadioSelectProps<Value>): React.JSX.Element {
   const selectedOption = options.find((option) => option.value === value)
-  const { clearHighlight, getItemProps, highlightProps } = useGlidingHighlight<HTMLElement>()
+  const { containerProps, getItemProps, highlightProps } = useGlidingHighlight<HTMLElement>()
 
   return (
     <DropdownMenu>
@@ -50,7 +50,7 @@ function GlidingRadioSelect<Value extends string>({
       <DropdownMenuContent className={`w-max max-w-[calc(100vw-4rem)] ${contentClassName ?? ''}`}>
         <DropdownMenuRadioGroup
           className="relative"
-          onMouseLeave={clearHighlight}
+          {...containerProps}
           onValueChange={(nextValue) => {
             const nextOption = options.find((option) => option.value === nextValue)
             if (nextOption) onValueChange(nextOption.value)
@@ -61,9 +61,9 @@ function GlidingRadioSelect<Value extends string>({
             {...highlightProps}
             className={`${highlightProps.className} inset-x-0 rounded-md bg-accent`}
           />
-          {options.map((option, index) => (
+          {options.map((option) => (
             <DropdownMenuRadioItem
-              {...getItemProps(index)}
+              {...getItemProps(option.value)}
               className="relative z-10 hover:bg-transparent focus:bg-transparent"
               key={option.value}
               value={option.value}

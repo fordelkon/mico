@@ -14,8 +14,22 @@ const appearanceOptions = [
   { icon: Monitor, label: 'System', value: 'system' }
 ] as const
 
+function nextRadioIndex(key: string, index: number, count: number): number | null {
+  if (count <= 0) return null
+  if (key === 'ArrowRight' || key === 'ArrowDown') return (index + 1) % count
+  if (key === 'ArrowLeft' || key === 'ArrowUp') return (index - 1 + count) % count
+  if (key === 'Home') return 0
+  if (key === 'End') return count - 1
+  return null
+}
+
 function ThemePreferenceSection(): React.JSX.Element {
   const { preference, setPreference } = useAppearance()
+  const buttonRefs = React.useRef<(HTMLButtonElement | null)[]>([])
+  const selectedIndex = Math.max(
+    0,
+    appearanceOptions.findIndex(({ value }) => value === preference)
+  )
 
   return (
     <section aria-labelledby="theme-heading" className="appearance-settings__section">
@@ -31,7 +45,7 @@ function ThemePreferenceSection(): React.JSX.Element {
         className="appearance-settings__theme-cards"
         role="radiogroup"
       >
-        {appearanceOptions.map(({ icon: Icon, label, value }) => {
+        {appearanceOptions.map(({ icon: Icon, label, value }, index) => {
           const selected = preference === value
           return (
             <button
@@ -39,7 +53,18 @@ function ThemePreferenceSection(): React.JSX.Element {
               className="appearance-settings__theme-card"
               key={value}
               onClick={() => void setPreference(value)}
+              onKeyDown={(event) => {
+                const nextIndex = nextRadioIndex(event.key, index, appearanceOptions.length)
+                if (nextIndex === null) return
+                event.preventDefault()
+                buttonRefs.current[nextIndex]?.focus()
+                void setPreference(appearanceOptions[nextIndex].value)
+              }}
+              ref={(element) => {
+                buttonRefs.current[index] = element
+              }}
               role="radio"
+              tabIndex={index === selectedIndex ? 0 : -1}
               type="button"
             >
               <span
@@ -60,8 +85,15 @@ function ThemePreferenceSection(): React.JSX.Element {
 
 function AppearanceSection({ appearance }: { appearance: Appearance }): React.JSX.Element {
   const { setThemePreferences, theme } = useAppearance()
+  const codeThemeLabelId = React.useId()
+  const buttonRefs = React.useRef<(HTMLButtonElement | null)[]>([])
+  const presets = getThemePresets(appearance)
   const selectedPreset = appearance === 'light' ? theme.themePresetLight : theme.themePresetDark
   const selectedCodeTheme = appearance === 'light' ? theme.codeThemeLight : theme.codeThemeDark
+  const selectedIndex = Math.max(
+    0,
+    presets.findIndex(({ id }) => id === selectedPreset)
+  )
   const update = (
     change: Partial<
       Pick<
@@ -83,6 +115,9 @@ function AppearanceSection({ appearance }: { appearance: Appearance }): React.JS
     const codeTheme = getCodeThemes(appearance).find((id) => id === value) ?? 'auto'
     update(appearance === 'light' ? { codeThemeLight: codeTheme } : { codeThemeDark: codeTheme })
   }
+  const selectPreset = (presetId: (typeof presets)[number]['id']): void => {
+    update(appearance === 'light' ? { themePresetLight: presetId } : { themePresetDark: presetId })
+  }
 
   return (
     <section
@@ -98,11 +133,12 @@ function AppearanceSection({ appearance }: { appearance: Appearance }): React.JS
           </div>
         </div>
         <div className="appearance-settings__code-theme">
-          <span>Code theme</span>
+          <span id={codeThemeLabelId}>Code theme</span>
           <CodeThemeMenu
             appearance={appearance}
-            onValueChange={selectCodeTheme}
             codeThemes={getCodeThemes(appearance)}
+            labelledBy={codeThemeLabelId}
+            onValueChange={selectCodeTheme}
             value={selectedCodeTheme}
           />
         </div>
@@ -112,26 +148,31 @@ function AppearanceSection({ appearance }: { appearance: Appearance }): React.JS
         className="appearance-settings__cards"
         role="radiogroup"
       >
-        {getThemePresets(appearance).map((preset) => {
+        {presets.map((preset, index) => {
           const selected = preset.id === selectedPreset
           return (
             <button
               aria-checked={selected}
               className="appearance-settings__card"
               key={preset.id}
-              onClick={() =>
-                update(
-                  appearance === 'light'
-                    ? { themePresetLight: preset.id }
-                    : { themePresetDark: preset.id }
-                )
-              }
+              onClick={() => selectPreset(preset.id)}
+              onKeyDown={(event) => {
+                const nextIndex = nextRadioIndex(event.key, index, presets.length)
+                if (nextIndex === null) return
+                event.preventDefault()
+                buttonRefs.current[nextIndex]?.focus()
+                selectPreset(presets[nextIndex].id)
+              }}
+              ref={(element) => {
+                buttonRefs.current[index] = element
+              }}
               role="radio"
+              tabIndex={index === selectedIndex ? 0 : -1}
               type="button"
             >
               <span aria-hidden="true" className="appearance-settings__swatches">
-                {preset.swatches.map((color) => (
-                  <i key={color} style={{ backgroundColor: color }} />
+                {preset.swatches.map((color, swatchIndex) => (
+                  <i key={`${preset.id}-${swatchIndex}`} style={{ backgroundColor: color }} />
                 ))}
               </span>
               <span>{preset.label}</span>
@@ -156,11 +197,11 @@ function AppearanceSettings(): React.JSX.Element {
         </div>
       </header>
       <Separator className="bg-border-subtle" />
-      <main className="appearance-settings__content min-h-0 flex-1 overflow-y-auto p-6">
+      <div className="appearance-settings__content min-h-0 flex-1 overflow-y-auto p-6">
         {error && <p role="alert">{error}</p>}
         <ThemePreferenceSection />
         <AppearanceSection appearance={selectedAppearance} />
-      </main>
+      </div>
     </div>
   )
 }

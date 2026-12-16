@@ -77,6 +77,16 @@
   --app-sidebar-toolbar-left: 84px;
 }
 
+@media (max-width: 767px) {
+  .home-workspace .app-sidebar__toolbar {
+    --app-sidebar-toolbar-left: 12px;
+  }
+
+  .home-workspace[data-platform="darwin"] .app-sidebar__toolbar {
+    --app-sidebar-toolbar-left: 84px;
+  }
+}
+
 .home-workspace[data-state="collapsed"] .app-sidebar [data-slot="sidebar-inner"] {
   opacity: 0;
   pointer-events: none;

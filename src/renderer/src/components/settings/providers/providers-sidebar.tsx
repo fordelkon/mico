@@ -43,7 +43,7 @@ function ProvidersSidebar({
   const [query, setQuery] = React.useState('')
   const railRef = React.useRef<HTMLElement>(null)
   const searchInputRef = React.useRef<HTMLInputElement>(null)
-  const { clearHighlight, getItemProps, highlightProps } = useGlidingHighlight<HTMLButtonElement>()
+  const { containerProps, getItemProps, highlightProps } = useGlidingHighlight<HTMLButtonElement>()
   const visibleProviders = sortByEnabledOrder(
     [
       ...providerDescriptors,
@@ -121,18 +121,19 @@ function ProvidersSidebar({
         </div>
         <Separator className="mx-auto mb-3 w-12 bg-border-subtle" />
         <div className="min-h-0 flex-1 overflow-y-auto px-3">
-          <div className="relative flex flex-col gap-2" onMouseLeave={clearHighlight}>
+          <div className="relative flex flex-col gap-2" {...containerProps}>
             <span
               {...highlightProps}
               className={`${highlightProps.className} inset-x-0 rounded-md bg-sidebar-row-hover`}
             />
-            {visibleProviders.map((provider, index) => {
+            {visibleProviders.map((provider) => {
               const isActive = provider.id === activeProviderId
               const isEnabled = enabledProviderIds.includes(provider.id)
+              const highlightItemProps = getItemProps(provider.id)
 
               return (
                 <Button
-                  {...getItemProps(index)}
+                  {...highlightItemProps}
                   aria-current={isActive ? 'page' : undefined}
                   aria-label={provider.label}
                   className="relative z-10 h-10 w-full justify-start px-2 hover:bg-transparent hover:text-sidebar-accent-foreground data-[active=true]:bg-sidebar-row-active data-[active=true]:text-sidebar-accent-foreground data-[active=true]:hover:bg-sidebar-row-active data-[active=true]:after:absolute data-[active=true]:after:-left-1 data-[active=true]:after:h-5 data-[active=true]:after:w-0.5 data-[active=true]:after:rounded-full data-[active=true]:after:bg-primary"
@@ -140,7 +141,7 @@ function ProvidersSidebar({
                   key={provider.id}
                   onClick={() => onSelect(provider.id)}
                   ref={(element) => {
-                    getItemProps(index).ref(element)
+                    highlightItemProps.ref(element)
                     itemRef?.(provider.id)(element)
                   }}
                   variant="ghost"

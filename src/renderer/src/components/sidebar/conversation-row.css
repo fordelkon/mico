@@ -7,6 +7,7 @@
   display: block;
   min-width: 0;
   flex: 1;
+  overflow: hidden;
 }
 
 .conversation-row__title {
@@ -34,7 +35,7 @@
 .conversation-row:hover
   [data-slot="sidebar-menu-button"][data-title-overflowing="true"]
   .conversation-row__title {
-  transition: transform var(--conversation-row-title-duration) linear;
+  transition: transform var(--conversation-row-title-duration) linear 250ms;
   transform: translateX(calc(-1 * var(--conversation-row-title-offset)));
 }
 
@@ -175,10 +176,16 @@
 
 @media (prefers-reduced-motion: reduce) {
   .conversation-row[data-deleting="true"],
+  .conversation-row[data-deleting="true"] [data-slot="sidebar-menu-button"],
   .conversation-row[data-deleting="true"]::after,
   .conversation-row__actions,
+  .conversation-row__status,
   .conversation-row__title {
     transition: none;
     animation: none;
+  }
+
+  .conversation-row[data-deleting="true"] [data-slot="sidebar-menu-button"] {
+    mask-image: none;
   }
 }

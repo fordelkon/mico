@@ -4,6 +4,7 @@ type ComposerToken = {
   start: number
   end: number
   kind: 'command' | 'skill' | 'paste'
+  state?: 'damaged'
 }
 
 /** Exact visible labels identify captured payloads across native undo and redo. */

@@ -4,6 +4,8 @@ import type { MicoUIMessage } from '@renderer/types/chat'
 import { CheckIcon, CircleMinusIcon, Clock3Icon, CopyIcon, CornerDownRightIcon } from 'lucide-react'
 import * as React from 'react'
 
+const EMPTY_RECEIPT_GROUPS: ReadonlyMap<string, SteeringReceipt[]> = new Map()
+
 const states = {
   pending: { label: 'Waiting for the next model step', Icon: Clock3Icon },
   applied: { label: 'Applied to this reply', Icon: CheckIcon },
@@ -15,9 +17,9 @@ const states = {
 function groupReceipts(
   messages: readonly MicoUIMessage[],
   receipts?: readonly SteeringReceipt[]
-): Map<string, SteeringReceipt[]> {
+): ReadonlyMap<string, SteeringReceipt[]> {
+  if (!receipts?.length) return EMPTY_RECEIPT_GROUPS
   const groups = new Map<string, SteeringReceipt[]>()
-  if (!receipts?.length) return groups
   const tails: string[] = []
   const embedded = new Set<string>()
   for (const message of messages) {
@@ -37,7 +39,11 @@ function groupReceipts(
   return groups
 }
 
-function SteeringReceiptRow({ receipt }: { receipt: SteeringReceipt }): React.JSX.Element {
+const SteeringReceiptRow = React.memo(function SteeringReceiptRow({
+  receipt
+}: {
+  receipt: SteeringReceipt
+}): React.JSX.Element {
   const { label, Icon } = states[receipt.status]
   const [copied, setCopied] = React.useState<boolean>()
   const [expanded, setExpanded] = React.useState(false)
@@ -96,6 +102,6 @@ function SteeringReceiptRow({ receipt }: { receipt: SteeringReceipt }): React.JS
       </span>
     </div>
   )
-}
+})
 
 export { groupReceipts, SteeringReceiptRow }

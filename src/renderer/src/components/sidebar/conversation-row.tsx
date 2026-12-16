@@ -31,6 +31,7 @@ import './conversation-row.css'
 const SPINNER_PHASE_LOCK_DELAY_MS = 500
 const SPINNER_ANIMATION_DURATION_MS = 1000
 const TITLE_SCROLL_SPEED_PX_PER_SECOND = 48
+const DELETE_ANIMATION_FALLBACK_MS = 400
 
 type ConversationRowProps = {
   conversation: Conversation
@@ -42,6 +43,7 @@ type ConversationRowProps = {
   selected: boolean
   onDeleteConversation: (conversationId: string) => Promise<void>
   onRenameConversation: (conversationId: string, title: string) => Promise<void>
+  onRequestDelete?: (conversation: Conversation, confirm: () => void) => void
   onSelectConversation: (conversationId: string, options?: { focusComposer?: boolean }) => void
   shortcutNumber?: number
   glidingHighlightItemProps?: GlidingHighlightItemProps<HTMLLIElement>
@@ -92,6 +94,7 @@ function ConversationRowComponent({
   selected,
   onDeleteConversation,
   onRenameConversation,
+  onRequestDelete,
   onSelectConversation,
   shortcutNumber,
   glidingHighlightItemProps
@@ -105,6 +108,7 @@ function ConversationRowComponent({
   const errorId = React.useId()
   const renamePendingRef = React.useRef(false)
   const deletePendingRef = React.useRef(false)
+  const deleteFallbackTimeoutRef = React.useRef<number | null>(null)
   const inputRef = React.useRef<HTMLInputElement>(null)
   const titleViewportRef = React.useRef<HTMLSpanElement>(null)
   const cancelledRef = React.useRef(false)
@@ -184,7 +188,17 @@ function ConversationRowComponent({
     }
   }
 
+  const clearDeleteFallbackTimeout = React.useCallback((): void => {
+    if (deleteFallbackTimeoutRef.current !== null) {
+      window.clearTimeout(deleteFallbackTimeoutRef.current)
+      deleteFallbackTimeoutRef.current = null
+    }
+  }, [])
+
+  React.useEffect(() => () => clearDeleteFallbackTimeout(), [clearDeleteFallbackTimeout])
+
   const deleteConversation = async (): Promise<void> => {
+    clearDeleteFallbackTimeout()
     if (deletePendingRef.current) return
     deletePendingRef.current = true
     try {
@@ -210,6 +224,29 @@ function ConversationRowComponent({
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       // Do not delay deletion behind an animation the user asked to suppress.
       void deleteConversation()
+      return
+    }
+
+    // Complete deletion even if CSS animationend is suppressed (e.g. offscreen or hidden tab).
+    clearDeleteFallbackTimeout()
+    deleteFallbackTimeoutRef.current = window.setTimeout(() => {
+      deleteFallbackTimeoutRef.current = null
+      void deleteConversation()
+    }, DELETE_ANIMATION_FALLBACK_MS)
+  }
+
+  const confirmDeleteRef = React.useRef(confirmDelete)
+  React.useLayoutEffect(() => {
+    confirmDeleteRef.current = confirmDelete
+  })
+
+  const requestDelete = (): void => {
+    if (deleting || deletePendingRef.current || isCompacting) return
+
+    if (onRequestDelete) {
+      onRequestDelete(conversation, () => confirmDeleteRef.current())
+    } else {
+      setDeleteConfirmationOpen(true)
     }
   }
 
@@ -232,14 +269,14 @@ function ConversationRowComponent({
   }
 
   const shortcutLabel =
-    shortcutNumber !== undefined && window.api.windowControls.platform === 'win32' ? 'Alt' : '⌘'
+    shortcutNumber !== undefined && window.api.windowControls.platform !== 'darwin' ? 'Alt' : '⌘'
 
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild disabled={editing || deleting}>
         <SidebarMenuItem
           aria-busy={deleting || savingTitle || undefined}
-          className="conversation-row mx-1.5 my-px"
+          className="conversation-row relative z-10 mx-1.5 my-px"
           data-deleting={deleting || undefined}
           data-responding={isResponding || undefined}
           {...glidingHighlightItemProps}
@@ -279,10 +316,10 @@ function ConversationRowComponent({
             </div>
           ) : (
             <SidebarMenuButton
+              aria-current={selected ? 'page' : undefined}
               aria-label={awaitingApproval ? conversation.title : undefined}
-              aria-pressed={selected}
               title={awaitingApproval ? 'Approval needed' : undefined}
-              className="h-[34px] rounded-lg px-[10px] pr-[34px] text-[13px] font-normal text-text-secondary transition-colors hover:bg-sidebar-row-hover hover:text-text-primary data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary"
+              className="relative z-10 h-[34px] rounded-lg px-[10px] pr-[34px] text-[13px] font-normal text-text-secondary transition-colors hover:bg-transparent hover:text-text-primary data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary"
               data-title-overflowing={titleOverflow > 0 || undefined}
               disabled={deleting}
               isActive={selected}
@@ -322,7 +359,7 @@ function ConversationRowComponent({
                 <DropdownMenuItem
                   disabled={isCompacting}
                   variant="destructive"
-                  onSelect={() => setDeleteConfirmationOpen(true)}
+                  onSelect={requestDelete}
                 >
                   <Trash2Icon aria-hidden="true" />
                   Delete
@@ -340,22 +377,24 @@ function ConversationRowComponent({
               {actionError}
             </p>
           )}
-          <AlertDialog open={deleteConfirmationOpen} onOpenChange={setDeleteConfirmationOpen}>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Delete conversation?</AlertDialogTitle>
-                <AlertDialogDescription>
-                  This permanently deletes &ldquo;{conversation.title}&rdquo; and its messages.
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>Cancel</AlertDialogCancel>
-                <AlertDialogAction variant="destructive" onClick={confirmDelete}>
-                  Delete
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+          {!onRequestDelete ? (
+            <AlertDialog open={deleteConfirmationOpen} onOpenChange={setDeleteConfirmationOpen}>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Delete conversation?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    This permanently deletes &ldquo;{conversation.title}&rdquo; and its messages.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Cancel</AlertDialogCancel>
+                  <AlertDialogAction variant="destructive" onClick={confirmDelete}>
+                    Delete
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          ) : null}
         </SidebarMenuItem>
       </ContextMenuTrigger>
       <ContextMenuContent>
@@ -364,11 +403,7 @@ function ConversationRowComponent({
           Rename
         </ContextMenuItem>
         <ContextMenuSeparator />
-        <ContextMenuItem
-          disabled={isCompacting}
-          variant="destructive"
-          onSelect={() => setDeleteConfirmationOpen(true)}
-        >
+        <ContextMenuItem disabled={isCompacting} variant="destructive" onSelect={requestDelete}>
           <Trash2Icon aria-hidden="true" />
           Delete
         </ContextMenuItem>

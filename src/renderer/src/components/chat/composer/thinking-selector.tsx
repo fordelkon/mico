@@ -39,7 +39,7 @@ const descriptions = {
   auto: 'Let the model choose the right amount of reasoning',
   minimal: 'Fastest responses for straightforward tasks',
   low: 'Quick responses with minimal reasoning',
-  medium: 'Balanced speed and reasoning depth.',
+  medium: 'Balanced speed and reasoning depth',
   high: 'Deep reasoning for complex tasks',
   xhigh: 'Extra reasoning for the hardest tasks',
   max: 'Maximum reasoning for the most demanding tasks'
@@ -54,11 +54,20 @@ function ThinkingSelector({
   const { clearHighlight, getItemProps, highlightProps } = useGlidingHighlight<HTMLElement>()
   const selected = value === 'default' ? 'auto' : value
   const [menuOpen, setMenuOpen] = React.useState(false)
+  const [tooltipOpen, setTooltipOpen] = React.useState(false)
+
+  const handleMenuOpenChange = React.useCallback((next: boolean): void => {
+    setMenuOpen(next)
+    if (next) setTooltipOpen(false)
+  }, [])
 
   return (
-    <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+    <DropdownMenu open={menuOpen} onOpenChange={handleMenuOpenChange}>
       <TooltipProvider delayDuration={500}>
-        <Tooltip open={menuOpen ? false : undefined}>
+        <Tooltip
+          open={tooltipOpen && !menuOpen}
+          onOpenChange={(next) => setTooltipOpen(!menuOpen && next)}
+        >
           <DropdownMenuTrigger asChild>
             <TooltipTrigger asChild>
               <Button
@@ -81,7 +90,7 @@ function ThinkingSelector({
               </Button>
             </TooltipTrigger>
           </DropdownMenuTrigger>
-          {!menuOpen && (
+          {menuOpen ? null : (
             <TooltipContent side="bottom">Thinking effort: {labels[selected]}</TooltipContent>
           )}
         </Tooltip>
@@ -104,7 +113,7 @@ function ThinkingSelector({
             className={`${highlightProps.className} inset-x-1 rounded-md bg-accent`}
           />
           <DropdownMenuRadioGroup
-            value={value}
+            value={selected}
             onValueChange={(selection) => {
               if (!disabled)
                 // SAFETY: The radio group only offers canonical thinking-effort values.

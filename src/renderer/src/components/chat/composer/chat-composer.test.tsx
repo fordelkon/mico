@@ -2062,4 +2062,86 @@ describe('ChatComposer', () => {
 
     expect(onSend).toHaveBeenCalledWith({ text: longText, documents: [] })
   })
+
+  it('user triggers an attachment error when files exceed the limit, then the alert stays outside the footer', async () => {
+    const user = userEvent.setup()
+    vi.mocked(window.api.attachments.pickCodeDocuments).mockResolvedValue([
+      { type: 'document', name: 'huge.txt', text: 'a'.repeat(1_048_577) }
+    ])
+    const { container } = renderWithLibrary(<ChatComposer {...props} />)
+
+    await user.click(screen.getByRole('button', { name: 'Add attachment' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Attach files' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/1 MiB/)
+    const footer = container.querySelector('.chat-composer-footer')
+    expect(footer).not.toBeNull()
+    expect(footer?.contains(alert)).toBe(false)
+  })
+
+  it('user damages a paste token when drafting, then the mirror marks it as damaged', async () => {
+    const user = userEvent.setup()
+    const { container } = renderWithLibrary(<ChatComposer {...props} />)
+    const textarea = screen.getByRole<HTMLTextAreaElement>('textbox')
+    textarea.focus()
+    await user.paste('a'.repeat(1_000))
+    textarea.setSelectionRange(4, 4)
+    await user.keyboard('x')
+
+    const damagedSpan = container.querySelector(
+      '[data-token-kind="paste"][data-token-state="damaged"]'
+    )
+    expect(damagedSpan).not.toBeNull()
+    expect(damagedSpan).toHaveClass('text-destructive', 'underline', 'decoration-wavy')
+  })
+
+  it('user types leading whitespace before /comp when drafting, then completion opens and inserts /compact', async () => {
+    const user = userEvent.setup()
+    renderWithLibrary(<ChatComposer {...props} onCompact={() => undefined} />)
+    const textarea = screen.getByRole<HTMLTextAreaElement>('textbox')
+
+    await user.type(textarea, '  /comp')
+    expect(await screen.findByRole('option', { name: /Compact context/ })).toBeVisible()
+    expect(screen.getByText('Tab')).toBeVisible()
+
+    await user.keyboard('{Tab}')
+    expect(textarea).toHaveValue('  /compact ')
+  })
+
+  it('user opens thinking effort when value is default, then the On option is checked without stray periods', async () => {
+    const user = userEvent.setup()
+    renderWithLibrary(
+      <ChatComposer
+        {...props}
+        thinkingEffort="default"
+        reasoningCapabilities={{
+          selectableEfforts: ['auto', 'medium'],
+          defaultEffort: 'auto'
+        }}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Thinking effort: On' }))
+
+    expect(screen.getByRole('menuitemradio', { name: /^On/ })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    )
+    expect(screen.getByText('Balanced speed and reasoning depth')).toBeVisible()
+  })
+
+  it('user clicks Add workspace when choosing a folder, then the workspace popover closes', async () => {
+    const user = userEvent.setup()
+    const onAddProject = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+    renderWorkspaceComposer({ onAddProject })
+
+    await user.click(screen.getByRole('button', { name: 'Choose workspace' }))
+    expect(screen.getByRole('textbox', { name: 'Search workspaces' })).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Add workspace' }))
+
+    expect(onAddProject).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('textbox', { name: 'Search workspaces' })).toBeNull()
+  })
 })

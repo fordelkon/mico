@@ -1,19 +1,4 @@
-import {
-  Button,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-  IconSwap,
-  IconTooltipButton,
-  Kbd,
-  Popover,
-  PopoverAnchor,
-  PopoverContent,
-  Spinner,
-  Textarea
-} from '@mico/ui'
+import { Button, Textarea } from '@mico/ui'
 import {
   MAX_STEERING_LENGTH,
   type PermissionMode,
@@ -24,20 +9,15 @@ import {
 } from '@mico/coding-agent/contracts'
 
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-import {
-  ArrowUpIcon,
-  ListPlusIcon,
-  ShieldCheckIcon,
-  ShieldIcon,
-  SignpostIcon,
-  SquareIcon
-} from 'lucide-react'
 import * as React from 'react'
 import { ChatModelSelector } from './chat-model-selector'
+import { ComposerActionGroup } from './composer-action-group'
 import { ComposerAttachmentList, ComposerAttachments } from './composer-attachments'
 import { readCompactCommand } from './composer-commands'
+import { ComposerCompletionPopover } from './composer-completion-popover'
 import { deleteTextareaRange, insertTextareaText } from './composer-edit-commands'
 import { arrowTokenJump, backspaceDeletion, wordBackspaceDeletion } from './composer-editing'
+import { ComposerPermissionSelector } from './composer-permission-selector'
 import { ComposerTokenHighlight } from './composer-token-highlight'
 import { projectComposerDraft } from './draft/composer-draft-model'
 import { composerDraftKey, useChatComposerDraft } from './draft/composer-drafts'
@@ -156,10 +136,10 @@ function ChatComposer({
     offerCompactCommand: onCompact !== undefined,
     caret
   })
-  // Commands list before skills; the first skill entry starts the skills group.
-  const firstSkillIndex = skills.matches.findIndex((item) => item.kind === 'skill')
-  const commandCount = firstSkillIndex === -1 ? skills.matches.length : firstSkillIndex
-  const projection = projectComposerDraft(draft, skills.knownSkillNames)
+  const projection = React.useMemo(
+    () => projectComposerDraft(draft, skills.knownSkillNames),
+    [draft, skills.knownSkillNames]
+  )
   const canSubmitDraft = projection.isCompactCommand || (hasSelectedModel && projection.hasContent)
   const showFollowUps =
     mode === 'stop' &&
@@ -168,12 +148,18 @@ function ChatComposer({
     projection.hasContent
   const skillMenuId = React.useId()
   const capabilityHintId = React.useId()
-  const activeSkillRef = React.useRef<HTMLButtonElement>(null)
-  React.useEffect(() => {
-    if (skills.isOpen) activeSkillRef.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [skills.isOpen, skills.selectedIndex, draft.text])
   const [isFocused, setIsFocused] = React.useState(false)
-  const [permissionMenuOpen, setPermissionMenuOpen] = React.useState(false)
+  const [attachmentError, setAttachmentError] = React.useState<{
+    key: string
+    message: string
+  } | null>(null)
+  const visibleAttachmentError = attachmentError?.key === draftKey ? attachmentError.message : null
+  const handleAttachmentError = React.useCallback(
+    (message: string | null): void => {
+      setAttachmentError(message ? { key: draftKey, message } : null)
+    },
+    [draftKey]
+  )
   const surfaceRef = React.useRef<HTMLDivElement>(null)
   const skillsMenuRef = React.useRef<HTMLDivElement>(null)
   const textareaRef = React.useRef<HTMLTextAreaElement>(null)
@@ -288,6 +274,7 @@ function ChatComposer({
     const deliver = intent === 'queue' ? onQueue : onSteer
     if (!showFollowUps || !deliver || isComposing) return
     followUpFocus.current = draftKey
+    const acknowledge = draftActions.captureAcknowledge()
     void draftActions.submit({
       canSend: true,
       hasSelectedModel: true,
@@ -301,7 +288,7 @@ function ChatComposer({
           throw new Error(
             `Shorten the correction to ${MAX_STEERING_LENGTH.toLocaleString()} characters or queue it as a follow-up.`
           )
-        return deliver(text, draftActions.acknowledge)
+        return deliver(text, acknowledge)
       }
     })
   }
@@ -313,7 +300,7 @@ function ChatComposer({
     // input event flow and native undo/redo identical to typing.
     const completion = skills.applyCompletion(item)
     textarea.focus()
-    textarea.setSelectionRange(0, completion.replacedEnd)
+    textarea.setSelectionRange(completion.replacedStart, completion.replacedEnd)
     insertTextareaText(completion.text)
     textarea.setSelectionRange(completion.caret, completion.caret)
   }
@@ -501,166 +488,26 @@ function ChatComposer({
               textareaRef.current?.focus()
           }}
         >
-          <Popover
+          <ComposerCompletionPopover
             open={showCompletions}
-            onOpenChange={(open) => {
-              if (!open) skills.dismiss()
-            }}
-          >
-            <PopoverAnchor virtualRef={surfaceRef} />
-            {showCompletions ? (
-              <PopoverContent
-                ref={skillsMenuRef}
-                role="region"
-                aria-label="Commands and skills"
-                align="start"
-                side={canAddProject ? 'bottom' : 'top'}
-                sideOffset={6}
-                collisionPadding={12}
-                onOpenAutoFocus={(event) => event.preventDefault()}
-                onCloseAutoFocus={(event) => event.preventDefault()}
-                onEscapeKeyDown={(event) => {
-                  // The textarea owns Escape while composing or navigating suggestions.
-                  if (document.activeElement === textareaRef.current || event.isComposing)
-                    event.preventDefault()
-                  else textareaRef.current?.focus()
-                }}
-                onInteractOutside={(event) => {
-                  if (event.target === textareaRef.current) event.preventDefault()
-                }}
-                className="max-h-[min(19rem,var(--radix-popover-content-available-height))] w-(--radix-popover-trigger-width) gap-0 overflow-hidden rounded-xl p-0 motion-reduce:animate-none"
-              >
-                <div className="min-h-0 overflow-y-auto overscroll-contain p-1.5">
-                  {skills.status === 'loading' ? (
-                    <p role="status" className="px-2 py-2 text-sm text-muted-foreground">
-                      Loading skills…
-                    </p>
-                  ) : null}
-                  {skills.error ? (
-                    <div className="px-2 py-2 text-sm">
-                      <p role="alert">{skills.error}</p>
-                      <button
-                        type="button"
-                        className="mt-2 rounded-md px-2 py-1 text-primary hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
-                        onClick={skills.retry}
-                      >
-                        Retry skills
-                      </button>
-                    </div>
-                  ) : null}
-                  <div id={skillMenuId} role="listbox" aria-label="Commands and skills">
-                    {commandCount > 0 && (
-                      <p className="px-2 py-1 text-xs font-medium text-muted-foreground">
-                        Commands
-                      </p>
-                    )}
-                    {skills.matches.map((item, index) => (
-                      <React.Fragment key={item.id}>
-                        {index === commandCount && (
-                          <p className="px-2 py-1 text-xs font-medium text-muted-foreground">
-                            Skills
-                          </p>
-                        )}
-                        <button
-                          ref={index === skills.selectedIndex ? activeSkillRef : undefined}
-                          id={`${skillMenuId}-${index}`}
-                          type="button"
-                          role="option"
-                          aria-selected={index === skills.selectedIndex}
-                          tabIndex={-1}
-                          className="flex min-w-0 w-full flex-col gap-1 rounded-lg px-2 py-2 text-left aria-selected:bg-accent aria-selected:text-accent-foreground"
-                          onMouseEnter={() => skills.selectIndex(index)}
-                          onMouseDown={(event) => event.preventDefault()}
-                          onClick={() => selectCompletion(item)}
-                        >
-                          {item.kind === 'command' ? (
-                            <span className="flex w-full min-w-0 items-baseline gap-2">
-                              <span className="font-mono text-xs text-muted-foreground">
-                                /{item.name}
-                              </span>
-                              <span className="truncate text-sm font-medium">{item.label}</span>
-                            </span>
-                          ) : (
-                            <span className="w-full truncate text-sm font-medium">{item.name}</span>
-                          )}
-                          <span
-                            className="w-full truncate text-xs text-muted-foreground"
-                            title={item.description}
-                          >
-                            {item.kind === 'command'
-                              ? item.description
-                              : item.description.replace(/\s+/g, ' ').trim()}
-                          </span>
-                        </button>
-                      </React.Fragment>
-                    ))}
-                  </div>
-                  {skills.status === 'ready' && !skills.matches.length ? (
-                    skills.queryMode === 'dollar' ? (
-                      <>
-                        <p className="px-2 py-1 text-xs font-medium text-muted-foreground">
-                          Skills
-                        </p>
-                        <p className="px-2 py-2 text-sm text-muted-foreground">
-                          {projectId ? 'No matching skills.' : 'Choose a workspace to use skills.'}
-                        </p>
-                      </>
-                    ) : (
-                      <p className="px-2 py-2 text-sm text-muted-foreground">
-                        No matching commands.
-                      </p>
-                    )
-                  ) : null}
-                  {skills.diagnostics.length ? (
-                    <div className="mt-1 border-t border-border px-2 pt-2 text-xs text-muted-foreground">
-                      <details>
-                        <summary className="cursor-pointer rounded-sm py-1 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
-                          {skills.diagnostics.length} skill discovery{' '}
-                          {skills.diagnostics.length === 1 ? 'warning' : 'warnings'}
-                        </summary>
-                        <ul
-                          aria-label="Skill discovery warnings"
-                          className="mt-2 max-h-32 space-y-3 overflow-y-auto overscroll-contain break-words pr-2 [overflow-wrap:anywhere]"
-                        >
-                          {skills.diagnostics.map(({ path, message, source }, index) => (
-                            <li key={`${source}:${path}:${index}`}>
-                              <p className="font-medium text-popover-foreground">{path}</p>
-                              <p>{message}</p>
-                            </li>
-                          ))}
-                        </ul>
-                      </details>
-                      <button
-                        type="button"
-                        className="mt-1 rounded-md px-2 py-1 text-primary hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
-                        onClick={skills.retry}
-                      >
-                        Retry skills
-                      </button>
-                    </div>
-                  ) : null}
-                </div>
-                <div
-                  aria-hidden="true"
-                  className="flex shrink-0 flex-wrap gap-x-4 gap-y-1 border-t border-border-subtle px-3 py-1.5 text-xs text-text-secondary"
-                >
-                  {skills.matches.length > 0 && (
-                    <>
-                      <span>
-                        <Kbd>↑</Kbd> <Kbd>↓</Kbd> Navigate
-                      </span>
-                      <span>
-                        <Kbd>↵</Kbd> Select
-                      </span>
-                    </>
-                  )}
-                  <span>
-                    <Kbd>esc</Kbd> Close
-                  </span>
-                </div>
-              </PopoverContent>
-            ) : null}
-          </Popover>
+            anchorRef={surfaceRef}
+            menuRef={skillsMenuRef}
+            textareaRef={textareaRef}
+            menuId={skillMenuId}
+            side={canAddProject ? 'bottom' : 'top'}
+            projectId={projectId}
+            draftText={draft.text}
+            status={skills.status}
+            queryMode={skills.queryMode}
+            error={skills.error}
+            diagnostics={skills.diagnostics}
+            matches={skills.matches}
+            selectedIndex={skills.selectedIndex}
+            onDismiss={skills.dismiss}
+            onRetry={skills.retry}
+            onSelectIndex={skills.selectIndex}
+            onSelectItem={selectCompletion}
+          />
           <ComposerAttachmentList
             disabled={configurationDisabled}
             documents={draft.documents}
@@ -697,13 +544,13 @@ function ChatComposer({
               <span
                 aria-hidden="true"
                 id={capabilityHintId}
-                className="chat-composer__hint pointer-events-none absolute left-0 top-0 z-0 select-none px-2 py-2 text-[15px] leading-6 text-muted-foreground/80"
+                className="chat-composer__hint pointer-events-none absolute left-0 top-0 z-0 select-none px-2 py-2 text-[15px] md:text-[15px] leading-6 text-muted-foreground/80"
               >
                 {capabilityHint}
               </span>
             ) : null}
             <Textarea
-              className="chat-composer__input relative min-h-10 max-h-[min(30vh,20rem)] resize-none border-0 px-2 py-2 text-[15px] leading-6 shadow-none focus-visible:border-transparent focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent"
+              className="chat-composer__input field-sizing-fixed relative min-h-10 max-h-[min(30vh,20rem)] resize-none border-0 px-2 py-2 text-[15px] md:text-[15px] leading-6 shadow-none focus-visible:border-transparent focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent"
               ref={attachTextarea}
               aria-label="Message"
               // The visual hint is aria-hidden, so screen readers reach the
@@ -762,6 +609,11 @@ function ChatComposer({
               value={draft.text}
             />
           </div>
+          {visibleAttachmentError ? (
+            <p className="px-2 text-xs text-destructive" role="alert">
+              {visibleAttachmentError}
+            </p>
+          ) : null}
           {selectionError ? (
             <p className="px-2 text-xs text-destructive" role="alert">
               {selectionError}
@@ -782,6 +634,7 @@ function ChatComposer({
               disabled={configurationDisabled}
               documents={draft.documents}
               onDocumentsChange={draftActions.setDocuments}
+              onErrorChange={handleAttachmentError}
             />
             <div className="chat-composer-footer__generation flex min-w-0 items-center gap-1.5">
               <ChatModelSelector
@@ -800,120 +653,25 @@ function ChatComposer({
               ) : null}
             </div>
             {onPermissionModeChange && projectPath && (
-              <DropdownMenu open={permissionMenuOpen} onOpenChange={setPermissionMenuOpen}>
-                <DropdownMenuTrigger asChild>
-                  <IconTooltipButton
-                    className="size-7 shrink-0"
-                    disabled={configurationDisabled}
-                    icon={
-                      permissionMode === 'acceptEdits' ? (
-                        <ShieldCheckIcon aria-hidden="true" />
-                      ) : (
-                        <ShieldIcon aria-hidden="true" />
-                      )
-                    }
-                    label={`Tool permissions: ${
-                      permissionMode === 'acceptEdits' ? 'Accept edits' : 'Manual'
-                    }`}
-                    // The menu opens above the trigger, so the tooltip reads
-                    // below it and stays hidden while the menu is open.
-                    tooltip={`Permissions: ${
-                      permissionMode === 'acceptEdits' ? 'Accept edits' : 'Manual'
-                    }`}
-                    tooltipDisabled={permissionMenuOpen}
-                    tooltipSide="bottom"
-                    tooltipAlign="start"
-                    size="icon-sm"
-                    type="button"
-                  />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" side="top" sideOffset={8} className="min-w-40">
-                  <DropdownMenuRadioGroup
-                    value={permissionMode}
-                    onValueChange={(value) => {
-                      if (
-                        !configurationDisabled &&
-                        (value === 'default' || value === 'acceptEdits')
-                      )
-                        onPermissionModeChange(value)
-                    }}
-                  >
-                    <DropdownMenuRadioItem disabled={configurationDisabled} value="default">
-                      Manual
-                    </DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem disabled={configurationDisabled} value="acceptEdits">
-                      Accept edits
-                    </DropdownMenuRadioItem>
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <ComposerPermissionSelector
+                disabled={configurationDisabled}
+                mode={permissionMode}
+                onChange={onPermissionModeChange}
+              />
             )}
-            {showFollowUps && (
-              <div className="ml-auto flex shrink-0 items-center gap-0.5">
-                {onQueue && (
-                  <IconTooltipButton
-                    type="button"
-                    className="chat-composer-footer__follow-up gap-1.5 text-xs"
-                    label="Queue message"
-                    aria-keyshortcuts="Control+Enter Meta+Enter"
-                    tooltip={`Send after a successful reply (${window.api.windowControls.platform === 'darwin' ? '⌘' : 'Ctrl'} + Enter)`}
-                    icon={
-                      <>
-                        <ListPlusIcon aria-hidden="true" />
-                        <span>Queue</span>
-                      </>
-                    }
-                    disabled={draft.isSending || isComposing}
-                    onClick={() => submitFollowUp('queue')}
-                  />
-                )}
-                {onSteer && (
-                  <IconTooltipButton
-                    type="button"
-                    className="chat-composer-footer__follow-up gap-1.5 text-xs"
-                    label="Steer current reply"
-                    tooltip="Guide the next model step. Running tools and pending approvals continue unchanged."
-                    icon={
-                      <>
-                        <SignpostIcon aria-hidden="true" />
-                        <span>Steer</span>
-                      </>
-                    }
-                    disabled={draft.isSending || isComposing}
-                    onClick={() => submitFollowUp('steer')}
-                  />
-                )}
-              </div>
-            )}
-            <IconTooltipButton
-              className={showFollowUps ? 'size-9 shrink-0' : 'ml-auto size-9 shrink-0'}
-              disabled={
-                mode === 'disabled' || (mode === 'send' && (draft.isSending || !canSubmitDraft))
-              }
-              icon={
-                draft.isSending && mode !== 'stop' ? (
-                  <Spinner aria-hidden="true" />
-                ) : (
-                  <IconSwap
-                    from={<ArrowUpIcon aria-hidden="true" />}
-                    state={mode === 'stop' ? 'to' : 'from'}
-                    to={<SquareIcon aria-hidden="true" />}
-                  />
-                )
-              }
-              label={
-                draft.isSending && mode !== 'stop'
-                  ? 'Sending message'
-                  : mode === 'stop'
-                    ? 'Stop response'
-                    : hasSelectedModel || projection.isCompactCommand
-                      ? 'Send message'
-                      : 'Select an enabled model to send messages'
-              }
-              type={mode === 'stop' ? 'button' : 'submit'}
-              variant={mode === 'stop' ? 'secondary' : 'default'}
-              size="icon-lg"
-              onClick={mode === 'stop' ? onStop : undefined}
+            <ComposerActionGroup
+              mode={mode}
+              isSending={draft.isSending}
+              isComposing={isComposing}
+              canSubmitDraft={canSubmitDraft}
+              hasSelectedModel={hasSelectedModel}
+              isCompactCommand={projection.isCompactCommand}
+              showFollowUps={showFollowUps}
+              canQueue={Boolean(onQueue)}
+              canSteer={Boolean(onSteer)}
+              onQueue={() => submitFollowUp('queue')}
+              onSteer={() => submitFollowUp('steer')}
+              onStop={onStop}
             />
           </div>
           {draft.isSending ? (

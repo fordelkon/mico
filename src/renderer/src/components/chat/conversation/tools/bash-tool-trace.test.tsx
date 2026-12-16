@@ -1,7 +1,12 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { BashToolTrace } from './bash-tool-trace'
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 describe('Terminal output following', () => {
   it('user expands terminal output when it contains formatting controls, then sees clean text', () => {
@@ -56,5 +61,26 @@ describe('Terminal output following', () => {
     height = 700
     rerender(<BashToolTrace output="Final output" isTruncated={false} />)
     expect(viewport.scrollTop).toBe(600)
+  })
+
+  it('user copies a command and inspects stderr when reviewing a shell trace, then the command copies and stderr stays distinct', async () => {
+    const user = userEvent.setup()
+    // SAFETY: jsdom exposes no real clipboard; the spy is the seam for asserting what the user copies.
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    render(
+      <BashToolTrace
+        command="pnpm test"
+        output="ok"
+        stderr="deprecation warning"
+        isTruncated={false}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Copy command' }))
+    expect(writeText).toHaveBeenCalledWith('pnpm test')
+    expect(screen.getByRole('button', { name: 'Copied command' })).toBeVisible()
+    expect(document.querySelector('[data-stream="stderr"]')).toHaveTextContent(
+      'deprecation warning'
+    )
   })
 })

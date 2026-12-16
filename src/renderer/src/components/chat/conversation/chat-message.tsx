@@ -1,3 +1,4 @@
+import type { SteeringReceipt, ToolPermissionData } from '@mico/coding-agent/contracts'
 import {
   Attachment,
   AttachmentContent,
@@ -14,8 +15,6 @@ import {
   MessageFooter
 } from '@mico/ui'
 import type { MicoUIMessage } from '@renderer/types/chat'
-import type { SteeringReceipt } from '@mico/coding-agent/contracts'
-import { SteeringReceiptRow } from './steering-receipts'
 import { CheckIcon, CopyIcon, FileTextIcon } from 'lucide-react'
 import * as React from 'react'
 
@@ -26,6 +25,7 @@ import {
   AgentLoadingIndicator,
   type ToolActivityPart
 } from './agent-activity'
+import { SteeringReceiptRow } from './steering-receipts'
 
 type ChatMessageProps = {
   message: MicoUIMessage
@@ -46,7 +46,42 @@ type ActivitySourcePart = Extract<
   { type: 'reasoning' } | { type: 'dynamic-tool' }
 >
 type AssistantSourcePart = MicoUIMessage['parts'][number]
+type DocumentPartData = Extract<AssistantSourcePart, { type: 'data-document' }>['data']
 type ToolOutputDeltaPart = Extract<AssistantSourcePart, { type: 'data-tool-output-delta' }>
+
+type AssistantPartsCache = {
+  blocks: AssistantBlock[]
+  parts: ReadonlyArray<AssistantSourcePart> | null
+}
+
+type CachedDocumentSize = {
+  size: string
+  text: string
+}
+
+type DocumentAttachment = {
+  name: string
+  size: string
+}
+
+const EMPTY_ASSISTANT_BLOCKS: AssistantBlock[] = []
+const documentSizeCache = new WeakMap<DocumentPartData, CachedDocumentSize>()
+
+function createAssistantPartsCache(): AssistantPartsCache {
+  return { blocks: EMPTY_ASSISTANT_BLOCKS, parts: null }
+}
+
+function formatDocumentAttachment(data: DocumentPartData): DocumentAttachment {
+  const cached = documentSizeCache.get(data)
+  if (cached && cached.text === data.text) {
+    return { name: data.name, size: cached.size }
+  }
+
+  const bytes = textEncoder.encode(data.text).byteLength
+  const size = `${bytes.toLocaleString('en-US')} ${bytes === 1 ? 'byte' : 'bytes'}`
+  documentSizeCache.set(data, { size, text: data.text })
+  return { name: data.name, size }
+}
 
 function isActivityPart(part: AssistantSourcePart): part is ActivitySourcePart {
   return part.type === 'reasoning' || part.type === 'dynamic-tool'
@@ -56,25 +91,144 @@ function isToolOutputDeltaPart(part: AssistantSourcePart): part is ToolOutputDel
   return part.type === 'data-tool-output-delta'
 }
 
-function groupAssistantParts(parts: ReadonlyArray<AssistantSourcePart>): AssistantBlock[] {
-  const toolsById = new Map<string, ToolActivityPart>()
-  return parts.reduce<AssistantBlock[]>((blocks, part) => {
+function isSameLiveOutput(
+  previous: ToolActivityPart['liveOutput'],
+  next: ToolActivityPart['liveOutput']
+): boolean {
+  if (previous === next) return true
+  if (!previous || !next) return false
+  return (
+    previous.preview === next.preview &&
+    previous.stdout === next.stdout &&
+    previous.stderr === next.stderr &&
+    previous.lastStream === next.lastStream
+  )
+}
+
+function isSamePermission(
+  previous: ToolPermissionData | undefined,
+  next: ToolPermissionData | undefined
+): boolean {
+  if (previous === next) return true
+  if (!previous || !next) return false
+  return (
+    previous.approvalId === next.approvalId &&
+    previous.state === next.state &&
+    previous.reason === next.reason
+  )
+}
+
+function areActivityPartsEqual(previous: AgentActivityPart, next: AgentActivityPart): boolean {
+  if (previous === next) return true
+  if (previous.type !== next.type) return false
+  if (previous.type === 'reasoning' && next.type === 'reasoning') {
+    return previous.text === next.text && previous.state === next.state
+  }
+  if (previous.type === 'dynamic-tool' && next.type === 'dynamic-tool') {
+    return (
+      previous.toolCallId === next.toolCallId &&
+      previous.toolName === next.toolName &&
+      previous.state === next.state &&
+      previous.input === next.input &&
+      ('output' in previous ? previous.output : undefined) ===
+        ('output' in next ? next.output : undefined) &&
+      ('errorText' in previous ? previous.errorText : undefined) ===
+        ('errorText' in next ? next.errorText : undefined) &&
+      isSamePermission(previous.permission, next.permission) &&
+      isSameLiveOutput(previous.liveOutput, next.liveOutput)
+    )
+  }
+  return false
+}
+
+function reconcileActivityBlock(
+  previous: Extract<AssistantBlock, { type: 'activity' }>,
+  next: Extract<AssistantBlock, { type: 'activity' }>
+): Extract<AssistantBlock, { type: 'activity' }> {
+  let previousToolsById: Map<string, ToolActivityPart> | null = null
+  const getPreviousTool = (toolCallId: string): ToolActivityPart | undefined => {
+    if (!previousToolsById) {
+      previousToolsById = new Map()
+      for (const part of previous.parts) {
+        if (part.type === 'dynamic-tool') previousToolsById.set(part.toolCallId, part)
+      }
+    }
+    return previousToolsById.get(toolCallId)
+  }
+
+  let allReused = previous.parts.length === next.parts.length
+  const reconciledParts: AgentActivityPart[] = next.parts.map((nextPart, index) => {
+    const candidateAtIndex = previous.parts[index]
+    if (candidateAtIndex && areActivityPartsEqual(candidateAtIndex, nextPart)) {
+      return candidateAtIndex
+    }
+    if (nextPart.type === 'dynamic-tool') {
+      const candidateById = getPreviousTool(nextPart.toolCallId)
+      if (candidateById && areActivityPartsEqual(candidateById, nextPart)) {
+        allReused = false
+        return candidateById
+      }
+    }
+    allReused = false
+    return nextPart
+  })
+
+  return allReused ? previous : { parts: reconciledParts, type: 'activity' }
+}
+
+function groupAssistantParts(
+  parts: ReadonlyArray<AssistantSourcePart>,
+  cache?: AssistantPartsCache
+): AssistantBlock[] {
+  if (cache && cache.parts === parts) return cache.blocks
+
+  const toolsById = new Map<
+    string,
+    { block: Extract<AssistantBlock, { type: 'activity' }>; index: number }
+  >()
+  const clonedToolIds = new Set<string>()
+
+  const getMutableTool = (toolCallId: string): ToolActivityPart | undefined => {
+    const entry = toolsById.get(toolCallId)
+    if (!entry) return undefined
+    const existing = entry.block.parts[entry.index]
+    if (existing.type !== 'dynamic-tool') return undefined
+    if (clonedToolIds.has(toolCallId)) return existing
+
+    // Accumulated output belongs to this render, never to the provider's message object.
+    const cloned: ToolActivityPart = { ...existing }
+    entry.block.parts[entry.index] = cloned
+    clonedToolIds.add(toolCallId)
+    return cloned
+  }
+
+  const rawBlocks: AssistantBlock[] = []
+  for (const part of parts) {
     if (isActivityPart(part)) {
-      const previous = blocks.at(-1)
+      const previous = rawBlocks.at(-1)
       // Consecutive tool/reasoning events share one model step. Any text part is
       // body copy — interim or final — and closes the step before it.
-      // Accumulated output belongs to this render, never to the provider's message object.
-      const activityPart = { ...part }
-      if (activityPart.type === 'dynamic-tool') toolsById.set(activityPart.toolCallId, activityPart)
-      if (previous?.type === 'activity') previous.parts.push(activityPart)
-      else blocks.push({ parts: [activityPart], type: 'activity' })
+      let activityBlock: Extract<AssistantBlock, { type: 'activity' }>
+      if (previous?.type === 'activity') {
+        activityBlock = previous
+        activityBlock.parts.push(part)
+      } else {
+        activityBlock = { parts: [part], type: 'activity' }
+        rawBlocks.push(activityBlock)
+      }
+      if (part.type === 'dynamic-tool') {
+        toolsById.set(part.toolCallId, {
+          block: activityBlock,
+          index: activityBlock.parts.length - 1
+        })
+      }
     } else if (part.type === 'data-steering') {
-      blocks.push({ type: 'steering', receipt: part.data })
+      rawBlocks.push({ type: 'steering', receipt: part.data })
     } else if (part.type === 'data-tool-permission') {
-      const target = toolsById.get(part.data.toolCallId)
+      const target = getMutableTool(part.data.toolCallId)
       if (target) target.permission = part.data
     } else if (isToolOutputDeltaPart(part)) {
-      const target = toolsById.get(part.data.toolCallId)
+      const target = getMutableTool(part.data.toolCallId)
       if (target) {
         const liveOutput = target.liveOutput ?? {
           preview: '',
@@ -88,14 +242,40 @@ function groupAssistantParts(parts: ReadonlyArray<AssistantSourcePart>): Assista
     } else if (part.type === 'text') {
       // An empty text part (a block the model started but never filled) must not
       // close the current agent run or render as an invisible body block.
-      if (!part.text) return blocks
-      const previous = blocks.at(-1)
+      if (!part.text) continue
+      const previous = rawBlocks.at(-1)
 
       if (previous?.type === 'text') previous.text += part.text
-      else blocks.push({ text: part.text, type: 'text' })
+      else rawBlocks.push({ text: part.text, type: 'text' })
     }
-    return blocks
-  }, [])
+  }
+
+  if (!cache) return rawBlocks
+
+  const previousBlocks = cache.blocks
+  let allBlocksReused = previousBlocks.length === rawBlocks.length
+  const reconciledBlocks = rawBlocks.map((block, index) => {
+    const previous = previousBlocks[index]
+    if (previous && previous.type === block.type) {
+      if (previous.type === 'steering' && block.type === 'steering') {
+        if (previous.receipt === block.receipt) return previous
+      } else if (previous.type === 'text' && block.type === 'text') {
+        if (previous.text === block.text) return previous
+      } else if (previous.type === 'activity' && block.type === 'activity') {
+        const reconciled = reconcileActivityBlock(previous, block)
+        if (reconciled === previous) return previous
+        allBlocksReused = false
+        return reconciled
+      }
+    }
+    allBlocksReused = false
+    return block
+  })
+
+  const finalBlocks = allBlocksReused ? previousBlocks : reconciledBlocks
+  cache.parts = parts
+  cache.blocks = finalBlocks
+  return finalBlocks
 }
 
 function ChatMessageComponent({
@@ -105,32 +285,39 @@ function ChatMessageComponent({
   showActions = false
 }: ChatMessageProps): React.JSX.Element {
   const [copyState, setCopyState] = React.useState<'idle' | 'copied'>('idle')
+  const [partsCache] = React.useState(createAssistantPartsCache)
   const isUser = message.role === 'user'
-  const assistantBlocks = isUser ? [] : groupAssistantParts(message.parts)
+  const assistantBlocks = React.useMemo(
+    () => (isUser ? EMPTY_ASSISTANT_BLOCKS : groupAssistantParts(message.parts, partsCache)),
+    [isUser, message.parts, partsCache]
+  )
   const tail = assistantBlocks.at(-1)
-  const text = isUser
-    ? message.parts
-        .filter((part) => part.type === 'text')
-        .map((part) => part.text)
-        .join('')
-    : tail?.type === 'text'
-      ? tail.text
-      : ''
-  const documents = message.parts
-    .filter((part) => part.type === 'data-document')
-    .map(({ data }) => {
-      const bytes = textEncoder.encode(data.text).byteLength
-      return {
-        name: data.name,
-        size: `${bytes.toLocaleString('en-US')} ${bytes === 1 ? 'byte' : 'bytes'}`
-      }
-    })
-  const copyText = [
-    text,
-    documents.map(({ name, size }) => `Attached document: ${name} (${size})`).join('\n')
-  ]
-    .filter(Boolean)
-    .join('\n\n')
+  const text = React.useMemo(
+    () =>
+      isUser
+        ? message.parts
+            .filter((part) => part.type === 'text')
+            .map((part) => part.text)
+            .join('')
+        : tail?.type === 'text'
+          ? tail.text
+          : '',
+    [isUser, message.parts, tail]
+  )
+  const documents = React.useMemo(
+    () =>
+      message.parts
+        .filter((part) => part.type === 'data-document')
+        .map(({ data }) => formatDocumentAttachment(data)),
+    [message.parts]
+  )
+  const copyText = React.useMemo(
+    () =>
+      [text, documents.map(({ name, size }) => `Attached document: ${name} (${size})`).join('\n')]
+        .filter(Boolean)
+        .join('\n\n'),
+    [documents, text]
+  )
   const canCopy = Boolean(copyText) && (isUser || message.metadata?.completionState === 'complete')
 
   // Keep copy confirmation transient so repeated copies retain clear feedback.
@@ -141,12 +328,12 @@ function ChatMessageComponent({
     return () => window.clearTimeout(timeoutId)
   }, [copyState])
 
-  const handleCopy = (): void => {
+  const handleCopy = React.useCallback((): void => {
     void navigator.clipboard.writeText(copyText).then(
       () => setCopyState('copied'),
       () => setCopyState('idle')
     )
-  }
+  }, [copyText])
 
   return (
     <Message align={isUser ? 'end' : 'start'}>

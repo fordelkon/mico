@@ -44,12 +44,20 @@ function ProviderModelsSection({
   const [modelId, setModelId] = React.useState('')
   const [displayName, setDisplayName] = React.useState('')
   const [isAddingModel, setIsAddingModel] = React.useState(false)
-  const modelReorderAnimation = useListReorderAnimation()
   const models = library.models.filter((model) => model.providerId === providerId)
   const hasModels = hasFetchedModels || models.length > 0
   const filteredModels = models.filter((model) =>
     model.name.toLowerCase().includes(modelsSearch.toLowerCase())
   )
+  const sortedModels = sortByEnabledOrder(
+    filteredModels,
+    library.enabledModelIds,
+    (model) => model.id
+  )
+  const modelOrderKey = sortedModels
+    .map((model) => `${model.id}:${model.enabled ? '1' : '0'}`)
+    .join('\0')
+  const modelReorderAnimation = useListReorderAnimation(modelOrderKey)
 
   const fetchModels = async (): Promise<void> => {
     setIsFetchingModels(true)
@@ -182,25 +190,23 @@ function ProviderModelsSection({
               No models match your search.
             </p>
           ) : (
-            sortByEnabledOrder(filteredModels, library.enabledModelIds, (model) => model.id).map(
-              (model) => (
-                <div
-                  className="flex items-center justify-between border-b border-border-subtle px-3 py-2.5 last:border-b-0"
-                  key={model.id}
-                  ref={modelReorderAnimation.itemRef(model.id)}
-                >
-                  <span className="font-mono text-sm">{model.name}</span>
-                  <Toggle
-                    aria-label={`Enable ${model.name}`}
-                    checked={model.enabled}
-                    onCheckedChange={(enabled) => {
-                      modelReorderAnimation.capture()
-                      void toggleModel(model, enabled)
-                    }}
-                  />
-                </div>
-              )
-            )
+            sortedModels.map((model) => (
+              <div
+                className="flex items-center justify-between border-b border-border-subtle px-3 py-2.5 last:border-b-0"
+                key={model.id}
+                ref={modelReorderAnimation.itemRef(model.id)}
+              >
+                <span className="font-mono text-sm">{model.name}</span>
+                <Toggle
+                  aria-label={`Enable ${model.name}`}
+                  checked={model.enabled}
+                  onCheckedChange={(enabled) => {
+                    modelReorderAnimation.capture()
+                    void toggleModel(model, enabled)
+                  }}
+                />
+              </div>
+            ))
           )
         ) : (
           <p className="px-3 py-8 text-center text-sm text-text-secondary">

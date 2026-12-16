@@ -25,32 +25,39 @@ function skipControlString(text: string, start: number): number {
 
 /** Remove terminal control strings and styling in one pass for streamed output. */
 function stripTerminalControlSequences(text: string): string {
-  let clean = ''
+  const chunks: string[] = []
+  let plainStart = 0
   let index = 0
+
   while (index < text.length) {
     const code = text.charCodeAt(index)
-    if (code === CSI_CODE) {
-      index = skipCsi(text, index + 1)
-      continue
-    }
-    if (code !== ESCAPE_CODE) {
-      clean += text.charAt(index)
+    if (code !== ESCAPE_CODE && code !== CSI_CODE) {
       index += 1
       continue
     }
 
-    const marker = text.charAt(index + 1)
-    if (marker === '[') {
-      index = skipCsi(text, index + 2)
-    } else if (']PX^_'.includes(marker)) {
-      index = skipControlString(text, index + 2)
-    } else if (marker === '(' || marker === ')') {
-      index = Math.min(text.length, index + 3)
+    if (index > plainStart) chunks.push(text.slice(plainStart, index))
+
+    if (code === CSI_CODE) {
+      index = skipCsi(text, index + 1)
     } else {
-      index = Math.min(text.length, index + 2)
+      const marker = text.charAt(index + 1)
+      if (marker === '[') {
+        index = skipCsi(text, index + 2)
+      } else if (']PX^_'.includes(marker)) {
+        index = skipControlString(text, index + 2)
+      } else if (marker === '(' || marker === ')') {
+        index = Math.min(text.length, index + 3)
+      } else {
+        index = Math.min(text.length, index + 2)
+      }
     }
+    plainStart = index
   }
-  return clean
+
+  if (plainStart === 0) return text
+  if (plainStart < text.length) chunks.push(text.slice(plainStart))
+  return chunks.join('')
 }
 
 export { stripTerminalControlSequences }

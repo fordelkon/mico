@@ -23,6 +23,7 @@ import {
 import { CheckCircle2Icon, EyeIcon, EyeOffIcon, Trash2Icon } from 'lucide-react'
 import * as React from 'react'
 
+import { customProviderApiFormats } from './custom-provider-dialog'
 import { useProviderLibraryActions, useProviderLibraryState } from './provider-library'
 import { GlidingRadioSelect } from './gliding-radio-select'
 import { ProviderModelsSection } from './provider-models-section'
@@ -86,6 +87,7 @@ function ProvidersSection({
   const [fieldText, setFieldText] = React.useState<
     Partial<Pick<CustomProvider, 'name' | 'baseUrl' | 'apiKey'>>
   >({})
+  const [fieldErrors, setFieldErrors] = React.useState<{ baseUrl?: string; name?: string }>({})
   const [status, setStatus] = React.useState<{ kind: 'error' | 'success'; message: string } | null>(
     null
   )
@@ -147,9 +149,64 @@ function ProvidersSection({
       })
     }
   }
-  const editCustomProvider = (updates: Partial<Omit<CustomProvider, 'id'>>): void => {
-    const parsed = CustomProviderUpdatesSchema.safeParse(updates)
-    if (parsed.success) updateCustomProvider(providerId, parsed.data)
+  const editCustomProvider = (updates: Partial<Omit<CustomProvider, 'id'>>): boolean => {
+    try {
+      const parsed = CustomProviderUpdatesSchema.safeParse(updates)
+      if (parsed.success) {
+        updateCustomProvider(providerId, parsed.data)
+        return true
+      }
+    } catch {
+      return false
+    }
+    return false
+  }
+  const updateCustomName = (nextName: string): void => {
+    setFieldText((current) => ({ ...current, name: nextName }))
+    const parsed = CustomProviderUpdatesSchema.safeParse({ name: nextName })
+    if (parsed.success) {
+      setFieldErrors((current) => ({ ...current, name: undefined }))
+      updateCustomProvider(providerId, parsed.data)
+    } else {
+      setFieldErrors((current) => ({
+        ...current,
+        name: nextName.trim()
+          ? (parsed.error.issues[0]?.message ?? 'Enter a valid provider name.')
+          : 'Provider name is required.'
+      }))
+    }
+  }
+  const updateCustomBaseUrl = (nextBaseUrl: string): void => {
+    setFieldText((current) => ({ ...current, baseUrl: nextBaseUrl }))
+    // Validate URL syntax before Zod refine calls `new URL(...)`, which throws on malformed strings.
+    let parsedUrl: URL
+    try {
+      parsedUrl = new URL(nextBaseUrl.trim())
+    } catch {
+      setFieldErrors((current) => ({
+        ...current,
+        baseUrl: 'Enter a valid HTTP or HTTPS base URL.'
+      }))
+      return
+    }
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      setFieldErrors((current) => ({
+        ...current,
+        baseUrl: 'Base URL must use HTTP or HTTPS.'
+      }))
+      return
+    }
+
+    const parsed = CustomProviderUpdatesSchema.safeParse({ baseUrl: nextBaseUrl })
+    if (parsed.success) {
+      setFieldErrors((current) => ({ ...current, baseUrl: undefined }))
+      updateCustomProvider(providerId, parsed.data)
+    } else {
+      setFieldErrors((current) => ({
+        ...current,
+        baseUrl: parsed.error.issues[0]?.message ?? 'Enter a valid HTTP or HTTPS base URL.'
+      }))
+    }
   }
   const saveCustomProvider = (updates: Partial<Omit<CustomProvider, 'id'>> = {}): void => {
     if (Object.keys(updates).length) editCustomProvider(updates)
@@ -157,7 +214,7 @@ function ProvidersSection({
   }
 
   return (
-    <main
+    <section
       aria-label="Provider configuration"
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border-subtle bg-surface-primary shadow-sm"
     >
@@ -240,9 +297,12 @@ function ProvidersSection({
           </div>
         </header>
         {saveError && (
-          <div role="alert">
+          <div
+            className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-2.5 text-sm text-destructive"
+            role="alert"
+          >
             <p>{saveError}</p>
-            <Button variant="outline" onClick={() => saveCustomProvider()}>
+            <Button size="sm" variant="outline" onClick={() => saveCustomProvider()}>
               Retry saving
             </Button>
           </div>
@@ -268,22 +328,13 @@ function ProvidersSection({
                     ollama.com/download
                   </a>
                 </p>
-                {providerId === 'ollama' ? (
-                  <>
-                    <p>
-                      Pull a model:{' '}
-                      <code className="font-mono text-text-primary">ollama pull llama3.2</code>
-                    </p>
-                    <p>
-                      Run: <code className="font-mono text-text-primary">ollama serve</code>
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    <p>Download a model from the Model Search tab.</p>
-                    <p>Run: Start the local server from the Developer tab.</p>
-                  </>
-                )}
+                <p>
+                  Pull a model:{' '}
+                  <code className="font-mono text-text-primary">ollama pull llama3.2</code>
+                </p>
+                <p>
+                  Run: <code className="font-mono text-text-primary">ollama serve</code>
+                </p>
               </div>
             </section>
           ) : null}
@@ -295,14 +346,22 @@ function ProvidersSection({
               <label className="flex flex-col gap-2 text-sm" htmlFor={`${providerId}-name`}>
                 <span>Provider name</span>
                 <Input
+                  aria-describedby={fieldErrors.name ? `${providerId}-name-error` : undefined}
+                  aria-invalid={fieldErrors.name ? true : undefined}
                   id={`${providerId}-name`}
                   onBlur={() => saveCustomProvider()}
-                  onChange={(event) => {
-                    setFieldText((current) => ({ ...current, name: event.target.value }))
-                    editCustomProvider({ name: event.target.value })
-                  }}
+                  onChange={(event) => updateCustomName(event.target.value)}
                   value={fieldText.name ?? customProvider.name}
                 />
+                {fieldErrors.name ? (
+                  <p
+                    className="text-xs text-destructive"
+                    id={`${providerId}-name-error`}
+                    role="alert"
+                  >
+                    {fieldErrors.name}
+                  </p>
+                ) : null}
               </label>
             </section>
           ) : null}
@@ -313,17 +372,19 @@ function ProvidersSection({
             <label className="flex flex-col gap-2 text-sm" htmlFor={`${providerId}-base-url`}>
               <span>Base URL</span>
               <Input
+                aria-describedby={fieldErrors.baseUrl ? `${providerId}-base-url-error` : undefined}
+                aria-invalid={fieldErrors.baseUrl ? true : undefined}
                 className="font-mono"
                 id={`${providerId}-base-url`}
                 onChange={(event) => {
                   if (customProvider) {
-                    setFieldText((current) => ({ ...current, baseUrl: event.target.value }))
-                    editCustomProvider({ baseUrl: event.target.value })
-                  } else
+                    updateCustomBaseUrl(event.target.value)
+                  } else {
                     updateConfiguration(providerId, {
                       ...configuration,
                       baseUrl: event.target.value
                     })
+                  }
                 }}
                 onBlur={() => {
                   if (customProvider) saveCustomProvider()
@@ -331,6 +392,15 @@ function ProvidersSection({
                 }}
                 value={fieldText.baseUrl ?? customProvider?.baseUrl ?? configuration.baseUrl}
               />
+              {fieldErrors.baseUrl ? (
+                <p
+                  className="text-xs text-destructive"
+                  id={`${providerId}-base-url-error`}
+                  role="alert"
+                >
+                  {fieldErrors.baseUrl}
+                </p>
+              ) : null}
             </label>
             {customProvider ? (
               <label className="flex flex-col gap-2 text-sm" htmlFor={`${providerId}-api-key`}>
@@ -340,20 +410,11 @@ function ProvidersSection({
                     className="font-mono"
                     id={`${providerId}-api-key`}
                     onChange={(event) => {
-                      if (customProvider) {
-                        setFieldText((current) => ({ ...current, apiKey: event.target.value }))
-                        editCustomProvider({ apiKey: event.target.value.trim() || undefined })
-                      } else
-                        updateConfiguration(providerId, {
-                          ...configuration,
-                          apiKey: event.target.value
-                        })
+                      setFieldText((current) => ({ ...current, apiKey: event.target.value }))
+                      editCustomProvider({ apiKey: event.target.value.trim() || undefined })
                     }}
                     type={isApiKeyVisible ? 'text' : 'password'}
-                    onBlur={() => {
-                      if (customProvider) saveCustomProvider()
-                      else void flushLibrary().catch(() => undefined)
-                    }}
+                    onBlur={() => saveCustomProvider()}
                     value={fieldText.apiKey ?? customProvider.apiKey ?? ''}
                   />
                   <IconTooltipButton
@@ -381,20 +442,8 @@ function ProvidersSection({
                 <legend className="text-sm">API format</legend>
                 <GlidingRadioSelect
                   aria-label="API format"
-                  onValueChange={(apiFormat) => {
-                    if (
-                      apiFormat === 'openai-compatible' ||
-                      apiFormat === 'openai-responses' ||
-                      apiFormat === 'anthropic-compatible'
-                    ) {
-                      saveCustomProvider({ apiFormat })
-                    }
-                  }}
-                  options={[
-                    { label: 'Chat Completions (/chat/completions)', value: 'openai-compatible' },
-                    { label: 'Responses (/responses)', value: 'openai-responses' },
-                    { label: 'Anthropic Messages (v1/messages)', value: 'anthropic-compatible' }
-                  ]}
+                  onValueChange={(apiFormat) => saveCustomProvider({ apiFormat })}
+                  options={customProviderApiFormats}
                   value={customProvider.apiFormat}
                 />
               </fieldset>
@@ -447,7 +496,7 @@ function ProvidersSection({
           />
         </div>
       </div>
-    </main>
+    </section>
   )
 }
 

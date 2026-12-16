@@ -729,4 +729,90 @@ describe('SettingsMain', () => {
 
     expect(screen.getByRole('dialog', { name: 'Add custom provider' })).toBeVisible()
   })
+
+  it('user sees a load error when the provider catalog fails to load, then an alert explains it', async () => {
+    providerApi.getLibrary.mockRejectedValueOnce(new Error('Storage read failed'))
+
+    renderSettings()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not load models. Open Settings and try again.'
+    )
+  })
+
+  it('user enters invalid custom provider details when editing, then inline validation errors appear', async () => {
+    persistedLibrary = {
+      ...persistedLibrary,
+      customProviders: [exampleAiCustomProvider],
+      selectedProviderId: exampleAiCustomProvider.id
+    }
+    renderSettings()
+
+    const nameInput = await screen.findByLabelText('Provider name')
+    const baseUrlInput = screen.getByLabelText('Base URL')
+
+    fireEvent.change(nameInput, { target: { value: '   ' } })
+    expect(nameInput).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByText('Provider name is required.')).toBeVisible()
+
+    fireEvent.change(baseUrlInput, { target: { value: 'not-a-url' } })
+    expect(baseUrlInput).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getAllByRole('alert')).toHaveLength(2)
+
+    fireEvent.change(nameInput, { target: { value: 'Recovered AI' } })
+    fireEvent.change(baseUrlInput, { target: { value: 'https://valid.example.com/v1' } })
+
+    expect(nameInput).not.toHaveAttribute('aria-invalid')
+    expect(baseUrlInput).not.toHaveAttribute('aria-invalid')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('user cancels the custom provider dialog when inputs are filled, then reopening shows a clean form', async () => {
+    const user = userEvent.setup()
+    renderSettings()
+
+    await user.click(screen.getByRole('button', { name: 'Add custom provider' }))
+    const dialog = screen.getByRole('dialog', { name: 'Add custom provider' })
+    await user.type(within(dialog).getByLabelText('Provider name'), 'Draft Provider')
+    await user.type(within(dialog).getByLabelText('Base URL'), 'not-valid')
+    await user.click(within(dialog).getByRole('button', { name: 'Add Provider' }))
+    expect(within(dialog).getByRole('alert')).toBeVisible()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await user.click(screen.getByRole('button', { name: 'Add custom provider' }))
+    const reopened = screen.getByRole('dialog', { name: 'Add custom provider' })
+
+    expect(within(reopened).getByLabelText('Provider name')).toHaveValue('')
+    expect(within(reopened).getByLabelText('Base URL')).toHaveValue('')
+    expect(within(reopened).queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('user views monochrome and colored vendor icons when listed in the sidebar, then monochrome icons invert in dark mode', async () => {
+    persistedLibrary = {
+      ...persistedLibrary,
+      customProviders: [
+        {
+          ...exampleAiCustomProvider,
+          id: 'openai-provider',
+          name: 'OpenAI Provider',
+          icon: 'openai'
+        },
+        {
+          ...exampleAiCustomProvider,
+          id: 'claude-provider',
+          name: 'Claude Provider',
+          icon: 'claude'
+        }
+      ]
+    }
+    renderSettings()
+
+    const openAiButton = await screen.findByRole('button', { name: 'OpenAI Provider' })
+    const claudeButton = screen.getByRole('button', { name: 'Claude Provider' })
+    const openAiImg = openAiButton.querySelector('img')
+    const claudeImg = claudeButton.querySelector('img')
+
+    expect(openAiImg).toHaveClass('dark:invert')
+    expect(claudeImg).not.toHaveClass('dark:invert')
+  })
 })

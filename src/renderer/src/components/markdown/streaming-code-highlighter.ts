@@ -25,6 +25,18 @@ const themeLoaders = {
   'vitesse-light': () => import('@shikijs/themes/vitesse-light')
 }
 
+type CodeHighlightThemes = { dark: string; light: string }
+
+const DEFAULT_THEMES: CodeHighlightThemes = { dark: 'github-dark', light: 'github-light' }
+const STATIC_HIGHLIGHT_CACHE_MAX_ENTRIES = 128
+const STATIC_HIGHLIGHT_CACHE_MAX_CODE_LENGTH = 50_000
+
+const highlighterPool = new Map<string, Promise<HighlighterCore>>()
+const resolvedHighlighterPool = new Map<string, HighlighterCore>()
+const languageLoadsByHighlighter = new WeakMap<HighlighterCore, Map<string, Promise<void>>>()
+const loadedLanguagesByHighlighter = new WeakMap<HighlighterCore, Set<string>>()
+const staticHighlightCache = new Map<string, ThemedToken[][]>()
+
 type StreamingCodeHighlightInput = {
   code: string
   isStreaming: boolean
@@ -45,7 +57,7 @@ type StreamingCodeHighlight = {
 type StreamingCodeHighlighterOptions = {
   createHighlighter?: () => Promise<HighlighterCore>
   onTokens?: (highlight: StreamingCodeHighlight) => void
-  themes?: { dark: string; light: string }
+  themes?: CodeHighlightThemes
 }
 
 type StreamingCodeHighlighter = {
@@ -195,10 +207,45 @@ function getTokenLines(session: HighlightSession): ThemedToken[][] {
   return session.lineCache.lines
 }
 
-async function createDefaultHighlighter(themes: {
-  dark: string
-  light: string
-}): Promise<HighlighterCore> {
+function getThemesKey(themes: CodeHighlightThemes): string {
+  return `${themes.light}\u0000${themes.dark}`
+}
+
+function getStaticCacheKey(code: string, language: string, themes: CodeHighlightThemes): string {
+  return `${getThemesKey(themes)}\u0000${language}\u0000${code}`
+}
+
+function getCachedStaticTokens(
+  code: string,
+  language: string,
+  themes: CodeHighlightThemes
+): ThemedToken[][] | null {
+  if (code.length > STATIC_HIGHLIGHT_CACHE_MAX_CODE_LENGTH) return null
+  const key = getStaticCacheKey(code, language, themes)
+  const cached = staticHighlightCache.get(key)
+  if (!cached) return null
+
+  staticHighlightCache.delete(key)
+  staticHighlightCache.set(key, cached)
+  return cached
+}
+
+function setCachedStaticTokens(
+  code: string,
+  language: string,
+  themes: CodeHighlightThemes,
+  lines: ThemedToken[][]
+): void {
+  if (code.length > STATIC_HIGHLIGHT_CACHE_MAX_CODE_LENGTH) return
+  const key = getStaticCacheKey(code, language, themes)
+  staticHighlightCache.set(key, lines)
+  if (staticHighlightCache.size > STATIC_HIGHLIGHT_CACHE_MAX_ENTRIES) {
+    const oldestKey = staticHighlightCache.keys().next().value
+    if (oldestKey !== undefined) staticHighlightCache.delete(oldestKey)
+  }
+}
+
+async function createDefaultHighlighter(themes: CodeHighlightThemes): Promise<HighlighterCore> {
   // SAFETY: theme IDs come from the validated app registry; unknown persisted values are rejected below.
   const lightTheme = themeLoaders[themes.light as keyof typeof themeLoaders]
   // SAFETY: theme IDs come from the validated app registry; unknown persisted values are rejected below.
@@ -213,10 +260,150 @@ async function createDefaultHighlighter(themes: {
   })
 }
 
+async function loadPooledHighlighter(
+  key: string,
+  themes: CodeHighlightThemes
+): Promise<HighlighterCore> {
+  try {
+    const highlighter = await createDefaultHighlighter(themes)
+    resolvedHighlighterPool.set(key, highlighter)
+    return highlighter
+  } catch (error) {
+    highlighterPool.delete(key)
+    throw error
+  }
+}
+
+function getPooledHighlighter(themes: CodeHighlightThemes): Promise<HighlighterCore> {
+  const key = getThemesKey(themes)
+  const existing = highlighterPool.get(key)
+  if (existing) return existing
+
+  const pending = loadPooledHighlighter(key, themes)
+  highlighterPool.set(key, pending)
+  return pending
+}
+
+function isLanguageLoaded(highlighter: HighlighterCore, language: string): boolean {
+  const loaded = loadedLanguagesByHighlighter.get(highlighter)
+  if (loaded?.has(language)) return true
+  if (highlighter.getLoadedLanguages().includes(language)) {
+    if (loaded) loaded.add(language)
+    else loadedLanguagesByHighlighter.set(highlighter, new Set([language]))
+    return true
+  }
+  return false
+}
+
+async function ensureLanguageLoaded(highlighter: HighlighterCore, language: string): Promise<void> {
+  if (isLanguageLoaded(highlighter, language)) return
+
+  // SAFETY: the runtime fence value is used only for a lookup; unsupported values are rejected below.
+  const languageLoader = bundledLanguages[language as keyof typeof bundledLanguages]
+  if (!languageLoader) throw new Error('Unsupported syntax highlighting language.')
+
+  let pendingByLanguage = languageLoadsByHighlighter.get(highlighter)
+  if (!pendingByLanguage) {
+    pendingByLanguage = new Map()
+    languageLoadsByHighlighter.set(highlighter, pendingByLanguage)
+  }
+
+  const existing = pendingByLanguage.get(language)
+  if (existing) return existing
+
+  const task = (async () => {
+    try {
+      await highlighter.loadLanguage(languageLoader)
+      let loaded = loadedLanguagesByHighlighter.get(highlighter)
+      if (!loaded) {
+        loaded = new Set()
+        loadedLanguagesByHighlighter.set(highlighter, loaded)
+      }
+      loaded.add(language)
+    } finally {
+      pendingByLanguage.delete(language)
+    }
+  })()
+
+  pendingByLanguage.set(language, task)
+  return task
+}
+
+function tokenizeCode(
+  highlighter: HighlighterCore,
+  code: string,
+  language: string,
+  themes: CodeHighlightThemes
+): ThemedToken[][] {
+  const cached = getCachedStaticTokens(code, language, themes)
+  if (cached) return cached
+
+  const lines = highlighter.codeToTokens(code, { lang: language, themes }).tokens
+  setCachedStaticTokens(code, language, themes, lines)
+  return lines
+}
+
+function highlightCodeSync({
+  code,
+  language,
+  themes = DEFAULT_THEMES
+}: {
+  code: string
+  language?: string
+  themes?: CodeHighlightThemes
+}): ThemedToken[][] | null {
+  if (!language || !Object.hasOwn(bundledLanguages, language)) return null
+  if (!code) return []
+
+  const cached = getCachedStaticTokens(code, language, themes)
+  if (cached) return cached
+
+  const highlighter = resolvedHighlighterPool.get(getThemesKey(themes))
+  if (!highlighter || !isLanguageLoaded(highlighter, language)) return null
+
+  try {
+    return tokenizeCode(highlighter, code, language, themes)
+  } catch {
+    return null
+  }
+}
+
+async function highlightCodeStatic({
+  code,
+  language,
+  themes = DEFAULT_THEMES
+}: {
+  code: string
+  language?: string
+  themes?: CodeHighlightThemes
+}): Promise<StreamingCodeHighlight> {
+  if (!language || !Object.hasOwn(bundledLanguages, language)) {
+    return { isFallback: true, lines: [], rawTail: code }
+  }
+  if (!code) {
+    return { isFallback: false, lines: [], rawTail: '' }
+  }
+
+  const syncLines = highlightCodeSync({ code, language, themes })
+  if (syncLines) {
+    return { isFallback: false, lines: syncLines, rawTail: '' }
+  }
+
+  try {
+    const highlighter = await getPooledHighlighter(themes)
+    await ensureLanguageLoaded(highlighter, language)
+    const lines = tokenizeCode(highlighter, code, language, themes)
+    return { isFallback: false, lines, rawTail: '' }
+  } catch {
+    return { isFallback: true, lines: [], rawTail: code }
+  }
+}
+
 class StreamingCodeHighlighterSession implements StreamingCodeHighlighter {
   private readonly createHighlighter: () => Promise<HighlighterCore>
   private readonly onTokens: ((highlight: StreamingCodeHighlight) => void) | undefined
-  private readonly themes: { dark: string; light: string }
+  private readonly ownsHighlighter: boolean
+  private readonly themes: CodeHighlightThemes
   private generation = 0
   private operation = Promise.resolve()
   private disposed = false
@@ -225,9 +412,10 @@ class StreamingCodeHighlighterSession implements StreamingCodeHighlighter {
   constructor({
     createHighlighter: createHighlighterOption,
     onTokens,
-    themes = { dark: 'github-dark', light: 'github-light' }
+    themes = DEFAULT_THEMES
   }: StreamingCodeHighlighterOptions) {
-    this.createHighlighter = createHighlighterOption ?? (() => createDefaultHighlighter(themes))
+    this.ownsHighlighter = Boolean(createHighlighterOption)
+    this.createHighlighter = createHighlighterOption ?? (() => getPooledHighlighter(themes))
     this.onTokens = onTokens
     this.themes = themes
   }
@@ -282,6 +470,10 @@ class StreamingCodeHighlighterSession implements StreamingCodeHighlighter {
       return { isFallback: false, lines: [], rawTail: tail }
     }
 
+    if (!input.isStreaming && !this.session) {
+      return this.highlightStatic(stable, input.language, tail)
+    }
+
     try {
       const session = this.session ?? (await this.startSession(input.language))
       if (!this.isCurrentSession(session)) return this.rawFallback(input.code)
@@ -316,15 +508,43 @@ class StreamingCodeHighlighterSession implements StreamingCodeHighlighter {
     }
   }
 
+  private async highlightStatic(
+    code: string,
+    language: string,
+    rawTail: string
+  ): Promise<StreamingCodeHighlight> {
+    const generation = ++this.generation
+    try {
+      const highlighter = await this.createHighlighter()
+      try {
+        await ensureLanguageLoaded(highlighter, language)
+        if (this.disposed || generation !== this.generation) {
+          return this.rawFallback(code)
+        }
+        const lines = this.ownsHighlighter
+          ? highlighter.codeToTokens(code, { lang: language, themes: this.themes }).tokens
+          : tokenizeCode(highlighter, code, language, this.themes)
+        const result: StreamingCodeHighlight = {
+          isFallback: false,
+          lines,
+          rawTail
+        }
+        this.onTokens?.(result)
+        return result
+      } finally {
+        if (this.ownsHighlighter) highlighter.dispose()
+      }
+    } catch {
+      return this.rawFallback(code)
+    }
+  }
+
   private async startSession(language: string): Promise<HighlightSession> {
     const generation = ++this.generation
     const highlighter = await this.createHighlighter()
 
     try {
-      // SAFETY: the runtime fence value is used only for a lookup; unsupported values are rejected below.
-      const languageLoader = bundledLanguages[language as keyof typeof bundledLanguages]
-      if (!languageLoader) throw new Error('Unsupported syntax highlighting language.')
-      await highlighter.loadLanguage(languageLoader)
+      await ensureLanguageLoaded(highlighter, language)
 
       if (this.disposed || generation !== this.generation) {
         throw new Error('Streaming highlighter session was invalidated')
@@ -369,7 +589,7 @@ class StreamingCodeHighlighterSession implements StreamingCodeHighlighter {
       this.session = session
       return session
     } catch (error) {
-      highlighter.dispose()
+      if (this.ownsHighlighter) highlighter.dispose()
       throw error
     }
   }
@@ -452,7 +672,7 @@ class StreamingCodeHighlighterSession implements StreamingCodeHighlighter {
     session.writer.releaseLock()
     session.reader.releaseLock()
     await session.readerTask
-    session.highlighter.dispose()
+    if (this.ownsHighlighter) session.highlighter.dispose()
     this.resolvePublicationWaiters(session)
   }
 
@@ -474,7 +694,10 @@ function createStreamingCodeHighlighter(
 
 export {
   createStreamingCodeHighlighter,
+  highlightCodeStatic,
+  highlightCodeSync,
   splitStableCode,
+  type CodeHighlightThemes,
   type StreamingCodeHighlight,
   type StreamingCodeHighlightInput,
   type StreamingCodeHighlighter,

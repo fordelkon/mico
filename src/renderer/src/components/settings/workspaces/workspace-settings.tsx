@@ -38,16 +38,22 @@ function WorkspaceSettings(): React.JSX.Element {
   }, [])
 
   React.useEffect(() => {
+    let active = true
     void window.api.workspaces.list().then(
       (loadedProjects) => {
+        if (!active) return
         setProjects(loadedProjects)
         setIsLoading(false)
       },
       () => {
+        if (!active) return
         setError('Workspaces could not be loaded. Try opening Workspace Settings again.')
         setIsLoading(false)
       }
     )
+    return () => {
+      active = false
+    }
   }, [])
 
   const addProject = async (): Promise<void> => {
@@ -101,6 +107,7 @@ function WorkspaceSettings(): React.JSX.Element {
       setArchiveProject(null)
       await loadProjects()
     } catch {
+      setArchiveProject(null)
       setError('The workspace could not be archived. Choose another default workspace first.')
     }
   }
@@ -114,7 +121,7 @@ function WorkspaceSettings(): React.JSX.Element {
         </div>
       </header>
       <Separator className="bg-border-subtle" />
-      <main className="min-h-0 flex-1 overflow-y-auto p-6 sm:p-8">
+      <div className="min-h-0 flex-1 overflow-y-auto p-6 sm:p-8">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-3">
           <section
             aria-labelledby="workspaces-card-heading"
@@ -134,7 +141,11 @@ function WorkspaceSettings(): React.JSX.Element {
                 Add Workspace
               </Button>
             </div>
-            {error ? <p className="text-sm text-destructive">{error}</p> : null}
+            {error ? (
+              <p className="text-sm text-destructive" role="alert">
+                {error}
+              </p>
+            ) : null}
             {isLoading ? (
               <div className="flex min-h-36 items-center justify-center">
                 <Spinner className="size-5 text-text-tertiary" />
@@ -187,9 +198,9 @@ function WorkspaceSettings(): React.JSX.Element {
                             aria-hidden="true"
                             className="size-4 shrink-0 text-text-secondary"
                           />
-                          <h2 className="truncate text-sm font-semibold text-text-primary">
+                          <h3 className="truncate text-sm font-semibold text-text-primary">
                             {project.name}
-                          </h2>
+                          </h3>
                           {project.isDefault ? (
                             <span className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-accent px-2 py-0.5 text-[11px] text-accent-foreground">
                               <Star aria-hidden="true" className="size-3 fill-current" />
@@ -198,7 +209,7 @@ function WorkspaceSettings(): React.JSX.Element {
                           ) : null}
                         </div>
                         <p
-                          className="mt-0.5 truncate pl-6 text-[10px] leading-3 text-text-tertiary"
+                          className="mt-0.5 truncate pl-6 font-mono text-xs text-text-tertiary"
                           title={project.rootPath}
                         >
                           {project.rootPath}
@@ -263,7 +274,7 @@ function WorkspaceSettings(): React.JSX.Element {
             )}
           </section>
         </div>
-      </main>
+      </div>
       <AlertDialog
         open={archiveProject !== null}
         onOpenChange={(open) => {

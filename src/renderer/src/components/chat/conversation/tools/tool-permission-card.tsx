@@ -1,9 +1,13 @@
-import { Button } from '@mico/ui'
 import { type ToolPermissionData, ToolTraceInputSchema } from '@mico/coding-agent/contracts'
+import { Button } from '@mico/ui'
 import type { ChatAPI } from '@shared/ipc/schemas/chat'
 import * as React from 'react'
 
-function ToolPermissionCard({
+import { editPreview } from './edit-preview'
+import { DiffPreview } from './edit-tool-trace'
+import { getToolCodeLanguage } from './tool-code-preview'
+
+const ToolPermissionCard = React.memo(function ToolPermissionCard({
   permission,
   isActive,
   onRespond
@@ -27,8 +31,20 @@ function ToolPermissionCard({
       )
     }
   }
-  const parsedInput = ToolTraceInputSchema.safeParse(permission.input)
+  const parsedInput = React.useMemo(
+    () => ToolTraceInputSchema.safeParse(permission.input),
+    [permission.input]
+  )
   const input = parsedInput.success ? parsedInput.data : undefined
+  const editPreviews = React.useMemo(
+    () =>
+      !permission.mcp && permission.toolName === 'Edit' && input?.edits?.length
+        ? input.edits.map(editPreview)
+        : null,
+    [input, permission.mcp, permission.toolName]
+  )
+  const editLanguage = getToolCodeLanguage(input?.path)
+
   return (
     <div
       aria-label={`Approval for ${permission.toolName}`}
@@ -83,6 +99,22 @@ function ToolPermissionCard({
               >
                 {input.command}
               </pre>
+            ) : editPreviews ? (
+              <div
+                aria-label="Proposed edit"
+                className="overflow-x-auto rounded-md border border-border-subtle bg-muted/50"
+              >
+                {editPreviews.map((edit, index) => (
+                  <DiffPreview
+                    edit={edit}
+                    index={index}
+                    isDraft
+                    isStreaming={false}
+                    key={index}
+                    language={editLanguage}
+                  />
+                ))}
+              </div>
             ) : input?.content !== undefined ? (
               <pre
                 aria-label="Proposed file content"
@@ -131,6 +163,6 @@ function ToolPermissionCard({
       )}
     </div>
   )
-}
+})
 
 export { ToolPermissionCard }

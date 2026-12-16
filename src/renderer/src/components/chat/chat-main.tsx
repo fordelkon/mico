@@ -128,7 +128,14 @@ function ChatCompactionStatus({
 }
 
 function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX.Element {
-  const { isTurnActive: isActiveResponse, composerMode, errorMessage, retry } = responses
+  const {
+    isTurnActive: isActiveResponse,
+    composerMode,
+    errorMessage,
+    retry,
+    sendMessage
+  } = responses
+  const { startCompaction } = compactions
   const scrollToEndRef = React.useRef<(() => void) | null>(null)
   // Hide only the acknowledged state object. A newly published outcome becomes
   // visible even when its message matches an earlier dismissed failure.
@@ -153,6 +160,20 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
         onRetry={() => void compactions.startCompaction(conversationId)}
       />
     ) : undefined
+  const handleSend = React.useCallback(
+    async (content: Parameters<ChatResponseSlice['sendMessage']>[0]): Promise<boolean> => {
+      // Keep the jump scoped to the conversation that submitted the draft.
+      const scrollToEnd = scrollToEndRef.current
+      const sent = await sendMessage(content)
+      if (sent) scrollToEnd?.()
+      return sent
+    },
+    [sendMessage]
+  )
+  const handleCompact = React.useMemo(
+    () => (conversationId ? () => void startCompaction(conversationId) : undefined),
+    [conversationId, startCompaction]
+  )
   const composer = (
     <ChatComposer
       approval={
@@ -177,16 +198,8 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
       onModelSelected={session.refreshCapabilities}
       selectedModelEntryId={session.activeConversation ? session.selectedModelEntryId : undefined}
       selectSessionModel={session.activeConversation ? session.setSessionModelEntry : undefined}
-      onSend={async (content) => {
-        // Keep the jump scoped to the conversation that submitted the draft.
-        const scrollToEnd = scrollToEndRef.current
-        const sent = await responses.sendMessage(content)
-        if (sent) scrollToEnd?.()
-        return sent
-      }}
-      onCompact={
-        conversationId ? () => void compactions.startCompaction(conversationId) : undefined
-      }
+      onSend={handleSend}
+      onCompact={handleCompact}
       onStop={responses.stopResponse}
       onQueue={responses.followUps?.add}
       onSteer={responses.steering?.submit}
@@ -199,11 +212,15 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
     />
   )
 
+  const isConversationOpen = Boolean(session.activeConversation)
+
   return (
-    <div className="chat-paper paper-canvas flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div
+      className={`chat-paper paper-canvas flex min-h-0 flex-1 flex-col overflow-hidden${isConversationOpen ? '' : ' pb-20'}`}
+    >
       {session.activationError && <p role="alert">{session.activationError}</p>}
       {session.activeConversation ? (
-        <>
+        <div className="flex min-h-0 flex-1 flex-col">
           <header
             aria-label="Conversation workspace"
             className="shrink-0 px-4 py-2 sm:px-6"
@@ -218,6 +235,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
                     projectLabel={session.activeProject.name}
                     projectPath={session.activeProject.rootPath}
                     projects={session.projects}
+                    side="bottom"
                   />
                 </div>
               )}
@@ -276,14 +294,16 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
               disabled={composerMode === 'disabled'}
             />
           )}
-          {composer}
-        </>
+        </div>
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 pb-20">
+        <div className="flex flex-auto flex-col items-center justify-end px-4">
           <EmptyConversation />
-          <div className="w-full">{composer}</div>
         </div>
       )}
+      <div className={isConversationOpen ? 'w-full shrink-0' : 'w-full shrink-0 px-4'}>
+        {composer}
+      </div>
+      {isConversationOpen ? null : <div aria-hidden="true" className="min-h-0 flex-1" />}
     </div>
   )
 }

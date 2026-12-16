@@ -33,6 +33,7 @@ type ProjectSelectorProps = {
   projectLabel?: string | null
   projectPath?: string | null
   projects: WorkspaceProject[]
+  side?: 'top' | 'bottom'
 }
 
 function ProjectSelector({
@@ -45,12 +46,18 @@ function ProjectSelector({
   projectId,
   projectLabel,
   projectPath,
-  projects
+  projects,
+  side = 'top'
 }: ProjectSelectorProps): React.JSX.Element | null {
   const { clearHighlight, getItemProps, highlightProps } = useGlidingHighlight<HTMLElement>()
   // The open state is owned here so the shared tooltip can be suppressed while
   // a menu is open instead of stacking two floating layers on one trigger.
   const [menuOpen, setMenuOpen] = React.useState(false)
+  const [tooltipOpen, setTooltipOpen] = React.useState(false)
+  const handleMenuOpenChange = React.useCallback((next: boolean): void => {
+    setMenuOpen(next)
+    if (next) setTooltipOpen(false)
+  }, [])
   const isPill = appearance === 'pill'
   const canSelectProject = canAddProject && onAddProject && onProjectSelected
   const refreshProjects = (): void => {
@@ -121,10 +128,10 @@ function ProjectSelector({
         align="start"
         contentClassName="w-56 max-w-[calc(100vw-2rem)]"
         open={menuOpen}
-        onOpenChange={setMenuOpen}
+        onOpenChange={handleMenuOpenChange}
         searchLabel="Search workspaces"
         searchPlaceholder="Search workspaces"
-        side="top"
+        side={side}
         trigger={triggerWithTooltip}
       >
         {({ close, query }) => {
@@ -192,7 +199,9 @@ function ProjectSelector({
                   className="w-full justify-start"
                   disabled={disabled}
                   onClick={() => {
-                    if (!disabled) void onAddProject()
+                    if (disabled) return
+                    close()
+                    void onAddProject()
                   }}
                   type="button"
                   variant="ghost"
@@ -207,9 +216,9 @@ function ProjectSelector({
       </SearchPopover>
     </div>
   ) : (
-    <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+    <DropdownMenu open={menuOpen} onOpenChange={handleMenuOpenChange}>
       <DropdownMenuTrigger asChild>{triggerWithTooltip}</DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-fit min-w-44 max-w-64 p-2" side="top">
+      <DropdownMenuContent align="start" className="w-fit min-w-44 max-w-64 p-2" side={side}>
         <div className="grid gap-1 px-2 py-1.5" role="group" aria-label="Workspace">
           <p className="font-medium">{projectLabel}</p>
           {projectPath ? (
@@ -227,7 +236,10 @@ function ProjectSelector({
 
   return (
     <TooltipProvider delayDuration={500}>
-      <Tooltip open={menuOpen ? false : undefined}>
+      <Tooltip
+        open={tooltipOpen && !menuOpen}
+        onOpenChange={(next) => setTooltipOpen(!menuOpen && next)}
+      >
         {menu}
         {menuOpen ? null : (
           <TooltipContent align="start" side="bottom">

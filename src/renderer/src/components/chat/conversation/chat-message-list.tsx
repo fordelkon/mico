@@ -127,7 +127,7 @@ function ChatMessageList({
   status
 }: ChatMessageListProps): React.JSX.Element {
   const latestMessage = messages.at(-1)
-  const corrections = groupReceipts(messages, receipts)
+  const corrections = React.useMemo(() => groupReceipts(messages, receipts), [messages, receipts])
   // Once the assistant exists, its own visible content determines the pending
   // state so empty protocol events do not replace the mounted message.
   const showPendingActivity = isResponding && latestMessage?.role !== 'assistant'

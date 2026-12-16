@@ -16,21 +16,21 @@ interface SkillsListProps {
 }
 
 function SkillsList({ skills, onSelect }: SkillsListProps): React.JSX.Element {
-  const { clearHighlight, getItemProps, highlightProps } = useGlidingHighlight<HTMLButtonElement>()
+  const { containerProps, getItemProps, highlightProps } = useGlidingHighlight<HTMLButtonElement>()
 
   return (
-    <div className="relative flex flex-col gap-1" onMouseLeave={clearHighlight}>
+    <div className="relative flex flex-col gap-1" {...containerProps}>
       <span
         {...highlightProps}
         className={`${highlightProps.className} inset-x-0 rounded-lg bg-accent`}
       />
-      {skills.map((skill, index) => (
+      {skills.map((skill) => (
         <button
-          {...getItemProps(index)}
+          {...getItemProps(skill.id)}
           key={skill.id}
           aria-label={`View ${skill.name}`}
           type="button"
-          className="relative z-10 flex min-w-0 items-start gap-3 rounded-lg p-3 text-left hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+          className="relative z-10 flex min-w-0 items-start gap-3 rounded-lg p-3 text-left hover:text-accent-foreground focus-visible:bg-transparent focus-visible:outline-2 focus-visible:outline-ring"
           onClick={(event) => onSelect(skill, event.currentTarget)}
         >
           <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-surface-secondary text-text-secondary">
@@ -209,7 +209,6 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
                   {current.catalog?.skills.length ?? 0} skills · Workspace and user skills
                 </p>
                 <SkillsList
-                  key={JSON.stringify(skills.map(({ id }) => id))}
                   skills={skills}
                   onSelect={(skill, button) => {
                     selectedButton.current = button

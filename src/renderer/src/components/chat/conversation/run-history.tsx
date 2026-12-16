@@ -59,22 +59,51 @@ function RunRow({ run }: { run: RunDiagnostics }): React.JSX.Element {
   )
 }
 
+type RunHistoryState = {
+  failed: boolean
+  loading: boolean
+  report?: SessionDiagnostics
+  sessionId: string
+}
+
 function RunHistory({ sessionId }: { sessionId: string }): React.JSX.Element {
-  const [report, setReport] = React.useState<SessionDiagnostics>()
-  const [failed, setFailed] = React.useState(false)
-  const [loading, setLoading] = React.useState(false)
+  const [state, setState] = React.useState<RunHistoryState>(() => ({
+    failed: false,
+    loading: false,
+    sessionId
+  }))
+  const requestIdRef = React.useRef(0)
+
+  const current =
+    state.sessionId === sessionId
+      ? state
+      : { failed: false, loading: false, report: undefined, sessionId }
+  const { failed, loading, report } = current
+
   const read = async (): Promise<void> => {
     if (loading) return
-    setFailed(false)
-    setLoading(true)
+    const requestId = ++requestIdRef.current
+    setState((previous) => ({
+      failed: false,
+      loading: true,
+      report: previous.sessionId === sessionId ? previous.report : undefined,
+      sessionId
+    }))
     try {
-      setReport(await window.api.sessions.diagnostics(sessionId))
+      const next = await window.api.sessions.diagnostics(sessionId)
+      if (requestId !== requestIdRef.current) return
+      setState({ failed: false, loading: false, report: next, sessionId })
     } catch {
-      setFailed(true)
-    } finally {
-      setLoading(false)
+      if (requestId !== requestIdRef.current) return
+      setState((previous) => ({
+        failed: true,
+        loading: false,
+        report: previous.sessionId === sessionId ? previous.report : undefined,
+        sessionId
+      }))
     }
   }
+
   return (
     <Popover
       onOpenChange={(open) => {
@@ -105,13 +134,22 @@ function RunHistory({ sessionId }: { sessionId: string }): React.JSX.Element {
             disabled={loading}
             onClick={() => void read()}
           >
-            {loading ? <Spinner /> : <RefreshCwIcon aria-hidden="true" />} Refresh
+            {loading ? <Spinner aria-hidden="true" /> : <RefreshCwIcon aria-hidden="true" />}{' '}
+            Refresh
           </Button>
         </div>
         {failed ? (
           <p role="alert" className="text-destructive">
             Could not read the session log. Refresh to try again.
           </p>
+        ) : loading && !report ? (
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-lg bg-muted/60 px-3 py-4 text-text-secondary"
+          >
+            <Spinner aria-hidden="true" className="size-3.5 motion-reduce:animate-none" />
+            <span>Loading run history…</span>
+          </div>
         ) : (
           report && (
             <>

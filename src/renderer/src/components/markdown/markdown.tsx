@@ -32,8 +32,12 @@ type MarkdownCodeProps = React.ComponentPropsWithoutRef<'code'> & ExtraProps
 
 const FencedCodeContext = React.createContext(false)
 const OpenFenceEnd = React.createContext<number | null>(null)
+const REMEND_OPTIONS = { katex: false }
+const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})/
+const FENCE_CLOSE_TRAIL_RE = /^[ \t\r]*$/
+const REFERENCE_DEF_RE = /^ {0,3}\[[^\]]+\]:/
 
-function MarkdownBlock(props: BlockProps): React.JSX.Element {
+const MarkdownBlock = React.memo(function MarkdownBlock(props: BlockProps): React.JSX.Element {
   // Reference definitions keep several Markdown nodes in one parser block.
   // Only the code node reaching its unfinished tail can still receive text.
   const end = props.isIncomplete ? props.content.trimEnd().length : null
@@ -42,7 +46,7 @@ function MarkdownBlock(props: BlockProps): React.JSX.Element {
       <Block {...props} />
     </OpenFenceEnd.Provider>
   )
-}
+})
 
 function textFromChildren(children: React.ReactNode): string {
   return React.Children.toArray(children).map(String).join('')
@@ -108,13 +112,58 @@ const components: Partial<Components> = {
   code: MarkdownCode
 }
 
+function hasReferenceDefinition(source: string): boolean {
+  if (!source.includes(']:')) return false
+
+  let fenceChar = ''
+  let fenceLength = 0
+  let lineStart = 0
+
+  while (lineStart <= source.length) {
+    const lineEnd = source.indexOf('\n', lineStart)
+    const end = lineEnd === -1 ? source.length : lineEnd
+    const line = source.slice(lineStart, end)
+
+    if (fenceChar) {
+      let indent = 0
+      while (indent < 3 && line[indent] === ' ') indent += 1
+      let count = 0
+      while (line[indent + count] === fenceChar) count += 1
+      if (count >= fenceLength && FENCE_CLOSE_TRAIL_RE.test(line.slice(indent + count))) {
+        fenceChar = ''
+        fenceLength = 0
+      }
+    } else {
+      const fenceMatch = FENCE_OPEN_RE.exec(line)
+      if (fenceMatch) {
+        const marker = fenceMatch[1]
+        const info = line.slice(fenceMatch[0].length)
+        if (marker[0] === '~' || !info.includes('`')) {
+          fenceChar = marker[0]
+          fenceLength = marker.length
+        }
+      } else if (REFERENCE_DEF_RE.test(line)) {
+        return true
+      }
+    }
+
+    if (lineEnd === -1) break
+    lineStart = lineEnd + 1
+  }
+
+  return false
+}
+
 // Reference definitions can resolve links in earlier paragraphs. In that case
 // the Markdown parser needs the full document, including after streaming ends.
 function splitMarkdown(source: string): string[] {
-  return source.includes(']:') ? [source] : parseMarkdownIntoBlocks(source)
+  return hasReferenceDefinition(source) ? [source] : parseMarkdownIntoBlocks(source)
 }
 
-function Markdown({ isStreaming, text }: MarkdownProps): React.JSX.Element {
+const Markdown = React.memo(function Markdown({
+  isStreaming,
+  text
+}: MarkdownProps): React.JSX.Element {
   const [cache] = React.useState(createMarkdownMathParserCache)
   const source = React.useMemo(() => prepareMarkdownMath(text, cache), [cache, text])
   const [startedLive] = React.useState(isStreaming)
@@ -137,12 +186,12 @@ function Markdown({ isStreaming, text }: MarkdownProps): React.JSX.Element {
         parseMarkdownIntoBlocksFn={splitMarkdown}
         plugins={plugins}
         rehypePlugins={source.includes('[^') ? notePlugins : undefined}
-        remend={{ katex: false }}
+        remend={REMEND_OPTIONS}
       >
         {source}
       </Streamdown>
     </div>
   )
-}
+})
 
 export { Markdown }

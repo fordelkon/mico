@@ -54,4 +54,37 @@ describe('WorkspaceSettings', () => {
     expect(screen.getByRole('button', { name: 'Archive Project one' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Archive Default' })).toBeEnabled()
   })
+
+  it('user archives a workspace when persistence fails, then the dialog closes and the alert is visible', async () => {
+    const user = userEvent.setup()
+    const archive = vi
+      .fn<WorkspacesAPI['archive']>()
+      .mockRejectedValueOnce(new Error('Cannot archive'))
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        workspaces: {
+          addFromDialog: vi.fn<WorkspacesAPI['addFromDialog']>(),
+          archive,
+          list: vi.fn<WorkspacesAPI['list']>().mockResolvedValue(projects),
+          rename: vi.fn<WorkspacesAPI['rename']>(),
+          reveal: vi.fn<WorkspacesAPI['reveal']>(),
+          setDefault: vi.fn<WorkspacesAPI['setDefault']>()
+        }
+      }
+    })
+
+    render(<WorkspaceSettings />)
+
+    expect(await screen.findByRole('heading', { level: 3, name: 'Project one' })).toBeVisible()
+    expect(screen.queryByRole('main')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Archive Project one' }))
+    await user.click(screen.getByRole('button', { name: 'Archive workspace' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The workspace could not be archived. Choose another default workspace first.'
+    )
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
 })

@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
 import { Markdown } from './markdown'
@@ -64,7 +64,12 @@ describe('Markdown', () => {
       'streaming'
     ])
     rerender(<Markdown isStreaming text={text + ' 2\n```'} />)
-    expect(screen.getAllByText('Ready')).toHaveLength(2)
+    expect(screen.getAllByTestId('code-block').map((block) => block.dataset.state)).toEqual([
+      'complete',
+      'complete'
+    ])
+    expect(screen.queryByText('Writing')).not.toBeInTheDocument()
+    expect(screen.queryByText('Ready')).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'guide' })).toHaveAttribute(
       'href',
       'https://example.org/'
@@ -75,13 +80,40 @@ describe('Markdown', () => {
     const code = '```ts\nconst first = 1\n'
     const { rerender } = render(<Markdown isStreaming text={code} />)
     const copy = screen.getByRole('button', { name: 'Copy code' })
+    expect(screen.getByText('Writing')).toBeVisible()
     copy.focus()
     const final = code + '```\n\nThe first value is ready.'
     rerender(<Markdown isStreaming text={final} />)
-    expect(screen.getByText('Ready')).toBeVisible()
+    expect(queryCodeBlock()).toHaveAttribute('data-state', 'complete')
+    expect(screen.queryByText('Writing')).not.toBeInTheDocument()
+    expect(screen.queryByText('Ready')).not.toBeInTheDocument()
     rerender(<Markdown isStreaming={false} text={final} />)
     expect(copy).toHaveFocus()
     expect(screen.getByText('The first value is ready.')).toBeVisible()
+  })
+
+  it('user reads a fenced snippet with bracket colons when prose streams after it, then earlier blocks stay settled', () => {
+    const code = '```ts\ntype Map = {\n  [key: string]: number\n}\n```'
+    const { rerender } = render(<Markdown isStreaming text={`${code}\n\nFirst`} />)
+    const copy = screen.getByRole('button', { name: 'Copy code' })
+    copy.focus()
+    rerender(<Markdown isStreaming text={`${code}\n\nFirst paragraph continues.`} />)
+    expect(queryCodeBlock()).toHaveAttribute('data-state', 'complete')
+    expect(copy).toHaveFocus()
+    expect(screen.getByText('First paragraph continues.')).toBeVisible()
+  })
+
+  it('user toggles line wrapping on a code block when inspecting long lines, then the wrap control updates', () => {
+    render(<Markdown isStreaming={false} text={'```ts\nconst veryLongLine = 1\n```'} />)
+
+    const wrapButton = screen.getByRole('button', { name: 'Wrap lines' })
+    expect(wrapButton).toHaveAttribute('aria-pressed', 'false')
+
+    fireEvent.click(wrapButton)
+    expect(screen.getByRole('button', { name: 'Disable line wrap' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
   })
 
   it('user sees math delimiters stay literal when they appear inside code, then no math renders', () => {

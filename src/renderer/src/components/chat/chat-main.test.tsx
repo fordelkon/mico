@@ -596,9 +596,9 @@ describe('ChatMain', () => {
         />
       </ProviderLibraryProvider>
     )
-    expect(
-      within(screen.getByRole('group', { name: 'Pending tool approval' })).getByLabelText('Command')
-    ).toHaveTextContent('echo approval-demo')
+    const approvalGroup = screen.getByRole('group', { name: 'Pending tool approval' })
+    expect(within(approvalGroup).getByText('1 of 2')).toBeVisible()
+    expect(within(approvalGroup).getByLabelText('Command')).toHaveTextContent('echo approval-demo')
     await act(async () => {
       chat.publish([
         approvalMessage([
@@ -608,9 +608,9 @@ describe('ChatMain', () => {
         ])
       ])
     })
-    expect(
-      within(screen.getByRole('group', { name: 'Pending tool approval' })).getByLabelText('Command')
-    ).toHaveTextContent('echo next-demo')
+    const remainingGroup = screen.getByRole('group', { name: 'Pending tool approval' })
+    expect(within(remainingGroup).queryByText('1 of 2')).toBeNull()
+    expect(within(remainingGroup).getByLabelText('Command')).toHaveTextContent('echo next-demo')
     await act(async () => {
       chat.publish([
         approvalMessage([
@@ -755,5 +755,46 @@ describe('ChatMain', () => {
     await user.click(screen.getByRole('option', { name: 'Qwen 3 8B' }))
 
     await waitFor(() => expect(session.setSessionModelEntry).toHaveBeenCalledWith('ollama:qwen3'))
+  })
+
+  it('user moves from empty new chat to an active conversation when navigating, then the composer stays mounted', async () => {
+    const emptySession: ChatActiveSessionSlice = {
+      ...createSessionSlice(),
+      activeConversation: null,
+      activeProject: {
+        id: 'project-1',
+        name: 'Project one',
+        rootPath: '/projects/one',
+        isDefault: true
+      }
+    }
+    const activeSession: ChatActiveSessionSlice = {
+      ...emptySession,
+      activeConversation: { id: 'conversation-1', title: 'First chat' },
+      transcript: await createTranscript({ id: 'stable-composer', messages: [] })
+    }
+    const responses: ChatResponseSlice = {
+      ...createResponseSlice(),
+      response: { status: 'idle' },
+      isTurnActive: false,
+      composerMode: 'send'
+    }
+    const compactions = createCompactions()
+    const { rerender } = render(
+      <ProviderLibraryProvider>
+        <ChatMain compactions={compactions} session={emptySession} responses={responses} />
+      </ProviderLibraryProvider>
+    )
+    const textareaBefore = screen.getByRole('textbox', { name: 'Message' })
+    await waitFor(() => expect(window.api.chat.getSkillCatalog).toHaveBeenCalledTimes(1))
+
+    rerender(
+      <ProviderLibraryProvider>
+        <ChatMain compactions={compactions} session={activeSession} responses={responses} />
+      </ProviderLibraryProvider>
+    )
+    const textareaAfter = screen.getByRole('textbox', { name: 'Message' })
+    expect(textareaAfter).toBe(textareaBefore)
+    expect(window.api.chat.getSkillCatalog).toHaveBeenCalledTimes(1)
   })
 })

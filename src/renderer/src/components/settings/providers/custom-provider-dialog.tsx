@@ -12,14 +12,11 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
   Input,
-  Textarea,
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger
+  Textarea
 } from '@mico/ui'
 import { customProviderLogoSources } from '@renderer/assets/provider-logo-catalog'
-import { CustomProviderSchema } from '@shared/data/schemas/provider'
+import { isMonochromeProviderLogoSource } from '@renderer/components/providers/provider-icon'
+import { CustomProviderSchema, ProviderHeadersSchema } from '@shared/data/schemas/provider'
 import { BoxesIcon, ChevronDownIcon, CloudIcon, ServerIcon, TerminalIcon } from 'lucide-react'
 import * as React from 'react'
 
@@ -80,9 +77,22 @@ const customProviderLogoIcons = customProviderLogoSources
   .map(({ id, source }) => ({
     id,
     label: formatLogoLabel(id),
-    preview: <img alt="" aria-hidden="true" className="size-5" loading="lazy" src={source} />
+    preview: (
+      <img
+        alt=""
+        aria-hidden="true"
+        className={isMonochromeProviderLogoSource(source) ? 'size-5 dark:invert' : 'size-5'}
+        loading="lazy"
+        src={source}
+      />
+    )
   }))
   .sort((left, right) => left.label.localeCompare(right.label)) satisfies CustomProviderIcon[]
+
+const allCustomProviderIcons: readonly CustomProviderIcon[] = [
+  ...customProviderIcons,
+  ...customProviderLogoIcons
+]
 
 function CustomProviderDialog({
   children,
@@ -105,20 +115,26 @@ function CustomProviderDialog({
   const [customProviderError, setCustomProviderError] = React.useState<string | null>(null)
   const [customProviderIconSearch, setCustomProviderIconSearch] = React.useState('')
   const [isCustomProviderIconMenuOpen, setIsCustomProviderIconMenuOpen] = React.useState(false)
+  const [previewedIcon, setPreviewedIcon] = React.useState<{ id: string; label: string } | null>(
+    null
+  )
+  const iconPreviewId = React.useId()
   const customProviderIconSearchRef = React.useRef<HTMLInputElement>(null)
   const selectedCustomProviderIcon =
-    [...customProviderIcons, ...customProviderLogoIcons].find(
-      (icon) => icon.id === customProviderIcon
-    ) ?? customProviderIcons[0]
+    allCustomProviderIcons.find((icon) => icon.id === customProviderIcon) ?? customProviderIcons[0]
   const selectedCustomProviderApiFormat =
     customProviderApiFormats.find(({ value }) => value === customProviderApiFormat) ??
     customProviderApiFormats[0]
   const normalizedIconSearch = customProviderIconSearch.trim().toLocaleLowerCase()
-  const visibleCustomProviderIcons = [...customProviderIcons, ...customProviderLogoIcons].filter(
-    ({ id, label }) =>
-      !normalizedIconSearch ||
-      label.toLocaleLowerCase().includes(normalizedIconSearch) ||
-      id.includes(normalizedIconSearch)
+  const visibleCustomProviderIcons = React.useMemo(
+    () =>
+      allCustomProviderIcons.filter(
+        ({ id, label }) =>
+          !normalizedIconSearch ||
+          label.toLocaleLowerCase().includes(normalizedIconSearch) ||
+          id.includes(normalizedIconSearch)
+      ),
+    [normalizedIconSearch]
   )
 
   React.useEffect(() => {
@@ -146,22 +162,60 @@ function CustomProviderDialog({
     setCustomProviderHeaders('')
     setCustomProviderError(null)
     setCustomProviderIconSearch('')
+    setIsCustomProviderIconMenuOpen(false)
+    setPreviewedIcon(null)
+  }
+
+  const handleOpenChange = (nextOpen: boolean): void => {
+    if (!nextOpen) resetCustomProviderForm()
+    onOpenChange(nextOpen)
+  }
+
+  const handleIconMenuOpenChange = (menuOpen: boolean): void => {
+    setIsCustomProviderIconMenuOpen(menuOpen)
+    if (!menuOpen) {
+      setCustomProviderIconSearch('')
+      setPreviewedIcon(null)
+    }
   }
 
   const submitCustomProvider = async (): Promise<void> => {
-    let headers: unknown
+    let headers: Record<string, string> = {}
 
+    if (customProviderHeaders.trim()) {
+      try {
+        const parsedHeaders = ProviderHeadersSchema.safeParse(JSON.parse(customProviderHeaders))
+        if (!parsedHeaders.success) {
+          setCustomProviderError(
+            parsedHeaders.error.issues[0]?.message ?? 'Custom headers must be valid JSON.'
+          )
+          return
+        }
+        headers = parsedHeaders.data
+      } catch {
+        setCustomProviderError('Custom headers must be valid JSON.')
+        return
+      }
+    }
+
+    const trimmedBaseUrl = customProviderBaseUrl.trim()
+    // Validate URL syntax before Zod refine calls `new URL(...)`, which throws on malformed strings.
+    let parsedUrl: URL
     try {
-      headers = customProviderHeaders.trim() ? JSON.parse(customProviderHeaders) : {}
+      parsedUrl = new URL(trimmedBaseUrl)
     } catch {
-      setCustomProviderError('Custom headers must be valid JSON.')
+      setCustomProviderError('Enter a valid HTTP or HTTPS base URL.')
+      return
+    }
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      setCustomProviderError('Base URL must use HTTP or HTTPS.')
       return
     }
 
     const result = CustomProviderSchema.omit({ id: true }).safeParse({
       apiFormat: customProviderApiFormat,
       apiKey: customProviderApiKey.trim() || undefined,
-      baseUrl: customProviderBaseUrl.trim(),
+      baseUrl: trimmedBaseUrl,
       headers,
       icon: customProviderIcon,
       name: customProviderName.trim()
@@ -175,8 +229,7 @@ function CustomProviderDialog({
 
     try {
       const provider = await addCustomProvider(result.data)
-      onOpenChange(false)
-      resetCustomProviderForm()
+      handleOpenChange(false)
       onAdded(provider.id)
     } catch (error) {
       setCustomProviderError(
@@ -186,7 +239,7 @@ function CustomProviderDialog({
   }
 
   return (
-    <Dialog onOpenChange={onOpenChange} open={open}>
+    <Dialog onOpenChange={handleOpenChange} open={open}>
       <DialogTrigger asChild>{children}</DialogTrigger>
       <DialogContent
         className="max-h-[calc(100vh-2rem)] w-[34rem] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden p-6 font-sans"
@@ -213,7 +266,10 @@ function CustomProviderDialog({
             </label>
             <fieldset aria-label="Provider icon" className="space-y-1">
               <legend className="text-sm">Icon</legend>
-              <DropdownMenu onOpenChange={setIsCustomProviderIconMenuOpen}>
+              <DropdownMenu
+                onOpenChange={handleIconMenuOpenChange}
+                open={isCustomProviderIconMenuOpen}
+              >
                 <DropdownMenuTrigger asChild>
                   <Button
                     aria-label={selectedCustomProviderIcon.label}
@@ -249,29 +305,49 @@ function CustomProviderDialog({
                       value={customProviderIconSearch}
                     />
                   </div>
-                  <div className="max-h-96 overflow-y-auto p-1">
-                    <TooltipProvider>
-                      <DropdownMenuRadioGroup
-                        className="grid grid-cols-7 gap-1"
-                        onValueChange={setCustomProviderIcon}
-                        value={customProviderIcon}
+                  <div
+                    className="max-h-96 overflow-y-auto p-1"
+                    onBlur={(event) => {
+                      if (!event.currentTarget.contains(event.relatedTarget)) {
+                        setPreviewedIcon(null)
+                      }
+                    }}
+                    onMouseLeave={() => setPreviewedIcon(null)}
+                  >
+                    <DropdownMenuRadioGroup
+                      className="grid grid-cols-7 gap-1"
+                      onValueChange={setCustomProviderIcon}
+                      value={customProviderIcon}
+                    >
+                      {visibleCustomProviderIcons.map(({ id, label, preview }) => (
+                        <DropdownMenuRadioItem
+                          aria-describedby={previewedIcon?.id === id ? iconPreviewId : undefined}
+                          aria-label={label}
+                          className="size-12 justify-center p-0 data-[state=checked]:bg-accent data-[state=checked]:text-accent-foreground *:data-[slot=dropdown-menu-radio-item-indicator]:hidden"
+                          key={id}
+                          onFocus={() => setPreviewedIcon({ id, label })}
+                          onMouseEnter={() => setPreviewedIcon({ id, label })}
+                          value={id}
+                        >
+                          {preview}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </div>
+                  <div className="flex min-h-7 items-center border-t border-border-subtle px-2 py-1 text-xs">
+                    {previewedIcon ? (
+                      <span
+                        className="truncate font-medium text-text-primary"
+                        id={iconPreviewId}
+                        role="tooltip"
                       >
-                        {visibleCustomProviderIcons.map(({ id, label, preview }) => (
-                          <Tooltip key={id}>
-                            <TooltipTrigger asChild>
-                              <DropdownMenuRadioItem
-                                aria-label={label}
-                                className="size-12 justify-center p-0 data-[state=checked]:bg-accent data-[state=checked]:text-accent-foreground *:data-[slot=dropdown-menu-radio-item-indicator]:hidden"
-                                value={id}
-                              >
-                                {preview}
-                              </DropdownMenuRadioItem>
-                            </TooltipTrigger>
-                            <TooltipContent>{label}</TooltipContent>
-                          </Tooltip>
-                        ))}
-                      </DropdownMenuRadioGroup>
-                    </TooltipProvider>
+                        {previewedIcon.label}
+                      </span>
+                    ) : (
+                      <span className="truncate text-text-tertiary">
+                        {selectedCustomProviderIcon.label}
+                      </span>
+                    )}
                   </div>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -327,7 +403,7 @@ function CustomProviderDialog({
           </div>
         </div>
         <div className="flex justify-end gap-2">
-          <Button onClick={() => onOpenChange(false)} type="button" variant="outline">
+          <Button onClick={() => handleOpenChange(false)} type="button" variant="outline">
             Cancel
           </Button>
           <Button
@@ -343,4 +419,4 @@ function CustomProviderDialog({
   )
 }
 
-export { CustomProviderDialog }
+export { customProviderApiFormats, CustomProviderDialog }

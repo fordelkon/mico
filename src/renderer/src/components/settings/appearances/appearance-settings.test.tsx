@@ -119,4 +119,25 @@ describe('AppearanceSettings', () => {
     expect(await screen.findByRole('heading', { name: 'Dark Mode Theme' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Light Mode Theme' })).not.toBeInTheDocument()
   })
+
+  it('user navigates theme radios with arrow keys when focused, then roving tabindex and selection update', async () => {
+    const user = userEvent.setup()
+    renderAppearanceSettings()
+
+    const systemRadio = await screen.findByRole('radio', { name: 'System' })
+    const lightRadio = screen.getByRole('radio', { name: 'Light' })
+    const darkRadio = screen.getByRole('radio', { name: 'Dark' })
+
+    expect(systemRadio).toHaveAttribute('tabindex', '0')
+    expect(lightRadio).toHaveAttribute('tabindex', '-1')
+    expect(darkRadio).toHaveAttribute('tabindex', '-1')
+
+    systemRadio.focus()
+    await user.keyboard('{ArrowRight}')
+
+    expect(lightRadio).toHaveFocus()
+    expect(appearanceApi.setPreference).toHaveBeenCalledWith('light')
+    expect(screen.getByRole('button', { name: 'Code theme' })).toBeVisible()
+    expect(screen.queryByRole('main')).not.toBeInTheDocument()
+  })
 })

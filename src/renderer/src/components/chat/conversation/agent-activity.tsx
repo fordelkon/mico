@@ -69,7 +69,7 @@ function AgentLoadingIndicator({ label = 'Thinking' }: { label?: string }): Reac
 }
 
 /** The timeline owns order and disclosure; the transcript owns scroll following. */
-function AgentActivityTimeline({
+const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
   id,
   isSettled = false,
   isStreaming,
@@ -83,8 +83,11 @@ function AgentActivityTimeline({
   const isLive = isStreaming && !isSettled
   const [keepDetailsOpen, setKeepDetailsOpen] = React.useState(false)
   const timelineId = React.useId()
-  const segments = toTimelineSegments(parts)
-  const tools = parts.filter((part): part is ToolActivityPart => part.type === 'dynamic-tool')
+  const segments = React.useMemo(() => toTimelineSegments(parts), [parts])
+  const tools = React.useMemo(
+    () => parts.filter((part): part is ToolActivityPart => part.type === 'dynamic-tool'),
+    [parts]
+  )
   const awaitingApproval = isLive && tools.some((part) => part.permission?.state === 'pending')
   const failed = tools.filter((part) => getToolActivityState(part, isLive) === 'failed').length
   const denied = tools.filter((part) => getToolActivityState(part, isLive) === 'denied').length
@@ -209,7 +212,7 @@ function AgentActivityTimeline({
       )}
     </section>
   )
-}
+})
 
 export {
   type AgentActivityPart,

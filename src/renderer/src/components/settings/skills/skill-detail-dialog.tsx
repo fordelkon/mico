@@ -8,7 +8,7 @@ import {
   Spinner
 } from '@mico/ui'
 import type { SkillCatalog, SkillDocument } from '@mico/coding-agent/contracts'
-import { FileText, ScrollText } from 'lucide-react'
+import { Check, Copy, FileText, ScrollText } from 'lucide-react'
 import * as React from 'react'
 import { Markdown } from '../../markdown/markdown'
 import { loadError, sourceLabels } from './skill-presentation'
@@ -28,12 +28,21 @@ function SkillDetailDialog({
   onCloseAutoFocus
 }: SkillDetailDialogProps): React.JSX.Element {
   const [mode, setMode] = React.useState<'preview' | 'code'>('preview')
+  const [copied, setCopied] = React.useState(false)
+  const copyTimeoutRef = React.useRef<number | null>(null)
   const [revision, setRevision] = React.useState(0)
   const [result, setResult] = React.useState<{
     revision: number
     document?: SkillDocument
     error?: string
   } | null>(null)
+  React.useEffect(() => {
+    return () => {
+      if (copyTimeoutRef.current !== null) {
+        window.clearTimeout(copyTimeoutRef.current)
+      }
+    }
+  }, [])
   React.useEffect(() => {
     let active = true
     void window.api.skills.readDocument({ projectId, skillId: skill.id }).then(
@@ -53,6 +62,24 @@ function SkillDetailDialog({
     }
   }, [projectId, revision, skill.id])
   const current = result?.revision === revision ? result : null
+
+  const copySource = async (): Promise<void> => {
+    const content = current?.document?.content
+    if (!content) return
+    try {
+      await navigator.clipboard?.writeText(content)
+      setCopied(true)
+      if (copyTimeoutRef.current !== null) {
+        window.clearTimeout(copyTimeoutRef.current)
+      }
+      copyTimeoutRef.current = window.setTimeout(() => {
+        copyTimeoutRef.current = null
+        setCopied(false)
+      }, 2000)
+    } catch {
+      setCopied(false)
+    }
+  }
 
   return (
     <Dialog
@@ -94,13 +121,26 @@ function SkillDetailDialog({
               <FileText aria-hidden="true" className="size-4" />
               SKILL.md
             </span>
-            <div className="flex gap-1" aria-label="File view mode">
+            <div className="flex items-center gap-1">
+              {mode === 'code' && current?.document ? (
+                <Button type="button" size="sm" variant="ghost" onClick={() => void copySource()}>
+                  {copied ? (
+                    <Check aria-hidden="true" className="size-3.5" />
+                  ) : (
+                    <Copy aria-hidden="true" className="size-3.5" />
+                  )}
+                  {copied ? 'Copied' : 'Copy'}
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 size="sm"
                 variant={mode === 'preview' ? 'secondary' : 'ghost'}
                 aria-pressed={mode === 'preview'}
-                onClick={() => setMode('preview')}
+                onClick={() => {
+                  setMode('preview')
+                  setCopied(false)
+                }}
               >
                 Preview
               </Button>

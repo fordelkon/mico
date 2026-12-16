@@ -3,7 +3,7 @@ import * as React from 'react'
 import { ChatCodeBlock } from '../../../markdown/chat-code-block'
 import { useTraceScroll } from './use-trace-scroll'
 
-function WriteToolTrace({
+const WriteToolTrace = React.memo(function WriteToolTrace({
   content,
   isTruncated,
   language,
@@ -17,7 +17,11 @@ function WriteToolTrace({
   isDraft?: boolean
   isStreaming?: boolean
 }): React.JSX.Element {
-  const { contentRef, viewportRef, onScroll } = useTraceScroll(isDraft && isStreaming)
+  const followActive = isDraft && isStreaming
+  const { contentRef, viewportRef, onScroll } = useTraceScroll(
+    followActive,
+    followActive ? content : undefined
+  )
   return (
     <div
       aria-busy={isStreaming}
@@ -48,6 +52,6 @@ function WriteToolTrace({
       ) : null}
     </div>
   )
-}
+})
 
 export { WriteToolTrace }

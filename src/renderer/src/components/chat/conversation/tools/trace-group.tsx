@@ -11,18 +11,31 @@ import {
   ToolTrace
 } from './tool-trace'
 
+type ToolTraceGroupProps = {
+  isLive?: boolean
+  parts: ToolActivityPart[]
+}
+
+function areToolTraceGroupPropsEqual(
+  previous: ToolTraceGroupProps,
+  next: ToolTraceGroupProps
+): boolean {
+  if (previous.isLive !== next.isLive || previous.parts.length !== next.parts.length) return false
+  for (let index = 0; index < previous.parts.length; index += 1) {
+    if (previous.parts[index] !== next.parts[index]) return false
+  }
+  return true
+}
+
 /**
  * Consecutive read calls collapse into one group line, like Claude Code's
  * collapsed read groups: `Read N files`, with each file's path, result, and
  * inspectable content available after expanding the group.
  */
-function ToolTraceGroup({
+const ToolTraceGroup = React.memo(function ToolTraceGroup({
   isLive = true,
   parts
-}: {
-  isLive?: boolean
-  parts: ToolActivityPart[]
-}): React.JSX.Element {
+}: ToolTraceGroupProps): React.JSX.Element {
   const [userExpanded, setExpanded] = React.useState(false)
   const [animateDisclosure, setAnimateDisclosure] = React.useState(false)
   const isSingle = parts.length === 1
@@ -111,6 +124,6 @@ function ToolTraceGroup({
       </div>
     </section>
   )
-}
+}, areToolTraceGroupPropsEqual)
 
 export { ToolTraceGroup }

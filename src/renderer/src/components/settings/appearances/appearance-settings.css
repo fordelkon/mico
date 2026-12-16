@@ -64,7 +64,11 @@
 .appearance-settings__theme-card:hover {
   border-color: var(--border-default);
   box-shadow: var(--shadow-hairline);
-  transform: translateY(-1px);
+}
+.appearance-settings__theme-card:focus-visible,
+.appearance-settings__card:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 .appearance-settings__theme-card[aria-checked="true"] {
   border-color: var(--brand);
@@ -107,7 +111,18 @@
 .appearance-settings__card:hover {
   border-color: var(--border-default);
   box-shadow: var(--shadow-hairline);
-  transform: translateY(-1px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .appearance-settings__theme-card:hover,
+  .appearance-settings__card:hover {
+    transform: translateY(-1px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .appearance-settings__theme-card,
+  .appearance-settings__card {
+    transition: none;
+  }
 }
 .appearance-settings__card[aria-checked="true"] {
   border-color: var(--brand);

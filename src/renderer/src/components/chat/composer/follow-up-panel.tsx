@@ -23,16 +23,17 @@ function FollowUpPanel({
   queue: Queue
   disabled: boolean
 }): React.JSX.Element | null {
-  const { items, busy, paused, editing, error } = queue
+  const { items, busy, paused, editingId, error } = queue
   const [collapsed, setCollapsed] = React.useState(false)
   const listId = React.useId()
   if (!items.length && !error && !busy) return null
-  const open = !collapsed || Boolean(editing) || Boolean(error)
+  const isEditing = Boolean(editingId)
+  const open = !collapsed || isEditing || Boolean(error)
   const label = busy
     ? 'Updating queue…'
     : paused
       ? 'Queue paused'
-      : editing
+      : isEditing
         ? 'Editing queue'
         : 'Up next'
   return (
@@ -55,7 +56,7 @@ function FollowUpPanel({
             }
             aria-expanded={open}
             aria-controls={listId}
-            disabled={Boolean(editing) || Boolean(error)}
+            disabled={isEditing || Boolean(error)}
             onClick={() => setCollapsed(open)}
           />
           <span role="status" className="min-w-0 flex-1 truncate font-medium">
@@ -78,7 +79,7 @@ function FollowUpPanel({
               variant="ghost"
               size="sm"
               className="text-xs"
-              disabled={paused && (disabled || Boolean(editing) || busy)}
+              disabled={paused && (disabled || isEditing || busy)}
               onClick={() => queue.setPaused(!paused)}
             >
               {paused ? <PlayIcon aria-hidden="true" /> : <PauseIcon aria-hidden="true" />}
@@ -120,14 +121,14 @@ function QueueRow({
   const previewButton = React.useRef<HTMLButtonElement>(null)
   const movingFrom = React.useRef<HTMLButtonElement>(null)
   const editButton = React.useRef<HTMLButtonElement>(null)
-  const editing = queue.editing?.id === item.id ? queue.editing : undefined
+  const isEditing = queue.editingId === item.id
   const wasEditing = React.useRef(false)
   React.useEffect(() => {
-    if (wasEditing.current && !editing && document.activeElement === document.body)
+    if (wasEditing.current && !isEditing && document.activeElement === document.body)
       editButton.current?.focus()
-    wasEditing.current = Boolean(editing)
-  }, [editing])
-  const locked = queue.busy || Boolean(queue.editing) || Boolean(queue.error)
+    wasEditing.current = isEditing
+  }, [isEditing])
+  const locked = queue.busy || Boolean(queue.editingId) || Boolean(queue.error)
   const preview = item.text.slice(0, 160).split('\n', 1)[0]
   const movable = queue.items.length > 1
   const move = (direction: -1 | 1, trigger: HTMLButtonElement): void => {
@@ -158,8 +159,8 @@ function QueueRow({
       <span className="w-6 shrink-0 text-center leading-7 tabular-nums text-text-secondary">
         {position}
       </span>
-      {editing ? (
-        <QueueEditor queue={queue} editing={editing} />
+      {isEditing ? (
+        <QueueEditor key={item.id} queue={queue} item={item} />
       ) : (
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1">
@@ -220,7 +221,7 @@ function QueueRow({
               size="icon-sm"
               type="button"
               disabled={locked}
-              onClick={() => queue.edit(item)}
+              onClick={() => queue.edit(item.id)}
             />
             <IconTooltipButton
               label={`Remove message ${position}`}
@@ -244,8 +245,9 @@ function QueueRow({
   )
 }
 
-function QueueEditor({ queue, editing }: { queue: Queue; editing: FollowUp }): React.JSX.Element {
-  const trimmed = editing.text.trim()
+function QueueEditor({ queue, item }: { queue: Queue; item: FollowUp }): React.JSX.Element {
+  const [text, setText] = React.useState(item.text)
+  const trimmed = text.trim()
   const issue = !trimmed
     ? 'Enter a message or cancel this edit.'
     : trimmed.length > FOLLOW_UP_TEXT_LIMIT
@@ -265,8 +267,8 @@ function QueueEditor({ queue, editing }: { queue: Queue; editing: FollowUp }): R
         className="max-h-24 min-h-12 resize-none text-sm"
         ref={focusEditor}
         disabled={queue.busy}
-        value={editing.text}
-        onChange={(event) => queue.edit({ id: editing.id, text: event.target.value })}
+        value={text}
+        onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
           if (event.key === 'Escape') {
@@ -280,7 +282,7 @@ function QueueEditor({ queue, editing }: { queue: Queue; editing: FollowUp }): R
             !event.shiftKey
           ) {
             event.preventDefault()
-            if (canSave) void queue.save()
+            if (canSave) void queue.save(item.id, text)
           }
         }}
       />
@@ -308,7 +310,7 @@ function QueueEditor({ queue, editing }: { queue: Queue; editing: FollowUp }): R
           size="sm"
           aria-keyshortcuts="Control+Enter Meta+Enter"
           disabled={!canSave}
-          onClick={() => void queue.save()}
+          onClick={() => void queue.save(item.id, text)}
         >
           Save
         </Button>

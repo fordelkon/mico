@@ -1,12 +1,13 @@
-import { Button } from '@mico/ui'
 import {
-  type ToolPermissionData,
   getToolPresentation,
-  toolLabel,
   getToolTracePresentation,
+  type ToolPermissionData,
   type ToolTraceInput,
-  ToolTraceInputSchema
+  ToolTraceInputSchema,
+  toolLabel
 } from '@mico/coding-agent/contracts'
+import { Button } from '@mico/ui'
+import type { ChatAPI } from '@shared/ipc/schemas/chat'
 import type { DynamicToolUIPart } from 'ai'
 import {
   BookOpenIcon,
@@ -70,6 +71,26 @@ const ToolOutputSchema = z.union([
   z.object({ text: z.string() }).transform(({ text }) => text)
 ])
 
+const parsedInputCache = new WeakMap<
+  ToolActivityPart,
+  ReturnType<typeof ToolTraceInputSchema.safeParse>
+>()
+
+function parseToolInput(part: ToolActivityPart): ReturnType<typeof ToolTraceInputSchema.safeParse> {
+  const cached = parsedInputCache.get(part)
+  if (cached) return cached
+
+  const parsed = ToolTraceInputSchema.safeParse(part.input)
+  parsedInputCache.set(part, parsed)
+  return parsed
+}
+
+function respondToPermission(
+  response: Parameters<ChatAPI['respondToPermission']>[0]
+): Promise<void> {
+  return window.api.chat.respondToPermission(response)
+}
+
 function getToolActivityState(part: ToolActivityPart, isActive = true): ToolActivityState {
   if (part.state === 'output-available') return 'completed'
   if (part.state === 'output-denied' || part.permission?.state === 'denied') return 'denied'
@@ -118,6 +139,7 @@ function firstErrorLine(errorText: string | undefined): string {
 type ToolSummary =
   | { detail: string | null; kind: 'failure'; text: string }
   | { kind: 'message'; isError: boolean; text: string; announce?: boolean }
+  | { added: number; kind: 'diff'; removed: number; text: string }
   | { kind: 'output'; text: string }
 
 function displayBashCommand(command: string): string {
@@ -233,11 +255,12 @@ function getToolSummary(
       const edits = presentation?.type === 'edit' ? presentation.edits : input?.edits
       if (!edits) return { kind: 'message', isError: false, text: 'Updated file.' }
       const previews = edits.map(editPreview)
-      const added = previews.reduce((count, edit) => count + edit.added.length, 0)
-      const removed = previews.reduce((count, edit) => count + edit.removed.length, 0)
+      const added = previews.reduce((count, edit) => count + edit.addedCount, 0)
+      const removed = previews.reduce((count, edit) => count + edit.removedCount, 0)
       return {
-        kind: 'message',
-        isError: false,
+        added,
+        kind: 'diff',
+        removed,
         text: `Added ${countUnits(added, 'line')}, removed ${countUnits(removed, 'line')}.`
       }
     }
@@ -387,6 +410,15 @@ function ToolSummaryLine({ summary }: { summary: ToolSummary }): React.JSX.Eleme
       </div>
     )
   }
+  if (summary.kind === 'diff') {
+    return (
+      <div className="agent-activity__result flex items-center gap-2 font-mono text-xs tabular-nums">
+        <span className="text-[var(--chat-diff-added)]">+{summary.added}</span>
+        <span className="text-destructive">-{summary.removed}</span>
+        <span className="sr-only">{summary.text}</span>
+      </div>
+    )
+  }
   if (summary.kind === 'message') {
     return (
       <div
@@ -425,7 +457,7 @@ function useElapsedSeconds(active: boolean): number {
 
 /** A timeline summary uses the same validated input as the tool row. */
 function getToolActivityLabel(part: ToolActivityPart): string {
-  const input = ToolTraceInputSchema.safeParse(part.input)
+  const input = parseToolInput(part)
   const action = getToolPresentation(part.toolName).activityLabel
   const target = input.success ? describeTool(part.toolName, input.data).detail : null
   return [action, target].filter(Boolean).join(' ')
@@ -443,7 +475,7 @@ function genericToolDetails(part: ToolActivityPart) {
   }
 }
 
-function ToolTrace({
+const ToolTrace = React.memo(function ToolTrace({
   part,
   isActive = true
 }: {
@@ -460,22 +492,34 @@ function ToolTrace({
   const activityState = getToolActivityState(part, isActive)
   const isFailed = activityState === 'failed'
   const nodeState = getToolNodeState(activityState)
-  const input = ToolTraceInputSchema.safeParse(part.input)
-  const output = 'output' in part ? ToolOutputSchema.safeParse(part.output) : undefined
-  const tool = input.success
-    ? describeTool(part.toolName, input.data)
-    : { detail: null, title: toolLabel(part.toolName) }
-  const presentation = getToolTracePresentation(
-    part.toolName,
-    input.success ? input.data : undefined,
-    output?.success ? output.data : undefined
+  const input = React.useMemo(() => parseToolInput(part), [part])
+  const rawOutput = 'output' in part ? part.output : undefined
+  const output = React.useMemo(
+    () => (rawOutput !== undefined ? ToolOutputSchema.safeParse(rawOutput) : undefined),
+    [rawOutput]
   )
-  const genericDetails =
-    presentation == null && !getToolPresentation(part.toolName).known
-      ? genericToolDetails(part)
-      : null
+  const tool = React.useMemo(
+    () =>
+      input.success
+        ? describeTool(part.toolName, input.data)
+        : { detail: null, title: toolLabel(part.toolName) },
+    [input, part.toolName]
+  )
+  const presentation = React.useMemo(
+    () =>
+      getToolTracePresentation(
+        part.toolName,
+        input.success ? input.data : undefined,
+        output?.success ? output.data : undefined
+      ),
+    [input, output, part.toolName]
+  )
+  const hasGenericPanel = presentation == null && !getToolPresentation(part.toolName).known
   const isRunning = nodeState === 'running'
-  const work = getWorkTrace(part, presentation, activityState)
+  const work = React.useMemo(
+    () => getWorkTrace(part, presentation, activityState),
+    [activityState, part, presentation]
+  )
   const elapsedSeconds = useElapsedSeconds(isRunning && part.toolName === 'Bash')
   // The bare status words cover the whole summary for approval and interruption;
   // repeating both would make a screen reader announce the same state twice.
@@ -483,19 +527,23 @@ function ToolTrace({
     activityState === 'awaiting-approval' ||
     activityState === 'incomplete' ||
     activityState === 'denied'
-  const summary: ToolSummary | null = isStateWordSummary
-    ? null
-    : work
-      ? { kind: 'message', text: work.text, isError: work.isError, announce: true }
-      : getToolSummary(
-          part,
-          activityState,
-          input.success ? input.data : undefined,
-          output?.success ? output.data : undefined,
-          presentation,
-          part.liveOutput,
-          elapsedSeconds
-        )
+  const summary: ToolSummary | null = React.useMemo(
+    () =>
+      isStateWordSummary
+        ? null
+        : work
+          ? { kind: 'message', text: work.text, isError: work.isError, announce: true }
+          : getToolSummary(
+              part,
+              activityState,
+              input.success ? input.data : undefined,
+              output?.success ? output.data : undefined,
+              presentation,
+              part.liveOutput,
+              elapsedSeconds
+            ),
+    [activityState, elapsedSeconds, input, isStateWordSummary, output, part, presentation, work]
+  )
   // Failed mutations must not render their proposed edits as successfully applied.
   const isFileTool = ['Read', 'Edit', 'Write', 'LoadSkill', 'ReadSkillResource'].includes(
     part.toolName
@@ -508,7 +556,7 @@ function ToolTrace({
       : (presentation != null &&
           (activityState !== 'failed' || part.toolName === 'Bash') &&
           (!isFileTool || liveProposal || activityState === 'completed')) ||
-        genericDetails != null)
+        hasGenericPanel)
   const contentId = React.useId()
   const stateWord =
     part.toolName === 'Bash' ? getBashActionVerb(activityState) : getToolStateWord(activityState)
@@ -537,6 +585,10 @@ function ToolTrace({
     .filter(Boolean)
     .join(' ')
   const isExpanded = userExpanded ?? (isFailed && hasPanel)
+  const genericDetails = React.useMemo(
+    () => (hasGenericPanel && (hasOpened || isExpanded) ? genericToolDetails(part) : null),
+    [hasGenericPanel, hasOpened, isExpanded, part]
+  )
   const header = (
     <>
       <ToolNode state={work?.isError ? 'error' : nodeState} toolName={part.toolName} />
@@ -603,7 +655,7 @@ function ToolTrace({
           <ToolPermissionCard
             permission={part.permission}
             isActive={isActive}
-            onRespond={(response) => window.api.chat.respondToPermission(response)}
+            onRespond={respondToPermission}
           />
         )}
       {hasPanel ? (
@@ -627,7 +679,8 @@ function ToolTrace({
                       presentation={presentation}
                     />
                   )
-                : genericDetails && (
+                : genericDetails &&
+                  (hasOpened || isExpanded) && (
                     <GenericToolTrace input={genericDetails.input} output={genericDetails.output} />
                   )}
           </div>
@@ -635,7 +688,7 @@ function ToolTrace({
       ) : null}
     </section>
   )
-}
+})
 
 export {
   firstErrorLine,

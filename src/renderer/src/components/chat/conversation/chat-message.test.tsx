@@ -396,4 +396,58 @@ describe('ChatMessage', () => {
     ).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getAllByTestId('agent-activity-event')).toHaveLength(1)
   })
+
+  it('user receives streamed answer chunks when earlier tools settled, then settled tool inputs are not re-read', () => {
+    let inputReads = 0
+    const settledInput = { file_path: 'src/index.ts', old_string: 'before', new_string: 'after' }
+    const settledTool: MicoUIMessage['parts'][number] = {
+      type: 'dynamic-tool',
+      toolCallId: 'settled-edit',
+      toolName: 'Edit',
+      state: 'output-available',
+      get input() {
+        inputReads += 1
+        return settledInput
+      },
+      output: 'Updated src/index.ts.'
+    }
+    const { rerender } = render(
+      <ChatMessage
+        isStreaming
+        message={{
+          id: 'stream-settled-tools',
+          role: 'assistant',
+          parts: [settledTool, { type: 'text', text: 'First chunk' }]
+        }}
+      />
+    )
+    const readsAfterSettle = inputReads
+
+    rerender(
+      <ChatMessage
+        isStreaming
+        message={{
+          id: 'stream-settled-tools',
+          role: 'assistant',
+          parts: [settledTool, { type: 'text', text: 'First chunk, second chunk' }]
+        }}
+      />
+    )
+    rerender(
+      <ChatMessage
+        isStreaming
+        message={{
+          id: 'stream-settled-tools',
+          role: 'assistant',
+          parts: [settledTool, { type: 'text', text: 'First chunk, second chunk, third chunk' }]
+        }}
+      />
+    )
+
+    // Reconciling checks part identity once, without re-rendering AgentActivityTimeline or ToolTrace.
+    expect(inputReads).toBe(readsAfterSettle)
+    expect(screen.getByTestId('answer-content')).toHaveTextContent(
+      'First chunk, second chunk, third chunk'
+    )
+  })
 })

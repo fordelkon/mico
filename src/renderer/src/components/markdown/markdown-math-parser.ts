@@ -4,7 +4,21 @@ const TOKEN_PREFIX = '\uE000MICO_MATH:'
 const TOKEN_SUFFIX = '\uE001'
 const MATH_LINK_HREF = '#mico-math'
 const MATH_RENDER_CACHE_MAX_ENTRIES = 128
-const MATH_ENVIRONMENT = /^\\begin\{([A-Za-z*]+)\}/
+
+const textEncoder = new TextEncoder()
+const textDecoder = new TextDecoder()
+
+const MATH_ENVIRONMENT_STICKY = /\\begin\{([A-Za-z*]+)\}/y
+const FENCE_LINE_STICKY = / {0,3}(`{3,}|~{3,})[^\n]*(?:\n|$)/y
+const MATH_TOKEN_RE = new RegExp(`^${TOKEN_PREFIX}(inline|block):([0-9a-f]+)${TOKEN_SUFFIX}$`, 'i')
+const HEX_ENCODED_RE = /^(?:[0-9a-f]{2})+$/i
+const NEWLINE_RE = /[\r\n]/
+const IDENTIFIER_RE = /^[A-Za-z_][A-Za-z\d_]*$/
+const NUMBER_RE = /^\d+(?:\.\d+)?$/
+const NUMERIC_RANGE_RE = /^\d+(?:\.\d+)?\s*[-–—]\s*$/
+const DIGIT_RE = /\d/
+const MATH_SIGNAL_RE = /\\[A-Za-z]+|\^|_|[=+*/<>]|[()[\]{}]/
+
 const DISPLAY_ENVIRONMENTS = new Set([
   'align',
   'align*',
@@ -32,19 +46,20 @@ function createMarkdownMathParserCache(): MarkdownMathParserCache {
 }
 
 function encodeFormula(formula: string): string {
-  const bytes = new TextEncoder().encode(formula)
+  const bytes = textEncoder.encode(formula)
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
 function decodeFormula(encoded: string): string | null {
-  if (!/^(?:[0-9a-f]{2})+$/i.test(encoded)) return null
+  if (!HEX_ENCODED_RE.test(encoded)) return null
 
-  const parts = encoded.match(/.{2}/g)
-  if (!parts) return null
-
-  const bytes = new Uint8Array(parts.map((part) => Number.parseInt(part, 16)))
+  const byteLength = encoded.length / 2
+  const bytes = new Uint8Array(byteLength)
+  for (let index = 0; index < byteLength; index += 1) {
+    bytes[index] = Number.parseInt(encoded.slice(index * 2, index * 2 + 2), 16)
+  }
   try {
-    return new TextDecoder().decode(bytes)
+    return textDecoder.decode(bytes)
   } catch {
     return null
   }
@@ -81,32 +96,34 @@ function findClosingDollar(source: string, from: number): number {
 }
 
 function isQualifiedSingleDollar(formula: string, source: string, closeIndex: number): boolean {
-  if (!formula || formula.trim() !== formula || /[\r\n]/.test(formula)) return false
-  if (/^[A-Za-z_][A-Za-z\d_]*$/.test(formula)) return false
-  if (/^\d+(?:\.\d+)?$/.test(formula)) return false
-  if (/^\d+(?:\.\d+)?\s*[-–—]\s*$/.test(formula) && /\d/.test(source[closeIndex + 1] ?? '')) {
+  if (!formula || formula.trim() !== formula || NEWLINE_RE.test(formula)) return false
+  if (IDENTIFIER_RE.test(formula)) return false
+  if (NUMBER_RE.test(formula)) return false
+  if (NUMERIC_RANGE_RE.test(formula) && DIGIT_RE.test(source[closeIndex + 1] ?? '')) {
     return false
   }
 
-  return /\\[A-Za-z]+|\^|_|[=+*/<>]|[()[\]{}]/.test(formula)
+  return MATH_SIGNAL_RE.test(formula)
 }
 
 function findFence(source: string, index: number): { marker: string; end: number } | null {
   if (index > 0 && source[index - 1] !== '\n') return null
 
-  const match = /^(?: {0,3})(`{3,}|~{3,})[^\n]*(?:\n|$)/.exec(source.slice(index))
+  FENCE_LINE_STICKY.lastIndex = index
+  const match = FENCE_LINE_STICKY.exec(source)
   if (!match) return null
 
-  return { marker: match[1], end: index + match[0].length }
+  return { marker: match[1], end: FENCE_LINE_STICKY.lastIndex }
 }
 
 function isFenceClose(source: string, index: number, marker: string): number | null {
   if (index > 0 && source[index - 1] !== '\n') return null
 
-  const match = /^(?: {0,3})(`{3,}|~{3,})[^\n]*(?:\n|$)/.exec(source.slice(index))
+  FENCE_LINE_STICKY.lastIndex = index
+  const match = FENCE_LINE_STICKY.exec(source)
   if (!match || match[1][0] !== marker[0] || match[1].length < marker.length) return null
 
-  return index + match[0].length
+  return FENCE_LINE_STICKY.lastIndex
 }
 
 function skipInlineCode(source: string, index: number): number {
@@ -119,9 +136,7 @@ function skipInlineCode(source: string, index: number): number {
 }
 
 function parseMathToken(token: string): MarkdownMath | null {
-  const match = new RegExp(`^${TOKEN_PREFIX}(inline|block):([0-9a-f]+)${TOKEN_SUFFIX}$`, 'i').exec(
-    token
-  )
+  const match = MATH_TOKEN_RE.exec(token)
   if (!match) return null
 
   const formula = decodeFormula(match[2])
@@ -160,36 +175,40 @@ function renderMarkdownMath(formula: string, display: boolean): string {
 function prepareMarkdownMath(source: string, cache: MarkdownMathParserCache): string {
   if (source === cache.source) return cache.result
 
-  let result = ''
+  const chunks: string[] = []
+  let plainStart = 0
   let cursor = 0
   let fenceMarker: string | null = null
+
+  const emitMath = (formula: string, display: boolean, nextCursor: number): void => {
+    if (cursor > plainStart) chunks.push(source.slice(plainStart, cursor))
+    chunks.push(toMathLink(formula, display))
+    cursor = nextCursor
+    plainStart = nextCursor
+  }
 
   while (cursor < source.length) {
     if (fenceMarker) {
       const closeEnd = isFenceClose(source, cursor, fenceMarker)
-      if (closeEnd) {
-        result += source.slice(cursor, closeEnd)
+      if (closeEnd !== null) {
         cursor = closeEnd
         fenceMarker = null
       } else {
-        result += source[cursor]
-        cursor += 1
+        const nextNewline = source.indexOf('\n', cursor)
+        cursor = nextNewline === -1 ? source.length : nextNewline + 1
       }
       continue
     }
 
     const fence = findFence(source, cursor)
     if (fence) {
-      result += source.slice(cursor, fence.end)
       cursor = fence.end
       fenceMarker = fence.marker
       continue
     }
 
     if (source[cursor] === '`') {
-      const end = skipInlineCode(source, cursor)
-      result += source.slice(cursor, end)
-      cursor = end
+      cursor = skipInlineCode(source, cursor)
       continue
     }
 
@@ -198,8 +217,7 @@ function prepareMarkdownMath(source: string, cache: MarkdownMathParserCache): st
       if (close !== -1) {
         const formula = source.slice(cursor + 2, close)
         if (formula) {
-          result += toMathLink(formula, false)
-          cursor = close + 2
+          emitMath(formula, false, close + 2)
           continue
         }
       }
@@ -210,8 +228,7 @@ function prepareMarkdownMath(source: string, cache: MarkdownMathParserCache): st
       if (close !== -1) {
         const formula = source.slice(cursor + 2, close)
         if (formula) {
-          result += toMathLink(formula, true)
-          cursor = close + 2
+          emitMath(formula, true, close + 2)
           continue
         }
       }
@@ -222,22 +239,21 @@ function prepareMarkdownMath(source: string, cache: MarkdownMathParserCache): st
       if (close !== -1) {
         const formula = source.slice(cursor + 2, close)
         if (formula) {
-          result += toMathLink(formula, true)
-          cursor = close + 2
+          emitMath(formula, true, close + 2)
           continue
         }
       }
     }
 
     if (!isEscaped(source, cursor) && source[cursor] === '\\') {
-      const environment = MATH_ENVIRONMENT.exec(source.slice(cursor))
+      MATH_ENVIRONMENT_STICKY.lastIndex = cursor
+      const environment = MATH_ENVIRONMENT_STICKY.exec(source)
       if (environment && DISPLAY_ENVIRONMENTS.has(environment[1])) {
         const endMarker = `\\end{${environment[1]}}`
         const close = source.indexOf(endMarker, cursor + environment[0].length)
         if (close !== -1) {
           const end = close + endMarker.length
-          result += toMathLink(source.slice(cursor, end), true)
-          cursor = end
+          emitMath(source.slice(cursor, end), true, end)
           continue
         }
       }
@@ -248,15 +264,21 @@ function prepareMarkdownMath(source: string, cache: MarkdownMathParserCache): st
       if (close !== -1) {
         const formula = source.slice(cursor + 1, close)
         if (isQualifiedSingleDollar(formula, source, close)) {
-          result += toMathLink(formula, false)
-          cursor = close + 1
+          emitMath(formula, false, close + 1)
           continue
         }
       }
     }
 
-    result += source[cursor]
     cursor += 1
+  }
+
+  let result: string
+  if (chunks.length === 0) {
+    result = source
+  } else {
+    if (plainStart < source.length) chunks.push(source.slice(plainStart))
+    result = chunks.join('')
   }
 
   cache.source = source

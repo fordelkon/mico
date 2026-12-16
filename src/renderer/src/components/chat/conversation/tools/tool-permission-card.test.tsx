@@ -61,4 +61,36 @@ describe('tool permission card', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Disconnected.')
     expect(screen.getByRole('button', { name: 'Allow once' })).toBeEnabled()
   })
+
+  it('user reviews a pending edit approval when old and new strings differ, then sees a readable diff preview', () => {
+    const editPermission: ToolPermissionData = {
+      approvalId: '00000000-0000-4000-8000-000000000009',
+      toolCallId: 'edit-1',
+      toolName: 'Edit',
+      cwd: '/workspace',
+      input: {
+        file_path: 'src/app.ts',
+        old_string: 'const mode = "draft"\nconst ready = false',
+        new_string: 'const mode = "draft"\nconst ready = true'
+      },
+      reason: 'This file edit modifies your workspace.',
+      state: 'pending'
+    }
+
+    render(
+      <ToolPermissionCard
+        permission={editPermission}
+        isActive
+        onRespond={vi.fn<ChatAPI['respondToPermission']>()}
+      />
+    )
+
+    const diff = screen.getByLabelText('Proposed edit')
+    expect(diff).toHaveTextContent('Proposed change 1')
+    expect(diff).toHaveTextContent('+1')
+    expect(diff).toHaveTextContent('-1')
+    expect(diff).toHaveTextContent('-const ready = false')
+    expect(diff).toHaveTextContent('+const ready = true')
+    expect(screen.queryByLabelText('Tool arguments')).not.toBeInTheDocument()
+  })
 })

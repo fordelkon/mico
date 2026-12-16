@@ -23,9 +23,16 @@ function SettingsContent(): React.JSX.Element {
   const initialProviderId = builtInProviderIds[0] ?? 'ollama'
   const [activeProviderId, setActiveProviderId] = React.useState<ProviderId>(initialProviderId)
   const hasSelectedDefaultProvider = React.useRef(false)
-  const providerReorderAnimation = useListReorderAnimation()
   const { selectProvider } = useProviderLibraryActions()
-  const { isLoaded, library } = useProviderLibraryState()
+  const { isLoaded, library, loadError } = useProviderLibraryState()
+  const providerOrderKey = sortByEnabledOrder(
+    [...builtInProviderIds, ...library.customProviders.map(({ id }) => id)],
+    library.enabledProviderIds,
+    (providerId) => providerId
+  )
+    .map((id) => `${id}:${library.enabledProviderIds.includes(id) ? '1' : '0'}`)
+    .join('\0')
+  const providerReorderAnimation = useListReorderAnimation(providerOrderKey)
   const getFirstProviderId = React.useCallback(
     (customProviderIds: ProviderId[]) =>
       sortByEnabledOrder(
@@ -72,6 +79,14 @@ function SettingsContent(): React.JSX.Element {
         </div>
       </header>
       <Separator className="bg-border-subtle" />
+      {loadError ? (
+        <div
+          className="mx-6 mt-4 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-2.5 text-sm text-destructive"
+          role="alert"
+        >
+          {loadError}
+        </div>
+      ) : null}
       <div className="min-h-0 flex-1 overflow-hidden p-2">
         <div className="flex size-full min-h-0 gap-3">
           <ProvidersSidebar

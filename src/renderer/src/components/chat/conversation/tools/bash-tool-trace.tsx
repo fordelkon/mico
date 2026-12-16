@@ -1,10 +1,12 @@
+import { Button } from '@mico/ui'
+import { CheckIcon, CopyIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { ChatCodeBlock } from '../../../markdown/chat-code-block'
 import { stripTerminalControlSequences } from './terminal-output'
 import { useTraceScroll } from './use-trace-scroll'
 
-function BashToolTrace({
+const BashToolTrace = React.memo(function BashToolTrace({
   command,
   isStreaming = false,
   output,
@@ -17,16 +19,61 @@ function BashToolTrace({
   stderr?: string
   isTruncated: boolean
 }): React.JSX.Element {
-  const cleanOutput = stripTerminalControlSequences(output)
-  const cleanStderr = stderr ? stripTerminalControlSequences(stderr) : undefined
-  const { contentRef, viewportRef, onScroll } = useTraceScroll(true)
+  const [copiedCommand, setCopiedCommand] = React.useState(false)
+  const copyTimerRef = React.useRef<number | undefined>(undefined)
+  const cleanOutput = React.useMemo(() => stripTerminalControlSequences(output), [output])
+  const cleanStderr = React.useMemo(
+    () => (stderr ? stripTerminalControlSequences(stderr) : undefined),
+    [stderr]
+  )
+  const scrollKey = isStreaming
+    ? cleanStderr
+      ? `${cleanOutput}\u0000${cleanStderr}`
+      : cleanOutput
+    : undefined
+  const { contentRef, viewportRef, onScroll } = useTraceScroll(isStreaming, scrollKey)
+
+  React.useEffect(
+    () => () => {
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+    },
+    []
+  )
+
+  const copyCommand = React.useCallback(async () => {
+    if (!command) return
+    await navigator.clipboard?.writeText(command)
+    setCopiedCommand(true)
+    if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = window.setTimeout(() => setCopiedCommand(false), 1600)
+  }, [command])
 
   return (
     <div aria-busy={isStreaming} className="tool-trace__detail overflow-hidden">
       {command ? (
-        <pre aria-label="Command" className="tool-trace__command font-mono">
-          {command}
-        </pre>
+        <div className="tool-trace__command flex items-start justify-between gap-2">
+          <pre
+            aria-label="Command"
+            className="m-0 min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere font-mono"
+          >
+            {command}
+          </pre>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label={copiedCommand ? 'Copied command' : 'Copy command'}
+            title={copiedCommand ? 'Copied command' : 'Copy command'}
+            className="-my-0.5 -mr-0.5 shrink-0 rounded-full text-text-tertiary hover:bg-background/70 hover:text-foreground"
+            onClick={copyCommand}
+          >
+            {copiedCommand ? (
+              <CheckIcon aria-hidden="true" className="size-3.5" />
+            ) : (
+              <CopyIcon aria-hidden="true" className="size-3.5" />
+            )}
+          </Button>
+        </div>
       ) : null}
       <div
         aria-label="Terminal output"
@@ -56,7 +103,10 @@ function BashToolTrace({
             )
           )}
           {cleanStderr ? (
-            <div className="bg-surface-secondary">
+            <div
+              data-stream="stderr"
+              className="border-t border-destructive/25 border-l-2 border-l-destructive/60 bg-destructive/5 first:border-t-0"
+            >
               <ChatCodeBlock
                 code={cleanStderr}
                 isStreaming={isStreaming}
@@ -73,6 +123,6 @@ function BashToolTrace({
       ) : null}
     </div>
   )
-}
+})
 
 export { BashToolTrace }

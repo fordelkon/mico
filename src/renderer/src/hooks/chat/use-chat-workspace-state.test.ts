@@ -1589,6 +1589,129 @@ describe('useChatWorkspaceState', () => {
       ])
     )
   })
+
+  it('user streams a reply when active, then session and compaction slices stay referentially stable', async () => {
+    const { api, result } = renderWorkspaceState()
+    await act(async () => {
+      await result.current.responses.sendMessage({ text: 'Hello', documents: [] })
+    })
+    await waitFor(() => expect(api.startedRequests).toHaveLength(1))
+    const sessionBefore = result.current.session
+    const compactionsBefore = result.current.compactions
+    const requestId = api.startedRequests[0].requestId
+
+    act(() => {
+      api.emit({
+        type: 'context-measurement',
+        requestId,
+        measurement: { policyId: 'unicode-heuristic-v1', estimatedInputTokens: 128 }
+      })
+      api.emit({ type: 'chunk', requestId, chunk: { type: 'text-start', id: 'p1' } })
+      api.emit({
+        type: 'chunk',
+        requestId,
+        chunk: { type: 'text-delta', id: 'p1', delta: 'Hi' }
+      })
+    })
+
+    await waitFor(() => expect(result.current.responses.response.status).toBe('streaming'))
+    expect(result.current.session).toBe(sessionBefore)
+    expect(result.current.compactions).toBe(compactionsBefore)
+  })
+
+  it('user opens a saved conversation when workspaces changed since launch, then the workspace list updates', async () => {
+    const newProject: WorkspaceProject = {
+      id: 'project-fresh',
+      name: 'Fresh workspace',
+      rootPath: '/projects/fresh',
+      isDefault: false
+    }
+    const { api, result } = renderWorkspaceState((api) => {
+      api.sessions.load = async () => ({
+        id: 'session-1',
+        title: 'Saved chat',
+        projectId: 'project-fresh',
+        cwd: '/projects/fresh',
+        defaultProfile: null,
+        createdAt: 1,
+        updatedAt: 2,
+        lastActivityAt: 2,
+        messages: []
+      })
+    })
+    await waitFor(() => expect(result.current.session.projects).toEqual([]))
+
+    api.workspaceProjects = [newProject]
+    act(() => result.current.session.selectConversation('session-1'))
+
+    await waitFor(() => expect(result.current.session.projects).toEqual([newProject]))
+    expect(result.current.session.activeProject).toMatchObject({
+      id: 'project-fresh',
+      name: 'Fresh workspace'
+    })
+  })
+
+  it('user sends a first turn when capabilities are known, then capabilities stay populated without flashing null', async () => {
+    const caps: ModelReasoningCapabilities = {
+      selectableEfforts: ['none', 'low', 'high'],
+      defaultEffort: 'low'
+    }
+    const nextCaps = Promise.withResolvers<ModelReasoningCapabilities | null>()
+    let calls = 0
+    const { result } = renderWorkspaceState((api) => {
+      api.getCapabilities = async () => {
+        calls += 1
+        return calls === 1 ? caps : nextCaps.promise
+      }
+    })
+    await waitFor(() => expect(result.current.session.reasoningCapabilities).toEqual(caps))
+
+    await act(async () => {
+      await result.current.responses.sendMessage({ text: 'First turn', documents: [] })
+    })
+    expect(result.current.session.reasoningCapabilities).toEqual(caps)
+
+    await act(async () => {
+      nextCaps.resolve(caps)
+      await nextCaps.promise
+    })
+    expect(result.current.session.reasoningCapabilities).toEqual(caps)
+  })
+
+  it('user edits a queued follow-up when a reply finishes, then dispatch holds until save commits the text', async () => {
+    let addedId = ''
+    const { api, result } = renderWorkspaceState((api) => {
+      api.sessions.followUps = async (input) => {
+        if (input.action === 'add') {
+          addedId = input.id
+          return [{ id: input.id, text: input.text }]
+        }
+        if (input.action === 'edit') return [{ id: input.id, text: input.text }]
+        return addedId ? [{ id: addedId, text: 'Original task' }] : []
+      }
+    })
+    await act(async () => {
+      await result.current.responses.sendMessage({ text: 'First', documents: [] })
+    })
+    await waitFor(() => expect(api.startedRequests).toHaveLength(1))
+    await act(async () => {
+      await result.current.responses.followUps?.add('Original task')
+    })
+    act(() => result.current.responses.followUps?.edit(addedId))
+    expect(result.current.responses.followUps?.editingId).toBe(addedId)
+
+    act(() => api.emit({ type: 'finish', requestId: api.startedRequests[0].requestId }))
+    await waitFor(() => expect(result.current.responses.response.status).toBe('idle'))
+    expect(api.startedRequests).toHaveLength(1)
+
+    await act(async () => {
+      await result.current.responses.followUps?.save(addedId, 'Updated task')
+    })
+    await waitFor(() => expect(api.startedRequests).toHaveLength(2))
+    expect(api.startedRequests[1].userMessage.parts).toEqual([
+      { type: 'text', text: 'Updated task' }
+    ])
+  })
 })
 
 describe('useChatWorkspaceState compaction', () => {

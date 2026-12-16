@@ -38,7 +38,11 @@ import {
 import * as React from 'react'
 import { useAppearance } from '../appearance-provider'
 import type { SettingsPage } from '../settings/settings-main'
-import { ConversationNavigation } from './conversation-navigation'
+import {
+  ConversationNavigation,
+  groupSidebarConversations,
+  type ConversationGroup
+} from './conversation-navigation'
 import './app-sidebar.css'
 
 const settingsItems = [
@@ -98,9 +102,10 @@ function AppSidebar({
   settingsPage = 'providers',
   settingsActive
 }: AppSidebarProps): React.JSX.Element {
-  const { state, toggleSidebar } = useSidebar()
+  const { isMobile, openMobile, state, toggleSidebar } = useSidebar()
   const { preference, setPreference } = useAppearance()
   const collapsed = state === 'collapsed'
+  const sidebarExpanded = isMobile ? openMobile : !collapsed
   const shortcutModifier = window.api.windowControls.platform === 'darwin' ? '⌘' : 'Ctrl'
   const [searchOpen, setSearchOpen] = React.useState(false)
   const [commandKeyPressed, setCommandKeyPressed] = React.useState(false)
@@ -117,6 +122,96 @@ function AppSidebar({
     [onSelectConversation]
   )
   const settingsHighlight = useGlidingHighlight<HTMLLIElement>()
+  const { groups, recent } = React.useMemo(
+    () => groupSidebarConversations(conversations, projects),
+    [conversations, projects]
+  )
+  const projectsById = React.useMemo(
+    () => new Map(projects.map((project) => [project.id, project])),
+    [projects]
+  )
+  const [disclosure, setDisclosure] = React.useState<{
+    openByGroupId: ReadonlyMap<string, boolean>
+    activeConversationId: string | null
+    defaultGroupIds: ReadonlySet<string>
+    selectionKey: number | undefined
+  }>(() => ({
+    openByGroupId: new Map(),
+    activeConversationId,
+    defaultGroupIds: new Set(groups.filter(({ isDefault }) => isDefault).map(({ id }) => id)),
+    selectionKey: selectionRequest?.key
+  }))
+
+  const hasDefaultGroupChange =
+    groups.some((group) => group.isDefault && !disclosure.defaultGroupIds.has(group.id)) ||
+    [...disclosure.defaultGroupIds].some((id) => !groups.some((g) => g.id === id && g.isDefault))
+
+  // Reveal only the collapsed project affected by external selection or a new default,
+  // preserving manual disclosure choices across Settings <-> Chat navigation.
+  if (
+    disclosure.activeConversationId !== activeConversationId ||
+    disclosure.selectionKey !== selectionRequest?.key ||
+    hasDefaultGroupChange
+  ) {
+    const activeChanged = disclosure.activeConversationId !== activeConversationId
+    const selectionChanged = disclosure.selectionKey !== selectionRequest?.key
+    const nextOpen = new Map(disclosure.openByGroupId)
+
+    for (const group of groups) {
+      const containsActive = group.conversations.some(({ id }) => id === activeConversationId)
+      const requestedHere =
+        selectionChanged && group.conversations.some(({ id }) => id === selectionRequest?.id)
+      const becameDefault = group.isDefault && !disclosure.defaultGroupIds.has(group.id)
+      if ((activeChanged && containsActive) || requestedHere || becameDefault) {
+        nextOpen.set(group.id, true)
+      }
+    }
+
+    setDisclosure({
+      openByGroupId: nextOpen,
+      activeConversationId,
+      defaultGroupIds: new Set(groups.filter(({ isDefault }) => isDefault).map(({ id }) => id)),
+      selectionKey: selectionRequest?.key
+    })
+  }
+
+  const isGroupOpen = React.useCallback(
+    (group: ConversationGroup): boolean => {
+      const stored = disclosure.openByGroupId.get(group.id)
+      if (stored !== undefined) return stored
+      return group.isDefault || group.conversations.some(({ id }) => id === activeConversationId)
+    },
+    [activeConversationId, disclosure.openByGroupId]
+  )
+
+  const handleToggleGroup = React.useCallback(
+    (group: ConversationGroup): void => {
+      setDisclosure((current) => {
+        const stored = current.openByGroupId.get(group.id)
+        const currentOpen =
+          stored ??
+          (group.isDefault || group.conversations.some(({ id }) => id === activeConversationId))
+        const nextOpen = new Map(current.openByGroupId)
+        nextOpen.set(group.id, !currentOpen)
+        return { ...current, openByGroupId: nextOpen }
+      })
+    },
+    [activeConversationId]
+  )
+
+  const shortcutTargets = React.useMemo(() => {
+    const visible: Conversation[] = []
+    for (const group of groups) {
+      if (isGroupOpen(group)) visible.push(...group.conversations)
+    }
+    visible.push(...recent)
+    return visible.slice(0, 9)
+  }, [groups, isGroupOpen, recent])
+
+  const shortcutIndexes = React.useMemo(
+    () => new Map(shortcutTargets.map(({ id }, index) => [id, index + 1])),
+    [shortcutTargets]
+  )
 
   // Keep application shortcuts available while focus is inside navigation or the composer.
   React.useEffect(() => {
@@ -144,28 +239,32 @@ function AppSidebar({
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [onNewChat])
 
-  // Windows reserves Win+digit for the taskbar, so conversation shortcuts use Alt.
+  // Windows and Linux shells reserve Win/Super+digit for the taskbar/dock, so they use Alt.
   React.useEffect(() => {
-    const isWindows = window.api.windowControls.platform === 'win32'
-    const modifierHeld = (event: KeyboardEvent): boolean =>
-      isWindows ? event.altKey : event.metaKey
+    const isMacOS = window.api.windowControls.platform === 'darwin'
+    const modifierHeld = (event: KeyboardEvent): boolean => (isMacOS ? event.metaKey : event.altKey)
+    const otherModifierHeld = (event: KeyboardEvent): boolean =>
+      isMacOS
+        ? event.ctrlKey || event.altKey || event.shiftKey
+        : event.ctrlKey || event.shiftKey || event.metaKey
 
     const handleKeyDown = (event: KeyboardEvent): void => {
-      setCommandKeyPressed(modifierHeld(event))
+      const active = modifierHeld(event) && !otherModifierHeld(event)
+      setCommandKeyPressed(active)
 
-      const otherModifierHeld = isWindows && (event.ctrlKey || event.shiftKey || event.metaKey)
-      if (!modifierHeld(event) || otherModifierHeld || !/^[1-9]$/.test(event.key)) return
+      if (!active || event.isComposing || event.defaultPrevented || !/^[1-9]$/.test(event.key))
+        return
 
-      const conversation = conversations[Number(event.key) - 1]
+      const conversation = shortcutTargets[Number(event.key) - 1]
       if (!conversation) return
 
       event.preventDefault()
       handleConversationSelection(conversation.id)
     }
     const handleKeyUp = (event: KeyboardEvent): void => {
-      const modifierReleased = isWindows
-        ? event.key === 'Alt' || !event.altKey
-        : event.key === 'Meta' || !event.metaKey
+      const modifierReleased = isMacOS
+        ? event.key === 'Meta' || !event.metaKey
+        : event.key === 'Alt' || !event.altKey
       if (modifierReleased) setCommandKeyPressed(false)
     }
     const handleWindowBlur = (): void => setCommandKeyPressed(false)
@@ -178,7 +277,7 @@ function AppSidebar({
       window.removeEventListener('keyup', handleKeyUp)
       window.removeEventListener('blur', handleWindowBlur)
     }
-  }, [conversations, handleConversationSelection])
+  }, [handleConversationSelection, shortcutTargets])
 
   return (
     <>
@@ -186,6 +285,7 @@ function AppSidebar({
         aria-label="Sidebar"
         className="app-sidebar font-sans"
         collapsible="offcanvas"
+        inert={!isMobile && collapsed ? true : undefined}
         variant="floating"
       >
         <SidebarContent className="pt-[60px]">
@@ -194,16 +294,16 @@ function AppSidebar({
               <SidebarMenu
                 aria-label="Settings"
                 className="relative"
-                onMouseLeave={settingsHighlight.clearHighlight}
+                {...settingsHighlight.containerProps}
               >
                 <span
                   {...settingsHighlight.highlightProps}
                   className={`${settingsHighlight.highlightProps.className} inset-x-1.5 rounded-lg bg-sidebar-row-hover`}
                 />
-                {settingsItems.map(({ page, label, Icon }, index) => (
+                {settingsItems.map(({ page, label, Icon }) => (
                   <SidebarMenuItem
                     key={page}
-                    {...settingsHighlight.getItemProps(index)}
+                    {...settingsHighlight.getItemProps(page)}
                     className="relative z-10 mx-1.5 my-px"
                   >
                     <SidebarMenuButton
@@ -223,12 +323,14 @@ function AppSidebar({
               <ConversationNavigation
                 awaitingApprovalIds={awaitingApprovalIds}
                 compactingConversationIds={compactingConversationIds}
-                conversations={conversations}
-                projects={projects}
+                groups={groups}
+                recent={recent}
                 activeConversationId={activeConversationId}
                 respondingConversationIds={respondingConversationIds}
                 commandKeyPressed={commandKeyPressed}
-                selectionRequest={selectionRequest}
+                isGroupOpen={isGroupOpen}
+                onToggleGroup={handleToggleGroup}
+                shortcutIndexes={shortcutIndexes}
                 onDeleteConversation={onDeleteConversation}
                 onRenameConversation={onRenameConversation}
                 onSelectConversation={handleConversationSelection}
@@ -254,12 +356,12 @@ function AppSidebar({
 
       <header className="app-sidebar__toolbar titlebar-control-group">
         <IconTooltipButton
-          aria-expanded={!collapsed}
+          aria-expanded={sidebarExpanded}
           className="app-sidebar__toggle titlebar-button"
           icon={<PanelLeft aria-hidden="true" className="app-sidebar__toggle-icon" />}
           label="Toggle sidebar"
           onClick={toggleSidebar}
-          tooltip={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          tooltip={sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'}
         />
         <IconTooltipButton
           className="titlebar-button"
@@ -310,7 +412,9 @@ function AppSidebar({
           {searchOpen && conversations.length > 0 && (
             <CommandGroup heading="Conversations">
               {conversations.map((conversation) => {
-                const project = projects.find(({ id }) => id === conversation.projectId)
+                const project = conversation.projectId
+                  ? projectsById.get(conversation.projectId)
+                  : undefined
                 const projectLabel =
                   project?.name ?? (conversation.projectId ? 'Unavailable workspace' : 'Chats')
                 return (

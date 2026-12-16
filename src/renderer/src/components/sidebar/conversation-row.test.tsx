@@ -261,4 +261,54 @@ describe('ConversationRow', () => {
 
     expect(spinner).toHaveStyle({ animationDelay: '-500ms' })
   })
+
+  it('user views selected and unselected rows when navigating, then aria-current marks only the active chat', () => {
+    render(
+      <SidebarProvider>
+        <ConversationRow
+          {...rowProps({ id: 'conversation-1', title: 'Active chat' }, { selected: true })}
+        />
+        <ConversationRow
+          {...rowProps({ id: 'conversation-2', title: 'Other chat' }, { selected: false })}
+        />
+      </SidebarProvider>
+    )
+
+    expect(screen.getByRole('button', { name: 'Active chat' })).toHaveAttribute(
+      'aria-current',
+      'page'
+    )
+    expect(screen.getByRole('button', { name: 'Other chat' })).not.toHaveAttribute('aria-current')
+    expect(screen.getByRole('button', { name: 'Active chat' })).not.toHaveAttribute('aria-pressed')
+  })
+
+  it('user deletes a chat when animationend never fires, then the fallback timer completes deletion', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const remove = vi.fn<(_id: string) => Promise<void>>().mockResolvedValue(undefined)
+
+    render(
+      <SidebarProvider>
+        <ConversationRow
+          {...rowProps(
+            { id: 'conversation-1', title: 'Design notes' },
+            { onDeleteConversation: remove }
+          )}
+        />
+      </SidebarProvider>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }))
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+
+    expect(remove).not.toHaveBeenCalled()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400)
+    })
+
+    expect(remove).toHaveBeenCalledOnce()
+    expect(remove).toHaveBeenCalledWith('conversation-1')
+  })
 })
