@@ -46,9 +46,14 @@ const details = `
       ELSE json_object(
         'tool', json_extract(payload_json, '$.result.toolName'),
         'failed', json_extract(payload_json, '$.result.isError'),
-        'denied', json_extract(payload_json, '$.result.output') =
-          'Permission denied by the user for ' || json_extract(payload_json, '$.result.toolName') ||
-          '. The operation was not executed. Do not repeat this operation during this turn.'
+        'denied', CASE
+          WHEN json_extract(payload_json, '$.trace.errorKind') = 'denied' THEN 1
+          WHEN json_extract(payload_json, '$.result.output') =
+            'Permission denied by the user for ' || json_extract(payload_json, '$.result.toolName') ||
+            '. The operation was not executed. Do not repeat this operation during this turn.'
+            THEN 1
+          ELSE 0
+        END
       ) END END AS fact
     FROM sample JOIN runtime_events e ON e.rowid = sample.event
   )

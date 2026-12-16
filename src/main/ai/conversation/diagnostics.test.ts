@@ -198,4 +198,168 @@ describe('Session diagnostics', () => {
       recent: [{ status: 'interrupted', elapsedMs: null }, during.recent[1]]
     })
   })
+
+  it('user inspects a run when structured errorKind and legacy denials coexist with cacheWriteTokens, then counts and usage persist', async () => {
+    const { database } = await createRuntime()
+    const runtime = new SessionRuntimeService({ database })
+    const sessionId = runtime.createSession({ title: 'structured', defaultProfile: profile }).id
+    const run = runtime.beginTurn({
+      sessionId,
+      requestId: 'structured-denials',
+      profile,
+      userMessage,
+      retry: false
+    })
+
+    run.recordModelStep({
+      index: 1,
+      assistant: {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'call-structured-denied',
+            toolName: 'Write',
+            argumentsJson: JSON.stringify({ file_path: 'a.txt', content: 'one' })
+          },
+          {
+            type: 'tool-call',
+            toolCallId: 'call-legacy-denied',
+            toolName: 'Bash',
+            argumentsJson: JSON.stringify({ command: 'rm -rf tmp' })
+          },
+          {
+            type: 'tool-call',
+            toolCallId: 'call-not-found',
+            toolName: 'Read',
+            argumentsJson: JSON.stringify({ file_path: 'missing.txt' })
+          }
+        ]
+      },
+      usage: {
+        inputTokens: 20,
+        outputTokens: 5,
+        cachedInputTokens: 4,
+        cacheWriteTokens: 120
+      }
+    })
+
+    const customDenialOutput = 'Permission required for Write. No approval interface is available.'
+    run.recordToolExecutionSettled({
+      index: 1,
+      result: {
+        type: 'tool-result',
+        toolCallId: 'call-structured-denied',
+        toolName: 'Write',
+        output: customDenialOutput,
+        isError: true
+      },
+      trace: {
+        toolCallId: 'call-structured-denied',
+        toolName: 'Write',
+        input: { file_path: 'a.txt', content: 'one' },
+        output: customDenialOutput,
+        isError: true,
+        errorKind: 'denied',
+        durationMs: 14,
+        startedAt: 100,
+        finishedAt: 114
+      }
+    })
+
+    const legacyDenialOutput =
+      'Permission denied by the user for Bash. The operation was not executed. Do not repeat this operation during this turn.'
+    run.recordToolExecutionSettled({
+      index: 1,
+      result: {
+        type: 'tool-result',
+        toolCallId: 'call-legacy-denied',
+        toolName: 'Bash',
+        output: legacyDenialOutput,
+        isError: true
+      },
+      trace: {
+        toolCallId: 'call-legacy-denied',
+        toolName: 'Bash',
+        input: { command: 'rm -rf tmp' },
+        output: legacyDenialOutput,
+        isError: true,
+        startedAt: 115,
+        finishedAt: 120
+      }
+    })
+
+    run.recordToolExecutionSettled({
+      index: 1,
+      result: {
+        type: 'tool-result',
+        toolCallId: 'call-not-found',
+        toolName: 'Read',
+        output: 'File not found.',
+        isError: true
+      },
+      trace: {
+        toolCallId: 'call-not-found',
+        toolName: 'Read',
+        input: { file_path: 'missing.txt' },
+        output: 'File not found.',
+        isError: true,
+        errorKind: 'not_found',
+        durationMs: 3,
+        startedAt: 121,
+        finishedAt: 124
+      }
+    })
+
+    run.complete(assistant)
+
+    const report = runtime.getSessionDiagnostics(sessionId)
+    expect(report).toMatchObject({
+      turns: 1,
+      runs: 1,
+      modelSteps: 1,
+      toolCalls: 3,
+      toolFailures: 3,
+      toolSuccesses: 0,
+      recent: [
+        {
+          turnOrdinal: 1,
+          attempt: 1,
+          status: 'completed',
+          permissionDenials: 2,
+          reportedTokens: 25,
+          tokenSteps: 1,
+          sampled: false
+        }
+      ]
+    })
+
+    const modelStepRow = database.connection
+      .prepare(
+        "SELECT payload_json FROM runtime_events WHERE run_id = ? AND kind = 'model_step_accepted'"
+      )
+      .pluck()
+      .get(run.runId)
+    expect(JSON.parse(String(modelStepRow))).toMatchObject({
+      usage: {
+        inputTokens: 20,
+        outputTokens: 5,
+        cachedInputTokens: 4,
+        cacheWriteTokens: 120
+      }
+    })
+
+    const settledRow = database.connection
+      .prepare(
+        "SELECT payload_json FROM runtime_events WHERE run_id = ? AND kind = 'tool_execution_settled' AND json_extract(payload_json, '$.result.toolCallId') = ?"
+      )
+      .pluck()
+      .get(run.runId, 'call-structured-denied')
+    expect(JSON.parse(String(settledRow))).toMatchObject({
+      trace: {
+        errorKind: 'denied',
+        durationMs: 14
+      }
+    })
+  })
 })

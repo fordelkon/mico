@@ -7,6 +7,7 @@ import { ProviderInputLimitExceeded } from '../context/provider-input'
 import { SummaryInputPlan } from '../context/summary-input'
 import { TextGeneration, TextGenerationRejected } from '@mico/agent-core'
 import { estimatePreparedContextTokens } from '../context/context-estimator'
+import { extractFileOperations, formatFileOperationsSection } from '../context/cut-point'
 
 /** Hard ceiling for one accepted summary; accumulation stops here before memory can grow unbounded. */
 const DEFAULT_MAX_SUMMARY_CHARS = 20_000
@@ -301,6 +302,11 @@ class SessionCompactor {
       }
     }
     if (!summary) throw new TextGenerationRejected('The model returned empty text.', 'empty')
+    const fileOpsSection = formatFileOperationsSection(extractFileOperations(source.messages))
+    if (fileOpsSection) {
+      const withFileOps = `${summary}\n\n${fileOpsSection}`
+      if (withFileOps.length <= this.maxSummaryChars) return withFileOps
+    }
     return summary
   }
 

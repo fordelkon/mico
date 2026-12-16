@@ -926,6 +926,43 @@ describe('SessionRuntimeService', () => {
     ).toEqual([])
   })
 
+  it('user streams cacheWriteTokens when a step finishes, then valid counts persist and invalid counts are rejected', async () => {
+    const { database, service, session } = await createSession()
+    const run = service.beginTurn({
+      sessionId: session.id,
+      requestId: 'cache-write-tokens',
+      userMessage,
+      profile,
+      retry: false
+    })
+
+    run.recordModelStep({
+      index: 1,
+      assistant: { role: 'assistant', parts: [{ type: 'text', text: 'cached' }] },
+      usage: { inputTokens: 12, outputTokens: 4, cacheWriteTokens: 80, totalTokens: 16 }
+    })
+
+    expect(() =>
+      run.recordModelStep({
+        index: 2,
+        assistant: { role: 'assistant', parts: [{ type: 'text', text: 'invalid' }] },
+        usage: { inputTokens: 12, cacheWriteTokens: -1 }
+      })
+    ).toThrow(/cacheWriteTokens/)
+
+    const payloads = database.connection
+      .prepare(
+        "SELECT payload_json FROM runtime_events WHERE run_id = ? AND kind = 'model_step_accepted' ORDER BY session_sequence"
+      )
+      .pluck()
+      .all(run.runId)
+    expect(payloads).toHaveLength(1)
+    expect(JSON.parse(String(payloads[0]))).toMatchObject({
+      index: 1,
+      usage: { inputTokens: 12, outputTokens: 4, cacheWriteTokens: 80, totalTokens: 16 }
+    })
+  })
+
   it('user sees surviving runs interrupted when recovery executes, then each run records a failure event', async () => {
     const { database, service, session } = await createSession()
     const run = startTurn(service, session)

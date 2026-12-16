@@ -1,13 +1,22 @@
-import type { ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
+import type { CacheRetention, ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
 import type { ChatMessage } from '../contracts'
 import { prepareWorkspaceSources } from '../workspace/sources'
 import type { MemoryContext } from '../memory/schema'
 import { currentMemoryReference } from '../memory/reference'
-import { createWorkspaceTools, type WorkspaceToolOptions } from '../tools/workspace-tools'
-import type { ToolRegistry } from '../tools/registry'
+import type { ExtensionRunner } from '../extensions/runner'
+import {
+  createWorkspaceTools,
+  type ToolProfile,
+  type WorkspaceToolOptions
+} from '../tools/workspace-tools'
+import type { RegisteredAgentTool } from '../tools/contract'
+import type { ToolHooks } from '../tools/hooks'
+import type { WorkspaceOperations } from '../tools/operations'
+import type { AfterToolCallModification, ToolInterceptors, ToolRegistry } from '../tools/registry'
 import type { McpToolSource } from '../tools/mcp-tools'
 import { createConversationInstructions } from '../prompt/conversation-instructions'
 import { skillDiscovery } from '../prompt/agent-instructions'
+import { buildSystemPrompt, type PromptPreset } from '../prompt/system-prompt'
 import { repeatedFileChanges, TurnObservations } from '../context/observations'
 import { estimatePreparedContextTokens } from '../context/context-estimator'
 import { prepareTurnInput, type PreparedProviderInput } from '../context/provider-input'
@@ -26,6 +35,14 @@ type TurnContextOptions = Omit<
   mcp?: McpToolSource
   memories?: TurnMemory
   applicationInputBudgetTokens?: number | false
+  extensions?: ExtensionRunner
+  customTools?: readonly RegisteredAgentTool[]
+  toolProfile?: ToolProfile
+  excludeTools?: readonly string[]
+  operations?: WorkspaceOperations
+  promptPreset?: PromptPreset
+  cacheRetention?: CacheRetention
+  sessionId?: string
 }
 type PreparedTurnContext = {
   registry: ToolRegistry | undefined
@@ -42,6 +59,115 @@ interface CapturedTurnContext {
 }
 type TurnContextSource = Pick<TurnRunHandle, 'cwd' | 'projectId' | 'contextMessages'>
 
+interface BridgedExtensionToolOptions {
+  hooks: ToolHooks
+  interceptors: ToolInterceptors
+}
+
+function bridgeExtensionsToToolOptions(
+  extensions: ExtensionRunner,
+  baseHooks?: ToolHooks,
+  baseInterceptors?: ToolInterceptors
+): BridgedExtensionToolOptions {
+  const pendingAskReasons = new Map<string, string>()
+
+  const interceptors: ToolInterceptors = {
+    async beforeToolCall(context) {
+      let currentInput = context.input
+      let askReason: string | undefined
+
+      if (baseInterceptors?.beforeToolCall) {
+        const baseDecision = await baseInterceptors.beforeToolCall(context)
+        if (baseDecision?.action === 'block') return baseDecision
+        if (baseDecision?.action === 'modify') currentInput = baseDecision.input
+        if (baseDecision?.action === 'ask') askReason = baseDecision.reason ?? ''
+      }
+
+      const decision = await extensions.runToolCall({
+        toolCallId: context.toolCallId,
+        toolName: context.toolName,
+        input: currentInput,
+        cwd: context.cwd,
+        signal: context.signal
+      })
+
+      if (decision.action === 'block') {
+        return { action: 'block', reason: decision.reason }
+      }
+
+      const combinedAskReason = decision.askReason ?? askReason
+      const inputChanged = JSON.stringify(decision.input) !== JSON.stringify(context.input)
+      if (inputChanged) {
+        if (combinedAskReason !== undefined) {
+          pendingAskReasons.set(context.toolCallId, combinedAskReason)
+        }
+        return { action: 'modify', input: decision.input }
+      }
+      if (combinedAskReason !== undefined) {
+        return { action: 'ask', reason: combinedAskReason }
+      }
+      return { action: 'allow' }
+    },
+    async afterToolCall(context) {
+      pendingAskReasons.delete(context.toolCallId)
+      let output = context.output
+      let details = context.details
+      let isError = context.isError
+      let errorKind = context.errorKind
+
+      if (baseInterceptors?.afterToolCall) {
+        const basePatch = await baseInterceptors.afterToolCall(context)
+        if (basePatch) {
+          if (basePatch.output !== undefined) output = basePatch.output
+          if (basePatch.details !== undefined) details = basePatch.details
+          if (basePatch.isError !== undefined) {
+            isError = basePatch.isError
+            if (!basePatch.isError) errorKind = undefined
+          }
+        }
+      }
+
+      const hookEvent: Parameters<ExtensionRunner['runToolResult']>[0] = {
+        toolCallId: context.toolCallId,
+        toolName: context.toolName,
+        input: context.input,
+        output,
+        isError,
+        cwd: context.cwd,
+        signal: context.signal
+      }
+      if (details !== undefined) hookEvent.details = details
+      if (errorKind !== undefined) hookEvent.errorKind = errorKind
+
+      const outcome = await extensions.runToolResult(hookEvent)
+      const patch: AfterToolCallModification = {
+        output: outcome.output,
+        isError: outcome.isError
+      }
+      if (outcome.details !== undefined) patch.details = outcome.details
+      return patch
+    }
+  }
+
+  const preToolUse: NonNullable<ToolHooks['preToolUse']> = [
+    ...(baseHooks?.preToolUse ?? []),
+    async (context) => {
+      const reason = pendingAskReasons.get(context.toolCallId)
+      if (reason === undefined) return { behavior: 'continue' }
+      pendingAskReasons.delete(context.toolCallId)
+      return { behavior: 'ask', reason }
+    }
+  ]
+
+  const hooks: ToolHooks = { preToolUse }
+  if (baseHooks?.postToolUse !== undefined) hooks.postToolUse = baseHooks.postToolUse
+  if (baseHooks?.postToolUseFailure !== undefined) {
+    hooks.postToolUseFailure = baseHooks.postToolUseFailure
+  }
+
+  return { hooks, interceptors }
+}
+
 /** Captures ephemeral sources before acceptance; projection can be rebuilt after compaction. */
 async function captureTurnContext(
   userMessage: ChatMessage,
@@ -53,7 +179,16 @@ async function captureTurnContext(
   const workspace = cwd ? await prepareWorkspaceSources(cwd) : undefined
   signal.throwIfAborted()
   const observations = cwd ? new TurnObservations() : undefined
-  const { memories, mcp, applicationInputBudgetTokens, ...toolOptions } = options
+  const {
+    memories,
+    mcp,
+    applicationInputBudgetTokens,
+    extensions,
+    promptPreset,
+    cacheRetention,
+    sessionId,
+    ...toolOptions
+  } = options
   const memory = memories?.openContext({ projectId })
   let mcpTools: WorkspaceToolOptions['mcpTools']
   let catalogFailed = false
@@ -65,17 +200,31 @@ async function captureTurnContext(
     }
     signal.throwIfAborted()
   }
+  const extensionCustomTools = extensions?.getCustomTools() ?? []
+  const combinedCustomTools =
+    extensionCustomTools.length > 0 || toolOptions.customTools?.length
+      ? [...extensionCustomTools, ...(toolOptions.customTools ?? [])]
+      : undefined
+  const bridged = extensions
+    ? bridgeExtensionsToToolOptions(extensions, toolOptions.hooks, toolOptions.interceptors)
+    : undefined
+  const workspaceToolOptions: WorkspaceToolOptions = {
+    ...toolOptions,
+    observations,
+    mcpTools,
+    projectInstructions: workspace?.projectInstructions ?? undefined,
+    skills: workspace?.skills,
+    authorizedSkillIds: invocation ? [invocation.data.skillId] : [],
+    memory
+  }
+  if (combinedCustomTools !== undefined) workspaceToolOptions.customTools = combinedCustomTools
+  if (bridged !== undefined) {
+    workspaceToolOptions.hooks = bridged.hooks
+    workspaceToolOptions.interceptors = bridged.interceptors
+  }
   const registry =
-    cwd || memory
-      ? createWorkspaceTools(cwd, {
-          ...toolOptions,
-          observations,
-          mcpTools,
-          projectInstructions: workspace?.projectInstructions ?? undefined,
-          skills: workspace?.skills,
-          authorizedSkillIds: invocation ? [invocation.data.skillId] : [],
-          memory
-        })
+    cwd || memory || Boolean(combinedCustomTools?.length)
+      ? createWorkspaceTools(cwd, workspaceToolOptions)
       : undefined
   let memoryPreferences = ''
   if (memory) {
@@ -119,7 +268,16 @@ async function captureTurnContext(
     definitions: registry.definitions,
     historyBudgets: registry.historyBudgets
   }
-  const system = createConversationInstructions(cwd, toolContext?.definitions ?? [])
+  const extensionPromptSections = extensions?.getPromptSections() ?? []
+  const useStructuredPrompt = promptPreset === 'minimal' || extensionPromptSections.length > 0
+  const system = useStructuredPrompt
+    ? buildSystemPrompt({
+        preset: promptPreset ?? 'standard',
+        cwd,
+        tools: registry?.toolPromptDescriptors ?? [],
+        customSections: extensionPromptSections
+      })
+    : createConversationInstructions(cwd, toolContext?.definitions ?? [])
   const discovery = workspace ? skillDiscovery(workspace.skills) : ''
   const catalog = discovery ? optionalReference(discovery) : null
   const prefix = system ? [textMessage('system', system)] : []
@@ -248,6 +406,8 @@ async function captureTurnContext(
               }
             }
           }
+          if (cacheRetention !== undefined) prepared.request.cacheRetention = cacheRetention
+          if (sessionId !== undefined) prepared.request.sessionId = sessionId
           return prepared
         }
       }
@@ -286,5 +446,5 @@ function textMessage<Role extends 'system' | 'user'>(role: Role, text: string) {
   return { role, parts: [{ type: 'text' as const, text }] }
 }
 
-export { captureTurnContext }
+export { bridgeExtensionsToToolOptions, captureTurnContext }
 export type { CapturedTurnContext, TurnContextOptions, TurnMemory }

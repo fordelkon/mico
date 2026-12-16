@@ -350,4 +350,97 @@ describe('SessionCompactor', () => {
     expect(failure.errors.length).toBeLessThan(attemptCount)
     await expect(compactor.drain()).resolves.toBeUndefined()
   })
+
+  it('user compacts turns with file tool calls when space permits, then read and modified file sections are appended', async () => {
+    const { compactor, runtime } = setup({
+      stream: async () => summaryStream('Summary of edits.')
+    })
+    runtime.getCompactionSource.mockReturnValue({
+      throughSequence: 6,
+      sourceDigest: 'source-files',
+      messages: [
+        { role: 'user', parts: [{ type: 'text', text: 'Inspect and update the workspace' }] },
+        {
+          role: 'assistant',
+          parts: [
+            {
+              type: 'tool-call',
+              toolCallId: 'c1',
+              toolName: 'Read',
+              argumentsJson: JSON.stringify({ file_path: 'src/index.ts' })
+            },
+            {
+              type: 'tool-call',
+              toolCallId: 'c2',
+              toolName: 'Edit',
+              argumentsJson: JSON.stringify({
+                file_path: 'src/app.ts',
+                old_string: 'a',
+                new_string: 'b'
+              })
+            },
+            {
+              type: 'tool-call',
+              toolCallId: 'c3',
+              toolName: 'Write',
+              argumentsJson: JSON.stringify({ file_path: 'src/new.ts', content: 'hi' })
+            }
+          ]
+        }
+      ]
+    })
+    runtime.acceptContextCheckpoint.mockReturnValue({ checkpointEventId: 'checkpoint-files' })
+
+    const outcome = await compactor.compact(sessionId)
+
+    expect(outcome).toEqual({ status: 'accepted', checkpointEventId: 'checkpoint-files' })
+    expect(runtime.acceptContextCheckpoint).toHaveBeenCalledWith(
+      expect.objectContaining({
+        summary: [
+          'Summary of edits.',
+          '',
+          '<read-files>',
+          'src/index.ts',
+          '</read-files>',
+          '',
+          '<modified-files>',
+          'src/app.ts',
+          'src/new.ts',
+          '</modified-files>'
+        ].join('\n')
+      })
+    )
+  })
+
+  it('user compacts turns with file tool calls when maxSummaryChars is tight, then the summary stays within the limit', async () => {
+    const { compactor, runtime } = setup({
+      maxSummaryChars: 24,
+      stream: async () => summaryStream('Short summary.')
+    })
+    runtime.getCompactionSource.mockReturnValue({
+      throughSequence: 6,
+      sourceDigest: 'source-tight',
+      messages: [
+        {
+          role: 'assistant',
+          parts: [
+            {
+              type: 'tool-call',
+              toolCallId: 'c1',
+              toolName: 'Read',
+              argumentsJson: JSON.stringify({ file_path: 'src/very-long-file-path-name.ts' })
+            }
+          ]
+        }
+      ]
+    })
+    runtime.acceptContextCheckpoint.mockReturnValue({ checkpointEventId: 'checkpoint-tight' })
+
+    const outcome = await compactor.compact(sessionId)
+
+    expect(outcome).toEqual({ status: 'accepted', checkpointEventId: 'checkpoint-tight' })
+    expect(runtime.acceptContextCheckpoint).toHaveBeenCalledWith(
+      expect.objectContaining({ summary: 'Short summary.' })
+    )
+  })
 })

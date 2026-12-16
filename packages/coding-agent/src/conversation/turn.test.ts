@@ -1,6 +1,20 @@
-import type { ChatProvider, ProviderStreamPart } from '@mico/ai-providers'
+import {
+  createFauxChatProvider,
+  fauxResponse,
+  fauxToolCall,
+  type ChatProvider,
+  type ProviderStreamPart
+} from '@mico/ai-providers'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as z from 'zod'
 import type { ExecutionProfileSnapshot, TurnStartRequest, TurnStreamEvent } from '../contracts'
+import { defineExtension } from '../extensions'
+import { InMemorySessionStore } from '../session'
+import { defineAgentTool, registerTool } from '../tools/contract'
+import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
+import { CodingAgent } from './coding-agent'
 import { SessionModelProfile, type SessionModels } from './model-profile'
 import type { SessionStore, TurnRunHandle } from './session-store'
 import { TurnExecutor, type TurnExecutorOptions } from './turn'
@@ -19,11 +33,17 @@ const profile: ExecutionProfileSnapshot = {
   configurationDigest: 'configuration'
 }
 const executors: TurnExecutor[] = []
+const agents: CodingAgent[] = []
 afterEach(async () => {
   for (const executor of executors.splice(0)) {
     executor.dispose()
     await executor.drain()
   }
+  for (const agent of agents.splice(0)) {
+    agent.dispose()
+    await agent.drain()
+  }
+  await removeTemporaryPaths()
 })
 
 async function* streamFrom(parts: ProviderStreamPart[]): AsyncIterable<ProviderStreamPart> {
@@ -317,5 +337,185 @@ describe('TurnExecutor event delivery', () => {
     await recorded.terminal
 
     expect(stream).toHaveBeenCalledWith(expect.objectContaining({ thinkingEffort: 'high' }))
+  })
+
+  it('user configures maxSteps when tool steps exceed the limit, then CodingAgent records a step_limit failure', async () => {
+    const cwd = await createTemporaryWorkspace('mico-turn-max-steps-')
+    await writeFile(join(cwd, 'a.txt'), 'alpha', 'utf8')
+    const store = new InMemorySessionStore()
+    const session = store.createSession({ cwd, title: 'Step Limit Test' })
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { file_path: 'a.txt' })]),
+        fauxResponse([fauxToolCall('Read', { file_path: 'a.txt' })]),
+        fauxResponse('Should never reach step 3')
+      ]
+    })
+    const configuration = {
+      provider: 'ollama' as const,
+      baseUrl: 'http://localhost:11434',
+      modelId: 'qwen3'
+    }
+    const models: SessionModels = {
+      resolveForSession: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
+      resolveForProfile: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
+      getCapabilities: provider.getModelCapabilities,
+      getChatConfigurationForModelEntry: () => configuration,
+      toProfile: (_cfg, _entryId, thinkingEffort) => ({ ...profile, thinkingEffort })
+    }
+    const agent = new CodingAgent({
+      runtime: store,
+      models,
+      requestApproval: async () => true,
+      toolProfile: 'minimal',
+      maxSteps: 1
+    })
+    agents.push(agent)
+
+    const recorded = collectEvents()
+    agent.startTurn(
+      {
+        ownerId: 'window-1',
+        request: {
+          sessionId: session.id,
+          requestId: 'req-step-limit',
+          userMessage: { role: 'user', parts: [{ type: 'text', text: 'Read a.txt repeatedly' }] }
+        }
+      },
+      recorded.emit
+    )
+    await recorded.terminal
+
+    const terminal = recorded.events.at(-1)
+    expect(terminal).toEqual({
+      type: 'error',
+      requestId: 'req-step-limit',
+      message: expect.stringContaining('step limit (1 steps)')
+    })
+    expect(provider.getState().callCount).toBe(1)
+  })
+
+  it('user runs CodingAgent with extensions and InMemorySessionStore when tools execute, then custom tools blocks and hooks work end to end', async () => {
+    const cwd = await createTemporaryWorkspace('mico-turn-extensions-')
+    const store = new InMemorySessionStore()
+    const session = store.createSession({ cwd, title: 'Extension Turn Test' })
+    const hookOrder: string[] = []
+    const echoTool = registerTool(
+      defineAgentTool({
+        name: 'Echo',
+        description: 'Echoes text.',
+        inputSchema: z.strictObject({ text: z.string() }),
+        isConcurrencySafe: () => true,
+        operation: () => ({ kind: 'read-only' }),
+        execute: async ({ text }) => ({ output: `echo:${text}` })
+      })
+    )
+    const extension = defineExtension({
+      name: 'e2e-extension',
+      setup(api) {
+        api.registerTool(echoTool)
+        api.registerPromptSection({
+          id: 'custom-instructions',
+          heading: 'Custom Rules',
+          content: 'Prefer Echo over Bash.'
+        })
+        api.onBeforeTurn((event) => {
+          hookOrder.push(`beforeTurn:${event.promptText}`)
+        })
+        api.onTransformContext(({ messages }) => {
+          hookOrder.push(`transformContext:${messages.length}`)
+          return undefined
+        })
+        api.onBeforeModelStep(({ step }) => {
+          hookOrder.push(`beforeModelStep:${step}`)
+          return undefined
+        })
+        api.onToolCall((event) => {
+          if (event.toolName === 'Bash') {
+            return { action: 'block', reason: 'Bash blocked by test extension.' }
+          }
+          return { action: 'allow' }
+        })
+        api.onAfterTurn((event) => {
+          hookOrder.push(`afterTurn:${event.steps}:${event.aborted}`)
+        })
+      }
+    })
+
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([
+          fauxToolCall('Echo', { text: 'hello' }, 'call-echo'),
+          fauxToolCall('Bash', { command: 'echo forbidden' }, 'call-bash')
+        ]),
+        fauxResponse('Done using Echo.')
+      ]
+    })
+    const configuration = {
+      provider: 'ollama' as const,
+      baseUrl: 'http://localhost:11434',
+      modelId: 'qwen3'
+    }
+    const models: SessionModels = {
+      resolveForSession: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
+      resolveForProfile: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
+      getCapabilities: provider.getModelCapabilities,
+      getChatConfigurationForModelEntry: () => configuration,
+      toProfile: (_cfg, _entryId, thinkingEffort) => ({ ...profile, thinkingEffort })
+    }
+    const agent = new CodingAgent({
+      runtime: store,
+      models,
+      requestApproval: async () => true,
+      toolProfile: 'minimal',
+      promptPreset: 'minimal',
+      cacheRetention: 'short',
+      extensions: [extension]
+    })
+    agents.push(agent)
+
+    const recorded = collectEvents()
+    agent.startTurn(
+      {
+        ownerId: 'window-1',
+        request: {
+          sessionId: session.id,
+          requestId: 'req-ext',
+          userMessage: { role: 'user', parts: [{ type: 'text', text: 'Run tools' }] }
+        }
+      },
+      recorded.emit
+    )
+    await recorded.terminal
+
+    expect(recorded.events.at(-1)).toEqual({ type: 'finish', requestId: 'req-ext' })
+    const firstRequest = provider.getState().requests[0]
+    expect(firstRequest?.cacheRetention).toBe('short')
+    expect(firstRequest?.sessionId).toBe(session.id)
+    const systemPart = firstRequest?.messages[0]?.parts[0]
+    expect(systemPart?.type === 'text' ? systemPart.text : '').toContain('Prefer Echo over Bash.')
+
+    const secondRequest = provider.getState().requests[1]
+    const toolMessage = secondRequest?.messages.find((message) => message.role === 'tool')
+    expect(toolMessage?.role).toBe('tool')
+    const toolParts = toolMessage?.role === 'tool' ? toolMessage.parts : []
+    expect(toolParts).toEqual([
+      expect.objectContaining({ toolCallId: 'call-echo', output: 'echo:hello', isError: false }),
+      expect.objectContaining({
+        toolCallId: 'call-bash',
+        output: 'Bash blocked by test extension.',
+        isError: true
+      })
+    ])
+
+    expect(hookOrder).toEqual([
+      'beforeTurn:Run tools',
+      'transformContext:1',
+      'beforeModelStep:1',
+      'transformContext:3',
+      'beforeModelStep:2',
+      'afterTurn:2:false'
+    ])
+    expect(store.getDisplayMessages(session.id)).toHaveLength(2)
   })
 })
