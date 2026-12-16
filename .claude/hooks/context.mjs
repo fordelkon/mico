@@ -45,6 +45,12 @@ if (['Read', 'Edit', 'Write'].includes(input.tool_name) && typeof filePath === '
     if (relative.startsWith('packages/ai-providers/src/')) {
       documents.push('packages/ai-providers/README.md')
     }
+    if (relative.startsWith('packages/agent-core/src/')) {
+      documents.push('packages/agent-core/README.md')
+    }
+    if (relative.startsWith('packages/coding-agent/src/')) {
+      documents.push('packages/coding-agent/README.md')
+    }
     if (relative.startsWith('tests/e2e/')) documents.push('tests/e2e/README.md')
     if (
       (/^(src\/|packages\/[^/]+\/src\/)/.test(relative) && /(^|\/)index\.ts$/.test(relative)) ||

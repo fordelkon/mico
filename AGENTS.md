@@ -28,6 +28,8 @@ Before handoff, apply [project verification](docs/agent-guide.md#verification). 
 - Frontend design: [project frontend skill](.agents/skills/mico-frontend/SKILL.md).
 - Shared UI components: [UI package conventions](packages/ui/README.md).
 - Provider adapters, protocols, or discovery: [provider conventions](packages/ai-providers/README.md).
+- Policy-free model loop, controller, or bounded text generation: [agent core conventions](packages/agent-core/README.md).
+- Coding harnesses, workspace tools, extensions, or session trees: [coding agent conventions](packages/coding-agent/README.md) and [harness architecture](docs/harness-architecture.md).
 - Writing or running e2e tests: [launch, credentials, and isolation](tests/e2e/README.md).
 - Documentation or user-visible errors: [copy and documentation](docs/contributing.md).
 - Workspace configuration: comments in `pnpm-workspace.yaml`.
