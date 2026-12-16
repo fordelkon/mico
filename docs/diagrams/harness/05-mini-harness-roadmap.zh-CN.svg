@@ -184,8 +184,8 @@
       <rect x="66" y="182" width="102" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="194.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">已落地 · L0 + L1</text>
       <text x="66" y="218.5" class="node-title">零 SDK 协议基座与无策略核心</text>
-      <text x="66" y="237.5" class="node-subtitle">4 协议适配器、仿真 Provider、消息清洗与零 Node 依赖</text>
-      <text x="66" y="252.0" class="node-subtitle">AgentController。</text>
+      <text x="66" y="237.5" class="node-subtitle">无环 create-provider、仿真 Provider 与 AgentHistoryPort</text>
+      <text x="66" y="252.0" class="node-subtitle">核心控制器。</text>
       <rect x="66" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="72" y="273.7" class="node-code">@mico/ai-providers + @mico/agent-core</text>
     </g>
@@ -195,10 +195,10 @@
       <rect x="66" y="348" width="78" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="360.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">已落地 · L2</text>
       <text x="66" y="384.5" class="node-title">createMinimalHarness（四工具极简）</text>
-      <text x="66" y="403.5" class="node-subtitle">Read/Write/Edit/Bash 四工具、&lt;600t 提示词、可注入操作</text>
-      <text x="66" y="418.0" class="node-subtitle">表与转向队列。</text>
+      <text x="66" y="403.5" class="node-subtitle">createWorkspaceTools 极简集、信任分层提示词与统一</text>
+      <text x="66" y="418.0" class="node-subtitle">ToolInterceptors。</text>
       <rect x="66" y="427.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="439.7" class="node-code">createMinimalHarness / createToolSet</text>
+      <text x="72" y="439.7" class="node-code">createMinimalHarness / createWorkspaceTools</text>
     </g>
     <g id="n-a-l3">
       <rect x="52" y="504" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -206,10 +206,11 @@
       <rect x="66" y="514" width="78" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="526.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">已落地 · L3</text>
       <text x="66" y="550.5" class="node-title">createWorkspaceHarness（可扩展）</text>
-      <text x="66" y="569.5" class="node-subtitle">只追加 SessionTree、JSONL 持久化、失败关闭扩展与安</text>
-      <text x="66" y="584.0" class="node-subtitle">全切点压缩。</text>
-      <rect x="66" y="593.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="605.7" class="node-code">createWorkspaceHarness / SessionTree</text>
+      <text x="66" y="569.5" class="node-subtitle">SessionTree、JSONL、toToolInterceptors 扩展与共享切</text>
+      <text x="66" y="584.0" class="node-subtitle">点摘要器。</text>
+      <rect x="66" y="593.5" width="310" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="605.7" class="node-code">createWorkspaceHarness /</text>
+      <text x="72" y="618.7" class="node-code">generateCompactionSummary</text>
     </g>
     <g id="n-a-l4">
       <rect x="52" y="670" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -217,10 +218,11 @@
       <rect x="66" y="680" width="78" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="692.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">已落地 · L4</text>
       <text x="66" y="716.5" class="node-title">桌面 CodingAgent 与诊断对齐</text>
-      <text x="66" y="735.5" class="node-subtitle">Electron 会话运行时、SQLite 事件日志与结构化 errorKind</text>
-      <text x="66" y="750.0" class="node-subtitle">诊断统计。</text>
-      <rect x="66" y="759.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="771.7" class="node-code">CodingAgent / getSessionDiagnostics</text>
+      <text x="66" y="735.5" class="node-subtitle">深度 Conversations/Models、零 Zod IPC、SenderGate 与</text>
+      <text x="66" y="750.0" class="node-subtitle">审批队列。</text>
+      <rect x="66" y="759.5" width="310" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="771.7" class="node-code">CodingAgent / Conversations /</text>
+      <text x="72" y="784.7" class="node-code">RendererSenderGate</text>
     </g>
     <g id="n-a-l5">
       <rect x="52" y="836" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -355,6 +357,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1020" x2="1204" y2="1020" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1041" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 个组件 · 27 处已校验源码路径</text>
+    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 个组件 · 34 处已校验源码路径</text>
   </g>
 </svg>

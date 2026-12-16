@@ -188,10 +188,11 @@
       <rect x="64" y="182" width="99" height="18" rx="5" fill="var(--tone-slate-badge-bg)"/>
       <text x="72" y="194.2" class="node-badge" fill="var(--tone-slate-badge-fg)">持久源 · 不可变</text>
       <text x="64" y="218.5" class="node-title">会话树与 SQLite 事件表</text>
-      <text x="64" y="237.5" class="node-subtitle">只追加 JSONL 与 runtime_events 完整保</text>
-      <text x="64" y="252.0" class="node-subtitle">存原始事实，绝不被预算裁剪改写。</text>
-      <rect x="64" y="261.5" width="216" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="70" y="273.7" class="node-code">SessionTree / runtime_events</text>
+      <text x="64" y="237.5" class="node-subtitle">只追加 JSONL、SessionEventLog 与索</text>
+      <text x="64" y="252.0" class="node-subtitle">引化 O(1)/O(K) SessionToolJournal。</text>
+      <rect x="64" y="261.5" width="216" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="70" y="273.7" class="node-code">SessionTree / SessionEventLog /</text>
+      <text x="70" y="286.7" class="node-code">SessionToolJournal</text>
     </g>
     <g id="n-replay-bindings">
       <rect x="50" y="404" width="242" height="196" rx="10" fill="var(--bg-card)" stroke="var(--tone-slate-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -302,11 +303,11 @@
       <rect x="964" y="182" width="99" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="972" y="194.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">输出 · 流式守卫</text>
       <text x="964" y="218.5" class="node-title">完结守卫与流组装</text>
-      <text x="964" y="237.5" class="node-subtitle">组装流式工具参数、按需修复 JSON 并强</text>
-      <text x="964" y="252.0" class="node-subtitle">制校验终端 finish 分片。</text>
+      <text x="964" y="237.5" class="node-subtitle">无环 create-provider 工厂、工具参数</text>
+      <text x="964" y="252.0" class="node-subtitle">JSON 修复与终端 finish 守卫。</text>
       <rect x="964" y="261.5" width="214" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="970" y="273.7" class="node-code">withProviderFinish /</text>
-      <text x="970" y="286.7" class="node-code">repairJsonString</text>
+      <text x="970" y="273.7" class="node-code">createChatProvider /</text>
+      <text x="970" y="286.7" class="node-code">withProviderFinish</text>
     </g>
     <g id="n-provider-usage">
       <rect x="950" y="404" width="240" height="196" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -387,6 +388,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="870" x2="1204" y2="870" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="891" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="891" text-anchor="end" class="footer-text">13 个组件 · 24 处已校验源码路径</text>
+    <text x="1204" y="891" text-anchor="end" class="footer-text">13 个组件 · 25 处已校验源码路径</text>
   </g>
 </svg>

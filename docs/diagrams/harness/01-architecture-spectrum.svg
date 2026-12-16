@@ -241,10 +241,11 @@
       <rect x="346" y="408" width="82" height="18" rx="5" fill="var(--tone-teal-badge-bg)"/>
       <text x="354" y="420.2" class="node-badge" fill="var(--tone-teal-badge-fg)">L1 · Stateful</text>
       <text x="346" y="444.5" class="node-title">Policy-Free AgentController</text>
-      <text x="346" y="463.5" class="node-subtitle">Message history, steering &amp; follow-up</text>
+      <text x="346" y="463.5" class="node-subtitle">AgentHistoryPort, steering &amp; follow-up</text>
       <text x="346" y="478.0" class="node-subtitle">queues, abort &amp; AgentEvent bus.</text>
-      <rect x="346" y="487.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="352" y="499.7" class="node-code">createAgentController</text>
+      <rect x="346" y="487.5" width="238" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="352" y="499.7" class="node-code">createAgentController /</text>
+      <text x="352" y="512.7" class="node-code">AgentHistoryPort</text>
     </g>
     <g id="n-core-ports">
       <rect x="612" y="398" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-teal-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -275,10 +276,10 @@
       <rect x="346" y="638" width="73" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="354" y="650.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L2 · Tools</text>
       <text x="346" y="674.5" class="node-title">Tool SDK, Registry &amp; Policy</text>
-      <text x="346" y="693.5" class="node-subtitle">Tool profiles, executeBatch partitioning,</text>
-      <text x="346" y="708.0" class="node-subtitle">path containment &amp; file queues.</text>
+      <text x="346" y="693.5" class="node-subtitle">ToolProfile sets, executeBatch,</text>
+      <text x="346" y="708.0" class="node-subtitle">ToolInterceptors, path policy &amp; file queues.</text>
       <rect x="346" y="717.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="352" y="729.7" class="node-code">createToolSet / ToolRegistry</text>
+      <text x="352" y="729.7" class="node-code">createWorkspaceTools / ToolRegistry</text>
     </g>
     <g id="n-prompt-engine">
       <rect x="612" y="628" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -286,11 +287,11 @@
       <rect x="626" y="638" width="77" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="634" y="650.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L2 · Prompt</text>
       <text x="626" y="674.5" class="node-title">Dynamic System Prompt</text>
-      <text x="626" y="693.5" class="node-subtitle">Assembles minimal/standard presets from</text>
-      <text x="626" y="708.0" class="node-subtitle">active tools &amp; custom sections.</text>
+      <text x="626" y="693.5" class="node-subtitle">Trust-safe buildSystemPrompt + user-role</text>
+      <text x="626" y="708.0" class="node-subtitle">buildAttributedContextMessages.</text>
       <rect x="626" y="717.5" width="238" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="632" y="729.7" class="node-code">buildSystemPrompt /</text>
-      <text x="632" y="742.7" class="node-code">diffPromptSections</text>
+      <text x="632" y="742.7" class="node-code">buildAttributedContextMessages</text>
     </g>
     <g id="n-workspace-harness">
       <rect x="52" y="858" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -298,10 +299,11 @@
       <rect x="66" y="868" width="99" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="74" y="880.2" class="node-badge" fill="var(--tone-violet-badge-fg)">L3 · Workspace</text>
       <text x="66" y="904.5" class="node-title">createWorkspaceHarness</text>
-      <text x="66" y="923.5" class="node-subtitle">AGENTS.md &amp; skills discovery,</text>
-      <text x="66" y="938.0" class="node-subtitle">auto-compaction &amp; overflow recovery.</text>
-      <rect x="66" y="947.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="959.7" class="node-code">createWorkspaceHarness</text>
+      <text x="66" y="923.5" class="node-subtitle">AGENTS.md &amp; skills discovery, shared</text>
+      <text x="66" y="938.0" class="node-subtitle">compaction &amp; overflow recovery.</text>
+      <rect x="66" y="947.5" width="238" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="959.7" class="node-code">createWorkspaceHarness /</text>
+      <text x="72" y="972.7" class="node-code">generateCompactionSummary</text>
     </g>
     <g id="n-session-tree">
       <rect x="332" y="858" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -320,10 +322,11 @@
       <rect x="626" y="868" width="101" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="634" y="880.2" class="node-badge" fill="var(--tone-violet-badge-fg)">L3 · Extensions</text>
       <text x="626" y="904.5" class="node-title">Typed ExtensionRunner</text>
-      <text x="626" y="923.5" class="node-subtitle">8 lifecycle hooks, fail-closed onToolCall,</text>
+      <text x="626" y="923.5" class="node-subtitle">8 hooks, fail-closed ToolInterceptors,</text>
       <text x="626" y="938.0" class="node-subtitle">custom tools &amp; prompt slices.</text>
-      <rect x="626" y="947.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="632" y="959.7" class="node-code">defineExtension / ExtensionRunner</text>
+      <rect x="626" y="947.5" width="238" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="632" y="959.7" class="node-code">defineExtension /</text>
+      <text x="632" y="972.7" class="node-code">toToolInterceptors</text>
     </g>
     <g id="n-coding-agent">
       <rect x="52" y="1088" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -331,21 +334,22 @@
       <rect x="66" y="1098" width="107" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="74" y="1110.2" class="node-badge" fill="var(--tone-amber-badge-fg)">L4 · Orchestrator</text>
       <text x="66" y="1134.5" class="node-title">CodingAgent &amp; TurnExecutor</text>
-      <text x="66" y="1153.5" class="node-subtitle">Admission gate, SessionCompactor, MCP,</text>
-      <text x="66" y="1168.0" class="node-subtitle">Memory &amp; DelegateResearch.</text>
+      <text x="66" y="1153.5" class="node-subtitle">Admission gate, shared SessionCompactor +</text>
+      <text x="66" y="1168.0" class="node-subtitle">ext hooks, MCP, Memory &amp; Research.</text>
       <rect x="66" y="1177.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="1189.7" class="node-code">CodingAgent / TurnExecutor</text>
+      <text x="72" y="1189.7" class="node-code">CodingAgent / SessionCompactor</text>
     </g>
     <g id="n-main-runtime">
       <rect x="332" y="1088" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="333" y="1096" width="3.5" height="126" rx="1.75" fill="var(--tone-amber-stroke)"/>
       <rect x="346" y="1098" width="115" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="354" y="1110.2" class="node-badge" fill="var(--tone-amber-badge-fg)">L4 · Electron Main</text>
-      <text x="346" y="1134.5" class="node-title">SessionRuntimeService</text>
-      <text x="346" y="1153.5" class="node-subtitle">SQLite runtime_events log, checkpoint</text>
-      <text x="346" y="1168.0" class="node-subtitle">replay, approvals &amp; diagnostics.</text>
-      <rect x="346" y="1177.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="352" y="1189.7" class="node-code">src/main/ai/conversation/*</text>
+      <text x="346" y="1134.5" class="node-title">Conversations, Models &amp; SQLite</text>
+      <text x="346" y="1153.5" class="node-subtitle">Composed agent+sessions, deep Models,</text>
+      <text x="346" y="1168.0" class="node-subtitle">indexed Journal, MCP &amp; SenderGate.</text>
+      <rect x="346" y="1177.5" width="238" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="352" y="1189.7" class="node-code">Conversations / Models /</text>
+      <text x="352" y="1202.7" class="node-code">RendererSenderGate</text>
     </g>
     <g id="n-contracts-ui">
       <rect x="612" y="1088" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -353,10 +357,11 @@
       <rect x="626" y="1098" width="92" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="634" y="1110.2" class="node-badge" fill="var(--tone-amber-badge-fg)">L4 · IPC / UI</text>
       <text x="626" y="1134.5" class="node-title">Preload &amp; Renderer Chat</text>
-      <text x="626" y="1153.5" class="node-subtitle">Typed IPC bridge &amp; React chat hooks</text>
-      <text x="626" y="1168.0" class="node-subtitle">consuming only pure contracts.</text>
-      <rect x="626" y="1177.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="632" y="1189.7" class="node-code">@mico/coding-agent/contracts</text>
+      <text x="626" y="1153.5" class="node-subtitle">Zero-Zod manifest IPC,</text>
+      <text x="626" y="1168.0" class="node-subtitle">PendingApprovalStore &amp; React chat hooks.</text>
+      <rect x="626" y="1177.5" width="238" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="632" y="1189.7" class="node-code">createPreloadApi /</text>
+      <text x="632" y="1202.7" class="node-code">PendingApprovalStore</text>
     </g>
     <g id="n-faux-provider">
       <rect x="960" y="168" width="228" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -375,8 +380,8 @@
       <rect x="974" y="408" width="95" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
       <text x="982" y="420.2" class="node-badge" fill="var(--tone-rose-badge-fg)">Guard · ESLint</text>
       <text x="974" y="444.5" class="node-title">architecture/process-imports</text>
-      <text x="974" y="463.5" class="node-subtitle">Enforces package DAG &amp; blocks Node</text>
-      <text x="974" y="478.0" class="node-subtitle">builtins in agent-core.</text>
+      <text x="974" y="463.5" class="node-subtitle">Enforces process, main/ai/mcp &amp;</text>
+      <text x="974" y="478.0" class="node-subtitle">acyclic internal package DAG guards.</text>
       <rect x="974" y="487.5" width="202" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="980" y="499.7" class="node-code">scripts/lint/architecture.mjs</text>
     </g>
@@ -503,6 +508,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1260" x2="1204" y2="1260" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1281" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 components · 60 verified source files</text>
+    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 components · 67 verified source files</text>
   </g>
 </svg>

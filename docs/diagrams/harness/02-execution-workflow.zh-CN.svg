@@ -226,11 +226,12 @@
       <rect x="83" y="432" width="3.5" height="126" rx="1.75" fill="var(--tone-rose-stroke)"/>
       <rect x="96" y="434" width="82" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
       <text x="104" y="446.2" class="node-badge" fill="var(--tone-rose-badge-fg)">4 · 失败关闭</text>
-      <text x="96" y="470.5" class="node-title">扩展前置工具拦截闸门</text>
-      <text x="96" y="489.5" class="node-subtitle">按序评估 allow/modify/ask/block；任何异常或超时均立</text>
-      <text x="96" y="504.0" class="node-subtitle">即阻断。</text>
-      <rect x="96" y="513.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="102" y="525.7" class="node-code">ExtensionRunner.runToolCall (fail-closed)</text>
+      <text x="96" y="470.5" class="node-title">统一扩展拦截器与超时闸门</text>
+      <text x="96" y="489.5" class="node-subtitle">toToolInterceptors() 对接 ToolRegistry 协作式</text>
+      <text x="96" y="504.0" class="node-subtitle">hookTimeoutMs；异常或超时即阻断。</text>
+      <rect x="96" y="513.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="102" y="525.7" class="node-code">toToolInterceptors() / hookTimeoutMs</text>
+      <text x="102" y="538.7" class="node-code">(fail-closed)</text>
     </g>
     <g id="n-batch-partition">
       <rect x="468" y="424" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -249,11 +250,11 @@
       <rect x="868" y="434" width="93" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
       <text x="876" y="446.2" class="node-badge" fill="var(--tone-rose-badge-fg)">6 · 权限与路径</text>
       <text x="868" y="470.5" class="node-title">路径边界、审批与重校验</text>
-      <text x="868" y="489.5" class="node-subtitle">符号链接规范化校验、敏感路径保护、审批决策及审批后</text>
+      <text x="868" y="489.5" class="node-subtitle">规范路径校验、PendingApprovalStore 审批决策及审批后</text>
       <text x="868" y="504.0" class="node-subtitle">target.revalidate()。</text>
       <rect x="868" y="513.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="874" y="525.7" class="node-code">resolveWorkspacePath / authorizeTool /</text>
-      <text x="874" y="538.7" class="node-code">revalidate()</text>
+      <text x="874" y="538.7" class="node-code">PendingApprovalStore</text>
     </g>
     <g id="n-mutation-exec">
       <rect x="82" y="662" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -317,11 +318,11 @@
       <rect x="868" y="910" width="86" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="876" y="922.2" class="node-badge" fill="var(--tone-violet-badge-fg)">12 · 追问收尾</text>
       <text x="868" y="946.5" class="node-title">追问队列与终端结算</text>
-      <text x="868" y="965.5" class="node-subtitle">模型自然收敛后消费追问队列，执行 afterTurn 钩子并发送</text>
-      <text x="868" y="980.0" class="node-subtitle">终端事件。</text>
+      <text x="868" y="965.5" class="node-subtitle">收敛后消费追问、执行 afterTurn，并由</text>
+      <text x="868" y="980.0" class="node-subtitle">RendererSenderGate 守护崩溃/导航清理。</text>
       <rect x="868" y="989.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="874" y="1001.7" class="node-code">followUpQueue -&gt; runAfterTurn -&gt;</text>
-      <text x="874" y="1014.7" class="node-code">TurnDisplayAssembler</text>
+      <text x="874" y="1001.7" class="node-code">followUpQueue -&gt; runAfterTurn /</text>
+      <text x="874" y="1014.7" class="node-code">RendererSenderGate</text>
     </g>
   </g>
   <g id="diagram-edges">
@@ -381,6 +382,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1106" x2="1204" y2="1106" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1127" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="1127" text-anchor="end" class="footer-text">12 个组件 · 23 处已校验源码路径</text>
+    <text x="1204" y="1127" text-anchor="end" class="footer-text">12 个组件 · 25 处已校验源码路径</text>
   </g>
 </svg>

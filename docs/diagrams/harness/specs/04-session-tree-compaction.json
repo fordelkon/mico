@@ -400,25 +400,32 @@
       "role": "harness",
       "tone": "violet",
       "badge": { "en": "3 · Split Turn", "zh": "3 · 跨轮切分" },
-      "title": { "en": "Split-Turn turnPrefix", "zh": "轮内切分 turnPrefix 提取" },
+      "title": { "en": "Shared Summarizer & Split-Turn", "zh": "共享摘要器与轮内切分" },
       "subtitle": {
-        "en": "When cut lands on mid-turn assistant, extracts turnPrefix separately from history.",
-        "zh": "切点落在轮内 assistant 时，拆分 prior history、turnPrefix 与 toKeep。"
+        "en": "Shared generateCompactionSummary powers L3 & L4 with bounded batch retries.",
+        "zh": "共享 generateCompactionSummary 驱动 L3 与 L4，支持轮内切分与有界重试。"
       },
-      "code": "{ toSummarize, turnPrefix, toKeep }",
+      "code": "generateCompactionSummary / turnPrefix",
       "sources": [
+        "packages/coding-agent/src/context/compaction-summarizer.ts",
         "packages/coding-agent/src/context/cut-point.ts",
-        "packages/coding-agent/src/harness/workspace-harness.ts"
+        "packages/coding-agent/src/harness/workspace-harness.ts",
+        "packages/coding-agent/src/conversation/compaction.ts"
       ],
-      "symbols": ["CutPointResult", "findSafeCutPoint", "SummaryInputPlan"],
+      "symbols": [
+        "generateCompactionSummary",
+        "CutPointResult",
+        "findSafeCutPoint",
+        "SummaryInputPlan"
+      ],
       "invariants": {
         "en": [
-          "Preserves the active turn's initiating user goal in turnPrefix when splitting mid-turn.",
-          "Prevents losing in-flight constraints during long multi-tool turns."
+          "Shared compaction-summarizer.ts runs bounded 32k-token batches (4 overflow-halving retries, 64-request cap) for both L3 WorkspaceHarness and L4 SessionCompactor.",
+          "Preserves the active turn's initiating user goal in turnPrefix when splitting mid-turn."
         ],
         "zh": [
-          "在多步工具轮中间切分时，通过 turnPrefix 保留本轮原始用户目标。",
-          "避免长工具链执行中途压缩丢失正在进行的约束条件。"
+          "共享 compaction-summarizer.ts 以 32k token 分批、最多 4 次溢出减半重试与 64 次请求上限同时驱动 L3 WorkspaceHarness 与 L4 SessionCompactor。",
+          "在多步工具轮中间切分时，通过 turnPrefix 保留本轮原始用户目标。"
         ]
       },
       "x": 652,
@@ -432,26 +439,34 @@
       "role": "storage",
       "tone": "violet",
       "badge": { "en": "4 · Commit", "zh": "4 · 写压缩节点" },
-      "title": { "en": "CompactionTreeEntry", "zh": "生成压缩检查点条目" },
+      "title": { "en": "Compaction Commit & Ext Hooks", "zh": "压缩提交与扩展钩子" },
       "subtitle": {
-        "en": "Appends summary, firstKeptEntryId, readFiles & modifiedFiles to tree.",
-        "zh": "写入摘要、firstKeptEntryId、readFiles 与 modifiedFiles。"
+        "en": "Commits L3 tree / L4 checkpoint with onBeforeCompact & onAfterCompact.",
+        "zh": "提交 L3 树节点与 L4 检查点，均贯通 onBeforeCompact 与 onAfterCompact。"
       },
-      "code": "appendCompaction({ firstKeptEntryId })",
+      "code": "appendCompaction / SessionCompactor",
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
         "packages/coding-agent/src/session/types.ts",
-        "packages/coding-agent/src/harness/workspace-harness.ts"
+        "packages/coding-agent/src/context/compaction-summarizer.ts",
+        "packages/coding-agent/src/harness/workspace-harness.ts",
+        "packages/coding-agent/src/conversation/compaction.ts",
+        "packages/coding-agent/src/conversation/coding-agent.ts"
       ],
-      "symbols": ["CompactionTreeEntry", "appendCompaction"],
+      "symbols": [
+        "CompactionTreeEntry",
+        "appendCompaction",
+        "SessionCompactor",
+        "generateCompactionSummary"
+      ],
       "invariants": {
         "en": [
-          "Links compaction to the exact entryId of the first kept message in tree.",
-          "Fires beforeCompact (cancellable) and afterCompact extension hooks."
+          "Both L3 WorkspaceHarness and L4 CodingAgent/SessionCompactor invoke cancellable onBeforeCompact (with customInstructions) and onAfterCompact.",
+          "Links L3 compaction to firstKeptEntryId and L4 checkpoints to sourceDigest + throughSequence."
         ],
         "zh": [
-          "精确记录首条保留消息的 entryId，支持无损回溯原始历史。",
-          "前后依次触发可取消的 beforeCompact 与 afterCompact 扩展钩子。"
+          "L3 WorkspaceHarness 与 L4 CodingAgent/SessionCompactor 均触发可取消的 onBeforeCompact（支持 customInstructions）与 onAfterCompact。",
+          "L3 压缩精确锚定 firstKeptEntryId，L4 检查点严格校验 sourceDigest 与 throughSequence。"
         ]
       },
       "x": 944,
@@ -530,7 +545,9 @@
       },
       "code": "getPriorCompactionFileOps / parseFileOperationsSection",
       "sources": [
+        "packages/coding-agent/src/context/compaction-summarizer.ts",
         "packages/coding-agent/src/harness/workspace-harness.ts",
+        "packages/coding-agent/src/conversation/compaction.ts",
         "packages/coding-agent/src/context/cut-point.ts"
       ],
       "symbols": ["parseFileOperationsSection", "extractFileOperations", "CompactionTreeEntry"],

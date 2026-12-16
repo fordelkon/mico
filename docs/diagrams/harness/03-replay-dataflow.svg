@@ -188,11 +188,12 @@
       <rect x="64" y="182" width="118" height="18" rx="5" fill="var(--tone-slate-badge-bg)"/>
       <text x="72" y="194.2" class="node-badge" fill="var(--tone-slate-badge-fg)">Source · Immutable</text>
       <text x="64" y="218.5" class="node-title">SessionTree &amp; SQLite Events</text>
-      <text x="64" y="237.5" class="node-subtitle">Append-only JSONL entries &amp;</text>
-      <text x="64" y="252.0" class="node-subtitle">runtime_events store complete facts</text>
-      <text x="64" y="266.5" class="node-subtitle">untouched by budgets.</text>
-      <rect x="64" y="276.0" width="216" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="70" y="288.2" class="node-code">SessionTree / runtime_events</text>
+      <text x="64" y="237.5" class="node-subtitle">Append-only JSONL, SessionEventLog</text>
+      <text x="64" y="252.0" class="node-subtitle">&amp; indexed O(1)/O(K)</text>
+      <text x="64" y="266.5" class="node-subtitle">SessionToolJournal.</text>
+      <rect x="64" y="276.0" width="216" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="70" y="288.2" class="node-code">SessionTree / SessionEventLog /</text>
+      <text x="70" y="301.2" class="node-code">SessionToolJournal</text>
     </g>
     <g id="n-replay-bindings">
       <rect x="50" y="404" width="242" height="196" rx="10" fill="var(--bg-card)" stroke="var(--tone-slate-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -308,12 +309,12 @@
       <rect x="964" y="182" width="97" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="972" y="194.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">Output · Stream</text>
       <text x="964" y="218.5" class="node-title">withProviderFinish &amp; Repair</text>
-      <text x="964" y="237.5" class="node-subtitle">Assembles streamed tool JSON with</text>
-      <text x="964" y="252.0" class="node-subtitle">repairJsonString &amp; enforces terminal</text>
-      <text x="964" y="266.5" class="node-subtitle">finish.</text>
+      <text x="964" y="237.5" class="node-subtitle">Acyclic create-provider factory,</text>
+      <text x="964" y="252.0" class="node-subtitle">repairJsonString &amp; terminal finish</text>
+      <text x="964" y="266.5" class="node-subtitle">guard.</text>
       <rect x="964" y="276.0" width="214" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="970" y="288.2" class="node-code">withProviderFinish /</text>
-      <text x="970" y="301.2" class="node-code">repairJsonString</text>
+      <text x="970" y="288.2" class="node-code">createChatProvider /</text>
+      <text x="970" y="301.2" class="node-code">withProviderFinish</text>
     </g>
     <g id="n-provider-usage">
       <rect x="950" y="404" width="240" height="196" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -395,6 +396,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="870" x2="1204" y2="870" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="891" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="891" text-anchor="end" class="footer-text">13 components · 24 verified source files</text>
+    <text x="1204" y="891" text-anchor="end" class="footer-text">13 components · 25 verified source files</text>
   </g>
 </svg>

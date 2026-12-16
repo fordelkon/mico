@@ -1,0 +1,325 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Mico Turn 执行、安全闸门与摘要压缩工作流",
+    "locale": "zh-CN",
+    "output": "docs/diagrams/mico-runtime-workflow.html",
+    "quality_profile": "showcase",
+    "parentHref": "mico-architecture.html",
+    "views": [
+      {
+        "id": "admission-prompt",
+        "label": "入站与信任隔离",
+        "focus": ["ipc_admission", "prompt_assembly", "model_loop"],
+        "note": "IPC 单点校验 + RendererSenderGate 生命周期绑定 + 系统指令与非信任上下文隔离。"
+      },
+      {
+        "id": "security-gate",
+        "label": "Fail-Closed 安全闸门",
+        "focus": [
+          "before_hook_partition",
+          "auth_revalidate",
+          "blocked_denied",
+          "sandbox_exec",
+          "tool_settle"
+        ],
+        "note": "10s 超时前置拦截、modify 后并发重分区、用户审批、路径重校验与 O(1)/O(K) 账本结算。"
+      },
+      {
+        "id": "compaction-ui",
+        "label": "共享压缩与 UI 投影",
+        "focus": ["model_loop", "compaction_loop", "ui_projection"],
+        "note": "L3/L4 共用 CompactionSummarizer 与扩展钩子，通过类型化事件流驱动前端状态。"
+      }
+    ]
+  },
+  "lanes": [
+    { "id": "renderer_ipc", "label": "渲染进程与 IPC 边界" },
+    { "id": "agent_core", "label": "编排、模型循环与压缩" },
+    { "id": "security_gate", "label": "Fail-Closed 安全闸门", "variant": "exception" },
+    { "id": "tools_storage", "label": "沙箱执行与索引账本" }
+  ],
+  "phases": [
+    { "id": "admission", "label": "入站与上下文装配", "fromCol": 0, "toCol": 1 },
+    {
+      "id": "loop_gate",
+      "label": "模型循环与安全闸门",
+      "fromCol": 2,
+      "toCol": 3,
+      "variant": "emphasis"
+    },
+    {
+      "id": "settle_stream",
+      "label": "结算、压缩与投影",
+      "fromCol": 4,
+      "toCol": 5,
+      "variant": "dashed"
+    }
+  ],
+  "groups": [
+    {
+      "id": "core_reasoning",
+      "label": "信任隔离与 L1 循环",
+      "lane": "agent_core",
+      "fromCol": 1,
+      "toCol": 2,
+      "variant": "emphasis"
+    },
+    {
+      "id": "fail_closed_gate",
+      "label": "统一安全拦截与审批",
+      "lane": "security_gate",
+      "fromCol": 2,
+      "toCol": 4,
+      "variant": "security"
+    },
+    {
+      "id": "sandbox_journal",
+      "label": "沙箱执行与预写结算",
+      "lane": "tools_storage",
+      "fromCol": 3,
+      "toCol": 4,
+      "variant": "dashed"
+    }
+  ],
+  "mainPath": [
+    "ipc_admission",
+    "prompt_assembly",
+    "model_loop",
+    "before_hook_partition",
+    "auth_revalidate",
+    "sandbox_exec",
+    "tool_settle",
+    "ui_projection"
+  ],
+  "nodes": [
+    {
+      "id": "ipc_admission",
+      "lane": "renderer_ipc",
+      "col": 0,
+      "type": "security",
+      "label": "IPC 入站 · RendererSenderGate",
+      "sublabel": "registerInvokeChannels · 崩溃中止",
+      "tag": "Zod 校验 · 导航中止",
+      "explanation": "src/main/ipc.ts 通过 registerInvokeChannels 在主进程单点完成输入 Zod 校验；src/main/ipc/renderer-sender-gate.ts (RendererSenderGate.connectTurn) 绑定 destroyed、render-process-gone 与主框架跨文档 did-start-navigation 事件，异常时立刻调用 abortAllTurns 与 cancelCompaction。"
+    },
+    {
+      "id": "ui_projection",
+      "lane": "renderer_ipc",
+      "col": 5,
+      "type": "frontend",
+      "label": "类型化事件流与 UI 投影",
+      "sublabel": "sendIpcEvent · ElectronChatTransport",
+      "tag": "PendingApprovalStore",
+      "explanation": "主进程经 src/main/ipc/define-channel.ts (sendIpcEvent) 推送类型化 TurnStreamEvent；渲染进程 src/renderer/src/services/ai-transport/electron-chat-transport.ts (ElectronChatTransport) 消费流并同步至 src/renderer/src/hooks/chat/pending-approvals.ts (PendingApprovalStore) 与对话 Transcript 渲染。"
+    },
+    {
+      "id": "prompt_assembly",
+      "lane": "agent_core",
+      "col": 1,
+      "type": "backend",
+      "label": "信任隔离提示与上下文装配",
+      "sublabel": "buildSystemPrompt · AttributedContext",
+      "tag": "Turn 前压缩预检",
+      "explanation": "packages/coding-agent/src/prompt/system-prompt.ts 严格隔离可信系统策略 (buildSystemPrompt) 与非信任工作区内容 (buildAttributedContextMessages，以 role:'user' 包装 AGENTS.md 与技能文档)；packages/coding-agent/src/conversation/turn-context.ts 与 auto-compaction.ts 在进入模型循环前执行上下文预算与自动压缩预检。"
+    },
+    {
+      "id": "model_loop",
+      "lane": "agent_core",
+      "col": 2,
+      "type": "backend",
+      "label": "核心模型循环 (L1)",
+      "sublabel": "runModelLoop · AgentController",
+      "tag": "maxSteps · 截断防护",
+      "emphasis": true,
+      "explanation": "packages/agent-core/src/model-loop.ts (runModelLoop) 与 agent-controller.ts (AgentController + AgentHistoryPort) 驱动多步流式推理：执行 maxSteps 上限 (StepLimitError)、finishReason='length' 截断防护 (OutputTokenLimitError)、重复工具失败熔断 (ToolLoopError) 与运行中转向控制。"
+    },
+    {
+      "id": "compaction_loop",
+      "lane": "agent_core",
+      "col": 5,
+      "type": "database",
+      "label": "共享摘要压缩循环",
+      "sublabel": "CompactionSummarizer · ExtensionRunner",
+      "tag": "L3 / L4 共用",
+      "explanation": "packages/coding-agent/src/context/compaction-summarizer.ts (generateCompactionSummary) 由 L3 WorkspaceHarness 与 L4 CodingAgent 共用：按 32K Token 预算分批调用 TextGeneration、遇 context_overflow 自动折半重试并限制 64 次安全上限，同时触发 ExtensionRunner 的 onBeforeCompact / onAfterCompact 钩子。"
+    },
+    {
+      "id": "before_hook_partition",
+      "lane": "security_gate",
+      "col": 2,
+      "type": "security",
+      "label": "前置拦截与并发重分区",
+      "sublabel": "beforeToolCall (10s) · modify 重分区",
+      "tag": "ExtensionRunner",
+      "explanation": "packages/coding-agent/src/extensions/runner.ts (ExtensionRunner.toToolInterceptors) 与 tools/registry.ts 在工具执行前运行 beforeToolCall 拦截器（默认 10s 协作超时截止信号）；若拦截器返回 modify 改写输入，则对整批调用执行 post-modify 并发安全重分区 (partitionResolvedCalls)，防止并发竞态。"
+    },
+    {
+      "id": "auth_revalidate",
+      "lane": "security_gate",
+      "col": 3,
+      "type": "security",
+      "label": "授权审批与路径重校验",
+      "sublabel": "authorizeTool · target.revalidate()",
+      "tag": "Fail-Closed",
+      "explanation": "packages/coding-agent/src/tools/permissions.ts (authorizeTool) 结合规则、拦截器 askReason 与桌面窗口作用域 PendingApprovalStore 请求用户审批；审批通过后立刻调用 path-policy.ts 的 target.revalidate() 重新校验真实路径与符号链接，防范 TOCTOU 越界。"
+    },
+    {
+      "id": "blocked_denied",
+      "lane": "security_gate",
+      "col": 4,
+      "type": "security",
+      "label": "阻断、超时与拒绝路径",
+      "sublabel": "block / 超时 / 用户拒绝",
+      "tag": "结构化错误",
+      "explanation": "当 beforeToolCall 返回 block、钩子超时、参数校验失败、用户拒绝审批或 target.revalidate() 检测到越界时，默认 Fail-Closed 终止副作用，生成结构化 ToolErrorKind 错误结果并交由结算层记录后反馈模型。"
+    },
+    {
+      "id": "sandbox_exec",
+      "lane": "tools_storage",
+      "col": 3,
+      "type": "messagebus",
+      "label": "沙箱执行与写互斥队列",
+      "sublabel": "WorkspaceOperations · FileMutationQueue",
+      "tag": "串行化文件写",
+      "explanation": "packages/coding-agent/src/tools/operations.ts (WorkspaceOperations) 在受限工作区边界内执行读写与命令，edit/write 工具通过 tools/file-mutation-queue.ts (withFileMutationQueue) 对同一路径串行化写入，并按块推送工具输出增量。"
+    },
+    {
+      "id": "tool_settle",
+      "lane": "tools_storage",
+      "col": 4,
+      "type": "database",
+      "label": "后置拦截与 O(1) 账本结算",
+      "sublabel": "afterToolCall · SessionToolJournal",
+      "tag": "索引化预写结算",
+      "explanation": "执行结束后运行带超时保护的 afterToolCall 拦截器，随后由 src/main/ai/conversation/journal/tool-journal.ts (SessionToolJournal) 通过索引化 O(1)/O(K) 查询完成写前日志结算（若信号已中止则保留未结算状态供崩溃恢复识别），再回流至模型循环或前端投影。"
+    }
+  ],
+  "edges": [
+    {
+      "id": "admit-to-prompt",
+      "from": "ipc_admission",
+      "to": "prompt_assembly",
+      "label": "校验入站",
+      "variant": "emphasis"
+    },
+    {
+      "id": "prompt-to-loop",
+      "from": "prompt_assembly",
+      "to": "model_loop",
+      "label": "提示 + 预检",
+      "variant": "emphasis"
+    },
+    {
+      "id": "loop-to-before-hook",
+      "from": "model_loop",
+      "to": "before_hook_partition",
+      "label": "工具批次",
+      "variant": "security"
+    },
+    {
+      "id": "hook-to-auth",
+      "from": "before_hook_partition",
+      "to": "auth_revalidate",
+      "label": "重分区",
+      "variant": "security"
+    },
+    {
+      "id": "auth-to-blocked",
+      "from": "auth_revalidate",
+      "to": "blocked_denied",
+      "label": "阻断 / 拒绝",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "auth-to-sandbox",
+      "from": "auth_revalidate",
+      "to": "sandbox_exec",
+      "label": "通过 + 重校验",
+      "variant": "emphasis"
+    },
+    {
+      "id": "blocked-to-settle",
+      "from": "blocked_denied",
+      "to": "tool_settle",
+      "label": "记录错误",
+      "variant": "dashed",
+      "role": "error"
+    },
+    {
+      "id": "sandbox-to-settle",
+      "from": "sandbox_exec",
+      "to": "tool_settle",
+      "label": "工具输出",
+      "variant": "emphasis"
+    },
+    {
+      "id": "settle-returns-loop",
+      "from": "tool_settle",
+      "to": "model_loop",
+      "label": "结果回流循环",
+      "variant": "dashed",
+      "role": "return"
+    },
+    {
+      "id": "loop-triggers-compaction",
+      "from": "model_loop",
+      "to": "compaction_loop",
+      "label": "预算超限 / 手动压缩",
+      "variant": "dashed",
+      "role": "branch"
+    },
+    {
+      "id": "loop-streams-ui",
+      "from": "model_loop",
+      "to": "ui_projection",
+      "label": "流式增量与审批事件",
+      "variant": "emphasis"
+    },
+    {
+      "id": "compaction-notifies-ui",
+      "from": "compaction_loop",
+      "to": "ui_projection",
+      "label": "摘要状态",
+      "variant": "dashed"
+    },
+    {
+      "id": "settle-streams-ui",
+      "from": "tool_settle",
+      "to": "ui_projection",
+      "label": "工具轨迹",
+      "variant": "emphasis",
+      "role": "return"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "信任边界与 Fail-Closed 安全闸门",
+      "items": [
+        "buildSystemPrompt 与 buildAttributedContextMessages 严格分离可信策略与非信任工作区文件 (role:'user')",
+        "beforeToolCall 10s 超时保护 + modify 后并发重分区 + authorizeTool + target.revalidate() 防范 TOCTOU",
+        "RendererSenderGate 在崩溃、关闭或跨文档导航时自动触发 abortAllTurns 与 cancelCompaction"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "核心循环与索引化结算",
+      "items": [
+        "@mico/agent-core runModelLoop / AgentController 强制 maxSteps、length 截断防护与失败熔断",
+        "WorkspaceOperations 结合 withFileMutationQueue 串行化同文件写入，杜绝并发写覆盖",
+        "SessionToolJournal 以索引化 O(1)/O(K) 查询完成预写结算，支持中断后精确恢复"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "共享压缩与类型化事件投影",
+      "items": [
+        "L3 WorkspaceHarness 与 L4 CodingAgent 共用 CompactionSummarizer 与 onBeforeCompact / onAfterCompact 钩子",
+        "sendIpcEvent -> ElectronChatTransport 驱动 PendingApprovalStore FIFO 队列与前端 Transcript 实时更新"
+      ]
+    }
+  ]
+}

@@ -307,24 +307,24 @@
       <rect x="653" y="676" width="3.5" height="128" rx="1.75" fill="var(--tone-violet-stroke)"/>
       <rect x="666" y="678" width="88" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="674" y="690.2" class="node-badge" fill="var(--tone-violet-badge-fg)">3 · Split Turn</text>
-      <text x="666" y="714.5" class="node-title">Split-Turn turnPrefix</text>
-      <text x="666" y="733.5" class="node-subtitle">When cut lands on mid-turn assistant,</text>
-      <text x="666" y="748.0" class="node-subtitle">extracts turnPrefix separately from history.</text>
+      <text x="666" y="714.5" class="node-title">Shared Summarizer &amp; Split-Turn</text>
+      <text x="666" y="733.5" class="node-subtitle">Shared generateCompactionSummary powers</text>
+      <text x="666" y="748.0" class="node-subtitle">L3 &amp; L4 with bounded batch retries.</text>
       <rect x="666" y="757.5" width="232" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="672" y="769.7" class="node-code">{ toSummarize, turnPrefix, toKeep</text>
-      <text x="672" y="782.7" class="node-code">}</text>
+      <text x="672" y="769.7" class="node-code">generateCompactionSummary /</text>
+      <text x="672" y="782.7" class="node-code">turnPrefix</text>
     </g>
     <g id="n-compaction-node">
       <rect x="944" y="668" width="244" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="945" y="676" width="3.5" height="128" rx="1.75" fill="var(--tone-violet-stroke)"/>
       <rect x="958" y="678" width="69" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="966" y="690.2" class="node-badge" fill="var(--tone-violet-badge-fg)">4 · Commit</text>
-      <text x="958" y="714.5" class="node-title">CompactionTreeEntry</text>
-      <text x="958" y="733.5" class="node-subtitle">Appends summary, firstKeptEntryId,</text>
-      <text x="958" y="748.0" class="node-subtitle">readFiles &amp; modifiedFiles to tree.</text>
+      <text x="958" y="714.5" class="node-title">Compaction Commit &amp; Ext Hooks</text>
+      <text x="958" y="733.5" class="node-subtitle">Commits L3 tree / L4 checkpoint with</text>
+      <text x="958" y="748.0" class="node-subtitle">onBeforeCompact &amp; onAfterCompact.</text>
       <rect x="958" y="757.5" width="218" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="964" y="769.7" class="node-code">appendCompaction({</text>
-      <text x="964" y="782.7" class="node-code">firstKeptEntryId })</text>
+      <text x="964" y="769.7" class="node-code">appendCompaction /</text>
+      <text x="964" y="782.7" class="node-code">SessionCompactor</text>
     </g>
     <g id="n-extract-ops">
       <rect x="52" y="852" width="354" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -412,6 +412,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1026" x2="1204" y2="1026" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1047" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="1047" text-anchor="end" class="footer-text">15 components · 5 verified source files</text>
+    <text x="1204" y="1047" text-anchor="end" class="footer-text">15 components · 8 verified source files</text>
   </g>
 </svg>

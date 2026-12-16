@@ -184,8 +184,8 @@
       <rect x="66" y="182" width="111" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="194.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · L0 + L1</text>
       <text x="66" y="218.5" class="node-title">Provider Substrate &amp; Policy-Free Core</text>
-      <text x="66" y="237.5" class="node-subtitle">4 adapters, FauxChatProvider, transformMessages &amp;</text>
-      <text x="66" y="252.0" class="node-subtitle">zero-Node AgentController.</text>
+      <text x="66" y="237.5" class="node-subtitle">Acyclic create-provider, FauxChatProvider &amp;</text>
+      <text x="66" y="252.0" class="node-subtitle">AgentHistoryPort controller.</text>
       <rect x="66" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="72" y="273.7" class="node-code">@mico/ai-providers + @mico/agent-core</text>
     </g>
@@ -195,10 +195,10 @@
       <rect x="66" y="348" width="87" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="360.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · L2</text>
       <text x="66" y="384.5" class="node-title">createMinimalHarness (4-Tool)</text>
-      <text x="66" y="403.5" class="node-subtitle">Read/Write/Edit/Bash minimal profile, &lt;600t prompt,</text>
-      <text x="66" y="418.0" class="node-subtitle">WorkspaceOperations &amp; queues.</text>
+      <text x="66" y="403.5" class="node-subtitle">createWorkspaceTools (minimal), trust-safe prompts &amp;</text>
+      <text x="66" y="418.0" class="node-subtitle">ToolInterceptors.</text>
       <rect x="66" y="427.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="439.7" class="node-code">createMinimalHarness / createToolSet</text>
+      <text x="72" y="439.7" class="node-code">createMinimalHarness / createWorkspaceTools</text>
     </g>
     <g id="n-a-l3">
       <rect x="52" y="504" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -206,10 +206,11 @@
       <rect x="66" y="514" width="87" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="526.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · L3</text>
       <text x="66" y="550.5" class="node-title">createWorkspaceHarness</text>
-      <text x="66" y="569.5" class="node-subtitle">Append-only SessionTree, JsonlSessionStore,</text>
-      <text x="66" y="584.0" class="node-subtitle">fail-closed Extensions &amp; Cut-Point.</text>
-      <rect x="66" y="593.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="605.7" class="node-code">createWorkspaceHarness / SessionTree</text>
+      <text x="66" y="569.5" class="node-subtitle">SessionTree, JsonlSessionStore, toToolInterceptors &amp;</text>
+      <text x="66" y="584.0" class="node-subtitle">shared compaction.</text>
+      <rect x="66" y="593.5" width="310" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="605.7" class="node-code">createWorkspaceHarness /</text>
+      <text x="72" y="618.7" class="node-code">generateCompactionSummary</text>
     </g>
     <g id="n-a-l4">
       <rect x="52" y="670" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -217,10 +218,11 @@
       <rect x="66" y="680" width="87" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="692.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · L4</text>
       <text x="66" y="716.5" class="node-title">Desktop CodingAgent &amp; Diagnostics</text>
-      <text x="66" y="735.5" class="node-subtitle">Electron SessionRuntimeService, SQLite runtime_events</text>
-      <text x="66" y="750.0" class="node-subtitle">&amp; structured errorKind.</text>
-      <rect x="66" y="759.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="771.7" class="node-code">CodingAgent / getSessionDiagnostics</text>
+      <text x="66" y="735.5" class="node-subtitle">Deep Conversations/Models, zero-Zod IPC, SenderGate</text>
+      <text x="66" y="750.0" class="node-subtitle">&amp; PendingApprovalStore.</text>
+      <rect x="66" y="759.5" width="310" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="771.7" class="node-code">CodingAgent / Conversations /</text>
+      <text x="72" y="784.7" class="node-code">RendererSenderGate</text>
     </g>
     <g id="n-a-l5">
       <rect x="52" y="836" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -355,6 +357,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1020" x2="1204" y2="1020" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1041" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 components · 27 verified source files</text>
+    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 components · 34 verified source files</text>
   </g>
 </svg>

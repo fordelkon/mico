@@ -50,7 +50,7 @@
 
 `SearchSkills` 分页返回允许模型自动调用的技能元数据，每页最多 16 KiB。`LoadSkill` 加载指令，`ReadSkillResource` 按相对路径读取技能目录内的文本资源。带格式的文档和资源上限分别为 256 KiB 和 48 KiB。禁止模型自动调用的技能需要本次请求对其精确 ID 的显式授权。技能工具不能执行附带的脚本。
 
-[指导文件与目录](../packages/coding-agent/src/workspace/project-paths.ts) · [技能快照](../packages/coding-agent/src/skills/snapshot.ts) · [技能工具](../packages/coding-agent/src/tools/skill-tools.ts)
+[项目指导](../packages/coding-agent/src/workspace/project-guidance.ts) · [技能根目录](../packages/coding-agent/src/skills/roots.ts) · [技能快照](../packages/coding-agent/src/skills/snapshot.ts) · [技能工具](../packages/coding-agent/src/tools/skill-tools.ts)
 
 ## 4. 为调查选择合适的工具
 
@@ -92,7 +92,7 @@
 
 ## 5. 授权与外部工具
 
-Mico 在派发前记录模型提出的调用意图。如[第 1 节执行流程图](#1-从一条消息到一次模型请求)阶段 2–3（及[交互式架构浏览器](diagrams/harness-explorer.html)）所示，[工具注册表](../packages/coding-agent/src/tools/registry.ts)严格按失败关闭顺序执行：校验参数、运行 `beforeToolCall` 钩子（抛错或超时即阻断）、在改写入参后重新评估 `isConcurrencySafe`、解析规范路径、取得审批并在执行前复核目标。实际执行前记录开始，得到已知结果后逐工具实时记录结算再展示。并行操作可以按不同顺序结束，下一次模型请求仍按提交顺序配对调用和结果。
+Mico 在派发前记录模型提出的调用意图。如[第 1 节执行流程图](#1-从一条消息到一次模型请求)阶段 2–3（及[交互式架构浏览器](diagrams/harness-explorer.html)）所示，[工具注册表](../packages/coding-agent/src/tools/registry.ts)严格按失败关闭顺序执行：校验参数、在协作式 `hookTimeoutMs` 约束下运行统一的 `ToolInterceptors` `beforeToolCall` 钩子（抛错或超时即阻断）、在改写入参后重新评估 `isConcurrencySafe`、解析规范路径、取得审批并在执行前复核目标。实际执行前记录开始，得到已知结果后逐工具实时记录结算再展示。并行操作可以按不同顺序结束，下一次模型请求仍按提交顺序配对调用和结果。
 
 * **本地文件。** [路径策略](../packages/coding-agent/src/tools/path-policy.ts)同时检查请求路径和解析后的真实路径，审批后再次核对目标。`acceptEdits` 可以自动允许普通工作区文件修改。项目指导文件、已登记的项目技能目录和其他受保护路径仍需审批。钩子可以拒绝操作或要求审批。
 * **命令。** 两种权限模式下，`Bash` 都需要审批。命令在宿主机执行，没有操作系统级沙箱。在 Unix 平台上，命令运行于独立进程组，取消或超时时会终止整个进程组而不遗留孤儿子进程。即使某个简单命令可以和读取并行运行，也不会获得额外权限。输出过长时，工具在 256 KiB 的采集额度内保留首尾。命令失败也可能已经产生部分影响。
@@ -126,7 +126,7 @@ Mico 在派发前记录模型提出的调用意图。如[第 1 节执行流程�
 
 ## 7. 检查点能保留什么
 
-会话空闲时可用 `/compact`。手动压缩和自动压缩共用一个[压缩器](../packages/coding-agent/src/conversation/compaction.ts)。检查点改变后续请求从哪里开始回放，原对话和事件日志仍然保留。
+会话空闲时可用 `/compact`。手动压缩和自动压缩共用一个[压缩器](../packages/coding-agent/src/conversation/compaction.ts)及其底层的[共享摘要器](../packages/coding-agent/src/context/compaction-summarizer.ts)（同时驱动 L3 `createWorkspaceHarness`，并在配置扩展时执行 `onBeforeCompact`/`onAfterCompact` 钩子）。检查点改变后续请求从哪里开始回放，原对话和事件日志仍然保留。
 
 ![只追加 SessionTree、JsonlSessionStore 与安全切点压缩](diagrams/harness/04-session-tree-compaction.zh-CN.svg)
 

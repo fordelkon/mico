@@ -147,6 +147,7 @@
       },
       "code": "createChatProvider",
       "sources": [
+        "packages/ai-providers/src/create-provider.ts",
         "packages/ai-providers/src/index.ts",
         "packages/ai-providers/src/provider-registry.ts",
         "packages/ai-providers/src/adapters/anthropic-compatible.ts",
@@ -300,22 +301,28 @@
       "badge": { "en": "L1 · Stateful", "zh": "L1 · 状态控制" },
       "title": { "en": "Policy-Free AgentController", "zh": "无策略 AgentController" },
       "subtitle": {
-        "en": "Message history, steering & follow-up queues, abort & AgentEvent bus.",
-        "zh": "维护消息历史、转向与追问队列、取消控制及 AgentEvent 订阅。"
+        "en": "AgentHistoryPort, steering & follow-up queues, abort & AgentEvent bus.",
+        "zh": "AgentHistoryPort、转向与追问队列、取消控制及 AgentEvent 订阅。"
       },
-      "code": "createAgentController",
+      "code": "createAgentController / AgentHistoryPort",
       "sources": [
         "packages/agent-core/src/agent-controller.ts",
         "packages/agent-core/src/index.ts"
       ],
-      "symbols": ["AgentController", "createAgentController", "QueueMode", "AgentControllerState"],
+      "symbols": [
+        "AgentController",
+        "createAgentController",
+        "AgentHistoryPort",
+        "QueueMode",
+        "AgentControllerState"
+      ],
       "invariants": {
         "en": [
-          "Owns zero filesystem, prompt, or approval policy; embeds anywhere.",
+          "Owns zero filesystem, prompt, or approval policy; L2/L3 compose it via AgentHistoryPort with zero duplicated queue/steering/abort loop.",
           "Steering and follow-up queues support both 'all' and 'one-at-a-time' modes."
         ],
         "zh": [
-          "不包含任何文件系统、提示词或审批策略，可嵌入任意宿主。",
+          "不包含文件系统、提示词或审批策略；L2/L3 通过 AgentHistoryPort 直接组合复用，消除重复队列/转向/取消循环。",
           "转向与追问队列支持 all 与 one-at-a-time 两种消费模式。"
         ]
       },
@@ -388,11 +395,11 @@
       "invariants": {
         "en": [
           "Defaults to 4 core tools (Read, Write, Edit, Bash) and minimal prompt preset.",
-          "Shares createHarnessRuntime foundation with L3 WorkspaceHarness."
+          "Shares createHarnessRuntime (composed on L1 AgentController via AgentHistoryPort) with L3 WorkspaceHarness."
         ],
         "zh": [
           "默认采用 Read/Write/Edit/Bash 四工具与 minimal 精简提示词预设。",
-          "与 L3 WorkspaceHarness 共用 createHarnessRuntime 核心运行时。"
+          "与 L3 WorkspaceHarness 共用基于 L1 AgentController + AgentHistoryPort 组合的 createHarnessRuntime。"
         ]
       },
       "x": 52,
@@ -408,31 +415,33 @@
       "badge": { "en": "L2 · Tools", "zh": "L2 · 工具引擎" },
       "title": { "en": "Tool SDK, Registry & Policy", "zh": "工具 SDK、注册表与权限" },
       "subtitle": {
-        "en": "Tool profiles, executeBatch partitioning, path containment & file queues.",
-        "zh": "分级工具集、并发批处理、工作区路径边界与同路径写串行队列。"
+        "en": "ToolProfile sets, executeBatch, ToolInterceptors, path policy & file queues.",
+        "zh": "ToolProfile 工具集、并发批处理、ToolInterceptors、路径边界与写队列。"
       },
-      "code": "createToolSet / ToolRegistry",
+      "code": "createWorkspaceTools / ToolRegistry",
       "sources": [
         "packages/coding-agent/src/tools/contract.ts",
-        "packages/coding-agent/src/tools/profiles.ts",
+        "packages/coding-agent/src/tools/workspace-tools.ts",
         "packages/coding-agent/src/tools/registry.ts",
         "packages/coding-agent/src/tools/path-policy.ts",
         "packages/coding-agent/src/tools/file-mutation-queue.ts"
       ],
       "symbols": [
-        "createToolSet",
+        "createWorkspaceTools",
+        "ToolProfile",
         "ToolRegistry",
+        "ToolInterceptors",
         "defineAgentTool",
         "resolveWorkspacePath",
         "withFileMutationQueue"
       ],
       "invariants": {
         "en": [
-          "Consecutive concurrency-safe calls run in parallel; unsafe calls serialize.",
+          "Consecutive concurrency-safe calls run in parallel; unsafe calls serialize. Unified ToolInterceptors enforce cooperative hookTimeoutMs.",
           "resolveWorkspacePath revalidates canonical target identity after approval."
         ],
         "zh": [
-          "连续并发安全调用并行执行，写操作自动切分为串行批次。",
+          "连续并发安全调用并行执行，写操作自动切分为串行批次；统一 ToolInterceptors 强制执行协作式 hookTimeoutMs。",
           "审批等待结束后再次校验规范路径，阻断符号链接 TOCTOU 竞争。"
         ]
       },
@@ -449,27 +458,28 @@
       "badge": { "en": "L2 · Prompt", "zh": "L2 · 提示词装配" },
       "title": { "en": "Dynamic System Prompt", "zh": "动态系统提示词引擎" },
       "subtitle": {
-        "en": "Assembles minimal/standard presets from active tools & custom sections.",
-        "zh": "根据活跃工具动态拼装 minimal/standard 预设与去重准则。"
+        "en": "Trust-safe buildSystemPrompt + user-role buildAttributedContextMessages.",
+        "zh": "信任分层 buildSystemPrompt 与 user 角色 buildAttributedContextMessages。"
       },
-      "code": "buildSystemPrompt / diffPromptSections",
+      "code": "buildSystemPrompt / buildAttributedContextMessages",
       "sources": [
         "packages/coding-agent/src/prompt/system-prompt.ts",
         "packages/coding-agent/src/prompt/agent-instructions.ts"
       ],
       "symbols": [
         "buildSystemPrompt",
+        "buildAttributedContextMessages",
         "buildSystemPromptSections",
         "diffPromptSections",
         "PromptPreset"
       ],
       "invariants": {
         "en": [
-          "Only emits tool snippets and policies for tools actually active in registry.",
+          "Only emits tool snippets and policies for active tools; untrusted AGENTS.md and skills stay strictly in role: 'user' via buildAttributedContextMessages.",
           "Preserves stable registration order to maximize provider prompt-cache hits."
         ],
         "zh": [
-          "仅注入当前活跃工具对应的片段与策略，避免提示词膨胀。",
+          "仅注入活跃工具对应的片段与策略；不可信的 AGENTS.md 与技能摘要严格通过 buildAttributedContextMessages 保持在 role: 'user'。",
           "保持工具声明顺序稳定，最大化跨步提示词缓存命中率。"
         ]
       },
@@ -486,29 +496,31 @@
       "badge": { "en": "L3 · Workspace", "zh": "L3 · 工作区" },
       "title": { "en": "createWorkspaceHarness", "zh": "createWorkspaceHarness" },
       "subtitle": {
-        "en": "AGENTS.md & skills discovery, auto-compaction & overflow recovery.",
-        "zh": "自动发现项目规范与技能、自动上下文压缩及溢出恢复。"
+        "en": "AGENTS.md & skills discovery, shared compaction & overflow recovery.",
+        "zh": "自动发现项目规范与技能、共享摘要压缩及溢出恢复。"
       },
-      "code": "createWorkspaceHarness",
+      "code": "createWorkspaceHarness / generateCompactionSummary",
       "sources": [
         "packages/coding-agent/src/harness/workspace-harness.ts",
+        "packages/coding-agent/src/context/compaction-summarizer.ts",
         "packages/coding-agent/src/workspace/project-guidance.ts",
         "packages/coding-agent/src/skills/snapshot.ts"
       ],
       "symbols": [
         "createWorkspaceHarness",
         "WorkspaceHarness",
+        "generateCompactionSummary",
         "loadProjectInstructions",
         "createSkillSnapshot"
       ],
       "invariants": {
         "en": [
-          "Carries read/modified file inventories across multi-round compactions.",
-          "Retries context-overflow failures up to 4 bounded compaction attempts."
+          "Shares generateCompactionSummary with L4 SessionCompactor and carries read/modified file inventories across multi-round compactions.",
+          "Composes L1 AgentController via AgentHistoryPort and retries context-overflow failures up to 4 bounded compaction attempts."
         ],
         "zh": [
-          "多轮压缩间自动继承已读与已修改文件清单。",
-          "上下文溢出时最多执行 4 次有界压缩并重试恢复。"
+          "与 L4 SessionCompactor 共用 generateCompactionSummary，多轮压缩间自动继承已读与已修改文件清单。",
+          "通过 AgentHistoryPort 组合 L1 AgentController，上下文溢出时最多执行 4 次有界压缩并重试恢复。"
         ]
       },
       "x": 52,
@@ -557,10 +569,10 @@
       "badge": { "en": "L3 · Extensions", "zh": "L3 · 扩展运行时" },
       "title": { "en": "Typed ExtensionRunner", "zh": "类型化扩展运行时" },
       "subtitle": {
-        "en": "8 lifecycle hooks, fail-closed onToolCall, custom tools & prompt slices.",
-        "zh": "8 个生命周期钩子、失败关闭 onToolCall、自定义工具与提示词片段。"
+        "en": "8 hooks, fail-closed ToolInterceptors, custom tools & prompt slices.",
+        "zh": "8 个生命周期钩子、失败关闭 ToolInterceptors、自定义工具与提示词。"
       },
-      "code": "defineExtension / ExtensionRunner",
+      "code": "defineExtension / toToolInterceptors",
       "sources": [
         "packages/coding-agent/src/extensions/runner.ts",
         "packages/coding-agent/src/extensions/types.ts",
@@ -570,15 +582,16 @@
         "defineExtension",
         "createExtensionRunner",
         "ExtensionRunner",
+        "toToolInterceptors",
         "ToolCallDecision"
       ],
       "invariants": {
         "en": [
-          "Any exception or timeout in onToolCall reports onError and blocks execution.",
+          "Adapts directly to ToolRegistry via ToolInterceptors (no bridge layer); any onToolCall error or timeout reports onError and blocks execution.",
           "Prompt sections sort deterministically by priority then registration order."
         ],
         "zh": [
-          "onToolCall 抛错或超时均通知 onError 并立即阻断工具执行。",
+          "通过 toToolInterceptors() 直接对接 ToolRegistry（无中间桥接层）；onToolCall 抛错或超时均上报 onError 并阻断执行。",
           "扩展提示词片段按 priority 与注册顺序确定性排序。"
         ]
       },
@@ -595,25 +608,32 @@
       "badge": { "en": "L4 · Orchestrator", "zh": "L4 · 会话编排" },
       "title": { "en": "CodingAgent & TurnExecutor", "zh": "CodingAgent 与 TurnExecutor" },
       "subtitle": {
-        "en": "Admission gate, SessionCompactor, MCP, Memory & DelegateResearch.",
-        "zh": "会话准入控制、自动压缩器、MCP、持久记忆与只读调研子代理。"
+        "en": "Admission gate, shared SessionCompactor + ext hooks, MCP, Memory & Research.",
+        "zh": "准入控制、共享压缩器与扩展钩子、MCP、持久记忆与只读调研子代理。"
       },
-      "code": "CodingAgent / TurnExecutor",
+      "code": "CodingAgent / SessionCompactor",
       "sources": [
         "packages/coding-agent/src/conversation/coding-agent.ts",
         "packages/coding-agent/src/conversation/turn.ts",
         "packages/coding-agent/src/conversation/compaction.ts",
+        "packages/coding-agent/src/context/compaction-summarizer.ts",
         "packages/coding-agent/src/tools/workspace-tools.ts",
         "packages/coding-agent/src/tools/delegate-research-tool.ts"
       ],
-      "symbols": ["CodingAgent", "TurnExecutor", "SessionCompactor", "createWorkspaceTools"],
+      "symbols": [
+        "CodingAgent",
+        "TurnExecutor",
+        "SessionCompactor",
+        "generateCompactionSummary",
+        "createWorkspaceTools"
+      ],
       "invariants": {
         "en": [
-          "Blocks new turns while compaction owns the session gate; drains cleanly.",
+          "Wires ExtensionRunner onBeforeCompact/onAfterCompact into SessionCompactor on top of shared generateCompactionSummary; blocks turns during compaction.",
           "DelegateResearch bounds worker steps, tool calls, tokens and byte volume."
         ],
         "zh": [
-          "压缩占用会话锁期间拒绝并发新请求，支持优雅关停排空。",
+          "将 ExtensionRunner 的 onBeforeCompact/onAfterCompact 接入复用 generateCompactionSummary 的 SessionCompactor，压缩期间拒绝新回合。",
           "DelegateResearch 严格限定步数、只读调用次数、Token 与输出字节。"
         ]
       },
@@ -628,27 +648,41 @@
       "role": "storage",
       "tone": "amber",
       "badge": { "en": "L4 · Electron Main", "zh": "L4 · 主进程" },
-      "title": { "en": "SessionRuntimeService", "zh": "SQLite 运行时与审批" },
+      "title": { "en": "Conversations, Models & SQLite", "zh": "桌面宿主、模型与 SQLite" },
       "subtitle": {
-        "en": "SQLite runtime_events log, checkpoint replay, approvals & diagnostics.",
-        "zh": "SQLite runtime_events 事件日志、检查点重放、工具审批与诊断。"
+        "en": "Composed agent+sessions, deep Models, indexed Journal, MCP & SenderGate.",
+        "zh": "Conversations 组合、深层 Models、索引日志、MCP 与 RendererSenderGate。"
       },
-      "code": "src/main/ai/conversation/*",
+      "code": "Conversations / Models / RendererSenderGate",
       "sources": [
+        "src/main/ai/conversation/conversations.ts",
         "src/main/ai/conversation/runtime.ts",
+        "src/main/ai/conversation/journal/tool-journal.ts",
         "src/main/ai/conversation/journal/replay.ts",
         "src/main/ai/conversation/tool-approvals.ts",
-        "src/main/ai/conversation/diagnostics.ts"
+        "src/main/ai/conversation/diagnostics.ts",
+        "src/main/ai/models/models.ts",
+        "src/main/ai/mcp/index.ts",
+        "src/main/ipc/renderer-sender-gate.ts"
       ],
-      "symbols": ["SessionRuntimeService", "getSessionReplay", "getSessionDiagnostics"],
+      "symbols": [
+        "Conversations",
+        "SessionRuntimeService",
+        "SessionToolJournal",
+        "Models",
+        "McpServers",
+        "RendererSenderGate",
+        "getSessionReplay",
+        "getSessionDiagnostics"
+      ],
       "invariants": {
         "en": [
-          "Unsettled tool side effects activate an unknown-outcome recovery gate.",
-          "Conversation root composes models, workspace and memory one-way."
+          "Conversations exposes composed agent + sessions; Models runs 1-JOIN SQLite lookups, SHA-256 LRU caching and close().",
+          "Indexed SessionToolJournal enforces unknown-outcome recovery gates; RendererSenderGate tears down turns & compactions on crash/navigation."
         ],
         "zh": [
-          "未结算的工具副作用触发未知结果恢复门禁，阻止盲目重试。",
-          "conversation 模块单向编排 models、workspace 与 memory 子域。"
+          "Conversations 组合暴露 agent 与 sessions；Models 封装单次 JOIN 查询、SHA-256 LRU 缓存与显式 close() 生命周期。",
+          "索引化 SessionToolJournal 保障未知结果恢复门禁；RendererSenderGate 在崩溃或导航时自动中止回合与压缩。"
         ]
       },
       "x": 332,
@@ -664,25 +698,34 @@
       "badge": { "en": "L4 · IPC / UI", "zh": "L4 · 预加载/渲染" },
       "title": { "en": "Preload & Renderer Chat", "zh": "Preload 与渲染进程 UI" },
       "subtitle": {
-        "en": "Typed IPC bridge & React chat hooks consuming only pure contracts.",
-        "zh": "通过类型化 IPC 与纯契约消费流式事件、转向和审批交互。"
+        "en": "Zero-Zod manifest IPC, PendingApprovalStore & React chat hooks.",
+        "zh": "零 Zod 清单 IPC、PendingApprovalStore 与纯契约 React 聊天 hooks。"
       },
-      "code": "@mico/coding-agent/contracts",
+      "code": "createPreloadApi / PendingApprovalStore",
       "sources": [
         "packages/coding-agent/src/contracts/turn.ts",
         "packages/coding-agent/src/contracts/permissions.ts",
         "src/preload/api.ts",
         "src/renderer/src/hooks/chat/index.ts",
+        "src/renderer/src/hooks/chat/pending-approvals.ts",
         "src/renderer/src/hooks/chat/turn-steering.ts"
       ],
-      "symbols": ["TurnStreamEvent", "TurnStartRequest", "SteeringReceipt", "ToolPermissionData"],
+      "symbols": [
+        "createPreloadApi",
+        "PendingApprovalStore",
+        "usePendingApprovals",
+        "TurnStreamEvent",
+        "TurnStartRequest",
+        "SteeringReceipt",
+        "ToolPermissionData"
+      ],
       "invariants": {
         "en": [
-          "Preload and renderer can never import Node builtins or coding-agent runtime.",
+          "Preload builds window.api directly from ipcManifest without Zod; renderer reads approvals from PendingApprovalStore (no transcript re-scans).",
           "@ai-sdk/react stays isolated inside src/renderer/src/hooks/chat."
         ],
         "zh": [
-          "Preload 与 Renderer 禁止导入 Node 内置模块或 coding-agent 运行时。",
+          "Preload 直接由 ipcManifest 构建零 Zod 的 window.api；Renderer 通过 PendingApprovalStore 订阅审批队列而非重扫消息列表。",
           "@ai-sdk/react 严格封装在 renderer chat hooks 运行时内。"
         ]
       },
@@ -737,20 +780,20 @@
       "badge": { "en": "Guard · ESLint", "zh": "门禁 · 架构规则" },
       "title": { "en": "architecture/process-imports", "zh": "进程与包边界 ESLint" },
       "subtitle": {
-        "en": "Enforces package DAG & blocks Node builtins in agent-core.",
-        "zh": "强制单向依赖图并阻断 agent-core 与渲染层引入 Node 模块。"
+        "en": "Enforces process, main/ai/mcp & acyclic internal package DAG guards.",
+        "zh": "强制进程边界、main/ai/mcp 方向与无环内部包依赖图规则。"
       },
       "code": "scripts/lint/architecture.mjs",
       "sources": ["scripts/lint/architecture.mjs", "eslint.config.mjs"],
-      "symbols": ["architecture/process-imports", "processImports"],
+      "symbols": ["architecture/process-imports", "processImports", "internalPackageGuards"],
       "invariants": {
         "en": [
-          "Blocks Electron imports outside main/preload and Node builtins in agent-core.",
-          "Requires workspace packages to be consumed only via public exports."
+          "Blocks Electron outside main/preload, Node builtins in agent-core, and cross-domain main/ai imports (including src/main/ai/mcp).",
+          "Enforces acyclic package DAGs: harness !-> conversation, skills !-> workspace, prompt !-> extensions, session-tree !-> conversation, ai-providers !-> index."
         ],
         "zh": [
-          "禁止非主进程/预加载层导入 Electron，禁止 agent-core 源码导入 Node 内置模块。",
-          "强制跨包调用必须通过 workspace 公共出口，禁止穿透私有路径。"
+          "禁止非主进程/预加载层导入 Electron、禁止 agent-core 导入 Node 模块，并守护 main/ai（含 src/main/ai/mcp）单向编排。",
+          "强制无环包 DAG：harness !-> conversation、skills !-> workspace、prompt !-> extensions、session-tree !-> conversation、ai-providers !-> index。"
         ]
       },
       "x": 960,

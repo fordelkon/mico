@@ -8,7 +8,7 @@ Mico is an early-stage, open-source project built with Electron, React, and Type
 
 ![Mico progressive coding agent harness architecture from L0 provider adapters through L5 deterministic evaluation.](docs/diagrams/harness/01-architecture-spectrum.svg)
 
-*Explore all five interactive architecture views offline in the [Interactive Architecture Explorer](docs/diagrams/harness-explorer.html), or read the [Progressive Architecture Guide](docs/harness-architecture.md) · [简体中文](docs/harness-architecture.zh-CN.md).*
+*Explore the interactive Archify [System Architecture](docs/diagrams/mico-architecture.html) ([SVG](docs/diagrams/mico-architecture.svg)) and [Runtime Workflow](docs/diagrams/mico-runtime-workflow.html) ([SVG](docs/diagrams/mico-runtime-workflow.svg)), browse all five L0–L5 views offline in the [Interactive Harness Explorer](docs/diagrams/harness-explorer.html), or read the [Progressive Architecture Guide](docs/harness-architecture.md) · [简体中文](docs/harness-architecture.zh-CN.md).*
 
 ## What you can do
 
@@ -32,7 +32,8 @@ Follow a CI investigation from the first message through tool approval, context 
 
 | Guide | English | 简体中文 |
 | --- | --- | --- |
-| Interactive architecture explorer | [Archify-style explorer (5 views, EN/中文, path trace)](docs/diagrams/harness-explorer.html) | [交互式架构浏览器（5 视图、中英切换、路径追踪）](docs/diagrams/harness-explorer.html) |
+| System architecture (Archify) | [Interactive architecture](docs/diagrams/mico-architecture.html) ([SVG](docs/diagrams/mico-architecture.svg)) · [Runtime workflow](docs/diagrams/mico-runtime-workflow.html) | [交互式系统架构图](docs/diagrams/mico-architecture.html)（[SVG](docs/diagrams/mico-architecture.svg)）· [运行时工作流](docs/diagrams/mico-runtime-workflow.html) |
+| Interactive harness explorer | [Harness explorer (5 views, EN/中文, path trace)](docs/diagrams/harness-explorer.html) | [交互式 Harness 浏览器（5 视图、中英切换、路径追踪）](docs/diagrams/harness-explorer.html) |
 | Progressive architecture | [Harness architecture (L0–L5)](docs/harness-architecture.md) | [渐进式 Harness 架构设计](docs/harness-architecture.zh-CN.md) |
 | Execution and recovery | [Coding agent harness](docs/agent-harness.md) | [编程代理如何执行与恢复任务](docs/agent-harness.zh-CN.md) |
 | Evidence and limits | [Harness evaluation](docs/harness-evaluation.md) | [评测方法与能力边界](docs/harness-evaluation.zh-CN.md) |

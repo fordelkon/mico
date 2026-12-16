@@ -6,7 +6,15 @@
     "useIgnoreFile": true
   },
   "files": {
-    "ignoreUnknown": false
+    "ignoreUnknown": false,
+    // Generated diagram artifacts (Archify HTML/SVG and compiled harness SVGs)
+    // are emitted by diagram tools and should not be linted or reflowed by Biome.
+    "includes": [
+      "**",
+      "!docs/diagrams/*.html",
+      "!docs/diagrams/*.svg",
+      "!docs/diagrams/harness/*.svg"
+    ]
   },
   "formatter": {
     "enabled": true,

@@ -50,7 +50,7 @@ The [turn context builder](../packages/coding-agent/src/conversation/turn-contex
 
 `SearchSkills` returns automatically invocable metadata in pages of up to 16 KiB. `LoadSkill` loads instructions and `ReadSkillResource` reads a relative text resource within the skill directory. The formatted document and resource limits are 256 KiB and 48 KiB respectively. A skill with model invocation disabled needs explicit authorization for its exact ID in the current request. Skill tools cannot run bundled scripts.
 
-[Guidance and roots](../packages/coding-agent/src/workspace/project-paths.ts) · [Skill snapshot](../packages/coding-agent/src/skills/snapshot.ts) · [Skill tools](../packages/coding-agent/src/tools/skill-tools.ts)
+[Project guidance](../packages/coding-agent/src/workspace/project-guidance.ts) · [Skill roots](../packages/coding-agent/src/skills/roots.ts) · [Skill snapshot](../packages/coding-agent/src/skills/snapshot.ts) · [Skill tools](../packages/coding-agent/src/tools/skill-tools.ts)
 
 ## 4. Choose a tool for the investigation
 
@@ -92,7 +92,7 @@ Each worker gets the assignment and project guidance with the selected provider.
 
 ## 5. Authorization and external tools
 
-Mico records the model's intent before dispatch. As shown in Stage 2–3 of the [execution workflow diagram](#1-from-a-message-to-a-model-step) (and the [Interactive explorer](diagrams/harness-explorer.html)), the [registry](../packages/coding-agent/src/tools/registry.ts) enforces a fail-closed ordering: validate arguments, run `beforeToolCall` hooks (blocking on throw or timeout), re-evaluate `isConcurrencySafe` after any input modification, resolve canonical paths, obtain approval, and revalidate targets before running. It records execution start before running a tool and settles each tool in real time before displaying it. Parallel calls can finish in any order. The next request pairs results with calls in submission order.
+Mico records the model's intent before dispatch. As shown in Stage 2–3 of the [execution workflow diagram](#1-from-a-message-to-a-model-step) (and the [Interactive explorer](diagrams/harness-explorer.html)), the [registry](../packages/coding-agent/src/tools/registry.ts) enforces a fail-closed ordering: validate arguments, run unified `ToolInterceptors` `beforeToolCall` hooks under cooperative `hookTimeoutMs` (blocking on throw or timeout), re-evaluate `isConcurrencySafe` after any input modification, resolve canonical paths, obtain approval, and revalidate targets before running. It records execution start before running a tool and settles each tool in real time before displaying it. Parallel calls can finish in any order. The next request pairs results with calls in submission order.
 
 * **Local files.** The [path policy](../packages/coding-agent/src/tools/path-policy.ts) checks requested and resolved paths and rechecks targets after approval. `acceptEdits` can approve ordinary workspace file changes automatically. Project instruction files, registered project skill directories and other protected paths still require review. A hook can deny an operation or require approval.
 * **Commands.** `Bash` requires approval in both modes. It runs on the host without an OS sandbox. On Unix, commands run in detached process groups so cancellation or timeout terminates the entire process group rather than leaving orphaned children. Scheduling a simple command alongside another read gives it no extra authority. The tool keeps the head and tail of oversized output within a 256 KiB capture budget. A command can have partial effects even on failure.
@@ -126,7 +126,7 @@ The [in-memory index](../packages/coding-agent/src/context/observations.ts) cove
 
 ## 7. What a checkpoint preserves
 
-Use `/compact` when the session is idle. Manual and automatic compaction use the same [compactor](../packages/coding-agent/src/conversation/compaction.ts). A checkpoint changes the starting point for future requests. It leaves the original conversation and journal intact.
+Use `/compact` when the session is idle. Manual and automatic compaction use the same [compactor](../packages/coding-agent/src/conversation/compaction.ts) backed by the shared [compaction summarizer](../packages/coding-agent/src/context/compaction-summarizer.ts) (which also powers L3 `createWorkspaceHarness` and runs `onBeforeCompact`/`onAfterCompact` extension hooks when configured). A checkpoint changes the starting point for future requests. It leaves the original conversation and journal intact.
 
 ![Append-Only SessionTree, JsonlSessionStore & Cut-Point Compaction](diagrams/harness/04-session-tree-compaction.svg)
 

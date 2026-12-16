@@ -6,7 +6,7 @@ Mico 将 AI 运行时组织为跨三个工作区包（`@mico/ai-providers`、`@m
 
 本架构吸收了 [Pi（`@earendil-works/pi-*`）](https://pi.dev) v1.10.0 与前沿 Harness Engineering 的基础实践——极简工具基底、跨 Provider 消息重放规整、Prompt Caching、截断调用防护、可插拔工具操作层、只追加树状会话、切点压缩与文件操作追踪、类型化扩展钩子以及确定性 Faux Provider 测试——同时完整保留 Mico 的零第三方 SDK HTTP 适配器、fail-closed 工具审批策略和 SQLite 桌面持久化保证。
 
-> **交互式视图：** 直接在任意浏览器打开离线 Archify 风格的[交互式架构浏览器](diagrams/harness-explorer.html)，即可同步浏览全部 5 张架构视图，支持中英文即时切换、缩放拖拽、节点源码/符号/不变量卡片查看以及上下游依赖路径追踪。
+> **交互式视图：** 直接在任意浏览器打开离线[交互式架构浏览器](diagrams/harness-explorer.html)，即可同步浏览全部 5 张 L0–L5 Harness 架构视图，支持中英文即时切换、缩放拖拽、节点源码/符号/不变量卡片查看以及上下游依赖路径追踪。如需查看涵盖 Electron 进程与全工作区包的系统总览及运行时工作流，请打开 Archify 交互图：[系统架构全景](diagrams/mico-architecture.html)（[SVG](diagrams/mico-architecture.svg)）与[运行时执行工作流](diagrams/mico-runtime-workflow.html)（[SVG](diagrams/mico-runtime-workflow.svg)）。
 
 ## 分层 Harness 光谱
 
@@ -17,10 +17,10 @@ Mico 将 AI 运行时组织为跨三个工作区包（`@mico/ai-providers`、`@m
 | 层级 | 公开入口 | 所属模块 | 新增能力 | 典型适用场景 |
 | --- | --- | --- | --- | --- |
 | **L0** | `createChatProvider`、`createFauxChatProvider` | `@mico/ai-providers` | 归一化流式传输、跨 Provider 重放清洗（`transformMessages`）、Prompt Caching、完整 `ProviderUsage`、工具参数 JSON 修复、安全错误分类 | 直接模型传输、协议测试、确定性脚本化后端 |
-| **L1** | `runModelLoop`、`createAgentController` | `@mico/agent-core` | 多步模型循环、`maxSteps` / `StepLimitError`、截断工具调用防护、工具完成实时上报、结构化 `ToolExecutionTrace`（`details`/`errorKind`/`durationMs`）、`AgentEvent`、Steering 与 Follow-up 队列 | 无策略聊天循环、轻量子代理、非文件类工具代理 |
-| **L2** | `createMinimalHarness` | `@mico/coding-agent` | 精简编程提示词（`promptPreset: 'minimal'`）、工具配置档（`minimal` = `Read`/`Write`/`Edit`/`Bash`）、可插拔工具 `Operations`、`withFileMutationQueue`、容错 `Edit`、进程组 `Bash` | 无头编程任务、基准测试、聚焦子代理、快速原型验证 |
-| **L3** | `createWorkspaceHarness` | `@mico/coding-agent` | 只追加 `SessionTree`（`JsonlSessionStore` / 内存）、类型化 `Extension` 钩子、`AGENTS.md` 指导、技能、带文件操作追踪的切点 `compact` 与 `autoCompaction`、`branch`/`label`、可选 `ReadToolResult` 索引 | 独立 CLI/SDK 编程会话、自定义工作流、可扩展代理 |
-| **L4** | `CodingAgent` + `Conversations` | `@mico/coding-agent` + `src/main/ai` | `SessionStore` 持久化（`InMemorySessionStore` 或事务性 SQLite `SessionRuntimeService`）、窗口级审批、跟进队列、诊断视图、Electron IPC 与关停排空 | Mico 桌面应用与自定义持久宿主 |
+| **L1** | `runModelLoop`、`createAgentController` | `@mico/agent-core` | 多步模型循环、`maxSteps` / `StepLimitError`、截断工具调用防护、工具完成实时上报、结构化 `ToolExecutionTrace`（`details`/`errorKind`/`durationMs`）、`AgentEvent`、`AgentHistoryPort` 组合、Steering 与 Follow-up 队列 | 无策略聊天循环、轻量子代理、非文件类工具代理 |
+| **L2** | `createMinimalHarness` | `@mico/coding-agent` | 精简编程提示词（`buildSystemPrompt` `'minimal'` + 信任分层 `buildAttributedContextMessages`）、`createWorkspaceTools` 配置档（`minimal` = `Read`/`Write`/`Edit`/`Bash`）、统一 `ToolInterceptors`、可插拔 `Operations`、`withFileMutationQueue`、容错 `Edit`、进程组 `Bash` | 无头编程任务、基准测试、聚焦子代理、快速原型验证 |
+| **L3** | `createWorkspaceHarness` | `@mico/coding-agent` | 只追加 `SessionTree`（`JsonlSessionStore` / 内存）、类型化 `Extension` 钩子（`toToolInterceptors()`）、`AGENTS.md` 指导、技能、共享 `generateCompactionSummary` 切点 `compact` 与 `autoCompaction` 及文件操作追踪、`branch`/`label`、可选 `ReadToolResult` 索引 | 独立 CLI/SDK 编程会话、自定义工作流、可扩展代理 |
+| **L4** | `CodingAgent` + `Conversations` | `@mico/coding-agent` + `src/main/ai` | `SessionStore` 持久化（`InMemorySessionStore` 或事务性 SQLite `SessionRuntimeService` + 索引化 `SessionToolJournal`）、深层 `Models`（单次 JOIN + SHA-256 LRU）、`CodingAgent` 扩展压缩钩子、零 Zod 清单 IPC + `RendererSenderGate`、`PendingApprovalStore`、跟进队列、诊断与关停排空 | Mico 桌面应用与自定义持久宿主 |
 | **L5** | `createTestHarness` | `@mico/coding-agent` | 隔离临时目录 + `createFauxChatProvider` + `AgentEvent`/工具轨迹/用量采集、文件辅助方法与 `cleanup()` | 毫秒级 CI 行为测试与 Harness 回归验证 |
 
 ### Harness 层级选型决策矩阵
@@ -30,10 +30,10 @@ Mico 将 AI 运行时组织为跨三个工作区包（`@mico/ai-providers`、`@m
 | 层级 | 运行时体量与 Node/FS 依赖 | 基础提示词 Token 开销 | 持久化模型 | 审批与安全模型 | 扩展与钩子能力 | 典型适用场景 |
 | --- | --- | --- | --- | --- | --- | --- |
 | **L0** `@mico/ai-providers` | 零第三方大模型 SDK；基于标准 `fetch` 与 SSE/NDJSON（运行时无关） | `0` tokens（由调用方提供系统提示词） | 单次请求无状态；纯函数 `transformMessages` 规整 | 调用方自管；隐私安全 `ProviderError` 不留存上游原始报文；不执行工具 | 端点级 `createRequestNegotiator` 特性试探 | 直接多协议流式传输、协议一致性测试、脚本化 `FauxChatProvider` 后端 |
-| **L1** `@mico/agent-core` | 零 Node 内置模块依赖（由 `architecture/process-imports` 强制约束）；纯异步生成器 + `AbortSignal` | `0` tokens（由调用方提供 `systemPrompt`） | `AgentController` 内存 `messages` 或调用方自有 `ExecutionJournal` | 无策略循环（通过 `ToolExecutionPort` 接缝解耦）；内置 `maxSteps`、截断调用防护与 `RepeatedToolFailures` | `prepareNextStep`、`onAfterStep`、`onEvent`、`subscribe()`、`steer()`、`followUp()` | 非文件类工具代理、轻量内存聊天控制器、自定义宿主编排循环 |
-| **L2** `createMinimalHarness` | Node FS 与 Shell（通过可注入 `WorkspaceOperations` 解耦）；零磁盘自动发现 | `< 600` 估算 tokens（`promptPreset: 'minimal'`，4 工具：`Read`/`Write`/`Edit`/`Bash`） | 内存 `SessionTree` | `HarnessApprovalPolicy`（`'auto-approve' \| 'deny-writes' \| callback`）、`resolveWorkspacePath`、`withFileMutationQueue`、进程组 `Bash` | 可选 `extensions`（`ExtensionRunner`）、`customTools`、动态 `setActiveTools()` | 无头编程脚本、聚焦子代理、单任务基准评测、极简原型验证 |
-| **L3** `createWorkspaceHarness` | Node FS + `AGENTS.md`/技能自动发现 + 可选 `ReadToolResult` 观测索引 | 按需变化（`minimal` 或 `standard` 预设 + 发现的项目指导/技能 + 扩展区块） | 只追加 `SessionTree`（内存或回滚安全 `JsonlSessionStore`），支持 `branch()`、`label()`、`context_edit` 与切点 `compact()` | 完整 L2 路径边界、受保护路径与审批后 `target.revalidate()`、fail-closed `onToolCall`、可取消 `beforeCompact` | 完整 8 钩子 `ExtensionRunner` + 自定义 Zod 工具 + 按优先级排序的提示词区块 | 独立 CLI/SDK 编程会话、无损分支探索、长程可扩展工作流 |
-| **L4** `CodingAgent` + `src/main/ai` | Electron 主进程/预加载/渲染进程 + SQLite `runtime_events`、MCP、Memory、`DelegateResearch`、`RunToolProgram` | 完整桌面策略 + 作用域记忆召回 + 任务交接 + 按需 MCP/技能目录（默认 48,000 token 预算） | 事务性 SQLite `SessionRuntimeService` + 预写 `SessionToolJournal` + 已结算边界 `SessionCompactor`（或无头 `InMemorySessionStore`） | 窗口级审批对话框、`rememberDenials`、受保护路径守护、未知工具副作用恢复门禁、优雅关停 `drain()` | `CodingAgentOptions`（`extensions`、`customTools`、`toolProfile`、`promptPreset`、`operations`、`mcp`、`memories`） | Mico 桌面应用与需要崩溃恢复的多会话耐用宿主 |
+| **L1** `@mico/agent-core` | 零 Node 内置模块依赖（由 `architecture/process-imports` 强制约束）；纯异步生成器 + `AbortSignal` | `0` tokens（由调用方提供 `systemPrompt`） | `AgentController` 内存 `messages`、外部 `AgentHistoryPort`（供 L2/L3 组合）或调用方自有 `ExecutionJournal` | 无策略循环（通过 `ToolExecutionPort` 接缝解耦）；内置 `maxSteps`、截断调用防护与 `RepeatedToolFailures` | `prepareNextStep`、`onAfterStep`、`onEvent`、`subscribe()`、`steer()`、`followUp()` | 非文件类工具代理、轻量内存聊天控制器、自定义宿主编排循环 |
+| **L2** `createMinimalHarness` | Node FS 与 Shell（通过可注入 `WorkspaceOperations` 解耦）；零磁盘自动发现 | `< 600` 估算 tokens（`promptPreset: 'minimal'`，经 `createWorkspaceTools` 装配 4 工具：`Read`/`Write`/`Edit`/`Bash`） | 经 `AgentHistoryPort` 组合的内存 `SessionTree` | `HarnessApprovalPolicy`（`'auto-approve' \| 'deny-all' \| callback`）、`resolveWorkspacePath`、`withFileMutationQueue`、进程组 `Bash` | 可选 `extensions`（`ExtensionRunner.toToolInterceptors()`）、`customTools`、动态 `setActiveTools()` | 无头编程脚本、聚焦子代理、单任务基准评测、极简原型验证 |
+| **L3** `createWorkspaceHarness` | Node FS + `AGENTS.md`/技能自动发现（经 `buildAttributedContextMessages` 保持在 `user` 角色）+ 可选 `ReadToolResult` 观测索引 | 按需变化（`minimal` 或 `standard` 预设 + `user` 角色来源归属指导/技能 + 扩展区块） | 只追加 `SessionTree`（内存或回滚安全 `JsonlSessionStore`），支持 `branch()`、`label()`、`context_edit` 与基于共享 `generateCompactionSummary` 的切点 `compact()` | 完整 L2 路径边界、受保护路径与审批后 `target.revalidate()`、fail-closed `onToolCall` + `hookTimeoutMs`、可取消 `beforeCompact` | 完整 8 钩子 `ExtensionRunner` + 自定义 Zod 工具 + 按优先级排序的提示词区块 | 独立 CLI/SDK 编程会话、无损分支探索、长程可扩展工作流 |
+| **L4** `CodingAgent` + `src/main/ai` | Electron 主进程/预加载/渲染进程 + SQLite `runtime_events`、深层 `Models`、MCP（`src/main/ai/mcp/index.ts`）、Memory、`DelegateResearch`、`RunToolProgram` | 完整桌面策略 + 作用域记忆召回 + 任务交接 + 按需 MCP/技能目录（默认 48,000 token 预算） | 事务性 SQLite `SessionRuntimeService` + 索引化 `SessionToolJournal` + 共享 `generateCompactionSummary` 的 `SessionCompactor`（或无头 `InMemorySessionStore`） | 窗口级审批（`PendingApprovalStore`）、`RendererSenderGate` 崩溃/导航清理、`rememberDenials`、受保护路径守护、未知工具副作用恢复门禁、优雅关停 `drain()` | `CodingAgentOptions`（含 `onBeforeCompact`/`onAfterCompact` 的 `extensions`、`customTools`、`toolProfile`、`promptPreset`、`operations`、`mcp`、`memories`） | Mico 桌面应用与需要崩溃恢复的多会话耐用宿主 |
 | **L5** `createTestHarness` | 隔离临时目录 + `createFauxChatProvider`（零外网访问；默认关闭磁盘自动发现） | 按被测 `minimal`/`standard` 预设决定（默认开启前缀缓存模拟） | 临时目录 `SessionTree` / 可选 `JsonlSessionStore`，结束由 `cleanup()` 回收 | 确定性测试审批策略 + 全量 `AgentEvent`、`ToolExecutionTrace` 与 `errorKind` 录制 | 完整支持在确定性回放中测试 `extensions`、`customTools` 与 `operations` | 毫秒级 CI 回归测试、Harness 行为验收、工具/压缩/缓存断言 |
 
 ## 核心原理深度剖析
@@ -48,11 +48,11 @@ Mico 将 AI 运行时组织为跨三个工作区包（`@mico/ai-providers`、`@m
 
 1. **阶段 1 — 准入检查、循环熔断与截断调用防护**：`TurnExecutor` 先通过 `previewTurn` 预估预算，超限时最多执行一次有界预压缩 `compactPendingContext`（压缩后仍超限则抛出 `ContextBudgetExceeded` 拒绝入队），通过后经 `beginTurn` 落库固定配置。在 `@mico/agent-core` 内，`runModelLoop` 强制执行 `maxSteps` 上限（超限抛出 `StepLimitError`），在副作用发生前通过 `ModelStepRetry` 对瞬态服务商错误做退避重试，并用 `RepeatedToolFailures` 熔断反复全败的相同调用批次。当响应以 `finishReason === 'length'` 结束时，**截断工具调用防护**会直接阻断所有半成品工具调用并注入可重试的合成错误结果，且最多自动续写 `MAX_OUTPUT_TOKEN_RECOVERIES`（1 次），再次截断则抛出 `OutputTokenLimitError`。
 2. **阶段 2 — 严格的失败关闭安全闸门排序**：
-   - **失败关闭 `beforeToolCall`（`ExtensionRunner.runToolCall`）**：每个扩展收到 `structuredClone(input)` 深拷贝，防止篡改共享状态。钩子按注册顺序求值 `allow | modify | ask | block`；任何抛出异常或钩子超时（`DEFAULT_HOOK_TIMEOUT_MS`，10 秒）都会通知 `onError` 并立即返回 `action: 'block'`。
+   - **失败关闭 `beforeToolCall`（`ExtensionRunner.toToolInterceptors()` + `ToolRegistry`）**：扩展通过 `toToolInterceptors()` 直接对接 `ToolRegistry` 的统一 `ToolInterceptors` 契约（无多余桥接层）。每个扩展收到 `structuredClone(input)` 深拷贝以防篡改共享状态；钩子按注册顺序在 `ToolRegistry` 协作式 deadline `AbortSignal`（`hookTimeoutMs`，默认 10 秒）下求值 `allow | modify | ask | block`，任何抛出异常或超时都会通知 `onError` 并立即返回 `action: 'block'`。
    - **改写后并发安全重分批（`ToolRegistry.executeBatch`）**：`partitionResolvedCalls` 在 `beforeToolCall` 完成入参改写**之后**才重新评估 `isConcurrencySafe`。如果某个扩展把只读调用改写为非安全操作，该调用会立即拆出到串行批次，绝不与相邻只读操作并发执行。
-   - **规范路径边界、审批与 TOCTOU 复核（`resolveWorkspacePath` + `authorizeTool` + `target.revalidate()`）**：路径校验逐段比对规范 `realpath`（覆盖悬空符号链接与 `..` 穿越）以阻断工作区逃逸；`authorizeTool` 统一执行权限模式、受保护路径守护（`AGENTS.md`、已注册技能目录）与本轮拒绝记忆 `rememberDenials`；在用户审批等待结束后，工具写入前必须通过 `target.revalidate()` 复核规范目标身份未发生替换。
-3. **阶段 3 — 受控写执行与实时日志结算**：`withFileMutationQueue` 对指向同一规范路径的并发写/编辑严格串行排队，同时不阻塞其他文件的并发修改。`createLocalBashOperations` 在 Unix 平台使用独立进程组（`detached: true`），超时或取消时通过 `terminateProcessTree` 终止整棵进程树（Unix 向 `-pid` 先发 `SIGTERM` 再发 `SIGKILL`；Windows 调用 `taskkill /t`）。工具完成后立即执行后置钩子 `ExtensionRunner.runToolResult`（钩子出错时降级为告警而不丢失已产生的真实输出），并**逐个工具实时触发** `onExecutionStarted` / `onExecutionSettled` 落盘到 `ExecutionJournal` / `SessionToolJournal`——而回放给模型的 `tool-result` 片段仍严格保持助手提交顺序。持久化写入失败直接向上抛出，绝不伪造工具执行错误；若出现已开始但未结算的副作用，桌面端将激活未知结果恢复门禁。
-4. **阶段 4 — 转向快照提交、步间准备与追问收尾**：`getSteering()` 采用先快照后 `apply()` 的提交机制，仅在下一步模型请求准入时提交一次，确保瞬态重试不丢失中途用户纠正。`prepareNextStep`、`onAfterStep`、`runBeforeModelStep` 与 `runTransformContext` 支持回合内切点压缩（L3）或提前体面终止循环（`action: 'stop'`），最终由 `followUpQueue`、`runAfterTurn` 与 `TurnDisplayAssembler` 完成回合收尾。
+   - **规范路径边界、审批与 TOCTOU 复核（`resolveWorkspacePath` + `authorizeTool` + `target.revalidate()`）**：路径校验逐段比对规范 `realpath`（覆盖悬空符号链接与 `..` 穿越）以阻断工作区逃逸；`authorizeTool` 统一执行权限模式、受保护路径守护（`AGENTS.md`、已注册技能目录）与本轮拒绝记忆 `rememberDenials`，而桌面渲染进程通过 `PendingApprovalStore`（`usePendingApprovals`）直接订阅实时审批队列，避免重扫消息列表；在用户审批等待结束后，工具写入前必须通过 `target.revalidate()` 复核规范目标身份未发生替换。
+3. **阶段 3 — 受控写执行与实时日志结算**：`withFileMutationQueue` 对指向同一规范路径的并发写/编辑严格串行排队，同时不阻塞其他文件的并发修改。`createLocalBashOperations` 在 Unix 平台使用独立进程组（`detached: true`），超时或取消时通过 `terminateProcessTree` 终止整棵进程树（Unix 向 `-pid` 先发 `SIGTERM` 再发 `SIGKILL`；Windows 调用 `taskkill /t`）。工具完成后立即执行后置钩子 `ExtensionRunner.runToolResult`（钩子出错时降级为告警而不丢失已产生的真实输出），并**逐个工具实时触发** `onExecutionStarted` / `onExecutionSettled` 落盘到 `ExecutionJournal` / 索引化 `SessionToolJournal`（基于 `SessionEventLog` 的 O(1)/O(K) 查询）——而回放给模型的 `tool-result` 片段仍严格保持助手提交顺序。持久化写入失败直接向上抛出，绝不伪造工具执行错误；若出现已开始但未结算的副作用，桌面端将激活未知结果恢复门禁。
+4. **阶段 4 — 转向快照提交、步间准备与追问收尾**：`getSteering()` 采用先快照后 `apply()` 的提交机制，仅在下一步模型请求准入时提交一次，确保瞬态重试不丢失中途用户纠正。`prepareNextStep`、`onAfterStep`、`runBeforeModelStep` 与 `runTransformContext` 支持回合内切点压缩（L3）或提前体面终止循环（`action: 'stop'`），最终由 `followUpQueue`、`runAfterTurn` 与 `TurnDisplayAssembler` 完成回合收尾。在桌面宿主中，`RendererSenderGate` 对每个窗口一次性注册监听，并在 `render-process-gone`、跨文档 `did-start-navigation` 或 `destroyed` 时统一中止在途回合与压缩任务。
 
 ### 跨协议重放、预算裁剪与提示词缓存
 
@@ -60,7 +60,7 @@ Mico 将 AI 运行时组织为跨三个工作区包（`@mico/ai-providers`、`@m
 
 Mico 将磁盘上的**不可变持久事实**与发往模型的**单次请求投影**严格分层，既支持会话中途无缝切换模型与厂商，又能最大化跨步提示词缓存命中率：
 
-1. **重放投影与跨协议消息清洗**：`SessionTree` JSONL 与 SQLite `runtime_events` 永久保留完整原始事实，绝不被预算裁剪篡改。`buildReplayBindings` / `getSessionReplay` 从最新压缩节点或检查点向后投影活动历史，并**剥离检查点之前的 OpenAI Responses `responseId` 续传锚点**（防止 `previous_response_id` 隐式带回已被压缩覆盖的历史前缀），同时保留带签名的推理元数据与非破坏性 `context_edit` 覆盖层。随后 `transformMessages` 在所有适配器序列化前执行统一清洗：跨模型/跨厂商剥离异源推理块与续传标识、为孤立 `tool-call` 补齐合成错误 `tool-result`，并按协议上限（40 或 64 字符）确定性哈希收敛 `toolCallId` 且零冲突。
+1. **重放投影与跨协议消息清洗**：`SessionTree` JSONL 与 SQLite `runtime_events`（`SessionEventLog` + 索引化 O(1)/O(K) `SessionToolJournal`）永久保留完整原始事实，绝不被预算裁剪篡改。`buildReplayBindings` / `getSessionReplay`（依托共享的 `packages/coding-agent/src/context/provider-messages.ts`）从最新压缩节点或检查点向后投影活动历史，并**剥离检查点之前的 OpenAI Responses `responseId` 续传锚点**（防止 `previous_response_id` 隐式带回已被压缩覆盖的历史前缀），同时保留带签名的推理元数据与非破坏性 `context_edit` 覆盖层。随后 `transformMessages` 在所有适配器序列化前执行统一清洗：跨模型/跨厂商剥离异源推理块与续传标识、为孤立 `tool-call` 补齐合成错误 `tool-result`，并按协议上限（40 或 64 字符）确定性哈希收敛 `toolCallId` 且零冲突。
 2. **单次请求预算裁剪与句柄按需回读**：`prepareTurnInput`（`packages/coding-agent/src/context/provider-input.ts`）仅在请求副本上应用预算策略。`TurnObservations` 使用 SHA-256 24 位十六进制句柄将重复的大输出折叠为 128 字节预览，同时保留 96 KiB 近期观测窗口与 512 字节较早预览；预算更紧张时，优先将已成功结算的 `Write`/`Edit` 入参归档为不可执行的 `archivedArguments` 引用，把上下文留给最新证据。模型可通过 `ReadToolResult` 按句柄、字面量 `find` 与 UTF-16 代理对安全边界（`splitsPair`）分页取回被省略原文，且严格限定于本轮尝试索引，不重复执行原工具。
 3. **无缓存污染的特性试探协商（`request-negotiator`）**：面对 HTTP 400/422 响应（显式排除 `responseHasContextOverflow` 上下文溢出），`createRequestNegotiator` 会试探降级可选协议特性（`cacheControl`、`promptCacheKey`、`streamOptions`、`thinkingDisabled` 以及自适应/预算思考切换）。关键不变量在于**所有特性禁用都先以单次试探态运行，仅在 2xx 重试成功后才提交固化**，彻底杜绝因无关思考参数报错而误禁用提示词缓存的污染问题。
 4. **四大协议适配器、完结守卫与统一用量统计**：
@@ -68,7 +68,7 @@ Mico 将磁盘上的**不可变持久事实**与发往模型的**单次请求投
    - **`openai-responses`**：支持 `output_text`、多段 `encrypted_content`、带 `instructions` 重传的增量 `previous_response_id`、按 Unicode 截断的 `prompt_cache_key`，并将 `cacheRetention: 'long'` 映射为 `prompt_cache_retention: '24h'`。
    - **`openai-compatible`**：同时提取 `reasoning_content` 与标签式思考片段，容忍网关异构流（空 delta、缺省工具索引、字符串错误），并独立协商 `stream_options` 与 `prompt_cache_key`。
    - **`ollama`**：原生 NDJSON 流式解析（`parseNdjson`），保留用户自定义请求头，映射 `think` 思考强度，并基于 `prompt_eval_count` / `eval_count` 上报本地用量与吞吐。
-   - 四个适配器统一经由 `withProviderFinish`（未收到终止 `ProviderFinish` 即抛出 `incomplete_stream`）与保守 JSON 修复 `repairJsonString` 输出归一化流，生成统一 `ProviderUsage`（清晰区分未命中 `inputTokens`、缓存命中 `cachedInputTokens` 与缓存写入 `cacheWriteTokens`，经 `addProviderUsage` 跨步累加）与隐私安全 `ProviderError`（`safeProviderFetch`，绝不留存上游原始错误体）。
+   - 四个适配器统一经由无环 `create-provider.ts` 工厂挂载的 `withProviderFinish`（未收到终止 `ProviderFinish` 即抛出 `incomplete_stream`）与保守工具参数 JSON 修复输出归一化流，生成统一 `ProviderUsage`（清晰区分未命中 `inputTokens`、缓存命中 `cachedInputTokens` 与缓存写入 `cacheWriteTokens`，经 `addProviderUsage` 跨步累加）与隐私安全 `ProviderError`（`safeProviderFetch`，绝不留存上游原始错误体）。
 
 ### 只追加会话树与安全切点压缩
 
@@ -78,7 +78,7 @@ L3 `createWorkspaceHarness` 将受 Pi 启发的只追加树状会话与不拆散
 
 1. **同步内存树更新 + 级联回滚安全 JSONL 持久化**：每个 JSONL 文件首行均通过 `SessionTreeHeader`（v1：`id`、`cwd`、`title`、`createdAt`）严格校验，后续只追加条目（`message`、`compaction`、`branch_summary`、`context_edit`、`label`、`metadata`）通过 `id` / `parentId` 构树并对消息做 `structuredClone` 隔离。`branch(entryId)` 仅重指 `leafId` 而绝不删除任何旧节点，允许单文件共存多条分支（`getLeaves()`、`getBranch()`）以及非破坏性 `appendContextEdit` 覆盖（`replacement: null` 在重放中隐藏目标条目但完整保留审计历史）。`JsonlSessionStore` **先同步修改内存 `SessionTree`，再将写盘操作排入串行 `writeQueue`**，确保紧邻调用 `appendMessage()` → `branch()` 立刻观测到精确父子血缘，同时实现首条消息前的懒创建与重新打开缺尾换行文件的自动修复。一旦写盘失败，`persistAppendedEntry` 立即执行级联 `tree[ROLLBACK_ENTRY](entryId, previousLeafId)`，连同引用该节点的子节点、标签、编辑与压缩记录一并回滚，杜绝内存树与磁盘文件状态分裂。
 2. **双源水位触发器与永不拆散工具配对切点**：`shouldTriggerCompaction` 取 `max(estimatedTokens, lastReportedInputTokens)`，与 `min(contextWindow - reserveTokens, budgetTokens)` 比较（默认预留 `DEFAULT_COMPACTION_RESERVE_TOKENS = 16,384`）。`findSafeCutPoint` 从末尾反向累加 `keepRecentTokens`，而 `isValidCutPoint` **严格跳过所有 `role === 'tool'` 消息**（若尾部全为工具结果则继续向前寻址），确保保留尾部绝不以孤立工具结果开头。当安全切点落在多步回合中间的 `assistant` 消息上时，`findSafeCutPoint` 标记 `isSplitTurn: true` 并将本轮起始目标单独提取为 `turnPrefix`，避免回合内压缩丢失正在执行的原始用户约束。
-3. **跨多轮累积 `<read-files>` 与 `<modified-files>` 传承**：每次压缩时，`extractFileOperations` 扫描待压缩的 `Read`、`Write`、`Edit` 调用，按字典序去重排序并将已修改路径自动从只读集合提升。再次压缩前先调用 `stripFileOperationsSection` 剥离旧 XML 区块以防嵌套膨胀；生成摘要后通过 `formatFileOperationsSection` 追加精确的 `<read-files>` 与 `<modified-files>` 区块，同时把结构化数组写入 `CompactionTreeEntry`。在第 2、3 乃至第 N 轮压缩时，`getPriorCompactionFileOps` 优先读取结构化字段并兼容通过 `parseFileOperationsSection` 解析摘要文本，确保工作区文件读写记忆跨多轮压缩持续不丢（L4 桌面端 `SessionCompactor` 亦复用相同延续机制）。
+3. **共享摘要器与跨多轮累积 `<read-files>` / `<modified-files>` 传承**：L3 `createWorkspaceHarness` 与 L4 `SessionCompactor` 共用 `generateCompactionSummary`（`packages/coding-agent/src/context/compaction-summarizer.ts`），以 32,000 token 分批、最多 4 次溢出减半重试和 64 次请求上限生成摘要，同时 L3 与 L4 `CodingAgent` 均在压缩前后贯通 `ExtensionRunner` 的 `onBeforeCompact`（可取消并注入 `customInstructions`）与 `onAfterCompact` 钩子。每次压缩时，`extractFileOperations` 扫描待压缩的 `Read`、`Write`、`Edit` 调用，按字典序去重排序并将已修改路径自动从只读集合提升。再次压缩前先调用 `stripFileOperationsSection` 剥离旧 XML 区块以防嵌套膨胀；生成摘要后通过 `formatFileOperationsSection` 追加精确的 `<read-files>` 与 `<modified-files>` 区块，同时把结构化数组写入 `CompactionTreeEntry`。在第 2、3 乃至第 N 轮压缩时，`getPriorCompactionFileOps` 优先读取结构化字段并兼容通过 `parseFileOperationsSection` 解析摘要文本，确保工作区文件读写记忆跨多轮压缩持续不丢。
 
 ## 渐进式代码导览
 
@@ -356,15 +356,15 @@ try {
 
 ## 接缝划分与深度模块归属
 
-各层边界通过包导出与 `architecture/process-imports` 静态规则强制执行（见 [design.md](design.md#enforce-boundaries-with-mechanisms-not-vigilance)）：
+各层边界通过包导出与 `architecture/process-imports` 静态规则强制执行（同时检查进程边界、`src/main/ai` 单向编排（含 `src/main/ai/mcp`）以及五条内部包无环 DAG 守卫：`harness !-> conversation`、`skills !-> workspace`、`prompt !-> extensions`、`session-tree`/`jsonl-session-store` `!-> conversation`、`ai-providers !-> index`；见 [design.md](design.md#enforce-boundaries-with-mechanisms-not-vigilance)）：
 
 | 接缝 | 提供方 → 消费方 | 深度模块封装的复杂度 |
 | --- | --- | --- |
-| `ChatProvider` | `@mico/ai-providers` → `@mico/agent-core` | 四套网络协议（`openai-responses`、`openai-compatible`、`anthropic-compatible`、`ollama`）、SSE 分帧、`transformMessages` 跨协议清洗、`repairJsonString`、Prompt Caching 协商、规范化 `ProviderUsage` 与隐私安全 `ProviderError` 分类。 |
-| `ToolExecutionPort` 与 `ExecutionJournal` | `@mico/coding-agent` / `src/main/ai` → `@mico/agent-core` | 保证 `@mico/agent-core` 不含任何 Node 内置模块、文件 I/O 或存储依赖；`runModelLoop` 专注无策略循环，由宿主负责审批与工具执行前的预写日志。 |
-| `WorkspaceOperations` | 宿主 / 测试框架 → 内置工具（`Read`、`Write`、`Edit`、`Bash`、`Glob`、`Grep`） | 将具体文件与 Shell 执行从工具契约中剥离，统一复用 `withFileMutationQueue`、`packages/coding-agent/src/tools/edit-diff.ts`（BOM/CRLF、模糊回退、窗口化 diff）、`packages/coding-agent/src/tools/truncate.ts` 首尾截断以及路径约束与审批后复核。 |
-| `Extension` / `ExtensionRunner` | 扩展 → L2/L3/L4 运行时 | 统一管理类型化生命周期钩子（`onBeforeTurn`、`onAfterTurn`、`onBeforeModelStep`、`onTransformContext`、`onToolCall`、`onToolResult`、`onBeforeCompact`、`onAfterCompact`）、自定义 Zod 工具与提示词区块，并提供钩子超时与 `onToolCall` fail-closed 保护。 |
-| `SessionStore` 与 `SessionTree` | 持久化后端 → `createWorkspaceHarness` / `CodingAgent` | 将回合编排与存储引擎解耦：L2/L3 与无头 L4 使用只追加 `SessionTree`（`JsonlSessionStore`、`InMemorySessionStore`），桌面宿主使用事务性 SQLite `SessionRuntimeService` 与 `SessionToolJournal`。 |
+| `ChatProvider` | `@mico/ai-providers` → `@mico/agent-core` | 位于无环 `create-provider.ts` 之后的四套网络协议（`openai-responses`、`openai-compatible`、`anthropic-compatible`、`ollama`）、SSE 分帧、`transformMessages` 跨协议清洗、保守工具参数 JSON 修复、Prompt Caching 协商、规范化 `ProviderUsage` 与隐私安全 `ProviderError` 分类。 |
+| `ToolExecutionPort`、`AgentHistoryPort` 与 `ExecutionJournal` | `@mico/coding-agent` / `src/main/ai` → `@mico/agent-core` | 保证 `@mico/agent-core` 不含任何 Node 内置模块、文件 I/O 或存储依赖；`runModelLoop` 专注无策略循环，由宿主负责审批与预写日志；L2/L3 Harness 通过 `AgentHistoryPort` 直接组合复用 `AgentController`，零重复队列/转向/取消循环。 |
+| `WorkspaceOperations` | 宿主 / 测试框架 → 内置工具（`Read`、`Write`、`Edit`、`Bash`、`Glob`、`Grep`） | 将具体文件与 Shell 执行从工具契约中剥离，统一复用 `createWorkspaceTools`、`withFileMutationQueue`、`packages/coding-agent/src/tools/edit-diff.ts`（BOM/CRLF、模糊回退、窗口化 diff）、`packages/coding-agent/src/tools/truncate.ts` 首尾截断以及路径约束与审批后复核。 |
+| `Extension` / `ExtensionRunner` 与 `ToolInterceptors` | 扩展 → L2/L3/L4 运行时 | 统一管理类型化生命周期钩子（`onBeforeTurn`、`onAfterTurn`、`onBeforeModelStep`、`onTransformContext`、`onToolCall`、`onToolResult`、`onBeforeCompact`、`onAfterCompact`）、自定义 Zod 工具与提示词区块，并通过 `toToolInterceptors()` 直接对接 `ToolRegistry`，提供协作式 `hookTimeoutMs` 与 `onToolCall` fail-closed 保护。 |
+| `SessionStore` 与 `SessionTree` | 持久化后端 → `createWorkspaceHarness` / `CodingAgent` | 将回合编排与存储引擎解耦：L2/L3 与无头 L4 使用只追加 `SessionTree`（`JsonlSessionStore`、`InMemorySessionStore`），桌面宿主使用事务性 SQLite `SessionRuntimeService`、索引化 `SessionToolJournal` 与 `SessionEventLog`。 |
 
 ## 核心地基设计决策
 
@@ -380,19 +380,19 @@ try {
 - **环境无关边界**：`@mico/agent-core` 严格不依赖 Node 内置模块、文件系统与持久化存储（由 `architecture/process-imports` 规则强制）。
 - **硬协议不变量**：绝不原地修改调用方传入的 `messages` 数组；命中 `length` 截断的工具调用一律不执行；通过 `maxSteps` 与 `StepLimitError` 限制失控循环；并行工具批次在每个工具结算时实时上报完成事件，历史重放仍严格按模型提交顺序排列 `tool-result`。
 - **结构化执行事实与类型化事件**：`ToolExecutionTrace` 携带可选 `details`（`JsonValue`）、`errorKind`（`'validation' | 'denied' | 'blocked' | 'aborted' | 'not_found' | 'execution'`）与单调耗时 `durationMs`；`onEvent` 提供干净的类型化 `AgentEvent` 流，同时兼容 AI SDK `UIMessageChunk`。
-- **有状态 L1 控制器（`createAgentController`）**：围绕 `runModelLoop` 提供单飞并发锁、`prompt()`、`continue()`、`steer()`、`followUp()`、`abort()`、`subscribe()`、`reset()` 与 `waitForIdle()`。
+- **有状态 L1 控制器（`createAgentController` + `AgentHistoryPort`）**：围绕 `runModelLoop` 提供单飞并发锁、外部 `AgentHistoryPort` 组合（供 L2/L3 Harness 直接复用，零重复队列/转向/取消循环）、`prompt()`、`continue()`、`steer()`、`followUp()`、`abort()`、`subscribe()`、`reset()` 与 `waitForIdle()`。
 
-### 3. 可插拔工具、精简提示词与类型化扩展（`@mico/coding-agent`）
+### 3. 可插拔工具、信任分层提示词与类型化扩展（`@mico/coding-agent`）
 
-- **可插拔 `Operations` 与并发安全**：内置工作区工具（`Read`、`Write`、`Edit`、`Bash`、`Glob`、`Grep`）支持通过 `WorkspaceOperations` 注入自定义操作后端（`ReadOperations`、`WriteOperations`、`EditOperations`、`BashOperations`、`SearchOperations`）。`withFileMutationQueue` 对同一规范路径的并发写入/编辑自动串行化。
+- **可插拔 `Operations` 与并发安全**：内置工作区工具（`createWorkspaceTools` 支持 `ToolProfile`：`'minimal' | 'read-only' | 'standard' | 'full'`）通过 `WorkspaceOperations` 注入自定义操作后端（`ReadOperations`、`WriteOperations`、`EditOperations`、`BashOperations`、`SearchOperations`）。`withFileMutationQueue` 对同一规范路径的并发写入/编辑自动串行化。
 - **高保真编辑与进程组清理**：`Edit` 保留 UTF-8 BOM 与未触及行的换行符，优先精确匹配并在失败时执行保守模糊回退（`findEditMatches`），同时在结构化 `details` 中产出窗口化统一 diff（`generateWindowedDiff`）。`Bash` 在 Unix 平台启用独立进程组（`detached: true`），超时或取消时终止整棵进程树。
-- **分段式动态系统提示词**：`buildSystemPrompt` 按当前启用工具动态拼装确定性区块（`identity`、`tools`、`guidelines`、`project_context`、`skills`、`memory`、`mcp` 及自定义区块），提供 `'minimal'`（< 600 个估算 token）与 `'standard'`（完整桌面策略版）两套预设。
-- **类型化扩展 API**：通过 `defineExtension` 注册 8 个生命周期钩子、自定义 Zod 工具（`registerTool`）和命名提示词区块（`registerPromptSection`）。`onToolCall` 默认 fail-closed：钩子抛错或超时直接阻断执行而非静默放行。
+- **信任分层系统提示词与来源归属用户上下文**：`buildSystemPrompt` 仅按当前启用工具动态拼装确定性系统区块——`'minimal'`（`identity`、`tools`、`guidelines`，< 600 个估算 token）与 `'standard'`（`identity`、`evidence`、`working_method`、`recovery`、`tools`，按需叠加 `mcp`、`skills`、`memory` 策略区块及自定义区块）。不可信的仓库 `AGENTS.md` 指导与技能发现摘要绝不进入系统提示词，而是通过 `buildAttributedContextMessages` 严格以来源归属的 `role: 'user'` 消息注入。
+- **统一 `ToolInterceptors` 与类型化扩展 API**：通过 `defineExtension` 注册 8 个生命周期钩子、自定义 Zod 工具（`registerTool`）和命名提示词区块（`registerPromptSection`），并通过 `ExtensionRunner.toToolInterceptors()` 直接对接 `ToolRegistry` 的协作式 `hookTimeoutMs` 超时机制。`onToolCall` 默认 fail-closed：钩子抛错或超时直接阻断执行而非静默放行。
 
-### 4. 树状会话与切点压缩（`@mico/coding-agent`）
+### 4. 树状会话与共享切点压缩（`@mico/coding-agent`）
 
 - **只追加 `SessionTree`**：以 `id`/`parentId` 记录 `message`、`compaction`、`branch_summary`、`context_edit`、`label`、`metadata` 节点，支持原地 `branch()`、非破坏性 `appendContextEdit` 与规范化重放投影（`buildReplayMessages`），内置 `InMemorySessionStore` 与回滚安全的 `JsonlSessionStore`。
-- **安全切点与文件操作连续性**：`findSafeCutPoint` 绝不落在 `tool` 结果消息上，保证调用与结果成对完整；累积文件操作（`extractFileOperations` / `formatFileOperationsSection` / `parseFileOperationsSection`）以 `<read-files>` 与 `<modified-files>` 区块在历次检查点之间延续传递。
+- **安全切点、共享摘要器与文件操作连续性**：`findSafeCutPoint` 绝不落在 `tool` 结果消息上，保证调用与结果成对完整。L3 `createWorkspaceHarness` 与 L4 `SessionCompactor`（含 `CodingAgent` 接入的 `onBeforeCompact`/`onAfterCompact` 扩展钩子）共用 `generateCompactionSummary`（`packages/coding-agent/src/context/compaction-summarizer.ts`）；累积文件操作（`extractFileOperations` / `formatFileOperationsSection` / `parseFileOperationsSection`）以 `<read-files>` 与 `<modified-files>` 区块在历次检查点之间延续传递。
 
 ## Pi v1.10.0 设计理念与 Mico 桌面安全保证对照
 

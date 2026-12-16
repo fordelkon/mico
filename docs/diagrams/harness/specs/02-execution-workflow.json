@@ -212,25 +212,33 @@
       "role": "gate",
       "tone": "rose",
       "badge": { "en": "4 · Fail-Closed", "zh": "4 · 失败关闭" },
-      "title": { "en": "ExtensionRunner.onToolCall", "zh": "扩展前置工具拦截闸门" },
+      "title": { "en": "ExtensionRunner & ToolInterceptors", "zh": "统一扩展拦截器与超时闸门" },
       "subtitle": {
-        "en": "Evaluates allow | modify | ask | block in order; throw or timeout blocks immediately.",
-        "zh": "按序评估 allow/modify/ask/block；任何异常或超时均立即阻断。"
+        "en": "toToolInterceptors() + cooperative hookTimeoutMs; throw or timeout blocks.",
+        "zh": "toToolInterceptors() 对接 ToolRegistry 协作式 hookTimeoutMs；异常或超时即阻断。"
       },
-      "code": "ExtensionRunner.runToolCall (fail-closed)",
+      "code": "toToolInterceptors() / hookTimeoutMs (fail-closed)",
       "sources": [
         "packages/coding-agent/src/extensions/runner.ts",
-        "packages/coding-agent/src/extensions/types.ts"
+        "packages/coding-agent/src/extensions/types.ts",
+        "packages/coding-agent/src/tools/registry.ts"
       ],
-      "symbols": ["ExtensionRunner", "runToolCall", "ToolCallDecision", "DEFAULT_HOOK_TIMEOUT_MS"],
+      "symbols": [
+        "ExtensionRunner",
+        "toToolInterceptors",
+        "ToolInterceptors",
+        "runToolCall",
+        "ToolCallDecision",
+        "hookTimeoutMs"
+      ],
       "invariants": {
         "en": [
-          "Passes structuredClone(input) to every hook so extensions cannot mutate shared state.",
-          "Hook errors or 10s timeouts report onError and return action: 'block'."
+          "ExtensionRunner adapts directly to ToolRegistry via toToolInterceptors() with structuredClone(input) isolation (no separate hook bridge).",
+          "ToolRegistry enforces cooperative deadline AbortSignal (hookTimeoutMs, default 10s); hook errors or timeouts report onError and return action: 'block'."
         ],
         "zh": [
-          "向每个钩子传入深拷贝入参，隔离扩展副作用。",
-          "钩子抛错或 10 秒超时均上报 onError 并强制返回 block。"
+          "ExtensionRunner 通过 toToolInterceptors() 直接对接 ToolRegistry 并深拷贝入参（无独立钩子桥接层）。",
+          "ToolRegistry 以协作式 deadline AbortSignal 执行 hookTimeoutMs（默认 10 秒）；钩子抛错或超时均上报 onError 并返回 block。"
         ]
       },
       "x": 82,
@@ -278,27 +286,30 @@
       "badge": { "en": "6 · TOCTOU Gate", "zh": "6 · 权限与路径" },
       "title": { "en": "Path Policy & authorizeTool", "zh": "路径边界、审批与重校验" },
       "subtitle": {
-        "en": "Canonical symlink check, protected-path guard, user approval & target.revalidate().",
-        "zh": "符号链接规范化校验、敏感路径保护、审批决策及审批后 target.revalidate()。"
+        "en": "Canonical path check, PendingApprovalStore UI decision & target.revalidate().",
+        "zh": "规范路径校验、PendingApprovalStore 审批决策及审批后 target.revalidate()。"
       },
-      "code": "resolveWorkspacePath / authorizeTool / revalidate()",
+      "code": "resolveWorkspacePath / authorizeTool / PendingApprovalStore",
       "sources": [
         "packages/coding-agent/src/tools/path-policy.ts",
-        "packages/coding-agent/src/tools/permissions.ts"
+        "packages/coding-agent/src/tools/permissions.ts",
+        "src/renderer/src/hooks/chat/pending-approvals.ts"
       ],
       "symbols": [
         "resolveWorkspacePath",
         "authorizeTool",
         "rememberDenials",
+        "PendingApprovalStore",
+        "usePendingApprovals",
         "ToolPermissionDeniedError"
       ],
       "invariants": {
         "en": [
-          "Follows dangling symlinks & resolves '..' one segment at a time against realpath.",
+          "Follows dangling symlinks & resolves '..' one segment at a time against realpath; renderer tracks live approvals in PendingApprovalStore (no transcript re-scan).",
           "target.revalidate() aborts if canonical file identity changed during approval wait."
         ],
         "zh": [
-          "逐段解析悬空符号链接与 .. 片段，阻断跨出工作区逃逸。",
+          "逐段解析悬空符号链接与 .. 片段阻断越界；渲染进程经 PendingApprovalStore 队列实时驱动审批卡片，无需重扫消息记录。",
           "用户审批等待后复验规范路径，目标被替换时立即中止。"
         ]
       },
@@ -397,11 +408,11 @@
       ],
       "invariants": {
         "en": [
-          "An interrupted started-but-unsettled tool blocks blind retry via recovery gate.",
+          "Indexed SessionToolJournal lookups (O(1)/O(K) over SessionEventLog) detect started-but-unsettled tools and activate the recovery gate.",
           "Durability write failures escape directly instead of fabricating tool errors."
         ],
         "zh": [
-          "若已启动工具因中断未结算，激活恢复门禁禁止盲目重试与压缩。",
+          "基于 SessionEventLog 的索引化 SessionToolJournal 查询（O(1)/O(K)）识别未结算工具并激活恢复门禁。",
           "持久化失败直接上抛，严禁伪装成普通工具执行错误继续推理。"
         ]
       },
@@ -484,25 +495,26 @@
       "badge": { "en": "12 · Closure", "zh": "12 · 追问收尾" },
       "title": { "en": "Follow-Up Drain & Settlement", "zh": "追问队列与终端结算" },
       "subtitle": {
-        "en": "Drains queued follow-ups on idle, runs afterTurn hooks & emits terminal event.",
-        "zh": "模型自然收敛后消费追问队列，执行 afterTurn 钩子并发送终端事件。"
+        "en": "Drains follow-ups, runs afterTurn & tears down via RendererSenderGate.",
+        "zh": "收敛后消费追问、执行 afterTurn，并由 RendererSenderGate 守护崩溃/导航清理。"
       },
-      "code": "followUpQueue -> runAfterTurn -> TurnDisplayAssembler",
+      "code": "followUpQueue -> runAfterTurn / RendererSenderGate",
       "sources": [
         "packages/agent-core/src/agent-controller.ts",
         "packages/coding-agent/src/conversation/display.ts",
         "packages/coding-agent/src/extensions/runner.ts",
-        "src/main/ai/conversation/session-follow-ups.ts"
+        "src/main/ai/conversation/session-follow-ups.ts",
+        "src/main/ipc/renderer-sender-gate.ts"
       ],
-      "symbols": ["SessionFollowUps", "TurnDisplayAssembler", "runAfterTurn"],
+      "symbols": ["SessionFollowUps", "TurnDisplayAssembler", "runAfterTurn", "RendererSenderGate"],
       "invariants": {
         "en": [
-          "Follow-up messages wait until the active assistant turn finishes cleanly.",
-          "afterTurn extensions observe final text, steps and aggregated usage."
+          "Follow-up messages wait until the active assistant turn finishes cleanly; afterTurn observes final text, steps and usage.",
+          "RendererSenderGate aborts active turns and cancels compactions on render-process-gone, cross-document did-start-navigation, or destroyed."
         ],
         "zh": [
-          "追问消息仅在当前回复收敛后接续执行，不打断进行中的工具链。",
-          "afterTurn 扩展可观测最终文本、步数与汇总 Token 用量。"
+          "追问消息仅在当前回复收敛后接续执行；afterTurn 扩展可观测最终文本、步数与汇总用量。",
+          "RendererSenderGate 监听 render-process-gone、跨文档 did-start-navigation 与 destroyed，统一中止在途回合与压缩。"
         ]
       },
       "x": 854,

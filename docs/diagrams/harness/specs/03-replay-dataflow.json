@@ -92,24 +92,25 @@
       "badge": { "en": "Source · Immutable", "zh": "持久源 · 不可变" },
       "title": { "en": "SessionTree & SQLite Events", "zh": "会话树与 SQLite 事件表" },
       "subtitle": {
-        "en": "Append-only JSONL entries & runtime_events store complete facts untouched by budgets.",
-        "zh": "只追加 JSONL 与 runtime_events 完整保存原始事实，绝不被预算裁剪改写。"
+        "en": "Append-only JSONL, SessionEventLog & indexed O(1)/O(K) SessionToolJournal.",
+        "zh": "只追加 JSONL、SessionEventLog 与索引化 O(1)/O(K) SessionToolJournal。"
       },
-      "code": "SessionTree / runtime_events",
+      "code": "SessionTree / SessionEventLog / SessionToolJournal",
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
         "packages/coding-agent/src/session/jsonl-session-store.ts",
-        "src/main/ai/conversation/journal/event-log.ts"
+        "src/main/ai/conversation/journal/event-log.ts",
+        "src/main/ai/conversation/journal/tool-journal.ts"
       ],
-      "symbols": ["SessionTree", "JsonlSessionStore", "SessionEventLog"],
+      "symbols": ["SessionTree", "JsonlSessionStore", "SessionEventLog", "SessionToolJournal"],
       "invariants": {
         "en": [
-          "Stored observations remain complete on disk; only per-request projections shorten them.",
-          "Supports both Pi-style tree sessions and Electron SQLite session journals."
+          "SessionEventLog owns event encoding, digests and sequence allocation; indexed SessionToolJournal runs O(1)/O(K) step and settlement lookups.",
+          "Stored observations remain complete on disk; only per-request projections shorten them."
         ],
         "zh": [
-          "磁盘记录永久保全完整观测内容，裁剪仅发生在请求投影层。",
-          "同时支撑轻量 JSONL 会话树与桌面端 SQLite 运行时日志。"
+          "SessionEventLog 独占事件编码、摘要校验与序列分配；索引化 SessionToolJournal 以 O(1)/O(K) 完成步骤与结算查询。",
+          "磁盘记录永久保全完整观测内容，裁剪仅发生在请求投影层。"
         ]
       },
       "x": 50,
@@ -132,7 +133,7 @@
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
         "src/main/ai/conversation/journal/replay.ts",
-        "packages/coding-agent/src/conversation/provider-messages.ts"
+        "packages/coding-agent/src/context/provider-messages.ts"
       ],
       "symbols": ["buildReplayBindings", "getSessionReplay", "toProviderCheckpointContext"],
       "invariants": {
@@ -423,16 +424,17 @@
       "badge": { "en": "Output · Stream", "zh": "输出 · 流式守卫" },
       "title": { "en": "withProviderFinish & Repair", "zh": "完结守卫与流组装" },
       "subtitle": {
-        "en": "Assembles streamed tool JSON with repairJsonString & enforces terminal finish.",
-        "zh": "组装流式工具参数、按需修复 JSON 并强制校验终端 finish 分片。"
+        "en": "Acyclic create-provider factory, repairJsonString & terminal finish guard.",
+        "zh": "无环 create-provider 工厂、工具参数 JSON 修复与终端 finish 守卫。"
       },
-      "code": "withProviderFinish / repairJsonString",
+      "code": "createChatProvider / withProviderFinish",
       "sources": [
-        "packages/ai-providers/src/index.ts",
+        "packages/ai-providers/src/create-provider.ts",
         "packages/ai-providers/src/streaming/tool-calls.ts",
         "packages/ai-providers/src/streaming/sequencer.ts"
       ],
       "symbols": [
+        "createChatProvider",
         "withProviderFinish",
         "createToolCallAssembler",
         "repairJsonString",
@@ -440,11 +442,11 @@
       ],
       "invariants": {
         "en": [
-          "Any stream ending without ProviderFinish raises incomplete_stream.",
+          "Acyclic create-provider.ts wraps adapters with withProviderFinish (raising incomplete_stream if no ProviderFinish arrives); enforced by ai-providers !-> index.",
           "All transport exceptions normalize through throwNormalizedTransportError."
         ],
         "zh": [
-          "未收到 ProviderFinish 即结束的流一律抛出 incomplete_stream。",
+          "无环 create-provider.ts 为适配器挂载 withProviderFinish（缺省 ProviderFinish 即抛 incomplete_stream），由 ai-providers !-> index 规则强制约束。",
           "所有传输异常统一经 throwNormalizedTransportError 归一化。"
         ]
       },

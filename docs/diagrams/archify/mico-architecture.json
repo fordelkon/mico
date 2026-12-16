@@ -1,0 +1,352 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Mico 重构后深度模块系统架构",
+    "locale": "zh-CN",
+    "output": "docs/diagrams/mico-architecture.html",
+    "quality_profile": "showcase",
+    "views": [
+      {
+        "id": "ipc-seam",
+        "label": "IPC 与安全契约缝隙",
+        "focus": ["chat_runtime", "preload_bridge", "shared_contracts", "ipc_gate"],
+        "note": "零 Zod Preload 桥接与主进程唯一边界校验，叠加 RendererSenderGate 生命周期防护。"
+      },
+      {
+        "id": "main-host",
+        "label": "主进程宿主与持久化",
+        "focus": ["ipc_gate", "desktop_host", "host_services", "sqlite_store"],
+        "note": "Conversations 组合层、Models 1-JOIN + SHA-256 LRU 缓存与索引化 O(1)/O(K) 工具账本。"
+      },
+      {
+        "id": "ai-packages",
+        "label": "Pi 风格分层 AI 包",
+        "focus": ["coding_agent", "agent_core", "ai_providers", "arch_lint"],
+        "note": "L4 CodingAgent / L2-L3 Harness -> L1 零 Node agent-core -> L0 零 SDK ai-providers 无环 DAG。"
+      }
+    ]
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "ui_library",
+      "type": "frontend",
+      "label": "@mico/ui 组件库",
+      "sublabel": "EnsureTooltipProvider · theme.css",
+      "tag": "packages/ui",
+      "pos": [50, 66],
+      "size": [276, 72],
+      "explanation": "Looseleaf Ink 独立 UI 包 (packages/ui)：提供 EnsureTooltipProvider 避免嵌套 TooltipProvider 开销、自包含 packages/ui/src/styles/theme.css 样式变量，以及通过 @mico/ui/lib/ink 导出的视觉与纸张墨迹工具；严格禁止反向依赖应用代码。"
+    },
+    {
+      "id": "renderer_ui",
+      "type": "frontend",
+      "label": "React 聊天与设置 UI",
+      "sublabel": "App.tsx · ChatMain · ChatApproval",
+      "tag": "src/renderer/src",
+      "pos": [446, 66],
+      "size": [276, 72],
+      "explanation": "渲染进程界面层：src/renderer/src/App.tsx 提供单一根级 TooltipProvider；src/renderer/src/components/providers/provider-library.tsx 提供 ProviderLibraryProvider 与防抖自动保存队列；src/renderer/src/components/chat/chat-main.tsx (ChatMain) 与 composer/chat-approval.tsx (ChatApproval) 渲染对话流与工具审批卡片。"
+    },
+    {
+      "id": "chat_runtime",
+      "type": "frontend",
+      "label": "渲染进程 Chat 运行时",
+      "sublabel": "PendingApprovalStore · TurnSteering",
+      "tag": "hooks/chat",
+      "pos": [842, 66],
+      "size": [276, 72],
+      "explanation": "渲染进程对话运行时边界 (src/renderer/src/hooks/chat/index.ts)：包含按会话维护 FIFO 审批队列的 PendingApprovalStore (pending-approvals.ts)、TurnSteering (turn-steering.ts) 与 ElectronChatTransport (src/renderer/src/services/ai-transport/electron-chat-transport.ts)。architecture/process-imports 将 @ai-sdk/react 严格收敛在此模块内。"
+    },
+    {
+      "id": "arch_lint",
+      "type": "security",
+      "label": "机械化边界护栏",
+      "sublabel": "architecture/process-imports · 0 cycles",
+      "tag": "scripts/lint",
+      "pos": [50, 236],
+      "size": [276, 72],
+      "explanation": "scripts/lint/architecture.mjs 实现 Oxlint 自定义规则 architecture/process-imports，在 lint 阶段机械化强制：Electron 进程所有权隔离 (main / preload / renderer / shared)、src/main/ai/{conversation,models,workspace,memory,mcp} 公共根入口约束、@ai-sdk/react 仅限 hooks/chat，以及 packages/ 严格无环依赖 DAG（当前环路数 = 0）。"
+    },
+    {
+      "id": "shared_contracts",
+      "type": "messagebus",
+      "label": "共享契约与主题清单",
+      "sublabel": "ipcManifest · contracts.ts · schemas",
+      "tag": "src/shared",
+      "pos": [446, 236],
+      "size": [276, 72],
+      "explanation": "跨进程契约单一事实源：src/shared/IpcChannel.ts 导出纯 JS ipcManifest；src/shared/ipc/contracts.ts 提供穷举类型映射 (DesktopApi / InvokeChannel / EventChannel)；src/shared/theme/theme-registry.ts 管理主题注册表；src/shared/data/schemas 与 src/shared/ipc/schemas 定义 Provider、MCP、Session 与附件校验 Schema。"
+    },
+    {
+      "id": "preload_bridge",
+      "type": "security",
+      "label": "零 Zod Preload 桥接",
+      "sublabel": "createPreloadApi · contextBridge",
+      "tag": "5.8 KB",
+      "pos": [842, 236],
+      "size": [276, 72],
+      "explanation": "src/preload/api.ts 中的 createPreloadApi 直接依据纯 JS ipcManifest 动态映射 invoke / event / ackEvent 方法，并通过 contextBridge 暴露 window.api。校验逻辑完全留在主进程 IPC 边界，使构建产物 out/preload/index.js 缩减至 5.8 KB 且零 Zod 依赖。"
+    },
+    {
+      "id": "desktop_host",
+      "type": "backend",
+      "label": "桌面宿主组合层",
+      "sublabel": "Conversations · PreferenceService",
+      "tag": "src/main",
+      "pos": [446, 420],
+      "size": [276, 72],
+      "explanation": "桌面宿主编排层：src/main/ai/conversation/conversations.ts 中的 Conversations 组合 agent (CodingAgent)、sessions (SessionRuntimeService) 与窗口作用域工具审批 respondToPermission；src/main/services/preference-service.ts (PreferenceService) 驱动 MainWindowService (main-window-service.ts) 同步外观、主题与可信渲染 URL 策略。"
+    },
+    {
+      "id": "ipc_gate",
+      "type": "security",
+      "label": "IPC 与生命周期闸门",
+      "sublabel": "registerInvokeChannels · RendererSenderGate",
+      "tag": "src/main/ipc",
+      "emphasis": true,
+      "pos": [842, 420],
+      "size": [276, 72],
+      "explanation": "src/main/ipc.ts 与 src/main/ipc/define-channel.ts (registerInvokeChannels / sendIpcEvent) 在主进程唯一入口完成输入 Zod 校验与类型化事件推送；src/main/ipc/renderer-sender-gate.ts (RendererSenderGate) 统一监听 destroyed、render-process-gone 与主框架跨文档 did-start-navigation，在渲染进程崩溃、重载或关闭时自动中止活跃 Turn 与摘要压缩任务。"
+    },
+    {
+      "id": "sqlite_store",
+      "type": "database",
+      "label": "SQLite 持久化存储",
+      "sublabel": "SessionEventLog · SessionToolJournal",
+      "tag": "src/main/data",
+      "pos": [446, 584],
+      "size": [276, 72],
+      "explanation": "本地持久化层：src/main/data/session-database.ts 承载追加式 SessionEventLog (journal/event-log.ts) 与索引化 O(1)/O(K) 查询结算的 SessionToolJournal (journal/tool-journal.ts)，保障崩溃恢复与校验摘要一致性；src/main/data/provider-database.ts (ProviderDatabase) 持久化 Provider 与模型目录。"
+    },
+    {
+      "id": "host_services",
+      "type": "backend",
+      "label": "深度宿主服务",
+      "sublabel": "Models · McpServers · Memories · Workspaces",
+      "tag": "src/main/ai",
+      "pos": [842, 584],
+      "size": [276, 72],
+      "explanation": "src/main/ai/ 下的四个深度领域服务：Models (models/models.ts) 采用单次 SQL JOIN 加载、SHA-256 配置哈希 LRU 缓存与显式 close() 资源释放；McpServers (mcp/index.ts & servers.ts) 管理本地/远端 MCP 发现与调用；Memories (memory/memories.ts) 负责记忆存储与召回；Workspaces (workspace/workspaces.ts) 管理项目上下文与技能目录。"
+    },
+    {
+      "id": "coding_agent",
+      "type": "backend",
+      "label": "@mico/coding-agent (L2-L4)",
+      "sublabel": "Harness · CodingAgent · Extensions",
+      "tag": "packages/coding-agent",
+      "emphasis": true,
+      "pos": [50, 768],
+      "size": [276, 72],
+      "drilldowns": [
+        {
+          "href": "mico-runtime-workflow.html",
+          "label": "Turn 执行、安全闸门与压缩工作流",
+          "diagram_type": "workflow"
+        }
+      ],
+      "explanation": "Pi 风格渐进式编排层 (packages/coding-agent)：L2 createMinimalHarness 与 L3 createWorkspaceHarness 统一组合 AgentController；L4 CodingAgent 对接桌面会话；共享 context/compaction-summarizer.ts (generateCompactionSummary)；prompt/system-prompt.ts 区分可信系统指令 buildSystemPrompt 与非信任归因上下文 buildAttributedContextMessages；ToolRegistry 统一 ToolInterceptors 与 ExtensionRunner；session/ 提供 SessionTree 与 JsonlSessionStore。"
+    },
+    {
+      "id": "agent_core",
+      "type": "backend",
+      "label": "@mico/agent-core (L1)",
+      "sublabel": "runModelLoop · AgentController",
+      "tag": "零 Node 依赖",
+      "pos": [446, 768],
+      "size": [276, 72],
+      "explanation": "策略无关的 L1 核心运行引擎 (packages/agent-core)：model-loop.ts (runModelLoop) 驱动多步模型循环、步数上限与 length 截断防护；agent-controller.ts (AgentController + AgentHistoryPort) 管理无政策依赖的队列、转向与历史适配；text-generation.ts (TextGeneration) 提供有界文本生成（用于标题与摘要压缩）。全程零 Node 内置模块依赖。"
+    },
+    {
+      "id": "ai_providers",
+      "type": "cloud",
+      "label": "@mico/ai-providers (L0)",
+      "sublabel": "createChatProvider · transformMessages",
+      "tag": "零 SDK 依赖",
+      "pos": [842, 768],
+      "size": [276, 72],
+      "explanation": "零外部 SDK 的 L0 协议适配层 (packages/ai-providers)：create-provider.ts (createChatProvider) 封装直连 HTTP/SSE 适配器；transform-messages.ts (transformMessages) 规范化跨厂商消息与工具记录；request-negotiator.ts 实现试探提交 (tentative-commit) 提示词缓存协商；faux-provider.ts (createFauxChatProvider) 支撑全链路确定性测试。"
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "渲染进程 (src/renderer + @mico/ui)",
+      "wraps": ["ui_library", "renderer_ui", "chat_runtime"]
+    },
+    {
+      "kind": "security-group",
+      "label": "Preload 与共享契约边界",
+      "wraps": ["shared_contracts", "preload_bridge"]
+    },
+    {
+      "kind": "region",
+      "label": "Electron 主进程 (src/main)",
+      "wraps": ["desktop_host", "ipc_gate", "sqlite_store", "host_services"]
+    },
+    {
+      "kind": "region",
+      "label": "Pi 风格分层 AI 包 (packages/)",
+      "wraps": ["coding_agent", "agent_core", "ai_providers"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "ui-uses-kit",
+      "from": "renderer_ui",
+      "to": "ui_library",
+      "label": "Looseleaf 组件",
+      "variant": "dashed"
+    },
+    {
+      "id": "ui-to-chat-runtime",
+      "from": "renderer_ui",
+      "to": "chat_runtime",
+      "label": "对话 / 审批状态",
+      "variant": "emphasis"
+    },
+    {
+      "id": "runtime-to-preload",
+      "from": "chat_runtime",
+      "to": "preload_bridge",
+      "label": "window.api",
+      "variant": "emphasis"
+    },
+    {
+      "id": "preload-reads-manifest",
+      "from": "preload_bridge",
+      "to": "shared_contracts",
+      "label": "ipcManifest",
+      "variant": "dashed"
+    },
+    {
+      "id": "preload-to-ipc-gate",
+      "from": "preload_bridge",
+      "to": "ipc_gate",
+      "label": "IPC Invoke / Event",
+      "variant": "security"
+    },
+    {
+      "id": "ipc-validates-contracts",
+      "from": "ipc_gate",
+      "to": "shared_contracts",
+      "label": "Zod 边界校验",
+      "variant": "dashed",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "ipc-to-desktop-host",
+      "from": "ipc_gate",
+      "to": "desktop_host",
+      "label": "校验后分发",
+      "variant": "emphasis"
+    },
+    {
+      "id": "host-composes-services",
+      "from": "desktop_host",
+      "to": "host_services",
+      "label": "宿主能力组合",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "host-persists-sessions",
+      "from": "desktop_host",
+      "to": "sqlite_store",
+      "label": "事件日志 / 账本"
+    },
+    {
+      "id": "services-persists-providers",
+      "from": "host_services",
+      "to": "sqlite_store",
+      "label": "ProviderDatabase"
+    },
+    {
+      "id": "host-drives-coding-agent",
+      "from": "desktop_host",
+      "to": "coding_agent",
+      "label": "CodingAgent 编排",
+      "variant": "emphasis",
+      "fromSide": "left",
+      "toSide": "top"
+    },
+    {
+      "id": "coding-agent-to-core",
+      "from": "coding_agent",
+      "to": "agent_core",
+      "label": "AgentController",
+      "variant": "emphasis"
+    },
+    {
+      "id": "core-to-providers",
+      "from": "agent_core",
+      "to": "ai_providers",
+      "label": "HTTP/SSE 流",
+      "variant": "emphasis"
+    },
+    {
+      "id": "services-caches-providers",
+      "from": "host_services",
+      "to": "ai_providers",
+      "label": "LRU 缓存 / 发现",
+      "variant": "dashed"
+    },
+    {
+      "id": "lint-guards-processes",
+      "from": "arch_lint",
+      "to": "shared_contracts",
+      "label": "进程隔离校验",
+      "variant": "security"
+    },
+    {
+      "id": "lint-guards-dag",
+      "from": "arch_lint",
+      "to": "coding_agent",
+      "label": "无环 DAG 校验",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "top"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "进程与 Preload 深度收敛",
+      "items": [
+        "createPreloadApi 基于纯 JS ipcManifest 生成，out/preload/index.js 仅 5.8 KB（零 Zod）",
+        "RendererSenderGate 统一监听 destroyed / render-process-gone / did-start-navigation 及时释放活跃 Turn 与压缩",
+        "App.tsx 统一单一根级 TooltipProvider，@mico/ui 通过 EnsureTooltipProvider 与自包含 theme.css 解耦"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "深度宿主服务与 O(1)/O(K) 存储",
+      "items": [
+        "Conversations 统一封装 agent + sessions + respondToPermission；PreferenceService 驱动 MainWindowService",
+        "Models 合并为 1-JOIN SQLite 查询、SHA-256 配置哈希 LRU 缓存，并提供显式 close()",
+        "SessionToolJournal 引入索引化 O(1)/O(K) 查询结算，与 SessionEventLog、ProviderDatabase 职责清晰分离"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Pi 风格四层 AI 包解耦",
+      "items": [
+        "L0 @mico/ai-providers 零 SDK 直连 HTTP/SSE，支持 transformMessages 与试探提交缓存",
+        "L1 @mico/agent-core 零 Node 依赖，提供 runModelLoop、AgentController、AgentHistoryPort 与 TextGeneration",
+        "L2/L3 Harness 与 L4 CodingAgent 共用 CompactionSummarizer、信任隔离提示词与统一 ToolInterceptors"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "机械化边界守护 (0 Cycles)",
+      "items": [
+        "scripts/lint/architecture.mjs 强制进程所有权、src/main/ai/mcp 公共根入口与包内单向依赖",
+        "@ai-sdk/react 被严格限制在 src/renderer/src/hooks/chat 内部，杜绝 UI 层耦合 SDK 实例"
+      ]
+    }
+  ]
+}

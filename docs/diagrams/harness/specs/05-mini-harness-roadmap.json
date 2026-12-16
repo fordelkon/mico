@@ -91,11 +91,12 @@
         "zh": "零 SDK 协议基座与无策略核心"
       },
       "subtitle": {
-        "en": "4 adapters, FauxChatProvider, transformMessages & zero-Node AgentController.",
-        "zh": "4 协议适配器、仿真 Provider、消息清洗与零 Node 依赖 AgentController。"
+        "en": "Acyclic create-provider, FauxChatProvider & AgentHistoryPort controller.",
+        "zh": "无环 create-provider、仿真 Provider 与 AgentHistoryPort 核心控制器。"
       },
       "code": "@mico/ai-providers + @mico/agent-core",
       "sources": [
+        "packages/ai-providers/src/create-provider.ts",
         "packages/ai-providers/src/index.ts",
         "packages/ai-providers/src/faux-provider.ts",
         "packages/agent-core/src/agent-controller.ts"
@@ -104,16 +105,17 @@
         "createChatProvider",
         "createFauxChatProvider",
         "AgentController",
+        "AgentHistoryPort",
         "runModelLoop"
       ],
       "invariants": {
         "en": [
-          "98.3% line coverage in @mico/ai-providers; 97.3% in @mico/agent-core.",
-          "Enforced zero Node builtins in @mico/agent-core via ESLint architecture rule."
+          "L2/L3 compose L1 AgentController directly via AgentHistoryPort (zero duplicated queue/steering/abort loop).",
+          "Enforced zero Node builtins in @mico/agent-core and acyclic ai-providers !-> index via architecture/process-imports."
         ],
         "zh": [
-          "@mico/ai-providers 行覆盖率 98.3%，@mico/agent-core 达 97.3%。",
-          "ESLint 架构规则强制保障 @mico/agent-core 零 Node 内置依赖。"
+          "L2/L3 通过 AgentHistoryPort 直接组合 L1 AgentController，彻底消除重复队列/转向/取消循环。",
+          "architecture/process-imports 强制保障 @mico/agent-core 零 Node 内置依赖及 ai-providers !-> index 无环约束。"
         ]
       },
       "x": 52,
@@ -132,29 +134,33 @@
         "zh": "createMinimalHarness（四工具极简）"
       },
       "subtitle": {
-        "en": "Read/Write/Edit/Bash minimal profile, <600t prompt, WorkspaceOperations & queues.",
-        "zh": "Read/Write/Edit/Bash 四工具、<600t 提示词、可注入操作表与转向队列。"
+        "en": "createWorkspaceTools (minimal), trust-safe prompts & ToolInterceptors.",
+        "zh": "createWorkspaceTools 极简集、信任分层提示词与统一 ToolInterceptors。"
       },
-      "code": "createMinimalHarness / createToolSet",
+      "code": "createMinimalHarness / createWorkspaceTools",
       "sources": [
         "packages/coding-agent/src/harness/minimal-harness.ts",
-        "packages/coding-agent/src/tools/profiles.ts",
-        "packages/coding-agent/src/tools/operations.ts"
+        "packages/coding-agent/src/tools/workspace-tools.ts",
+        "packages/coding-agent/src/tools/operations.ts",
+        "packages/coding-agent/src/prompt/system-prompt.ts"
       ],
       "symbols": [
         "createMinimalHarness",
-        "createToolSet",
+        "createWorkspaceTools",
+        "ToolProfile",
+        "ToolInterceptors",
         "WorkspaceOperations",
-        "buildSystemPrompt"
+        "buildSystemPrompt",
+        "buildAttributedContextMessages"
       ],
       "invariants": {
         "en": [
-          "Minimal prompt preset keeps baseline instruction overhead under 600 tokens.",
-          "Injectable WorkspaceOperations establishes the seam for virtual/sandboxed execution."
+          "Minimal prompt keeps baseline under 600 tokens while buildAttributedContextMessages isolates untrusted AGENTS.md/skills in role: 'user'.",
+          "Unified ToolInterceptors + cooperative hookTimeoutMs and injectable WorkspaceOperations anchor safe extension & VFS seams."
         ],
         "zh": [
-          "minimal 提示词预设将基础指令开销控制在 600 Token 以内。",
-          "可注入 WorkspaceOperations 为虚拟文件系统与沙箱执行奠定接缝。"
+          "minimal 提示词将基础开销控制在 600 Token 内，同时 buildAttributedContextMessages 将不可信指导/技能隔离于 user 角色。",
+          "统一 ToolInterceptors、协作式 hookTimeoutMs 与可注入 WorkspaceOperations 夯实扩展与沙箱接缝。"
         ]
       },
       "x": 52,
@@ -170,25 +176,33 @@
       "badge": { "en": "LANDED · L3", "zh": "已落地 · L3" },
       "title": { "en": "createWorkspaceHarness", "zh": "createWorkspaceHarness（可扩展）" },
       "subtitle": {
-        "en": "Append-only SessionTree, JsonlSessionStore, fail-closed Extensions & Cut-Point.",
-        "zh": "只追加 SessionTree、JSONL 持久化、失败关闭扩展与安全切点压缩。"
+        "en": "SessionTree, JsonlSessionStore, toToolInterceptors & shared compaction.",
+        "zh": "SessionTree、JSONL、toToolInterceptors 扩展与共享切点摘要器。"
       },
-      "code": "createWorkspaceHarness / SessionTree",
+      "code": "createWorkspaceHarness / generateCompactionSummary",
       "sources": [
         "packages/coding-agent/src/harness/workspace-harness.ts",
         "packages/coding-agent/src/session/session-tree.ts",
         "packages/coding-agent/src/extensions/runner.ts",
+        "packages/coding-agent/src/context/compaction-summarizer.ts",
         "packages/coding-agent/src/context/cut-point.ts"
       ],
-      "symbols": ["createWorkspaceHarness", "SessionTree", "ExtensionRunner", "findSafeCutPoint"],
+      "symbols": [
+        "createWorkspaceHarness",
+        "SessionTree",
+        "ExtensionRunner",
+        "toToolInterceptors",
+        "generateCompactionSummary",
+        "findSafeCutPoint"
+      ],
       "invariants": {
         "en": [
-          "Auto-discovers project guidance and skills while supporting overflow auto-compaction.",
-          "Preserves tool-call/tool-result pairing and file operations across compactions."
+          "Shares generateCompactionSummary with L4 and adapts extensions directly via toToolInterceptors(); zero internal package cycles enforced by lint.",
+          "Preserves tool-call/tool-result pairing and cumulative file operations across compactions."
         ],
         "zh": [
-          "自动发现项目规范与技能，支持溢出自动压缩与多轮文件清单传承。",
-          "严格保护工具调用/结果配对完整性与扩展失败关闭隔离。"
+          "与 L4 共用 generateCompactionSummary 并经 toToolInterceptors() 直连工具层；lint 强制内部包零循环依赖。",
+          "严格保护工具调用/结果配对完整性与跨轮文件清单传承。"
         ]
       },
       "x": 52,
@@ -204,24 +218,36 @@
       "badge": { "en": "LANDED · L4", "zh": "已落地 · L4" },
       "title": { "en": "Desktop CodingAgent & Diagnostics", "zh": "桌面 CodingAgent 与诊断对齐" },
       "subtitle": {
-        "en": "Electron SessionRuntimeService, SQLite runtime_events & structured errorKind.",
-        "zh": "Electron 会话运行时、SQLite 事件日志与结构化 errorKind 诊断统计。"
+        "en": "Deep Conversations/Models, zero-Zod IPC, SenderGate & PendingApprovalStore.",
+        "zh": "深度 Conversations/Models、零 Zod IPC、SenderGate 与审批队列。"
       },
-      "code": "CodingAgent / getSessionDiagnostics",
+      "code": "CodingAgent / Conversations / RendererSenderGate",
       "sources": [
         "packages/coding-agent/src/conversation/coding-agent.ts",
+        "src/main/ai/conversation/conversations.ts",
         "src/main/ai/conversation/runtime.ts",
-        "src/main/ai/conversation/diagnostics.ts"
+        "src/main/ai/conversation/diagnostics.ts",
+        "src/main/ai/models/models.ts",
+        "src/main/ipc/renderer-sender-gate.ts",
+        "src/renderer/src/hooks/chat/pending-approvals.ts"
       ],
-      "symbols": ["CodingAgent", "SessionRuntimeService", "getSessionDiagnostics"],
+      "symbols": [
+        "CodingAgent",
+        "Conversations",
+        "Models",
+        "SessionRuntimeService",
+        "RendererSenderGate",
+        "PendingApprovalStore",
+        "getSessionDiagnostics"
+      ],
       "invariants": {
         "en": [
-          "Aligns desktop replay checkpoint semantics with SessionTree compaction parity.",
-          "Lazy SQLite diagnostics tracks denials, failures & token steps without overflow scans."
+          "CodingAgent wires extension compaction hooks over shared generateCompactionSummary; deep Models runs 1-JOIN SQLite + SHA-256 LRU + close().",
+          "Zero-Zod manifest IPC, RendererSenderGate crash/navigation teardown, indexed SessionToolJournal and PendingApprovalStore harden desktop runtime."
         ],
         "zh": [
-          "桌面端重放检查点语义与 SessionTree 压缩保持一致。",
-          "SQLite 惰性元数据查询统计拒绝次数、失败率与 Token 步数。"
+          "CodingAgent 在共享 generateCompactionSummary 上贯通扩展压缩钩子；深层 Models 实现单次 JOIN、SHA-256 LRU 与 close()。",
+          "零 Zod 清单 IPC、RendererSenderGate 崩溃/导航清理、索引化日志与 PendingApprovalStore 全面加固桌面运行时。"
         ]
       },
       "x": 52,
