@@ -1,4 +1,4 @@
-import { buttonRecipe, useInk, useMergedRef } from '@mico/ui/lib/ink/index'
+import { buttonRecipe, useInk, useInkContext, useMergedRef } from '@mico/ui/lib/ink/index'
 import { cn } from '@mico/ui/lib/utils'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { Slot } from 'radix-ui'
@@ -8,7 +8,7 @@ const INK_SWIPE =
   'hover:[&>svg[data-ink]_[data-part=swipe]]:animate-[ll-wipe_var(--ll-dur-sheet)_var(--ll-ease-out)_both]'
 
 const buttonVariants = cva(
-  "group/button relative isolate inline-flex shrink-0 items-center justify-center rounded-md border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-[color,background-color,border-color,translate] duration-(--ll-dur-press) outline-none select-none active:translate-y-(--ll-press-sink) motion-reduce:active:translate-y-0 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 data-[ink-ready]:border-transparent data-[ink-ready]:bg-transparent data-[ink-ready]:shadow-none data-[ink-ready]:focus-visible:border-transparent data-[ink-ready]:focus-visible:ring-0 disabled:pointer-events-none disabled:opacity-50 data-[ink-ready]:disabled:text-(--ll-pencil-text) aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[ink-ready]:aria-disabled:text-(--ll-pencil-text) aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg:not([data-ink])]:pointer-events-none [&_svg:not([data-ink])]:shrink-0 [&_svg:not([data-ink]):not([class*='size-'])]:size-4",
+  "group/button relative isolate inline-flex shrink-0 items-center justify-center rounded-lg border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-[color,background-color,border-color,box-shadow,transform,scale,translate] duration-150 ease-out outline-none select-none not-data-[ink-ready]:active:scale-[0.98] motion-reduce:not-data-[ink-ready]:active:scale-100 data-[ink-ready]:active:translate-y-(--ll-press-sink) motion-reduce:data-[ink-ready]:active:translate-y-0 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 data-[ink-ready]:border-transparent data-[ink-ready]:bg-transparent data-[ink-ready]:shadow-none data-[ink-ready]:focus-visible:border-transparent data-[ink-ready]:focus-visible:ring-0 disabled:pointer-events-none disabled:opacity-50 data-[ink-ready]:disabled:text-(--ll-pencil-text) aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[ink-ready]:aria-disabled:text-(--ll-pencil-text) aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg:not([data-ink])]:pointer-events-none [&_svg:not([data-ink])]:shrink-0 [&_svg:not([data-ink]):not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
@@ -61,6 +61,8 @@ function Button({
   }) {
   const v = variant ?? 'default'
   const s = size ?? 'default'
+  const { enabled: inkEnabled } = useInkContext()
+  const inkActive = ink && inkEnabled
   const pill = Boolean(className?.split(/\s+/).includes('rounded-full'))
   const forced = 'data-focus-visible' in props || 'data-pressed' in props
   const { hostRef, hostProps, node } = useInk({
@@ -82,7 +84,7 @@ function Button({
         data-slot="button"
         data-variant={v}
         data-size={s}
-        data-ink-sink={ink ? 'self' : undefined}
+        data-ink-sink={inkActive ? 'self' : undefined}
         ref={slotRef}
         className={sharedClassName}
         {...hostProps}
@@ -99,7 +101,7 @@ function Button({
       data-slot="button"
       data-variant={v}
       data-size={s}
-      data-ink-sink={ink ? 'self' : undefined}
+      data-ink-sink={inkActive ? 'self' : undefined}
       ref={buttonRef}
       disabled={disabled}
       className={sharedClassName}

@@ -53,14 +53,18 @@ export const buttonRecipe = defineRecipe<ButtonParams>({
   pad: 12,
   draw(ink, { w, h }, { variant, size, disabled, pill: pillProp }, ctx) {
     ink.lean()
+    const calm = ctx.calm
     const pill = pillProp === true && variant !== 'link'
-    const r = pill ? Math.min(h, w) / 2 - 0.5 : clamp(h * 0.09, 2.5, 4.4)
+    const r = pill
+      ? Math.min(h, w) / 2 - 0.5
+      : calm
+        ? clamp(h * 0.24, 6, 9)
+        : clamp(h * 0.09, 2.5, 4.4)
     const inset = 0.5
     const body = roundRectPoly(inset, inset, w - 2 * inset, h - 2 * inset, r)
     const small = Math.min(w, h) < 30 || pill
     const squareish = w / h < 1.6
     const circle = pill && w / h < 1.12
-    const calm = ctx.calm
     const fillOpts: BandOpts = squareish
       ? { ends: 'square', W: clamp(Math.min(w, h) * 0.3, 5, 9), angle: -0.04 }
       : calm
@@ -86,6 +90,27 @@ export const buttonRecipe = defineRecipe<ButtonParams>({
             kind: 'single',
             opts: { alpha: 0.6 }
           })
+          return
+        }
+        if (calm) {
+          if (variant !== 'ghost') {
+            wash(ink, body, 'paper-shade', { alpha: 0.72, material: 'wash' })
+          }
+          if (circle) {
+            loop(ink, w / 2, h / 2, w / 2 - 1.2, h / 2 - 1.2, {
+              pen: 'pencil.fine',
+              clean: true,
+              opts: { color: 'pencil-mark', alpha: 0.45, simple: true }
+            })
+          } else {
+            box(ink, 0.5, 0.5, w - 1, h - 1, {
+              corner: r,
+              loose: 0.25,
+              wobble: 0.15,
+              pen: 'pencil.fine',
+              opts: { color: 'pencil-mark', alpha: 0.45, simple: true }
+            })
+          }
           return
         }
         if (variant !== 'ghost') wash(ink, body, 'paper-shade', { alpha: 0.9, material: 'wash' })
@@ -122,9 +147,11 @@ export const buttonRecipe = defineRecipe<ButtonParams>({
       if (variant === 'outline') ink.poly('under', body, 'slip', 0.9)
       if (variant === 'default') {
         ink.part('fill', () =>
-          small
-            ? blobFill(ink, body, 'marker', { alpha: 0.9 })
-            : bandFill(ink, body, 'marker', { passes: calm ? 1 : 2, alpha: 0.84, ...fillOpts })
+          calm
+            ? solidFill(ink, body, 'marker', { alpha: 0.94 })
+            : small
+              ? blobFill(ink, body, 'marker', { alpha: 0.9 })
+              : bandFill(ink, body, 'marker', { passes: 2, alpha: 0.84, ...fillOpts })
         )
       } else if (variant === 'secondary') {
         ink.part('fill', () =>
@@ -134,9 +161,11 @@ export const buttonRecipe = defineRecipe<ButtonParams>({
         )
       } else if (variant === 'destructive') {
         ink.part('fill', () =>
-          small
-            ? blobFill(ink, body, 'red', { alpha: 0.97 })
-            : bandFill(ink, body, 'red', { passes: 1, alpha: 0.97, ...fillOpts })
+          calm
+            ? solidFill(ink, body, 'red', { alpha: 0.94 })
+            : small
+              ? blobFill(ink, body, 'red', { alpha: 0.97 })
+              : bandFill(ink, body, 'red', { passes: 1, alpha: 0.97, ...fillOpts })
         )
       }
       if (variant === 'link') {
@@ -149,13 +178,39 @@ export const buttonRecipe = defineRecipe<ButtonParams>({
             opts: { alpha: 0.42 }
           })
         } else {
-          box(ink, 0, 0, w, h, { pen: 'pencil.fine', corner: r, opts: { alpha: 0.42 } })
+          box(ink, 0.5, 0.5, w - 1, h - 1, {
+            pen: 'pencil.fine',
+            corner: r,
+            loose: calm ? 0.3 : undefined,
+            wobble: calm ? 0.2 : undefined,
+            opts: { alpha: 0.42 }
+          })
         }
       } else if (circle) {
         loop(ink, w / 2, h / 2, w / 2 - 1.2, h / 2 - 1.2, {
           pen: outlinePen,
           clean: true,
-          opts: simpleOpts
+          opts: calm
+            ? variant === 'default' || variant === 'destructive'
+              ? { alpha: 0.48, width: 1.05, ...simpleOpts }
+              : variant === 'outline'
+                ? { alpha: 0.68, width: 1.08, ...simpleOpts }
+                : simpleOpts
+            : simpleOpts
+        })
+      } else if (calm) {
+        const calmOutlineOpts =
+          variant === 'default' || variant === 'destructive'
+            ? { alpha: 0.48, width: 1.05, ...simpleOpts }
+            : variant === 'outline'
+              ? { alpha: 0.68, width: 1.08, ...simpleOpts }
+              : { alpha: 0.65, width: 1.06, ...simpleOpts }
+        box(ink, 0.5, 0.5, w - 1, h - 1, {
+          pen: outlinePen,
+          corner: r,
+          loose: 0.3,
+          wobble: 0.2,
+          opts: calmOutlineOpts
         })
       } else {
         box(ink, 0, 0, w, h, { pen: outlinePen, corner: r, opts: simpleOpts })
@@ -182,12 +237,21 @@ export const buttonRecipe = defineRecipe<ButtonParams>({
       }
       if (variant === 'outline') wash(ink, body, 'hi', { alpha: 0.5 })
       if (calm) {
-        box(ink, 1.2, 1.2, w - 2.4, h - 2.4, {
-          pen: outlinePen,
-          corner: r,
-          loose: 0.6,
-          opts: { alpha: 0.7, simple: true }
-        })
+        if (circle) {
+          loop(ink, w / 2, h / 2, w / 2 - 1.4, h / 2 - 1.4, {
+            pen: outlinePen,
+            clean: true,
+            opts: { alpha: 0.72, simple: true }
+          })
+        } else {
+          box(ink, 1.2, 1.2, w - 2.4, h - 2.4, {
+            pen: outlinePen,
+            corner: r,
+            loose: 0.35,
+            wobble: 0.2,
+            opts: { alpha: 0.72, simple: true }
+          })
+        }
         return
       }
       ink.lines(

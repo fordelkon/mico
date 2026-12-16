@@ -1,7 +1,11 @@
 @import "shadcn/tailwind.css";
 @import "tw-animate-css";
 @import "@fontsource/noto-sans-sc/400.css";
+@import "@fontsource/noto-sans-sc/500.css";
+@import "@fontsource/noto-sans-sc/600.css";
 @import "@fontsource/noto-serif-sc/400.css";
+@import "@fontsource/noto-serif-sc/500.css";
+@import "@fontsource/noto-serif-sc/600.css";
 @import "@fontsource-variable/jetbrains-mono/wght.css";
 @import "./looseleaf-ink.css";
 
@@ -18,9 +22,9 @@
   --text-secondary: #3d3d3a;
   --text-tertiary: #73726c;
   --text-inverse: #ffffff;
-  --border-subtle: color-mix(in srgb, var(--text-primary) 15%, transparent);
-  --border-default: rgb(31 30 29 / 30%);
-  --border-strong: color-mix(in srgb, var(--text-primary) 40%, transparent);
+  --border-subtle: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  --border-default: color-mix(in srgb, var(--text-primary) 15%, transparent);
+  --border-strong: color-mix(in srgb, var(--text-primary) 28%, transparent);
   --danger: #7f2c28;
   --danger-surface: #f7ecec;
   --danger-border: #a73d39;
@@ -37,7 +41,7 @@
   --radius: 0.75rem;
   --radius-control: 0.5rem;
   --radius-panel: 0.75rem;
-  --radius-composer: 1rem;
+  --radius-composer: 1.25rem;
   --radius-message: 1.125rem;
   --radius-pill: 9999px;
 
@@ -85,9 +89,9 @@
   --text-secondary: #c2c0b6;
   --text-tertiary: #9c9a92;
   --text-inverse: #141413;
-  --border-subtle: color-mix(in srgb, var(--text-primary) 15%, transparent);
-  --border-default: rgb(222 220 209 / 30%);
-  --border-strong: color-mix(in srgb, var(--text-primary) 40%, transparent);
+  --border-subtle: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  --border-default: color-mix(in srgb, var(--text-primary) 14%, transparent);
+  --border-strong: color-mix(in srgb, var(--text-primary) 26%, transparent);
   --danger: #ee8884;
   --danger-surface: #602a28;
   --danger-border: #cd5c58;

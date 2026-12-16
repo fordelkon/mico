@@ -19,7 +19,7 @@ export const dialogRecipe = defineRecipe<DialogParams>({
   pad: 12,
   draw(ink, { w, h }, { tone = 'paper', radius }, ctx) {
     ink.lean()
-    const r = radius ?? clamp(Math.min(w, h) * 0.03, 3.5, 7)
+    const r = radius ?? (ctx.calm ? 14 : clamp(Math.min(w, h) * 0.03, 3.5, 7))
     const body = roundRectPoly(1, 1, w - 2, h - 2, r)
     const fillKey: PaintKey = tone
     const wide = w > 360
@@ -28,8 +28,9 @@ export const dialogRecipe = defineRecipe<DialogParams>({
       box(ink, 0.5, 0.5, w - 1, h - 1, {
         pen: ctx.calm ? 'pencil.fine' : 'ink.fine',
         corner: r,
-        loose: ctx.calm ? 0.5 : 0.85,
-        opts: { alpha: ctx.calm ? 0.8 : 0.92, simple: wide }
+        loose: ctx.calm ? 0.34 : 0.85,
+        wobble: ctx.calm ? 0.2 : undefined,
+        opts: ctx.calm ? { alpha: 0.7, width: 1.12, simple: wide } : { alpha: 0.92, simple: wide }
       })
       if (!ctx.calm) {
         const d = 4
@@ -69,7 +70,7 @@ export const popoverRecipe = defineRecipe<PopoverParams>({
   pad: 10,
   draw(ink, { w, h }, { tone = 'slip', radius }, ctx) {
     ink.lean()
-    const r = radius ?? clamp(Math.min(w, h) * 0.04, 3, 6)
+    const r = radius ?? (ctx.calm ? 12 : clamp(Math.min(w, h) * 0.04, 3, 6))
     const body = roundRectPoly(1, 1, w - 2, h - 2, r)
     const fillKey: PaintKey = tone
     ink.layer('rest', () => {
@@ -77,8 +78,9 @@ export const popoverRecipe = defineRecipe<PopoverParams>({
       box(ink, 0.5, 0.5, w - 1, h - 1, {
         pen: ctx.calm ? 'pencil.fine' : 'ink.fine',
         corner: r,
-        loose: ctx.calm ? 0.5 : 0.8,
-        opts: { alpha: ctx.calm ? 0.78 : 0.9 }
+        loose: ctx.calm ? 0.34 : 0.8,
+        wobble: ctx.calm ? 0.2 : undefined,
+        opts: ctx.calm ? { alpha: 0.7, width: 1.1 } : { alpha: 0.9 }
       })
       if (!ctx.calm) {
         const d = 3
@@ -118,7 +120,7 @@ export const tooltipRecipe = defineRecipe<TooltipParams>({
   pad: 8,
   draw(ink, { w, h }, { tone = 'sticky-yellow', radius }, ctx) {
     ink.lean()
-    const r = radius ?? clamp(Math.min(w, h) * 0.12, 2.5, 4.5)
+    const r = radius ?? (ctx.calm ? 7 : clamp(Math.min(w, h) * 0.12, 2.5, 4.5))
     const body = roundRectPoly(0.8, 0.8, w - 1.6, h - 1.6, r)
     const fillKey: PaintKey = tone
     ink.layer('rest', () => {
@@ -126,8 +128,9 @@ export const tooltipRecipe = defineRecipe<TooltipParams>({
       box(ink, 0.4, 0.4, w - 0.8, h - 0.8, {
         pen: ctx.calm ? 'pencil.fine' : 'ink.fine',
         corner: r,
-        loose: ctx.calm ? 0.45 : 0.75,
-        opts: { alpha: ctx.calm ? 0.75 : 0.88, simple: true }
+        loose: ctx.calm ? 0.32 : 0.75,
+        wobble: ctx.calm ? 0.18 : undefined,
+        opts: ctx.calm ? { alpha: 0.68, width: 1.05, simple: true } : { alpha: 0.88, simple: true }
       })
     })
   }
@@ -216,19 +219,23 @@ function bubbleCloudLines(
   w: number,
   h: number,
   left: boolean,
-  cheap: boolean
+  cheap: boolean,
+  calm: boolean
 ): Line[] {
   const rng = ink.next('cloud')
-  const j = () => rng.gauss(0, 0.55)
+  const j = () => rng.gauss(0, calm ? 0.25 : 0.55)
   const TR: Pt = [x + w + j(), y + j()]
   const BR: Pt = [x + w + j(), y + h + j()]
   const BL: Pt = [x + j(), y + h + j()]
   const TL: Pt = [x + j(), y + j()]
   const t0 = rng.range(0.2, 0.42)
   const S: Pt = [TL[0] + (TR[0] - TL[0]) * t0, TL[1] + (TR[1] - TL[1]) * t0 + j() * 0.4]
-  const run = Math.min(w * 0.3, rng.range(8, 20))
-  const end: Pt = [S[0] + run, S[1] - rng.range(0.5, 2)]
-  const bulge = (len: number) => -clamp(len * rng.range(0.008, 0.024), 0.5, 3.4)
+  const run = Math.min(w * 0.3, calm ? rng.range(7, 12) : rng.range(8, 20))
+  const end: Pt = [S[0] + run, S[1] - (calm ? rng.range(-0.15, 0.25) : rng.range(0.5, 2))]
+  const bulge = (len: number) =>
+    calm
+      ? -clamp(len * rng.range(0.003, 0.01), 0.25, 1.3)
+      : -clamp(len * rng.range(0.008, 0.024), 0.5, 3.4)
   const c = TAIL_CORNER * 1.15
   const vs: Pt[] = left
     ? [S, TR, BR, [BL[0] + c, BL[1]], [BL[0], BL[1] - c], TL, end]
@@ -240,7 +247,9 @@ function bubbleCloudLines(
     return len < c * 2.5 ? 0 : bulge(len)
   })
   const rad = bubbleRadius(w, h)
-  const so: StrokeOpts = { speed: 1.02, wobble: 0.85, start: 'pool', end: 'flick', simple: cheap }
+  const so: StrokeOpts = calm
+    ? { speed: 1, wobble: 0.38, start: 'soft', end: 'soft', dry: 0, simple: cheap }
+    : { speed: 1.02, wobble: 0.85, start: 'pool', end: 'flick', simple: cheap }
   return [{ pts: chain(vs, bows, rad, rng, 12), o: so }]
 }
 
@@ -255,26 +264,56 @@ function tailLines(
   y: number,
   w: number,
   h: number,
-  left: boolean
+  left: boolean,
+  calm: boolean
 ): TailGeometry {
   const rng = ink.next('tail')
   const dir = left ? -1 : 1
   const bx = left ? x : x + w
   const by = y + h
-  const reach = clamp(h * 0.2, 7, 10.5) + rng.range(-0.5, 1.2)
-  const rise = clamp(h * 0.34, 11, 18)
+  const reach = calm
+    ? clamp(h * 0.14, 5, 7.5) + rng.range(-0.25, 0.5)
+    : clamp(h * 0.2, 7, 10.5) + rng.range(-0.5, 1.2)
+  const rise = calm ? clamp(h * 0.28, 9, 14) : clamp(h * 0.34, 11, 18)
   const a: Pt = [bx - dir * 0.6, by - rise]
-  const tip: Pt = [bx + dir * reach, by + rng.range(0.6, 2.2)]
-  const b: Pt = [bx - dir * clamp(w * 0.07, 7, 12), by + rng.range(-0.3, 0.9)]
-  const so: StrokeOpts = { wobble: 0.6, simple: true, speed: 1.05 }
-  const out = seg(a[0], a[1], tip[0], tip[1], dir * rng.range(0.8, 2.2), 6)
-  const back = seg(tip[0], tip[1], b[0], b[1], rng.range(-0.5, 0.6), 4)
+  const tip: Pt = [bx + dir * reach, by + (calm ? rng.range(0.3, 1.1) : rng.range(0.6, 2.2))]
+  const b: Pt = [
+    bx - dir * clamp(w * (calm ? 0.055 : 0.07), calm ? 5.5 : 7, calm ? 9.5 : 12),
+    by + (calm ? rng.range(-0.15, 0.45) : rng.range(-0.3, 0.9))
+  ]
+  const so: StrokeOpts = calm
+    ? { wobble: 0.32, simple: true, speed: 1, dry: 0 }
+    : { wobble: 0.6, simple: true, speed: 1.05 }
+  const out = seg(
+    a[0],
+    a[1],
+    tip[0],
+    tip[1],
+    dir * (calm ? rng.range(0.4, 1.2) : rng.range(0.8, 2.2)),
+    6
+  )
+  const back = seg(
+    tip[0],
+    tip[1],
+    b[0],
+    b[1],
+    calm ? rng.range(-0.25, 0.3) : rng.range(-0.5, 0.6),
+    4
+  )
+  const anchorInset = calm ? Math.min(14, h * 0.35) : 6
   return {
     lines: [
       { pts: out, o: { ...so, start: 'soft', end: 'soft' } },
-      { pts: back, o: { ...so, start: 'soft', end: 'flick' } }
+      { pts: back, o: { ...so, start: 'soft', end: calm ? 'soft' : 'flick' } }
     ],
-    wedge: [a, ...out.slice(1, -1), tip, ...back.slice(1, -1), b, [bx - dir * 2, by - 6]]
+    wedge: [
+      a,
+      ...out.slice(1, -1),
+      tip,
+      ...back.slice(1, -1),
+      b,
+      [bx - dir * anchorInset, by - anchorInset]
+    ]
   }
 }
 
@@ -317,7 +356,7 @@ export const bubbleRecipe = defineRecipe<BubbleParams>({
 
     const felt = variant === 'destructive' ? 'redfelt' : pen === 'you' ? 'blue' : 'ink'
     const calm = ctx.calm
-    const inset = clamp(h * 0.05, 1.6, 2.6)
+    const inset = calm ? 1 : clamp(h * 0.05, 1.6, 2.6)
     const body = roundRectPoly(inset, inset, w - 2 * inset, h - 2 * inset, r)
     const f = fillOf(variant)
     const color = f.color
@@ -329,8 +368,22 @@ export const bubbleRecipe = defineRecipe<BubbleParams>({
       if (color) {
         ink.part('fill', () => {
           if (color === 'paper-shade')
-            return wash(ink, body, color, { alpha: 0.95, material: 'wash' })
-          if (calm) return wash(ink, body, color, { alpha: 0.6, material: 'wash' })
+            return wash(
+              ink,
+              body,
+              color,
+              calm
+                ? { alpha: 0.96, inset: 0, shift: 0, wobble: 0.2, material: 'wash' }
+                : { alpha: 0.95, material: 'wash' }
+            )
+          if (calm)
+            return wash(ink, body, color, {
+              alpha: 0.6,
+              inset: 0,
+              shift: 0,
+              wobble: 0.2,
+              material: 'wash'
+            })
           const mis = clamp(h * 0.04, 1.4, 3)
           if (h < 30) return blobFill(ink, body, color, { alpha: f.alpha, mis })
           return bandFill(ink, body, color, {
@@ -349,18 +402,35 @@ export const bubbleRecipe = defineRecipe<BubbleParams>({
       } else if (variant === 'destructive') {
         ink.part('fill', () => blobFill(ink, body, 'red', { alpha: 0.97 }))
       }
-      const o: StrokeOpts = variant === 'muted' || calm ? { alpha: 0.85 } : {}
+      const o: StrokeOpts = calm
+        ? { alpha: 0.68, width: 1.1 }
+        : variant === 'muted'
+          ? { alpha: 0.85 }
+          : {}
       const strokePen: PenName = calm ? 'pencil.fine' : variant === 'muted' ? FINE_FELT[felt] : felt
-      ink.lines(bubbleCloudLines(ink, 0, 0, w, h, left, ctx.tier === 'lo'), strokePen, o)
+      ink.lines(bubbleCloudLines(ink, 0, 0, w, h, left, ctx.tier === 'lo', calm), strokePen, o)
       ink.part(
         'tail',
         () => {
-          const t = tailLines(ink, 0, 0, w, h, left)
+          const t = tailLines(ink, 0, 0, w, h, left, calm)
           const pale = calm ? 'wash' : 'felt'
           if (color === 'paper-shade') {
-            wash(ink, t.wedge, color, { alpha: 0.95, inset: 0, material: pale })
+            wash(
+              ink,
+              t.wedge,
+              color,
+              calm
+                ? { alpha: 0.96, inset: 0, shift: 0, wobble: 0.15, material: pale }
+                : { alpha: 0.95, inset: 0, material: pale }
+            )
           } else if (color && calm) {
-            wash(ink, t.wedge, color, { alpha: 0.6, inset: 0, material: 'wash' })
+            wash(ink, t.wedge, color, {
+              alpha: 0.6,
+              inset: 0,
+              shift: 0,
+              wobble: 0.15,
+              material: 'wash'
+            })
           } else if (color) {
             blobFill(ink, t.wedge, color, { alpha: f.alpha, mis: 1 })
           } else if (variant === 'tinted') {

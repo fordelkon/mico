@@ -71,7 +71,7 @@ describe('RadioGroup', () => {
     render(
       <InkProvider>
         <RadioGroup defaultValue="parchment" aria-label="Theme preset">
-          <RadioCardItem value="parchment" seed="t1">
+          <RadioCardItem value="parchment" radius={14} seed="t1">
             <span>Parchment</span>
           </RadioCardItem>
           <RadioCardItem value="slate" seed="t2">

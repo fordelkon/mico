@@ -273,7 +273,7 @@ function lineStroke(
 ): StrokeResult {
   const g = prepare(pts, P, rng, o, cfg)
   const { X, Y, S, L, N, V, turn } = g
-  const sink = new Sink(o.simple ? { ...cfg, tol: cfg.tol * 2.2 } : cfg)
+  const sink = new Sink(o.simple ? { ...cfg, tol: Math.min(cfg.tol * 1.35, 0.2) } : cfg)
   const felt = P.kind === 'felt'
   const W = P.W * (o.width ?? 1)
   const alpha = (o.alpha ?? 1) * P.alpha
@@ -323,7 +323,7 @@ function lineStroke(
     if (cut && S[i] > 4 && toEnd > 4 && V[i] > 0.8 && g.nGap(S[i]) > 1.05 - 0.6 * P.gaps * dryK) {
       cut[i] = 1
     }
-    hw[i] = Math.max(0.12, h)
+    hw[i] = Math.max(o.simple && !felt ? 0.42 : 0.12, h)
   }
   if (cut) {
     for (let i = 0; i < N; i++) {
@@ -468,6 +468,7 @@ function lineStroke(
     if (!o.simple) {
       layers.push({ k: 'smear', d: mkLane((i) => hw[i] * 1.2), fill: color, op: P.smear * solid })
     }
+    const simpleAlpha = o.simple ? Math.min(1, alpha * 1.18) : alpha
     layers.push({
       k: 'body',
       d: mkLane(
@@ -476,7 +477,7 @@ function lineStroke(
         pieces
       ),
       fill: color,
-      op: alpha
+      op: simpleAlpha
     })
     if (!o.simple) {
       const nc = noise1(rl, L, 40)

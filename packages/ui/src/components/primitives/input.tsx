@@ -1,5 +1,5 @@
 import { splitFieldClass } from '@mico/ui/lib/field-class'
-import { inputRecipe, useInk } from '@mico/ui/lib/ink/index'
+import { inputRecipe, useInk, useInkContext } from '@mico/ui/lib/ink/index'
 import { cn } from '@mico/ui/lib/utils'
 import * as React from 'react'
 
@@ -32,7 +32,8 @@ function Input({
   ink?: boolean
   seed?: string | number
 }) {
-  const useInkFrame = ink && type !== 'hidden' && !isBorderless(className)
+  const { enabled: inkEnabled } = useInkContext()
+  const useInkFrame = ink && inkEnabled && type !== 'hidden' && !isBorderless(className)
   const { hostRef, hostProps, node } = useInk({
     recipe: inputRecipe,
     params: {

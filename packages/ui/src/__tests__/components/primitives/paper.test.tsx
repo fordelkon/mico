@@ -60,6 +60,7 @@ describe('Paper', () => {
         <Paper
           data-testid="inked-paper"
           stock="card"
+          radius={14}
           size={[240, 140]}
           seed="p1"
           elevated
@@ -72,6 +73,7 @@ describe('Paper', () => {
 
     const sheet = screen.getByTestId('inked-paper')
     expect(sheet).toHaveAttribute('data-ink-ready', '')
+    expect(sheet).toHaveStyle({ '--ll-sheet-radius': '14px' })
     expect(sheet.querySelector('svg[data-ink="card"]')).not.toBeNull()
   })
 

@@ -24,7 +24,7 @@
   --ll-paper: var(--surface-tertiary);
   --ll-paper-shade: var(--surface-secondary);
   --ll-slip: var(--surface-primary);
-  --ll-card: color-mix(in srgb, var(--surface-primary) 75%, var(--surface-tertiary));
+  --ll-card: color-mix(in srgb, var(--surface-primary) 86%, var(--surface-tertiary));
   --ll-graph: color-mix(in srgb, var(--success) 5%, var(--surface-tertiary));
   --ll-kraft: color-mix(in srgb, var(--warning) 20%, var(--surface-secondary));
   --ll-check: color-mix(in srgb, var(--success) 12%, var(--surface-tertiary));
@@ -37,18 +37,18 @@
   --ll-pad-rule: var(--border-subtle);
   --ll-check-rule: color-mix(in srgb, var(--success) 45%, var(--surface-tertiary));
 
-  --ll-sticky-yellow: color-mix(in srgb, #f7e38a 82%, var(--surface-primary));
-  --ll-sticky-green: color-mix(in srgb, #cfe6a8 82%, var(--surface-primary));
-  --ll-sticky-orange: color-mix(in srgb, #f7c08e 82%, var(--surface-primary));
-  --ll-sticky-pink: color-mix(in srgb, #f6b8b0 82%, var(--surface-primary));
-  --ll-sticky-blue: color-mix(in srgb, #bcd8f0 82%, var(--surface-primary));
+  --ll-sticky-yellow: color-mix(in srgb, #e8d396 42%, var(--surface-primary));
+  --ll-sticky-green: color-mix(in srgb, #bfd8a0 48%, var(--surface-primary));
+  --ll-sticky-orange: color-mix(in srgb, #ebb98e 48%, var(--surface-primary));
+  --ll-sticky-pink: color-mix(in srgb, #e8b0a8 48%, var(--surface-primary));
+  --ll-sticky-blue: color-mix(in srgb, #b4cfe8 50%, var(--surface-primary));
 
   /* Inks, pencils, markers, and interactive states */
   --ll-ink: var(--text-primary);
   --ll-ink-soft: var(--text-secondary);
   --ll-ink-muted: var(--text-tertiary);
   --ll-ink-you: color-mix(in srgb, var(--brand) 72%, var(--text-primary));
-  --ll-pencil: var(--text-secondary);
+  --ll-pencil: color-mix(in srgb, var(--text-secondary) 64%, var(--surface-primary));
   --ll-pencil-text: var(--text-tertiary);
   --ll-pencil-mark: var(--border-default);
   --ll-line: var(--border-default);
@@ -184,8 +184,8 @@
   --ll-desk-deep: var(--surface-tertiary);
   --ll-paper: var(--surface-primary);
   --ll-paper-shade: var(--surface-tertiary);
-  --ll-slip: var(--surface-secondary);
-  --ll-card: var(--surface-primary);
+  --ll-slip: color-mix(in srgb, var(--text-primary) 4.5%, var(--surface-primary));
+  --ll-card: color-mix(in srgb, var(--text-primary) 3%, var(--surface-primary));
   --ll-graph: color-mix(in srgb, var(--success) 7%, var(--surface-primary));
   --ll-kraft: color-mix(in srgb, var(--warning) 16%, var(--surface-primary));
   --ll-check: color-mix(in srgb, var(--success) 12%, var(--surface-primary));
@@ -197,17 +197,17 @@
   --ll-pad-rule: var(--border-subtle);
   --ll-check-rule: color-mix(in srgb, var(--success) 28%, var(--surface-primary));
 
-  --ll-sticky-yellow: color-mix(in srgb, #c9a838 22%, var(--surface-primary));
-  --ll-sticky-green: color-mix(in srgb, #6ba85a 22%, var(--surface-primary));
-  --ll-sticky-orange: color-mix(in srgb, #d48244 22%, var(--surface-primary));
-  --ll-sticky-pink: color-mix(in srgb, #cf6c6c 22%, var(--surface-primary));
-  --ll-sticky-blue: color-mix(in srgb, #5e96c7 22%, var(--surface-primary));
+  --ll-sticky-yellow: color-mix(in srgb, #c9a855 15%, var(--surface-primary));
+  --ll-sticky-green: color-mix(in srgb, #6ba85a 16%, var(--surface-primary));
+  --ll-sticky-orange: color-mix(in srgb, #d48244 16%, var(--surface-primary));
+  --ll-sticky-pink: color-mix(in srgb, #cf6c6c 16%, var(--surface-primary));
+  --ll-sticky-blue: color-mix(in srgb, #5e96c7 16%, var(--surface-primary));
 
   --ll-ink: var(--text-primary);
   --ll-ink-soft: var(--text-secondary);
   --ll-ink-muted: var(--text-tertiary);
   --ll-ink-you: color-mix(in srgb, var(--brand) 65%, var(--text-primary));
-  --ll-pencil: var(--text-secondary);
+  --ll-pencil: color-mix(in srgb, var(--text-primary) 34%, var(--surface-primary));
   --ll-pencil-text: var(--text-tertiary);
   --ll-pencil-mark: var(--border-default);
   --ll-line: var(--border-default);
@@ -335,14 +335,15 @@
 
 [data-density="calm"] {
   --ll-hit: 28px;
-  --ll-wobble: 0.55;
-  --ll-stroke-fine: 1.35;
+  --ll-wobble: 0.42;
+  --ll-stroke-fine: 1.28;
   --ll-stroke-brush: 1.9;
   --ll-misreg-k: 0;
   --ll-jitter-k: 0;
   --ll-tilt-max: 0deg;
   --ll-tilt-turn: 0deg;
   --ll-hover-tilt: 0deg;
+  --ll-sheet-radius: 0.75rem;
 }
 
 :root,

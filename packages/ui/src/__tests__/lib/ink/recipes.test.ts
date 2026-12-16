@@ -205,6 +205,33 @@ describe('ink component recipes', () => {
       { w: 420, h: 40 }
     )
     expect(wide.parts.rest).toContain('<path')
+
+    const calmDisabled = renderFrame(
+      buttonRecipe,
+      { variant: 'outline', size: 'default', disabled: true },
+      { density: 'calm' }
+    )
+    const comfyDisabled = renderFrame(
+      buttonRecipe,
+      { variant: 'outline', size: 'default', disabled: true },
+      { density: 'comfortable' }
+    )
+    const calmDisabledCircle = renderFrame(
+      buttonRecipe,
+      { variant: 'default', size: 'icon', disabled: true, pill: true },
+      { w: 36, h: 36, density: 'calm' }
+    )
+    const calmCircleHover = renderFrame(
+      buttonRecipe,
+      { variant: 'default', size: 'icon', pill: true },
+      { w: 36, h: 36, density: 'calm' }
+    )
+    expect(calmDisabled.parts.disabled).toContain('var(--ll-paper-shade)')
+    expect(calmDisabled.parts.disabled).toContain('var(--ll-pencil-mark)')
+    expect(calmDisabled.parts.disabled).not.toContain('stroke="var(--ll-pencil-mark)"')
+    expect(calmDisabledCircle.parts.disabled).toContain('<path')
+    expect(calmCircleHover.parts.hover).toContain('<path')
+    expect(comfyDisabled.parts.disabled).toContain('stroke="var(--ll-pencil-mark)"')
   })
 
   it('user renders inputRecipe and textareaRecipe when invalid, disabled, or read-only, then field frames reflect each state', () => {

@@ -13,6 +13,7 @@ import { InkDefs } from './defs'
 import { InkContext, type InkContextValue, type InkScopeProps } from './hooks'
 
 export interface InkProviderProps {
+  enabled?: boolean
   tier?: Tier
   density?: Density
   motion?: 'system' | 'reduced'
@@ -46,6 +47,7 @@ const sameKnobs = (a: Knobs, b: Knobs) =>
 const ATTRS = ['data-theme', 'data-density', 'data-motion', 'dir']
 
 export function InkProvider({
+  enabled = true,
   tier = 'lo',
   density: densityProp,
   motion = 'system',
@@ -102,8 +104,8 @@ export function InkProvider({
     [css, density, knobsPropKey]
   )
   const value = React.useMemo<InkContextValue>(
-    () => ({ tier, density, dir, motion, knobs, hasProvider: true, scope }),
-    [tier, density, dir, motion, knobs, scope]
+    () => ({ enabled, tier, density, dir, motion, knobs, hasProvider: true, scope }),
+    [enabled, tier, density, dir, motion, knobs, scope]
   )
 
   return (
@@ -116,7 +118,7 @@ export function InkProvider({
         data-theme={theme}
         style={wrapperStyle}
       >
-        {defs ? <InkDefs /> : null}
+        {enabled && defs ? <InkDefs /> : null}
         {children}
       </div>
     </InkContext.Provider>

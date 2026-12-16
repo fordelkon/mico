@@ -145,12 +145,16 @@ describe('AlertDialog', () => {
     )
 
     const dialog = screen.getByRole('dialog', { name: 'Settings' })
+    const closeButton = screen.getByRole('button', { name: 'Close' })
 
     expect(dialog.className).toContain('[-webkit-app-region:no-drag]')
+    expect(dialog.className).toContain('data-[ink-ready]:shadow-ll-paper')
     expect(dialog).toHaveAttribute('data-density', 'compact')
     expect(dialog).toHaveAttribute('data-motion', 'reduced')
     expect(dialog).toHaveAttribute('data-ink-ready', '')
     expect(dialog.querySelector('svg[data-ink="dialog"]')).not.toBeNull()
+    expect(closeButton).not.toHaveAttribute('data-ink-host')
+    expect(closeButton.querySelector('svg[data-ink]')).toBeNull()
   })
 
   it('user opens a sheet when inside InkProvider, then it applies no-drag, propagates scope, and draws paper ink', () => {

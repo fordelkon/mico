@@ -117,6 +117,7 @@ export type RadioCardItemProps = React.ComponentProps<typeof RadioGroupPrimitive
   ink?: boolean
   seed?: string | number
   tone?: CardTone
+  radius?: number
   elevated?: boolean
 }
 
@@ -125,6 +126,7 @@ function RadioCardItem({
   ink = true,
   seed,
   tone = 'card',
+  radius = 12,
   elevated = false,
   disabled,
   ref,
@@ -139,7 +141,7 @@ function RadioCardItem({
   const isDisabled = Boolean(disabled) || group.disabled
   const { hostRef, hostProps, node } = useInk({
     recipe: cardRecipe,
-    params: { tone, elevated, interactive: !isDisabled },
+    params: { tone, radius, elevated, interactive: !isDisabled },
     kind: 'card',
     seed,
     still: isDisabled,
@@ -155,10 +157,10 @@ function RadioCardItem({
       {...hostProps}
       disabled={disabled}
       className={cn(
-        "group/radio-card relative isolate flex w-full cursor-pointer flex-col gap-1 rounded-md border border-border-subtle bg-card p-3.5 text-left text-card-foreground outline-none transition-[border-color,background-color,box-shadow,transform] duration-(--ll-dur-hover) ease-ll-settle [&_svg:not([data-ink]):not([class*='size-'])]:size-4",
+        "group/radio-card relative isolate flex w-full cursor-pointer flex-col gap-1 rounded-xl border border-border-subtle bg-card p-3.5 text-left text-card-foreground outline-none transition-[border-color,background-color,box-shadow,transform] duration-150 ease-out [&_svg:not([data-ink]):not([class*='size-'])]:size-4",
         'hover:border-border-strong hover:bg-surface-primary',
-        'data-[state=checked]:border-brand data-[state=checked]:bg-brand/8 data-[state=checked]:ring-2 data-[state=checked]:ring-brand/70',
-        'data-[ink-ready]:border-transparent data-[ink-ready]:bg-transparent data-[ink-ready]:data-[state=checked]:border-brand data-[ink-ready]:data-[state=checked]:bg-brand/10',
+        'data-[state=checked]:border-brand data-[state=checked]:bg-brand/[0.05] data-[state=checked]:ring-2 data-[state=checked]:ring-brand/25',
+        'data-[ink-ready]:border-transparent data-[ink-ready]:bg-transparent data-[ink-ready]:data-[state=checked]:border-brand data-[ink-ready]:data-[state=checked]:bg-brand/10 data-[ink-ready]:data-[state=checked]:ring-2 data-[ink-ready]:data-[state=checked]:ring-brand/35',
         'focus-visible:ring-2 focus-visible:ring-ll-focus focus-visible:ring-offset-2 focus-visible:ring-offset-background',
         'aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/30',
         'disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50',

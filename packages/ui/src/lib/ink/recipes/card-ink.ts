@@ -21,7 +21,9 @@ export const cardRecipe = defineRecipe<CardParams>({
   pad: 10,
   draw(ink, { w, h }, { tone = 'card', radius, elevated = false, interactive = false }, ctx) {
     ink.lean()
-    const r = radius ?? clamp(Math.min(w, h) * 0.04, 3, 6)
+    const r =
+      radius ??
+      (ctx.calm ? clamp(Math.min(w, h) * 0.08, 8, 12) : clamp(Math.min(w, h) * 0.04, 3, 6))
     const body = roundRectPoly(1, 1, w - 2, h - 2, r)
     const fillKey: PaintKey = tone
     const wide = w > 360
@@ -31,8 +33,9 @@ export const cardRecipe = defineRecipe<CardParams>({
         box(hink, 0.8, 0.8, w - 1.6, h - 1.6, {
           pen: ctx.calm ? 'pencil.fine' : 'ink.fine',
           corner: r,
-          loose: 0.6,
-          opts: { alpha: 0.72, simple: true }
+          loose: ctx.calm ? 0.36 : 0.6,
+          wobble: ctx.calm ? 0.2 : undefined,
+          opts: ctx.calm ? { alpha: 0.9, width: 1.16, simple: true } : { alpha: 0.72, simple: true }
         })
       })
     }
@@ -43,8 +46,9 @@ export const cardRecipe = defineRecipe<CardParams>({
       box(ink, 0.5, 0.5, w - 1, h - 1, {
         pen: ctx.calm ? 'pencil.fine' : 'pencil',
         corner: r,
-        loose: ctx.calm ? 0.55 : 0.85,
-        opts: { alpha: ctx.calm ? 0.72 : 0.88, simple: wide }
+        loose: ctx.calm ? 0.36 : 0.85,
+        wobble: ctx.calm ? 0.22 : undefined,
+        opts: ctx.calm ? { alpha: 0.68, width: 1.12, simple: wide } : { alpha: 0.88, simple: wide }
       })
       if (elevated && !ctx.calm) {
         const d = 3

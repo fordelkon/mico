@@ -27,6 +27,7 @@ export interface InkScopeProps {
 const NO_SCOPE: InkScopeProps = {}
 
 export interface InkContextValue {
+  enabled: boolean
   tier: Tier
   density: Density
   dir: Dir
@@ -37,6 +38,7 @@ export interface InkContextValue {
 }
 
 export const DEFAULT_INK_CONTEXT: InkContextValue = {
+  enabled: true,
   tier: 'lo',
   density: 'calm',
   dir: 'ltr',
@@ -223,8 +225,8 @@ function detectDir(el: Element): Dir | null {
 }
 
 export function useInkCore<P extends InkParamValue>(o: UseInkOptions<P>): UseInkCore {
-  const enabled = o.enabled !== false
   const ctx = useInkContext()
+  const enabled = ctx.enabled && o.enabled !== false
   const seed = useInkSeed(o.seed)
   const tier = o.tier ?? ctx.tier
   const { recipe } = o

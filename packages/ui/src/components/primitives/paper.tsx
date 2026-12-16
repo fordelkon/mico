@@ -15,6 +15,7 @@ export type PaperProps = Omit<React.ComponentProps<'div'>, 'ref'> & {
   shadow?: PaperShadow
   as?: PaperElement
   seed?: string | number
+  radius?: number
   elevated?: boolean
   interactive?: boolean
   size?: readonly [number, number]
@@ -73,9 +74,11 @@ function Paper({
   shadow,
   as = 'div',
   seed,
+  radius,
   elevated = false,
   interactive = false,
   size,
+  style,
   ...props
 }: PaperProps) {
   const Tag = as
@@ -84,6 +87,7 @@ function Paper({
     recipe: cardRecipe,
     params: {
       tone: STOCK_TONE[stock],
+      radius,
       elevated,
       interactive
     },
@@ -94,6 +98,8 @@ function Paper({
     enabled: ink
   })
   const mergedRef = useMergedRef<HTMLElement>(hostRef, ref)
+  const sheetStyle: (React.CSSProperties & { '--ll-sheet-radius'?: string }) | undefined =
+    radius !== undefined ? { '--ll-sheet-radius': `${radius}px`, ...style } : style
 
   return (
     <Tag
@@ -103,8 +109,9 @@ function Paper({
       ref={mergedRef}
       {...hostProps}
       {...props}
+      style={sheetStyle}
       className={cn(
-        'll-paper rounded-md border border-border-subtle text-card-foreground data-[ink-ready]:border-transparent',
+        'll-paper rounded-md calm:rounded-xl border border-border-subtle text-card-foreground data-[ink-ready]:border-transparent',
         STOCK_SURFACE[stock],
         SHADOW_CLASS[resolvedShadow],
         className
