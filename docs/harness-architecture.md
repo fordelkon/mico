@@ -72,7 +72,7 @@ flowchart TB
 > This architecture document is authored progressively alongside the refactor on branch `refactor/harness-foundation`. Concrete API examples and verified test metrics are updated at the end of each implementation wave.
 
 - **Wave 1 (Design & Blueprint)**: Progressive architecture documentation initialized.
-- **Wave 2 (`@mico/ai-providers`)**: Pending.
+- **Wave 2 (`@mico/ai-providers`)**: Complete — `transformMessages`, adapter replay/usage/caching upgrades, `repairJsonString`, expanded `ProviderError` overflow classification, `discoverModels` abort/transport hardening, and `createFauxChatProvider` landed (17 test files, 231 tests, 98.59% line coverage).
 - **Wave 3 (`@mico/agent-core`)**: Pending.
 - **Wave 4 (`@mico/coding-agent` substrate)**: Pending.
 - **Wave 5 (Mini Harnesses L2/L3/L5 & Desktop L4 integration)**: Pending.

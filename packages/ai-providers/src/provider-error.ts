@@ -56,10 +56,11 @@ export class ProviderError extends Error {
   }
 }
 
+const OptionalErrorFieldSchema = z.string().nullable().optional().catch(undefined)
 const ErrorDetailsSchema = z.object({
-  code: z.string().nullable().optional(),
-  type: z.string().optional(),
-  message: z.string().optional()
+  code: OptionalErrorFieldSchema,
+  type: OptionalErrorFieldSchema,
+  message: OptionalErrorFieldSchema
 })
 const ErrorEnvelopeSchema = z.object({
   error: z.union([z.string(), ErrorDetailsSchema]).optional()
@@ -68,10 +69,46 @@ const contextCodes = new Set([
   'context_length_exceeded',
   'context_window_exceeded',
   'context_overflow',
+  'model_context_window_exceeded',
   'prompt_too_long',
   'input_too_long',
-  'too_many_tokens'
+  'too_many_tokens',
+  'request_too_large'
 ])
+const quotaCodes = new Set(['insufficient_quota', 'quota_exceeded', 'billing_hard_limit_reached'])
+const NON_OVERFLOW_PATTERNS: readonly RegExp[] = [
+  /\bthrottl\w*/i,
+  /\brate[\s_-]?limit/i,
+  /\btoo many requests\b/i,
+  /\btokens?\s+per\s+min(?:ute)?\b/i,
+  /\btokens?\s+per\s+sec(?:ond)?\b/i,
+  /\brequests?\s+per\s+min(?:ute)?\b/i,
+  /\b(?:tpm|rpm)\b/i,
+  /\b(?:insufficient|exceeded)[\s_-]?quota\b/i,
+  /\bquota[\s_-]?exceeded\b/i,
+  /\bbilling[\s_-]?hard[\s_-]?limit/i,
+  /\bplease wait\b.{0,40}\b(?:try|trying) again\b/i
+]
+const OVERFLOW_PATTERNS: readonly RegExp[] = [
+  /\bprompt is too long\b/i,
+  /\binput length and max_tokens exceed context limit\b/i,
+  /\bmaximum context length\b/i,
+  /\binput exceeds the context window\b/i,
+  /\bcontext (?:window|length|limit)\b.{0,80}\b(?:exceed\w*|too long|maximum|limit)/i,
+  /\b(?:exceed\w*|too long)\b.{0,80}\bcontext (?:window|length|limit)\b/i,
+  /\bexceeds? the maximum number of tokens\b/i,
+  /\binput token count\b.{0,80}\bexceeds?\b/i,
+  /\binput is too long\b/i,
+  /\breduce the length of the messages\b/i,
+  /\brequest too large\b/i,
+  /\btoo many tokens\b/i,
+  /\bexceeds? the available context size\b/i,
+  /\bcontext size has been exceeded\b/i,
+  /\bcontext length exceeded\b/i,
+  /\bn_ctx\b/i,
+  /\bprompt token count\b.{0,80}\bexceeds?\b/i,
+  /\binput (?:tokens?|length)\b.{0,60}\bexceeds?\b.{0,40}\b(?:maximum|limit|context)/i
+]
 
 type ProviderFailureDetails = z.infer<typeof ErrorDetailsSchema>
 
@@ -85,19 +122,22 @@ function parseFailure(value: JsonValue | undefined): ProviderFailureDetails | un
   return message.success ? { message: message.data } : undefined
 }
 
+function getFailureIdentifiers(details: ProviderFailureDetails | undefined): string[] {
+  const identifiers: string[] = []
+  if (details?.code) identifiers.push(details.code)
+  if (details?.type) identifiers.push(details.type)
+  return identifiers
+}
+
 function isContextOverflow(details: ProviderFailureDetails | undefined): boolean {
-  const code = details?.code ?? details?.type
-  if (code && contextCodes.has(code.toLowerCase())) return true
-  const message = details?.message
-  return Boolean(
-    message &&
-      (/\b(?:maximum context length|context (?:window|length|limit))\b.{0,80}\b(?:exceed|too long|maximum|limit)/i.test(
-        message
-      ) ||
-        /\b(?:exceed\w*|too long)\b.{0,80}\b(?:context (?:window|length|limit))/i.test(message) ||
-        /\bprompt is too long\b/i.test(message) ||
-        /\binput (?:tokens?|length)\b.{0,60}\bexceeds?\b.{0,40}\b(?:maximum|limit)/i.test(message))
-  )
+  if (!details) return false
+  const identifiers = getFailureIdentifiers(details)
+  const message = details.message
+  const inspected = message ? [...identifiers, message] : identifiers
+  if (inspected.some((text) => NON_OVERFLOW_PATTERNS.some((pattern) => pattern.test(text))))
+    return false
+  if (identifiers.some((identifier) => contextCodes.has(identifier.toLowerCase()))) return true
+  return Boolean(message && OVERFLOW_PATTERNS.some((pattern) => pattern.test(message)))
 }
 
 export function providerApiError(value: JsonValue | undefined): ProviderError {
@@ -151,7 +191,13 @@ async function readErrorBody(
       if (size > MAX_ERROR_BYTES) return undefined
       text += decoder.decode(value, { stream: true })
     }
-    return parseFailure(JSON.parse(text + decoder.decode()))
+    const rawBody = text + decoder.decode()
+    try {
+      return parseFailure(JSON.parse(rawBody))
+    } catch {
+      const trimmed = rawBody.trim()
+      return trimmed ? { message: trimmed } : undefined
+    }
   }
   try {
     return await Promise.race([read(), interrupted])
@@ -187,9 +233,7 @@ export async function assertProviderResponse(
     const body = await readErrorBody(response, signal)
     const kind =
       response.status === 429
-        ? ['insufficient_quota', 'quota_exceeded', 'billing_hard_limit_reached'].includes(
-            body?.code ?? body?.type ?? ''
-          )
+        ? getFailureIdentifiers(body).some((identifier) => quotaCodes.has(identifier.toLowerCase()))
           ? 'quota'
           : 'rate_limit'
         : [400, 413, 422].includes(response.status) && isContextOverflow(body)

@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import {
-  createChatProvider,
   type ChatProviderConfiguration,
-  type ChatProviderStreamInput
+  type ChatProviderStreamInput,
+  createChatProvider
 } from '../../index'
 import { collect, collectProtocol, fetchCallRequestBody, streamDependencies } from '../test-helpers'
 
@@ -443,5 +443,217 @@ describe('OpenAI-compatible provider', () => {
     await expect(collect(await provider.stream(streamInput()))).rejects.toThrow(
       'choices.0.delta.content'
     )
+  })
+
+  it('user sees complete usage on finish when stream chunks report token details, then cached tokens split cleanly', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(
+        new Response(
+          'data: {"choices":[{"delta":{"content":"Done."}}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":150,"prompt_tokens_details":{"cached_tokens":50},"completion_tokens":30,"completion_tokens_details":{"reasoning_tokens":12},"total_tokens":180}}\n\ndata: [DONE]\n\n'
+        )
+      )
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+
+    const parts = await collectProtocol(await provider.stream(streamInput('Hi')))
+
+    expect(parts.at(-1)).toEqual({
+      type: 'provider-finish',
+      reason: 'stop',
+      usage: {
+        inputTokens: 100,
+        cachedInputTokens: 50,
+        outputTokens: 30,
+        reasoningTokens: 12,
+        totalTokens: 180
+      }
+    })
+  })
+
+  it('user gets oversized tool-call IDs clamped across calls and results when replaying, then every ID fits 40 chars', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(
+        new Response('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+      )
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+    const oversizedId = `call_${'z'.repeat(60)}`
+
+    await collect(
+      await provider.stream(
+        streamInput('Next', {
+          messages: [
+            {
+              role: 'assistant',
+              parts: [
+                {
+                  type: 'tool-call',
+                  toolCallId: oversizedId,
+                  toolName: 'read',
+                  argumentsJson: '{}'
+                }
+              ]
+            },
+            {
+              role: 'tool',
+              parts: [
+                {
+                  type: 'tool-result',
+                  toolCallId: oversizedId,
+                  toolName: 'read',
+                  output: 'ok',
+                  isError: false
+                }
+              ]
+            }
+          ]
+        })
+      )
+    )
+
+    const body = await fetchCallRequestBody(fetch)
+    expect(body).toMatchObject({
+      messages: [
+        {
+          role: 'assistant',
+          content: null,
+          tool_calls: [{ id: expect.any(String), type: 'function' }]
+        },
+        { role: 'tool', tool_call_id: expect.any(String), content: 'ok' }
+      ]
+    })
+    const serialized = JSON.stringify(body)
+    expect(serialized).not.toContain(oversizedId)
+    const idMatch = serialized.match(/"id":"([^"]+)"/)
+    const toolCallIdMatch = serialized.match(/"tool_call_id":"([^"]+)"/)
+    expect(idMatch?.[1]?.length).toBe(40)
+    expect(toolCallIdMatch?.[1]).toBe(idMatch?.[1])
+  })
+
+  it('user gets reasoning_content replayed for same-provider turns when tool calls or metadata exist, then foreign reasoning drops', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(
+        new Response('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+      )
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+
+    await collect(
+      await provider.stream(
+        streamInput('Continue', {
+          messages: [
+            {
+              role: 'assistant',
+              provider: 'anthropic-compatible',
+              modelId: 'claude',
+              parts: [
+                { type: 'reasoning', text: 'Foreign thought.' },
+                { type: 'text', text: 'Foreign answer.' }
+              ]
+            },
+            {
+              role: 'assistant',
+              provider: 'openai-compatible',
+              modelId: 'model',
+              parts: [
+                {
+                  type: 'reasoning',
+                  text: 'Metadata thought.',
+                  providerMetadata: { 'openai-compatible': { reasoning: true } }
+                },
+                { type: 'text', text: 'Answer with thought.' }
+              ]
+            },
+            {
+              role: 'assistant',
+              parts: [
+                { type: 'reasoning', text: 'Plan tool call.' },
+                {
+                  type: 'tool-call',
+                  toolCallId: 'call_1',
+                  toolName: 'read',
+                  argumentsJson: '{}'
+                }
+              ]
+            },
+            {
+              role: 'tool',
+              parts: [
+                {
+                  type: 'tool-result',
+                  toolCallId: 'call_1',
+                  toolName: 'read',
+                  output: 'ok',
+                  isError: false
+                }
+              ]
+            }
+          ]
+        })
+      )
+    )
+
+    expect(await fetchCallRequestBody(fetch)).toMatchObject({
+      messages: [
+        { role: 'assistant', content: 'Foreign answer.' },
+        {
+          role: 'assistant',
+          content: 'Answer with thought.',
+          reasoning_content: 'Metadata thought.'
+        },
+        {
+          role: 'assistant',
+          content: null,
+          reasoning_content: 'Plan tool call.',
+          tool_calls: [
+            { id: 'call_1', type: 'function', function: { name: 'read', arguments: '{}' } }
+          ]
+        },
+        { role: 'tool', tool_call_id: 'call_1', content: 'ok' }
+      ]
+    })
+  })
+
+  it('user gets prompt_cache_key, max_tokens, and temperature sent when configured, then strict gateway fallback drops optional fields', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response('', { status: 400 }))
+      .mockResolvedValueOnce(new Response('', { status: 400 }))
+      .mockImplementation(
+        async () =>
+          new Response(
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+          )
+      )
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+
+    await collect(
+      await provider.stream(
+        streamInput('Hi', {
+          collectPerformanceMetrics: true,
+          sessionId: 'k'.repeat(70),
+          cacheRetention: 'short',
+          maxTokens: 512,
+          temperature: 0.2
+        })
+      )
+    )
+
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(await fetchCallRequestBody(fetch, 0)).toMatchObject({
+      stream_options: { include_usage: true },
+      prompt_cache_key: 'k'.repeat(64),
+      max_tokens: 512,
+      temperature: 0.2
+    })
+    expect(await fetchCallRequestBody(fetch, 1)).not.toHaveProperty('stream_options')
+    expect(await fetchCallRequestBody(fetch, 1)).toMatchObject({
+      prompt_cache_key: 'k'.repeat(64)
+    })
+    expect(await fetchCallRequestBody(fetch, 2)).not.toHaveProperty('prompt_cache_key')
+    expect(await fetchCallRequestBody(fetch, 2)).toMatchObject({
+      max_tokens: 512,
+      temperature: 0.2
+    })
   })
 })

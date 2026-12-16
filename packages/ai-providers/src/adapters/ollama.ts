@@ -9,14 +9,16 @@ import type {
   JsonObject,
   ProviderPerformanceMetrics,
   ProviderStreamPart,
+  ProviderUsage,
   ThinkingSelection
 } from '../contracts'
 import { providerFinish } from '../contracts'
-import { ProviderError, assertProviderResponse, providerApiError } from '../provider-error'
+import { assertProviderResponse, ProviderError, providerApiError } from '../provider-error'
 import { parseNdjson } from '../streaming/ndjson'
 import { createStreamSequencer } from '../streaming/sequencer'
 import { createToolCallAssembler } from '../streaming/tool-calls'
 import { getOptimisticThinkingCapabilities } from '../thinking-preferences'
+import { safeParseJsonObject, transformMessages } from '../transform-messages'
 import { getNativeApiUrl } from '../url'
 
 type OllamaConfiguration = Extract<ChatProviderConfiguration, { provider: 'ollama' }>
@@ -31,11 +33,16 @@ type OllamaMessage = {
   }>
   tool_name?: string
 }
+type OllamaRequestOptions = {
+  num_predict?: number
+  temperature?: number
+}
 type OllamaRequest = {
   model: string
   messages: OllamaMessage[]
   stream: true
   think?: boolean | string
+  options?: OllamaRequestOptions
   tools?: Array<{
     type: 'function'
     function: {
@@ -65,16 +72,25 @@ const ChunkSchema = z.object({
     .optional(),
   done: z.boolean().optional(),
   done_reason: z.string().optional(),
+  prompt_eval_count: z.number().nonnegative().optional(),
   eval_count: z.number().nonnegative().optional(),
   eval_duration: z.number().positive().optional(),
   error: z.string().optional()
 })
 const ModelDetailsSchema = z.object({ capabilities: z.array(z.string()) })
 const ToolArgumentsSchema = z.record(z.string(), z.json())
+
 function getModelDetailsUrl(baseUrl: string): string {
   return getNativeApiUrl(baseUrl, 'api/show')
 }
-function toMessages(messages: ChatProviderMessage[]) {
+
+function createOllamaHeaders(customHeaders: Record<string, string> | undefined): Headers {
+  const headers = new Headers(customHeaders)
+  if (!headers.has('content-type')) headers.set('content-type', 'application/json')
+  return headers
+}
+
+function toMessages(messages: readonly ChatProviderMessage[]) {
   return messages.flatMap((message): OllamaMessage[] => {
     if (message.role === 'tool')
       return message.parts.flatMap((part) =>
@@ -99,7 +115,7 @@ function toMessages(messages: ChatProviderMessage[]) {
                 type: 'function' as const,
                 function: {
                   name: part.toolName,
-                  arguments: ToolArgumentsSchema.parse(JSON.parse(part.argumentsJson))
+                  arguments: safeParseJsonObject(part.argumentsJson)
                 }
               }
             ]
@@ -110,12 +126,14 @@ function toMessages(messages: ChatProviderMessage[]) {
     return [result]
   })
 }
+
 function toTools(tools: readonly ChatProviderTool[]) {
   return tools.map((tool) => ({
     type: 'function' as const,
     function: { name: tool.name, description: tool.description, parameters: tool.inputSchema }
   }))
 }
+
 function toThink(selection: ThinkingSelection): boolean | string | undefined {
   // Ollama accepts false to disable thinking and uses max for its highest
   // supported level; the other shared preferences are passed through directly.
@@ -124,6 +142,7 @@ function toThink(selection: ThinkingSelection): boolean | string | undefined {
   if (selection === 'default') return undefined
   return selection === 'xhigh' ? 'max' : selection
 }
+
 function createOllamaProvider(
   configuration: OllamaConfiguration,
   dependencies: ChatProviderDependencies,
@@ -133,7 +152,7 @@ function createOllamaProvider(
     getModelCapabilities: async () => {
       const response = await dependencies.fetch(getModelDetailsUrl(configuration.baseUrl), {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: createOllamaHeaders(configuration.headers),
         body: JSON.stringify({ model: configuration.modelId })
       })
       await assertProviderResponse(response)
@@ -143,18 +162,36 @@ function createOllamaProvider(
         ? getOptimisticThinkingCapabilities()
         : null
     },
-    stream: async ({ messages, tools, thinkingEffort, signal, onPerformanceMetrics }) => {
+    stream: async ({
+      maxTokens,
+      messages,
+      temperature,
+      tools,
+      thinkingEffort,
+      signal,
+      onPerformanceMetrics
+    }) => {
+      const transformedMessages = transformMessages(messages, {
+        targetProvider: 'ollama',
+        targetModelId: configuration.modelId
+      })
       const think = toThink(thinkingEffort)
       const body: OllamaRequest = {
         model: configuration.modelId,
-        messages: toMessages(messages),
+        messages: toMessages(transformedMessages),
         stream: true
       }
       if (tools?.length) body.tools = toTools(tools)
       if (think !== undefined) body.think = think
+      if (maxTokens !== undefined || temperature !== undefined) {
+        const requestOptions: OllamaRequestOptions = {}
+        if (maxTokens !== undefined) requestOptions.num_predict = maxTokens
+        if (temperature !== undefined) requestOptions.temperature = temperature
+        body.options = requestOptions
+      }
       const response = await dependencies.fetch(chatUrl, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: createOllamaHeaders(configuration.headers),
         body: JSON.stringify(body),
         signal
       })
@@ -167,6 +204,7 @@ function createOllamaProvider(
         )
         let finishReason: 'length' | 'stop' | 'unknown' = 'stop'
         let completed = false
+        let usage: ProviderUsage | undefined
         for await (const value of parseNdjson(stream)) {
           const parsed = ChunkSchema.safeParse(value)
           if (!parsed.success)
@@ -194,6 +232,19 @@ function createOllamaProvider(
                 : parsed.data.done_reason === 'stop' || !parsed.data.done_reason
                   ? 'stop'
                   : 'unknown'
+            if (
+              parsed.data.prompt_eval_count !== undefined ||
+              parsed.data.eval_count !== undefined
+            ) {
+              const nextUsage: ProviderUsage = {}
+              if (parsed.data.prompt_eval_count !== undefined)
+                nextUsage.inputTokens = parsed.data.prompt_eval_count
+              if (parsed.data.eval_count !== undefined)
+                nextUsage.outputTokens = parsed.data.eval_count
+              nextUsage.totalTokens =
+                (parsed.data.prompt_eval_count ?? 0) + (parsed.data.eval_count ?? 0)
+              usage = nextUsage
+            }
             if (parsed.data.eval_count !== undefined) {
               const metrics: ProviderPerformanceMetrics = {
                 outputTokens: parsed.data.eval_count
@@ -208,9 +259,12 @@ function createOllamaProvider(
         }
         if (!completed) throw new ProviderError('incomplete_stream')
         yield* seq.finish()
-        yield providerFinish({ reason: finishReason })
+        const finish = providerFinish({ reason: finishReason })
+        if (usage) finish.usage = usage
+        yield finish
       })()
     }
   }
 }
+
 export { createOllamaProvider }

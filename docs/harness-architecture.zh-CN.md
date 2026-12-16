@@ -72,7 +72,7 @@ flowchart TB
 > 本文档随分支 `refactor/harness-foundation` 的各阶段开发渐进更新；具体 API 示例与实测验证指标将在每个阶段验收完成后同步补充。
 
 - **阶段 1（架构设计文档）**：渐进架构蓝图已初始化。
-- **阶段 2（`@mico/ai-providers` 地基重构）**：待启动。
+- **阶段 2（`@mico/ai-providers` 地基重构）**：已完成 —— 落地 `transformMessages`、四个协议适配器回放/用量/缓存修复与增强、`repairJsonString`、上下文溢出分类扩展、`discoverModels` 取消与传输加固及一等公民 `createFauxChatProvider`（17 个测试文件、231 个用例、98.59% 行覆盖率）。
 - **阶段 3（`@mico/agent-core` 循环与 L1 Harness）**：待启动。
 - **阶段 4（`@mico/coding-agent` 工具、扩展与会话基底）**：待启动。
 - **阶段 5（L2/L3/L5 Mini Harness 与 L4 桌面集成）**：待启动。

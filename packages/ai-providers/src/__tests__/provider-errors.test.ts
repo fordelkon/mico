@@ -109,6 +109,87 @@ describe('public provider failures', () => {
       },
       kind: 'context_overflow'
     },
+    {
+      status: 413,
+      error: { type: 'request_too_large', message: 'Request exceeds the maximum size' },
+      kind: 'context_overflow'
+    },
+    {
+      status: 400,
+      error: {
+        message:
+          "This model's maximum context length is 128000 tokens. However, your messages resulted in 150000 tokens."
+      },
+      kind: 'context_overflow'
+    },
+    {
+      status: 400,
+      error: { message: 'Your input exceeds the context window of this model.' },
+      kind: 'context_overflow'
+    },
+    {
+      status: 400,
+      error: {
+        code: 400,
+        message: 'The input token count (1196265) exceeds the maximum number of tokens allowed.'
+      },
+      kind: 'context_overflow'
+    },
+    {
+      status: 400,
+      error: { message: 'ValidationException: Input is too long for requested model.' },
+      kind: 'context_overflow'
+    },
+    {
+      status: 400,
+      error: { message: 'Please reduce the length of the messages or completion.' },
+      kind: 'context_overflow'
+    },
+    {
+      status: 413,
+      error: { message: 'Request too large for model llama-3.3-70b' },
+      kind: 'context_overflow'
+    },
+    {
+      status: 400,
+      error: { message: 'Prompt contains too many tokens for this model.' },
+      kind: 'context_overflow'
+    },
+    {
+      status: 400,
+      error: { message: 'request (50000 tokens) exceeds the available context size (8192 tokens)' },
+      kind: 'context_overflow'
+    },
+    {
+      status: 400,
+      error: { message: 'Prompt exceeds n_ctx (4096)' },
+      kind: 'context_overflow'
+    },
+    {
+      status: 400,
+      error: { message: 'Context size has been exceeded for this session.' },
+      kind: 'context_overflow'
+    },
+    {
+      status: 400,
+      error: { message: 'Context length exceeded.' },
+      kind: 'context_overflow'
+    },
+    {
+      status: 400,
+      error: { message: 'Prompt token count (150000) exceeds model limit.' },
+      kind: 'context_overflow'
+    },
+    {
+      status: 400,
+      error: { message: 'input length and max_tokens exceed context limit: 205000 > 200000' },
+      kind: 'context_overflow'
+    },
+    {
+      status: 400,
+      error: 'request exceeds the available context size',
+      kind: 'context_overflow'
+    },
     { status: 500, error: { message: 'maximum context length exceeded' }, kind: 'http' }
   ])(
     'user receives $status when sending rejected input, then gets $kind classification',
@@ -123,6 +204,97 @@ describe('public provider failures', () => {
       ).rejects.toMatchObject({ kind, status })
     }
   )
+
+  it.each([
+    {
+      label: 'Bedrock throttling',
+      body: { message: 'ThrottlingException: Too many tokens' }
+    },
+    {
+      label: 'tokens per minute limit',
+      body: {
+        error: {
+          message: 'Request too large for gpt-4o on tokens per minute (TPM): limit 30000'
+        }
+      }
+    },
+    {
+      label: 'rate limit with token wording',
+      body: {
+        error: {
+          code: 'too_many_tokens',
+          message: 'Rate limit exceeded: too many tokens, please wait before trying again.'
+        }
+      }
+    }
+  ])(
+    'user hits $label on HTTP 400 when sending, then it is not misclassified as context overflow',
+    async ({ body }) => {
+      await expect(
+        consume(
+          providerWithResponse(
+            'openai-compatible',
+            new Response(JSON.stringify(body), { status: 400 })
+          )
+        )
+      ).rejects.toMatchObject({ kind: 'http', status: 400 })
+    }
+  )
+
+  it('user receives plain-text overflow when sending, then gets context overflow without leaking raw text', async () => {
+    const response = new Response(
+      'request exceeds the available context size: secret prompt text',
+      { status: 400, headers: { 'content-type': 'text/plain' } }
+    )
+    const error = await consume(providerWithResponse('ollama', response)).catch(
+      (cause: unknown) => cause
+    )
+
+    expect(error).toMatchObject({
+      name: 'ProviderError',
+      kind: 'context_overflow',
+      status: 400
+    })
+    expect(String(error)).not.toContain('secret prompt text')
+  })
+
+  it.each([
+    { status: 400, body: '' },
+    { status: 413, body: '' },
+    { status: 413, body: '413 Request Entity Too Large' },
+    { status: 400, body: 'Bad Request' },
+    {
+      status: 400,
+      body: `${'x'.repeat(17_000)} prompt is too long`
+    }
+  ])(
+    'user receives bare or oversize plain-text HTTP $status when sending, then stays http',
+    async ({ status, body }) => {
+      await expect(
+        consume(providerWithResponse('ollama', new Response(body, { status })))
+      ).rejects.toMatchObject({ kind: 'http', status })
+    }
+  )
+
+  it('user receives a throttling stream error when reading, then it is not classified as context overflow', async () => {
+    await expect(
+      consume(
+        providerWithResponse(
+          'openai-responses',
+          new Response(
+            sse('response.failed', {
+              response: {
+                error: {
+                  type: 'ThrottlingException',
+                  message: 'Too many tokens, please wait before trying again.'
+                }
+              }
+            })
+          )
+        )
+      )
+    ).rejects.toMatchObject({ kind: 'provider' })
+  })
 
   it('user exhausts quota when sending, then the failure is distinct from retryable rate limits', async () => {
     await expect(

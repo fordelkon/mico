@@ -1,26 +1,39 @@
-﻿import * as z from 'zod'
+﻿import type { ProviderMetadata } from 'ai'
+import * as z from 'zod'
 
 import type {
   ChatProvider,
   ChatProviderConfiguration,
   ChatProviderDependencies,
   ChatProviderMessage,
+  ChatProviderReasoningPart,
   ChatProviderTool,
-  ProviderStreamPart
+  JsonObject,
+  ProviderStreamPart,
+  ProviderUsage
 } from '../contracts'
 import { providerFinish } from '../contracts'
-import { ProviderError, assertProviderResponse, providerApiError } from '../provider-error'
-import { createRequestNegotiator } from '../request-negotiator'
+import { assertProviderResponse, ProviderError, providerApiError } from '../provider-error'
+import { createRequestNegotiator, type OptionalRequestFeature } from '../request-negotiator'
 import { parseEvent } from '../streaming/event-parse'
-import { parseSse } from '../streaming/sse'
 import { createStreamSequencer } from '../streaming/sequencer'
+import { parseSse } from '../streaming/sse'
 import { createToolCallAssembler } from '../streaming/tool-calls'
 import { getOptimisticThinkingCapabilities } from '../thinking-preferences'
+import {
+  clampPromptCacheKey,
+  normalizeOpenAIResponsesToolCallId,
+  transformMessages
+} from '../transform-messages'
 
 type OpenAIResponsesConfiguration = Extract<
   ChatProviderConfiguration,
   { provider: 'openai-responses' }
 >
+const SummaryTextSchema = z.object({
+  type: z.literal('summary_text'),
+  text: z.string()
+})
 const OpenAIEventSchema = z.object({
   delta: z.string().optional(),
   message: z.string().optional(),
@@ -36,9 +49,14 @@ const OpenAIEventSchema = z.object({
       usage: z
         .object({
           input_tokens: z.number().nonnegative().optional(),
+          input_tokens_details: z
+            .object({ cached_tokens: z.number().nonnegative().optional() })
+            .nullable()
+            .optional(),
           output_tokens: z.number().nonnegative().optional(),
           output_tokens_details: z
             .object({ reasoning_tokens: z.number().nonnegative().optional() })
+            .nullable()
             .optional(),
           total_tokens: z.number().nonnegative().optional()
         })
@@ -56,17 +74,39 @@ const OpenAIEventSchema = z.object({
   item: z
     .object({
       type: z.string().optional(),
+      id: z.string().optional(),
       call_id: z.string().optional(),
       name: z.string().optional(),
-      arguments: z.string().optional()
+      arguments: z.string().optional(),
+      encrypted_content: z.string().optional(),
+      summary: z.array(SummaryTextSchema).optional()
     })
     .optional()
 })
+const EncryptedReasoningMetadataSchema = z.object({
+  itemId: z.string().optional(),
+  id: z.string().optional(),
+  reasoningEncryptedContent: z.string().optional(),
+  encrypted_content: z.string().optional(),
+  summary: z.array(SummaryTextSchema).optional()
+})
+
+type OpenAIReasoningInputItem = {
+  type: 'reasoning'
+  id?: string
+  encrypted_content: string
+  summary: Array<{ type: 'summary_text'; text: string }>
+}
 type OpenAIInputItem =
   | {
-      role: 'assistant' | 'user'
+      role: 'user'
       content: Array<{ type: 'input_text'; text: string }>
     }
+  | {
+      role: 'assistant'
+      content: Array<{ type: 'output_text'; text: string }>
+    }
+  | OpenAIReasoningInputItem
   | { type: 'function_call'; call_id: string; name: string; arguments: string }
   | { type: 'function_call_output'; call_id: string; output: string }
 type OpenAIResponsesRequest = {
@@ -76,53 +116,96 @@ type OpenAIResponsesRequest = {
   stream: true
   input: OpenAIInputItem[]
   tools?: ReturnType<typeof toTools>
+  max_output_tokens?: number
+  temperature?: number
+  prompt_cache_key?: string
+  prompt_cache_retention?: '24h'
+  reasoning?: { effort: string; summary: 'auto' }
 }
 
-function toOpenAIInput(messages: ChatProviderMessage[]): OpenAIInputItem[] {
+function toEncryptedReasoningItem(
+  part: ChatProviderReasoningPart
+): OpenAIReasoningInputItem | undefined {
+  const rawMetadata = part.providerMetadata?.openai ?? part.providerMetadata?.['openai-responses']
+  const parsed = EncryptedReasoningMetadataSchema.safeParse(rawMetadata)
+  if (!parsed.success) return undefined
+  const encryptedContent = parsed.data.reasoningEncryptedContent ?? parsed.data.encrypted_content
+  if (!encryptedContent) return undefined
+  const item: OpenAIReasoningInputItem = {
+    type: 'reasoning',
+    encrypted_content: encryptedContent,
+    summary: parsed.data.summary ?? (part.text ? [{ type: 'summary_text', text: part.text }] : [])
+  }
+  const id = parsed.data.itemId ?? parsed.data.id
+  if (id) item.id = id
+  return item
+}
+
+function toOpenAIInput(
+  messages: readonly ChatProviderMessage[],
+  options: { includeEncryptedReasoning: boolean }
+): OpenAIInputItem[] {
   const input: OpenAIInputItem[] = []
   for (const message of messages) {
     if (message.role === 'system') continue
     if (message.role === 'tool') {
-      for (const part of message.parts)
-        if (part.type === 'tool-result')
+      for (const part of message.parts) {
+        if (part.type === 'tool-result') {
           input.push({
             type: 'function_call_output',
             call_id: part.toolCallId,
             output: part.output
           })
+        }
+      }
       continue
     }
     if (message.role === 'assistant') {
-      const hasToolCalls = message.parts.some((part) => part.type === 'tool-call')
-      if (hasToolCalls) {
-        for (const part of message.parts) {
-          if (part.type === 'tool-call') {
-            input.push({
-              type: 'function_call',
-              call_id: part.toolCallId,
-              name: part.toolName,
-              arguments: part.argumentsJson
-            })
-            continue
-          }
-          if ('text' in part)
-            input.push({
-              role: 'assistant',
-              content: [{ type: 'input_text' as const, text: part.text }]
-            })
+      let bufferedText: Array<{ type: 'output_text'; text: string }> = []
+      const flushAssistantText = (): void => {
+        if (bufferedText.length > 0) {
+          input.push({ role: 'assistant', content: bufferedText })
+          bufferedText = []
         }
-        continue
       }
+      for (const part of message.parts) {
+        if (part.type === 'text') {
+          bufferedText.push({ type: 'output_text', text: part.text })
+          continue
+        }
+        if (part.type === 'reasoning') {
+          if (options.includeEncryptedReasoning) {
+            const encryptedItem = toEncryptedReasoningItem(part)
+            if (encryptedItem) {
+              flushAssistantText()
+              input.push(encryptedItem)
+            }
+          }
+          continue
+        }
+        if (part.type === 'tool-call') {
+          flushAssistantText()
+          input.push({
+            type: 'function_call',
+            call_id: part.toolCallId,
+            name: part.toolName,
+            arguments: part.argumentsJson
+          })
+        }
+      }
+      flushAssistantText()
+      continue
     }
     const content = message.parts.flatMap((part) =>
-      'text' in part ? [{ type: 'input_text' as const, text: part.text }] : []
+      part.type === 'text' ? [{ type: 'input_text' as const, text: part.text }] : []
     )
-    if (content.length > 0) input.push({ role: message.role, content })
+    if (content.length > 0) input.push({ role: 'user', content })
   }
   return input
 }
+
 function getPreviousResponse(
-  messages: ChatProviderMessage[]
+  messages: readonly ChatProviderMessage[]
 ): { historyStart: number; responseId: string } | undefined {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]
@@ -131,6 +214,7 @@ function getPreviousResponse(
   }
   return undefined
 }
+
 function toTools(tools: readonly ChatProviderTool[]) {
   return tools.map((tool) => ({
     type: 'function' as const,
@@ -139,6 +223,7 @@ function toTools(tools: readonly ChatProviderTool[]) {
     parameters: tool.inputSchema
   }))
 }
+
 function createOpenAIResponsesProvider(
   configuration: OpenAIResponsesConfiguration,
   dependencies: ChatProviderDependencies,
@@ -151,32 +236,67 @@ function createOpenAIResponsesProvider(
   })
   return {
     getModelCapabilities: async () => getOptimisticThinkingCapabilities(),
-    stream: async ({ messages, tools, thinkingEffort, signal, onPerformanceMetrics }) => {
-      const previousResponse = getPreviousResponse(messages)
+    stream: async ({
+      cacheRetention,
+      maxTokens,
+      messages,
+      sessionId,
+      temperature,
+      tools,
+      thinkingEffort,
+      signal,
+      onPerformanceMetrics
+    }) => {
+      const transformed = transformMessages(messages, {
+        targetProvider: 'openai-responses',
+        targetModelId: configuration.modelId,
+        normalizeToolCallId: normalizeOpenAIResponsesToolCallId
+      })
+      const previousResponse = getPreviousResponse(transformed)
       // Responses does not inherit instructions through previous_response_id.
       // Read the current system text before trimming provider-owned history.
-      const instructions = messages
+      const instructions = transformed
         .filter((message) => message.role === 'system')
-        .flatMap((message) => message.parts.flatMap((part) => ('text' in part ? [part.text] : [])))
-        .join('\n\n')
-      const request: OpenAIResponsesRequest = {
-        model: configuration.modelId,
-        stream: true,
-        // Responses owns the prior assistant state behind responseId. Re-sending
-        // that history would duplicate reasoning and tool calls in the new turn.
-        input: toOpenAIInput(
-          previousResponse ? messages.slice(previousResponse.historyStart) : messages
+        .flatMap((message) =>
+          message.parts.flatMap((part) => (part.type === 'text' ? [part.text] : []))
         )
-      }
-      if (instructions) request.instructions = instructions
-      if (previousResponse) request.previous_response_id = previousResponse.responseId
-      if (tools?.length) request.tools = toTools(tools)
+        .join('\n\n')
+      // Responses owns the prior assistant state behind responseId. Re-sending
+      // that history would duplicate reasoning and tool calls in the new turn.
+      const inputMessages = previousResponse
+        ? transformed.slice(previousResponse.historyStart)
+        : transformed
+      const promptCacheKey =
+        sessionId && cacheRetention !== 'none' ? clampPromptCacheKey(sessionId) : undefined
+      const promptCacheRetention = cacheRetention === 'long' ? ('24h' as const) : undefined
+      const features: OptionalRequestFeature[] =
+        promptCacheKey || promptCacheRetention ? ['promptCacheKey'] : []
+
       // Responses uses a different stream vocabulary from Chat Completions, so
       // reasoning summaries and output text are parsed from response.* events below.
       const response = await negotiate({
         signal,
         thinkingEffort,
+        features,
         attempt: (variant) => {
+          const includeEncryptedReasoning =
+            !previousResponse && thinkingEffort !== 'none' && variant.includeThinking
+          const body: OpenAIResponsesRequest = {
+            model: configuration.modelId,
+            stream: true,
+            input: toOpenAIInput(inputMessages, { includeEncryptedReasoning })
+          }
+          if (instructions) body.instructions = instructions
+          if (previousResponse) body.previous_response_id = previousResponse.responseId
+          if (tools?.length) body.tools = toTools(tools)
+          if (maxTokens !== undefined) body.max_output_tokens = maxTokens
+          if (temperature !== undefined) body.temperature = temperature
+          if (!variant.disabledFeatures?.has('promptCacheKey')) {
+            if (promptCacheKey) body.prompt_cache_key = promptCacheKey
+            if (promptCacheRetention) body.prompt_cache_retention = promptCacheRetention
+          }
+          if (variant.includeThinking) body.reasoning = { effort: thinkingEffort, summary: 'auto' }
+
           const headers = new Headers({
             'content-type': 'application/json',
             ...configuration.headers
@@ -186,11 +306,7 @@ function createOpenAIResponsesProvider(
           return dependencies.fetch(responsesUrl, {
             method: 'POST',
             headers,
-            body: JSON.stringify(
-              variant.includeThinking
-                ? { ...request, reasoning: { effort: thinkingEffort, summary: 'auto' } }
-                : request
-            ),
+            body: JSON.stringify(body),
             signal
           })
         }
@@ -203,10 +319,14 @@ function createOpenAIResponsesProvider(
           'The OpenAI provider returned invalid tool arguments.'
         )
         const calls = new Map<number, { id?: string; name?: string; argumentsJson: string }>()
+        let emittedToolCalls = false
+        let sawReasoningSummary = false
         for await (const event of parseSse(stream)) {
           const data = parseEvent(OpenAIEventSchema, 'OpenAI', event.data)
-          if (event.event === 'response.reasoning_summary_text.delta' && data.delta)
+          if (event.event === 'response.reasoning_summary_text.delta' && data.delta) {
+            sawReasoningSummary = true
             yield* seq.emitReasoning(data.delta)
+          }
           if (event.event === 'response.output_text.delta' && data.delta)
             yield* seq.emitText(data.delta)
           const outputIndex = data.output_index ?? 0
@@ -226,6 +346,25 @@ function createOpenAIResponsesProvider(
               if (call.id) yield* assembler.delta(call.id, data.delta)
             }
           }
+          if (
+            event.event === 'response.output_item.done' &&
+            data.item?.type === 'reasoning' &&
+            data.item.encrypted_content
+          ) {
+            const openaiMetadata: JsonObject = {
+              reasoningEncryptedContent: data.item.encrypted_content
+            }
+            if (data.item.id) openaiMetadata.itemId = data.item.id
+            if (data.item.summary) openaiMetadata.summary = data.item.summary
+            const providerMetadata: ProviderMetadata = { openai: openaiMetadata }
+            if (sawReasoningSummary) {
+              yield* seq.emitReasoning('', providerMetadata)
+            } else {
+              const id = dependencies.createId()
+              yield { type: 'reasoning-start', id, providerMetadata }
+              yield { type: 'reasoning-end', id, providerMetadata }
+            }
+          }
           if (event.event === 'response.output_item.done' && data.item?.type === 'function_call') {
             const call = calls.get(outputIndex) ?? { argumentsJson: '' }
             call.id = data.item.call_id ?? call.id
@@ -234,6 +373,7 @@ function createOpenAIResponsesProvider(
             if (!call.id || !call.name) throw new ProviderError('incomplete_stream')
             yield* assembler.start(call.id, call.name)
             yield* assembler.completeJson(call.id, call.name, call.argumentsJson)
+            emittedToolCalls = true
             calls.delete(outputIndex)
           }
           if (event.event === 'response.completed') {
@@ -241,7 +381,7 @@ function createOpenAIResponsesProvider(
             if (data.response?.usage?.output_tokens !== undefined)
               onPerformanceMetrics?.({ outputTokens: data.response.usage.output_tokens })
             yield* seq.finish()
-            const finish = providerFinish({ reason: 'stop' })
+            const finish = providerFinish({ reason: emittedToolCalls ? 'tool-calls' : 'stop' })
             if (data.response?.id)
               finish.continuation = { provider: 'openai-responses', responseId: data.response.id }
             const usage = toUsage(data.response?.usage)
@@ -255,9 +395,10 @@ function createOpenAIResponsesProvider(
             yield* seq.finish()
             const reason = data.response?.incomplete_details?.reason
             const finish = providerFinish({
-              reason: reason === 'max_output_tokens' ? 'length' : 'unknown',
-              usage: toUsage(data.response?.usage)
+              reason: reason === 'max_output_tokens' ? 'length' : 'unknown'
             })
+            const usage = toUsage(data.response?.usage)
+            if (usage) finish.usage = usage
             if (data.response?.id)
               finish.continuation = { provider: 'openai-responses', responseId: data.response.id }
             yield finish
@@ -272,20 +413,25 @@ function createOpenAIResponsesProvider(
     }
   }
 }
+
 function toUsage(
   usage: z.infer<typeof OpenAIEventSchema>['response'] extends infer Response
     ? Response extends { usage?: infer Usage }
       ? Usage
       : undefined
     : undefined
-) {
+): ProviderUsage | undefined {
   if (!usage) return undefined
-  const result = {
-    inputTokens: usage.input_tokens,
-    outputTokens: usage.output_tokens,
-    reasoningTokens: usage.output_tokens_details?.reasoning_tokens,
-    totalTokens: usage.total_tokens
-  }
-  return Object.values(result).some((value) => value !== undefined) ? result : undefined
+  const cachedTokens = usage.input_tokens_details?.cached_tokens
+  const reasoningTokens = usage.output_tokens_details?.reasoning_tokens
+  const result: ProviderUsage = {}
+  if (usage.input_tokens !== undefined)
+    result.inputTokens = Math.max(0, usage.input_tokens - (cachedTokens ?? 0))
+  if (cachedTokens !== undefined) result.cachedInputTokens = cachedTokens
+  if (usage.output_tokens !== undefined) result.outputTokens = usage.output_tokens
+  if (reasoningTokens !== undefined) result.reasoningTokens = reasoningTokens
+  if (usage.total_tokens !== undefined) result.totalTokens = usage.total_tokens
+  return Object.keys(result).length > 0 ? result : undefined
 }
+
 export { createOpenAIResponsesProvider }

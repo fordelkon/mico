@@ -36,9 +36,36 @@ for await (const chunk of stream) {
 - `ollama` — Ollama native `/api/chat` API
 
 All adapters emit `reasoning-start`, `reasoning-delta`, `reasoning-end`, and
-text chunks. The application owns message history. Provider-specific replay
-data is carried in `providerMetadata`: Anthropic signatures stay on reasoning
-parts.
+text chunks, and report normalized `ProviderUsage` counters on `provider-finish`
+(`inputTokens`, `cachedInputTokens`, `cacheWriteTokens`, `outputTokens`,
+`reasoningTokens`, and `totalTokens` when supplied by the upstream protocol).
+The application owns message history. Provider-specific replay data is carried
+in `providerMetadata`: Anthropic reasoning signatures and `redacted_thinking`
+blocks stay on reasoning parts, OpenAI Responses supports both
+`previous_response_id` continuations and stateless encrypted reasoning items,
+and OpenAI-compatible adapters preserve same-provider `reasoning_content` across
+tool-calling turns.
+
+## Cross-provider replay and prompt caching
+
+Every adapter normalizes history through `transformMessages` before
+serialization without mutating caller inputs:
+
+- Orphaned `tool-call` parts left by aborts or crashes are closed with synthetic
+  error `tool-result` messages so upstream APIs never reject dangling calls.
+- Foreign reasoning blocks and continuation anchors are stripped when replaying
+  history across providers or models.
+- Tool call IDs are sanitized deterministically when target protocols enforce
+  character or length limits while keeping call/result pairs aligned.
+
+Pass `cacheRetention` (`'none' | 'short' | 'long'`) and `sessionId` in
+`provider.stream()` to opt into prompt caching: Anthropic attaches
+`cache_control` breakpoints across system blocks, tool declarations, and the
+latest user/tool-result turn (falling back automatically if a proxy rejects
+`cache_control`), while OpenAI protocols forward a 64-code-point clamped
+`prompt_cache_key` (and `prompt_cache_retention: '24h'` for `'long'` on
+Responses). `provider.stream()` also accepts optional per-request `maxTokens`
+and `temperature` overrides.
 
 LM Studio can be connected in the application as a custom `openai-compatible`
 provider using its OpenAI-compatible server endpoint.
@@ -223,17 +250,22 @@ const readFile: ChatProviderTool = {
 | `ollama` | Supported |
 
 Calls are emitted as executable `tool-input-available` chunks only after the
-provider's native completion boundary and successful JSON parsing. Malformed
-completed arguments emit `tool-input-error`. A native Responses output limit
+provider's native completion boundary and successful JSON parsing. Before emitting
+`tool-input-error`, the assembler applies conservative string repair
+(`repairJsonString`) for unescaped control characters and invalid backslash
+escapes inside JSON strings. Malformed or non-object completed arguments emit
+`tool-input-error`. A native Responses output limit
 retains its length finish and continuation even during partial tool arguments;
 those arguments never become executable calls. Incomplete calls without this
 native limit fail the stream. Handle these outcomes before continuing the conversation.
 
 OpenAI Responses, OpenAI-compatible, and Anthropic-compatible adapters expose
 the same five thinking preferences: off, low, medium, high, and extra-high.
-They optimistically map a preference to their native request field. If an
-endpoint rejects that field with a 400 or 422 response, the adapter retries
-once without it and remembers that fallback for the rest of the app session.
+They optimistically map a preference to their native request field (Anthropic
+adaptive thinking also maps effort via `output_config.effort`). If an
+endpoint rejects an optional feature or thinking field with a 400 or 422
+response, the adapter retries without it and remembers that fallback for the
+rest of the app session.
 
 ## Provider failures and completion
 
@@ -297,6 +329,34 @@ return usage still succeed, but return timing only.
 
 Pass the same provider dependencies used by the application, including `fetch`
 and `createId`; tests may additionally supply `now` for deterministic timing.
+
+## Deterministic faux provider
+
+For offline agent loops, mini harnesses, and integration tests, use
+`createFauxChatProvider` with `fauxResponse`, `fauxText`, `fauxThinking`,
+`fauxToolCall`, `fauxInvalidToolCall`, and `fauxError`:
+
+```ts
+import {
+  createFauxChatProvider,
+  fauxResponse,
+  fauxText,
+  fauxToolCall
+} from '@mico/ai-providers'
+
+const provider = createFauxChatProvider({
+  simulatePromptCache: true,
+  responses: [
+    fauxResponse([fauxToolCall('Read', { file_path: 'README.md' })]),
+    fauxResponse([fauxText('Done.')])
+  ]
+})
+```
+
+The faux provider emits spec-compliant `UIMessageChunk` streams, checks
+`AbortSignal` before and between chunks, records request snapshots in
+`provider.getState().requests`, and optionally simulates prefix-cache hits per
+`sessionId`.
 
 Run package checks from the repository root:
 

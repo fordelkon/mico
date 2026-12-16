@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import {
-  createChatProvider,
   type ChatProviderConfiguration,
-  type ChatProviderStreamInput
+  type ChatProviderStreamInput,
+  createChatProvider
 } from '../../index'
 import {
   collect,
@@ -215,7 +215,7 @@ describe('OpenAI Responses provider', () => {
     }
   )
 
-  it('user gets reasoning and text replayed when sent, then both become input_text', async () => {
+  it('user gets assistant text as output_text without leaking plain reasoning when replaying, then user text stays input_text', async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
       .mockResolvedValue(sseResponse('event: response.completed\ndata: {}\n\n'))
@@ -242,10 +242,7 @@ describe('OpenAI Responses provider', () => {
       input: [
         {
           role: 'assistant',
-          content: [
-            { type: 'input_text', text: 'Inspect.' },
-            { type: 'input_text', text: 'Done.' }
-          ]
+          content: [{ type: 'output_text', text: 'Done.' }]
         },
         { role: 'user', content: [{ type: 'input_text', text: 'Continue.' }] }
       ]
@@ -340,7 +337,7 @@ describe('OpenAI Responses provider', () => {
       input: [
         {
           role: 'assistant',
-          content: [{ type: 'input_text', text: 'I will read it.' }]
+          content: [{ type: 'output_text', text: 'I will read it.' }]
         },
         {
           type: 'function_call',
@@ -547,5 +544,224 @@ describe('OpenAI Responses provider', () => {
     const provider = createChatProvider(providerConfig(), streamDependencies(fetchMock))
 
     await expect(collect(await provider.stream(streamInput()))).rejects.toThrow('at delta')
+  })
+
+  it('user sees tool-calls finish and cached token split when function calls complete, then usage separates cache', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        sseResponse(
+          'event: response.output_item.done\ndata: {"output_index":0,"item":{"type":"function_call","call_id":"call_1","name":"read","arguments":"{\\"path\\":\\"a.ts\\"}"}}\n\nevent: response.completed\ndata: {"response":{"id":"resp_tc","usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":40},"output_tokens":20,"output_tokens_details":{"reasoning_tokens":5},"total_tokens":120}}}\n\n'
+        )
+      )
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetchMock))
+
+    const parts = await collectProtocol(
+      await provider.stream(streamInput('Read a.ts', { tools: [readTool] }))
+    )
+
+    expect(parts.at(-1)).toEqual({
+      type: 'provider-finish',
+      reason: 'tool-calls',
+      continuation: { provider: 'openai-responses', responseId: 'resp_tc' },
+      usage: {
+        inputTokens: 60,
+        cachedInputTokens: 40,
+        outputTokens: 20,
+        reasoningTokens: 5,
+        totalTokens: 120
+      }
+    })
+  })
+
+  it('user gets prompt cache key, retention, maxTokens, and temperature when configured, then gateway rejection drops cache fields', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('', { status: 400 }))
+      .mockImplementation(async () => sseResponse('event: response.completed\ndata: {}\n\n'))
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetchMock))
+    const longSession = 's'.repeat(80)
+
+    await collect(
+      await provider.stream(
+        streamInput('Hello', {
+          sessionId: longSession,
+          cacheRetention: 'long',
+          maxTokens: 1024,
+          temperature: 0.4
+        })
+      )
+    )
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(await fetchCallRequestBody(fetchMock, 0)).toMatchObject({
+      max_output_tokens: 1024,
+      temperature: 0.4,
+      prompt_cache_key: 's'.repeat(64),
+      prompt_cache_retention: '24h'
+    })
+    const retriedBody = await fetchCallRequestBody(fetchMock, 1)
+    expect(retriedBody).toMatchObject({
+      max_output_tokens: 1024,
+      temperature: 0.4
+    })
+    expect(retriedBody).not.toHaveProperty('prompt_cache_key')
+    expect(retriedBody).not.toHaveProperty('prompt_cache_retention')
+  })
+
+  it('user omits prompt cache key when cacheRetention is none, then request stays uncached', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(sseResponse('event: response.completed\ndata: {}\n\n'))
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetchMock))
+
+    await collect(
+      await provider.stream(
+        streamInput('Hello', {
+          sessionId: 'session-1',
+          cacheRetention: 'none'
+        })
+      )
+    )
+
+    const body = await fetchCallRequestBody(fetchMock)
+    expect(body).not.toHaveProperty('prompt_cache_key')
+    expect(body).not.toHaveProperty('prompt_cache_retention')
+  })
+
+  it('user gets encrypted reasoning streamed and replayed statelessly when thinking is enabled, then disabled thinking omits it', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        sseResponse(
+          'event: response.reasoning_summary_text.delta\ndata: {"delta":"Check file."}\n\nevent: response.output_item.done\ndata: {"output_index":0,"item":{"type":"reasoning","id":"rs_1","encrypted_content":"enc_abc","summary":[{"type":"summary_text","text":"Check file."}]}}\n\nevent: response.output_text.delta\ndata: {"delta":"Ready."}\n\nevent: response.completed\ndata: {}\n\n'
+        )
+      )
+      .mockResolvedValueOnce(
+        sseResponse(
+          'event: response.output_item.done\ndata: {"output_index":0,"item":{"type":"reasoning","id":"rs_2","encrypted_content":"enc_only"}}\n\nevent: response.completed\ndata: {}\n\n'
+        )
+      )
+    const provider = createChatProvider(
+      providerConfig(),
+      streamDependencies(fetchMock, () => 'part-1')
+    )
+    const encryptedHistory = [
+      {
+        role: 'assistant' as const,
+        parts: [
+          {
+            type: 'reasoning' as const,
+            text: 'Check file.',
+            providerMetadata: {
+              openai: {
+                itemId: 'rs_1',
+                reasoningEncryptedContent: 'enc_abc',
+                summary: [{ type: 'summary_text', text: 'Check file.' }]
+              }
+            }
+          },
+          { type: 'text' as const, text: 'Ready.' }
+        ]
+      },
+      { role: 'user' as const, parts: [{ type: 'text' as const, text: 'Next.' }] }
+    ]
+
+    const firstChunks = await collect(
+      await provider.stream(
+        streamInput('Next.', { thinkingEffort: 'high', messages: encryptedHistory })
+      )
+    )
+    const secondChunks = await collect(
+      await provider.stream(
+        streamInput('Next.', { thinkingEffort: 'none', messages: encryptedHistory })
+      )
+    )
+
+    expect(await fetchCallRequestBody(fetchMock, 0)).toMatchObject({
+      input: [
+        {
+          type: 'reasoning',
+          id: 'rs_1',
+          encrypted_content: 'enc_abc',
+          summary: [{ type: 'summary_text', text: 'Check file.' }]
+        },
+        { role: 'assistant', content: [{ type: 'output_text', text: 'Ready.' }] },
+        { role: 'user', content: [{ type: 'input_text', text: 'Next.' }] }
+      ]
+    })
+    expect(await fetchCallRequestBody(fetchMock, 1)).toMatchObject({
+      input: [
+        { role: 'assistant', content: [{ type: 'output_text', text: 'Ready.' }] },
+        { role: 'user', content: [{ type: 'input_text', text: 'Next.' }] }
+      ]
+    })
+    expect(firstChunks).toContainEqual({
+      type: 'reasoning-end',
+      id: 'part-1',
+      providerMetadata: {
+        openai: {
+          itemId: 'rs_1',
+          reasoningEncryptedContent: 'enc_abc',
+          summary: [{ type: 'summary_text', text: 'Check file.' }]
+        }
+      }
+    })
+    expect(secondChunks).toEqual([
+      {
+        type: 'reasoning-start',
+        id: 'part-1',
+        providerMetadata: { openai: { itemId: 'rs_2', reasoningEncryptedContent: 'enc_only' } }
+      },
+      {
+        type: 'reasoning-end',
+        id: 'part-1',
+        providerMetadata: { openai: { itemId: 'rs_2', reasoningEncryptedContent: 'enc_only' } }
+      }
+    ])
+  })
+
+  it('user loses stale previous_response_id when switching models and closes orphan tool calls, then request stays valid', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(sseResponse('event: response.completed\ndata: {}\n\n'))
+    const provider = createChatProvider(
+      providerConfig({ modelId: 'gpt-5.2' }),
+      streamDependencies(fetchMock)
+    )
+
+    await collect(
+      await provider.stream(
+        streamInput('Retry', {
+          messages: [
+            {
+              role: 'assistant',
+              provider: 'openai-responses',
+              modelId: 'gpt-4.1',
+              replay: { provider: 'openai-responses', responseId: 'resp_old_model' },
+              parts: [
+                {
+                  type: 'tool-call',
+                  toolCallId: 'call_orphan',
+                  toolName: 'read',
+                  argumentsJson: '{}'
+                }
+              ]
+            },
+            { role: 'user', parts: [{ type: 'text', text: 'Retry' }] }
+          ]
+        })
+      )
+    )
+
+    const body = await fetchCallRequestBody(fetchMock)
+    expect(body).not.toHaveProperty('previous_response_id')
+    expect(body).toMatchObject({
+      input: [
+        { type: 'function_call', call_id: 'call_orphan', name: 'read', arguments: '{}' },
+        { type: 'function_call_output', call_id: 'call_orphan', output: 'No result provided.' },
+        { role: 'user', content: [{ type: 'input_text', text: 'Retry' }] }
+      ]
+    })
   })
 })

@@ -1,20 +1,18 @@
 ﻿import { describe, expect, it } from 'vitest'
 
-import { createRequestNegotiator } from '../request-negotiator'
+import {
+  createRequestNegotiator,
+  type OptionalRequestFeature,
+  type RequestVariant
+} from '../request-negotiator'
 
-type RecordedVariant = {
-  includeThinking: boolean
-  useFallbackThinking: boolean
-  useFallbackAuth: boolean
-}
-
-function statusResponse(status: number): Response {
-  return new Response(null, { status })
+function statusResponse(status: number, body?: string): Response {
+  return new Response(body ?? null, { status })
 }
 
 function createRecorder(responses: Response[]) {
-  const variants: RecordedVariant[] = []
-  const attempt = async (variant: RecordedVariant) => {
+  const variants: RequestVariant[] = []
+  const attempt = async (variant: RequestVariant) => {
     variants.push({ ...variant })
     return responses[Math.min(variants.length, responses.length) - 1]
   }
@@ -108,5 +106,84 @@ describe('request negotiator', () => {
 
     expect(response.status).toBe(500)
     expect(variants).toHaveLength(1)
+  })
+
+  it('user gets optional feature stripped when a gateway returns 422, then rejection is remembered', async () => {
+    const { variants, attempt } = createRecorder([statusResponse(422), statusResponse(200)])
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: false
+    })
+    const features: OptionalRequestFeature[] = ['cacheControl']
+
+    const first = await negotiate({ thinkingEffort: null, features, attempt })
+    const second = await negotiate({ thinkingEffort: null, features, attempt })
+
+    expect(first.status).toBe(200)
+    expect(second.status).toBe(200)
+    expect(variants).toHaveLength(3)
+    expect(variants[0]?.disabledFeatures?.has('cacheControl')).toBe(false)
+    expect(variants[1]?.disabledFeatures?.has('cacheControl')).toBe(true)
+    expect(variants[2]?.disabledFeatures?.has('cacheControl')).toBe(true)
+  })
+
+  it('user sees context overflow preserved when optional features are active, then no fallback occurs', async () => {
+    const { variants, attempt } = createRecorder([
+      statusResponse(400, JSON.stringify({ error: { code: 'context_length_exceeded' } }))
+    ])
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: false
+    })
+
+    const response = await negotiate({
+      thinkingEffort: 'high',
+      features: ['cacheControl'],
+      attempt
+    })
+
+    expect(response.status).toBe(400)
+    expect(variants).toHaveLength(1)
+  })
+
+  it('user gets thinking dropped after budget fallback also fails when endpoint rejects both, then third attempt succeeds', async () => {
+    const { variants, attempt } = createRecorder([
+      statusResponse(400),
+      statusResponse(400),
+      statusResponse(200)
+    ])
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: true
+    })
+
+    const response = await negotiate({ thinkingEffort: 'max', attempt })
+
+    expect(response.status).toBe(200)
+    expect(variants).toEqual([
+      { includeThinking: true, useFallbackThinking: false, useFallbackAuth: false },
+      { includeThinking: true, useFallbackThinking: true, useFallbackAuth: false },
+      { includeThinking: false, useFallbackThinking: true, useFallbackAuth: false }
+    ])
+  })
+
+  it('user gets optional feature stripped before thinking fallback when both are sent, then thinking survives', async () => {
+    const { variants, attempt } = createRecorder([statusResponse(400), statusResponse(200)])
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: true
+    })
+
+    const response = await negotiate({
+      thinkingEffort: 'high',
+      features: ['cacheControl'],
+      attempt
+    })
+
+    expect(response.status).toBe(200)
+    expect(variants).toHaveLength(2)
+    expect(variants[1]?.includeThinking).toBe(true)
+    expect(variants[1]?.useFallbackThinking).toBe(false)
+    expect(variants[1]?.disabledFeatures?.has('cacheControl')).toBe(true)
   })
 })

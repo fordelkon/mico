@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import {
-  createChatProvider,
   type ChatProviderConfiguration,
-  type ChatProviderStreamInput
+  type ChatProviderStreamInput,
+  createChatProvider
 } from '../../index'
 import {
   collect,
@@ -216,5 +216,119 @@ describe('Ollama provider', () => {
     await collect(await provider.stream(streamInput('Hi', { thinkingEffort: 'auto' })))
 
     expect(await fetchCallRequestBody(fetch)).toMatchObject({ think: true })
+  })
+
+  it('user gets configured custom headers forwarded when calling show and chat, then both endpoints receive them', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ capabilities: ['completion'] })))
+      .mockResolvedValueOnce(new Response('{"done":true}\n'))
+    const provider = createChatProvider(
+      providerConfig({
+        headers: {
+          authorization: 'Bearer ollama-token',
+          'x-custom-proxy': 'enabled'
+        }
+      }),
+      streamDependencies(fetch)
+    )
+
+    await provider.getModelCapabilities()
+    await collect(await provider.stream(streamInput('Hello')))
+
+    const showHeaders = new Headers(fetch.mock.calls[0]?.[1]?.headers)
+    const chatHeaders = new Headers(fetch.mock.calls[1]?.[1]?.headers)
+    expect(showHeaders.get('authorization')).toBe('Bearer ollama-token')
+    expect(showHeaders.get('x-custom-proxy')).toBe('enabled')
+    expect(showHeaders.get('content-type')).toBe('application/json')
+    expect(chatHeaders.get('authorization')).toBe('Bearer ollama-token')
+    expect(chatHeaders.get('x-custom-proxy')).toBe('enabled')
+    expect(chatHeaders.get('content-type')).toBe('application/json')
+  })
+
+  it('user sees input, output, and total usage on finish when Ollama completes with eval counts, then finish carries usage', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(
+        new Response(
+          '{"message":{"content":"OK"},"done":false}\n{"done":true,"done_reason":"stop","prompt_eval_count":120,"eval_count":35}\n'
+        )
+      )
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+
+    const parts = await collectProtocol(await provider.stream(streamInput('Hi')))
+
+    expect(parts.at(-1)).toEqual({
+      type: 'provider-finish',
+      reason: 'stop',
+      usage: {
+        inputTokens: 120,
+        outputTokens: 35,
+        totalTokens: 155
+      }
+    })
+  })
+
+  it('user gets maxTokens and temperature mapped to Ollama options when provided, then num_predict and temperature are sent', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(new Response('{"done":true}\n'))
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+
+    await collect(await provider.stream(streamInput('Hi', { maxTokens: 512, temperature: 0.25 })))
+
+    expect(await fetchCallRequestBody(fetch)).toMatchObject({
+      options: {
+        num_predict: 512,
+        temperature: 0.25
+      }
+    })
+  })
+
+  it('user gets foreign reasoning stripped, orphan calls closed, and malformed tool JSON guarded when replaying, then request succeeds', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(new Response('{"done":true}\n'))
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+
+    await collect(
+      await provider.stream(
+        streamInput('Next', {
+          messages: [
+            {
+              role: 'assistant',
+              provider: 'anthropic-compatible',
+              modelId: 'claude',
+              parts: [
+                { type: 'reasoning', text: 'Foreign thought.' },
+                {
+                  type: 'tool-call',
+                  toolCallId: 'call_bad',
+                  toolName: 'read',
+                  argumentsJson: '{broken'
+                }
+              ]
+            },
+            { role: 'user', parts: [{ type: 'text', text: 'Next' }] }
+          ]
+        })
+      )
+    )
+
+    const body = await fetchCallRequestBody(fetch)
+    expect(body).toMatchObject({
+      messages: [
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            { id: 'call_bad', type: 'function', function: { name: 'read', arguments: {} } }
+          ]
+        },
+        { role: 'tool', tool_name: 'read', content: 'No result provided.' },
+        { role: 'user', content: 'Next' }
+      ]
+    })
+    expect(JSON.stringify(body)).not.toContain('Foreign thought.')
   })
 })
