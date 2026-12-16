@@ -859,7 +859,7 @@ describe('ChatMain', () => {
     expect(refresh).toHaveBeenCalledOnce()
   })
 
-  it('user views queued follow-ups when messages are waiting, then the slip shows a badge counter, dashed separator, and keyboard hints', () => {
+  it('user views queued follow-ups when messages are waiting, then the slip shows a badge counter, hairline separator, and keyboard hints', () => {
     const session = createSessionSlice()
     const { container } = render(
       <ProviderLibraryProvider>
@@ -894,7 +894,9 @@ describe('ChatMain', () => {
     expect(queue.querySelector('[data-slot="paper"][data-stock="slip"]')).not.toBeNull()
     const counter = queue.querySelector('[data-slot="badge"][data-variant="secondary"]')
     expect(counter).toHaveTextContent('2')
-    expect(queue.querySelectorAll('[data-slot="separator"][data-variant="dashed"]')).toHaveLength(1)
+    expect(queue.querySelectorAll('[data-slot="separator"][data-variant="hairline"]')).toHaveLength(
+      1
+    )
     expect(queue.querySelectorAll('kbd[data-slot="kbd"]').length).toBeGreaterThanOrEqual(3)
   })
 })

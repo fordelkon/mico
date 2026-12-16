@@ -76,15 +76,14 @@ function ProjectSelector({
       className={
         projectLabel
           ? isPill
-            ? 'h-7 max-w-full gap-1.5 rounded-full bg-surface-primary px-2.5 text-xs font-normal text-text-secondary data-[ink-ready]:bg-transparent'
-            : 'h-8 max-w-full gap-1.5 px-2 text-xs font-normal text-text-secondary'
+            ? 'h-7 max-w-full gap-1.5 rounded-full border border-border-subtle bg-surface-primary/85 px-2.5 text-xs font-normal text-text-secondary transition-colors duration-150 hover:border-border-default hover:bg-surface-primary hover:text-text-primary'
+            : 'h-7 max-w-full gap-1.5 rounded-lg px-2 text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-muted/70 hover:text-text-primary'
           : isPill
-            ? 'size-7 rounded-full'
-            : 'size-8'
+            ? 'size-7 rounded-full border border-border-subtle bg-surface-primary/85 text-text-secondary transition-colors duration-150 hover:border-border-default hover:bg-surface-primary hover:text-text-primary'
+            : 'size-7 rounded-lg text-text-secondary transition-colors duration-150 hover:bg-muted/70 hover:text-text-primary'
       }
       disabled={disabled}
-      ink={isPill}
-      seed={isPill ? 'project-selector-pill' : undefined}
+      ink={false}
       onKeyDown={(event) => {
         if (
           (event.key === 'Enter' || event.key === ' ') &&

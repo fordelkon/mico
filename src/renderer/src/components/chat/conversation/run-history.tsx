@@ -26,9 +26,9 @@ function RunRow({ run }: { run: RunDiagnostics }): React.JSX.Element {
   return (
     <li>
       <Paper
-        className="space-y-2 rounded-lg p-2.5 text-text-secondary"
+        className="space-y-2 rounded-lg border border-border-subtle/70 bg-surface-secondary/45 p-2.5 text-text-secondary before:hidden"
         ink={false}
-        shadow="hair"
+        shadow="none"
         stock="slip"
       >
         <div className="flex flex-wrap items-center gap-1.5 text-foreground">
@@ -180,7 +180,7 @@ function RunHistory({ sessionId }: { sessionId: string }): React.JSX.Element {
       <PopoverTrigger asChild>
         <Button
           aria-label="Run history"
-          className="h-8 gap-1.5 px-2 text-xs font-normal text-text-secondary"
+          className="h-7 gap-1.5 rounded-lg px-2 text-xs font-normal text-text-secondary transition-colors duration-150 hover:bg-muted/70 hover:text-text-primary"
           ink={false}
           size="sm"
           variant="ghost"
@@ -223,7 +223,7 @@ function RunHistory({ sessionId }: { sessionId: string }): React.JSX.Element {
           report && (
             <>
               <Paper
-                className="space-y-1.5 rounded-lg px-3 py-2.5"
+                className="space-y-1.5 rounded-lg border border-border-subtle/70 bg-surface-secondary/45 px-3 py-2.5 before:hidden"
                 ink={false}
                 shadow="none"
                 stock="pad"
@@ -272,7 +272,7 @@ function RunHistory({ sessionId }: { sessionId: string }): React.JSX.Element {
                   ))}
                 </ol>
               </div>
-              <Separator variant="dashed" />
+              <Separator className="bg-border-subtle/70" ink={false} variant="hairline" />
               <p className="text-[11px] text-text-secondary">
                 Showing {report.recent.length} of {report.runs} attempts. Usage covers parent model
                 steps only. Refresh for new events.

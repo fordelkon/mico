@@ -99,8 +99,9 @@ function ProviderTestListbox({
           {filteredModels.map((model) => (
             <Button
               {...getItemProps(model.id)}
-              className="relative z-10 h-auto min-h-8 w-full justify-start rounded-sm px-2 py-1.5 text-left text-sm hover:bg-transparent focus-visible:border-transparent focus-visible:bg-transparent focus-visible:ring-0"
+              className="relative z-10 h-auto min-h-8 w-full justify-start rounded-md px-2 py-1.5 text-left text-sm hover:bg-transparent focus-visible:border-transparent focus-visible:bg-transparent focus-visible:ring-0"
               disabled={isTesting}
+              ink={false}
               key={model.id}
               onClick={() => {
                 onTestModel(model.modelId)
@@ -143,8 +144,9 @@ function ProviderTestMenu({
       trigger={
         <Button
           aria-label={`Test ${providerLabel} model`}
-          className="h-8 w-12 gap-1 px-1.5"
+          className="h-8 w-12 gap-1 rounded-lg border-border-subtle bg-surface-primary px-1.5 hover:bg-surface-secondary/70"
           disabled={!hasModels}
+          ink={false}
           type="button"
           variant="outline"
         >

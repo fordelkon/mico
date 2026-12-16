@@ -47,8 +47,8 @@ function ComposerPermissionSelector({
                 data-permission-mode={mode}
                 className={
                   isAcceptEdits
-                    ? 'relative size-7 shrink-0 bg-warning-surface text-warning hover:bg-warning-surface/85 hover:text-warning'
-                    : 'relative size-7 shrink-0 text-text-secondary'
+                    ? 'relative size-7 shrink-0 rounded-lg border-0 bg-warning-surface text-warning transition-colors duration-150 hover:bg-warning-surface/85 hover:text-warning'
+                    : 'relative size-7 shrink-0 rounded-lg border-0 bg-transparent text-text-secondary transition-colors duration-150 hover:bg-muted/75 hover:text-text-primary'
                 }
                 disabled={disabled}
                 ink={false}

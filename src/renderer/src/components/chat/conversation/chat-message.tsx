@@ -383,7 +383,7 @@ function ChatMessageComponent({
                   />
                 ) : (
                   <Bubble align="start" ink={false} variant="ghost" className="w-full">
-                    <BubbleContent className="chat-assistant-prose w-full px-0 py-0 font-serif text-base leading-7">
+                    <BubbleContent className="chat-assistant-prose w-full px-0 py-0 font-serif text-[15.5px] leading-[1.75] text-text-primary">
                       <div data-testid="answer-content">
                         {/* Only the tail block still streams; settled interim
                             text must not carry the live caret. */}
@@ -404,12 +404,12 @@ function ChatMessageComponent({
         {isUser && (text || !documents.length) ? (
           <Bubble
             align="end"
-            ink
+            ink={true}
             seed={message.id}
             variant="muted"
             className="[--ll-paper-shade:var(--chat-user)] *:data-[slot=bubble-content]:bg-chat-user *:data-[slot=bubble-content]:text-chat-user-foreground *:data-[slot=bubble-content]:data-[ink-ready]:bg-transparent"
           >
-            <BubbleContent className="rounded-[var(--radius-message)] px-4 py-2.5">
+            <BubbleContent className="rounded-(--radius-message) border-0 px-4 py-2.5 text-[15px] leading-[1.6]">
               <div data-testid="answer-content">
                 <Markdown isStreaming={isStreaming} text={text} />
               </div>
@@ -423,9 +423,10 @@ function ChatMessageComponent({
         ) : null}
         {canCopy && (
           <MessageFooter
-            className={`min-h-6 text-text-secondary motion-safe:transition-opacity ${showActions ? '' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100'}`}
+            className={`min-h-6 text-text-tertiary motion-safe:transition-opacity ${showActions ? '' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100'}`}
           >
             <IconTooltipButton
+              className="rounded-lg text-text-tertiary hover:text-text-primary"
               icon={
                 <IconSwap
                   from={<CopyIcon aria-hidden="true" />}

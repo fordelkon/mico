@@ -1,4 +1,4 @@
-import { RadioCardItem, RadioGroup } from '@mico/ui'
+import { RadioCardItem, RadioGroup, Separator } from '@mico/ui'
 import {
   type Appearance,
   getCodeThemes,
@@ -158,6 +158,7 @@ function ThemePreferenceSection(): React.JSX.Element {
       description="Choose how Mico matches your preferred appearance."
       headingId="theme-heading"
       icon={<Palette />}
+      surface="plain"
       title="Theme"
     >
       <RadioGroup
@@ -181,7 +182,8 @@ function ThemePreferenceSection(): React.JSX.Element {
       >
         {appearanceOptions.map(({ icon: Icon, label, value }) => (
           <RadioCardItem
-            className="appearance-settings__theme-card"
+            className="appearance-settings__theme-card rounded-xl data-[ink-ready]:data-[state=unchecked]:hover:border-transparent data-[ink-ready]:data-[state=unchecked]:hover:bg-transparent"
+            ink={true}
             key={value}
             onFocus={() => {
               if (!keyboardNavPendingRef.current) return
@@ -190,8 +192,8 @@ function ThemePreferenceSection(): React.JSX.Element {
                 void setPreference(value)
               }
             }}
+            radius={12}
             tabIndex={preference === value ? 0 : -1}
-            tone="slip"
             value={value}
           >
             <AppearanceModePreview mode={value} />
@@ -243,7 +245,9 @@ function AppearanceSection({ appearance }: { appearance: Appearance }): React.JS
     <SettingsSectionCard
       action={
         <div className="appearance-settings__code-theme">
-          <span id={codeThemeLabelId}>Code theme</span>
+          <span className="text-xs font-medium text-text-tertiary" id={codeThemeLabelId}>
+            Code theme
+          </span>
           <CodeThemeMenu
             appearance={appearance}
             codeThemes={getCodeThemes(appearance)}
@@ -257,6 +261,7 @@ function AppearanceSection({ appearance }: { appearance: Appearance }): React.JS
       description={`Select a color scheme for ${appearance} mode.`}
       headingId={`${appearance}-theme-heading`}
       icon={appearance === 'light' ? <Sun /> : <Moon />}
+      surface="plain"
       title={modeLabels[appearance]}
     >
       <RadioGroup
@@ -280,7 +285,8 @@ function AppearanceSection({ appearance }: { appearance: Appearance }): React.JS
       >
         {presets.map((preset) => (
           <RadioCardItem
-            className="appearance-settings__preset-card"
+            className="appearance-settings__preset-card rounded-xl data-[ink-ready]:data-[state=unchecked]:hover:border-transparent data-[ink-ready]:data-[state=unchecked]:hover:bg-transparent"
+            ink={true}
             key={preset.id}
             onFocus={() => {
               if (!keyboardNavPendingRef.current) return
@@ -289,12 +295,12 @@ function AppearanceSection({ appearance }: { appearance: Appearance }): React.JS
                 selectPreset(preset.id)
               }
             }}
+            radius={12}
             tabIndex={preset.id === selectedPreset ? 0 : -1}
-            tone="slip"
             value={preset.id}
           >
             <PresetSheetPreview appearance={appearance} preset={preset} />
-            <span className="truncate text-sm font-medium text-card-foreground">
+            <span className="truncate text-[13px] font-medium text-text-primary">
               {preset.label}
             </span>
           </RadioCardItem>
@@ -310,12 +316,14 @@ function AppearanceSettings(): React.JSX.Element {
 
   return (
     <SettingsPageShell
-      description="Choose your lighting mode, paper palette, and code syntax theme."
+      contentClassName="gap-8"
+      description="Choose your lighting mode, palette, and code syntax theme."
       icon={<Palette />}
       title="Appearance"
     >
       {error ? <SettingsAlert variant="destructive">{error}</SettingsAlert> : null}
       <ThemePreferenceSection />
+      <Separator className="opacity-45" variant="pencil" />
       <AppearanceSection appearance={selectedAppearance} />
     </SettingsPageShell>
   )

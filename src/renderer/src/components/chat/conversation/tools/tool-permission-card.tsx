@@ -1,5 +1,5 @@
 import { type ToolPermissionData, ToolTraceInputSchema } from '@mico/coding-agent/contracts'
-import { Alert, Button, Paper, Stamp } from '@mico/ui'
+import { Alert, Badge, Button, Paper } from '@mico/ui'
 import type { ChatAPI } from '@shared/ipc/schemas/chat'
 import { CircleAlertIcon, FolderIcon, PlugIcon, ShieldAlertIcon, TerminalIcon } from 'lucide-react'
 import * as React from 'react'
@@ -79,17 +79,19 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
   return (
     <Paper
       aria-label={`Approval for ${permission.toolName}`}
-      className="space-y-3 rounded-lg p-3.5 text-foreground"
+      className="space-y-3 rounded-[14px] p-4 text-foreground [--ll-paper:var(--surface-primary)]"
+      ink={true}
+      radius={14}
       role="group"
       seed={permission.approvalId}
       shadow="slip"
-      stock="slip"
+      stock="paper"
     >
-      <div className="flex flex-wrap items-start justify-between gap-2.5 border-b border-dashed border-border-subtle pb-2.5">
-        <div className="flex min-w-0 flex-1 items-start gap-2">
+      <div className="flex flex-wrap items-start justify-between gap-2.5 border-b border-border-subtle/70 pb-3">
+        <div className="flex min-w-0 flex-1 items-start gap-2.5">
           <span
             aria-hidden="true"
-            className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-md border border-danger-border/35 bg-danger-surface text-destructive"
+            className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-lg bg-danger-surface text-destructive"
           >
             <HeaderIcon className="size-3.5" />
           </span>
@@ -97,17 +99,12 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
             <p className="text-sm font-medium leading-snug text-foreground" role="status">
               {pendingHeading}
             </p>
-            <p className="text-xs text-muted-foreground">{permission.reason}</p>
+            <p className="text-xs text-text-secondary">{permission.reason}</p>
           </div>
         </div>
-        <Stamp
-          aria-hidden="true"
-          contour="rect"
-          seed={permission.approvalId}
-          size="sm"
-          text={permission.mcp ? 'MCP CALL' : 'APPROVAL REQUIRED'}
-          tone="red"
-        />
+        <Badge className="shrink-0 font-medium" ink={false} size="sm" variant="destructive">
+          {permission.mcp ? 'MCP Call' : 'Approval required'}
+        </Badge>
       </div>
 
       <div
@@ -117,16 +114,16 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         tabIndex={0}
       >
         {permission.mcp ? (
-          <div className="space-y-1 rounded-md border border-border-subtle bg-surface-secondary/70 px-2.5 py-1.5 wrap-anywhere text-xs">
+          <div className="space-y-0.5 px-0.5 wrap-anywhere text-xs">
             <p className="text-text-secondary">
               Server <bdi className="font-medium text-foreground">{permission.mcp.serverName}</bdi>
             </p>
-            <p className="font-mono text-text-secondary" dir="ltr">
+            <p className="font-mono text-text-tertiary" dir="ltr">
               {permission.mcp.target}
             </p>
           </div>
         ) : (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border-subtle bg-surface-secondary/70 px-2.5 py-1.5 font-mono text-xs text-text-secondary">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-0.5 font-mono text-xs text-text-secondary">
             <FolderIcon aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
             <p className="break-all">{permission.cwd}</p>
           </div>
@@ -137,14 +134,14 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         {input?.command !== undefined ? (
           <pre
             aria-label="Command"
-            className="whitespace-pre-wrap break-all rounded-md border border-border-subtle bg-surface-secondary/80 p-2.5 font-mono text-xs text-foreground"
+            className="whitespace-pre-wrap break-all rounded-lg bg-surface-secondary/65 p-2.5 font-mono text-xs text-foreground"
           >
             {input.command}
           </pre>
         ) : editPreviews ? (
           <div
             aria-label="Proposed edit"
-            className="overflow-x-auto rounded-md border border-border-subtle bg-surface-secondary/60"
+            className="overflow-x-auto rounded-lg bg-surface-secondary/55"
           >
             {editPreviews.map((edit, index) => (
               <DiffPreview
@@ -160,14 +157,14 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         ) : input?.content !== undefined ? (
           <pre
             aria-label="Proposed file content"
-            className="whitespace-pre-wrap break-all rounded-md border border-border-subtle bg-surface-secondary/80 p-2.5 font-mono text-xs text-foreground"
+            className="whitespace-pre-wrap break-all rounded-lg bg-surface-secondary/65 p-2.5 font-mono text-xs text-foreground"
           >
             {input.content || '(Empty file)'}
           </pre>
         ) : (
           <pre
             aria-label="Tool arguments"
-            className="whitespace-pre-wrap break-all rounded-md border border-border-subtle bg-surface-secondary/80 p-2.5 font-mono text-xs text-foreground"
+            className="whitespace-pre-wrap break-all rounded-lg bg-surface-secondary/65 p-2.5 font-mono text-xs text-foreground"
           >
             {JSON.stringify(
               permission.mcp ? permission.input.arguments : permission.input,
@@ -178,17 +175,26 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         )}
       </div>
 
-      <div className="flex items-center justify-between gap-2 border-t border-dashed border-border-subtle pt-2.5">
+      <div className="flex items-center justify-between gap-2 border-t border-border-subtle/70 pt-3">
         <Button
+          className="rounded-lg text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-muted/75 hover:text-text-primary active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
           disabled={submitting}
+          ink={false}
           onClick={() => void respond('deny')}
           size="sm"
           type="button"
-          variant="outline"
+          variant="ghost"
         >
           Deny
         </Button>
-        <Button disabled={submitting} onClick={() => void respond('allow')} size="sm" type="button">
+        <Button
+          className="rounded-lg bg-foreground text-background shadow-xs transition-[background-color,color,transform] duration-150 ease-out hover:bg-foreground/90 active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+          disabled={submitting}
+          ink={false}
+          onClick={() => void respond('allow')}
+          size="sm"
+          type="button"
+        >
           Allow once
         </Button>
       </div>

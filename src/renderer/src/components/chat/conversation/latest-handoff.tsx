@@ -45,7 +45,7 @@ function LatestHandoff({
       <PopoverTrigger asChild>
         <Button
           aria-label="Latest handoff"
-          className="ml-auto h-8 shrink-0 gap-1.5 px-2 text-xs font-normal text-text-secondary"
+          className="h-7 shrink-0 gap-1.5 rounded-lg px-2 text-xs font-normal text-text-secondary transition-colors duration-150 hover:bg-muted/70 hover:text-text-primary"
           ink={false}
           size="sm"
           type="button"
@@ -90,26 +90,32 @@ function LatestHandoff({
             </Badge>
           )}
         </div>
-        <Separator variant="dashed" />
+        <Separator className="bg-border-subtle/70" ink={false} variant="hairline" />
         <div
           aria-label="Saved progress"
           className="min-h-0 overflow-y-auto overscroll-contain pr-1 focus-visible:outline-2 focus-visible:outline-ring"
           role="region"
           tabIndex={0}
         >
-          <Paper className="rounded-lg p-3" ink={false} shadow="none" stock="card">
+          <Paper
+            className="rounded-lg border border-border-subtle/70 bg-surface-secondary/45 p-3 before:hidden"
+            ink={false}
+            shadow="none"
+            stock="card"
+          >
             <TaskProgressDetails progress={progress} />
           </Paper>
         </div>
         {progress.next.length > 0 && (
           <>
-            <Separator variant="dashed" />
+            <Separator className="bg-border-subtle/70" ink={false} variant="hairline" />
             <div className="flex items-center justify-between gap-3">
               <span className="text-xs text-text-secondary" role="status">
                 {feedback}
               </span>
               <Button
-                className="shrink-0 text-xs"
+                className="shrink-0 rounded-lg text-xs"
+                ink={false}
                 size="sm"
                 type="button"
                 variant="outline"

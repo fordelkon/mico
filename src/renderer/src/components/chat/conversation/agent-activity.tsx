@@ -147,7 +147,7 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
         <Button
           aria-controls={timelineId}
           aria-expanded={keepDetailsOpen}
-          className="h-auto max-w-full justify-start gap-2 rounded-md border border-dashed border-border-subtle bg-surface-secondary/60 px-2.5 py-1.5 text-xs font-medium text-text-secondary hover:border-border-default hover:bg-surface-secondary"
+          className="h-auto max-w-full justify-start gap-2 rounded-lg border border-border-subtle/80 bg-surface-secondary/50 px-2.5 py-1.5 text-xs font-medium text-text-secondary transition-colors duration-150 hover:border-border-default hover:bg-surface-secondary hover:text-text-primary"
           ink={false}
           onClick={() => setKeepDetailsOpen(!keepDetailsOpen)}
           size="sm"

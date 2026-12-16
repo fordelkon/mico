@@ -28,8 +28,9 @@ type ActionButtonWithTooltipProps = {
   wrapperClassName?: string
   buttonClassName?: string
   variant: 'default' | 'outline' | 'secondary'
-  size: 'sm' | 'icon-lg'
-  seed: string
+  size: 'sm' | 'icon-sm' | 'icon' | 'icon-lg'
+  ink?: boolean
+  seed?: string
   type: 'button' | 'submit'
   ariaKeyshortcuts?: string
   onClick?: () => void
@@ -45,6 +46,7 @@ function ActionButtonWithTooltip({
   buttonClassName,
   variant,
   size,
+  ink = false,
   seed,
   type,
   ariaKeyshortcuts,
@@ -60,7 +62,7 @@ function ActionButtonWithTooltip({
       aria-keyshortcuts={ariaKeyshortcuts}
       className={buttonClassName}
       disabled={disabled}
-      ink={true}
+      ink={ink}
       seed={seed}
       size={size}
       type={type}
@@ -148,6 +150,10 @@ function ComposerActionGroup({
             ? 'Type a message or attach a file to send.'
             : undefined
 
+  const primaryToneClass = primaryDisabled
+    ? 'not-data-[ink-ready]:bg-muted not-data-[ink-ready]:text-text-tertiary/60 not-data-[ink-ready]:disabled:opacity-100'
+    : 'text-white not-data-[ink-ready]:bg-brand not-data-[ink-ready]:shadow-xs not-data-[ink-ready]:hover:bg-brand/90'
+
   return (
     <EnsureComposerTooltipProvider>
       {showFollowUps && (
@@ -155,10 +161,9 @@ function ComposerActionGroup({
           {canQueue && (
             <ActionButtonWithTooltip
               type="button"
-              variant="outline"
+              variant="secondary"
               size="sm"
-              seed="composer-queue"
-              buttonClassName="chat-composer-footer__follow-up h-8 gap-1.5 text-xs"
+              buttonClassName="chat-composer-footer__follow-up h-7.5 gap-1.5 rounded-lg border-0 bg-surface-secondary text-xs font-medium text-text-primary transition-[background-color,color,transform] duration-150 ease-out hover:bg-muted active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
               label="Queue message"
               ariaKeyshortcuts="Control+Enter Meta+Enter"
               tooltip={
@@ -181,10 +186,9 @@ function ComposerActionGroup({
           {canSteer && (
             <ActionButtonWithTooltip
               type="button"
-              variant="outline"
+              variant="secondary"
               size="sm"
-              seed="composer-steer"
-              buttonClassName="chat-composer-footer__follow-up h-8 gap-1.5 text-xs"
+              buttonClassName="chat-composer-footer__follow-up h-7.5 gap-1.5 rounded-lg border-0 bg-surface-secondary text-xs font-medium text-text-primary transition-[background-color,color,transform] duration-150 ease-out hover:bg-muted active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
               label="Steer current reply"
               tooltip="Guide the next model step. Running tools and pending approvals continue unchanged."
               disabled={followUpDisabled}
@@ -199,10 +203,12 @@ function ComposerActionGroup({
       )}
       <ActionButtonWithTooltip
         wrapperClassName={showFollowUps ? 'shrink-0' : 'ml-auto shrink-0'}
-        buttonClassName={showFollowUps ? 'size-9 shrink-0' : 'ml-auto size-9 shrink-0'}
+        buttonClassName={`${showFollowUps ? '' : 'ml-auto '}size-8 shrink-0 rounded-full ${primaryToneClass}`}
         disabled={primaryDisabled}
         disabledGuidance={primaryDisabledGuidance}
+        ink={true}
         label={primaryLabel}
+        seed="composer-primary-action"
         tooltip={
           mode === 'stop' ? (
             'Stop response'
@@ -213,19 +219,18 @@ function ComposerActionGroup({
             </span>
           )
         }
-        seed="composer-primary-action"
         type={mode === 'stop' ? 'button' : 'submit'}
-        variant={mode === 'stop' ? 'secondary' : 'default'}
-        size="icon-lg"
+        variant="default"
+        size="icon-sm"
         onClick={mode === 'stop' ? onStop : undefined}
       >
         {isSending && mode !== 'stop' ? (
           <Spinner aria-hidden="true" />
         ) : (
           <IconSwap
-            from={<ArrowUpIcon aria-hidden="true" />}
+            from={<ArrowUpIcon aria-hidden="true" className="size-4 stroke-[2.25]" />}
             state={mode === 'stop' ? 'to' : 'from'}
-            to={<SquareIcon aria-hidden="true" />}
+            to={<SquareIcon aria-hidden="true" className="size-3 fill-current" />}
           />
         )}
       </ActionButtonWithTooltip>

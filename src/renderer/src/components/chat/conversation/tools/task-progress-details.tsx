@@ -99,11 +99,7 @@ function TaskProgressDetails({ progress }: { progress: TaskProgress }): React.JS
       {progress.completed.length > 0 && (
         <>
           {(progress.blockers.length > 0 || progress.next.length > 0) && (
-            <Separator
-              className="h-0 border-t border-dashed border-border-subtle bg-transparent"
-              ink={false}
-              variant="dashed"
-            />
+            <Separator className="bg-border-subtle/70" ink={false} variant="hairline" />
           )}
           <div className="space-y-1.5">
             <p className="flex items-center gap-1.5 font-medium text-foreground">

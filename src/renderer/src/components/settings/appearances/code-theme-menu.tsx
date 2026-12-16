@@ -105,7 +105,8 @@ function CodeThemeListbox({
             <Button
               aria-selected={id === value}
               {...getItemProps(id)}
-              className="relative z-10 h-8 w-full justify-between rounded-sm px-2 text-left text-sm hover:bg-transparent focus-visible:border-transparent focus-visible:bg-transparent focus-visible:ring-0"
+              className="relative z-10 h-8 w-full justify-between rounded-md px-2 text-left text-sm hover:bg-transparent focus-visible:border-transparent focus-visible:bg-transparent focus-visible:ring-0"
+              ink={false}
               key={id}
               onClick={() => {
                 onValueChange(id)
@@ -142,12 +143,13 @@ function CodeThemeMenu({
         <Button
           aria-label={labelledBy ? undefined : `${appearance} code theme`}
           aria-labelledby={labelledBy}
-          className="h-8 min-w-36 justify-between px-2.5 text-sm"
+          className="h-8 min-w-36 justify-between rounded-lg border-border-subtle bg-surface-primary px-2.5 text-sm hover:bg-surface-secondary/70"
+          ink={false}
           type="button"
           variant="outline"
         >
           {getCodeThemeLabel(value)}
-          <ChevronDownIcon aria-hidden="true" className="size-3" />
+          <ChevronDownIcon aria-hidden="true" className="size-3.5 text-text-tertiary" />
         </Button>
       }
     >

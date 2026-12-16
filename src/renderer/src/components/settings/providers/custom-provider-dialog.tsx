@@ -245,23 +245,24 @@ function CustomProviderDialog({
     <Dialog onOpenChange={handleOpenChange} open={open}>
       <DialogTrigger asChild>{children}</DialogTrigger>
       <DialogContent
-        className="max-h-[calc(100vh-2rem)] w-[34rem] sm:max-w-[34rem] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden p-6 font-sans"
+        className="max-h-[calc(100vh-2rem)] w-[34rem] grid-rows-[auto_minmax(0,1fr)_auto] p-6 font-sans sm:max-w-[34rem]"
         showCloseButton={false}
       >
         <DialogHeader>
-          <DialogTitle className="font-serif text-xl font-semibold text-text-primary">
+          <DialogTitle className="font-serif text-xl font-semibold tracking-[-0.015em] text-text-primary">
             Add custom provider
           </DialogTitle>
-          <DialogDescription className="text-text-secondary">
+          <DialogDescription className="text-[13px] text-text-tertiary">
             Configure an OpenAI-compatible or Anthropic-compatible provider.
           </DialogDescription>
         </DialogHeader>
-        <div className="min-h-0 overflow-x-hidden overflow-y-auto p-2">
+        <div className="min-h-0 overflow-x-hidden overflow-y-auto px-0.5 py-1">
           <div className="space-y-4">
             <Field>
               <FieldLabel htmlFor="custom-provider-name">Provider name</FieldLabel>
               <Input
                 id="custom-provider-name"
+                ink={false}
                 onChange={(event) => setCustomProviderName(event.target.value)}
                 placeholder="My Custom Provider"
                 value={customProviderName}
@@ -276,7 +277,8 @@ function CustomProviderDialog({
                 <DropdownMenuTrigger asChild>
                   <Button
                     aria-label={selectedCustomProviderIcon.label}
-                    className="w-full justify-between"
+                    className="w-full justify-between rounded-lg border-border-subtle bg-surface-primary hover:bg-surface-secondary/70"
+                    ink={false}
                     type="button"
                     variant="outline"
                   >
@@ -284,13 +286,15 @@ function CustomProviderDialog({
                       {selectedCustomProviderIcon.preview}
                       {selectedCustomProviderIcon.label}
                     </span>
-                    <ChevronDownIcon aria-hidden="true" />
+                    <ChevronDownIcon aria-hidden="true" className="size-3.5 text-text-tertiary" />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent className="max-w-[calc(100vw-4rem)]">
+                <DropdownMenuContent className="max-w-[calc(100vw-4rem)]" ink={false}>
                   <div className="p-1">
                     <Input
                       aria-label="Search provider icons"
+                      className="border-border-subtle bg-surface-secondary/50"
+                      ink={false}
                       onChange={(event) => setCustomProviderIconSearch(event.target.value)}
                       onKeyDown={(event) => {
                         if (
@@ -326,7 +330,7 @@ function CustomProviderDialog({
                         <DropdownMenuRadioItem
                           aria-describedby={previewedIcon?.id === id ? iconPreviewId : undefined}
                           aria-label={label}
-                          className="size-12 justify-center p-0 data-[state=checked]:bg-accent data-[state=checked]:text-accent-foreground *:data-[slot=dropdown-menu-radio-item-indicator]:hidden"
+                          className="size-12 justify-center rounded-lg p-0 data-[state=checked]:bg-accent data-[state=checked]:text-accent-foreground *:data-[slot=dropdown-menu-radio-item-indicator]:hidden"
                           key={id}
                           onFocus={() => setPreviewedIcon({ id, label })}
                           onMouseEnter={() => setPreviewedIcon({ id, label })}
@@ -337,7 +341,7 @@ function CustomProviderDialog({
                       ))}
                     </DropdownMenuRadioGroup>
                   </div>
-                  <div className="flex min-h-7 items-center border-t border-border-subtle px-2 py-1 text-xs">
+                  <div className="flex min-h-7 items-center border-t border-border-subtle/70 px-2 py-1 text-xs">
                     {previewedIcon ? (
                       <span
                         className="truncate font-medium text-text-primary"
@@ -360,6 +364,7 @@ function CustomProviderDialog({
               <Input
                 className="font-mono"
                 id="custom-provider-base-url"
+                ink={false}
                 onChange={(event) => setCustomProviderBaseUrl(event.target.value)}
                 placeholder="https://api.example.com/v1"
                 type="url"
@@ -372,6 +377,7 @@ function CustomProviderDialog({
                 autoComplete="off"
                 className="font-mono"
                 id="custom-provider-api-key"
+                ink={false}
                 onChange={(event) => setCustomProviderApiKey(event.target.value)}
                 placeholder="your-api-key"
                 type="password"
@@ -392,6 +398,7 @@ function CustomProviderDialog({
               <Textarea
                 className="min-h-24 font-mono"
                 id="custom-provider-headers"
+                ink={false}
                 onChange={(event) => setCustomProviderHeaders(event.target.value)}
                 placeholder={'{\n  "User-Agent": "Mico"\n}'}
                 spellCheck={false}
@@ -403,12 +410,20 @@ function CustomProviderDialog({
             ) : null}
           </div>
         </div>
-        <div className="flex justify-end gap-2">
-          <Button onClick={() => handleOpenChange(false)} type="button" variant="outline">
+        <div className="flex justify-end gap-2 border-t border-border-subtle/70 pt-4">
+          <Button
+            className="rounded-lg border-border-subtle"
+            ink={false}
+            onClick={() => handleOpenChange(false)}
+            type="button"
+            variant="outline"
+          >
             Cancel
           </Button>
           <Button
+            className="rounded-lg"
             disabled={!customProviderName.trim() || !customProviderBaseUrl.trim()}
+            ink={false}
             onClick={() => void submitCustomProvider()}
             type="button"
           >

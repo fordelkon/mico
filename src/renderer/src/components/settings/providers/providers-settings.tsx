@@ -67,32 +67,30 @@ function ProvidersSettings(): React.JSX.Element {
       layout="split"
     >
       {loadError ? (
-        <div className="shrink-0 px-6 pt-4">
+        <div className="shrink-0 border-b border-border-subtle/60 px-6 py-3 sm:px-8">
           <SettingsAlert variant="destructive">{loadError}</SettingsAlert>
         </div>
       ) : null}
-      <div className="min-h-0 flex-1 overflow-hidden p-3">
-        <div className="flex size-full min-h-0 gap-3">
-          <ProvidersSidebar
-            activeProviderId={activeProviderId}
-            customProviders={library.customProviders}
-            enabledProviderIds={library.enabledProviderIds}
-            itemRef={providerReorderAnimation.itemRef}
-            onCustomProviderAdded={selectProviderPage}
-            onSelect={selectProviderPage}
-          />
-          <ProvidersSection
-            key={activeProviderId}
-            onCustomProviderRemoved={(providerId) => {
-              const fallbackProviderId = getFirstProviderId(
-                library.customProviders.filter(({ id }) => id !== providerId).map(({ id }) => id)
-              )
-              selectProviderPage(fallbackProviderId)
-            }}
-            onProviderReorder={providerReorderAnimation.capture}
-            providerId={activeProviderId}
-          />
-        </div>
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <ProvidersSidebar
+          activeProviderId={activeProviderId}
+          customProviders={library.customProviders}
+          enabledProviderIds={library.enabledProviderIds}
+          itemRef={providerReorderAnimation.itemRef}
+          onCustomProviderAdded={selectProviderPage}
+          onSelect={selectProviderPage}
+        />
+        <ProvidersSection
+          key={activeProviderId}
+          onCustomProviderRemoved={(providerId) => {
+            const fallbackProviderId = getFirstProviderId(
+              library.customProviders.filter(({ id }) => id !== providerId).map(({ id }) => id)
+            )
+            selectProviderPage(fallbackProviderId)
+          }}
+          onProviderReorder={providerReorderAnimation.capture}
+          providerId={activeProviderId}
+        />
       </div>
     </SettingsPageShell>
   )

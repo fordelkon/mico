@@ -57,8 +57,9 @@ function ChatCompactionStatus({
         <p className="chat-process-row__label">{state.message}</p>
         <span className="chat-process-row__actions">
           <Button
-            className="h-auto px-2 py-1 text-xs"
+            className="h-auto rounded-lg px-2 py-1 text-xs"
             disabled={!canRetry}
+            ink={false}
             size="sm"
             variant="ghost"
             onClick={onRetry}
@@ -66,7 +67,8 @@ function ChatCompactionStatus({
             Retry summary
           </Button>
           <Button
-            className="h-auto px-2 py-1 text-xs"
+            className="h-auto rounded-lg px-2 py-1 text-xs"
+            ink={false}
             size="sm"
             variant="ghost"
             onClick={onDismiss}
@@ -87,7 +89,8 @@ function ChatCompactionStatus({
           <p className="chat-process-row__label">Summarizing conversation…</p>
           <span className="chat-process-row__actions">
             <Button
-              className="h-auto px-2 py-1 text-xs"
+              className="h-auto rounded-lg px-2 py-1 text-xs"
+              ink={false}
               size="sm"
               variant="ghost"
               onClick={onCancel}
@@ -119,7 +122,13 @@ function ChatCompactionStatus({
           : 'Summary cancelled. Your messages remain intact. Use /compact to try again.'}
       </p>
       <span className="chat-process-row__actions">
-        <Button className="h-auto px-2 py-1 text-xs" size="sm" variant="ghost" onClick={onDismiss}>
+        <Button
+          className="h-auto rounded-lg px-2 py-1 text-xs"
+          ink={false}
+          size="sm"
+          variant="ghost"
+          onClick={onDismiss}
+        >
           Dismiss
         </Button>
       </span>
@@ -219,11 +228,12 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
       className={`chat-paper paper-canvas flex min-h-0 flex-1 flex-col overflow-hidden${isConversationOpen ? '' : ' pb-20'}`}
     >
       {session.activationError && (
-        <div className="mx-auto w-full max-w-[calc(var(--chat-column-max-width,50rem)+2rem)] px-4 pt-3 sm:max-w-[calc(var(--chat-column-max-width,50rem)+3rem)] sm:px-6">
+        <div className="mx-auto w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] px-4 pt-3 sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6">
           <Alert
             variant="destructive"
+            ink={false}
             seed="chat-activation-error"
-            className="flex items-center gap-2.5 pl-4 pr-3 py-2 text-xs"
+            className="flex items-center gap-2.5 rounded-xl py-2 pr-3 pl-4 text-xs"
           >
             <span aria-hidden="true" className="flex shrink-0 items-center">
               <CircleAlertIcon className="size-3.5" />
@@ -236,31 +246,42 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
         <div className="flex min-h-0 flex-1 flex-col">
           <header
             aria-label="Conversation workspace"
-            className="shrink-0 px-4 py-2 sm:px-6"
+            className="workspace-header-safe flex h-12 shrink-0 items-center gap-3 border-b border-border-subtle/55 px-4 sm:px-5"
             role="group"
           >
-            <div className="mx-auto flex w-full max-w-(--chat-column-max-width,50rem) items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
               {session.activeProject && (
-                <div className="min-w-0">
-                  <ProjectSelector
-                    canAddProject={false}
-                    projectId={session.activeProject.id}
-                    projectLabel={session.activeProject.name}
-                    projectPath={session.activeProject.rootPath}
-                    projects={session.projects}
-                    side="bottom"
-                  />
-                </div>
+                <>
+                  <div className="min-w-0 max-w-[14rem] shrink-0">
+                    <ProjectSelector
+                      canAddProject={false}
+                      projectId={session.activeProject.id}
+                      projectLabel={session.activeProject.name}
+                      projectPath={session.activeProject.rootPath}
+                      projects={session.projects}
+                      side="bottom"
+                    />
+                  </div>
+                  <span aria-hidden="true" className="select-none text-xs text-text-tertiary/60">
+                    /
+                  </span>
+                </>
               )}
-              <div
-                key={session.activeConversation.id}
-                className="ml-auto flex shrink-0 items-center gap-1"
+              <span
+                className="min-w-0 truncate text-[13px] font-medium text-text-secondary"
+                title={session.activeConversation.title}
               >
-                {session.activeProject && session.transcript && (
-                  <LatestHandoff source={session.transcript} />
-                )}
-                <RunHistory sessionId={session.activeConversation.id} />
-              </div>
+                {session.activeConversation.title}
+              </span>
+            </div>
+            <div
+              key={session.activeConversation.id}
+              className="ml-auto flex shrink-0 items-center gap-1"
+            >
+              {session.activeProject && session.transcript && (
+                <LatestHandoff source={session.transcript} />
+              )}
+              <RunHistory sessionId={session.activeConversation.id} />
             </div>
           </header>
           <div
@@ -293,9 +314,12 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
           </div>
         </div>
       ) : (
-        <div className="flex flex-auto flex-col items-center justify-end px-4">
-          <EmptyConversation />
-        </div>
+        <>
+          <div aria-hidden="true" className="workspace-header-safe h-12 shrink-0" />
+          <div className="flex flex-auto flex-col items-center justify-end px-4">
+            <EmptyConversation />
+          </div>
+        </>
       )}
       <div
         data-conversation-open={isConversationOpen ? 'true' : undefined}
@@ -346,11 +370,12 @@ function SteeringFeedback({
           `Correction ${steering.receipts.length} ${last.status === 'expired' ? 'not applied' : last.status}.`}
       </span>
       {steering.error && (
-        <div className="mx-auto w-full max-w-[calc(var(--chat-column-max-width,50rem)+2rem)] px-4 sm:max-w-[calc(var(--chat-column-max-width,50rem)+3rem)] sm:px-6">
+        <div className="mx-auto w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] px-4 sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6">
           <Alert
             variant="destructive"
+            ink={false}
             seed="steering-feedback"
-            className="flex items-center gap-2.5 pl-4 pr-3 py-2 text-xs"
+            className="flex items-center gap-2.5 rounded-xl py-2 pr-3 pl-4 text-xs"
           >
             <span aria-hidden="true" className="flex shrink-0 items-center">
               <CircleAlertIcon className="size-3.5" />

@@ -117,7 +117,9 @@ function ProviderModelsSection({
       action={
         <Button
           aria-label={`Fetch ${providerLabel} models`}
+          className="rounded-lg border-border-subtle bg-surface-primary hover:bg-surface-secondary/70"
           disabled={isFetchingModels || isAddingModel}
+          ink={false}
           onClick={() => void fetchModels()}
           size="sm"
           type="button"
@@ -127,82 +129,92 @@ function ProviderModelsSection({
           {isFetchingModels ? 'Fetching' : 'Fetch'}
         </Button>
       }
-      contentClassName="space-y-3"
+      contentClassName="overflow-hidden"
       headingId="models-heading"
       headingLevel="h3"
-      shadow="hair"
-      stock="card"
+      padded={false}
       title={
         <span className="inline-flex items-center gap-2">
           <span>Models</span>
           {models.length > 0 ? (
-            <Badge ink={false} size="sm" variant="outline">
+            <Badge
+              className="border-border-subtle bg-surface-secondary/60 font-mono text-[11px] text-text-secondary"
+              ink={false}
+              size="sm"
+              variant="outline"
+            >
               {models.length}
             </Badge>
           ) : null}
         </span>
       }
     >
-      {isCustomProvider ? (
-        <form
-          className="flex flex-wrap items-center gap-2"
-          onSubmit={(event) => {
-            event.preventDefault()
-            void addManualModel()
-          }}
-        >
-          <Input
-            aria-label={`Model ID for ${providerLabel}`}
-            className="min-w-44 flex-1 font-mono"
-            disabled={isFetchingModels || isAddingModel}
-            onChange={(event) => setModelId(event.target.value)}
-            placeholder="Model ID (e.g. gpt-4o)"
-            value={modelId}
-          />
-          <Input
-            aria-label={`Display name for ${providerLabel}`}
-            className="min-w-44 flex-1"
-            disabled={isFetchingModels || isAddingModel}
-            onChange={(event) => setDisplayName(event.target.value)}
-            placeholder="Display Name (optional)"
-            value={displayName}
-          />
-          <Button
-            aria-label={`Add ${providerLabel} model`}
-            disabled={isFetchingModels || isAddingModel || !modelId.trim()}
-            size="sm"
-            type="submit"
-            variant="outline"
+      <div className="space-y-2.5 border-b border-border-subtle/60 bg-surface-secondary/35 p-3.5">
+        {isCustomProvider ? (
+          <form
+            className="flex flex-wrap items-center gap-2"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void addManualModel()
+            }}
           >
-            <PlusIcon aria-hidden="true" />
-            Add
-          </Button>
-        </form>
-      ) : null}
-      <InputGroup className="rounded-lg border-input/30 bg-input/30 shadow-none">
-        <InputGroupInput
-          aria-label={`Search ${providerLabel} models`}
-          className="[&::-webkit-search-cancel-button]:appearance-none"
-          disabled={!hasModels}
-          onChange={(event) => setModelsSearch(event.target.value)}
-          placeholder="Search models"
-          type="search"
-          value={modelsSearch}
-        />
-        <InputGroupAddon>
-          <SearchIcon aria-hidden="true" className="size-4 shrink-0 opacity-50" />
-        </InputGroupAddon>
-      </InputGroup>
+            <Input
+              aria-label={`Model ID for ${providerLabel}`}
+              className="min-w-44 flex-1 border-border-subtle bg-surface-primary font-mono"
+              disabled={isFetchingModels || isAddingModel}
+              ink={false}
+              onChange={(event) => setModelId(event.target.value)}
+              placeholder="Model ID (e.g. gpt-4o)"
+              value={modelId}
+            />
+            <Input
+              aria-label={`Display name for ${providerLabel}`}
+              className="min-w-44 flex-1 border-border-subtle bg-surface-primary"
+              disabled={isFetchingModels || isAddingModel}
+              ink={false}
+              onChange={(event) => setDisplayName(event.target.value)}
+              placeholder="Display Name (optional)"
+              value={displayName}
+            />
+            <Button
+              aria-label={`Add ${providerLabel} model`}
+              className="rounded-lg border-border-subtle bg-surface-primary hover:bg-surface-secondary/70"
+              disabled={isFetchingModels || isAddingModel || !modelId.trim()}
+              ink={false}
+              size="sm"
+              type="submit"
+              variant="outline"
+            >
+              <PlusIcon aria-hidden="true" />
+              Add
+            </Button>
+          </form>
+        ) : null}
+        <InputGroup className="border-border-subtle bg-surface-primary shadow-none" ink={false}>
+          <InputGroupAddon>
+            <SearchIcon aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
+          </InputGroupAddon>
+          <InputGroupInput
+            aria-label={`Search ${providerLabel} models`}
+            className="[&::-webkit-search-cancel-button]:appearance-none"
+            disabled={!hasModels}
+            onChange={(event) => setModelsSearch(event.target.value)}
+            placeholder="Search models"
+            type="search"
+            value={modelsSearch}
+          />
+        </InputGroup>
+      </div>
       <div
         aria-label={`${providerLabel} fetched models`}
         className={
           hasModels && filteredModels.length > 0
-            ? 'max-h-52 overflow-y-auto rounded-md border border-border-subtle bg-surface-primary'
+            ? 'max-h-56 divide-y divide-border-subtle/60 overflow-y-auto'
             : undefined
         }
       >
         {isFetchingModels ? (
-          <div className="flex items-center justify-center gap-2 rounded-md border border-border-subtle bg-surface-primary px-3 py-8">
+          <div className="flex items-center justify-center gap-2 px-3 py-8">
             <Spinner
               aria-hidden="true"
               className="size-4 text-text-secondary motion-reduce:animate-none"
@@ -211,9 +223,13 @@ function ProviderModelsSection({
           </div>
         ) : hasModels ? (
           filteredModels.length === 0 ? (
-            <Empty className="border bg-surface-primary/60 py-8">
+            <Empty className="rounded-none border-0 bg-transparent py-8" ink={false}>
               <EmptyHeader>
-                <EmptyMedia variant="icon">
+                <EmptyMedia
+                  className="size-9 rounded-lg bg-surface-secondary text-text-tertiary"
+                  ink={false}
+                  variant="icon"
+                >
                   <SearchIcon aria-hidden="true" />
                 </EmptyMedia>
                 <EmptyTitle>No matching models</EmptyTitle>
@@ -223,14 +239,17 @@ function ProviderModelsSection({
           ) : (
             sortedModels.map((model) => (
               <div
-                className="flex items-center justify-between gap-3 border-b border-border-subtle px-3 py-2.5 last:border-b-0"
+                className="flex items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-surface-secondary/50"
                 key={model.id}
                 ref={modelReorderAnimation.itemRef(model.id)}
               >
-                <span className="min-w-0 truncate font-mono text-sm">{model.name}</span>
+                <span className="min-w-0 truncate font-mono text-[13px] text-text-primary">
+                  {model.name}
+                </span>
                 <Toggle
                   aria-label={`Enable ${model.name}`}
                   checked={model.enabled}
+                  ink={false}
                   onCheckedChange={(enabled) => {
                     modelReorderAnimation.capture()
                     void toggleModel(model, enabled)
@@ -240,9 +259,13 @@ function ProviderModelsSection({
             ))
           )
         ) : (
-          <Empty className="border bg-surface-primary/60 py-8">
+          <Empty className="rounded-none border-0 bg-transparent py-8" ink={false}>
             <EmptyHeader>
-              <EmptyMedia variant="icon">
+              <EmptyMedia
+                className="size-9 rounded-lg bg-surface-secondary text-text-tertiary"
+                ink={false}
+                variant="icon"
+              >
                 <DownloadIcon aria-hidden="true" />
               </EmptyMedia>
               <EmptyTitle>No models yet</EmptyTitle>

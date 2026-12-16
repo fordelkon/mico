@@ -69,13 +69,13 @@ const SteeringReceiptRow = React.memo(function SteeringReceiptRow({
     <Paper
       aria-label="Reply correction"
       as="aside"
-      className="mt-2.5 max-w-[min(94%,38rem)] rounded-l-none rounded-r-lg border border-border-subtle border-l-2 border-l-brand/60 [border-left-style:dashed] px-3 py-2 text-ll-ink"
+      className="mt-2.5 max-w-[min(94%,38rem)] rounded-l-none rounded-r-lg border border-border-subtle/80 border-l-2 border-l-brand/65 bg-surface-secondary/55 px-3 py-2 text-text-primary before:hidden"
       ink={false}
-      shadow="hair"
+      shadow="none"
       stock="note"
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-        <span className="inline-flex items-center gap-1 text-[11px] font-semibold tracking-wide text-ll-ink-soft">
+        <span className="inline-flex items-center gap-1 text-[11px] font-semibold tracking-wide text-text-secondary">
           <CornerDownRightIcon aria-hidden="true" className="size-3.5 text-brand" />
           Correction
         </span>
@@ -93,7 +93,7 @@ const SteeringReceiptRow = React.memo(function SteeringReceiptRow({
           {label}
         </Badge>
         <IconTooltipButton
-          className="ml-auto text-ll-ink-soft hover:text-ll-ink"
+          className="ml-auto text-text-tertiary hover:text-text-primary"
           icon={copied ? <CheckIcon aria-hidden="true" /> : <CopyIcon aria-hidden="true" />}
           ink={false}
           label="Copy correction"
@@ -106,7 +106,7 @@ const SteeringReceiptRow = React.memo(function SteeringReceiptRow({
           }
         />
       </div>
-      <p className="mt-1.5 whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed text-ll-ink">
+      <p className="mt-1.5 whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed text-text-primary">
         {long && !expanded
           ? receipt.text.split('\n').slice(0, 3).join('\n').slice(0, 220) + '…'
           : receipt.text}
@@ -114,7 +114,7 @@ const SteeringReceiptRow = React.memo(function SteeringReceiptRow({
       {long && (
         <button
           aria-expanded={expanded}
-          className="mt-1 text-xs text-ll-ink-soft underline underline-offset-2 hover:text-ll-ink"
+          className="mt-1 text-xs text-text-secondary underline underline-offset-2 hover:text-text-primary"
           type="button"
           onClick={() => setExpanded(!expanded)}
         >
@@ -122,7 +122,7 @@ const SteeringReceiptRow = React.memo(function SteeringReceiptRow({
         </button>
       )}
       {receipt.status === 'expired' && (
-        <p className="mt-1.5 text-xs text-ll-ink-soft">
+        <p className="mt-1.5 text-xs text-text-secondary">
           The reply ended before this could be used. Copy it to send again.
         </p>
       )}

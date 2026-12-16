@@ -109,8 +109,9 @@ function ComposerCompletionPopover({
             stock="slip"
             shadow="slip"
             ink={true}
+            radius={12}
             seed="composer-completion"
-            className="flex max-h-[min(19rem,var(--radix-popover-content-available-height))] w-full flex-col rounded-xl"
+            className="flex max-h-[min(19rem,var(--radix-popover-content-available-height))] w-full flex-col rounded-xl shadow-md"
           >
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
               {status === 'loading' ? (
@@ -255,10 +256,10 @@ function ComposerCompletionPopover({
                 </div>
               ) : null}
             </div>
-            <Separator variant="dashed" ink={false} className="bg-border-subtle" />
+            <Separator variant="hairline" ink={false} className="bg-border-subtle/60" />
             <div
               aria-hidden="true"
-              className="flex shrink-0 flex-wrap gap-x-4 gap-y-1 px-3 py-1.5 text-xs text-text-secondary"
+              className="flex shrink-0 flex-wrap gap-x-4 gap-y-1 rounded-b-[11px] bg-surface-secondary/35 px-3 py-1.5 text-xs text-text-tertiary"
             >
               {matches.length > 0 && (
                 <>

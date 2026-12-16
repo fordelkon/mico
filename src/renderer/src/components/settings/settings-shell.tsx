@@ -1,17 +1,4 @@
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-  type PaperShadow,
-  type PaperStock,
-  Separator
-} from '@mico/ui'
+import { Alert, AlertDescription, AlertTitle, Card, Separator } from '@mico/ui'
 import {
   AlertCircleIcon,
   AlertTriangleIcon,
@@ -64,35 +51,37 @@ function SettingsPageShell({
 }: SettingsPageShellProps): React.JSX.Element {
   return (
     <div className="paper-canvas flex min-h-0 flex-1 flex-col overflow-hidden">
-      <header className="shrink-0 px-6 py-5 sm:px-8 sm:py-6">
+      <header className="workspace-header-safe shrink-0 px-6 py-4 sm:px-8 sm:py-5">
         <div
           className={joinClasses(
-            'flex flex-wrap items-start justify-between gap-4',
-            layout === 'scroll' && 'mx-auto w-full max-w-4xl'
+            'flex flex-wrap items-start justify-between gap-x-6 gap-y-3 sm:flex-nowrap',
+            layout === 'scroll' && 'mx-auto w-full max-w-3xl'
           )}
         >
-          <div className="flex min-w-0 items-start gap-3">
+          <div className="flex min-w-0 flex-1 items-start gap-3">
             <span
               aria-hidden="true"
-              className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border border-border-subtle bg-surface-primary/80 text-brand shadow-ll-hair [&_svg]:size-4"
+              className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-secondary/85 text-text-secondary [&_svg]:size-4"
             >
               {icon}
             </span>
-            <div className="min-w-0">
-              <h1 className="font-serif text-xl leading-tight font-semibold tracking-tight text-text-primary">
+            <div className="min-w-0 flex-1">
+              <h1 className="font-serif text-[1.25rem] leading-tight font-semibold tracking-[-0.015em] text-text-primary">
                 {title}
               </h1>
               {description ? (
-                <p className="mt-1 text-sm text-text-tertiary">{description}</p>
+                <p className="mt-1 max-w-xl text-[13px] leading-relaxed text-text-tertiary">
+                  {description}
+                </p>
               ) : null}
             </div>
           </div>
           {actions ? (
-            <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>
+            <div className="flex shrink-0 items-center gap-2 self-center">{actions}</div>
           ) : null}
         </div>
       </header>
-      <Separator variant="pencil" className="opacity-75" />
+      <Separator className="opacity-50" variant="pencil" />
       {layout === 'split' ? (
         <div
           className={joinClasses('flex min-h-0 flex-1 flex-col overflow-hidden', contentClassName)}
@@ -103,7 +92,7 @@ function SettingsPageShell({
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6 sm:px-8">
           <div
             className={joinClasses(
-              'mx-auto flex w-full max-w-4xl flex-col gap-6',
+              'mx-auto flex w-full max-w-3xl flex-col gap-7',
               contentClassName
             )}
           >
@@ -123,10 +112,9 @@ type SettingsSectionCardProps = {
   title?: React.ReactNode
   description?: React.ReactNode
   action?: React.ReactNode
-  borderedHeader?: boolean
-  stock?: PaperStock
-  shadow?: PaperShadow
+  surface?: 'card' | 'plain'
   ink?: boolean
+  padded?: boolean
   className?: string
   headerClassName?: string
   contentClassName?: string
@@ -141,10 +129,9 @@ function SettingsSectionCard({
   title,
   description,
   action,
-  borderedHeader = false,
-  stock = 'card',
-  shadow,
-  ink = true,
+  surface = 'card',
+  ink,
+  padded = true,
   className,
   headerClassName,
   contentClassName,
@@ -156,38 +143,57 @@ function SettingsSectionCard({
   const hasHeader = Boolean(title || description || action)
 
   return (
-    <Card
-      as="section"
+    <section
       aria-label={ariaLabel}
       aria-labelledby={ariaLabel ? undefined : resolvedHeadingId}
-      stock={stock}
-      shadow={shadow}
-      ink={ink}
-      className={joinClasses('gap-5 py-5', className)}
+      className={joinClasses('flex flex-col gap-3', className)}
     >
       {hasHeader ? (
-        <CardHeader bordered={borderedHeader} className={headerClassName}>
-          {title ? (
-            <CardTitle className="flex items-center gap-2">
-              {icon ? (
-                <span aria-hidden="true" className="shrink-0 text-brand [&_svg]:size-4">
-                  {icon}
-                </span>
-              ) : null}
-              <HeadingTag
-                id={resolvedHeadingId}
-                className="text-base leading-snug font-semibold tracking-tight text-card-foreground"
-              >
-                {title}
-              </HeadingTag>
-            </CardTitle>
-          ) : null}
-          {description ? <CardDescription>{description}</CardDescription> : null}
-          {action ? <CardAction>{action}</CardAction> : null}
-        </CardHeader>
+        <div
+          className={joinClasses(
+            'flex flex-wrap items-end justify-between gap-x-4 gap-y-2 px-0.5',
+            headerClassName
+          )}
+        >
+          <div className="min-w-0 flex-1">
+            {title ? (
+              <div className="flex items-center gap-2">
+                {icon ? (
+                  <span aria-hidden="true" className="shrink-0 text-brand [&_svg]:size-4">
+                    {icon}
+                  </span>
+                ) : null}
+                <HeadingTag
+                  id={resolvedHeadingId}
+                  className="text-sm leading-snug font-semibold tracking-[-0.01em] text-text-primary"
+                >
+                  {title}
+                </HeadingTag>
+              </div>
+            ) : null}
+            {description ? (
+              <p className="mt-0.5 text-xs leading-relaxed text-text-tertiary">{description}</p>
+            ) : null}
+          </div>
+          {action ? <div className="flex shrink-0 items-center gap-2">{action}</div> : null}
+        </div>
       ) : null}
-      <CardContent className={contentClassName}>{children}</CardContent>
-    </Card>
+      {surface === 'plain' ? (
+        <div className={contentClassName}>{children}</div>
+      ) : (
+        <Card
+          className="gap-0 rounded-xl py-0"
+          ink={ink ?? true}
+          radius={12}
+          shadow="hair"
+          stock="card"
+        >
+          <div className={joinClasses('rounded-xl', padded && 'p-5', contentClassName)}>
+            {children}
+          </div>
+        </Card>
+      )}
+    </section>
   )
 }
 
@@ -208,12 +214,12 @@ function SettingsAlert({
   icon,
   action,
   role = 'alert',
-  ink = true,
+  ink = false,
   className,
   children
 }: SettingsAlertProps): React.JSX.Element {
   return (
-    <Alert variant={variant} role={role} ink={ink} className={className}>
+    <Alert variant={variant} role={role} ink={ink} className={joinClasses('rounded-xl', className)}>
       {icon ?? defaultAlertIcon(variant)}
       {title ? <AlertTitle>{title}</AlertTitle> : null}
       <AlertDescription

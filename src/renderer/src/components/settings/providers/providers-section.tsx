@@ -13,13 +13,12 @@ import {
   AlertTitle,
   Badge,
   Button,
-  Card,
   Field,
   FieldError,
   FieldLabel,
   IconTooltipButton,
   Input,
-  Stamp,
+  Separator,
   Textarea,
   Toggle
 } from '@mico/ui'
@@ -231,32 +230,25 @@ function ProvidersSection({
   }
 
   return (
-    <Card
-      aria-label="Provider configuration"
-      as="section"
-      className="flex min-h-0 min-w-0 flex-1 flex-col gap-0 overflow-hidden py-0"
-      shadow="hair"
-      stock="paper"
-    >
-      <div className="min-h-0 flex-1 overflow-y-auto p-6">
-        <header className="flex flex-wrap items-start justify-between gap-4">
+    <section aria-label="Provider configuration" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <div className="mx-auto w-full max-w-2xl px-6 py-6 sm:px-8">
+        <header className="flex flex-wrap items-start justify-between gap-4 pb-4">
           <div className="min-w-0 flex-1">
-            <h2 className="font-serif text-xl font-semibold text-text-primary">{providerLabel}</h2>
-            <p className="mt-1 text-sm text-text-secondary">
+            <h2 className="font-serif text-xl font-semibold tracking-[-0.015em] text-text-primary">
+              {providerLabel}
+            </h2>
+            <p className="mt-1 text-[13px] text-text-tertiary">
               {customProvider
                 ? `Use the configured ${customProvider.apiFormat} endpoint.`
                 : 'Run open-source LLMs locally with Ollama.'}
             </p>
             {status ? (
-              <div className="mt-2.5 flex flex-wrap items-center gap-2" role="status">
+              <div className="mt-3 flex flex-wrap items-center gap-2" role="status">
                 {status.kind === 'success' ? (
-                  <>
-                    <Stamp size="sm" text="READY" tone="green" />
-                    <Badge ink={false} size="default" variant="success">
-                      <CheckCircle2Icon aria-hidden="true" />
-                      {status.message}
-                    </Badge>
-                  </>
+                  <Badge ink={false} size="default" variant="success">
+                    <CheckCircle2Icon aria-hidden="true" />
+                    {status.message}
+                  </Badge>
                 ) : (
                   <Badge ink={false} size="default" variant="destructive">
                     <CircleXIcon aria-hidden="true" />
@@ -266,16 +258,18 @@ function ProvidersSection({
               </div>
             ) : null}
           </div>
-          <div className="flex h-8 shrink-0 items-center gap-3">
+          <div className="flex h-8 shrink-0 items-center gap-2.5">
             {customProvider ? (
               <AlertDialog>
                 <AlertDialogTrigger asChild>
                   <Button
                     aria-label={`Delete ${providerLabel}`}
+                    className="rounded-lg text-text-tertiary hover:bg-danger-surface hover:text-danger"
+                    ink={false}
                     size="icon-sm"
                     title={`Delete ${providerLabel}`}
                     type="button"
-                    variant="outline"
+                    variant="ghost"
                   >
                     <Trash2Icon aria-hidden="true" />
                   </Button>
@@ -288,8 +282,9 @@ function ProvidersSection({
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogCancel ink={false}>Cancel</AlertDialogCancel>
                     <AlertDialogAction
+                      ink={false}
                       onClick={() => void deleteCustomProvider()}
                       variant="destructive"
                     >
@@ -312,6 +307,7 @@ function ProvidersSection({
             <Toggle
               aria-label={`Enable ${providerLabel}`}
               checked={configuration.enabled}
+              ink={false}
               onCheckedChange={(enabled) => {
                 onProviderReorder()
                 updateConfiguration(providerId, { ...configuration, enabled })
@@ -319,10 +315,12 @@ function ProvidersSection({
             />
           </div>
         </header>
+        <Separator className="opacity-45" variant="pencil" />
         {saveError ? (
           <SettingsAlert
             action={
               <Button
+                ink={false}
                 onClick={() => saveCustomProvider()}
                 size="sm"
                 type="button"
@@ -331,40 +329,54 @@ function ProvidersSection({
                 Retry saving
               </Button>
             }
-            className="mt-4"
+            className="mt-5"
             variant="destructive"
           >
             {saveError}
           </SettingsAlert>
         ) : null}
-        <div className="mt-6 space-y-5">
+        <div className="mt-6 space-y-6">
           {!customProvider ? (
-            <Alert aria-labelledby="getting-started-heading" role="note" variant="note">
+            <Alert
+              aria-labelledby="getting-started-heading"
+              className="rounded-xl calm:px-5 calm:py-4"
+              ink={true}
+              role="note"
+              variant="note"
+            >
               <BookOpenIcon aria-hidden="true" />
               <AlertTitle>
                 <h3 className="text-sm font-semibold" id="getting-started-heading">
                   Getting Started
                 </h3>
               </AlertTitle>
-              <AlertDescription className="space-y-1">
+              <AlertDescription className="mt-1 space-y-1.5 text-[13px] leading-relaxed">
                 <p>Make sure Ollama is installed and running locally.</p>
-                <p>
-                  Install:{' '}
-                  <a
-                    className="font-medium text-ll-link underline underline-offset-4 hover:text-ll-link-hover"
-                    href="https://ollama.com/download"
-                    rel="noreferrer"
-                    target="_blank"
-                  >
-                    ollama.com/download
-                  </a>
-                </p>
-                <p>
-                  Pull a model: <code className="font-mono text-ll-ink">ollama pull llama3.2</code>
-                </p>
-                <p>
-                  Run: <code className="font-mono text-ll-ink">ollama serve</code>
-                </p>
+                <div className="space-y-1.5 pt-0.5">
+                  <p>
+                    Install:{' '}
+                    <a
+                      className="font-medium text-brand underline decoration-brand/45 underline-offset-4 transition-colors hover:decoration-brand"
+                      href="https://ollama.com/download"
+                      rel="noreferrer"
+                      target="_blank"
+                    >
+                      ollama.com/download
+                    </a>
+                  </p>
+                  <p>
+                    Pull a model:{' '}
+                    <code className="rounded border border-border-subtle/80 bg-surface-primary/80 px-1.5 py-0.5 font-mono text-xs text-text-primary">
+                      ollama pull llama3.2
+                    </code>
+                  </p>
+                  <p>
+                    Run:{' '}
+                    <code className="rounded border border-border-subtle/80 bg-surface-primary/80 px-1.5 py-0.5 font-mono text-xs text-text-primary">
+                      ollama serve
+                    </code>
+                  </p>
+                </div>
               </AlertDescription>
             </Alert>
           ) : null}
@@ -373,8 +385,6 @@ function ProvidersSection({
               contentClassName="space-y-4"
               headingId="provider-details-heading"
               headingLevel="h3"
-              shadow="hair"
-              stock="card"
               title="Provider details"
             >
               <Field invalid={Boolean(fieldErrors.name)}>
@@ -383,11 +393,14 @@ function ProvidersSection({
                   aria-describedby={fieldErrors.name ? `${providerId}-name-error` : undefined}
                   aria-invalid={fieldErrors.name ? true : undefined}
                   id={`${providerId}-name`}
+                  ink={false}
                   onBlur={() => saveCustomProvider()}
                   onChange={(event) => updateCustomName(event.target.value)}
                   value={fieldText.name ?? customProvider.name}
                 />
-                <FieldError id={`${providerId}-name-error`}>{fieldErrors.name}</FieldError>
+                <FieldError id={`${providerId}-name-error`} ink={false}>
+                  {fieldErrors.name}
+                </FieldError>
               </Field>
             </SettingsSectionCard>
           ) : null}
@@ -395,8 +408,6 @@ function ProvidersSection({
             contentClassName="space-y-4"
             headingId="connection-heading"
             headingLevel="h3"
-            shadow="hair"
-            stock="card"
             title="Connection"
           >
             <Field invalid={Boolean(fieldErrors.baseUrl)}>
@@ -406,6 +417,7 @@ function ProvidersSection({
                 aria-invalid={fieldErrors.baseUrl ? true : undefined}
                 className="font-mono"
                 id={`${providerId}-base-url`}
+                ink={false}
                 onBlur={() => {
                   if (customProvider) saveCustomProvider()
                   else void flushLibrary().catch(() => undefined)
@@ -422,7 +434,9 @@ function ProvidersSection({
                 }}
                 value={fieldText.baseUrl ?? customProvider?.baseUrl ?? configuration.baseUrl}
               />
-              <FieldError id={`${providerId}-base-url-error`}>{fieldErrors.baseUrl}</FieldError>
+              <FieldError id={`${providerId}-base-url-error`} ink={false}>
+                {fieldErrors.baseUrl}
+              </FieldError>
             </Field>
             {customProvider ? (
               <Field>
@@ -431,6 +445,7 @@ function ProvidersSection({
                   <Input
                     className="font-mono"
                     id={`${providerId}-api-key`}
+                    ink={false}
                     onBlur={() => saveCustomProvider()}
                     onChange={(event) => {
                       setFieldText((current) => ({ ...current, apiKey: event.target.value }))
@@ -440,6 +455,7 @@ function ProvidersSection({
                     value={fieldText.apiKey ?? customProvider.apiKey ?? ''}
                   />
                   <IconTooltipButton
+                    className="rounded-lg border-border-subtle bg-surface-primary hover:bg-surface-secondary/70"
                     icon={
                       isApiKeyVisible ? (
                         <EyeOffIcon aria-hidden="true" />
@@ -447,6 +463,7 @@ function ProvidersSection({
                         <EyeIcon aria-hidden="true" />
                       )
                     }
+                    ink={false}
                     label={isApiKeyVisible ? 'Hide API key' : 'Show API key'}
                     onClick={() => setIsApiKeyVisible((visible) => !visible)}
                     variant="outline"
@@ -460,8 +477,6 @@ function ProvidersSection({
               contentClassName="space-y-4"
               headingId="custom-connection-heading"
               headingLevel="h3"
-              shadow="hair"
-              stock="card"
               title="Custom connection settings"
             >
               <fieldset aria-label="API format" className="space-y-1.5">
@@ -478,6 +493,7 @@ function ProvidersSection({
                 <Textarea
                   className="min-h-24 font-mono"
                   id={`${providerId}-headers`}
+                  ink={false}
                   onBlur={() => {
                     try {
                       saveCustomProvider({
@@ -522,7 +538,7 @@ function ProvidersSection({
           />
         </div>
       </div>
-    </Card>
+    </section>
   )
 }
 

@@ -73,7 +73,7 @@ function ThinkingSelector({
             <TooltipTrigger asChild>
               <Button
                 aria-label={`Thinking effort: ${labels[selected]}`}
-                className="chat-thinking-selector__trigger h-7 min-w-0 shrink gap-1.5 px-2 text-xs font-normal text-text-secondary"
+                className="chat-thinking-selector__trigger h-7 min-w-0 shrink gap-1.5 rounded-lg border-0 bg-transparent px-2 text-xs font-normal text-text-secondary transition-colors duration-150 hover:bg-muted/75 hover:text-text-primary"
                 disabled={disabled}
                 ink={false}
                 type="button"

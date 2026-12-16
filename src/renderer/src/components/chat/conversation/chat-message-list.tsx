@@ -143,7 +143,7 @@ function ChatMessageList({
         <MessageScrollerViewport>
           <MessageScrollerContent
             aria-busy={isResponding}
-            className="mx-auto w-full max-w-[calc(var(--chat-column-max-width,50rem)+2rem)] gap-8 px-4 pb-8 pt-6 sm:max-w-[calc(var(--chat-column-max-width,50rem)+3rem)] sm:px-6"
+            className="mx-auto w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] gap-7 px-4 pt-6 pb-8 sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6"
           >
             {/* Preserve the mounted transcript when a response completes so the browser retains scroll position. */}
             <>
@@ -187,7 +187,13 @@ function ChatMessageList({
                   <p className="agent-turn-outcome__detail">{errorMessage}</p>
                 </div>
                 {onRetry && (
-                  <Button size="sm" variant="outline" onClick={onRetry}>
+                  <Button
+                    className="rounded-lg"
+                    ink={false}
+                    size="sm"
+                    variant="outline"
+                    onClick={onRetry}
+                  >
                     Try again
                   </Button>
                 )}
@@ -199,8 +205,18 @@ function ChatMessageList({
         </MessageScrollerViewport>
         <MessageScrollerButton
           aria-label="Scroll to end"
-          className="bottom-5 h-8 w-auto gap-1.5 rounded-full border-border-subtle bg-surface-primary px-3 text-xs shadow-sm"
+          className="bottom-5 h-8 w-auto gap-1.5 rounded-full border-border-subtle bg-surface-primary/95 px-3 text-xs font-medium text-text-secondary shadow-ll-slip hover:bg-surface-primary hover:text-text-primary data-[ink-ready]:border-transparent data-[ink-ready]:bg-transparent data-[ink-ready]:shadow-ll-slip data-[ink-ready]:hover:bg-transparent"
           data-streaming={isResponding ? 'true' : undefined}
+          render={
+            <Button
+              className="rounded-full"
+              ink={true}
+              seed="chat-scroll-latest"
+              size="sm"
+              variant="outline"
+            />
+          }
+          variant="outline"
         >
           <ArrowDownIcon aria-hidden="true" className="size-3.5" />
           Latest

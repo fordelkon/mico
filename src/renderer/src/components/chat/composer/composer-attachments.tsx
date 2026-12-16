@@ -71,6 +71,7 @@ function ComposerAttachmentList({
             <AttachmentAction
               aria-label={`Remove ${document.name}`}
               disabled={disabled}
+              ink={false}
               onClick={() =>
                 onDocumentsChange(documents.filter((candidate) => candidate !== document))
               }
@@ -143,7 +144,7 @@ function ComposerAttachments({
             <TooltipTrigger asChild>
               <Button
                 aria-label={open ? 'Close attachment menu' : 'Add attachment'}
-                className="text-text-secondary"
+                className="rounded-lg border-0 bg-transparent text-text-secondary transition-colors duration-150 hover:bg-muted/75 hover:text-text-primary"
                 disabled={disabled || picking}
                 ink={false}
                 size="icon-sm"

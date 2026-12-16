@@ -7,7 +7,6 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  Paper,
   Spinner,
   Tabs,
   TabsContent,
@@ -97,32 +96,47 @@ function SkillDetailDialog({
       }}
     >
       <DialogContent
-        className="skills-settings__dialog flex max-h-[calc(100dvh-3rem)] min-h-0 flex-col gap-5 overflow-hidden p-6 sm:max-w-[min(64rem,calc(100vw-3rem))]"
+        className="skills-settings__dialog flex max-h-[calc(100dvh-3rem)] min-h-0 flex-col gap-5 p-6 sm:max-w-[min(64rem,calc(100vw-3rem))]"
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogHeader className="min-w-0 shrink-0 pr-6">
           <div className="flex items-start gap-3">
             <span
               aria-hidden="true"
-              className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-md border border-border-subtle bg-card text-brand shadow-ll-hair"
+              className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-brand/10 text-brand"
             >
               <ScrollText className="size-4" />
             </span>
             <div className="min-w-0 flex-1">
-              <DialogTitle className="break-words font-serif text-xl font-semibold text-text-primary">
+              <DialogTitle className="break-words font-serif text-xl font-semibold tracking-[-0.015em] text-text-primary">
                 {skill.name}
               </DialogTitle>
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                <Badge ink={false} size="sm" variant="outline">
+                <Badge
+                  className="border-border-subtle/80 bg-surface-secondary/50 text-text-secondary"
+                  ink={false}
+                  size="sm"
+                  variant="outline"
+                >
                   {sourceLabels[skill.source]}
                 </Badge>
                 {!skill.userInvocable ? (
-                  <Badge ink={false} size="sm" variant="outline">
+                  <Badge
+                    className="border-border-subtle/80 bg-surface-secondary/50 text-text-secondary"
+                    ink={false}
+                    size="sm"
+                    variant="outline"
+                  >
                     Model only
                   </Badge>
                 ) : null}
                 {skill.disableModelInvocation ? (
-                  <Badge ink={false} size="sm" variant="outline">
+                  <Badge
+                    className="border-border-subtle/80 bg-surface-secondary/50 text-text-secondary"
+                    ink={false}
+                    size="sm"
+                    variant="outline"
+                  >
                     Model-disabled
                   </Badge>
                 ) : null}
@@ -143,7 +157,8 @@ function SkillDetailDialog({
           </div>
         </DialogHeader>
         <Tabs
-          className="flex min-h-0 min-w-0 flex-1 flex-col gap-2"
+          className="flex min-h-0 min-w-0 flex-1 flex-col gap-3"
+          ink={false}
           onValueChange={(nextMode) => {
             if (nextMode === 'preview' || nextMode === 'code') {
               setMode(nextMode)
@@ -152,14 +167,21 @@ function SkillDetailDialog({
           }}
           value={mode}
         >
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border-subtle/70 pb-1">
             <span className="flex items-center gap-2 font-mono text-xs font-medium text-text-secondary">
               <FileText aria-hidden="true" className="size-3.5 text-brand" />
               SKILL.md
             </span>
             <div className="flex items-center gap-2">
               {mode === 'code' && current?.document ? (
-                <Button onClick={() => void copySource()} size="sm" type="button" variant="outline">
+                <Button
+                  className="rounded-lg border-border-subtle bg-surface-primary hover:bg-surface-secondary/70"
+                  ink={false}
+                  onClick={() => void copySource()}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
                   {copied ? (
                     <Check aria-hidden="true" className="size-3.5 text-success" />
                   ) : (
@@ -168,18 +190,17 @@ function SkillDetailDialog({
                   {copied ? 'Copied' : 'Copy'}
                 </Button>
               ) : null}
-              <TabsList variant="line">
-                <TabsTrigger value="preview">Preview</TabsTrigger>
-                <TabsTrigger value="code">Code</TabsTrigger>
+              <TabsList className="h-8" variant="line">
+                <TabsTrigger className="h-8 px-3 text-xs" value="preview">
+                  Preview
+                </TabsTrigger>
+                <TabsTrigger className="h-8 px-3 text-xs" value="code">
+                  Code
+                </TabsTrigger>
               </TabsList>
             </div>
           </div>
-          <Paper
-            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-            ink={false}
-            shadow="hair"
-            stock="card"
-          >
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface-secondary/40">
             {!current ? (
               <div className="flex min-h-40 items-center justify-center">
                 <Spinner aria-label="Loading SKILL.md" />
@@ -189,6 +210,7 @@ function SkillDetailDialog({
                 <SettingsAlert
                   action={
                     <Button
+                      ink={false}
                       onClick={() => setRevision((value) => value + 1)}
                       size="sm"
                       type="button"
@@ -230,7 +252,7 @@ function SkillDetailDialog({
                 </TabsContent>
               </>
             ) : null}
-          </Paper>
+          </div>
         </Tabs>
       </DialogContent>
     </Dialog>

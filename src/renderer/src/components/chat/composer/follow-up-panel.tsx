@@ -38,15 +38,16 @@ function FollowUpPanel({
         : 'Up next'
   return (
     <section
-      className="mx-auto w-full max-w-[calc(var(--chat-column-max-width,50rem)+2rem)] shrink-0 px-4 sm:max-w-[calc(var(--chat-column-max-width,50rem)+3rem)] sm:px-6"
+      className="mx-auto w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] shrink-0 px-4 sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6"
       aria-label="Follow-up queue"
     >
       <Paper
         stock="slip"
-        shadow="hair"
+        shadow="slip"
         ink={true}
+        radius={14}
         seed="follow-up-panel"
-        className="rounded-xl px-2.5 py-1.5 text-xs"
+        className="rounded-[14px] px-2.5 py-1.5 text-xs"
       >
         <div className="flex items-center gap-1.5 text-text-secondary">
           <IconTooltipButton
@@ -190,7 +191,7 @@ function QueueRow({
   return (
     <li className="flex min-w-0 flex-col">
       {position > 1 && (
-        <Separator variant="dashed" seed={`follow-up-sep-${item.id}`} className="my-0.5" />
+        <Separator variant="hairline" ink={false} className="my-0.5 bg-border-subtle/60" />
       )}
       <div className="flex min-w-0 items-start gap-1">
         <span className="w-6 shrink-0 text-center leading-7 tabular-nums text-text-secondary">
@@ -322,8 +323,9 @@ function QueueEditor({ queue, item }: { queue: Queue; item: FollowUp }): React.J
         aria-label="Edit follow-up"
         aria-invalid={Boolean(issue)}
         aria-describedby={hintId}
+        ink={false}
         rows={2}
-        className="max-h-24 min-h-12 resize-none text-sm"
+        className="max-h-24 min-h-12 resize-none rounded-lg text-sm"
         ref={focusEditor}
         disabled={queue.busy}
         value={text}
@@ -366,10 +368,9 @@ function QueueEditor({ queue, item }: { queue: Queue; item: FollowUp }): React.J
         </Button>
         <Button
           type="button"
-          className="text-xs"
+          className="rounded-lg text-xs"
           size="sm"
-          ink={true}
-          seed={`follow-up-save-${item.id}`}
+          ink={false}
           aria-keyshortcuts="Control+Enter Meta+Enter"
           disabled={!canSave}
           onClick={() => void queue.save(item.id, text)}

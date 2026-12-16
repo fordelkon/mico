@@ -1,8 +1,8 @@
 import {
   Button,
   InputGroup,
+  InputGroupAddon,
   InputGroupInput,
-  Separator,
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -94,23 +94,26 @@ function ProvidersSidebar({
   return (
     <TooltipProvider delayDuration={350}>
       <aside
-        className="flex h-full shrink-0 flex-col overflow-hidden rounded-lg bg-sidebar shadow-sm ring-1 ring-border-subtle transition-[width] duration-200 ease-out"
+        className="flex h-full shrink-0 flex-col overflow-hidden border-r border-border-subtle/70 bg-surface-secondary/35 transition-[width] duration-200 ease-out dark:bg-surface-tertiary/30"
         onBlurCapture={collapseWhenFocusLeavesRail}
         onMouseLeave={collapseWhenPointerLeavesRail}
         ref={railRef}
         style={{ width: isExpanded ? '13rem' : '4rem' }}
       >
         <nav aria-label="Providers" className="flex min-h-0 flex-1 flex-col">
-          <div className="relative flex h-12 items-center">
-            <Search
-              aria-hidden="true"
-              className="pointer-events-none absolute left-6 z-10 size-4 text-muted-foreground"
-            />
+          <div className="flex h-13 shrink-0 items-center border-b border-border-subtle/60 px-2.5">
             {isExpanded ? (
-              <InputGroup aria-label="Provider search" className="mx-4">
+              <InputGroup
+                aria-label="Provider search"
+                className="h-8 border-border-subtle bg-surface-primary shadow-none"
+                ink={false}
+              >
+                <InputGroupAddon>
+                  <Search aria-hidden="true" className="size-3.5 text-text-tertiary" />
+                </InputGroupAddon>
                 <InputGroupInput
                   aria-label="Search providers"
-                  className="pl-8"
+                  className="text-xs"
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder="Search providers"
                   ref={searchInputRef}
@@ -123,28 +126,29 @@ function ProvidersSidebar({
                 <TooltipTrigger asChild>
                   <Button
                     aria-label="Search providers"
-                    className="mx-auto size-10"
+                    className="mx-auto size-9 rounded-lg text-text-secondary hover:bg-sidebar-row-hover hover:text-text-primary"
                     ink={false}
                     onClick={() => setIsExpanded(true)}
                     size="icon"
                     variant="ghost"
-                  />
+                  >
+                    <Search aria-hidden="true" className="size-4" />
+                  </Button>
                 </TooltipTrigger>
                 <TooltipContent side="right">Search providers</TooltipContent>
               </Tooltip>
             )}
           </div>
-          <Separator className="mx-auto mb-3 w-12" variant="pencil" />
-          <div className="min-h-0 flex-1 overflow-y-auto px-3">
+          <div className="min-h-0 flex-1 overflow-y-auto px-2.5 py-3">
             {visibleProviders.length === 0 ? (
-              <p className="px-2 py-6 text-center text-xs text-muted-foreground">
+              <p className="px-2 py-6 text-center text-xs text-text-tertiary">
                 No matching providers.
               </p>
             ) : (
-              <div className="relative flex flex-col gap-2" {...containerProps}>
+              <div className="relative flex flex-col gap-1.5" {...containerProps}>
                 <span
                   {...highlightProps}
-                  className={`${highlightProps.className} inset-x-0 rounded-md bg-sidebar-row-hover`}
+                  className={`${highlightProps.className} inset-x-0 rounded-lg bg-sidebar-row-hover`}
                 />
                 {visibleProviders.map((provider) => {
                   const isActive = provider.id === activeProviderId
@@ -156,7 +160,7 @@ function ProvidersSidebar({
                       {...highlightItemProps}
                       aria-current={isActive ? 'page' : undefined}
                       aria-label={provider.label}
-                      className="relative z-10 h-10 w-full justify-start px-2 hover:bg-transparent hover:text-sidebar-accent-foreground data-[active=true]:bg-sidebar-row-active data-[active=true]:text-sidebar-accent-foreground data-[active=true]:hover:bg-sidebar-row-active data-[active=true]:after:absolute data-[active=true]:after:-left-1 data-[active=true]:after:h-5 data-[active=true]:after:w-0.5 data-[active=true]:after:rounded-full data-[active=true]:after:bg-primary"
+                      className="relative z-10 h-10 w-full justify-start rounded-lg px-2.5 text-text-secondary hover:bg-transparent hover:text-text-primary data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary data-[active=true]:hover:bg-sidebar-row-active data-[active=true]:after:absolute data-[active=true]:after:top-2 data-[active=true]:after:bottom-2 data-[active=true]:after:-left-1.5 data-[active=true]:after:w-0.5 data-[active=true]:after:rounded-full data-[active=true]:after:bg-brand"
                       data-active={isActive}
                       ink={false}
                       onClick={() => onSelect(provider.id)}
@@ -178,11 +182,13 @@ function ProvidersSidebar({
                           </span>
                         ) : null}
                       </span>
-                      {isExpanded ? <span className="ml-2 truncate">{provider.label}</span> : null}
+                      {isExpanded ? (
+                        <span className="ml-2.5 truncate text-[13px]">{provider.label}</span>
+                      ) : null}
                       {isExpanded && isEnabled ? (
                         <span
                           aria-hidden="true"
-                          className="ml-auto size-2 shrink-0 rounded-full bg-primary"
+                          className="ml-auto size-1.5 shrink-0 rounded-full bg-success"
                         />
                       ) : null}
                     </Button>
@@ -201,8 +207,7 @@ function ProvidersSidebar({
             )}
           </div>
         </nav>
-        <div className="relative z-10 h-16 shrink-0">
-          <Separator className="absolute top-4 left-1/2 w-12 -translate-x-1/2" variant="pencil" />
+        <div className="shrink-0 border-t border-border-subtle/60 px-2.5 py-2.5">
           <Tooltip>
             <CustomProviderDialog
               onAdded={onCustomProviderAdded}
@@ -212,17 +217,16 @@ function ProvidersSidebar({
               <TooltipTrigger asChild>
                 <Button
                   aria-label="Add custom provider"
-                  className="absolute top-5 left-3 h-10 justify-start gap-0 overflow-hidden px-2 transition-[width] duration-200 ease-out"
+                  className="h-10 w-full justify-start gap-0 overflow-hidden rounded-lg px-2.5 text-text-secondary hover:bg-sidebar-row-hover hover:text-text-primary"
                   ink={false}
-                  style={{ width: isExpanded ? 'calc(100% - 1.5rem)' : '2.5rem' }}
                   title="Add custom provider"
                   variant="ghost"
                 >
                   <span className="flex size-6 shrink-0 items-center justify-center">
-                    <PlusIcon aria-hidden="true" />
+                    <PlusIcon aria-hidden="true" className="size-4" />
                   </span>
                   <span
-                    className={`ml-2 whitespace-nowrap transition-opacity duration-150 ${
+                    className={`ml-2.5 text-[13px] whitespace-nowrap transition-opacity duration-150 ${
                       isExpanded ? 'opacity-100' : 'opacity-0'
                     }`}
                   >

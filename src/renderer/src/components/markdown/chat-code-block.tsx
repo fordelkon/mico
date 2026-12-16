@@ -99,22 +99,25 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
       aria-busy={isStreaming}
       className={cn(
         'w-full overflow-hidden text-sm',
-        !outputLabel && 'my-4 rounded-2xl bg-muted/80'
+        !outputLabel &&
+          'my-4 rounded-xl border border-border-subtle bg-surface-secondary/65 dark:bg-surface-tertiary'
       )}
       data-slot="code-block"
       data-state={isStreaming ? 'streaming' : 'complete'}
       data-testid="code-block"
     >
-      <div className={cn('flex items-center gap-2.5', outputLabel ? 'h-8 px-2.5' : 'h-10 px-3')}>
+      <div
+        className={cn(
+          'flex items-center gap-2',
+          outputLabel ? 'h-8 px-2.5' : 'h-9 border-b border-border-subtle/70 px-3.5'
+        )}
+      >
         {outputLabel ? (
           <span className="text-[11px] font-medium text-text-tertiary">{outputLabel}</span>
         ) : (
           <>
-            <FileCode2Icon
-              aria-hidden="true"
-              className="size-3.5 shrink-0 text-muted-foreground/70"
-            />
-            <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground/55">
+            <FileCode2Icon aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary/75" />
+            <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-text-tertiary">
               {normalizedLanguage}
             </span>
           </>
@@ -123,7 +126,7 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
           {!outputLabel && isStreaming ? (
             <span
               aria-label="Writing"
-              className="mr-1 inline-flex shrink-0 items-center gap-1 text-[10px] font-medium text-muted-foreground"
+              className="mr-1 inline-flex shrink-0 items-center gap-1 text-[10px] font-medium text-text-tertiary"
             >
               <Spinner aria-hidden="true" className="size-3 motion-reduce:animate-none" />
               Writing
@@ -133,13 +136,14 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
             type="button"
             variant="ghost"
             size="icon-sm"
+            ink={false}
             aria-pressed={wrapLines}
             aria-label={wrapLines ? 'Disable line wrap' : 'Wrap lines'}
             title={wrapLines ? 'Disable line wrap' : 'Wrap lines'}
             onClick={toggleWrapLines}
             className={cn(
-              'rounded-full hover:bg-background/70 hover:text-foreground',
-              wrapLines && 'bg-background/70 text-foreground'
+              'rounded-lg text-text-tertiary transition-colors duration-150 hover:bg-surface-primary/80 hover:text-text-primary active:translate-y-0 active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100',
+              wrapLines && 'bg-surface-primary/80 text-text-primary'
             )}
           >
             <WrapTextIcon aria-hidden="true" className="size-3.5" />
@@ -148,13 +152,14 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
             type="button"
             variant="ghost"
             size="icon-sm"
+            ink={false}
             aria-label={copied ? 'Copied' : 'Copy code'}
             title={copied ? 'Copied' : 'Copy code'}
             onClick={copy}
-            className="rounded-full hover:bg-background/70 hover:text-foreground"
+            className="rounded-lg text-text-tertiary transition-colors duration-150 hover:bg-surface-primary/80 hover:text-text-primary active:translate-y-0 active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
           >
             {copied ? (
-              <CheckIcon aria-hidden="true" className="size-3.5" />
+              <CheckIcon aria-hidden="true" className="size-3.5 text-success" />
             ) : (
               <CopyIcon aria-hidden="true" className="size-3.5" />
             )}
@@ -164,11 +169,11 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
       <div
         role={isStreaming && !outputLabel ? 'log' : undefined}
         aria-live={isStreaming && !outputLabel ? 'polite' : undefined}
-        className={cn('overflow-x-auto py-2', !outputLabel && 'border-t border-border')}
+        className={cn('overflow-x-auto', outputLabel ? 'py-2' : 'py-3')}
       >
         <pre
           className={cn(
-            'm-0 font-mono text-xs leading-5 text-foreground/85',
+            'm-0 font-mono text-xs leading-5 text-foreground/90',
             wrapLines ? 'min-w-0' : 'min-w-max'
           )}
         >
@@ -184,7 +189,7 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
                 )}
               >
                 {showLineNumbers ? (
-                  <span className="select-none pr-3 text-right tabular-nums text-muted-foreground/35">
+                  <span className="select-none pr-3 text-right tabular-nums text-text-tertiary/45">
                     {index + 1}
                   </span>
                 ) : null}

@@ -13,7 +13,6 @@ import {
   Badge,
   Button,
   Card,
-  CardContent,
   Checkbox,
   Empty,
   EmptyContent,
@@ -141,29 +140,22 @@ function McpSettings(): React.JSX.Element {
     <>
       <SettingsPageShell
         actions={
-          !editing && servers ? (
-            <>
-              <Badge ink={false} size="sm" variant="outline">
-                {serverCount} / {MAX_SERVERS} servers
-              </Badge>
-              <Badge ink={false} size="sm" variant="outline">
-                {totalAllowedTools} / {MAX_ALLOWED_TOOLS} tools
-              </Badge>
-              {showHeaderAdd ? (
-                <Button
-                  disabled={busy || serverCount >= MAX_SERVERS}
-                  onClick={() => {
-                    setServerToRemove(null)
-                    setEditing(blankServer())
-                  }}
-                  size="sm"
-                  type="button"
-                >
-                  <PlusIcon aria-hidden="true" />
-                  Add server
-                </Button>
-              ) : null}
-            </>
+          showHeaderAdd ? (
+            <Button
+              className="shrink-0 whitespace-nowrap"
+              disabled={busy || serverCount >= MAX_SERVERS}
+              ink={true}
+              onClick={() => {
+                setServerToRemove(null)
+                setEditing(blankServer())
+              }}
+              size="sm"
+              type="button"
+              variant="default"
+            >
+              <PlusIcon aria-hidden="true" />
+              Add server
+            </Button>
           ) : undefined
         }
         description="Select tools for project conversations. Mico shows the destination and arguments for approval before each call. Changes apply to new turns."
@@ -187,6 +179,7 @@ function McpSettings(): React.JSX.Element {
                 action={
                   <Button
                     disabled={busy}
+                    ink={false}
                     onClick={() => {
                       setBusy(true)
                       load()
@@ -208,116 +201,171 @@ function McpSettings(): React.JSX.Element {
                 <Spinner className="size-5 text-text-tertiary" />
               </div>
             ) : null}
-            {servers?.length === 0 ? (
-              <Empty className="border bg-card/60 py-12">
-                <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    <PlugIcon aria-hidden="true" />
-                  </EmptyMedia>
-                  <EmptyTitle>No servers configured</EmptyTitle>
-                  <EmptyDescription>
-                    Connect a Streamable HTTP endpoint or a trusted local program to discover its
-                    tools.
-                  </EmptyDescription>
-                </EmptyHeader>
-                <EmptyContent>
-                  <Button
-                    disabled={busy}
-                    onClick={() => {
-                      setServerToRemove(null)
-                      setEditing(blankServer())
-                    }}
-                    size="sm"
-                    type="button"
-                  >
-                    <PlusIcon aria-hidden="true" />
-                    Add server
-                  </Button>
-                </EmptyContent>
-              </Empty>
-            ) : null}
-            {servers && servers.length > 0 ? (
+            {servers ? (
               <div className="flex flex-col gap-3">
-                {servers.map((server) => {
-                  const canEnable = server.allowedTools.length > 0 && Boolean(server.catalogId)
-
-                  return (
-                    <Card
-                      aria-label={server.name}
-                      as="section"
-                      className="gap-0 py-0"
-                      key={server.id}
-                      seed={server.id}
-                      stock="card"
+                <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+                  <span className="text-xs font-medium text-text-secondary">
+                    {servers.length === 0 ? 'Configured servers' : 'Connected servers'}
+                  </span>
+                  <div className="flex shrink-0 flex-nowrap items-center gap-2">
+                    <Badge
+                      className="border-border-subtle bg-surface-primary/80 font-mono text-[11px] text-text-secondary"
+                      ink={false}
+                      size="sm"
+                      variant="outline"
                     >
-                      <CardContent className="px-5 py-4">
-                        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-                          <div className="flex min-w-0 items-start gap-3">
-                            <span
-                              aria-hidden="true"
-                              className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border border-border-subtle bg-surface-primary text-brand shadow-ll-hair"
-                            >
-                              {server.transport === 'http' ? (
-                                <GlobeIcon className="size-4" />
-                              ) : (
-                                <TerminalIcon className="size-4" />
-                              )}
-                            </span>
-                            <div className="min-w-0 flex-1 space-y-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <h3 className="wrap-anywhere text-sm font-semibold text-text-primary">
-                                  {server.name}
-                                </h3>
-                                <Badge
-                                  ink={false}
-                                  size="sm"
-                                  variant={server.enabled ? 'success' : 'secondary'}
+                      {serverCount} / {MAX_SERVERS} servers
+                    </Badge>
+                    <Badge
+                      className="border-border-subtle bg-surface-primary/80 font-mono text-[11px] text-text-secondary"
+                      ink={false}
+                      size="sm"
+                      variant="outline"
+                    >
+                      {totalAllowedTools} / {MAX_ALLOWED_TOOLS} tools
+                    </Badge>
+                  </div>
+                </div>
+                {servers.length === 0 ? (
+                  <Card
+                    className="gap-0 rounded-xl py-0"
+                    ink={true}
+                    radius={12}
+                    shadow="hair"
+                    stock="card"
+                  >
+                    <Empty className="rounded-xl border-0 bg-transparent py-12" ink={false}>
+                      <EmptyHeader>
+                        <EmptyMedia
+                          className="size-10 rounded-xl bg-surface-secondary/80 text-text-tertiary"
+                          ink={false}
+                          variant="icon"
+                        >
+                          <PlugIcon aria-hidden="true" />
+                        </EmptyMedia>
+                        <EmptyTitle>No servers configured</EmptyTitle>
+                        <EmptyDescription>
+                          Connect a Streamable HTTP endpoint or a trusted local program to discover
+                          its tools.
+                        </EmptyDescription>
+                      </EmptyHeader>
+                      <EmptyContent>
+                        <Button
+                          className="shrink-0 whitespace-nowrap"
+                          disabled={busy}
+                          ink={true}
+                          onClick={() => {
+                            setServerToRemove(null)
+                            setEditing(blankServer())
+                          }}
+                          size="sm"
+                          type="button"
+                          variant="default"
+                        >
+                          <PlusIcon aria-hidden="true" />
+                          Add server
+                        </Button>
+                      </EmptyContent>
+                    </Empty>
+                  </Card>
+                ) : (
+                  <Card
+                    className="gap-0 rounded-xl py-0"
+                    ink={true}
+                    radius={12}
+                    shadow="hair"
+                    stock="card"
+                  >
+                    <div className="divide-y divide-border-subtle/70 overflow-hidden rounded-xl">
+                      {servers.map((server) => {
+                        const canEnable =
+                          server.allowedTools.length > 0 && Boolean(server.catalogId)
+
+                        return (
+                          <section
+                            aria-label={server.name}
+                            className="px-4 py-3.5 transition-colors hover:bg-surface-secondary/40"
+                            key={server.id}
+                          >
+                            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                              <div className="flex min-w-0 flex-1 items-start gap-3">
+                                <span
+                                  aria-hidden="true"
+                                  className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand/10 text-brand"
                                 >
-                                  {server.enabled ? 'Enabled' : 'Disabled'}
-                                </Badge>
-                                <Badge ink={false} size="sm" variant="outline">
-                                  {server.allowedTools.length} /{' '}
-                                  {server.discovery?.tools.length ?? 0} tools
-                                </Badge>
+                                  {server.transport === 'http' ? (
+                                    <GlobeIcon className="size-4" />
+                                  ) : (
+                                    <TerminalIcon className="size-4" />
+                                  )}
+                                </span>
+                                <div className="min-w-0 flex-1 space-y-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <h3 className="wrap-anywhere text-sm font-medium text-text-primary">
+                                      {server.name}
+                                    </h3>
+                                    <Badge
+                                      ink={false}
+                                      size="sm"
+                                      variant={server.enabled ? 'success' : 'secondary'}
+                                    >
+                                      {server.enabled ? 'Enabled' : 'Disabled'}
+                                    </Badge>
+                                    <Badge
+                                      className="border-border-subtle/80 bg-surface-secondary/50 font-mono text-[11px] text-text-secondary"
+                                      ink={false}
+                                      size="sm"
+                                      variant="outline"
+                                    >
+                                      {server.allowedTools.length} /{' '}
+                                      {server.discovery?.tools.length ?? 0} tools
+                                    </Badge>
+                                  </div>
+                                  <p
+                                    className="wrap-anywhere font-mono text-xs text-text-tertiary"
+                                    dir="ltr"
+                                  >
+                                    {server.transport === 'http' ? server.url : server.command}
+                                  </p>
+                                </div>
                               </div>
-                              <p
-                                className="wrap-anywhere font-mono text-xs text-text-secondary"
-                                dir="ltr"
-                              >
-                                {server.transport === 'http' ? server.url : server.command}
-                              </p>
+                              <div className="flex shrink-0 items-center gap-1.5 self-end sm:self-center">
+                                <Toggle
+                                  aria-label={`Enable ${server.name}`}
+                                  checked={server.enabled}
+                                  disabled={busy || (!server.enabled && !canEnable)}
+                                  ink={false}
+                                  onCheckedChange={(enabled) => void toggleEnabled(server, enabled)}
+                                />
+                                <IconTooltipButton
+                                  className="size-7 rounded-lg text-text-tertiary hover:bg-muted/70 hover:text-text-primary"
+                                  disabled={busy}
+                                  icon={<PencilIcon aria-hidden="true" className="size-3.5" />}
+                                  ink={false}
+                                  label={`Edit ${server.name}`}
+                                  onClick={() => {
+                                    setServerToRemove(null)
+                                    setEditing(server)
+                                  }}
+                                  size="icon-xs"
+                                />
+                                <IconTooltipButton
+                                  className="size-7 rounded-lg text-text-tertiary hover:bg-danger-surface hover:text-danger"
+                                  disabled={busy}
+                                  icon={<Trash2Icon aria-hidden="true" className="size-3.5" />}
+                                  ink={false}
+                                  label={`Remove ${server.name}`}
+                                  onClick={() => setServerToRemove(server)}
+                                  size="icon-xs"
+                                />
+                              </div>
                             </div>
-                          </div>
-                          <div className="flex shrink-0 items-center gap-2 self-end sm:self-center">
-                            <Toggle
-                              aria-label={`Enable ${server.name}`}
-                              checked={server.enabled}
-                              disabled={busy || (!server.enabled && !canEnable)}
-                              onCheckedChange={(enabled) => void toggleEnabled(server, enabled)}
-                            />
-                            <IconTooltipButton
-                              disabled={busy}
-                              icon={<PencilIcon aria-hidden="true" />}
-                              label={`Edit ${server.name}`}
-                              onClick={() => {
-                                setServerToRemove(null)
-                                setEditing(server)
-                              }}
-                              size="icon-sm"
-                            />
-                            <IconTooltipButton
-                              disabled={busy}
-                              icon={<Trash2Icon aria-hidden="true" />}
-                              label={`Remove ${server.name}`}
-                              onClick={() => setServerToRemove(server)}
-                              size="icon-sm"
-                            />
-                          </div>
-                        </div>
-                      </CardContent>
-                    </Card>
-                  )
-                })}
+                          </section>
+                        )
+                      })}
+                    </div>
+                  </Card>
+                )}
               </div>
             ) : null}
             {serverCount >= MAX_SERVERS ? (
@@ -343,9 +391,12 @@ function McpSettings(): React.JSX.Element {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={busy} ink={false}>
+              Cancel
+            </AlertDialogCancel>
             <AlertDialogAction
               disabled={busy}
+              ink={false}
               onClick={() => {
                 if (serverToRemove) void remove(serverToRemove.id)
               }}
@@ -443,26 +494,29 @@ function ServerEditor({
   )
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div className="flex items-center gap-2">
         <IconTooltipButton
+          className="rounded-lg text-text-secondary hover:bg-surface-secondary hover:text-text-primary"
           disabled={busy !== undefined}
           icon={<ArrowLeftIcon aria-hidden="true" />}
+          ink={false}
           label="Back to servers"
           onClick={() => onClose()}
           size="icon-sm"
         />
-        <h2 className="font-serif text-lg font-semibold text-text-primary">
+        <h2 className="font-serif text-lg font-semibold tracking-[-0.015em] text-text-primary">
           {initial.discovery ? 'Edit server' : 'Add server'}
         </h2>
       </div>
-      <SettingsSectionCard contentClassName="space-y-4" stock="card">
+      <SettingsSectionCard contentClassName="space-y-5">
         <fieldset className="min-w-0 space-y-5 text-sm" disabled={busy !== undefined}>
           <div className="flex flex-wrap items-end gap-4">
             <Field className="min-w-48 flex-1">
               <FieldLabel htmlFor="mcp-name">Server name</FieldLabel>
               <Input
                 id="mcp-name"
+                ink={false}
                 maxLength={64}
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                 placeholder="Build service"
@@ -471,29 +525,37 @@ function ServerEditor({
             </Field>
             <div
               aria-label="Transport"
-              className="inline-flex rounded-lg border border-border-subtle bg-surface-secondary p-0.5"
+              className="inline-flex rounded-lg border border-border-subtle/70 bg-surface-secondary p-1"
               role="group"
             >
-              {(['http', 'stdio'] as const).map((transport) => (
-                <Button
-                  aria-pressed={draft.transport === transport}
-                  ink={false}
-                  key={transport}
-                  onClick={() => {
-                    if (draft.transport === transport) return
-                    changeTarget(
-                      transport === 'http'
-                        ? { ...draft, transport, url: '' }
-                        : { ...draft, transport, command: '', args: [] }
-                    )
-                  }}
-                  size="sm"
-                  type="button"
-                  variant={draft.transport === transport ? 'outline' : 'ghost'}
-                >
-                  {transport === 'http' ? 'Streamable HTTP' : 'Local stdio'}
-                </Button>
-              ))}
+              {(['http', 'stdio'] as const).map((transport) => {
+                const isSelected = draft.transport === transport
+                return (
+                  <Button
+                    aria-pressed={isSelected}
+                    className={
+                      isSelected
+                        ? 'h-7 rounded-md bg-surface-primary px-3 text-text-primary shadow-xs hover:bg-surface-primary'
+                        : 'h-7 rounded-md px-3 text-text-secondary hover:bg-transparent hover:text-text-primary'
+                    }
+                    ink={false}
+                    key={transport}
+                    onClick={() => {
+                      if (draft.transport === transport) return
+                      changeTarget(
+                        transport === 'http'
+                          ? { ...draft, transport, url: '' }
+                          : { ...draft, transport, command: '', args: [] }
+                      )
+                    }}
+                    size="sm"
+                    type="button"
+                    variant="ghost"
+                  >
+                    {transport === 'http' ? 'Streamable HTTP' : 'Local stdio'}
+                  </Button>
+                )
+              })}
             </div>
           </div>
           {draft.transport === 'http' ? (
@@ -502,6 +564,7 @@ function ServerEditor({
               <Input
                 className="font-mono"
                 id="mcp-url"
+                ink={false}
                 onChange={(e) => changeTarget({ ...draft, url: e.target.value })}
                 placeholder="https://example.com/mcp"
                 spellCheck={false}
@@ -518,6 +581,7 @@ function ServerEditor({
                 <Input
                   className="font-mono"
                   id="mcp-command"
+                  ink={false}
                   onChange={(e) => changeTarget({ ...draft, command: e.target.value })}
                   placeholder="Absolute path or executable name"
                   spellCheck={false}
@@ -529,6 +593,7 @@ function ServerEditor({
                 <Textarea
                   className="font-mono text-xs"
                   id="mcp-args"
+                  ink={false}
                   onChange={(e) =>
                     changeTarget({
                       ...draft,
@@ -539,7 +604,7 @@ function ServerEditor({
                   value={draft.args.join('\n')}
                 />
               </Field>
-              <Alert role="note" variant="warning">
+              <Alert className="rounded-xl" ink={false} role="note" variant="warning">
                 <AlertTriangleIcon aria-hidden="true" />
                 <AlertTitle>Runs locally outside a sandbox</AlertTitle>
                 <AlertDescription>
@@ -551,6 +616,8 @@ function ServerEditor({
           )}
           <div className="flex flex-wrap items-center gap-3">
             <Button
+              className="rounded-lg border-border-subtle bg-surface-primary hover:bg-surface-secondary/70"
+              ink={false}
               onClick={() => void submit('discover')}
               size="sm"
               type="button"
@@ -571,12 +638,17 @@ function ServerEditor({
           {catalog ? (
             <section
               aria-label="Tool permissions"
-              className="space-y-3 border-t border-border-subtle pt-4"
+              className="space-y-3 border-t border-border-subtle/70 pt-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="font-medium text-text-primary">Allowed tools</h3>
-                  <Badge ink={false} size="sm" variant="outline">
+                  <Badge
+                    className="border-border-subtle bg-surface-secondary/60 font-mono text-[11px] text-text-secondary"
+                    ink={false}
+                    size="sm"
+                    variant="outline"
+                  >
                     {totalSelectedTools} / {MAX_ALLOWED_TOOLS} tools
                   </Badge>
                 </div>
@@ -584,6 +656,7 @@ function ServerEditor({
                   <div className="flex items-center gap-1.5">
                     <Button
                       disabled={!canSelectMore}
+                      ink={false}
                       onClick={selectAllFiltered}
                       size="xs"
                       type="button"
@@ -593,6 +666,7 @@ function ServerEditor({
                     </Button>
                     <Button
                       disabled={draft.allowedTools.length === 0}
+                      ink={false}
                       onClick={clearAllTools}
                       size="xs"
                       type="button"
@@ -610,24 +684,26 @@ function ServerEditor({
                       checked={draft.enabled}
                       disabled={!draft.allowedTools.length}
                       id={enableToggleId}
+                      ink={false}
                       onCheckedChange={(enabled) => setDraft({ ...draft, enabled })}
                     />
                   </div>
                 </div>
               </div>
-              <p className="text-xs leading-relaxed text-text-secondary">
+              <p className="text-xs leading-relaxed text-text-tertiary">
                 Only selected tools are available to the model. Refreshing discovery clears this
                 selection for review. Each call requires approval.
               </p>
               {catalog.tools.length > 6 ? (
                 <Input
                   aria-label="Filter tools"
+                  ink={false}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Filter tools"
                   value={query}
                 />
               ) : null}
-              <div className="max-h-[30vh] divide-y divide-border-subtle overflow-y-auto overscroll-contain rounded-md border border-border-subtle bg-surface-primary">
+              <div className="max-h-[30vh] divide-y divide-border-subtle/60 overflow-y-auto overscroll-contain rounded-lg border border-border-subtle/80 bg-surface-secondary/35">
                 {!filtered?.length ? (
                   <p className="px-3 py-6 text-center text-xs text-text-secondary">
                     {query ? 'No matching tools.' : 'No tools reported by this server.'}
@@ -640,7 +716,7 @@ function ServerEditor({
 
                   return (
                     <div
-                      className="flex items-start gap-3 p-2.5 transition-colors hover:bg-muted/70 focus-within:bg-muted/70"
+                      className="flex items-start gap-3 p-2.5 transition-colors hover:bg-surface-secondary/70 focus-within:bg-surface-secondary/70"
                       key={tool.name}
                     >
                       <Checkbox
@@ -649,6 +725,7 @@ function ServerEditor({
                         className="mt-0.5"
                         disabled={atQuota}
                         id={checkboxId}
+                        ink={false}
                         onCheckedChange={(nextChecked) => {
                           const isChecked = nextChecked === true
                           const allowedTools = isChecked
@@ -685,7 +762,9 @@ function ServerEditor({
       {error ? <SettingsAlert variant="destructive">{error}</SettingsAlert> : null}
       <div className="flex justify-end gap-2">
         <Button
+          className="rounded-lg"
           disabled={busy !== undefined}
+          ink={false}
           onClick={() => onClose()}
           size="sm"
           type="button"
@@ -694,10 +773,13 @@ function ServerEditor({
           Cancel
         </Button>
         <Button
+          className="shrink-0 whitespace-nowrap"
           disabled={!catalog || busy !== undefined}
+          ink={true}
           onClick={() => void submit('save')}
           size="sm"
           type="button"
+          variant="default"
         >
           {busy === 'save' ? <Spinner /> : <CheckIcon aria-hidden="true" />}
           Save server

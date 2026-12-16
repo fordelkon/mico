@@ -447,7 +447,7 @@ function ChatComposer({
         submit()
       }}
     >
-      <div className="mx-auto w-full max-w-(--chat-column-max-width,50rem)">
+      <div className="mx-auto w-full max-w-(--chat-column-max-width,48rem)">
         {approval}
         {canAddProject ? (
           // The workspace control lives above the input surface as its own
@@ -467,7 +467,7 @@ function ChatComposer({
             />
             {hasSkills && !draft.text && (
               <Button
-                className="h-7 gap-1.5 rounded-full px-2.5 text-xs font-normal text-text-secondary"
+                className="h-7 gap-1.5 rounded-full px-2.5 text-xs font-normal text-text-secondary transition-colors duration-150 hover:bg-muted/75 hover:text-text-primary"
                 disabled={configurationDisabled}
                 ink={false}
                 onClick={() => {
@@ -489,11 +489,12 @@ function ChatComposer({
         <Paper
           ref={surfaceRef}
           stock="paper"
-          shadow="card"
+          shadow="paper"
           ink={true}
+          radius={20}
           seed="chat-composer"
           data-input-focused={isFocused ? 'true' : undefined}
-          className="chat-composer__surface relative flex w-full flex-col gap-2 rounded-(--radius-composer) bg-chat-composer p-3 transition-colors"
+          className="chat-composer__surface relative flex w-full flex-col gap-2 rounded-(--radius-composer) bg-chat-composer p-3 before:hidden sm:p-3.5"
           onClick={(event) => {
             const target = event.target
             if (
@@ -568,7 +569,7 @@ function ChatComposer({
               <span
                 aria-hidden="true"
                 id={capabilityHintId}
-                className="chat-composer__hint pointer-events-none absolute left-0 top-0 z-0 select-none px-2 py-2 text-[15px] md:text-[15px] leading-6 text-muted-foreground/80"
+                className="chat-composer__hint pointer-events-none absolute top-0 left-0 z-0 px-2 py-2 text-[15px] leading-6 text-text-tertiary/85 select-none md:text-[15px]"
               >
                 {capabilityHint}
               </span>

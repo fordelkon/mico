@@ -37,7 +37,7 @@ function ChatContextEstimate({
       ? 'text-destructive'
       : utilization === 'high'
         ? 'text-warning'
-        : 'text-text-secondary'
+        : 'text-text-tertiary hover:text-text-secondary'
   const toneFillClass =
     utilization === 'critical'
       ? 'bg-destructive'
@@ -61,14 +61,14 @@ function ChatContextEstimate({
     </>
   )
   return (
-    <div className="mx-auto w-full max-w-[calc(var(--chat-column-max-width,50rem)+2rem)] px-4 text-xs text-text-secondary sm:max-w-[calc(var(--chat-column-max-width,50rem)+3rem)] sm:px-6">
+    <div className="mx-auto w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] px-4 text-xs text-text-secondary sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6">
       <Popover open={open} onOpenChange={setOpen}>
         <TooltipProvider>
           <Tooltip>
             <PopoverTrigger asChild>
               <TooltipTrigger asChild>
                 <Button
-                  className={`-ml-2 h-7 max-w-full gap-2 px-2 text-xs font-normal tabular-nums ${toneTextClass}`}
+                  className={`-ml-2 h-6 max-w-full gap-1.5 rounded-full px-2 text-[11px] font-normal tabular-nums transition-colors duration-150 hover:bg-muted/60 ${toneTextClass}`}
                   data-utilization={utilization}
                   ink={false}
                   size="sm"
@@ -78,7 +78,7 @@ function ChatContextEstimate({
                   {budget && (
                     <span
                       aria-hidden="true"
-                      className="h-1.5 w-12 shrink-0 overflow-hidden rounded-full bg-border-subtle/85"
+                      className="h-1 w-10 shrink-0 overflow-hidden rounded-full bg-border-subtle/80"
                     >
                       <span
                         className={`block h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none ${toneFillClass}`}
@@ -91,8 +91,8 @@ function ChatContextEstimate({
                     aria-hidden="true"
                     className={
                       open
-                        ? 'size-3.5 rotate-180 transition-transform duration-150 motion-reduce:transition-none'
-                        : 'size-3.5 transition-transform duration-150 motion-reduce:transition-none'
+                        ? 'size-3 rotate-180 transition-transform duration-150 motion-reduce:transition-none'
+                        : 'size-3 transition-transform duration-150 motion-reduce:transition-none'
                     }
                   />
                 </Button>
@@ -157,15 +157,16 @@ function ChatContextEstimate({
             )}
           </dl>
           <div className="flex flex-col gap-1 text-text-secondary">{details}</div>
-          <Separator variant="dashed" />
+          <Separator className="bg-border-subtle/70" ink={false} variant="hairline" />
           <p className="text-text-secondary">
             Compact context asks your model to summarize earlier turns. The original conversation
             and your draft stay here.
             {!canCompact && ' Wait for the current operation to finish.'}
           </p>
           <Button
-            className="self-end text-xs"
+            className="self-end rounded-lg text-xs"
             disabled={!canCompact}
+            ink={false}
             size="sm"
             type="button"
             variant="outline"
