@@ -1,9 +1,13 @@
 import type {
   ChatProviderAssistantMessage,
+  ChatProviderMessage,
   ChatProviderToolResultPart,
   JsonObject,
+  JsonValue,
   ProviderUsage
 } from '@mico/ai-providers'
+
+type ToolErrorKind = 'validation' | 'denied' | 'blocked' | 'aborted' | 'not_found' | 'execution'
 
 interface ToolCall {
   toolCallId: string
@@ -16,6 +20,9 @@ interface ToolExecutionTrace extends ToolCall {
   isError: boolean
   startedAt: number
   finishedAt: number
+  details?: JsonValue
+  errorKind?: ToolErrorKind
+  durationMs?: number
 }
 
 interface ToolOutputDelta {
@@ -75,11 +82,89 @@ interface ExecutionJournal {
   recordToolExecutionSettled: (execution: ToolExecutionSettled) => void
 }
 
+interface AggregatedUsage {
+  inputTokens: number
+  cachedInputTokens: number
+  cacheWriteTokens: number
+  outputTokens: number
+  reasoningTokens: number
+  totalTokens: number
+  stepsWithUsage: number
+}
+
+type AgentEvent =
+  | { type: 'agent_start' }
+  | { type: 'step_start'; step: number }
+  | { type: 'text_delta'; step: number; delta: string }
+  | { type: 'thinking_delta'; step: number; delta: string }
+  | { type: 'tool_call'; step: number; call: ToolCall }
+  | { type: 'tool_execution_start'; step: number; call: ToolCall; startedAt: number }
+  | { type: 'tool_execution_update'; step: number; delta: ToolOutputDelta }
+  | { type: 'tool_execution_end'; step: number; execution: ToolExecution }
+  | { type: 'steering_applied'; step: number; texts: readonly string[] }
+  | { type: 'retry'; attempt: number; maxAttempts: number; retryDelayMs: number }
+  | { type: 'step_end'; step: AgentStep; usage?: ProviderUsage }
+  | {
+      type: 'agent_end'
+      steps: number
+      messages: readonly ChatProviderMessage[]
+      usage: AggregatedUsage
+    }
+
+function validTokenCount(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isFinite(value) && value >= 0 ? value : undefined
+}
+
+function emptyAggregatedUsage(): AggregatedUsage {
+  return {
+    inputTokens: 0,
+    cachedInputTokens: 0,
+    cacheWriteTokens: 0,
+    outputTokens: 0,
+    reasoningTokens: 0,
+    totalTokens: 0,
+    stepsWithUsage: 0
+  }
+}
+
+function addProviderUsage(acc: AggregatedUsage, usage: ProviderUsage | undefined): AggregatedUsage {
+  if (!usage) return { ...acc }
+  const inputTokens = validTokenCount(usage.inputTokens)
+  const cachedInputTokens = validTokenCount(usage.cachedInputTokens)
+  const cacheWriteTokens = validTokenCount(usage.cacheWriteTokens)
+  const outputTokens = validTokenCount(usage.outputTokens)
+  const reasoningTokens = validTokenCount(usage.reasoningTokens)
+  const totalTokens = validTokenCount(usage.totalTokens)
+  if (
+    inputTokens === undefined &&
+    cachedInputTokens === undefined &&
+    cacheWriteTokens === undefined &&
+    outputTokens === undefined &&
+    reasoningTokens === undefined &&
+    totalTokens === undefined
+  ) {
+    return { ...acc }
+  }
+  return {
+    inputTokens: acc.inputTokens + (inputTokens ?? 0),
+    cachedInputTokens: acc.cachedInputTokens + (cachedInputTokens ?? 0),
+    cacheWriteTokens: acc.cacheWriteTokens + (cacheWriteTokens ?? 0),
+    outputTokens: acc.outputTokens + (outputTokens ?? 0),
+    reasoningTokens: acc.reasoningTokens + (reasoningTokens ?? 0),
+    totalTokens: acc.totalTokens + (totalTokens ?? 0),
+    stepsWithUsage: acc.stepsWithUsage + 1
+  }
+}
+
+export { addProviderUsage, emptyAggregatedUsage }
 export type {
+  AgentEvent,
   AgentStep,
+  AggregatedUsage,
   ExecutionJournal,
   ModelStepAccepted,
   ToolCall,
+  ToolErrorKind,
   ToolExecution,
   ToolExecutionCallbacks,
   ToolExecutionPort,

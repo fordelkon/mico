@@ -73,7 +73,7 @@ flowchart TB
 
 - **Wave 1 (Design & Blueprint)**: Progressive architecture documentation initialized.
 - **Wave 2 (`@mico/ai-providers`)**: Complete — `transformMessages`, adapter replay/usage/caching upgrades, `repairJsonString`, expanded `ProviderError` overflow classification, `discoverModels` abort/transport hardening, and `createFauxChatProvider` landed (17 test files, 231 tests, 98.59% line coverage).
-- **Wave 3 (`@mico/agent-core`)**: Pending.
+- **Wave 3 (`@mico/agent-core`)**: Complete — `StepLimitError` / `maxSteps`, immutable history, truncated-call guard, real-time per-tool settlement streaming, `ToolErrorKind` / structured `ToolExecutionTrace`, typed `AgentEvent` + `AggregatedUsage`, `prepareNextStep` / `onAfterStep` hooks, and Level-1 `createAgentController` landed (4 test files, 60 tests, 97.32% line coverage).
 - **Wave 4 (`@mico/coding-agent` substrate)**: Pending.
 - **Wave 5 (Mini Harnesses L2/L3/L5 & Desktop L4 integration)**: Pending.
 - **Wave 6 (Documentation completion & full verification)**: Pending.
