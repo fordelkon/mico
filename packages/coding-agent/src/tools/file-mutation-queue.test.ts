@@ -1,4 +1,4 @@
-import { symlink, writeFile } from 'node:fs/promises'
+import { realpath, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -82,6 +82,8 @@ describe('file mutation queue', () => {
     const cwd = await createTemporaryWorkspace('mico-mutation-queue-')
     const lowerPath = join(cwd, 'case-file.txt')
     const upperPath = join(cwd, 'CASE-FILE.TXT')
+    await writeFile(lowerPath, 'lower')
+    await writeFile(upperPath, 'upper')
 
     const firstEntered = Promise.withResolvers<void>()
     const releaseFirst = Promise.withResolvers<void>()
@@ -100,10 +102,9 @@ describe('file mutation queue', () => {
       secondStartedBeforeRelease = !firstReleased
     })
 
-    // Allow microtasks and realpath lookups for the second call to complete.
-    for (let tick = 0; tick < 8; tick++) {
-      await Promise.resolve()
-    }
+    // Let the queued realpath lookup settle; its I/O does not run as microtasks.
+    await realpath(upperPath)
+    await Promise.resolve()
     releaseFirst.resolve()
     await Promise.all([first, second])
 
