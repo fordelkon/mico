@@ -1,4 +1,4 @@
-import { type Accent, bookmarkRecipe, useInk, useMergedRef } from '@mico/ui/lib/ink/index'
+import { type Accent, bookmarkRecipe, useInk, useMergedRef } from '@mico/ui/lib/ink'
 import { cn } from '@mico/ui/lib/utils'
 import { Toggle as TogglePrimitive } from 'radix-ui'
 import * as React from 'react'

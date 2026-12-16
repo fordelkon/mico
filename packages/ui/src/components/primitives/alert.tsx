@@ -1,11 +1,5 @@
 import { Paper } from '@mico/ui/components/primitives/paper'
-import {
-  type AlertTone,
-  alertRecipe,
-  useInk,
-  useInkContext,
-  useMergedRef
-} from '@mico/ui/lib/ink/index'
+import { type AlertTone, alertRecipe, useInk, useInkContext, useMergedRef } from '@mico/ui/lib/ink'
 import { cn } from '@mico/ui/lib/utils'
 import { cva, type VariantProps } from 'class-variance-authority'
 import * as React from 'react'

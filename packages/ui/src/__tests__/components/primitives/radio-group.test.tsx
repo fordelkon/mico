@@ -5,7 +5,7 @@ import {
   RadioGroup,
   RadioGroupItem
 } from '@mico/ui/components/primitives/radio-group'
-import { InkProvider } from '@mico/ui/lib/ink/index'
+import { InkProvider } from '@mico/ui/lib/ink'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'

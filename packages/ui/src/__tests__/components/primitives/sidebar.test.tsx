@@ -1,8 +1,8 @@
 import '@testing-library/jest-dom/vitest'
 
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   Sidebar,
@@ -14,6 +14,16 @@ import {
   SidebarTrigger,
   useSidebar
 } from '../../../components/primitives/sidebar'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger
+} from '../../../components/primitives/tooltip'
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 function SidebarState() {
   const { state } = useSidebar()
@@ -241,5 +251,41 @@ describe('Sidebar', () => {
       'aria-valuenow',
       '248'
     )
+  })
+
+  it('user hovers tooltips when sidebar sits inside a provider, then menu buttons stay instant', () => {
+    vi.useFakeTimers()
+
+    render(
+      <TooltipProvider delayDuration={500}>
+        <SidebarProvider defaultOpen={false}>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton tooltip="Home">Home</SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button type="button">Help</button>
+            </TooltipTrigger>
+            <TooltipContent>Help details</TooltipContent>
+          </Tooltip>
+        </SidebarProvider>
+      </TooltipProvider>
+    )
+
+    const helpButton = screen.getByRole('button', { name: 'Help' })
+    fireEvent.pointerMove(helpButton, { pointerType: 'mouse' })
+    act(() => {
+      vi.advanceTimersByTime(499)
+    })
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    fireEvent.pointerLeave(helpButton)
+
+    fireEvent.pointerMove(screen.getByRole('button', { name: 'Home' }), { pointerType: 'mouse' })
+    act(() => {
+      vi.advanceTimersByTime(0)
+    })
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Home')
   })
 })

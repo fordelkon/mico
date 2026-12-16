@@ -1,11 +1,16 @@
 import '@testing-library/jest-dom/vitest'
 
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { IconTooltipButton } from '../../../components/composites/icon-tooltip-button'
+import { TooltipProvider } from '../../../components/primitives/tooltip'
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 describe('IconTooltipButton', () => {
   it('user clicks the icon button when adding an item, then the action runs', async () => {
@@ -86,5 +91,58 @@ describe('IconTooltipButton', () => {
     rerender(<IconTooltipButton icon={<svg />} label="Add item" tooltipDisabled />)
     fireEvent.focus(screen.getByRole('button', { name: 'Add item' }))
     expect(screen.queryByRole('tooltip')).toBeNull()
+  })
+
+  it('user hovers icon buttons when inside a tooltip provider, then they share its delay and warmup', () => {
+    vi.useFakeTimers()
+
+    render(
+      <TooltipProvider delayDuration={350} skipDelayDuration={300}>
+        <IconTooltipButton icon={<svg />} label="Copy" />
+        <IconTooltipButton icon={<svg />} label="Share" />
+      </TooltipProvider>
+    )
+
+    const copyButton = screen.getByRole('button', { name: 'Copy' })
+    const shareButton = screen.getByRole('button', { name: 'Share' })
+
+    fireEvent.pointerMove(copyButton, { pointerType: 'mouse' })
+    act(() => {
+      vi.advanceTimersByTime(349)
+    })
+    expect(screen.queryByRole('tooltip')).toBeNull()
+
+    act(() => {
+      vi.advanceTimersByTime(1)
+    })
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Copy')
+
+    fireEvent.pointerLeave(copyButton, { clientX: 0, clientY: 0 })
+    fireEvent.pointerMove(document, { clientX: 500, clientY: 500 })
+    expect(screen.queryByRole('tooltip')).toBeNull()
+
+    fireEvent.pointerMove(shareButton, { pointerType: 'mouse' })
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Share')
+  })
+
+  it('user hovers an icon button when tooltipDelayDuration is set, then it uses that delay', () => {
+    vi.useFakeTimers()
+
+    render(
+      <TooltipProvider delayDuration={350}>
+        <IconTooltipButton icon={<svg />} label="Pin" tooltipDelayDuration={120} />
+      </TooltipProvider>
+    )
+
+    fireEvent.pointerMove(screen.getByRole('button', { name: 'Pin' }), { pointerType: 'mouse' })
+    act(() => {
+      vi.advanceTimersByTime(119)
+    })
+    expect(screen.queryByRole('tooltip')).toBeNull()
+
+    act(() => {
+      vi.advanceTimersByTime(1)
+    })
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Pin')
   })
 })

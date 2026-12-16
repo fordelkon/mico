@@ -5,7 +5,7 @@ import {
   tallyWidth,
   useInk,
   useMergedRef
-} from '@mico/ui/lib/ink/index'
+} from '@mico/ui/lib/ink'
 import { cn } from '@mico/ui/lib/utils'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { Slot } from 'radix-ui'

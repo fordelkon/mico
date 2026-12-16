@@ -7,7 +7,7 @@ import {
   radioRecipe,
   useInk,
   useMergedRef
-} from '@mico/ui/lib/ink/index'
+} from '@mico/ui/lib/ink'
 import { cn } from '@mico/ui/lib/utils'
 import { RadioGroup as RadioGroupPrimitive } from 'radix-ui'
 import * as React from 'react'

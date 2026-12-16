@@ -1,9 +1,4 @@
-import {
-  rubberStamp,
-  type StampContour,
-  type StampTone,
-  useEnsureInkDefs
-} from '@mico/ui/lib/ink/index'
+import { rubberStamp, type StampContour, type StampTone, useEnsureInkDefs } from '@mico/ui/lib/ink'
 import { cn } from '@mico/ui/lib/utils'
 import * as React from 'react'
 

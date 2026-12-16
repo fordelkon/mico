@@ -6,7 +6,7 @@ import {
   REVEAL_WHEN_INDETERMINATE,
   useInk,
   useMergedRef
-} from '@mico/ui/lib/ink/index'
+} from '@mico/ui/lib/ink'
 import { cn } from '@mico/ui/lib/utils'
 import { CheckIcon, MinusIcon } from 'lucide-react'
 import { Checkbox as CheckboxPrimitive } from 'radix-ui'

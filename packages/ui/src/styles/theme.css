@@ -68,10 +68,7 @@
   --sidebar-foreground: var(--text-secondary);
   --sidebar-primary: var(--text-primary);
   --sidebar-primary-foreground: var(--text-inverse);
-  --sidebar-accent: var(
-    --sidebar-row-active,
-    color-mix(in oklab, var(--sidebar) 89%, var(--sidebar-foreground))
-  );
+  --sidebar-accent: color-mix(in oklab, var(--sidebar) 89%, var(--sidebar-foreground));
   --sidebar-accent-foreground: var(--text-primary);
   --sidebar-border: var(--border-subtle);
   --sidebar-ring: var(--text-secondary);
@@ -123,10 +120,7 @@
   --sidebar-foreground: var(--text-secondary);
   --sidebar-primary: var(--text-primary);
   --sidebar-primary-foreground: var(--text-inverse);
-  --sidebar-accent: var(
-    --sidebar-row-active,
-    color-mix(in oklab, var(--sidebar) 89%, var(--sidebar-foreground))
-  );
+  --sidebar-accent: color-mix(in oklab, var(--sidebar) 89%, var(--sidebar-foreground));
   --sidebar-accent-foreground: var(--text-primary);
   --sidebar-border: var(--border-subtle);
   --sidebar-ring: var(--text-secondary);

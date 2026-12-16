@@ -2,9 +2,9 @@ import * as React from 'react'
 
 import { Button } from '@mico/ui/components/primitives/button'
 import {
+  EnsureTooltipProvider,
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger
 } from '@mico/ui/components/primitives/tooltip'
 
@@ -25,6 +25,11 @@ type IconTooltipButtonProps = Omit<
   /** Distance between the tooltip and the button. Defaults to the Tooltip primitive's offset. */
   tooltipSideOffset?: React.ComponentProps<typeof TooltipContent>['sideOffset']
   /**
+   * Hover delay in milliseconds before opening the tooltip. Inherits from an enclosing
+   * `TooltipProvider` when omitted, or falls back to 500ms when rendered standalone.
+   */
+  tooltipDelayDuration?: number
+  /**
    * Hides the tooltip entirely, for example while a menu opened from this
    * button is open; the caller owns that open state.
    */
@@ -35,12 +40,13 @@ type IconTooltipButtonProps = Omit<
   variant?: 'default' | 'outline' | 'secondary' | 'ghost' | 'destructive' | 'link'
 }
 
-/** An accessible icon button with a tooltip (top by default) and a 500ms hover delay. */
+/** An accessible icon button with a tooltip (top by default) and a 500ms standalone hover delay. */
 function IconTooltipButton({
   icon,
   label,
   tooltip = label,
   tooltipAlign,
+  tooltipDelayDuration,
   tooltipDisabled = false,
   tooltipSide = 'top',
   tooltipSideOffset,
@@ -49,8 +55,8 @@ function IconTooltipButton({
   ...props
 }: IconTooltipButtonProps) {
   return (
-    <TooltipProvider delayDuration={500}>
-      <Tooltip open={tooltipDisabled ? false : undefined}>
+    <EnsureTooltipProvider delayDuration={tooltipDelayDuration ?? 500}>
+      <Tooltip delayDuration={tooltipDelayDuration} open={tooltipDisabled ? false : undefined}>
         <TooltipTrigger asChild>
           <Button aria-label={label} size={size} variant={variant} {...props}>
             {icon}
@@ -67,7 +73,7 @@ function IconTooltipButton({
           </TooltipContent>
         )}
       </Tooltip>
-    </TooltipProvider>
+    </EnsureTooltipProvider>
   )
 }
 

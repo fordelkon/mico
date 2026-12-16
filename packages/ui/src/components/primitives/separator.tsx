@@ -1,9 +1,4 @@
-import {
-  type SeparatorVariant,
-  separatorRecipe,
-  useInk,
-  useMergedRef
-} from '@mico/ui/lib/ink/index'
+import { type SeparatorVariant, separatorRecipe, useInk, useMergedRef } from '@mico/ui/lib/ink'
 import { cn } from '@mico/ui/lib/utils'
 import { Separator as SeparatorPrimitive } from 'radix-ui'
 import * as React from 'react'

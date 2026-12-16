@@ -3,7 +3,7 @@
 import { Button } from '@mico/ui/components/primitives/button'
 import { Input } from '@mico/ui/components/primitives/input'
 import { Textarea } from '@mico/ui/components/primitives/textarea'
-import { inputRecipe, useInk, useMergedRef } from '@mico/ui/lib/ink/index'
+import { inputRecipe, useInk, useMergedRef } from '@mico/ui/lib/ink'
 import { cn } from '@mico/ui/lib/utils'
 import { cva, type VariantProps } from 'class-variance-authority'
 import * as React from 'react'

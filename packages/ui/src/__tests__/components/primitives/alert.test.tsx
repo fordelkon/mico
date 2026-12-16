@@ -6,7 +6,7 @@ import {
   AlertTitle,
   alertVariants
 } from '@mico/ui/components/primitives/alert'
-import { InkProvider } from '@mico/ui/lib/ink/index'
+import { InkProvider } from '@mico/ui/lib/ink'
 import { render, screen } from '@testing-library/react'
 import { AlertCircleIcon } from 'lucide-react'
 import { afterEach, describe, expect, it, vi } from 'vitest'

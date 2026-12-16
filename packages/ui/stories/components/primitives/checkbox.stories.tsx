@@ -1,6 +1,6 @@
 import { Checkbox } from '@mico/ui/components/primitives/checkbox'
 import { Field, FieldLabel } from '@mico/ui/components/primitives/field'
-import { InkProvider } from '@mico/ui/lib/ink/index'
+import { InkProvider } from '@mico/ui/lib/ink'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 const meta = {

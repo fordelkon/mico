@@ -1,4 +1,4 @@
-import { separatorRecipe, useInk } from '@mico/ui/lib/ink/index'
+import { separatorRecipe, useInk } from '@mico/ui/lib/ink'
 import { cn } from '@mico/ui/lib/utils'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { Label as LabelPrimitive } from 'radix-ui'

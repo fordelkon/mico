@@ -1,6 +1,6 @@
 'use client'
 
-import { popoverRecipe, useInk, useInkScope, useMergedRef } from '@mico/ui/lib/ink/index'
+import { popoverRecipe, useInk, useInkScope, useMergedRef } from '@mico/ui/lib/ink'
 import { cn } from '@mico/ui/lib/utils'
 import { CheckIcon, ChevronRightIcon } from 'lucide-react'
 import { DropdownMenu as DropdownMenuPrimitive } from 'radix-ui'

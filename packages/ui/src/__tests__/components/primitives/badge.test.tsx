@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 
 import { Badge, badgeVariants } from '@mico/ui/components/primitives/badge'
-import { InkProvider } from '@mico/ui/lib/ink/index'
+import { InkProvider } from '@mico/ui/lib/ink'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'

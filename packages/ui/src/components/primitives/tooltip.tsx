@@ -1,18 +1,44 @@
-import { tooltipRecipe, useInk, useInkScope, useMergedRef } from '@mico/ui/lib/ink/index'
+import { tooltipRecipe, useInk, useInkScope, useMergedRef } from '@mico/ui/lib/ink'
 import { cn } from '@mico/ui/lib/utils'
 import { Tooltip as TooltipPrimitive } from 'radix-ui'
 import * as React from 'react'
 
-function TooltipProvider({
-  delayDuration = 0,
-  ...props
-}: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
+const TooltipProviderContext = React.createContext(false)
+
+type TooltipProviderProps = React.ComponentProps<typeof TooltipPrimitive.Provider>
+
+function TooltipProvider({ delayDuration = 0, children, ...props }: TooltipProviderProps) {
   return (
     <TooltipPrimitive.Provider
       data-slot="tooltip-provider"
       delayDuration={delayDuration}
       {...props}
-    />
+    >
+      <TooltipProviderContext.Provider value={true}>{children}</TooltipProviderContext.Provider>
+    </TooltipPrimitive.Provider>
+  )
+}
+
+function EnsureTooltipProvider({
+  children,
+  delayDuration,
+  skipDelayDuration,
+  disableHoverableContent
+}: TooltipProviderProps) {
+  const hasProvider = React.useContext(TooltipProviderContext)
+
+  if (hasProvider) {
+    return <>{children}</>
+  }
+
+  return (
+    <TooltipProvider
+      delayDuration={delayDuration}
+      skipDelayDuration={skipDelayDuration}
+      disableHoverableContent={disableHoverableContent}
+    >
+      {children}
+    </TooltipProvider>
   )
 }
 
@@ -69,4 +95,4 @@ function TooltipContent({
   )
 }
 
-export { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger }
+export { EnsureTooltipProvider, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger }

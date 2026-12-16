@@ -9,7 +9,7 @@ import {
   CardHeader,
   CardTitle
 } from '@mico/ui/components/primitives/card'
-import { InkProvider } from '@mico/ui/lib/ink/index'
+import { InkProvider } from '@mico/ui/lib/ink'
 import { render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 

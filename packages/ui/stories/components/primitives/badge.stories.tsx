@@ -1,5 +1,5 @@
 import { Badge } from '@mico/ui/components/primitives/badge'
-import { InkProvider } from '@mico/ui/lib/ink/index'
+import { InkProvider } from '@mico/ui/lib/ink'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { CheckIcon, SparklesIcon } from 'lucide-react'
 

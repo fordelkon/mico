@@ -1,4 +1,4 @@
-import { kbdRecipe, useInk, useMergedRef } from '@mico/ui/lib/ink/index'
+import { kbdRecipe, useInk, useMergedRef } from '@mico/ui/lib/ink'
 import { cn } from '@mico/ui/lib/utils'
 import * as React from 'react'
 

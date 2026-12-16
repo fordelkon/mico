@@ -1,6 +1,6 @@
 import { Bookmark, BookmarkRibbon } from '@mico/ui/components/primitives/bookmark'
 import { Paper } from '@mico/ui/components/primitives/paper'
-import { InkProvider } from '@mico/ui/lib/ink/index'
+import { InkProvider } from '@mico/ui/lib/ink'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 const meta = {

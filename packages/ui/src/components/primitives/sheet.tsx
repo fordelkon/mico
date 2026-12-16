@@ -1,5 +1,5 @@
 import { Button } from '@mico/ui/components/primitives/button'
-import { dialogRecipe, useInk, useInkScope, useMergedRef } from '@mico/ui/lib/ink/index'
+import { dialogRecipe, useInk, useInkScope, useMergedRef } from '@mico/ui/lib/ink'
 import { cn } from '@mico/ui/lib/utils'
 import { XIcon } from 'lucide-react'
 import { Dialog as SheetPrimitive } from 'radix-ui'

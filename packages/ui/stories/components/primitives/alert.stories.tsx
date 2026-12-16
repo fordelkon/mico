@@ -1,5 +1,5 @@
 import { Alert, AlertDescription, AlertTitle } from '@mico/ui/components/primitives/alert'
-import { InkProvider } from '@mico/ui/lib/ink/index'
+import { InkProvider } from '@mico/ui/lib/ink'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import {
   AlertTriangleIcon,

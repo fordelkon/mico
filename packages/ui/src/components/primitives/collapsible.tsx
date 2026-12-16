@@ -1,4 +1,4 @@
-import { separatorRecipe, useInk } from '@mico/ui/lib/ink/index'
+import { separatorRecipe, useInk } from '@mico/ui/lib/ink'
 import { cn } from '@mico/ui/lib/utils'
 import { Collapsible as CollapsiblePrimitive } from 'radix-ui'
 import * as React from 'react'

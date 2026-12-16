@@ -18,9 +18,9 @@ import {
 } from '@mico/ui/components/primitives/sheet'
 import { Skeleton } from '@mico/ui/components/primitives/skeleton'
 import {
+  EnsureTooltipProvider,
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger
 } from '@mico/ui/components/primitives/tooltip'
 import { PanelLeftIcon } from 'lucide-react'
@@ -199,7 +199,7 @@ function SidebarProvider({
 
   return (
     <SidebarContext.Provider value={contextValue}>
-      <TooltipProvider delayDuration={0}>
+      <EnsureTooltipProvider delayDuration={0}>
         <div
           data-slot="sidebar-wrapper"
           data-state={state}
@@ -221,7 +221,7 @@ function SidebarProvider({
         >
           {children}
         </div>
-      </TooltipProvider>
+      </EnsureTooltipProvider>
     </SidebarContext.Provider>
   )
 }
@@ -684,7 +684,7 @@ function SidebarMenuButton({
   const tooltipProps = tooltip instanceof Object ? tooltip : { children: tooltip }
 
   return (
-    <Tooltip>
+    <Tooltip delayDuration={0}>
       <TooltipTrigger asChild>{button}</TooltipTrigger>
       <TooltipContent
         side="right"

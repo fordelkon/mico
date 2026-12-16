@@ -4,7 +4,7 @@ import {
   RadioGroup,
   RadioGroupItem
 } from '@mico/ui/components/primitives/radio-group'
-import { InkProvider } from '@mico/ui/lib/ink/index'
+import { InkProvider } from '@mico/ui/lib/ink'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 const meta = {

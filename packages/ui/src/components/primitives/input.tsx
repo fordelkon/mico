@@ -1,5 +1,5 @@
 import { splitFieldClass } from '@mico/ui/lib/field-class'
-import { inputRecipe, useInk, useInkContext } from '@mico/ui/lib/ink/index'
+import { inputRecipe, useInk, useInkContext } from '@mico/ui/lib/ink'
 import { cn } from '@mico/ui/lib/utils'
 import * as React from 'react'
 
