@@ -35,7 +35,7 @@ export async function answer(provider: ChatProvider, question: string, signal: A
 - **Structured events and usage**: `onEvent` streams `agent_start`, `step_start`, `text_delta`, `thinking_delta`, `tool_call`, `tool_execution_start`, `tool_execution_update`, `tool_execution_end`, `steering_applied`, `retry`, `step_end`, and `agent_end` (with `AggregatedUsage` computed via `emptyAggregatedUsage` / `addProviderUsage`).
 - **Step preparation and transitions**:
   - `prepareStep(history, toolsAllowed)` builds each logical request once (including `messages`, `tools`, `cacheRetention`, `sessionId`, `maxTokens`, and `temperature`); transport retries reuse that exact request before any provider chunk arrives.
-  - `prepareNextStep({ step, history, lastStep })` runs asynchronously between steps when the loop continues, allowing mid-turn compaction or history replacement.
+  - `prepareNextStep({ step, history, lastStep, toolsAllowed })` runs asynchronously between steps when the loop continues (seeing any queued steering messages and the current `toolsAllowed` state), allowing mid-turn compaction or history replacement.
   - `onAfterStep(step, { history, usage })` runs after `onStep`; return `{ action: 'stop' }` to finish cleanly after emitting `agent_end`, or `{ action: 'continue' }` to request another step even after a text-only reply.
 - **Repeated failure guard and steering**: Three identical consecutive all-error tool batches trigger a recovery prompt; five disable tools and request a summary (`ToolLoopError` if ignored). `getSteering` snapshots pending user text at settled step boundaries and commits via synchronous `apply()` once after request preparation.
 

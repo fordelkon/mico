@@ -1,18 +1,125 @@
 # @mico/coding-agent
 
-[English](README.md) · [执行指南](../../docs/agent-harness.zh-CN.md) · [评测与资料来源](../../docs/harness-evaluation.zh-CN.md)
+[English](README.md) · [渐进架构设计](../../docs/harness-architecture.zh-CN.md) · [执行指南](../../docs/agent-harness.zh-CN.md) · [评测与资料来源](../../docs/harness-evaluation.zh-CN.md)
 
-这个工作区私有包在 Node 宿主中运行编程会话。`CodingAgent` 为每轮准备项目指导、技能、记忆和工作区工具，配合 [`@mico/agent-core`](../agent-core/README.md) 协调模型选择、流式执行、恢复与上下文压缩。
+这个工作区私有包基于 [`@mico/agent-core`](../agent-core/README.md) 与 [`@mico/ai-providers`](../ai-providers/README.md) 提供渐进式 Node 编程代理 Harness 光谱：从零磁盘自动发现的 4 工具极简 Harness（`createMinimalHarness`），到支持 JSONL 树状会话与扩展钩子的工作区 Harness（`createWorkspaceHarness`）、确定性测试 Harness（`createTestHarness`），以及耐用桌面宿主协调器（`CodingAgent`）。分层边界与架构取舍详见[渐进式 Coding Agent Harness 架构设计](../../docs/harness-architecture.zh-CN.md)。
 
-## 接入宿主
+| 入口 | 层级 | 适用场景 |
+| --- | --- | --- |
+| `createMinimalHarness` | L2 | 极简无头编程循环（`Read`、`Write`、`Edit`、`Bash`）、精简提示词、内存 `SessionTree`、零磁盘自动发现。 |
+| `createWorkspaceHarness` | L3 | 独立 CLI/SDK 会话，包含 `SessionTree` / `JsonlSessionStore`、`defineExtension`、`branch()`、`label()`、`AGENTS.md`/技能自动发现与切点 `compact()`。 |
+| `CodingAgent` | L4 | 面向 `SessionStore`（`InMemorySessionStore` 或桌面 SQLite）的耐用多会话宿主，支持审批、记忆、实时纠正、子代理调研、MCP 与关停排空。 |
+| `createTestHarness` | L5 | 隔离临时工作区 + `createFauxChatProvider`，自动录制事件、工具轨迹与缓存用量，用于零网络快速测试。 |
 
-用 `CodingAgentOptions` 创建 `CodingAgent`。宿主需要提供三项依赖。
+## 快速开始：极简 Harness（Level 2）
+
+`createMinimalHarness` 以 4 工具 `minimal` 配置档（`Read`、`Write`、`Edit`、`Bash`）与精简提示词（`promptPreset: 'minimal'`，< 600 个估算 token）启动无头编程代理，且不扫描工作区中的指导文件或技能：
+
+```ts
+import { createChatProvider } from '@mico/ai-providers'
+import { createMinimalHarness } from '@mico/coding-agent'
+
+const provider = createChatProvider({
+  provider: 'openai-compatible',
+  baseUrl: 'http://localhost:1234/v1',
+  modelId: 'qwen3-coder'
+})
+
+const harness = createMinimalHarness({ provider, cwd: '/path/to/repo', approval: 'auto-approve' })
+const result = await harness.prompt('Fix the failing test in src/parser.ts and run pnpm test.')
+console.log(result.text, result.toolTraces.length, result.usage.totalTokens)
+```
+
+可通过 `toolProfile`（`'minimal' | 'read-only' | 'standard' | 'full'`）切换工具集，通过 `operations`（`WorkspaceOperations`）注入虚拟或沙箱操作后端，或使用 `setActiveTools(names)` 动态启停工具。
+
+## 可扩展工作区会话（Level 3）
+
+`createWorkspaceHarness` 在极简运行时之上叠加只追加 `SessionTree` 持久化（`sessionFile` 或 `JsonlSessionStore`）、类型化 `Extension` 钩子（`defineExtension`）、`AGENTS.md`/技能自动发现、原地 `branch()` / `label()`，以及切点 `compact()` 与可选回合内 `autoCompaction`：
+
+```ts
+import { createChatProvider } from '@mico/ai-providers'
+import { createWorkspaceHarness, defineExtension, JsonlSessionStore } from '@mico/coding-agent'
+
+const policy = defineExtension({
+  name: 'block-rm-rf',
+  setup(api) {
+    api.onToolCall((event) => {
+      if (event.toolName === 'Bash' && String(event.input.command ?? '').includes('rm -rf')) {
+        return { action: 'block', reason: 'Destructive rm -rf is blocked.' }
+      }
+      return { action: 'allow' }
+    })
+  }
+})
+
+const jsonlStore = await JsonlSessionStore.open('/tmp/session.jsonl', { cwd: '/path/to/repo' })
+const harness = await createWorkspaceHarness({
+  provider: createChatProvider({
+    provider: 'anthropic-compatible',
+    baseUrl: 'https://api.anthropic.com/v1',
+    modelId: 'claude-sonnet-4-5',
+    apiKey: process.env.ANTHROPIC_API_KEY
+  }),
+  cwd: '/path/to/repo',
+  jsonlStore,
+  extensions: [policy],
+  autoCompaction: { enabled: true, budgetTokens: 48_000, midTurn: true }
+})
+
+await harness.prompt('Inspect src/server.ts.')
+const checkpointLeaf = harness.getTree().leafId
+await harness.prompt('Try refactor A.')
+harness.branch(checkpointLeaf)
+await harness.prompt('Try refactor B.')
+const compacted = await harness.compact({ keepRecentTokens: 4_000 })
+console.log(compacted.readFiles, compacted.modifiedFiles)
+await harness.dispose()
+```
+
+`onToolCall` 默认 fail-closed：钩子抛出异常或超时会直接阻断工具执行，绝不会绕过授权。
+
+## 确定性测试（Level 5）
+
+`createTestHarness` 创建隔离临时工作区并内置 `createFauxChatProvider`（默认开启前缀缓存模拟），自动采集 `AgentEvent`、`ToolExecutionTrace` 与 `AggregatedUsage`：
+
+```ts
+import { fauxResponse, fauxToolCall } from '@mico/ai-providers'
+import { createTestHarness } from '@mico/coding-agent'
+
+const testHarness = await createTestHarness({
+  files: { 'src/greeting.ts': 'export const greeting = "hello"\n' },
+  responses: [
+    fauxResponse([
+      fauxToolCall(
+        'Edit',
+        { file_path: 'src/greeting.ts', old_string: '"hello"', new_string: '"world"' },
+        'call-edit-1'
+      )
+    ]),
+    fauxResponse('Updated greeting to world.')
+  ]
+})
+
+try {
+  const result = await testHarness.prompt('Change greeting to world.')
+  console.log(result.text, await testHarness.readFile('src/greeting.ts'))
+  console.log(testHarness.eventsOfType('tool_execution_end').length, testHarness.getTotalUsage())
+} finally {
+  await testHarness.cleanup()
+}
+```
+
+## 接入耐用宿主（Level 4）
+
+用 `CodingAgentOptions` 创建 `CodingAgent`。宿主需要提供三项依赖；若无头宿主不需要 SQLite，可直接传入基于 `SessionTree` 实现 `SessionStore` 的 `InMemorySessionStore`。
 
 | 选项 | 宿主职责 |
 | --- | --- |
-| `runtime` | 实现 `SessionStore`，预览并接受回合、提供回放历史、记录执行事实，提交检查点或压缩通知。 |
+| `runtime` | 实现 `SessionStore`（或传入 `InMemorySessionStore`），预览并接受回合、提供回放历史、记录执行事实，提交检查点或压缩通知。 |
 | `models` | 根据选定或已保存的执行配置解析模型服务，并提供模型能力信息。 |
 | `requestApproval` | 按操作所属窗口、会话和请求取得审批决定，等待期间响应取消。 |
+
+`CodingAgentOptions` 还支持以下可选 Harness 控制项：`maxSteps`（超限时抛出 `StepLimitError` 并映射为 `step_limit` 失败）、`extensions` / `onExtensionError`、`customTools`、`toolProfile`（`'minimal' | 'read-only' | 'standard' | 'full'`）、`excludeTools`、`operations`（`WorkspaceOperations`）、`promptPreset`（`'minimal' | 'standard'`）以及 `cacheRetention`（`'none' | 'short' | 'long'`）。
 
 调用 `startTurn` 前，先在宿主存储中创建会话。该方法启动工作后立即返回。监听器接收流片段、重试通知、上下文测量和终态。跨回合保留同一代理实例，确保取消和压缩操作能找到正在执行的会话。
 

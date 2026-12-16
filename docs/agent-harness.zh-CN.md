@@ -1,6 +1,6 @@
 # Mico 如何执行一次编程会话
 
-[English](agent-harness.md) · [评测与资料来源](harness-evaluation.zh-CN.md) · [宿主接入指南](../packages/coding-agent/README.zh-CN.md)
+[English](agent-harness.md) · [渐进架构设计](harness-architecture.zh-CN.md) · [评测与资料来源](harness-evaluation.zh-CN.md) · [宿主接入指南](../packages/coding-agent/README.zh-CN.md)
 
 你让 Mico「查一下 CI 为什么失败，先别改文件」。它读日志时，你得知 Linux 已经修好。要让它接下来只查 Windows，选 **Steer**。要等调查结束后再让它补回归测试，选 **Queue**。如果已有一笔写入正在等你审批，还要单独点 **Deny** 拒绝。
 
@@ -33,7 +33,7 @@ flowchart TD
 1. [输入框](../src/renderer/src/components/chat/composer/draft/composer-drafts.ts)还原长粘贴的正文。[传输层](../src/renderer/src/services/ai-transport/electron-chat-transport.ts)先订阅事件，再启动请求，按请求 ID 筛选返回内容。渲染进程只提交当前消息和选项，宿主从存储里重建历史。
 2. [CodingAgent](../packages/coding-agent/src/conversation/coding-agent.ts)协调活动请求与摘要任务。[TurnExecutor](../packages/coding-agent/src/conversation/turn.ts)解析模型能力和思考等级，捕获工作区信息，检查待发送的请求。同一会话同时只能有一条活动回复，其他会话可以独立运行。
 3. [桌面宿主](../src/main/ai/conversation/runtime.ts)在 SQLite 中接受新回合，固定本轮执行配置和检查点。准备期间用户切换了默认模型，后续新回合尊重这次选择。重试沿用原配置和原检查点。如果模型或端点配置已变，恢复可能被阻止。
-4. [模型循环](../packages/agent-core/src/model-loop.ts)通过[服务商适配器](../packages/ai-providers/README.md)接收流式输出，收集完整的工具调用，等工具结算后再发起下一步。[标题生成](../packages/coding-agent/src/conversation/title-generator.ts)使用独立请求为新会话命名，失败不影响正文回复。
+4. [模型循环](../packages/agent-core/src/model-loop.ts)通过[服务商适配器](../packages/ai-providers/README.md)发送请求——适配器先经 `transformMessages` 规整跨服务商历史并附加 Prompt Caching 提示（`cacheRetention` / `sessionId`）——再接收流式输出、收集完整工具调用，等工具结算后发起下一步。[标题生成](../packages/coding-agent/src/conversation/title-generator.ts)使用独立请求为新会话命名，失败不影响正文回复。
 
 ## 2. 回复进行中如何改变方向
 
@@ -74,7 +74,7 @@ flowchart TD
 | 下一步路径要从上一步结果获得 | `RunToolProgram` 串联 1–8 个只读操作。中间选取的内容留在执行端，只返回最后一步的选取结果，最多 16 KiB。 |
 | 各个问题可以独立回答 | `DelegateResearch` 启动只读子代理。例如，一个定位 CI 配置，另一个追踪路径断言。分派时要分别说清约束。 |
 | 文件变了，需要查看当时读到的内容 | `ReadToolResult` 从本次尝试的索引里取回一页。要核实文件现状，重新用 `Read`。 |
-| 用户已经授权修复 | `Edit` 精确替换文本，`Write` 创建或完整替换文件，`Bash` 按宿主的审批策略运行命令。完成后还要检查实际改动和测试结果。 |
+| 用户已经授权修复 | `Edit` 优先精确匹配并在失败时执行保守模糊回退，保留 UTF-8 BOM 与原有换行符，在结构化 `details` 中产出窗口化统一 diff，且同一路径的写入经 `withFileMutationQueue` 串行化。`Write` 创建或完整替换文件，`Bash` 按宿主的审批策略运行命令。完成后还要检查实际改动和测试结果。 |
 
 ### 依赖上一步结果的读取
 
@@ -109,7 +109,7 @@ flowchart TD
 Mico 在派发前记录模型提出的调用意图。[工具注册表](../packages/coding-agent/src/tools/registry.ts)校验参数、判断操作类型、运行钩子并取得所需审批。实际执行前记录开始，得到已知结果后先记录结算，再展示结果。并行操作可以按不同顺序结束，下一次模型请求仍按提交顺序配对调用和结果。
 
 * **本地文件。** [路径策略](../packages/coding-agent/src/tools/path-policy.ts)同时检查请求路径和解析后的真实路径，审批后再次核对目标。`acceptEdits` 可以自动允许普通工作区文件修改。项目指导文件、已登记的项目技能目录和其他受保护路径仍需审批。钩子可以拒绝操作或要求审批。
-* **命令。** 两种权限模式下，`Bash` 都需要审批。命令在宿主机执行，没有操作系统级沙箱。即使某个简单命令可以和读取并行运行，也不会获得额外权限。输出过长时，工具在 256 KiB 的采集额度内保留首尾。命令失败也可能已经产生部分影响。
+* **命令。** 两种权限模式下，`Bash` 都需要审批。命令在宿主机执行，没有操作系统级沙箱。在 Unix 平台上，命令运行于独立进程组，取消或超时时会终止整个进程组而不遗留孤儿子进程。即使某个简单命令可以和读取并行运行，也不会获得额外权限。输出过长时，工具在 256 KiB 的采集额度内保留首尾。命令失败也可能已经产生部分影响。
 * **MCP。** 项目回合使用已启用工具的本地快照。`SearchMcpTools` 优先返回名称精确匹配的工具，每页最多 32 KiB，保留完整参数定义。`CallMcpTool` 需要服务器 ID、精确工具名、最多 16 KiB 的参数对象和单独审批。宿主会复核服务器和工具定义，返回的结果包最多 32 KiB。服务端文本按不可信数据处理。详见 [MCP 配置](mcp.md)。
 * **拒绝。** [权限层](../packages/coding-agent/src/tools/permissions.ts)在同一次尝试内抑制已拒绝的同名同参数调用再次弹出审批，包括嵌套读取。用户纠正、已保存记忆和摘要都不能代替审批。
 
@@ -143,7 +143,7 @@ Mico 在派发前记录模型提出的调用意图。[工具注册表](../packag
 会话空闲时可用 `/compact`。手动压缩和自动压缩共用一个[压缩器](../packages/coding-agent/src/conversation/compaction.ts)。检查点改变后续请求从哪里开始回放，原对话和事件日志仍然保留。
 
 1. **选择覆盖范围。** 从最新检查点开始，找出其后可以安全纳入摘要的连续已完成历史。没有新的可覆盖内容就不发摘要请求。如果还有更早的未覆盖回合，且最近一个完整回合不超过 8,000 个估算 token，就尽量原样保留最近一轮。自动准入还为最大摘要、已捕获的上下文、工具和待发送消息预留空间。
-2. **规划批次。** [分批器](../packages/coding-agent/src/context/summary-input.ts)按顺序提供证据，略去推理内容，尽量让工具调用和结果留在同一批。整组过大时，可把结果的开头和调用一起发送。分片元数据记录消息、内容块和 UTF-16 位置范围。[摘要指令](../packages/coding-agent/src/prompt/summary-instructions.ts)要求保留约束、决定、验证缺口和未决调用。重要结论仍要对照原始证据核实。
+2. **规划批次。** [分批器](../packages/coding-agent/src/context/summary-input.ts)按顺序提供证据，略去推理内容，尽量让工具调用和结果留在同一批。整组过大时，可把结果的开头和调用一起发送。分片元数据记录消息、内容块和 UTF-16 位置范围。[摘要指令](../packages/coding-agent/src/prompt/summary-instructions.ts)要求保留约束、决定、验证缺口和未决调用。在篇幅允许时，检查点还会附带从覆盖历史提取的累积 `<read-files>` 与 `<modified-files>` 清单以延续文件脉络。重要结论仍要对照原始证据核实。
 3. **限制重试。** 摘要源上限为 8 MiB。每次请求最多 32,000 个估算输入 token，且指令、临时摘要和新证据合计最多 1 MiB。默认输出上限为 20,000 个字符。只有被识别为上下文溢出的错误才允许缩小请求重试。保留固定开销，将可变证据预算减半，最多重试 4 次，整个操作最多请求 64 次。
 4. **一次提交。** 中间摘要只保存在内存里。Mico 在后续批次发送前检查模型和服务商配置，最后再次验证来源和配置才提交。失败或取消时保留原检查点。回放会移除可能把已覆盖或已改变内容重新带回来的 OpenAI Responses 续接 ID，带签名的推理元数据仍可保留在回放里。
 
@@ -176,7 +176,8 @@ Mico 在派发前记录模型提出的调用意图。[工具注册表](../packag
 | 遇到的情况 | Mico 如何处理 |
 | --- | --- |
 | 收到第一个流片段前，服务商出现可恢复的临时错误 | 在共享额度内[重试同一个已准备好的步骤](../packages/agent-core/src/model-step-retry.ts)，默认整次执行尝试最多重试 4 次，保留先前工具结算结果。已开始接收片段的步骤失败后不会自动重试。 |
-| 服务商报告达到输出长度上限，且没有工具调用 | 允许续写一次。再次触及长度上限时，本次尝试报错结束。 |
+| 服务商报告达到输出长度上限，且没有工具调用 | 允许续写一次。再次触及长度上限时，本次尝试报错结束。若截断响应中带有工具调用，一律不派发执行，而是直接返回截断错误供模型精简参数后重试。 |
+| 本次尝试触及配置的 `maxSteps` 步数上限 | 在发起下一步模型请求前抛出 `StepLimitError` 终止（`CodingAgent` 中映射为 `step_limit` 失败码）。 |
 | 完全相同的一批调用连续全部失败 | [第 3 次失败时提醒](../packages/agent-core/src/repeated-tool-failures.ts)，第 5 次撤下工具并要求总结。批次变化或有调用成功时重置计数。撤下后再请求调用会返回错误，不执行操作。 |
 | 连续三轮都只有一次操作，且都成功修改同一路径 | 工具可用且空间足够时，提醒模型检查差异并验证行为。提醒本身无法证明验证通过。 |
 | 准备阶段卡住，或用户取消 | 取消可以结束对只读准备工作的等待，底层查询可能稍后才结束。已启动的工具仍要收尾。只有开始记录却没有已知结果时，先检查工作区。恢复流程会阻止不安全的重试。 |
@@ -184,7 +185,7 @@ Mico 在派发前记录模型提出的调用意图。[工具注册表](../packag
 
 ## 10. 如何检查一次运行
 
-打开 **Runs** 查看尝试状态、耗时、模型步骤、工具结果、纠正、检查点事件和可用的用量数据。[诊断快照](../src/main/ai/conversation/diagnostics.ts)不在报告里传递提示词、参数或结果正文。详情采样覆盖最近 10 次尝试，每次最多取最近 128 个模型或工具事件，跳过载荷超过 8 KiB 的记录。用量缺失表示未知。拒绝次数包括被抑制的重复请求。这里的重复失败按工具名称统计，执行循环的失败保护则比较整批调用。
+打开 **Runs** 查看尝试状态、耗时、模型步骤、工具结果、纠正、检查点事件和可用的用量数据（上游上报时包含 `cachedInputTokens` 与 `cacheWriteTokens`）。[诊断快照](../src/main/ai/conversation/diagnostics.ts)不在报告里传递提示词、参数或结果正文。详情采样覆盖最近 10 次尝试，每次最多取最近 128 个模型或工具事件，跳过载荷超过 8 KiB 的记录。用量缺失表示未知。拒绝次数优先依据结构化 `trace.errorKind = 'denied'` 统计（兼容早期日志的文案回退），包括被抑制的重复请求。这里的重复失败按工具名称统计，执行循环的失败保护则比较整批调用。
 
 输入估算展示最近一次通过准入的请求。[测量事件](../packages/coding-agent/src/contracts/context-measurement.ts)还可报告 `shortenedToolResults` 和 `archivedToolInputs`。如果下一步在发送前被拒绝，界面可能仍显示上一步的估算值。重试前先看错误和已完成的操作。
 

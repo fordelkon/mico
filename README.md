@@ -35,6 +35,7 @@ Follow a CI investigation from the first message through tool approval, context 
 
 | Guide | English | 简体中文 |
 | --- | --- | --- |
+| Progressive architecture | [Harness architecture (L0–L5)](docs/harness-architecture.md) | [渐进式 Harness 架构设计](docs/harness-architecture.zh-CN.md) |
 | Execution and recovery | [Coding agent harness](docs/agent-harness.md) | [编程代理如何执行与恢复任务](docs/agent-harness.zh-CN.md) |
 | Evidence and limits | [Harness evaluation](docs/harness-evaluation.md) | [评测方法与能力边界](docs/harness-evaluation.zh-CN.md) |
 | Host integration | [Coding agent package](packages/coding-agent/README.md) | [宿主接入指南](packages/coding-agent/README.zh-CN.md) |

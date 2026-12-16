@@ -1,6 +1,6 @@
 # 如何评估长时间编程会话
 
-[English](harness-evaluation.md) · [实现指南](agent-harness.zh-CN.md)
+[English](harness-evaluation.md) · [渐进架构设计](harness-architecture.zh-CN.md) · [实现指南](agent-harness.zh-CN.md)
 
 Mico 的[会话生命周期](design.md#main-ai-modules)定义了当前行为。下面的检查分别验证消息能否送达、任务能否恢复，以及界面如何展示结果。按脚本返回响应的模型服务可以复现时序竞争。要判断模型能否选对下一步，还需要单独评估它的决策。
 
@@ -57,6 +57,19 @@ Mico 的[会话生命周期](design.md#main-ai-modules)定义了当前行为。�
 
 这些检查可以验证确定性的消息传递和恢复行为。模型实际完成任务的成功率、缓存命中率、延迟和成本都需要在受控条件下调用模型服务来测量。现有的[诊断隐私测试](../src/main/ai/conversation/diagnostics.test.ts)检查运行摘要是否排除了对话内容。
 
+### 渐进式 Mini-Harness 验证层
+
+除 SQLite 与 Electron 场景外，[渐进式 Harness 架构](harness-architecture.zh-CN.md)还为 L0–L5 每一层地基提供了零网络单元与行为测试套件：
+
+| 层级 / 能力 | 验证契约与本地测试 |
+| --- | --- |
+| L0 `createFauxChatProvider` 与 `transformMessages` | [Faux Provider 测试](../packages/ai-providers/src/__tests__/faux-provider.test.ts)覆盖脚本化回合、动态工厂、流中断报错、逐片取消与前缀缓存模拟。[消息规整测试](../packages/ai-providers/src/__tests__/transform-messages.test.ts)验证孤儿工具调用补齐、跨服务商推理剥离与确定性调用 ID 清洗。 |
+| L1 `createAgentController` 与循环不变量 | [控制器测试](../packages/agent-core/src/agent-controller.test.ts)与[循环测试](../packages/agent-core/src/model-loop.test.ts)验证 `maxSteps` / `StepLimitError`、截断工具调用防护、并行工具逐个实时结算、Steering/Follow-up 队列及不可变历史。 |
+| L2/L3/L5 渐进 Harness（`createTestHarness`） | [极简 Harness](../packages/coding-agent/src/harness/minimal-harness.test.ts)、[工作区 Harness](../packages/coding-agent/src/harness/workspace-harness.test.ts)与[测试 Harness](../packages/coding-agent/src/harness/test-harness.test.ts)验证 4 工具零发现运行、隔离临时目录、`AgentEvent`/用量采集、分支切换、JSONL 持久化及回合内切点自动压缩。 |
+| `SessionTree` 与切点压缩 | [SessionTree](../packages/coding-agent/src/session/session-tree.test.ts)、[JSONL 存储](../packages/coding-agent/src/session/jsonl-session-store.test.ts)、[内存存储](../packages/coding-agent/src/session/memory-session-store.test.ts)与[切点测试](../packages/coding-agent/src/context/cut-point.test.ts)验证只追加分支、非破坏性 `context_edit`、不拆散工具配对的安全切点以及累积 `<read-files>` / `<modified-files>` 追踪。 |
+| `ExtensionRunner` fail-closed 钩子 | [扩展运行时测试](../packages/coding-agent/src/extensions/runner.test.ts)验证自定义工具、提示词区块（`buildSystemPrompt` 见[提示词测试](../packages/coding-agent/src/prompt/system-prompt.test.ts)）、钩子超时以及 `onToolCall` 抛错时的 fail-closed 阻断行为。 |
+| 高保真 `Edit` 与写入串行队列 | [Edit diff 测试](../packages/coding-agent/src/tools/edit-diff.test.ts)验证 BOM/CRLF 保留、先精确后保守模糊回退与窗口化统一 diff。[文件变更队列测试](../packages/coding-agent/src/tools/file-mutation-queue.test.ts)验证同路径并发写入/编辑串行化且不阻塞无关路径。 |
+
 ### 复现桌面端检查
 
 在工作区根目录按顺序运行以下命令。[Electron 测试环境](../tests/e2e/README.md)启动构建后的应用，使用隔离存储和按脚本返回结果的本地服务。所选场景覆盖工具执行、技能、审批、上下文、MCP、子代理、本轮纠正、排队跟进和持久化。
@@ -85,7 +98,7 @@ pnpm test:e2e --project=electron tests/e2e/specs/tools.spec.ts tests/e2e/specs/a
 
 ## 待实现能力与验收标准
 
-1. **在运行中的回合内生成摘要检查点。** [Anthropic 的上下文工程指南](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents)讨论了精简历史与保留关键细节之间的取舍。目前，请求投影可以精简已执行成功并记录结果的文件写入参数。必要上下文仍然超出预算时，Mico 会在当前操作的结果写入日志后停止。若要在回合内生成摘要检查点，还需测试生成摘要期间的中断，验证文件变更只执行一次，并确保原始回执仍可查阅。
+1. **在运行中的回合内生成摘要检查点。** [Anthropic 的上下文工程指南](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents)讨论了精简历史与保留关键细节之间的取舍。L3 `createWorkspaceHarness` 已落地回合内切点自动压缩（`autoCompaction: { enabled: true, midTurn: true }`），在保持工具调用与结果配对完整的同时延续累积文件操作清单。在 L4 桌面宿主（`CodingAgent` + SQLite）中，请求投影可精简已结算的文件写入参数，必要上下文仍超限时目前仍默认在已结算边界停止，待桌面端可选开关 UI、回合内摘要中断恢复测试、变更单次执行验证及原始回执查阅补齐后再开放。
 2. **能独立编辑文件的子代理。** [Codex 工作流指南](https://developers.openai.com/blog/mastering-codex-remote-for-engineering)介绍了独立工作树。Mico 的研究子代理目前只有只读权限。允许写入时，需要隔离的工作副本、明确的权限范围、可审查的补丁和冲突处理机制。两个子代理编辑同一文件时，应各自产生一份可检查的方案，并保留用户尚未提交的改动。工作树本身无法限制 Shell 或网络访问。
 3. **持久目标与独立评估。** [Codex 目标机制](https://developers.openai.com/cookbook/examples/codex/using_goals_in_codex)利用代理进入空闲状态的时机和任务完成证据来判断进度。Mico 会保存交接记录，目前还没有自主目标调度器。引入调度器之前，应准备内容一致、预先植入相同缺陷的仓库副本，分别评估单代理执行和委派执行。按照 [Anthropic 的评估指南](https://www.anthropic.com/research/demystifying-evals-for-ai-agents)，根据最终文件和测试结果评分。记录重复操作、审批失败、耗时，以及主代理和子代理各次请求报告的用量。用量缺失和用量为零要分开记录。
 4. **语义召回与后台记忆整理。** 以现有词法检索为基线，比较同义改写的召回、误匹配和过时结果。样本要包含已纠正或删除的记录、不相关项目，以及用户明确拒绝过的操作。

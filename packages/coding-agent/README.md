@@ -1,18 +1,125 @@
 # @mico/coding-agent
 
-[简体中文](README.zh-CN.md) · [Execution guide](../../docs/agent-harness.md) · [Evaluation and sources](../../docs/harness-evaluation.md)
+[简体中文](README.zh-CN.md) · [Architecture](../../docs/harness-architecture.md) · [Execution guide](../../docs/agent-harness.md) · [Evaluation and sources](../../docs/harness-evaluation.md)
 
-This private workspace package runs coding sessions in a Node host. `CodingAgent` prepares project instructions, skills, remembered context, and workspace tools for each turn. It coordinates model selection, streaming, recovery, and context compaction using [`@mico/agent-core`](../agent-core/README.md).
+This private workspace package provides a progressive spectrum of Node coding agent harnesses built on [`@mico/agent-core`](../agent-core/README.md) and [`@mico/ai-providers`](../ai-providers/README.md): from a zero-discovery 4-tool minimal harness (`createMinimalHarness`) to an extensible JSONL session harness (`createWorkspaceHarness`), a deterministic test harness (`createTestHarness`), and the durable host coordinator (`CodingAgent`). See the [progressive harness architecture](../../docs/harness-architecture.md) for layer boundaries and design rationale.
 
-## Connect a host
+| Entry point | Level | When to use |
+| --- | --- | --- |
+| `createMinimalHarness` | L2 | Minimal headless coding loop (`Read`, `Write`, `Edit`, `Bash`), lean prompt, in-memory `SessionTree`, zero ambient disk discovery. |
+| `createWorkspaceHarness` | L3 | Standalone CLI/SDK sessions with `SessionTree` / `JsonlSessionStore`, `defineExtension`, `branch()`, `label()`, `AGENTS.md` / skills discovery, and cut-point `compact()`. |
+| `CodingAgent` | L4 | Durable multi-session host over `SessionStore` (`InMemorySessionStore` or desktop SQLite), approvals, memory, steering, research workers, MCP, and shutdown drain. |
+| `createTestHarness` | L5 | Isolated temp workspace + `createFauxChatProvider` with event, trace, and cache-usage capture for fast zero-network tests. |
 
-Construct a `CodingAgent` with `CodingAgentOptions`. The host supplies three required dependencies.
+## Quick start: minimal harness (Level 2)
+
+`createMinimalHarness` runs a headless coding agent with the 4-tool `minimal` profile (`Read`, `Write`, `Edit`, `Bash`), a lean `< 600`-token prompt (`promptPreset: 'minimal'`), and no ambient file discovery:
+
+```ts
+import { createChatProvider } from '@mico/ai-providers'
+import { createMinimalHarness } from '@mico/coding-agent'
+
+const provider = createChatProvider({
+  provider: 'openai-compatible',
+  baseUrl: 'http://localhost:1234/v1',
+  modelId: 'qwen3-coder'
+})
+
+const harness = createMinimalHarness({ provider, cwd: '/path/to/repo', approval: 'auto-approve' })
+const result = await harness.prompt('Fix the failing test in src/parser.ts and run pnpm test.')
+console.log(result.text, result.toolTraces.length, result.usage.totalTokens)
+```
+
+Switch tool capabilities with `toolProfile` (`'minimal' | 'read-only' | 'standard' | 'full'`), inject virtualized backends through `operations` (`WorkspaceOperations`), or adjust active tools dynamically with `setActiveTools(names)`.
+
+## Extensible workspace sessions (Level 3)
+
+`createWorkspaceHarness` layers persistent append-only `SessionTree` storage (`sessionFile` or `JsonlSessionStore`), typed `Extension` hooks (`defineExtension`), `AGENTS.md` / skills discovery, in-place `branch()` / `label()`, and cut-point `compact()` (plus optional mid-turn `autoCompaction`):
+
+```ts
+import { createChatProvider } from '@mico/ai-providers'
+import { createWorkspaceHarness, defineExtension, JsonlSessionStore } from '@mico/coding-agent'
+
+const policy = defineExtension({
+  name: 'block-rm-rf',
+  setup(api) {
+    api.onToolCall((event) => {
+      if (event.toolName === 'Bash' && String(event.input.command ?? '').includes('rm -rf')) {
+        return { action: 'block', reason: 'Destructive rm -rf is blocked.' }
+      }
+      return { action: 'allow' }
+    })
+  }
+})
+
+const jsonlStore = await JsonlSessionStore.open('/tmp/session.jsonl', { cwd: '/path/to/repo' })
+const harness = await createWorkspaceHarness({
+  provider: createChatProvider({
+    provider: 'anthropic-compatible',
+    baseUrl: 'https://api.anthropic.com/v1',
+    modelId: 'claude-sonnet-4-5',
+    apiKey: process.env.ANTHROPIC_API_KEY
+  }),
+  cwd: '/path/to/repo',
+  jsonlStore,
+  extensions: [policy],
+  autoCompaction: { enabled: true, budgetTokens: 48_000, midTurn: true }
+})
+
+await harness.prompt('Inspect src/server.ts.')
+const checkpointLeaf = harness.getTree().leafId
+await harness.prompt('Try refactor A.')
+harness.branch(checkpointLeaf)
+await harness.prompt('Try refactor B.')
+const compacted = await harness.compact({ keepRecentTokens: 4_000 })
+console.log(compacted.readFiles, compacted.modifiedFiles)
+await harness.dispose()
+```
+
+`onToolCall` fails closed: a thrown exception or hook timeout blocks tool execution rather than bypassing authorization.
+
+## Deterministic testing (Level 5)
+
+`createTestHarness` creates an isolated temporary workspace paired with `createFauxChatProvider` (prompt-cache simulation enabled by default) and records all `AgentEvent`s, `ToolExecutionTrace`s, and `AggregatedUsage`:
+
+```ts
+import { fauxResponse, fauxToolCall } from '@mico/ai-providers'
+import { createTestHarness } from '@mico/coding-agent'
+
+const testHarness = await createTestHarness({
+  files: { 'src/greeting.ts': 'export const greeting = "hello"\n' },
+  responses: [
+    fauxResponse([
+      fauxToolCall(
+        'Edit',
+        { file_path: 'src/greeting.ts', old_string: '"hello"', new_string: '"world"' },
+        'call-edit-1'
+      )
+    ]),
+    fauxResponse('Updated greeting to world.')
+  ]
+})
+
+try {
+  const result = await testHarness.prompt('Change greeting to world.')
+  console.log(result.text, await testHarness.readFile('src/greeting.ts'))
+  console.log(testHarness.eventsOfType('tool_execution_end').length, testHarness.getTotalUsage())
+} finally {
+  await testHarness.cleanup()
+}
+```
+
+## Connect a durable host (Level 4)
+
+Construct a `CodingAgent` with `CodingAgentOptions`. The host supplies three required dependencies. For headless hosts without SQLite, `InMemorySessionStore` implements `SessionStore` on top of `SessionTree`.
 
 | Option | Host responsibility |
 | --- | --- |
-| `runtime` | Implement `SessionStore` to preview and accept turns, supply replay history, record execution facts, and commit checkpoints or compaction notices. |
+| `runtime` | Implement `SessionStore` (or pass `InMemorySessionStore`) to preview and accept turns, supply replay history, record execution facts, and commit checkpoints or compaction notices. |
 | `models` | Resolve a provider for the selected or saved execution profile and supply model capabilities. |
 | `requestApproval` | Obtain a decision for the requested tool operation, scoped to its owner, session, and request. Honor cancellation while waiting. |
+
+Optional harness controls on `CodingAgentOptions` include `maxSteps` (throws `StepLimitError` / emits `step_limit` failure when exceeded), `extensions` / `onExtensionError`, `customTools`, `toolProfile` (`'minimal' | 'read-only' | 'standard' | 'full'`), `excludeTools`, `operations` (`WorkspaceOperations`), `promptPreset` (`'minimal' | 'standard'`), and `cacheRetention` (`'none' | 'short' | 'long'`).
 
 Create the session in the host store before calling `startTurn`. The method starts work and returns immediately. Its listener receives streamed chunks, retry and context measurements, and the terminal outcome. Keep the agent instance across turns so cancellation and compaction address the active session work.
 

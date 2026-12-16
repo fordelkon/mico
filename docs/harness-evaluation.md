@@ -1,6 +1,6 @@
 # Evaluating long coding sessions
 
-[简体中文](harness-evaluation.zh-CN.md) · [Execution guide](agent-harness.md)
+[简体中文](harness-evaluation.zh-CN.md) · [Architecture](harness-architecture.md) · [Execution guide](agent-harness.md)
 
 Mico's [session lifecycle](design.md#main-ai-modules) defines the current behavior. The checks below distinguish delivery, recovery and presentation from the quality of a model's decisions. A scripted provider can reproduce a timing race. It cannot tell us whether a model would choose the right next action.
 
@@ -57,6 +57,19 @@ Run `pnpm exec vitest run packages/coding-agent/src/context/provider-input.test.
 
 These checks establish deterministic delivery and recovery. Real model success, cache hit rates, latency and cost need controlled provider runs. The existing [diagnostics privacy tests](../src/main/ai/conversation/diagnostics.test.ts) keep content out of run summaries.
 
+### Progressive mini-harness verification layer
+
+Alongside the SQLite and Electron checks, the [progressive harness architecture](harness-architecture.md) adds zero-network unit and behavioral suites for each foundation layer (L0–L5):
+
+| Layer / capability | Verified contract and local tests |
+| --- | --- |
+| L0 `createFauxChatProvider` & `transformMessages` | [Faux provider tests](../packages/ai-providers/src/__tests__/faux-provider.test.ts) check scripted turns, dynamic factories, mid-stream errors, per-chunk abort, and simulated prefix caching. [Replay transform tests](../packages/ai-providers/src/__tests__/transform-messages.test.ts) verify orphan tool-call closure, cross-provider reasoning stripping, and deterministic tool-call ID sanitization. |
+| L1 `createAgentController` & loop guards | [Controller tests](../packages/agent-core/src/agent-controller.test.ts) and [loop tests](../packages/agent-core/src/model-loop.test.ts) verify `maxSteps` / `StepLimitError`, truncated tool-call guards, real-time per-tool settlement emission, steering/follow-up queues, and immutable caller history. |
+| L2/L3/L5 progressive harnesses (`createTestHarness`) | [Minimal harness](../packages/coding-agent/src/harness/minimal-harness.test.ts), [workspace harness](../packages/coding-agent/src/harness/workspace-harness.test.ts), and [test harness](../packages/coding-agent/src/harness/test-harness.test.ts) verify 4-tool zero-discovery runs, isolated temp workspaces, `AgentEvent`/usage capture, branching, JSONL persistence, and mid-turn cut-point auto-compaction. |
+| `SessionTree` & cut-point compaction | [SessionTree](../packages/coding-agent/src/session/session-tree.test.ts), [JSONL store](../packages/coding-agent/src/session/jsonl-session-store.test.ts), [in-memory store](../packages/coding-agent/src/session/memory-session-store.test.ts), and [cut-point tests](../packages/coding-agent/src/context/cut-point.test.ts) verify append-only branching, non-destructive `context_edit`, tool-pair-safe cut points, and cumulative `<read-files>` / `<modified-files>` tracking. |
+| `ExtensionRunner` fail-closed hooks | [Extension runner tests](../packages/coding-agent/src/extensions/runner.test.ts) verify custom tools, prompt sections (`buildSystemPrompt` checked in [prompt tests](../packages/coding-agent/src/prompt/system-prompt.test.ts)), hook timeouts, and fail-closed `onToolCall` blocking on thrown errors. |
+| High-fidelity `Edit` & mutation serialization | [Edit diff tests](../packages/coding-agent/src/tools/edit-diff.test.ts) verify BOM/CRLF preservation, exact-first with conservative fuzzy fallback, and windowed unified diffs. [File mutation queue tests](../packages/coding-agent/src/tools/file-mutation-queue.test.ts) verify same-path write/edit serialization without blocking unrelated paths. |
+
 ### Reproduce the desktop checks
 
 Run the following from the workspace root. The [Electron fixture](../tests/e2e/README.md) starts a built app with isolated storage and a local scripted endpoint. The selected scenarios cover tool execution, skills, approvals, context, MCP, workers, steering, follow-ups and persistence.
@@ -85,7 +98,7 @@ The earlier projection kept six recent results and 512 bytes of each older one. 
 
 ## Open capabilities and acceptance criteria
 
-1. **Generative checkpoints inside an active turn.** [Anthropic's context engineering guidance](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents) describes the trade-off between reducing history and keeping crucial details. Request-only projection now covers settled file payloads. When mandatory context still exceeds the budget, Mico stops at a settled boundary. A mid-turn generative checkpoint would also need interruption tests during summary generation, verification that file mutations happen once and access to original receipts.
+1. **Generative checkpoints inside an active turn.** [Anthropic's context engineering guidance](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents) describes the trade-off between reducing history and keeping crucial details. Cut-point mid-turn auto-compaction is now implemented in the Level-3 `createWorkspaceHarness` (`autoCompaction: { enabled: true, midTurn: true }`), preserving tool-call/result pairs and cumulative file operations. In the desktop Level-4 host (`CodingAgent` + SQLite), request-only projection covers settled file payloads and mandatory overflow still defaults to stopping at a settled boundary until opt-in UI controls, interruption tests during mid-turn summary generation, single-execution mutation verification, and original-receipt access land.
 2. **Independent workers that can edit.** The [Codex workflow guide](https://developers.openai.com/blog/mastering-codex-remote-for-engineering) describes separate worktrees. Mico's research workers are read-only. A writable worker needs an isolated checkout, explicit permission scope, a reviewable patch and conflict handling. Two workers editing one file should produce two inspectable proposals without touching the user's uncommitted changes. A worktree alone does not restrict shell or network access.
 3. **Durable goals and independent evaluation.** [Codex goals](https://developers.openai.com/cookbook/examples/codex/using_goals_in_codex) use idle boundaries and completion evidence. Mico stores a handoff, but has no autonomous goal scheduler. Before adding one, compare single-agent and delegated runs against identical repositories with seeded defects. Follow [Anthropic's evaluation guidance](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) by grading the resulting files and tests. Record repeated actions, failed approvals, elapsed time and reported usage across parent and worker requests. Keep unavailable usage separate from zero.
 4. **Semantic recall and background consolidation.** Compare paraphrase recall, false matches and stale results against the lexical baseline. Include corrected and deleted records, unrelated projects and explicit user denials.
