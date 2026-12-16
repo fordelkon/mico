@@ -1,8 +1,8 @@
-import * as React from 'react'
-import { ContextMenu as ContextMenuPrimitive } from 'radix-ui'
-
+import { popoverRecipe, useInk, useInkScope, useMergedRef } from '@mico/ui/lib/ink/index'
 import { cn } from '@mico/ui/lib/utils'
-import { ChevronRightIcon, CheckIcon } from 'lucide-react'
+import { CheckIcon, ChevronRightIcon } from 'lucide-react'
+import { ContextMenu as ContextMenuPrimitive } from 'radix-ui'
+import * as React from 'react'
 
 function ContextMenu({ ...props }: React.ComponentProps<typeof ContextMenuPrimitive.Root>) {
   return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />
@@ -41,20 +41,48 @@ function ContextMenuRadioGroup({
 
 function ContextMenuContent({
   className,
+  ink = true,
+  seed,
+  children,
+  ref,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Content> & {
   side?: 'top' | 'right' | 'bottom' | 'left'
+  ink?: boolean
+  seed?: string | number
 }) {
+  const scope = useInkScope()
+  const { hostRef, hostProps, node } = useInk({
+    recipe: popoverRecipe,
+    params: { tone: 'slip' },
+    kind: 'popover',
+    seed,
+    still: true,
+    enabled: ink
+  })
+  const mergedRef = useMergedRef<HTMLDivElement>(hostRef, ref)
+
   return (
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Content
         data-slot="context-menu-content"
+        ref={mergedRef}
+        {...scope}
+        {...hostProps}
         className={cn(
-          'z-50 max-h-(--radix-context-menu-content-available-height) min-w-36 origin-(--radix-context-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+          'relative isolate z-50 [-webkit-app-region:no-drag] flex select-none flex-col max-h-(--radix-context-menu-content-available-height) min-w-36 origin-(--radix-context-menu-content-transform-origin) rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-[ink-ready]:border-transparent data-[ink-ready]:bg-transparent data-[ink-ready]:shadow-ll-lift data-[ink-ready]:ring-0 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
           className
         )}
         {...props}
-      />
+      >
+        {node}
+        <div
+          data-slot="context-menu-viewport"
+          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+        >
+          {children}
+        </div>
+      </ContextMenuPrimitive.Content>
     </ContextMenuPrimitive.Portal>
   )
 }
@@ -74,7 +102,7 @@ function ContextMenuItem({
       data-inset={inset}
       data-variant={variant}
       className={cn(
-        "group/context-menu-item relative flex cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 focus:*:[svg]:text-accent-foreground data-[variant=destructive]:*:[svg]:text-destructive",
+        "group/context-menu-item relative flex cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg:not([data-ink])]:pointer-events-none [&_svg:not([data-ink])]:shrink-0 [&_svg:not([data-ink]):not([class*='size-'])]:size-4 focus:*:[svg:not([data-ink])]:text-accent-foreground data-[variant=destructive]:*:[svg:not([data-ink])]:text-destructive",
         className
       )}
       {...props}
@@ -95,7 +123,7 @@ function ContextMenuSubTrigger({
       data-slot="context-menu-sub-trigger"
       data-inset={inset}
       className={cn(
-        "flex cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-open:bg-accent data-open:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "flex cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-open:bg-accent data-open:text-accent-foreground [&_svg:not([data-ink])]:pointer-events-none [&_svg:not([data-ink])]:shrink-0 [&_svg:not([data-ink]):not([class*='size-'])]:size-4",
         className
       )}
       {...props}
@@ -108,17 +136,46 @@ function ContextMenuSubTrigger({
 
 function ContextMenuSubContent({
   className,
+  ink = true,
+  seed,
+  children,
+  ref,
   ...props
-}: React.ComponentProps<typeof ContextMenuPrimitive.SubContent>) {
+}: React.ComponentProps<typeof ContextMenuPrimitive.SubContent> & {
+  ink?: boolean
+  seed?: string | number
+}) {
+  const scope = useInkScope()
+  const { hostRef, hostProps, node } = useInk({
+    recipe: popoverRecipe,
+    params: { tone: 'slip' },
+    kind: 'popover',
+    seed,
+    still: true,
+    enabled: ink
+  })
+  const mergedRef = useMergedRef<HTMLDivElement>(hostRef, ref)
+
   return (
     <ContextMenuPrimitive.SubContent
       data-slot="context-menu-sub-content"
+      ref={mergedRef}
+      {...scope}
+      {...hostProps}
       className={cn(
-        'z-50 min-w-32 origin-(--radix-context-menu-content-transform-origin) overflow-hidden rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+        'relative isolate z-50 [-webkit-app-region:no-drag] flex select-none flex-col min-w-32 origin-(--radix-context-menu-content-transform-origin) rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg duration-100 data-[ink-ready]:border-transparent data-[ink-ready]:bg-transparent data-[ink-ready]:shadow-ll-lift data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
         className
       )}
       {...props}
-    />
+    >
+      {node}
+      <div
+        data-slot="context-menu-viewport"
+        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+      >
+        {children}
+      </div>
+    </ContextMenuPrimitive.SubContent>
   )
 }
 
@@ -136,7 +193,7 @@ function ContextMenuCheckboxItem({
       data-slot="context-menu-checkbox-item"
       data-inset={inset}
       className={cn(
-        "relative flex cursor-default items-center gap-1.5 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "relative flex cursor-default items-center gap-1.5 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg:not([data-ink])]:pointer-events-none [&_svg:not([data-ink])]:shrink-0 [&_svg:not([data-ink]):not([class*='size-'])]:size-4",
         className
       )}
       checked={checked}
@@ -165,7 +222,7 @@ function ContextMenuRadioItem({
       data-slot="context-menu-radio-item"
       data-inset={inset}
       className={cn(
-        "relative flex cursor-default items-center gap-1.5 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "relative flex cursor-default items-center gap-1.5 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg:not([data-ink])]:pointer-events-none [&_svg:not([data-ink])]:shrink-0 [&_svg:not([data-ink]):not([class*='size-'])]:size-4",
         className
       )}
       {...props}
@@ -228,18 +285,18 @@ function ContextMenuShortcut({ className, ...props }: React.ComponentProps<'span
 
 export {
   ContextMenu,
-  ContextMenuTrigger,
-  ContextMenuContent,
-  ContextMenuItem,
   ContextMenuCheckboxItem,
-  ContextMenuRadioItem,
+  ContextMenuContent,
+  ContextMenuGroup,
+  ContextMenuItem,
   ContextMenuLabel,
+  ContextMenuPortal,
+  ContextMenuRadioGroup,
+  ContextMenuRadioItem,
   ContextMenuSeparator,
   ContextMenuShortcut,
-  ContextMenuGroup,
-  ContextMenuPortal,
   ContextMenuSub,
   ContextMenuSubContent,
   ContextMenuSubTrigger,
-  ContextMenuRadioGroup
+  ContextMenuTrigger
 }

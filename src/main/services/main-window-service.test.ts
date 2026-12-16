@@ -1,5 +1,12 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
+import {
+  readPersistedWindowBackgroundColor,
+  resolveInitialWindowBackgroundColor
+} from './main-window-service'
 import { registerWindowClosingHandlers } from './window-lifecycle'
 
 type CloseEvent = { preventDefault: () => void }
@@ -127,5 +134,71 @@ describe('registerWindowClosingHandlers', () => {
 
     expect(() => window.emit('closed')).not.toThrow()
     expect(closingWindowIds).toEqual(new Set())
+  })
+})
+
+describe('initial window background color', () => {
+  it('user launches in dark or light mode when using defaults, then the matching canvas color resolves', () => {
+    expect(resolveInitialWindowBackgroundColor('dark', 'mico-default')).toBe('#262624')
+    expect(resolveInitialWindowBackgroundColor('light', 'mico-default')).toBe('#faf9f5')
+    expect(resolveInitialWindowBackgroundColor('dark', 'tokyo-night')).toBe('#1f2335')
+    expect(resolveInitialWindowBackgroundColor('light', 'solarized-light')).toBe('#fdf6e3')
+    expect(resolveInitialWindowBackgroundColor('light', 'tokyo-night')).toBe('#faf9f5')
+  })
+
+  it('user opens the app when dark preset preferences persist, then the preset canvas color avoids FOUC', async () => {
+    const userDataPath = await mkdtemp(join(tmpdir(), 'mico-window-bg-'))
+    try {
+      await writeFile(
+        join(userDataPath, 'preferences.json'),
+        JSON.stringify({
+          appearancePreference: 'dark',
+          codeThemeDark: 'auto',
+          codeThemeLight: 'auto',
+          themePresetDark: 'rose-pine-moon',
+          themePresetLight: 'rose-pine-dawn'
+        }),
+        'utf8'
+      )
+
+      expect(readPersistedWindowBackgroundColor(userDataPath, false)).toBe('#232136')
+    } finally {
+      await rm(userDataPath, { force: true, recursive: true })
+    }
+  })
+
+  it('user opens the app when appearance follows system, then the active preset for OS mode applies', async () => {
+    const userDataPath = await mkdtemp(join(tmpdir(), 'mico-window-bg-system-'))
+    try {
+      await writeFile(
+        join(userDataPath, 'preferences.json'),
+        JSON.stringify({
+          appearancePreference: 'system',
+          codeThemeDark: 'auto',
+          codeThemeLight: 'auto',
+          themePresetDark: 'nord',
+          themePresetLight: 'gruvbox-light'
+        }),
+        'utf8'
+      )
+
+      expect(readPersistedWindowBackgroundColor(userDataPath, true)).toBe('#2e3440')
+      expect(readPersistedWindowBackgroundColor(userDataPath, false)).toBe('#fbf1c7')
+    } finally {
+      await rm(userDataPath, { force: true, recursive: true })
+    }
+  })
+
+  it('user opens the app when preferences are missing or invalid, then system default color applies', async () => {
+    const userDataPath = await mkdtemp(join(tmpdir(), 'mico-window-bg-fallback-'))
+    try {
+      expect(readPersistedWindowBackgroundColor(userDataPath, true)).toBe('#262624')
+      expect(readPersistedWindowBackgroundColor(userDataPath, false)).toBe('#faf9f5')
+
+      await writeFile(join(userDataPath, 'preferences.json'), '{invalid-json', 'utf8')
+      expect(readPersistedWindowBackgroundColor(userDataPath, true)).toBe('#262624')
+    } finally {
+      await rm(userDataPath, { force: true, recursive: true })
+    }
   })
 })

@@ -4,7 +4,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ArrowDownIcon, FileTextIcon } from 'lucide-react'
 import { useState } from 'react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   Attachment,
@@ -19,6 +19,13 @@ import {
   EmptyMedia,
   EmptyTitle
 } from '../../../components/primitives/empty'
+import { Input } from '../../../components/primitives/input'
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  InputGroupTextarea
+} from '../../../components/primitives/input-group'
 import { Marker, MarkerContent, MarkerIcon } from '../../../components/primitives/marker'
 import {
   MessageScroller,
@@ -27,7 +34,26 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport
 } from '../../../components/primitives/message-scroller'
+import { Separator } from '../../../components/primitives/separator'
 import { Textarea } from '../../../components/primitives/textarea'
+
+function createRect(width: number, height: number): DOMRect {
+  return {
+    x: 0,
+    y: 0,
+    top: 0,
+    left: 0,
+    right: width,
+    bottom: height,
+    width,
+    height,
+    toJSON: () => ({})
+  }
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 describe('chat primitives', () => {
   it('user opens the bubble link when it uses a child, then the href is preserved', () => {
@@ -43,6 +69,35 @@ describe('chat primitives', () => {
       'href',
       'https://example.com/source'
     )
+  })
+
+  it('user reads ink-enabled and ghost bubbles when measured, then non-ghost bubbles draw ink and ghost or ink-disabled bubbles skip SVG', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(220, 48))
+
+    render(
+      <>
+        <Bubble variant="default" seed="user-msg">
+          <BubbleContent>Hello there</BubbleContent>
+        </Bubble>
+        <Bubble variant="ghost">
+          <BubbleContent>Plain assistant text</BubbleContent>
+        </Bubble>
+        <Bubble variant="outline" ink={false}>
+          <BubbleContent>Uninked outline</BubbleContent>
+        </Bubble>
+      </>
+    )
+
+    const inked = screen.getByText('Hello there')
+    const ghost = screen.getByText('Plain assistant text')
+    const plain = screen.getByText('Uninked outline')
+
+    expect(inked).toHaveAttribute('data-ink-ready', '')
+    expect(inked.querySelector('svg[data-ink="bubble"]')).not.toBeNull()
+    expect(ghost).not.toHaveAttribute('data-ink-ready')
+    expect(ghost.querySelector('svg[data-ink]')).toBeNull()
+    expect(plain).not.toHaveAttribute('data-ink-ready')
+    expect(plain.querySelector('svg[data-ink]')).toBeNull()
   })
 
   it('user clicks the attachment trigger when in a form, then nothing submits', async () => {
@@ -106,11 +161,90 @@ describe('chat primitives', () => {
     expect(textarea).toHaveValue('Draft')
   })
 
-  it('user reads the empty conversation state when it is shown, then its media, title and description are visible', () => {
+  it('user renders fields when ink is enabled or bypassed, then framed fields draw ink and bypassed controls stay bare', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(260, 36))
+
+    const { container } = render(
+      <>
+        <Input aria-label="Title" seed="title-input" />
+        <Input aria-label="Bare input" ink={false} />
+        <Input aria-label="Borderless input" className="border-0" />
+        <Input type="hidden" name="token" value="abc" />
+        <Textarea aria-label="Notes" seed="notes-area" />
+        <Textarea aria-label="Composer draft" className="border-0" />
+        <Textarea aria-label="Plain notes" ink={false} />
+      </>
+    )
+
+    const framedInput = screen.getByRole('textbox', { name: 'Title' })
+    const inputFrame = framedInput.closest('[data-slot="input-frame"]')
+    expect(inputFrame).not.toBeNull()
+    expect(inputFrame).toHaveAttribute('data-ink-ready', '')
+    expect(inputFrame?.querySelector('svg[data-ink="field"]')).not.toBeNull()
+
+    expect(
+      screen.getByRole('textbox', { name: 'Bare input' }).closest('[data-slot="input-frame"]')
+    ).toBeNull()
+    expect(
+      screen.getByRole('textbox', { name: 'Borderless input' }).closest('[data-slot="input-frame"]')
+    ).toBeNull()
+    expect(
+      container.querySelector('input[type="hidden"]')?.closest('[data-slot="input-frame"]')
+    ).toBeNull()
+
+    const framedTextarea = screen.getByRole('textbox', { name: 'Notes' })
+    const textareaFrame = framedTextarea.closest('[data-slot="textarea-frame"]')
+    expect(textareaFrame).not.toBeNull()
+    expect(textareaFrame).toHaveAttribute('data-ink-ready', '')
+    expect(textareaFrame?.querySelector('svg[data-ink="field"]')).not.toBeNull()
+
+    expect(
+      screen
+        .getByRole('textbox', { name: 'Composer draft' })
+        .closest('[data-slot="textarea-frame"]')
+    ).toBeNull()
+    expect(
+      screen.getByRole('textbox', { name: 'Plain notes' }).closest('[data-slot="textarea-frame"]')
+    ).toBeNull()
+  })
+
+  it('user renders InputGroup when measured, then the outer group draws field ink without double-wrapping inner controls', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(280, 36))
+
     render(
-      <Empty>
+      <>
+        <InputGroup seed="search-group">
+          <InputGroupAddon>@</InputGroupAddon>
+          <InputGroupInput aria-label="Search query" />
+        </InputGroup>
+        <InputGroup ink={false}>
+          <InputGroupTextarea aria-label="Plain group notes" />
+        </InputGroup>
+      </>
+    )
+
+    const input = screen.getByRole('textbox', { name: 'Search query' })
+    const group = input.closest('[data-slot="input-group"]')
+    expect(input.closest('[data-slot="input-frame"]')).toBeNull()
+    expect(group).toHaveAttribute('data-ink-ready', '')
+    expect(group?.querySelector('svg[data-ink="field"]')).not.toBeNull()
+
+    const plainTextarea = screen.getByRole('textbox', { name: 'Plain group notes' })
+    const plainGroup = plainTextarea.closest('[data-slot="input-group"]')
+    expect(plainTextarea.closest('[data-slot="textarea-frame"]')).toBeNull()
+    expect(plainGroup).not.toHaveAttribute('data-ink-ready')
+    expect(plainGroup?.querySelector('svg[data-ink]')).toBeNull()
+  })
+
+  it('user reads the empty conversation state when it is shown, then its media, title and description are visible', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(320, 180))
+
+    render(
+      <Empty seed="empty-chat">
         <EmptyHeader>
-          <EmptyMedia variant="icon">M</EmptyMedia>
+          <EmptyMedia variant="icon" seed="empty-icon">
+            M
+          </EmptyMedia>
           <EmptyTitle>Start a conversation</EmptyTitle>
           <EmptyDescription>Message Mico when you are ready.</EmptyDescription>
         </EmptyHeader>
@@ -120,6 +254,58 @@ describe('chat primitives', () => {
     expect(screen.getByText('Start a conversation')).toBeVisible()
     expect(screen.getByText('Message Mico when you are ready.')).toBeVisible()
     expect(screen.getByText('M')).toBeVisible()
+
+    const empty = screen.getByText('Start a conversation').closest('[data-slot="empty"]')
+    const media = screen.getByText('M').closest('[data-slot="empty-icon"]')
+    expect(empty).toHaveAttribute('data-ink-ready', '')
+    expect(empty?.querySelector('svg[data-ink="frame"]')).not.toBeNull()
+    expect(media).toHaveAttribute('data-ink-ready', '')
+    expect(media?.querySelector('svg[data-ink="tile"]')).not.toBeNull()
+  })
+
+  it('user views an empty state when ink is disabled, then neither empty container nor icon tile mounts SVG ink', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(320, 180))
+
+    render(
+      <Empty ink={false}>
+        <EmptyHeader>
+          <EmptyMedia variant="icon" ink={false}>
+            M
+          </EmptyMedia>
+          <EmptyTitle>No items</EmptyTitle>
+        </EmptyHeader>
+      </Empty>
+    )
+
+    const empty = screen.getByText('No items').closest('[data-slot="empty"]')
+    const media = screen.getByText('M').closest('[data-slot="empty-icon"]')
+    expect(empty).not.toHaveAttribute('data-ink-ready')
+    expect(empty?.querySelector('svg[data-ink]')).toBeNull()
+    expect(media).not.toHaveAttribute('data-ink-ready')
+    expect(media?.querySelector('svg[data-ink]')).toBeNull()
+  })
+
+  it('user renders separators across variants when measured, then pencil draws rule ink while hairline and ink-false omit SVG', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(240, 1))
+
+    render(
+      <>
+        <Separator decorative={false} aria-label="Pencil rule" seed="rule-1" />
+        <Separator decorative={false} aria-label="Hairline rule" variant="hairline" />
+        <Separator decorative={false} aria-label="Uninked rule" ink={false} />
+      </>
+    )
+
+    const pencil = screen.getByRole('separator', { name: 'Pencil rule' })
+    const hairline = screen.getByRole('separator', { name: 'Hairline rule' })
+    const uninked = screen.getByRole('separator', { name: 'Uninked rule' })
+
+    expect(pencil).toHaveAttribute('data-ink-ready', '')
+    expect(pencil.querySelector('svg[data-ink="rule"]')).not.toBeNull()
+    expect(hairline).not.toHaveAttribute('data-ink-ready')
+    expect(hairline.querySelector('svg[data-ink]')).toBeNull()
+    expect(uninked).not.toHaveAttribute('data-ink-ready')
+    expect(uninked.querySelector('svg[data-ink]')).toBeNull()
   })
 
   it('user opens the marker link when it uses a child, then icons stay hidden', () => {

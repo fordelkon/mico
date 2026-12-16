@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   Command,
@@ -13,6 +13,24 @@ import {
   CommandItem,
   CommandList
 } from '../../../components/primitives/command'
+
+function createRect(width: number, height: number): DOMRect {
+  return {
+    x: 0,
+    y: 0,
+    top: 0,
+    left: 0,
+    right: width,
+    bottom: height,
+    width,
+    height,
+    toJSON: () => ({})
+  }
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 describe('Command', () => {
   it('user sees the command input when the dialog opens, then its content renders', () => {
@@ -76,5 +94,37 @@ describe('Command', () => {
     await user.keyboard('{Enter}')
 
     expect(screen.getByText('dark')).toBeInTheDocument()
+  })
+
+  it('user opens the command dialog when measured with ink enabled, then it applies no-drag and renders dialog ink', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(420, 280))
+
+    render(
+      <CommandDialog open seed="cmd-palette">
+        <CommandInput placeholder="Search commands" />
+        <CommandList>
+          <CommandItem value="dark">Dark theme</CommandItem>
+        </CommandList>
+      </CommandDialog>
+    )
+
+    const dialog = screen.getByRole('dialog', { name: 'Command Palette' })
+    expect(dialog.className).toContain('[-webkit-app-region:no-drag]')
+    expect(dialog).toHaveAttribute('data-ink-ready', '')
+    expect(dialog.querySelector('svg[data-ink="dialog"]')).not.toBeNull()
+  })
+
+  it('user opens the command dialog when ink is disabled, then dialog ink is omitted', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(420, 280))
+
+    render(
+      <CommandDialog open ink={false}>
+        <CommandInput placeholder="Search commands" />
+      </CommandDialog>
+    )
+
+    const dialog = screen.getByRole('dialog', { name: 'Command Palette' })
+    expect(dialog).not.toHaveAttribute('data-ink-ready')
+    expect(dialog.querySelector('svg[data-ink="dialog"]')).toBeNull()
   })
 })

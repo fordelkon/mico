@@ -166,7 +166,7 @@ html[data-navigation-transition="settings"]::view-transition-new(workspace-conte
   z-index: 20;
   display: block;
   width: env(titlebar-area-width, 100%);
-  height: env(titlebar-area-height, 56px);
+  height: env(titlebar-area-height, var(--titlebar-height));
   -webkit-app-region: drag;
 }
 
@@ -177,7 +177,7 @@ html[data-navigation-transition="settings"]::view-transition-new(workspace-conte
   left: 80px;
   z-index: 20;
   display: block;
-  height: 56px;
+  height: var(--titlebar-height);
   -webkit-app-region: drag;
 }
 
@@ -185,5 +185,9 @@ html[data-navigation-transition="settings"]::view-transition-new(workspace-conte
   html[data-navigation-transition="settings"]::view-transition-old(workspace-content),
   html[data-navigation-transition="settings"]::view-transition-new(workspace-content) {
     animation: none;
+  }
+
+  .home-workspace__paper-feed {
+    transition: none;
   }
 }

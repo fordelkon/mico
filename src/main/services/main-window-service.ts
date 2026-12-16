@@ -1,11 +1,91 @@
-import { is } from '@electron-toolkit/utils'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { AppearancePreferenceSchema } from '@shared/data/schemas/preference'
+import { ThemePreferencesSchema } from '@shared/data/schemas/theme'
 import { IpcChannel } from '@shared/IpcChannel'
-import { BrowserWindow, type BrowserWindowConstructorOptions, shell } from 'electron'
-import { join } from 'path'
-import { pathToFileURL } from 'url'
+import type { Appearance, ThemePresetId } from '@shared/theme/theme-registry'
+import {
+  app,
+  BrowserWindow,
+  type BrowserWindowConstructorOptions,
+  nativeTheme,
+  shell
+} from 'electron'
+import * as z from 'zod'
 import icon from '../../../build/icons/512x512.png?asset'
 import windowsIcon from '../../../build/icons/icon.ico?asset'
 import { registerWindowClosingHandlers } from './window-lifecycle'
+
+const LegacyPreferenceSchema = z.object({ appearance: AppearancePreferenceSchema })
+
+const DEFAULT_BACKGROUND_COLORS = {
+  dark: '#262624',
+  light: '#faf9f5'
+} as const satisfies Record<Appearance, string>
+
+const PRESET_BACKGROUND_COLORS = {
+  'mico-default': DEFAULT_BACKGROUND_COLORS,
+  nord: { dark: '#2e3440' },
+  'one-nord-light': { light: '#eff2f7' },
+  'tokyo-night': { dark: '#1f2335' },
+  'catppuccin-mocha': { dark: '#181825' },
+  'catppuccin-latte': { light: '#eff1f5' },
+  'gruvbox-dark': { dark: '#282828' },
+  'gruvbox-light': { light: '#fbf1c7' },
+  'material-palenight': { dark: '#1b1e2b' },
+  'material-lighter': { light: '#fafafa' },
+  'rose-pine-moon': { dark: '#232136' },
+  'rose-pine-dawn': { light: '#faf4ed' },
+  'solarized-dark': { dark: '#002b36' },
+  'solarized-light': { light: '#fdf6e3' },
+  'vitesse-dark': { dark: '#121212' },
+  'vitesse-light': { light: '#fcfcfb' },
+  dracula: { dark: '#21222c' },
+  monokai: { dark: '#1e1f1c' },
+  'one-dark-pro': { dark: '#21252b' }
+} as const satisfies Record<ThemePresetId, Partial<Record<Appearance, string>>>
+
+function resolveInitialWindowBackgroundColor(
+  appearance: Appearance,
+  presetId: ThemePresetId = 'mico-default'
+): string {
+  const presetColors: Partial<Record<Appearance, string>> = PRESET_BACKGROUND_COLORS[presetId]
+  return presetColors[appearance] ?? DEFAULT_BACKGROUND_COLORS[appearance]
+}
+
+function readPersistedWindowBackgroundColor(
+  userDataPath: string,
+  shouldUseDarkColors: boolean
+): string {
+  const systemAppearance: Appearance = shouldUseDarkColors ? 'dark' : 'light'
+
+  try {
+    const contents = readFileSync(join(userDataPath, 'preferences.json'), 'utf8')
+    const rawValue: unknown = JSON.parse(contents)
+    const parsed = ThemePreferencesSchema.safeParse(rawValue)
+    if (parsed.success) {
+      const appearance: Appearance =
+        parsed.data.appearancePreference === 'system'
+          ? systemAppearance
+          : parsed.data.appearancePreference
+      const presetId =
+        appearance === 'light' ? parsed.data.themePresetLight : parsed.data.themePresetDark
+      return resolveInitialWindowBackgroundColor(appearance, presetId)
+    }
+
+    const legacy = LegacyPreferenceSchema.safeParse(rawValue)
+    if (legacy.success) {
+      const appearance: Appearance =
+        legacy.data.appearance === 'system' ? systemAppearance : legacy.data.appearance
+      return resolveInitialWindowBackgroundColor(appearance, 'mico-default')
+    }
+  } catch {
+    // Fall back to the resolved system appearance default when preferences are missing or unreadable.
+  }
+
+  return resolveInitialWindowBackgroundColor(systemAppearance, 'mico-default')
+}
 
 class MainWindowService {
   private mainWindow: BrowserWindow | undefined
@@ -14,7 +94,9 @@ class MainWindowService {
 
   constructor(
     private readonly shouldKeepWindowOpen: () => boolean,
-    private readonly flushProviderDraft: (window: BrowserWindow) => Promise<void>
+    private readonly flushProviderDraft: (window: BrowserWindow) => Promise<void>,
+    private readonly getInitialBackgroundColor: () => string = () =>
+      readPersistedWindowBackgroundColor(app.getPath('userData'), nativeTheme.shouldUseDarkColors)
   ) {}
 
   initialize(): void {
@@ -23,7 +105,7 @@ class MainWindowService {
 
   isTrustedRendererUrl(url: string): boolean {
     try {
-      if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+      if (!app.isPackaged && process.env['ELECTRON_RENDERER_URL']) {
         return new URL(url).origin === new URL(process.env['ELECTRON_RENDERER_URL']).origin
       }
 
@@ -63,6 +145,7 @@ class MainWindowService {
       height: 800,
       minWidth: 1000,
       minHeight: 800,
+      backgroundColor: this.getInitialBackgroundColor(),
       show: false,
       autoHideMenuBar: true,
       webPreferences: {
@@ -125,7 +208,7 @@ class MainWindowService {
       return { action: 'deny' }
     })
 
-    if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+    if (!app.isPackaged && process.env['ELECTRON_RENDERER_URL']) {
       void window.loadURL(process.env['ELECTRON_RENDERER_URL'])
     } else {
       void window.loadFile(join(__dirname, '../renderer/index.html'))
@@ -133,4 +216,8 @@ class MainWindowService {
   }
 }
 
-export { MainWindowService }
+export {
+  MainWindowService,
+  readPersistedWindowBackgroundColor,
+  resolveInitialWindowBackgroundColor
+}

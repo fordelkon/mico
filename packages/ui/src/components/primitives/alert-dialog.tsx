@@ -1,8 +1,8 @@
-import * as React from 'react'
-import { AlertDialog as AlertDialogPrimitive } from 'radix-ui'
-
-import { cn } from '@mico/ui/lib/utils'
 import { Button } from '@mico/ui/components/primitives/button'
+import { dialogRecipe, useInk, useInkScope, useMergedRef } from '@mico/ui/lib/ink/index'
+import { cn } from '@mico/ui/lib/utils'
+import { AlertDialog as AlertDialogPrimitive } from 'radix-ui'
+import * as React from 'react'
 
 function AlertDialog({ ...props }: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
   return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />
@@ -22,11 +22,13 @@ function AlertDialogOverlay({
   className,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Overlay>) {
+  const scope = useInkScope()
   return (
     <AlertDialogPrimitive.Overlay
       data-slot="alert-dialog-overlay"
+      {...scope}
       className={cn(
-        'fixed inset-0 z-50 bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0',
+        'fixed inset-0 z-50 [-webkit-app-region:no-drag] bg-black/10 [background:var(--ll-overlay-dim)] duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0',
         className
       )}
       {...props}
@@ -37,22 +39,46 @@ function AlertDialogOverlay({
 function AlertDialogContent({
   className,
   size = 'default',
+  ink = true,
+  seed,
+  children,
+  ref,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Content> & {
   size?: 'default' | 'sm'
+  ink?: boolean
+  seed?: string | number
 }) {
+  const scope = useInkScope()
+  const { hostRef, hostProps, node } = useInk({
+    recipe: dialogRecipe,
+    params: { tone: 'paper' },
+    kind: 'dialog',
+    seed,
+    still: true,
+    enabled: ink
+  })
+  const mergedRef = useMergedRef<HTMLDivElement>(hostRef, ref)
+
   return (
     <AlertDialogPortal>
       <AlertDialogOverlay />
       <AlertDialogPrimitive.Content
         data-slot="alert-dialog-content"
         data-size={size}
+        ref={mergedRef}
+        {...scope}
+        {...hostProps}
         className={cn(
-          'group/alert-dialog-content fixed top-1/2 left-1/2 z-50 grid w-full -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none data-[size=default]:max-w-xs data-[size=sm]:max-w-xs data-[size=default]:sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+          'group/alert-dialog-content fixed data-[slot=alert-dialog-content]:fixed top-1/2 left-1/2 z-50 isolate [-webkit-app-region:no-drag] grid w-full -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none data-[size=default]:max-w-xs data-[size=sm]:max-w-xs data-[size=default]:sm:max-w-sm data-[ink-ready]:border-transparent data-[ink-ready]:bg-transparent data-[ink-ready]:ring-0 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+          ink && 'll-paper [--ll-sheet-radius:0.5rem]',
           className
         )}
         {...props}
-      />
+      >
+        {node}
+        {children}
+      </AlertDialogPrimitive.Content>
     </AlertDialogPortal>
   )
 }
@@ -88,7 +114,7 @@ function AlertDialogMedia({ className, ...props }: React.ComponentProps<'div'>) 
     <div
       data-slot="alert-dialog-media"
       className={cn(
-        "mb-2 inline-flex size-10 items-center justify-center rounded-md bg-muted sm:group-data-[size=default]/alert-dialog-content:row-span-2 *:[svg:not([class*='size-'])]:size-6",
+        "mb-2 inline-flex size-10 items-center justify-center rounded-md bg-muted sm:group-data-[size=default]/alert-dialog-content:row-span-2 *:[svg:not([data-ink]):not([class*='size-'])]:size-6",
         className
       )}
       {...props}
@@ -132,11 +158,13 @@ function AlertDialogAction({
   className,
   variant = 'default',
   size = 'default',
+  ink,
+  seed,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Action> &
-  Pick<React.ComponentProps<typeof Button>, 'variant' | 'size'>) {
+  Pick<React.ComponentProps<typeof Button>, 'variant' | 'size' | 'ink' | 'seed'>) {
   return (
-    <Button variant={variant} size={size} asChild>
+    <Button variant={variant} size={size} ink={ink} seed={seed} asChild>
       <AlertDialogPrimitive.Action
         data-slot="alert-dialog-action"
         className={cn(className)}
@@ -150,11 +178,13 @@ function AlertDialogCancel({
   className,
   variant = 'outline',
   size = 'default',
+  ink,
+  seed,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Cancel> &
-  Pick<React.ComponentProps<typeof Button>, 'variant' | 'size'>) {
+  Pick<React.ComponentProps<typeof Button>, 'variant' | 'size' | 'ink' | 'seed'>) {
   return (
-    <Button variant={variant} size={size} asChild>
+    <Button variant={variant} size={size} ink={ink} seed={seed} asChild>
       <AlertDialogPrimitive.Cancel
         data-slot="alert-dialog-cancel"
         className={cn(className)}

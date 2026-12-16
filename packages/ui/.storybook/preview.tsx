@@ -1,5 +1,6 @@
 import '../stories/tailwind.css'
 
+import { InkProvider } from '@mico/ui/lib/ink'
 import { withThemeByClassName } from '@storybook/addon-themes'
 import type { Preview } from '@storybook/react'
 
@@ -13,6 +14,11 @@ const preview: Preview = {
     }
   },
   decorators: [
+    (Story) => (
+      <InkProvider density="calm">
+        <Story />
+      </InkProvider>
+    ),
     withThemeByClassName({
       themes: {
         dark: 'dark',

@@ -6,8 +6,10 @@
   "exports": {
     ".": "./src/index.ts",
     "./styles/theme.css": "./src/styles/theme.css",
+    "./styles/looseleaf-ink.css": "./src/styles/looseleaf-ink.css",
     "./components/*": "./src/components/*.tsx",
     "./hooks/*": "./src/hooks/*.ts",
+    "./lib/ink": "./src/lib/ink/index.ts",
     "./lib/*": "./src/lib/*.ts"
   },
   "scripts": {
