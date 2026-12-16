@@ -19,13 +19,17 @@ import {
 import { customProviderLogoSources } from '@renderer/assets/provider-logo-catalog'
 import lmStudioIcon from '@renderer/assets/providers/lmstudio.svg'
 import { isMonochromeProviderLogoSource } from '@renderer/components/providers/provider-icon'
-import { CustomProviderSchema, ProviderHeadersSchema } from '@shared/data/schemas/provider'
+import { useProviderLibraryActions } from '@renderer/components/providers/provider-library'
+import {
+  CustomProviderSchema,
+  ProviderBaseUrlSchema,
+  ProviderHeadersSchema
+} from '@shared/data/schemas/provider'
 import { BoxesIcon, ChevronDownIcon, CloudIcon, ServerIcon, TerminalIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { SettingsAlert } from '../settings-shell'
 import { GlidingRadioSelect } from './gliding-radio-select'
-import { useProviderLibraryActions } from './provider-library'
 
 type CustomProviderIcon = {
   id: string
@@ -201,24 +205,18 @@ function CustomProviderDialog({
       }
     }
 
-    const trimmedBaseUrl = customProviderBaseUrl.trim()
-    // Validate URL syntax before Zod refine calls `new URL(...)`, which throws on malformed strings.
-    let parsedUrl: URL
-    try {
-      parsedUrl = new URL(trimmedBaseUrl)
-    } catch {
-      setCustomProviderError('Enter a valid HTTP or HTTPS base URL.')
-      return
-    }
-    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-      setCustomProviderError('Base URL must use HTTP or HTTPS.')
+    const baseUrlResult = ProviderBaseUrlSchema.safeParse(customProviderBaseUrl)
+    if (!baseUrlResult.success) {
+      setCustomProviderError(
+        baseUrlResult.error.issues[0]?.message ?? 'Enter a valid HTTP or HTTPS base URL.'
+      )
       return
     }
 
     const result = CustomProviderSchema.omit({ id: true }).safeParse({
       apiFormat: customProviderApiFormat,
       apiKey: customProviderApiKey.trim() || undefined,
-      baseUrl: trimmedBaseUrl,
+      baseUrl: baseUrlResult.data,
       headers,
       icon: customProviderIcon,
       name: customProviderName.trim()

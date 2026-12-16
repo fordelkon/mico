@@ -112,3 +112,103 @@ export enum IpcChannel {
   /** Restores the main application window from maximized state. */
   WindowControls_Unmaximize = 'window-controls:unmaximize'
 }
+
+/**
+ * Pure-JS IPC manifest mapping every renderer `window.api.<domain>.<method>`
+ * entry to its `IpcChannel`. Shared by preload (runtime without Zod) and
+ * `src/shared/ipc/contracts.ts` (compile-time exhaustiveness and API types).
+ */
+export const ipcManifest = {
+  invoke: {
+    appearance: {
+      setPreference: IpcChannel.Appearance_SetPreference,
+      getThemeState: IpcChannel.Appearance_GetThemeState,
+      setThemePreferences: IpcChannel.Appearance_SetThemePreferences
+    },
+    attachments: {
+      pickCodeDocuments: IpcChannel.Attachments_PickCodeDocuments
+    },
+    chat: {
+      steerTurn: IpcChannel.Chat_SteerTurn,
+      listSteering: IpcChannel.Chat_ListSteering,
+      getCapabilities: IpcChannel.Chat_GetCapabilities,
+      getSkillCatalog: IpcChannel.Chat_GetSkillCatalog,
+      startTurn: IpcChannel.Chat_StartTurn,
+      abortTurn: IpcChannel.Chat_AbortTurn,
+      respondToPermission: IpcChannel.Chat_RespondToPermission
+    },
+    mcp: {
+      list: IpcChannel.Mcp_List,
+      discover: IpcChannel.Mcp_Discover,
+      save: IpcChannel.Mcp_Save,
+      remove: IpcChannel.Mcp_Remove
+    },
+    providers: {
+      addModel: IpcChannel.Providers_AddModel,
+      discoverModels: IpcChannel.Providers_DiscoverModels,
+      getLibrary: IpcChannel.Providers_GetLibrary,
+      saveLibrary: IpcChannel.Providers_SaveLibrary,
+      syncModels: IpcChannel.Providers_SyncModels,
+      testModel: IpcChannel.Providers_TestModel
+    },
+    sessions: {
+      diagnostics: IpcChannel.Sessions_Diagnostics,
+      compact: IpcChannel.Sessions_Compact,
+      cancelCompact: IpcChannel.Sessions_CancelCompact,
+      create: IpcChannel.Sessions_Create,
+      delete: IpcChannel.Sessions_Delete,
+      list: IpcChannel.Sessions_List,
+      load: IpcChannel.Sessions_Load,
+      followUps: IpcChannel.Sessions_FollowUps,
+      rename: IpcChannel.Sessions_Rename,
+      setThinkingEffort: IpcChannel.Sessions_SetThinkingEffort,
+      setModelEntry: IpcChannel.Sessions_SetModelEntry
+    },
+    skills: {
+      list: IpcChannel.Skills_List,
+      readDocument: IpcChannel.Skills_ReadDocument
+    },
+    windowControls: {
+      close: IpcChannel.WindowControls_Close,
+      isFocused: IpcChannel.WindowControls_IsFocused,
+      isFullScreen: IpcChannel.WindowControls_IsFullscreen,
+      isMaximized: IpcChannel.WindowControls_IsMaximized,
+      maximize: IpcChannel.WindowControls_Maximize,
+      minimize: IpcChannel.WindowControls_Minimize,
+      toggleFullScreen: IpcChannel.WindowControls_ToggleFullscreen,
+      unmaximize: IpcChannel.WindowControls_Unmaximize
+    },
+    workspaces: {
+      addFromDialog: IpcChannel.Workspaces_AddFromDialog,
+      archive: IpcChannel.Workspaces_Archive,
+      list: IpcChannel.Workspaces_List,
+      rename: IpcChannel.Workspaces_Rename,
+      reveal: IpcChannel.Workspaces_Reveal,
+      setDefault: IpcChannel.Workspaces_SetDefault
+    }
+  },
+  events: {
+    appearance: {
+      onThemeChange: IpcChannel.Appearance_ThemeChanged
+    },
+    chat: {
+      onTurnEvent: IpcChannel.Chat_TurnEvent
+    },
+    sessions: {
+      onTitleUpdated: IpcChannel.Sessions_TitleUpdated
+    },
+    windowControls: {
+      onFocusChange: IpcChannel.WindowControls_FocusChanged,
+      onFullScreenChange: IpcChannel.WindowControls_FullscreenChanged,
+      onMaximizedChange: IpcChannel.WindowControls_MaximizedChanged
+    }
+  },
+  ackEvents: {
+    windowControls: {
+      onProviderDraftFlush: {
+        request: IpcChannel.Providers_FlushDraft,
+        ack: IpcChannel.Providers_DraftFlushed
+      }
+    }
+  }
+} as const

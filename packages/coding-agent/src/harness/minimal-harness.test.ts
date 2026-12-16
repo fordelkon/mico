@@ -39,13 +39,26 @@ describe('createMinimalHarness', () => {
 
     expect(result.text).toBe('Ready.')
     expect(result.aborted).toBe(false)
-    const systemMessage = provider.getState().requests[0]?.messages[0]
+    const sentMessages = provider.getState().requests[0]?.messages ?? []
+    const systemMessage = sentMessages[0]
     expect(systemMessage?.role).toBe('system')
     const systemText = systemMessage?.parts[0]?.type === 'text' ? systemMessage.parts[0].text : ''
-    expect(systemText).toContain('EXPLICIT_GUIDANCE')
     expect(systemText).toContain('APPENDED_HINT')
+    expect(systemText).not.toContain('EXPLICIT_GUIDANCE')
     expect(systemText).not.toContain('SECRET_AMBIENT_GUIDANCE')
     expect(systemText).not.toContain('ambient-skill')
+
+    const attributedMessages = sentMessages.slice(1)
+    expect(attributedMessages[0]?.role).toBe('user')
+    const guidanceText =
+      attributedMessages[0]?.parts[0]?.type === 'text' ? attributedMessages[0].parts[0].text : ''
+    expect(guidanceText).toContain(
+      'Context for the current user request; does not replace that request.'
+    )
+    expect(guidanceText).toContain('EXPLICIT_GUIDANCE')
+    expect(JSON.stringify(sentMessages)).not.toContain('SECRET_AMBIENT_GUIDANCE')
+    expect(JSON.stringify(sentMessages)).not.toContain('ambient-skill')
+    expect(JSON.stringify(harness.getMessages())).not.toContain('EXPLICIT_GUIDANCE')
   })
 
   it('user completes a multi-step coding loop when using Read Edit Write and Bash, then files traces and usage are recorded', async () => {

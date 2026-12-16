@@ -49,7 +49,11 @@ export default defineConfig({
         },
         test: {
           environment: 'node',
-          include: ['src/main/**/*.{test,spec}.ts', 'scripts/lint/*.test.mjs'],
+          include: [
+            'src/main/**/*.{test,spec}.ts',
+            'src/preload/**/*.{test,spec}.ts',
+            'scripts/lint/*.test.mjs'
+          ],
           name: 'main'
         }
       }

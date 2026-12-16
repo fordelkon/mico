@@ -9,7 +9,7 @@ import type { TurnStartRequest, TurnStreamEvent, TurnTerminalEvent } from '../co
 import type { SessionStore, TurnRunHandle } from './session-store'
 import { runModelLoop, TextGeneration, type ModelLoopInput } from '@mico/agent-core'
 import {
-  createExtensionRunner,
+  createLazyExtensionRunner,
   type Extension,
   type ExtensionErrorEvent,
   type ExtensionRunner
@@ -17,12 +17,11 @@ import {
 import type { PromptPreset } from '../prompt/system-prompt'
 import type { RegisteredAgentTool } from '../tools/contract'
 import type { ToolApprovalRequest } from '../tools/permissions'
-import type { ToolHooks } from '../tools/hooks'
 import type { McpToolSource } from '../tools/mcp-tools'
 import type { WorkspaceOperations } from '../tools/operations'
-import type { ToolProfile } from '../tools/profiles'
+import type { ToolProfile } from '../tools/workspace-tools'
 import type { TurnMemory } from './turn-context'
-import { getMessageText } from './provider-messages'
+import { getMessageText } from '../context/provider-messages'
 import { resolveEffectiveThinkingEffort, SessionModelProfile } from './model-profile'
 import { type SessionTitleUpdate, TitleGenerator } from './title-generator'
 import {
@@ -32,13 +31,9 @@ import {
   type TurnContextOptions
 } from './turn-context'
 import { CompactionPersistenceFailed, type SessionCompactor } from './compaction'
-import {
-  compactPendingContext,
-  ContextAdmissionError,
-  validateApplicationInputBudget
-} from './auto-compaction'
+import { compactPendingContext, validateApplicationInputBudget } from './auto-compaction'
 import { DEFAULT_MAX_ASSISTANT_TEXT_CHARS, TurnDisplayAssembler } from './display'
-import { toTurnFailure } from './turn-failure'
+import { ContextAdmissionError, toTurnFailure } from './turn-failure'
 
 class StepBudgetExceeded extends ContextAdmissionError {}
 
@@ -92,7 +87,6 @@ type TurnExecutorOptions = {
   applicationInputBudgetTokens?: number | false
   memories?: TurnMemory
   mcp?: McpToolSource
-  toolHooks?: ToolHooks
   maxAssistantTextChars?: number
   maxSteps?: number
   maxAttempts?: number
@@ -100,6 +94,7 @@ type TurnExecutorOptions = {
   extensions?: readonly Extension[]
   onExtensionError?: (event: ExtensionErrorEvent) => void
   extensionHookTimeoutMs?: number
+  getExtensionRunner?: () => Promise<ExtensionRunner> | undefined
   customTools?: readonly RegisteredAgentTool[]
   toolProfile?: ToolProfile
   excludeTools?: readonly string[]
@@ -122,15 +117,11 @@ class TurnExecutor {
 
   private readonly profiles: SessionModelProfile
   private readonly runtime: TurnExecutorOptions['runtime']
-  private readonly toolHooks: ToolHooks
   private readonly memories: TurnMemory | undefined
   private readonly mcp?: McpToolSource
   private readonly compactor: TurnExecutorOptions['compactor']
   private readonly applicationInputBudgetTokens: number | false
-  private readonly extensions?: readonly Extension[]
-  private readonly onExtensionError?: (event: ExtensionErrorEvent) => void
-  private readonly extensionHookTimeoutMs?: number
-  private extensionRunnerPromise?: Promise<ExtensionRunner>
+  private readonly getExtensionRunner: () => Promise<ExtensionRunner> | undefined
   private readonly customTools?: readonly RegisteredAgentTool[]
   private readonly toolProfile?: ToolProfile
   private readonly excludeTools?: readonly string[]
@@ -146,7 +137,6 @@ class TurnExecutor {
     applicationInputBudgetTokens = false,
     memories,
     mcp,
-    toolHooks = {},
     maxSteps,
     maxAttempts,
     maxAssistantTextChars = DEFAULT_MAX_ASSISTANT_TEXT_CHARS,
@@ -154,6 +144,7 @@ class TurnExecutor {
     extensions,
     onExtensionError,
     extensionHookTimeoutMs,
+    getExtensionRunner,
     customTools,
     toolProfile,
     excludeTools,
@@ -171,14 +162,19 @@ class TurnExecutor {
     this.applicationInputBudgetTokens = validateApplicationInputBudget(applicationInputBudgetTokens)
     this.memories = memories
     this.mcp = mcp
-    this.toolHooks = toolHooks
     this.maxSteps = maxSteps
     this.maxAttempts = maxAttempts
     this.maxAssistantTextChars = maxAssistantTextChars
     this.retryDelayMs = retryDelayMs
-    this.extensions = extensions
-    this.onExtensionError = onExtensionError
-    this.extensionHookTimeoutMs = extensionHookTimeoutMs
+    const extensionOptions =
+      onExtensionError !== undefined || extensionHookTimeoutMs !== undefined
+        ? {
+            onError: onExtensionError,
+            hookTimeoutMs: extensionHookTimeoutMs
+          }
+        : undefined
+    this.getExtensionRunner =
+      getExtensionRunner ?? createLazyExtensionRunner(extensions, extensionOptions)
     this.customTools = customTools
     this.toolProfile = toolProfile
     this.excludeTools = excludeTools
@@ -390,7 +386,6 @@ class TurnExecutor {
         mcp: this.mcp,
         readTaskProgress: this.runtime.readTaskProgress?.bind(this.runtime, request.sessionId),
         permissionMode: request.permissionMode ?? 'default',
-        hooks: this.toolHooks,
         sessionId: request.sessionId,
         requestApproval: (call, signal) =>
           this.requestApproval(
@@ -648,29 +643,6 @@ class TurnExecutor {
       }
       if (this.activeTurns.get(key) === turn) this.activeTurns.delete(key)
     }
-  }
-
-  private getExtensionRunner(): Promise<ExtensionRunner> | undefined {
-    if (!this.extensions?.length) return undefined
-    if (!this.extensionRunnerPromise) {
-      const options =
-        this.onExtensionError !== undefined || this.extensionHookTimeoutMs !== undefined
-          ? {
-              onError: this.onExtensionError,
-              hookTimeoutMs: this.extensionHookTimeoutMs
-            }
-          : undefined
-      const pending = createExtensionRunner(this.extensions, options).catch((error) => {
-        if (this.extensionRunnerPromise === pending) {
-          this.extensionRunnerPromise = undefined
-        }
-        throw error
-      })
-      // Avoid an unhandled rejection if a turn aborts while extension setup fails.
-      void pending.catch(() => {})
-      this.extensionRunnerPromise = pending
-    }
-    return this.extensionRunnerPromise
   }
 
   private assertCanAccept(turn: ActiveTurn): void {

@@ -1,6 +1,6 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
-import { toProviderCheckpointContext } from '../conversation/provider-messages'
+import { toProviderCheckpointContext } from '../context/provider-messages'
 import { SessionTree } from './session-tree'
 
 function createTree() {

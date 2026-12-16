@@ -17,10 +17,14 @@ import {
   TooltipContent,
   TooltipTrigger
 } from '@mico/ui'
+import { formatCompactBytes, utf8ByteLength } from '@renderer/utils/format-bytes'
 import { FileTextIcon, PlusIcon, XIcon } from 'lucide-react'
 import * as React from 'react'
 
-import { EnsureComposerTooltipProvider } from './composer-tooltip-context'
+import {
+  EnsureComposerTooltipProvider,
+  useMenuTooltipSuppression
+} from './composer-tooltip-context'
 
 type ComposerAttachmentListProps = {
   disabled?: boolean
@@ -32,25 +36,13 @@ type ComposerAttachmentsProps = ComposerAttachmentListProps & {
   onErrorChange?: (error: string | null) => void
 }
 
-const textEncoder = new TextEncoder()
-
-function formatAttachmentBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes.toLocaleString('en-US')} B`
-  const kilobytes = bytes / 1024
-  const rounded = kilobytes >= 100 ? Math.round(kilobytes) : Number(kilobytes.toFixed(1))
-  return `${rounded.toLocaleString('en-US')} KB`
-}
-
 function ComposerAttachmentList({
   disabled = false,
   documents,
   onDocumentsChange
 }: ComposerAttachmentListProps): React.JSX.Element | null {
   const formattedSizes = React.useMemo(
-    () =>
-      documents.map((document) =>
-        formatAttachmentBytes(textEncoder.encode(document.text).byteLength)
-      ),
+    () => documents.map((document) => formatCompactBytes(utf8ByteLength(document.text))),
     [documents]
   )
 
@@ -92,15 +84,14 @@ function ComposerAttachments({
   onDocumentsChange,
   onErrorChange
 }: ComposerAttachmentsProps): React.JSX.Element {
-  const [open, setOpen] = React.useState(false)
-  const [tooltipOpen, setTooltipOpen] = React.useState(false)
+  const {
+    menuOpen: open,
+    onMenuOpenChange: handleOpenChange,
+    tooltipOpen,
+    onTooltipOpenChange
+  } = useMenuTooltipSuppression()
   const [picking, setPicking] = React.useState(false)
   const documentsRef = React.useRef(documents)
-
-  const handleOpenChange = React.useCallback((next: boolean): void => {
-    setOpen(next)
-    if (next) setTooltipOpen(false)
-  }, [])
 
   React.useLayoutEffect(() => {
     documentsRef.current = documents
@@ -113,10 +104,7 @@ function ComposerAttachments({
       if (!picked.length) return
 
       const next = [...documentsRef.current, ...picked]
-      const bytes = next.reduce(
-        (total, document) => total + textEncoder.encode(document.text).byteLength,
-        0
-      )
+      const bytes = next.reduce((total, document) => total + utf8ByteLength(document.text), 0)
       if (bytes > CodeDocumentsMaxTextBytes) {
         onErrorChange?.(
           'Cannot attach these files: the total exceeds 1 MiB. Remove an attachment or choose smaller files.'
@@ -139,7 +127,7 @@ function ComposerAttachments({
   return (
     <EnsureComposerTooltipProvider>
       <DropdownMenu open={open} onOpenChange={handleOpenChange}>
-        <Tooltip open={tooltipOpen && !open} onOpenChange={(next) => setTooltipOpen(!open && next)}>
+        <Tooltip open={tooltipOpen} onOpenChange={onTooltipOpenChange}>
           <DropdownMenuTrigger asChild>
             <TooltipTrigger asChild>
               <Button
@@ -181,4 +169,4 @@ function ComposerAttachments({
   )
 }
 
-export { ComposerAttachmentList, ComposerAttachments, formatAttachmentBytes }
+export { ComposerAttachmentList, ComposerAttachments }

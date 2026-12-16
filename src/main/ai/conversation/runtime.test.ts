@@ -1079,4 +1079,233 @@ describe('SessionRuntimeService', () => {
     ).toThrow(/latest/)
     expect(service.loadSession(session.id).recovery).toBeNull()
   })
+
+  it('user replays multi-step tool turns when settlements arrive out of order, then duplicates are idempotent and conflicts fail', async () => {
+    const { service, session } = await createSession()
+    const run = service.beginTurn({
+      sessionId: session.id,
+      requestId: 'journal-multi-step',
+      userMessage,
+      profile,
+      retry: false
+    })
+    const stepOne = {
+      index: 1,
+      assistant: {
+        role: 'assistant' as const,
+        parts: [
+          {
+            type: 'tool-call' as const,
+            toolCallId: 'call-1',
+            toolName: 'Read',
+            argumentsJson: '{}'
+          },
+          {
+            type: 'tool-call' as const,
+            toolCallId: 'call-2',
+            toolName: 'Read',
+            argumentsJson: '{}'
+          }
+        ]
+      }
+    }
+    const callOneStart = { index: 1, toolCallId: 'call-1', startedAt: 100 }
+    const callTwoStart = { index: 1, toolCallId: 'call-2', startedAt: 101 }
+    const callOneSettled = {
+      index: 1,
+      result: {
+        type: 'tool-result' as const,
+        toolCallId: 'call-1',
+        toolName: 'Read',
+        output: 'first-file',
+        isError: false
+      },
+      trace: {
+        toolCallId: 'call-1',
+        toolName: 'Read',
+        input: { file_path: 'a.ts' },
+        output: 'first-file',
+        isError: false,
+        startedAt: 100,
+        finishedAt: 120
+      }
+    }
+    const callTwoSettled = {
+      index: 1,
+      result: {
+        type: 'tool-result' as const,
+        toolCallId: 'call-2',
+        toolName: 'Read',
+        output: 'second-file',
+        isError: false
+      },
+      trace: {
+        toolCallId: 'call-2',
+        toolName: 'Read',
+        input: { file_path: 'b.ts' },
+        output: 'second-file',
+        isError: false,
+        startedAt: 101,
+        finishedAt: 110
+      }
+    }
+
+    run.recordModelStep(stepOne)
+    run.recordModelStep(stepOne)
+    expect(() =>
+      run.recordModelStep({
+        index: 1,
+        assistant: { role: 'assistant', parts: [{ type: 'text', text: 'different' }] }
+      })
+    ).toThrow('Tool journal identity already has different content.')
+
+    expect(() =>
+      run.recordToolExecutionStarted({ index: 1, toolCallId: 'unknown-call', startedAt: 99 })
+    ).toThrow('Tool execution has no accepted call.')
+
+    run.recordToolExecutionStarted(callOneStart)
+    run.recordToolExecutionStarted(callOneStart)
+    expect(() => run.recordToolExecutionStarted({ ...callOneStart, startedAt: 999 })).toThrow(
+      'Tool journal identity already has different content.'
+    )
+
+    run.recordToolExecutionStarted(callTwoStart)
+    // Settle call-2 before call-1 to verify replay preserves submission order.
+    run.recordToolExecutionSettled(callTwoSettled)
+    run.recordToolExecutionSettled(callOneSettled)
+    run.recordToolExecutionSettled(callOneSettled)
+    expect(() =>
+      run.recordToolExecutionSettled({
+        ...callOneSettled,
+        result: { ...callOneSettled.result, output: 'mutated' },
+        trace: { ...callOneSettled.trace, output: 'mutated' }
+      })
+    ).toThrow('Tool journal identity already has different content.')
+
+    run.steering.receive({
+      sessionId: session.id,
+      requestId: 'journal-multi-step',
+      id: 'steer-1',
+      text: 'Also check tests'
+    })
+    run.steering.apply(['steer-1'])
+    run.recordModelStep({
+      index: 2,
+      assistant: { role: 'assistant', parts: [{ type: 'text', text: 'Checked both files.' }] }
+    })
+    run.complete({ role: 'assistant', parts: [{ type: 'text', text: 'Checked both files.' }] })
+
+    const next = startTurn(service, session, 'follow-up-after-journal', secondPrompt)
+    expect(service.getReplayMessages(next.runId)).toEqual([
+      userMessage,
+      stepOne.assistant,
+      { role: 'tool', parts: [callOneSettled.result, callTwoSettled.result] },
+      { role: 'user', parts: [{ type: 'text', text: 'Also check tests' }] },
+      { role: 'assistant', parts: [{ type: 'text', text: 'Checked both files.' }] },
+      secondPrompt
+    ])
+  })
+
+  it('user inspects recovery when a tool outcome is missing or tampered, then retry blocks or fails digest check', async () => {
+    const { service, session } = await createSession()
+    const run = service.beginTurn({
+      sessionId: session.id,
+      requestId: 'unknown-tool-check',
+      userMessage,
+      profile,
+      retry: false
+    })
+    run.recordModelStep({
+      index: 1,
+      assistant: {
+        role: 'assistant',
+        parts: [{ type: 'tool-call', toolCallId: 'call-1', toolName: 'Bash', argumentsJson: '{}' }]
+      }
+    })
+    run.recordToolExecutionStarted({ index: 1, toolCallId: 'call-1', startedAt: 100 })
+    run.fail({ code: 'provider_error', message: 'Interrupted' })
+
+    expect(service.loadSession(session.id).recovery).toMatchObject({
+      runId: run.runId,
+      canRetry: false,
+      blockedReason: expect.stringMatching(/outcome is unknown/i)
+    })
+
+    // Settled tool allows recovery, unless its persisted digest was tampered with.
+    const {
+      database: cleanDb,
+      service: cleanService,
+      session: cleanSession
+    } = await createSession()
+    const settledRun = cleanService.beginTurn({
+      sessionId: cleanSession.id,
+      requestId: 'settled-tool-check',
+      userMessage,
+      profile,
+      retry: false
+    })
+    settledRun.recordModelStep({
+      index: 1,
+      assistant: {
+        role: 'assistant',
+        parts: [{ type: 'tool-call', toolCallId: 'call-1', toolName: 'Read', argumentsJson: '{}' }]
+      }
+    })
+    settledRun.recordToolExecutionStarted({ index: 1, toolCallId: 'call-1', startedAt: 100 })
+    settledRun.recordToolExecutionSettled({
+      index: 1,
+      result: {
+        type: 'tool-result',
+        toolCallId: 'call-1',
+        toolName: 'Read',
+        output: 'ok',
+        isError: false
+      },
+      trace: {
+        toolCallId: 'call-1',
+        toolName: 'Read',
+        input: { file_path: 'a.ts' },
+        output: 'ok',
+        isError: false,
+        startedAt: 100,
+        finishedAt: 105
+      }
+    })
+    settledRun.fail({ code: 'provider_error', message: 'Offline' })
+
+    expect(cleanService.loadSession(cleanSession.id).recovery).toMatchObject({
+      runId: settledRun.runId,
+      canRetry: true
+    })
+
+    cleanDb.connection
+      .prepare(
+        "UPDATE runtime_events SET payload_json = ? WHERE run_id = ? AND kind = 'tool_execution_settled'"
+      )
+      .run('{"index":1,"result":{"toolCallId":"call-1"}}', settledRun.runId)
+
+    expect(() => cleanService.loadSession(cleanSession.id)).toThrow(/digest/i)
+  })
+
+  it('user cannot delete a session when pre-turn work is active, then deletion succeeds once idle', async () => {
+    const database = new SessionDatabase({ getUserDataPath: () => ':memory:' })
+    databases.push(database)
+    await database.initialize()
+    const busySessions = new Set<string>()
+    const service = new SessionRuntimeService({
+      database,
+      assertSessionIdle: (sessionId) => {
+        if (busySessions.has(sessionId)) throw new Error('Session is busy preparing a turn.')
+      }
+    })
+    const session = service.createSession({ title: 'Session', defaultProfile: profile })
+
+    busySessions.add(session.id)
+    expect(() => service.deleteSession(session.id)).toThrow('Session is busy preparing a turn.')
+    expect(service.listSessions()).toHaveLength(1)
+
+    busySessions.delete(session.id)
+    service.deleteSession(session.id)
+    expect(service.listSessions()).toEqual([])
+  })
 })

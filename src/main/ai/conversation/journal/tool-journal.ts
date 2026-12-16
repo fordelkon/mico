@@ -7,7 +7,12 @@ import type {
   ToolExecutionSettled
 } from '@mico/agent-core'
 import { assertPayloadDigest, canonicalJson, type RunRow, type SessionEventLog } from './event-log'
-import { assembleReplayEvents, parseAgentStepPayload, parseMessagePayload } from './transcript'
+import {
+  type AgentStep,
+  assembleReplayEvents,
+  parseAgentStepPayload,
+  parseMessagePayload
+} from './transcript'
 import { toStoredToolTrace } from '@mico/coding-agent'
 import { TurnSteerRequestSchema } from '@mico/coding-agent/contracts'
 
@@ -44,6 +49,15 @@ class SessionToolJournal {
       .all(runId) as JournalRow[]
     for (const row of rows) assertPayloadDigest(row)
     return rows
+  }
+  hasAcceptedSteps(runId: string): boolean {
+    return Boolean(
+      this.database.connection
+        .prepare(
+          "SELECT 1 FROM runtime_events WHERE run_id = ? AND kind = 'model_step_accepted' LIMIT 1"
+        )
+        .get(runId)
+    )
   }
   recordModelStep(run: RunRow, step: ModelStepAccepted): void {
     if (!Number.isInteger(step.index) || step.index < 1 || step.assistant.role !== 'assistant')
@@ -83,68 +97,114 @@ class SessionToolJournal {
   }
   hasUnknown(turnId: string): boolean {
     // SAFETY: schema-owned event writers and fixed SQL columns establish this stored row shape.
-    const runs = this.database.connection
-      .prepare('SELECT id FROM runs WHERE turn_id = ?')
-      .all(turnId) as { id: string }[]
-    return runs.some(({ id }) => {
-      const rows = this.rows(id)
-      return rows
-        .filter((row) => row.kind === 'tool_execution_started')
-        .some((row) => {
-          // SAFETY: schema-owned event writers and fixed SQL columns establish this stored row shape.
-          const start = JSON.parse(row.payload_json) as ToolExecutionStarted
-          return !rows.some((other) => {
-            if (other.kind !== 'tool_execution_settled') return false
-            // SAFETY: schema-owned event writers and fixed SQL columns establish this stored row shape.
-            const settled = JSON.parse(other.payload_json) as ToolExecutionSettled
-            return settled.index === start.index && settled.result.toolCallId === start.toolCallId
-          })
-        })
-    })
+    const rows = this.database.connection
+      .prepare(
+        `SELECT r.id AS run_id, e.kind, e.payload_json, e.payload_digest
+         FROM runs r
+         JOIN runtime_events e ON e.run_id = r.id
+         WHERE r.turn_id = ? AND e.kind IN ('tool_execution_started', 'tool_execution_settled')`
+      )
+      .all(turnId) as Array<{
+      run_id: string
+      kind: 'tool_execution_started' | 'tool_execution_settled'
+      payload_json: string
+      payload_digest: string
+    }>
+    const started: string[] = []
+    const settled = new Set<string>()
+    for (const row of rows) {
+      assertPayloadDigest(row)
+      if (row.kind === 'tool_execution_started') {
+        // SAFETY: schema-owned event writers and fixed SQL columns establish this stored row shape.
+        const start = JSON.parse(row.payload_json) as ToolExecutionStarted
+        started.push(`${row.run_id}:${start.index}:${start.toolCallId}`)
+      } else {
+        // SAFETY: schema-owned event writers and fixed SQL columns establish this stored row shape.
+        const settlement = JSON.parse(row.payload_json) as ToolExecutionSettled
+        settled.add(`${row.run_id}:${settlement.index}:${settlement.result.toolCallId}`)
+      }
+    }
+    return started.some((key) => !settled.has(key))
   }
   replay(runId: string): ChatProviderMessage[] {
     const rows = this.rows(runId)
-    const accepted = rows.filter((row) => row.kind === 'model_step_accepted')
-    const legacy = rows.filter((row) => row.kind === 'agent_step_recorded')
-    if (!accepted.length) {
-      const finalized = rows.find((row) => row.kind === 'assistant_output_finalized')
-      return assembleReplayEvents(
-        legacy,
-        finalized ? parseMessagePayload(finalized.payload_json).message : undefined
-      )
-    }
-    // SAFETY: schema-owned event writers and fixed SQL columns establish this stored row shape.
-    const steps = [
-      ...accepted,
-      ...rows.filter((row) => row.kind === 'steering_applied'),
-      ...legacy.filter(
-        (row) =>
-          !accepted.some(
-            (other) =>
-              (JSON.parse(other.payload_json) as ModelStepAccepted).index ===
-              parseAgentStepPayload(row.payload_json).step.index
-          )
-      )
-    ].sort((a, b) => a.session_sequence - b.session_sequence)
-    const messages: ChatProviderMessage[] = []
+    const legacyRows: JournalRow[] = []
+    let finalizedRow: JournalRow | undefined
+    const acceptedIndices = new Set<number>()
     const updates = new Map<string, string>()
+    const settledByKey = new Map<string, ChatProviderToolResultPart>()
+    const startedKeys = new Set<string>()
+    const legacyByIndex = new Map<number, AgentStep>()
+    const timeline: Array<
+      | { kind: 'model_step_accepted'; step: ModelStepAccepted }
+      | { kind: 'agent_step_recorded'; step: AgentStep }
+      | { kind: 'steering_applied'; id: string }
+    > = []
+
     for (const row of rows) {
-      if (row.kind !== 'steering_received') continue
-      const update = TurnSteerRequestSchema.parse(JSON.parse(row.payload_json))
-      updates.set(update.id, update.text)
+      switch (row.kind) {
+        case 'model_step_accepted': {
+          // SAFETY: schema-owned event writers and fixed SQL columns establish this stored row shape.
+          const step = JSON.parse(row.payload_json) as ModelStepAccepted
+          acceptedIndices.add(step.index)
+          timeline.push({ kind: 'model_step_accepted', step })
+          break
+        }
+        case 'agent_step_recorded': {
+          legacyRows.push(row)
+          const step = parseAgentStepPayload(row.payload_json).step
+          if (!legacyByIndex.has(step.index)) legacyByIndex.set(step.index, step)
+          timeline.push({ kind: 'agent_step_recorded', step })
+          break
+        }
+        case 'assistant_output_finalized': {
+          if (!finalizedRow) finalizedRow = row
+          break
+        }
+        case 'steering_received': {
+          const update = TurnSteerRequestSchema.parse(JSON.parse(row.payload_json))
+          updates.set(update.id, update.text)
+          break
+        }
+        case 'steering_applied': {
+          // SAFETY: steering_applied payloads are written with a string id by SessionSteering.
+          const { id } = JSON.parse(row.payload_json) as { id: string }
+          timeline.push({ kind: 'steering_applied', id })
+          break
+        }
+        case 'tool_execution_settled': {
+          // SAFETY: schema-owned event writers and fixed SQL columns establish this stored row shape.
+          const settled = JSON.parse(row.payload_json) as ToolExecutionSettled
+          const key = `${settled.index}:${settled.result.toolCallId}`
+          if (!settledByKey.has(key)) settledByKey.set(key, settled.result)
+          break
+        }
+        case 'tool_execution_started': {
+          // SAFETY: schema-owned event writers and fixed SQL columns establish this stored row shape.
+          const started = JSON.parse(row.payload_json) as ToolExecutionStarted
+          startedKeys.add(`${started.index}:${started.toolCallId}`)
+          break
+        }
+      }
     }
-    for (const row of steps) {
-      if (row.kind === 'steering_applied') {
-        const text = updates.get(JSON.parse(row.payload_json).id)
+
+    if (!acceptedIndices.size) {
+      return assembleReplayEvents(
+        legacyRows,
+        finalizedRow ? parseMessagePayload(finalizedRow.payload_json).message : undefined
+      )
+    }
+
+    const messages: ChatProviderMessage[] = []
+    for (const entry of timeline) {
+      if (entry.kind === 'steering_applied') {
+        const text = updates.get(entry.id)
         if (!text) throw new Error('Missing steering receipt for this reply.')
         messages.push({ role: 'user', parts: [{ type: 'text', text }] })
         continue
       }
-      // SAFETY: schema-owned event writers and fixed SQL columns establish this stored row shape.
-      const step =
-        row.kind === 'agent_step_recorded'
-          ? parseAgentStepPayload(row.payload_json).step
-          : (JSON.parse(row.payload_json) as ModelStepAccepted)
+      if (entry.kind === 'agent_step_recorded' && acceptedIndices.has(entry.step.index)) continue
+      const { step } = entry
       messages.push({
         ...step.assistant,
         parts: step.assistant.parts.filter(
@@ -152,33 +212,14 @@ class SessionToolJournal {
         )
       })
       const results: ChatProviderToolResultPart[] =
-        row.kind === 'agent_step_recorded'
-          ? parseAgentStepPayload(row.payload_json).step.toolResults
+        entry.kind === 'agent_step_recorded'
+          ? entry.step.toolResults
           : step.assistant.parts.flatMap((part) => {
               if (part.type !== 'tool-call') return []
-              // SAFETY: schema-owned event writers and fixed SQL columns establish this stored row shape.
-              const settlement = rows.find(
-                (other) =>
-                  other.kind === 'tool_execution_settled' &&
-                  (JSON.parse(other.payload_json) as ToolExecutionSettled).index === step.index &&
-                  (JSON.parse(other.payload_json) as ToolExecutionSettled).result.toolCallId ===
-                    part.toolCallId
-              )
-              // SAFETY: schema-owned event writers and fixed SQL columns establish this stored row shape.
-              if (settlement) {
-                // SAFETY: the matched event was written from a validated tool settlement.
-                const settled = JSON.parse(settlement.payload_json) as ToolExecutionSettled
-                return [settled.result]
-              }
-              // SAFETY: schema-owned event writers and fixed SQL columns establish this stored row shape.
-              const started = rows.some(
-                (other) =>
-                  other.kind === 'tool_execution_started' &&
-                  (JSON.parse(other.payload_json) as ToolExecutionStarted).index === step.index &&
-                  (JSON.parse(other.payload_json) as ToolExecutionStarted).toolCallId ===
-                    part.toolCallId
-              )
-              if (started)
+              const key = `${step.index}:${part.toolCallId}`
+              const settled = settledByKey.get(key)
+              if (settled) return [settled]
+              if (startedKeys.has(key))
                 return [
                   {
                     type: 'tool-result' as const,
@@ -201,24 +242,20 @@ class SessionToolJournal {
               ]
             })
       if (results.length) messages.push({ role: 'tool', parts: results })
-      const legacyStep = legacy.find(
-        (other) => parseAgentStepPayload(other.payload_json).step.index === step.index
-      )
-      const continuation = legacyStep
-        ? parseAgentStepPayload(legacyStep.payload_json).step.continuationPrompt
-        : undefined
+      const continuation = legacyByIndex.get(step.index)?.continuationPrompt
       if (continuation)
         messages.push({ role: 'user', parts: [{ type: 'text', text: continuation }] })
     }
     return messages
   }
   private assertCall(runId: string, index: number, callId: string) {
-    // SAFETY: schema-owned event writers and fixed SQL columns establish this stored row shape.
-    const row = this.rows(runId).find(
-      (row) =>
-        row.kind === 'model_step_accepted' &&
-        (JSON.parse(row.payload_json) as ModelStepAccepted).index === index
-    )
+    // SAFETY: the fixed SELECT returns only the declared event payload columns.
+    const row = this.database.connection
+      .prepare(
+        "SELECT payload_json, payload_digest FROM runtime_events WHERE run_id = ? AND kind = 'model_step_accepted' AND json_extract(payload_json, '$.index') = ?"
+      )
+      .get(runId, index) as { payload_json: string; payload_digest: string } | undefined
+    if (row) assertPayloadDigest(row)
     // SAFETY: schema-owned event writers and fixed SQL columns establish this stored row shape.
     const call =
       row &&
@@ -227,6 +264,36 @@ class SessionToolJournal {
       )
     if (!call || call.type !== 'tool-call') throw new Error('Tool execution has no accepted call.')
     return call
+  }
+  private findExisting(
+    runId: string,
+    kind: 'model_step_accepted' | 'tool_execution_started' | 'tool_execution_settled',
+    index: number,
+    callId?: string
+  ): { payload_json: string; payload_digest: string } | undefined {
+    switch (kind) {
+      case 'model_step_accepted':
+        // SAFETY: the fixed SELECT returns only the declared event payload columns.
+        return this.database.connection
+          .prepare(
+            "SELECT payload_json, payload_digest FROM runtime_events WHERE run_id = ? AND kind = 'model_step_accepted' AND json_extract(payload_json, '$.index') = ?"
+          )
+          .get(runId, index) as { payload_json: string; payload_digest: string } | undefined
+      case 'tool_execution_started':
+        // SAFETY: the fixed SELECT returns only the declared event payload columns.
+        return this.database.connection
+          .prepare(
+            "SELECT payload_json, payload_digest FROM runtime_events WHERE run_id = ? AND kind = 'tool_execution_started' AND json_extract(payload_json, '$.index') = ? AND json_extract(payload_json, '$.toolCallId') = ?"
+          )
+          .get(runId, index, callId) as { payload_json: string; payload_digest: string } | undefined
+      case 'tool_execution_settled':
+        // SAFETY: the fixed SELECT returns only the declared event payload columns.
+        return this.database.connection
+          .prepare(
+            "SELECT payload_json, payload_digest FROM runtime_events WHERE run_id = ? AND kind = 'tool_execution_settled' AND json_extract(payload_json, '$.index') = ? AND json_extract(payload_json, '$.result.toolCallId') = ?"
+          )
+          .get(runId, index, callId) as { payload_json: string; payload_digest: string } | undefined
+    }
   }
   private record(
     run: RunRow,
@@ -244,21 +311,10 @@ class SessionToolJournal {
   ): void {
     if (run.status !== 'running')
       throw new Error('Tool journal cannot be written after the run ended.')
-    const existing = this.rows(run.id).find((row) => {
-      if (row.kind !== kind) return false
-      // SAFETY: schema-owned event writers and fixed SQL columns establish this stored row shape.
-      const value = JSON.parse(row.payload_json) as {
-        index: number
-        toolCallId?: string
-        result?: ChatProviderToolResultPart
-      }
-      return (
-        value.index === index &&
-        (!callId || (value.toolCallId ?? value.result?.toolCallId) === callId)
-      )
-    })
+    const existing = this.findExisting(run.id, kind, index, callId)
     const normalized = JSON.parse(JSON.stringify(payload))
     if (existing) {
+      assertPayloadDigest(existing)
       if (canonicalJson(normalized) !== existing.payload_json)
         throw new Error('Tool journal identity already has different content.')
       return

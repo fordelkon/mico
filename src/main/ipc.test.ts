@@ -8,8 +8,8 @@ import Database from 'better-sqlite3'
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 import type { Conversations } from './ai/conversation'
+import type { McpServers } from './ai/mcp'
 import { Models } from './ai/models'
-import type { McpServers } from './ai/mcp/servers'
 import { ProviderDatabase } from './data/provider-database'
 import { Workspaces } from './ai/workspace'
 import { registerIpc } from './ipc'
@@ -57,16 +57,16 @@ function createHarness() {
   })
   const turnExecutor = {
     respondToPermission: vi.fn<Conversations['respondToPermission']>(),
-    abortTurn: vi.fn<Conversations['abortTurn']>(),
-    steerTurn: vi.fn<Conversations['steerTurn']>(),
-    listSteering: vi.fn<Conversations['listSteering']>(),
-    abortAllTurns: vi.fn<Conversations['abortAllTurns']>(),
-    startTurn: vi.fn<Conversations['startTurn']>()
+    abortTurn: vi.fn<Conversations['agent']['abortTurn']>(),
+    steerTurn: vi.fn<Conversations['agent']['steerTurn']>(),
+    listSteering: vi.fn<Conversations['sessions']['listSteering']>(),
+    abortAllTurns: vi.fn<Conversations['agent']['abortAllTurns']>(),
+    startTurn: vi.fn<Conversations['agent']['startTurn']>()
   }
   const modelProfile = {
-    getCapabilities: vi.fn<Conversations['getCapabilities']>(),
-    updateSessionModelEntry: vi.fn<Conversations['setSessionModelEntry']>(),
-    updateSessionThinkingEffort: vi.fn<Conversations['setSessionThinkingEffort']>()
+    getCapabilities: vi.fn<Conversations['agent']['getCapabilities']>(),
+    updateSessionModelEntry: vi.fn<Conversations['agent']['setSessionModelEntry']>(),
+    updateSessionThinkingEffort: vi.fn<Conversations['agent']['setSessionThinkingEffort']>()
   }
   const mainWindow = {
     isTrustedRendererUrl: vi.fn<MainWindowService['isTrustedRendererUrl']>(() => true)
@@ -85,17 +85,17 @@ function createHarness() {
     testModel: vi.fn<Models['testModel']>()
   }
   const session = {
-    createSession: vi.fn<Conversations['createSession']>(),
-    deleteSession: vi.fn<Conversations['deleteSession']>(),
-    listSessions: vi.fn<Conversations['listSessions']>(),
-    loadSession: vi.fn<Conversations['loadSession']>(),
-    getSessionDiagnostics: vi.fn<Conversations['getSessionDiagnostics']>(),
-    updateFollowUps: vi.fn<Conversations['updateFollowUps']>(),
-    renameSession: vi.fn<Conversations['renameSession']>()
+    createSession: vi.fn<Conversations['sessions']['createSession']>(),
+    deleteSession: vi.fn<Conversations['sessions']['deleteSession']>(),
+    listSessions: vi.fn<Conversations['sessions']['listSessions']>(),
+    loadSession: vi.fn<Conversations['sessions']['loadSession']>(),
+    getSessionDiagnostics: vi.fn<Conversations['sessions']['getSessionDiagnostics']>(),
+    updateFollowUps: vi.fn<Conversations['sessions']['updateFollowUps']>(),
+    renameSession: vi.fn<Conversations['sessions']['renameSession']>()
   }
   const sessionCompactor = {
-    compact: vi.fn<Conversations['compact']>(),
-    cancel: vi.fn<Conversations['cancelCompaction']>().mockResolvedValue(undefined)
+    compact: vi.fn<Conversations['agent']['compact']>(),
+    cancel: vi.fn<Conversations['agent']['cancelCompaction']>().mockResolvedValue(undefined)
   }
   const workspace = Object.assign(new Workspaces(), {
     addProject: vi.fn<Workspaces['addProject']>(),
@@ -134,13 +134,22 @@ function createHarness() {
       preference,
       models: provider,
       conversations: {
-        ...turnExecutor,
-        ...session,
-        getCapabilities: modelProfile.getCapabilities,
-        setSessionModelEntry: modelProfile.updateSessionModelEntry,
-        setSessionThinkingEffort: modelProfile.updateSessionThinkingEffort,
-        compact: sessionCompactor.compact,
-        cancelCompaction: sessionCompactor.cancel
+        agent: {
+          abortAllTurns: turnExecutor.abortAllTurns,
+          abortTurn: turnExecutor.abortTurn,
+          startTurn: turnExecutor.startTurn,
+          steerTurn: turnExecutor.steerTurn,
+          getCapabilities: modelProfile.getCapabilities,
+          setSessionModelEntry: modelProfile.updateSessionModelEntry,
+          setSessionThinkingEffort: modelProfile.updateSessionThinkingEffort,
+          compact: sessionCompactor.compact,
+          cancelCompaction: sessionCompactor.cancel
+        },
+        sessions: {
+          ...session,
+          listSteering: turnExecutor.listSteering
+        },
+        respondToPermission: turnExecutor.respondToPermission
       },
       workspace
     },
@@ -644,7 +653,7 @@ describe('registerIpc chat handlers', () => {
     const { event } = createEvent({ id: 43, trusted: false })
 
     expect(() => handlers.get(IpcChannel.Chat_GetCapabilities)?.(event)).toThrow(
-      'Untrusted window control sender'
+      'Untrusted IPC sender'
     )
     expect(modelProfile.getCapabilities).not.toHaveBeenCalled()
   })
@@ -755,7 +764,7 @@ describe('registerIpc chat handlers', () => {
       const { event } = createEvent({ id: 42, isMainFrame, trusted })
 
       expect(() => handlers.get(IpcChannel.Chat_StartTurn)?.(event, startTurnRequest)).toThrow(
-        'Untrusted window control sender'
+        'Untrusted IPC sender'
       )
       expect(turnExecutor.startTurn).not.toHaveBeenCalled()
     }
@@ -788,6 +797,21 @@ describe('registerIpc chat handlers', () => {
     expect(sender.send).not.toHaveBeenCalled()
     expect(turnExecutor.abortAllTurns).toHaveBeenCalledWith('42')
   })
+
+  it.each(['render-process-gone', 'did-start-navigation'])(
+    'user loses the renderer when %s occurs during a turn, then active turns for that sender abort',
+    (lifecycle) => {
+      const { turnExecutor, handlers } = createHarness()
+      const { event, sender } = createEvent({ id: 52 })
+
+      handlers.get(IpcChannel.Chat_StartTurn)?.(event, startTurnRequest)
+      const listener = sender.on.mock.calls.find(([name]) => name === lifecycle)?.[1]
+      if (!listener) throw new Error('Missing renderer lifecycle listener')
+      listener({ isMainFrame: true, isSameDocument: false })
+
+      expect(turnExecutor.abortAllTurns).toHaveBeenCalledWith('52')
+    }
+  )
 })
 
 describe('registerIpc session profile handlers', () => {
@@ -861,9 +885,7 @@ describe('registerIpc session handlers', () => {
     mainWindow.isTrustedRendererUrl.mockReturnValue(false)
     const { event } = createEvent({ id: 43, trusted: false })
 
-    expect(() => handlers.get(IpcChannel.Sessions_List)?.(event)).toThrow(
-      'Untrusted window control sender'
-    )
+    expect(() => handlers.get(IpcChannel.Sessions_List)?.(event)).toThrow('Untrusted IPC sender')
     expect(session.listSessions).not.toHaveBeenCalled()
   })
 
@@ -910,7 +932,7 @@ describe('registerIpc session compaction handlers', () => {
 
   it('user cancels from another window when a summary runs, then cancellation is refused', async () => {
     const { handlers, sessionCompactor, event } = createHarness()
-    const pending = Promise.withResolvers<Awaited<ReturnType<Conversations['compact']>>>()
+    const pending = Promise.withResolvers<Awaited<ReturnType<Conversations['agent']['compact']>>>()
     sessionCompactor.compact.mockReturnValue(pending.promise)
     const started = handlers.get(IpcChannel.Sessions_Compact)?.(event, request)
     const { event: other } = createEvent({ id: 43 })
@@ -924,7 +946,7 @@ describe('registerIpc session compaction handlers', () => {
 
   it('user repeats a request when a summary runs, then the original task keeps cancellation ownership', async () => {
     const { handlers, sessionCompactor, event } = createHarness()
-    const pending = Promise.withResolvers<Awaited<ReturnType<Conversations['compact']>>>()
+    const pending = Promise.withResolvers<Awaited<ReturnType<Conversations['agent']['compact']>>>()
     sessionCompactor.compact.mockReturnValue(pending.promise)
     const started = handlers.get(IpcChannel.Sessions_Compact)?.(event, request)
     await expect(
@@ -950,7 +972,8 @@ describe('registerIpc session compaction handlers', () => {
     async (lifecycle) => {
       const { handlers, sessionCompactor } = createHarness()
       const { event, sender } = createEvent({ id: 101 })
-      const pending = Promise.withResolvers<Awaited<ReturnType<Conversations['compact']>>>()
+      const pending =
+        Promise.withResolvers<Awaited<ReturnType<Conversations['agent']['compact']>>>()
       sessionCompactor.compact.mockReturnValue(pending.promise)
       const started = handlers.get(IpcChannel.Sessions_Compact)?.(event, request)
       const listener = sender.on.mock.calls.find(([name]) => name === lifecycle)?.[1]
@@ -966,7 +989,7 @@ describe('registerIpc session compaction handlers', () => {
   it('user closes the owning renderer when cancellation fails, then teardown observes the failure', async () => {
     const { handlers, sessionCompactor } = createHarness()
     const { event, destroyedListeners } = createEvent({ id: 99 })
-    const pending = Promise.withResolvers<Awaited<ReturnType<Conversations['compact']>>>()
+    const pending = Promise.withResolvers<Awaited<ReturnType<Conversations['agent']['compact']>>>()
     const failed = Promise.withResolvers<void>()
     sessionCompactor.compact.mockReturnValue(pending.promise)
     sessionCompactor.cancel.mockReturnValue(failed.promise)
@@ -1073,7 +1096,7 @@ describe('registerIpc theme handlers', () => {
     const { event } = createEvent({ id: 43, trusted: false })
 
     expect(() => handlers.get(IpcChannel.Appearance_GetThemeState)?.(event)).toThrow(
-      'Untrusted window control sender'
+      'Untrusted IPC sender'
     )
     expect(preference.getThemeState).not.toHaveBeenCalled()
   })

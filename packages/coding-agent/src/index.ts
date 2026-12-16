@@ -11,7 +11,7 @@ export type {
 export {
   toProviderCheckpointContext,
   toProviderReplayContext
-} from './conversation/provider-messages'
+} from './context/provider-messages'
 export {
   parseToolTracePayload,
   toStoredToolTrace,
@@ -19,7 +19,11 @@ export {
   type StoredToolTrace
 } from './conversation/tool-trace-presentation'
 export { createSkillSnapshot, skillCatalog, skillSettingsCatalog } from './skills/snapshot'
-export { createWorkspaceTools, type WorkspaceToolOptions } from './tools/workspace-tools'
+export {
+  createWorkspaceTools,
+  type ToolProfile,
+  type WorkspaceToolOptions
+} from './tools/workspace-tools'
 export type { McpTool, McpToolSource } from './tools/mcp-tools'
 export {
   RECORD_TASK_PROGRESS,
@@ -119,31 +123,17 @@ export {
   type TransformContextHookEvent
 } from './extensions'
 
-// Dynamic system prompt assembly
+// Dynamic system prompt assembly & attributed context framing
 export {
+  buildAttributedContextMessages,
   buildSystemPrompt,
-  buildSystemPromptSections,
-  diffPromptSections,
+  type AttributedContextInput,
   type BuildSystemPromptOptions,
   type PromptPreset,
   type ToolPromptInfo
 } from './prompt/system-prompt'
 
-// Safe compaction cut points & file tracking
-export {
-  extractFileOperations,
-  findSafeCutPoint,
-  formatFileOperationsSection,
-  isValidCutPoint,
-  parseFileOperationsSection,
-  shouldTriggerCompaction,
-  stripFileOperationsSection,
-  type CutPointResult,
-  type SerializedFileOperations,
-  type ShouldTriggerCompactionInput
-} from './context/cut-point'
-
-// Tool SDK, profiles, operations, diff, truncation & mutation serialization
+// Tool SDK, registry interceptors & pluggable workspace operations
 export {
   defineAgentTool,
   registerTool,
@@ -155,7 +145,6 @@ export {
   type ToolExecutionContext,
   type ToolExecutionResult
 } from './tools/contract'
-export { createToolSet, type ToolProfile, type ToolSetOptions } from './tools/profiles'
 export {
   ToolRegistry,
   type AfterToolCallContext,
@@ -166,41 +155,14 @@ export {
   type ToolPromptDescriptor,
   type ToolRegistryOptions
 } from './tools/registry'
-export type { ToolHooks } from './tools/hooks'
-export { createReadTool, type ReadToolOptions } from './tools/read-tool'
-export { createWriteTool, type WriteToolOptions } from './tools/write-tool'
-export { createEditTool, type EditToolOptions } from './tools/edit-tool'
-export { createBashTool, type BashToolOptions } from './tools/bash-tool'
-export { createGlobTool, createGrepTool, type SearchToolOptions } from './tools/search-tool'
-export { withFileMutationQueue } from './tools/file-mutation-queue'
-export {
-  truncateHead,
-  truncateHeadTail,
-  truncateLine,
-  truncateTail,
-  type TruncateLimits,
-  type TruncationResult
-} from './tools/truncate'
-export {
-  findEditMatches,
-  generateWindowedDiff,
-  type EditMatchResult,
-  type EditSpan,
-  type WindowedDiffResult
-} from './tools/edit-diff'
-export {
-  createLocalBashOperations,
-  defaultEditOperations,
-  defaultReadOperations,
-  defaultSearchOperations,
-  defaultWriteOperations,
-  type BashExecOptions,
-  type BashExecResult,
-  type BashOperations,
-  type EditOperations,
-  type ReadOperations,
-  type ReadWindowResult,
-  type SearchOperations,
-  type WorkspaceOperations,
-  type WriteOperations
+export type {
+  BashExecOptions,
+  BashExecResult,
+  BashOperations,
+  EditOperations,
+  ReadOperations,
+  ReadWindowResult,
+  SearchOperations,
+  WorkspaceOperations,
+  WriteOperations
 } from './tools/operations'

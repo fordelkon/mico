@@ -17,6 +17,7 @@ import type {
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import type { FollowUp } from '@shared/ipc/schemas/follow-ups'
 import { FollowUpQueue, type FollowUpQueueView } from './follow-up-queue'
+import { PendingApprovalStore, type PendingApprovalsView } from './pending-approvals'
 import { TurnSteering, type SteeringView } from './turn-steering'
 import * as React from 'react'
 
@@ -86,32 +87,11 @@ type ConversationTranscriptSource = {
 const transcriptChats = new WeakMap<ConversationTranscriptSource, ChatSession>()
 const subscribeToNothing = (): (() => void) => () => {}
 const noSteering = (): undefined => undefined
-const noPendingApproval = (): boolean => false
-
-type PendingApprovalStore = {
-  getSnapshot: () => boolean
-  subscribe: (listener: () => void) => () => void
-  setPending: (pending: boolean) => void
+const emptyPendingApprovals: PendingApprovalsView = {
+  pending: [],
+  respond: (response) => window.api.chat.respondToPermission(response)
 }
-
-function createPendingApprovalStore(): PendingApprovalStore {
-  let pending = false
-  const listeners = new Set<() => void>()
-  return {
-    getSnapshot: () => pending,
-    subscribe: (listener) => {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
-    setPending: (next) => {
-      if (pending === next) return
-      pending = next
-      for (const listener of listeners) listener()
-    }
-  }
-}
+const noPendingApprovals = (): PendingApprovalsView => emptyPendingApprovals
 
 function useTurnSteering(source?: ConversationTranscriptSource): SteeringView | undefined {
   const steering = source ? transcriptChats.get(source)?.steering : undefined
@@ -121,11 +101,11 @@ function useTurnSteering(source?: ConversationTranscriptSource): SteeringView | 
   )
 }
 
-function useHasPendingApproval(source: ConversationTranscriptSource | null): boolean {
+function usePendingApprovals(source: ConversationTranscriptSource | null): PendingApprovalsView {
   const approvals = source ? transcriptChats.get(source)?.approvals : undefined
   return React.useSyncExternalStore(
     approvals?.subscribe ?? subscribeToNothing,
-    approvals?.getSnapshot ?? noPendingApproval
+    approvals?.getSnapshot ?? noPendingApprovals
   )
 }
 const emptyTranscriptChat = new Chat<MicoUIMessage>({ id: 'empty-transcript', messages: [] })
@@ -546,17 +526,9 @@ function useChatSessions(): ChatSessionsStore {
           setQueues((current) => new Map(current).set(conversationId, view))
       })
       const steering = new TurnSteering(conversationId, receipts)
-      const approvals = createPendingApprovalStore()
-      // A host cancellation closes the SDK stream normally. Resolve optimistic
-      // queued text against the journal once that stream has drained.
-      let cancelledByHost = false
-      const transport = new ElectronChatTransport(window.api.chat, {
-        sessionId: conversationId,
-        onRequestChange: steering.setRequest,
-        onSteering: steering.receive,
-        onApprovalChange: (pending) => {
-          if (sessionsRef.current.get(conversationId)?.transport !== transport) return
-          approvals.setPending(pending)
+      const approvals = new PendingApprovalStore({
+        onHasPendingChange: (pending) => {
+          if (sessionsRef.current.get(conversationId)?.approvals !== approvals) return
           setAwaitingApprovalIds((current) => {
             if (current.has(conversationId) === pending) return current
             const next = new Set(current)
@@ -564,6 +536,27 @@ function useChatSessions(): ChatSessionsStore {
             else next.delete(conversationId)
             return next
           })
+        }
+      })
+      // A host cancellation closes the SDK stream normally. Resolve optimistic
+      // queued text against the journal once that stream has drained.
+      let cancelledByHost = false
+      const transport = new ElectronChatTransport(window.api.chat, {
+        sessionId: conversationId,
+        onRequestChange: steering.setRequest,
+        onSteering: steering.receive,
+        onApproval: (event) => {
+          if (sessionsRef.current.get(conversationId)?.transport !== transport) return
+          switch (event.type) {
+            case 'permission':
+              approvals.receive(event.data)
+              return
+            case 'tool-settled':
+              approvals.settleToolCall(event.toolCallId)
+              return
+            case 'clear':
+              approvals.clear()
+          }
         },
         onCancelled: () => {
           cancelledByHost = true
@@ -930,8 +923,9 @@ export {
   type ChatSessionView,
   type ChatSessionsStore,
   type ConversationTranscriptSource,
+  type PendingApprovalsView,
   useChatSessions,
-  useHasPendingApproval,
+  usePendingApprovals,
   useTurnSteering,
   useConversationTranscript
 }

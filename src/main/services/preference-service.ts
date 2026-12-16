@@ -1,27 +1,39 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import {
+  type Appearance,
+  type AppearancePreference,
+  AppearancePreferenceSchema
+} from '@shared/data/schemas/preference'
+import {
+  type ThemePreferences,
+  ThemePreferencesSchema,
+  type ThemeState
+} from '@shared/data/schemas/theme'
+import { IpcChannel } from '@shared/IpcChannel'
+import {
+  type CodeThemeId,
+  resolveCodeTheme,
+  resolveWindowBackgroundColor
+} from '@shared/theme/theme-registry'
 import { app, BrowserWindow, nativeTheme } from 'electron'
 import * as z from 'zod'
 
-import { AppearancePreferenceSchema } from '@shared/data/schemas/preference'
-import { ThemePreferencesSchema } from '@shared/data/schemas/theme'
-import type { DataFor } from '@shared/data/types'
-import { IpcChannel } from '@shared/IpcChannel'
-import { resolveCodeTheme, type Appearance, type CodeThemeId } from '@shared/theme/theme-registry'
-
 import { JsonDocument } from '../data/atomic-json'
+import { type EventSender, sendIpcEvent } from '../ipc/define-channel'
 
-type AppearancePreference = DataFor<'appearancePreference'>
-type ThemePreferences = DataFor<'themePreferences'>
-type ThemeState = DataFor<'themeState'>
 type NativeThemeAdapter = {
   on: (event: 'updated', listener: () => void) => void
   shouldUseDarkColors: boolean
   themeSource: 'dark' | 'light' | 'system'
 }
+type ThemeTargetWindow = {
+  isDestroyed: () => boolean
+  webContents: EventSender
+}
 type PreferenceServiceDependencies = {
   getUserDataPath: () => string
-  getWindows: () => readonly BrowserWindow[]
+  getWindows: () => readonly ThemeTargetWindow[]
   nativeTheme: NativeThemeAdapter
 }
 
@@ -83,6 +95,8 @@ class PreferenceService {
   }
 
   private getResolvedAppearance(): Appearance {
+    const { appearancePreference } = this.themePreferences
+    if (appearancePreference !== 'system') return appearancePreference
     return this.dependencies.nativeTheme.shouldUseDarkColors ? 'dark' : 'light'
   }
 
@@ -103,6 +117,11 @@ class PreferenceService {
         light: resolveCodeTheme('light', preferences.codeThemeLight, preferences.themePresetLight)
       }
     }
+  }
+
+  getWindowBackgroundColor(): string {
+    const state = this.getThemeState()
+    return resolveWindowBackgroundColor(state.appearance, state.activeThemePreset)
   }
 
   async setThemePreferences(preferences: ThemePreferences): Promise<ThemeState> {
@@ -126,7 +145,8 @@ class PreferenceService {
   private broadcastThemeState(): void {
     const state = this.getThemeState()
     for (const window of this.dependencies.getWindows()) {
-      window.webContents.send(IpcChannel.Appearance_ThemeChanged, state)
+      if (window.isDestroyed()) continue
+      sendIpcEvent(window.webContents, IpcChannel.Appearance_ThemeChanged, state)
     }
   }
 

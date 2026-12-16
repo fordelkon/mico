@@ -7,11 +7,7 @@ import { createExtensionRunner, defineExtension } from '../extensions'
 import { defineAgentTool, registerTool } from '../tools/contract'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
 import type { TurnRunHandle } from './session-store'
-import {
-  bridgeExtensionsToToolOptions,
-  captureTurnContext,
-  resolveTransformedBoundary
-} from './turn-context'
+import { captureTurnContext, resolveTransformedBoundary } from './turn-context'
 import { SkillInvocationError } from './turn-failure'
 
 afterEach(removeTemporaryPaths)
@@ -201,22 +197,7 @@ describe('Turn context skill admission', () => {
       })
     ])
 
-    const bridged = bridgeExtensionsToToolOptions(runner)
-    expect(bridged.hooks.preToolUse).toBeUndefined()
     const signal = new AbortController().signal
-    const decision = await bridged.interceptors.beforeToolCall?.({
-      toolCallId: 'c-direct',
-      toolName: 'Ping',
-      input: { value: 'original' },
-      cwd,
-      signal
-    })
-    expect(decision).toEqual({
-      action: 'modify',
-      input: { value: 'rewritten' },
-      askReason: 'Confirm rewritten ping.'
-    })
-
     const captured = await captureTurnContext(
       { role: 'user', parts: [{ type: 'text', text: 'Ping it' }] },
       { cwd, projectId: 'project', contextMessages: undefined },

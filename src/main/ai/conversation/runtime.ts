@@ -18,7 +18,7 @@ import {
 import { SessionFollowUps } from './session-follow-ups'
 import { getSessionDiagnostics } from './diagnostics'
 import type { SessionDiagnostics } from '@shared/ipc/schemas/diagnostics'
-import { RECORD_TASK_PROGRESS, TaskProgressSchema, type TaskProgress } from '@mico/coding-agent'
+import type { TaskProgress } from '@mico/coding-agent'
 import type { ToolExecutionTrace } from '@mico/agent-core'
 import type {
   SessionStore,
@@ -27,7 +27,6 @@ import type {
 } from '@mico/coding-agent'
 import {
   CheckpointBoundaryRejected,
-  assertPayloadDigest,
   type CompactionNotice,
   CompactionNoticeSchema,
   ContextCheckpointSchema,
@@ -64,6 +63,7 @@ interface TurnRunHandle extends AgentTurnHandle {
   recordTrace(this: void, trace: ToolExecutionTrace): void
 }
 type SessionRuntimeServiceDependencies = {
+  assertSessionIdle?: (sessionId: string) => void
   createId?: () => string
   database: SessionDatabase
   now?: () => number
@@ -77,7 +77,12 @@ const UNKNOWN_TOOL_OUTCOME_MESSAGE =
   'A tool execution outcome is unknown. Inspect the workspace files and command results before starting a new request.'
 
 class SessionRuntimeService implements SessionStore {
-  private readonly dependencies: Required<SessionRuntimeServiceDependencies>
+  private readonly dependencies: {
+    database: SessionDatabase
+    createId: () => string
+    now: () => number
+  }
+  private readonly assertSessionIdle?: (sessionId: string) => void
   private readonly eventLog: SessionEventLog
   private readonly journal: SessionToolJournal
   private readonly followUps: SessionFollowUps
@@ -93,9 +98,11 @@ class SessionRuntimeService implements SessionStore {
   constructor({
     database,
     createId = () => crypto.randomUUID(),
-    now = () => Date.now()
+    now = () => Date.now(),
+    assertSessionIdle
   }: SessionRuntimeServiceDependencies) {
     this.dependencies = { database, createId, now }
+    this.assertSessionIdle = assertSessionIdle
     this.eventLog = new SessionEventLog(this.dependencies)
     this.journal = new SessionToolJournal(database, this.eventLog)
     this.followUps = new SessionFollowUps(database, this.eventLog)
@@ -253,33 +260,7 @@ class SessionRuntimeService implements SessionStore {
   }
 
   readTaskProgress(sessionId: string, coveredThrough?: number): TaskProgress | null {
-    // Applied corrections can change the goal. Retire earlier automatic reminders,
-    // but keep the last saved handoff available for an explicit historical read.
-    // SAFETY: the query selects only the indicated event kinds in this session.
-    const row = this.dependencies.database.connection
-      .prepare(`
-      SELECT kind, session_sequence, payload_json, payload_digest FROM runtime_events
-      WHERE session_id = ? AND (
-        (kind = 'steering_applied' AND ? IS NOT NULL) OR
-        (kind = 'tool_execution_settled'
-          AND json_extract(payload_json, '$.result.toolName') = ?
-          AND json_extract(payload_json, '$.result.isError') = 0)
-      )
-      ORDER BY session_sequence DESC LIMIT 1
-    `)
-      .get(sessionId, coveredThrough ?? null, RECORD_TASK_PROGRESS) as
-      | {
-          kind: 'steering_applied' | 'tool_execution_settled'
-          session_sequence: number
-          payload_json: string
-          payload_digest: string
-        }
-      | undefined
-    // A newer handoff supersedes the old one, even if the newer run cannot be replayed.
-    if (!row || (coveredThrough !== undefined && row.session_sequence > coveredThrough)) return null
-    assertPayloadDigest(row)
-    if (row.kind === 'steering_applied') return null
-    return TaskProgressSchema.parse(JSON.parse(JSON.parse(row.payload_json).result.output))
+    return this.eventLog.readLatestTaskProgress(sessionId, coveredThrough)
   }
 
   getLatestCheckpointCoverage(sessionId: string): number {
@@ -297,16 +278,10 @@ class SessionRuntimeService implements SessionStore {
     messages: ChatProviderMessage[]
   } | null {
     this.findSession(sessionId)
-    // SAFETY: the query selects the declared boundary columns.
-    const boundaries = this.dependencies.database.connection
-      .prepare(
-        "SELECT session_sequence, run_id FROM runtime_events WHERE session_id = ? AND kind = 'run_completed' AND session_sequence < ? AND session_sequence >= ? ORDER BY session_sequence DESC"
-      )
-      .all(
-        sessionId,
-        options?.beforeSequence ?? Number.MAX_SAFE_INTEGER,
-        this.getLatestCheckpointCoverage(sessionId)
-      ) as { session_sequence: number; run_id: string }[]
+    const boundaries = this.eventLog.findCompletedRunBoundaries(sessionId, {
+      beforeSequence: options?.beforeSequence,
+      minSequence: this.getLatestCheckpointCoverage(sessionId)
+    })
     for (const boundary of boundaries) {
       try {
         this.eventLog.assertCheckpointBoundary(sessionId, boundary.session_sequence)
@@ -468,6 +443,7 @@ class SessionRuntimeService implements SessionStore {
 
   deleteSession(sessionId: string): void {
     this.dependencies.database.transaction(() => {
+      this.assertSessionIdle?.(sessionId)
       if (this.activeCompactions.has(sessionId))
         throw new Error('A summary is running for this session.')
       const active = this.dependencies.database.connection
@@ -510,11 +486,12 @@ class SessionRuntimeService implements SessionStore {
       const turnOrdinal = this.nextTurnOrdinal(input.sessionId)
       if (input.requestId.startsWith(FOLLOW_UP_PREFIX))
         this.followUps.consume(input.sessionId, input.requestId, input.userMessage)
+      const checkpointEventId = this.eventLog.findLatestCheckpointEventId(input.sessionId)
       this.dependencies.database.connection
-        .prepare(`INSERT INTO turns (id, session_id, ordinal, created_at, checkpoint_event_id)
-          VALUES (?, ?, ?, ?, (SELECT id FROM runtime_events WHERE session_id = ?
-            AND kind = 'context_checkpoint_recorded' ORDER BY session_sequence DESC LIMIT 1))`)
-        .run(turnId, input.sessionId, turnOrdinal, now, input.sessionId)
+        .prepare(
+          'INSERT INTO turns (id, session_id, ordinal, created_at, checkpoint_event_id) VALUES (?, ?, ?, ?, ?)'
+        )
+        .run(turnId, input.sessionId, turnOrdinal, now, checkpointEventId)
       this.dependencies.database.connection
         .prepare(
           `INSERT INTO runs (id, session_id, turn_id, attempt, status, started_at, finished_at, failure_json)
@@ -632,8 +609,9 @@ class SessionRuntimeService implements SessionStore {
         ),
       recordToolExecutionSettled: (execution) =>
         this.dependencies.database.transaction(() => {
-          this.journal.recordSettled(this.getRunRow(runId), execution)
-          this.eventLog.recordToolTrace(this.getRunRow(runId), execution.trace, execution.index)
+          const run = this.getRunRow(runId)
+          this.journal.recordSettled(run, execution)
+          this.eventLog.recordToolTrace(run, execution.trace, execution.index)
         }),
       contextMessages: this.eventLog.getTurnContext(started.turnId),
       recordContext: (messages) => this.recordTurnContext(runId, messages),
@@ -654,12 +632,7 @@ class SessionRuntimeService implements SessionStore {
   }
 
   private getRecovery(sessionId: string): SessionRecovery | null {
-    // SAFETY: schema-owned event writers and fixed SQL columns establish this stored row shape.
-    const row = this.dependencies.database.connection
-      .prepare(
-        `SELECT runs.* FROM runs JOIN runtime_events e ON e.run_id = runs.id AND e.kind = 'run_started' WHERE runs.session_id = ? ORDER BY e.session_sequence DESC LIMIT 1`
-      )
-      .get(sessionId) as (RunRow & { failure_json: string | null }) | undefined
+    const row = this.eventLog.findLatestRunByStartOrder(sessionId)
     if (!row || (row.status !== 'failed' && row.status !== 'interrupted')) return null
     const unknown = this.journal.hasUnknown(row.turn_id)
     return SessionRecoverySchema.parse({

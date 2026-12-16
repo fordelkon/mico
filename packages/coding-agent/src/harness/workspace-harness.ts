@@ -1,22 +1,21 @@
-import { TextGeneration, TextGenerationRejected } from '@mico/agent-core'
-import { type ChatProviderMessage, ProviderError } from '@mico/ai-providers'
+import { TextGeneration } from '@mico/agent-core'
+import type { ChatProviderMessage } from '@mico/ai-providers'
+import {
+  DEFAULT_MAX_SUMMARY_CHARS,
+  generateCompactionSummary
+} from '../context/compaction-summarizer'
 import { estimatePreparedContextTokens } from '../context/context-estimator'
 import {
   DEFAULT_COMPACTION_RESERVE_TOKENS,
-  extractFileOperations,
   findSafeCutPoint,
-  formatFileOperationsSection,
   parseFileOperationsSection,
   shouldTriggerCompaction,
-  stripFileOperationsSection,
   type SerializedFileOperations,
   type ShouldTriggerCompactionInput
 } from '../context/cut-point'
-import { ProviderInputLimitExceeded } from '../context/provider-input'
-import { SummaryInputPlan } from '../context/summary-input'
 import { createExtensionRunner } from '../extensions/runner'
 import { skillDiscovery } from '../prompt/agent-instructions'
-import { createSessionSummaryInstructions } from '../prompt/summary-instructions'
+import { buildAttributedContextMessages } from '../prompt/system-prompt'
 import { JsonlSessionStore } from '../session/jsonl-session-store'
 import { SessionTree } from '../session/session-tree'
 import type { CompactionTreeEntry } from '../session/types'
@@ -31,11 +30,7 @@ import type {
   WorkspaceHarnessOptions
 } from './types'
 
-const DEFAULT_MAX_SUMMARY_CHARS = 20_000
 const DEFAULT_AUTO_KEEP_RECENT_TOKENS = 8_000
-const SUMMARY_INPUT_BUDGET_TOKENS = 32_000
-const MAX_SUMMARY_REQUESTS = 64
-const MAX_OVERFLOW_RETRIES = 4
 
 function getPriorCompactionFileOps(tree: SessionTree): SerializedFileOperations | undefined {
   const path = tree.getBranch()
@@ -176,60 +171,6 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
     }
   }
 
-  const summarizeMessages = async (
-    messagesToSummarize: readonly ChatProviderMessage[],
-    instructions: string,
-    signal: AbortSignal
-  ): Promise<string> => {
-    const plan = new SummaryInputPlan(messagesToSummarize, instructions)
-    let cursor = { index: 0, offset: 0 }
-    let summary: string | undefined
-    let budget = SUMMARY_INPUT_BUDGET_TOKENS
-    let overflowRetries = 0
-    let lastOverflow: { inputTokens: number; error: ProviderError } | undefined
-    let requests = 0
-
-    while (plan.hasRemaining(cursor)) {
-      signal.throwIfAborted()
-      if (requests >= MAX_SUMMARY_REQUESTS) {
-        throw new ProviderInputLimitExceeded(
-          'The conversation could not be summarized within the 64-request safety limit.'
-        )
-      }
-      const batch = plan.next(cursor, summary, budget, signal)
-      const inputTokens = estimatePreparedContextTokens(batch.request.messages).estimatedInputTokens
-      if (lastOverflow && inputTokens >= lastOverflow.inputTokens) throw lastOverflow.error
-      requests += 1
-      try {
-        summary = await textGeneration.generate({
-          provider: options.provider,
-          request: batch.request,
-          maxOutputChars: maxSummaryChars
-        })
-        cursor = batch.next
-        lastOverflow = undefined
-      } catch (error) {
-        signal.throwIfAborted()
-        if (
-          !(error instanceof ProviderError) ||
-          error.kind !== 'context_overflow' ||
-          overflowRetries >= MAX_OVERFLOW_RETRIES
-        ) {
-          throw error
-        }
-        overflowRetries += 1
-        lastOverflow = { inputTokens, error }
-        const fixed = plan.fixedInputTokens(summary, signal)
-        budget = fixed + Math.floor((inputTokens - fixed) / 2)
-      }
-    }
-
-    if (!summary) {
-      throw new TextGenerationRejected('The model returned empty text.', 'empty')
-    }
-    return summary
-  }
-
   let runtimeRef: ReturnType<typeof createHarnessRuntime> | undefined
 
   const compactInternal = async (
@@ -282,36 +223,24 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
 
     const firstKeptEntryId = cut.cutIndex < bindings.length ? bindings[cut.cutIndex].entryId : null
 
-    const fileOps = extractFileOperations(messagesToSummarize, priorFileOps)
-    const fileOpsSection = formatFileOperationsSection(fileOps)
-
-    let instructions = createSessionSummaryInstructions(maxSummaryChars)
     const combinedCustomInstructions = [
       compactOptions?.customInstructions?.trim(),
       beforeCompact.customInstructions?.trim()
     ]
       .filter((entry): entry is string => Boolean(entry))
       .join('\n\n')
-    if (combinedCustomInstructions) {
-      instructions = `${instructions}\n\n# Additional instructions\n${combinedCustomInstructions}`
-    }
-    if (cut.isSplitTurn) {
-      instructions = `${instructions}\n\n# Split turn context\nThe active turn continues in kept recent messages; preserve the user request and earlier steps cleanly without repeating kept tool results.`
-    }
 
-    const rawSummary = await summarizeMessages(messagesToSummarize, instructions, signal)
+    const { summary: finalSummary, fileOps } = await generateCompactionSummary({
+      textGeneration,
+      provider: options.provider,
+      messages: messagesToSummarize,
+      signal,
+      maxSummaryChars,
+      priorFileOps,
+      customInstructions: combinedCustomInstructions || undefined,
+      isSplitTurn: cut.isSplitTurn
+    })
     signal.throwIfAborted()
-
-    const cleanedSummary = stripFileOperationsSection(rawSummary)
-    let finalSummary = cleanedSummary || rawSummary
-    if (fileOpsSection) {
-      const candidateSummary = cleanedSummary
-        ? `${cleanedSummary}\n\n${fileOpsSection}`
-        : fileOpsSection
-      if (candidateSummary.length <= maxSummaryChars) {
-        finalSummary = candidateSummary
-      }
-    }
 
     const compactionEntry: Omit<CompactionTreeEntry, 'type' | 'id' | 'parentId' | 'timestamp'> = {
       summary: finalSummary,
@@ -347,6 +276,11 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
     }
   }
 
+  const attributedContextMessages = buildAttributedContextMessages({
+    projectGuidance,
+    skillsSummary
+  })
+
   const estimateCurrentRequestTokens = (
     extraMessages: readonly ChatProviderMessage[] = []
   ): number => {
@@ -358,10 +292,11 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
       systemPrompt.length > 0
         ? [
             { role: 'system', parts: [{ type: 'text', text: systemPrompt }] },
+            ...attributedContextMessages,
             ...replay,
             ...extraMessages
           ]
-        : [...replay, ...extraMessages]
+        : [...attributedContextMessages, ...replay, ...extraMessages]
     return estimatePreparedContextTokens(allMessages, definitions).estimatedInputTokens
   }
 

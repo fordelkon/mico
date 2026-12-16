@@ -1,47 +1,47 @@
 import type {
   CustomProvider,
+  ModelProvider,
   ProviderLibrary as PersistedProviderLibrary
 } from '@shared/data/schemas/provider'
 import type { DiscoveredModel } from '@shared/ipc/schemas/providers'
 import * as React from 'react'
 
-import type { ProviderId } from './providers-sidebar'
 import { useAutosaveQueue } from './use-autosave-queue'
 
-type ProviderConfiguration = { apiKey: string; baseUrl: string; enabled: boolean }
+type ProviderEndpointDraft = { apiKey: string; baseUrl: string; enabled: boolean }
 type CatalogModel = {
   enabled: boolean
   id: string
   modelId: string
   name: string
-  providerId: ProviderId
+  providerId: ModelProvider
 }
 type ProviderCatalog = {
-  configurations: Record<ProviderId, ProviderConfiguration>
+  configurations: Record<ModelProvider, ProviderEndpointDraft>
   customProviders: CustomProvider[]
-  enabledProviderIds: ProviderId[]
+  enabledProviderIds: ModelProvider[]
   enabledModelIds: string[]
   models: CatalogModel[]
   selectedModelId: string | null
-  selectedProviderId: string | null
+  selectedProviderId: ModelProvider | null
 }
 type ProviderLibraryActions = {
   addCustomProvider: (provider: Omit<CustomProvider, 'id'>) => Promise<CustomProvider>
   addModel: (model: {
     displayName?: string
     modelId: string
-    provider: ProviderId
+    provider: ModelProvider
   }) => Promise<void>
   commitProviderDrafts: () => Promise<void>
   flushLibrary: () => Promise<void>
-  removeCustomProvider: (providerId: ProviderId) => Promise<void>
+  removeCustomProvider: (providerId: ModelProvider) => Promise<void>
   selectModel: (modelId: string) => Promise<void>
-  selectProvider: (providerId: ProviderId | null) => Promise<void>
-  syncModels: (providerId: ProviderId, models: DiscoveredModel[]) => Promise<void>
+  selectProvider: (providerId: ModelProvider | null) => Promise<void>
+  syncModels: (providerId: ModelProvider, models: DiscoveredModel[]) => Promise<void>
   toggleModel: (model: CatalogModel, enabled: boolean) => Promise<void>
-  updateConfiguration: (providerId: ProviderId, configuration: ProviderConfiguration) => void
+  updateConfiguration: (providerId: ModelProvider, configuration: ProviderEndpointDraft) => void
   updateCustomProvider: (
-    providerId: ProviderId,
+    providerId: ModelProvider,
     updates: Partial<Omit<CustomProvider, 'id'>>
   ) => void
 }
@@ -283,7 +283,7 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
   }, [])
 
   const updateConfiguration = React.useCallback(
-    (providerId: ProviderId, configuration: ProviderConfiguration): void => {
+    (providerId: ModelProvider, configuration: ProviderEndpointDraft): void => {
       editLibrary((current) => ({
         ...current,
         configurations: current.configurations.map((entry) =>
@@ -319,7 +319,7 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
     [mutateStructure, editLibrary]
   )
   const addModel = React.useCallback(
-    (model: { displayName?: string; modelId: string; provider: ProviderId }) =>
+    (model: { displayName?: string; modelId: string; provider: ModelProvider }) =>
       mutateStructure(() =>
         mutateModels(async () => {
           await window.api.providers.addModel(model)
@@ -328,14 +328,14 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
     [mutateStructure, mutateModels]
   )
   const syncModels = React.useCallback(
-    (providerId: ProviderId, models: DiscoveredModel[]) =>
+    (providerId: ModelProvider, models: DiscoveredModel[]) =>
       mutateStructure(() =>
         mutateModels(() => window.api.providers.syncModels({ provider: providerId, models }))
       ),
     [mutateStructure, mutateModels]
   )
   const updateCustomProvider = React.useCallback(
-    (providerId: ProviderId, updates: Partial<Omit<CustomProvider, 'id'>>) => {
+    (providerId: ModelProvider, updates: Partial<Omit<CustomProvider, 'id'>>) => {
       editLibrary((current) => {
         const customProviders = current.customProviders.map((item) =>
           item.id === providerId ? { ...item, ...updates } : item
@@ -363,7 +363,7 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
     [mutateStructure, editLibrary]
   )
   const removeCustomProvider = React.useCallback(
-    (providerId: ProviderId) =>
+    (providerId: ModelProvider) =>
       mutateStructure(() => {
         // Selection cleanup is main's invariant: saveLibrary sanitizes a
         // selection this removal invalidated, and the saved snapshot refreshes
@@ -388,7 +388,7 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
     [autosave, mutateStructure, editLibrary]
   )
   const selectProvider = React.useCallback(
-    async (providerId: ProviderId | null) => {
+    async (providerId: ModelProvider | null) => {
       editLibrary((current) => ({ ...current, selectedProviderId: providerId }))
       await commitProviderDrafts()
     },
@@ -443,7 +443,7 @@ function useProviderLibraryState(): ProviderLibraryState {
 export {
   type CatalogModel,
   type ProviderCatalog,
-  type ProviderConfiguration,
+  type ProviderEndpointDraft,
   ProviderLibraryProvider,
   useProviderLibraryActions,
   useProviderLibraryState

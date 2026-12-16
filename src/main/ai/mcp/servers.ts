@@ -6,6 +6,9 @@ import type { McpTool, McpToolSource } from '@mico/coding-agent'
 import * as z from 'zod'
 import { JsonDocument } from '@main/data/atomic-json'
 import {
+  MAX_MCP_ALLOWED_TOOLS,
+  MAX_MCP_CATALOG_TOOLS,
+  MAX_MCP_SERVERS,
   type McpDiscovery,
   McpDiscoverySchema,
   type McpSavedServer,
@@ -19,7 +22,9 @@ import { parameterHeaders } from './parameter-headers'
 import { McpInputSchema, validArguments } from './tool-input'
 
 const catalogSchema = McpDiscoverySchema.extend({
-  tools: z.array(McpToolSummarySchema.extend({ inputSchema: McpInputSchema })).max(64)
+  tools: z
+    .array(McpToolSummarySchema.extend({ inputSchema: McpInputSchema }))
+    .max(MAX_MCP_CATALOG_TOOLS)
 }).refine(
   (catalog) => new Set(catalog.tools.map((tool) => tool.name)).size === catalog.tools.length
 )
@@ -31,11 +36,12 @@ const saved = z
       server.allowedTools.every((name) => catalog.tools.some((tool) => tool.name === name))
   )
 const storage = z
-  .object({ version: z.literal(1), entries: z.array(saved).max(16) })
+  .object({ version: z.literal(1), entries: z.array(saved).max(MAX_MCP_SERVERS) })
   .refine(
     ({ entries }) =>
       new Set(entries.map((entry) => entry.server.id)).size === entries.length &&
-      entries.reduce((count, entry) => count + entry.server.allowedTools.length, 0) <= 32
+      entries.reduce((count, entry) => count + entry.server.allowedTools.length, 0) <=
+        MAX_MCP_ALLOWED_TOOLS
   )
 type Catalog = z.output<typeof catalogSchema>
 type DiscoveryAttempt = { target: string; catalog?: Catalog }
@@ -54,8 +60,10 @@ async function readCatalog(connection: Connection): Promise<Catalog> {
   let excluded = 0
   do {
     const page = await connection.list(cursor)
-    if (page.tools.length + tools.length + excluded > 64)
-      throw new McpFailure('MCP catalog exceeded 64 tools. Limit the tools exposed by the server.')
+    if (page.tools.length + tools.length + excluded > MAX_MCP_CATALOG_TOOLS)
+      throw new McpFailure(
+        `MCP catalog exceeded ${MAX_MCP_CATALOG_TOOLS} tools. Limit the tools exposed by the server.`
+      )
     for (const tool of page.tools) {
       const inputSchema = McpInputSchema.safeParse(tool.inputSchema).data
       if (!inputSchema || (connection.mirrorsParameters && !parameterHeaders(inputSchema))) {
@@ -120,7 +128,7 @@ class McpServers implements McpToolSource {
   async discover(input: McpServer, signal?: AbortSignal): Promise<McpDiscovery> {
     const server = McpServerSchema.parse(input)
     const test: DiscoveryAttempt = { target: target(server) }
-    if (this.#tested.size >= 16) this.#tested.delete(this.#tested.keys().next().value!)
+    if (this.#tested.size >= MAX_MCP_SERVERS) this.#tested.delete(this.#tested.keys().next().value!)
     this.#tested.set(server.id, test)
     const combined = signal
       ? AbortSignal.any([signal, this.#shutdown.signal])
@@ -160,7 +168,7 @@ class McpServers implements McpToolSource {
       const result = storage.safeParse({ version, entries })
       if (!result.success || Buffer.byteLength(JSON.stringify(result.data)) > maxStorage)
         throw new McpFailure(
-          'MCP settings support up to 16 servers, 32 selected tools and 4 MiB. Remove a server or deselect tools.'
+          `MCP settings support up to ${MAX_MCP_SERVERS} servers, ${MAX_MCP_ALLOWED_TOOLS} selected tools and 4 MiB. Remove a server or deselect tools.`
         )
       return result.data
     })

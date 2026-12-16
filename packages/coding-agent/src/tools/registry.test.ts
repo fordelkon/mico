@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { defineAgentTool, registerTool } from './contract'
+import { createLocalBashOperations, defaultReadOperations } from './operations'
 import type { ToolApprovalRequest } from './permissions'
 import { ToolRegistry } from './registry'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
@@ -27,7 +28,7 @@ describe('ToolRegistry', () => {
     }
     const registry = createWorkspaceTools(cwd, {
       permissionMode: 'acceptEdits',
-      hooks: { preToolUse: [advanceClock], postToolUse: [advanceClock] }
+      interceptors: { beforeToolCall: advanceClock }
     })
     const executions = await registry.executeBatch(
       [
@@ -38,7 +39,14 @@ describe('ToolRegistry', () => {
         },
         { toolCallId: 'read', toolName: 'Read', input: { file_path: 'timed.txt' } }
       ],
-      new AbortController().signal
+      new AbortController().signal,
+      undefined,
+      {
+        onExecutionSettled: () => {
+          clock += 100
+          vi.setSystemTime(clock)
+        }
+      }
     )
     expect(
       executions.map(({ trace }) => ({
@@ -161,19 +169,29 @@ describe('ToolRegistry', () => {
   it('user batches a read-only command with a file read when both are safe, then both start before either finishes', async () => {
     const cwd = await createTemporaryWorkspace('mico-tool-registry-')
     await writeFile(join(cwd, 'a.txt'), 'content')
-    const prepared: string[] = []
+    const started: string[] = []
     const ready = Promise.withResolvers<void>()
+    const localBash = createLocalBashOperations()
     const registry = createWorkspaceTools(cwd, {
       requestApproval: async () => true,
-      hooks: {
-        preToolUse: [
-          async ({ toolCallId }) => {
-            prepared.push(toolCallId)
-            if (prepared.length === 2) ready.resolve()
-            // Both real tools must reach their existing hook before either executes.
+      operations: {
+        bash: {
+          async exec(...args) {
+            started.push('call-list')
+            if (started.length === 2) ready.resolve()
+            // Both real tools must enter execution concurrently before either finishes.
             await ready.promise
+            return localBash.exec(...args)
           }
-        ]
+        },
+        read: {
+          async readWindow(...args) {
+            started.push('call-read')
+            if (started.length === 2) ready.resolve()
+            await ready.promise
+            return defaultReadOperations.readWindow(...args)
+          }
+        }
       }
     })
 
@@ -188,7 +206,7 @@ describe('ToolRegistry', () => {
     ).map(({ result }) => result)
 
     expect(results.map((result) => result.isError)).toEqual([false, false])
-    expect([...prepared].sort()).toEqual(['call-list', 'call-read'])
+    expect([...started].sort()).toEqual(['call-list', 'call-read'])
     expect(results[0]?.output).toContain('a.txt')
     expect(results[1]?.output).toBe('content')
   })
@@ -238,13 +256,11 @@ describe('ToolRegistry', () => {
     const cwd = await createTemporaryWorkspace('mico-tool-registry-')
     const signal = new AbortController().signal
     const registry = createWorkspaceTools(cwd, {
-      hooks: {
-        preToolUse: [
-          async ({ toolCallId }) =>
-            toolCallId === 'blocked-hook'
-              ? { behavior: 'deny', reason: 'Blocked by policy.' }
-              : undefined
-        ]
+      interceptors: {
+        beforeToolCall: async ({ toolCallId }) =>
+          toolCallId === 'blocked-hook'
+            ? { action: 'block', reason: 'Blocked by policy.' }
+            : undefined
       }
     })
 

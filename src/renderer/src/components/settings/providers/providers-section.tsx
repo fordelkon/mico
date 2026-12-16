@@ -23,10 +23,17 @@ import {
   Toggle
 } from '@mico/ui'
 import {
+  useProviderLibraryActions,
+  useProviderLibraryState
+} from '@renderer/components/providers/provider-library'
+import {
   type CustomProvider,
   CustomProviderSchema,
-  type ProviderConfiguration as ProviderConnection,
-  ProviderHeadersSchema
+  type ModelProvider,
+  ProviderBaseUrlSchema,
+  type ProviderConfiguration,
+  ProviderHeadersSchema,
+  toCustomProviderConfiguration
 } from '@shared/data/schemas/provider'
 import {
   BookOpenIcon,
@@ -41,53 +48,19 @@ import * as React from 'react'
 import { SettingsAlert, SettingsSectionCard } from '../settings-shell'
 import { customProviderApiFormats } from './custom-provider-dialog'
 import { GlidingRadioSelect } from './gliding-radio-select'
-import { useProviderLibraryActions, useProviderLibraryState } from './provider-library'
 import { ProviderModelsSection } from './provider-models-section'
 import { ProviderTestMenu, type ProviderTestState } from './provider-test-menu'
-import type { ProviderId } from './providers-sidebar'
 
 const CustomProviderUpdatesSchema = CustomProviderSchema.omit({ id: true }).partial()
-
-function toCustomProviderConfiguration(provider: CustomProvider): ProviderConnection {
-  switch (provider.apiFormat) {
-    case 'openai-compatible': {
-      const configuration: Extract<ProviderConnection, { provider: 'openai-compatible' }> = {
-        provider: 'openai-compatible',
-        baseUrl: provider.baseUrl,
-        headers: provider.headers
-      }
-      if (provider.apiKey) configuration.apiKey = provider.apiKey
-      return configuration
-    }
-    case 'openai-responses': {
-      const configuration: Extract<ProviderConnection, { provider: 'openai-responses' }> = {
-        provider: 'openai-responses',
-        baseUrl: provider.baseUrl,
-        headers: provider.headers
-      }
-      if (provider.apiKey) configuration.apiKey = provider.apiKey
-      return configuration
-    }
-    case 'anthropic-compatible': {
-      const configuration: Extract<ProviderConnection, { provider: 'anthropic-compatible' }> = {
-        provider: 'anthropic-compatible',
-        baseUrl: provider.baseUrl,
-        headers: provider.headers
-      }
-      if (provider.apiKey) configuration.apiKey = provider.apiKey
-      return configuration
-    }
-  }
-}
 
 function ProvidersSection({
   onCustomProviderRemoved,
   onProviderReorder,
   providerId
 }: {
-  onCustomProviderRemoved: (providerId: ProviderId) => void
+  onCustomProviderRemoved: (providerId: ModelProvider) => void
   onProviderReorder: () => void
-  providerId: ProviderId
+  providerId: ModelProvider
 }): React.JSX.Element {
   const { flushLibrary, removeCustomProvider, updateConfiguration, updateCustomProvider } =
     useProviderLibraryActions()
@@ -97,7 +70,7 @@ function ProvidersSection({
   const [isTestingModel, setIsTestingModel] = React.useState(false)
   const [testState, setTestState] = React.useState<ProviderTestState>('idle')
   const [customProviderHeadersDraft, setCustomProviderHeadersDraft] = React.useState<{
-    providerId: ProviderId
+    providerId: ModelProvider
     value: string
   } | null>(null)
   const [fieldText, setFieldText] = React.useState<
@@ -129,7 +102,7 @@ function ProvidersSection({
   const customProviderConfiguration = customProvider
     ? toCustomProviderConfiguration(customProvider)
     : undefined
-  const providerConfiguration: ProviderConnection = customProviderConfiguration ?? {
+  const providerConfiguration: ProviderConfiguration = customProviderConfiguration ?? {
     provider: builtInProviderId,
     baseUrl: configuration.baseUrl
   }
@@ -166,14 +139,10 @@ function ProvidersSection({
     }
   }
   const editCustomProvider = (updates: Partial<Omit<CustomProvider, 'id'>>): boolean => {
-    try {
-      const parsed = CustomProviderUpdatesSchema.safeParse(updates)
-      if (parsed.success) {
-        updateCustomProvider(providerId, parsed.data)
-        return true
-      }
-    } catch {
-      return false
+    const parsed = CustomProviderUpdatesSchema.safeParse(updates)
+    if (parsed.success) {
+      updateCustomProvider(providerId, parsed.data)
+      return true
     }
     return false
   }
@@ -194,29 +163,10 @@ function ProvidersSection({
   }
   const updateCustomBaseUrl = (nextBaseUrl: string): void => {
     setFieldText((current) => ({ ...current, baseUrl: nextBaseUrl }))
-    // Validate URL syntax before Zod refine calls `new URL(...)`, which throws on malformed strings.
-    let parsedUrl: URL
-    try {
-      parsedUrl = new URL(nextBaseUrl.trim())
-    } catch {
-      setFieldErrors((current) => ({
-        ...current,
-        baseUrl: 'Enter a valid HTTP or HTTPS base URL.'
-      }))
-      return
-    }
-    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-      setFieldErrors((current) => ({
-        ...current,
-        baseUrl: 'Base URL must use HTTP or HTTPS.'
-      }))
-      return
-    }
-
-    const parsed = CustomProviderUpdatesSchema.safeParse({ baseUrl: nextBaseUrl })
+    const parsed = ProviderBaseUrlSchema.safeParse(nextBaseUrl)
     if (parsed.success) {
       setFieldErrors((current) => ({ ...current, baseUrl: undefined }))
-      updateCustomProvider(providerId, parsed.data)
+      updateCustomProvider(providerId, { baseUrl: parsed.data })
     } else {
       setFieldErrors((current) => ({
         ...current,

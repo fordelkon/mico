@@ -68,7 +68,7 @@ async function authorizeTool(
           .filter(Boolean)
           .join(' ')
       : ((hookAskReason !== undefined
-          ? hookAskReason.trim() || 'A preToolUse hook requires your approval.'
+          ? hookAskReason.trim() || 'A beforeToolCall hook requires your approval.'
           : undefined) ??
         (operation.kind === 'command'
           ? 'This command runs on your computer without a sandbox and may access files outside this workspace.'

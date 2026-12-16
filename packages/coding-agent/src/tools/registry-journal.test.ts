@@ -99,12 +99,10 @@ describe('Tool execution journal boundary', () => {
     const observations: boolean[] = []
     const registry = createWorkspaceTools(cwd, {
       permissionMode: 'acceptEdits',
-      hooks: {
-        postToolUse: [
-          async () => {
-            throw new Error('Hook failed')
-          }
-        ]
+      interceptors: {
+        afterToolCall: async () => {
+          throw new Error('Hook failed')
+        }
       }
     })
     const execution = await registry.execute(

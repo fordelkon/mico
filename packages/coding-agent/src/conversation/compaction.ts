@@ -1,36 +1,40 @@
-import * as z from 'zod'
-import { createSessionSummaryInstructions } from '../prompt/summary-instructions'
-import { type ChatProvider, type ChatProviderMessage, ProviderError } from '@mico/ai-providers'
-import type { ExecutionProfileSnapshot } from '../contracts'
-import type { CompactionNoticeReason, SessionStore } from './session-store'
-import type { SessionModelProfile } from './model-profile'
-import { ProviderInputLimitExceeded } from '../context/provider-input'
-import { SummaryInputPlan } from '../context/summary-input'
 import { TextGeneration, TextGenerationRejected } from '@mico/agent-core'
-import { estimatePreparedContextTokens } from '../context/context-estimator'
+import type { ChatProviderMessage } from '@mico/ai-providers'
+import * as z from 'zod'
 import {
-  extractFileOperations,
-  formatFileOperationsSection,
-  parseFileOperationsSection,
-  stripFileOperationsSection,
-  type SerializedFileOperations
-} from '../context/cut-point'
-import { toProviderCheckpointContext } from './provider-messages'
+  DEFAULT_MAX_SUMMARY_CHARS,
+  generateCompactionSummary
+} from '../context/compaction-summarizer'
+import { estimatePreparedContextTokens } from '../context/context-estimator'
+import { parseFileOperationsSection, type SerializedFileOperations } from '../context/cut-point'
+import { ProviderInputLimitExceeded } from '../context/provider-input'
+import { toProviderCheckpointContext } from '../context/provider-messages'
+import type { ExecutionProfileSnapshot } from '../contracts'
+import type { ExtensionRunner } from '../extensions/runner'
+import type { SessionModelProfile } from './model-profile'
+import type { CompactionNoticeReason, SessionStore } from './session-store'
 
-/** Hard ceiling for one accepted summary; accumulation stops here before memory can grow unbounded. */
-const DEFAULT_MAX_SUMMARY_CHARS = 20_000
 const MAX_NOTICE_MESSAGE_CHARS = 2_000
 const MAX_PERSISTENCE_FAILURE_SAMPLES = 10
 const MAX_RETAINED_TURN_TOKENS = 8_000
-const SUMMARY_INPUT_BUDGET_TOKENS = 32_000
-const MAX_SUMMARY_REQUESTS = 64
-const MAX_OVERFLOW_RETRIES = 4
 const CheckpointSummarySchema = z.string()
 const CHECKPOINT_CONTEXT_PREFIX = (() => {
   const sample = toProviderCheckpointContext('')
   const part = sample.parts[0]
   return part?.type === 'text' ? part.text.slice(0, -2) : ''
 })()
+
+async function waitForSetup<T>(signal: AbortSignal, pending: Promise<T>): Promise<T> {
+  const cancelled = Promise.withResolvers<never>()
+  const abort = (): void => cancelled.reject(signal.reason)
+  signal.addEventListener('abort', abort, { once: true })
+  if (signal.aborted) abort()
+  try {
+    return await Promise.race([pending, cancelled.promise])
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
+}
 
 function extractPriorFileOperations(
   messages: readonly ChatProviderMessage[]
@@ -95,6 +99,7 @@ type SessionCompactorDependencies = {
   >
   modelProfile: Pick<SessionModelProfile, 'resolveForSession' | 'toProfile'>
   maxSummaryChars?: number
+  getExtensionRunner?: () => Promise<ExtensionRunner> | undefined
 }
 
 interface CompactionOptions {
@@ -219,6 +224,38 @@ class SessionCompactor {
       const source = this.selectSource(sessionId, latest, options.canRetainTail)
       const capturedProfile = this.dependencies.runtime.getDefaultProfile(sessionId)
       try {
+        const pendingRunner = this.dependencies.getExtensionRunner?.()
+        const extensionRunner = pendingRunner
+          ? await waitForSetup(signal, pendingRunner)
+          : undefined
+        signal.throwIfAborted()
+
+        let customInstructions: string | undefined
+        if (extensionRunner) {
+          const estimatedTokens = estimatePreparedContextTokens(
+            source.messages
+          ).estimatedInputTokens
+          const beforeCompact = await waitForSetup(
+            signal,
+            extensionRunner.runBeforeCompact({
+              sessionId,
+              messageCount: source.messages.length,
+              estimatedTokens
+            })
+          )
+          signal.throwIfAborted()
+          if (beforeCompact.cancel) {
+            this.recordNotice(
+              sessionId,
+              source,
+              'cancelled',
+              'The conversation summary was cancelled by an extension.'
+            )
+            return { status: 'cancelled' }
+          }
+          customInstructions = beforeCompact.customInstructions
+        }
+
         const selection = this.dependencies.modelProfile.resolveForSession(sessionId)
         if (!selection.provider || !selection.configuration || !selection.modelEntryId)
           throw new Error('Select an enabled model for this session before summarizing.')
@@ -229,11 +266,19 @@ class SessionCompactor {
         )
         const checkProfile = (): void =>
           this.assertProfileUnchanged(sessionId, capturedProfile, providerProfile)
-        const summary = await this.generateSummary({
+        const { summary, fileOps } = await generateCompactionSummary({
+          textGeneration: this.textGeneration,
           provider: selection.provider,
-          source,
+          messages: source.messages,
           signal,
-          checkProfile
+          maxSummaryChars: this.maxSummaryChars,
+          priorFileOps: extractPriorFileOperations(source.messages),
+          customInstructions,
+          onBeforeBatch: (batchIndex) => {
+            // An earlier batch or overflow can yield long enough for the user to
+            // switch providers. Do not send any more evidence to the old selection.
+            if (batchIndex > 0) checkProfile()
+          }
         })
         signal.throwIfAborted()
         this.assertSourceUnchanged(sessionId, latest)
@@ -246,8 +291,17 @@ class SessionCompactor {
           coverage: { throughSequence: source.throughSequence },
           sourceDigest: source.sourceDigest
         })
+        if (extensionRunner) {
+          await extensionRunner.runAfterCompact({
+            sessionId,
+            summary,
+            readFiles: fileOps.readFiles,
+            modifiedFiles: fileOps.modifiedFiles
+          })
+        }
         return { status: 'accepted', checkpointEventId }
       } catch (error) {
+        if (error instanceof CompactionPersistenceFailed) throw error
         return this.settleFailure(
           sessionId,
           source,
@@ -284,78 +338,6 @@ class SessionCompactor {
       (!canRetainTail || canRetainTail(tail, this.maxSummaryChars))
       ? previous
       : latest
-  }
-
-  private async generateSummary({
-    provider,
-    source,
-    signal,
-    checkProfile
-  }: {
-    provider: ChatProvider
-    source: CompactionSource
-    signal: AbortSignal
-    checkProfile: () => void
-  }): Promise<string> {
-    const plan = new SummaryInputPlan(
-      source.messages,
-      createSessionSummaryInstructions(this.maxSummaryChars)
-    )
-    let cursor = { index: 0, offset: 0 }
-    let summary: string | undefined
-    let budget = SUMMARY_INPUT_BUDGET_TOKENS
-    let overflowRetries = 0
-    let lastOverflow: { inputTokens: number; error: ProviderError } | undefined
-    let requests = 0
-    while (plan.hasRemaining(cursor)) {
-      signal.throwIfAborted()
-      if (requests >= MAX_SUMMARY_REQUESTS)
-        throw new ProviderInputLimitExceeded(
-          'The conversation could not be summarized within the 64-request safety limit. The history is unchanged. Start a new conversation with the relevant details.'
-        )
-      // An earlier batch or overflow can yield long enough for the user to
-      // switch providers. Do not send any more evidence to the old selection.
-      if (requests > 0) checkProfile()
-      const batch = plan.next(cursor, summary, budget, signal)
-      const inputTokens = estimatePreparedContextTokens(batch.request.messages).estimatedInputTokens
-      if (lastOverflow && inputTokens >= lastOverflow.inputTokens) throw lastOverflow.error
-      requests += 1
-      try {
-        summary = await this.textGeneration.generate({
-          provider,
-          request: batch.request,
-          maxOutputChars: this.maxSummaryChars
-        })
-        // Failed attempts never consume source evidence or install a partial pin.
-        cursor = batch.next
-        lastOverflow = undefined
-      } catch (error) {
-        signal.throwIfAborted()
-        if (
-          !(error instanceof ProviderError) ||
-          error.kind !== 'context_overflow' ||
-          overflowRetries >= MAX_OVERFLOW_RETRIES
-        )
-          throw error
-        overflowRetries += 1
-        lastOverflow = { inputTokens, error }
-        // Only evidence can shrink. Halving the entire request can leave less
-        // room than the checkpoint itself, even when a smaller batch would fit.
-        const fixed = plan.fixedInputTokens(summary, signal)
-        budget = fixed + Math.floor((inputTokens - fixed) / 2)
-      }
-    }
-    if (!summary) throw new TextGenerationRejected('The model returned empty text.', 'empty')
-    const priorFileOps = extractPriorFileOperations(source.messages)
-    const fileOpsSection = formatFileOperationsSection(
-      extractFileOperations(source.messages, priorFileOps)
-    )
-    const cleanedSummary = stripFileOperationsSection(summary)
-    if (fileOpsSection) {
-      const withFileOps = cleanedSummary ? `${cleanedSummary}\n\n${fileOpsSection}` : fileOpsSection
-      if (withFileOps.length <= this.maxSummaryChars) return withFileOps
-    }
-    return cleanedSummary || summary
   }
 
   private assertSourceUnchanged(sessionId: string, captured: CompactionSource): void {

@@ -43,9 +43,7 @@ function getSessionReplay(
   if (
     !checkpoint &&
     !('throughSequence' in target) &&
-    !relevant.some((prior) =>
-      journal.rows(prior.id).some((row) => row.kind === 'model_step_accepted')
-    )
+    !relevant.some((prior) => journal.hasAcceptedSteps(prior.id))
   )
     return { ...eventLog.getReplayMessages(target), checkpointCoverage: 0 }
   const messages: ChatProviderMessage[] = []

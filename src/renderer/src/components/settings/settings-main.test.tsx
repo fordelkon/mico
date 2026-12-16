@@ -1,14 +1,13 @@
 import '@testing-library/jest-dom/vitest'
 
 import type { ProviderLibrary as PersistedProviderLibrary } from '@shared/data/schemas/provider'
-import type { ProvidersAPI } from '@shared/ipc/schemas/providers'
-import type { WindowControlsAPI } from '@shared/ipc/schemas/window-controls'
+import type { ProvidersAPI, WindowControlsAPI } from '@shared/ipc/contracts'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { UserEvent } from '@testing-library/user-event'
 import * as React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ProviderLibraryProvider } from './providers/provider-library'
+import { ProviderLibraryProvider } from '@renderer/components/providers/provider-library'
 import { SettingsMain } from './settings-main'
 
 type CustomProvider = PersistedProviderLibrary['customProviders'][number]

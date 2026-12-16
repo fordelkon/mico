@@ -1,1 +1,1 @@
-export { Conversations } from './conversations'
+export { Conversations, type ConversationsOptions, type DesktopSessions } from './conversations'

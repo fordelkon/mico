@@ -50,7 +50,7 @@ async function* forget(): AsyncIterable<ProviderStreamPart> {
 function send(conversations: Conversations, request: TurnStartRequest): Promise<TurnStreamEvent[]> {
   return new Promise((resolve) => {
     const events: TurnStreamEvent[] = []
-    conversations.startTurn({ ownerId: 'window', request }, (event) => {
+    conversations.agent.startTurn({ ownerId: 'window', request }, (event) => {
       events.push(event)
       if (event.type === 'chunk' && event.chunk.type === 'data-tool-permission') {
         const permission = ToolPermissionDataSchema.parse(event.chunk.data)
@@ -104,7 +104,7 @@ describe('Conversation memory', () => {
       }
     }))
     const first = new Conversations({ database, models, memories: new Memories({ directory }) })
-    const original = first.createSession({
+    const original = first.sessions.createSession({
       title: 'Learning',
       projectId: 'alpha',
       cwd: alpha,
@@ -115,7 +115,7 @@ describe('Conversation memory', () => {
     expect(
       events.some((event) => event.type === 'chunk' && event.chunk.type === 'data-tool-permission')
     ).toBe(true)
-    await first.drain()
+    await first.agent.drain()
 
     const memories = new Memories({ directory })
     await memories.openContext({ projectId: 'alpha' }).remember({
@@ -127,7 +127,7 @@ describe('Conversation memory', () => {
     })
     const reopened = new Conversations({ database, models, memories })
     try {
-      const otherProject = reopened.createSession({
+      const otherProject = reopened.sessions.createSession({
         title: 'Other project',
         projectId: 'beta',
         cwd: beta,
@@ -138,7 +138,7 @@ describe('Conversation memory', () => {
       )
       expect(includesPreference(inputs.at(-1)!)).toBe(false)
 
-      const sameProject = reopened.createSession({
+      const sameProject = reopened.sessions.createSession({
         title: 'New chat in alpha',
         projectId: 'alpha',
         cwd: alpha,
@@ -153,11 +153,11 @@ describe('Conversation memory', () => {
       const projection = JSON.stringify(inputs.at(-1)?.messages)
       expect(projection).toContain('Check the importer contract.')
       expect(projection).not.toContain('Full importer record stays on demand.')
-      expect(reopened.loadSession(sameProject.id).messages[0]?.parts).toEqual([
+      expect(reopened.sessions.loadSession(sameProject.id).messages[0]?.parts).toEqual([
         { type: 'text', text: correction }
       ])
 
-      const afterDeletion = reopened.createSession({
+      const afterDeletion = reopened.sessions.createSession({
         title: 'After deletion',
         projectId: 'alpha',
         cwd: alpha,
@@ -182,7 +182,7 @@ describe('Conversation memory', () => {
       )
       expect(JSON.stringify(inputs.at(-1)?.messages)).toContain('Prefer detailed explanations.')
     } finally {
-      await reopened.drain()
+      await reopened.agent.drain()
     }
   })
 })

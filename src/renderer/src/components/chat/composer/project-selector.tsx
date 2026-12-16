@@ -14,7 +14,10 @@ import { ChevronDownIcon, FolderIcon, FolderPlusIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { handleComposerListNavigation } from './composer-list-navigation'
-import { EnsureComposerTooltipProvider } from './composer-tooltip-context'
+import {
+  EnsureComposerTooltipProvider,
+  useMenuTooltipSuppression
+} from './composer-tooltip-context'
 
 type ProjectSelectorProps = {
   canAddProject: boolean
@@ -50,12 +53,8 @@ function ProjectSelector({
   const { clearHighlight, getItemProps, highlightProps } = useGlidingHighlight<HTMLElement>()
   // The open state is owned here so the shared tooltip can be suppressed while
   // a menu is open instead of stacking two floating layers on one trigger.
-  const [menuOpen, setMenuOpen] = React.useState(false)
-  const [tooltipOpen, setTooltipOpen] = React.useState(false)
-  const handleMenuOpenChange = React.useCallback((next: boolean): void => {
-    setMenuOpen(next)
-    if (next) setTooltipOpen(false)
-  }, [])
+  const { menuOpen, onMenuOpenChange, tooltipOpen, onTooltipOpenChange } =
+    useMenuTooltipSuppression()
   const isPill = appearance === 'pill'
   const canSelectProject = canAddProject && onAddProject && onProjectSelected
   const refreshProjects = (): void => {
@@ -127,7 +126,7 @@ function ProjectSelector({
         align="start"
         contentClassName="w-60 max-w-[calc(100vw-2rem)] overflow-visible"
         open={menuOpen}
-        onOpenChange={handleMenuOpenChange}
+        onOpenChange={onMenuOpenChange}
         searchLabel="Search workspaces"
         searchPlaceholder="Search workspaces"
         side={side}
@@ -217,7 +216,7 @@ function ProjectSelector({
       </SearchPopover>
     </div>
   ) : (
-    <DropdownMenu open={menuOpen} onOpenChange={handleMenuOpenChange}>
+    <DropdownMenu open={menuOpen} onOpenChange={onMenuOpenChange}>
       <DropdownMenuTrigger asChild>{triggerWithTooltip}</DropdownMenuTrigger>
       <DropdownMenuContent
         align="start"
@@ -242,10 +241,7 @@ function ProjectSelector({
 
   return (
     <EnsureComposerTooltipProvider>
-      <Tooltip
-        open={tooltipOpen && !menuOpen}
-        onOpenChange={(next) => setTooltipOpen(!menuOpen && next)}
-      >
+      <Tooltip open={tooltipOpen} onOpenChange={onTooltipOpenChange}>
         {menu}
         {menuOpen ? null : (
           <TooltipContent align="start" side="bottom">

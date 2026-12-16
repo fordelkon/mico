@@ -19,11 +19,9 @@ describe('read-only tool programs', () => {
     await writeFile(join(cwd, 'manifest.txt'), 'report.txt')
     const approvals: ToolApprovalRequest[] = []
     const registry = createWorkspaceTools(cwd, {
-      hooks: {
-        preToolUse: [
-          async ({ toolName }) =>
-            toolName === 'Read' ? { behavior: 'ask', reason: 'Check this read.' } : undefined
-        ]
+      interceptors: {
+        beforeToolCall: async ({ toolName }) =>
+          toolName === 'Read' ? { action: 'ask', reason: 'Check this read.' } : undefined
       },
       requestApproval: async (call) => {
         approvals.push(call)
@@ -67,11 +65,9 @@ describe('read-only tool programs', () => {
     await writeFile(join(cwd, 'data.txt'), 'secret')
     const approvals: ToolApprovalRequest[] = []
     const registry = createWorkspaceTools(cwd, {
-      hooks: {
-        preToolUse: [
-          async ({ toolName }) =>
-            toolName === 'Read' ? { behavior: 'ask', reason: 'Check this read.' } : undefined
-        ]
+      interceptors: {
+        beforeToolCall: async ({ toolName }) =>
+          toolName === 'Read' ? { action: 'ask', reason: 'Check this read.' } : undefined
       },
       requestApproval: async (call) => {
         approvals.push(call)

@@ -15,6 +15,7 @@ import {
   MessageFooter
 } from '@mico/ui'
 import type { MicoUIMessage } from '@renderer/types/chat'
+import { formatExactBytes, utf8ByteLength } from '@renderer/utils/format-bytes'
 import { CheckIcon, CopyIcon, FileTextIcon } from 'lucide-react'
 import * as React from 'react'
 
@@ -33,8 +34,6 @@ type ChatMessageProps = {
   pendingLabel?: string
   showActions?: boolean
 }
-
-const textEncoder = new TextEncoder()
 
 type AssistantBlock =
   | { type: 'steering'; receipt: SteeringReceipt }
@@ -77,8 +76,7 @@ function formatDocumentAttachment(data: DocumentPartData): DocumentAttachment {
     return { name: data.name, size: cached.size }
   }
 
-  const bytes = textEncoder.encode(data.text).byteLength
-  const size = `${bytes.toLocaleString('en-US')} ${bytes === 1 ? 'byte' : 'bytes'}`
+  const size = formatExactBytes(utf8ByteLength(data.text))
   documentSizeCache.set(data, { size, text: data.text })
   return { name: data.name, size }
 }

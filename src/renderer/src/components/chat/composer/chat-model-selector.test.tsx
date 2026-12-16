@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ProviderCatalog } from '@renderer/components/settings/providers/provider-library'
+import type { ProviderCatalog } from '@renderer/components/providers/provider-library'
 import { describe, expect, it } from 'vitest'
 
 import { ChatModelSelector } from './chat-model-selector'

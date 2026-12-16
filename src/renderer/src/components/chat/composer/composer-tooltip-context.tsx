@@ -1,14 +1,19 @@
-import { TooltipProvider } from '@mico/ui'
+import { EnsureTooltipProvider } from '@mico/ui'
 import * as React from 'react'
 
-const ComposerTooltipContext = React.createContext(false)
+type MenuTooltipSuppression = {
+  menuOpen: boolean
+  onMenuOpenChange: (open: boolean) => void
+  tooltipOpen: boolean
+  onTooltipOpenChange: (open: boolean) => void
+}
 
 /** Shares one tooltip warmup window across adjacent composer controls. */
 function ComposerTooltipGroup({ children }: { children: React.ReactNode }): React.JSX.Element {
   return (
-    <TooltipProvider delayDuration={500} skipDelayDuration={300}>
-      <ComposerTooltipContext value={true}>{children}</ComposerTooltipContext>
-    </TooltipProvider>
+    <EnsureTooltipProvider delayDuration={500} skipDelayDuration={300}>
+      {children}
+    </EnsureTooltipProvider>
   )
 }
 
@@ -18,13 +23,41 @@ function EnsureComposerTooltipProvider({
 }: {
   children: React.ReactNode
 }): React.JSX.Element {
-  const hasProvider = React.useContext(ComposerTooltipContext)
-  if (hasProvider) return <>{children}</>
   return (
-    <TooltipProvider delayDuration={500} skipDelayDuration={300}>
+    <EnsureTooltipProvider delayDuration={500} skipDelayDuration={300}>
       {children}
-    </TooltipProvider>
+    </EnsureTooltipProvider>
   )
 }
 
-export { ComposerTooltipGroup, EnsureComposerTooltipProvider }
+/** Coordinates menu/popover open state with its trigger tooltip so both layers never stack. */
+function useMenuTooltipSuppression(): MenuTooltipSuppression {
+  const [menuOpen, setMenuOpen] = React.useState(false)
+  const [rawTooltipOpen, setRawTooltipOpen] = React.useState(false)
+
+  const onMenuOpenChange = React.useCallback((next: boolean): void => {
+    setMenuOpen(next)
+    if (next) setRawTooltipOpen(false)
+  }, [])
+
+  const onTooltipOpenChange = React.useCallback(
+    (next: boolean): void => {
+      setRawTooltipOpen(!menuOpen && next)
+    },
+    [menuOpen]
+  )
+
+  return {
+    menuOpen,
+    onMenuOpenChange,
+    tooltipOpen: rawTooltipOpen && !menuOpen,
+    onTooltipOpenChange
+  }
+}
+
+export {
+  ComposerTooltipGroup,
+  EnsureComposerTooltipProvider,
+  type MenuTooltipSuppression,
+  useMenuTooltipSuppression
+}

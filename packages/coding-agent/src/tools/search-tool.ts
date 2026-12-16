@@ -82,12 +82,12 @@ type SearchToolOptions = {
   operations?: SearchOperations
 }
 
-async function searchPath(
+async function resolveSearchTarget(
   path: string | undefined,
   context: ToolExecutionContext
-): Promise<string> {
-  const { path: target } = await resolveWorkspacePath(context.cwd, path ?? '.')
-  return relative(context.cwd, target) || '.'
+): Promise<{ resolved: string; target: string }> {
+  const { path: resolved } = await resolveWorkspacePath(context.cwd, path ?? '.')
+  return { resolved, target: relative(context.cwd, resolved) || '.' }
 }
 
 function publishSearch(
@@ -115,8 +115,7 @@ function createGlobTool(options: SearchToolOptions = {}): AgentTool<GlobInput> {
     isConcurrencySafe: () => true,
     operation: () => ({ kind: 'read-only' }),
     async execute({ pattern, path }, context) {
-      const target = await searchPath(path, context)
-      const { path: resolved } = await resolveWorkspacePath(context.cwd, target)
+      const { resolved, target } = await resolveSearchTarget(path, context)
       if (!(await operations.isDirectory(resolved)))
         throw new Error('Glob path must be a directory. Use Grep or Read for a file.')
       const files = await operations.runRipgrep(
@@ -174,7 +173,7 @@ function createGrepTool(options: SearchToolOptions = {}): AgentTool<GrepInput> {
       if (input.multiline) args.push('--multiline', '--multiline-dotall')
       if (input.glob !== undefined) args.push('--glob', input.glob)
       if (input.type !== undefined) args.push('--type', input.type)
-      const targetPath = await searchPath(input.path, context)
+      const { target: targetPath } = await resolveSearchTarget(input.path, context)
       args.push('--regexp', input.pattern, '--', targetPath)
       const lines = await operations.runRipgrep(args, context.cwd, context.signal)
       const offset = input.offset ?? 0

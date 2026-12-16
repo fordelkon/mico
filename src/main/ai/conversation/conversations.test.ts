@@ -29,7 +29,7 @@ function runTurn(
 ): Promise<TurnStreamEvent[]> {
   return new Promise((resolve) => {
     const events: TurnStreamEvent[] = []
-    conversations.startTurn({ ownerId: 'window', request }, (event) => {
+    conversations.agent.startTurn({ ownerId: 'window', request }, (event) => {
       events.push(event)
       if (event.type === 'finish' || event.type === 'error' || event.type === 'cancelled')
         resolve(events)
@@ -98,7 +98,7 @@ describe('Conversations', () => {
     }))
     const { database } = await createRuntime()
     const conversations = new Conversations({ database, models })
-    const sessionId = conversations.createSession({
+    const sessionId = conversations.sessions.createSession({
       title: 'Read',
       defaultProfile: null,
       projectId: 'p',
@@ -110,7 +110,7 @@ describe('Conversations', () => {
     const done = deferred<void>()
     const events: TurnStreamEvent[] = []
     const request = { sessionId, requestId, id: 'one', text: 'Only review the file.' }
-    conversations.startTurn(
+    conversations.agent.startTurn(
       { ownerId, request: { sessionId, requestId, userMessage: userMessage('Copy notes') } },
       (event) => {
         events.push(event)
@@ -124,17 +124,17 @@ describe('Conversations', () => {
     )
     try {
       const approvalId = await approval.promise
-      expect(() => conversations.steerTurn({ ownerId: 'other', request })).toThrow(/active/i)
+      expect(() => conversations.agent.steerTurn({ ownerId: 'other', request })).toThrow(/active/i)
       expect(() =>
-        conversations.steerTurn({ ownerId, request: { ...request, sessionId: 'other' } })
+        conversations.agent.steerTurn({ ownerId, request: { ...request, sessionId: 'other' } })
       ).toThrow(/active/i)
-      const received = conversations.steerTurn({ ownerId, request })
+      const received = conversations.agent.steerTurn({ ownerId, request })
       expect(received).toMatchObject({ ...request, turnOrdinal: 1, status: 'pending' })
-      expect(conversations.steerTurn({ ownerId, request })).toEqual(received)
+      expect(conversations.agent.steerTurn({ ownerId, request })).toEqual(received)
       expect(() =>
-        conversations.steerTurn({ ownerId, request: { ...request, text: 'Replace it' } })
+        conversations.agent.steerTurn({ ownerId, request: { ...request, text: 'Replace it' } })
       ).toThrow(/already/i)
-      expect(conversations.listSteering(sessionId)).toEqual([received])
+      expect(conversations.sessions.listSteering(sessionId)).toEqual([received])
       expect(requests).toHaveLength(1)
       conversations.respondToPermission(ownerId, { approvalId, decision: 'deny' })
       await done.promise
@@ -185,10 +185,10 @@ describe('Conversations', () => {
         correction
       ])
       expect(() =>
-        conversations.steerTurn({ ownerId, request: { ...request, id: 'late' } })
+        conversations.agent.steerTurn({ ownerId, request: { ...request, id: 'late' } })
       ).toThrow(/active/i)
     } finally {
-      await conversations.drain()
+      await conversations.agent.drain()
     }
   })
 
@@ -209,25 +209,28 @@ describe('Conversations', () => {
     }))
     const { database } = await createRuntime()
     const conversations = new Conversations({ database, models })
-    const sessionId = conversations.createSession({ title: 'Discussion', defaultProfile: null }).id
+    const sessionId = conversations.sessions.createSession({
+      title: 'Discussion',
+      defaultProfile: null
+    }).id
     const request = { sessionId, requestId: 'draft', userMessage: userMessage('Draft a plan') }
     const pending = runTurn(conversations, request)
     await started.promise
     const corrections = ['Focus on Windows', 'Include tests']
     for (const text of corrections)
-      conversations.steerTurn({
+      conversations.agent.steerTurn({
         ownerId: 'window',
         request: { sessionId, requestId: request.requestId, id: text, text }
       })
     release.resolve()
     expect((await pending).at(-1)?.type).toBe('error')
-    await conversations.drain()
+    await conversations.agent.drain()
     const reopened = new Conversations({ database, models })
-    const retryRunId = reopened.loadSession(sessionId).recovery?.runId
+    const retryRunId = reopened.sessions.loadSession(sessionId).recovery?.runId
     expect(
       (await runTurn(reopened, { ...request, requestId: 'retry', retryRunId })).at(-1)?.type
     ).toBe('finish')
-    await reopened.drain()
+    await reopened.agent.drain()
     const expected = [
       request.userMessage,
       { role: 'assistant', parts: [{ type: 'text', text: 'Draft' }] },
@@ -260,7 +263,7 @@ describe('Conversations', () => {
         models,
         applicationInputBudgetTokens: 1000
       })
-      const sessionId = conversations.createSession({
+      const sessionId = conversations.sessions.createSession({
         title: 'Discussion',
         defaultProfile: null
       }).id
@@ -271,17 +274,19 @@ describe('Conversations', () => {
         userMessage: userMessage('Draft a plan')
       })
       await started.promise
-      const receipt = conversations.steerTurn({
+      const receipt = conversations.agent.steerTurn({
         ownerId: 'window',
         request: { sessionId, requestId, id: 'one', text: 'x'.repeat(7000) }
       })
       const abort =
-        reason === 'cancel' ? conversations.abortTurn({ ownerId: 'window', requestId }) : undefined
+        reason === 'cancel'
+          ? conversations.agent.abortTurn({ ownerId: 'window', requestId })
+          : undefined
       release.resolve()
       await abort
       const events = await turn
       expect(events.at(-1)?.type).toBe(reason === 'cancel' ? 'cancelled' : 'error')
-      await conversations.drain()
+      await conversations.agent.drain()
       expect(requests).toHaveLength(1)
       const expired = { ...receipt, status: 'expired' }
       expect(events.at(-2)).toMatchObject({ type: 'steering', receipt: expired })
@@ -300,16 +305,22 @@ describe('Conversations', () => {
     }))
     const { database } = await createRuntime()
     const conversations = new Conversations({ database, models })
-    const sessionId = conversations.createSession({ title: 'Session', defaultProfile: null }).id
+    const sessionId = conversations.sessions.createSession({
+      title: 'Session',
+      defaultProfile: null
+    }).id
     const item = { id: 'later', text: 'Review tests' }
-    conversations.updateFollowUps({ sessionId, action: 'add', ...item })
+    conversations.sessions.updateFollowUps({ sessionId, action: 'add', ...item })
     const request = { sessionId, requestId: 'follow-up:later', userMessage: userMessage(item.text) }
     const turn = runTurn(conversations, request)
-    conversations.beginShutdown()
+    conversations.agent.beginShutdown()
     await turn
     await expect(runTurn(conversations, request)).rejects.toThrow(/shutting down/)
-    expect(conversations.loadSession(sessionId)).toMatchObject({ messages: [], followUps: [item] })
-    await conversations.drain()
+    expect(conversations.sessions.loadSession(sessionId)).toMatchObject({
+      messages: [],
+      followUps: [item]
+    })
+    await conversations.agent.drain()
   })
 
   it('user runs out of input space when continuing a long answer, then the next request stops before dispatch', async () => {
@@ -331,20 +342,20 @@ describe('Conversations', () => {
       models,
       applicationInputBudgetTokens: 1_000
     })
-    const session = conversations.createSession({ title: 'Session', defaultProfile: null })
+    const session = conversations.sessions.createSession({ title: 'Session', defaultProfile: null })
     const events = await runTurn(conversations, {
       sessionId: session.id,
       requestId: 'long-answer',
       userMessage: userMessage('Continue')
     })
-    await conversations.drain()
+    await conversations.agent.drain()
     expect(events.at(-1)).toMatchObject({
       type: 'error',
       message: expect.stringMatching(/application input budget/i)
     })
     expect(events.filter((event) => event.type === 'context-measurement')).toHaveLength(1)
     expect(calls).toBe(1)
-    const saved = conversations.loadSession(session.id)
+    const saved = conversations.sessions.loadSession(session.id)
     expect(saved.recovery).toBeNull()
     expect(saved.messages.at(-1)?.metadata?.completionState).toBe('stopped')
     const reopened = new SessionRuntimeService({ database })
@@ -377,7 +388,10 @@ describe('Conversations', () => {
         models,
         applicationInputBudgetTokens: budget
       })
-      const session = conversations.createSession({ title: 'Session', defaultProfile: null })
+      const session = conversations.sessions.createSession({
+        title: 'Session',
+        defaultProfile: null
+      })
       const events = await runTurn(conversations, {
         sessionId: session.id,
         requestId: 'first',
@@ -388,7 +402,7 @@ describe('Conversations', () => {
       expect(
         database.connection.prepare('SELECT id FROM turns WHERE session_id = ?').all(session.id)
       ).toHaveLength(calls)
-      await conversations.drain()
+      await conversations.agent.drain()
     }
   )
 
@@ -431,7 +445,10 @@ describe('Conversations', () => {
         models,
         applicationInputBudgetTokens: budget
       })
-      const session = conversations.createSession({ title: 'Session', defaultProfile: null })
+      const session = conversations.sessions.createSession({
+        title: 'Session',
+        defaultProfile: null
+      })
       try {
         const pending = runTurn(conversations, {
           sessionId: session.id,
@@ -439,14 +456,16 @@ describe('Conversations', () => {
           userMessage: userMessage('A'.repeat(200))
         })
         await started.promise
-        conversations.setSessionModelEntry(session.id, 'other')
+        conversations.agent.setSessionModelEntry(session.id, 'other')
         released.resolve(null)
         expect((await pending).at(-1)?.type).toBe(outcome)
-        expect(conversations.loadSession(session.id).defaultProfile?.modelEntryId).toBe('other')
+        expect(conversations.sessions.loadSession(session.id).defaultProfile?.modelEntryId).toBe(
+          'other'
+        )
         expect(calledModels).toEqual(calls ? ['qwen3:8b'] : [])
       } finally {
         released.resolve(null)
-        await conversations.drain()
+        await conversations.agent.drain()
       }
     }
   )
@@ -477,7 +496,7 @@ describe('Conversations', () => {
     }))
     const { database } = await createRuntime()
     const conversations = new Conversations({ database, models })
-    const session = conversations.createSession({
+    const session = conversations.sessions.createSession({
       title: 'Session',
       defaultProfile: null,
       projectId: 'project',
@@ -531,11 +550,11 @@ describe('Conversations', () => {
         .prepare('SELECT checkpoint_event_id FROM turns WHERE session_id = ? ORDER BY ordinal')
         .all(session.id)
     ).toEqual([{ checkpoint_event_id: null }, { checkpoint_event_id: expect.any(String) }])
-    expect(conversations.loadSession(session.id).messages[0].parts[0]).toEqual({
+    expect(conversations.sessions.loadSession(session.id).messages[0].parts[0]).toEqual({
       type: 'text',
       text: 'A'.repeat(120_000)
     })
-    await conversations.drain()
+    await conversations.agent.drain()
   })
 
   it('user continues within a small budget when recent history cannot fit, then compaction includes the recent turn', async () => {
@@ -555,7 +574,7 @@ describe('Conversations', () => {
       models,
       applicationInputBudgetTokens: 1_000
     })
-    const session = conversations.createSession({ title: 'Session', defaultProfile: null })
+    const session = conversations.sessions.createSession({ title: 'Session', defaultProfile: null })
     try {
       for (const [index, text] of ['First', 'Second', 'Continue'].entries()) {
         const events = await runTurn(conversations, {
@@ -567,7 +586,7 @@ describe('Conversations', () => {
       }
       expect(turns).toBe(3)
     } finally {
-      await conversations.drain()
+      await conversations.agent.drain()
     }
   })
 
@@ -592,7 +611,7 @@ describe('Conversations', () => {
       models,
       applicationInputBudgetTokens: 1_000
     })
-    const session = conversations.createSession({ title: 'Session', defaultProfile: null })
+    const session = conversations.sessions.createSession({ title: 'Session', defaultProfile: null })
     await runTurn(conversations, {
       sessionId: session.id,
       requestId: 'first',
@@ -615,8 +634,8 @@ describe('Conversations', () => {
     const repeated = await runTurn(conversations, { ...pending, requestId: 'repeated' })
     expect(repeated.at(-1)?.type).toBe('error')
     expect(summaryCount).toBe(1)
-    expect(conversations.loadSession(session.id).messages).toHaveLength(2)
-    await conversations.drain()
+    expect(conversations.sessions.loadSession(session.id).messages).toHaveLength(2)
+    await conversations.agent.drain()
   })
 
   it('user cancels admission when its summary is pending, then the durable notice releases the session', async () => {
@@ -642,7 +661,7 @@ describe('Conversations', () => {
       models,
       applicationInputBudgetTokens: 1_000
     })
-    const session = conversations.createSession({ title: 'Session', defaultProfile: null })
+    const session = conversations.sessions.createSession({ title: 'Session', defaultProfile: null })
     await runTurn(conversations, {
       sessionId: session.id,
       requestId: 'first',
@@ -656,7 +675,7 @@ describe('Conversations', () => {
     const pending = runTurn(conversations, request)
     const summary = await acquired.promise
     expect(() =>
-      conversations.startTurn(
+      conversations.agent.startTurn(
         {
           ownerId: 'other-window',
           request: { ...request, requestId: 'concurrent' }
@@ -664,9 +683,12 @@ describe('Conversations', () => {
         () => undefined
       )
     ).toThrow(/active request/i)
-    await expect(conversations.compact(session.id)).rejects.toThrow(/active request/i)
-    expect(() => conversations.deleteSession(session.id)).toThrow(/active request/i)
-    const acknowledgement = conversations.abortTurn({ ownerId: 'window', requestId: 'pending' })
+    await expect(conversations.agent.compact(session.id)).rejects.toThrow(/active request/i)
+    expect(() => conversations.sessions.deleteSession(session.id)).toThrow(/active request/i)
+    const acknowledgement = conversations.agent.abortTurn({
+      ownerId: 'window',
+      requestId: 'pending'
+    })
     expect(summary.signal.aborted).toBe(true)
     release.resolve()
     await acknowledgement
@@ -687,8 +709,8 @@ describe('Conversations', () => {
       database.connection.prepare('SELECT id FROM turns WHERE session_id = ?').all(session.id)
     ).toHaveLength(1)
     expect(turnCount).toBe(1)
-    conversations.deleteSession(session.id)
-    await conversations.drain()
+    conversations.sessions.deleteSession(session.id)
+    await conversations.agent.drain()
   })
 
   it('user retries after a newer checkpoint when its summary exceeds budget, then the original pin still replays', async () => {
@@ -718,7 +740,7 @@ describe('Conversations', () => {
       maxAttempts: 1,
       applicationInputBudgetTokens: 1_000
     })
-    const session = conversations.createSession({ title: 'Session', defaultProfile: null })
+    const session = conversations.sessions.createSession({ title: 'Session', defaultProfile: null })
     await runTurn(conversations, {
       sessionId: session.id,
       requestId: 'prefix',
@@ -730,8 +752,10 @@ describe('Conversations', () => {
       userMessage: userMessage('Try this')
     }
     expect((await runTurn(conversations, request)).at(-1)?.type).toBe('error')
-    const recovery = conversations.loadSession(session.id).recovery
-    await expect(conversations.compact(session.id)).resolves.toMatchObject({ status: 'accepted' })
+    const recovery = conversations.sessions.loadSession(session.id).recovery
+    await expect(conversations.agent.compact(session.id)).resolves.toMatchObject({
+      status: 'accepted'
+    })
     expect(
       (
         await runTurn(conversations, {
@@ -749,7 +773,7 @@ describe('Conversations', () => {
         .prepare('SELECT checkpoint_event_id FROM turns WHERE session_id = ? ORDER BY ordinal')
         .all(session.id)
     ).toEqual([{ checkpoint_event_id: null }, { checkpoint_event_id: null }])
-    await conversations.drain()
+    await conversations.agent.drain()
   })
 
   it('user summarizes completed turns when continuing a conversation, then replay uses the checkpoint and display keeps history', async () => {
@@ -772,7 +796,7 @@ describe('Conversations', () => {
     const models = await createModels(() => provider)
     const { database } = await createRuntime()
     const conversations = new Conversations({ database, models })
-    const session = conversations.createSession({ title: 'Session', defaultProfile: null })
+    const session = conversations.sessions.createSession({ title: 'Session', defaultProfile: null })
     for (const [index, text] of ['First question', 'Second question'].entries()) {
       const events = await runTurn(conversations, {
         sessionId: session.id,
@@ -786,7 +810,9 @@ describe('Conversations', () => {
       { role: 'assistant', parts: [{ type: 'text', text: 'Answer 1.' }] },
       { role: 'user', parts: [{ type: 'text', text: 'Second question' }] }
     ])
-    await expect(conversations.compact(session.id)).resolves.toMatchObject({ status: 'accepted' })
+    await expect(conversations.agent.compact(session.id)).resolves.toMatchObject({
+      status: 'accepted'
+    })
     const continued = await runTurn(conversations, {
       sessionId: session.id,
       requestId: 'continued',
@@ -810,7 +836,7 @@ describe('Conversations', () => {
       { role: 'user', parts: [{ type: 'text', text: 'Continue' }] }
     ])
     expect(
-      conversations.loadSession(session.id).messages.map((message) => message.parts[0])
+      conversations.sessions.loadSession(session.id).messages.map((message) => message.parts[0])
     ).toEqual([
       { type: 'text', text: 'First question' },
       { type: 'text', text: 'Answer 1.' },
@@ -825,9 +851,9 @@ describe('Conversations', () => {
       )
       .all()
     expect(usage).toEqual([{ inputTokens: 10 }, { inputTokens: 10 }, { inputTokens: 10 }])
-    conversations.stopCompactions()
-    await conversations.drain()
-    conversations.dispose()
+    conversations.agent.stopCompactions()
+    await conversations.agent.drain()
+    conversations.agent.dispose()
   })
 
   it('user retries when another session model is selected, then recovery keeps the original model and saved preference', async () => {
@@ -860,16 +886,16 @@ describe('Conversations', () => {
     })
     const { database } = await createRuntime()
     const conversations = new Conversations({ database, models, maxAttempts: 1 })
-    const session = conversations.createSession({ title: 'Session', defaultProfile: null })
+    const session = conversations.sessions.createSession({ title: 'Session', defaultProfile: null })
     const request = {
       sessionId: session.id,
       requestId: 'first',
       userMessage: userMessage('Try this')
     }
     expect((await runTurn(conversations, request)).at(-1)?.type).toBe('error')
-    const failed = conversations.loadSession(session.id).recovery
+    const failed = conversations.sessions.loadSession(session.id).recovery
     expect(failed?.canRetry).toBe(true)
-    conversations.setSessionModelEntry(session.id, 'other')
+    conversations.agent.setSessionModelEntry(session.id, 'other')
     const events = await runTurn(conversations, {
       ...request,
       requestId: 'retry',
@@ -877,7 +903,7 @@ describe('Conversations', () => {
     })
     expect(events.at(-1)?.type).toBe('finish')
     expect(calledModels).toEqual(['qwen3:8b', 'qwen3:8b'])
-    expect(conversations.loadSession(session.id)).toMatchObject({
+    expect(conversations.sessions.loadSession(session.id)).toMatchObject({
       defaultProfile: { modelEntryId: 'other' },
       recovery: null,
       messages: [
@@ -885,7 +911,7 @@ describe('Conversations', () => {
         { role: 'assistant', parts: [{ type: 'text', text: 'Recovered' }] }
       ]
     })
-    await conversations.drain()
-    conversations.dispose()
+    await conversations.agent.drain()
+    conversations.agent.dispose()
   })
 })

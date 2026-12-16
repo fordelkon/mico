@@ -24,7 +24,7 @@ import {
   type TurnSteerRequest,
   TurnSteerRequestSchema
 } from '../contracts'
-import { toProviderReplayContext } from '../conversation/provider-messages'
+import { toProviderReplayContext } from '../context/provider-messages'
 import type {
   CompactionNoticeReason,
   PendingTurnContext,

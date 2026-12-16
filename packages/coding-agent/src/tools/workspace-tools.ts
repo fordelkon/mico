@@ -70,8 +70,8 @@ function createWorkspaceTools(
   const registryOptions: ToolRegistryOptions = {}
   if (options.permissionMode !== undefined) registryOptions.permissionMode = options.permissionMode
   if (requestApproval !== undefined) registryOptions.requestApproval = requestApproval
-  if (options.hooks !== undefined) registryOptions.hooks = options.hooks
   if (options.interceptors !== undefined) registryOptions.interceptors = options.interceptors
+  if (options.hookTimeoutMs !== undefined) registryOptions.hookTimeoutMs = options.hookTimeoutMs
 
   let tools: RegisteredAgentTool[] = []
   if (cwd) {

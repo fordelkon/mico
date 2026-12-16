@@ -1,6 +1,5 @@
 import type { ProviderLibrary } from '@shared/data/schemas/provider'
-import type { ProvidersAPI } from '@shared/ipc/schemas/providers'
-import type { WindowControlsAPI } from '@shared/ipc/schemas/window-controls'
+import type { ProvidersAPI, WindowControlsAPI } from '@shared/ipc/contracts'
 import { act, render, renderHook, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'

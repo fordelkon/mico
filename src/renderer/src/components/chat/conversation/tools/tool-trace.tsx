@@ -7,7 +7,6 @@ import {
   toolLabel
 } from '@mico/coding-agent/contracts'
 import { Button } from '@mico/ui'
-import type { ChatAPI } from '@shared/ipc/schemas/chat'
 import type { DynamicToolUIPart } from 'ai'
 import {
   BookOpenIcon,
@@ -30,7 +29,7 @@ import {
   GenericToolTrace
 } from './generic-tool-trace'
 import { stripTerminalControlSequences } from './terminal-output'
-import { ToolPermissionCard } from './tool-permission-card'
+import { ToolPermissionStatus } from './tool-permission-card'
 import { ToolTracePresentationView } from './tool-trace-renderers'
 import { getWorkTrace } from './work-trace'
 
@@ -89,12 +88,6 @@ function parseToolInput(
   const parsed = ToolTraceInputSchema.safeParse(rawInput)
   parsedInputCache.set(part, { input: rawInput, parsed })
   return parsed
-}
-
-function respondToPermission(
-  response: Parameters<ChatAPI['respondToPermission']>[0]
-): Promise<void> {
-  return window.api.chat.respondToPermission(response)
 }
 
 function getToolActivityState(part: ToolActivityPart, isActive = true): ToolActivityState {
@@ -658,11 +651,7 @@ const ToolTrace = React.memo(function ToolTrace({
       {part.permission &&
         activityState !== 'denied' &&
         (part.permission.state !== 'pending' || !isActive) && (
-          <ToolPermissionCard
-            permission={part.permission}
-            isActive={isActive}
-            onRespond={respondToPermission}
-          />
+          <ToolPermissionStatus permission={part.permission} />
         )}
       {hasPanel ? (
         <div className="thinking-block__panel">

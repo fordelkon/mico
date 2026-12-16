@@ -30,6 +30,8 @@ import {
   Toggle
 } from '@mico/ui'
 import {
+  MAX_MCP_ALLOWED_TOOLS,
+  MAX_MCP_SERVERS,
   type McpDiscovery,
   type McpSavedServer,
   type McpServer,
@@ -50,9 +52,6 @@ import {
 import * as React from 'react'
 
 import { SettingsAlert, SettingsPageShell, SettingsSectionCard } from '../settings-shell'
-
-const MAX_SERVERS = 16
-const MAX_ALLOWED_TOOLS = 32
 
 function blankServer(): McpServer {
   return {
@@ -143,7 +142,7 @@ function McpSettings(): React.JSX.Element {
           showHeaderAdd ? (
             <Button
               className="shrink-0 whitespace-nowrap"
-              disabled={busy || serverCount >= MAX_SERVERS}
+              disabled={busy || serverCount >= MAX_MCP_SERVERS}
               ink={true}
               onClick={() => {
                 setServerToRemove(null)
@@ -214,7 +213,7 @@ function McpSettings(): React.JSX.Element {
                       size="sm"
                       variant="outline"
                     >
-                      {serverCount} / {MAX_SERVERS} servers
+                      {serverCount} / {MAX_MCP_SERVERS} servers
                     </Badge>
                     <Badge
                       className="border-border-subtle bg-surface-primary/80 font-mono text-[11px] text-text-secondary"
@@ -222,7 +221,7 @@ function McpSettings(): React.JSX.Element {
                       size="sm"
                       variant="outline"
                     >
-                      {totalAllowedTools} / {MAX_ALLOWED_TOOLS} tools
+                      {totalAllowedTools} / {MAX_MCP_ALLOWED_TOOLS} tools
                     </Badge>
                   </div>
                 </div>
@@ -368,7 +367,7 @@ function McpSettings(): React.JSX.Element {
                 )}
               </div>
             ) : null}
-            {serverCount >= MAX_SERVERS ? (
+            {serverCount >= MAX_MCP_SERVERS ? (
               <SettingsAlert role="note" variant="info">
                 Remove a server to add another.
               </SettingsAlert>
@@ -472,7 +471,7 @@ function ServerEditor({
     `${tool.name} ${tool.description}`.toLowerCase().includes(query.trim().toLowerCase())
   )
   const totalSelectedTools = otherServersToolCount + draft.allowedTools.length
-  const remainingQuota = Math.max(0, MAX_ALLOWED_TOOLS - otherServersToolCount)
+  const remainingQuota = Math.max(0, MAX_MCP_ALLOWED_TOOLS - otherServersToolCount)
 
   const selectAllFiltered = (): void => {
     if (!filtered?.length) return
@@ -649,7 +648,7 @@ function ServerEditor({
                     size="sm"
                     variant="outline"
                   >
-                    {totalSelectedTools} / {MAX_ALLOWED_TOOLS} tools
+                    {totalSelectedTools} / {MAX_MCP_ALLOWED_TOOLS} tools
                   </Badge>
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
@@ -712,7 +711,7 @@ function ServerEditor({
                 {filtered?.map((tool) => {
                   const checkboxId = `mcp-tool-${tool.name}`
                   const checked = draft.allowedTools.includes(tool.name)
-                  const atQuota = !checked && totalSelectedTools >= MAX_ALLOWED_TOOLS
+                  const atQuota = !checked && totalSelectedTools >= MAX_MCP_ALLOWED_TOOLS
 
                   return (
                     <div

@@ -11,17 +11,15 @@ import {
 import { ProviderIcon } from '@renderer/components/providers/provider-icon'
 import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
 import { sortByEnabledOrder } from '@renderer/utils/enabled-order'
-import type { CustomProvider } from '@shared/data/schemas/provider'
+import type { CustomProvider, ModelProvider } from '@shared/data/schemas/provider'
 import { PlusIcon, Search } from 'lucide-react'
 import * as React from 'react'
 
 import { CustomProviderDialog } from './custom-provider-dialog'
 import './providers-sidebar.css'
 
-type ProviderId = string
-
 type ProviderDescriptor = {
-  id: ProviderId
+  id: ModelProvider
   label: string
   customIcon?: CustomProvider['icon']
 }
@@ -38,12 +36,12 @@ function ProvidersSidebar({
   onSelect,
   onCustomProviderAdded
 }: {
-  activeProviderId: ProviderId
+  activeProviderId: ModelProvider
   customProviders: CustomProvider[]
-  enabledProviderIds?: ProviderId[]
-  itemRef?: (providerId: ProviderId) => (element: HTMLButtonElement | null) => void
-  onSelect: (providerId: ProviderId) => void
-  onCustomProviderAdded: (providerId: ProviderId) => void
+  enabledProviderIds?: ModelProvider[]
+  itemRef?: (providerId: ModelProvider) => (element: HTMLButtonElement | null) => void
+  onSelect: (providerId: ModelProvider) => void
+  onCustomProviderAdded: (providerId: ModelProvider) => void
 }): React.JSX.Element {
   const [isAddProviderDialogOpen, setIsAddProviderDialogOpen] = React.useState(false)
   const isAddProviderDialogOpenRef = React.useRef(false)
@@ -245,5 +243,4 @@ function ProvidersSidebar({
   )
 }
 
-export type { ProviderId }
 export { builtInProviderIds, ProvidersSidebar }

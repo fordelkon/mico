@@ -1,7 +1,9 @@
 import { constants } from 'node:fs'
 import { open, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
-import { INSTRUCTION_FILES } from './project-paths'
+
+// Discovery order and write approval must agree about sources of future instructions.
+const INSTRUCTION_FILES = ['AGENTS.override.md', 'AGENTS.md', 'CLAUDE.md'] as const
 
 const MAX_INSTRUCTION_BYTES = 64 * 1024
 
@@ -63,4 +65,4 @@ function isMissing(error: Error): boolean {
   return 'code' in error && error.code === 'ENOENT'
 }
 
-export { loadProjectInstructions }
+export { INSTRUCTION_FILES, loadProjectInstructions }

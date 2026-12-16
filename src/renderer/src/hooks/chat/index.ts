@@ -5,8 +5,9 @@ export {
 } from './use-chat-workspace-state'
 export {
   useConversationTranscript,
-  useHasPendingApproval,
+  usePendingApprovals,
   type ConversationTranscriptSource,
+  type PendingApprovalsView,
   type ChatCompactionState,
   type ChatCompactionsStore
 } from './chat-session-instances'

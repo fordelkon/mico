@@ -1,135 +1,151 @@
-import * as z from 'zod'
 import { ModelEntryIdSchema } from '@mico/coding-agent/contracts'
+import * as z from 'zod'
 
-import { defineSchema } from '../define'
-
-const ProviderIdSchema = defineSchema(
-  z.enum(['ollama', 'openai-responses', 'openai-compatible', 'anthropic-compatible'])
-)
-const ModelProviderSchema = defineSchema(z.string().trim().min(1))
-const ProviderBaseUrlSchema = defineSchema(
-  z
-    .url()
-    .refine(
-      (value) => new URL(value).protocol === 'http:' || new URL(value).protocol === 'https:',
-      {
+const ProviderIdSchema = z.enum([
+  'ollama',
+  'openai-responses',
+  'openai-compatible',
+  'anthropic-compatible'
+])
+const ModelProviderSchema = z.string().trim().min(1)
+const ProviderBaseUrlSchema = z
+  .string()
+  .trim()
+  .superRefine((value, ctx) => {
+    if (!URL.canParse(value)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Enter a valid HTTP or HTTPS base URL.'
+      })
+      return
+    }
+    const { protocol } = new URL(value)
+    if (protocol !== 'http:' && protocol !== 'https:') {
+      ctx.addIssue({
+        code: 'custom',
         message: 'Base URL must use HTTP or HTTPS.'
-      }
-    )
-)
-const ProviderApiKeySchema = defineSchema(z.string().trim().min(1))
-const ProviderHeadersSchema = defineSchema(z.record(z.string(), z.string()))
-const ProviderMaxTokensSchema = defineSchema(z.number().int().positive())
-const CustomProviderIdSchema = defineSchema(z.string().trim().min(1))
-const CustomProviderIconSchema = defineSchema(
-  z
-    .string()
-    .regex(
-      /^(?:default|cloud|server|terminal|[a-z0-9]+(?:-[a-z0-9]+)*)$/,
-      'Custom provider icon must be a supported icon identifier.'
-    )
-)
-const CustomProviderApiFormatSchema = defineSchema(
-  z.enum(['openai-compatible', 'openai-responses', 'anthropic-compatible'])
-)
-const CustomProviderSchema = defineSchema(
+      })
+    }
+  })
+const ProviderApiKeySchema = z.string().trim().min(1)
+const ProviderHeadersSchema = z.record(z.string(), z.string())
+const ProviderMaxTokensSchema = z.number().int().positive()
+const CustomProviderIdSchema = z.string().trim().min(1)
+const CustomProviderIconSchema = z
+  .string()
+  .regex(
+    /^(?:default|cloud|server|terminal|[a-z0-9]+(?:-[a-z0-9]+)*)$/,
+    'Custom provider icon must be a supported icon identifier.'
+  )
+const CustomProviderApiFormatSchema = z.enum([
+  'openai-compatible',
+  'openai-responses',
+  'anthropic-compatible'
+])
+const CustomProviderSchema = z.object({
+  apiFormat: CustomProviderApiFormatSchema,
+  apiKey: ProviderApiKeySchema.optional(),
+  baseUrl: ProviderBaseUrlSchema,
+  enabled: z.boolean().optional(),
+  headers: z.record(z.string(), z.string()),
+  icon: CustomProviderIconSchema,
+  id: CustomProviderIdSchema,
+  name: z.string().trim().min(1)
+})
+const ProviderConfigurationSchema = z.discriminatedUnion('provider', [
   z.object({
-    apiFormat: CustomProviderApiFormatSchema,
-    apiKey: ProviderApiKeySchema.optional(),
+    provider: z.literal('ollama'),
     baseUrl: ProviderBaseUrlSchema,
     enabled: z.boolean().optional(),
-    headers: z.record(z.string(), z.string()),
-    icon: CustomProviderIconSchema,
-    id: CustomProviderIdSchema,
-    name: z.string().trim().min(1)
-  })
-)
-const ProviderConfigurationSchema = defineSchema(
-  z.discriminatedUnion('provider', [
-    z.object({
-      provider: z.literal('ollama'),
-      baseUrl: ProviderBaseUrlSchema,
-      enabled: z.boolean().optional(),
-      headers: ProviderHeadersSchema.optional()
-    }),
-    z.object({
-      provider: z.literal('openai-responses'),
-      baseUrl: ProviderBaseUrlSchema,
-      apiKey: ProviderApiKeySchema.optional(),
-      enabled: z.boolean().optional(),
-      headers: ProviderHeadersSchema.optional()
-    }),
-    z.object({
-      provider: z.literal('openai-compatible'),
-      baseUrl: ProviderBaseUrlSchema,
-      apiKey: ProviderApiKeySchema.optional(),
-      enabled: z.boolean().optional(),
-      headers: ProviderHeadersSchema.optional()
-    }),
-    z.object({
-      provider: z.literal('anthropic-compatible'),
-      baseUrl: ProviderBaseUrlSchema,
-      apiKey: ProviderApiKeySchema.optional(),
-      enabled: z.boolean().optional(),
-      headers: ProviderHeadersSchema.optional(),
-      maxTokens: ProviderMaxTokensSchema.optional()
-    })
-  ])
-)
-const ProviderModelIdSchema = defineSchema(z.string().trim().min(1))
-const ModelDisplayNameSchema = defineSchema(z.string().trim().min(1))
-const ModelEntrySchema = defineSchema(
+    headers: ProviderHeadersSchema.optional()
+  }),
   z.object({
-    id: ModelEntryIdSchema,
-    provider: ModelProviderSchema,
-    modelId: ProviderModelIdSchema,
-    displayName: ModelDisplayNameSchema,
-    enabled: z.boolean().default(false)
+    provider: z.literal('openai-responses'),
+    baseUrl: ProviderBaseUrlSchema,
+    apiKey: ProviderApiKeySchema.optional(),
+    enabled: z.boolean().optional(),
+    headers: ProviderHeadersSchema.optional()
+  }),
+  z.object({
+    provider: z.literal('openai-compatible'),
+    baseUrl: ProviderBaseUrlSchema,
+    apiKey: ProviderApiKeySchema.optional(),
+    enabled: z.boolean().optional(),
+    headers: ProviderHeadersSchema.optional()
+  }),
+  z.object({
+    provider: z.literal('anthropic-compatible'),
+    baseUrl: ProviderBaseUrlSchema,
+    apiKey: ProviderApiKeySchema.optional(),
+    enabled: z.boolean().optional(),
+    headers: ProviderHeadersSchema.optional(),
+    maxTokens: ProviderMaxTokensSchema.optional()
   })
-)
+])
+const ProviderModelIdSchema = z.string().trim().min(1)
+const ModelDisplayNameSchema = z.string().trim().min(1)
+const ModelEntrySchema = z.object({
+  id: ModelEntryIdSchema,
+  provider: ModelProviderSchema,
+  modelId: ProviderModelIdSchema,
+  displayName: ModelDisplayNameSchema,
+  enabled: z.boolean().default(false)
+})
 // Removal drafts can retain selections that main clears before persisting.
-const ProviderLibraryDraftSchema = defineSchema(
-  z.object({
-    configurations: z.array(ProviderConfigurationSchema),
-    customProviders: z.array(CustomProviderSchema).default([]),
-    enabledProviderIds: z.array(ModelProviderSchema).default([]),
-    models: z.array(ModelEntrySchema),
-    selectedModelId: ModelEntryIdSchema.nullable(),
-    selectedProviderId: ModelProviderSchema.nullable()
-  })
+const ProviderLibraryDraftSchema = z.object({
+  configurations: z.array(ProviderConfigurationSchema),
+  customProviders: z.array(CustomProviderSchema).default([]),
+  enabledProviderIds: z.array(ModelProviderSchema).default([]),
+  models: z.array(ModelEntrySchema),
+  selectedModelId: ModelEntryIdSchema.nullable(),
+  selectedProviderId: ModelProviderSchema.nullable()
+})
+const ProviderLibrarySchema = ProviderLibraryDraftSchema.refine(
+  ({ models, selectedModelId }) =>
+    selectedModelId === null || models.some(({ id }) => id === selectedModelId),
+  { message: 'Selected model must exist in the library.', path: ['selectedModelId'] }
 )
-const ProviderLibrarySchema = defineSchema(
-  ProviderLibraryDraftSchema.refine(
-    ({ models, selectedModelId }) =>
-      selectedModelId === null || models.some(({ id }) => id === selectedModelId),
-    { message: 'Selected model must exist in the library.', path: ['selectedModelId'] }
-  )
-)
-
-const providerDataSchemas = {
-  modelDisplayName: ModelDisplayNameSchema,
-  customProvider: CustomProviderSchema,
-  customProviderApiFormat: CustomProviderApiFormatSchema,
-  customProviderIcon: CustomProviderIconSchema,
-  customProviderId: CustomProviderIdSchema,
-  modelEntry: ModelEntrySchema,
-  modelEntryId: ModelEntryIdSchema,
-  providerBaseUrl: ProviderBaseUrlSchema,
-  providerApiKey: ProviderApiKeySchema,
-  providerConfiguration: ProviderConfigurationSchema,
-  providerHeaders: ProviderHeadersSchema,
-  providerId: ProviderIdSchema,
-  modelProvider: ModelProviderSchema,
-  providerLibrary: ProviderLibrarySchema,
-  providerMaxTokens: ProviderMaxTokensSchema,
-  providerModelId: ProviderModelIdSchema
-}
 
 type ModelEntry = z.infer<typeof ModelEntrySchema>
+type ModelProvider = z.infer<typeof ModelProviderSchema>
 type CustomProvider = z.infer<typeof CustomProviderSchema>
 type ProviderConfiguration = z.infer<typeof ProviderConfigurationSchema>
 type ProviderId = z.infer<typeof ProviderIdSchema>
 type ProviderLibrary = z.infer<typeof ProviderLibrarySchema>
+
+function toCustomProviderConfiguration(
+  provider: Pick<CustomProvider, 'apiFormat' | 'apiKey' | 'baseUrl' | 'headers'>
+): ProviderConfiguration {
+  switch (provider.apiFormat) {
+    case 'openai-compatible': {
+      const configuration: Extract<ProviderConfiguration, { provider: 'openai-compatible' }> = {
+        provider: 'openai-compatible',
+        baseUrl: provider.baseUrl,
+        headers: provider.headers
+      }
+      if (provider.apiKey) configuration.apiKey = provider.apiKey
+      return configuration
+    }
+    case 'openai-responses': {
+      const configuration: Extract<ProviderConfiguration, { provider: 'openai-responses' }> = {
+        provider: 'openai-responses',
+        baseUrl: provider.baseUrl,
+        headers: provider.headers
+      }
+      if (provider.apiKey) configuration.apiKey = provider.apiKey
+      return configuration
+    }
+    case 'anthropic-compatible': {
+      const configuration: Extract<ProviderConfiguration, { provider: 'anthropic-compatible' }> = {
+        provider: 'anthropic-compatible',
+        baseUrl: provider.baseUrl,
+        headers: provider.headers
+      }
+      if (provider.apiKey) configuration.apiKey = provider.apiKey
+      return configuration
+    }
+  }
+}
 
 export {
   ModelDisplayNameSchema,
@@ -148,6 +164,13 @@ export {
   ProviderLibrarySchema,
   ProviderMaxTokensSchema,
   ProviderModelIdSchema,
-  providerDataSchemas
+  toCustomProviderConfiguration
 }
-export type { CustomProvider, ModelEntry, ProviderConfiguration, ProviderId, ProviderLibrary }
+export type {
+  CustomProvider,
+  ModelEntry,
+  ModelProvider,
+  ProviderConfiguration,
+  ProviderId,
+  ProviderLibrary
+}

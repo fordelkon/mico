@@ -1,13 +1,23 @@
 import {
+  createFauxChatProvider,
+  fauxResponse,
+  fauxToolCall,
   type ChatProvider,
   type ProviderStreamPart,
   providerFinish,
   ProviderError
 } from '@mico/ai-providers'
-import { describe, expect, it, vi } from 'vitest'
-import type { ExecutionProfileSnapshot } from '../contracts'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ExecutionProfileSnapshot, TurnStreamEvent } from '../contracts'
+import { toProviderCheckpointContext } from '../context/provider-messages'
+import { defineExtension, type AfterCompactHookEvent } from '../extensions'
+import { InMemorySessionStore } from '../session'
+import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
+import { CodingAgent } from './coding-agent'
 import { SessionCompactor } from './compaction'
-import { toProviderCheckpointContext } from './provider-messages'
+import type { SessionModels } from './model-profile'
 
 type Dependencies = ConstructorParameters<typeof SessionCompactor>[0]
 const sessionId = 'session'
@@ -523,5 +533,180 @@ describe('SessionCompactor', () => {
         ].join('\n')
       })
     )
+  })
+})
+
+describe('CodingAgent compaction extensions', () => {
+  const agents: CodingAgent[] = []
+
+  afterEach(async () => {
+    for (const agent of agents.splice(0)) {
+      agent.dispose()
+      await agent.drain()
+    }
+    await removeTemporaryPaths()
+  })
+
+  function createModelsFor(provider: ChatProvider): SessionModels {
+    const configuration = {
+      provider: 'ollama' as const,
+      baseUrl: 'http://localhost:11434',
+      modelId: 'qwen3'
+    }
+    return {
+      resolveForSession: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
+      resolveForProfile: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
+      getCapabilities: provider.getModelCapabilities,
+      getChatConfigurationForModelEntry: () => configuration,
+      toProfile: (_cfg, _entryId, thinkingEffort) => ({ ...profile, thinkingEffort })
+    }
+  }
+
+  async function runTurn(agent: CodingAgent, sid: string, requestId: string, text: string) {
+    const done = Promise.withResolvers<void>()
+    const events: TurnStreamEvent[] = []
+    agent.startTurn(
+      {
+        ownerId: 'window-1',
+        request: {
+          sessionId: sid,
+          requestId,
+          userMessage: { role: 'user', parts: [{ type: 'text', text }] }
+        }
+      },
+      (event) => {
+        events.push(event)
+        if (event.type === 'finish' || event.type === 'error' || event.type === 'cancelled') {
+          done.resolve()
+        }
+      }
+    )
+    await done.promise
+    return events
+  }
+
+  it('user compacts a CodingAgent session with extensions when hooks run, then custom instructions and afterCompact file ops apply', async () => {
+    const cwd = await createTemporaryWorkspace('mico-agent-compact-ext-')
+    await writeFile(join(cwd, 'a.ts'), 'export const a = 1\n', 'utf8')
+    await writeFile(join(cwd, 'b.ts'), 'export const b = 1\n', 'utf8')
+    const store = new InMemorySessionStore()
+    const session = store.createSession({ cwd, title: 'Compaction Extension Test' })
+
+    let setupCount = 0
+    const beforeCalls: Array<{ sessionId: string; messageCount: number; estimatedTokens: number }> =
+      []
+    const afterCalls: AfterCompactHookEvent[] = []
+
+    const extension = defineExtension({
+      name: 'compaction-hooks',
+      setup(api) {
+        setupCount += 1
+        api.onBeforeCompact((event) => {
+          beforeCalls.push(event)
+          return { customInstructions: 'Preserve exact symbol names.' }
+        })
+        api.onAfterCompact((event) => {
+          afterCalls.push(event)
+        })
+      }
+    })
+
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([
+          fauxToolCall('Read', { file_path: 'a.ts' }, 'call-read'),
+          fauxToolCall(
+            'Edit',
+            { file_path: 'b.ts', old_string: 'b = 1', new_string: 'b = 2' },
+            'call-edit'
+          )
+        ]),
+        fauxResponse('Finished reading a.ts and editing b.ts.'),
+        fauxResponse('Checkpoint summary for a.ts and b.ts.')
+      ]
+    })
+
+    const agent = new CodingAgent({
+      runtime: store,
+      models: createModelsFor(provider),
+      requestApproval: async () => true,
+      toolProfile: 'minimal',
+      extensions: [extension]
+    })
+    agents.push(agent)
+
+    const turnEvents = await runTurn(agent, session.id, 'req-1', 'Read a.ts and edit b.ts')
+    expect(turnEvents.at(-1)).toEqual({ type: 'finish', requestId: 'req-1' })
+    expect(agent.isSessionActive(session.id)).toBe(false)
+
+    const outcome = await agent.compact(session.id)
+
+    expect(outcome).toEqual({ status: 'accepted', checkpointEventId: expect.any(String) })
+    expect(setupCount).toBe(1)
+    expect(beforeCalls).toHaveLength(1)
+    expect(beforeCalls[0]).toMatchObject({
+      sessionId: session.id,
+      messageCount: expect.any(Number),
+      estimatedTokens: expect.any(Number)
+    })
+
+    const summaryRequest = provider.getState().requests[2]
+    const summarySystemPart = summaryRequest?.messages[0]?.parts[0]
+    expect(summarySystemPart?.type === 'text' ? summarySystemPart.text : '').toContain(
+      'Preserve exact symbol names.'
+    )
+
+    expect(afterCalls).toEqual([
+      {
+        sessionId: session.id,
+        summary: expect.stringContaining('Checkpoint summary for a.ts and b.ts.'),
+        readFiles: ['a.ts'],
+        modifiedFiles: ['b.ts']
+      }
+    ])
+  })
+
+  it('user cancels CodingAgent compaction via an extension when compact runs, then a cancellation notice is recorded without provider calls', async () => {
+    const cwd = await createTemporaryWorkspace('mico-agent-compact-cancel-')
+    const store = new InMemorySessionStore()
+    const session = store.createSession({ cwd, title: 'Cancel Compaction Test' })
+    const afterCompact = vi.fn<(event: AfterCompactHookEvent) => void>()
+
+    const extension = defineExtension({
+      name: 'cancel-compaction',
+      setup(api) {
+        api.onBeforeCompact(() => ({ cancel: true }))
+        api.onAfterCompact(afterCompact)
+      }
+    })
+
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse('Completed turn 1.')]
+    })
+
+    const agent = new CodingAgent({
+      runtime: store,
+      models: createModelsFor(provider),
+      requestApproval: async () => true,
+      toolProfile: 'minimal',
+      extensions: [extension]
+    })
+    agents.push(agent)
+
+    await runTurn(agent, session.id, 'req-1', 'Do work')
+    expect(provider.getState().callCount).toBe(1)
+
+    const outcome = await agent.compact(session.id)
+
+    expect(outcome).toEqual({ status: 'cancelled' })
+    expect(provider.getState().callCount).toBe(1)
+    expect(afterCompact).not.toHaveBeenCalled()
+    expect(store.getCompactionNotices(session.id)).toEqual([
+      expect.objectContaining({
+        sessionId: session.id,
+        reason: 'cancelled',
+        message: 'The conversation summary was cancelled by an extension.'
+      })
+    ])
   })
 })

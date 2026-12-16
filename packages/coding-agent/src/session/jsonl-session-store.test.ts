@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { afterEach, describe, expect, it } from 'vitest'
-import { toProviderCheckpointContext } from '../conversation/provider-messages'
+import { toProviderCheckpointContext } from '../context/provider-messages'
 import { JsonlSessionStore } from './jsonl-session-store'
 
 const tempDirs: string[] = []

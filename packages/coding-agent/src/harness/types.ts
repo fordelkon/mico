@@ -20,10 +20,9 @@ import type { PromptPreset } from '../prompt/system-prompt'
 import type { JsonlSessionStore } from '../session/jsonl-session-store'
 import type { SessionTree } from '../session/session-tree'
 import type { RegisteredAgentTool } from '../tools/contract'
-import type { ToolHooks } from '../tools/hooks'
 import type { WorkspaceOperations } from '../tools/operations'
 import type { ToolApprovalRequest } from '../tools/permissions'
-import type { ToolProfile } from '../tools/profiles'
+import type { ToolProfile } from '../tools/workspace-tools'
 
 type HarnessApprovalPolicy =
   | 'auto-approve'
@@ -85,7 +84,6 @@ interface MinimalHarnessOptions {
   includeTools?: readonly string[]
   excludeTools?: readonly string[]
   operations?: WorkspaceOperations
-  toolHooks?: ToolHooks
   maxSteps?: number
   thinkingEffort?: ThinkingSelection
   cacheRetention?: CacheRetention

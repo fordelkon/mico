@@ -8,7 +8,7 @@ import type {
 } from '../contracts'
 import { CodingAgent } from '../conversation/coding-agent'
 import type { SessionModels } from '../conversation/model-profile'
-import { toProviderCheckpointContext } from '../conversation/provider-messages'
+import { toProviderCheckpointContext } from '../context/provider-messages'
 import { RECORD_TASK_PROGRESS, type TaskProgress } from '../tools/task-progress-tool'
 import { InMemorySessionStore } from './memory-session-store'
 

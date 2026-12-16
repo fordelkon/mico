@@ -10,13 +10,15 @@ import {
   type WorkspaceToolOptions
 } from '../tools/workspace-tools'
 import type { RegisteredAgentTool } from '../tools/contract'
-import type { ToolHooks } from '../tools/hooks'
 import type { WorkspaceOperations } from '../tools/operations'
-import type { AfterToolCallModification, ToolInterceptors, ToolRegistry } from '../tools/registry'
+import type { ToolRegistry } from '../tools/registry'
 import type { McpToolSource } from '../tools/mcp-tools'
-import { createConversationInstructions } from '../prompt/conversation-instructions'
 import { skillDiscovery } from '../prompt/agent-instructions'
-import { buildSystemPrompt, type PromptPreset } from '../prompt/system-prompt'
+import {
+  buildAttributedContextMessages,
+  buildSystemPrompt,
+  type PromptPreset
+} from '../prompt/system-prompt'
 import { repeatedFileChanges, TurnObservations } from '../context/observations'
 import { estimatePreparedContextTokens } from '../context/context-estimator'
 import { prepareTurnInput, type PreparedProviderInput } from '../context/provider-input'
@@ -60,105 +62,6 @@ interface CapturedTurnContext {
   accept: (handle: TurnRunHandle) => PreparedTurnContext
 }
 type TurnContextSource = Pick<TurnRunHandle, 'cwd' | 'projectId' | 'contextMessages'>
-
-interface BridgedExtensionToolOptions {
-  hooks: ToolHooks
-  interceptors: ToolInterceptors
-}
-
-function bridgeExtensionsToToolOptions(
-  extensions: ExtensionRunner,
-  baseHooks?: ToolHooks,
-  baseInterceptors?: ToolInterceptors
-): BridgedExtensionToolOptions {
-  const interceptors: ToolInterceptors = {
-    async beforeToolCall(context) {
-      let currentInput = context.input
-      let askReason: string | undefined
-
-      if (baseInterceptors?.beforeToolCall) {
-        const baseDecision = await baseInterceptors.beforeToolCall(context)
-        if (baseDecision?.action === 'block') return baseDecision
-        if (baseDecision?.action === 'modify') {
-          currentInput = baseDecision.input
-          if (baseDecision.askReason !== undefined) askReason = baseDecision.askReason
-        }
-        if (baseDecision?.action === 'ask') askReason = baseDecision.reason ?? ''
-      }
-
-      const decision = await extensions.runToolCall({
-        toolCallId: context.toolCallId,
-        toolName: context.toolName,
-        input: currentInput,
-        cwd: context.cwd,
-        signal: context.signal
-      })
-
-      if (decision.action === 'block') {
-        return { action: 'block', reason: decision.reason }
-      }
-
-      const combinedAskReason = decision.askReason ?? askReason
-      const inputChanged = JSON.stringify(decision.input) !== JSON.stringify(context.input)
-      if (inputChanged) {
-        return combinedAskReason !== undefined
-          ? { action: 'modify', input: decision.input, askReason: combinedAskReason }
-          : { action: 'modify', input: decision.input }
-      }
-      if (combinedAskReason !== undefined) {
-        return { action: 'ask', reason: combinedAskReason }
-      }
-      return { action: 'allow' }
-    },
-    async afterToolCall(context) {
-      let output = context.output
-      let details = context.details
-      let isError = context.isError
-      let errorKind = context.errorKind
-
-      if (baseInterceptors?.afterToolCall) {
-        const basePatch = await baseInterceptors.afterToolCall(context)
-        if (basePatch) {
-          if (basePatch.output !== undefined) output = basePatch.output
-          if (basePatch.details !== undefined) details = basePatch.details
-          if (basePatch.isError !== undefined) {
-            isError = basePatch.isError
-            if (!basePatch.isError) errorKind = undefined
-          }
-        }
-      }
-
-      const hookEvent: Parameters<ExtensionRunner['runToolResult']>[0] = {
-        toolCallId: context.toolCallId,
-        toolName: context.toolName,
-        input: context.input,
-        output,
-        isError,
-        cwd: context.cwd,
-        signal: context.signal
-      }
-      if (details !== undefined) hookEvent.details = details
-      if (errorKind !== undefined) hookEvent.errorKind = errorKind
-
-      const outcome = await extensions.runToolResult(hookEvent)
-      const patch: AfterToolCallModification = {
-        output: outcome.output,
-        isError: outcome.isError
-      }
-      if (outcome.details !== undefined) patch.details = outcome.details
-      return patch
-    }
-  }
-
-  const hooks: ToolHooks = {}
-  if (baseHooks?.preToolUse !== undefined) hooks.preToolUse = [...baseHooks.preToolUse]
-  if (baseHooks?.postToolUse !== undefined) hooks.postToolUse = [...baseHooks.postToolUse]
-  if (baseHooks?.postToolUseFailure !== undefined) {
-    hooks.postToolUseFailure = [...baseHooks.postToolUseFailure]
-  }
-
-  return { hooks, interceptors }
-}
 
 function collectTailToolCallIds(messages: readonly ChatProviderMessage[]): Set<string> {
   const ids = new Set<string>()
@@ -267,9 +170,6 @@ async function captureTurnContext(
     extensionCustomTools.length > 0 || toolOptions.customTools?.length
       ? [...extensionCustomTools, ...(toolOptions.customTools ?? [])]
       : undefined
-  const bridged = extensions
-    ? bridgeExtensionsToToolOptions(extensions, toolOptions.hooks, toolOptions.interceptors)
-    : undefined
   const workspaceToolOptions: WorkspaceToolOptions = {
     ...toolOptions,
     observations,
@@ -280,9 +180,9 @@ async function captureTurnContext(
     memory
   }
   if (combinedCustomTools !== undefined) workspaceToolOptions.customTools = combinedCustomTools
-  if (bridged !== undefined) {
-    workspaceToolOptions.hooks = bridged.hooks
-    workspaceToolOptions.interceptors = bridged.interceptors
+  if (extensions !== undefined) {
+    workspaceToolOptions.interceptors = extensions.toToolInterceptors(toolOptions.interceptors)
+    workspaceToolOptions.hookTimeoutMs = extensions.hookTimeoutMs
   }
   const registry =
     cwd || memory || Boolean(combinedCustomTools?.length)
@@ -331,15 +231,12 @@ async function captureTurnContext(
     historyBudgets: registry.historyBudgets
   }
   const extensionPromptSections = extensions?.getPromptSections() ?? []
-  const useStructuredPrompt = promptPreset === 'minimal' || extensionPromptSections.length > 0
-  const system = useStructuredPrompt
-    ? buildSystemPrompt({
-        preset: promptPreset ?? 'standard',
-        cwd,
-        tools: registry?.toolPromptDescriptors ?? [],
-        customSections: extensionPromptSections
-      })
-    : createConversationInstructions(cwd, toolContext?.definitions ?? [])
+  const system = buildSystemPrompt({
+    preset: promptPreset ?? 'standard',
+    cwd,
+    tools: registry?.toolPromptDescriptors ?? [],
+    customSections: extensionPromptSections
+  })
   const discovery = workspace ? skillDiscovery(workspace.skills) : ''
   const catalog = discovery ? optionalReference(discovery) : null
   const prefix = system ? [textMessage('system', system)] : []
@@ -352,14 +249,9 @@ async function captureTurnContext(
         'MCP tools are unavailable for this turn. If relevant, ask the user to check MCP settings before retrying.'
       )
     )
-  const projectInstructions = workspace?.projectInstructions
-  if (projectInstructions)
-    suffix.push(
-      textMessage(
-        'user',
-        `Context for the current user request; does not replace that request.\n\n${projectInstructions}`
-      )
-    )
+  suffix.push(
+    ...buildAttributedContextMessages({ projectGuidance: workspace?.projectInstructions })
+  )
   const prepareMessages = (
     history: readonly ChatProviderMessage[],
     boundary = history.length,
@@ -518,5 +410,5 @@ function textMessage<Role extends 'system' | 'user'>(role: Role, text: string) {
   return { role, parts: [{ type: 'text' as const, text }] }
 }
 
-export { bridgeExtensionsToToolOptions, captureTurnContext, resolveTransformedBoundary }
+export { captureTurnContext, resolveTransformedBoundary }
 export type { CapturedTurnContext, TurnContextOptions, TurnMemory }

@@ -1,9 +1,8 @@
 import { Button, SearchPopover, Spinner } from '@mico/ui'
+import type { CatalogModel } from '@renderer/components/providers/provider-library'
 import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
 import { CheckCircle2Icon, ChevronDownIcon, CircleXIcon, ZapIcon } from 'lucide-react'
 import * as React from 'react'
-
-import type { CatalogModel } from './provider-library'
 
 type ProviderTestState = 'error' | 'idle' | 'success' | 'testing'
 

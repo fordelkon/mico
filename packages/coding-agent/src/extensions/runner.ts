@@ -1,6 +1,7 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 
 import type { RegisteredAgentTool } from '../tools/contract'
+import type { AfterToolCallModification, ToolInterceptors } from '../tools/registry'
 import type {
   AfterCompactHandler,
   AfterCompactHookEvent,
@@ -117,12 +118,12 @@ async function runWithTimeout<Result>(
 class ExtensionRunner {
   readonly #state: ExtensionState
   readonly #onError?: (event: ExtensionErrorEvent) => void
-  readonly #hookTimeoutMs: number
+  readonly hookTimeoutMs: number
 
   constructor(state: ExtensionState, options: ExtensionRunnerOptions = {}) {
     this.#state = state
     this.#onError = options.onError
-    this.#hookTimeoutMs = resolveHookTimeoutMs(options.hookTimeoutMs)
+    this.hookTimeoutMs = resolveHookTimeoutMs(options.hookTimeoutMs)
   }
 
   static empty(options?: ExtensionRunnerOptions): ExtensionRunner {
@@ -157,7 +158,7 @@ class ExtensionRunner {
   async runBeforeTurn(event: BeforeTurnHookEvent): Promise<void> {
     for (const { extensionName, handler } of this.#state.beforeTurn) {
       try {
-        await runWithTimeout('beforeTurn', this.#hookTimeoutMs, () => handler({ ...event }))
+        await runWithTimeout('beforeTurn', this.hookTimeoutMs, () => handler({ ...event }))
       } catch (caught) {
         this.#reportError(
           extensionName,
@@ -171,7 +172,7 @@ class ExtensionRunner {
   async runAfterTurn(event: AfterTurnHookEvent): Promise<void> {
     for (const { extensionName, handler } of this.#state.afterTurn) {
       try {
-        await runWithTimeout('afterTurn', this.#hookTimeoutMs, () => handler({ ...event }))
+        await runWithTimeout('afterTurn', this.hookTimeoutMs, () => handler({ ...event }))
       } catch (caught) {
         this.#reportError(
           extensionName,
@@ -188,7 +189,7 @@ class ExtensionRunner {
     let current: ChatProviderMessage[] = [...messages]
     for (const { extensionName, handler } of this.#state.transformContext) {
       try {
-        const next = await runWithTimeout('transformContext', this.#hookTimeoutMs, () =>
+        const next = await runWithTimeout('transformContext', this.hookTimeoutMs, () =>
           handler({ messages: [...current] })
         )
         if (next !== undefined) current = [...next]
@@ -207,7 +208,7 @@ class ExtensionRunner {
     let messages: ChatProviderMessage[] = [...event.messages]
     for (const { extensionName, handler } of this.#state.beforeModelStep) {
       try {
-        const result = await runWithTimeout('beforeModelStep', this.#hookTimeoutMs, () =>
+        const result = await runWithTimeout('beforeModelStep', this.hookTimeoutMs, () =>
           handler({
             step: event.step,
             toolsAllowed: event.toolsAllowed,
@@ -240,7 +241,7 @@ class ExtensionRunner {
       try {
         const result = await runWithTimeout(
           'toolCall',
-          this.#hookTimeoutMs,
+          this.hookTimeoutMs,
           (signal) =>
             handler({
               toolCallId: event.toolCallId,
@@ -291,7 +292,7 @@ class ExtensionRunner {
       try {
         const patch = await runWithTimeout(
           'toolResult',
-          this.#hookTimeoutMs,
+          this.hookTimeoutMs,
           (signal) => {
             const hookEvent: ToolResultHookEvent = {
               toolCallId: event.toolCallId,
@@ -327,11 +328,96 @@ class ExtensionRunner {
     return outcome
   }
 
+  /**
+   * Adapts this runner's `onToolCall` and `onToolResult` hooks into a `ToolInterceptors`
+   * adapter for `ToolRegistry`, optionally composing an underlying base interceptor.
+   */
+  toToolInterceptors(base?: ToolInterceptors): ToolInterceptors {
+    return {
+      beforeToolCall: async (context) => {
+        let currentInput = context.input
+        let askReason: string | undefined
+
+        if (base?.beforeToolCall) {
+          const baseDecision = await base.beforeToolCall(context)
+          if (baseDecision?.action === 'block') return baseDecision
+          if (baseDecision?.action === 'modify') {
+            currentInput = baseDecision.input
+            if (baseDecision.askReason !== undefined) askReason = baseDecision.askReason
+          }
+          if (baseDecision?.action === 'ask') askReason = baseDecision.reason ?? ''
+        }
+
+        const decision = await this.runToolCall({
+          toolCallId: context.toolCallId,
+          toolName: context.toolName,
+          input: currentInput,
+          cwd: context.cwd,
+          signal: context.signal
+        })
+
+        if (decision.action === 'block') {
+          return { action: 'block', reason: decision.reason }
+        }
+
+        const combinedAskReason = decision.askReason ?? askReason
+        const inputChanged = JSON.stringify(decision.input) !== JSON.stringify(context.input)
+        if (inputChanged) {
+          return combinedAskReason !== undefined
+            ? { action: 'modify', input: decision.input, askReason: combinedAskReason }
+            : { action: 'modify', input: decision.input }
+        }
+        if (combinedAskReason !== undefined) {
+          return { action: 'ask', reason: combinedAskReason }
+        }
+        return { action: 'allow' }
+      },
+      afterToolCall: async (context) => {
+        let output = context.output
+        let details = context.details
+        let isError = context.isError
+        let errorKind = context.errorKind
+
+        if (base?.afterToolCall) {
+          const basePatch = await base.afterToolCall(context)
+          if (basePatch) {
+            if (basePatch.output !== undefined) output = basePatch.output
+            if (basePatch.details !== undefined) details = basePatch.details
+            if (basePatch.isError !== undefined) {
+              isError = basePatch.isError
+              if (!basePatch.isError) errorKind = undefined
+            }
+          }
+        }
+
+        const hookEvent: ToolResultHookEvent = {
+          toolCallId: context.toolCallId,
+          toolName: context.toolName,
+          input: context.input,
+          output,
+          isError,
+          cwd: context.cwd,
+          signal: context.signal
+        }
+        if (details !== undefined) hookEvent.details = details
+        if (errorKind !== undefined) hookEvent.errorKind = errorKind
+
+        const outcome = await this.runToolResult(hookEvent)
+        const patch: AfterToolCallModification = {
+          output: outcome.output,
+          isError: outcome.isError
+        }
+        if (outcome.details !== undefined) patch.details = outcome.details
+        return patch
+      }
+    }
+  }
+
   async runBeforeCompact(event: BeforeCompactHookEvent): Promise<BeforeCompactDecision> {
     const customInstructions: string[] = []
     for (const { extensionName, handler } of this.#state.beforeCompact) {
       try {
-        const result = await runWithTimeout('beforeCompact', this.#hookTimeoutMs, () =>
+        const result = await runWithTimeout('beforeCompact', this.hookTimeoutMs, () =>
           handler({ ...event })
         )
         if (!result) continue
@@ -355,7 +441,7 @@ class ExtensionRunner {
   async runAfterCompact(event: AfterCompactHookEvent): Promise<void> {
     for (const { extensionName, handler } of this.#state.afterCompact) {
       try {
-        await runWithTimeout('afterCompact', this.#hookTimeoutMs, () =>
+        await runWithTimeout('afterCompact', this.hookTimeoutMs, () =>
           handler({
             sessionId: event.sessionId,
             summary: event.summary,
@@ -484,4 +570,30 @@ async function createExtensionRunner(
   return new ExtensionRunner(state, options)
 }
 
-export { createExtensionRunner, ExtensionRunner }
+/**
+ * Memoizes one lazy `ExtensionRunner` initialization across callers. Clears the cached
+ * promise if setup rejects so later attempts can recover, and attaches a no-op rejection
+ * observer to prevent unhandled rejections when a caller aborts during setup.
+ */
+function createLazyExtensionRunner(
+  extensions: readonly Extension[] | undefined,
+  options?: ExtensionRunnerOptions
+): () => Promise<ExtensionRunner> | undefined {
+  let pending: Promise<ExtensionRunner> | undefined
+  return () => {
+    if (!extensions?.length) return undefined
+    if (!pending) {
+      const created = createExtensionRunner(extensions, options).catch((error) => {
+        if (pending === created) {
+          pending = undefined
+        }
+        throw error
+      })
+      void created.catch(() => {})
+      pending = created
+    }
+    return pending
+  }
+}
+
+export { createExtensionRunner, createLazyExtensionRunner, ExtensionRunner }

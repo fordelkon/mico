@@ -13,16 +13,18 @@ import {
   Spinner,
   Toggle
 } from '@mico/ui'
+import {
+  useProviderLibraryActions,
+  useProviderLibraryState
+} from '@renderer/components/providers/provider-library'
 import { useListReorderAnimation } from '@renderer/hooks/use-list-reorder-animation'
 import { sortByEnabledOrder } from '@renderer/utils/enabled-order'
-import type { ProviderConfiguration } from '@shared/data/schemas/provider'
+import type { ModelProvider, ProviderConfiguration } from '@shared/data/schemas/provider'
 import type { AddModelRequest } from '@shared/ipc/schemas/providers'
 import { DownloadIcon, PlusIcon, SearchIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { SettingsSectionCard } from '../settings-shell'
-import { useProviderLibraryActions, useProviderLibraryState } from './provider-library'
-import type { ProviderId } from './providers-sidebar'
 
 type ProviderStatus = { kind: 'error' | 'success'; message: string } | null
 
@@ -40,7 +42,7 @@ function ProviderModelsSection({
   onModelsFetched: () => void
   onStatusChange: (status: ProviderStatus) => void
   providerConfiguration: ProviderConfiguration
-  providerId: ProviderId
+  providerId: ModelProvider
   providerLabel: string
 }): React.JSX.Element {
   const { addModel, syncModels, toggleModel } = useProviderLibraryActions()

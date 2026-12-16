@@ -1,9 +1,9 @@
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type { ThinkingSelection, TurnStreamEvent } from '@mico/coding-agent/contracts'
-import type { ChatAPI } from '@shared/ipc/schemas/chat'
+import type { ChatAPI } from '@shared/ipc/contracts'
 import type { ChatTransport } from 'ai'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ElectronChatTransport } from './electron-chat-transport'
+import { type ApprovalTransportEvent, ElectronChatTransport } from './electron-chat-transport'
 
 class FakeChatAPI implements ChatAPI {
   readonly steerTurn = vi.fn<ChatAPI['steerTurn']>()
@@ -79,47 +79,61 @@ afterEach(() => {
 
 describe('ElectronChatTransport', () => {
   it.each(['finish', 'error', 'cancelled'] as const)(
-    'user has parallel approvals when a turn ends with %s, then the marker clears only after the last decision or termination',
+    'user streams tool approvals and settlement when a turn ends with %s, then transport emits permission, settlement, and clear events',
     async (type) => {
       const api = new FakeChatAPI()
-      const changes: boolean[] = []
+      const events: ApprovalTransportEvent[] = []
       const transport = new ElectronChatTransport(api, {
         sessionId: 'conversation-1',
         getThinkingEffort: () => 'default',
-        onApprovalChange: (pending) => changes.push(pending)
+        onApproval: (event) => events.push(event)
       })
-      await transport.sendMessages(sendOptions)
-      const permission = (approvalId: string, state: 'pending' | 'approved' | 'denied'): void =>
-        api.emit({
-          type: 'chunk',
-          requestId,
-          chunk: {
-            type: 'data-tool-permission',
-            id: approvalId,
-            data: {
-              approvalId,
-              toolCallId: 'shared-parent',
-              toolName: 'Read',
-              cwd: '/project',
-              reason: 'Review access',
-              input: {},
-              state
-            }
-          }
-        })
-      const first = '00000000-0000-4000-8000-000000000002'
-      const second = '00000000-0000-4000-8000-000000000003'
-      permission(first, 'pending')
-      permission(second, 'pending')
-      permission(first, 'approved')
-      expect(changes).toEqual([true])
-      permission(second, 'denied')
-      expect(changes).toEqual([true, false])
-      permission('00000000-0000-4000-8000-000000000004', 'pending')
+      const reader = (await transport.sendMessages(sendOptions)).getReader()
+      const firstId = '00000000-0000-4000-8000-000000000002'
+      const firstPermission = {
+        approvalId: firstId,
+        toolCallId: 'shared-parent',
+        toolName: 'Read',
+        cwd: '/project',
+        reason: 'Review access',
+        input: {},
+        state: 'pending' as const
+      }
+      api.emit({
+        type: 'chunk',
+        requestId,
+        chunk: { type: 'data-tool-permission', id: firstId, data: firstPermission }
+      })
+      await expect(reader.read()).resolves.toEqual({
+        done: false,
+        value: { type: 'data-tool-permission', id: firstId, data: firstPermission }
+      })
+      api.emit({
+        type: 'chunk',
+        requestId,
+        chunk: { type: 'tool-output-available', toolCallId: 'call-available', output: 'ok' }
+      })
+      api.emit({
+        type: 'chunk',
+        requestId,
+        chunk: { type: 'tool-output-error', toolCallId: 'call-error', errorText: 'boom' }
+      })
+      api.emit({
+        type: 'chunk',
+        requestId,
+        chunk: { type: 'tool-output-denied', toolCallId: 'call-denied' }
+      })
       api.emit(
         type === 'error' ? { type, requestId, message: 'Disconnected' } : { type, requestId }
       )
-      expect(changes).toEqual([true, false, true, false])
+
+      expect(events).toEqual([
+        { type: 'permission', data: firstPermission },
+        { type: 'tool-settled', toolCallId: 'call-available' },
+        { type: 'tool-settled', toolCallId: 'call-error' },
+        { type: 'tool-settled', toolCallId: 'call-denied' },
+        { type: 'clear' }
+      ])
     }
   )
 

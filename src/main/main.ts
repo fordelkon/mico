@@ -2,8 +2,8 @@ import { join } from 'node:path'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { app } from 'electron'
 import { Conversations } from './ai/conversation'
+import { McpServers } from './ai/mcp'
 import { Models } from './ai/models'
-import { McpServers } from './ai/mcp/servers'
 import { Memories } from './ai/memory'
 import { Workspaces } from './ai/workspace'
 import { SessionDatabase } from './data/session-database'
@@ -51,15 +51,16 @@ async function createMainServices(): Promise<MainServices> {
     models,
     memories
   })
-  conversations.recoverInterruptedRuns()
+  conversations.sessions.recoverInterruptedRuns()
 
   // The tray is constructed after the window it monitors; the closure defers the
   // reference so the quit behavior reads the final tray instance.
   let trayService: TrayService
-  const mainWindow = new MainWindowService(
-    () => trayService.shouldKeepWindowOpen(),
-    flushProviderDraft
-  )
+  const mainWindow = new MainWindowService({
+    shouldKeepWindowOpen: () => trayService.shouldKeepWindowOpen(),
+    flushProviderDraft,
+    getInitialBackgroundColor: () => preference.getWindowBackgroundColor()
+  })
   trayService = new TrayService(mainWindow)
 
   mainWindow.initialize()
@@ -155,22 +156,26 @@ if (gotTheLock) {
     prepareToQuit: async () => {
       await startup
       services?.tray.beginQuit()
-      services?.conversations.beginShutdown()
+      services?.conversations.agent.beginShutdown()
       services?.mcp.close()
       try {
         await services?.mainWindow.prepareToQuit()
       } finally {
-        await services?.conversations.drain()
+        await services?.conversations.agent.drain()
       }
     },
     dispose: () => {
       try {
-        services?.conversations.dispose()
+        services?.conversations.agent.dispose()
       } finally {
         try {
-          services?.sessionDatabase.close()
+          services?.models.close()
         } finally {
-          services?.tray.dispose()
+          try {
+            services?.sessionDatabase.close()
+          } finally {
+            services?.tray.dispose()
+          }
         }
       }
     }

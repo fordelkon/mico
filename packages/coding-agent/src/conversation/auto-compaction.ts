@@ -1,30 +1,17 @@
-import type { ThinkingSelection } from '@mico/ai-providers'
+import type { ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
+import { toProviderCheckpointContext } from '../context/provider-messages'
 import type { SessionCompactor } from './compaction'
 import type { SessionStore } from './session-store'
-import type { CapturedTurnContext } from './turn-context'
-import { toProviderCheckpointContext } from './provider-messages'
+import { ContextAdmissionError, ContextBudgetExceeded } from './turn-failure'
 
 const DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS = 48_000
-
-class ContextAdmissionError extends Error {}
-
-/** An application policy limit, independent of any provider's actual context capacity. */
-class ContextBudgetExceeded extends ContextAdmissionError {
-  constructor(
-    readonly estimatedInputTokens: number,
-    readonly applicationInputBudgetTokens: number
-  ) {
-    super(
-      `The prepared request is estimated at ${estimatedInputTokens} input tokens, above the ${applicationInputBudgetTokens}-token application input budget. Automatic compaction could not reduce it enough. Shorten the request or start a new conversation with the relevant details. This budget is not the model's context window.`
-    )
-    this.name = 'ContextBudgetExceeded'
-  }
-}
 
 interface PendingContextOptions {
   sessionId: string
   budget: number | false
-  captured: CapturedTurnContext
+  captured: {
+    estimate: (replay: ChatProviderMessage[], thinkingEffort: ThinkingSelection) => number
+  }
   replay: () => ReturnType<SessionStore['previewTurn']>['replayMessages']
   runtime: Pick<SessionStore, 'getCompactionSource' | 'getLatestCheckpointCoverage'>
   compactor: Pick<SessionCompactor, 'compact'> | undefined
@@ -82,8 +69,6 @@ function validateApplicationInputBudget(value: number | false): number | false {
 
 export {
   compactPendingContext,
-  ContextAdmissionError,
-  ContextBudgetExceeded,
   DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS,
   validateApplicationInputBudget
 }

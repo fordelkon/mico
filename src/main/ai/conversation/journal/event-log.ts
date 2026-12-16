@@ -8,7 +8,12 @@ import {
 } from '@mico/coding-agent/contracts'
 import * as z from 'zod'
 import type { SessionDatabase } from '@main/data/session-database'
-import { toProviderReplayContext } from '@mico/coding-agent'
+import {
+  RECORD_TASK_PROGRESS,
+  type TaskProgress,
+  TaskProgressSchema,
+  toProviderReplayContext
+} from '@mico/coding-agent'
 import type { ToolExecutionTrace } from '@mico/agent-core'
 import {
   type AgentStep,
@@ -17,8 +22,7 @@ import {
   type LoadEventRow,
   parseMessagePayload,
   type ToolTraceSummary,
-  type VisibleMessage,
-  visibleMessage
+  type VisibleMessage
 } from './transcript'
 import { parseToolTracePayload, type StoredToolTrace, toStoredToolTrace } from '@mico/coding-agent'
 
@@ -189,26 +193,71 @@ class SessionEventLog {
     if (!userEvent) throw new Error('Failed run has no user message.')
   }
 
-  findFailedTurn(sessionId: string, userMessage: ChatMessage): RunRow | undefined {
-    const messageJson = canonicalJson(visibleMessage(userMessage))
-    // SAFETY: runs.* maps to the schema-controlled runs table. The user event identifies the
-    // original turn while the failed alias selects its latest failed attempt.
-    const failed = this.dependencies.database.connection
+  readLatestTaskProgress(sessionId: string, coveredThrough?: number): TaskProgress | null {
+    // Applied corrections can change the goal. Retire earlier automatic reminders,
+    // but keep the last saved handoff available for an explicit historical read.
+    // SAFETY: the query selects only the indicated event kinds in this session.
+    const row = this.dependencies.database.connection
+      .prepare(`
+        SELECT kind, session_sequence, payload_json, payload_digest FROM runtime_events
+        WHERE session_id = ? AND (
+          (kind = 'steering_applied' AND ? IS NOT NULL) OR
+          (kind = 'tool_execution_settled'
+            AND json_extract(payload_json, '$.result.toolName') = ?
+            AND json_extract(payload_json, '$.result.isError') = 0)
+        )
+        ORDER BY session_sequence DESC LIMIT 1
+      `)
+      .get(sessionId, coveredThrough ?? null, RECORD_TASK_PROGRESS) as
+      | {
+          kind: 'steering_applied' | 'tool_execution_settled'
+          session_sequence: number
+          payload_json: string
+          payload_digest: string
+        }
+      | undefined
+    // A newer handoff supersedes the old one, even if the newer run cannot be replayed.
+    if (!row || (coveredThrough !== undefined && row.session_sequence > coveredThrough)) return null
+    assertPayloadDigest(row)
+    if (row.kind === 'steering_applied') return null
+    return TaskProgressSchema.parse(JSON.parse(JSON.parse(row.payload_json).result.output))
+  }
+
+  findCompletedRunBoundaries(
+    sessionId: string,
+    options: { beforeSequence?: number; minSequence: number }
+  ): Array<{ session_sequence: number; run_id: string }> {
+    // SAFETY: the query selects the declared boundary columns.
+    return this.dependencies.database.connection
       .prepare(
-        `SELECT failed_runs.*
-         FROM runs AS failed_runs
-         JOIN turns ON turns.id = failed_runs.turn_id
-         JOIN runs AS source_run ON source_run.turn_id = failed_runs.turn_id
-         JOIN runtime_events AS user_event ON user_event.run_id = source_run.id
-         WHERE failed_runs.session_id = ?
-           AND failed_runs.status = 'failed'
-           AND user_event.kind = 'user_message_recorded'
-           AND json_extract(user_event.payload_json, '$.message') = json(?)
-         ORDER BY turns.ordinal DESC, failed_runs.attempt DESC
-         LIMIT 1`
+        "SELECT session_sequence, run_id FROM runtime_events WHERE session_id = ? AND kind = 'run_completed' AND session_sequence < ? AND session_sequence >= ? ORDER BY session_sequence DESC"
       )
-      .get(sessionId, messageJson) as RunRow | undefined
-    return failed
+      .all(
+        sessionId,
+        options.beforeSequence ?? Number.MAX_SAFE_INTEGER,
+        options.minSequence
+      ) as Array<{ session_sequence: number; run_id: string }>
+  }
+
+  findLatestRunByStartOrder(
+    sessionId: string
+  ): (RunRow & { failure_json: string | null }) | undefined {
+    // SAFETY: schema-owned event writers and fixed SQL columns establish this stored row shape.
+    return this.dependencies.database.connection
+      .prepare(
+        `SELECT runs.* FROM runs JOIN runtime_events e ON e.run_id = runs.id AND e.kind = 'run_started' WHERE runs.session_id = ? ORDER BY e.session_sequence DESC LIMIT 1`
+      )
+      .get(sessionId) as (RunRow & { failure_json: string | null }) | undefined
+  }
+
+  findLatestCheckpointEventId(sessionId: string): string | null {
+    // SAFETY: the fixed SELECT returns only a schema-owned event identity.
+    const row = this.dependencies.database.connection
+      .prepare(
+        "SELECT id FROM runtime_events WHERE session_id = ? AND kind = 'context_checkpoint_recorded' ORDER BY session_sequence DESC LIMIT 1"
+      )
+      .get(sessionId) as { id: string } | undefined
+    return row?.id ?? null
   }
 
   getTranscript(sessionId: string): VisibleMessage[] {
@@ -300,13 +349,8 @@ class SessionEventLog {
   }
 
   getLatestCheckpoint(sessionId: string): ContextCheckpoint | undefined {
-    // SAFETY: the fixed SELECT returns only a schema-owned event identity.
-    const row = this.dependencies.database.connection
-      .prepare(
-        "SELECT id FROM runtime_events WHERE session_id = ? AND kind = 'context_checkpoint_recorded' ORDER BY session_sequence DESC LIMIT 1"
-      )
-      .get(sessionId) as { id: string } | undefined
-    return row ? this.getCheckpoint(row.id, sessionId) : undefined
+    const id = this.findLatestCheckpointEventId(sessionId)
+    return id ? this.getCheckpoint(id, sessionId) : undefined
   }
 
   getTurnCheckpoint(turnId: string): ContextCheckpoint | undefined {

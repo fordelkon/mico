@@ -1,13 +1,6 @@
-import { CodingAgent, type CodingAgentOptions } from '@mico/coding-agent'
-import type {
-  PermissionResponse,
-  SteeringReceipt,
-  ExecutionProfileSnapshot,
-  SessionSummary
-} from '@mico/coding-agent/contracts'
 import type { SessionDatabase } from '@main/data/session-database'
-import type { FollowUp, FollowUpRequest } from '@shared/ipc/schemas/follow-ups'
-import type { SessionDiagnostics } from '@shared/ipc/schemas/diagnostics'
+import { CodingAgent, type CodingAgentOptions } from '@mico/coding-agent'
+import type { PermissionResponse } from '@mico/coding-agent/contracts'
 import { SessionRuntimeService } from './runtime'
 import { PermissionRequests } from './tool-approvals'
 
@@ -17,70 +10,50 @@ interface ConversationsOptions extends Omit<CodingAgentOptions, 'runtime' | 'req
   now?: () => number
 }
 
-interface CreateSessionInput {
-  title: string
-  defaultProfile: ExecutionProfileSnapshot | null
-  projectId?: string | null
-  cwd?: string | null
-}
+type DesktopSessions = Pick<
+  SessionRuntimeService,
+  | 'createSession'
+  | 'listSessions'
+  | 'loadSession'
+  | 'updateFollowUps'
+  | 'listSteering'
+  | 'getSessionDiagnostics'
+  | 'renameSession'
+  | 'deleteSession'
+  | 'recoverInterruptedRuns'
+>
 
-/** Desktop composition owns SQLite sessions and window-scoped tool approvals. */
-class Conversations extends CodingAgent {
-  private readonly runtime: SessionRuntimeService
+/** Desktop composition owns SQLite sessions, coding-agent execution, and window-scoped approvals. */
+class Conversations {
+  readonly agent: CodingAgent
+  readonly sessions: DesktopSessions
   private readonly permissions: PermissionRequests
 
   constructor({ database, createId, now, ...options }: ConversationsOptions) {
-    const runtime = new SessionRuntimeService({ database, createId, now })
+    let agent: CodingAgent | undefined
+    const runtime = new SessionRuntimeService({
+      database,
+      createId,
+      now,
+      assertSessionIdle: (sessionId) => {
+        if (agent?.isSessionActive(sessionId))
+          throw new Error('Session has an active request. Wait for it to settle before continuing.')
+      }
+    })
     const permissions = new PermissionRequests()
-    super({
+    agent = new CodingAgent({
       ...options,
       runtime,
       requestApproval: permissions.request
     })
-    this.runtime = runtime
+    this.agent = agent
+    this.sessions = runtime
     this.permissions = permissions
-  }
-
-  createSession(input: CreateSessionInput): SessionSummary {
-    return this.runtime.createSession(input)
-  }
-
-  listSessions(): SessionSummary[] {
-    return this.runtime.listSessions()
-  }
-
-  loadSession(sessionId: string): ReturnType<SessionRuntimeService['loadSession']> {
-    return this.runtime.loadSession(sessionId)
-  }
-
-  updateFollowUps(input: FollowUpRequest): FollowUp[] {
-    return this.runtime.updateFollowUps(input)
-  }
-
-  listSteering(sessionId: string): SteeringReceipt[] {
-    return this.runtime.listSteering(sessionId)
-  }
-
-  getSessionDiagnostics(sessionId: string): SessionDiagnostics {
-    return this.runtime.getSessionDiagnostics(sessionId)
-  }
-
-  renameSession(sessionId: string, title: string): SessionSummary {
-    return this.runtime.renameSession(sessionId, title)
-  }
-
-  deleteSession(sessionId: string): void {
-    this.assertNoAdmission(sessionId)
-    this.runtime.deleteSession(sessionId)
   }
 
   respondToPermission(ownerId: string, response: PermissionResponse): void {
     this.permissions.respond(ownerId, response)
   }
-
-  recoverInterruptedRuns(): number {
-    return this.runtime.recoverInterruptedRuns()
-  }
 }
 
-export { Conversations }
+export { Conversations, type ConversationsOptions, type DesktopSessions }

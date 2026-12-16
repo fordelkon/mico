@@ -1,5 +1,5 @@
 import type { ToolPermissionData } from '@mico/coding-agent/contracts'
-import type { ChatAPI } from '@shared/ipc/schemas/chat'
+import type { ChatAPI } from '@shared/ipc/contracts'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'

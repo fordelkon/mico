@@ -34,7 +34,7 @@ const result = await harness.prompt('Fix the failing test in src/parser.ts and r
 console.log(result.text, result.toolTraces.length, result.usage.totalTokens)
 ```
 
-Switch tool capabilities with `toolProfile` (`'minimal' | 'read-only' | 'standard' | 'full'`), inject virtualized backends through `operations` (`WorkspaceOperations`), or adjust active tools dynamically with `setActiveTools(names)`.
+Switch tool capabilities with `toolProfile` (`'minimal' | 'read-only' | 'standard' | 'full'` via `createWorkspaceTools`), inject virtualized backends through `operations` (`WorkspaceOperations`), or adjust active tools dynamically with `setActiveTools(names)`. Both L2 `createMinimalHarness` and L3 `createWorkspaceHarness` compose L1 `AgentController` directly via `AgentHistoryPort` (eliminating duplicated queue, steering, and abort loops), assemble system rules with `buildSystemPrompt`, and frame untrusted repository `AGENTS.md` guidance and skill summaries strictly as `role: 'user'` messages via `buildAttributedContextMessages`.
 
 ## Extensible workspace sessions (Level 3)
 
@@ -80,7 +80,7 @@ console.log(compacted.readFiles, compacted.modifiedFiles)
 await harness.dispose()
 ```
 
-`onToolCall` fails closed: a thrown exception or hook timeout blocks tool execution rather than bypassing authorization.
+Extensions adapt directly to `ToolRegistry`'s unified `ToolInterceptors` contract via `ExtensionRunner.toToolInterceptors()` under cooperative `hookTimeoutMs` deadlines. `onToolCall` fails closed: a thrown exception or hook timeout blocks tool execution rather than bypassing authorization. Both L3 `createWorkspaceHarness` and L4 `SessionCompactor` share `generateCompactionSummary` (`src/context/compaction-summarizer.ts`) for bounded batch summarization and cumulative `<read-files>` / `<modified-files>` carry-forward.
 
 ## Deterministic testing (Level 5)
 
@@ -123,7 +123,7 @@ Construct a `CodingAgent` with `CodingAgentOptions`. The host supplies three req
 | `models` | Resolve a provider for the selected or saved execution profile and supply model capabilities. |
 | `requestApproval` | Obtain a decision for the requested tool operation, scoped to its owner, session, and request. Honor cancellation while waiting. |
 
-Optional harness controls on `CodingAgentOptions` include `maxSteps` (throws `StepLimitError` / emits `step_limit` failure when exceeded), `extensions` / `onExtensionError`, `customTools`, `toolProfile` (`'minimal' | 'read-only' | 'standard' | 'full'`), `excludeTools`, `operations` (`WorkspaceOperations`), `promptPreset` (`'minimal' | 'standard'`), and `cacheRetention` (`'none' | 'short' | 'long'`).
+Optional harness controls on `CodingAgentOptions` include `maxSteps` (throws `StepLimitError` / emits `step_limit` failure when exceeded), `extensions` / `onExtensionError` / `extensionHookTimeoutMs` (including `onBeforeCompact` and `onAfterCompact` wired into `SessionCompactor`), `customTools`, `toolProfile` (`'minimal' | 'read-only' | 'standard' | 'full'`), `excludeTools`, `operations` (`WorkspaceOperations`), `promptPreset` (`'minimal' | 'standard'`), and `cacheRetention` (`'none' | 'short' | 'long'`).
 
 Create the session in the host store before calling `startTurn`. The method starts work and returns immediately. Its listener receives streamed chunks, retry and context measurements, and the terminal outcome. Keep the agent instance across turns so cancellation and compaction address the active session work.
 

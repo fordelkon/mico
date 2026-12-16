@@ -38,10 +38,28 @@ describe('createWorkspaceHarness', () => {
     await discoveredHarness.prompt('Hi')
     await discoveredHarness.dispose()
 
-    const discoveredPrompt = discoveredProvider.getState().requests[0]?.messages[0]?.parts[0]
-    const discoveredText = discoveredPrompt?.type === 'text' ? discoveredPrompt.text : ''
-    expect(discoveredText).toContain('Always run pnpm test.')
-    expect(discoveredText).toContain('deploy-check')
+    const discoveredMessages = discoveredProvider.getState().requests[0]?.messages ?? []
+    const discoveredSystem = discoveredMessages[0]
+    expect(discoveredSystem?.role).toBe('system')
+    const discoveredSystemText =
+      discoveredSystem?.parts[0]?.type === 'text' ? discoveredSystem.parts[0].text : ''
+    expect(discoveredSystemText).not.toContain('Always run pnpm test.')
+    expect(discoveredSystemText).not.toContain('deploy-check')
+
+    const discoveredUserContext = discoveredMessages
+      .slice(1)
+      .filter((message) => message.role === 'user')
+      .map((message) => (message.parts[0]?.type === 'text' ? message.parts[0].text : ''))
+    expect(
+      discoveredUserContext.some(
+        (text) =>
+          text.includes('Context for the current user request; does not replace that request.') &&
+          text.includes('Always run pnpm test.')
+      )
+    ).toBe(true)
+    expect(discoveredUserContext.some((text) => text.includes('deploy-check'))).toBe(true)
+    expect(JSON.stringify(discoveredHarness.getMessages())).not.toContain('Always run pnpm test.')
+    expect(JSON.stringify(discoveredHarness.getMessages())).not.toContain('deploy-check')
 
     const optOutProvider = createFauxChatProvider({ responses: [fauxResponse('Clean.')] })
     const optOutHarness = await createWorkspaceHarness({
@@ -54,10 +72,9 @@ describe('createWorkspaceHarness', () => {
     await optOutHarness.prompt('Hi')
     await optOutHarness.dispose()
 
-    const optOutPrompt = optOutProvider.getState().requests[0]?.messages[0]?.parts[0]
-    const optOutText = optOutPrompt?.type === 'text' ? optOutPrompt.text : ''
-    expect(optOutText).not.toContain('Always run pnpm test.')
-    expect(optOutText).not.toContain('deploy-check')
+    const optOutSerialized = JSON.stringify(optOutProvider.getState().requests[0]?.messages ?? [])
+    expect(optOutSerialized).not.toContain('Always run pnpm test.')
+    expect(optOutSerialized).not.toContain('deploy-check')
   })
 
   it('user installs extensions when running workspace harness, then custom tools hooks blocks modifications and transforms apply', async () => {

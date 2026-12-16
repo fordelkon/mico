@@ -1,16 +1,20 @@
+import {
+  useProviderLibraryActions,
+  useProviderLibraryState
+} from '@renderer/components/providers/provider-library'
 import { useListReorderAnimation } from '@renderer/hooks/use-list-reorder-animation'
 import { sortByEnabledOrder } from '@renderer/utils/enabled-order'
+import type { ModelProvider } from '@shared/data/schemas/provider'
 import { Bot } from 'lucide-react'
 import * as React from 'react'
 
 import { SettingsAlert, SettingsPageShell } from '../settings-shell'
-import { useProviderLibraryActions, useProviderLibraryState } from './provider-library'
 import { ProvidersSection } from './providers-section'
-import { builtInProviderIds, type ProviderId, ProvidersSidebar } from './providers-sidebar'
+import { builtInProviderIds, ProvidersSidebar } from './providers-sidebar'
 
 function ProvidersSettings(): React.JSX.Element {
   const initialProviderId = builtInProviderIds[0] ?? 'ollama'
-  const [activeProviderId, setActiveProviderId] = React.useState<ProviderId>(initialProviderId)
+  const [activeProviderId, setActiveProviderId] = React.useState<ModelProvider>(initialProviderId)
   const hasSelectedDefaultProvider = React.useRef(false)
   const { selectProvider } = useProviderLibraryActions()
   const { isLoaded, library, loadError } = useProviderLibraryState()
@@ -23,7 +27,7 @@ function ProvidersSettings(): React.JSX.Element {
     .join('\0')
   const providerReorderAnimation = useListReorderAnimation(providerOrderKey)
   const getFirstProviderId = React.useCallback(
-    (customProviderIds: ProviderId[]) =>
+    (customProviderIds: ModelProvider[]) =>
       sortByEnabledOrder(
         [...builtInProviderIds, ...customProviderIds],
         library.enabledProviderIds,
@@ -54,7 +58,7 @@ function ProvidersSettings(): React.JSX.Element {
     selectProvider
   ])
 
-  const selectProviderPage = (providerId: ProviderId): void => {
+  const selectProviderPage = (providerId: ModelProvider): void => {
     setActiveProviderId(providerId)
     void selectProvider(providerId)
   }

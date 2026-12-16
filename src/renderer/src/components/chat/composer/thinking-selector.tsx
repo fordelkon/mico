@@ -15,7 +15,10 @@ import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
 import { ChevronDownIcon, CircleOffIcon, LightbulbIcon } from 'lucide-react'
 import * as React from 'react'
 
-import { EnsureComposerTooltipProvider } from './composer-tooltip-context'
+import {
+  EnsureComposerTooltipProvider,
+  useMenuTooltipSuppression
+} from './composer-tooltip-context'
 
 type ThinkingSelectorProps = {
   disabled: boolean
@@ -54,21 +57,13 @@ function ThinkingSelector({
 }: ThinkingSelectorProps): React.JSX.Element {
   const { clearHighlight, getItemProps, highlightProps } = useGlidingHighlight<HTMLElement>()
   const selected = value === 'default' ? 'auto' : value
-  const [menuOpen, setMenuOpen] = React.useState(false)
-  const [tooltipOpen, setTooltipOpen] = React.useState(false)
-
-  const handleMenuOpenChange = React.useCallback((next: boolean): void => {
-    setMenuOpen(next)
-    if (next) setTooltipOpen(false)
-  }, [])
+  const { menuOpen, onMenuOpenChange, tooltipOpen, onTooltipOpenChange } =
+    useMenuTooltipSuppression()
 
   return (
-    <DropdownMenu open={menuOpen} onOpenChange={handleMenuOpenChange}>
+    <DropdownMenu open={menuOpen} onOpenChange={onMenuOpenChange}>
       <EnsureComposerTooltipProvider>
-        <Tooltip
-          open={tooltipOpen && !menuOpen}
-          onOpenChange={(next) => setTooltipOpen(!menuOpen && next)}
-        >
+        <Tooltip open={tooltipOpen} onOpenChange={onTooltipOpenChange}>
           <DropdownMenuTrigger asChild>
             <TooltipTrigger asChild>
               <Button

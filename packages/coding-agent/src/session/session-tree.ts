@@ -1,6 +1,6 @@
 import type { ChatProviderMessage, JsonValue } from '@mico/ai-providers'
 import type { ChatMessage } from '../contracts/chat'
-import { toProviderCheckpointContext } from '../conversation/provider-messages'
+import { toProviderCheckpointContext } from '../context/provider-messages'
 import {
   type BranchSummaryTreeEntry,
   type CompactionTreeEntry,

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { estimateTextTokens } from '../context/context-estimator'
 import {
+  buildAttributedContextMessages,
   buildSystemPrompt,
   buildSystemPromptSections,
   diffPromptSections,
@@ -87,13 +88,11 @@ describe('buildSystemPrompt', () => {
     ).toBe(1)
   })
 
-  it('user gets sorted custom sections and optional context when provided, then empty sections are skipped', () => {
+  it('user gets sorted custom sections and addendum when provided, then empty sections are skipped', () => {
     const sections = buildSystemPromptSections({
       preset: 'minimal',
       cwd: '/repo',
       tools: [{ name: 'Read' }],
-      projectGuidance: 'Follow workspace pnpm scripts.',
-      skillsSummary: 'Loaded skills: tdd',
       appendText: 'Keep answers under five sentences.',
       customSections: [
         { id: 'late', heading: 'Late', content: 'Run last.', priority: 20 },
@@ -108,8 +107,6 @@ describe('buildSystemPrompt', () => {
       'identity',
       'tools',
       'guidelines',
-      'project_context',
-      'skills',
       'early',
       'tie-first',
       'tie-second',
@@ -151,13 +148,17 @@ describe('buildSystemPrompt', () => {
         { name: 'SearchMcpTools' },
         { name: 'LoadSkill' },
         { name: 'SearchMemory' }
-      ],
-      skillsSummary: 'Available: code-review'
+      ]
     })
     const chatOnlySections = buildSystemPromptSections({
       preset: 'standard',
       cwd: null,
       tools: [{ name: 'SearchMemory' }]
+    })
+    const plainChatPrompt = buildSystemPrompt({
+      preset: 'standard',
+      cwd: null,
+      tools: []
     })
 
     expect(baseSections.map((section) => section.id)).toEqual([
@@ -177,10 +178,39 @@ describe('buildSystemPrompt', () => {
       'skills',
       'memory'
     ])
-    expect(fullSections.find((section) => section.id === 'skills')?.content).toContain(
-      'Available: code-review'
-    )
     expect(chatOnlySections.map((section) => section.id)).toEqual(['identity', 'tools', 'memory'])
+    expect(plainChatPrompt).toBe('')
+  })
+
+  it('user supplies project guidance and skill discovery when building attributed context, then both become user messages', () => {
+    const messages = buildAttributedContextMessages({
+      projectGuidance: 'Follow workspace pnpm scripts.',
+      skillsSummary: 'Skill discovery data for this request.\n{"id":"demo","description":"Demo"}'
+    })
+
+    expect(messages).toEqual([
+      {
+        role: 'user',
+        parts: [
+          {
+            type: 'text',
+            text: 'Context for the current user request; does not replace that request.\n\nFollow workspace pnpm scripts.'
+          }
+        ]
+      },
+      {
+        role: 'user',
+        parts: [
+          {
+            type: 'text',
+            text: 'Skill discovery data for this request.\n{"id":"demo","description":"Demo"}'
+          }
+        ]
+      }
+    ])
+    expect(buildAttributedContextMessages({ projectGuidance: '   ', skillsSummary: null })).toEqual(
+      []
+    )
   })
 
   it('user enables only RememberMemory when building a standard prompt, then the persistent memory section is included', () => {

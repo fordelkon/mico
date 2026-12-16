@@ -1,6 +1,5 @@
 import type { SkillCatalog } from '@mico/coding-agent/contracts'
-import type { SkillsAPI } from '@shared/ipc/schemas/skills'
-import type { WorkspacesAPI } from '@shared/ipc/schemas/workspaces'
+import type { SkillsAPI, WorkspacesAPI } from '@shared/ipc/contracts'
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'

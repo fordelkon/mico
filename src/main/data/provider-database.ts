@@ -40,6 +40,8 @@ class ProviderDatabase {
   }
 
   async initialize(): Promise<void> {
+    if (this.sqlite) return
+
     const userDataPath = this.dependencies.getUserDataPath()
     const sqlite = await SqliteDatabase.open({
       path: join(userDataPath, 'providers.db'),
@@ -64,6 +66,12 @@ class ProviderDatabase {
       .run()
 
     await rm(join(userDataPath, 'providers.json'), { force: true })
+  }
+
+  close(): void {
+    this.sqlite?.close()
+    this.sqlite = undefined
+    this.database = undefined
   }
 }
 

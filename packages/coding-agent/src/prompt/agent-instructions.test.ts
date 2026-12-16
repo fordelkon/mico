@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { createProjectAgentInstructions } from './agent-instructions'
+import { buildSystemPrompt } from './system-prompt'
 
-describe('createProjectAgentInstructions', () => {
+describe('standard project instructions', () => {
   it('user gets grounded instructions when a project starts, then work is anchored', () => {
-    const instructions = createProjectAgentInstructions('C:\\work\\project')
+    const instructions = buildSystemPrompt({ preset: 'standard', cwd: 'C:\\work\\project' })
 
     expect(instructions).toContain('C:\\work\\project')
     expect(instructions).toContain('AGENTS.md')

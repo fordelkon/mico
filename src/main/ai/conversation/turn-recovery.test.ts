@@ -52,6 +52,7 @@ describe('TurnExecutor recovery', () => {
   it('user stops a live tool batch when one sibling settled, then its known result remains durable and displayed', async () => {
     const cwd = await createTemporaryWorkspace('mico-live-sibling-')
     await writeFile(join(cwd, 'known.txt'), 'known result')
+    await writeFile(join(cwd, 'waiting.txt'), 'waiting result')
     const waiting = deferred<void>()
     const known = deferred<void>()
     const provider: ChatProvider = {
@@ -69,7 +70,7 @@ describe('TurnExecutor recovery', () => {
             type: 'tool-input-available' as const,
             toolCallId: 'waiting',
             toolName: 'Read',
-            input: { file_path: 'known.txt' },
+            input: { file_path: 'waiting.txt' },
             dynamic: true
           }
         }
@@ -86,22 +87,20 @@ describe('TurnExecutor recovery', () => {
       requestApproval: new PermissionRequests().request,
       models,
       runtime,
-      toolHooks: {
-        preToolUse: [
-          async (context) => {
-            if (context.toolCallId === 'waiting') {
+      operations: {
+        read: {
+          readWindow: async (targetPath, _offset, _limit, signal) => {
+            if (targetPath.endsWith('waiting.txt')) {
               waiting.resolve()
-              await new Promise<void>((resolve) =>
-                context.signal.addEventListener('abort', () => resolve(), { once: true })
-              )
+              await new Promise<never>((_resolve, reject) => {
+                const onAbort = () => reject(signal.reason ?? new Error('Read aborted'))
+                if (signal.aborted) onAbort()
+                else signal.addEventListener('abort', onAbort, { once: true })
+              })
             }
+            return { text: 'known result', linesReturned: 1, hasMore: false }
           }
-        ],
-        postToolUse: [
-          async (context) => {
-            if (context.toolCallId === 'known') known.resolve()
-          }
-        ]
+        }
       }
     })
     executor.startTurn(
@@ -109,7 +108,15 @@ describe('TurnExecutor recovery', () => {
         ownerId: 'window',
         request: { sessionId: session.id, requestId: 'tools', userMessage: message }
       },
-      () => undefined
+      (event) => {
+        if (
+          event.type === 'chunk' &&
+          event.chunk.type === 'tool-output-available' &&
+          event.chunk.toolCallId === 'known'
+        ) {
+          known.resolve()
+        }
+      }
     )
     await Promise.all([waiting.promise, known.promise])
     await executor.abortTurn({ ownerId: 'window', requestId: 'tools' })

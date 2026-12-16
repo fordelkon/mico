@@ -1,13 +1,16 @@
 import { Button, SearchPopover, Tooltip, TooltipContent, TooltipTrigger } from '@mico/ui'
 import { ProviderIcon } from '@renderer/components/providers/provider-icon'
-import type { ProviderCatalog } from '@renderer/components/settings/providers/provider-library'
+import type { ProviderCatalog } from '@renderer/components/providers/provider-library'
 import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
-import type { CustomProvider, ModelEntry } from '@shared/data/schemas/provider'
+import type { CustomProvider, ModelEntry, ModelProvider } from '@shared/data/schemas/provider'
 import { BoxesIcon, CheckIcon, ChevronDownIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { handleComposerListNavigation } from './composer-list-navigation'
-import { EnsureComposerTooltipProvider } from './composer-tooltip-context'
+import {
+  EnsureComposerTooltipProvider,
+  useMenuTooltipSuppression
+} from './composer-tooltip-context'
 
 type EligibleModel = ModelEntry & {
   providerIcon?: CustomProvider['icon']
@@ -23,7 +26,7 @@ type ChatModelSelectorProps = {
 
 function getProviderDetails(
   library: ProviderCatalog,
-  providerId: string
+  providerId: ModelProvider
 ): Pick<EligibleModel, 'providerIcon' | 'providerLabel'> {
   const customProvider = library.customProviders.find(({ id }) => id === providerId)
   if (customProvider)
@@ -47,8 +50,7 @@ function getEligibleModels(library: ProviderCatalog | null): EligibleModel[] {
         enabled: model.enabled,
         id: model.id,
         modelId: model.modelId,
-        // SAFETY: catalog models mirror persisted entries, whose provider is a ModelProvider.
-        provider: model.providerId as ModelEntry['provider']
+        provider: model.providerId
       }
     ]
   })
@@ -61,19 +63,14 @@ function ChatModelSelector({
   selectedModelId
 }: ChatModelSelectorProps): React.JSX.Element {
   const { clearHighlight, getItemProps, highlightProps } = useGlidingHighlight<HTMLButtonElement>()
-  const [menuOpen, setMenuOpen] = React.useState(false)
-  const [tooltipOpen, setTooltipOpen] = React.useState(false)
+  const { menuOpen, onMenuOpenChange, tooltipOpen, onTooltipOpenChange } =
+    useMenuTooltipSuppression()
   const eligibleModels = React.useMemo(() => getEligibleModels(library), [library])
   const currentModelId = selectedModelId ?? library?.selectedModelId
   const selectedModel = React.useMemo(
     () => eligibleModels.find(({ id }) => id === currentModelId),
     [currentModelId, eligibleModels]
   )
-
-  const handleMenuOpenChange = React.useCallback((next: boolean): void => {
-    setMenuOpen(next)
-    if (next) setTooltipOpen(false)
-  }, [])
 
   const triggerButton = (
     <Button
@@ -110,7 +107,7 @@ function ChatModelSelector({
         align="start"
         contentClassName="w-96 max-w-[calc(100vw-2rem)] overflow-visible"
         open={menuOpen}
-        onOpenChange={handleMenuOpenChange}
+        onOpenChange={onMenuOpenChange}
         searchLabel="Search models"
         searchPlaceholder="Search models"
         side="top"
@@ -212,10 +209,7 @@ function ChatModelSelector({
 
   return (
     <EnsureComposerTooltipProvider>
-      <Tooltip
-        open={tooltipOpen && !menuOpen}
-        onOpenChange={(next) => setTooltipOpen(!menuOpen && next)}
-      >
+      <Tooltip open={tooltipOpen} onOpenChange={onTooltipOpenChange}>
         {popover}
         {menuOpen ? null : (
           <TooltipContent align="start" side="bottom">

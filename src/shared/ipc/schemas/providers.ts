@@ -1,18 +1,16 @@
-import { IpcChannel } from '../../IpcChannel'
-import type { IpcMethod } from '../contracts'
 import * as z from 'zod'
 
-import {
-  ModelDisplayNameSchema,
-  ProviderConfigurationSchema,
-  ModelProviderSchema,
-  ProviderModelIdSchema
-} from '../../data/schemas/provider'
 import type {
   ModelEntry,
   ProviderConfiguration,
   ProviderId,
   ProviderLibrary
+} from '../../data/schemas/provider'
+import {
+  ModelDisplayNameSchema,
+  ModelProviderSchema,
+  ProviderConfigurationSchema,
+  ProviderModelIdSchema
 } from '../../data/schemas/provider'
 
 const DiscoveredModelSchema = z.object({
@@ -33,15 +31,6 @@ const TestModelRequestSchema = z.object({
   modelId: ProviderModelIdSchema
 })
 
-interface ProvidersAPI {
-  getLibrary: IpcMethod<IpcChannel.Providers_GetLibrary>
-  saveLibrary: IpcMethod<IpcChannel.Providers_SaveLibrary>
-  discoverModels: IpcMethod<IpcChannel.Providers_DiscoverModels>
-  addModel: IpcMethod<IpcChannel.Providers_AddModel>
-  syncModels: IpcMethod<IpcChannel.Providers_SyncModels>
-  testModel: IpcMethod<IpcChannel.Providers_TestModel>
-}
-
 type AddModelRequest = z.infer<typeof AddModelRequestSchema>
 type DiscoveredModel = z.infer<typeof DiscoveredModelSchema>
 type SyncModelsRequest = z.infer<typeof SyncModelsRequestSchema>
@@ -51,8 +40,7 @@ export {
   AddModelRequestSchema,
   DiscoveredModelSchema,
   SyncModelsRequestSchema,
-  TestModelRequestSchema,
-  type ProvidersAPI
+  TestModelRequestSchema
 }
 export type {
   AddModelRequest,

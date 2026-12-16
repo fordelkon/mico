@@ -1,4 +1,4 @@
-import { runModelLoop } from '@mico/agent-core'
+import { runModelLoop, StepLimitError } from '@mico/agent-core'
 import type { ChatProvider, ChatProviderMessage, ProviderStreamPart } from '@mico/ai-providers'
 import { prepareTurnInput } from '../context/provider-input'
 import {
@@ -65,65 +65,69 @@ async function investigate(
     definitions: reads.definitions,
     historyBudgets: new Map(reads.definitions.map(({ name }) => [name, 4_096]))
   }
-  let steps = 0
   let callsLeft = MAX_TOOL_CALLS
   let canRead = true
   let report = ''
-  await runModelLoop({
-    provider: boundedResearchProvider(provider),
-    messages,
-    signal,
-    thinkingEffort: 'none',
-    maxAttempts: 1,
-    prepareStep(history, toolsAllowed) {
-      if (++steps > MAX_MODEL_STEPS)
-        throw new ResearchWorkerError('The research step limit was reached.')
-      canRead = toolsAllowed && steps < MAX_MODEL_STEPS && callsLeft > 0
-      const { request, measurement } = prepareTurnInput({
-        history,
-        toolContext,
-        applicationInputBudgetTokens: MAX_INPUT_TOKENS,
-        toolsAllowed: canRead,
-        thinkingEffort: 'none',
-        signal,
-        prepareMessages: (projected) => {
-          if (canRead && callsLeft > 2 && steps < MAX_MODEL_STEPS - 1) return [...projected]
-          const rounds = MAX_MODEL_STEPS - steps
-          const text = canRead
-            ? `You have ${callsLeft} read call${callsLeft === 1 ? '' : 's'} left in at most ${rounds} round${rounds === 1 ? '' : 's'}. Report now if the evidence is sufficient.`
-            : 'Finish your report using the evidence collected so far.'
-          return [...projected, { role: 'user', parts: [{ type: 'text', text }] }]
-        }
-      })
-      if (measurement.estimatedInputTokens > MAX_INPUT_TOKENS)
-        throw new ResearchWorkerError(
-          'The research input budget was reached. Narrow the assignment.'
-        )
-      return request
-    },
-    registry: {
-      executeBatch(calls, childSignal, onDelta, callbacks) {
-        if (calls.length > (canRead ? callsLeft : 0))
+  try {
+    await runModelLoop({
+      provider: boundedResearchProvider(provider),
+      messages,
+      signal,
+      thinkingEffort: 'none',
+      maxSteps: MAX_MODEL_STEPS,
+      maxAttempts: 1,
+      prepareStep(history, toolsAllowed, { step }) {
+        canRead = toolsAllowed && step < MAX_MODEL_STEPS && callsLeft > 0
+        const { request, measurement } = prepareTurnInput({
+          history,
+          toolContext,
+          applicationInputBudgetTokens: MAX_INPUT_TOKENS,
+          toolsAllowed: canRead,
+          thinkingEffort: 'none',
+          signal,
+          prepareMessages: (projected) => {
+            if (canRead && callsLeft > 2 && step < MAX_MODEL_STEPS - 1) return [...projected]
+            const rounds = MAX_MODEL_STEPS - step
+            const text = canRead
+              ? `You have ${callsLeft} read call${callsLeft === 1 ? '' : 's'} left in at most ${rounds} round${rounds === 1 ? '' : 's'}. Report now if the evidence is sufficient.`
+              : 'Finish your report using the evidence collected so far.'
+            return [...projected, { role: 'user', parts: [{ type: 'text', text }] }]
+          }
+        })
+        if (measurement.estimatedInputTokens > MAX_INPUT_TOKENS)
           throw new ResearchWorkerError(
-            'The research tool call limit was reached. Narrow the assignment.'
+            'The research input budget was reached. Narrow the assignment.'
           )
-        callsLeft -= calls.length
-        return reads.executeBatch(calls, childSignal, onDelta, callbacks)
+        return request
+      },
+      registry: {
+        executeBatch(calls, childSignal, onDelta, callbacks) {
+          if (calls.length > (canRead ? callsLeft : 0))
+            throw new ResearchWorkerError(
+              'The research tool call limit was reached. Narrow the assignment.'
+            )
+          callsLeft -= calls.length
+          return reads.executeBatch(calls, childSignal, onDelta, callbacks)
+        }
+      },
+      onStep(step) {
+        if (step.toolResults.length) {
+          report = ''
+          return
+        }
+        for (const part of step.assistant.parts) {
+          if (part.type === 'text') report += part.text
+        }
+        if (report.length > MAX_REPORT_CHARS)
+          throw new ResearchWorkerError('The research report was too long. Narrow the assignment.')
       }
-    },
-    emit: () => {},
-    onStep(step) {
-      if (step.toolResults.length) {
-        report = ''
-        return
-      }
-      for (const part of step.assistant.parts) {
-        if (part.type === 'text') report += part.text
-      }
-      if (report.length > MAX_REPORT_CHARS)
-        throw new ResearchWorkerError('The research report was too long. Narrow the assignment.')
+    })
+  } catch (error) {
+    if (error instanceof StepLimitError) {
+      throw new ResearchWorkerError('The research step limit was reached.')
     }
-  })
+    throw error
+  }
   signal.throwIfAborted()
   if (!report.trim()) throw new ResearchWorkerError('The research worker returned no findings.')
   return report.trim()

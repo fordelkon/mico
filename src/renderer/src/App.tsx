@@ -1,13 +1,12 @@
-import { InkProvider, SidebarInset, SidebarProvider, Spinner } from '@mico/ui'
-import { selectConversationWithPaperTransition } from '@renderer/utils/conversation-paper-transition'
-import { transitionSettingsPage } from '@renderer/utils/settings-paper-transition'
+import { InkProvider, SidebarInset, SidebarProvider, Spinner, TooltipProvider } from '@mico/ui'
+import { runPaperTransition } from '@renderer/utils/paper-transition'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import * as React from 'react'
 import { ChatMain } from './components/chat/chat-main'
 import {
   ProviderLibraryProvider,
   useProviderLibraryActions
-} from './components/settings/providers/provider-library'
+} from './components/providers/provider-library'
 import type { SettingsPage } from './components/settings/settings-main'
 import { AppSidebar } from './components/sidebar/app-sidebar'
 import {
@@ -40,7 +39,7 @@ function AppContent(): React.JSX.Element {
     if (activePageRef.current === 'settings') return
 
     activePageRef.current = 'settings'
-    transitionSettingsPage(() => setActivePage('settings'))
+    runPaperTransition('settings', () => setActivePage('settings'))
   }, [])
 
   const leaveSettings = React.useCallback(
@@ -49,7 +48,7 @@ function AppContent(): React.JSX.Element {
       await commitProviderDrafts()
       await refreshProjects().catch(() => undefined)
       activePageRef.current = 'chat'
-      transitionSettingsPage(changePage)
+      runPaperTransition('settings', changePage)
     },
     [commitProviderDrafts, refreshProjects]
   )
@@ -89,7 +88,7 @@ function AppContent(): React.JSX.Element {
       if (activePageRef.current === 'settings' && page === settingsPage) return
 
       activePageRef.current = 'settings'
-      transitionSettingsPage(() => {
+      runPaperTransition('settings', () => {
         setSettingsPage(page)
         setActivePage('settings')
       })
@@ -108,11 +107,9 @@ function AppContent(): React.JSX.Element {
         })
         return
       }
-      selectConversationWithPaperTransition({
-        activeConversationId,
-        conversationId,
-        options,
-        selectConversation
+      // Rename flows and active-conversation re-selections skip visual transition.
+      runPaperTransition('conversation', () => selectConversation(conversationId, options), {
+        skip: activeConversationId === conversationId || options?.focusComposer === false
       })
     },
     [activeConversationId, activePage, leaveSettings, selectConversation]
@@ -178,7 +175,9 @@ function App(): React.JSX.Element {
   return (
     <InkProvider tier="lo" density="calm">
       <ProviderLibraryProvider>
-        <AppContent />
+        <TooltipProvider delayDuration={500} skipDelayDuration={300}>
+          <AppContent />
+        </TooltipProvider>
       </ProviderLibraryProvider>
     </InkProvider>
   )

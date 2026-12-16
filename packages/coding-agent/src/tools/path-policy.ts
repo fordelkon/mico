@@ -1,6 +1,7 @@
 import { lstat, readlink, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
-import { INSTRUCTION_FILES, PROJECT_SKILL_ROOTS } from '../workspace/project-paths'
+import { PROJECT_SKILL_ROOTS } from '../skills/roots'
+import { INSTRUCTION_FILES } from '../workspace/project-guidance'
 
 type ResolveWorkspacePathOptions = { allowMissing?: boolean }
 type WorkspacePath = {

@@ -2,9 +2,23 @@ import type { TurnFailure } from '../contracts'
 import { OutputTokenLimitError, StepLimitError, ToolLoopError } from '@mico/agent-core'
 import { ProviderError } from '@mico/ai-providers'
 import { ModelSelectionError } from './model-selection'
-import { ContextAdmissionError } from './auto-compaction'
 
 class SkillInvocationError extends Error {}
+
+class ContextAdmissionError extends Error {}
+
+/** An application policy limit, independent of any provider's actual context capacity. */
+class ContextBudgetExceeded extends ContextAdmissionError {
+  constructor(
+    readonly estimatedInputTokens: number,
+    readonly applicationInputBudgetTokens: number
+  ) {
+    super(
+      `The prepared request is estimated at ${estimatedInputTokens} input tokens, above the ${applicationInputBudgetTokens}-token application input budget. Automatic compaction could not reduce it enough. Shorten the request or start a new conversation with the relevant details. This budget is not the model's context window.`
+    )
+    this.name = 'ContextBudgetExceeded'
+  }
+}
 
 /** Session preparation errors are mapped here; provider retry policy belongs to execution. */
 function toTurnFailure(error: Error): TurnFailure {
@@ -38,4 +52,4 @@ function providerFailureMessage(error: Error): string {
   return "Couldn't generate a response. Please try again."
 }
 
-export { SkillInvocationError, toTurnFailure }
+export { ContextAdmissionError, ContextBudgetExceeded, SkillInvocationError, toTurnFailure }

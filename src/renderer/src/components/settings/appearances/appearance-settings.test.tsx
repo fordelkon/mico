@@ -3,14 +3,11 @@ import '@testing-library/jest-dom/vitest'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { DataFor } from '@shared/data/types'
-import type { AppearanceAPI } from '@shared/ipc/schemas/appearance'
+import type { ThemePreferences, ThemeState } from '@shared/data/schemas/theme'
+import type { AppearanceAPI } from '@shared/ipc/contracts'
 
 import { AppearanceProvider } from '../../appearance-provider'
 import { AppearanceSettings } from './appearance-settings'
-
-type ThemePreferences = DataFor<'themePreferences'>
-type ThemeState = DataFor<'themeState'>
 
 const initialTheme: ThemeState = {
   activeThemePreset: 'mico-default',

@@ -14,7 +14,6 @@ import {
   type RegisteredAgentTool,
   type ToolInput
 } from './contract'
-import { runPostToolUse, runPreToolUse, type ToolHooks } from './hooks'
 import { authorizeTool, ToolPermissionDeniedError, type ToolPermissionOptions } from './permissions'
 
 type BeforeToolCallContext = {
@@ -56,8 +55,12 @@ type AfterToolCallModification = {
 }
 
 type ToolInterceptors = {
-  beforeToolCall?: (context: BeforeToolCallContext) => Promise<BeforeToolCallDecision | void>
-  afterToolCall?: (context: AfterToolCallContext) => Promise<AfterToolCallModification | void>
+  beforeToolCall?: (
+    context: BeforeToolCallContext
+  ) => Promise<BeforeToolCallDecision | void> | BeforeToolCallDecision | void
+  afterToolCall?: (
+    context: AfterToolCallContext
+  ) => Promise<AfterToolCallModification | void> | AfterToolCallModification | void
 }
 
 type ToolPromptDescriptor = {
@@ -75,8 +78,44 @@ type MutableToolPromptDescriptor = {
 }
 
 type ToolRegistryOptions = ToolPermissionOptions & {
-  hooks?: ToolHooks
   interceptors?: ToolInterceptors
+  hookTimeoutMs?: number
+}
+
+const DEFAULT_HOOK_TIMEOUT_MS = 10_000
+const DEFAULT_BEFORE_HOOK_ASK_REASON = 'A beforeToolCall hook requires your approval.'
+
+function resolveHookTimeoutMs(timeoutMs?: number): number {
+  if (timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs > 0) return timeoutMs
+  return DEFAULT_HOOK_TIMEOUT_MS
+}
+
+/** Limits waits and supplies a deadline signal to cooperative tool interceptors. */
+async function runWithHookTimeout<T>(
+  signal: AbortSignal,
+  timeoutMs: number,
+  run: (signal: AbortSignal) => Promise<T> | T
+): Promise<T> {
+  signal.throwIfAborted()
+  const controller = new AbortController()
+  const abort = (): void => controller.abort(signal.reason)
+  signal.addEventListener('abort', abort, { once: true })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const interrupted = new Promise<never>((_resolve, reject) => {
+    controller.signal.addEventListener('abort', () => reject(controller.signal.reason), {
+      once: true
+    })
+    timer = setTimeout(() => controller.abort(new Error('Tool hook timed out.')), timeoutMs)
+  })
+  const task = Promise.resolve().then(() => run(controller.signal))
+  // Attach a no-op rejection observer so late rejections after a timeout never become unhandled.
+  void task.catch(() => {})
+  try {
+    return await Promise.race([task, interrupted])
+  } finally {
+    if (timer) clearTimeout(timer)
+    signal.removeEventListener('abort', abort)
+  }
 }
 
 // A UTF-16 slice may encode to up to four bytes per code unit. Keep each IPC
@@ -144,8 +183,8 @@ class ToolRegistry {
     const startedAt = Date.now()
     const startedPerf = performance.now()
     let snapshot: ToolCall = { ...call, input: freezeInput(call.input) }
-    const hooks = this.#options.hooks ?? {}
     const interceptors = this.#options.interceptors
+    const hookTimeoutMs = resolveHookTimeoutMs(this.#options.hookTimeoutMs)
     signal.throwIfAborted()
     const tool = this.#tools.get(call.toolName)
     let prepared: Awaited<ReturnType<RegisteredAgentTool['prepare']>> | undefined
@@ -198,22 +237,7 @@ class ToolRegistry {
         }
       }
 
-      let hookAskReason: string | undefined
       if (!result && prepared) {
-        try {
-          hookAskReason = await runPreToolUse(hooks, { ...snapshot, cwd: this.#cwd, signal })
-        } catch (error) {
-          if (signal.aborted) throw error
-          result = this.errorResult(
-            call,
-            error instanceof Error ? error.message : 'Tool blocked by hook.'
-          )
-          errorKind = 'blocked'
-        }
-      }
-
-      if (!result && prepared) {
-        const combinedAskReason = combineAskReasons(interceptorAskReason, hookAskReason)
         try {
           await authorizeTool(
             snapshot,
@@ -221,7 +245,7 @@ class ToolRegistry {
             signal,
             prepared.operation,
             this.#options,
-            combinedAskReason
+            interceptorAskReason
           )
           signal.throwIfAborted()
         } catch (error) {
@@ -263,19 +287,25 @@ class ToolRegistry {
     if (!result) throw new Error('Tool execution produced no result.')
 
     if (interceptors?.afterToolCall && !signal.aborted) {
-      const afterContext: AfterToolCallContext = {
-        toolCallId: snapshot.toolCallId,
-        toolName: snapshot.toolName,
-        input: snapshot.input,
-        output: result.output,
-        isError: result.isError,
-        cwd: this.#cwd,
-        signal
-      }
-      if (details !== undefined) afterContext.details = details
-      if (errorKind !== undefined) afterContext.errorKind = errorKind
+      const afterToolCall = interceptors.afterToolCall
+      const currentResult = result
+      const currentDetails = details
+      const currentErrorKind = errorKind
       try {
-        const modified = await interceptors.afterToolCall(afterContext)
+        const modified = await runWithHookTimeout(signal, hookTimeoutMs, (hookSignal) => {
+          const afterContext: AfterToolCallContext = {
+            toolCallId: snapshot.toolCallId,
+            toolName: snapshot.toolName,
+            input: snapshot.input,
+            output: currentResult.output,
+            isError: currentResult.isError,
+            cwd: this.#cwd,
+            signal: hookSignal
+          }
+          if (currentDetails !== undefined) afterContext.details = currentDetails
+          if (currentErrorKind !== undefined) afterContext.errorKind = currentErrorKind
+          return afterToolCall(afterContext)
+        })
         if (modified) {
           if (modified.output !== undefined) result = { ...result, output: modified.output }
           if (modified.details !== undefined) details = modified.details
@@ -286,7 +316,9 @@ class ToolRegistry {
           }
         }
       } catch {
-        console.warn(`An afterToolCall interceptor failed for ${snapshot.toolName}.`)
+        if (!signal.aborted) {
+          console.warn(`An afterToolCall interceptor failed for ${snapshot.toolName}.`)
+        }
       }
     }
 
@@ -308,13 +340,6 @@ class ToolRegistry {
     const execution: ToolExecution = { result, trace }
     // Durability failures escape without becoming fabricated tool observations.
     callbacks?.onExecutionSettled?.(execution)
-    await runPostToolUse(hooks, {
-      ...snapshot,
-      cwd: this.#cwd,
-      signal,
-      output: result.output,
-      isError: result.isError
-    })
     return execution
   }
 
@@ -411,14 +436,17 @@ class ToolRegistry {
   ): Promise<ResolvedBeforeToolCall> {
     const beforeToolCall = this.#options.interceptors?.beforeToolCall
     if (!beforeToolCall) return { kind: 'allow' }
+    const hookTimeoutMs = resolveHookTimeoutMs(this.#options.hookTimeoutMs)
     try {
-      const decision = await beforeToolCall({
-        toolCallId: snapshot.toolCallId,
-        toolName: snapshot.toolName,
-        input: snapshot.input,
-        cwd: this.#cwd,
-        signal
-      })
+      const decision = await runWithHookTimeout(signal, hookTimeoutMs, (hookSignal) =>
+        beforeToolCall({
+          toolCallId: snapshot.toolCallId,
+          toolName: snapshot.toolName,
+          input: snapshot.input,
+          cwd: this.#cwd,
+          signal: hookSignal
+        })
+      )
       signal.throwIfAborted()
       if (decision?.action === 'block') {
         return {
@@ -433,12 +461,15 @@ class ToolRegistry {
           : { kind: 'modify', input: frozenInput }
       }
       if (decision?.action === 'ask') {
-        return { kind: 'ask', reason: decision.reason ?? '' }
+        return {
+          kind: 'ask',
+          reason: decision.reason?.trim() || DEFAULT_BEFORE_HOOK_ASK_REASON
+        }
       }
       return { kind: 'allow' }
     } catch (error) {
       if (signal.aborted) throw error
-      // Fail closed: interceptor errors block execution rather than bypassing checks.
+      // Fail closed: interceptor errors and timeouts block execution rather than bypassing checks.
       return {
         kind: 'block',
         reason:
@@ -509,14 +540,6 @@ function classifyError(error: Error | undefined, fallback: ToolErrorKind): ToolE
   if (error instanceof ToolPermissionDeniedError) return error.errorKind
   if (error instanceof ToolExecutionFailureError) return error.errorKind
   return fallback
-}
-
-function combineAskReasons(
-  interceptorReason: string | undefined,
-  hookReason: string | undefined
-): string | undefined {
-  if (interceptorReason === undefined && hookReason === undefined) return undefined
-  return [interceptorReason?.trim(), hookReason?.trim()].filter(Boolean).join(' ')
 }
 
 export {

@@ -1,9 +1,11 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { IpcChannel } from '@shared/IpcChannel'
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { EventSender } from '../ipc/define-channel'
 import { PreferenceService } from './preference-service'
 
 type TestNativeTheme = {
@@ -21,15 +23,28 @@ const nativeTheme: TestNativeTheme = {
   themeSource: 'system'
 }
 
-async function initializeWithPreferences(preferences: PersistedPreferences): Promise<{
+async function initializeWithPreferences(
+  preferences?: PersistedPreferences,
+  {
+    rawContent,
+    windows = []
+  }: {
+    rawContent?: string
+    windows?: readonly { isDestroyed: () => boolean; webContents: EventSender }[]
+  } = {}
+): Promise<{
   cleanup: () => Promise<void>
   service: PreferenceService
 }> {
   const userDataPath = await mkdtemp(join(tmpdir(), 'mico-theme-preferences-'))
-  await writeFile(join(userDataPath, 'preferences.json'), JSON.stringify(preferences), 'utf8')
+  const content =
+    rawContent ?? (preferences !== undefined ? JSON.stringify(preferences) : undefined)
+  if (content !== undefined) {
+    await writeFile(join(userDataPath, 'preferences.json'), content, 'utf8')
+  }
   const service = new PreferenceService({
     getUserDataPath: () => userDataPath,
-    getWindows: () => [],
+    getWindows: () => windows,
     nativeTheme
   })
   await service.initialize()
@@ -59,6 +74,7 @@ describe('PreferenceService theme preferences', () => {
       ])
       await service.initialize()
       expect(service.getThemeState()).toMatchObject({
+        appearance: 'light',
         appearancePreference: 'light',
         codeThemeDark: 'github-dark',
         themePresetDark: 'tokyo-night'
@@ -102,6 +118,90 @@ describe('PreferenceService theme preferences', () => {
         codeThemeDark: 'auto',
         codeThemeLight: 'auto'
       })
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('user opens the app when dark preset preferences persist, then the preset canvas color ignores OS light mode', async () => {
+    nativeTheme.shouldUseDarkColors = false
+    const { cleanup, service } = await initializeWithPreferences({
+      appearancePreference: 'dark',
+      codeThemeDark: 'auto',
+      codeThemeLight: 'auto',
+      themePresetDark: 'rose-pine-moon',
+      themePresetLight: 'rose-pine-dawn'
+    })
+
+    try {
+      expect(service.getThemeState().appearance).toBe('dark')
+      expect(service.getWindowBackgroundColor()).toBe('#232136')
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('user opens the app when appearance follows system, then the active preset for OS mode determines the window background', async () => {
+    const { cleanup, service } = await initializeWithPreferences({
+      appearancePreference: 'system',
+      codeThemeDark: 'auto',
+      codeThemeLight: 'auto',
+      themePresetDark: 'nord',
+      themePresetLight: 'gruvbox-light'
+    })
+
+    try {
+      nativeTheme.shouldUseDarkColors = true
+      expect(service.getWindowBackgroundColor()).toBe('#2e3440')
+
+      nativeTheme.shouldUseDarkColors = false
+      expect(service.getWindowBackgroundColor()).toBe('#fbf1c7')
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('user opens the app when preferences are missing or corrupted, then system default window background applies', async () => {
+    const missing = await initializeWithPreferences()
+    try {
+      nativeTheme.shouldUseDarkColors = true
+      expect(missing.service.getWindowBackgroundColor()).toBe('#262624')
+      nativeTheme.shouldUseDarkColors = false
+      expect(missing.service.getWindowBackgroundColor()).toBe('#faf9f5')
+    } finally {
+      await missing.cleanup()
+    }
+
+    const corrupted = await initializeWithPreferences(undefined, { rawContent: '{invalid-json' })
+    try {
+      nativeTheme.shouldUseDarkColors = true
+      expect(corrupted.service.getWindowBackgroundColor()).toBe('#262624')
+    } finally {
+      await corrupted.cleanup()
+    }
+  })
+
+  it('user updates appearance when live and destroyed windows exist, then only live windows receive the theme event', async () => {
+    const liveSend = vi.fn<EventSender['send']>()
+    const destroyedSend = vi.fn<EventSender['send']>()
+    const { cleanup, service } = await initializeWithPreferences(undefined, {
+      windows: [
+        {
+          isDestroyed: () => false,
+          webContents: { isDestroyed: () => false, send: liveSend }
+        },
+        {
+          isDestroyed: () => true,
+          webContents: { isDestroyed: () => true, send: destroyedSend }
+        }
+      ]
+    })
+
+    try {
+      const updated = await service.setAppearancePreference('light')
+      expect(updated.appearance).toBe('light')
+      expect(liveSend).toHaveBeenCalledWith(IpcChannel.Appearance_ThemeChanged, updated)
+      expect(destroyedSend).not.toHaveBeenCalled()
     } finally {
       await cleanup()
     }

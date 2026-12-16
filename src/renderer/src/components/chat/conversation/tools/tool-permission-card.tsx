@@ -1,12 +1,34 @@
 import { type ToolPermissionData, ToolTraceInputSchema } from '@mico/coding-agent/contracts'
 import { Alert, Badge, Button, Paper } from '@mico/ui'
-import type { ChatAPI } from '@shared/ipc/schemas/chat'
+import type { ChatAPI } from '@shared/ipc/contracts'
 import { CircleAlertIcon, FolderIcon, PlugIcon, ShieldAlertIcon, TerminalIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { editPreview } from './edit-preview'
 import { DiffPreview } from './edit-tool-trace'
 import { getToolCodeLanguage } from './tool-code-preview'
+
+function ToolPermissionStatus({
+  permission
+}: {
+  permission: ToolPermissionData
+}): React.JSX.Element {
+  return (
+    <div
+      aria-label={`Approval for ${permission.toolName}`}
+      className="agent-activity__result"
+      role="group"
+    >
+      <p className="text-xs" role="status">
+        {permission.state === 'pending' || permission.state === 'cancelled'
+          ? 'Approval cancelled. The operation was not executed.'
+          : permission.state === 'denied'
+            ? 'Permission denied. The operation was not executed.'
+            : 'Approved for this call.'}
+      </p>
+    </div>
+  )
+}
 
 const ToolPermissionCard = React.memo(function ToolPermissionCard({
   permission,
@@ -47,21 +69,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
   const editLanguage = getToolCodeLanguage(input?.path)
 
   if (!pending) {
-    return (
-      <div
-        aria-label={`Approval for ${permission.toolName}`}
-        className="agent-activity__result"
-        role="group"
-      >
-        <p className="text-xs" role="status">
-          {permission.state === 'pending' || permission.state === 'cancelled'
-            ? 'Approval cancelled. The operation was not executed.'
-            : permission.state === 'denied'
-              ? 'Permission denied. The operation was not executed.'
-              : 'Approved for this call.'}
-        </p>
-      </div>
-    )
+    return <ToolPermissionStatus permission={permission} />
   }
 
   const pendingHeading = permission.mcp
@@ -209,4 +217,4 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
   )
 })
 
-export { ToolPermissionCard }
+export { ToolPermissionCard, ToolPermissionStatus }

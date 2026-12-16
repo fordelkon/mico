@@ -165,11 +165,17 @@ describe('tool permissions', () => {
 
   it('user receives an empty hook confirmation reason when accepting edits, then approval is still required', async () => {
     const cwd = await createTemporaryWorkspace('mico-permissions-')
+    const reasons: string[] = []
     const { result } = await createWorkspaceTools(cwd, {
       permissionMode: 'acceptEdits',
-      hooks: { preToolUse: [async () => ({ behavior: 'ask', reason: '' })] }
+      requestApproval: async (request) => {
+        reasons.push(request.reason)
+        return false
+      },
+      interceptors: { beforeToolCall: async () => ({ action: 'ask', reason: '' }) }
     }).execute(writeCall, new AbortController().signal)
     expect(result.isError).toBe(true)
+    expect(reasons).toEqual(['A beforeToolCall hook requires your approval.'])
     await expect(access(join(cwd, 'created.txt'))).rejects.toThrow('ENOENT')
   })
 
@@ -230,10 +236,11 @@ describe('tool permissions', () => {
     const cwd = await createTemporaryWorkspace('mico-permissions-')
     const { result } = await createWorkspaceTools(cwd, {
       permissionMode: 'acceptEdits',
-      hooks: {
-        preToolUse: [
-          async () => ({ behavior: 'deny', reason: 'Project policy blocks this change.' })
-        ]
+      interceptors: {
+        beforeToolCall: async () => ({
+          action: 'block',
+          reason: 'Project policy blocks this change.'
+        })
       }
     }).execute(writeCall, new AbortController().signal)
     expect(result.output).toContain('Project policy blocks this change.')
@@ -244,7 +251,9 @@ describe('tool permissions', () => {
     const cwd = await createTemporaryWorkspace('mico-permissions-')
     const { result } = await createWorkspaceTools(cwd, {
       permissionMode: 'acceptEdits',
-      hooks: { preToolUse: [async () => ({ behavior: 'ask', reason: 'Review this change.' })] },
+      interceptors: {
+        beforeToolCall: async () => ({ action: 'ask', reason: 'Review this change.' })
+      },
       requestApproval: async () => false
     }).execute(writeCall, new AbortController().signal)
     expect(result.isError).toBe(true)
@@ -276,20 +285,20 @@ describe('tool permissions', () => {
     const cwd = await createTemporaryWorkspace('mico-permissions-')
     vi.useFakeTimers()
     const started = Promise.withResolvers<void>()
-    const result = createWorkspaceTools(cwd, {
+    const execution = createWorkspaceTools(cwd, {
       permissionMode: 'acceptEdits',
-      hooks: {
-        preToolUse: [
-          async () => {
-            started.resolve()
-            return new Promise(() => {})
-          }
-        ]
+      interceptors: {
+        beforeToolCall: async () => {
+          started.resolve()
+          return new Promise(() => {})
+        }
       }
     }).execute(writeCall, new AbortController().signal)
     await started.promise
     await vi.advanceTimersByTimeAsync(10_000)
-    expect((await result).result.output).toContain('hook timed out')
+    const settled = await execution
+    expect(settled.result.output).toContain('hook timed out')
+    expect(settled.trace.errorKind).toBe('blocked')
     await expect(access(join(cwd, 'created.txt'))).rejects.toThrow('ENOENT')
   })
 
@@ -299,16 +308,46 @@ describe('tool permissions', () => {
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { result } = await createWorkspaceTools(cwd, {
       permissionMode: 'acceptEdits',
-      hooks: {
-        postToolUse: [
-          async () => {
-            throw new Error('Observer unavailable')
-          }
-        ]
+      interceptors: {
+        afterToolCall: async () => {
+          throw new Error('Observer unavailable')
+        }
       }
     }).execute(writeCall, new AbortController().signal)
     expect(result.isError).toBe(false)
     expect(await readFile(join(cwd, 'created.txt'), 'utf8')).toBe('approved content')
-    expect(warning).toHaveBeenCalledWith(expect.stringContaining('postToolUse'))
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining('afterToolCall'))
+  })
+
+  it('user waits on a stalled afterToolCall hook when a write finishes, then the timeout preserves the settled result', async () => {
+    const cwd = await createTemporaryWorkspace('mico-permissions-')
+    vi.useFakeTimers()
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const started = Promise.withResolvers<void>()
+    const settledOutputs: string[] = []
+
+    const pending = createWorkspaceTools(cwd, {
+      permissionMode: 'acceptEdits',
+      hookTimeoutMs: 500,
+      interceptors: {
+        afterToolCall: async () => {
+          started.resolve()
+          return new Promise(() => {})
+        }
+      }
+    }).execute(writeCall, new AbortController().signal, undefined, {
+      onExecutionSettled: (execution) => {
+        settledOutputs.push(execution.result.output)
+      }
+    })
+
+    await started.promise
+    await vi.advanceTimersByTimeAsync(500)
+    const execution = await pending
+
+    expect(execution.result.isError).toBe(false)
+    expect(settledOutputs).toHaveLength(1)
+    expect(await readFile(join(cwd, 'created.txt'), 'utf8')).toBe('approved content')
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining('afterToolCall'))
   })
 })

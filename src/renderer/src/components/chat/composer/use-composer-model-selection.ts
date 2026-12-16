@@ -3,7 +3,7 @@ import * as React from 'react'
 import {
   useProviderLibraryActions,
   useProviderLibraryState
-} from '@renderer/components/settings/providers/provider-library'
+} from '@renderer/components/providers/provider-library'
 
 import { getEligibleModels } from './chat-model-selector'
 

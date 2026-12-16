@@ -1,19 +1,24 @@
+import { IpcChannel } from '@shared/IpcChannel'
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
 
-import { IpcChannel } from '@shared/IpcChannel'
-import { registerChannel } from './define-channel'
+import { type InvokeHandlers, registerInvokeChannels } from './define-channel'
 
 declare const registrar: Pick<IpcMain, 'handle'>
 declare const windowOf: (event: IpcMainInvokeEvent) => BrowserWindow
+declare const validHandlers: InvokeHandlers
 
-registerChannel(registrar, windowOf, {
-  channel: IpcChannel.WindowControls_IsFocused,
+registerInvokeChannels(registrar, windowOf, {
+  ...validHandlers,
   // @ts-expect-error This task must return a boolean, even when another task returns text.
-  handle: () => 'focused'
+  [IpcChannel.WindowControls_IsFocused]: () => 'focused'
 })
 
-registerChannel(registrar, windowOf, {
-  channel: IpcChannel.Sessions_Rename,
+registerInvokeChannels(registrar, windowOf, {
+  ...validHandlers,
   // @ts-expect-error The channel selects the request contract, not the handler parameter.
-  handle: (input: { projectId: string; name: string }) => input
+  [IpcChannel.Sessions_Rename]: (input: { projectId: string; name: string }) => input
 })
+
+const { [IpcChannel.WindowControls_IsFocused]: _omitted, ...incompleteHandlers } = validHandlers
+// @ts-expect-error Every invoke channel in the shared manifest must have a handler.
+registerInvokeChannels(registrar, windowOf, incompleteHandlers)

@@ -1,9 +1,9 @@
 import '@testing-library/jest-dom/vitest'
 
 import type { ChatDocumentPart, PermissionMode } from '@mico/coding-agent/contracts'
-import { ProviderLibraryProvider } from '@renderer/components/settings/providers/provider-library'
+import { ProviderLibraryProvider } from '@renderer/components/providers/provider-library'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-import type { ChatAPI } from '@shared/ipc/schemas/chat'
+import type { ChatAPI } from '@shared/ipc/contracts'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import * as React from 'react'

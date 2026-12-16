@@ -6,6 +6,7 @@ import type {
   TurnSteerRequest,
   TurnStreamEvent
 } from '../contracts'
+import { createLazyExtensionRunner } from '../extensions/runner'
 import type { SessionStore } from './session-store'
 import { SessionModelProfile, type SessionModels } from './model-profile'
 import { TurnExecutor, type TurnExecutorOptions } from './turn'
@@ -14,7 +15,7 @@ import type { SessionTitleUpdate } from './title-generator'
 import { DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS } from './auto-compaction'
 
 interface CodingAgentOptions
-  extends Omit<TurnExecutorOptions, 'runtime' | 'profiles' | 'compactor'> {
+  extends Omit<TurnExecutorOptions, 'runtime' | 'profiles' | 'compactor' | 'getExtensionRunner'> {
   runtime: SessionStore
   models: SessionModels
   maxSummaryChars?: number
@@ -33,14 +34,28 @@ class CodingAgent {
     applicationInputBudgetTokens = DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS,
     ...options
   }: CodingAgentOptions) {
+    const extensionOptions =
+      options.onExtensionError !== undefined || options.extensionHookTimeoutMs !== undefined
+        ? {
+            onError: options.onExtensionError,
+            hookTimeoutMs: options.extensionHookTimeoutMs
+          }
+        : undefined
+    const getExtensionRunner = createLazyExtensionRunner(options.extensions, extensionOptions)
     this.profiles = new SessionModelProfile({ models, runtime })
-    this.compactor = new SessionCompactor({ runtime, modelProfile: this.profiles, maxSummaryChars })
+    this.compactor = new SessionCompactor({
+      runtime,
+      modelProfile: this.profiles,
+      maxSummaryChars,
+      getExtensionRunner
+    })
     this.executor = new TurnExecutor({
       ...options,
       runtime,
       profiles: this.profiles,
       compactor: this.compactor,
-      applicationInputBudgetTokens
+      applicationInputBudgetTokens,
+      getExtensionRunner
     })
   }
 
@@ -72,13 +87,13 @@ class CodingAgent {
   }
 
   async compact(sessionId: string): Promise<SessionCompactionOutcome> {
-    this.assertNoAdmission(sessionId)
+    if (this.isSessionActive(sessionId))
+      throw new Error('Session has an active request. Wait for it to settle before continuing.')
     return this.compactor.compact(sessionId)
   }
 
-  protected assertNoAdmission(sessionId: string): void {
-    if (this.executor.isSessionExecuting(sessionId))
-      throw new Error('Session has an active request. Wait for it to settle before continuing.')
+  isSessionActive(sessionId: string): boolean {
+    return this.executor.isSessionExecuting(sessionId)
   }
 
   cancelCompaction(sessionId: string): Promise<void> {

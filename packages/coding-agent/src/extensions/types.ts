@@ -1,14 +1,8 @@
 import type { ToolErrorKind } from '@mico/agent-core'
 import type { ChatProviderMessage, JsonObject, JsonValue } from '@mico/ai-providers'
 
+import type { PromptSection } from '../prompt/system-prompt'
 import type { RegisteredAgentTool } from '../tools/contract'
-
-type PromptSection = {
-  id: string
-  heading?: string
-  content: string
-  priority?: number
-}
 
 type ToolCallHookEvent = {
   toolCallId: string

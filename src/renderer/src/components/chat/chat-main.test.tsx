@@ -6,7 +6,7 @@ import type {
   ToolPermissionData,
   TurnStreamEvent
 } from '@mico/coding-agent/contracts'
-import { ProviderLibraryProvider } from '@renderer/components/settings/providers/provider-library'
+import { ProviderLibraryProvider } from '@renderer/components/providers/provider-library'
 import {
   type ChatActiveSessionSlice,
   type ChatCompactionsStore,
@@ -15,8 +15,7 @@ import {
 } from '@renderer/hooks/chat'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-import type { ChatAPI } from '@shared/ipc/schemas/chat'
-import type { SessionsAPI } from '@shared/ipc/schemas/sessions'
+import type { ChatAPI, SessionsAPI } from '@shared/ipc/contracts'
 import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'

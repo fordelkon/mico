@@ -2,7 +2,7 @@ import { readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import type { SkillCatalog, SkillDocument, SkillSource } from '../contracts'
-import { PROJECT_SKILL_ROOTS } from '../workspace/project-paths'
+import { PROJECT_SKILL_ROOTS } from './roots'
 import { parseSkillDocument } from './document'
 import {
   assertContained,

@@ -182,11 +182,9 @@ describe('Delegated research', () => {
         )
       }),
       requestApproval: approve,
-      hooks: {
-        preToolUse: [
-          async ({ toolName }) =>
-            toolName === 'Read' ? { behavior: 'ask', reason: 'Review this read.' } : undefined
-        ]
+      interceptors: {
+        beforeToolCall: async ({ toolName }) =>
+          toolName === 'Read' ? { action: 'ask', reason: 'Review this read.' } : undefined
       }
     })
     const result = await registry.execute(delegate(['Inspect notes']), new AbortController().signal)

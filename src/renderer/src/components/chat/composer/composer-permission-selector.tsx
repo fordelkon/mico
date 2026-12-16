@@ -13,7 +13,10 @@ import {
 import { ShieldCheckIcon, ShieldIcon } from 'lucide-react'
 import * as React from 'react'
 
-import { EnsureComposerTooltipProvider } from './composer-tooltip-context'
+import {
+  EnsureComposerTooltipProvider,
+  useMenuTooltipSuppression
+} from './composer-tooltip-context'
 
 type ComposerPermissionSelectorProps = {
   disabled: boolean
@@ -26,20 +29,19 @@ function ComposerPermissionSelector({
   mode,
   onChange
 }: ComposerPermissionSelectorProps): React.JSX.Element {
-  const [open, setOpen] = React.useState(false)
-  const [tooltipOpen, setTooltipOpen] = React.useState(false)
+  const {
+    menuOpen: open,
+    onMenuOpenChange: handleOpenChange,
+    tooltipOpen,
+    onTooltipOpenChange
+  } = useMenuTooltipSuppression()
   const isAcceptEdits = mode === 'acceptEdits'
   const modeLabel = isAcceptEdits ? 'Accept edits' : 'Manual'
-
-  const handleOpenChange = React.useCallback((next: boolean): void => {
-    setOpen(next)
-    if (next) setTooltipOpen(false)
-  }, [])
 
   return (
     <EnsureComposerTooltipProvider>
       <DropdownMenu open={open} onOpenChange={handleOpenChange}>
-        <Tooltip open={tooltipOpen && !open} onOpenChange={(next) => setTooltipOpen(!open && next)}>
+        <Tooltip open={tooltipOpen} onOpenChange={onTooltipOpenChange}>
           <DropdownMenuTrigger asChild>
             <TooltipTrigger asChild>
               <Button

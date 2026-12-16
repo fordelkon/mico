@@ -1,11 +1,11 @@
 import type { ModelReasoningCapabilities, TurnStreamEvent } from '@mico/coding-agent/contracts'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-import type { ChatAPI } from '@shared/ipc/schemas/chat'
-import type { SessionsAPI } from '@shared/ipc/schemas/sessions'
-import type { WorkspacesAPI } from '@shared/ipc/schemas/workspaces'
+import type { ChatAPI, SessionsAPI, WorkspacesAPI } from '@shared/ipc/contracts'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useChatWorkspaceState, useConversationTranscript } from '.'
+
+type FakeSessionsAPI = { -readonly [K in keyof SessionsAPI]: SessionsAPI[K] }
 
 class FakeChatAPI implements ChatAPI {
   readonly steerTurn = vi.fn<ChatAPI['steerTurn']>()
@@ -37,7 +37,7 @@ class FakeChatAPI implements ChatAPI {
     isDefault: false
   }))
   workspaceProjects: WorkspaceProject[] = []
-  readonly sessions: SessionsAPI = {
+  readonly sessions: FakeSessionsAPI = {
     diagnostics: vi.fn<SessionsAPI['diagnostics']>(),
     followUps: vi.fn<SessionsAPI['followUps']>(),
     compact: (sessionId) => this.compact(sessionId),

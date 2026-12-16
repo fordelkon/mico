@@ -1,5 +1,9 @@
 import * as z from 'zod'
 
+const MAX_MCP_SERVERS = 16
+const MAX_MCP_ALLOWED_TOOLS = 32
+const MAX_MCP_CATALOG_TOOLS = 64
+
 const McpServerIdSchema = z.uuid()
 const toolName = z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/)
 const McpToolSummarySchema = z.object({ name: toolName, description: z.string().max(2048) })
@@ -8,7 +12,7 @@ const McpDiscoverySchema = z.object({
   excluded: z.number().int().nonnegative().optional(),
   name: z.string().trim().min(1).max(128),
   version: z.string().trim().min(1).max(128),
-  tools: z.array(McpToolSummarySchema).max(64)
+  tools: z.array(McpToolSummarySchema).max(MAX_MCP_CATALOG_TOOLS)
 })
 
 function isEndpoint(value: string): boolean {
@@ -40,7 +44,7 @@ const fields = {
   enabled: z.boolean(),
   allowedTools: z
     .array(toolName)
-    .max(32)
+    .max(MAX_MCP_ALLOWED_TOOLS)
     .refine((names) => new Set(names).size === names.length)
 }
 const http = z.object({
@@ -89,13 +93,16 @@ const McpServersSchema = z
   .array(
     z.discriminatedUnion('transport', [http.extend({ discovery }), stdio.extend({ discovery })])
   )
-  .max(16)
+  .max(MAX_MCP_SERVERS)
 
 type McpServer = z.output<typeof McpServerSchema>
 type McpDiscovery = z.output<typeof McpDiscoverySchema>
 type McpSavedServer = z.output<typeof McpServersSchema>[number]
 
 export {
+  MAX_MCP_ALLOWED_TOOLS,
+  MAX_MCP_CATALOG_TOOLS,
+  MAX_MCP_SERVERS,
   McpServerIdSchema,
   McpToolSummarySchema,
   McpServerSchema,

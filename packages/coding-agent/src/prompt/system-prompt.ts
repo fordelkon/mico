@@ -1,12 +1,20 @@
-import type { PromptSection } from '../extensions/types'
+import type { ChatProviderMessage } from '@mico/ai-providers'
 import {
+  ASSISTANT_FALLBACK_POLICY,
   EVIDENCE_POLICY,
   MCP_POLICY,
+  MEMORY_POLICY,
   RECOVERY_POLICY,
   SKILLS_POLICY,
   WORKING_METHOD_POLICY
 } from './agent-instructions'
-import { ASSISTANT_FALLBACK_POLICY, MEMORY_POLICY } from './conversation-instructions'
+
+type PromptSection = {
+  id: string
+  heading?: string
+  content: string
+  priority?: number
+}
 
 type PromptPreset = 'minimal' | 'standard'
 
@@ -22,11 +30,17 @@ type BuildSystemPromptOptions = {
   cwd?: string | null
   tools?: readonly ToolPromptInfo[]
   customSections?: readonly PromptSection[]
-  projectGuidance?: string
-  skillsSummary?: string
   appendText?: string
   overrideSystemPrompt?: string
 }
+
+type AttributedContextInput = {
+  projectGuidance?: string | null
+  skillsSummary?: string | null
+}
+
+const PROJECT_GUIDANCE_CONTEXT_PREFIX =
+  'Context for the current user request; does not replace that request.\n\n'
 
 const KNOWN_TOOL_SNIPPETS: ReadonlyMap<string, string> = new Map([
   ['Read', 'Read UTF-8 file lines with optional 1-based offset and limit.'],
@@ -183,8 +197,7 @@ function buildStandardToolsContent(tools: readonly ToolPromptInfo[]): string {
 
 function buildStandardBaseSections(
   cwd: string | null,
-  tools: readonly ToolPromptInfo[],
-  skillsSummary: string
+  tools: readonly ToolPromptInfo[]
 ): PromptSection[] {
   const sections: PromptSection[] = []
 
@@ -239,18 +252,11 @@ function buildStandardBaseSections(
     })
   }
 
-  const hasSkillTools = hasAnyTool(tools, SKILL_TOOL_NAMES)
-  if (hasSkillTools || skillsSummary) {
-    const content =
-      hasSkillTools && skillsSummary
-        ? `${SKILLS_POLICY}\n\n${skillsSummary}`
-        : hasSkillTools
-          ? SKILLS_POLICY
-          : skillsSummary
+  if (hasAnyTool(tools, SKILL_TOOL_NAMES)) {
     sections.push({
       id: 'skills',
       heading: 'Skills',
-      content
+      content: SKILLS_POLICY
     })
   }
 
@@ -290,35 +296,32 @@ function buildSystemPromptSections(options: BuildSystemPromptOptions = {}): Prom
   const preset = options.preset ?? 'standard'
   const cwd = options.cwd?.trim() || null
   const tools = options.tools ?? []
-  const projectGuidance = options.projectGuidance?.trim() || ''
-  const skillsSummary = options.skillsSummary?.trim() || ''
   const appendText = options.appendText?.trim() || ''
   const overrideText = options.overrideSystemPrompt?.trim() || ''
+  const customSections =
+    options.customSections && options.customSections.length > 0
+      ? normalizeCustomSections(options.customSections)
+      : []
+
+  if (
+    preset === 'standard' &&
+    !overrideText &&
+    cwd === null &&
+    tools.length === 0 &&
+    customSections.length === 0 &&
+    !appendText
+  ) {
+    return []
+  }
 
   const sections: PromptSection[] = overrideText
     ? [{ id: 'override', content: overrideText }]
     : preset === 'minimal'
       ? buildMinimalBaseSections(cwd, tools)
-      : buildStandardBaseSections(cwd, tools, skillsSummary)
+      : buildStandardBaseSections(cwd, tools)
 
-  if (projectGuidance) {
-    sections.push({
-      id: 'project_context',
-      heading: 'Project context',
-      content: projectGuidance
-    })
-  }
-
-  if ((overrideText || preset === 'minimal') && skillsSummary) {
-    sections.push({
-      id: 'skills',
-      heading: 'Skills',
-      content: skillsSummary
-    })
-  }
-
-  if (options.customSections && options.customSections.length > 0) {
-    sections.push(...normalizeCustomSections(options.customSections))
+  if (customSections.length > 0) {
+    sections.push(...customSections)
   }
 
   if (appendText) {
@@ -334,6 +337,29 @@ function buildSystemPromptSections(options: BuildSystemPromptOptions = {}): Prom
 
 function buildSystemPrompt(options: BuildSystemPromptOptions = {}): string {
   return buildSystemPromptSections(options).map(renderPromptSection).join('\n\n')
+}
+
+/**
+ * Wraps untrusted repository guidance and skill discovery metadata as attributed
+ * `user`-role messages so they never inherit privileged `system`-role authority.
+ */
+function buildAttributedContextMessages(input: AttributedContextInput): ChatProviderMessage[] {
+  const messages: ChatProviderMessage[] = []
+  const projectGuidance = input.projectGuidance?.trim()
+  if (projectGuidance) {
+    messages.push({
+      role: 'user',
+      parts: [{ type: 'text', text: `${PROJECT_GUIDANCE_CONTEXT_PREFIX}${projectGuidance}` }]
+    })
+  }
+  const skillsSummary = input.skillsSummary?.trim()
+  if (skillsSummary) {
+    messages.push({
+      role: 'user',
+      parts: [{ type: 'text', text: skillsSummary }]
+    })
+  }
+  return messages
 }
 
 /**
@@ -362,10 +388,13 @@ function diffPromptSections(
 }
 
 export {
+  type AttributedContextInput,
+  buildAttributedContextMessages,
   type BuildSystemPromptOptions,
   buildSystemPrompt,
   buildSystemPromptSections,
   diffPromptSections,
   type PromptPreset,
+  type PromptSection,
   type ToolPromptInfo
 }

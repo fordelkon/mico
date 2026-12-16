@@ -1,11 +1,7 @@
 import * as React from 'react'
 
-import type { DataFor } from '@shared/data/types'
-
-type Appearance = DataFor<'appearance'>
-type AppearancePreference = DataFor<'appearancePreference'>
-type ThemePreferences = DataFor<'themePreferences'>
-type ThemeState = DataFor<'themeState'>
+import type { Appearance, AppearancePreference } from '@shared/data/schemas/preference'
+import type { ThemePreferences, ThemeState } from '@shared/data/schemas/theme'
 
 type AppearanceContextValue = {
   appearance: Appearance

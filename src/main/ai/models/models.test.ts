@@ -1,3 +1,4 @@
+import { access, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -6,14 +7,20 @@ import type {
   ChatProviderConfiguration,
   ModelReasoningCapabilities
 } from '@mico/ai-providers'
+import { ModelSelectionError } from '@mico/coding-agent'
+import type { ProviderLibrary } from '@shared/data/schemas/provider'
 import Database from 'better-sqlite3'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import { ProviderDatabase } from '@main/data/provider-database'
 import { Models } from './models'
-import { ModelSelectionError } from '@mico/coding-agent'
 
 type CreatedProvider = Pick<ChatProvider, 'getModelCapabilities' | 'stream'>
+
+const openModels: Models[] = []
+afterEach(() => {
+  for (const instance of openModels.splice(0)) instance.close()
+})
 
 function createFakeProvider(
   capabilities: ModelReasoningCapabilities | null = null
@@ -24,30 +31,58 @@ function createFakeProvider(
   }
 }
 
-async function createModels(
-  createChatProvider: (configuration: ChatProviderConfiguration) => CreatedProvider = () =>
-    createFakeProvider()
-): Promise<Models> {
+type CreateModelsOptions = {
+  createChatProvider?: (configuration: ChatProviderConfiguration) => CreatedProvider
+  database?: ProviderDatabase
+  userDataPath?: string
+}
+
+async function createModels(options: CreateModelsOptions = {}): Promise<Models> {
   let nextEntryId = 0
-  const models = new Models({
-    createChatProvider,
-    createId: () => `entry-${++nextEntryId}`,
-    database: new ProviderDatabase({
-      getUserDataPath: () => join(tmpdir(), 'mico-models'),
+  const database =
+    options.database ??
+    new ProviderDatabase({
+      getUserDataPath: () => options.userDataPath ?? join(tmpdir(), 'mico-models'),
       openDatabase: () => new Database(':memory:')
-    }),
-    discoverModels: async () => []
+    })
+  const models = new Models({
+    createChatProvider: options.createChatProvider ?? (() => createFakeProvider()),
+    createId: () => `entry-${++nextEntryId}`,
+    database,
+    discoverModels: async () => [{ modelId: 'gpt-5.6', displayName: 'GPT-5.6' }]
   })
   await models.initialize()
+  openModels.push(models)
   return models
+}
+
+async function createPersistentModels(userDataPath: string): Promise<Models> {
+  const database = new ProviderDatabase({
+    getUserDataPath: () => userDataPath,
+    openDatabase: (path) => new Database(path)
+  })
+  return createModels({ database, userDataPath })
+}
+
+async function enableOllama(models: Models, enabled = true): Promise<void> {
+  await models.saveLibrary({
+    ...models.getLibrary(),
+    configurations: [{ provider: 'ollama', baseUrl: 'http://localhost:11434', enabled }]
+  })
+}
+
+async function setModelEnabled(models: Models, modelId: string, enabled: boolean): Promise<void> {
+  await models.saveLibrary({
+    ...models.getLibrary(),
+    models: models
+      .getLibrary()
+      .models.map((model) => (model.id === modelId ? { ...model, enabled } : model))
+  })
 }
 
 /** Enables the provider, adds and enables the model, and selects it globally. */
 async function selectOllamaModel(models: Models, modelId: string) {
-  await models.saveLibrary({
-    ...models.getLibrary(),
-    configurations: [{ provider: 'ollama', baseUrl: 'http://localhost:11434', enabled: true }]
-  })
+  await enableOllama(models, true)
   const entry = await models.addModel({ provider: 'ollama', modelId, displayName: modelId })
   await models.saveLibrary({
     ...models.getLibrary(),
@@ -60,10 +95,12 @@ async function selectOllamaModel(models: Models, modelId: string) {
 describe('Models', () => {
   it('user sends a first turn when no profile is stored, then the globally selected model answers', async () => {
     const providersByModelId = new Map<string, CreatedProvider>()
-    const models = await createModels((configuration) => {
-      const provider = createFakeProvider()
-      providersByModelId.set(configuration.modelId, provider)
-      return provider
+    const models = await createModels({
+      createChatProvider: (configuration) => {
+        const provider = createFakeProvider()
+        providersByModelId.set(configuration.modelId, provider)
+        return provider
+      }
     })
     const entry = await selectOllamaModel(models, 'qwen3:8b')
 
@@ -183,6 +220,40 @@ describe('Models', () => {
     })
   })
 
+  it('user rotates the API key when resolving the same model, then a fresh provider is built and reverting reuses cache', async () => {
+    const models = await createModels()
+    const base = {
+      provider: 'openai-compatible' as const,
+      baseUrl: 'https://example.test/v1',
+      enabled: true
+    }
+    await models.saveLibrary({
+      ...models.getLibrary(),
+      configurations: [{ ...base, apiKey: 'key-v1' }]
+    })
+    const entry = await models.addModel({ provider: 'openai-compatible', modelId: 'gpt-5.6' })
+    await models.saveLibrary({
+      ...models.getLibrary(),
+      models: models.getLibrary().models.map((model) => ({ ...model, enabled: true })),
+      selectedModelId: entry.id
+    })
+
+    const first = models.resolveForSession(null)
+    await models.saveLibrary({
+      ...models.getLibrary(),
+      configurations: [{ ...base, apiKey: 'key-v2' }]
+    })
+    const rotated = models.resolveForSession(null)
+    await models.saveLibrary({
+      ...models.getLibrary(),
+      configurations: [{ ...base, apiKey: 'key-v1' }]
+    })
+    const reverted = models.resolveForSession(null)
+
+    expect(rotated.provider).not.toBe(first.provider)
+    expect(reverted.provider).toBe(first.provider)
+  })
+
   it('user sends again when connection settings match, then the cached provider survives unrelated library edits', async () => {
     const models = await createModels()
     await selectOllamaModel(models, 'qwen3:8b')
@@ -209,14 +280,66 @@ describe('Models', () => {
     expect(restored.provider).toBe(first.provider)
   })
 
+  it('user switches across more than thirty-two models when resolving, then the least recently used provider is evicted', async () => {
+    let createdCount = 0
+    const models = await createModels({
+      createChatProvider: () => {
+        createdCount += 1
+        return createFakeProvider()
+      }
+    })
+    const modelList = Array.from({ length: 33 }, (_, index) => ({
+      id: `model-${index + 1}`,
+      provider: 'ollama',
+      modelId: `qwen3:${index + 1}`,
+      displayName: `Qwen ${index + 1}`,
+      enabled: true
+    }))
+    await models.saveLibrary({
+      configurations: [{ provider: 'ollama', baseUrl: 'http://localhost:11434', enabled: true }],
+      customProviders: [],
+      enabledProviderIds: ['ollama'],
+      models: modelList,
+      selectedModelId: 'model-1',
+      selectedProviderId: 'ollama'
+    })
+
+    const resolveId = (id: string) =>
+      models.resolveForSession({
+        modelEntryId: id,
+        providerId: 'ollama',
+        modelId: id,
+        thinkingEffort: 'default',
+        configurationDigest: 'unused'
+      }).provider
+
+    const initialProviders = modelList.slice(0, 32).map((model) => resolveId(model.id))
+    expect(createdCount).toBe(32)
+
+    // Promote model-1 so model-2 becomes the least recently used entry.
+    expect(resolveId('model-1')).toBe(initialProviders[0])
+    expect(createdCount).toBe(32)
+
+    // Adding the 33rd distinct configuration evicts model-2, keeping model-1 cached.
+    resolveId('model-33')
+    expect(createdCount).toBe(33)
+    expect(resolveId('model-1')).toBe(initialProviders[0])
+    expect(createdCount).toBe(33)
+
+    const recreatedSecond = resolveId('model-2')
+    expect(recreatedSecond).not.toBe(initialProviders[1])
+    expect(createdCount).toBe(34)
+  })
+
   it('user checks thinking capabilities when no session model is supplied, then the globally selected model answers', async () => {
     const capabilities: ModelReasoningCapabilities = {
       selectableEfforts: ['medium', 'high'],
       defaultEffort: 'medium'
     }
-    const models = await createModels((configuration) =>
-      createFakeProvider(configuration.modelId === 'qwen3:8b' ? capabilities : null)
-    )
+    const models = await createModels({
+      createChatProvider: (configuration) =>
+        createFakeProvider(configuration.modelId === 'qwen3:8b' ? capabilities : null)
+    })
     const selectedEntry = await selectOllamaModel(models, 'qwen3:8b')
     const otherEntry = await selectOllamaModel(models, 'other-model')
     await models.saveLibrary({ ...models.getLibrary(), selectedModelId: selectedEntry.id })
@@ -225,5 +348,346 @@ describe('Models', () => {
     expect(await models.getCapabilities(null)).toEqual(capabilities)
     expect(await models.getCapabilities(otherEntry.id)).toBeNull()
     expect(await models.getCapabilities('missing-entry')).toBeNull()
+  })
+
+  it('user gets a provider when a model entry changes or is removed, then resolution updates and clears', async () => {
+    const firstProvider = createFakeProvider({
+      selectableEfforts: ['medium'],
+      defaultEffort: 'medium'
+    })
+    const secondProvider = createFakeProvider({
+      selectableEfforts: ['high'],
+      defaultEffort: 'high'
+    })
+    const models = await createModels({
+      createChatProvider: ({ modelId }) => (modelId === 'qwen3:8b' ? firstProvider : secondProvider)
+    })
+    const entry = await selectOllamaModel(models, 'qwen3:8b')
+
+    expect(models.resolveForSession(null).provider).toBe(firstProvider)
+
+    await models.saveLibrary({
+      ...models.getLibrary(),
+      models: models.getLibrary().models.map((item) => ({ ...item, modelId: 'llama3.2' }))
+    })
+    expect(models.resolveForSession(null).provider).toBe(secondProvider)
+
+    await models.saveLibrary({
+      ...models.getLibrary(),
+      models: []
+    })
+    expect(models.getChatConfigurationForModelEntry(entry.id)).toBeNull()
+    expect(await models.getCapabilities(entry.id)).toBeNull()
+    expect(() => models.resolveForSession(null)).toThrow(ModelSelectionError)
+  })
+
+  it('user gets the entry configuration when resolving a model entry, then the global selection is ignored', async () => {
+    const models = await createModels()
+    await enableOllama(models)
+    const first = await models.addModel({
+      provider: 'ollama',
+      modelId: 'first-model',
+      displayName: 'First model'
+    })
+    const second = await models.addModel({
+      provider: 'ollama',
+      modelId: 'second-model',
+      displayName: 'Second model'
+    })
+    await models.saveLibrary({
+      ...models.getLibrary(),
+      models: models.getLibrary().models.map((model) => ({ ...model, enabled: true })),
+      selectedModelId: first.id
+    })
+
+    expect(models.getChatConfigurationForModelEntry(second.id)).toMatchObject({
+      provider: 'ollama',
+      modelId: 'second-model'
+    })
+  })
+
+  it('user sees only a disabled Ollama built-in when opening an empty library, then nothing else exists', async () => {
+    const models = await createModels()
+
+    expect(models.getLibrary()).toEqual({
+      configurations: [{ provider: 'ollama', baseUrl: 'http://localhost:11434', enabled: false }],
+      customProviders: [],
+      enabledProviderIds: [],
+      models: [],
+      selectedModelId: null,
+      selectedProviderId: null
+    })
+  })
+
+  it('user gets the whole library replaced when saving a snapshot, then the state matches it exactly', async () => {
+    const models = await createModels()
+    await models.addModel({ provider: 'ollama', modelId: 'stale-model' })
+
+    const snapshot: ProviderLibrary = {
+      configurations: [{ provider: 'ollama', baseUrl: 'http://localhost:11434', enabled: true }],
+      customProviders: [
+        {
+          apiFormat: 'openai-compatible',
+          baseUrl: 'https://api.example.com/v1',
+          enabled: true,
+          headers: {},
+          icon: 'cloud',
+          id: 'example-ai',
+          name: 'Example AI'
+        }
+      ],
+      enabledProviderIds: ['ollama', 'example-ai'],
+      models: [
+        {
+          id: 'model-1',
+          provider: 'ollama',
+          modelId: 'qwen3',
+          displayName: 'Qwen 3',
+          enabled: true
+        }
+      ],
+      selectedModelId: 'model-1',
+      selectedProviderId: 'ollama'
+    }
+
+    await models.saveLibrary(snapshot)
+
+    expect(models.getLibrary()).toEqual(snapshot)
+  })
+
+  it('user sees dangling selections cleared when a snapshot outlives its own removal, then the state stays coherent', async () => {
+    const models = await createModels()
+
+    const library: ProviderLibrary = {
+      ...models.getLibrary(),
+      selectedProviderId: 'removed-provider',
+      selectedModelId: 'removed-model'
+    }
+    await models.saveLibrary(library)
+
+    expect(models.getLibrary().selectedProviderId).toBeNull()
+    expect(models.getLibrary().selectedModelId).toBeNull()
+  })
+
+  it('user sees provider activation preserved when the library reopens, then enabled order stays', async () => {
+    const userDataPath = await mkdtemp(join(tmpdir(), 'mico-provider-enabled-order-'))
+    try {
+      const initial = await createPersistentModels(userDataPath)
+      await enableOllama(initial)
+      await initial.addModel({ provider: 'ollama', modelId: 'llama3.2' })
+
+      expect(initial.getLibrary()).toMatchObject({
+        enabledProviderIds: ['ollama']
+      })
+
+      initial.close()
+      const restarted = await createPersistentModels(userDataPath)
+
+      expect(restarted.getLibrary()).toMatchObject({
+        enabledProviderIds: ['ollama']
+      })
+    } finally {
+      for (const instance of openModels.splice(0)) instance.close()
+      await rm(userDataPath, { force: true, recursive: true })
+    }
+  })
+
+  it('user returns to the last visited provider when reopening the library, then the selection is restored', async () => {
+    const userDataPath = await mkdtemp(join(tmpdir(), 'mico-provider-selection-'))
+    try {
+      const initial = await createPersistentModels(userDataPath)
+
+      await initial.saveLibrary({
+        ...initial.getLibrary(),
+        selectedProviderId: 'ollama'
+      })
+      initial.close()
+      const restarted = await createPersistentModels(userDataPath)
+
+      expect(restarted.getLibrary().selectedProviderId).toBe('ollama')
+    } finally {
+      for (const instance of openModels.splice(0)) instance.close()
+      await rm(userDataPath, { force: true, recursive: true })
+    }
+  })
+
+  it('user sees fetched models added when syncing, then existing models stay enabled', async () => {
+    const models = await createModels()
+    await models.addModel({ provider: 'ollama', modelId: 'llama3.2', displayName: 'Llama 3.2' })
+    await setModelEnabled(models, 'entry-1', true)
+
+    await models.syncModels({
+      provider: 'ollama',
+      models: [
+        { modelId: 'llama3.2', displayName: 'Llama 3.2' },
+        { modelId: 'qwen3', displayName: 'Qwen 3' }
+      ]
+    })
+
+    expect(models.getLibrary().models).toEqual([
+      {
+        id: 'entry-1',
+        provider: 'ollama',
+        modelId: 'llama3.2',
+        displayName: 'Llama 3.2',
+        enabled: true
+      },
+      {
+        id: 'entry-2',
+        provider: 'ollama',
+        modelId: 'qwen3',
+        displayName: 'Qwen 3',
+        enabled: false
+      }
+    ])
+  })
+
+  it('user sees manual models added when the library is synced, then they are disabled, first, and unique', async () => {
+    const models = await createModels()
+    await models.syncModels({
+      provider: 'ollama',
+      models: [{ modelId: 'fetched-model', displayName: 'Fetched model' }]
+    })
+
+    await models.addModel({
+      provider: 'ollama',
+      modelId: 'manual-model',
+      displayName: 'Manual model'
+    })
+    const existing = await models.addModel({
+      provider: 'ollama',
+      modelId: 'manual-model',
+      displayName: 'Changed manual model'
+    })
+
+    expect(existing).toEqual({
+      displayName: 'Manual model',
+      enabled: false,
+      id: 'entry-2',
+      modelId: 'manual-model',
+      provider: 'ollama'
+    })
+    expect(models.getLibrary().models.map(({ modelId }) => modelId)).toEqual([
+      'manual-model',
+      'fetched-model'
+    ])
+  })
+
+  it('user gets a chat configuration when the model is enabled, then disabled states fail selection', async () => {
+    const models = await createModels()
+    await enableOllama(models)
+    await models.addModel({ provider: 'ollama', modelId: 'qwen3:8b' })
+
+    await setModelEnabled(models, 'entry-1', false)
+    await models.saveLibrary({ ...models.getLibrary(), selectedModelId: 'entry-1' })
+    expect(models.getChatConfigurationForModelEntry('entry-1')).toBeNull()
+    expect(() => models.resolveForSession(null)).toThrow(ModelSelectionError)
+
+    await setModelEnabled(models, 'entry-1', true)
+    expect(models.resolveForSession(null).configuration).toEqual({
+      provider: 'ollama',
+      baseUrl: 'http://localhost:11434',
+      modelId: 'qwen3:8b'
+    })
+
+    await setModelEnabled(models, 'entry-1', false)
+    expect(models.getChatConfigurationForModelEntry('entry-1')).toBeNull()
+    expect(() => models.resolveForSession(null)).toThrow(ModelSelectionError)
+
+    await setModelEnabled(models, 'entry-1', true)
+    await enableOllama(models, false)
+    expect(models.getChatConfigurationForModelEntry('entry-1')).toBeNull()
+    expect(() => models.resolveForSession(null)).toThrow(ModelSelectionError)
+  })
+
+  it('user gets a chat configuration when selecting from a custom provider, then baseUrl and headers apply', async () => {
+    const models = await createModels()
+    await models.saveLibrary({
+      configurations: [{ provider: 'ollama', baseUrl: 'http://localhost:11434', enabled: true }],
+      customProviders: [
+        {
+          apiFormat: 'openai-compatible',
+          baseUrl: 'https://api.example.com/v1',
+          enabled: true,
+          headers: { 'X-Client': 'Mico' },
+          icon: 'cloud',
+          id: 'example-ai',
+          name: 'Example AI'
+        }
+      ],
+      enabledProviderIds: ['ollama', 'example-ai'],
+      models: [
+        {
+          id: 'entry-1',
+          provider: 'example-ai',
+          modelId: 'gpt-5.6',
+          displayName: 'GPT-5.6',
+          enabled: true
+        }
+      ],
+      selectedModelId: 'entry-1',
+      selectedProviderId: 'example-ai'
+    })
+
+    expect(models.resolveForSession(null).configuration).toEqual({
+      provider: 'openai-compatible',
+      baseUrl: 'https://api.example.com/v1',
+      headers: { 'X-Client': 'Mico' },
+      modelId: 'gpt-5.6'
+    })
+    expect(models.getChatConfigurationForModelEntry('entry-1')).toEqual({
+      provider: 'openai-compatible',
+      baseUrl: 'https://api.example.com/v1',
+      headers: { 'X-Client': 'Mico' },
+      modelId: 'gpt-5.6'
+    })
+  })
+
+  it('user sees the legacy JSON deleted when the library initializes, then its providers are not imported', async () => {
+    const userDataPath = await mkdtemp(join(tmpdir(), 'mico-provider-legacy-'))
+    const legacyPath = join(userDataPath, 'providers.json')
+    try {
+      await writeFile(
+        legacyPath,
+        JSON.stringify({ configurations: [{ provider: 'openai-responses' }] })
+      )
+
+      const models = await createModels({ userDataPath })
+
+      await expect(access(legacyPath)).rejects.toThrow(/ENOENT/)
+      expect(models.getLibrary().configurations).not.toContainEqual(
+        expect.objectContaining({ provider: 'openai-responses' })
+      )
+    } finally {
+      for (const instance of openModels.splice(0)) instance.close()
+      await rm(userDataPath, { force: true, recursive: true })
+    }
+  })
+
+  it('user closes the model store when shutting down, then storage disconnects and cache resets on reopen', async () => {
+    const userDataPath = await mkdtemp(join(tmpdir(), 'mico-provider-close-'))
+    try {
+      const database = new ProviderDatabase({
+        getUserDataPath: () => userDataPath,
+        openDatabase: (path) => new Database(path)
+      })
+      const models = await createModels({ database, userDataPath })
+      // Calling initialize twice is idempotent and preserves open state.
+      await models.initialize()
+      await selectOllamaModel(models, 'qwen3:8b')
+      const beforeClose = models.resolveForSession(null)
+
+      models.close()
+      models.close()
+      expect(() => models.getLibrary()).toThrow('Provider database is not initialized.')
+
+      await models.initialize()
+      const afterReopen = models.resolveForSession(null)
+      expect(afterReopen.provider).not.toBe(beforeClose.provider)
+      expect(afterReopen.configuration.modelId).toBe('qwen3:8b')
+    } finally {
+      for (const instance of openModels.splice(0)) instance.close()
+      await rm(userDataPath, { force: true, recursive: true })
+    }
   })
 })

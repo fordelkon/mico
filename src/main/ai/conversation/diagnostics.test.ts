@@ -74,7 +74,7 @@ describe('Session diagnostics', () => {
         })()
     }))
     const agent = new Conversations({ database, models })
-    const sessionId = agent.createSession({
+    const sessionId = agent.sessions.createSession({
       title: 'private conversation',
       projectId: 'p',
       cwd,
@@ -83,14 +83,14 @@ describe('Session diagnostics', () => {
     const requestId = 'private request'
     let prompts = 0
     const terminal = await new Promise<string>((resolve) => {
-      agent.startTurn(
+      agent.agent.startTurn(
         { ownerId: 'window', request: { sessionId, requestId, userMessage } },
         (event) => {
           if (event.type === 'chunk' && event.chunk.type === 'data-tool-permission') {
             const permission = ToolPermissionDataSchema.parse(event.chunk.data)
             if (permission.state === 'pending') {
               prompts++
-              agent.steerTurn({
+              agent.agent.steerTurn({
                 ownerId: 'window',
                 request: { sessionId, requestId, id: 'private id', text: 'private update' }
               })
@@ -104,10 +104,10 @@ describe('Session diagnostics', () => {
         }
       )
     })
-    await agent.drain()
+    await agent.agent.drain()
     expect(terminal).toBe('finish')
     expect(prompts).toBe(1)
-    const report = agent.getSessionDiagnostics(sessionId)
+    const report = agent.sessions.getSessionDiagnostics(sessionId)
     expect(report).toMatchObject({
       turns: 1,
       runs: 1,

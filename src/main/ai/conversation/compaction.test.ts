@@ -1,4 +1,10 @@
-import { CodingAgent } from '@mico/coding-agent'
+import {
+  type AfterCompactHookEvent,
+  type BeforeCompactHookEvent,
+  CodingAgent,
+  defineExtension
+} from '@mico/coding-agent'
+import { Conversations } from './conversations'
 import { PermissionRequests } from './tool-approvals'
 import { createHash } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -523,5 +529,77 @@ describe('Desktop compaction integration', () => {
 
     await expect(pending).rejects.toThrow(/database/i)
     await expect(compactor.compact(session.id)).rejects.toThrow(/database/i)
+  })
+
+  it('user compacts with extensions configured when summarizing a session, then before and after hooks run against SQLite storage', async () => {
+    const database = new SessionDatabase({ getUserDataPath: () => ':memory:' })
+    databases.push(database)
+    await database.initialize()
+    const streamInputs: Parameters<ChatProvider['stream']>[0][] = []
+    const models = await createModels(
+      () =>
+        createProvider(async (input) => {
+          streamInputs.push(input)
+          return summaryStream('Extension-guided summary.')
+        }),
+      configuration
+    )
+    const beforeEvents: BeforeCompactHookEvent[] = []
+    const afterEvents: AfterCompactHookEvent[] = []
+    const conversations = new Conversations({
+      database,
+      models,
+      extensions: [
+        defineExtension({
+          name: 'compaction-audit',
+          setup(api) {
+            api.onBeforeCompact((event) => {
+              beforeEvents.push(event)
+              return { customInstructions: 'Preserve exact diagnostic error codes.' }
+            })
+            api.onAfterCompact((event) => {
+              afterEvents.push(event)
+            })
+          }
+        })
+      ]
+    })
+
+    const session = conversations.sessions.createSession({
+      title: 'Extension compaction',
+      defaultProfile: profile
+    })
+    const runtime = new SessionRuntimeService({ database })
+    completeTurn(runtime, session.id, 'first')
+    completeTurn(runtime, session.id, 'second')
+
+    const outcome = await conversations.agent.compact(session.id)
+
+    expect(outcome).toEqual({
+      status: 'accepted',
+      checkpointEventId: expect.any(String)
+    })
+    expect(beforeEvents).toEqual([
+      {
+        sessionId: session.id,
+        messageCount: 2,
+        estimatedTokens: expect.any(Number)
+      }
+    ])
+    expect(JSON.stringify(streamInputs[0]?.messages)).toContain(
+      'Preserve exact diagnostic error codes.'
+    )
+    expect(afterEvents).toEqual([
+      {
+        sessionId: session.id,
+        summary: 'Extension-guided summary.',
+        readFiles: [],
+        modifiedFiles: []
+      }
+    ])
+    expect(checkpoints(database, session.id)).toEqual([
+      expect.objectContaining({ summary: 'Extension-guided summary.' })
+    ])
+    await conversations.agent.drain()
   })
 })

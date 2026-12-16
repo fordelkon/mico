@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 
-import type { WindowControlsAPI } from '@shared/ipc/schemas/window-controls'
+import type { WindowControlsAPI } from '@shared/ipc/contracts'
 import { act, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 

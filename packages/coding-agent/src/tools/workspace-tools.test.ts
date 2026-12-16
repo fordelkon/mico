@@ -4,35 +4,29 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
 
 import { defineAgentTool, registerTool } from './contract'
-import { createToolSet } from './profiles'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 import { createWorkspaceTools } from './workspace-tools'
 
-describe('tool profiles', () => {
+describe('createWorkspaceTools', () => {
   afterEach(() => removeTemporaryPaths())
 
-  it('user selects a named tool profile when creating a tool set, then the exact tool subset is registered', async () => {
-    const cwd = await createTemporaryWorkspace('mico-profiles-')
-
-    expect(createToolSet(cwd, { profile: 'minimal' }).definitions.map((tool) => tool.name)).toEqual(
-      ['Read', 'Write', 'Edit', 'Bash']
-    )
+  it('user selects a named tool profile when creating workspace tools, then the exact tool subset is registered', async () => {
+    const cwd = await createTemporaryWorkspace('mico-workspace-tools-')
 
     expect(
-      createToolSet(cwd, { profile: 'read-only' }).definitions.map((tool) => tool.name)
+      createWorkspaceTools(cwd, { toolProfile: 'minimal' }).definitions.map((tool) => tool.name)
+    ).toEqual(['Read', 'Write', 'Edit', 'Bash'])
+
+    expect(
+      createWorkspaceTools(cwd, { toolProfile: 'read-only' }).definitions.map((tool) => tool.name)
     ).toEqual(['Read', 'Glob', 'Grep'])
 
-    expect(createToolSet(cwd).definitions.map((tool) => tool.name)).toEqual([
-      'Read',
-      'Write',
-      'Edit',
-      'Bash',
-      'Glob',
-      'Grep'
-    ])
+    expect(
+      createWorkspaceTools(cwd, { toolProfile: 'standard' }).definitions.map((tool) => tool.name)
+    ).toEqual(['Read', 'Write', 'Edit', 'Bash', 'Glob', 'Grep'])
 
     expect(
-      createToolSet(cwd, { profile: 'full' })
+      createWorkspaceTools(cwd, { toolProfile: 'full' })
         .definitions.map((tool) => tool.name)
         .sort()
     ).toEqual(
@@ -43,7 +37,7 @@ describe('tool profiles', () => {
   })
 
   it('user filters and extends tools when configuring a profile, then include, exclude, and custom tools apply', async () => {
-    const cwd = await createTemporaryWorkspace('mico-profiles-')
+    const cwd = await createTemporaryWorkspace('mico-workspace-tools-')
     const customEcho = registerTool(
       defineAgentTool({
         name: 'Echo',
@@ -58,8 +52,8 @@ describe('tool profiles', () => {
       })
     )
 
-    const narrowed = createToolSet(cwd, {
-      profile: 'standard',
+    const narrowed = createWorkspaceTools(cwd, {
+      toolProfile: 'standard',
       includeTools: ['Read', 'Write', 'Bash'],
       excludeTools: ['Bash'],
       customTools: [customEcho]
@@ -74,12 +68,15 @@ describe('tool profiles', () => {
     expect(execution.result).toMatchObject({ isError: false, output: 'hello' })
     expect(execution.trace.details).toEqual({ echoed: 'hello' })
 
-    const noWorkspace = createToolSet(null, { profile: 'minimal', customTools: [customEcho] })
+    const noWorkspace = createWorkspaceTools(null, {
+      toolProfile: 'minimal',
+      customTools: [customEcho]
+    })
     expect(noWorkspace.definitions.map((tool) => tool.name)).toEqual(['Echo'])
   })
 
   it('user supplies custom operations and interceptors when creating workspace tools, then calls route through them', async () => {
-    const cwd = await createTemporaryWorkspace('mico-profiles-')
+    const cwd = await createTemporaryWorkspace('mico-workspace-tools-')
     await writeFile(join(cwd, 'note.txt'), 'disk-content')
     const intercepted: string[] = []
 

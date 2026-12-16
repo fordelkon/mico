@@ -1,0 +1,138 @@
+import { EventEmitter } from 'node:events'
+import { IpcChannel } from '@shared/IpcChannel'
+import type { EventChannel, IpcEventPayload } from '@shared/ipc/contracts'
+import type { IpcRendererEvent } from 'electron'
+import { describe, expect, it, vi } from 'vitest'
+
+import { createPreloadApi, type PreloadTransport } from './api'
+
+function createFakeTransport() {
+  const emitter = new EventEmitter()
+  const invoke = vi.fn<PreloadTransport['invoke']>()
+  const send = vi.fn<PreloadTransport['send']>()
+  const on = vi.fn<PreloadTransport['on']>((channel, listener) => {
+    emitter.on(channel, listener)
+  })
+  const removeListener = vi.fn<PreloadTransport['removeListener']>((channel, listener) => {
+    emitter.removeListener(channel, listener)
+  })
+
+  // SAFETY: preload event wrappers ignore the Electron event metadata object.
+  const dummyEvent = Object.create(null) as IpcRendererEvent
+
+  return {
+    transport: { invoke, on, removeListener, send } satisfies PreloadTransport,
+    invoke,
+    on,
+    removeListener,
+    send,
+    emitEvent<C extends EventChannel>(channel: C, payload: IpcEventPayload<C>) {
+      emitter.emit(channel, dummyEvent, payload)
+    },
+    emitSignal(channel: string) {
+      emitter.emit(channel, dummyEvent)
+    },
+    listenerCount(channel: string) {
+      return emitter.listenerCount(channel)
+    }
+  }
+}
+
+describe('createPreloadApi', () => {
+  it('user calls preload invoke methods when communicating with main, then exact IPC channels and arguments forward', async () => {
+    const fake = createFakeTransport()
+    fake.invoke.mockResolvedValueOnce(true).mockResolvedValueOnce({
+      id: 'session-1',
+      title: 'Renamed',
+      defaultProfile: null,
+      createdAt: 1,
+      updatedAt: 2,
+      lastActivityAt: 2
+    })
+    const api = createPreloadApi(fake.transport, 'darwin')
+
+    expect(api.windowControls.platform).toBe('darwin')
+    await expect(api.windowControls.isFocused()).resolves.toBe(true)
+    await expect(
+      api.sessions.rename({ sessionId: 'session-1', title: 'Renamed' })
+    ).resolves.toMatchObject({ id: 'session-1', title: 'Renamed' })
+
+    expect(fake.invoke).toHaveBeenNthCalledWith(1, IpcChannel.WindowControls_IsFocused)
+    expect(fake.invoke).toHaveBeenNthCalledWith(2, IpcChannel.Sessions_Rename, {
+      sessionId: 'session-1',
+      title: 'Renamed'
+    })
+  })
+
+  it('user runs on an unrecognized platform when creating preload API, then platform falls back to linux', () => {
+    const fake = createFakeTransport()
+
+    expect(createPreloadApi(fake.transport, 'win32').windowControls.platform).toBe('win32')
+    expect(createPreloadApi(fake.transport, 'freebsd').windowControls.platform).toBe('linux')
+  })
+
+  it('user subscribes and unsubscribes to push events when listening in renderer, then payloads route and listeners detach cleanly', () => {
+    const fake = createFakeTransport()
+    const api = createPreloadApi(fake.transport, 'linux')
+    const onFocus = vi.fn<(isFocused: boolean) => void>()
+    const onTitle = vi.fn<(update: { sessionId: string; title: string }) => void>()
+    const onTurn = vi.fn<(event: IpcEventPayload<IpcChannel.Chat_TurnEvent>) => void>()
+
+    const stopFocus = api.windowControls.onFocusChange(onFocus)
+    const stopTitle = api.sessions.onTitleUpdated(onTitle)
+    const stopTurn = api.chat.onTurnEvent(onTurn)
+
+    fake.emitEvent(IpcChannel.WindowControls_FocusChanged, true)
+    fake.emitEvent(IpcChannel.Sessions_TitleUpdated, { sessionId: 's-1', title: 'Hello' })
+    fake.emitEvent(IpcChannel.Chat_TurnEvent, { type: 'finish', requestId: 'req-1' })
+
+    expect(onFocus).toHaveBeenCalledWith(true)
+    expect(onTitle).toHaveBeenCalledWith({ sessionId: 's-1', title: 'Hello' })
+    expect(onTurn).toHaveBeenCalledWith({ type: 'finish', requestId: 'req-1' })
+
+    stopFocus()
+    stopTitle()
+    stopTurn()
+
+    fake.emitEvent(IpcChannel.WindowControls_FocusChanged, false)
+    fake.emitEvent(IpcChannel.Sessions_TitleUpdated, { sessionId: 's-1', title: 'Later' })
+    fake.emitEvent(IpcChannel.Chat_TurnEvent, { type: 'finish', requestId: 'req-2' })
+
+    expect(onFocus).toHaveBeenCalledTimes(1)
+    expect(onTitle).toHaveBeenCalledTimes(1)
+    expect(onTurn).toHaveBeenCalledTimes(1)
+    expect(fake.listenerCount(IpcChannel.WindowControls_FocusChanged)).toBe(0)
+    expect(fake.listenerCount(IpcChannel.Sessions_TitleUpdated)).toBe(0)
+    expect(fake.listenerCount(IpcChannel.Chat_TurnEvent)).toBe(0)
+  })
+
+  it('user flushes provider drafts when main requests shutdown, then acknowledgement sends after both resolution and rejection', async () => {
+    const fake = createFakeTransport()
+    const api = createPreloadApi(fake.transport, 'darwin')
+    const resolvedFlush = Promise.withResolvers<void>()
+    const rejectedFlush = Promise.withResolvers<void>()
+
+    const stopFirst = api.windowControls.onProviderDraftFlush(() => resolvedFlush.promise)
+    fake.emitSignal(IpcChannel.Providers_FlushDraft)
+    expect(fake.send).not.toHaveBeenCalled()
+
+    resolvedFlush.resolve()
+    await resolvedFlush.promise
+    await Promise.resolve()
+    expect(fake.send).toHaveBeenCalledTimes(1)
+    expect(fake.send).toHaveBeenCalledWith(IpcChannel.Providers_DraftFlushed)
+    stopFirst()
+
+    const stopSecond = api.windowControls.onProviderDraftFlush(() => rejectedFlush.promise)
+    fake.emitSignal(IpcChannel.Providers_FlushDraft)
+    expect(fake.send).toHaveBeenCalledTimes(1)
+
+    rejectedFlush.reject(new Error('Disk unavailable'))
+    await rejectedFlush.promise.catch(() => undefined)
+    await Promise.resolve()
+    expect(fake.send).toHaveBeenCalledTimes(2)
+    expect(fake.send).toHaveBeenLastCalledWith(IpcChannel.Providers_DraftFlushed)
+    stopSecond()
+    expect(fake.listenerCount(IpcChannel.Providers_FlushDraft)).toBe(0)
+  })
+})

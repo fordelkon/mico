@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { defineAgentTool, type RegisteredAgentTool, registerTool } from '../tools/contract'
-import { createExtensionRunner, ExtensionRunner } from './runner'
+import { createExtensionRunner, createLazyExtensionRunner, ExtensionRunner } from './runner'
 import { defineExtension, type ExtensionAPI, type ExtensionErrorEvent } from './types'
 
 function createSampleTool(name: string, label: string): RegisteredAgentTool {
@@ -590,5 +590,78 @@ describe('ExtensionRunner', () => {
 
     expect(observed).toEqual(['before:s1:fix bug', 'after:3:false', 'compact:2:1'])
     expect(onError).toHaveBeenCalledTimes(3)
+  })
+
+  it('user adapts extension hooks via toToolInterceptors when composing base interceptors, then modifications and patches chain', async () => {
+    const ext = defineExtension({
+      name: 'chain-ext',
+      setup(api) {
+        api.onToolCall((event) => ({
+          action: 'modify',
+          input: { ...event.input, extTag: 'yes' }
+        }))
+        api.onToolResult((event) => ({
+          output: `${event.output}:ext`
+        }))
+      }
+    })
+    const runner = await createExtensionRunner([ext], { hookTimeoutMs: 2_500 })
+    expect(runner.hookTimeoutMs).toBe(2_500)
+
+    const interceptors = runner.toToolInterceptors({
+      beforeToolCall: async ({ input }) => ({
+        action: 'modify',
+        input: { ...input, baseTag: 'yes' },
+        askReason: 'Base review'
+      }),
+      afterToolCall: async ({ output }) => ({
+        output: `${output}:base`
+      })
+    })
+    const signal = new AbortController().signal
+
+    const beforeDecision = await interceptors.beforeToolCall?.({
+      toolCallId: 'call-chain',
+      toolName: 'Read',
+      input: { file_path: 'a.ts' },
+      cwd: '/repo',
+      signal
+    })
+    expect(beforeDecision).toEqual({
+      action: 'modify',
+      input: { file_path: 'a.ts', baseTag: 'yes', extTag: 'yes' },
+      askReason: 'Base review'
+    })
+
+    const afterPatch = await interceptors.afterToolCall?.({
+      toolCallId: 'call-chain',
+      toolName: 'Read',
+      input: { file_path: 'a.ts' },
+      output: 'raw',
+      isError: false,
+      cwd: '/repo',
+      signal
+    })
+    expect(afterPatch).toEqual({ output: 'raw:base:ext', isError: false })
+  })
+
+  it('user retries lazy extension setup when an earlier setup failed, then recovery succeeds and memoizes', async () => {
+    let attempts = 0
+    const flaky = defineExtension({
+      name: 'flaky',
+      setup() {
+        attempts += 1
+        if (attempts === 1) throw new Error('transient setup failure')
+      }
+    })
+
+    const getRunner = createLazyExtensionRunner([flaky])
+    await expect(getRunner()).rejects.toThrow('transient setup failure')
+
+    const first = await getRunner()
+    const second = await getRunner()
+    expect(first).toBe(second)
+    expect(attempts).toBe(2)
+    expect(createLazyExtensionRunner([])()).toBeUndefined()
   })
 })
