@@ -130,7 +130,7 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
   const [loadError, setLoadError] = React.useState<string | null>(null)
   const [saveError, setSaveError] = React.useState<string | null>(null)
   const libraryRef = React.useRef(library)
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     libraryRef.current = library
   }, [library])
   const isLibraryLoaded = React.useRef(false)
@@ -266,9 +266,12 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
       try {
         const next = await window.api.providers.getLibrary()
         if (!isActive || revision !== refreshRevision.current) return
+        // Sync the ref before marking the library loaded so immediate edits/flushes see the loaded snapshot.
+        libraryRef.current = next
         setLibrary(next)
         isLibraryLoaded.current = true
         setIsLoaded(true)
+        setLoadError(null)
       } catch {
         if (isActive && revision === refreshRevision.current)
           setLoadError('Could not load models. Open Settings and try again.')

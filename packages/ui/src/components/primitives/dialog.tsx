@@ -1,9 +1,15 @@
-import * as React from 'react'
-import { Dialog as DialogPrimitive } from 'radix-ui'
-
-import { cn } from '@mico/ui/lib/utils'
 import { Button } from '@mico/ui/components/primitives/button'
+import {
+  dialogRecipe,
+  useInk,
+  useInkContext,
+  useInkScope,
+  useMergedRef
+} from '@mico/ui/lib/ink/index'
+import { cn } from '@mico/ui/lib/utils'
 import { XIcon } from 'lucide-react'
+import { Dialog as DialogPrimitive } from 'radix-ui'
+import * as React from 'react'
 
 function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />
@@ -25,11 +31,13 @@ function DialogOverlay({
   className,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Overlay>) {
+  const scope = useInkScope()
   return (
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
+      {...scope}
       className={cn(
-        'fixed inset-0 isolate z-50 bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0',
+        'fixed inset-0 isolate z-50 [-webkit-app-region:no-drag] bg-black/10 [background:var(--ll-overlay-dim)] duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0',
         className
       )}
       {...props}
@@ -41,25 +49,49 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  ink = true,
+  seed,
+  ref,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
+  ink?: boolean
+  seed?: string | number
 }) {
+  const scope = useInkScope()
+  const { enabled: inkEnabled } = useInkContext()
+  const useInkSurface = ink && inkEnabled
+  const { hostRef, hostProps, node } = useInk({
+    recipe: dialogRecipe,
+    params: { tone: 'paper' },
+    kind: 'dialog',
+    seed,
+    still: true,
+    enabled: ink
+  })
+  const mergedRef = useMergedRef<HTMLDivElement>(hostRef, ref)
+
   return (
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"
+        ref={mergedRef}
+        {...scope}
+        {...hostProps}
         className={cn(
-          'fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+          'fixed data-[slot=dialog-content]:fixed top-1/2 left-1/2 z-50 isolate [-webkit-app-region:no-drag] grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-2xl bg-popover p-4 text-sm text-popover-foreground shadow-xl ring-1 ring-border-subtle dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.07),0_20px_48px_rgb(0_0_0/0.65)] duration-100 outline-none sm:max-w-sm data-[ink-ready]:border-transparent data-[ink-ready]:bg-transparent data-[ink-ready]:ring-0 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+          useInkSurface &&
+            'll-paper [--ll-sheet-radius:0.875rem] [--ll-sheet-shadow:none] data-[ink-ready]:shadow-ll-paper dark:data-[ink-ready]:shadow-ll-paper',
           className
         )}
         {...props}
       >
+        {node}
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close data-slot="dialog-close" asChild>
-            <Button variant="ghost" className="absolute top-2 right-2" size="icon-sm">
+            <Button variant="ghost" ink={false} className="absolute top-2 right-2" size="icon-sm">
               <XIcon />
               <span className="sr-only">Close</span>
             </Button>
@@ -88,7 +120,7 @@ function DialogFooter({
     <div
       data-slot="dialog-footer"
       className={cn(
-        '-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 p-4 sm:flex-row sm:justify-end',
+        '-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-2xl border-t border-border-subtle bg-muted/50 p-4 sm:flex-row sm:justify-end',
         className
       )}
       {...props}

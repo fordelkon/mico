@@ -79,10 +79,9 @@ function useChatWorkspaceState(): ChatWorkspace {
     removeConversation,
     touchConversationActivity
   } = conversationList
-  const { getSession, updateConversationTitle } = sessions
-  const activeSessionSlice = useActiveSession({ sessions })
-  const { activeSession, createNewSession, closeSessionIfActive, ...publicSessionSlice } =
-    activeSessionSlice
+  const { getSession, updateConversationTitle } = sessions.actions
+  const activeSessionSlice = useActiveSession({ sessions: sessions.actions })
+  const { activeSession, createNewSession, closeSessionIfActive } = activeSessionSlice
   const activeConversation = React.useMemo(
     () =>
       activeSession
@@ -90,10 +89,14 @@ function useChatWorkspaceState(): ChatWorkspace {
         : null,
     [activeSession, conversations]
   )
-  const session = React.useMemo(
-    () => ({ ...publicSessionSlice, activeSession, activeConversation }),
-    [activeConversation, activeSession, publicSessionSlice]
-  )
+  const session = React.useMemo<ChatActiveSessionSlice>(() => {
+    const {
+      createNewSession: _createNewSession,
+      closeSessionIfActive: _closeSessionIfActive,
+      ...publicSessionSlice
+    } = activeSessionSlice
+    return { ...publicSessionSlice, activeConversation }
+  }, [activeConversation, activeSessionSlice])
   const isCreatingSessionRef = React.useRef(false)
 
   React.useEffect(
@@ -217,10 +220,14 @@ function useChatWorkspaceState(): ChatWorkspace {
     errorMessage && response.status === 'error' && response.canRetry !== false
   )
   const steering = useTurnSteering(activeSession?.transcript)
+  const followUps = activeSession ? sessions.queues.get(activeSession.conversationId) : undefined
+  const contextMeasurement = activeSession
+    ? sessions.contextEstimates.get(activeSession.conversationId)
+    : undefined
   const responseSlice = React.useMemo(
     () => ({
       steering,
-      followUps: activeSession ? sessions.queues.get(activeSession.conversationId) : undefined,
+      followUps,
       response,
       isTurnActive,
       composerMode,
@@ -228,9 +235,7 @@ function useChatWorkspaceState(): ChatWorkspace {
       failureCode,
       retry,
       canRetry,
-      contextMeasurement: activeSession
-        ? sessions.contextEstimates.get(activeSession.conversationId)
-        : undefined,
+      contextMeasurement,
       respondingConversationIds,
       sendMessage,
       retryResponse,
@@ -238,6 +243,7 @@ function useChatWorkspaceState(): ChatWorkspace {
     }),
     [
       steering,
+      followUps,
       response,
       isTurnActive,
       composerMode,
@@ -245,25 +251,34 @@ function useChatWorkspaceState(): ChatWorkspace {
       failureCode,
       retry,
       canRetry,
+      contextMeasurement,
       respondingConversationIds,
       retryResponse,
       sendMessage,
-      stopResponse,
-      activeSession,
-      sessions.queues,
-      sessions.contextEstimates
+      stopResponse
     ]
   )
 
-  return {
-    awaitingApprovalIds: sessions.awaitingApprovalIds,
-    conversations,
-    compactions: sessions.compactions,
-    renameConversation,
-    deleteConversation,
-    session,
-    responses: responseSlice
-  }
+  return React.useMemo<ChatWorkspace>(
+    () => ({
+      awaitingApprovalIds: sessions.awaitingApprovalIds,
+      conversations,
+      compactions: sessions.compactions,
+      renameConversation,
+      deleteConversation,
+      session,
+      responses: responseSlice
+    }),
+    [
+      sessions.awaitingApprovalIds,
+      conversations,
+      sessions.compactions,
+      renameConversation,
+      deleteConversation,
+      session,
+      responseSlice
+    ]
+  )
 }
 
 export { type ChatResponseSlice, type ChatWorkspace, useChatWorkspaceState }

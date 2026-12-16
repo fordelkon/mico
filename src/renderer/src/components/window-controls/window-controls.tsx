@@ -147,6 +147,7 @@ function WindowControls(): React.JSX.Element | null {
           data-hovered={hoveredControl === 'close'}
           data-window-control="close"
           icon={<X aria-hidden="true" />}
+          ink={false}
           label="Close"
           onClick={closeWindow}
         />
@@ -155,6 +156,7 @@ function WindowControls(): React.JSX.Element | null {
           data-hovered={hoveredControl === 'minimize'}
           data-window-control="minimize"
           icon={<Minus aria-hidden="true" />}
+          ink={false}
           label="Minimize"
           onClick={minimizeWindow}
         />
@@ -163,6 +165,7 @@ function WindowControls(): React.JSX.Element | null {
           data-hovered={hoveredControl === 'maximize'}
           data-window-control="maximize"
           icon={<FullScreenIcon aria-hidden="true" />}
+          ink={false}
           label={fullScreenLabel}
           onClick={isZoomAction ? toggleMaximize : toggleFullScreen}
         />
@@ -186,6 +189,7 @@ function WindowControls(): React.JSX.Element | null {
         data-hovered={hoveredControl === 'minimize'}
         data-window-control="minimize"
         icon={<Minus aria-hidden="true" />}
+        ink={false}
         label="Minimize"
         onClick={minimizeWindow}
       />
@@ -194,6 +198,7 @@ function WindowControls(): React.JSX.Element | null {
         data-hovered={hoveredControl === 'maximize'}
         data-window-control="maximize"
         icon={<MaximizeIcon aria-hidden="true" />}
+        ink={false}
         label={maximizeLabel}
         onClick={toggleMaximize}
       />
@@ -202,6 +207,7 @@ function WindowControls(): React.JSX.Element | null {
         data-hovered={hoveredControl === 'close'}
         data-window-control="close"
         icon={<X aria-hidden="true" />}
+        ink={false}
         label="Close"
         onClick={closeWindow}
       />

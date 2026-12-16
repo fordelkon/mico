@@ -1,7 +1,7 @@
 import { getToolPresentation } from '@mico/coding-agent/contracts'
 import { Button } from '@mico/ui'
 import type { ReasoningUIPart } from 'ai'
-import { ChevronRightIcon, ListChecksIcon } from 'lucide-react'
+import { ChevronDownIcon, ListChecksIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { ThinkingTrace } from './tools/thinking-trace'
@@ -69,7 +69,7 @@ function AgentLoadingIndicator({ label = 'Thinking' }: { label?: string }): Reac
 }
 
 /** The timeline owns order and disclosure; the transcript owns scroll following. */
-function AgentActivityTimeline({
+const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
   id,
   isSettled = false,
   isStreaming,
@@ -83,8 +83,11 @@ function AgentActivityTimeline({
   const isLive = isStreaming && !isSettled
   const [keepDetailsOpen, setKeepDetailsOpen] = React.useState(false)
   const timelineId = React.useId()
-  const segments = toTimelineSegments(parts)
-  const tools = parts.filter((part): part is ToolActivityPart => part.type === 'dynamic-tool')
+  const segments = React.useMemo(() => toTimelineSegments(parts), [parts])
+  const tools = React.useMemo(
+    () => parts.filter((part): part is ToolActivityPart => part.type === 'dynamic-tool'),
+    [parts]
+  )
   const awaitingApproval = isLive && tools.some((part) => part.permission?.state === 'pending')
   const failed = tools.filter((part) => getToolActivityState(part, isLive) === 'failed').length
   const denied = tools.filter((part) => getToolActivityState(part, isLive) === 'denied').length
@@ -144,18 +147,23 @@ function AgentActivityTimeline({
         <Button
           aria-controls={timelineId}
           aria-expanded={keepDetailsOpen}
-          className="max-w-full justify-start gap-2 px-1.5 text-xs font-medium text-text-secondary"
+          className="h-auto max-w-full justify-start gap-2 rounded-lg border border-border-subtle/80 bg-surface-secondary/50 px-2.5 py-1.5 text-xs font-medium text-text-secondary transition-colors duration-150 hover:border-border-default hover:bg-surface-secondary hover:text-text-primary"
+          ink={false}
           onClick={() => setKeepDetailsOpen(!keepDetailsOpen)}
           size="sm"
           variant="ghost"
         >
-          <ListChecksIcon aria-hidden="true" className="size-4" />
+          <ListChecksIcon aria-hidden="true" className="size-3.5 shrink-0 text-success" />
           <span className="truncate" title={label}>
             {label}
           </span>
-          <ChevronRightIcon
+          <ChevronDownIcon
             aria-hidden="true"
-            className={keepDetailsOpen ? 'size-3.5 rotate-90' : 'size-3.5'}
+            className={
+              keepDetailsOpen
+                ? 'size-3.5 shrink-0 rotate-180 text-text-tertiary transition-transform duration-200 motion-reduce:transition-none'
+                : 'size-3.5 shrink-0 text-text-tertiary transition-transform duration-200 motion-reduce:transition-none'
+            }
           />
         </Button>
       )}
@@ -209,7 +217,7 @@ function AgentActivityTimeline({
       )}
     </section>
   )
-}
+})
 
 export {
   type AgentActivityPart,

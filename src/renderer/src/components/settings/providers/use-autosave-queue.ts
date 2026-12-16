@@ -26,7 +26,7 @@ function useAutosaveQueue(options: {
   // The timer and flushes always call the latest save so a refresh landing
   // mid-debounce cannot resurrect stale closure state.
   const saveRef = React.useRef(options.save)
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     saveRef.current = options.save
   })
 

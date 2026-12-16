@@ -1,4 +1,6 @@
 import {
+  Alert,
+  AlertDescription,
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -8,23 +10,38 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
+  AlertTitle,
+  Badge,
   Button,
+  Field,
+  FieldError,
+  FieldLabel,
   IconTooltipButton,
   Input,
+  Separator,
   Textarea,
   Toggle
 } from '@mico/ui'
 import {
-  CustomProviderSchema,
-  ProviderHeadersSchema,
   type CustomProvider,
-  type ProviderConfiguration as ProviderConnection
+  CustomProviderSchema,
+  type ProviderConfiguration as ProviderConnection,
+  ProviderHeadersSchema
 } from '@shared/data/schemas/provider'
-import { CheckCircle2Icon, EyeIcon, EyeOffIcon, Trash2Icon } from 'lucide-react'
+import {
+  BookOpenIcon,
+  CheckCircle2Icon,
+  CircleXIcon,
+  EyeIcon,
+  EyeOffIcon,
+  Trash2Icon
+} from 'lucide-react'
 import * as React from 'react'
 
-import { useProviderLibraryActions, useProviderLibraryState } from './provider-library'
+import { SettingsAlert, SettingsSectionCard } from '../settings-shell'
+import { customProviderApiFormats } from './custom-provider-dialog'
 import { GlidingRadioSelect } from './gliding-radio-select'
+import { useProviderLibraryActions, useProviderLibraryState } from './provider-library'
 import { ProviderModelsSection } from './provider-models-section'
 import { ProviderTestMenu, type ProviderTestState } from './provider-test-menu'
 import type { ProviderId } from './providers-sidebar'
@@ -86,6 +103,7 @@ function ProvidersSection({
   const [fieldText, setFieldText] = React.useState<
     Partial<Pick<CustomProvider, 'name' | 'baseUrl' | 'apiKey'>>
   >({})
+  const [fieldErrors, setFieldErrors] = React.useState<{ baseUrl?: string; name?: string }>({})
   const [status, setStatus] = React.useState<{ kind: 'error' | 'success'; message: string } | null>(
     null
   )
@@ -147,9 +165,64 @@ function ProvidersSection({
       })
     }
   }
-  const editCustomProvider = (updates: Partial<Omit<CustomProvider, 'id'>>): void => {
-    const parsed = CustomProviderUpdatesSchema.safeParse(updates)
-    if (parsed.success) updateCustomProvider(providerId, parsed.data)
+  const editCustomProvider = (updates: Partial<Omit<CustomProvider, 'id'>>): boolean => {
+    try {
+      const parsed = CustomProviderUpdatesSchema.safeParse(updates)
+      if (parsed.success) {
+        updateCustomProvider(providerId, parsed.data)
+        return true
+      }
+    } catch {
+      return false
+    }
+    return false
+  }
+  const updateCustomName = (nextName: string): void => {
+    setFieldText((current) => ({ ...current, name: nextName }))
+    const parsed = CustomProviderUpdatesSchema.safeParse({ name: nextName })
+    if (parsed.success) {
+      setFieldErrors((current) => ({ ...current, name: undefined }))
+      updateCustomProvider(providerId, parsed.data)
+    } else {
+      setFieldErrors((current) => ({
+        ...current,
+        name: nextName.trim()
+          ? (parsed.error.issues[0]?.message ?? 'Enter a valid provider name.')
+          : 'Provider name is required.'
+      }))
+    }
+  }
+  const updateCustomBaseUrl = (nextBaseUrl: string): void => {
+    setFieldText((current) => ({ ...current, baseUrl: nextBaseUrl }))
+    // Validate URL syntax before Zod refine calls `new URL(...)`, which throws on malformed strings.
+    let parsedUrl: URL
+    try {
+      parsedUrl = new URL(nextBaseUrl.trim())
+    } catch {
+      setFieldErrors((current) => ({
+        ...current,
+        baseUrl: 'Enter a valid HTTP or HTTPS base URL.'
+      }))
+      return
+    }
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      setFieldErrors((current) => ({
+        ...current,
+        baseUrl: 'Base URL must use HTTP or HTTPS.'
+      }))
+      return
+    }
+
+    const parsed = CustomProviderUpdatesSchema.safeParse({ baseUrl: nextBaseUrl })
+    if (parsed.success) {
+      setFieldErrors((current) => ({ ...current, baseUrl: undefined }))
+      updateCustomProvider(providerId, parsed.data)
+    } else {
+      setFieldErrors((current) => ({
+        ...current,
+        baseUrl: parsed.error.issues[0]?.message ?? 'Enter a valid HTTP or HTTPS base URL.'
+      }))
+    }
   }
   const saveCustomProvider = (updates: Partial<Omit<CustomProvider, 'id'>> = {}): void => {
     if (Object.keys(updates).length) editCustomProvider(updates)
@@ -157,45 +230,46 @@ function ProvidersSection({
   }
 
   return (
-    <main
-      aria-label="Provider configuration"
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border-subtle bg-surface-primary shadow-sm"
-    >
-      <div className="min-h-0 flex-1 overflow-y-auto p-6">
-        <header className="flex items-start justify-between gap-4">
-          <div>
-            <h2 className="text-xl font-semibold text-text-primary">{providerLabel}</h2>
-            <p className="mt-1 text-sm text-text-secondary">
+    <section aria-label="Provider configuration" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <div className="mx-auto w-full max-w-2xl px-6 py-6 sm:px-8">
+        <header className="flex flex-wrap items-start justify-between gap-4 pb-4">
+          <div className="min-w-0 flex-1">
+            <h2 className="font-serif text-xl font-semibold tracking-[-0.015em] text-text-primary">
+              {providerLabel}
+            </h2>
+            <p className="mt-1 text-[13px] text-text-tertiary">
               {customProvider
                 ? `Use the configured ${customProvider.apiFormat} endpoint.`
                 : 'Run open-source LLMs locally with Ollama.'}
             </p>
             {status ? (
-              <p
-                className={
-                  status.kind === 'error'
-                    ? 'mt-2 flex items-center gap-1.5 text-sm text-destructive'
-                    : 'mt-2 flex items-center gap-1.5 text-sm text-emerald-600'
-                }
-                role="status"
-              >
+              <div className="mt-3 flex flex-wrap items-center gap-2" role="status">
                 {status.kind === 'success' ? (
-                  <CheckCircle2Icon aria-hidden="true" className="size-4" />
-                ) : null}
-                {status.message}
-              </p>
+                  <Badge ink={false} size="default" variant="success">
+                    <CheckCircle2Icon aria-hidden="true" />
+                    {status.message}
+                  </Badge>
+                ) : (
+                  <Badge ink={false} size="default" variant="destructive">
+                    <CircleXIcon aria-hidden="true" />
+                    {status.message}
+                  </Badge>
+                )}
+              </div>
             ) : null}
           </div>
-          <div className="flex h-8 items-center gap-3">
+          <div className="flex h-8 shrink-0 items-center gap-2.5">
             {customProvider ? (
               <AlertDialog>
                 <AlertDialogTrigger asChild>
                   <Button
                     aria-label={`Delete ${providerLabel}`}
+                    className="rounded-lg text-text-tertiary hover:bg-danger-surface hover:text-danger"
+                    ink={false}
                     size="icon-sm"
                     title={`Delete ${providerLabel}`}
                     type="button"
-                    variant="outline"
+                    variant="ghost"
                   >
                     <Trash2Icon aria-hidden="true" />
                   </Button>
@@ -208,8 +282,9 @@ function ProvidersSection({
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogCancel ink={false}>Cancel</AlertDialogCancel>
                     <AlertDialogAction
+                      ink={false}
                       onClick={() => void deleteCustomProvider()}
                       variant="destructive"
                     >
@@ -232,6 +307,7 @@ function ProvidersSection({
             <Toggle
               aria-label={`Enable ${providerLabel}`}
               checked={configuration.enabled}
+              ink={false}
               onCheckedChange={(enabled) => {
                 onProviderReorder()
                 updateConfiguration(providerId, { ...configuration, enabled })
@@ -239,124 +315,147 @@ function ProvidersSection({
             />
           </div>
         </header>
-        {saveError && (
-          <div role="alert">
-            <p>{saveError}</p>
-            <Button variant="outline" onClick={() => saveCustomProvider()}>
-              Retry saving
-            </Button>
-          </div>
-        )}
-        <div className="mt-8 space-y-6">
+        <Separator className="opacity-45" variant="pencil" />
+        {saveError ? (
+          <SettingsAlert
+            action={
+              <Button
+                ink={false}
+                onClick={() => saveCustomProvider()}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                Retry saving
+              </Button>
+            }
+            className="mt-5"
+            variant="destructive"
+          >
+            {saveError}
+          </SettingsAlert>
+        ) : null}
+        <div className="mt-6 space-y-6">
           {!customProvider ? (
-            <section aria-labelledby="getting-started-heading" className="space-y-1">
-              <h3 className="text-sm font-medium" id="getting-started-heading">
-                Getting Started:
-              </h3>
-              <p className="text-sm text-text-secondary">
-                Make sure Ollama is installed and running locally.
-              </p>
-              <div className="pt-1 text-sm text-text-secondary">
-                <p>
-                  Install:{' '}
-                  <a
-                    className="text-brand underline-offset-2 hover:underline focus-visible:underline"
-                    href="https://ollama.com/download"
-                    rel="noreferrer"
-                    target="_blank"
-                  >
-                    ollama.com/download
-                  </a>
-                </p>
-                {providerId === 'ollama' ? (
-                  <>
-                    <p>
-                      Pull a model:{' '}
-                      <code className="font-mono text-text-primary">ollama pull llama3.2</code>
-                    </p>
-                    <p>
-                      Run: <code className="font-mono text-text-primary">ollama serve</code>
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    <p>Download a model from the Model Search tab.</p>
-                    <p>Run: Start the local server from the Developer tab.</p>
-                  </>
-                )}
-              </div>
-            </section>
+            <Alert
+              aria-labelledby="getting-started-heading"
+              className="rounded-xl calm:px-5 calm:py-4"
+              ink={true}
+              role="note"
+              variant="note"
+            >
+              <BookOpenIcon aria-hidden="true" />
+              <AlertTitle>
+                <h3 className="text-sm font-semibold" id="getting-started-heading">
+                  Getting Started
+                </h3>
+              </AlertTitle>
+              <AlertDescription className="mt-1 space-y-1.5 text-[13px] leading-relaxed">
+                <p>Make sure Ollama is installed and running locally.</p>
+                <div className="space-y-1.5 pt-0.5">
+                  <p>
+                    Install:{' '}
+                    <a
+                      className="font-medium text-brand underline decoration-brand/45 underline-offset-4 transition-colors hover:decoration-brand"
+                      href="https://ollama.com/download"
+                      rel="noreferrer"
+                      target="_blank"
+                    >
+                      ollama.com/download
+                    </a>
+                  </p>
+                  <p>
+                    Pull a model:{' '}
+                    <code className="rounded border border-border-subtle/80 bg-surface-primary/80 px-1.5 py-0.5 font-mono text-xs text-text-primary">
+                      ollama pull llama3.2
+                    </code>
+                  </p>
+                  <p>
+                    Run:{' '}
+                    <code className="rounded border border-border-subtle/80 bg-surface-primary/80 px-1.5 py-0.5 font-mono text-xs text-text-primary">
+                      ollama serve
+                    </code>
+                  </p>
+                </div>
+              </AlertDescription>
+            </Alert>
           ) : null}
           {customProvider ? (
-            <section aria-labelledby="provider-details-heading" className="space-y-3">
-              <h3 className="font-medium" id="provider-details-heading">
-                Provider details
-              </h3>
-              <label className="flex flex-col gap-2 text-sm" htmlFor={`${providerId}-name`}>
-                <span>Provider name</span>
+            <SettingsSectionCard
+              contentClassName="space-y-4"
+              headingId="provider-details-heading"
+              headingLevel="h3"
+              title="Provider details"
+            >
+              <Field invalid={Boolean(fieldErrors.name)}>
+                <FieldLabel htmlFor={`${providerId}-name`}>Provider name</FieldLabel>
                 <Input
+                  aria-describedby={fieldErrors.name ? `${providerId}-name-error` : undefined}
+                  aria-invalid={fieldErrors.name ? true : undefined}
                   id={`${providerId}-name`}
+                  ink={false}
                   onBlur={() => saveCustomProvider()}
-                  onChange={(event) => {
-                    setFieldText((current) => ({ ...current, name: event.target.value }))
-                    editCustomProvider({ name: event.target.value })
-                  }}
+                  onChange={(event) => updateCustomName(event.target.value)}
                   value={fieldText.name ?? customProvider.name}
                 />
-              </label>
-            </section>
+                <FieldError id={`${providerId}-name-error`} ink={false}>
+                  {fieldErrors.name}
+                </FieldError>
+              </Field>
+            </SettingsSectionCard>
           ) : null}
-          <section aria-labelledby="connection-heading" className="space-y-3">
-            <h3 className="font-medium" id="connection-heading">
-              Connection
-            </h3>
-            <label className="flex flex-col gap-2 text-sm" htmlFor={`${providerId}-base-url`}>
-              <span>Base URL</span>
+          <SettingsSectionCard
+            contentClassName="space-y-4"
+            headingId="connection-heading"
+            headingLevel="h3"
+            title="Connection"
+          >
+            <Field invalid={Boolean(fieldErrors.baseUrl)}>
+              <FieldLabel htmlFor={`${providerId}-base-url`}>Base URL</FieldLabel>
               <Input
+                aria-describedby={fieldErrors.baseUrl ? `${providerId}-base-url-error` : undefined}
+                aria-invalid={fieldErrors.baseUrl ? true : undefined}
                 className="font-mono"
                 id={`${providerId}-base-url`}
-                onChange={(event) => {
-                  if (customProvider) {
-                    setFieldText((current) => ({ ...current, baseUrl: event.target.value }))
-                    editCustomProvider({ baseUrl: event.target.value })
-                  } else
-                    updateConfiguration(providerId, {
-                      ...configuration,
-                      baseUrl: event.target.value
-                    })
-                }}
+                ink={false}
                 onBlur={() => {
                   if (customProvider) saveCustomProvider()
                   else void flushLibrary().catch(() => undefined)
                 }}
+                onChange={(event) => {
+                  if (customProvider) {
+                    updateCustomBaseUrl(event.target.value)
+                  } else {
+                    updateConfiguration(providerId, {
+                      ...configuration,
+                      baseUrl: event.target.value
+                    })
+                  }
+                }}
                 value={fieldText.baseUrl ?? customProvider?.baseUrl ?? configuration.baseUrl}
               />
-            </label>
+              <FieldError id={`${providerId}-base-url-error`} ink={false}>
+                {fieldErrors.baseUrl}
+              </FieldError>
+            </Field>
             {customProvider ? (
-              <label className="flex flex-col gap-2 text-sm" htmlFor={`${providerId}-api-key`}>
-                <span>API Key (Optional)</span>
+              <Field>
+                <FieldLabel htmlFor={`${providerId}-api-key`}>API Key (Optional)</FieldLabel>
                 <div className="flex gap-2">
                   <Input
                     className="font-mono"
                     id={`${providerId}-api-key`}
+                    ink={false}
+                    onBlur={() => saveCustomProvider()}
                     onChange={(event) => {
-                      if (customProvider) {
-                        setFieldText((current) => ({ ...current, apiKey: event.target.value }))
-                        editCustomProvider({ apiKey: event.target.value.trim() || undefined })
-                      } else
-                        updateConfiguration(providerId, {
-                          ...configuration,
-                          apiKey: event.target.value
-                        })
+                      setFieldText((current) => ({ ...current, apiKey: event.target.value }))
+                      editCustomProvider({ apiKey: event.target.value.trim() || undefined })
                     }}
                     type={isApiKeyVisible ? 'text' : 'password'}
-                    onBlur={() => {
-                      if (customProvider) saveCustomProvider()
-                      else void flushLibrary().catch(() => undefined)
-                    }}
                     value={fieldText.apiKey ?? customProvider.apiKey ?? ''}
                   />
                   <IconTooltipButton
+                    className="rounded-lg border-border-subtle bg-surface-primary hover:bg-surface-secondary/70"
                     icon={
                       isApiKeyVisible ? (
                         <EyeOffIcon aria-hidden="true" />
@@ -364,45 +463,37 @@ function ProvidersSection({
                         <EyeIcon aria-hidden="true" />
                       )
                     }
+                    ink={false}
                     label={isApiKeyVisible ? 'Hide API key' : 'Show API key'}
                     onClick={() => setIsApiKeyVisible((visible) => !visible)}
                     variant="outline"
                   />
                 </div>
-              </label>
+              </Field>
             ) : null}
-          </section>
+          </SettingsSectionCard>
           {customProvider ? (
-            <section aria-labelledby="custom-connection-heading" className="space-y-3">
-              <h3 className="font-medium" id="custom-connection-heading">
-                Custom connection settings
-              </h3>
-              <fieldset aria-label="API format" className="space-y-1">
-                <legend className="text-sm">API format</legend>
+            <SettingsSectionCard
+              contentClassName="space-y-4"
+              headingId="custom-connection-heading"
+              headingLevel="h3"
+              title="Custom connection settings"
+            >
+              <fieldset aria-label="API format" className="space-y-1.5">
+                <legend className="text-sm font-medium text-foreground">API format</legend>
                 <GlidingRadioSelect
                   aria-label="API format"
-                  onValueChange={(apiFormat) => {
-                    if (
-                      apiFormat === 'openai-compatible' ||
-                      apiFormat === 'openai-responses' ||
-                      apiFormat === 'anthropic-compatible'
-                    ) {
-                      saveCustomProvider({ apiFormat })
-                    }
-                  }}
-                  options={[
-                    { label: 'Chat Completions (/chat/completions)', value: 'openai-compatible' },
-                    { label: 'Responses (/responses)', value: 'openai-responses' },
-                    { label: 'Anthropic Messages (v1/messages)', value: 'anthropic-compatible' }
-                  ]}
+                  onValueChange={(apiFormat) => saveCustomProvider({ apiFormat })}
+                  options={customProviderApiFormats}
                   value={customProvider.apiFormat}
                 />
               </fieldset>
-              <label className="flex flex-col gap-2 text-sm" htmlFor={`${providerId}-headers`}>
-                <span>Custom headers (JSON)</span>
+              <Field>
+                <FieldLabel htmlFor={`${providerId}-headers`}>Custom headers (JSON)</FieldLabel>
                 <Textarea
                   className="min-h-24 font-mono"
                   id={`${providerId}-headers`}
+                  ink={false}
                   onBlur={() => {
                     try {
                       saveCustomProvider({
@@ -430,8 +521,8 @@ function ProvidersSection({
                   spellCheck={false}
                   value={customProviderHeaders}
                 />
-              </label>
-            </section>
+              </Field>
+            </SettingsSectionCard>
           ) : null}
           <ProviderModelsSection
             isCustomProvider={Boolean(customProvider)}
@@ -439,15 +530,15 @@ function ProvidersSection({
               setStatus(null)
               setTestState('idle')
             }}
-            onStatusChange={setStatus}
             onModelsFetched={() => setHasFetchedModels(true)}
+            onStatusChange={setStatus}
             providerConfiguration={providerConfiguration}
             providerId={providerId}
             providerLabel={providerLabel}
           />
         </div>
       </div>
-    </main>
+    </section>
   )
 }
 

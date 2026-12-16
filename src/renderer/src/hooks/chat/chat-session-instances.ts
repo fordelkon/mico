@@ -86,12 +86,46 @@ type ConversationTranscriptSource = {
 const transcriptChats = new WeakMap<ConversationTranscriptSource, ChatSession>()
 const subscribeToNothing = (): (() => void) => () => {}
 const noSteering = (): undefined => undefined
+const noPendingApproval = (): boolean => false
+
+type PendingApprovalStore = {
+  getSnapshot: () => boolean
+  subscribe: (listener: () => void) => () => void
+  setPending: (pending: boolean) => void
+}
+
+function createPendingApprovalStore(): PendingApprovalStore {
+  let pending = false
+  const listeners = new Set<() => void>()
+  return {
+    getSnapshot: () => pending,
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    setPending: (next) => {
+      if (pending === next) return
+      pending = next
+      for (const listener of listeners) listener()
+    }
+  }
+}
 
 function useTurnSteering(source?: ConversationTranscriptSource): SteeringView | undefined {
   const steering = source ? transcriptChats.get(source)?.steering : undefined
   return React.useSyncExternalStore(
     steering?.subscribe ?? subscribeToNothing,
     steering?.getSnapshot ?? noSteering
+  )
+}
+
+function useHasPendingApproval(source: ConversationTranscriptSource | null): boolean {
+  const approvals = source ? transcriptChats.get(source)?.approvals : undefined
+  return React.useSyncExternalStore(
+    approvals?.subscribe ?? subscribeToNothing,
+    approvals?.getSnapshot ?? noPendingApproval
   )
 }
 const emptyTranscriptChat = new Chat<MicoUIMessage>({ id: 'empty-transcript', messages: [] })
@@ -132,6 +166,7 @@ type ChatSession = {
   transport: ElectronChatTransport
   queue: FollowUpQueue
   steering: TurnSteering
+  approvals: PendingApprovalStore
   stopping?: Promise<void>
   deleting?: boolean
   cancellationFailed?: boolean
@@ -226,12 +261,7 @@ type ChatCompactionsStore = {
   cancelCompaction: (conversationId: string) => Promise<void>
 }
 
-type ChatSessionsStore = {
-  awaitingApprovalIds: ReadonlySet<string>
-  queues: ReadonlyMap<string, FollowUpQueueView>
-  responseControl: ChatResponseControl
-  compactions: ChatCompactionsStore
-  contextEstimates: ReadonlyMap<string, ContextMeasurement>
+type ChatSessionActions = {
   getSession: (conversationId: string) => ChatSessionView | undefined
   refreshRecoveryIfStale: (conversationId: string) => void
   createSession: (
@@ -245,6 +275,15 @@ type ChatSessionsStore = {
   ) => ChatSessionView
   setRequestConfig: (conversationId: string, config: Partial<SessionRequestConfig>) => void
   updateConversationTitle: (conversationId: string, title: string) => void
+}
+
+type ChatSessionsStore = ChatSessionActions & {
+  actions: ChatSessionActions
+  awaitingApprovalIds: ReadonlySet<string>
+  queues: ReadonlyMap<string, FollowUpQueueView>
+  responseControl: ChatResponseControl
+  compactions: ChatCompactionsStore
+  contextEstimates: ReadonlyMap<string, ContextMeasurement>
 }
 
 function useChatSessions(): ChatSessionsStore {
@@ -360,6 +399,7 @@ function useChatSessions(): ChatSessionsStore {
   const removeSession = React.useCallback((conversationId: string): void => {
     sessionsRef.current.delete(conversationId)
     setQueues((current) => {
+      if (!current.has(conversationId)) return current
       const next = new Map(current)
       next.delete(conversationId)
       return next
@@ -372,14 +412,18 @@ function useChatSessions(): ChatSessionsStore {
       next.delete(conversationId)
       return next
     })
-    contextEstimatesRef.current.delete(conversationId)
-    setContextEstimates(new Map(contextEstimatesRef.current))
+    if (contextEstimatesRef.current.delete(conversationId)) {
+      setContextEstimates(new Map(contextEstimatesRef.current))
+    }
   }, [])
 
   const setContextEstimate = React.useCallback(
     (conversationId: string, measurement: ContextMeasurement | null): void => {
-      if (measurement === null) contextEstimatesRef.current.delete(conversationId)
-      else contextEstimatesRef.current.set(conversationId, measurement)
+      if (measurement === null) {
+        if (!contextEstimatesRef.current.delete(conversationId)) return
+      } else {
+        contextEstimatesRef.current.set(conversationId, measurement)
+      }
       setContextEstimates(new Map(contextEstimatesRef.current))
     },
     []
@@ -502,6 +546,7 @@ function useChatSessions(): ChatSessionsStore {
           setQueues((current) => new Map(current).set(conversationId, view))
       })
       const steering = new TurnSteering(conversationId, receipts)
+      const approvals = createPendingApprovalStore()
       // A host cancellation closes the SDK stream normally. Resolve optimistic
       // queued text against the journal once that stream has drained.
       let cancelledByHost = false
@@ -511,6 +556,7 @@ function useChatSessions(): ChatSessionsStore {
         onSteering: steering.receive,
         onApprovalChange: (pending) => {
           if (sessionsRef.current.get(conversationId)?.transport !== transport) return
+          approvals.setPending(pending)
           setAwaitingApprovalIds((current) => {
             if (current.has(conversationId) === pending) return current
             const next = new Set(current)
@@ -592,6 +638,7 @@ function useChatSessions(): ChatSessionsStore {
       }
       const session: ChatSession = {
         steering,
+        approvals,
         queue,
         conversation,
         transcript,
@@ -825,32 +872,66 @@ function useChatSessions(): ChatSessionsStore {
     ]
   )
 
-  return {
-    awaitingApprovalIds,
-    queues,
-    getSession,
-    refreshRecoveryIfStale,
-    createSession,
-    setRequestConfig,
-    updateConversationTitle,
-    responseControl,
-    contextEstimates,
-    compactions: {
+  const actions = React.useMemo<ChatSessionActions>(
+    () => ({
+      getSession,
+      refreshRecoveryIfStale,
+      createSession,
+      setRequestConfig,
+      updateConversationTitle
+    }),
+    [getSession, refreshRecoveryIfStale, createSession, setRequestConfig, updateConversationTitle]
+  )
+
+  const compactions = React.useMemo<ChatCompactionsStore>(
+    () => ({
       states: compactionStates,
       compactingConversationIds,
       startCompaction,
       cancelCompaction
-    }
-  }
+    }),
+    [compactionStates, compactingConversationIds, startCompaction, cancelCompaction]
+  )
+
+  return React.useMemo<ChatSessionsStore>(
+    () => ({
+      actions,
+      awaitingApprovalIds,
+      queues,
+      getSession,
+      refreshRecoveryIfStale,
+      createSession,
+      setRequestConfig,
+      updateConversationTitle,
+      responseControl,
+      contextEstimates,
+      compactions
+    }),
+    [
+      actions,
+      awaitingApprovalIds,
+      queues,
+      getSession,
+      refreshRecoveryIfStale,
+      createSession,
+      setRequestConfig,
+      updateConversationTitle,
+      responseControl,
+      contextEstimates,
+      compactions
+    ]
+  )
 }
 
 export {
   type ChatCompactionState,
   type ChatCompactionsStore,
+  type ChatSessionActions,
   type ChatSessionView,
   type ChatSessionsStore,
   type ConversationTranscriptSource,
   useChatSessions,
+  useHasPendingApproval,
   useTurnSteering,
   useConversationTranscript
 }

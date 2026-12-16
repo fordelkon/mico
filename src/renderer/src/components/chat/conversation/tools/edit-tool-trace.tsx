@@ -1,112 +1,11 @@
 import * as React from 'react'
-import type { ThemedToken } from 'shiki'
+import type { ThemedToken } from 'shiki/core'
 import { useStreamingCodeHighlight } from '../../../markdown/use-streaming-code-highlight'
-import { editPreview } from './edit-preview'
+import { type EditPreview, editPreview } from './edit-preview'
 
 type EditTrace = { newText: string; oldText: string }
 
-/**
- * The edit tool only receives changed ranges, not source line numbers. Presenting
- * those ranges as a diff keeps that uncertainty honest while retaining +/- context.
- */
-function EditToolTrace({
-  edits,
-  isTruncated,
-  language,
-  isStreaming = false,
-  isDraft = false
-}: {
-  edits: EditTrace[]
-  isTruncated: boolean
-  language: string
-  /** An edit remains a proposal until the tool produces a successful result. */
-  isDraft?: boolean
-  isStreaming?: boolean
-}): React.JSX.Element {
-  if (!edits.length)
-    return <p className="text-xs text-text-tertiary">Diff preview is too large to retain.</p>
-
-  const previews = edits.map(editPreview)
-  return (
-    <div
-      aria-busy={isStreaming}
-      className="tool-trace__detail overflow-hidden"
-      data-state={isStreaming ? 'streaming' : isDraft ? 'draft' : 'complete'}
-    >
-      <div
-        aria-label="File diff"
-        aria-live="off"
-        className="tool-trace__content overflow-auto"
-        role="log"
-        tabIndex={0}
-      >
-        {previews.map((edit, index) => (
-          <DiffPreview
-            edit={edit}
-            index={index}
-            isDraft={isDraft}
-            isStreaming={isStreaming}
-            key={index}
-            language={language}
-          />
-        ))}
-      </div>
-      {isTruncated ? (
-        <p className="border-t border-border-subtle px-2.5 py-1.5 text-xs text-text-tertiary">
-          Diff preview was omitted because it is too large.
-        </p>
-      ) : null}
-    </div>
-  )
-}
-
-function DiffPreview({
-  edit,
-  index,
-  isDraft,
-  isStreaming,
-  language
-}: {
-  edit: ReturnType<typeof editPreview>
-  index: number
-  isDraft: boolean
-  isStreaming: boolean
-  language: string
-}): React.JSX.Element {
-  const lines = [
-    ...edit.contextBefore.map((text) => ({ kind: 'context' as const, text })),
-    ...edit.removed.map((text) => ({ kind: 'removed' as const, text })),
-    ...edit.added.map((text) => ({ kind: 'added' as const, text })),
-    ...edit.contextAfter.map((text) => ({ kind: 'context' as const, text }))
-  ]
-  const code = lines.map(({ text }) => text).join('\n')
-  const { isFallback, source, tokenLines } = useStreamingCodeHighlight({
-    code,
-    isStreaming,
-    language
-  })
-  const highlighted = !isFallback && source.code === code && source.language === language
-
-  return (
-    <div className="border-b border-border-subtle last:border-b-0">
-      <div className="px-2.5 py-1 text-[11px] text-text-tertiary">
-        {isDraft ? 'Proposed change' : 'Applied change'} {index + 1}
-      </div>
-      <pre className="tool-trace__diff m-0 min-w-max font-mono text-xs leading-5 text-foreground">
-        {lines.map(({ kind, text }, lineIndex) => (
-          <DiffLine
-            kind={kind}
-            key={`${lineIndex}-${kind}`}
-            text={text}
-            tokens={highlighted ? tokenLines?.[lineIndex] : undefined}
-          />
-        ))}
-      </pre>
-    </div>
-  )
-}
-
-function DiffLine({
+const DiffLine = React.memo(function DiffLine({
   text,
   kind,
   tokens
@@ -138,6 +37,121 @@ function DiffLine({
       </span>
     </span>
   )
-}
+})
 
-export { EditToolTrace }
+const DiffPreview = React.memo(function DiffPreview({
+  edit,
+  index,
+  isDraft,
+  isStreaming,
+  language
+}: {
+  edit: EditPreview
+  index: number
+  isDraft: boolean
+  isStreaming: boolean
+  language: string
+}): React.JSX.Element {
+  const code = React.useMemo(() => edit.lines.map((line) => line.text).join('\n'), [edit.lines])
+  const { isFallback, source, tokenLines } = useStreamingCodeHighlight({
+    code,
+    isStreaming,
+    language
+  })
+  const highlighted = !isFallback && source.code === code && source.language === language
+
+  return (
+    <div className="border-b border-border-subtle last:border-b-0">
+      <div className="flex items-center justify-between gap-2 px-2.5 py-1 text-[11px] text-text-tertiary">
+        <span>
+          {isDraft ? 'Proposed change' : 'Applied change'} {index + 1}
+        </span>
+        <span className="flex items-center gap-1.5 font-mono tabular-nums">
+          <span className="text-[var(--chat-diff-added)]">+{edit.addedCount}</span>
+          <span className="text-destructive">-{edit.removedCount}</span>
+        </span>
+      </div>
+      <pre className="tool-trace__diff m-0 min-w-max font-mono text-xs leading-5 text-foreground">
+        {edit.lines.map((line, lineIndex) =>
+          line.kind === 'omitted' ? (
+            <span
+              className="tool-trace__diff-line text-[11px] text-text-tertiary"
+              data-kind="omitted"
+              key={`${lineIndex}-omitted`}
+            >
+              <span className="tool-trace__diff-marker">⋯</span>
+              <span>
+                {line.omittedCount} unchanged {line.omittedCount === 1 ? 'line' : 'lines'}
+              </span>
+            </span>
+          ) : (
+            <DiffLine
+              kind={line.kind}
+              key={`${lineIndex}-${line.kind}`}
+              text={line.text}
+              tokens={highlighted ? tokenLines?.[lineIndex] : undefined}
+            />
+          )
+        )}
+      </pre>
+    </div>
+  )
+})
+
+/**
+ * The edit tool only receives changed ranges, not source line numbers. Presenting
+ * those ranges as a diff keeps that uncertainty honest while retaining +/- context.
+ */
+const EditToolTrace = React.memo(function EditToolTrace({
+  edits,
+  isTruncated,
+  language,
+  isStreaming = false,
+  isDraft = false
+}: {
+  edits: EditTrace[]
+  isTruncated: boolean
+  language: string
+  /** An edit remains a proposal until the tool produces a successful result. */
+  isDraft?: boolean
+  isStreaming?: boolean
+}): React.JSX.Element {
+  const previews = React.useMemo(() => edits.map(editPreview), [edits])
+
+  if (!edits.length)
+    return <p className="text-xs text-text-tertiary">Diff preview is too large to retain.</p>
+
+  return (
+    <div
+      aria-busy={isStreaming}
+      className="tool-trace__detail overflow-hidden"
+      data-state={isStreaming ? 'streaming' : isDraft ? 'draft' : 'complete'}
+    >
+      <div
+        aria-label="File diff"
+        aria-live="off"
+        className="tool-trace__content overflow-auto"
+        role="log"
+        tabIndex={0}
+      >
+        {previews.map((edit, index) => (
+          <DiffPreview
+            edit={edit}
+            index={index}
+            isDraft={isDraft}
+            isStreaming={isStreaming}
+            key={index}
+            language={language}
+          />
+        ))}
+      </div>
+      {isTruncated ? (
+        <p className="border-t border-border-subtle px-2.5 py-1.5 text-xs text-text-tertiary">
+          Diff preview was omitted because it is too large.
+        </p>
+      ) : null}
+    </div>
+  )
+})
+
+export { DiffLine, DiffPreview, EditToolTrace }

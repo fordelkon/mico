@@ -1,5 +1,116 @@
+.chat-bottom-dock {
+  position: relative;
+  z-index: 10;
+  isolation: isolate;
+}
+
+.chat-bottom-dock[data-conversation-open="true"]::before {
+  position: absolute;
+  top: -36px;
+  right: 0;
+  left: 0;
+  height: 36px;
+  z-index: -1;
+  content: "";
+  pointer-events: none;
+  background: var(--chat-composer-fade);
+}
+
+/* Inside the unified bottom dock, the dock owns stacking and the transcript
+   fade so queued slips, alerts, and approvals share one z-10 column. */
+.chat-composer {
+  position: relative;
+  z-index: 10;
+  isolation: isolate;
+}
+
+.chat-composer::before {
+  position: absolute;
+  inset: -40px 0 0;
+  z-index: -1;
+  content: "";
+  pointer-events: none;
+  background: var(--chat-composer-fade);
+}
+
+.chat-bottom-dock .chat-composer {
+  z-index: auto;
+}
+
+.chat-bottom-dock .chat-composer::before {
+  content: none;
+}
+
 .chat-composer__surface {
   container-type: inline-size;
+  --ll-paper: var(--chat-composer);
+  --ll-sheet-radius: var(--radius-composer);
+  border-color: var(--border-subtle);
+  box-shadow: var(--chat-composer-shadow);
+  transition:
+    border-color 160ms ease-out,
+    box-shadow 180ms ease-out;
+}
+
+/* Once Looseleaf draws the hand-drawn sheet, clear the CSS border so only the
+   ink outline paints while keeping the smooth rounded sheet elevation intact. */
+.chat-composer__surface[data-ink-ready] {
+  border-color: transparent;
+  box-shadow: var(--chat-composer-shadow);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .chat-composer__surface:hover:not([data-input-focused="true"]):not(:focus-within) {
+    border-color: var(--border-default);
+    box-shadow: var(--chat-composer-shadow-hover, var(--chat-composer-shadow));
+  }
+
+  .chat-composer__surface[data-ink-ready]:hover:not([data-input-focused="true"]):not(
+    :focus-within
+  ) {
+    border-color: transparent;
+  }
+
+  .chat-composer__surface[data-ink-ready]:hover:not([data-input-focused="true"]):not(:focus-within)
+    > svg[data-ink="card"] {
+    --ll-pencil: color-mix(in srgb, var(--text-secondary) 82%, var(--surface-primary));
+  }
+
+  .dark
+    .chat-composer__surface[data-ink-ready]:hover:not([data-input-focused="true"]):not(
+      :focus-within
+    )
+    > svg[data-ink="card"] {
+    --ll-pencil: color-mix(in srgb, var(--text-primary) 44%, var(--surface-primary));
+  }
+}
+
+/* Gently lift the paper sheet and deepen its graphite outline while focused,
+   avoiding a harsh high-saturation accent ring around the composer. */
+.chat-composer__surface:is([data-input-focused="true"], :focus-within) {
+  border-color: var(--border-strong);
+  box-shadow: var(--chat-composer-shadow-focus, var(--chat-composer-shadow));
+}
+
+.chat-composer__surface[data-ink-ready]:is([data-input-focused="true"], :focus-within) {
+  border-color: transparent;
+}
+
+.chat-composer__surface[data-ink-ready]:is([data-input-focused="true"], :focus-within)
+  > svg[data-ink="card"] {
+  --ll-pencil: color-mix(in srgb, var(--ll-ink) 74%, var(--surface-primary));
+}
+
+.dark
+  .chat-composer__surface[data-ink-ready]:is([data-input-focused="true"], :focus-within)
+  > svg[data-ink="card"] {
+  --ll-pencil: color-mix(in srgb, var(--text-primary) 54%, var(--surface-primary));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-composer__surface {
+    transition: none;
+  }
 }
 
 /* The textarea keeps native focus, caret, and selection while this composer
@@ -35,7 +146,7 @@
 
 @container (max-width: 34rem) {
   .chat-composer-footer__follow-up {
-    width: 2rem;
+    width: 1.875rem;
     padding-inline: 0;
   }
 

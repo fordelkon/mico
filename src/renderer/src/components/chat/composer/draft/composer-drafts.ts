@@ -127,31 +127,34 @@ const chatComposerDrafts = { subscribe, getDraft, updateDraft, clearDraft }
 
 type ComposerDraftActions = ReturnType<typeof createComposerDraftEditor> & {
   setDocuments: (documents: ChatDocumentPart[]) => void
+  captureAcknowledge: () => () => void
   submit: (options: SubmitOptions) => Promise<void>
-  acknowledge: () => void
 }
 
 /** Drafts and every action remain bound to their conversation key across navigation. */
 function useChatComposerDraft(key: string): readonly [ChatComposerDraft, ComposerDraftActions] {
-  const draft = React.useSyncExternalStore(
-    subscribe,
-    () => getDraft(key),
-    () => getDraft(key)
-  )
-  const actions = {
-    ...createComposerDraftEditor({
-      get: () => getDraft(key),
-      update: (change) => updateDraft(key, change)
+  const getSnapshot = React.useCallback((): ChatComposerDraft => getDraft(key), [key])
+  const draft = React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+  const actions = React.useMemo<ComposerDraftActions>(
+    () => ({
+      ...createComposerDraftEditor({
+        get: () => getDraft(key),
+        update: (change) => updateDraft(key, change)
+      }),
+      setDocuments(documents: ChatDocumentPart[]): void {
+        updateDraft(key, (current) => ({ ...current, documents, sendError: null }))
+      },
+      // A later host refresh can recover a lost receipt after the user has moved on.
+      captureAcknowledge(): () => void {
+        const submitted = getDraft(key)
+        return () => acceptDraft(key, submitted)
+      },
+      submit(options: SubmitOptions): Promise<void> {
+        return submitDraft(key, options)
+      }
     }),
-    setDocuments(documents: ChatDocumentPart[]): void {
-      updateDraft(key, (current) => ({ ...current, documents, sendError: null }))
-    },
-    // A later host refresh can recover a lost receipt after the user has moved on.
-    acknowledge: () => acceptDraft(key, draft),
-    submit(options: SubmitOptions): Promise<void> {
-      return submitDraft(key, options)
-    }
-  }
+    [key]
+  )
   return [draft, actions] as const
 }
 

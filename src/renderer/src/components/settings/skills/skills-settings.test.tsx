@@ -75,9 +75,9 @@ describe('SkillsSettings', () => {
     expect(
       await within(dialog).findByRole('heading', { name: 'Review instructions' })
     ).toBeVisible()
-    await user.click(within(dialog).getByRole('button', { name: 'Code' }))
+    await user.click(within(dialog).getByRole('tab', { name: 'Code' }))
     expect(within(dialog).getByLabelText('SKILL.md source')).toHaveTextContent('name: review')
-    await user.click(within(dialog).getByRole('button', { name: 'Preview' }))
+    await user.click(within(dialog).getByRole('tab', { name: 'Preview' }))
     expect(within(dialog).getByRole('heading', { name: 'Review instructions' })).toBeVisible()
     await user.click(within(dialog).getByRole('button', { name: /^Close$/ }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -136,5 +136,25 @@ describe('SkillsSettings', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Skill moved')
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByRole('heading', { name: 'Review instructions' })).toBeVisible()
+  })
+
+  it('user clicks Copy when viewing a skill in Code mode, then SKILL.md source is copied', async () => {
+    const user = userEvent.setup()
+    // SAFETY: jsdom exposes no real clipboard; the spy verifies the source copied by the user.
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+
+    render(<SkillsSettings initialProjectId="active" />)
+    await user.click(await screen.findByRole('button', { name: 'View review' }))
+    const dialog = await screen.findByRole('dialog', { name: 'review' })
+    await within(dialog).findByRole('heading', { name: 'Review instructions' })
+
+    expect(within(dialog).queryByRole('button', { name: 'Copy' })).not.toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('tab', { name: 'Code' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Copy' }))
+
+    expect(writeText).toHaveBeenCalledWith('---\nname: review\n---\n# Review instructions')
+    expect(within(dialog).getByRole('button', { name: 'Copied' })).toBeVisible()
+    writeText.mockRestore()
   })
 })

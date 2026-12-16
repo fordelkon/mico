@@ -45,8 +45,12 @@ function useComposerModelSelection({
     },
     [onModelSelected, selectLibraryModel, selectSessionModel]
   )
+  const eligibleModels = React.useMemo(() => getEligibleModels(library), [library])
   const currentModelId = selectedModelEntryId ?? library?.selectedModelId
-  const hasSelectedModel = getEligibleModels(library).some(({ id }) => id === currentModelId)
+  const hasSelectedModel = React.useMemo(
+    () => eligibleModels.some(({ id }) => id === currentModelId),
+    [currentModelId, eligibleModels]
+  )
 
   return {
     currentModelId,

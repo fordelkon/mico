@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 
+import type { ChatDocumentPart, PermissionMode } from '@mico/coding-agent/contracts'
 import { ProviderLibraryProvider } from '@renderer/components/settings/providers/provider-library'
-import type { PermissionMode, ChatDocumentPart } from '@mico/coding-agent/contracts'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import type { ChatAPI } from '@shared/ipc/schemas/chat'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -2061,5 +2061,171 @@ describe('ChatComposer', () => {
     await user.keyboard('{Enter}')
 
     expect(onSend).toHaveBeenCalledWith({ text: longText, documents: [] })
+  })
+
+  it('user triggers an attachment error when files exceed the limit, then the alert stays outside the footer', async () => {
+    const user = userEvent.setup()
+    vi.mocked(window.api.attachments.pickCodeDocuments).mockResolvedValue([
+      { type: 'document', name: 'huge.txt', text: 'a'.repeat(1_048_577) }
+    ])
+    const { container } = renderWithLibrary(<ChatComposer {...props} />)
+
+    await user.click(screen.getByRole('button', { name: 'Add attachment' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Attach files' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/1 MiB/)
+    const footer = container.querySelector('.chat-composer-footer')
+    expect(footer).not.toBeNull()
+    expect(footer?.contains(alert)).toBe(false)
+  })
+
+  it('user damages a paste token when drafting, then the mirror marks it as damaged', async () => {
+    const user = userEvent.setup()
+    const { container } = renderWithLibrary(<ChatComposer {...props} />)
+    const textarea = screen.getByRole<HTMLTextAreaElement>('textbox')
+    textarea.focus()
+    await user.paste('a'.repeat(1_000))
+    textarea.setSelectionRange(4, 4)
+    await user.keyboard('x')
+
+    const damagedSpan = container.querySelector(
+      '[data-token-kind="paste"][data-token-state="damaged"]'
+    )
+    expect(damagedSpan).not.toBeNull()
+    expect(damagedSpan).toHaveClass('text-destructive', 'underline', 'decoration-wavy')
+  })
+
+  it('user types leading whitespace before /comp when drafting, then completion opens and inserts /compact', async () => {
+    const user = userEvent.setup()
+    renderWithLibrary(<ChatComposer {...props} onCompact={() => undefined} />)
+    const textarea = screen.getByRole<HTMLTextAreaElement>('textbox')
+
+    await user.type(textarea, '  /comp')
+    expect(await screen.findByRole('option', { name: /Compact context/ })).toBeVisible()
+    expect(screen.getByText('Tab')).toBeVisible()
+
+    await user.keyboard('{Tab}')
+    expect(textarea).toHaveValue('  /compact ')
+  })
+
+  it('user opens thinking effort when value is default, then the On option is checked without stray periods', async () => {
+    const user = userEvent.setup()
+    renderWithLibrary(
+      <ChatComposer
+        {...props}
+        thinkingEffort="default"
+        reasoningCapabilities={{
+          selectableEfforts: ['auto', 'medium'],
+          defaultEffort: 'auto'
+        }}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Thinking effort: On' }))
+
+    expect(screen.getByRole('menuitemradio', { name: /^On/ })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    )
+    expect(screen.getByText('Balanced speed and reasoning depth')).toBeVisible()
+  })
+
+  it('user clicks Add workspace when choosing a folder, then the workspace popover closes', async () => {
+    const user = userEvent.setup()
+    const onAddProject = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+    renderWorkspaceComposer({ onAddProject })
+
+    await user.click(screen.getByRole('button', { name: 'Choose workspace' }))
+    expect(screen.getByRole('textbox', { name: 'Search workspaces' })).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Add workspace' }))
+
+    expect(onAddProject).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('textbox', { name: 'Search workspaces' })).toBeNull()
+  })
+
+  it('user opens skill completions when typing $, then source badges appear on a Looseleaf slip and the textarea stays bare', async () => {
+    const user = userEvent.setup()
+    const { container } = renderWithLibrary(<ChatComposer {...props} />)
+
+    const surface = container.querySelector('.chat-composer__surface')
+    expect(surface).toHaveAttribute('data-slot', 'paper')
+    expect(surface).toHaveAttribute('data-stock', 'paper')
+    const textarea = screen.getByRole('textbox', { name: 'Message' })
+    expect(textarea.closest('[data-slot="textarea-frame"]')).toBeNull()
+    expect(textarea.parentElement?.querySelector('.chat-composer__mirror')).not.toBeNull()
+
+    await user.type(textarea, '$')
+
+    const reviewOption = await screen.findByRole('option', { name: /review/ })
+    const manualOption = screen.getByRole('option', { name: /manual/ })
+    expect(
+      reviewOption.querySelector('[data-slot="badge"][data-variant="outline"]')
+    ).toHaveTextContent('Workspace · .agents')
+    expect(
+      manualOption.querySelector('[data-slot="badge"][data-variant="outline"]')
+    ).toHaveTextContent('User · .claude')
+    expect(reviewOption.closest('[data-slot="paper"][data-stock="slip"]')).not.toBeNull()
+  })
+
+  it('user toggles permission mode when auto-accepting edits, then a distinct warning accent cue appears', async () => {
+    const user = userEvent.setup()
+    function PermissionHarness(): React.JSX.Element {
+      const [permissionMode, setPermissionMode] = React.useState<PermissionMode>('default')
+      return (
+        <ChatComposer
+          {...props}
+          projectPath="/workspace"
+          permissionMode={permissionMode}
+          onPermissionModeChange={setPermissionMode}
+        />
+      )
+    }
+    renderWithLibrary(<PermissionHarness />)
+
+    const manualButton = screen.getByRole('button', { name: 'Tool permissions: Manual' })
+    expect(manualButton).toHaveAttribute('data-permission-mode', 'default')
+    expect(manualButton).not.toHaveClass('bg-warning-surface')
+
+    await user.click(manualButton)
+    await user.click(screen.getByRole('menuitemradio', { name: 'Accept edits' }))
+
+    const acceptButton = screen.getByRole('button', { name: 'Tool permissions: Accept edits' })
+    expect(acceptButton).toHaveAttribute('data-permission-mode', 'acceptEdits')
+    expect(acceptButton).toHaveClass('bg-warning-surface')
+    expect(acceptButton).toHaveClass('text-warning')
+  })
+
+  it('user drafts with an attachment when a reply is streaming, then follow-up actions are disabled with accessible guidance', async () => {
+    const user = userEvent.setup()
+    vi.mocked(window.api.attachments.pickCodeDocuments).mockResolvedValue([
+      { type: 'document', name: 'notes.md', text: 'Draft notes' }
+    ])
+    const onQueue = vi
+      .fn<NonNullable<React.ComponentProps<typeof ChatComposer>['onQueue']>>()
+      .mockResolvedValue(true)
+    const onSteer = vi
+      .fn<NonNullable<React.ComponentProps<typeof ChatComposer>['onSteer']>>()
+      .mockResolvedValue(true)
+    const { rerender } = renderWithLibrary(
+      <ChatComposer {...props} mode="send" onQueue={onQueue} onSteer={onSteer} />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Add attachment' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Attach files' }))
+    expect(await screen.findByText('notes.md')).toBeVisible()
+
+    rerenderWithLibrary(
+      rerender,
+      <ChatComposer {...props} mode="stop" onQueue={onQueue} onSteer={onSteer} />
+    )
+
+    const queueButton = screen.getByRole('button', { name: 'Queue message' })
+    const steerButton = screen.getByRole('button', { name: 'Steer current reply' })
+    expect(queueButton).toBeDisabled()
+    expect(steerButton).toBeDisabled()
+    expect(queueButton).toHaveAccessibleDescription(/Attachments cannot be queued/i)
+    expect(steerButton).toHaveAccessibleDescription(/Attachments cannot be queued/i)
   })
 })

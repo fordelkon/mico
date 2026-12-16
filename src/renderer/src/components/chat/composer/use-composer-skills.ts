@@ -1,7 +1,8 @@
 import {
-  ChatSkillInvocationPartSchema,
   type ChatSkillInvocationPart,
-  type SkillCatalog
+  ChatSkillInvocationPartSchema,
+  type SkillCatalog,
+  type SkillSource
 } from '@mico/coding-agent/contracts'
 import * as React from 'react'
 import { COMPACT_COMMAND } from './composer-commands'
@@ -28,6 +29,7 @@ type ComposerSkillItem = {
   id: string
   name: string
   description: string
+  source: SkillSource
 }
 
 type ComposerMenuItem = ComposerCommandItem | ComposerSkillItem
@@ -36,9 +38,14 @@ type ComposerCompletion = {
   text: string
   /** Caret after completing: right behind the token and its separating space. */
   caret: number
+  /** Start of the draft range the completion transaction replaces. */
+  replacedStart: number
   /** End of the draft range the completion transaction replaces. */
   replacedEnd: number
 }
+
+const EMPTY_MATCHES: readonly ComposerMenuItem[] = []
+const EMPTY_DIAGNOSTICS: readonly SkillCatalog['diagnostics'][number][] = []
 
 /** Everything after the leading invocation token; empty when there is none. */
 function commandArguments(draft: string): string {
@@ -65,16 +72,20 @@ function useComposerSkills(
   const [revision, setRevision] = React.useState(0)
   const [dismissedDraft, setDismissedDraft] = React.useState<string | null>(null)
   const [selection, setSelection] = React.useState({ draft: '', index: 0 })
+  const draftRef = React.useRef(draft)
+  React.useLayoutEffect(() => {
+    draftRef.current = draft
+  }, [draft])
 
   React.useEffect(() => {
     let isCurrent = true
     if (!requestedProjectId) return
-    void window.api.chat.getSkillCatalog({ projectId: requestedProjectId }).then(
-      (catalog) => {
+    void (async () => {
+      try {
+        const catalog = await window.api.chat.getSkillCatalog({ projectId: requestedProjectId })
         if (isCurrent)
           setState({ projectId: requestedProjectId, revision, status: 'ready', catalog })
-      },
-      (cause: unknown) => {
+      } catch (cause) {
         if (!isCurrent) return
         const detail = cause instanceof Error ? ` ${cause.message}` : ''
         setState({
@@ -84,7 +95,7 @@ function useComposerSkills(
           error: `Could not load skills.${detail} Retry to choose a skill. Your draft is kept.`
         })
       }
-    )
+    })()
     return () => {
       isCurrent = false
     }
@@ -96,89 +107,139 @@ function useComposerSkills(
       ? state.status
       : 'loading'
   const catalog = requestedProjectId && status === 'ready' ? state.catalog : undefined
-  // Only the leading token can be an invocation. Editing that token opens the
-  // menu without replacing its following arguments or treating inline $ as a
-  // second invocation. A leading `/skill:` prefix is plain text: it opens no
-  // menu and never invokes a skill.
-  const leadingToken = /^([/$][^\s]*)/.exec(draft)?.[1]
+  // Only the leading token can be an invocation. Slash commands allow leading
+  // whitespace (matching readCompactCommand); `$` skills must start at offset
+  // zero. A leading `/skill:` prefix is plain text and never opens a menu.
+  const slashMatch = /^(\s*)(\/[^\s]*)/.exec(draft)
   const slashQuery =
-    leadingToken && !leadingToken.startsWith('/skill:')
-      ? /^\/([^\s]*)$/.exec(leadingToken)?.[1]
-      : undefined
-  const dollarQuery = leadingToken ? /^\$([^\s]*)$/.exec(leadingToken)?.[1] : undefined
+    slashMatch && !slashMatch[2].startsWith('/skill:') ? slashMatch[2].slice(1) : undefined
+  const dollarMatch = slashQuery === undefined ? /^(\$[^\s]*)/.exec(draft) : null
+  const dollarQuery = dollarMatch ? dollarMatch[1].slice(1) : undefined
   const queryMode: ComposerQueryMode =
     slashQuery !== undefined ? 'slash' : dollarQuery !== undefined ? 'dollar' : null
   const query = slashQuery ?? dollarQuery ?? ''
-  const tokenEnd = leadingToken?.length ?? 0
-  const isOpen = queryMode !== null && caret <= tokenEnd && dismissedDraft !== draft
+  const tokenStart = slashQuery !== undefined && slashMatch ? slashMatch[1].length : 0
+  const tokenEnd =
+    slashQuery !== undefined && slashMatch
+      ? tokenStart + slashMatch[2].length
+      : dollarMatch
+        ? dollarMatch[1].length
+        : 0
+  const isOpen =
+    queryMode !== null && caret >= tokenStart && caret <= tokenEnd && dismissedDraft !== draft
+
+  const invocableSkills = React.useMemo(
+    () => (catalog?.skills ?? []).filter((skill) => skill.userInvocable),
+    [catalog]
+  )
+  const knownSkillNames = React.useMemo(
+    () => new Set(invocableSkills.map(({ name }) => name)),
+    [invocableSkills]
+  )
   // Built-in commands are independent of the skill catalog: they stay available
   // while skills load, fail, or need a workspace, and only the slash menu
   // offers them — a `$` query selects skills alone.
-  const normalizedQuery = query.toLocaleLowerCase()
-  // Matching ignores case and ranks prefix matches first so "$comp" offers
-  // "compact"-like names before loose substring hits.
-  const matchesQuery = (name: string): boolean => name.toLocaleLowerCase().includes(normalizedQuery)
-  const commandMatches =
-    queryMode === 'slash' && offerCompactCommand
-      ? matchesQuery(COMPACT_COMMAND.name)
+  const matches = React.useMemo<readonly ComposerMenuItem[]>(() => {
+    if (!queryMode) return EMPTY_MATCHES
+    const normalizedQuery = query.toLocaleLowerCase()
+    // Matching ignores case and ranks prefix matches first so "$comp" offers
+    // "compact"-like names before loose substring hits.
+    const matchesQuery = (name: string): boolean =>
+      name.toLocaleLowerCase().includes(normalizedQuery)
+    if (queryMode === 'slash') {
+      return offerCompactCommand && matchesQuery(COMPACT_COMMAND.name)
         ? [COMPACT_COMMAND]
-        : []
-      : []
-  const skills = (catalog?.skills ?? []).filter((skill) => skill.userInvocable)
-  const skillMatches =
-    queryMode === 'dollar' ? skills.filter((skill) => matchesQuery(skill.name)) : []
-  skillMatches.sort((left, right) => {
-    const leftPrefix = left.name.toLocaleLowerCase().startsWith(normalizedQuery) ? 0 : 1
-    const rightPrefix = right.name.toLocaleLowerCase().startsWith(normalizedQuery) ? 0 : 1
-    return leftPrefix - rightPrefix
-  })
-  const matches: ComposerMenuItem[] = [
-    ...commandMatches,
-    ...skillMatches.map((skill): ComposerSkillItem => ({ ...skill, kind: 'skill' }))
-  ]
+        : EMPTY_MATCHES
+    }
+    const skillMatches = invocableSkills.filter((skill) => matchesQuery(skill.name))
+    skillMatches.sort((left, right) => {
+      const leftPrefix = left.name.toLocaleLowerCase().startsWith(normalizedQuery) ? 0 : 1
+      const rightPrefix = right.name.toLocaleLowerCase().startsWith(normalizedQuery) ? 0 : 1
+      return leftPrefix - rightPrefix
+    })
+    return skillMatches.map((skill): ComposerSkillItem => ({ ...skill, kind: 'skill' }))
+  }, [invocableSkills, offerCompactCommand, query, queryMode])
+
   const selectedIndex =
     selection.draft === draft ? Math.min(selection.index, Math.max(0, matches.length - 1)) : 0
-
-  const knownSkillNames = new Set(skills.map(({ name }) => name))
+  const diagnostics =
+    queryMode === 'dollar' ? (catalog?.diagnostics ?? EMPTY_DIAGNOSTICS) : EMPTY_DIAGNOSTICS
 
   // Completing an entry rewrites only the leading token; the arguments after
   // it stay untouched. The trailing space separates the token from its
   // arguments, and the caret lands right after it.
-  const applyCompletion = (item: ComposerMenuItem): ComposerCompletion => {
-    // Skill entries always complete to `$name`; the slash menu offers commands
-    // only, so no slash skill token exists.
-    const token = item.kind === 'command' ? COMPACT_COMMAND.token : `$${item.name}`
-    const existingSuffix = draft.slice(tokenEnd)
-    return {
-      text: `${token}${existingSuffix[0] || ' '}`,
-      caret: token.length + 1,
-      replacedEnd: tokenEnd + (existingSuffix ? 1 : 0)
-    }
-  }
+  const applyCompletion = React.useCallback(
+    (item: ComposerMenuItem): ComposerCompletion => {
+      // Skill entries always complete to `$name`; the slash menu offers commands
+      // only, so no slash skill token exists.
+      const token = item.kind === 'command' ? COMPACT_COMMAND.token : `$${item.name}`
+      const existingSuffix = draft.slice(tokenEnd)
+      return {
+        text: `${token}${existingSuffix[0] || ' '}`,
+        caret: tokenStart + token.length + 1,
+        replacedStart: tokenStart,
+        replacedEnd: tokenEnd + (existingSuffix ? 1 : 0)
+      }
+    },
+    [draft, tokenEnd, tokenStart]
+  )
 
-  const resolveInvocation = (text = draft): ChatSkillInvocationPart['data'] | undefined => {
-    // A leading `$name` invokes a skill only when the name exactly matches an
-    // invocable one; once the catalog is ready, unknown names stay ordinary
-    // text. Until then, a leading $name is ambiguous and requires a retry.
-    // Inline references, a bare $, and any leading / token (including the
-    // historic `/skill:` form) remain ordinary text.
-    const dollarReference = /^\$([^\s]+)(?:\s([\s\S]*))?$/.exec(text)
-    if (!dollarReference) return undefined
-    if (status !== 'ready')
-      throw new Error(
-        'Skills are unavailable. Retry loading skills before sending this invocation.'
-      )
-    const skill = skills.find(({ name: candidate }) => candidate === dollarReference[1])
-    if (!skill) return undefined
-    const invocation = { skillId: skill.id, name: skill.name, arguments: commandArguments(text) }
-    const validated = ChatSkillInvocationPartSchema.safeParse({
-      type: 'data-skill-invocation',
-      data: invocation
-    })
-    if (!validated.success)
-      throw new Error('Skill arguments exceed the 64 KiB limit. Shorten them before sending.')
-    return validated.data.data
-  }
+  const resolveInvocation = React.useCallback(
+    (text = draft): ChatSkillInvocationPart['data'] | undefined => {
+      // A leading `$name` invokes a skill only when the name exactly matches an
+      // invocable one; once the catalog is ready, unknown names stay ordinary
+      // text. Until then, a leading $name is ambiguous and requires a retry.
+      // Inline references, a bare $, and any leading / token (including the
+      // historic `/skill:` form) remain ordinary text.
+      const dollarReference = /^\$([^\s]+)(?:\s([\s\S]*))?$/.exec(text)
+      if (!dollarReference) return undefined
+      if (status !== 'ready')
+        throw new Error(
+          'Skills are unavailable. Retry loading skills before sending this invocation.'
+        )
+      const skill = invocableSkills.find(({ name: candidate }) => candidate === dollarReference[1])
+      if (!skill) return undefined
+      const invocation = { skillId: skill.id, name: skill.name, arguments: commandArguments(text) }
+      const validated = ChatSkillInvocationPartSchema.safeParse({
+        type: 'data-skill-invocation',
+        data: invocation
+      })
+      if (!validated.success)
+        throw new Error('Skill arguments exceed the 64 KiB limit. Shorten them before sending.')
+      return validated.data.data
+    },
+    [draft, invocableSkills, status]
+  )
+
+  const selectIndex = React.useCallback(
+    (index: number): void => {
+      setSelection({ draft, index })
+    },
+    [draft]
+  )
+
+  const moveSelection = React.useCallback(
+    (direction: number): void => {
+      if (matches.length)
+        setSelection({
+          draft,
+          index: (selectedIndex + direction + matches.length) % matches.length
+        })
+    },
+    [draft, matches.length, selectedIndex]
+  )
+
+  const dismiss = React.useCallback((): void => {
+    setDismissedDraft(draftRef.current)
+  }, [])
+
+  const resetDismissal = React.useCallback((): void => {
+    setDismissedDraft(null)
+  }, [])
+
+  const retry = React.useCallback((): void => {
+    setRevision((current) => current + 1)
+  }, [])
 
   return {
     isOpen,
@@ -188,28 +249,20 @@ function useComposerSkills(
     queryMode,
     status: queryMode === 'dollar' ? status : 'ready',
     error: queryMode === 'dollar' && status === 'error' ? state.error : undefined,
-    diagnostics: queryMode === 'dollar' ? (catalog?.diagnostics ?? []) : [],
+    diagnostics,
     matches,
     // Exact invocable names for draft highlighting; empty while loading or on
     // error so unresolved words simply stay plain text.
     knownSkillNames,
     selectedIndex,
     applyCompletion,
-    selectIndex: (index: number): void => {
-      setSelection({ draft, index })
-    },
-    moveSelection: (direction: number): void => {
-      if (matches.length)
-        setSelection({
-          draft,
-          index: (selectedIndex + direction + matches.length) % matches.length
-        })
-    },
-    dismiss: (): void => setDismissedDraft(draft),
-    resetDismissal: (): void => setDismissedDraft(null),
-    retry: (): void => setRevision((current) => current + 1),
+    selectIndex,
+    moveSelection,
+    dismiss,
+    resetDismissal,
+    retry,
     resolveInvocation
   }
 }
 
-export { useComposerSkills }
+export { type ComposerMenuItem, type ComposerQueryMode, useComposerSkills }

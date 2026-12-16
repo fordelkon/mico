@@ -85,6 +85,31 @@ describe('ChatModelSelector', () => {
     expect(screen.queryByRole('option', { name: 'Qwen 3 8B' })).toBeNull()
   })
 
+  it('user searches for an unmatched model when models are enabled, then search-empty copy appears', async () => {
+    const user = userEvent.setup()
+    renderSelector()
+
+    await user.click(screen.getByRole('button', { name: 'Qwen 3 8B' }))
+    await user.type(screen.getByPlaceholderText('Search models'), 'nonexistent-model')
+
+    expect(screen.getByText('No models match your search.')).toBeVisible()
+    expect(screen.queryByText('Enable a provider and model in Settings to chat.')).toBeNull()
+  })
+
+  it('user opens the selector when no models are enabled, then setup guidance appears', async () => {
+    const user = userEvent.setup()
+    render(
+      <ChatModelSelector
+        library={{ ...library, enabledModelIds: [], models: [], selectedModelId: null }}
+        onSelect={() => undefined}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Select model' }))
+
+    expect(screen.getByText('Enable a provider and model in Settings to chat.')).toBeVisible()
+  })
+
   it('user closes the selector when a model is chosen, then the listbox disappears', async () => {
     const user = userEvent.setup()
     renderSelector()

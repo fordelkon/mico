@@ -7,6 +7,119 @@ import type { CatalogModel } from './provider-library'
 
 type ProviderTestState = 'error' | 'idle' | 'success' | 'testing'
 
+function getEnabledOptions(container: HTMLElement): HTMLButtonElement[] {
+  const options: HTMLButtonElement[] = []
+  for (const node of container.querySelectorAll('[role="option"]')) {
+    if (node instanceof HTMLButtonElement && !node.disabled) {
+      options.push(node)
+    }
+  }
+  return options
+}
+
+function ProviderTestListbox({
+  close,
+  filteredModels,
+  isTesting,
+  onTestModel,
+  providerLabel
+}: {
+  close: () => void
+  filteredModels: readonly CatalogModel[]
+  isTesting: boolean
+  onTestModel: (modelId: string) => void
+  providerLabel: string
+}): React.JSX.Element {
+  const { containerProps, getItemProps, highlightProps } = useGlidingHighlight<HTMLButtonElement>()
+  const listboxRef = React.useRef<HTMLDivElement>(null)
+
+  React.useEffect(() => {
+    const listbox = listboxRef.current
+    const popoverContent = listbox?.closest('[data-slot="popover-content"]')
+    if (!listbox || !(popoverContent instanceof HTMLElement)) return
+
+    const handlePopoverKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+      if (event.target instanceof Node && listbox.contains(event.target)) return
+
+      const options = getEnabledOptions(listbox)
+      if (!options.length) return
+
+      event.preventDefault()
+      const target = event.key === 'ArrowDown' ? options[0] : options.at(-1)
+      target?.focus()
+    }
+
+    popoverContent.addEventListener('keydown', handlePopoverKeyDown)
+    return () => popoverContent.removeEventListener('keydown', handlePopoverKeyDown)
+  }, [])
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    const listbox = listboxRef.current
+    if (!listbox) return
+
+    const options = getEnabledOptions(listbox)
+    if (!options.length) return
+
+    const activeIndex = options.findIndex((option) => option === document.activeElement)
+    let nextIndex: number | null = null
+    if (event.key === 'ArrowDown') {
+      nextIndex = activeIndex < 0 ? 0 : (activeIndex + 1) % options.length
+    } else if (event.key === 'ArrowUp') {
+      nextIndex =
+        activeIndex < 0 ? options.length - 1 : (activeIndex - 1 + options.length) % options.length
+    } else if (event.key === 'Home') {
+      nextIndex = 0
+    } else if (event.key === 'End') {
+      nextIndex = options.length - 1
+    }
+
+    if (nextIndex === null) return
+    event.preventDefault()
+    options[nextIndex]?.focus()
+  }
+
+  return (
+    <div
+      aria-label={`${providerLabel} models`}
+      className="relative max-h-56 overflow-y-auto p-1"
+      onKeyDown={handleKeyDown}
+      ref={listboxRef}
+      role="listbox"
+      {...containerProps}
+    >
+      {filteredModels.length === 0 ? (
+        <p className="py-6 text-center text-sm text-text-secondary">No models found.</p>
+      ) : (
+        <>
+          <span
+            {...highlightProps}
+            className={`${highlightProps.className} inset-x-1 rounded-sm bg-accent`}
+          />
+          {filteredModels.map((model) => (
+            <Button
+              {...getItemProps(model.id)}
+              className="relative z-10 h-auto min-h-8 w-full justify-start rounded-md px-2 py-1.5 text-left text-sm hover:bg-transparent focus-visible:border-transparent focus-visible:bg-transparent focus-visible:ring-0"
+              disabled={isTesting}
+              ink={false}
+              key={model.id}
+              onClick={() => {
+                onTestModel(model.modelId)
+                close()
+              }}
+              role="option"
+              type="button"
+              variant="ghost"
+            >
+              {model.name}
+            </Button>
+          ))}
+        </>
+      )}
+    </div>
+  )
+}
+
 function ProviderTestMenu({
   hasModels,
   isTesting,
@@ -22,8 +135,6 @@ function ProviderTestMenu({
   providerLabel: string
   testState: ProviderTestState
 }): React.JSX.Element {
-  const { clearHighlight, getItemProps, highlightProps } = useGlidingHighlight<HTMLButtonElement>()
-
   return (
     <SearchPopover
       align="end"
@@ -33,8 +144,9 @@ function ProviderTestMenu({
       trigger={
         <Button
           aria-label={`Test ${providerLabel} model`}
-          className="h-8 w-12 gap-1 px-1.5"
+          className="h-8 w-12 gap-1 rounded-lg border-border-subtle bg-surface-primary px-1.5 hover:bg-surface-secondary/70"
           disabled={!hasModels}
+          ink={false}
           type="button"
           variant="outline"
         >
@@ -43,7 +155,7 @@ function ProviderTestMenu({
           ) : testState === 'success' ? (
             <CheckCircle2Icon
               aria-label={`${providerLabel} model test succeeded`}
-              className="text-emerald-600"
+              className="text-success"
             />
           ) : testState === 'error' ? (
             <CircleXIcon
@@ -63,40 +175,13 @@ function ProviderTestMenu({
         )
 
         return (
-          <div
-            aria-label={`${providerLabel} models`}
-            className="relative max-h-56 overflow-y-auto p-1"
-            onMouseLeave={clearHighlight}
-            role="listbox"
-          >
-            {filteredModels.length === 0 ? (
-              <p className="py-6 text-center text-sm text-text-secondary">No models found.</p>
-            ) : (
-              <>
-                <span
-                  {...highlightProps}
-                  className={`${highlightProps.className} inset-x-1 rounded-sm bg-accent`}
-                />
-                {filteredModels.map((model, index) => (
-                  <Button
-                    {...getItemProps(index)}
-                    className="relative z-10 h-auto min-h-8 w-full justify-start rounded-sm px-2 py-1.5 text-left text-sm hover:bg-transparent focus-visible:border-transparent focus-visible:bg-transparent focus-visible:ring-0"
-                    disabled={isTesting}
-                    key={model.id}
-                    onClick={() => {
-                      onTestModel(model.modelId)
-                      close()
-                    }}
-                    role="option"
-                    type="button"
-                    variant="ghost"
-                  >
-                    {model.name}
-                  </Button>
-                ))}
-              </>
-            )}
-          </div>
+          <ProviderTestListbox
+            close={close}
+            filteredModels={filteredModels}
+            isTesting={isTesting}
+            onTestModel={onTestModel}
+            providerLabel={providerLabel}
+          />
         )
       }}
     </SearchPopover>

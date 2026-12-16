@@ -1,16 +1,23 @@
+import type { SkillCatalog, SkillDocument } from '@mico/coding-agent/contracts'
 import {
+  Badge,
   Button,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  Spinner
+  Spinner,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger
 } from '@mico/ui'
-import type { SkillCatalog, SkillDocument } from '@mico/coding-agent/contracts'
-import { FileText, ScrollText } from 'lucide-react'
+import { Check, Copy, FileText, ScrollText } from 'lucide-react'
 import * as React from 'react'
+
 import { Markdown } from '../../markdown/markdown'
+import { SettingsAlert } from '../settings-shell'
 import { loadError, sourceLabels } from './skill-presentation'
 import './skills-settings.css'
 
@@ -28,12 +35,21 @@ function SkillDetailDialog({
   onCloseAutoFocus
 }: SkillDetailDialogProps): React.JSX.Element {
   const [mode, setMode] = React.useState<'preview' | 'code'>('preview')
+  const [copied, setCopied] = React.useState(false)
+  const copyTimeoutRef = React.useRef<number | null>(null)
   const [revision, setRevision] = React.useState(0)
   const [result, setResult] = React.useState<{
     revision: number
     document?: SkillDocument
     error?: string
   } | null>(null)
+  React.useEffect(() => {
+    return () => {
+      if (copyTimeoutRef.current !== null) {
+        window.clearTimeout(copyTimeoutRef.current)
+      }
+    }
+  }, [])
   React.useEffect(() => {
     let active = true
     void window.api.skills.readDocument({ projectId, skillId: skill.id }).then(
@@ -54,6 +70,24 @@ function SkillDetailDialog({
   }, [projectId, revision, skill.id])
   const current = result?.revision === revision ? result : null
 
+  const copySource = async (): Promise<void> => {
+    const content = current?.document?.content
+    if (!content) return
+    try {
+      await navigator.clipboard?.writeText(content)
+      setCopied(true)
+      if (copyTimeoutRef.current !== null) {
+        window.clearTimeout(copyTimeoutRef.current)
+      }
+      copyTimeoutRef.current = window.setTimeout(() => {
+        copyTimeoutRef.current = null
+        setCopied(false)
+      }, 2000)
+    } catch {
+      setCopied(false)
+    }
+  }
+
   return (
     <Dialog
       open
@@ -62,17 +96,51 @@ function SkillDetailDialog({
       }}
     >
       <DialogContent
-        className="skills-settings__dialog flex max-h-[calc(100dvh-3rem)] min-h-0 flex-col gap-5 overflow-hidden p-6 sm:max-w-[min(64rem,calc(100vw-3rem))]"
+        className="skills-settings__dialog flex max-h-[calc(100dvh-3rem)] min-h-0 flex-col gap-5 p-6 sm:max-w-[min(64rem,calc(100vw-3rem))]"
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogHeader className="min-w-0 shrink-0 pr-6">
           <div className="flex items-start gap-3">
-            <ScrollText aria-hidden="true" className="mt-1 size-6 shrink-0 text-text-secondary" />
-            <div className="min-w-0">
-              <DialogTitle className="break-words text-xl font-semibold text-text-primary">
+            <span
+              aria-hidden="true"
+              className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-brand/10 text-brand"
+            >
+              <ScrollText className="size-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <DialogTitle className="break-words font-serif text-xl font-semibold tracking-[-0.015em] text-text-primary">
                 {skill.name}
               </DialogTitle>
-              <p className="mt-1 text-xs text-text-tertiary">{sourceLabels[skill.source]}</p>
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                <Badge
+                  className="border-border-subtle/80 bg-surface-secondary/50 text-text-secondary"
+                  ink={false}
+                  size="sm"
+                  variant="outline"
+                >
+                  {sourceLabels[skill.source]}
+                </Badge>
+                {!skill.userInvocable ? (
+                  <Badge
+                    className="border-border-subtle/80 bg-surface-secondary/50 text-text-secondary"
+                    ink={false}
+                    size="sm"
+                    variant="outline"
+                  >
+                    Model only
+                  </Badge>
+                ) : null}
+                {skill.disableModelInvocation ? (
+                  <Badge
+                    className="border-border-subtle/80 bg-surface-secondary/50 text-text-secondary"
+                    ink={false}
+                    size="sm"
+                    variant="outline"
+                  >
+                    Model-disabled
+                  </Badge>
+                ) : null}
+              </div>
               <DialogDescription
                 className="mt-3 max-h-[min(20dvh,8rem)] overflow-y-auto break-words whitespace-pre-line text-sm text-text-secondary focus-visible:outline-2 focus-visible:outline-ring"
                 tabIndex={0}
@@ -88,74 +156,104 @@ function SkillDetailDialog({
             </div>
           </div>
         </DialogHeader>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border-subtle bg-surface-primary">
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border-subtle px-5 py-3">
-            <span className="flex items-center gap-2 text-sm font-medium text-text-primary">
-              <FileText aria-hidden="true" className="size-4" />
+        <Tabs
+          className="flex min-h-0 min-w-0 flex-1 flex-col gap-3"
+          ink={false}
+          onValueChange={(nextMode) => {
+            if (nextMode === 'preview' || nextMode === 'code') {
+              setMode(nextMode)
+              if (nextMode === 'preview') setCopied(false)
+            }
+          }}
+          value={mode}
+        >
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border-subtle/70 pb-1">
+            <span className="flex items-center gap-2 font-mono text-xs font-medium text-text-secondary">
+              <FileText aria-hidden="true" className="size-3.5 text-brand" />
               SKILL.md
             </span>
-            <div className="flex gap-1" aria-label="File view mode">
-              <Button
-                type="button"
-                size="sm"
-                variant={mode === 'preview' ? 'secondary' : 'ghost'}
-                aria-pressed={mode === 'preview'}
-                onClick={() => setMode('preview')}
-              >
-                Preview
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={mode === 'code' ? 'secondary' : 'ghost'}
-                aria-pressed={mode === 'code'}
-                onClick={() => setMode('code')}
-              >
-                Code
-              </Button>
+            <div className="flex items-center gap-2">
+              {mode === 'code' && current?.document ? (
+                <Button
+                  className="rounded-lg border-border-subtle bg-surface-primary hover:bg-surface-secondary/70"
+                  ink={false}
+                  onClick={() => void copySource()}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  {copied ? (
+                    <Check aria-hidden="true" className="size-3.5 text-success" />
+                  ) : (
+                    <Copy aria-hidden="true" className="size-3.5" />
+                  )}
+                  {copied ? 'Copied' : 'Copy'}
+                </Button>
+              ) : null}
+              <TabsList className="h-8" variant="line">
+                <TabsTrigger className="h-8 px-3 text-xs" value="preview">
+                  Preview
+                </TabsTrigger>
+                <TabsTrigger className="h-8 px-3 text-xs" value="code">
+                  Code
+                </TabsTrigger>
+              </TabsList>
             </div>
           </div>
-          <div
-            className="min-h-0 min-w-0 overflow-y-auto"
-            role="region"
-            aria-label="SKILL.md content"
-            tabIndex={0}
-          >
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface-secondary/40">
             {!current ? (
               <div className="flex min-h-40 items-center justify-center">
                 <Spinner aria-label="Loading SKILL.md" />
               </div>
             ) : current.error ? (
-              <div className="flex flex-col items-start gap-3 p-5">
-                <p role="alert" className="text-sm text-destructive">
-                  {current.error}
-                </p>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setRevision((value) => value + 1)}
+              <div className="p-5">
+                <SettingsAlert
+                  action={
+                    <Button
+                      ink={false}
+                      onClick={() => setRevision((value) => value + 1)}
+                      size="sm"
+                      type="button"
+                      variant="outline"
+                    >
+                      Retry
+                    </Button>
+                  }
+                  variant="destructive"
                 >
-                  Retry
-                </Button>
+                  {current.error}
+                </SettingsAlert>
               </div>
             ) : current.document ? (
-              mode === 'code' ? (
-                <pre
-                  aria-label="SKILL.md source"
+              <>
+                <TabsContent
+                  aria-label="SKILL.md content"
+                  className="min-h-0 min-w-0 overflow-y-auto"
                   tabIndex={0}
-                  className="overflow-x-auto p-5 font-mono text-xs leading-6 text-text-primary"
+                  value="preview"
                 >
-                  <code>{current.document.content}</code>
-                </pre>
-              ) : (
-                <div className="skills-settings__preview p-5 sm:p-6">
-                  <Markdown isStreaming={false} text={current.document.body} />
-                </div>
-              )
+                  <div className="skills-settings__preview p-5 sm:p-6">
+                    <Markdown isStreaming={false} text={current.document.body} />
+                  </div>
+                </TabsContent>
+                <TabsContent
+                  aria-label="SKILL.md content"
+                  className="min-h-0 min-w-0 overflow-y-auto"
+                  tabIndex={0}
+                  value="code"
+                >
+                  <pre
+                    aria-label="SKILL.md source"
+                    className="overflow-x-auto p-5 font-mono text-xs leading-6 text-text-primary"
+                    tabIndex={0}
+                  >
+                    <code>{current.document.content}</code>
+                  </pre>
+                </TabsContent>
+              </>
             ) : null}
           </div>
-        </div>
+        </Tabs>
       </DialogContent>
     </Dialog>
   )

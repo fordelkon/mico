@@ -7,16 +7,38 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
+  Badge,
   Button,
+  Card,
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
   IconTooltipButton,
   Input,
-  Separator,
-  Spinner
+  Spinner,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger
 } from '@mico/ui'
-import { Archive, Check, FolderOpen, Pencil, PlusIcon, Star, X } from 'lucide-react'
+import type { WorkspaceProject } from '@shared/data/schemas/workspace'
+import {
+  Archive,
+  Check,
+  Folder,
+  FolderOpen,
+  FolderOutput,
+  Pencil,
+  PlusIcon,
+  StarIcon,
+  X
+} from 'lucide-react'
 import * as React from 'react'
 
-import type { WorkspaceProject } from '@shared/data/schemas/workspace'
+import { SettingsAlert, SettingsPageShell } from '../settings-shell'
 
 function WorkspaceSettings(): React.JSX.Element {
   const [projects, setProjects] = React.useState<WorkspaceProject[]>([])
@@ -38,16 +60,22 @@ function WorkspaceSettings(): React.JSX.Element {
   }, [])
 
   React.useEffect(() => {
+    let active = true
     void window.api.workspaces.list().then(
       (loadedProjects) => {
+        if (!active) return
         setProjects(loadedProjects)
         setIsLoading(false)
       },
       () => {
+        if (!active) return
         setError('Workspaces could not be loaded. Try opening Workspace Settings again.')
         setIsLoading(false)
       }
     )
+    return () => {
+      active = false
+    }
   }, [])
 
   const addProject = async (): Promise<void> => {
@@ -101,169 +129,240 @@ function WorkspaceSettings(): React.JSX.Element {
       setArchiveProject(null)
       await loadProjects()
     } catch {
+      setArchiveProject(null)
       setError('The workspace could not be archived. Choose another default workspace first.')
     }
   }
 
+  const showHeaderAction = isLoading || projects.length > 0
+
   return (
-    <div className="paper-canvas flex min-h-0 flex-1 flex-col overflow-hidden">
-      <header className="shrink-0 px-8 py-6">
-        <div className="flex items-center gap-2">
-          <FolderOpen aria-hidden="true" className="size-5 text-text-secondary" />
-          <h1 className="text-xl font-semibold text-text-primary">Workspaces</h1>
-        </div>
-      </header>
-      <Separator className="bg-border-subtle" />
-      <main className="min-h-0 flex-1 overflow-y-auto p-6 sm:p-8">
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-3">
-          <section
-            aria-labelledby="workspaces-card-heading"
-            className="flex flex-col gap-3 rounded-2xl border border-border-subtle bg-surface-primary px-5 py-4 shadow-hairline"
-          >
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <h2
-                  className="text-base font-semibold text-text-primary"
-                  id="workspaces-card-heading"
-                >
-                  Workspaces
-                </h2>
-              </div>
-              <Button onClick={() => void addProject()} size="sm" type="button" variant="outline">
-                <PlusIcon aria-hidden="true" />
-                Add Workspace
-              </Button>
-            </div>
-            {error ? <p className="text-sm text-destructive">{error}</p> : null}
-            {isLoading ? (
-              <div className="flex min-h-36 items-center justify-center">
-                <Spinner className="size-5 text-text-tertiary" />
-              </div>
-            ) : projects.length ? (
-              projects.map((project) => (
-                <section
-                  className="rounded-2xl border border-border-subtle bg-card px-5 py-2 shadow-hairline"
-                  key={project.id}
-                >
-                  {renamingId === project.id ? (
-                    <div className="flex items-center gap-2">
-                      <FolderOpen
-                        aria-hidden="true"
-                        className="size-4 shrink-0 text-text-secondary"
-                      />
-                      <Input
-                        aria-label="Workspace name"
-                        autoFocus
-                        className="h-8 min-w-0 flex-1"
-                        onChange={(event) => setRenameDraft(event.target.value)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter') void saveRename(project.id)
-                          if (event.key === 'Escape') cancelRename()
-                        }}
-                        value={renameDraft}
-                      />
-                      <IconTooltipButton
-                        icon={<Check aria-hidden="true" className="size-3.5" />}
-                        label={`Save ${project.name} name`}
-                        onClick={() => void saveRename(project.id)}
-                        size="icon-xs"
-                        type="button"
-                        variant="ghost"
-                      />
-                      <IconTooltipButton
-                        icon={<X aria-hidden="true" className="size-3.5" />}
-                        label={`Cancel renaming ${project.name}`}
-                        onClick={cancelRename}
-                        size="icon-xs"
-                        type="button"
-                        variant="ghost"
-                      />
-                    </div>
-                  ) : (
-                    <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-                      <div className="min-w-0">
+    <>
+      <SettingsPageShell
+        actions={
+          showHeaderAction ? (
+            <Button
+              className="shrink-0 whitespace-nowrap"
+              ink={true}
+              onClick={() => void addProject()}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              <PlusIcon aria-hidden="true" />
+              Add Workspace
+            </Button>
+          ) : undefined
+        }
+        description="Local project folders available for conversations and workspace skills."
+        icon={<FolderOpen />}
+        title="Workspaces"
+      >
+        {error ? <SettingsAlert variant="destructive">{error}</SettingsAlert> : null}
+        {isLoading ? (
+          <div className="flex min-h-40 items-center justify-center">
+            <Spinner className="size-5 text-text-tertiary" />
+          </div>
+        ) : projects.length ? (
+          <TooltipProvider delayDuration={350}>
+            <Card
+              className="gap-0 rounded-xl py-0"
+              ink={true}
+              radius={12}
+              shadow="hair"
+              stock="card"
+            >
+              <div className="divide-y divide-border-subtle/70 overflow-hidden rounded-xl">
+                {projects.map((project) => {
+                  const bookmarkLabel = project.isDefault
+                    ? `${project.name} is the default workspace`
+                    : `Set ${project.name} as default`
+                  const showDefaultBadge =
+                    project.isDefault && project.name.trim().toLowerCase() !== 'default'
+
+                  return (
+                    <section
+                      className="px-4 py-3.5 transition-colors hover:bg-surface-secondary/40"
+                      key={project.id}
+                    >
+                      {renamingId === project.id ? (
                         <div className="flex items-center gap-2">
-                          <FolderOpen
-                            aria-hidden="true"
-                            className="size-4 shrink-0 text-text-secondary"
+                          <Folder aria-hidden="true" className="size-4 shrink-0 text-brand" />
+                          <Input
+                            aria-label="Workspace name"
+                            autoFocus
+                            className="h-8 min-w-0 flex-1"
+                            ink={false}
+                            onChange={(event) => setRenameDraft(event.target.value)}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter') void saveRename(project.id)
+                              if (event.key === 'Escape') cancelRename()
+                            }}
+                            value={renameDraft}
                           />
-                          <h2 className="truncate text-sm font-semibold text-text-primary">
-                            {project.name}
-                          </h2>
-                          {project.isDefault ? (
-                            <span className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-accent px-2 py-0.5 text-[11px] text-accent-foreground">
-                              <Star aria-hidden="true" className="size-3 fill-current" />
-                              Default
-                            </span>
-                          ) : null}
+                          <IconTooltipButton
+                            className="size-7 rounded-lg text-text-tertiary hover:bg-muted/70 hover:text-text-primary"
+                            icon={<Check aria-hidden="true" className="size-3.5" />}
+                            ink={false}
+                            label={`Save ${project.name} name`}
+                            onClick={() => void saveRename(project.id)}
+                            size="icon-xs"
+                            type="button"
+                            variant="ghost"
+                          />
+                          <IconTooltipButton
+                            className="size-7 rounded-lg text-text-tertiary hover:bg-muted/70 hover:text-text-primary"
+                            icon={<X aria-hidden="true" className="size-3.5" />}
+                            ink={false}
+                            label={`Cancel renaming ${project.name}`}
+                            onClick={cancelRename}
+                            size="icon-xs"
+                            type="button"
+                            variant="ghost"
+                          />
                         </div>
-                        <p
-                          className="mt-0.5 truncate pl-6 text-[10px] leading-3 text-text-tertiary"
-                          title={project.rootPath}
-                        >
-                          {project.rootPath}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <IconTooltipButton
-                          aria-pressed={project.isDefault}
-                          icon={
-                            <Star
+                      ) : (
+                        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  aria-label={bookmarkLabel}
+                                  aria-pressed={project.isDefault}
+                                  className={
+                                    project.isDefault
+                                      ? 'size-7 shrink-0 rounded-lg text-brand hover:bg-brand/10 hover:text-brand'
+                                      : 'size-7 shrink-0 rounded-lg text-text-tertiary/60 hover:bg-muted/70 hover:text-brand'
+                                  }
+                                  ink={false}
+                                  onClick={() => {
+                                    if (!project.isDefault) void setDefault(project.id)
+                                  }}
+                                  size="icon-xs"
+                                  type="button"
+                                  variant="ghost"
+                                >
+                                  <StarIcon
+                                    aria-hidden="true"
+                                    className={
+                                      project.isDefault ? 'size-4 fill-brand text-brand' : 'size-4'
+                                    }
+                                  />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent side="top">{bookmarkLabel}</TooltipContent>
+                            </Tooltip>
+                            <span
                               aria-hidden="true"
-                              className={project.isDefault ? 'size-3.5 fill-current' : 'size-3.5'}
+                              className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-secondary/80 text-text-secondary"
+                            >
+                              <Folder className="size-4" />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h3 className="truncate text-sm font-medium text-text-primary">
+                                  {project.name}
+                                </h3>
+                                {showDefaultBadge ? (
+                                  <Badge
+                                    className="border-0 bg-brand/12 font-medium text-brand"
+                                    ink={false}
+                                    size="sm"
+                                    variant="secondary"
+                                  >
+                                    Default
+                                  </Badge>
+                                ) : null}
+                                {!project.rootPath ? (
+                                  <Badge ink={false} size="sm" variant="warning">
+                                    Unavailable
+                                  </Badge>
+                                ) : null}
+                              </div>
+                              <p
+                                className="mt-0.5 truncate font-mono text-xs text-text-tertiary"
+                                title={project.rootPath}
+                              >
+                                {project.rootPath}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1 self-end sm:self-center">
+                            <IconTooltipButton
+                              className="size-7 rounded-lg text-text-tertiary hover:bg-muted/70 hover:text-text-primary"
+                              icon={<FolderOutput aria-hidden="true" className="size-3.5" />}
+                              ink={false}
+                              label={`Reveal ${project.name} in folder`}
+                              onClick={() => void revealWorkspace(project.id)}
+                              size="icon-xs"
+                              type="button"
+                              variant="ghost"
                             />
-                          }
-                          label={
-                            project.isDefault
-                              ? `${project.name} is the default workspace`
-                              : `Set ${project.name} as default`
-                          }
-                          onClick={() => void setDefault(project.id)}
-                          size="icon-xs"
-                          type="button"
-                          variant="ghost"
-                        />
-                        <IconTooltipButton
-                          icon={<FolderOpen aria-hidden="true" className="size-3.5" />}
-                          label={`Reveal ${project.name} in folder`}
-                          onClick={() => void revealWorkspace(project.id)}
-                          size="icon-xs"
-                          type="button"
-                          variant="ghost"
-                        />
-                        <IconTooltipButton
-                          icon={<Pencil aria-hidden="true" className="size-3.5" />}
-                          label={`Rename ${project.name}`}
-                          onClick={() => {
-                            setRenamingId(project.id)
-                            setRenameDraft(project.name)
-                          }}
-                          size="icon-xs"
-                          type="button"
-                          variant="ghost"
-                        />
-                        <IconTooltipButton
-                          disabled={project.isDefault}
-                          icon={<Archive aria-hidden="true" className="size-3.5" />}
-                          label={`Archive ${project.name}`}
-                          onClick={() => setArchiveProject(project)}
-                          size="icon-xs"
-                          type="button"
-                          variant="ghost"
-                        />
-                      </div>
-                    </div>
-                  )}
-                </section>
-              ))
-            ) : (
-              <p className="rounded-2xl border border-dashed border-border-subtle px-5 py-10 text-center text-sm text-text-tertiary">
-                Add a local folder to start a workspace.
-              </p>
-            )}
-          </section>
-        </div>
-      </main>
+                            <IconTooltipButton
+                              className="size-7 rounded-lg text-text-tertiary hover:bg-muted/70 hover:text-text-primary"
+                              icon={<Pencil aria-hidden="true" className="size-3.5" />}
+                              ink={false}
+                              label={`Rename ${project.name}`}
+                              onClick={() => {
+                                setRenamingId(project.id)
+                                setRenameDraft(project.name)
+                              }}
+                              size="icon-xs"
+                              type="button"
+                              variant="ghost"
+                            />
+                            <IconTooltipButton
+                              className="size-7 rounded-lg text-text-tertiary hover:bg-muted/70 hover:text-text-primary"
+                              disabled={project.isDefault}
+                              icon={<Archive aria-hidden="true" className="size-3.5" />}
+                              ink={false}
+                              label={`Archive ${project.name}`}
+                              onClick={() => setArchiveProject(project)}
+                              size="icon-xs"
+                              type="button"
+                              variant="ghost"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </section>
+                  )
+                })}
+              </div>
+            </Card>
+          </TooltipProvider>
+        ) : (
+          <Card className="gap-0 rounded-xl py-0" ink={true} radius={12} shadow="hair" stock="card">
+            <Empty className="rounded-xl border-0 bg-transparent py-12" ink={false}>
+              <EmptyHeader>
+                <EmptyMedia
+                  className="size-10 rounded-xl bg-surface-secondary/80 text-text-tertiary"
+                  ink={false}
+                  variant="icon"
+                >
+                  <Folder aria-hidden="true" />
+                </EmptyMedia>
+                <EmptyTitle>No workspaces yet</EmptyTitle>
+                <EmptyDescription>
+                  Add a local folder to start a workspace for project conversations and skills.
+                </EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button
+                  className="rounded-lg"
+                  ink={false}
+                  onClick={() => void addProject()}
+                  size="sm"
+                  type="button"
+                >
+                  <PlusIcon aria-hidden="true" />
+                  Add Workspace
+                </Button>
+              </EmptyContent>
+            </Empty>
+          </Card>
+        )}
+      </SettingsPageShell>
       <AlertDialog
         open={archiveProject !== null}
         onOpenChange={(open) => {
@@ -278,14 +377,18 @@ function WorkspaceSettings(): React.JSX.Element {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void confirmArchive()} variant="destructive">
+            <AlertDialogCancel ink={false}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              ink={false}
+              onClick={() => void confirmArchive()}
+              variant="destructive"
+            >
               Archive workspace
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </>
   )
 }
 

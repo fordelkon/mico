@@ -12,6 +12,14 @@ const customProviderLogoSourcesById = new Map<string, string>(
   customProviderLogoSources.map(({ id, source }) => [id, source])
 )
 
+// Vendor SVGs without a `-color` suffix use `currentColor` (black inside `<img>`),
+// so inverting them in dark mode keeps monochrome brand marks legible.
+const COLOR_LOGO_SOURCE_PATTERN = /-color(?:-[^/]+)?\.svg(?:[?#]|$)/i
+
+function isMonochromeProviderLogoSource(source: string): boolean {
+  return !COLOR_LOGO_SOURCE_PATTERN.test(source)
+}
+
 function ProviderIcon({
   className = 'size-6 rounded-sm',
   customIcon,
@@ -55,7 +63,14 @@ function ProviderIcon({
       const source = customIcon ? customProviderLogoSourcesById.get(customIcon) : undefined
 
       return source ? (
-        <img alt="" aria-hidden="true" className={className} src={source} />
+        <img
+          alt=""
+          aria-hidden="true"
+          className={
+            isMonochromeProviderLogoSource(source) ? `${className} dark:invert` : className
+          }
+          src={source}
+        />
       ) : (
         <BoxesIcon aria-hidden="true" className={className} />
       )
@@ -63,4 +78,4 @@ function ProviderIcon({
   }
 }
 
-export { ProviderIcon }
+export { isMonochromeProviderLogoSource, ProviderIcon }

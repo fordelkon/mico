@@ -9,11 +9,11 @@ type FollowUpQueueView = {
   items: readonly FollowUp[]
   paused: boolean
   busy: boolean
-  editing?: FollowUp
+  editingId?: string
   error?: string
   add: (text: string, onRecovered?: () => void) => Promise<boolean>
-  edit: (item?: FollowUp) => void
-  save: () => Promise<void>
+  edit: (id?: string) => void
+  save: (id: string, text: string) => Promise<void>
   remove: (id: string) => Promise<void>
   swap: (firstId: string, secondId: string) => Promise<void>
   setPaused: (paused: boolean) => void
@@ -25,7 +25,7 @@ class FollowUpQueue {
   private items: FollowUp[]
   private paused: boolean
   private busy = false
-  private editing?: FollowUp
+  private editingId?: string
   private error?: string
   private sending?: string
   private needsRefresh = false
@@ -40,59 +40,75 @@ class FollowUpQueue {
     this.paused = initial.length > 0
   }
 
+  private readonly add = async (text: string, onRecovered?: () => void): Promise<boolean> => {
+    if (this.error) return false
+    if (this.busy) throw new Error('Wait for the queue to finish updating.')
+    if (this.items.length >= FOLLOW_UP_LIMIT)
+      throw new Error('The queue is full. Remove a message before adding another.')
+    const trimmed = text.trim()
+    if (trimmed.length > FOLLOW_UP_TEXT_LIMIT)
+      throw new Error('Shorten the message to 65,536 characters to queue it.')
+    const item =
+      this.pendingAdd?.item.text === trimmed
+        ? this.pendingAdd.item
+        : { id: crypto.randomUUID(), text: trimmed }
+    this.pendingAdd = { item, onRecovered }
+    if (!this.items.length) this.paused = false
+    return this.update({ sessionId: this.sessionId, action: 'add', ...item })
+  }
+
+  private readonly edit = (id?: string): void => {
+    if (this.busy || (id !== undefined && !this.items.some((item) => item.id === id))) return
+    if (this.editingId === id) return
+    this.editingId = id
+    this.notify()
+  }
+
+  private readonly save = async (id: string, text: string): Promise<void> => {
+    if (this.editingId !== id) return
+    await this.update({ sessionId: this.sessionId, action: 'edit', id, text })
+  }
+
+  private readonly remove = async (id: string): Promise<void> => {
+    await this.update({ sessionId: this.sessionId, action: 'remove', id })
+  }
+
+  private readonly swap = async (firstId: string, secondId: string): Promise<void> => {
+    // Dispatch removes the admitting item synchronously, before IPC returns.
+    // Never let an old view move that item or pick a different neighbor.
+    const index = this.items.findIndex(({ id }) => id === firstId)
+    if (this.editingId || index < 0 || this.items[index + 1]?.id !== secondId) return
+    await this.update({ sessionId: this.sessionId, action: 'swap', firstId, secondId })
+  }
+
+  private readonly setPaused = (paused: boolean): void => {
+    if (!paused && (this.busy || this.error || this.editingId)) return
+    if (this.paused === paused) return
+    this.paused = paused
+    this.notify()
+  }
+
+  private readonly refreshView = (): Promise<void> => this.refresh()
+
   snapshot(): FollowUpQueueView {
     return {
       items: this.items,
       paused: this.paused,
       busy: this.busy,
-      editing: this.editing,
+      editingId: this.editingId,
       error: this.error,
-      add: async (text, onRecovered) => {
-        if (this.error) return false
-        if (this.busy) throw new Error('Wait for the queue to finish updating.')
-        if (this.items.length >= FOLLOW_UP_LIMIT)
-          throw new Error('The queue is full. Remove a message before adding another.')
-        const trimmed = text.trim()
-        if (trimmed.length > FOLLOW_UP_TEXT_LIMIT)
-          throw new Error('Shorten the message to 65,536 characters to queue it.')
-        const item =
-          this.pendingAdd?.item.text === trimmed
-            ? this.pendingAdd.item
-            : { id: crypto.randomUUID(), text: trimmed }
-        this.pendingAdd = { item, onRecovered }
-        if (!this.items.length) this.paused = false
-        return this.update({ sessionId: this.sessionId, action: 'add', ...item })
-      },
-      edit: (item) => {
-        if (this.busy || (item && !this.items.some(({ id }) => id === item.id))) return
-        this.editing = item
-        this.notify()
-      },
-      save: async () => {
-        if (this.editing)
-          await this.update({ sessionId: this.sessionId, action: 'edit', ...this.editing })
-      },
-      remove: async (id) => {
-        await this.update({ sessionId: this.sessionId, action: 'remove', id })
-      },
-      swap: async (firstId, secondId) => {
-        // Dispatch removes the admitting item synchronously, before IPC returns.
-        // Never let an old view move that item or pick a different neighbor.
-        const index = this.items.findIndex(({ id }) => id === firstId)
-        if (this.editing || index < 0 || this.items[index + 1]?.id !== secondId) return
-        await this.update({ sessionId: this.sessionId, action: 'swap', firstId, secondId })
-      },
-      setPaused: (paused) => {
-        if (!paused && (this.busy || this.error || this.editing)) return
-        this.paused = paused
-        this.notify()
-      },
-      refresh: () => this.refresh()
+      add: this.add,
+      edit: this.edit,
+      save: this.save,
+      remove: this.remove,
+      swap: this.swap,
+      setPaused: this.setPaused,
+      refresh: this.refreshView
     }
   }
 
   next(): FollowUp | undefined {
-    return this.busy || this.paused || this.editing || this.error || this.sending
+    return this.busy || this.paused || this.editingId || this.error || this.sending
       ? undefined
       : this.items[0]
   }
@@ -153,8 +169,8 @@ class FollowUpQueue {
         this.paused = true
         return false
       }
-      if (request.action === 'edit' || !this.items.some((item) => item.id === this.editing?.id))
-        this.editing = undefined
+      if (request.action === 'edit' || !this.items.some((item) => item.id === this.editingId))
+        this.editingId = undefined
       return true
     } catch {
       this.error = 'Could not confirm the queue. Refresh it before continuing.'

@@ -1,4 +1,4 @@
-import { Button, SearchPopover } from '@mico/ui'
+import { Button, SearchPopover, Tooltip, TooltipContent, TooltipTrigger } from '@mico/ui'
 import { ProviderIcon } from '@renderer/components/providers/provider-icon'
 import type { ProviderCatalog } from '@renderer/components/settings/providers/provider-library'
 import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
@@ -7,6 +7,7 @@ import { BoxesIcon, CheckIcon, ChevronDownIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { handleComposerListNavigation } from './composer-list-navigation'
+import { EnsureComposerTooltipProvider } from './composer-tooltip-context'
 
 type EligibleModel = ModelEntry & {
   providerIcon?: CustomProvider['icon']
@@ -60,44 +61,61 @@ function ChatModelSelector({
   selectedModelId
 }: ChatModelSelectorProps): React.JSX.Element {
   const { clearHighlight, getItemProps, highlightProps } = useGlidingHighlight<HTMLButtonElement>()
-  const eligibleModels = getEligibleModels(library)
+  const [menuOpen, setMenuOpen] = React.useState(false)
+  const [tooltipOpen, setTooltipOpen] = React.useState(false)
+  const eligibleModels = React.useMemo(() => getEligibleModels(library), [library])
   const currentModelId = selectedModelId ?? library?.selectedModelId
-  const selectedModel = eligibleModels.find(({ id }) => id === currentModelId)
+  const selectedModel = React.useMemo(
+    () => eligibleModels.find(({ id }) => id === currentModelId),
+    [currentModelId, eligibleModels]
+  )
 
-  return (
+  const handleMenuOpenChange = React.useCallback((next: boolean): void => {
+    setMenuOpen(next)
+    if (next) setTooltipOpen(false)
+  }, [])
+
+  const triggerButton = (
+    <Button
+      aria-label={selectedModel?.displayName ?? 'Select model'}
+      className="chat-model-selector__trigger h-7 min-w-0 max-w-[min(42cqw,18rem)] shrink gap-1.5 rounded-lg border-0 bg-transparent px-2 text-xs font-normal text-text-secondary transition-colors duration-150 hover:bg-muted/75 hover:text-text-primary"
+      disabled={disabled || !library}
+      ink={false}
+      type="button"
+      variant="ghost"
+    >
+      {selectedModel ? (
+        <ProviderIcon
+          className="size-4 shrink-0 rounded-sm"
+          customIcon={selectedModel.providerIcon}
+          providerId={selectedModel.provider}
+        />
+      ) : (
+        <BoxesIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+      )}
+      <span className="chat-composer-footer__label truncate">
+        {selectedModel?.displayName ?? 'Select model'}
+      </span>
+      <ChevronDownIcon
+        aria-hidden="true"
+        className="chat-composer-footer__chevron size-3.5 text-muted-foreground"
+      />
+    </Button>
+  )
+
+  const hasTooltip = Boolean(selectedModel)
+  const popover = (
     <div className="chat-model-selector min-w-0" onKeyDownCapture={handleComposerListNavigation}>
       <SearchPopover
-        align="end"
-        contentClassName="w-96 max-w-[calc(100vw-2rem)]"
+        align="start"
+        contentClassName="w-96 max-w-[calc(100vw-2rem)] overflow-visible"
+        open={menuOpen}
+        onOpenChange={handleMenuOpenChange}
         searchLabel="Search models"
         searchPlaceholder="Search models"
         side="top"
         trigger={
-          <Button
-            aria-label={selectedModel?.displayName ?? 'Select model'}
-            className="chat-model-selector__trigger h-7 min-w-0 max-w-[min(42cqw,18rem)] shrink gap-1.5 px-2 text-xs font-normal text-text-secondary"
-            title={selectedModel?.displayName}
-            disabled={disabled || !library}
-            type="button"
-            variant="ghost"
-          >
-            {selectedModel ? (
-              <ProviderIcon
-                className="size-4 shrink-0 rounded-sm"
-                customIcon={selectedModel.providerIcon}
-                providerId={selectedModel.provider}
-              />
-            ) : (
-              <BoxesIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-            )}
-            <span className="chat-composer-footer__label truncate">
-              {selectedModel?.displayName ?? 'Select model'}
-            </span>
-            <ChevronDownIcon
-              aria-hidden="true"
-              className="chat-composer-footer__chevron size-3.5 text-muted-foreground"
-            />
-          </Button>
+          hasTooltip ? <TooltipTrigger asChild>{triggerButton}</TooltipTrigger> : triggerButton
         }
       >
         {({ close, query }) => {
@@ -115,13 +133,13 @@ function ChatModelSelector({
           return modelsByProvider.size ? (
             <div
               aria-label="Available models"
-              className="relative max-h-[min(20rem,calc(var(--radix-popover-content-available-height)-2.5rem))] overflow-y-auto p-1"
+              className="relative max-h-[min(20rem,calc(var(--radix-popover-content-available-height)-2.5rem))] overflow-y-auto p-1.5"
               onMouseLeave={clearHighlight}
               role="listbox"
             >
               <span
                 {...highlightProps}
-                className={`${highlightProps.className} inset-x-1 rounded-md bg-accent`}
+                className={`${highlightProps.className} inset-x-1.5 rounded-md bg-accent`}
               />
               <div className="flex flex-col gap-1">
                 {[...modelsByProvider].map(([providerId, models], index) => {
@@ -130,7 +148,7 @@ function ChatModelSelector({
                   return (
                     <section
                       aria-label={providerLabel}
-                      className={index > 0 ? 'border-t border-border/70 pt-1' : undefined}
+                      className={index > 0 ? 'border-t border-border-subtle pt-1.5' : undefined}
                       key={providerId}
                     >
                       <div className="flex items-center gap-2 px-2 pb-1 pt-1.5 text-xs font-medium text-muted-foreground">
@@ -147,6 +165,7 @@ function ChatModelSelector({
                           aria-label={model.displayName}
                           aria-selected={model.id === currentModelId}
                           className="relative z-10 h-auto min-h-8 w-full justify-between gap-3 px-2 py-1.5 text-left text-sm hover:bg-transparent focus-visible:bg-accent focus-visible:ring-inset"
+                          ink={false}
                           key={model.id}
                           disabled={disabled}
                           onClick={() => {
@@ -178,13 +197,33 @@ function ChatModelSelector({
               </div>
             </div>
           ) : (
-            <p className="px-2 py-3 text-xs text-muted-foreground">
-              Enable a provider and model in Settings to chat.
+            <p className="px-3 py-3 text-xs text-muted-foreground">
+              {eligibleModels.length
+                ? 'No models match your search.'
+                : 'Enable a provider and model in Settings to chat.'}
             </p>
           )
         }}
       </SearchPopover>
     </div>
+  )
+
+  if (!selectedModel) return popover
+
+  return (
+    <EnsureComposerTooltipProvider>
+      <Tooltip
+        open={tooltipOpen && !menuOpen}
+        onOpenChange={(next) => setTooltipOpen(!menuOpen && next)}
+      >
+        {popover}
+        {menuOpen ? null : (
+          <TooltipContent align="start" side="bottom">
+            {selectedModel.displayName}
+          </TooltipContent>
+        )}
+      </Tooltip>
+    </EnsureComposerTooltipProvider>
   )
 }
 

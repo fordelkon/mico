@@ -1,9 +1,12 @@
 import * as React from 'react'
 
+const REORDER_ANIMATION_DURATION_MS = 320
+const REORDER_ANIMATION_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
+
 const prefersReducedMotion = (): boolean =>
   window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 
-function useListReorderAnimation() {
+function useListReorderAnimation(orderKey: string) {
   const elements = React.useRef(new Map<string, HTMLElement>())
   const previousRects = React.useRef<Map<string, DOMRect> | null>(null)
   const animations = React.useRef(new Map<string, Animation>())
@@ -31,34 +34,44 @@ function useListReorderAnimation() {
   React.useLayoutEffect(() => {
     const previous = previousRects.current
     previousRects.current = null
-    if (!previous || prefersReducedMotion()) return
+    if (!previous) return
 
+    // Cancel in-flight animations before measuring so rapid toggles read resting layout positions.
+    for (const animation of animations.current.values()) animation.cancel()
+    animations.current.clear()
+
+    if (prefersReducedMotion()) return
+
+    const moves: { element: HTMLElement; id: string; offset: number }[] = []
     for (const [id, element] of elements.current) {
       const previousRect = previous.get(id)
-      if (!previousRect) continue
+      if (!previousRect || !element.animate) continue
 
       const offset = previousRect.top - element.getBoundingClientRect().top
-      if (offset === 0) continue
+      if (offset !== 0) moves.push({ element, id, offset })
+    }
 
-      animations.current.get(id)?.cancel()
+    for (const { element, id, offset } of moves) {
       const animation = element.animate(
         [{ transform: `translateY(${offset}px)` }, { transform: 'translateY(0)' }],
-        { duration: 320, easing: 'cubic-bezier(0.4, 0, 0.2, 1)' }
+        { duration: REORDER_ANIMATION_DURATION_MS, easing: REORDER_ANIMATION_EASING }
       )
       animations.current.set(id, animation)
       animation.onfinish = () => {
-        animation.cancel()
-        animations.current.delete(id)
+        if (animations.current.get(id) === animation) {
+          animations.current.delete(id)
+        }
       }
     }
-  })
+  }, [orderKey])
 
-  React.useEffect(
-    () => () => {
-      for (const animation of animations.current.values()) animation.cancel()
-    },
-    []
-  )
+  React.useEffect(() => {
+    const activeAnimations = animations.current
+    return () => {
+      for (const animation of activeAnimations.values()) animation.cancel()
+      activeAnimations.clear()
+    }
+  }, [])
 
   return { capture, itemRef }
 }

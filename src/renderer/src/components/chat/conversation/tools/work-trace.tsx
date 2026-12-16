@@ -1,8 +1,8 @@
 import {
+  type ChatToolTracePresentation,
   getResearchTaskState,
   parseResearchResults,
   ResearchInputSchema,
-  type ChatToolTracePresentation,
   type ResearchResult
 } from '@mico/coding-agent/contracts'
 import { Button } from '@mico/ui'
@@ -14,8 +14,8 @@ import {
   ClockIcon
 } from 'lucide-react'
 import * as React from 'react'
-import { getProgramTrace } from './program-trace'
 import { getMcpTrace } from './mcp-trace'
+import { getProgramTrace } from './program-trace'
 import { readTaskProgress, TaskProgressDetails } from './task-progress-details'
 import type { ToolActivityPart, ToolActivityState } from './tool-trace'
 
@@ -74,6 +74,7 @@ function Report({ report, index }: { report: string; index: number }): React.JSX
           aria-expanded={expanded}
           aria-label={`${label} for task ${index + 1}`}
           className="-ml-1.5 px-1.5"
+          ink={false}
           onClick={() => setExpanded(!expanded)}
           size="xs"
           variant="ghost"

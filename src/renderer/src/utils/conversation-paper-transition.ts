@@ -32,9 +32,16 @@ function selectConversationWithPaperTransition({
     return
   }
 
-  document.startViewTransition(() => {
-    // Commit synchronously so both conversation papers belong to the same transition.
+  document.documentElement.dataset.navigationTransition = 'conversation'
+  const transition = document.startViewTransition(() => {
+    // Commit synchronously so both conversation threads belong to the same transition.
     flushSync(select)
+  })
+
+  void transition?.finished?.finally(() => {
+    if (document.documentElement.dataset.navigationTransition === 'conversation') {
+      delete document.documentElement.dataset.navigationTransition
+    }
   })
 }
 

@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   DropdownMenu,
@@ -14,6 +14,25 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger
 } from '../../../components/primitives/dropdown-menu'
+import { InkProvider } from '../../../lib/ink'
+
+function createRect(width: number, height: number): DOMRect {
+  return {
+    x: 0,
+    y: 0,
+    top: 0,
+    left: 0,
+    right: width,
+    bottom: height,
+    width,
+    height,
+    toJSON: () => ({})
+  }
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 function renderOpenMenu(children: React.ReactNode) {
   render(
@@ -89,5 +108,53 @@ describe('DropdownMenu', () => {
 
     expect(screen.getAllByRole('menu')).toHaveLength(2)
     expect(screen.getByRole('menuitem', { name: 'Email' })).toBeInTheDocument()
+  })
+
+  it('user opens a dropdown menu and submenu when inside InkProvider, then both apply no-drag, select-none, scope, and popover ink', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(180, 100))
+
+    render(
+      <InkProvider density="compact" motion="reduced">
+        <DropdownMenu open>
+          <DropdownMenuTrigger>Actions</DropdownMenuTrigger>
+          <DropdownMenuContent seed="menu-main">
+            <DropdownMenuSub open>
+              <DropdownMenuSubTrigger>Share</DropdownMenuSubTrigger>
+              <DropdownMenuSubContent seed="menu-sub">
+                <DropdownMenuItem>Email</DropdownMenuItem>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </InkProvider>
+    )
+
+    const menus = screen.getAllByRole('menu')
+    expect(menus).toHaveLength(2)
+    for (const menu of menus) {
+      expect(menu.className).toContain('[-webkit-app-region:no-drag]')
+      expect(menu.className).toContain('select-none')
+      expect(menu).toHaveAttribute('data-density', 'compact')
+      expect(menu).toHaveAttribute('data-motion', 'reduced')
+      expect(menu).toHaveAttribute('data-ink-ready', '')
+      expect(menu.querySelector('svg[data-ink="popover"]')).not.toBeNull()
+    }
+  })
+
+  it('user opens a dropdown menu when ink is disabled, then no SVG ink layer mounts', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(180, 100))
+
+    render(
+      <DropdownMenu open>
+        <DropdownMenuTrigger>Actions</DropdownMenuTrigger>
+        <DropdownMenuContent ink={false}>
+          <DropdownMenuItem>Rename</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    )
+
+    const menu = screen.getByRole('menu')
+    expect(menu).not.toHaveAttribute('data-ink-ready')
+    expect(menu.querySelector('svg[data-ink]')).toBeNull()
   })
 })

@@ -1,17 +1,43 @@
-import { cva, type VariantProps } from 'class-variance-authority'
-
+import { emptyMediaRecipe, emptyRecipe, useInk, useMergedRef } from '@mico/ui/lib/ink/index'
 import { cn } from '@mico/ui/lib/utils'
+import { cva, type VariantProps } from 'class-variance-authority'
+import * as React from 'react'
 
-function Empty({ className, ...props }: React.ComponentProps<'div'>) {
+function Empty({
+  className,
+  ink = true,
+  seed,
+  children,
+  ref,
+  ...props
+}: React.ComponentProps<'div'> & {
+  ink?: boolean
+  seed?: string | number
+}) {
+  const { hostRef, hostProps, node } = useInk({
+    recipe: emptyRecipe,
+    params: {},
+    kind: 'frame',
+    seed,
+    still: true,
+    enabled: ink
+  })
+  const mergedRef = useMergedRef<HTMLDivElement>(hostRef, ref)
+
   return (
     <div
       data-slot="empty"
+      ref={mergedRef}
+      {...hostProps}
       className={cn(
-        'flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border-dashed p-6 text-center text-balance',
+        'relative isolate flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border-dashed p-6 text-center text-balance data-[ink-ready]:border-transparent',
         className
       )}
       {...props}
-    />
+    >
+      {node}
+      {children}
+    </div>
   )
 }
 
@@ -26,12 +52,12 @@ function EmptyHeader({ className, ...props }: React.ComponentProps<'div'>) {
 }
 
 const emptyMediaVariants = cva(
-  'mb-2 flex shrink-0 items-center justify-center [&_svg]:pointer-events-none [&_svg]:shrink-0',
+  'mb-2 flex shrink-0 items-center justify-center [&_svg:not([data-ink])]:pointer-events-none [&_svg:not([data-ink])]:shrink-0',
   {
     variants: {
       variant: {
         default: 'bg-transparent',
-        icon: "flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground [&_svg:not([class*='size-'])]:size-4"
+        icon: "relative isolate flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground data-[ink-ready]:bg-transparent [&_svg:not([data-ink]):not([class*='size-'])]:size-4"
       }
     },
     defaultVariants: {
@@ -43,15 +69,39 @@ const emptyMediaVariants = cva(
 function EmptyMedia({
   className,
   variant = 'default',
+  ink = true,
+  seed,
+  children,
+  ref,
   ...props
-}: React.ComponentProps<'div'> & VariantProps<typeof emptyMediaVariants>) {
+}: React.ComponentProps<'div'> &
+  VariantProps<typeof emptyMediaVariants> & {
+    ink?: boolean
+    seed?: string | number
+  }) {
+  const drawn = ink && variant === 'icon'
+  const { hostRef, hostProps, node } = useInk({
+    recipe: emptyMediaRecipe,
+    params: {},
+    kind: 'tile',
+    seed,
+    still: true,
+    enabled: drawn
+  })
+  const mergedRef = useMergedRef<HTMLDivElement>(hostRef, ref)
+
   return (
     <div
       data-slot="empty-icon"
       data-variant={variant}
+      ref={mergedRef}
+      {...hostProps}
       className={cn(emptyMediaVariants({ variant, className }))}
       {...props}
-    />
+    >
+      {node}
+      {children}
+    </div>
   )
 }
 
@@ -91,4 +141,4 @@ function EmptyContent({ className, ...props }: React.ComponentProps<'div'>) {
   )
 }
 
-export { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyContent, EmptyMedia }
+export { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle }

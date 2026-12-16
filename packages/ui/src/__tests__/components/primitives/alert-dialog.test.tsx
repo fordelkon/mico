@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   AlertDialog,
@@ -15,6 +15,37 @@ import {
   AlertDialogHeader,
   AlertDialogTitle
 } from '../../../components/primitives/alert-dialog'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle
+} from '../../../components/primitives/dialog'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetTitle
+} from '../../../components/primitives/sheet'
+import { InkProvider } from '../../../lib/ink'
+
+function createRect(width: number, height: number): DOMRect {
+  return {
+    x: 0,
+    y: 0,
+    top: 0,
+    left: 0,
+    right: width,
+    bottom: height,
+    width,
+    height,
+    toJSON: () => ({})
+  }
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 describe('AlertDialog', () => {
   it('user cancels the dialog when it is open, then nothing is deleted', async () => {
@@ -74,5 +105,120 @@ describe('AlertDialog', () => {
 
     await user.click(screen.getByRole('button', { name: 'Delete' }))
     expect(screen.getByText('Deleted')).toBeVisible()
+  })
+
+  it('user opens an alert dialog when inside InkProvider, then it applies no-drag, propagates scope, and draws dialog ink', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(360, 220))
+
+    render(
+      <InkProvider density="compact" motion="reduced">
+        <AlertDialog open>
+          <AlertDialogContent seed="alert-seed">
+            <AlertDialogTitle>Confirm reset</AlertDialogTitle>
+            <AlertDialogDescription>Resets all workspace defaults.</AlertDialogDescription>
+          </AlertDialogContent>
+        </AlertDialog>
+      </InkProvider>
+    )
+
+    const alertDialog = screen.getByRole('alertdialog', { name: 'Confirm reset' })
+
+    expect(alertDialog.className).toContain('[-webkit-app-region:no-drag]')
+    expect(alertDialog).toHaveAttribute('data-density', 'compact')
+    expect(alertDialog).toHaveAttribute('data-motion', 'reduced')
+    expect(alertDialog).toHaveAttribute('data-ink-ready', '')
+    expect(alertDialog.querySelector('svg[data-ink="dialog"]')).not.toBeNull()
+  })
+
+  it('user opens a dialog when inside InkProvider, then it applies no-drag, propagates scope, and draws dialog ink', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(360, 220))
+
+    render(
+      <InkProvider density="compact" motion="reduced">
+        <Dialog open>
+          <DialogContent seed="dialog-seed">
+            <DialogTitle>Settings</DialogTitle>
+            <DialogDescription>Configure preferences.</DialogDescription>
+          </DialogContent>
+        </Dialog>
+      </InkProvider>
+    )
+
+    const dialog = screen.getByRole('dialog', { name: 'Settings' })
+    const closeButton = screen.getByRole('button', { name: 'Close' })
+
+    expect(dialog.className).toContain('[-webkit-app-region:no-drag]')
+    expect(dialog.className).toContain('data-[ink-ready]:shadow-ll-paper')
+    expect(dialog).toHaveAttribute('data-density', 'compact')
+    expect(dialog).toHaveAttribute('data-motion', 'reduced')
+    expect(dialog).toHaveAttribute('data-ink-ready', '')
+    expect(dialog.querySelector('svg[data-ink="dialog"]')).not.toBeNull()
+    expect(closeButton).not.toHaveAttribute('data-ink-host')
+    expect(closeButton.querySelector('svg[data-ink]')).toBeNull()
+  })
+
+  it('user opens a sheet when inside InkProvider, then it applies no-drag, propagates scope, and draws paper ink', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(360, 220))
+
+    render(
+      <InkProvider density="compact" motion="reduced">
+        <Sheet open>
+          <SheetContent seed="sheet-seed">
+            <SheetTitle>Inspector</SheetTitle>
+            <SheetDescription>Inspect thread details.</SheetDescription>
+          </SheetContent>
+        </Sheet>
+      </InkProvider>
+    )
+
+    const sheet = screen.getByRole('dialog', { name: 'Inspector' })
+
+    expect(sheet.className).toContain('[-webkit-app-region:no-drag]')
+    expect(sheet).toHaveAttribute('data-density', 'compact')
+    expect(sheet).toHaveAttribute('data-motion', 'reduced')
+    expect(sheet).toHaveAttribute('data-ink-ready', '')
+    expect(sheet.querySelector('svg[data-ink="dialog"]')).not.toBeNull()
+  })
+
+  it('user opens modal overlays when ink is disabled, then no SVG ink layer mounts', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(360, 220))
+
+    const { unmount: unmountAlert } = render(
+      <AlertDialog open>
+        <AlertDialogContent ink={false}>
+          <AlertDialogTitle>Plain alert</AlertDialogTitle>
+          <AlertDialogDescription>No ink framing.</AlertDialogDescription>
+        </AlertDialogContent>
+      </AlertDialog>
+    )
+    const alertDialog = screen.getByRole('alertdialog', { name: 'Plain alert' })
+    expect(alertDialog).not.toHaveAttribute('data-ink-ready')
+    expect(alertDialog.querySelector('svg[data-ink="dialog"]')).toBeNull()
+    unmountAlert()
+
+    const { unmount: unmountDialog } = render(
+      <Dialog open>
+        <DialogContent ink={false}>
+          <DialogTitle>Plain dialog</DialogTitle>
+          <DialogDescription>No ink framing.</DialogDescription>
+        </DialogContent>
+      </Dialog>
+    )
+    const dialog = screen.getByRole('dialog', { name: 'Plain dialog' })
+    expect(dialog).not.toHaveAttribute('data-ink-ready')
+    expect(dialog.querySelector('svg[data-ink="dialog"]')).toBeNull()
+    unmountDialog()
+
+    render(
+      <Sheet open>
+        <SheetContent ink={false}>
+          <SheetTitle>Plain sheet</SheetTitle>
+          <SheetDescription>No ink framing.</SheetDescription>
+        </SheetContent>
+      </Sheet>
+    )
+    const sheet = screen.getByRole('dialog', { name: 'Plain sheet' })
+    expect(sheet).not.toHaveAttribute('data-ink-ready')
+    expect(sheet.querySelector('svg[data-ink="dialog"]')).toBeNull()
   })
 })

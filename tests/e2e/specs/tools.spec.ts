@@ -349,7 +349,7 @@ test('user asks for a file when a workspace is selected, then the file and tool 
     app.window.getByRole('region', { name: 'Agent activity', exact: true }).getByRole('status')
   ).toHaveText('Wrote 1 file · Updated 1 file')
   await app.window
-    .getByRole('button', { name: 'Write result.txt Wrote 1 line to result.txt.', exact: true })
+    .getByRole('button', { name: 'Write result.txt Wrote 1 line.', exact: true })
     .click()
   await expect(app.window.getByText('File preview', { exact: true })).toBeVisible()
   await expect(assistantMessages(app.window).last().getByTestId('answer-content')).toHaveText(

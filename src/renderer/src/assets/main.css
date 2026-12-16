@@ -20,6 +20,12 @@ body {
   -webkit-app-region: no-drag;
 }
 
+.titlebar-button *,
+.titlebar-control-group * {
+  app-region: no-drag;
+  -webkit-app-region: no-drag;
+}
+
 .titlebar-button svg {
   width: 13px;
   height: 13px;
@@ -27,7 +33,7 @@ body {
 
 .titlebar-control-group {
   position: absolute;
-  top: 10px;
+  top: 11px;
   z-index: 30;
   display: flex;
   width: max-content;
@@ -39,7 +45,7 @@ body {
 }
 
 .home-workspace[data-platform="darwin"] .titlebar-control-group {
-  top: 12px;
+  top: 19px;
 }
 
 .home-workspace {
@@ -59,18 +65,81 @@ body {
   position: relative;
   z-index: 22;
   min-width: 0;
-  margin: 20px clamp(12px, 2.4vw, 32px) 8px;
+  margin: 8px 8px 8px 0;
   overflow: hidden;
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-panel);
   background: var(--background);
+  box-shadow: var(--workspace-panel-shadow);
   view-transition-name: workspace-content;
+  transition: margin-left var(--app-sidebar-motion-duration) var(--app-sidebar-motion-easing);
+}
+
+.home-workspace[data-state="collapsed"] .home-workspace__content {
+  margin-left: 8px;
+}
+
+.home-workspace[data-resizing] .home-workspace__content {
+  transition: none;
+}
+
+.workspace-header-safe {
+  transition: padding-left var(--app-sidebar-motion-duration) var(--app-sidebar-motion-easing);
+}
+
+.workspace-header-safe
+  :is(
+    button,
+    a,
+    input,
+    textarea,
+    select,
+    [role="button"],
+    [role="combobox"],
+    [tabindex]:not([tabindex="-1"])
+  ),
+.workspace-header-safe
+  :is(
+    button,
+    a,
+    input,
+    textarea,
+    select,
+    [role="button"],
+    [role="combobox"],
+    [tabindex]:not([tabindex="-1"])
+  )
+  * {
+  app-region: no-drag;
+  -webkit-app-region: no-drag;
+}
+
+.home-workspace[data-state="collapsed"] .workspace-header-safe {
+  padding-left: 6.5rem;
+}
+
+.home-workspace[data-platform="darwin"][data-state="collapsed"] .workspace-header-safe {
+  padding-left: 11.25rem;
+}
+
+.home-workspace[data-platform="win32"] .workspace-header-safe {
+  padding-right: 7.5rem;
+}
+
+.home-workspace[data-resizing] .workspace-header-safe {
+  transition: none;
 }
 
 .paper-canvas {
   background-color: var(--chat-canvas);
-  background-image: var(--chat-paper-pattern);
-  background-position: 0 0;
-  background-size: 6px 6px;
+  background-image:
+    var(--chat-paper-sheen), radial-gradient(circle, var(--chat-paper-dot) 1px, transparent 1px);
+  background-size:
+    100% 100%,
+    22px 22px;
+  background-position:
+    0 0,
+    11px 11px;
 }
 
 html[data-navigation-transition="settings"]::view-transition-old(root),
@@ -79,60 +148,25 @@ html[data-navigation-transition="settings"]::view-transition-new(root) {
 }
 
 html[data-navigation-transition="settings"]::view-transition-old(workspace-content) {
-  animation: workspace-content-exit 120ms ease-out both;
+  animation: workspace-content-exit 140ms ease-out both;
 }
 
 html[data-navigation-transition="settings"]::view-transition-new(workspace-content) {
-  animation: workspace-content-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: workspace-content-enter 170ms ease-out both;
 }
 
 @keyframes workspace-content-exit {
   to {
     opacity: 0;
-    transform: translateY(-4px);
+    transform: translateY(-3px);
   }
 }
 
 @keyframes workspace-content-enter {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(3px);
   }
-}
-
-.home-workspace__paper-feed {
-  position: absolute;
-  top: 8px;
-  right: 12px;
-  left: calc(var(--sidebar-width) + 4px);
-  z-index: 21;
-  display: flex;
-  height: 20px;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-  border-radius: 8px;
-  background: var(--workspace-paper-feed-surface);
-  box-shadow: var(--workspace-paper-feed-shadow);
-  transition: left var(--app-sidebar-motion-duration) var(--app-sidebar-motion-easing);
-}
-
-.home-workspace__paper-slot {
-  width: auto;
-  height: 6px;
-  margin: 0 32px;
-  flex: 1;
-  border-radius: 1px;
-  background: var(--workspace-paper-slot-surface);
-  box-shadow: var(--workspace-paper-slot-shadow);
-}
-
-.home-workspace[data-state="collapsed"] .home-workspace__paper-feed {
-  left: 12px;
-}
-
-.home-workspace[data-resizing] .home-workspace__paper-feed {
-  transition: none;
 }
 
 .home-workspace__titlebar {
@@ -148,17 +182,6 @@ html[data-navigation-transition="settings"]::view-transition-new(workspace-conte
   border-radius: 0;
 }
 
-.home-workspace[data-platform="win32"] .home-workspace__content,
-.home-workspace[data-platform="darwin"] .home-workspace__content {
-  margin: 52px clamp(12px, 2.4vw, 32px) 12px;
-  border-radius: var(--radius-panel);
-}
-
-.home-workspace[data-platform="win32"] .home-workspace__paper-feed,
-.home-workspace[data-platform="darwin"] .home-workspace__paper-feed {
-  top: 40px;
-}
-
 .home-workspace[data-platform="win32"] .home-workspace__titlebar {
   position: absolute;
   top: env(titlebar-area-y, 0);
@@ -166,7 +189,8 @@ html[data-navigation-transition="settings"]::view-transition-new(workspace-conte
   z-index: 20;
   display: block;
   width: env(titlebar-area-width, 100%);
-  height: env(titlebar-area-height, 56px);
+  height: env(titlebar-area-height, var(--titlebar-height));
+  app-region: drag;
   -webkit-app-region: drag;
 }
 
@@ -177,13 +201,33 @@ html[data-navigation-transition="settings"]::view-transition-new(workspace-conte
   left: 80px;
   z-index: 20;
   display: block;
-  height: 56px;
+  height: var(--titlebar-height);
+  app-region: drag;
   -webkit-app-region: drag;
+}
+
+@media (max-width: 767px) {
+  .home-workspace__content {
+    margin-left: 8px;
+  }
+
+  .home-workspace .workspace-header-safe {
+    padding-left: 6.5rem;
+  }
+
+  .home-workspace[data-platform="darwin"] .workspace-header-safe {
+    padding-left: 11.25rem;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   html[data-navigation-transition="settings"]::view-transition-old(workspace-content),
   html[data-navigation-transition="settings"]::view-transition-new(workspace-content) {
     animation: none;
+  }
+
+  .home-workspace__content,
+  .workspace-header-safe {
+    transition: none;
   }
 }

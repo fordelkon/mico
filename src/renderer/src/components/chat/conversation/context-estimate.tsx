@@ -1,14 +1,16 @@
+import type { ContextMeasurement } from '@mico/coding-agent/contracts'
 import {
+  Badge,
   Button,
   Popover,
   PopoverContent,
   PopoverTrigger,
+  Separator,
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger
 } from '@mico/ui'
-import type { ContextMeasurement } from '@mico/coding-agent/contracts'
 import { ChevronUpIcon, Minimize2Icon } from 'lucide-react'
 import * as React from 'react'
 
@@ -29,6 +31,22 @@ function ChatContextEstimate({
   } = measurement
   const percent = budget ? (input / budget) * 100 : 0
   const share = percent > 0 && percent < 1 ? '<1' : Math.round(percent)
+  const utilization = percent >= 90 ? 'critical' : percent >= 75 ? 'high' : 'normal'
+  const toneTextClass =
+    utilization === 'critical'
+      ? 'text-destructive'
+      : utilization === 'high'
+        ? 'text-warning'
+        : 'text-text-tertiary hover:text-text-secondary'
+  const toneFillClass =
+    utilization === 'critical'
+      ? 'bg-destructive'
+      : utilization === 'high'
+        ? 'bg-warning'
+        : 'bg-brand/80'
+  const badgeVariant =
+    utilization === 'critical' ? 'destructive' : utilization === 'high' ? 'warning' : 'outline'
+  const fillPercent = percent > 0 ? Math.min(100, Math.max(4, percent)) : 0
   const details = (
     <>
       {shortened && (
@@ -43,31 +61,40 @@ function ChatContextEstimate({
     </>
   )
   return (
-    <div className="mx-auto w-full max-w-[50rem] px-4 text-xs text-text-secondary sm:px-6">
+    <div className="mx-auto w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] px-4 text-xs text-text-secondary sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6">
       <Popover open={open} onOpenChange={setOpen}>
         <TooltipProvider>
           <Tooltip>
             <PopoverTrigger asChild>
               <TooltipTrigger asChild>
                 <Button
-                  type="button"
+                  className={`-ml-2 h-6 max-w-full gap-1.5 rounded-full px-2 text-[11px] font-normal tabular-nums transition-colors duration-150 hover:bg-muted/60 ${toneTextClass}`}
+                  data-utilization={utilization}
+                  ink={false}
                   size="sm"
+                  type="button"
                   variant="ghost"
-                  className="-ml-2 h-7 max-w-full gap-2 px-2 text-xs font-normal tabular-nums"
                 >
                   {budget && (
                     <span
                       aria-hidden="true"
-                      className="h-1 w-10 shrink-0 overflow-hidden rounded-full bg-current/20"
+                      className="h-1 w-10 shrink-0 overflow-hidden rounded-full bg-border-subtle/80"
                     >
                       <span
-                        className="block h-full rounded-full bg-current"
-                        style={{ width: `${Math.min(100, percent)}%` }}
+                        className={`block h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none ${toneFillClass}`}
+                        style={{ width: `${fillPercent}%` }}
                       />
                     </span>
                   )}
                   Approximate input: {input.toLocaleString()} tokens
-                  <ChevronUpIcon aria-hidden="true" className="size-3.5" />
+                  <ChevronUpIcon
+                    aria-hidden="true"
+                    className={
+                      open
+                        ? 'size-3 rotate-180 transition-transform duration-150 motion-reduce:transition-none'
+                        : 'size-3 transition-transform duration-150 motion-reduce:transition-none'
+                    }
+                  />
                 </Button>
               </TooltipTrigger>
             </PopoverTrigger>
@@ -88,50 +115,61 @@ function ChatContextEstimate({
           </Tooltip>
         </TooltipProvider>
         <PopoverContent
-          side="top"
           align="start"
           aria-label="Conversation context"
           className="max-h-[var(--radix-popover-content-available-height)] w-[min(22rem,90vw)] gap-3 overflow-y-auto rounded-xl p-4 text-xs leading-relaxed motion-reduce:data-open:animate-none motion-reduce:data-closed:animate-none"
+          side="top"
         >
           <div className="flex items-center justify-between gap-3 text-sm font-medium">
             Conversation context
             {budget && (
-              <span className="text-xs tabular-nums text-text-secondary">{share}% used</span>
+              <Badge
+                className={`tabular-nums ${utilization === 'normal' ? 'text-text-secondary' : ''}`}
+                ink={false}
+                size="sm"
+                variant={badgeVariant}
+              >
+                {share}% used
+              </Badge>
             )}
           </div>
           {budget && (
             <div
-              className="h-1 w-full shrink-0 overflow-hidden rounded-full bg-current/15"
               aria-hidden="true"
+              className="h-1.5 w-full shrink-0 overflow-hidden rounded-full bg-border-subtle/85"
             >
               <div
-                className="h-full rounded-full bg-current"
-                style={{ width: `${Math.min(100, percent)}%` }}
+                className={`h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none ${toneFillClass}`}
+                style={{ width: `${fillPercent}%` }}
               />
             </div>
           )}
           <dl className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 tabular-nums">
-            <dt>Last request</dt>
-            <dd className="text-right">~{input.toLocaleString()} tokens</dd>
+            <dt className="text-text-secondary">Last request</dt>
+            <dd className={`text-right font-medium ${toneTextClass}`}>
+              ~{input.toLocaleString()} tokens
+            </dd>
             {budget && (
               <>
-                <dt>Application budget</dt>
-                <dd className="text-right">{budget.toLocaleString()} tokens</dd>
+                <dt className="text-text-secondary">Application budget</dt>
+                <dd className="text-right text-foreground">{budget.toLocaleString()} tokens</dd>
               </>
             )}
           </dl>
           <div className="flex flex-col gap-1 text-text-secondary">{details}</div>
-          <p className="border-t border-border-subtle pt-3 text-text-secondary">
+          <Separator className="bg-border-subtle/70" ink={false} variant="hairline" />
+          <p className="text-text-secondary">
             Compact context asks your model to summarize earlier turns. The original conversation
             and your draft stay here.
             {!canCompact && ' Wait for the current operation to finish.'}
           </p>
           <Button
+            className="self-end rounded-lg text-xs"
+            disabled={!canCompact}
+            ink={false}
+            size="sm"
             type="button"
             variant="outline"
-            size="sm"
-            className="self-end text-xs"
-            disabled={!canCompact}
             onClick={() => {
               setOpen(false)
               onCompact()

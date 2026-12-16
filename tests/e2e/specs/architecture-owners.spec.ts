@@ -11,7 +11,7 @@ test('user quits with a pending provider edit when restarting, then the latest U
     .getByRole('navigation', { name: 'Providers', exact: true })
     .getByRole('button', { name: 'E2E Local', exact: true })
     .click()
-  const configuration = app.window.getByRole('main', {
+  const configuration = app.window.getByRole('region', {
     name: 'Provider configuration',
     exact: true
   })
@@ -46,7 +46,7 @@ test('user quits with a pending provider edit when restarting, then the latest U
     .click()
   await expect(
     app.window
-      .getByRole('main', { name: 'Provider configuration', exact: true })
+      .getByRole('region', { name: 'Provider configuration', exact: true })
       .getByLabel('Base URL', { exact: true })
   ).toHaveValue(latestUrl)
 })

@@ -18,7 +18,12 @@ function projectComposerDraft(
 ): ComposerDraftProjection {
   const pasteTokens: ComposerToken[] = draft.pasteTokens
     .filter((token) => token.state !== 'retired')
-    .map((token) => ({ start: token.start, end: token.end, kind: 'paste' }))
+    .map(
+      (token): ComposerToken =>
+        token.state === 'damaged'
+          ? { start: token.start, end: token.end, kind: 'paste', state: 'damaged' }
+          : { start: token.start, end: token.end, kind: 'paste' }
+    )
   // A damaged captured range still owns its glyphs, including any invocation
   // text typed inside it. Invocation styling must not duplicate that range.
   const invocationTokens = tokenizeComposerDraft(draft.text, skillNames).filter(

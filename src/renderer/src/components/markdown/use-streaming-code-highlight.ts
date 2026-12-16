@@ -1,10 +1,13 @@
-import { bundledLanguages, type ThemedToken } from 'shiki'
 import * as React from 'react'
+import type { ThemedToken } from 'shiki/core'
+import { bundledLanguages } from 'shiki/langs'
 
 import { useAppearance } from '../appearance-provider'
 
 import {
   createStreamingCodeHighlighter,
+  highlightCodeStatic,
+  highlightCodeSync,
   splitStableCode,
   type StreamingCodeHighlight,
   type StreamingCodeHighlighter
@@ -22,6 +25,10 @@ type StreamingCodeHighlightState = {
   tokenLines: ThemedToken[][] | null
 }
 
+type InternalHighlightState = StreamingCodeHighlightState & {
+  themesKey: string
+}
+
 type StreamingCodeHighlightSession = {
   code: string
   highlighter: StreamingCodeHighlighter
@@ -31,9 +38,14 @@ type StreamingCodeHighlightSession = {
   themesKey: string
 }
 
-const rawCodeState = (code: string, language?: string): StreamingCodeHighlightState => ({
+const rawCodeState = (
+  code: string,
+  themesKey: string,
+  language?: string
+): InternalHighlightState => ({
   isFallback: true,
   source: { code, language },
+  themesKey,
   tokenLines: null
 })
 
@@ -46,28 +58,63 @@ function useStreamingCodeHighlight({
   isStreaming,
   language
 }: StreamingCodeHighlightOptions): StreamingCodeHighlightState {
-  const [state, setState] = React.useState<StreamingCodeHighlightState>(() =>
-    rawCodeState(code, language)
-  )
-  const generationRef = React.useRef(0)
-  const sessionRef = React.useRef<StreamingCodeHighlightSession | null>(null)
   const { theme } = useAppearance()
   const themes = theme.shikiThemes
   const themesKey = `${themes.light}:${themes.dark}`
+  const [state, setState] = React.useState<InternalHighlightState>(() =>
+    rawCodeState(code, themesKey, language)
+  )
+  const generationRef = React.useRef(0)
+  const sessionRef = React.useRef<StreamingCodeHighlightSession | null>(null)
+  const supported = Boolean(language && isSupportedLanguage(language))
+  const hasExactState =
+    !state.isFallback &&
+    state.source.code === code &&
+    state.source.language === language &&
+    state.themesKey === themesKey &&
+    state.tokenLines !== null
+
+  const syncTokenLines = React.useMemo(() => {
+    if (isStreaming || hasExactState || !supported || !language) return null
+    return highlightCodeSync({ code, language, themes })
+  }, [code, hasExactState, isStreaming, language, supported, themes])
+
   const publishHighlight = React.useEffectEvent((highlight: StreamingCodeHighlight) => {
     setState({
       isFallback: highlight.isFallback,
       source: { code, language },
+      themesKey,
       tokenLines: highlight.isFallback ? null : highlight.lines
     })
   })
 
   React.useEffect(() => {
-    if (!language || !isSupportedLanguage(language)) {
+    if (!language || !supported) {
       generationRef.current += 1
       const previousSession = sessionRef.current
       sessionRef.current = null
       void previousSession?.highlighter.dispose()
+      return
+    }
+
+    // Settled blocks use the direct codeToTokens fast-path instead of spinning up TransformStreams.
+    if (!isStreaming) {
+      const previousSession = sessionRef.current
+      if (previousSession) {
+        sessionRef.current = null
+        void previousSession.highlighter.dispose()
+      }
+
+      if (hasExactState || syncTokenLines !== null) {
+        generationRef.current += 1
+        return
+      }
+
+      const generation = ++generationRef.current
+      void highlightCodeStatic({ code, language, themes }).then((highlight) => {
+        if (generation !== generationRef.current) return
+        publishHighlight(highlight)
+      })
       return
     }
 
@@ -115,7 +162,7 @@ function useStreamingCodeHighlight({
     currentSession.stableCode = stableCode
 
     void currentSession.highlighter.update({ code, isStreaming, language })
-  }, [code, isStreaming, language, themes, themesKey])
+  }, [code, hasExactState, isStreaming, language, supported, syncTokenLines, themes, themesKey])
 
   React.useEffect(
     () => () => {
@@ -127,7 +174,23 @@ function useStreamingCodeHighlight({
     []
   )
 
-  return state
+  if (syncTokenLines !== null) {
+    return {
+      isFallback: false,
+      source: { code, language },
+      tokenLines: syncTokenLines
+    }
+  }
+
+  if (state.themesKey !== themesKey) {
+    return { isFallback: true, source: { code, language }, tokenLines: null }
+  }
+
+  return {
+    isFallback: state.isFallback,
+    source: state.source,
+    tokenLines: state.tokenLines
+  }
 }
 
 export { useStreamingCodeHighlight }

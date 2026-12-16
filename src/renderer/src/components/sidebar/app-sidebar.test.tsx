@@ -7,6 +7,11 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AppSidebar, type AppSidebarProps } from './app-sidebar'
+import {
+  readPersistedSidebarWidth,
+  SIDEBAR_RESIZE_BOUNDS,
+  SIDEBAR_WIDTH_STORAGE_KEY
+} from './sidebar-width'
 
 const sidebarProps = {
   activeConversationId: 'conversation-1',
@@ -46,6 +51,8 @@ describe('AppSidebar', () => {
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
     if (apiDescriptor) Object.defineProperty(window, 'api', apiDescriptor)
     else Reflect.deleteProperty(window, 'api')
   })
@@ -253,7 +260,7 @@ describe('AppSidebar', () => {
   it.each([
     { platform: 'darwin', key: 'Meta', modifier: { metaKey: true }, hint: '⌘' },
     { platform: 'win32', key: 'Alt', modifier: { altKey: true }, hint: 'Alt' },
-    { platform: 'linux', key: 'Meta', modifier: { metaKey: true }, hint: '⌘' }
+    { platform: 'linux', key: 'Alt', modifier: { altKey: true }, hint: 'Alt' }
   ] as const)(
     'user sees shortcuts when holding $key on $platform, then they hide on release',
     ({ platform: currentPlatform, key, modifier, hint }) => {
@@ -356,5 +363,214 @@ describe('AppSidebar', () => {
     // The update itself must land: only the streaming row shows a status.
     expect(screen.getByRole('status', { name: 'Generating response' })).toBeVisible()
     expect(stableTitleReads).toBe(readsAfterInitialRender)
+  })
+
+  it('user presses command shortcuts when conversations are sorted and grouped, then visible order is targeted', () => {
+    const onSelectConversation = vi.fn<AppSidebarProps['onSelectConversation']>()
+    renderSidebar({
+      activeConversationId: null,
+      projects: [
+        { id: 'closed-project', name: 'Closed', rootPath: '/projects/closed', isDefault: false },
+        { id: 'open-project', name: 'Open', rootPath: '/projects/open', isDefault: true }
+      ],
+      conversations: [
+        { id: 'older-recent', title: 'Older recent', lastActivityAt: 100 },
+        {
+          id: 'hidden-chat',
+          title: 'Hidden chat',
+          projectId: 'closed-project',
+          lastActivityAt: 900
+        },
+        { id: 'newer-recent', title: 'Newer recent', lastActivityAt: 300 },
+        {
+          id: 'project-chat',
+          title: 'Project chat',
+          projectId: 'open-project',
+          lastActivityAt: 200
+        }
+      ],
+      onSelectConversation
+    })
+
+    fireEvent.keyDown(window, { key: 'Meta', metaKey: true })
+    expect(screen.getByRole('button', { name: /Project chat/ })).toHaveTextContent('⌘ 1')
+    expect(screen.getByRole('button', { name: /Newer recent/ })).toHaveTextContent('⌘ 2')
+    expect(screen.getByRole('button', { name: /Older recent/ })).toHaveTextContent('⌘ 3')
+
+    fireEvent.keyDown(window, { key: '1', metaKey: true })
+    fireEvent.keyDown(window, { key: '2', metaKey: true })
+
+    expect(onSelectConversation).toHaveBeenNthCalledWith(1, 'project-chat')
+    expect(onSelectConversation).toHaveBeenNthCalledWith(2, 'newer-recent')
+  })
+
+  it.each([
+    { platform: 'darwin', name: 'Shift+Cmd+2', modifiers: { metaKey: true, shiftKey: true } },
+    { platform: 'darwin', name: 'Alt+Cmd+2', modifiers: { metaKey: true, altKey: true } },
+    { platform: 'darwin', name: 'Ctrl+Cmd+2', modifiers: { metaKey: true, ctrlKey: true } },
+    { platform: 'linux', name: 'Super+2', modifiers: { metaKey: true } },
+    { platform: 'linux', name: 'Shift+Alt+2', modifiers: { altKey: true, shiftKey: true } }
+  ] as const)(
+    'user presses $name when on $platform, then no conversation opens',
+    ({ platform: currentPlatform, modifiers }) => {
+      platform = currentPlatform
+      const onSelectConversation = vi.fn<AppSidebarProps['onSelectConversation']>()
+      renderSidebar({ onSelectConversation })
+
+      fireEvent.keyDown(window, { key: '2', ...modifiers })
+
+      expect(onSelectConversation).not.toHaveBeenCalled()
+    }
+  )
+
+  it('user collapses the sidebar when toggling it, then the off-screen container is inert', async () => {
+    const user = userEvent.setup()
+    renderSidebar()
+
+    const sidebar = screen.getByLabelText('Sidebar')
+    expect(sidebar).not.toHaveAttribute('inert')
+
+    await user.click(screen.getByRole('button', { name: 'Toggle sidebar' }))
+
+    expect(sidebar).toHaveAttribute('inert')
+  })
+
+  it('user navigates to settings and back when a project was collapsed, then disclosure persists', async () => {
+    const user = userEvent.setup()
+    const props: AppSidebarProps = {
+      ...sidebarProps,
+      projects: [{ id: 'mico', name: 'mico', rootPath: '/projects/mico', isDefault: true }],
+      conversations: [{ id: 'conversation-1', title: 'First conversation', projectId: 'mico' }]
+    }
+    const { rerender } = renderSidebar(props)
+
+    await user.click(screen.getByRole('button', { name: 'Toggle mico conversations' }))
+    expect(screen.queryByRole('button', { name: 'First conversation' })).not.toBeInTheDocument()
+
+    rerender(
+      <SidebarProvider>
+        <AppSidebar {...props} settingsActive />
+      </SidebarProvider>
+    )
+    expect(screen.getByRole('button', { name: 'Providers' })).toBeVisible()
+
+    rerender(
+      <SidebarProvider>
+        <AppSidebar {...props} settingsActive={false} />
+      </SidebarProvider>
+    )
+    expect(screen.queryByRole('button', { name: 'First conversation' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Toggle mico conversations' })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    )
+  })
+
+  it.each([
+    { label: 'Appearance settings', page: 'appearance' },
+    { label: 'Providers settings', page: 'providers' },
+    { label: 'Workspaces settings', page: 'workspaces' },
+    { label: 'Skills settings', page: 'skills' },
+    { label: 'MCP settings', page: 'mcp' }
+  ] as const)(
+    'user picks $label when opening command search from chat, then that settings page opens',
+    async ({ label, page }) => {
+      const user = userEvent.setup()
+      const onOpenSettings = vi.fn<() => void>()
+      const onSelectSettingsPage = vi.fn<NonNullable<AppSidebarProps['onSelectSettingsPage']>>()
+      renderSidebar({ onOpenSettings, onSelectSettingsPage, settingsActive: false })
+
+      await user.click(screen.getByRole('button', { name: 'Search threads' }))
+      await user.type(screen.getByRole('combobox'), label)
+      await user.click(screen.getByRole('option', { name: label }))
+
+      expect(onSelectSettingsPage).toHaveBeenCalledWith(page)
+      expect(onOpenSettings).toHaveBeenCalledOnce()
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    }
+  )
+
+  it('user picks New chat when opening command search, then a new chat starts', async () => {
+    const user = userEvent.setup()
+    const onNewChat = vi.fn<() => void>()
+    renderSidebar({ onNewChat })
+
+    await user.click(screen.getByRole('button', { name: 'Search threads' }))
+    await user.type(screen.getByRole('combobox'), 'New chat')
+    await user.click(screen.getByRole('option', { name: /New chat/ }))
+
+    expect(onNewChat).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('user uses a project quick add button when the project is empty, then a project chat starts', async () => {
+    const user = userEvent.setup()
+    const project = { id: 'mico', name: 'mico', rootPath: '/projects/mico', isDefault: true }
+    const onSelectProject = vi.fn<AppSidebarProps['onSelectProject']>()
+    renderSidebar({
+      activeConversationId: null,
+      conversations: [],
+      onSelectProject,
+      projects: [project]
+    })
+
+    expect(screen.getByText('No chats in this project')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'New chat in mico' }))
+
+    expect(onSelectProject).toHaveBeenCalledWith(project)
+  })
+
+  it('user opens the sidebar when no projects or conversations exist, then an empty state appears', () => {
+    renderSidebar({
+      activeConversationId: null,
+      conversations: [],
+      projects: []
+    })
+
+    expect(screen.getByText('No conversations yet')).toBeVisible()
+  })
+
+  it('user resizes the sidebar when storage is available, then the clamped width persists', async () => {
+    const user = userEvent.setup()
+    // Node's Vitest jsdom runner lacks a backed localStorage file, so supply an in-memory seam.
+    const backing = new Map<string, string>([[SIDEBAR_WIDTH_STORAGE_KEY, '240']])
+    const storage = {
+      getItem: (key: string): string | null => backing.get(key) ?? null,
+      setItem: (key: string, value: string): void => {
+        backing.set(key, value)
+      }
+    }
+    vi.stubGlobal('localStorage', storage)
+
+    render(
+      <SidebarProvider
+        resize={{ ...SIDEBAR_RESIZE_BOUNDS, defaultWidth: readPersistedSidebarWidth() }}
+      >
+        <AppSidebar {...sidebarProps} />
+      </SidebarProvider>
+    )
+
+    const handle = screen.getByRole('separator', { name: 'Resize Sidebar' })
+    handle.focus()
+    await user.keyboard('{ArrowRight}')
+
+    expect(backing.get(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('248')
+    expect(readPersistedSidebarWidth()).toBe(248)
+
+    backing.set(SIDEBAR_WIDTH_STORAGE_KEY, '999')
+    expect(readPersistedSidebarWidth()).toBe(SIDEBAR_RESIZE_BOUNDS.maxWidth)
+
+    backing.set(SIDEBAR_WIDTH_STORAGE_KEY, 'not-a-number')
+    expect(readPersistedSidebarWidth()).toBe(SIDEBAR_RESIZE_BOUNDS.defaultWidth)
+
+    vi.stubGlobal('localStorage', {
+      getItem: (): string | null => {
+        throw new Error('Storage denied')
+      },
+      setItem: (): void => {
+        throw new Error('Storage denied')
+      }
+    })
+    expect(readPersistedSidebarWidth()).toBe(SIDEBAR_RESIZE_BOUNDS.defaultWidth)
   })
 })

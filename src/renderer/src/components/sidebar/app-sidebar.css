@@ -36,8 +36,10 @@
 
 .app-sidebar [data-slot="sidebar-inner"] {
   position: relative;
+  border: 0;
   border-radius: var(--app-sidebar-corner-radius);
-  box-shadow: var(--sidebar-panel-shadow);
+  background: transparent;
+  box-shadow: none;
   transition:
     opacity 140ms ease-out 50ms,
     transform 180ms var(--app-sidebar-motion-easing) 50ms;
@@ -77,6 +79,16 @@
   --app-sidebar-toolbar-left: 84px;
 }
 
+@media (max-width: 767px) {
+  .home-workspace .app-sidebar__toolbar {
+    --app-sidebar-toolbar-left: 12px;
+  }
+
+  .home-workspace[data-platform="darwin"] .app-sidebar__toolbar {
+    --app-sidebar-toolbar-left: 84px;
+  }
+}
+
 .home-workspace[data-state="collapsed"] .app-sidebar [data-slot="sidebar-inner"] {
   opacity: 0;
   pointer-events: none;
@@ -84,9 +96,54 @@
   transition-delay: 0ms;
 }
 
+.app-sidebar__gliding-highlight {
+  border-radius: var(--radius-lg);
+  background: var(--sidebar-row-hover);
+}
+
+.project-group__bar {
+  position: relative;
+}
+
+.project-group__new-chat {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  z-index: 2;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease-out;
+}
+
+.project-group__count {
+  transition: opacity 150ms ease-out;
+}
+
+.project-group__bar:hover .project-group__new-chat,
+.project-group__bar:focus-within .project-group__new-chat {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.project-group__bar:has(.project-group__new-chat):hover .project-group__count,
+.project-group__bar:has(.project-group__new-chat):focus-within .project-group__count {
+  opacity: 0;
+}
+
+/* Keep collapsed status indicators clear of the hover/focus new-chat trigger. */
+.project-group__bar:has(.project-group__new-chat):hover
+.project-group__main[data-has-status="true"],
+.project-group__bar:has(.project-group__new-chat):focus-within
+  .project-group__main[data-has-status="true"] {
+  padding-right: 32px;
+}
+
 .app-sidebar__resize-handle {
   top: var(--app-sidebar-corner-radius);
+  right: 4px;
   bottom: var(--app-sidebar-corner-radius);
+  app-region: no-drag;
+  -webkit-app-region: no-drag;
 }
 
 .app-sidebar__resize-handle::after {
@@ -95,9 +152,13 @@
   bottom: 0;
   left: calc(50% - 1px);
   width: 2px;
+  border-radius: 9999px;
   content: "";
   background: transparent;
-  transition: background-color 100ms ease-out;
+  transition:
+    background-color 120ms ease-out,
+    width 120ms ease-out,
+    left 120ms ease-out;
 }
 
 .app-sidebar__search-command-dialog {
@@ -114,8 +175,7 @@
 .app-sidebar__search-command-footer {
   min-height: 30px;
   gap: 12px;
-  padding: 4px 8px;
-  border-top: 1px solid var(--border);
+  padding: 5px 10px;
   color: var(--muted-foreground);
   font-size: 11px;
 }
@@ -126,19 +186,22 @@
 }
 
 .app-sidebar__search-command-key-pair {
-  gap: 2px;
+  gap: 3px;
 }
 
 .app-sidebar__search-command-footer [data-slot="kbd"] {
   min-width: 20px;
   height: 20px;
-  padding-inline: 4px;
-  border: 1px solid var(--sidebar-search-kbd-border);
-  border-radius: 4px;
-  background: var(--background);
+  padding-inline: 5px;
   color: inherit;
   font-size: 10px;
   line-height: 1;
+}
+
+.app-sidebar__search-command-footer [data-slot="kbd"]:not([data-ink-ready]) {
+  border: 1px solid var(--sidebar-search-kbd-border);
+  border-radius: 4px;
+  background: var(--background);
 }
 
 .home-workspace[data-resize-edge] .app-sidebar__resize-handle::after {
@@ -149,6 +212,18 @@
 .app-sidebar__resize-handle:focus-visible::after,
 .home-workspace[data-resizing] .app-sidebar__resize-handle::after {
   background: var(--sidebar-resize-active);
+}
+
+.home-workspace[data-resize-edge="min"] .app-sidebar__resize-handle::after {
+  background: color-mix(in oklab, var(--brand) 52%, var(--sidebar-resize-hint));
+}
+
+.home-workspace[data-resizing][data-resize-edge="min"] .app-sidebar__resize-handle::after,
+.home-workspace[data-resize-edge="min"] .app-sidebar__resize-handle:hover::after,
+.home-workspace[data-resize-edge="min"] .app-sidebar__resize-handle:focus-visible::after {
+  left: calc(50% - 1.5px);
+  width: 3px;
+  background: color-mix(in oklab, var(--brand) 78%, var(--sidebar-resize-active));
 }
 
 .home-workspace[data-resize-edge="min"] .app-sidebar__resize-handle {
@@ -170,7 +245,9 @@
   .app-sidebar__toolbar,
   .app-sidebar__toggle-icon,
   .app-sidebar [data-slot="sidebar-inner"],
-  .home-workspace__paper-feed {
+  .app-sidebar__resize-handle::after,
+  .project-group__new-chat,
+  .project-group__count {
     transition: none;
   }
 }

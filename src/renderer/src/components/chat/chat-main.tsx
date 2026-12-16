@@ -1,9 +1,8 @@
-import { Button, Spinner } from '@mico/ui'
-import { ChatContextEstimate } from './conversation/context-estimate'
+import { Alert, Button, Spinner } from '@mico/ui'
 import type {
+  ChatActiveSessionSlice,
   ChatCompactionState,
   ChatCompactionsStore,
-  ChatActiveSessionSlice,
   ChatResponseSlice
 } from '@renderer/hooks/chat'
 import { CheckIcon, CircleAlertIcon, CircleMinusIcon } from 'lucide-react'
@@ -12,6 +11,7 @@ import { ChatApproval } from './composer/chat-approval'
 import { ChatComposer } from './composer/chat-composer'
 import { FollowUpPanel } from './composer/follow-up-panel'
 import { ProjectSelector } from './composer/project-selector'
+import { ChatContextEstimate } from './conversation/context-estimate'
 import { LatestHandoff } from './conversation/latest-handoff'
 import { RunHistory } from './conversation/run-history'
 import { EmptyConversation } from './empty-conversation'
@@ -57,8 +57,9 @@ function ChatCompactionStatus({
         <p className="chat-process-row__label">{state.message}</p>
         <span className="chat-process-row__actions">
           <Button
-            className="h-auto px-2 py-1 text-xs"
+            className="h-auto rounded-lg px-2 py-1 text-xs"
             disabled={!canRetry}
+            ink={false}
             size="sm"
             variant="ghost"
             onClick={onRetry}
@@ -66,7 +67,8 @@ function ChatCompactionStatus({
             Retry summary
           </Button>
           <Button
-            className="h-auto px-2 py-1 text-xs"
+            className="h-auto rounded-lg px-2 py-1 text-xs"
+            ink={false}
             size="sm"
             variant="ghost"
             onClick={onDismiss}
@@ -87,7 +89,8 @@ function ChatCompactionStatus({
           <p className="chat-process-row__label">Summarizing conversation…</p>
           <span className="chat-process-row__actions">
             <Button
-              className="h-auto px-2 py-1 text-xs"
+              className="h-auto rounded-lg px-2 py-1 text-xs"
+              ink={false}
               size="sm"
               variant="ghost"
               onClick={onCancel}
@@ -119,7 +122,13 @@ function ChatCompactionStatus({
           : 'Summary cancelled. Your messages remain intact. Use /compact to try again.'}
       </p>
       <span className="chat-process-row__actions">
-        <Button className="h-auto px-2 py-1 text-xs" size="sm" variant="ghost" onClick={onDismiss}>
+        <Button
+          className="h-auto rounded-lg px-2 py-1 text-xs"
+          ink={false}
+          size="sm"
+          variant="ghost"
+          onClick={onDismiss}
+        >
           Dismiss
         </Button>
       </span>
@@ -128,7 +137,14 @@ function ChatCompactionStatus({
 }
 
 function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX.Element {
-  const { isTurnActive: isActiveResponse, composerMode, errorMessage, retry } = responses
+  const {
+    isTurnActive: isActiveResponse,
+    composerMode,
+    errorMessage,
+    retry,
+    sendMessage
+  } = responses
+  const { startCompaction } = compactions
   const scrollToEndRef = React.useRef<(() => void) | null>(null)
   // Hide only the acknowledged state object. A newly published outcome becomes
   // visible even when its message matches an earlier dismissed failure.
@@ -153,6 +169,20 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
         onRetry={() => void compactions.startCompaction(conversationId)}
       />
     ) : undefined
+  const handleSend = React.useCallback(
+    async (content: Parameters<ChatResponseSlice['sendMessage']>[0]): Promise<boolean> => {
+      // Keep the jump scoped to the conversation that submitted the draft.
+      const scrollToEnd = scrollToEndRef.current
+      const sent = await sendMessage(content)
+      if (sent) scrollToEnd?.()
+      return sent
+    },
+    [sendMessage]
+  )
+  const handleCompact = React.useMemo(
+    () => (conversationId ? () => void startCompaction(conversationId) : undefined),
+    [conversationId, startCompaction]
+  )
   const composer = (
     <ChatComposer
       approval={
@@ -177,16 +207,8 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
       onModelSelected={session.refreshCapabilities}
       selectedModelEntryId={session.activeConversation ? session.selectedModelEntryId : undefined}
       selectSessionModel={session.activeConversation ? session.setSessionModelEntry : undefined}
-      onSend={async (content) => {
-        // Keep the jump scoped to the conversation that submitted the draft.
-        const scrollToEnd = scrollToEndRef.current
-        const sent = await responses.sendMessage(content)
-        if (sent) scrollToEnd?.()
-        return sent
-      }}
-      onCompact={
-        conversationId ? () => void compactions.startCompaction(conversationId) : undefined
-      }
+      onSend={handleSend}
+      onCompact={handleCompact}
       onStop={responses.stopResponse}
       onQueue={responses.followUps?.add}
       onSteer={responses.steering?.submit}
@@ -199,37 +221,67 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
     />
   )
 
+  const isConversationOpen = Boolean(session.activeConversation)
+
   return (
-    <div className="chat-paper paper-canvas flex min-h-0 flex-1 flex-col overflow-hidden">
-      {session.activationError && <p role="alert">{session.activationError}</p>}
+    <div
+      className={`chat-paper paper-canvas flex min-h-0 flex-1 flex-col overflow-hidden${isConversationOpen ? '' : ' pb-20'}`}
+    >
+      {session.activationError && (
+        <div className="mx-auto w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] px-4 pt-3 sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6">
+          <Alert
+            variant="destructive"
+            ink={false}
+            seed="chat-activation-error"
+            className="flex items-center gap-2.5 rounded-xl py-2 pr-3 pl-4 text-xs"
+          >
+            <span aria-hidden="true" className="flex shrink-0 items-center">
+              <CircleAlertIcon className="size-3.5" />
+            </span>
+            <p className="min-w-0 flex-1 leading-snug">{session.activationError}</p>
+          </Alert>
+        </div>
+      )}
       {session.activeConversation ? (
-        <>
+        <div className="flex min-h-0 flex-1 flex-col">
           <header
             aria-label="Conversation workspace"
-            className="shrink-0 px-4 py-2 sm:px-6"
+            className="workspace-header-safe flex h-12 shrink-0 items-center gap-3 border-b border-border-subtle/55 px-4 sm:px-5"
             role="group"
           >
-            <div className="mx-auto flex w-full max-w-[50rem] items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
               {session.activeProject && (
-                <div className="min-w-0">
-                  <ProjectSelector
-                    canAddProject={false}
-                    projectId={session.activeProject.id}
-                    projectLabel={session.activeProject.name}
-                    projectPath={session.activeProject.rootPath}
-                    projects={session.projects}
-                  />
-                </div>
+                <>
+                  <div className="min-w-0 max-w-[14rem] shrink-0">
+                    <ProjectSelector
+                      canAddProject={false}
+                      projectId={session.activeProject.id}
+                      projectLabel={session.activeProject.name}
+                      projectPath={session.activeProject.rootPath}
+                      projects={session.projects}
+                      side="bottom"
+                    />
+                  </div>
+                  <span aria-hidden="true" className="select-none text-xs text-text-tertiary/60">
+                    /
+                  </span>
+                </>
               )}
-              <div
-                key={session.activeConversation.id}
-                className="ml-auto flex shrink-0 items-center gap-1"
+              <span
+                className="min-w-0 truncate text-[13px] font-medium text-text-secondary"
+                title={session.activeConversation.title}
               >
-                {session.activeProject && session.transcript && (
-                  <LatestHandoff source={session.transcript} />
-                )}
-                <RunHistory sessionId={session.activeConversation.id} />
-              </div>
+                {session.activeConversation.title}
+              </span>
+            </div>
+            <div
+              key={session.activeConversation.id}
+              className="ml-auto flex shrink-0 items-center gap-1"
+            >
+              {session.activeProject && session.transcript && (
+                <LatestHandoff source={session.transcript} />
+              )}
+              <RunHistory sessionId={session.activeConversation.id} />
             </div>
           </header>
           <div
@@ -260,30 +312,46 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
               </React.Suspense>
             )}
           </div>
-          {responses.contextMeasurement && conversationId && (
-            <ChatContextEstimate
-              key={`context-${conversationId}`}
-              measurement={responses.contextMeasurement}
-              canCompact={composerMode === 'send'}
-              onCompact={() => void compactions.startCompaction(conversationId)}
-            />
-          )}
-          {responses.steering && <SteeringFeedback steering={responses.steering} />}
-          {responses.followUps && (
-            <FollowUpPanel
-              key={`queue-${conversationId}`}
-              queue={responses.followUps}
-              disabled={composerMode === 'disabled'}
-            />
-          )}
-          {composer}
-        </>
-      ) : (
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 pb-20">
-          <EmptyConversation />
-          <div className="w-full">{composer}</div>
         </div>
+      ) : (
+        <>
+          <div aria-hidden="true" className="workspace-header-safe h-12 shrink-0" />
+          <div className="flex flex-auto flex-col items-center justify-end px-4">
+            <EmptyConversation />
+          </div>
+        </>
       )}
+      <div
+        data-conversation-open={isConversationOpen ? 'true' : undefined}
+        className={
+          isConversationOpen
+            ? 'chat-bottom-dock flex w-full shrink-0 flex-col'
+            : 'chat-bottom-dock flex w-full shrink-0 flex-col px-4'
+        }
+      >
+        {isConversationOpen ? (
+          <div className="chat-bottom-dock__stack flex w-full flex-col gap-2">
+            {responses.contextMeasurement && conversationId && (
+              <ChatContextEstimate
+                key={`context-${conversationId}`}
+                measurement={responses.contextMeasurement}
+                canCompact={composerMode === 'send'}
+                onCompact={() => void compactions.startCompaction(conversationId)}
+              />
+            )}
+            {responses.steering && <SteeringFeedback steering={responses.steering} />}
+            {responses.followUps && (
+              <FollowUpPanel
+                key={`queue-${conversationId}`}
+                queue={responses.followUps}
+                disabled={composerMode === 'disabled'}
+              />
+            )}
+          </div>
+        ) : null}
+        {composer}
+      </div>
+      {isConversationOpen ? null : <div aria-hidden="true" className="min-h-0 flex-1" />}
     </div>
   )
 }
@@ -302,20 +370,41 @@ function SteeringFeedback({
           `Correction ${steering.receipts.length} ${last.status === 'expired' ? 'not applied' : last.status}.`}
       </span>
       {steering.error && (
-        <div
-          className="mx-auto flex w-full max-w-[50rem] items-center gap-2 px-4 text-xs sm:px-6"
-          role="alert"
-        >
-          <p className="min-w-0 flex-1 text-destructive">{steering.error}</p>
-          {steering.dismiss ? (
-            <Button variant="ghost" size="sm" onClick={steering.dismiss}>
-              Dismiss
-            </Button>
-          ) : (
-            <Button variant="outline" size="sm" onClick={() => void steering.refresh()}>
-              Check status
-            </Button>
-          )}
+        <div className="mx-auto w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] px-4 sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6">
+          <Alert
+            variant="destructive"
+            ink={false}
+            seed="steering-feedback"
+            className="flex items-center gap-2.5 rounded-xl py-2 pr-3 pl-4 text-xs"
+          >
+            <span aria-hidden="true" className="flex shrink-0 items-center">
+              <CircleAlertIcon className="size-3.5" />
+            </span>
+            <p className="min-w-0 flex-1 leading-snug">{steering.error}</p>
+            <div className="flex shrink-0 items-center gap-1">
+              {steering.dismiss ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  ink={false}
+                  onClick={steering.dismiss}
+                >
+                  Dismiss
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  ink={false}
+                  onClick={() => void steering.refresh()}
+                >
+                  Check status
+                </Button>
+              )}
+            </div>
+          </Alert>
         </div>
       )}
     </>

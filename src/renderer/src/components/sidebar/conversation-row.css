@@ -7,6 +7,7 @@
   display: block;
   min-width: 0;
   flex: 1;
+  overflow: hidden;
 }
 
 .conversation-row__title {
@@ -34,7 +35,7 @@
 .conversation-row:hover
   [data-slot="sidebar-menu-button"][data-title-overflowing="true"]
   .conversation-row__title {
-  transition: transform var(--conversation-row-title-duration) linear;
+  transition: transform var(--conversation-row-title-duration) linear 250ms;
   transform: translateX(calc(-1 * var(--conversation-row-title-offset)));
 }
 
@@ -91,27 +92,43 @@
 
 .conversation-row__actions {
   position: absolute;
-  z-index: 1;
+  z-index: 20;
   top: 4px;
   right: 10px;
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--app-sidebar-motion-duration) var(--app-sidebar-motion-easing);
+  transition: opacity 150ms ease-out;
 }
 
 .conversation-row__status {
   position: absolute;
+  z-index: 15;
   top: 10px;
   right: 15px;
   pointer-events: none;
   opacity: 0;
-  transition: opacity var(--app-sidebar-motion-duration) var(--app-sidebar-motion-easing);
+  transition: opacity 150ms ease-out;
+}
+
+.conversation-row__approval svg:not([data-ink]) {
+  width: 12px;
+  height: 12px;
 }
 
 .conversation-row__shortcut {
   position: absolute;
   top: 7px;
   right: 10px;
+  height: 20px;
+  padding-inline: 5px;
+  border: 1px solid var(--sidebar-search-kbd-border);
+  border-radius: 5px;
+  background: var(--surface-primary);
+  color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--shadow-hairline);
 }
 
 .conversation-row[data-responding="true"] .conversation-row__status {
@@ -175,10 +192,16 @@
 
 @media (prefers-reduced-motion: reduce) {
   .conversation-row[data-deleting="true"],
+  .conversation-row[data-deleting="true"] [data-slot="sidebar-menu-button"],
   .conversation-row[data-deleting="true"]::after,
   .conversation-row__actions,
+  .conversation-row__status,
   .conversation-row__title {
     transition: none;
     animation: none;
+  }
+
+  .conversation-row[data-deleting="true"] [data-slot="sidebar-menu-button"] {
+    mask-image: none;
   }
 }

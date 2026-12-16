@@ -440,9 +440,9 @@ describe('ToolTrace', () => {
     )
 
     const write = screen.getByRole('button', {
-      name: 'Write src/index.ts Wrote 1 line to src/index.ts.'
+      name: 'Write src/index.ts Wrote 1 line.'
     })
-    expect(screen.getByText('Wrote 1 line to src/index.ts.')).toBeVisible()
+    expect(screen.getByText('Wrote 1 line.')).toBeVisible()
     fireEvent.click(write)
     expect(screen.getByText('File preview')).toBeVisible()
     expect(screen.getByText('private implementation details')).toBeVisible()
@@ -470,7 +470,7 @@ describe('ToolTrace', () => {
 
     expect(
       screen.getByRole('button', {
-        name: `Write ${fullPath} Wrote 1 line to …/quicksort-demo/src/lib.rs.`
+        name: `Write ${fullPath} Wrote 1 line.`
       })
     ).toBeVisible()
     expect(screen.getByTitle(fullPath)).toHaveTextContent('…/quicksort-demo/src/lib.rs')
@@ -1595,5 +1595,111 @@ describe('Tool row status words and failure disclosure', () => {
       'aria-expanded',
       'true'
     )
+  })
+
+  it('user keeps collapsed traces closed when rendering, then hidden detail content stays unmounted until opened', () => {
+    render(
+      <>
+        <ThinkingTrace
+          id="lazy-thought"
+          isStreaming={false}
+          text={'First line.\nHidden reasoning detail.'}
+        />
+        <ToolTrace
+          part={{
+            type: 'dynamic-tool',
+            toolCallId: 'lazy-generic',
+            toolName: 'Weather',
+            state: 'output-available',
+            input: { city: 'Kyoto' },
+            output: '{"temperature":18}'
+          }}
+        />
+      </>
+    )
+
+    expect(screen.queryByLabelText('Reasoning')).not.toBeInTheDocument()
+    expect(screen.queryByRole('log', { name: 'Tool input' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thought' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Weather Completed.' }))
+
+    expect(screen.getByLabelText('Reasoning')).toHaveTextContent('Hidden reasoning detail.')
+    expect(screen.getByRole('log', { name: 'Tool input' })).toHaveTextContent('Kyoto')
+  })
+
+  it('user scans a completed edit trace when lines change, then scannable plus and minus counts show', () => {
+    render(
+      <ToolTrace
+        part={{
+          type: 'dynamic-tool',
+          toolCallId: 'edit-counts',
+          toolName: 'Edit',
+          state: 'output-available',
+          input: {
+            file_path: 'src/math.ts',
+            old_string: 'const a = 1\nconst b = 2\nconst c = 3',
+            new_string: 'const a = 10\nconst b = 2\nconst c = 30\nconst d = 40'
+          },
+          output: 'Updated src/math.ts.'
+        }}
+      />
+    )
+
+    expect(screen.getByText('+3')).toBeVisible()
+    expect(screen.getByText('-2')).toBeVisible()
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Update src/math.ts Added 3 lines, removed 2 lines.' })
+    )
+    const diff = screen.getByRole('log', { name: 'File diff' })
+    expect(diff).toHaveTextContent('+3')
+    expect(diff).toHaveTextContent('-2')
+  })
+
+  it('user views activity traces when multiple tools and thoughts render, then no row mounts SVG ink chrome', () => {
+    const { container } = render(
+      <AgentActivityTimeline
+        id="zero-ink-traces"
+        isStreaming={false}
+        parts={[
+          { type: 'reasoning', text: 'Inspecting workspace files.' },
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'read-1',
+            toolName: 'Read',
+            state: 'output-available',
+            input: { file_path: 'a.ts' },
+            output: 'export const a = 1'
+          },
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'read-2',
+            toolName: 'Read',
+            state: 'output-available',
+            input: { file_path: 'b.ts' },
+            output: 'export const b = 2'
+          },
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'bash-1',
+            toolName: 'Bash',
+            state: 'output-available',
+            input: { command: 'pnpm test' },
+            output: 'ok'
+          },
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'write-1',
+            toolName: 'Write',
+            state: 'output-available',
+            input: { file_path: 'c.ts', content: 'export const c = 3' },
+            output: 'Created c.ts.'
+          }
+        ]}
+      />
+    )
+
+    expect(container.querySelectorAll('svg[data-ink]')).toHaveLength(0)
   })
 })

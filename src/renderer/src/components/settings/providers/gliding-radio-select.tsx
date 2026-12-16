@@ -31,26 +31,30 @@ function GlidingRadioSelect<Value extends string>({
   value
 }: GlidingRadioSelectProps<Value>): React.JSX.Element {
   const selectedOption = options.find((option) => option.value === value)
-  const { clearHighlight, getItemProps, highlightProps } = useGlidingHighlight<HTMLElement>()
+  const { containerProps, getItemProps, highlightProps } = useGlidingHighlight<HTMLElement>()
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild disabled={disabled}>
         <Button
           aria-label={ariaLabel}
-          className={`w-fit justify-between ${className ?? ''}`}
+          className={`w-fit justify-between rounded-lg border-border-subtle bg-surface-primary hover:bg-surface-secondary/70 ${className ?? ''}`}
           disabled={disabled}
+          ink={false}
           type="button"
           variant="outline"
         >
           {selectedOption?.label}
-          <ChevronDownIcon aria-hidden="true" />
+          <ChevronDownIcon aria-hidden="true" className="size-3.5 text-text-tertiary" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent className={`w-max max-w-[calc(100vw-4rem)] ${contentClassName ?? ''}`}>
+      <DropdownMenuContent
+        className={`w-max max-w-[calc(100vw-4rem)] ${contentClassName ?? ''}`}
+        ink={false}
+      >
         <DropdownMenuRadioGroup
           className="relative"
-          onMouseLeave={clearHighlight}
+          {...containerProps}
           onValueChange={(nextValue) => {
             const nextOption = options.find((option) => option.value === nextValue)
             if (nextOption) onValueChange(nextOption.value)
@@ -61,9 +65,9 @@ function GlidingRadioSelect<Value extends string>({
             {...highlightProps}
             className={`${highlightProps.className} inset-x-0 rounded-md bg-accent`}
           />
-          {options.map((option, index) => (
+          {options.map((option) => (
             <DropdownMenuRadioItem
-              {...getItemProps(index)}
+              {...getItemProps(option.value)}
               className="relative z-10 hover:bg-transparent focus:bg-transparent"
               key={option.value}
               value={option.value}

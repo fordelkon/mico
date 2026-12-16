@@ -1,9 +1,8 @@
 import '@testing-library/jest-dom/vitest'
 
+import type { WindowControlsAPI } from '@shared/ipc/schemas/window-controls'
 import { act, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-
-import type { WindowControlsAPI } from '@shared/ipc/schemas/window-controls'
 
 import { WindowControls } from './window-controls'
 
@@ -67,4 +66,23 @@ describe('WindowControls', () => {
 
     expect(controls).toHaveAttribute('data-window-focused', 'true')
   })
+
+  it.each(['darwin', 'win32'] as const)(
+    'user views window controls when rendered on %s, then native chrome opts out of ink overlays',
+    async (platform) => {
+      Object.defineProperty(window, 'api', {
+        configurable: true,
+        value: { windowControls: { ...windowControls, platform } }
+      })
+
+      render(<WindowControls />)
+      await act(async () => undefined)
+
+      const buttons = screen.getAllByRole('button')
+      expect(buttons).toHaveLength(3)
+      for (const button of buttons) {
+        expect(button).not.toHaveAttribute('data-ink-host')
+      }
+    }
+  )
 })

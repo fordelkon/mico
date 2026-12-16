@@ -1,8 +1,13 @@
 @import "shadcn/tailwind.css";
 @import "tw-animate-css";
 @import "@fontsource/noto-sans-sc/400.css";
+@import "@fontsource/noto-sans-sc/500.css";
+@import "@fontsource/noto-sans-sc/600.css";
 @import "@fontsource/noto-serif-sc/400.css";
+@import "@fontsource/noto-serif-sc/500.css";
+@import "@fontsource/noto-serif-sc/600.css";
 @import "@fontsource-variable/jetbrains-mono/wght.css";
+@import "./looseleaf-ink.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -17,21 +22,26 @@
   --text-secondary: #3d3d3a;
   --text-tertiary: #73726c;
   --text-inverse: #ffffff;
-  --border-subtle: color-mix(in srgb, var(--text-primary) 15%, transparent);
-  --border-default: rgb(31 30 29 / 30%);
-  --border-strong: color-mix(in srgb, var(--text-primary) 40%, transparent);
+  --border-subtle: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  --border-default: color-mix(in srgb, var(--text-primary) 15%, transparent);
+  --border-strong: color-mix(in srgb, var(--text-primary) 28%, transparent);
   --danger: #7f2c28;
   --danger-surface: #f7ecec;
   --danger-border: #a73d39;
+  --success: #2f6b45;
+  --success-surface: color-mix(in srgb, var(--success) 11%, var(--surface-primary));
+  --warning: #9a5b13;
+  --warning-surface: color-mix(in srgb, var(--warning) 11%, var(--surface-primary));
   --font-family-sans:
     "Segoe UI Variable", "Segoe UI", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
   --font-family-serif:
     "Noto Serif SC", "Songti SC", ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
   --font-family-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  --font-family-stamp: "Kevin Sans", var(--font-family-sans);
   --radius: 0.75rem;
   --radius-control: 0.5rem;
   --radius-panel: 0.75rem;
-  --radius-composer: 1rem;
+  --radius-composer: 1.25rem;
   --radius-message: 1.125rem;
   --radius-pill: 9999px;
 
@@ -54,16 +64,14 @@
   --border: var(--border-default);
   --input: var(--border-default);
   --ring: var(--text-primary);
-  --chart-1: oklch(0.5583 0.1276 42.9956);
-  --chart-2: oklch(0.6898 0.1581 290.4107);
-  --chart-3: oklch(0.8816 0.0276 93.128);
-  --chart-4: oklch(0.8822 0.0403 298.1792);
-  --chart-5: oklch(0.5608 0.1348 42.0584);
   --sidebar: var(--surface-sidebar);
   --sidebar-foreground: var(--text-secondary);
   --sidebar-primary: var(--text-primary);
   --sidebar-primary-foreground: var(--text-inverse);
-  --sidebar-accent: var(--sidebar-row-active);
+  --sidebar-accent: var(
+    --sidebar-row-active,
+    color-mix(in oklab, var(--sidebar) 89%, var(--sidebar-foreground))
+  );
   --sidebar-accent-foreground: var(--text-primary);
   --sidebar-border: var(--border-subtle);
   --sidebar-ring: var(--text-secondary);
@@ -81,12 +89,16 @@
   --text-secondary: #c2c0b6;
   --text-tertiary: #9c9a92;
   --text-inverse: #141413;
-  --border-subtle: color-mix(in srgb, var(--text-primary) 15%, transparent);
-  --border-default: rgb(222 220 209 / 30%);
-  --border-strong: color-mix(in srgb, var(--text-primary) 40%, transparent);
+  --border-subtle: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  --border-default: color-mix(in srgb, var(--text-primary) 14%, transparent);
+  --border-strong: color-mix(in srgb, var(--text-primary) 26%, transparent);
   --danger: #ee8884;
   --danger-surface: #602a28;
   --danger-border: #cd5c58;
+  --success: #7ec699;
+  --success-surface: color-mix(in srgb, var(--success) 16%, var(--surface-primary));
+  --warning: #e5b567;
+  --warning-surface: color-mix(in srgb, var(--warning) 16%, var(--surface-primary));
 
   --background: var(--surface-secondary);
   --foreground: var(--text-primary);
@@ -107,16 +119,14 @@
   --border: var(--border-default);
   --input: var(--border-default);
   --ring: var(--text-primary);
-  --chart-1: oklch(0.5583 0.1276 42.9956);
-  --chart-2: oklch(0.6898 0.1581 290.4107);
-  --chart-3: oklch(0.213 0.0078 95.4245);
-  --chart-4: oklch(0.3074 0.0516 289.323);
-  --chart-5: oklch(0.5608 0.1348 42.0584);
   --sidebar: var(--surface-sidebar);
   --sidebar-foreground: var(--text-secondary);
   --sidebar-primary: var(--text-primary);
   --sidebar-primary-foreground: var(--text-inverse);
-  --sidebar-accent: var(--sidebar-row-active);
+  --sidebar-accent: var(
+    --sidebar-row-active,
+    color-mix(in oklab, var(--sidebar) 89%, var(--sidebar-foreground))
+  );
   --sidebar-accent-foreground: var(--text-primary);
   --sidebar-border: var(--border-subtle);
   --sidebar-ring: var(--text-secondary);
@@ -139,6 +149,10 @@
   --color-danger: var(--danger);
   --color-danger-surface: var(--danger-surface);
   --color-danger-border: var(--danger-border);
+  --color-success: var(--success);
+  --color-success-surface: var(--success-surface);
+  --color-warning: var(--warning);
+  --color-warning-surface: var(--warning-surface);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -158,11 +172,6 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -172,9 +181,45 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
 
+  --color-ll-desk: var(--ll-desk);
+  --color-ll-desk-deep: var(--ll-desk-deep);
+  --color-ll-paper: var(--ll-paper);
+  --color-ll-paper-shade: var(--ll-paper-shade);
+  --color-ll-slip: var(--ll-slip);
+  --color-ll-card: var(--ll-card);
+  --color-ll-graph: var(--ll-graph);
+  --color-ll-kraft: var(--ll-kraft);
+  --color-ll-check: var(--ll-check);
+  --color-ll-pad: var(--ll-pad);
+  --color-ll-photo: var(--ll-photo);
+  --color-ll-ink: var(--ll-ink);
+  --color-ll-ink-soft: var(--ll-ink-soft);
+  --color-ll-ink-muted: var(--ll-ink-muted);
+  --color-ll-ink-you: var(--ll-ink-you);
+  --color-ll-pencil: var(--ll-pencil);
+  --color-ll-pencil-text: var(--ll-pencil-text);
+  --color-ll-pencil-mark: var(--ll-pencil-mark);
+  --color-ll-line: var(--ll-line);
+  --color-ll-line-soft: var(--ll-line-soft);
+  --color-ll-red: var(--ll-red);
+  --color-ll-green: var(--ll-green);
+  --color-ll-marker: var(--ll-marker);
+  --color-ll-orange-text: var(--ll-orange-text);
+  --color-ll-hi: var(--ll-hi);
+  --color-ll-hi-deep: var(--ll-hi-deep);
+  --color-ll-hi-select: var(--ll-hi-select);
+  --color-ll-focus: var(--ll-focus);
+  --color-ll-link: var(--ll-link);
+  --color-ll-link-hover: var(--ll-link-hover);
+  --color-ll-check-ink: var(--ll-check-ink);
+  --color-ll-check-no: var(--ll-check-no);
+  --color-ll-tape: var(--ll-tape);
+  --color-ll-tape-edge: var(--ll-tape-edge);
+
   --font-sans: var(--font-family-sans);
   --font-serif: var(--font-family-serif);
   --font-mono: var(--font-family-mono);
+  --font-stamp: var(--font-family-stamp);
 
   --radius-xs: 4px;
   --radius-sm: 6px;
@@ -188,6 +233,25 @@
   --shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.08), 0 1px 2px -1px rgb(0 0 0 / 0.08);
   --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.08), 0 2px 4px -2px rgb(0 0 0 / 0.08);
   --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.08), 0 4px 6px -4px rgb(0 0 0 / 0.08);
+  --shadow-ll-hair: var(--ll-shadow-hair);
+  --shadow-ll-loose: var(--ll-shadow-loose);
+  --shadow-ll-lift: var(--ll-shadow-lift);
+  --shadow-ll-slip: var(--ll-shadow-slip);
+  --shadow-ll-card: var(--ll-shadow-card);
+  --shadow-ll-pad: var(--ll-shadow-pad);
+  --shadow-ll-paper: var(--ll-shadow-paper);
+  --shadow-ll-sticky: var(--ll-shadow-sticky);
+
+  --spacing-ll-hit: var(--ll-hit);
+  --spacing-ll-hit-min: var(--ll-hit-min);
+
+  --ease-ll-settle: var(--ll-ease-settle);
+  --ease-ll-pop: var(--ll-ease-pop);
+
+  --animate-ll-wipe: ll-wipe var(--ll-dur-draw) var(--ll-ease-out) both;
+  --animate-ll-draw: ll-draw var(--ll-dur-draw) var(--ll-ease-out) both;
+  --animate-ll-pop: ll-pop var(--ll-dur-pop) var(--ll-ease-pop) both;
+  --animate-ll-sheet-drop: ll-sheet-drop var(--ll-dur-sheet) var(--ll-ease-dialog) both;
 }
 
 @layer base {

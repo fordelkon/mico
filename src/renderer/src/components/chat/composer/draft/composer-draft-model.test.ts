@@ -28,7 +28,7 @@ describe('composer draft projection', () => {
       ]
     }
     const projection = projectComposerDraft(draft, new Set())
-    expect(projection.tokens).toEqual([{ start: 0, end: 21, kind: 'paste' }])
+    expect(projection.tokens).toEqual([{ start: 0, end: 21, kind: 'paste', state: 'damaged' }])
     expect(projection.pasteIssue).toContain('was edited')
     expect(projection.canRepairPaste).toBe(true)
   })

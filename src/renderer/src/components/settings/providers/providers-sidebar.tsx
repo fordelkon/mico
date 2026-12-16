@@ -1,14 +1,22 @@
-import { Button, InputGroup, InputGroupInput, Separator } from '@mico/ui'
+import {
+  Button,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger
+} from '@mico/ui'
+import { ProviderIcon } from '@renderer/components/providers/provider-icon'
 import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
+import { sortByEnabledOrder } from '@renderer/utils/enabled-order'
 import type { CustomProvider } from '@shared/data/schemas/provider'
 import { PlusIcon, Search } from 'lucide-react'
 import * as React from 'react'
 
-import './providers-sidebar.css'
-
-import { ProviderIcon } from '@renderer/components/providers/provider-icon'
 import { CustomProviderDialog } from './custom-provider-dialog'
-import { sortByEnabledOrder } from '@renderer/utils/enabled-order'
+import './providers-sidebar.css'
 
 type ProviderId = string
 
@@ -43,7 +51,7 @@ function ProvidersSidebar({
   const [query, setQuery] = React.useState('')
   const railRef = React.useRef<HTMLElement>(null)
   const searchInputRef = React.useRef<HTMLInputElement>(null)
-  const { clearHighlight, getItemProps, highlightProps } = useGlidingHighlight<HTMLButtonElement>()
+  const { containerProps, getItemProps, highlightProps } = useGlidingHighlight<HTMLButtonElement>()
   const visibleProviders = sortByEnabledOrder(
     [
       ...providerDescriptors,
@@ -84,122 +92,158 @@ function ProvidersSidebar({
   }, [isExpanded])
 
   return (
-    <aside
-      className="flex h-full shrink-0 flex-col overflow-hidden rounded-lg bg-sidebar shadow-sm ring-1 ring-border-subtle transition-[width] duration-200 ease-out"
-      onBlurCapture={collapseWhenFocusLeavesRail}
-      onMouseLeave={collapseWhenPointerLeavesRail}
-      ref={railRef}
-      style={{ width: isExpanded ? '13rem' : '4rem' }}
-    >
-      <nav aria-label="Providers" className="flex min-h-0 flex-1 flex-col">
-        <div className="relative flex h-12 items-center">
-          <Search
-            aria-hidden="true"
-            className="pointer-events-none absolute left-6 z-10 size-4 text-muted-foreground"
-          />
-          {isExpanded ? (
-            <InputGroup aria-label="Provider search" className="mx-4">
-              <InputGroupInput
-                aria-label="Search providers"
-                className="pl-8"
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search providers"
-                ref={searchInputRef}
-                type="search"
-                value={query}
-              />
-            </InputGroup>
-          ) : (
-            <Button
-              aria-label="Search providers"
-              className="mx-auto size-10"
-              onClick={() => setIsExpanded(true)}
-              size="icon"
-              variant="ghost"
-            />
-          )}
-        </div>
-        <Separator className="mx-auto mb-3 w-12 bg-border-subtle" />
-        <div className="min-h-0 flex-1 overflow-y-auto px-3">
-          <div className="relative flex flex-col gap-2" onMouseLeave={clearHighlight}>
-            <span
-              {...highlightProps}
-              className={`${highlightProps.className} inset-x-0 rounded-md bg-sidebar-row-hover`}
-            />
-            {visibleProviders.map((provider, index) => {
-              const isActive = provider.id === activeProviderId
-              const isEnabled = enabledProviderIds.includes(provider.id)
+    <TooltipProvider delayDuration={350}>
+      <aside
+        className="flex h-full shrink-0 flex-col overflow-hidden border-r border-border-subtle/70 bg-surface-secondary/35 transition-[width] duration-200 ease-out dark:bg-surface-tertiary/30"
+        onBlurCapture={collapseWhenFocusLeavesRail}
+        onMouseLeave={collapseWhenPointerLeavesRail}
+        ref={railRef}
+        style={{ width: isExpanded ? '13rem' : '4rem' }}
+      >
+        <nav aria-label="Providers" className="flex min-h-0 flex-1 flex-col">
+          <div className="flex h-13 shrink-0 items-center border-b border-border-subtle/60 px-2.5">
+            {isExpanded ? (
+              <InputGroup
+                aria-label="Provider search"
+                className="h-8 border-border-subtle bg-surface-primary shadow-none"
+                ink={false}
+              >
+                <InputGroupAddon>
+                  <Search aria-hidden="true" className="size-3.5 text-text-tertiary" />
+                </InputGroupAddon>
+                <InputGroupInput
+                  aria-label="Search providers"
+                  className="text-xs"
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="Search providers"
+                  ref={searchInputRef}
+                  type="search"
+                  value={query}
+                />
+              </InputGroup>
+            ) : (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    aria-label="Search providers"
+                    className="mx-auto size-9 rounded-lg text-text-secondary hover:bg-sidebar-row-hover hover:text-text-primary"
+                    ink={false}
+                    onClick={() => setIsExpanded(true)}
+                    size="icon"
+                    variant="ghost"
+                  >
+                    <Search aria-hidden="true" className="size-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="right">Search providers</TooltipContent>
+              </Tooltip>
+            )}
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto px-2.5 py-3">
+            {visibleProviders.length === 0 ? (
+              <p className="px-2 py-6 text-center text-xs text-text-tertiary">
+                No matching providers.
+              </p>
+            ) : (
+              <div className="relative flex flex-col gap-1.5" {...containerProps}>
+                <span
+                  {...highlightProps}
+                  className={`${highlightProps.className} inset-x-0 rounded-lg bg-sidebar-row-hover`}
+                />
+                {visibleProviders.map((provider) => {
+                  const isActive = provider.id === activeProviderId
+                  const isEnabled = enabledProviderIds.includes(provider.id)
+                  const highlightItemProps = getItemProps(provider.id)
 
-              return (
+                  const providerButton = (
+                    <Button
+                      {...highlightItemProps}
+                      aria-current={isActive ? 'page' : undefined}
+                      aria-label={provider.label}
+                      className="relative z-10 h-10 w-full justify-start rounded-lg px-2.5 text-text-secondary hover:bg-transparent hover:text-text-primary data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary data-[active=true]:hover:bg-sidebar-row-active data-[active=true]:after:absolute data-[active=true]:after:top-2 data-[active=true]:after:bottom-2 data-[active=true]:after:-left-1.5 data-[active=true]:after:w-0.5 data-[active=true]:after:rounded-full data-[active=true]:after:bg-brand"
+                      data-active={isActive}
+                      ink={false}
+                      onClick={() => onSelect(provider.id)}
+                      ref={(element) => {
+                        highlightItemProps.ref(element)
+                        itemRef?.(provider.id)(element)
+                      }}
+                      variant="ghost"
+                    >
+                      <span className="relative shrink-0">
+                        <ProviderIcon customIcon={provider.customIcon} providerId={provider.id} />
+                        {!isExpanded ? (
+                          <span
+                            aria-hidden="true"
+                            className="providers-sidebar__badge"
+                            data-open={isEnabled}
+                          >
+                            <span className="providers-sidebar__badge-dot" />
+                          </span>
+                        ) : null}
+                      </span>
+                      {isExpanded ? (
+                        <span className="ml-2.5 truncate text-[13px]">{provider.label}</span>
+                      ) : null}
+                      {isExpanded && isEnabled ? (
+                        <span
+                          aria-hidden="true"
+                          className="ml-auto size-1.5 shrink-0 rounded-full bg-success"
+                        />
+                      ) : null}
+                    </Button>
+                  )
+
+                  return (
+                    <Tooltip key={provider.id}>
+                      <TooltipTrigger asChild>{providerButton}</TooltipTrigger>
+                      {!isExpanded ? (
+                        <TooltipContent side="right">{provider.label}</TooltipContent>
+                      ) : null}
+                    </Tooltip>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        </nav>
+        <div className="shrink-0 border-t border-border-subtle/60 px-2.5 py-2.5">
+          <Tooltip>
+            <CustomProviderDialog
+              onAdded={onCustomProviderAdded}
+              onOpenChange={setAddProviderDialogOpen}
+              open={isAddProviderDialogOpen}
+            >
+              <TooltipTrigger asChild>
                 <Button
-                  {...getItemProps(index)}
-                  aria-current={isActive ? 'page' : undefined}
-                  aria-label={provider.label}
-                  className="relative z-10 h-10 w-full justify-start px-2 hover:bg-transparent hover:text-sidebar-accent-foreground data-[active=true]:bg-sidebar-row-active data-[active=true]:text-sidebar-accent-foreground data-[active=true]:hover:bg-sidebar-row-active data-[active=true]:after:absolute data-[active=true]:after:-left-1 data-[active=true]:after:h-5 data-[active=true]:after:w-0.5 data-[active=true]:after:rounded-full data-[active=true]:after:bg-primary"
-                  data-active={isActive}
-                  key={provider.id}
-                  onClick={() => onSelect(provider.id)}
-                  ref={(element) => {
-                    getItemProps(index).ref(element)
-                    itemRef?.(provider.id)(element)
-                  }}
+                  aria-label="Add custom provider"
+                  className="h-10 w-full justify-start gap-0 overflow-hidden rounded-lg px-2.5 text-text-secondary hover:bg-sidebar-row-hover hover:text-text-primary"
+                  ink={false}
+                  title="Add custom provider"
                   variant="ghost"
                 >
-                  <span className="relative shrink-0">
-                    <ProviderIcon customIcon={provider.customIcon} providerId={provider.id} />
-                    {!isExpanded ? (
-                      <span
-                        aria-hidden="true"
-                        className="providers-sidebar__badge"
-                        data-open={isEnabled}
-                      >
-                        <span className="providers-sidebar__badge-dot" />
-                      </span>
-                    ) : null}
+                  <span className="flex size-6 shrink-0 items-center justify-center">
+                    <PlusIcon aria-hidden="true" className="size-4" />
                   </span>
-                  {isExpanded && <span className="ml-2 truncate">{provider.label}</span>}
-                  {isExpanded && isEnabled ? (
-                    <span
-                      aria-hidden="true"
-                      className="ml-auto size-2 shrink-0 rounded-full bg-primary"
-                    />
-                  ) : null}
+                  <span
+                    className={`ml-2.5 text-[13px] whitespace-nowrap transition-opacity duration-150 ${
+                      isExpanded ? 'opacity-100' : 'opacity-0'
+                    }`}
+                  >
+                    Custom Provider
+                  </span>
                 </Button>
-              )
-            })}
-          </div>
+              </TooltipTrigger>
+            </CustomProviderDialog>
+            {!isExpanded && !isAddProviderDialogOpen ? (
+              <TooltipContent side="right">Add custom provider</TooltipContent>
+            ) : null}
+          </Tooltip>
         </div>
-      </nav>
-      <div className="relative z-10 h-16 shrink-0">
-        <Separator className="absolute top-4 left-1/2 w-12 -translate-x-1/2 bg-border-subtle" />
-        <CustomProviderDialog
-          onAdded={onCustomProviderAdded}
-          onOpenChange={setAddProviderDialogOpen}
-          open={isAddProviderDialogOpen}
-        >
-          <Button
-            aria-label="Add custom provider"
-            className="absolute top-5 left-3 h-10 justify-start gap-0 overflow-hidden px-2 transition-[width] duration-200 ease-out"
-            style={{ width: isExpanded ? 'calc(100% - 1.5rem)' : '2.5rem' }}
-            title="Add custom provider"
-            variant="ghost"
-          >
-            <span className="flex size-6 shrink-0 items-center justify-center">
-              <PlusIcon aria-hidden="true" />
-            </span>
-            <span
-              className={`ml-2 whitespace-nowrap transition-opacity duration-150 ${
-                isExpanded ? 'opacity-100' : 'opacity-0'
-              }`}
-            >
-              Custom Provider
-            </span>
-          </Button>
-        </CustomProviderDialog>
-      </div>
-    </aside>
+      </aside>
+    </TooltipProvider>
   )
 }
 
-export { ProvidersSidebar, builtInProviderIds }
 export type { ProviderId }
+export { builtInProviderIds, ProvidersSidebar }

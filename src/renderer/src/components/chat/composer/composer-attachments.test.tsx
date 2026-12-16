@@ -21,10 +21,20 @@ beforeEach(() => {
 
 function AttachmentHarness({ initial = [] }: { initial?: ChatDocumentPart[] }): React.JSX.Element {
   const [documents, setDocuments] = React.useState(initial)
+  const [error, setError] = React.useState<string | null>(null)
   return (
     <>
       <ComposerAttachmentList documents={documents} onDocumentsChange={setDocuments} />
-      <ComposerAttachments documents={documents} onDocumentsChange={setDocuments} />
+      {error ? (
+        <p className="text-xs text-destructive" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <ComposerAttachments
+        documents={documents}
+        onDocumentsChange={setDocuments}
+        onErrorChange={setError}
+      />
     </>
   )
 }
@@ -43,8 +53,21 @@ describe('ComposerAttachments', () => {
     await attachFiles(user)
 
     expect(await screen.findByText('index.ts')).toBeVisible()
-    expect(screen.getByText('6 bytes')).toBeVisible()
+    expect(screen.getByText('6 B')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Remove index.ts' })).toBeVisible()
+  })
+
+  it('user attaches a larger file when drafting, then its size formats in kilobytes', async () => {
+    const user = userEvent.setup()
+    pickCodeDocuments.mockResolvedValue([
+      { type: 'document', name: 'bundle.ts', text: 'a'.repeat(1_536) }
+    ])
+    render(<AttachmentHarness />)
+
+    await attachFiles(user)
+
+    expect(await screen.findByText('bundle.ts')).toBeVisible()
+    expect(screen.getByText('1.5 KB')).toBeVisible()
   })
 
   it('user removes just one duplicate when names are identical, then the other stays listed', async () => {
@@ -61,8 +84,8 @@ describe('ComposerAttachments', () => {
     await user.click(screen.getAllByRole('button', { name: 'Remove index.ts' })[0])
 
     expect(screen.getAllByText('index.ts')).toHaveLength(1)
-    expect(screen.getByText('9 bytes')).toBeVisible()
-    expect(screen.queryByText('1 byte')).toBeNull()
+    expect(screen.getByText('9 B')).toBeVisible()
+    expect(screen.queryByText('1 B')).toBeNull()
   })
 
   it('user keeps attachments when the picker is cancelled, then no error alert appears', async () => {
