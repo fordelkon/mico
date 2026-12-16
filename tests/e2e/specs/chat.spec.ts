@@ -148,7 +148,7 @@ test('user reads fenced code when a reply streams, then blocks fill the message 
       const block = element.querySelector('[data-slot="code-block"]')
       if (!message || !bubble || !markdown || !block)
         throw new Error('The answer code block is missing.')
-      const availableWidth = Math.min(message.getBoundingClientRect().width, 42 * 16)
+      const availableWidth = message.getBoundingClientRect().width
       const bubbleStyle = getComputedStyle(bubble)
       // Compare fractional CSS geometry on both sides; clientWidth rounds to
       // integer pixels on displays with non-integer scaling.
