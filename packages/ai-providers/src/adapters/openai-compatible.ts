@@ -5,19 +5,26 @@ import type {
   ChatProviderConfiguration,
   ChatProviderDependencies,
   ChatProviderMessage,
+  ChatProviderReasoningPart,
   ChatProviderTool,
   ProviderFinishReason,
-  ProviderStreamPart
+  ProviderStreamPart,
+  ProviderUsage
 } from '../contracts'
 import { providerFinish } from '../contracts'
-import { ProviderError, assertProviderResponse, providerApiError } from '../provider-error'
-import { createRequestNegotiator } from '../request-negotiator'
+import { assertProviderResponse, ProviderError, providerApiError } from '../provider-error'
+import { createRequestNegotiator, type OptionalRequestFeature } from '../request-negotiator'
 import { parseEvent } from '../streaming/event-parse'
-import { parseSse } from '../streaming/sse'
 import { createStreamSequencer } from '../streaming/sequencer'
+import { parseSse } from '../streaming/sse'
 import { createTaggedThinkingExtractor } from '../streaming/tagged-thinking'
 import { createToolCallAssembler } from '../streaming/tool-calls'
 import { getOptimisticThinkingCapabilities } from '../thinking-preferences'
+import {
+  clampPromptCacheKey,
+  normalizeOpenAIToolCallId,
+  transformMessages
+} from '../transform-messages'
 
 type OpenAICompatibleConfiguration = Extract<
   ChatProviderConfiguration,
@@ -28,6 +35,10 @@ type OpenAICompatibleRequest = {
   messages: ReturnType<typeof toMessages>
   stream: true
   stream_options?: { include_usage: true }
+  max_tokens?: number
+  temperature?: number
+  prompt_cache_key?: string
+  reasoning_effort?: string
   tools?: Array<{
     type: 'function'
     function: {
@@ -37,6 +48,13 @@ type OpenAICompatibleRequest = {
     }
   }>
 }
+const optionalCount = z
+  .number()
+  .nonnegative()
+  .nullable()
+  .optional()
+  .transform((value) => value ?? undefined)
+
 // Compatible servers disagree on documented shapes: reasoning fields arrive as
 // null, single tool calls omit the index, multimodal servers stream content as
 // parts, and gateways send in-stream errors as a plain string. Accept those
@@ -83,12 +101,11 @@ const EventSchema = z.object({
     .optional(),
   usage: z
     .object({
-      completion_tokens: z
-        .number()
-        .nonnegative()
-        .nullable()
-        .optional()
-        .transform((value) => value ?? undefined)
+      prompt_tokens: optionalCount,
+      completion_tokens: optionalCount,
+      total_tokens: optionalCount,
+      prompt_tokens_details: z.object({ cached_tokens: optionalCount }).nullable().optional(),
+      completion_tokens_details: z.object({ reasoning_tokens: optionalCount }).nullable().optional()
     })
     .nullable()
     .optional(),
@@ -104,20 +121,22 @@ const EventSchema = z.object({
     .optional()
 })
 
+type OpenAICompatibleAssistantMessage = {
+  role: 'assistant'
+  content: string | null
+  reasoning_content?: string
+  tool_calls?: Array<{
+    id: string
+    type: 'function'
+    function: { name: string; arguments: string }
+  }>
+}
 type OpenAICompatibleMessage =
   | { role: 'system' | 'user'; content: string }
-  | {
-      role: 'assistant'
-      content: string | null
-      tool_calls?: Array<{
-        id: string
-        type: 'function'
-        function: { name: string; arguments: string }
-      }>
-    }
+  | OpenAICompatibleAssistantMessage
   | { role: 'tool'; tool_call_id: string; content: string }
 
-function toMessages(messages: ChatProviderMessage[]): OpenAICompatibleMessage[] {
+function toMessages(messages: readonly ChatProviderMessage[]): OpenAICompatibleMessage[] {
   const result: OpenAICompatibleMessage[] = []
   for (const message of messages) {
     if (message.role === 'tool') {
@@ -126,38 +145,76 @@ function toMessages(messages: ChatProviderMessage[]): OpenAICompatibleMessage[] 
           result.push({ role: 'tool', tool_call_id: part.toolCallId, content: part.output })
       continue
     }
-    const toolCalls = message.parts.flatMap((part) =>
-      part.type === 'tool-call'
-        ? [
-            {
-              id: part.toolCallId,
-              type: 'function' as const,
-              function: { name: part.toolName, arguments: part.argumentsJson }
-            }
-          ]
-        : []
-    )
     const content = message.parts
       .flatMap((part) => (part.type === 'text' ? [part.text] : []))
       .join('\n')
-    if (message.role === 'assistant' && toolCalls.length) {
-      result.push({
-        role: 'assistant',
-        content: content || null,
-        tool_calls: toolCalls
-      })
+    if (message.role === 'assistant') {
+      const toolCalls = message.parts.flatMap((part) =>
+        part.type === 'tool-call'
+          ? [
+              {
+                id: part.toolCallId,
+                type: 'function' as const,
+                function: { name: part.toolName, arguments: part.argumentsJson }
+              }
+            ]
+          : []
+      )
+      const reasoningParts = message.parts.filter(
+        (part): part is ChatProviderReasoningPart =>
+          part.type === 'reasoning' && part.text.length > 0
+      )
+      const reasoningText = reasoningParts.map((part) => part.text).join('\n')
+      const hasReasoningMetadata = reasoningParts.some(
+        (part) => part.providerMetadata !== undefined
+      )
+      if (toolCalls.length > 0) {
+        const assistantMessage: OpenAICompatibleAssistantMessage = {
+          role: 'assistant',
+          content: content || null,
+          tool_calls: toolCalls
+        }
+        if (reasoningText) assistantMessage.reasoning_content = reasoningText
+        result.push(assistantMessage)
+        continue
+      }
+      if (content || (hasReasoningMetadata && reasoningText)) {
+        const assistantMessage: OpenAICompatibleAssistantMessage = {
+          role: 'assistant',
+          content: content || null
+        }
+        if (hasReasoningMetadata && reasoningText)
+          assistantMessage.reasoning_content = reasoningText
+        result.push(assistantMessage)
+      }
       continue
     }
     if (content) result.push({ role: message.role, content })
   }
   return result
 }
+
 function toTools(tools: readonly ChatProviderTool[]) {
   return tools.map((tool) => ({
     type: 'function' as const,
     function: { name: tool.name, description: tool.description, parameters: tool.inputSchema }
   }))
 }
+
+function toUsage(usage: z.infer<typeof EventSchema>['usage']): ProviderUsage | undefined {
+  if (!usage) return undefined
+  const cachedTokens = usage.prompt_tokens_details?.cached_tokens
+  const reasoningTokens = usage.completion_tokens_details?.reasoning_tokens
+  const result: ProviderUsage = {}
+  if (usage.prompt_tokens !== undefined)
+    result.inputTokens = Math.max(0, usage.prompt_tokens - (cachedTokens ?? 0))
+  if (cachedTokens !== undefined) result.cachedInputTokens = cachedTokens
+  if (usage.completion_tokens !== undefined) result.outputTokens = usage.completion_tokens
+  if (reasoningTokens !== undefined) result.reasoningTokens = reasoningTokens
+  if (usage.total_tokens !== undefined) result.totalTokens = usage.total_tokens
+  return Object.keys(result).length > 0 ? result : undefined
+}
+
 function createOpenAICompatibleProvider(
   configuration: OpenAICompatibleConfiguration,
   dependencies: ChatProviderDependencies,
@@ -170,38 +227,61 @@ function createOpenAICompatibleProvider(
   return {
     getModelCapabilities: async () => getOptimisticThinkingCapabilities(),
     stream: async ({
+      cacheRetention,
       collectPerformanceMetrics,
+      maxTokens,
       messages,
+      sessionId,
+      temperature,
       tools,
       thinkingEffort,
       signal,
       onPerformanceMetrics
     }) => {
+      const transformedMessages = transformMessages(messages, {
+        targetProvider: 'openai-compatible',
+        targetModelId: configuration.modelId,
+        normalizeToolCallId: normalizeOpenAIToolCallId
+      })
       const headers = new Headers({
         'content-type': 'application/json',
         ...configuration.headers
       })
       if (configuration.apiKey && !headers.has('authorization'))
         headers.set('authorization', `Bearer ${configuration.apiKey}`)
-      const request: OpenAICompatibleRequest = {
-        model: configuration.modelId,
-        messages: toMessages(messages),
-        stream: true
-      }
-      if (tools?.length) request.tools = toTools(tools)
-      if (collectPerformanceMetrics) request.stream_options = { include_usage: true }
+      const serializedMessages = toMessages(transformedMessages)
+      const serializedTools = tools?.length ? toTools(tools) : undefined
+      const promptCacheKey =
+        sessionId && cacheRetention !== 'none' ? clampPromptCacheKey(sessionId) : undefined
+      const features: OptionalRequestFeature[] = []
+      if (collectPerformanceMetrics) features.push('streamOptions')
+      if (promptCacheKey) features.push('promptCacheKey')
+
       const response = await negotiate({
         signal,
         thinkingEffort,
-        attempt: (variant) =>
-          dependencies.fetch(chatUrl, {
+        features,
+        attempt: (variant) => {
+          const body: OpenAICompatibleRequest = {
+            model: configuration.modelId,
+            messages: serializedMessages,
+            stream: true
+          }
+          if (serializedTools) body.tools = serializedTools
+          if (collectPerformanceMetrics && !variant.disabledFeatures?.has('streamOptions'))
+            body.stream_options = { include_usage: true }
+          if (maxTokens !== undefined) body.max_tokens = maxTokens
+          if (temperature !== undefined) body.temperature = temperature
+          if (promptCacheKey && !variant.disabledFeatures?.has('promptCacheKey'))
+            body.prompt_cache_key = promptCacheKey
+          if (variant.includeThinking) body.reasoning_effort = thinkingEffort
+          return dependencies.fetch(chatUrl, {
             method: 'POST',
             headers,
-            body: JSON.stringify(
-              variant.includeThinking ? { ...request, reasoning_effort: thinkingEffort } : request
-            ),
+            body: JSON.stringify(body),
             signal
           })
+        }
       })
       await assertProviderResponse(response, signal)
       const stream = response.body!
@@ -222,6 +302,7 @@ function createOpenAICompatibleProvider(
         >()
         let finishReason: ProviderFinishReason = 'stop'
         let completed = false
+        let latestUsage: ProviderUsage | undefined
         for await (const event of parseSse(stream)) {
           if (event.data === '[DONE]') {
             if (toolCalls.size > 0) throw new ProviderError('incomplete_stream')
@@ -231,6 +312,8 @@ function createOpenAICompatibleProvider(
           if (parsed.error) throw providerApiError(parsed.error)
           if (parsed.usage?.completion_tokens !== undefined)
             onPerformanceMetrics?.({ outputTokens: parsed.usage.completion_tokens })
+          const chunkUsage = toUsage(parsed.usage)
+          if (chunkUsage) latestUsage = chunkUsage
           const delta = parsed.choices?.[0]?.delta
           const nativeFinishReason = parsed.choices?.find(
             (choice) => choice.finish_reason !== null && choice.finish_reason !== undefined
@@ -289,6 +372,10 @@ function createOpenAICompatibleProvider(
               yield* assembler.completeJson(call.id, call.name, call.argumentsJson)
             }
             toolCalls.clear()
+          } else if (parsed.choices?.some((choice) => choice.finish_reason === 'length')) {
+            // Native output limits permit continuation, but partial tool arguments
+            // have no executable completion boundary and must remain deltas.
+            toolCalls.clear()
           }
         }
         if (toolCalls.size > 0) throw new ProviderError('incomplete_stream')
@@ -298,7 +385,9 @@ function createOpenAICompatibleProvider(
           else yield* seq.emitText(part.delta)
         }
         yield* seq.finish()
-        yield providerFinish({ reason: finishReason })
+        const finish = providerFinish({ reason: finishReason })
+        if (latestUsage) finish.usage = latestUsage
+        yield finish
       })()
     }
   }

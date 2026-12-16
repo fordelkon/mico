@@ -1,7 +1,9 @@
-import { readFile, writeFile } from 'node:fs/promises'
 import * as z from 'zod'
 
-import { defineAgentTool, emitToolOutputDelta } from './contract'
+import { defineAgentTool, emitToolOutputDelta, type AgentTool } from './contract'
+import { detectLineEnding, findEditMatches, generateWindowedDiff, splitBom } from './edit-diff'
+import { withFileMutationQueue } from './file-mutation-queue'
+import { defaultEditOperations, type EditOperations } from './operations'
 import { resolveWorkspacePath } from './path-policy'
 
 const EditInputSchema = z.strictObject({
@@ -27,12 +29,24 @@ const EditInputSchema = z.strictObject({
     .optional()
     .describe('Replace every occurrence of old_string. Defaults to false.')
 })
+type EditInput = z.infer<typeof EditInputSchema>
 
-function createEditTool() {
+type EditToolOptions = {
+  operations?: EditOperations
+}
+
+function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput> {
+  const operations = options.operations ?? defaultEditOperations
   return defineAgentTool({
     name: 'Edit',
     description:
       'Edit an existing workspace file by exact string replacement. Read the file first. Supply file_path, old_string and new_string. Use replace_all only when every occurrence should change. This is not a regex or patch tool; use Write to create a file.',
+    promptSnippet:
+      'Make targeted replacements in an existing workspace file while preserving BOM and line endings.',
+    promptGuidelines: [
+      'Read the file before calling Edit and include enough surrounding context for old_string to match uniquely.',
+      'Use replace_all only when every occurrence in the file should change.'
+    ],
     inputSchema: EditInputSchema,
     operation: ({ file_path }) => ({ kind: 'file-write', path: file_path, allowMissing: false }),
     async validateInput({ old_string, new_string }) {
@@ -46,34 +60,73 @@ function createEditTool() {
     async execute({ file_path, old_string, new_string, replace_all = false }, context) {
       context.signal.throwIfAborted()
       const { path: target } = await resolveWorkspacePath(context.cwd, file_path)
-      const original = await readFile(target, 'utf8')
-      const lineEnding = original.includes('\r\n') ? '\r\n' : '\n'
-      const source = original.replaceAll('\r\n', '\n')
-      const before = old_string.replaceAll('\r\n', '\n')
-      const after = new_string.replaceAll('\r\n', '\n')
-      const matches = source.split(before)
-      const count = matches.length - 1
-      if (count === 0)
-        throw new Error(
-          'Edit old_string was not found. Read the file again and copy the exact text to replace.'
-        )
-      if (!replace_all && source.indexOf(before, source.indexOf(before) + 1) >= 0)
-        throw new Error(
-          'Edit old_string must match exactly once. Include more surrounding text, or set replace_all=true to change every occurrence.'
-        )
-      const next = matches.join(after)
-      context.signal.throwIfAborted()
-      emitToolOutputDelta(context, {
-        stream: 'preview',
-        delta: [
-          ...before.split('\n').map((line) => `- ${line}`),
-          ...after.split('\n').map((line) => `+ ${line}`)
-        ].join('\n')
+      return withFileMutationQueue(target, async () => {
+        context.signal.throwIfAborted()
+        const original = await operations.readFile(target)
+        const { bom, content: withoutBom } = splitBom(original)
+        const lineEnding = detectLineEnding(withoutBom)
+        const sourceLf = withoutBom.replaceAll('\r\n', '\n')
+        const beforeLf = old_string.replaceAll('\r\n', '\n')
+        const afterLf = new_string.replaceAll('\r\n', '\n')
+
+        const matchResult = findEditMatches(sourceLf, beforeLf)
+        if (matchResult.spans.length === 0)
+          throw new Error(
+            'Edit old_string was not found. Read the file again and copy the exact text to replace.'
+          )
+
+        if (!replace_all) {
+          const hasOverlap =
+            matchResult.spans.length > 1 ||
+            (matchResult.mode === 'exact'
+              ? sourceLf.indexOf(beforeLf, matchResult.spans[0].start + 1) >= 0
+              : findEditMatches(sourceLf.slice(matchResult.spans[0].start + 1), beforeLf).spans
+                  .length > 0)
+          if (hasOverlap)
+            throw new Error(
+              'Edit old_string must match exactly once. Include more surrounding text, or set replace_all=true to change every occurrence.'
+            )
+        }
+
+        const selectedSpans = replace_all ? matchResult.spans : [matchResult.spans[0]]
+        let nextLf = ''
+        let cursor = 0
+        for (const span of selectedSpans) {
+          nextLf += sourceLf.slice(cursor, span.start) + afterLf
+          cursor = span.end
+        }
+        nextLf += sourceLf.slice(cursor)
+
+        if (nextLf === sourceLf)
+          throw new Error('Edit produced no change. Re-read the file and provide an actual change.')
+
+        const summary = generateWindowedDiff(sourceLf, nextLf)
+        context.signal.throwIfAborted()
+        emitToolOutputDelta(context, {
+          stream: 'preview',
+          delta: [
+            ...beforeLf.split('\n').map((line) => `- ${line}`),
+            ...afterLf.split('\n').map((line) => `+ ${line}`)
+          ].join('\n')
+        })
+        const finalContent =
+          bom + (lineEnding === '\r\n' ? nextLf.replaceAll('\n', '\r\n') : nextLf)
+        await operations.writeFile(target, finalContent)
+        return {
+          output: `Successfully replaced ${selectedSpans.length} occurrence(s) in ${file_path}.`,
+          details: {
+            path: file_path,
+            replacements: selectedSpans.length,
+            matchMode: matchResult.mode,
+            firstChangedLine: summary.firstChangedLine,
+            addedLines: summary.addedLines,
+            removedLines: summary.removedLines,
+            diff: summary.diff
+          }
+        }
       })
-      await writeFile(target, lineEnding === '\r\n' ? next.replaceAll('\n', '\r\n') : next, 'utf8')
-      return { output: `Successfully replaced ${count} occurrence(s) in ${file_path}.` }
     }
   })
 }
 
-export { createEditTool }
+export { createEditTool, type EditToolOptions }

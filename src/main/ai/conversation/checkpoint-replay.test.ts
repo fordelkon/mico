@@ -146,10 +146,9 @@ describe('Checkpoint provider replay', () => {
             ]
           },
           { role: 'user', content: [{ type: 'input_text', text: 'Read the file.' }] },
-          { role: 'assistant', content: [{ type: 'input_text', text: 'Reasoning.' }] },
           { type: 'function_call', call_id: 'read', name: 'Read', arguments: '{"file_path":"a"}' },
           { type: 'function_call_output', call_id: 'read', output: 'contents' },
-          { role: 'assistant', content: [{ type: 'input_text', text: 'Tail.' }] },
+          { role: 'assistant', content: [{ type: 'output_text', text: 'Tail.' }] },
           { role: 'user', content: [{ type: 'input_text', text: 'Read the file.' }] }
         ]
       })

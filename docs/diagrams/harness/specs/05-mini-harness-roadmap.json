@@ -1,0 +1,608 @@
+{
+  "id": "05-mini-harness-roadmap",
+  "diagramType": "roadmap",
+  "title": {
+    "en": "Progressive Mini Harness Evolution Roadmap (Phase A -> B -> C)",
+    "zh": "渐进式 Mini Harness 演进路线图（阶段 A → B → C）"
+  },
+  "subtitle": {
+    "en": "From landed L0–L5 foundation in the Mico workspace through near-term isolation & observability upgrades to autonomous multi-worker eval horizons.",
+    "zh": "从 Mico 源码基座已落地的 L0–L5 架构出发，经由近期沙箱隔离与显式可观测性升级，迈向自治多 Worker 与 A/B 评测前沿。"
+  },
+  "direction": "LR",
+  "canvas": {
+    "width": 1240,
+    "height": 1054,
+    "padding": 36
+  },
+  "legend": [
+    {
+      "role": "harness",
+      "tone": "emerald",
+      "label": {
+        "en": "Phase A · Landed",
+        "zh": "阶段 A · 已落地"
+      }
+    },
+    {
+      "role": "roadmap",
+      "tone": "amber",
+      "label": { "en": "NEXT · Near-Term Evolution", "zh": "近期演进 · 隔离与可观测" }
+    },
+    {
+      "role": "extension",
+      "tone": "violet",
+      "label": { "en": "HORIZON · Autonomous Frontier", "zh": "远期前沿 · 自治与评测" }
+    }
+  ],
+  "groups": [
+    {
+      "id": "grp-phase-a",
+      "label": {
+        "en": "Phase A · Foundation Complete",
+        "zh": "阶段 A · 基座已落地"
+      },
+      "badge": { "en": "LANDED", "zh": "已落地" },
+      "tone": "emerald",
+      "x": 36,
+      "y": 124,
+      "w": 368,
+      "h": 884,
+      "dashed": false
+    },
+    {
+      "id": "grp-phase-b",
+      "label": {
+        "en": "Phase B · Near-Term Evolution",
+        "zh": "阶段 B · 近期演进"
+      },
+      "badge": { "en": "NEXT", "zh": "下一阶段" },
+      "tone": "amber",
+      "x": 436,
+      "y": 124,
+      "w": 368,
+      "h": 884,
+      "dashed": false
+    },
+    {
+      "id": "grp-phase-c",
+      "label": {
+        "en": "Phase C · Autonomous Horizon",
+        "zh": "阶段 C · 前沿探索"
+      },
+      "badge": { "en": "HORIZON", "zh": "前沿地平线" },
+      "tone": "violet",
+      "x": 836,
+      "y": 124,
+      "w": 368,
+      "h": 884,
+      "dashed": true
+    }
+  ],
+  "nodes": [
+    {
+      "id": "n-a-l0-l1",
+      "group": "grp-phase-a",
+      "role": "harness",
+      "tone": "emerald",
+      "badge": { "en": "LANDED · L0 + L1", "zh": "已落地 · L0 + L1" },
+      "title": {
+        "en": "Provider Substrate & Policy-Free Core",
+        "zh": "零 SDK 协议基座与无策略核心"
+      },
+      "subtitle": {
+        "en": "4 adapters, FauxChatProvider, transformMessages & zero-Node AgentController.",
+        "zh": "4 协议适配器、仿真 Provider、消息清洗与零 Node 依赖 AgentController。"
+      },
+      "code": "@mico/ai-providers + @mico/agent-core",
+      "sources": [
+        "packages/ai-providers/src/index.ts",
+        "packages/ai-providers/src/faux-provider.ts",
+        "packages/agent-core/src/agent-controller.ts"
+      ],
+      "symbols": [
+        "createChatProvider",
+        "createFauxChatProvider",
+        "AgentController",
+        "runModelLoop"
+      ],
+      "invariants": {
+        "en": [
+          "98.3% line coverage in @mico/ai-providers; 97.3% in @mico/agent-core.",
+          "Enforced zero Node builtins in @mico/agent-core via ESLint architecture rule."
+        ],
+        "zh": [
+          "@mico/ai-providers 行覆盖率 98.3%，@mico/agent-core 达 97.3%。",
+          "ESLint 架构规则强制保障 @mico/agent-core 零 Node 内置依赖。"
+        ]
+      },
+      "x": 52,
+      "y": 172,
+      "w": 336,
+      "h": 148
+    },
+    {
+      "id": "n-a-l2",
+      "group": "grp-phase-a",
+      "role": "harness",
+      "tone": "emerald",
+      "badge": { "en": "LANDED · L2", "zh": "已落地 · L2" },
+      "title": {
+        "en": "createMinimalHarness (4-Tool)",
+        "zh": "createMinimalHarness（四工具极简）"
+      },
+      "subtitle": {
+        "en": "Read/Write/Edit/Bash minimal profile, <600t prompt, WorkspaceOperations & queues.",
+        "zh": "Read/Write/Edit/Bash 四工具、<600t 提示词、可注入操作表与转向队列。"
+      },
+      "code": "createMinimalHarness / createToolSet",
+      "sources": [
+        "packages/coding-agent/src/harness/minimal-harness.ts",
+        "packages/coding-agent/src/tools/profiles.ts",
+        "packages/coding-agent/src/tools/operations.ts"
+      ],
+      "symbols": [
+        "createMinimalHarness",
+        "createToolSet",
+        "WorkspaceOperations",
+        "buildSystemPrompt"
+      ],
+      "invariants": {
+        "en": [
+          "Minimal prompt preset keeps baseline instruction overhead under 600 tokens.",
+          "Injectable WorkspaceOperations establishes the seam for virtual/sandboxed execution."
+        ],
+        "zh": [
+          "minimal 提示词预设将基础指令开销控制在 600 Token 以内。",
+          "可注入 WorkspaceOperations 为虚拟文件系统与沙箱执行奠定接缝。"
+        ]
+      },
+      "x": 52,
+      "y": 338,
+      "w": 336,
+      "h": 148
+    },
+    {
+      "id": "n-a-l3",
+      "group": "grp-phase-a",
+      "role": "harness",
+      "tone": "emerald",
+      "badge": { "en": "LANDED · L3", "zh": "已落地 · L3" },
+      "title": { "en": "createWorkspaceHarness", "zh": "createWorkspaceHarness（可扩展）" },
+      "subtitle": {
+        "en": "Append-only SessionTree, JsonlSessionStore, fail-closed Extensions & Cut-Point.",
+        "zh": "只追加 SessionTree、JSONL 持久化、失败关闭扩展与安全切点压缩。"
+      },
+      "code": "createWorkspaceHarness / SessionTree",
+      "sources": [
+        "packages/coding-agent/src/harness/workspace-harness.ts",
+        "packages/coding-agent/src/session/session-tree.ts",
+        "packages/coding-agent/src/extensions/runner.ts",
+        "packages/coding-agent/src/context/cut-point.ts"
+      ],
+      "symbols": ["createWorkspaceHarness", "SessionTree", "ExtensionRunner", "findSafeCutPoint"],
+      "invariants": {
+        "en": [
+          "Auto-discovers project guidance and skills while supporting overflow auto-compaction.",
+          "Preserves tool-call/tool-result pairing and file operations across compactions."
+        ],
+        "zh": [
+          "自动发现项目规范与技能，支持溢出自动压缩与多轮文件清单传承。",
+          "严格保护工具调用/结果配对完整性与扩展失败关闭隔离。"
+        ]
+      },
+      "x": 52,
+      "y": 504,
+      "w": 336,
+      "h": 148
+    },
+    {
+      "id": "n-a-l4",
+      "group": "grp-phase-a",
+      "role": "harness",
+      "tone": "emerald",
+      "badge": { "en": "LANDED · L4", "zh": "已落地 · L4" },
+      "title": { "en": "Desktop CodingAgent & Diagnostics", "zh": "桌面 CodingAgent 与诊断对齐" },
+      "subtitle": {
+        "en": "Electron SessionRuntimeService, SQLite runtime_events & structured errorKind.",
+        "zh": "Electron 会话运行时、SQLite 事件日志与结构化 errorKind 诊断统计。"
+      },
+      "code": "CodingAgent / getSessionDiagnostics",
+      "sources": [
+        "packages/coding-agent/src/conversation/coding-agent.ts",
+        "src/main/ai/conversation/runtime.ts",
+        "src/main/ai/conversation/diagnostics.ts"
+      ],
+      "symbols": ["CodingAgent", "SessionRuntimeService", "getSessionDiagnostics"],
+      "invariants": {
+        "en": [
+          "Aligns desktop replay checkpoint semantics with SessionTree compaction parity.",
+          "Lazy SQLite diagnostics tracks denials, failures & token steps without overflow scans."
+        ],
+        "zh": [
+          "桌面端重放检查点语义与 SessionTree 压缩保持一致。",
+          "SQLite 惰性元数据查询统计拒绝次数、失败率与 Token 步数。"
+        ]
+      },
+      "x": 52,
+      "y": 670,
+      "w": 336,
+      "h": 148
+    },
+    {
+      "id": "n-a-l5",
+      "group": "grp-phase-a",
+      "role": "harness",
+      "tone": "emerald",
+      "badge": { "en": "LANDED · L5", "zh": "已落地 · L5" },
+      "title": { "en": "createTestHarness & Coverage", "zh": "createTestHarness 与高覆盖基线" },
+      "subtitle": {
+        "en": "Isolated tmpdir eval harness; 98.3% / 97.3% / 89.8% package line coverage.",
+        "zh": "临时目录确定性测试基座；三大核心包行覆盖率达 98.3% / 97.3% / 89.8%。"
+      },
+      "code": "createTestHarness (zero live network)",
+      "sources": [
+        "packages/coding-agent/src/harness/test-harness.ts",
+        "packages/coding-agent/src/harness/test-harness.test.ts"
+      ],
+      "symbols": ["createTestHarness", "TestHarness", "eventsOfType", "getToolTraces"],
+      "invariants": {
+        "en": [
+          "Verifies L0–L3 behavior deterministically with seeded files and FauxChatProvider.",
+          "Captures full AgentEvent streams, tool traces and aggregated token usage."
+        ],
+        "zh": [
+          "通过预置文件与仿真 Provider 实现 L0–L3 零网络确定性回归验证。",
+          "全量录制 AgentEvent、工具执行轨迹与汇总用量数据。"
+        ]
+      },
+      "x": 52,
+      "y": 836,
+      "w": 336,
+      "h": 148
+    },
+    {
+      "id": "n-b-vfs",
+      "group": "grp-phase-b",
+      "role": "roadmap",
+      "tone": "amber",
+      "badge": { "en": "NEXT · Isolation", "zh": "近期 · 沙箱解耦" },
+      "title": {
+        "en": "Virtual / Sandboxed WorkspaceOps",
+        "zh": "虚拟化与沙箱 WorkspaceOperations"
+      },
+      "subtitle": {
+        "en": "Decouple resolveWorkspacePath host realpath to support in-memory VFS, Seatbelt & containers.",
+        "zh": "将 resolveWorkspacePath 从宿主机 realpath 解耦，支持内存 VFS、macOS Seatbelt 与容器沙箱。"
+      },
+      "code": "Seam: path-policy.ts + operations.ts",
+      "sources": [
+        "packages/coding-agent/src/tools/path-policy.ts",
+        "packages/coding-agent/src/tools/operations.ts",
+        "packages/coding-agent/src/tools/file-mutation-queue.ts"
+      ],
+      "symbols": ["resolveWorkspacePath", "WorkspaceOperations", "withFileMutationQueue"],
+      "invariants": {
+        "en": [
+          "Target: inject canonical path resolution into PathPolicy alongside WorkspaceOperations.",
+          "Preserves TOCTOU revalidation semantics identically inside virtual and OS sandboxes."
+        ],
+        "zh": [
+          "演进目标：将路径规范化纳入可注入策略，使工具层彻底摆脱宿主文件系统绑定。",
+          "在内存 VFS 与系统沙箱中同等保持审批后 TOCTOU 复验不变量。"
+        ]
+      },
+      "x": 452,
+      "y": 172,
+      "w": 336,
+      "h": 186
+    },
+    {
+      "id": "n-b-desktop-tree",
+      "group": "grp-phase-b",
+      "role": "roadmap",
+      "tone": "amber",
+      "badge": { "en": "NEXT · Desktop UX", "zh": "近期 · 桌面交互" },
+      "title": { "en": "Opt-In Mid-Turn Compact & Tree UI", "zh": "桌面步间压缩与会话树分支 UI" },
+      "subtitle": {
+        "en": "Expose L3 mid-turn cut-point compaction & interactive SessionTree branching in desktop chat.",
+        "zh": "在桌面端按需开放 L3 步间安全压缩，并提供可视化 SessionTree 分支切换与回溯体验。"
+      },
+      "code": "Seam: session-tree.ts + runtime.ts",
+      "sources": [
+        "packages/coding-agent/src/session/session-tree.ts",
+        "packages/coding-agent/src/conversation/turn.ts",
+        "src/main/ai/conversation/runtime.ts"
+      ],
+      "symbols": ["SessionTree", "TurnExecutor", "SessionRuntimeService"],
+      "invariants": {
+        "en": [
+          "Target: bridge SessionTree branches and labels across typed IPC contracts.",
+          "Keeps SQLite recovery gates and non-destructive audit history intact."
+        ],
+        "zh": [
+          "演进目标：通过纯契约 IPC 暴露分支导航、书签标签与分支摘要能力。",
+          "延续 SQLite 崩溃恢复门禁与无损历史审计特性。"
+        ]
+      },
+      "x": 452,
+      "y": 382,
+      "w": 336,
+      "h": 186
+    },
+    {
+      "id": "n-b-telemetry",
+      "group": "grp-phase-b",
+      "role": "roadmap",
+      "tone": "amber",
+      "badge": { "en": "NEXT · Observability", "zh": "近期 · 显式观测" },
+      "title": { "en": "Explicit TelemetryContext", "zh": "显式 TelemetryContext（零 ALS）" },
+      "subtitle": {
+        "en": "Zero-AsyncLocalStorage callback spans, cache-hit accounting & content-free latency metrics.",
+        "zh": "零 AsyncLocalStorage 隐式上下文，提供纯回调 Span、缓存命中统计与无正文隐私指标。"
+      },
+      "code": "Seam: agent-core/contracts + diagnostics.ts",
+      "sources": [
+        "packages/agent-core/src/contracts.ts",
+        "packages/ai-providers/src/contracts.ts",
+        "src/main/ai/conversation/diagnostics.ts"
+      ],
+      "symbols": ["AgentEvent", "ProviderPerformanceMetrics", "getSessionDiagnostics"],
+      "invariants": {
+        "en": [
+          "Target: keep @mico/agent-core 100% Node-free by passing TelemetryContext explicitly.",
+          "Metrics stay strictly content-free (timings, token/cache ratios, errorKind counts)."
+        ],
+        "zh": [
+          "演进目标：以显式参数传递观测回调，继续维持 @mico/agent-core 零 Node 内置依赖。",
+          "指标严格脱敏，仅采集耗时、缓存命中率与错误分类计数。"
+        ]
+      },
+      "x": 452,
+      "y": 592,
+      "w": 336,
+      "h": 186
+    },
+    {
+      "id": "n-b-subagent",
+      "group": "grp-phase-b",
+      "role": "roadmap",
+      "tone": "amber",
+      "badge": { "en": "NEXT · Delegation", "zh": "近期 · 通用子代理" },
+      "title": { "en": "Programmable Subagent Runner", "zh": "通用可编程 Subagent Runner" },
+      "subtitle": {
+        "en": "Generalize bounded worker runner with custom prompt, tool profile & model beyond DelegateResearch.",
+        "zh": "超越只读 DelegateResearch，抽象支持自定义提示词、工具子集、模型与预算上限的通用子代理。"
+      },
+      "code": "Seam: delegate-research-tool.ts + minimal-harness.ts",
+      "sources": [
+        "packages/coding-agent/src/tools/delegate-research-tool.ts",
+        "packages/coding-agent/src/harness/minimal-harness.ts"
+      ],
+      "symbols": ["createMinimalHarness", "ToolRegistry", "withActiveTools"],
+      "invariants": {
+        "en": [
+          "Target: compose subagents directly on createMinimalHarness + narrowed ToolRegistry.",
+          "Retains hard step, tool-call, input-token, byte-volume & timeout ceilings."
+        ],
+        "zh": [
+          "演进目标：直接复用 createMinimalHarness 与 withActiveTools 裁剪注册表构建子代理。",
+          "保持硬性步数、调用次数、输入 Token、输出字节与超时上限。"
+        ]
+      },
+      "x": 452,
+      "y": 802,
+      "w": 336,
+      "h": 186
+    },
+    {
+      "id": "n-c-worktree",
+      "group": "grp-phase-c",
+      "role": "extension",
+      "tone": "violet",
+      "badge": { "en": "HORIZON · Multi-Agent", "zh": "前沿 · 隔离写 Worker" },
+      "title": { "en": "Worktree-Isolated Writable Workers", "zh": "Worktree 隔离可写子代理" },
+      "subtitle": {
+        "en": "Per-worker git worktree sandboxes with structured diffs & explicit patch approval gates.",
+        "zh": "为每个写 Worker 分配独立 git worktree 沙箱，经可审阅 Patch 门禁合并回主工作区。"
+      },
+      "code": "Builds on: Virtual WorkspaceOps + authorizeTool",
+      "sources": [
+        "packages/coding-agent/src/tools/operations.ts",
+        "packages/coding-agent/src/tools/permissions.ts",
+        "packages/coding-agent/src/tools/edit-diff.ts"
+      ],
+      "symbols": ["WorkspaceOperations", "authorizeTool", "generateWindowedDiff"],
+      "invariants": {
+        "en": [
+          "Horizon: workers never mutate the user's live working tree without patch approval.",
+          "Uses windowed diffs and deterministic conflict checks prior to landing edits."
+        ],
+        "zh": [
+          "前沿目标：Worker 绝不未经审阅直接改写主工作树，所有变更通过 Patch 审批落地。",
+          "合并前提供窗口化 Diff 预览与确定性冲突检测。"
+        ]
+      },
+      "x": 852,
+      "y": 172,
+      "w": 336,
+      "h": 186
+    },
+    {
+      "id": "n-c-memory",
+      "group": "grp-phase-c",
+      "role": "storage",
+      "tone": "violet",
+      "badge": { "en": "HORIZON · Memory", "zh": "前沿 · 语义记忆" },
+      "title": { "en": "Semantic Memory Consolidation", "zh": "语义记忆整合与基准验证" },
+      "subtitle": {
+        "en": "Cross-session distillation & semantic retrieval strictly benchmarked against lexical baseline.",
+        "zh": "跨会话经验蒸馏与语义检索，严格以现有词法 SearchMemory 为基线验证召回净增益。"
+      },
+      "code": "Builds on: memory/schema.ts + SessionTree",
+      "sources": [
+        "packages/coding-agent/src/memory/schema.ts",
+        "packages/coding-agent/src/tools/memory-tools.ts",
+        "packages/coding-agent/src/session/session-tree.ts"
+      ],
+      "symbols": ["MemorySearchInputSchema", "MemoryRememberInputSchema", "MemoryRecord"],
+      "invariants": {
+        "en": [
+          "Horizon: adopts semantic recall only where A/B evals beat simple lexical search.",
+          "Preserves explicit user approval for persistent memory writes and deletions."
+        ],
+        "zh": [
+          "前沿目标：仅在 A/B 评测明确超越词法检索的场景启用语义召回。",
+          "持续保留持久化记忆写入与遗忘操作的显式用户授权。"
+        ]
+      },
+      "x": 852,
+      "y": 382,
+      "w": 336,
+      "h": 186
+    },
+    {
+      "id": "n-c-evals",
+      "group": "grp-phase-c",
+      "role": "eval",
+      "tone": "violet",
+      "badge": { "en": "HORIZON · Grading", "zh": "前沿 · A/B 评测" },
+      "title": { "en": "Paired A/B Harness Eval Suite", "zh": "配对 A/B Harness 评测套件" },
+      "subtitle": {
+        "en": "Statistical pass-rate lift, prompt-cache hit ratio & token-cost grading on seeded repos.",
+        "zh": "在种子仓库上对不同提示词/工具策略执行统计学通过率提升、缓存命中率与成本评分。"
+      },
+      "code": "Builds on: createTestHarness + TelemetryContext",
+      "sources": [
+        "packages/coding-agent/src/harness/test-harness.ts",
+        "packages/ai-providers/src/faux-provider.ts"
+      ],
+      "symbols": ["createTestHarness", "createFauxChatProvider", "getTotalUsage"],
+      "invariants": {
+        "en": [
+          "Horizon: every harness change proves measurable lift vs baseline before shipping.",
+          "Separates deterministic offline fixture regressions from live-model A/B benchmarks."
+        ],
+        "zh": [
+          "前沿目标：所有 Harness 策略变更均需以对照基线的量化收益作为准入依据。",
+          "清晰区分零网络确定性回归套件与真实模型 A/B 基准评测。"
+        ]
+      },
+      "x": 852,
+      "y": 592,
+      "w": 336,
+      "h": 186
+    },
+    {
+      "id": "n-c-parked",
+      "group": "grp-phase-c",
+      "role": "extension",
+      "tone": "violet",
+      "badge": { "en": "HORIZON · Autonomy", "zh": "前沿 · 长程任务" },
+      "title": { "en": "Durable Parked Tasks & Schedulers", "zh": "持久化挂起任务与可恢复调度" },
+      "subtitle": {
+        "en": "Crash-safe resumable goals parked across app restarts with explicit budget & recovery gates.",
+        "zh": "支持跨应用重启暂停与恢复的长周期目标调度器，内置硬预算与安全恢复门禁。"
+      },
+      "code": "Builds on: runtime.ts + SessionTree + Subagent",
+      "sources": [
+        "src/main/ai/conversation/runtime.ts",
+        "packages/coding-agent/src/tools/task-progress-tool.ts",
+        "packages/coding-agent/src/session/jsonl-session-store.ts"
+      ],
+      "symbols": ["SessionRuntimeService", "RECORD_TASK_PROGRESS", "JsonlSessionStore"],
+      "invariants": {
+        "en": [
+          "Horizon: persists task checkpoints and never auto-resumes across unknown tool outcomes.",
+          "Bounds unattended runs with explicit wall-clock, step and token ceilings."
+        ],
+        "zh": [
+          "前沿目标：持久化目标检查点，遇到未知工具副作用时绝不自动续跑。",
+          "为无人值守运行设置显式时长、步数与 Token 硬上限。"
+        ]
+      },
+      "x": 852,
+      "y": 802,
+      "w": 336,
+      "h": 186
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1-l2-vfs",
+      "from": "n-a-l2",
+      "to": "n-b-vfs",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "solid",
+      "tone": "emerald",
+      "waypoints": [[420, 412], [420, 265]]
+    },
+    {
+      "id": "e2-l3-tree",
+      "from": "n-a-l3",
+      "to": "n-b-desktop-tree",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "solid",
+      "tone": "emerald",
+      "waypoints": [[420, 578], [420, 475]]
+    },
+    {
+      "id": "e3-l4-tel",
+      "from": "n-a-l4",
+      "to": "n-b-telemetry",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "solid",
+      "tone": "emerald",
+      "waypoints": [[420, 744], [420, 685]]
+    },
+    {
+      "id": "e4-l5-sub",
+      "from": "n-a-l5",
+      "to": "n-b-subagent",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "dashed",
+      "tone": "emerald",
+      "waypoints": [[420, 910], [420, 895]]
+    },
+    {
+      "id": "e5-vfs-wt",
+      "from": "n-b-vfs",
+      "to": "n-c-worktree",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "dashed",
+      "tone": "amber"
+    },
+    {
+      "id": "e6-tree-mem",
+      "from": "n-b-desktop-tree",
+      "to": "n-c-memory",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "dashed",
+      "tone": "amber"
+    },
+    {
+      "id": "e7-tel-eval",
+      "from": "n-b-telemetry",
+      "to": "n-c-evals",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "dashed",
+      "tone": "amber"
+    },
+    {
+      "id": "e8-sub-parked",
+      "from": "n-b-subagent",
+      "to": "n-c-parked",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "dashed",
+      "tone": "amber"
+    }
+  ]
+}

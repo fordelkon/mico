@@ -1,12 +1,44 @@
-import type { ChatProvider, ChatProviderStreamInput, ProviderStreamPart } from '@mico/ai-providers'
+import {
+  createFauxChatProvider,
+  fauxError,
+  fauxResponse,
+  fauxText,
+  fauxThinking,
+  fauxToolCall,
+  ProviderError,
+  type ChatProvider,
+  type ChatProviderMessage,
+  type ChatProviderStreamInput,
+  type ProviderStreamPart
+} from '@mico/ai-providers'
+import type { UIMessageChunk } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  addProviderUsage,
+  emptyAggregatedUsage,
   runModelLoop,
+  StepLimitError,
+  type AgentEvent,
   type AgentStep,
   type ExecutionJournal,
   type ModelLoopInput,
-  type ToolExecutionPort
+  type ToolExecution,
+  type ToolExecutionPort,
+  type ToolExecutionTrace
 } from './index'
+
+interface Deferred<T> {
+  promise: Promise<T>
+  resolve: (value: T) => void
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve: (value: T) => void = () => {}
+  const promise = new Promise<T>((complete) => {
+    resolve = complete
+  })
+  return { promise, resolve }
+}
 
 function scriptedInput(
   turns: ProviderStreamPart[][],
@@ -28,6 +60,22 @@ function scriptedInput(
     thinkingEffort: 'none',
     signal: new AbortController().signal,
     emit: () => undefined
+  }
+}
+
+function makeExecution(toolCallId: string, toolName: string, output: string): ToolExecution {
+  return {
+    result: { type: 'tool-result', toolCallId, toolName, output, isError: false },
+    trace: {
+      toolCallId,
+      toolName,
+      input: { target: toolCallId },
+      output,
+      isError: false,
+      startedAt: 10,
+      finishedAt: 20,
+      durationMs: 10
+    }
   }
 }
 
@@ -154,7 +202,7 @@ describe('runModelLoop', () => {
       expect.objectContaining({
         index: 6,
         result: expect.objectContaining({ toolCallId: 'late', isError: true }),
-        trace: expect.objectContaining({ input: { path: 'x' } })
+        trace: expect.objectContaining({ input: { path: 'x' }, errorKind: 'blocked' })
       })
     )
     expect(steps[2].continuationPrompt).toMatch(/different approach/i)
@@ -163,5 +211,705 @@ describe('runModelLoop', () => {
       { role: 'tool', parts: steps[4].toolResults },
       { role: 'user', parts: [{ type: 'text', text: steps[4].continuationPrompt }] }
     ])
+  })
+
+  it('user supplies initial messages when steering and tool steps run, then the caller array stays untouched', async () => {
+    const initialMessages: ChatProviderMessage[] = [
+      { role: 'user', parts: [{ type: 'text', text: 'Start task.' }] }
+    ]
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+        fauxResponse('Done after steer.')
+      ]
+    })
+    let pendingSteering: string[] = ['Also check tests.']
+
+    await runModelLoop({
+      provider,
+      messages: initialMessages,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      emit: () => undefined,
+      registry: {
+        executeBatch: async (calls, _signal, _onDelta, callbacks) => {
+          const execution = makeExecution(calls[0].toolCallId, calls[0].toolName, 'file body')
+          callbacks?.onExecutionSettled?.(execution)
+          return [execution]
+        }
+      },
+      getSteering: () => {
+        if (!pendingSteering.length) return undefined
+        const texts = [...pendingSteering]
+        return {
+          texts,
+          apply: () => {
+            pendingSteering = []
+          }
+        }
+      }
+    })
+
+    expect(initialMessages).toEqual([
+      { role: 'user', parts: [{ type: 'text', text: 'Start task.' }] }
+    ])
+    expect(provider.getState().requests).toHaveLength(2)
+  })
+
+  it('user sets a step limit when the agent exceeds maxSteps, then StepLimitError stops dispatch', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+        fauxResponse([fauxToolCall('Read', { path: 'b.ts' }, 'call-2')]),
+        fauxResponse('Should not run.')
+      ]
+    })
+    const registry: ToolExecutionPort = {
+      executeBatch: async (calls) =>
+        calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'ok'))
+    }
+
+    await expect(
+      runModelLoop({
+        provider,
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Loop tools.' }] }],
+        registry,
+        thinkingEffort: 'none',
+        maxSteps: 2,
+        signal: new AbortController().signal,
+        emit: () => undefined
+      })
+    ).rejects.toThrow(StepLimitError)
+    expect(provider.getState().callCount).toBe(2)
+
+    await expect(
+      runModelLoop({
+        provider: createFauxChatProvider({ responses: [fauxResponse('Never called')] }),
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Invalid limit.' }] }],
+        thinkingEffort: 'none',
+        maxSteps: 0,
+        signal: new AbortController().signal,
+        emit: () => undefined
+      })
+    ).rejects.toThrow(RangeError)
+  })
+
+  it('user receives truncated tool calls when finishReason is length, then tools never execute and model recovers', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Write', { path: 'big.txt', content: 'partial' }, 'trunc-1')], {
+          finishReason: 'length'
+        }),
+        fauxResponse('Retried cleanly.')
+      ]
+    })
+    const executeBatch = vi.fn<ToolExecutionPort['executeBatch']>()
+    const traces: ToolExecutionTrace[] = []
+    const steps: AgentStep[] = []
+    const chunks: UIMessageChunk[] = []
+
+    await runModelLoop({
+      provider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Write file.' }] }],
+      registry: { executeBatch },
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      emit: (chunk) => chunks.push(chunk),
+      onStep: (step) => steps.push(step),
+      onToolResult: (trace) => traces.push(trace)
+    })
+
+    expect(executeBatch).not.toHaveBeenCalled()
+    expect(traces).toHaveLength(1)
+    expect(traces[0]).toMatchObject({
+      toolCallId: 'trunc-1',
+      toolName: 'Write',
+      input: { path: 'big.txt', content: 'partial' },
+      isError: true,
+      errorKind: 'execution'
+    })
+    expect(traces[0].output).toContain('truncated by the model output token limit')
+    expect(steps[0].toolResults).toEqual([
+      {
+        type: 'tool-result',
+        toolCallId: 'trunc-1',
+        toolName: 'Write',
+        output:
+          'This tool call was truncated by the model output token limit and was not executed. Retry with concise arguments.',
+        isError: true
+      }
+    ])
+    expect(chunks).toContainEqual(
+      expect.objectContaining({ type: 'tool-output-error', toolCallId: 'trunc-1' })
+    )
+    expect(provider.getState().callCount).toBe(2)
+  })
+
+  it('user runs parallel tools when the second settles first, then UI streams live while history preserves submission order', async () => {
+    const firstGate = deferred<void>()
+    const secondDone = deferred<void>()
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([
+          fauxToolCall('Read', { path: 'slow.ts' }, 'call-a'),
+          fauxToolCall('Read', { path: 'fast.ts' }, 'call-b')
+        ]),
+        fauxResponse('All done.')
+      ]
+    })
+    const emittedOutputs: string[] = []
+    const eventEndIds: string[] = []
+    const steps: AgentStep[] = []
+
+    const registry: ToolExecutionPort = {
+      executeBatch: async (calls, _signal, _onDelta, callbacks) => {
+        const execA = makeExecution(calls[0].toolCallId, calls[0].toolName, 'slow-result')
+        const execB = makeExecution(calls[1].toolCallId, calls[1].toolName, 'fast-result')
+        const runA = firstGate.promise.then(() => {
+          callbacks?.onExecutionSettled?.(execA)
+          return execA
+        })
+        const runB = Promise.resolve().then(() => {
+          callbacks?.onExecutionSettled?.(execB)
+          secondDone.resolve()
+          return execB
+        })
+        await secondDone.promise
+        expect(emittedOutputs).toEqual(['call-b'])
+        firstGate.resolve()
+        return Promise.all([runA, runB])
+      }
+    }
+
+    await runModelLoop({
+      provider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Read two files.' }] }],
+      registry,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      emit: (chunk) => {
+        if (chunk.type === 'tool-output-available') emittedOutputs.push(chunk.toolCallId)
+      },
+      onEvent: (event) => {
+        if (event.type === 'tool_execution_end') eventEndIds.push(event.execution.result.toolCallId)
+      },
+      onStep: (step) => steps.push(step)
+    })
+
+    expect(emittedOutputs).toEqual(['call-b', 'call-a'])
+    expect(eventEndIds).toEqual(['call-b', 'call-a'])
+    expect(steps[0].toolResults.map((result) => result.toolCallId)).toEqual(['call-a', 'call-b'])
+    const replayedToolMsg = provider.getState().requests[1].messages.find((m) => m.role === 'tool')
+    expect(
+      replayedToolMsg?.role === 'tool' ? replayedToolMsg.parts.map((p) => p.toolCallId) : []
+    ).toEqual(['call-a', 'call-b'])
+  })
+
+  it('user uses a custom tool port when onExecutionSettled is omitted, then results emit and journal once at batch end', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([
+          fauxToolCall('Read', { path: 'one.ts' }, 'call-1'),
+          fauxToolCall('Read', { path: 'two.ts' }, 'call-2')
+        ]),
+        fauxResponse('Finished.')
+      ]
+    })
+    const emittedOutputs: string[] = []
+    const endedEventIds: string[] = []
+    const settledTraces: ToolExecutionTrace[] = []
+    const settledJournal = vi.fn<ExecutionJournal['recordToolExecutionSettled']>()
+
+    const registry: ToolExecutionPort = {
+      executeBatch: async (calls) =>
+        calls.map((call) => makeExecution(call.toolCallId, call.toolName, `out:${call.toolCallId}`))
+    }
+
+    await runModelLoop({
+      provider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Run tools.' }] }],
+      registry,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      emit: (chunk) => {
+        if (chunk.type === 'tool-output-available') emittedOutputs.push(chunk.toolCallId)
+      },
+      onToolResult: (trace) => settledTraces.push(trace),
+      journal: {
+        recordModelStep: () => {},
+        recordToolExecutionStarted: () => {},
+        recordToolExecutionSettled: settledJournal
+      },
+      onEvent: (event) => {
+        if (event.type === 'tool_execution_end') {
+          endedEventIds.push(event.execution.result.toolCallId)
+        }
+      }
+    })
+
+    expect(emittedOutputs).toEqual(['call-1', 'call-2'])
+    expect(endedEventIds).toEqual(['call-1', 'call-2'])
+    expect(settledTraces.map((trace) => trace.toolCallId)).toEqual(['call-1', 'call-2'])
+    expect(settledJournal).toHaveBeenCalledTimes(2)
+    expect(settledJournal).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        index: 1,
+        result: expect.objectContaining({ toolCallId: 'call-1', output: 'out:call-1' })
+      })
+    )
+    expect(settledJournal).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        index: 1,
+        result: expect.objectContaining({ toolCallId: 'call-2', output: 'out:call-2' })
+      })
+    )
+  })
+
+  it('user receives empty signed or redacted reasoning when streaming, then the part is preserved for replay', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([
+          fauxThinking('', { redacted: true, signature: 'sig-abc' }),
+          fauxToolCall('Read', { path: 'notes.md' }, 'call-1')
+        ]),
+        fauxResponse('Replayed with reasoning.')
+      ]
+    })
+    const steps: AgentStep[] = []
+    const registry: ToolExecutionPort = {
+      executeBatch: async (calls) =>
+        calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'ok'))
+    }
+
+    await runModelLoop({
+      provider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Think quietly.' }] }],
+      registry,
+      thinkingEffort: 'high',
+      signal: new AbortController().signal,
+      emit: () => undefined,
+      onStep: (step) => steps.push(step)
+    })
+
+    expect(steps[0].assistant.parts[0]).toEqual({
+      type: 'reasoning',
+      text: '',
+      providerMetadata: { faux: { signature: 'sig-abc', redacted: true } }
+    })
+    const replayedAssistant = provider
+      .getState()
+      .requests[1].messages.find((message) => message.role === 'assistant')
+    expect(replayedAssistant?.parts[0]).toEqual({
+      type: 'reasoning',
+      text: '',
+      providerMetadata: { faux: { signature: 'sig-abc', redacted: true } }
+    })
+  })
+
+  it('user observes the full AgentEvent lifecycle when retries, tools, and steering occur, then usage aggregates accurately', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxError(new ProviderError('transport')),
+        fauxResponse([fauxThinking('Plan'), fauxToolCall('Read', { path: 'a.ts' }, 'call-1')], {
+          usage: {
+            inputTokens: 100,
+            cachedInputTokens: 20,
+            cacheWriteTokens: 10,
+            outputTokens: 30,
+            reasoningTokens: 5,
+            totalTokens: 130
+          }
+        }),
+        fauxResponse([fauxText('Final answer.')], {
+          usage: {
+            inputTokens: 150,
+            cachedInputTokens: 40,
+            outputTokens: 25,
+            totalTokens: 175
+          }
+        })
+      ]
+    })
+    const events: AgentEvent[] = []
+    let steerQueued = true
+
+    const registry: ToolExecutionPort = {
+      executeBatch: async (calls, _signal, onOutputDelta, callbacks) => {
+        callbacks?.onExecutionStarted?.(calls[0], 100)
+        onOutputDelta?.({
+          toolCallId: calls[0].toolCallId,
+          toolName: calls[0].toolName,
+          stream: 'stdout',
+          delta: 'chunk-1'
+        })
+        const execution = makeExecution(calls[0].toolCallId, calls[0].toolName, 'chunk-1')
+        callbacks?.onExecutionSettled?.(execution)
+        return [execution]
+      }
+    }
+
+    await runModelLoop({
+      provider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect.' }] }],
+      registry,
+      thinkingEffort: 'medium',
+      retryDelayMs: 0,
+      signal: new AbortController().signal,
+      emit: () => undefined,
+      prepareStep: (history, toolsAllowed) => ({
+        messages: [...history],
+        tools: toolsAllowed
+          ? [{ name: 'Read', description: 'Read file', inputSchema: { type: 'object' } }]
+          : undefined,
+        cacheRetention: 'short',
+        sessionId: 'sess-1',
+        maxTokens: 2048,
+        temperature: 0.2
+      }),
+      getSteering: () => {
+        if (!steerQueued) return undefined
+        return {
+          texts: ['Focus on summary.'],
+          apply: () => {
+            steerQueued = false
+          }
+        }
+      },
+      onEvent: (event) => events.push(event)
+    })
+
+    expect(events.map((event) => event.type)).toEqual([
+      'agent_start',
+      'step_start',
+      'retry',
+      'thinking_delta',
+      'tool_call',
+      'tool_execution_start',
+      'tool_execution_update',
+      'tool_execution_end',
+      'step_end',
+      'steering_applied',
+      'step_start',
+      'text_delta',
+      'step_end',
+      'agent_end'
+    ])
+    const agentEnd = events.find((event) => event.type === 'agent_end')
+    expect(agentEnd).toMatchObject({
+      type: 'agent_end',
+      steps: 2,
+      usage: {
+        inputTokens: 250,
+        cachedInputTokens: 60,
+        cacheWriteTokens: 10,
+        outputTokens: 55,
+        reasoningTokens: 5,
+        totalTokens: 305,
+        stepsWithUsage: 2
+      }
+    })
+    const sentRequest = provider.getState().requests[0]
+    expect(sentRequest).toMatchObject({
+      cacheRetention: 'short',
+      sessionId: 'sess-1',
+      maxTokens: 2048,
+      temperature: 0.2
+    })
+  })
+
+  it('user replaces history with prepareNextStep when continuing, then subsequent steps see the compacted messages', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+        fauxResponse('Done after compaction.')
+      ]
+    })
+    const seenSteps: number[] = []
+    const registry: ToolExecutionPort = {
+      executeBatch: async (calls) =>
+        calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'verbose output'))
+    }
+
+    await runModelLoop({
+      provider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Long conversation.' }] }],
+      registry,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      emit: () => undefined,
+      prepareNextStep: async ({ step, lastStep }) => {
+        seenSteps.push(step)
+        expect(lastStep.index).toBe(1)
+        return [{ role: 'user', parts: [{ type: 'text', text: 'Compacted checkpoint.' }] }]
+      }
+    })
+
+    expect(seenSteps).toEqual([2])
+    expect(provider.getState().requests[1].messages).toEqual([
+      { role: 'user', parts: [{ type: 'text', text: 'Compacted checkpoint.' }] }
+    ])
+  })
+
+  it('user controls loop termination with onAfterStep when continuing or stopping, then the loop honors the decision', async () => {
+    const continueProvider = createFauxChatProvider({
+      responses: [fauxResponse('Draft 1.'), fauxResponse('Draft 2.')]
+    })
+    const continueEvents: AgentEvent[] = []
+    await runModelLoop({
+      provider: continueProvider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Refine.' }] }],
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      emit: () => undefined,
+      onEvent: (event) => continueEvents.push(event),
+      onAfterStep: (step) => (step.index === 1 ? { action: 'continue' } : undefined)
+    })
+    expect(continueProvider.getState().callCount).toBe(2)
+    expect(continueEvents.at(-1)).toMatchObject({ type: 'agent_end', steps: 2 })
+
+    const stopProvider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+        fauxResponse('Never reached.')
+      ]
+    })
+    const stopEvents: AgentEvent[] = []
+    await runModelLoop({
+      provider: stopProvider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'One step only.' }] }],
+      registry: {
+        executeBatch: async (calls) =>
+          calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'ok'))
+      },
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      emit: () => undefined,
+      onEvent: (event) => stopEvents.push(event),
+      onAfterStep: () => ({ action: 'stop' })
+    })
+    expect(stopProvider.getState().callCount).toBe(1)
+    expect(stopEvents.at(-1)).toMatchObject({ type: 'agent_end', steps: 1 })
+  })
+
+  it('user queues steering before prepareNextStep when prepareStep rejects, then hook sees steering without applying it', async () => {
+    const budgetError = new Error('Step budget exceeded.')
+    const seenHistories: Array<readonly ChatProviderMessage[]> = []
+    const seenToolsAllowed: boolean[] = []
+    let applyCount = 0
+    let pendingSteering = ['Focus on edge cases.']
+
+    const failingProvider = createFauxChatProvider({
+      responses: [fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')])]
+    })
+    await expect(
+      runModelLoop({
+        provider: failingProvider,
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Start.' }] }],
+        registry: {
+          executeBatch: async (calls) =>
+            calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'ok'))
+        },
+        thinkingEffort: 'none',
+        signal: new AbortController().signal,
+        emit: () => undefined,
+        getSteering: () =>
+          pendingSteering.length > 0
+            ? {
+                texts: [...pendingSteering],
+                apply: () => {
+                  applyCount += 1
+                  pendingSteering = []
+                }
+              }
+            : undefined,
+        prepareNextStep: ({ history, toolsAllowed }) => {
+          seenHistories.push(history)
+          seenToolsAllowed.push(toolsAllowed)
+          return [...history]
+        },
+        prepareStep: (history) => {
+          if (history.length > 1) throw budgetError
+          return { messages: [...history] }
+        }
+      })
+    ).rejects.toBe(budgetError)
+
+    expect(applyCount).toBe(0)
+    expect(pendingSteering).toEqual(['Focus on edge cases.'])
+    expect(seenToolsAllowed).toEqual([true])
+    expect(seenHistories[0]?.at(-1)).toEqual({
+      role: 'user',
+      parts: [{ type: 'text', text: 'Focus on edge cases.' }]
+    })
+
+    const succeedingProvider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-2')]),
+        fauxResponse('Done.')
+      ]
+    })
+    await runModelLoop({
+      provider: succeedingProvider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Start.' }] }],
+      registry: {
+        executeBatch: async (calls) =>
+          calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'ok'))
+      },
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      emit: () => undefined,
+      getSteering: () =>
+        pendingSteering.length > 0
+          ? {
+              texts: [...pendingSteering],
+              apply: () => {
+                applyCount += 1
+                pendingSteering = []
+              }
+            }
+          : undefined,
+      prepareNextStep: ({ history }) => [...history]
+    })
+
+    expect(applyCount).toBe(1)
+    expect(pendingSteering).toEqual([])
+    const steeringMessages = succeedingProvider
+      .getState()
+      .requests[1].messages.filter(
+        (message) =>
+          message.role === 'user' &&
+          message.parts[0]?.type === 'text' &&
+          message.parts[0].text === 'Focus on edge cases.'
+      )
+    expect(steeringMessages).toHaveLength(1)
+  })
+
+  it('user triggers repeated tool failures when prepareNextStep runs before summary, then toolsAllowed is false', async () => {
+    const failedTurns: ProviderStreamPart[][] = Array.from({ length: 5 }, (_, index) => [
+      {
+        type: 'tool-input-error',
+        toolName: 'Read',
+        toolCallId: `bad-${index}`,
+        input: '{',
+        errorText: 'Invalid JSON.'
+      }
+    ])
+    const input = scriptedInput([
+      ...failedTurns,
+      [{ type: 'text-delta', id: 'summary', delta: 'Summary after disabling tools.' }]
+    ])
+    const observed: Array<{ step: number; toolsAllowed: boolean }> = []
+
+    await runModelLoop({
+      ...input,
+      prepareNextStep: ({ step, toolsAllowed }) => {
+        observed.push({ step, toolsAllowed })
+      }
+    })
+
+    expect(observed).toEqual([
+      { step: 2, toolsAllowed: true },
+      { step: 3, toolsAllowed: true },
+      { step: 4, toolsAllowed: true },
+      { step: 5, toolsAllowed: true },
+      { step: 6, toolsAllowed: false }
+    ])
+  })
+
+  it('user receives duplicate toolCallIds in one turn when the provider misbehaves, then each result pairs once', async () => {
+    const requests: ChatProviderStreamInput[] = []
+    const input = scriptedInput(
+      [
+        [
+          {
+            type: 'tool-input-available',
+            toolCallId: 'dup-1',
+            toolName: 'Read',
+            input: { path: 'a.ts' }
+          },
+          {
+            type: 'tool-input-available',
+            toolCallId: 'dup-1',
+            toolName: 'Read',
+            input: { path: 'b.ts' }
+          }
+        ],
+        [{ type: 'text-delta', id: 'done', delta: 'Done.' }]
+      ],
+      requests
+    )
+    const steps: AgentStep[] = []
+    const traces: ToolExecutionTrace[] = []
+    const settledJournal = vi.fn<ExecutionJournal['recordToolExecutionSettled']>()
+
+    await runModelLoop({
+      ...input,
+      registry: {
+        executeBatch: async (calls) =>
+          calls.map((call, index) => makeExecution(call.toolCallId, call.toolName, `out-${index}`))
+      },
+      onStep: (step) => steps.push(step),
+      onToolResult: (trace) => traces.push(trace),
+      journal: {
+        recordModelStep: () => {},
+        recordToolExecutionStarted: () => {},
+        recordToolExecutionSettled: settledJournal
+      }
+    })
+
+    expect(steps[0]?.toolResults).toEqual([
+      {
+        type: 'tool-result',
+        toolCallId: 'dup-1',
+        toolName: 'Read',
+        output: 'out-0',
+        isError: false
+      },
+      {
+        type: 'tool-result',
+        toolCallId: 'dup-1',
+        toolName: 'Read',
+        output: 'out-1',
+        isError: false
+      }
+    ])
+    expect(traces.map((trace) => trace.output)).toEqual(['out-0', 'out-1'])
+    expect(settledJournal).toHaveBeenCalledTimes(2)
+    const replayedTool = requests[1]?.messages.find((message) => message.role === 'tool')
+    expect(replayedTool?.role === 'tool' ? replayedTool.parts : []).toHaveLength(2)
+  })
+})
+
+describe('AggregatedUsage helpers', () => {
+  it('user aggregates provider usage when invalid counters appear, then undefined, negative, and non-finite values are ignored', () => {
+    const start = emptyAggregatedUsage()
+    const afterUndefined = addProviderUsage(start, undefined)
+    const afterAllInvalid = addProviderUsage(afterUndefined, {
+      inputTokens: -5,
+      outputTokens: Number.NaN,
+      totalTokens: Number.POSITIVE_INFINITY
+    })
+    const afterValid = addProviderUsage(afterAllInvalid, {
+      inputTokens: 10,
+      cachedInputTokens: -2,
+      cacheWriteTokens: 4,
+      outputTokens: 6,
+      reasoningTokens: Number.NaN,
+      totalTokens: 16
+    })
+
+    expect(afterUndefined).toEqual(start)
+    expect(afterAllInvalid.stepsWithUsage).toBe(0)
+    expect(afterValid).toEqual({
+      inputTokens: 10,
+      cachedInputTokens: 0,
+      cacheWriteTokens: 4,
+      outputTokens: 6,
+      reasoningTokens: 0,
+      totalTokens: 16,
+      stepsWithUsage: 1
+    })
   })
 })

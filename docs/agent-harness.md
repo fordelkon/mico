@@ -1,6 +1,6 @@
 # How Mico runs a coding session
 
-[简体中文](agent-harness.zh-CN.md) · [Evaluation and sources](harness-evaluation.md) · [Host integration](../packages/coding-agent/README.md)
+[简体中文](agent-harness.zh-CN.md) · [Architecture](harness-architecture.md) · [Interactive explorer](diagrams/harness-explorer.html) · [Evaluation and sources](harness-evaluation.md) · [Host integration](../packages/coding-agent/README.md)
 
 You ask Mico to diagnose a CI failure and leave the files alone. While it reads the logs, you learn that Linux is fixed. Choose **Steer** to narrow the current investigation to Windows. Choose **Queue** to ask for a regression test in a separate turn. If a write is already waiting for approval, **Deny** it separately.
 
@@ -12,28 +12,14 @@ Jump to [steering and queuing](#2-change-direction-during-a-reply) · [tools and
 
 A session contains user turns. Retrying a turn starts a new execution attempt. Each attempt can make several model requests, with tool work between them.
 
-```mermaid
-flowchart TD
-  A[Send or dispatch queue head] --> B[Preview history and capture sources]
-  B --> C{Input fits?}
-  C -->|Over budget| D[Try one safe compaction and remeasure]
-  D -->|Still too large| E[Reject before accepting the turn]
-  D -->|Fits| F[Accept turn and pin profile and checkpoint]
-  C -->|Fits| F
-  F --> G[Prepare and measure a model step]
-  G -->|Fits| H[Apply pending corrections and stream]
-  H --> I{Tool calls?}
-  I -->|Yes| J[Record intent, authorize, execute and settle]
-  J --> G
-  I -->|No, correction waiting| G
-  I -->|No more work| K[Save reply and finish]
-  G -->|Still too large| L[Stop before dispatch and pause queue]
-```
+![Turn Lifecycle, Fail-Closed Security Gates & Tool Batching](diagrams/harness/02-execution-workflow.svg)
+
+*End-to-end turn execution across admission (Stage 1), fail-closed extension & authorization gates (Stage 2, detailed in [Section 5](#5-authorization-and-external-tools)), sandboxed execution & journaling (Stage 3), and steering/follow-up closure (Stage 4). Open the [Interactive explorer](diagrams/harness-explorer.html) to inspect node sources and invariants.*
 
 1. The [composer](../src/renderer/src/components/chat/composer/draft/composer-drafts.ts) expands long pastes. The [transport](../src/renderer/src/services/ai-transport/electron-chat-transport.ts) subscribes before starting work and filters events by request ID. The host reconstructs history from storage. The renderer sends the current message and selections.
 2. [CodingAgent](../packages/coding-agent/src/conversation/coding-agent.ts) coordinates active requests and summaries. [TurnExecutor](../packages/coding-agent/src/conversation/turn.ts) resolves model capabilities and thinking effort, captures the workspace and checks the pending request. One session can have one active reply. Other sessions can continue independently.
 3. The [desktop runtime](../src/main/ai/conversation/runtime.ts) accepts a new turn in SQLite and pins its execution profile and checkpoint. A change to the user's default model during setup takes precedence for future turns. A retry uses the original profile and pin. A changed model or endpoint configuration can block recovery.
-4. The [model loop](../packages/agent-core/src/model-loop.ts) streams through a [provider adapter](../packages/ai-providers/README.md), collects complete tool calls and requests the next step after settlement. A separate [title request](../packages/coding-agent/src/conversation/title-generator.ts) can name a new conversation. A failed title request leaves the reply alone.
+4. The [model loop](../packages/agent-core/src/model-loop.ts) streams through a [provider adapter](../packages/ai-providers/README.md) that normalizes cross-provider history (`transformMessages`), attaches prompt-caching hints (`cacheRetention` / `sessionId`), collects complete tool calls, and requests the next step after settlement. A separate [title request](../packages/coding-agent/src/conversation/title-generator.ts) can name a new conversation. A failed title request leaves the reply alone.
 
 ## 2. Change direction during a reply
 
@@ -74,7 +60,7 @@ The [turn context builder](../packages/coding-agent/src/conversation/turn-contex
 | The next path depends on an earlier result | `RunToolProgram` chains 1–8 read operations. It keeps intermediate selections local and returns the final selection within 16 KiB. |
 | The questions can be answered independently | `DelegateResearch` runs read-only workers. For example, ask one worker to locate CI configuration and another to trace the path assertion. Give each the relevant constraints. |
 | You need the previous observation after the file changed | `ReadToolResult` retrieves a page from the current attempt's index. Use `Read` for the file as it exists now. |
-| The user authorized a fix | `Edit` replaces exact text. `Write` creates or replaces a whole file. `Bash` runs a command under the host's approval policy. Check the actual change and test result. |
+| The user authorized a fix | `Edit` matches exact text first with a conservative fuzzy fallback, preserves UTF-8 BOM and line endings, and emits a windowed unified diff in structured `details`; same-path mutations serialize via `withFileMutationQueue`. `Write` creates or replaces a whole file. `Bash` runs a command under the host's approval policy. Check the actual change and test result. |
 
 ### A dependent read
 
@@ -106,10 +92,10 @@ Each worker gets the assignment and project guidance with the selected provider.
 
 ## 5. Authorization and external tools
 
-Mico records the model's intent before dispatch. The [registry](../packages/coding-agent/src/tools/registry.ts) validates arguments, derives the operation, runs hooks and obtains any required approval. It records execution start before running a tool and records a known result before displaying it. Parallel calls can finish in any order. The next request pairs results with calls in submission order.
+Mico records the model's intent before dispatch. As shown in Stage 2–3 of the [execution workflow diagram](#1-from-a-message-to-a-model-step) (and the [Interactive explorer](diagrams/harness-explorer.html)), the [registry](../packages/coding-agent/src/tools/registry.ts) enforces a fail-closed ordering: validate arguments, run `beforeToolCall` hooks (blocking on throw or timeout), re-evaluate `isConcurrencySafe` after any input modification, resolve canonical paths, obtain approval, and revalidate targets before running. It records execution start before running a tool and settles each tool in real time before displaying it. Parallel calls can finish in any order. The next request pairs results with calls in submission order.
 
 * **Local files.** The [path policy](../packages/coding-agent/src/tools/path-policy.ts) checks requested and resolved paths and rechecks targets after approval. `acceptEdits` can approve ordinary workspace file changes automatically. Project instruction files, registered project skill directories and other protected paths still require review. A hook can deny an operation or require approval.
-* **Commands.** `Bash` requires approval in both modes. It runs on the host without an OS sandbox. Scheduling a simple command alongside another read gives it no extra authority. The tool keeps the head and tail of oversized output within a 256 KiB capture budget. A command can have partial effects even on failure.
+* **Commands.** `Bash` requires approval in both modes. It runs on the host without an OS sandbox. On Unix, commands run in detached process groups so cancellation or timeout terminates the entire process group rather than leaving orphaned children. Scheduling a simple command alongside another read gives it no extra authority. The tool keeps the head and tail of oversized output within a 256 KiB capture budget. A command can have partial effects even on failure.
 * **MCP.** A project turn uses a local snapshot of enabled tools. `SearchMcpTools` prioritizes exact names and returns complete schemas within 32 KiB per page. `CallMcpTool` requires the server ID, exact tool name, an arguments object up to 16 KiB and a separate approval. The host rechecks the server and definition. The result envelope is bounded to 32 KiB. Treat server text as untrusted. See [MCP setup](mcp.md).
 * **Denials.** During an attempt the [permission layer](../packages/coding-agent/src/tools/permissions.ts) suppresses another prompt for the same denied tool and input, including nested reads. Steering, saved memory and summaries cannot approve an operation.
 
@@ -142,8 +128,12 @@ The [in-memory index](../packages/coding-agent/src/context/observations.ts) cove
 
 Use `/compact` when the session is idle. Manual and automatic compaction use the same [compactor](../packages/coding-agent/src/conversation/compaction.ts). A checkpoint changes the starting point for future requests. It leaves the original conversation and journal intact.
 
+![Append-Only SessionTree, JsonlSessionStore & Cut-Point Compaction](diagrams/harness/04-session-tree-compaction.svg)
+
+*Append-only tree branching and tool-pair-safe cut-point compaction (`findSafeCutPoint` + cumulative `<read-files>` / `<modified-files>` carry-forward) used in L3 `createWorkspaceHarness` and mirrored in L4 desktop `SessionCompactor` checkpoints. Open the [Interactive explorer](diagrams/harness-explorer.html) for source links and invariants.*
+
 1. **Choose coverage.** Start from the latest checkpoint and a safely completed prefix beyond it. With no new safe coverage, send no summary request. Keep the latest complete turn verbatim if an earlier uncovered prefix exists and the tail fits 8,000 estimated tokens. Automatic admission also reserves room for the largest projected summary, captured context, tools and the incoming request.
-2. **Plan batches.** The [planner](../packages/coding-agent/src/context/summary-input.ts) keeps evidence in order, omits reasoning and tries to keep a tool exchange together. For an oversized exchange it can include the start of the result with the call. Fragment metadata records the message, part and UTF-16 range. The [summary instructions](../packages/coding-agent/src/prompt/summary-instructions.ts) ask for constraints, decisions, verification gaps and unresolved calls. Verify consequential claims against original evidence.
+2. **Plan batches.** The [planner](../packages/coding-agent/src/context/summary-input.ts) keeps evidence in order, omits reasoning and tries to keep a tool exchange together. For an oversized exchange it can include the start of the result with the call. Fragment metadata records the message, part and UTF-16 range. The [summary instructions](../packages/coding-agent/src/prompt/summary-instructions.ts) ask for constraints, decisions, verification gaps and unresolved calls. Cumulative `<read-files>` and `<modified-files>` sections extracted from covered tool calls are appended when space permits so file continuity survives compaction. Verify consequential claims against original evidence.
 3. **Bound retries.** The source limit is 8 MiB. Each request has limits of 32,000 estimated input tokens and 1 MiB including instructions and any provisional summary. The default output ceiling is 20,000 characters. Only a recognized context overflow permits a smaller retry. Keep the fixed cost and halve the remaining evidence budget, with up to 4 overflow retries and 64 requests total.
 4. **Commit once.** Interim summaries stay in memory. Mico checks the model profile and provider configuration before further batches, then verifies the source and configuration before committing. Failure or cancellation preserves the prior checkpoint. Replay drops OpenAI Responses continuation IDs that would reintroduce covered or changed material. Signed reasoning metadata can remain in replay.
 
@@ -176,7 +166,8 @@ The [display assembler](../packages/coding-agent/src/conversation/display.ts) se
 | What happened | What Mico does |
 | --- | --- |
 | A transient provider failure before the first stream part | [Retry the same prepared step](../packages/agent-core/src/model-step-retry.ts) within a shared allowance, by default up to 4 retries across the attempt. Keep earlier tool settlements. A failure after streaming starts ends automatic retry for that step. |
-| The provider reports an output length limit without tool calls | Allow one continuation. A second length limit ends the attempt with an error. |
+| The provider reports an output length limit without tool calls | Allow one continuation. A second length limit ends the attempt with an error. Tool calls emitted inside a `length`-truncated response are never dispatched; they settle immediately as truncation errors so the model can retry concisely. |
+| The attempt reaches a configured `maxSteps` budget | Stop before dispatching another model step with `StepLimitError` (mapped to the `step_limit` failure code in `CodingAgent`). |
 | The same batch fails entirely and repeatedly | [Warn after 3 failures](../packages/agent-core/src/repeated-tool-failures.ts). After 5, withdraw tools and ask for a summary. A changed batch or success resets the count. Further calls after withdrawal receive errors without execution. |
 | Three consecutive single-operation rounds successfully change the same file path | When tools and space remain, prompt the model to inspect the diff and verify behavior. The reminder cannot establish that verification passed. |
 | Setup stalls or the user cancels | Cancellation releases the wait for read-only setup. The underlying lookup may finish later. Started tools still need to settle. If a start has no known result, inspect the workspace before continuing. Recovery blocks an unsafe retry. |
@@ -184,7 +175,7 @@ The [display assembler](../packages/coding-agent/src/conversation/display.ts) se
 
 ## 10. Inspect a run
 
-Open **Runs** for attempt status, timing, model steps, tool outcomes, corrections, checkpoint events and available usage. The [diagnostic snapshot](../src/main/ai/conversation/diagnostics.ts) keeps prompts, arguments and result bodies out of the report. Detail sampling covers the latest 10 attempts and at most 128 recent model or tool events per attempt, skipping payloads over 8 KiB. Missing usage means unknown. Denials include suppressed repeats. Repeated failures here count failures of the same tool name, while the loop guard compares entire batches.
+Open **Runs** for attempt status, timing, model steps, tool outcomes, corrections, checkpoint events and available usage (including `cachedInputTokens` and `cacheWriteTokens` when reported). The [diagnostic snapshot](../src/main/ai/conversation/diagnostics.ts) keeps prompts, arguments and result bodies out of the report. Detail sampling covers the latest 10 attempts and at most 128 recent model or tool events per attempt, skipping payloads over 8 KiB. Missing usage means unknown. Denials are counted from structured `trace.errorKind = 'denied'` (with a legacy message fallback for older rows), including suppressed repeats. Repeated failures here count failures of the same tool name, while the loop guard compares entire batches.
 
 The input estimate describes the last admitted request. The [measurement event](../packages/coding-agent/src/contracts/context-measurement.ts) can also report `shortenedToolResults` and `archivedToolInputs`. A rejected next step may leave the last admitted estimate on screen. Check the error and completed actions before retrying.
 

@@ -123,14 +123,16 @@ describe('workspace file tools', () => {
     await expect(
       createWriteTool().execute({ file_path: 'nested/a.txt', content: 'ok' }, context)
     ).resolves.toEqual({
-      output: 'Created nested/a.txt.'
+      output: 'Created nested/a.txt.',
+      details: { path: 'nested/a.txt', operation: 'created', bytesWritten: 2 }
     })
 
     await expect(readFile(join(context.cwd, 'nested/a.txt'), 'utf8')).resolves.toBe('ok')
     await expect(
       createWriteTool().execute({ file_path: 'nested/a.txt', content: 'updated' }, context)
     ).resolves.toEqual({
-      output: 'Replaced nested/a.txt.'
+      output: 'Replaced nested/a.txt.',
+      details: { path: 'nested/a.txt', operation: 'replaced', bytesWritten: 7 }
     })
     await expect(readFile(join(context.cwd, 'nested/a.txt'), 'utf8')).resolves.toBe('updated')
     expect(context.deltas).toEqual([
@@ -150,5 +152,117 @@ describe('workspace file tools', () => {
 
     expect(context.deltas).toEqual([{ stream: 'preview', delta: '- before\n+ after\n+ next' }])
     await expect(readFile(join(context.cwd, 'a.txt'), 'utf8')).resolves.toBe('after\nnext\n')
+  })
+
+  it('user edits a BOM and CRLF file with ASCII quotes when fuzzy fallback runs, then formatting and diff details stay intact', async () => {
+    const context = await createContext()
+    await writeFile(
+      join(context.cwd, 'bom.txt'),
+      '\uFEFFconst keep = \u201Cuntouched\u201D\r\nconst msg = \u201Chello \u2014 world\u201D  \r\nconst end = 1\r\n'
+    )
+
+    const result = await createEditTool().execute(
+      {
+        file_path: 'bom.txt',
+        old_string: 'const msg = "hello - world"',
+        new_string: 'const msg = "updated"'
+      },
+      context
+    )
+
+    expect(result.output).toBe('Successfully replaced 1 occurrence(s) in bom.txt.')
+    expect(result.details).toMatchObject({
+      path: 'bom.txt',
+      replacements: 1,
+      matchMode: 'fuzzy',
+      firstChangedLine: 2,
+      addedLines: 1,
+      removedLines: 1
+    })
+    expect(result.details).toEqual(
+      expect.objectContaining({
+        diff: expect.stringContaining('@@ -1,3 +1,3 @@')
+      })
+    )
+    await expect(readFile(join(context.cwd, 'bom.txt'), 'utf8')).resolves.toBe(
+      '\uFEFFconst keep = \u201Cuntouched\u201D\r\nconst msg = "updated"  \r\nconst end = 1\r\n'
+    )
+  })
+
+  it('user gets an error when fuzzy edit matches multiple lines, then the file stays unchanged', async () => {
+    const context = await createContext()
+    const original = 'say \u201Chi\u201D\nsay \u201Chi\u201D\n'
+    await writeFile(join(context.cwd, 'dup.txt'), original)
+
+    await expect(
+      createEditTool().execute(
+        { file_path: 'dup.txt', old_string: 'say "hi"', new_string: 'say "bye"' },
+        context
+      )
+    ).rejects.toThrow('must match exactly once')
+    await expect(readFile(join(context.cwd, 'dup.txt'), 'utf8')).resolves.toBe(original)
+  })
+
+  it('user reads with pluggable operations when inspecting a file, then structured read details are returned', async () => {
+    const context = await createContext()
+    await writeFile(join(context.cwd, 'custom.txt'), 'disk')
+    const tool = createReadTool({
+      operations: {
+        async readWindow() {
+          return { text: 'line1\nline2', linesReturned: 2, hasMore: true, nextOffset: 3 }
+        }
+      }
+    })
+
+    const result = await tool.execute({ file_path: 'custom.txt', offset: 1, limit: 2 }, context)
+    expect(result).toEqual({
+      output: 'line1\nline2\n\n[More content available. Use offset=3.]',
+      details: {
+        path: 'custom.txt',
+        offset: 1,
+        limit: 2,
+        linesReturned: 2,
+        hasMore: true,
+        nextOffset: 3
+      }
+    })
+  })
+
+  it('user runs concurrent writes to the same file when using pluggable operations, then mutations serialize cleanly', async () => {
+    const context = await createContext()
+    const order: string[] = []
+    const firstWriting = Promise.withResolvers<void>()
+    const releaseFirst = Promise.withResolvers<void>()
+    let stored = ''
+
+    const tool = createWriteTool({
+      operations: {
+        async exists() {
+          return stored.length > 0
+        },
+        async mkdir() {},
+        async writeFile(_targetPath, content) {
+          order.push(`start:${content}`)
+          if (content === 'first') {
+            firstWriting.resolve()
+            await releaseFirst.promise
+          }
+          stored = content
+          order.push(`end:${content}`)
+        }
+      }
+    })
+
+    const p1 = tool.execute({ file_path: 'race.txt', content: 'first' }, context)
+    await firstWriting.promise
+    const p2 = tool.execute({ file_path: 'race.txt', content: 'second' }, context)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(order).toEqual(['start:first'])
+
+    releaseFirst.resolve()
+    await Promise.all([p1, p2])
+    expect(order).toEqual(['start:first', 'end:first', 'start:second', 'end:second'])
+    expect(stored).toBe('second')
   })
 })

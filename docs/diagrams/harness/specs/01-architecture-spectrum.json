@@ -1,0 +1,1018 @@
+{
+  "id": "01-architecture-spectrum",
+  "diagramType": "architecture",
+  "title": {
+    "en": "L0–L5 Progressive Harness Spectrum & Enforced Package Seams",
+    "zh": "L0–L5 渐进式 Harness 光谱与强制包边界"
+  },
+  "subtitle": {
+    "en": "Six composable layers from zero-SDK protocol adapters to desktop runtime and deterministic verification, enforced by architecture/process-imports.",
+    "zh": "从零第三方 SDK 协议适配器到桌面运行时与确定性验证的六层可组合架构，由 architecture/process-imports 规则强制约束。"
+  },
+  "direction": "TB",
+  "canvas": {
+    "width": 1240,
+    "height": 1294,
+    "padding": 36
+  },
+  "legend": [
+    {
+      "role": "substrate",
+      "tone": "indigo",
+      "label": { "en": "L0 Provider Substrate", "zh": "L0 协议基座" }
+    },
+    {
+      "role": "loop",
+      "tone": "teal",
+      "label": { "en": "L1 Policy-Free Core", "zh": "L1 无策略核心" }
+    },
+    {
+      "role": "harness",
+      "tone": "emerald",
+      "label": { "en": "L2 Minimal Harness", "zh": "L2 最小 Harness" }
+    },
+    {
+      "role": "extension",
+      "tone": "violet",
+      "label": { "en": "L3 Workspace Harness", "zh": "L3 工作区 Harness" }
+    },
+    {
+      "role": "storage",
+      "tone": "amber",
+      "label": { "en": "L4 Desktop Runtime", "zh": "L4 桌面运行时" }
+    },
+    {
+      "role": "eval",
+      "tone": "rose",
+      "label": { "en": "L5 Verification & Seams", "zh": "L5 验证与边界守护" }
+    }
+  ],
+  "groups": [
+    {
+      "id": "grp-l0",
+      "label": {
+        "en": "@mico/ai-providers — Zero-SDK Multi-Protocol Provider Substrate",
+        "zh": "@mico/ai-providers — 零第三方 SDK 多协议 Provider 基座"
+      },
+      "badge": { "en": "L0", "zh": "L0" },
+      "tone": "indigo",
+      "x": 36,
+      "y": 124,
+      "w": 856,
+      "h": 200,
+      "dashed": false
+    },
+    {
+      "id": "grp-l1",
+      "label": {
+        "en": "@mico/agent-core — Policy-Free Agent Loop (Zero Node Builtins)",
+        "zh": "@mico/agent-core — 无策略代理循环（禁止 Node 内置模块）"
+      },
+      "badge": { "en": "L1", "zh": "L1" },
+      "tone": "teal",
+      "x": 36,
+      "y": 354,
+      "w": 856,
+      "h": 200,
+      "dashed": false
+    },
+    {
+      "id": "grp-l2",
+      "label": {
+        "en": "@mico/coding-agent — L2 Minimal Harness, Tool SDK & Prompt Engine",
+        "zh": "@mico/coding-agent — L2 最小 Harness、工具 SDK 与提示词引擎"
+      },
+      "badge": { "en": "L2", "zh": "L2" },
+      "tone": "emerald",
+      "x": 36,
+      "y": 584,
+      "w": 856,
+      "h": 200,
+      "dashed": false
+    },
+    {
+      "id": "grp-l3",
+      "label": {
+        "en": "@mico/coding-agent — L3 Extensible Workspace Harness",
+        "zh": "@mico/coding-agent — L3 可扩展工作区 Harness"
+      },
+      "badge": { "en": "L3", "zh": "L3" },
+      "tone": "violet",
+      "x": 36,
+      "y": 814,
+      "w": 856,
+      "h": 200,
+      "dashed": false
+    },
+    {
+      "id": "grp-l4",
+      "label": {
+        "en": "Desktop Product Runtime — CodingAgent + Electron Main / Preload / Renderer",
+        "zh": "桌面产品运行时 — CodingAgent 与 Electron 主进程 / 预加载 / 渲染进程"
+      },
+      "badge": { "en": "L4", "zh": "L4" },
+      "tone": "amber",
+      "x": 36,
+      "y": 1044,
+      "w": 856,
+      "h": 200,
+      "dashed": false
+    },
+    {
+      "id": "grp-l5",
+      "label": {
+        "en": "Verification & Seam Rail",
+        "zh": "正交验证与边界守护轨"
+      },
+      "badge": { "en": "L5", "zh": "L5" },
+      "tone": "rose",
+      "x": 944,
+      "y": 124,
+      "w": 260,
+      "h": 1120,
+      "dashed": true
+    }
+  ],
+  "nodes": [
+    {
+      "id": "n-provider-adapters",
+      "group": "grp-l0",
+      "role": "substrate",
+      "tone": "indigo",
+      "badge": { "en": "L0 · Adapters", "zh": "L0 · 协议适配" },
+      "title": { "en": "Four Wire Adapters", "zh": "四大协议适配器" },
+      "subtitle": {
+        "en": "Anthropic, OpenAI Responses, OpenAI Compatible & Ollama over fetch.",
+        "zh": "基于原生 fetch 实现 Anthropic、OpenAI Responses/兼容与 Ollama。"
+      },
+      "code": "createChatProvider",
+      "sources": [
+        "packages/ai-providers/src/index.ts",
+        "packages/ai-providers/src/provider-registry.ts",
+        "packages/ai-providers/src/adapters/anthropic-compatible.ts",
+        "packages/ai-providers/src/adapters/openai-responses.ts",
+        "packages/ai-providers/src/adapters/openai-compatible.ts",
+        "packages/ai-providers/src/adapters/ollama.ts"
+      ],
+      "symbols": [
+        "createChatProvider",
+        "discoverModels",
+        "testChatProvider",
+        "providerDescriptors"
+      ],
+      "invariants": {
+        "en": [
+          "Zero third-party LLM SDKs; every adapter speaks native HTTP streaming directly.",
+          "withProviderFinish enforces a terminal finish chunk or throws incomplete_stream."
+        ],
+        "zh": [
+          "零第三方大模型 SDK 依赖，四个适配器均基于原生 HTTP 流式协议实现。",
+          "withProviderFinish 强制校验终止分片，流意外中断时抛出 incomplete_stream。"
+        ]
+      },
+      "x": 52,
+      "y": 168,
+      "w": 264,
+      "h": 142
+    },
+    {
+      "id": "n-provider-hygiene",
+      "group": "grp-l0",
+      "role": "substrate",
+      "tone": "indigo",
+      "badge": { "en": "L0 · Hygiene", "zh": "L0 · 协议清洗" },
+      "title": { "en": "Hygiene & Negotiation", "zh": "跨模型清洗与协商" },
+      "subtitle": {
+        "en": "Cross-model reasoning scrub, orphan closure, tentative 400/422 fallback.",
+        "zh": "跨模型推理剥离、孤立工具补齐与 400/422 试探协商。"
+      },
+      "code": "transformMessages / request-negotiator",
+      "sources": [
+        "packages/ai-providers/src/transform-messages.ts",
+        "packages/ai-providers/src/request-negotiator.ts",
+        "packages/ai-providers/src/provider-error.ts"
+      ],
+      "symbols": [
+        "transformMessages",
+        "createRequestNegotiator",
+        "ProviderError",
+        "clampPromptCacheKey"
+      ],
+      "invariants": {
+        "en": [
+          "Privacy-safe ProviderError classifies errors without retaining raw upstream body.",
+          "Tentative feature disables commit only after a 2xx retry succeeds."
+        ],
+        "zh": [
+          "隐私安全 ProviderError 仅保留错误类别，绝不留存上游原始错误体。",
+          "协商降级仅在 2xx 重试成功后提交，防止误伤提示词缓存。"
+        ]
+      },
+      "x": 332,
+      "y": 168,
+      "w": 264,
+      "h": 142
+    },
+    {
+      "id": "n-provider-stream",
+      "group": "grp-l0",
+      "role": "substrate",
+      "tone": "indigo",
+      "badge": { "en": "L0 · Streaming", "zh": "L0 · 流式解析" },
+      "title": { "en": "Stream & Usage Contracts", "zh": "归一化流与用量契约" },
+      "subtitle": {
+        "en": "SSE/NDJSON parsers, JSON repair, thinking resolution & cache usage.",
+        "zh": "SSE/NDJSON 解析、工具 JSON 修复、思考强度映射与缓存用量。"
+      },
+      "code": "ProviderStreamPart / ProviderUsage",
+      "sources": [
+        "packages/ai-providers/src/contracts.ts",
+        "packages/ai-providers/src/reasoning.ts",
+        "packages/ai-providers/src/streaming/sse.ts",
+        "packages/ai-providers/src/streaming/tool-calls.ts"
+      ],
+      "symbols": [
+        "ProviderStreamPart",
+        "ProviderUsage",
+        "repairJsonString",
+        "resolveThinkingSelection"
+      ],
+      "invariants": {
+        "en": [
+          "Packages above L0 depend only on normalized ChatProvider and ProviderStreamPart.",
+          "Cache read/write tokens normalize into cachedInputTokens and cacheWriteTokens."
+        ],
+        "zh": [
+          "L0 之上的所有层级仅依赖归一化 ChatProvider 与 ProviderStreamPart 契约。",
+          "各厂商缓存读写计数统一映射到 cachedInputTokens 与 cacheWriteTokens。"
+        ]
+      },
+      "x": 612,
+      "y": 168,
+      "w": 264,
+      "h": 142
+    },
+    {
+      "id": "n-model-loop",
+      "group": "grp-l1",
+      "role": "loop",
+      "tone": "teal",
+      "badge": { "en": "L1 · Loop", "zh": "L1 · 执行循环" },
+      "title": { "en": "runModelLoop Engine", "zh": "runModelLoop 循环引擎" },
+      "subtitle": {
+        "en": "Multi-step tool loop, transient retry, repeated-failure & length guards.",
+        "zh": "多步工具循环、瞬态重试、重复失败熔断与输出截断恢复。"
+      },
+      "code": "runModelLoop / ModelStepRetry",
+      "sources": [
+        "packages/agent-core/src/index.ts",
+        "packages/agent-core/src/model-loop.ts",
+        "packages/agent-core/src/model-step-retry.ts",
+        "packages/agent-core/src/repeated-tool-failures.ts"
+      ],
+      "symbols": [
+        "runModelLoop",
+        "ModelStepRetry",
+        "RepeatedToolFailures",
+        "OutputTokenLimitError",
+        "StepLimitError"
+      ],
+      "invariants": {
+        "en": [
+          "Zero Node.js builtins in runtime code; pure async generator + AbortSignal.",
+          "Truncated tool calls under finishReason === 'length' are never executed."
+        ],
+        "zh": [
+          "运行时零 Node 内置模块依赖，纯异步流与 AbortSignal 驱动。",
+          "当 finishReason === 'length' 时绝不执行被截断的工具调用。"
+        ]
+      },
+      "x": 52,
+      "y": 398,
+      "w": 264,
+      "h": 142
+    },
+    {
+      "id": "n-agent-controller",
+      "group": "grp-l1",
+      "role": "loop",
+      "tone": "teal",
+      "badge": { "en": "L1 · Stateful", "zh": "L1 · 状态控制" },
+      "title": { "en": "Policy-Free AgentController", "zh": "无策略 AgentController" },
+      "subtitle": {
+        "en": "Message history, steering & follow-up queues, abort & AgentEvent bus.",
+        "zh": "维护消息历史、转向与追问队列、取消控制及 AgentEvent 订阅。"
+      },
+      "code": "createAgentController",
+      "sources": [
+        "packages/agent-core/src/agent-controller.ts",
+        "packages/agent-core/src/index.ts"
+      ],
+      "symbols": ["AgentController", "createAgentController", "QueueMode", "AgentControllerState"],
+      "invariants": {
+        "en": [
+          "Owns zero filesystem, prompt, or approval policy; embeds anywhere.",
+          "Steering and follow-up queues support both 'all' and 'one-at-a-time' modes."
+        ],
+        "zh": [
+          "不包含任何文件系统、提示词或审批策略，可嵌入任意宿主。",
+          "转向与追问队列支持 all 与 one-at-a-time 两种消费模式。"
+        ]
+      },
+      "x": 332,
+      "y": 398,
+      "w": 264,
+      "h": 142
+    },
+    {
+      "id": "n-core-ports",
+      "group": "grp-l1",
+      "role": "loop",
+      "tone": "teal",
+      "badge": { "en": "L1 · Ports", "zh": "L1 · 抽象端口" },
+      "title": { "en": "Runtime Ports & TextGen", "zh": "核心端口与单步生成" },
+      "subtitle": {
+        "en": "ToolExecutionPort, ExecutionJournal durability & TextGeneration helper.",
+        "zh": "ToolExecutionPort、ExecutionJournal 日志契约与单步 TextGeneration。"
+      },
+      "code": "ToolExecutionPort / ExecutionJournal",
+      "sources": [
+        "packages/agent-core/src/contracts.ts",
+        "packages/agent-core/src/text-generation.ts"
+      ],
+      "symbols": [
+        "ToolExecutionPort",
+        "ExecutionJournal",
+        "TextGeneration",
+        "AgentEvent",
+        "addProviderUsage"
+      ],
+      "invariants": {
+        "en": [
+          "Only depends on @mico/ai-providers, zod, and type-only ai chunks.",
+          "Durability callbacks propagate errors rather than fabricating tool outputs."
+        ],
+        "zh": [
+          "仅允许依赖 @mico/ai-providers、zod 与仅类型导入的 ai 分片。",
+          "日志落盘异常直接向上传播，绝不伪造工具观测结果。"
+        ]
+      },
+      "x": 612,
+      "y": 398,
+      "w": 264,
+      "h": 142
+    },
+    {
+      "id": "n-minimal-harness",
+      "group": "grp-l2",
+      "role": "harness",
+      "tone": "emerald",
+      "badge": { "en": "L2 · Minimal", "zh": "L2 · 最小闭环" },
+      "title": { "en": "createMinimalHarness", "zh": "createMinimalHarness" },
+      "subtitle": {
+        "en": "4-tool minimal profile, <600t prompt, approval policy & steering.",
+        "zh": "默认 4 工具极简配置、<600t 提示词、审批策略与转向队列。"
+      },
+      "code": "createMinimalHarness",
+      "sources": [
+        "packages/coding-agent/src/harness/minimal-harness.ts",
+        "packages/coding-agent/src/harness/types.ts",
+        "packages/coding-agent/src/harness/index.ts"
+      ],
+      "symbols": [
+        "createMinimalHarness",
+        "createHarnessRuntime",
+        "MinimalHarness",
+        "HarnessApprovalPolicy"
+      ],
+      "invariants": {
+        "en": [
+          "Defaults to 4 core tools (Read, Write, Edit, Bash) and minimal prompt preset.",
+          "Shares createHarnessRuntime foundation with L3 WorkspaceHarness."
+        ],
+        "zh": [
+          "默认采用 Read/Write/Edit/Bash 四工具与 minimal 精简提示词预设。",
+          "与 L3 WorkspaceHarness 共用 createHarnessRuntime 核心运行时。"
+        ]
+      },
+      "x": 52,
+      "y": 628,
+      "w": 264,
+      "h": 142
+    },
+    {
+      "id": "n-tool-sdk",
+      "group": "grp-l2",
+      "role": "harness",
+      "tone": "emerald",
+      "badge": { "en": "L2 · Tools", "zh": "L2 · 工具引擎" },
+      "title": { "en": "Tool SDK, Registry & Policy", "zh": "工具 SDK、注册表与权限" },
+      "subtitle": {
+        "en": "Tool profiles, executeBatch partitioning, path containment & file queues.",
+        "zh": "分级工具集、并发批处理、工作区路径边界与同路径写串行队列。"
+      },
+      "code": "createToolSet / ToolRegistry",
+      "sources": [
+        "packages/coding-agent/src/tools/contract.ts",
+        "packages/coding-agent/src/tools/profiles.ts",
+        "packages/coding-agent/src/tools/registry.ts",
+        "packages/coding-agent/src/tools/path-policy.ts",
+        "packages/coding-agent/src/tools/file-mutation-queue.ts"
+      ],
+      "symbols": [
+        "createToolSet",
+        "ToolRegistry",
+        "defineAgentTool",
+        "resolveWorkspacePath",
+        "withFileMutationQueue"
+      ],
+      "invariants": {
+        "en": [
+          "Consecutive concurrency-safe calls run in parallel; unsafe calls serialize.",
+          "resolveWorkspacePath revalidates canonical target identity after approval."
+        ],
+        "zh": [
+          "连续并发安全调用并行执行，写操作自动切分为串行批次。",
+          "审批等待结束后再次校验规范路径，阻断符号链接 TOCTOU 竞争。"
+        ]
+      },
+      "x": 332,
+      "y": 628,
+      "w": 264,
+      "h": 142
+    },
+    {
+      "id": "n-prompt-engine",
+      "group": "grp-l2",
+      "role": "harness",
+      "tone": "emerald",
+      "badge": { "en": "L2 · Prompt", "zh": "L2 · 提示词装配" },
+      "title": { "en": "Dynamic System Prompt", "zh": "动态系统提示词引擎" },
+      "subtitle": {
+        "en": "Assembles minimal/standard presets from active tools & custom sections.",
+        "zh": "根据活跃工具动态拼装 minimal/standard 预设与去重准则。"
+      },
+      "code": "buildSystemPrompt / diffPromptSections",
+      "sources": [
+        "packages/coding-agent/src/prompt/system-prompt.ts",
+        "packages/coding-agent/src/prompt/agent-instructions.ts"
+      ],
+      "symbols": [
+        "buildSystemPrompt",
+        "buildSystemPromptSections",
+        "diffPromptSections",
+        "PromptPreset"
+      ],
+      "invariants": {
+        "en": [
+          "Only emits tool snippets and policies for tools actually active in registry.",
+          "Preserves stable registration order to maximize provider prompt-cache hits."
+        ],
+        "zh": [
+          "仅注入当前活跃工具对应的片段与策略，避免提示词膨胀。",
+          "保持工具声明顺序稳定，最大化跨步提示词缓存命中率。"
+        ]
+      },
+      "x": 612,
+      "y": 628,
+      "w": 264,
+      "h": 142
+    },
+    {
+      "id": "n-workspace-harness",
+      "group": "grp-l3",
+      "role": "extension",
+      "tone": "violet",
+      "badge": { "en": "L3 · Workspace", "zh": "L3 · 工作区" },
+      "title": { "en": "createWorkspaceHarness", "zh": "createWorkspaceHarness" },
+      "subtitle": {
+        "en": "AGENTS.md & skills discovery, auto-compaction & overflow recovery.",
+        "zh": "自动发现项目规范与技能、自动上下文压缩及溢出恢复。"
+      },
+      "code": "createWorkspaceHarness",
+      "sources": [
+        "packages/coding-agent/src/harness/workspace-harness.ts",
+        "packages/coding-agent/src/workspace/project-guidance.ts",
+        "packages/coding-agent/src/skills/snapshot.ts"
+      ],
+      "symbols": [
+        "createWorkspaceHarness",
+        "WorkspaceHarness",
+        "loadProjectInstructions",
+        "createSkillSnapshot"
+      ],
+      "invariants": {
+        "en": [
+          "Carries read/modified file inventories across multi-round compactions.",
+          "Retries context-overflow failures up to 4 bounded compaction attempts."
+        ],
+        "zh": [
+          "多轮压缩间自动继承已读与已修改文件清单。",
+          "上下文溢出时最多执行 4 次有界压缩并重试恢复。"
+        ]
+      },
+      "x": 52,
+      "y": 858,
+      "w": 264,
+      "h": 142
+    },
+    {
+      "id": "n-session-tree",
+      "group": "grp-l3",
+      "role": "storage",
+      "tone": "violet",
+      "badge": { "en": "L3 · Session", "zh": "L3 · 会话树" },
+      "title": { "en": "SessionTree & Cut-Point", "zh": "会话树、JSONL 与安全切点" },
+      "subtitle": {
+        "en": "Append-only tree branching, rollback-safe JSONL & safe compaction cuts.",
+        "zh": "只追加分支会话树、回滚安全 JSONL 持久化与工具配对安全切点。"
+      },
+      "code": "SessionTree / findSafeCutPoint",
+      "sources": [
+        "packages/coding-agent/src/session/session-tree.ts",
+        "packages/coding-agent/src/session/jsonl-session-store.ts",
+        "packages/coding-agent/src/context/cut-point.ts"
+      ],
+      "symbols": ["SessionTree", "JsonlSessionStore", "findSafeCutPoint", "extractFileOperations"],
+      "invariants": {
+        "en": [
+          "findSafeCutPoint never starts kept suffix on role === 'tool'.",
+          "Disk write errors roll back the appended entry and dependent subtree."
+        ],
+        "zh": [
+          "findSafeCutPoint 严格跳过 tool 消息，绝不拆散工具调用与结果。",
+          "磁盘写入失败时原子回滚对应条目及其依赖子树。"
+        ]
+      },
+      "x": 332,
+      "y": 858,
+      "w": 264,
+      "h": 142
+    },
+    {
+      "id": "n-extension-runner",
+      "group": "grp-l3",
+      "role": "extension",
+      "tone": "violet",
+      "badge": { "en": "L3 · Extensions", "zh": "L3 · 扩展运行时" },
+      "title": { "en": "Typed ExtensionRunner", "zh": "类型化扩展运行时" },
+      "subtitle": {
+        "en": "8 lifecycle hooks, fail-closed onToolCall, custom tools & prompt slices.",
+        "zh": "8 个生命周期钩子、失败关闭 onToolCall、自定义工具与提示词片段。"
+      },
+      "code": "defineExtension / ExtensionRunner",
+      "sources": [
+        "packages/coding-agent/src/extensions/runner.ts",
+        "packages/coding-agent/src/extensions/types.ts",
+        "packages/coding-agent/src/extensions/index.ts"
+      ],
+      "symbols": [
+        "defineExtension",
+        "createExtensionRunner",
+        "ExtensionRunner",
+        "ToolCallDecision"
+      ],
+      "invariants": {
+        "en": [
+          "Any exception or timeout in onToolCall reports onError and blocks execution.",
+          "Prompt sections sort deterministically by priority then registration order."
+        ],
+        "zh": [
+          "onToolCall 抛错或超时均通知 onError 并立即阻断工具执行。",
+          "扩展提示词片段按 priority 与注册顺序确定性排序。"
+        ]
+      },
+      "x": 612,
+      "y": 858,
+      "w": 264,
+      "h": 142
+    },
+    {
+      "id": "n-coding-agent",
+      "group": "grp-l4",
+      "role": "harness",
+      "tone": "amber",
+      "badge": { "en": "L4 · Orchestrator", "zh": "L4 · 会话编排" },
+      "title": { "en": "CodingAgent & TurnExecutor", "zh": "CodingAgent 与 TurnExecutor" },
+      "subtitle": {
+        "en": "Admission gate, SessionCompactor, MCP, Memory & DelegateResearch.",
+        "zh": "会话准入控制、自动压缩器、MCP、持久记忆与只读调研子代理。"
+      },
+      "code": "CodingAgent / TurnExecutor",
+      "sources": [
+        "packages/coding-agent/src/conversation/coding-agent.ts",
+        "packages/coding-agent/src/conversation/turn.ts",
+        "packages/coding-agent/src/conversation/compaction.ts",
+        "packages/coding-agent/src/tools/workspace-tools.ts",
+        "packages/coding-agent/src/tools/delegate-research-tool.ts"
+      ],
+      "symbols": ["CodingAgent", "TurnExecutor", "SessionCompactor", "createWorkspaceTools"],
+      "invariants": {
+        "en": [
+          "Blocks new turns while compaction owns the session gate; drains cleanly.",
+          "DelegateResearch bounds worker steps, tool calls, tokens and byte volume."
+        ],
+        "zh": [
+          "压缩占用会话锁期间拒绝并发新请求，支持优雅关停排空。",
+          "DelegateResearch 严格限定步数、只读调用次数、Token 与输出字节。"
+        ]
+      },
+      "x": 52,
+      "y": 1088,
+      "w": 264,
+      "h": 142
+    },
+    {
+      "id": "n-main-runtime",
+      "group": "grp-l4",
+      "role": "storage",
+      "tone": "amber",
+      "badge": { "en": "L4 · Electron Main", "zh": "L4 · 主进程" },
+      "title": { "en": "SessionRuntimeService", "zh": "SQLite 运行时与审批" },
+      "subtitle": {
+        "en": "SQLite runtime_events log, checkpoint replay, approvals & diagnostics.",
+        "zh": "SQLite runtime_events 事件日志、检查点重放、工具审批与诊断。"
+      },
+      "code": "src/main/ai/conversation/*",
+      "sources": [
+        "src/main/ai/conversation/runtime.ts",
+        "src/main/ai/conversation/journal/replay.ts",
+        "src/main/ai/conversation/tool-approvals.ts",
+        "src/main/ai/conversation/diagnostics.ts"
+      ],
+      "symbols": ["SessionRuntimeService", "getSessionReplay", "getSessionDiagnostics"],
+      "invariants": {
+        "en": [
+          "Unsettled tool side effects activate an unknown-outcome recovery gate.",
+          "Conversation root composes models, workspace and memory one-way."
+        ],
+        "zh": [
+          "未结算的工具副作用触发未知结果恢复门禁，阻止盲目重试。",
+          "conversation 模块单向编排 models、workspace 与 memory 子域。"
+        ]
+      },
+      "x": 332,
+      "y": 1088,
+      "w": 264,
+      "h": 142
+    },
+    {
+      "id": "n-contracts-ui",
+      "group": "grp-l4",
+      "role": "storage",
+      "tone": "amber",
+      "badge": { "en": "L4 · IPC / UI", "zh": "L4 · 预加载/渲染" },
+      "title": { "en": "Preload & Renderer Chat", "zh": "Preload 与渲染进程 UI" },
+      "subtitle": {
+        "en": "Typed IPC bridge & React chat hooks consuming only pure contracts.",
+        "zh": "通过类型化 IPC 与纯契约消费流式事件、转向和审批交互。"
+      },
+      "code": "@mico/coding-agent/contracts",
+      "sources": [
+        "packages/coding-agent/src/contracts/turn.ts",
+        "packages/coding-agent/src/contracts/permissions.ts",
+        "src/preload/api.ts",
+        "src/renderer/src/hooks/chat/index.ts",
+        "src/renderer/src/hooks/chat/turn-steering.ts"
+      ],
+      "symbols": ["TurnStreamEvent", "TurnStartRequest", "SteeringReceipt", "ToolPermissionData"],
+      "invariants": {
+        "en": [
+          "Preload and renderer can never import Node builtins or coding-agent runtime.",
+          "@ai-sdk/react stays isolated inside src/renderer/src/hooks/chat."
+        ],
+        "zh": [
+          "Preload 与 Renderer 禁止导入 Node 内置模块或 coding-agent 运行时。",
+          "@ai-sdk/react 严格封装在 renderer chat hooks 运行时内。"
+        ]
+      },
+      "x": 612,
+      "y": 1088,
+      "w": 264,
+      "h": 142
+    },
+    {
+      "id": "n-faux-provider",
+      "group": "grp-l5",
+      "role": "eval",
+      "tone": "rose",
+      "badge": { "en": "L5 · Fake L0", "zh": "L5 · 仿真基座" },
+      "title": { "en": "FauxChatProvider", "zh": "确定性仿真 Provider" },
+      "subtitle": {
+        "en": "Scripted turns, invalid calls, errors & simulated cache hits.",
+        "zh": "可编排响应、异常调用、错误注入与提示词缓存模拟。"
+      },
+      "code": "createFauxChatProvider",
+      "sources": [
+        "packages/ai-providers/src/faux-provider.ts",
+        "packages/ai-providers/src/index.ts"
+      ],
+      "symbols": [
+        "createFauxChatProvider",
+        "fauxResponse",
+        "fauxToolCall",
+        "fauxInvalidToolCall",
+        "fauxError"
+      ],
+      "invariants": {
+        "en": [
+          "Exercises real streaming & tool-loop paths with zero live network calls.",
+          "Supports simulated prompt-cache accounting for cost assertions."
+        ],
+        "zh": [
+          "零外网调用即可端到端验证真实流式解析与多步工具循环。",
+          "内置提示词缓存命中模拟，支持 Token 成本回归断言。"
+        ]
+      },
+      "x": 960,
+      "y": 168,
+      "w": 228,
+      "h": 142
+    },
+    {
+      "id": "n-eslint-seam",
+      "group": "grp-l5",
+      "role": "gate",
+      "tone": "rose",
+      "badge": { "en": "Guard · ESLint", "zh": "门禁 · 架构规则" },
+      "title": { "en": "architecture/process-imports", "zh": "进程与包边界 ESLint" },
+      "subtitle": {
+        "en": "Enforces package DAG & blocks Node builtins in agent-core.",
+        "zh": "强制单向依赖图并阻断 agent-core 与渲染层引入 Node 模块。"
+      },
+      "code": "scripts/lint/architecture.mjs",
+      "sources": ["scripts/lint/architecture.mjs", "eslint.config.mjs"],
+      "symbols": ["architecture/process-imports", "processImports"],
+      "invariants": {
+        "en": [
+          "Blocks Electron imports outside main/preload and Node builtins in agent-core.",
+          "Requires workspace packages to be consumed only via public exports."
+        ],
+        "zh": [
+          "禁止非主进程/预加载层导入 Electron，禁止 agent-core 源码导入 Node 内置模块。",
+          "强制跨包调用必须通过 workspace 公共出口，禁止穿透私有路径。"
+        ]
+      },
+      "x": 960,
+      "y": 398,
+      "w": 228,
+      "h": 142
+    },
+    {
+      "id": "n-ops-seam",
+      "group": "grp-l5",
+      "role": "gate",
+      "tone": "rose",
+      "badge": { "en": "Seam · L2 Ops", "zh": "接缝 · 注入操作" },
+      "title": { "en": "WorkspaceOperations", "zh": "可注入工具操作接缝" },
+      "subtitle": {
+        "en": "Injectable FS, Ripgrep & Bash process-group ops + permissions.",
+        "zh": "可替换读写、搜索、进程组 Bash 操作接口与权限校验。"
+      },
+      "code": "WorkspaceOperations / authorizeTool",
+      "sources": [
+        "packages/coding-agent/src/tools/operations.ts",
+        "packages/coding-agent/src/tools/permissions.ts"
+      ],
+      "symbols": [
+        "WorkspaceOperations",
+        "createLocalBashOperations",
+        "authorizeTool",
+        "rememberDenials"
+      ],
+      "invariants": {
+        "en": [
+          "Decouples tool logic from OS exec/FS via injectable operation tables.",
+          "rememberDenials caches per-turn denials so models cannot pester users."
+        ],
+        "zh": [
+          "通过操作表将工具逻辑与底层文件系统/子进程解耦。",
+          "rememberDenials 记忆本轮拒绝项，阻止模型重复索要权限。"
+        ]
+      },
+      "x": 960,
+      "y": 628,
+      "w": 228,
+      "h": 142
+    },
+    {
+      "id": "n-test-harness",
+      "group": "grp-l5",
+      "role": "eval",
+      "tone": "rose",
+      "badge": { "en": "L5 · Eval Rail", "zh": "L5 · 测试基座" },
+      "title": { "en": "createTestHarness", "zh": "createTestHarness" },
+      "subtitle": {
+        "en": "Temp-dir workspace, seeded files, event & trace recorder.",
+        "zh": "隔离临时工作区、预置文件、事件与工具轨迹全量录制。"
+      },
+      "code": "createTestHarness / eventsOfType",
+      "sources": [
+        "packages/coding-agent/src/harness/test-harness.ts",
+        "packages/coding-agent/src/harness/index.ts"
+      ],
+      "symbols": ["createTestHarness", "TestHarness", "eventsOfType", "getToolTraces"],
+      "invariants": {
+        "en": [
+          "Combines createWorkspaceHarness + createFauxChatProvider in isolated tmpdir.",
+          "cleanup() disposes harness handles and removes temporary directories."
+        ],
+        "zh": [
+          "在隔离临时目录内组合 WorkspaceHarness 与 FauxChatProvider。",
+          "cleanup() 负责释放订阅句柄并安全清理临时目录。"
+        ]
+      },
+      "x": 960,
+      "y": 858,
+      "w": 228,
+      "h": 142
+    },
+    {
+      "id": "n-contract-boundary",
+      "group": "grp-l5",
+      "role": "gate",
+      "tone": "rose",
+      "badge": { "en": "Seam · Pure", "zh": "接缝 · 纯契约" },
+      "title": { "en": "Contracts & Diagnostics", "zh": "纯契约边界与诊断" },
+      "subtitle": {
+        "en": "Zod-only shared schemas + SQLite lazy-metadata diagnostics.",
+        "zh": "仅依赖 Zod 的跨进程契约，以及零大载荷扫描的诊断查询。"
+      },
+      "code": "contracts/index.ts / diagnostics.ts",
+      "sources": [
+        "packages/coding-agent/src/contracts/index.ts",
+        "src/main/ai/conversation/diagnostics.ts"
+      ],
+      "symbols": ["TurnStreamEvent", "ContextMeasurement", "getSessionDiagnostics"],
+      "invariants": {
+        "en": [
+          "contracts allows only zod and type-only ai imports—zero runtime bleed.",
+          "Diagnostics uses SQLite octet_length guards to skip large overflow payloads."
+        ],
+        "zh": [
+          "contracts 子包仅允许 zod 与仅类型 ai 导入，杜绝运行时泄漏。",
+          "诊断查询通过 SQLite octet_length 守卫避开大载荷溢出页。"
+        ]
+      },
+      "x": 960,
+      "y": 1088,
+      "w": 228,
+      "h": 142
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-l0-l1-stream",
+      "from": "n-provider-adapters",
+      "to": "n-model-loop",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "style": "solid",
+      "tone": "indigo",
+      "label": { "en": "ProviderStreamPart", "zh": "归一化流分片" },
+      "labelPos": [184, 339]
+    },
+    {
+      "id": "e-l0-l1-ctrl",
+      "from": "n-provider-hygiene",
+      "to": "n-agent-controller",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "style": "solid",
+      "tone": "indigo",
+      "label": { "en": "ChatProvider", "zh": "ChatProvider 接口" },
+      "labelPos": [464, 339]
+    },
+    {
+      "id": "e-l1-l2-loop",
+      "from": "n-model-loop",
+      "to": "n-minimal-harness",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "style": "solid",
+      "tone": "teal",
+      "label": { "en": "runModelLoop / AgentEvent", "zh": "循环事件与步进" },
+      "labelPos": [184, 569]
+    },
+    {
+      "id": "e-l1-l2-port",
+      "from": "n-core-ports",
+      "to": "n-tool-sdk",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "style": "solid",
+      "tone": "teal",
+      "waypoints": [[744, 569], [464, 569]],
+      "label": { "en": "ToolExecutionPort", "zh": "工具执行端口" },
+      "labelPos": [604, 569]
+    },
+    {
+      "id": "e-l2-l3-runtime",
+      "from": "n-minimal-harness",
+      "to": "n-workspace-harness",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "style": "solid",
+      "tone": "emerald",
+      "label": { "en": "createHarnessRuntime", "zh": "复用基础运行时" },
+      "labelPos": [184, 799]
+    },
+    {
+      "id": "e-l2-l3-ext",
+      "from": "n-tool-sdk",
+      "to": "n-extension-runner",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "style": "solid",
+      "tone": "emerald",
+      "waypoints": [[464, 799], [744, 799]],
+      "label": { "en": "ToolInterceptors", "zh": "工具拦截器桥接" },
+      "labelPos": [604, 799]
+    },
+    {
+      "id": "e-l3-l4-agent",
+      "from": "n-workspace-harness",
+      "to": "n-coding-agent",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "style": "solid",
+      "tone": "violet",
+      "label": { "en": "Extensions / CutPoint", "zh": "扩展与切点能力" },
+      "labelPos": [184, 1029]
+    },
+    {
+      "id": "e-l3-l4-replay",
+      "from": "n-session-tree",
+      "to": "n-main-runtime",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "style": "dashed",
+      "tone": "violet",
+      "label": { "en": "Replay Parity", "zh": "重放语义对齐" },
+      "labelPos": [464, 1029]
+    },
+    {
+      "id": "e-l4-agent-main",
+      "from": "n-coding-agent",
+      "to": "n-main-runtime",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "solid",
+      "tone": "amber"
+    },
+    {
+      "id": "e-l4-main-ui",
+      "from": "n-main-runtime",
+      "to": "n-contracts-ui",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "solid",
+      "tone": "amber"
+    },
+    {
+      "id": "e-l5-faux-l0",
+      "from": "n-faux-provider",
+      "to": "n-provider-stream",
+      "fromSide": "left",
+      "toSide": "right",
+      "style": "dashed",
+      "tone": "rose"
+    },
+    {
+      "id": "e-l5-eslint-l1",
+      "from": "n-eslint-seam",
+      "to": "n-core-ports",
+      "fromSide": "left",
+      "toSide": "right",
+      "style": "gate",
+      "tone": "rose"
+    },
+    {
+      "id": "e-l5-ops-l2",
+      "from": "n-ops-seam",
+      "to": "n-prompt-engine",
+      "fromSide": "left",
+      "toSide": "right",
+      "style": "dashed",
+      "tone": "rose"
+    },
+    {
+      "id": "e-l5-test-l3",
+      "from": "n-test-harness",
+      "to": "n-extension-runner",
+      "fromSide": "left",
+      "toSide": "right",
+      "style": "dashed",
+      "tone": "rose"
+    },
+    {
+      "id": "e-l5-contract-l4",
+      "from": "n-contract-boundary",
+      "to": "n-contracts-ui",
+      "fromSide": "left",
+      "toSide": "right",
+      "style": "gate",
+      "tone": "rose"
+    }
+  ]
+}

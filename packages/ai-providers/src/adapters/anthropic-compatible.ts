@@ -3,57 +3,85 @@ import * as z from 'zod'
 
 import { createAnthropicHeaders } from '../anthropic-auth'
 import type {
+  CacheRetention,
   ChatProvider,
   ChatProviderConfiguration,
   ChatProviderDependencies,
   ChatProviderMessage,
+  ChatProviderReasoningPart,
   ChatProviderTool,
   JsonObject,
+  JsonValue,
+  ProviderFinishReason,
   ProviderStreamPart,
+  ProviderUsage,
   ThinkingSelection
 } from '../contracts'
 import { providerFinish } from '../contracts'
-import { ProviderError, assertProviderResponse, providerApiError } from '../provider-error'
-import { createRequestNegotiator, type RequestVariant } from '../request-negotiator'
+import { assertProviderResponse, ProviderError, providerApiError } from '../provider-error'
+import {
+  createRequestNegotiator,
+  type OptionalRequestFeature,
+  type RequestVariant
+} from '../request-negotiator'
 import { createReasoningChunkEmitter, type ReasoningChunkEmitter } from '../streaming/parts'
 import { parseSse } from '../streaming/sse'
 import { createTextChunkEmitter } from '../streaming/text-chunks'
 import { createToolCallAssembler } from '../streaming/tool-calls'
+import { getOptimisticThinkingCapabilities } from '../thinking-preferences'
 import {
-  getOptimisticThinkingCapabilities,
-  isOptimisticThinkingEffort
-} from '../thinking-preferences'
+  normalizeAnthropicToolCallId,
+  safeParseJsonObject,
+  transformMessages
+} from '../transform-messages'
 
 type AnthropicConfiguration = Extract<
   ChatProviderConfiguration,
   { provider: 'anthropic-compatible' }
 >
-type AnthropicRequest = {
-  model: string
-  max_tokens: number
-  messages: Array<NonNullable<ReturnType<typeof toMessage>>>
-  stream: true
-  system?: string
-  thinking?:
-    | { type: 'adaptive' }
-    | { type: 'disabled' }
-    | { type: 'enabled'; budget_tokens: number }
-  tools?: Array<{
-    name: string
-    description: string
-    input_schema: ChatProviderTool['inputSchema']
-  }>
+type AnthropicEffort = 'low' | 'medium' | 'high' | 'max'
+type AnthropicCacheControl = { type: 'ephemeral'; ttl?: '1h' }
+type AnthropicSystemBlock = {
+  type: 'text'
+  text: string
+  cache_control?: AnthropicCacheControl
+}
+type AnthropicTool = {
+  name: string
+  description: string
+  input_schema: ChatProviderTool['inputSchema']
+  cache_control?: AnthropicCacheControl
 }
 type AnthropicContentBlock =
-  | { type: 'text'; text: string }
+  | { type: 'text'; text: string; cache_control?: AnthropicCacheControl }
   | { type: 'thinking'; thinking: string; signature: string }
+  | { type: 'redacted_thinking'; data: string }
   | { type: 'tool_use'; id: string; name: string; input: JsonObject }
   | {
       type: 'tool_result'
       tool_use_id: string
       content: string
       is_error: boolean
+      cache_control?: AnthropicCacheControl
     }
+type AnthropicMessage = {
+  role: 'assistant' | 'user'
+  content: AnthropicContentBlock[]
+}
+type AnthropicRequest = {
+  model: string
+  max_tokens: number
+  messages: AnthropicMessage[]
+  stream: true
+  system?: string | AnthropicSystemBlock[]
+  temperature?: number
+  thinking?:
+    | { type: 'adaptive' }
+    | { type: 'disabled' }
+    | { type: 'enabled'; budget_tokens: number }
+  output_config?: { effort: AnthropicEffort }
+  tools?: AnthropicTool[]
+}
 // 8192 is a conservative fallback, not a universal model limit. Callers can
 // provide maxTokens when their endpoint/model has a different output ceiling.
 const DEFAULT_MAX_TOKENS = 8192
@@ -70,16 +98,24 @@ const thinkingBudgetRatios = new Map<ThinkingSelection, number>([
   ['xhigh', 0.875],
   ['max', 1]
 ])
+const UsageSchema = z.object({
+  input_tokens: z.number().nonnegative().optional(),
+  output_tokens: z.number().nonnegative().optional(),
+  cache_read_input_tokens: z.number().nonnegative().optional(),
+  cache_creation_input_tokens: z.number().nonnegative().optional()
+})
 const EventSchema = z.object({
   index: z.number().int().optional(),
+  message: z.object({ usage: UsageSchema.optional() }).optional(),
   content_block: z
     .object({
-      type: z.enum(['text', 'thinking', 'tool_use']),
+      type: z.enum(['text', 'thinking', 'redacted_thinking', 'tool_use']),
       id: z.string().optional(),
       name: z.string().optional(),
-      input: z.unknown().optional(),
+      input: z.json().optional(),
       text: z.string().optional(),
-      thinking: z.string().optional()
+      thinking: z.string().optional(),
+      data: z.string().optional()
     })
     .optional(),
   delta: z
@@ -92,7 +128,7 @@ const EventSchema = z.object({
       stop_reason: z.string().optional()
     })
     .optional(),
-  usage: z.object({ output_tokens: z.number().nonnegative().optional() }).optional(),
+  usage: UsageSchema.optional(),
   error: z
     .object({
       message: z.string().optional(),
@@ -102,7 +138,7 @@ const EventSchema = z.object({
     .optional()
 })
 const SignatureSchema = z.object({ signature: z.string() })
-const ToolArgumentsSchema = z.record(z.string(), z.json())
+const RedactedDataSchema = z.object({ redactedData: z.string() })
 
 function getThinkingBudget(selection: ThinkingSelection, maxTokens: number): number | undefined {
   const ratio = thinkingBudgetRatios.get(selection)
@@ -114,52 +150,162 @@ function getThinkingBudget(selection: ThinkingSelection, maxTokens: number): num
   return Math.min(maxBudget, Math.max(MIN_THINKING_BUDGET, Math.floor(maxTokens * ratio)))
 }
 
-function getSignature(
-  part: Extract<ChatProviderMessage['parts'][number], { type: 'reasoning' }>
-): string | undefined {
-  return SignatureSchema.safeParse(part.providerMetadata?.anthropic).data?.signature
+function toAdaptiveEffort(selection: ThinkingSelection): AnthropicEffort | undefined {
+  if (selection === 'minimal' || selection === 'low') return 'low'
+  if (selection === 'medium') return 'medium'
+  if (selection === 'high') return 'high'
+  if (selection === 'xhigh' || selection === 'max') return 'max'
+  return undefined
 }
-function toMessage(message: ChatProviderMessage) {
+
+function toCacheControl(
+  cacheRetention: CacheRetention | undefined
+): AnthropicCacheControl | undefined {
+  if (!cacheRetention || cacheRetention === 'none') return undefined
+  return cacheRetention === 'long' ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' }
+}
+
+function getSignature(part: ChatProviderReasoningPart): string | undefined {
+  return (
+    SignatureSchema.safeParse(part.providerMetadata?.anthropic).data?.signature ?? part.signature
+  )
+}
+
+function getRedactedData(part: ChatProviderReasoningPart): string | undefined {
+  const fromMetadata = RedactedDataSchema.safeParse(part.providerMetadata?.anthropic).data
+    ?.redactedData
+  if (fromMetadata) return fromMetadata
+  if (part.redacted) return part.signature || part.text || undefined
+  return undefined
+}
+
+function toNonToolMessage(
+  message: Exclude<ChatProviderMessage, { role: 'tool' }>
+): AnthropicMessage | null {
   const content: AnthropicContentBlock[] = []
-  if (message.role === 'tool') {
-    for (const part of message.parts)
-      if (part.type === 'tool-result')
-        content.push({
-          type: 'tool_result',
-          tool_use_id: part.toolCallId,
-          content: part.output,
-          is_error: part.isError
-        })
-    return content.length ? { role: 'user' as const, content } : null
-  }
   for (const part of message.parts) {
     if (part.type === 'text') {
       content.push({ type: 'text', text: part.text })
       continue
     }
     if (part.type === 'reasoning') {
+      const redactedData = getRedactedData(part)
+      if (redactedData) {
+        content.push({ type: 'redacted_thinking', data: redactedData })
+        continue
+      }
       const signature = getSignature(part)
       if (signature) content.push({ type: 'thinking', thinking: part.text, signature })
       continue
     }
-    if (message.role === 'assistant' && part.type === 'tool-call')
+    if (message.role === 'assistant' && part.type === 'tool-call') {
       content.push({
         type: 'tool_use',
         id: part.toolCallId,
         name: part.toolName,
-        input: ToolArgumentsSchema.parse(JSON.parse(part.argumentsJson))
+        input: safeParseJsonObject(part.argumentsJson)
       })
+    }
   }
   return content.length
-    ? { role: message.role === 'system' ? 'user' : message.role, content }
+    ? { role: message.role === 'assistant' ? 'assistant' : 'user', content }
     : null
 }
+
+function toMessages(messages: readonly ChatProviderMessage[]): AnthropicMessage[] {
+  const result: AnthropicMessage[] = []
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index]
+    if (!message || message.role === 'system') continue
+    if (message.role === 'tool') {
+      const content: AnthropicContentBlock[] = []
+      while (index < messages.length) {
+        const current = messages[index]
+        if (!current || current.role !== 'tool') break
+        for (const part of current.parts) {
+          if (part.type === 'tool-result') {
+            content.push({
+              type: 'tool_result',
+              tool_use_id: part.toolCallId,
+              content: part.output,
+              is_error: part.isError
+            })
+          }
+        }
+        index += 1
+      }
+      index -= 1
+      if (content.length > 0) result.push({ role: 'user', content })
+      continue
+    }
+    const converted = toNonToolMessage(message)
+    if (converted) result.push(converted)
+  }
+  return result
+}
+
+function applyCacheControlToTools(
+  tools: readonly AnthropicTool[],
+  cacheControl: AnthropicCacheControl
+): AnthropicTool[] {
+  return tools.map((tool, index) =>
+    index === tools.length - 1 ? { ...tool, cache_control: cacheControl } : tool
+  )
+}
+
+function applyCacheControlToMessages(
+  messages: readonly AnthropicMessage[],
+  cacheControl: AnthropicCacheControl
+): AnthropicMessage[] {
+  let targetMessageIndex = -1
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index]?.role === 'user') {
+      targetMessageIndex = index
+      break
+    }
+  }
+  if (targetMessageIndex === -1) return [...messages]
+
+  const target = messages[targetMessageIndex]
+  if (!target) return [...messages]
+
+  let targetBlockIndex = -1
+  for (let index = target.content.length - 1; index >= 0; index -= 1) {
+    const block = target.content[index]
+    if (block && (block.type === 'text' || block.type === 'tool_result')) {
+      targetBlockIndex = index
+      break
+    }
+  }
+  if (targetBlockIndex === -1) return [...messages]
+
+  return messages.map((message, messageIndex) => {
+    if (messageIndex !== targetMessageIndex) return message
+    return {
+      ...message,
+      content: message.content.map((block, blockIndex) => {
+        if (blockIndex !== targetBlockIndex) return block
+        if (block.type === 'text') return { ...block, cache_control: cacheControl }
+        if (block.type === 'tool_result') return { ...block, cache_control: cacheControl }
+        return block
+      })
+    }
+  })
+}
+
+function mapStopReason(stopReason: string | undefined): ProviderFinishReason {
+  if (stopReason === 'max_tokens') return 'length'
+  if (stopReason === 'tool_use') return 'tool-calls'
+  if (stopReason === 'refusal' || stopReason === 'sensitive') return 'content-filter'
+  return 'stop'
+}
+
 function createAnthropicCompatibleProvider(
   configuration: AnthropicConfiguration,
   dependencies: ChatProviderDependencies,
   chatUrl: string
 ): ChatProvider {
-  const maxTokens = configuration.maxTokens ?? DEFAULT_MAX_TOKENS
+  const configuredMaxTokens = configuration.maxTokens ?? DEFAULT_MAX_TOKENS
   const negotiate = createRequestNegotiator({
     supportsFallbackAuth: Boolean(configuration.apiKey),
     // Anthropic-compatible gateways may front non-Claude models with adaptive
@@ -168,51 +314,90 @@ function createAnthropicCompatibleProvider(
   })
   return {
     getModelCapabilities: async () => getOptimisticThinkingCapabilities(),
-    stream: async ({ messages, tools, thinkingEffort, signal, onPerformanceMetrics }) => {
-      const system = messages
+    stream: async ({
+      cacheRetention,
+      maxTokens: inputMaxTokens,
+      messages,
+      temperature,
+      tools,
+      thinkingEffort,
+      signal,
+      onPerformanceMetrics
+    }) => {
+      const effectiveMaxTokens = inputMaxTokens ?? configuredMaxTokens
+      const transformedMessages = transformMessages(messages, {
+        targetProvider: 'anthropic-compatible',
+        targetModelId: configuration.modelId,
+        normalizeToolCallId: normalizeAnthropicToolCallId
+      })
+      const system = transformedMessages
         .filter((message) => message.role === 'system')
         .flatMap((message) =>
           message.parts.filter((part) => part.type === 'text').map((part) => part.text)
         )
         .join('\n')
-      const requestMessages = messages
-        .filter((message) => message.role !== 'system')
-        .map(toMessage)
-        .filter((message): message is NonNullable<typeof message> => message !== null)
-      const getThinking = (variant: RequestVariant) =>
-        variant.includeThinking && thinkingEffort !== 'none'
-          ? (() => {
-              if (!variant.useFallbackThinking) return { type: 'adaptive' as const }
-              const budgetTokens = getThinkingBudget(thinkingEffort, maxTokens)
-              return budgetTokens
-                ? { type: 'enabled' as const, budget_tokens: budgetTokens }
-                : undefined
-            })()
-          : undefined
-      const request: AnthropicRequest = {
-        model: configuration.modelId,
-        max_tokens: maxTokens,
-        messages: requestMessages,
-        stream: true
+      const requestMessages = toMessages(transformedMessages)
+      const baseTools: AnthropicTool[] | undefined = tools?.length
+        ? tools.map((tool: ChatProviderTool) => ({
+            name: tool.name,
+            description: tool.description,
+            input_schema: tool.inputSchema
+          }))
+        : undefined
+      const cacheControl = toCacheControl(cacheRetention)
+      const features: OptionalRequestFeature[] = cacheControl ? ['cacheControl'] : []
+      const negotiatedThinkingEffort =
+        thinkingEffort !== 'none' && thinkingEffort !== 'default' && thinkingEffort !== 'auto'
+          ? thinkingEffort
+          : null
+
+      const buildRequest = (variant: RequestVariant): AnthropicRequest => {
+        const useCacheControl =
+          cacheControl !== undefined && !variant.disabledFeatures?.has('cacheControl')
+        const body: AnthropicRequest = {
+          model: configuration.modelId,
+          max_tokens: effectiveMaxTokens,
+          messages: useCacheControl
+            ? applyCacheControlToMessages(requestMessages, cacheControl)
+            : requestMessages,
+          stream: true
+        }
+        if (system) {
+          body.system = useCacheControl
+            ? [{ type: 'text', text: system, cache_control: cacheControl }]
+            : system
+        }
+        if (baseTools) {
+          body.tools = useCacheControl
+            ? applyCacheControlToTools(baseTools, cacheControl)
+            : baseTools
+        }
+        let thinkingEnabled = false
+        if (variant.includeThinking && negotiatedThinkingEffort !== null) {
+          if (!variant.useFallbackThinking) {
+            body.thinking = { type: 'adaptive' }
+            const effort = toAdaptiveEffort(negotiatedThinkingEffort)
+            if (effort) body.output_config = { effort }
+            thinkingEnabled = true
+          } else {
+            const budgetTokens = getThinkingBudget(negotiatedThinkingEffort, effectiveMaxTokens)
+            if (budgetTokens) {
+              body.thinking = { type: 'enabled', budget_tokens: budgetTokens }
+              thinkingEnabled = true
+            }
+          }
+        }
+        // Anthropic rejects explicit temperature when extended or adaptive thinking is enabled.
+        if (temperature !== undefined && !thinkingEnabled) body.temperature = temperature
+        return body
       }
-      if (system) request.system = system
-      if (tools?.length)
-        request.tools = tools.map((tool: ChatProviderTool) => ({
-          name: tool.name,
-          description: tool.description,
-          input_schema: tool.inputSchema
-        }))
+
       const response = await negotiate({
         signal,
-        // Only the optimistic effort levels carry thinking; other selections
-        // stream without a thinking field at all.
-        thinkingEffort:
-          isOptimisticThinkingEffort(thinkingEffort) && thinkingEffort !== 'none'
-            ? thinkingEffort
-            : null,
+        thinkingEffort: negotiatedThinkingEffort,
+        features,
         attempt: (variant) => {
-          const thinking = getThinking(variant)
-          const body = thinking ? { ...request, thinking } : request
+          const body = buildRequest(variant)
           const headers = createAnthropicHeaders(
             configuration.apiKey,
             configuration.headers,
@@ -238,11 +423,37 @@ function createAnthropicCompatibleProvider(
           'The Anthropic-compatible provider returned invalid tool arguments.'
         )
         const reasoning = new Map<number, ReasoningChunkEmitter>()
+        const redactedReasoning = new Map<number, { id: string; metadata: ProviderMetadata }>()
         const signatures = new Map<number, string>()
         const toolUses = new Map<
           number,
-          { id?: string; name?: string; argumentsJson: string; initialInput?: unknown }
+          { id?: string; name?: string; argumentsJson: string; initialInput?: JsonValue }
         >()
+        const getReasoningEmitter = (index: number): ReasoningChunkEmitter => {
+          const existing = reasoning.get(index)
+          if (existing) return existing
+          const created = createReasoningChunkEmitter(dependencies.createId)
+          reasoning.set(index, created)
+          return created
+        }
+
+        let inputTokens: number | undefined
+        let outputTokens: number | undefined
+        let cachedInputTokens: number | undefined
+        let cacheWriteTokens: number | undefined
+        const recordUsage = (raw: z.infer<typeof UsageSchema> | undefined): void => {
+          if (!raw) return
+          if (raw.input_tokens !== undefined) inputTokens = raw.input_tokens
+          if (raw.output_tokens !== undefined) {
+            outputTokens = raw.output_tokens
+            onPerformanceMetrics?.({ outputTokens: raw.output_tokens })
+          }
+          if (raw.cache_read_input_tokens !== undefined)
+            cachedInputTokens = raw.cache_read_input_tokens
+          if (raw.cache_creation_input_tokens !== undefined)
+            cacheWriteTokens = raw.cache_creation_input_tokens
+        }
+
         let stopReason: string | undefined
         let completed = false
         for await (const event of parseSse(stream)) {
@@ -256,29 +467,42 @@ function createAnthropicCompatibleProvider(
               'The Anthropic-compatible streaming response contained invalid event data.'
             )
           if (parsed.data.error) throw providerApiError(parsed.data.error)
-          if (parsed.data.usage?.output_tokens !== undefined)
-            onPerformanceMetrics?.({ outputTokens: parsed.data.usage.output_tokens })
+          recordUsage(parsed.data.message?.usage)
+          recordUsage(parsed.data.usage)
           if (event.event === 'message_delta') stopReason = parsed.data.delta?.stop_reason
           const index = parsed.data.index ?? 0
           if (
             event.event === 'content_block_start' &&
             parsed.data.content_block?.type === 'thinking'
-          )
-            reasoning.set(index, createReasoningChunkEmitter(dependencies.createId))
+          ) {
+            const emitter = getReasoningEmitter(index)
+            if (parsed.data.content_block.thinking)
+              yield* emitter.emitDelta(parsed.data.content_block.thinking)
+          }
+          if (
+            event.event === 'content_block_start' &&
+            parsed.data.content_block?.type === 'redacted_thinking' &&
+            parsed.data.content_block.data !== undefined
+          ) {
+            const id = dependencies.createId()
+            const metadata: ProviderMetadata = {
+              anthropic: { redactedData: parsed.data.content_block.data, redacted: true }
+            }
+            redactedReasoning.set(index, { id, metadata })
+            yield { type: 'reasoning-start', id, providerMetadata: metadata }
+          }
           if (
             event.event === 'content_block_delta' &&
             parsed.data.delta?.type === 'thinking_delta' &&
             parsed.data.delta.thinking
           )
-            yield* (
-              reasoning.get(index) ?? createReasoningChunkEmitter(dependencies.createId)
-            ).emitDelta(parsed.data.delta.thinking)
+            yield* getReasoningEmitter(index).emitDelta(parsed.data.delta.thinking)
           if (
             event.event === 'content_block_delta' &&
             parsed.data.delta?.type === 'signature_delta' &&
             parsed.data.delta.signature
           )
-            signatures.set(index, parsed.data.delta.signature)
+            signatures.set(index, (signatures.get(index) ?? '') + parsed.data.delta.signature)
           if (
             event.event === 'content_block_delta' &&
             parsed.data.delta?.type === 'text_delta' &&
@@ -310,6 +534,15 @@ function createAnthropicCompatibleProvider(
             }
           }
           if (event.event === 'content_block_stop') {
+            const redacted = redactedReasoning.get(index)
+            if (redacted) {
+              redactedReasoning.delete(index)
+              yield {
+                type: 'reasoning-end',
+                id: redacted.id,
+                providerMetadata: redacted.metadata
+              }
+            }
             const signature = signatures.get(index)
             yield* reasoning
               .get(index)
@@ -336,21 +569,47 @@ function createAnthropicCompatibleProvider(
         }
         if (toolUses.size > 0) throw new ProviderError('incomplete_stream')
         if (!completed) throw new ProviderError('incomplete_stream')
+        for (const redacted of redactedReasoning.values()) {
+          yield {
+            type: 'reasoning-end',
+            id: redacted.id,
+            providerMetadata: redacted.metadata
+          }
+        }
         for (const [index, emitter] of reasoning)
           yield* emitter.finish(
             signatures.has(index) ? { anthropic: { signature: signatures.get(index) } } : undefined
           )
         yield* text.finish()
+
+        const finish = providerFinish({ reason: mapStopReason(stopReason) })
+        if (
+          inputTokens !== undefined ||
+          outputTokens !== undefined ||
+          cachedInputTokens !== undefined ||
+          cacheWriteTokens !== undefined
+        ) {
+          const usage: ProviderUsage = {}
+          if (inputTokens !== undefined) usage.inputTokens = inputTokens
+          if (outputTokens !== undefined) usage.outputTokens = outputTokens
+          if (cachedInputTokens !== undefined) usage.cachedInputTokens = cachedInputTokens
+          if (cacheWriteTokens !== undefined) usage.cacheWriteTokens = cacheWriteTokens
+          usage.totalTokens =
+            (inputTokens ?? 0) +
+            (cachedInputTokens ?? 0) +
+            (cacheWriteTokens ?? 0) +
+            (outputTokens ?? 0)
+          finish.usage = usage
+        }
+        if (signatures.size > 0) {
+          const reasoningSignatures: Record<string, string> = {}
+          for (const [index, signature] of signatures)
+            reasoningSignatures[String(index)] = signature
+          finish.continuation = { provider: 'anthropic-compatible', reasoningSignatures }
+        }
         // `max_tokens` is an incomplete response, not a successful finish.
         // The main-process runner consumes this signal and performs one bounded continuation.
-        yield providerFinish({
-          reason:
-            stopReason === 'max_tokens'
-              ? 'length'
-              : stopReason === 'tool_use'
-                ? 'tool-calls'
-                : 'stop'
-        })
+        yield finish
       })()
     }
   }

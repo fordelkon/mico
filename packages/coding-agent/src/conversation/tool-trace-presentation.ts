@@ -14,7 +14,7 @@ import {
   type ChatToolTracePresentation,
   type ChatToolTracePart
 } from '../contracts/chat'
-import type { ToolExecutionTrace } from '@mico/agent-core'
+import type { ToolErrorKind, ToolExecutionTrace } from '@mico/agent-core'
 
 type StoredToolTrace = {
   toolCallId: string
@@ -25,8 +25,31 @@ type StoredToolTrace = {
   summary: string
   startedAt: number
   finishedAt: number
+  errorKind?: ToolErrorKind
+  durationMs?: number
 }
 type TruncatedToolPresentationText = { isTruncated: boolean; text: string }
+
+const ToolErrorKindSchema: z.ZodType<ToolErrorKind> = z.enum([
+  'validation',
+  'denied',
+  'blocked',
+  'aborted',
+  'not_found',
+  'execution'
+])
+const WriteOperationDetailsSchema = z.object({
+  operation: z.enum(['created', 'replaced'])
+})
+const WriteCreatedDetailsSchema = z.object({
+  created: z.boolean()
+})
+const ReadDetailsSchema = z.object({
+  linesReturned: z.number().int().nonnegative()
+})
+const EditDetailsSchema = z.object({
+  replacements: z.number().int().positive()
+})
 
 const StoredToolTraceSchema: z.ZodType<StoredToolTrace> = z.object({
   toolCallId: z.string().trim().min(1).max(200),
@@ -36,7 +59,9 @@ const StoredToolTraceSchema: z.ZodType<StoredToolTrace> = z.object({
   status: z.enum(['completed', 'failed']),
   summary: z.string().trim().min(1).max(500),
   startedAt: z.number().int().nonnegative(),
-  finishedAt: z.number().int().nonnegative()
+  finishedAt: z.number().int().nonnegative(),
+  errorKind: ToolErrorKindSchema.optional(),
+  durationMs: z.number().int().nonnegative().optional()
 })
 const ToolTracePayloadSchema = z.object({ trace: StoredToolTraceSchema })
 const TOOL_TRACE_PRESENTATION_MAX_BYTES = 64 * 1024
@@ -57,16 +82,22 @@ function toStoredToolTrace(trace: ToolExecutionTrace): StoredToolTrace {
   const status = trace.isError ? 'failed' : 'completed'
   const startedAt = Math.max(0, Math.trunc(trace.startedAt))
   const finishedAt = Math.max(startedAt, Math.trunc(trace.finishedAt))
-  return {
+  const stored: StoredToolTrace = {
     toolCallId: trace.toolCallId.trim().slice(0, 200) || 'unknown-call',
     toolName,
     input,
-    presentation: toToolTracePresentation(toolName, source, trace.output),
+    presentation: toToolTracePresentation(toolName, source, trace.output, trace.details),
     status,
-    summary: toolTraceSummary(toolName, input, status, trace.output),
+    summary: toolTraceSummary(toolName, input, status, trace.output, trace.details),
     startedAt,
     finishedAt
   }
+  const errorKind = ToolErrorKindSchema.safeParse(trace.errorKind)
+  if (errorKind.success) stored.errorKind = errorKind.data
+  if (trace.durationMs !== undefined && Number.isFinite(trace.durationMs)) {
+    stored.durationMs = Math.max(0, Math.round(trace.durationMs))
+  }
+  return stored
 }
 function parseToolTracePayload(value: string): { trace: StoredToolTrace } {
   return ToolTracePayloadSchema.parse(JSON.parse(value))
@@ -120,10 +151,21 @@ function shortenResearchPreview(output: string): string | undefined {
   return undefined
 }
 
+function writeOperationFromDetails(
+  details: ToolExecutionTrace['details']
+): 'created' | 'replaced' | undefined {
+  const byOperation = WriteOperationDetailsSchema.safeParse(details)
+  if (byOperation.success) return byOperation.data.operation
+  const byCreated = WriteCreatedDetailsSchema.safeParse(details)
+  if (byCreated.success) return byCreated.data.created ? 'created' : 'replaced'
+  return undefined
+}
+
 function toToolTracePresentation(
   toolName: string,
   input: z.infer<typeof ToolTraceSourceInputSchema> | undefined,
-  output: string
+  output: string,
+  details?: ToolExecutionTrace['details']
 ): StoredToolTrace['presentation'] {
   // Finished legacy edits retain an empty preview even when no edit fields were recorded.
   const presentation = getToolTracePresentation(
@@ -145,13 +187,18 @@ function toToolTracePresentation(
     if (content) return { ...presentation, content, isTruncated: true }
   }
   const preview = truncateToolPresentationText(presentation.content)
+  if (presentation.type === 'write') {
+    const operation = writeOperationFromDetails(details) ?? presentation.operation
+    return { ...presentation, content: preview.text, isTruncated: preview.isTruncated, operation }
+  }
   return { ...presentation, content: preview.text, isTruncated: preview.isTruncated }
 }
 function toolTraceSummary(
   toolName: string,
   input: ChatToolTraceInput,
   status: StoredToolTrace['status'],
-  output: string
+  output: string,
+  details?: ToolExecutionTrace['details']
 ): string {
   if (status === 'failed') return 'Tool execution failed.'
   switch (toolName) {
@@ -159,21 +206,26 @@ function toolTraceSummary(
     case 'Grep':
       return output.split('\n')[0].slice(0, 500)
     case 'Read': {
-      const lineCount = output
-        .split('\n')
-        .filter((line) => line.trim() && !line.startsWith('[More content available.')).length
+      const parsed = ReadDetailsSchema.safeParse(details)
+      const lineCount = parsed.success
+        ? parsed.data.linesReturned
+        : output
+            .split('\n')
+            .filter((line) => line.trim() && !line.startsWith('[More content available.')).length
       return `Read ${lineCount} ${lineCount === 1 ? 'line' : 'lines'}.`
     }
     case 'Write': {
-      const operation = getWriteOperation(output)
+      const operation = writeOperationFromDetails(details) ?? getWriteOperation(output)
       if (operation === 'created') return input.path ? `Created ${input.path}.` : 'Created file.'
       if (operation === 'replaced') return input.path ? `Replaced ${input.path}.` : 'Replaced file.'
       return input.path ? `Wrote ${input.path}.` : 'Wrote file.'
     }
-    case 'Edit':
-      return input.path
-        ? `Edited ${input.path}${input.editCount ? ` · ${input.editCount} changes` : ''}.`
-        : 'Edited file.'
+    case 'Edit': {
+      const parsed = EditDetailsSchema.safeParse(details)
+      const count = parsed.success ? parsed.data.replacements : input.editCount
+      if (input.path) return `Edited ${input.path}${count ? ` · ${count} changes` : ''}.`
+      return parsed.success ? `Edited file · ${parsed.data.replacements} changes.` : 'Edited file.'
+    }
     case 'Bash':
       return 'Command completed.'
     default:

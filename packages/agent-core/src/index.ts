@@ -1,16 +1,40 @@
-export { runModelLoop, OutputTokenLimitError, type ModelLoopInput } from './model-loop'
+export {
+  runModelLoop,
+  OutputTokenLimitError,
+  StepLimitError,
+  type AfterStepContext,
+  type AfterStepDecision,
+  type ModelLoopInput,
+  type NextStepContext,
+  type PreparedStepInput
+} from './model-loop'
+export type { RetryEvent } from './model-step-retry'
 export { ToolLoopError, toolRequestKey } from './repeated-tool-failures'
 export { TextGeneration, TextGenerationRejected } from './text-generation'
-export type {
-  AgentStep,
-  ExecutionJournal,
-  ModelStepAccepted,
-  ToolCall,
-  ToolExecution,
-  ToolExecutionCallbacks,
-  ToolExecutionPort,
-  ToolExecutionSettled,
-  ToolExecutionStarted,
-  ToolExecutionTrace,
-  ToolOutputDelta
+export {
+  AgentController,
+  createAgentController,
+  type AgentControllerOptions,
+  type AgentControllerState,
+  type AgentRunOptions,
+  type AgentRunResult,
+  type QueueMode
+} from './agent-controller'
+export {
+  addProviderUsage,
+  emptyAggregatedUsage,
+  type AgentEvent,
+  type AgentStep,
+  type AggregatedUsage,
+  type ExecutionJournal,
+  type ModelStepAccepted,
+  type ToolCall,
+  type ToolErrorKind,
+  type ToolExecution,
+  type ToolExecutionCallbacks,
+  type ToolExecutionPort,
+  type ToolExecutionSettled,
+  type ToolExecutionStarted,
+  type ToolExecutionTrace,
+  type ToolOutputDelta
 } from './contracts'

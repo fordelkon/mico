@@ -137,4 +137,88 @@ describe('discoverModels', () => {
       )
     ).rejects.toThrow('Ollama model discovery failed (503 Unavailable).')
   })
+
+  it('user forwards an abort signal when listing models, then initial and retry requests receive it', async () => {
+    const controller = new AbortController()
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response('denied', { status: 401, statusText: 'Unauthorized' }))
+      .mockResolvedValueOnce(jsonResponse({ data: [{ id: 'claude-sonnet' }] }))
+
+    await expect(
+      discoverModels(
+        {
+          provider: 'anthropic-compatible',
+          baseUrl: 'https://example.com',
+          apiKey: 'provider-key',
+          signal: controller.signal
+        },
+        { fetch }
+      )
+    ).resolves.toEqual([{ modelId: 'claude-sonnet', displayName: 'claude-sonnet' }])
+
+    expect(fetch.mock.calls[0]?.[1]?.signal).toBe(controller.signal)
+    expect(fetch.mock.calls[1]?.[1]?.signal).toBe(controller.signal)
+  })
+
+  it('user aborts before model discovery starts when calling discoverModels, then no request is sent', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const fetch = vi.fn<typeof globalThis.fetch>()
+
+    await expect(
+      discoverModels(
+        { provider: 'ollama', baseUrl: 'http://localhost:11434', signal: controller.signal },
+        { fetch }
+      )
+    ).rejects.toMatchObject({ name: 'AbortError' })
+
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('user aborts an in-flight discovery request when waiting, then the abort error is preserved', async () => {
+    const controller = new AbortController()
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (_input, init) => {
+      controller.abort()
+      init?.signal?.throwIfAborted()
+      return jsonResponse({ models: [] })
+    })
+
+    await expect(
+      discoverModels(
+        { provider: 'ollama', baseUrl: 'http://localhost:11434', signal: controller.signal },
+        { fetch }
+      )
+    ).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it.each([
+    new TypeError('fetch failed https://secret.internal/api'),
+    new DOMException('timed out https://secret.internal/api', 'TimeoutError')
+  ])(
+    'user hits a transport failure when discovering models, then gets a safe ProviderError',
+    async (failure) => {
+      const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(failure)
+      const error = await discoverModels(
+        { provider: 'ollama', baseUrl: 'http://localhost:11434' },
+        { fetch }
+      ).catch((cause: unknown) => cause)
+
+      expect(error).toMatchObject({ name: 'ProviderError', kind: 'transport' })
+      expect(String(error)).not.toContain('secret.internal')
+    }
+  )
+
+  it('user receives malformed JSON when discovering models, then gets a safe provider error', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(new Response('secret html error page', { status: 200 }))
+    const error = await discoverModels(
+      { provider: 'ollama', baseUrl: 'http://localhost:11434' },
+      { fetch }
+    ).catch((cause: unknown) => cause)
+
+    expect(error).toMatchObject({ name: 'ProviderError', kind: 'provider' })
+    expect(String(error)).not.toContain('secret html error page')
+  })
 })

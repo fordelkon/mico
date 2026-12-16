@@ -1,0 +1,638 @@
+{
+  "id": "02-execution-workflow",
+  "diagramType": "workflow",
+  "title": {
+    "en": "Turn Lifecycle, Fail-Closed Security Gates & Tool Batching",
+    "zh": "Turn 生命周期、失败关闭安全闸门与工具批处理"
+  },
+  "subtitle": {
+    "en": "Step-by-step execution from turn admission through runModelLoop, truncated-call guard, extension interception, authorization, and real-time journaling.",
+    "zh": "从 Turn 准入、runModelLoop、截断调用防护、扩展拦截、权限重校验到实时日志落盘与下一轮转向的完整执行闭环。"
+  },
+  "direction": "TB",
+  "canvas": {
+    "width": 1240,
+    "height": 1140,
+    "padding": 36
+  },
+  "legend": [
+    {
+      "role": "substrate",
+      "tone": "indigo",
+      "label": { "en": "Admission & Prep", "zh": "准入与准备" }
+    },
+    {
+      "role": "loop",
+      "tone": "teal",
+      "label": { "en": "Model Loop & Retry", "zh": "模型循环与重试" }
+    },
+    {
+      "role": "gate",
+      "tone": "rose",
+      "label": { "en": "Fail-Closed Security Gate", "zh": "失败关闭安全闸门" }
+    },
+    {
+      "role": "harness",
+      "tone": "emerald",
+      "label": { "en": "Sandboxed Execution & Journal", "zh": "受控执行与落盘" }
+    },
+    {
+      "role": "extension",
+      "tone": "violet",
+      "label": { "en": "Steering & Follow-Up", "zh": "转向与后续闭环" }
+    }
+  ],
+  "groups": [
+    {
+      "id": "grp-stage-1",
+      "label": {
+        "en": "Stage 1 · Turn Admission, Model Step Loop & Output Truncation Guard",
+        "zh": "阶段 1 · Turn 准入、模型步进循环与截断输出防护"
+      },
+      "badge": { "en": "STEP 1–3", "zh": "步骤 1–3" },
+      "tone": "indigo",
+      "x": 64,
+      "y": 142,
+      "w": 1140,
+      "h": 200,
+      "dashed": false
+    },
+    {
+      "id": "grp-stage-2",
+      "label": {
+        "en": "Stage 2 · Fail-Closed Extension Gate, Concurrency Batching & Path Authorization",
+        "zh": "阶段 2 · 失败关闭扩展拦截、并发重分批与路径权限重校验"
+      },
+      "badge": { "en": "GATES 4–6", "zh": "闸门 4–6" },
+      "tone": "rose",
+      "x": 64,
+      "y": 380,
+      "w": 1140,
+      "h": 200,
+      "dashed": false
+    },
+    {
+      "id": "grp-stage-3",
+      "label": {
+        "en": "Stage 3 · Serialized Mutation / Process-Group Bash & Real-Time Settlement",
+        "zh": "阶段 3 · 写队列串行化 / 进程组 Bash 与实时日志结算"
+      },
+      "badge": { "en": "EXEC 7–9", "zh": "执行 7–9" },
+      "tone": "emerald",
+      "x": 64,
+      "y": 618,
+      "w": 1140,
+      "h": 200,
+      "dashed": false
+    },
+    {
+      "id": "grp-stage-4",
+      "label": {
+        "en": "Stage 4 · Steering Commit, Next-Step Preparation & Follow-Up Closure",
+        "zh": "阶段 4 · 转向快照提交、下一步上下文准备与追问收尾"
+      },
+      "badge": { "en": "LOOP 10–12", "zh": "续步 10–12" },
+      "tone": "violet",
+      "x": 64,
+      "y": 856,
+      "w": 1140,
+      "h": 200,
+      "dashed": false
+    }
+  ],
+  "nodes": [
+    {
+      "id": "n-admission",
+      "group": "grp-stage-1",
+      "role": "substrate",
+      "tone": "indigo",
+      "badge": { "en": "1 · Admission", "zh": "1 · 准入检查" },
+      "title": { "en": "Turn Admission & Auto-Compact", "zh": "Turn 准入与预算预压缩" },
+      "subtitle": {
+        "en": "previewTurn estimates budget, runs bounded auto-compaction, then pins beginTurn.",
+        "zh": "previewTurn 评估输入预算，超限时触发有界预压缩，随后 beginTurn 落库立项。"
+      },
+      "code": "previewTurn -> compactPendingContext -> beginTurn",
+      "sources": [
+        "packages/coding-agent/src/conversation/turn.ts",
+        "packages/coding-agent/src/conversation/auto-compaction.ts",
+        "packages/coding-agent/src/conversation/session-store.ts"
+      ],
+      "symbols": ["TurnExecutor", "compactPendingContext", "previewTurn", "beginTurn"],
+      "invariants": {
+        "en": [
+          "At most one bounded pre-turn compaction runs before admission commits.",
+          "Rejects with ContextBudgetExceeded if projected input still exceeds budget."
+        ],
+        "zh": [
+          "准入提交前最多执行一次有界预压缩，绝不无限循环。",
+          "压缩后仍超出预算时抛出 ContextBudgetExceeded，拒绝无效入队。"
+        ]
+      },
+      "x": 82,
+      "y": 186,
+      "w": 332,
+      "h": 142
+    },
+    {
+      "id": "n-model-loop",
+      "group": "grp-stage-1",
+      "role": "loop",
+      "tone": "teal",
+      "badge": { "en": "2 · Core Loop", "zh": "2 · 模型循环" },
+      "title": { "en": "runModelLoop & Retry Guards", "zh": "runModelLoop 与重试熔断" },
+      "subtitle": {
+        "en": "Enforces maxSteps, transient backoff via ModelStepRetry & RepeatedToolFailures.",
+        "zh": "控制 maxSteps 上限、ModelStepRetry 瞬态退避及重复失败熔断。"
+      },
+      "code": "runModelLoop / ModelStepRetry / RepeatedToolFailures",
+      "sources": [
+        "packages/agent-core/src/model-loop.ts",
+        "packages/agent-core/src/model-step-retry.ts",
+        "packages/agent-core/src/repeated-tool-failures.ts"
+      ],
+      "symbols": [
+        "runModelLoop",
+        "ModelStepRetry",
+        "RepeatedToolFailures",
+        "ToolLoopError",
+        "StepLimitError"
+      ],
+      "invariants": {
+        "en": [
+          "Tracks identical failing tool requests by toolRequestKey to break infinite loops.",
+          "Only retries safe transient provider errors before side effects commit."
+        ],
+        "zh": [
+          "通过 toolRequestKey 追踪重复失败调用，及时熔断死循环。",
+          "仅在无副作用阶段对瞬态协议错误执行退避重试。"
+        ]
+      },
+      "x": 468,
+      "y": 186,
+      "w": 332,
+      "h": 142
+    },
+    {
+      "id": "n-length-guard",
+      "group": "grp-stage-1",
+      "role": "gate",
+      "tone": "rose",
+      "badge": { "en": "3 · Output Guard", "zh": "3 · 截断防护" },
+      "title": { "en": "Truncated-Call Length Guard", "zh": "输出截断工具调用防护" },
+      "subtitle": {
+        "en": "When finishReason === 'length', blocks partial tool calls & injects recovery hint.",
+        "zh": "命中 finishReason === 'length' 时拦截不完整调用并注入合成错误与恢复提示。"
+      },
+      "code": "finishReason === 'length' / OutputTokenLimitError",
+      "sources": ["packages/agent-core/src/model-loop.ts"],
+      "symbols": [
+        "OutputTokenLimitError",
+        "MAX_OUTPUT_TOKEN_RECOVERIES",
+        "TRUNCATED_TOOL_CALL_MESSAGE"
+      ],
+      "invariants": {
+        "en": [
+          "Never executes a tool call emitted in a length-truncated assistant step.",
+          "Allows at most 1 automatic output-token recovery before surfacing failure."
+        ],
+        "zh": [
+          "绝不执行因输出长度截断而产生的半成品工具调用。",
+          "最多自动触发 1 次输出截断续写恢复，防止死循环。"
+        ]
+      },
+      "x": 854,
+      "y": 186,
+      "w": 332,
+      "h": 142
+    },
+    {
+      "id": "n-ext-gate",
+      "group": "grp-stage-2",
+      "role": "gate",
+      "tone": "rose",
+      "badge": { "en": "4 · Fail-Closed", "zh": "4 · 失败关闭" },
+      "title": { "en": "ExtensionRunner.onToolCall", "zh": "扩展前置工具拦截闸门" },
+      "subtitle": {
+        "en": "Evaluates allow | modify | ask | block in order; throw or timeout blocks immediately.",
+        "zh": "按序评估 allow/modify/ask/block；任何异常或超时均立即阻断。"
+      },
+      "code": "ExtensionRunner.runToolCall (fail-closed)",
+      "sources": [
+        "packages/coding-agent/src/extensions/runner.ts",
+        "packages/coding-agent/src/extensions/types.ts"
+      ],
+      "symbols": ["ExtensionRunner", "runToolCall", "ToolCallDecision", "DEFAULT_HOOK_TIMEOUT_MS"],
+      "invariants": {
+        "en": [
+          "Passes structuredClone(input) to every hook so extensions cannot mutate shared state.",
+          "Hook errors or 10s timeouts report onError and return action: 'block'."
+        ],
+        "zh": [
+          "向每个钩子传入深拷贝入参，隔离扩展副作用。",
+          "钩子抛错或 10 秒超时均上报 onError 并强制返回 block。"
+        ]
+      },
+      "x": 82,
+      "y": 424,
+      "w": 332,
+      "h": 142
+    },
+    {
+      "id": "n-batch-partition",
+      "group": "grp-stage-2",
+      "role": "gate",
+      "tone": "amber",
+      "badge": { "en": "5 · Batching", "zh": "5 · 并发分批" },
+      "title": { "en": "ToolRegistry.executeBatch", "zh": "修改后重分类并发批处理" },
+      "subtitle": {
+        "en": "Re-evaluates isConcurrencySafe after modify; parallel reads, serial writes.",
+        "zh": "拦截修改入参后重新评估 isConcurrencySafe；只读并行、写操作串行。"
+      },
+      "code": "executeBatch -> partitionResolvedCalls",
+      "sources": [
+        "packages/coding-agent/src/tools/registry.ts",
+        "packages/coding-agent/src/tools/bash-tool.ts"
+      ],
+      "symbols": ["ToolRegistry", "executeBatch", "isConcurrencySafe", "isReadOnlyBashCommand"],
+      "invariants": {
+        "en": [
+          "If beforeToolCall modifies a read into an unsafe call, it breaks out to serial.",
+          "Results always return indexed strictly in original model submission order."
+        ],
+        "zh": [
+          "若前置钩子将安全调用改写为危险调用，立即降级为串行批次。",
+          "无论并发完成先后，结果严格按模型提交顺序回传。"
+        ]
+      },
+      "x": 468,
+      "y": 424,
+      "w": 332,
+      "h": 142
+    },
+    {
+      "id": "n-auth-path",
+      "group": "grp-stage-2",
+      "role": "gate",
+      "tone": "rose",
+      "badge": { "en": "6 · TOCTOU Gate", "zh": "6 · 权限与路径" },
+      "title": { "en": "Path Policy & authorizeTool", "zh": "路径边界、审批与重校验" },
+      "subtitle": {
+        "en": "Canonical symlink check, protected-path guard, user approval & target.revalidate().",
+        "zh": "符号链接规范化校验、敏感路径保护、审批决策及审批后 target.revalidate()。"
+      },
+      "code": "resolveWorkspacePath / authorizeTool / revalidate()",
+      "sources": [
+        "packages/coding-agent/src/tools/path-policy.ts",
+        "packages/coding-agent/src/tools/permissions.ts"
+      ],
+      "symbols": [
+        "resolveWorkspacePath",
+        "authorizeTool",
+        "rememberDenials",
+        "ToolPermissionDeniedError"
+      ],
+      "invariants": {
+        "en": [
+          "Follows dangling symlinks & resolves '..' one segment at a time against realpath.",
+          "target.revalidate() aborts if canonical file identity changed during approval wait."
+        ],
+        "zh": [
+          "逐段解析悬空符号链接与 .. 片段，阻断跨出工作区逃逸。",
+          "用户审批等待后复验规范路径，目标被替换时立即中止。"
+        ]
+      },
+      "x": 854,
+      "y": 424,
+      "w": 332,
+      "h": 142
+    },
+    {
+      "id": "n-mutation-exec",
+      "group": "grp-stage-3",
+      "role": "harness",
+      "tone": "emerald",
+      "badge": { "en": "7 · Execution", "zh": "7 · 隔离执行" },
+      "title": { "en": "File Queue & Process-Group Bash", "zh": "写队列与进程组 Bash" },
+      "subtitle": {
+        "en": "Per-file canonical write queue + detached Bash tree SIGTERM->SIGKILL cleanup.",
+        "zh": "同路径写串行队列防竞态，Bash 独立进程组确保超时/取消整树终止。"
+      },
+      "code": "withFileMutationQueue / terminateProcessTree",
+      "sources": [
+        "packages/coding-agent/src/tools/file-mutation-queue.ts",
+        "packages/coding-agent/src/tools/operations.ts",
+        "packages/coding-agent/src/tools/bash-tool.ts"
+      ],
+      "symbols": ["withFileMutationQueue", "createLocalBashOperations", "terminateProcessTree"],
+      "invariants": {
+        "en": [
+          "Distinct files edit concurrently; same canonical path serializes cleanly.",
+          "Unix kills -pid process group (SIGTERM then SIGKILL); Windows invokes taskkill /t."
+        ],
+        "zh": [
+          "不同文件并发修改，相同规范路径严格排队写盘。",
+          "Unix 杀进程组 -pid（先 SIGTERM 后 SIGKILL），Windows 调用 taskkill /t。"
+        ]
+      },
+      "x": 82,
+      "y": 662,
+      "w": 332,
+      "h": 142
+    },
+    {
+      "id": "n-after-tool",
+      "group": "grp-stage-3",
+      "role": "harness",
+      "tone": "emerald",
+      "badge": { "en": "8 · Settlement", "zh": "8 · 实时回调" },
+      "title": { "en": "Post-Hook & onExecutionSettled", "zh": "后置钩子与实时结算" },
+      "subtitle": {
+        "en": "Applies ExtensionRunner.onToolResult, streams trace & fires onExecutionSettled live.",
+        "zh": "运行 onToolResult 裁剪、封装轨迹，并在下一个工具前即时触发 onExecutionSettled。"
+      },
+      "code": "runToolResult -> callbacks.onExecutionSettled",
+      "sources": [
+        "packages/coding-agent/src/tools/registry.ts",
+        "packages/coding-agent/src/extensions/runner.ts"
+      ],
+      "symbols": ["runToolResult", "ToolExecutionCallbacks", "ToolExecutionTrace"],
+      "invariants": {
+        "en": [
+          "onExecutionStarted runs right before side effects; onExecutionSettled right after.",
+          "afterToolCall errors degrade safely to warning without losing settled tool output."
+        ],
+        "zh": [
+          "副作用发生前记录 started，完成后即时落盘 settled，避免批次崩溃丢状态。",
+          "后置扩展异常降级为告警，不会吞掉已产生的真实工具输出。"
+        ]
+      },
+      "x": 468,
+      "y": 662,
+      "w": 332,
+      "h": 142
+    },
+    {
+      "id": "n-journal",
+      "group": "grp-stage-3",
+      "role": "storage",
+      "tone": "emerald",
+      "badge": { "en": "9 · Durability", "zh": "9 · 持久日志" },
+      "title": { "en": "ExecutionJournal & Event Log", "zh": "执行日志与崩溃恢复门禁" },
+      "subtitle": {
+        "en": "Persists tool_execution_settled & model_step_accepted to SQLite / SessionTree.",
+        "zh": "将工具结算与模型步进写入 SQLite runtime_events 或 SessionTree。"
+      },
+      "code": "ExecutionJournal / SessionToolJournal",
+      "sources": [
+        "packages/agent-core/src/contracts.ts",
+        "src/main/ai/conversation/journal/tool-journal.ts",
+        "src/main/ai/conversation/runtime.ts"
+      ],
+      "symbols": [
+        "ExecutionJournal",
+        "SessionToolJournal",
+        "SessionEventLog",
+        "UNKNOWN_TOOL_OUTCOME_MESSAGE"
+      ],
+      "invariants": {
+        "en": [
+          "An interrupted started-but-unsettled tool blocks blind retry via recovery gate.",
+          "Durability write failures escape directly instead of fabricating tool errors."
+        ],
+        "zh": [
+          "若已启动工具因中断未结算，激活恢复门禁禁止盲目重试与压缩。",
+          "持久化失败直接上抛，严禁伪装成普通工具执行错误继续推理。"
+        ]
+      },
+      "x": 854,
+      "y": 662,
+      "w": 332,
+      "h": 142
+    },
+    {
+      "id": "n-steering",
+      "group": "grp-stage-4",
+      "role": "extension",
+      "tone": "violet",
+      "badge": { "en": "10 · Steering", "zh": "10 · 实时转向" },
+      "title": { "en": "Steering Snapshot & Apply", "zh": "步间转向快照与提交" },
+      "subtitle": {
+        "en": "getSteering snapshots mid-turn user guidance; commits once at step admission.",
+        "zh": "getSteering 捕获中途用户指令，仅在下一步模型请求准入时提交一次。"
+      },
+      "code": "getSteering() -> { texts, apply() }",
+      "sources": [
+        "packages/agent-core/src/model-loop.ts",
+        "packages/agent-core/src/agent-controller.ts",
+        "src/main/ai/conversation/journal/steering.ts"
+      ],
+      "symbols": ["getSteering", "SessionSteering", "SteeringReceipt", "QueueMode"],
+      "invariants": {
+        "en": [
+          "Snapshot-then-apply ensures retried failed requests never lose queued steering.",
+          "Supports 'all' batch drain or 'one-at-a-time' pacing."
+        ],
+        "zh": [
+          "先快照后提交确保瞬态重试时不会丢失用户转向指令。",
+          "支持一次性合并注入或逐条推进两种队列模式。"
+        ]
+      },
+      "x": 82,
+      "y": 900,
+      "w": 332,
+      "h": 142
+    },
+    {
+      "id": "n-prepare-next",
+      "group": "grp-stage-4",
+      "role": "extension",
+      "tone": "violet",
+      "badge": { "en": "11 · Next Step", "zh": "11 · 步间准备" },
+      "title": { "en": "prepareNextStep & Mid-Compact", "zh": "步间上下文变换与压缩" },
+      "subtitle": {
+        "en": "Runs onAfterStep, beforeModelStep hooks, transformContext & auto-compaction.",
+        "zh": "触发 onAfterStep、beforeModelStep、transformContext 与步间自动压缩。"
+      },
+      "code": "prepareNextStep / onAfterStep / runBeforeModelStep",
+      "sources": [
+        "packages/agent-core/src/model-loop.ts",
+        "packages/coding-agent/src/harness/minimal-harness.ts",
+        "packages/coding-agent/src/harness/workspace-harness.ts"
+      ],
+      "symbols": ["prepareNextStep", "onAfterStep", "runBeforeModelStep", "runTransformContext"],
+      "invariants": {
+        "en": [
+          "Can replace working history mid-turn after safe cut-point compaction.",
+          "onAfterStep may return action: 'stop' to terminate the loop cleanly."
+        ],
+        "zh": [
+          "可在安全切点压缩后即时替换步间工作历史，延长长任务续航。",
+          "onAfterStep 返回 stop 可随时体面结束循环。"
+        ]
+      },
+      "x": 468,
+      "y": 900,
+      "w": 332,
+      "h": 142
+    },
+    {
+      "id": "n-followup",
+      "group": "grp-stage-4",
+      "role": "extension",
+      "tone": "violet",
+      "badge": { "en": "12 · Closure", "zh": "12 · 追问收尾" },
+      "title": { "en": "Follow-Up Drain & Settlement", "zh": "追问队列与终端结算" },
+      "subtitle": {
+        "en": "Drains queued follow-ups on idle, runs afterTurn hooks & emits terminal event.",
+        "zh": "模型自然收敛后消费追问队列，执行 afterTurn 钩子并发送终端事件。"
+      },
+      "code": "followUpQueue -> runAfterTurn -> TurnDisplayAssembler",
+      "sources": [
+        "packages/agent-core/src/agent-controller.ts",
+        "packages/coding-agent/src/conversation/display.ts",
+        "packages/coding-agent/src/extensions/runner.ts",
+        "src/main/ai/conversation/session-follow-ups.ts"
+      ],
+      "symbols": ["SessionFollowUps", "TurnDisplayAssembler", "runAfterTurn"],
+      "invariants": {
+        "en": [
+          "Follow-up messages wait until the active assistant turn finishes cleanly.",
+          "afterTurn extensions observe final text, steps and aggregated usage."
+        ],
+        "zh": [
+          "追问消息仅在当前回复收敛后接续执行，不打断进行中的工具链。",
+          "afterTurn 扩展可观测最终文本、步数与汇总 Token 用量。"
+        ]
+      },
+      "x": 854,
+      "y": 900,
+      "w": 332,
+      "h": 142
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1-admit-loop",
+      "from": "n-admission",
+      "to": "n-model-loop",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "solid",
+      "tone": "indigo"
+    },
+    {
+      "id": "e2-loop-guard",
+      "from": "n-model-loop",
+      "to": "n-length-guard",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "gate",
+      "tone": "rose"
+    },
+    {
+      "id": "e3-guard-ext",
+      "from": "n-length-guard",
+      "to": "n-ext-gate",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "style": "gate",
+      "tone": "rose",
+      "waypoints": [[1020, 361], [248, 361]],
+      "label": { "en": "Valid ToolCalls (not truncated)", "zh": "完整工具调用进入拦截闸门" },
+      "labelPos": [634, 361]
+    },
+    {
+      "id": "e4-ext-batch",
+      "from": "n-ext-gate",
+      "to": "n-batch-partition",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "gate",
+      "tone": "rose"
+    },
+    {
+      "id": "e5-batch-auth",
+      "from": "n-batch-partition",
+      "to": "n-auth-path",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "gate",
+      "tone": "amber"
+    },
+    {
+      "id": "e6-auth-exec",
+      "from": "n-auth-path",
+      "to": "n-mutation-exec",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "style": "solid",
+      "tone": "emerald",
+      "waypoints": [[1020, 599], [248, 599]],
+      "label": { "en": "Authorized & Revalidated Target", "zh": "授权通过且路径复验一致" },
+      "labelPos": [634, 599]
+    },
+    {
+      "id": "e7-exec-after",
+      "from": "n-mutation-exec",
+      "to": "n-after-tool",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "solid",
+      "tone": "emerald"
+    },
+    {
+      "id": "e8-after-journal",
+      "from": "n-after-tool",
+      "to": "n-journal",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "solid",
+      "tone": "emerald"
+    },
+    {
+      "id": "e9-journal-steer",
+      "from": "n-journal",
+      "to": "n-steering",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "style": "solid",
+      "tone": "violet",
+      "waypoints": [[1020, 837], [248, 837]],
+      "label": { "en": "Settled Tool Results", "zh": "已落盘工具结果进入下一步" },
+      "labelPos": [634, 837]
+    },
+    {
+      "id": "e10-steer-prep",
+      "from": "n-steering",
+      "to": "n-prepare-next",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "solid",
+      "tone": "violet"
+    },
+    {
+      "id": "e11-prep-followup",
+      "from": "n-prepare-next",
+      "to": "n-followup",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "solid",
+      "tone": "violet"
+    },
+    {
+      "id": "e12-loop-back",
+      "from": "n-prepare-next",
+      "to": "n-model-loop",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "fromOffset": 0.5,
+      "toOffset": 0.72,
+      "style": "dashed",
+      "tone": "teal",
+      "waypoints": [[634, 1080], [34, 1080], [34, 124], [707, 124]],
+      "label": { "en": "Next Model Step Loop", "zh": "循环进入下一步模型推理" },
+      "labelPos": [334, 1080]
+    }
+  ]
+}

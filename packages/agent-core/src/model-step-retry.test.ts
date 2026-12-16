@@ -1,5 +1,4 @@
-import { type ChatProvider, ProviderError } from '@mico/ai-providers'
-import { APICallError } from '@ai-sdk/provider'
+import { type ChatProvider, ProviderError, type ProviderStreamPart } from '@mico/ai-providers'
 import { describe, expect, it, vi } from 'vitest'
 import { ModelStepRetry } from './model-step-retry'
 
@@ -8,26 +7,31 @@ const request = {
   thinkingEffort: 'none' as const,
   signal: new AbortController().signal
 }
-async function consume(stream: AsyncIterable<unknown>): Promise<void> {
+async function consume(stream: AsyncIterable<ProviderStreamPart>): Promise<void> {
   for await (const chunk of stream) void chunk
-}
-
-function sdkError(statusCode: number): APICallError {
-  return new APICallError({
-    message: 'Request failed',
-    url: 'https://api.example.com',
-    requestBodyValues: {},
-    statusCode,
-    isRetryable: true
-  })
 }
 
 describe('ModelStepRetry', () => {
   it.each([
     { cause: 'exhausted quota', error: new ProviderError('quota', { status: 429 }), attempts: 1 },
     { cause: 'forbidden access', error: new ProviderError('http', { status: 403 }), attempts: 1 },
-    { cause: 'SDK authentication failure', error: sdkError(401), attempts: 1 },
-    { cause: 'SDK service unavailable', error: sdkError(503), attempts: 2 }
+    {
+      cause: 'unauthorized access',
+      error: new ProviderError('http', { status: 401 }),
+      attempts: 1
+    },
+    { cause: 'server error', error: new ProviderError('http', { status: 500 }), attempts: 2 },
+    {
+      cause: 'service unavailable',
+      error: new ProviderError('http', { status: 503 }),
+      attempts: 2
+    },
+    { cause: 'request timeout', error: new ProviderError('http', { status: 408 }), attempts: 2 },
+    { cause: 'rate limit', error: new ProviderError('rate_limit', { status: 429 }), attempts: 2 },
+    { cause: 'transport error', error: new ProviderError('transport'), attempts: 2 },
+    { cause: 'incomplete stream', error: new ProviderError('incomplete_stream'), attempts: 2 },
+    { cause: 'network type error', error: new TypeError('fetch failed'), attempts: 2 },
+    { cause: 'unexpected error', error: new Error('Unexpected failure'), attempts: 1 }
   ])(
     'user sends a request when the provider reports $cause, then it makes $attempts attempt(s)',
     async ({ error, attempts }) => {

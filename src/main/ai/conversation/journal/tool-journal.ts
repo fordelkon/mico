@@ -24,6 +24,7 @@ type JournalRow = {
  */
 const ModelStepUsageSchema = z.object({
   cachedInputTokens: z.number().finite().nonnegative().optional(),
+  cacheWriteTokens: z.number().finite().nonnegative().optional(),
   inputTokens: z.number().finite().nonnegative().optional(),
   outputTokens: z.number().finite().nonnegative().optional(),
   reasoningTokens: z.number().finite().nonnegative().optional(),

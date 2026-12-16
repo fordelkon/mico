@@ -1,185 +1,139 @@
 # @mico/ui
 
-`@mico/ui` is Mico's reusable React component library. It is built on top of
-[shadcn/ui](https://ui.shadcn.com/) conventions and Radix UI primitives, with
-Tailwind CSS v4 for styling.
+`@mico/ui` is Mico's private workspace React component library (`workspace:*`),
+built on [shadcn/ui](https://ui.shadcn.com/) conventions, Radix UI primitives,
+Tailwind CSS v4, and the Looseleaf paper-and-ink layer.
 
-The components are owned by this repository, so they can be composed and
-adapted to Mico's product needs while keeping a consistent visual language.
-The library currently focuses on accessible, composable primitives and small
-composite components that are shared across the application.
+Keep `@mico/ui` free of business logic, IPC, and domain stores. It owns
+reusable, accessible primitives, composites, theme tokens, and decorative ink
+rendering; product compositions live in `src/renderer/`.
 
-## Features
+## Theme, Typography, and Looseleaf Ink CSS
 
-- shadcn/ui-based component structure and CSS variable theme
-- Radix UI primitives for accessible interactions and behavior
-- Tailwind CSS v4 utilities and `tw-animate-css` animations
-- Light and dark themes through the `.dark` class
-- TypeScript source with Storybook stories and Vitest tests
-- Composable APIs with `className`, standard React props, and `asChild` where supported
-
-## Usage
-
-`@mico/ui` is a private workspace package and is consumed by Mico through the
-`workspace:*` dependency. Import the shared theme once from the application's
-stylesheet:
+Import the shared theme once from the application stylesheet:
 
 ```css
 @import '@mico/ui/styles/theme.css';
 ```
 
-Then import components from the package entry point:
+- [`src/styles/theme.css`](src/styles/theme.css): light and `.dark` semantic
+  tokens (`--surface-*`, `--text-*`, `--border-*`, `--brand`, `--danger`,
+  `--success`, `--warning`), Tailwind v4 `@theme inline` utility mappings,
+  bundled `@fontsource/*` fonts (`Noto Sans SC`, `Noto Serif SC`,
+  `JetBrains Mono Variable`), and `@import "./looseleaf-ink.css"`.
+- [`src/styles/looseleaf-ink.css`](src/styles/looseleaf-ink.css) (also exported
+  as `@mico/ui/styles/looseleaf-ink.css`): bundles `Kevin Sans`
+  (`KevinSans-*.woff2`, `--font-family-stamp`), derives `--ll-*` paper/ink
+  tokens from Mico's semantic tokens so light mode, `.dark`, and renderer
+  presets bridge automatically, defines Tailwind `calm:` and `compact:` custom
+  variants (`[data-density]`), styles `svg[data-ink]` state layers, and scopes
+  reduced-motion and `forced-colors` fallbacks.
+
+See [styling principles](../../docs/styling.md) for token ownership and cascade rules.
+
+## Looseleaf SVG Ink Engine
+
+The SVG ink engine lives in [`src/lib/ink/`](src/lib/ink/index.ts). `@mico/ui`
+re-exports the React runtime (`InkProvider`, `InkDefs`, `InkLayer`, `InkSvg`,
+`useInk`, `useDensity`, `useInkSeed`, `useInkScope`, `useInkContext`);
+`@mico/ui/lib/ink` exposes the full engine, geometry/pen builders, and component
+recipes under [`src/lib/ink/recipes/`](src/lib/ink/recipes/index.ts).
+
+- `InkProvider` supplies density (`calm` default, `compact`, `comfortable`),
+  motion, direction, CSS-derived knobs, and one deduplicated `<InkDefs />`
+  grain-mask block (CSP-safe inline PNG data URIs).
+- Recipes emit cached, deterministic, `pointer-events: none` / `aria-hidden`
+  SVG overlays whose interactive layers hydrate lazily on state transitions.
+
+## Components and Usage
+
+Import from [`@mico/ui`](src/index.ts) or narrower subpaths
+(`@mico/ui/components/...`, `@mico/ui/hooks/...`, `@mico/ui/lib/ink`,
+`@mico/ui/lib/...`):
 
 ```tsx
 import { Button, IconTooltipButton } from '@mico/ui'
 import { PlusIcon } from 'lucide-react'
 
-export function Example() {
-  return (
-    <div className="flex items-center gap-2">
-      <Button>Continue</Button>
-      <IconTooltipButton icon={<PlusIcon />} label="Add item" />
-    </div>
-  )
-}
+export const Example = () => (
+  <div className="flex items-center gap-2">
+    <Button>Continue</Button>
+    <IconTooltipButton icon={<PlusIcon />} label="Add item" />
+  </div>
+)
 ```
 
-For a narrower import, use a component's subpath:
-
-```tsx
-import { Button } from '@mico/ui/components/primitives/button'
-```
-
-Components use semantic theme utilities such as `bg-primary`,
-`text-foreground`, and `border-border`. To enable dark mode, add the `dark`
-class to an ancestor of the components, normally the document root.
-
-## Components
-
-### Primitives
-
-#### Chat and content
-
-- `Attachment` — file and media attachment layout with states, orientations, actions, and triggers
-- `Bubble` — aligned message bubbles with visual variants, delegated content, and reactions
-- `Empty` — structured empty-state layout with media, description, and optional action content
-- `Marker` — conversation markers with icons, content, separators, and borders
-- `Message` — message layout with grouping, alignment, avatars, headers, content, and footers
-- `MessageScroller` — anchored conversation scrolling with auto-follow, turn anchors, jump controls, visibility state, and imperative scrolling hooks
-
-#### Forms and feedback
-
-- `InputGroup` — composes inputs with inline or block-aligned controls, text, and actions
-
-- `Kbd` — semantic keyboard-key and shortcut display primitives
-- `AlertDialog` — accessible confirmation dialog for destructive or irreversible actions
-- `Button` — button variants, sizes, and `asChild` support
-- `Input` — styled single-line text input with validation and disabled states
-- `Skeleton` — animated loading placeholder
-- `Spinner` — accessible indeterminate loading indicator
-- `Textarea` — styled multiline text input with validation and disabled states
-- `Tooltip` — accessible tooltip provider, trigger, and content primitives
-
-#### Navigation and layout
-
-- `Command` — searchable command palette with keyboard navigation, groups, and dialog presentation
-- `Dialog` — accessible modal dialog primitives with configurable content and close controls
-
-- `ContextMenu` — pointer-positioned context actions with keyboard and long-press support
-- `DropdownMenu` — menu, checkbox, radio, separator, shortcut, and submenu primitives
-- `Separator` — horizontal or vertical visual separator
-- `Sheet` — accessible edge-aligned overlay panel primitives
-- `Sidebar` — composable, responsive, resizable, and collapsible sidebar primitives;
-  `SidebarProvider.resize.collapseThreshold` optionally collapses during a pointer
-  drag below the unclamped width. The threshold must be finite, nonnegative, and
-  below `minWidth`; invalid or omitted values keep clamp-only resizing. It does
-  not collapse `collapsible="none"` sidebars and retains the expanded width for
-  reopening.
-
-- `Popover` — anchored, portal-rendered content with controlled and uncontrolled open state
-
-### Composites
-
-- `IconSwap` — a decorative two-icon fade-and-scale transition
-- `IconMenuButton` — an accessible icon button that opens a dropdown menu
-- `IconTooltipButton` — an accessible icon button with a tooltip; the tooltip side, alignment, and offset are configurable, and it can be suppressed entirely (for example while a caller-owned menu is open)
-- `RadioSelect` — a controlled single-value selection menu with optional `side`, `align`, and `sideOffset` positioning; collision handling keeps the menu within the viewport
-- `SearchPopover` — a searchable popover shell where callers filter and render results; the open state can be controlled by the caller
-- `Toggle` — an accessible controlled switch with a double-bounce thumb transition
-
-Every component listed above is re-exported from `@mico/ui`. Primitive subpath
-imports remain available for consumers that need a narrower dependency surface.
+- **Primitives** ([`src/components/primitives/index.ts`](src/components/primitives/index.ts)):
+  34 composable building blocks across chat/content (including `MessageScroller`),
+  stationery surfaces (including `Paper`, `Card`, `Stamp`), forms/feedback, and
+  navigation/overlays. Notable contract: `SidebarProvider.resize.collapseThreshold`
+  collapses during pointer drags below the unclamped width only when finite,
+  nonnegative, and below `minWidth`; otherwise resizing clamps, skips
+  `collapsible="none"`, and retains the expanded width.
+- **Composites** ([`src/components/composites/index.ts`](src/components/composites/index.ts)):
+  6 primitive compositions (`IconSwap`, `IconMenuButton`, `IconTooltipButton`,
+  `RadioSelect`, `SearchPopover`, `Toggle`).
 
 ## Project Structure
 
 ```text
 src/
-├── __tests__/              # Contract tests, mirroring component ownership
-├── components/
-│   ├── primitives/     # shadcn/ui-style building blocks
-│   └── composites/     # Reusable combinations of primitives
-├── hooks/              # Shared React hooks used by components
-├── lib/                # Shared component utilities
-├── styles/             # Theme and CSS variable definitions
-└── index.ts            # Public package entry point
-stories/                # Storybook stories and usage examples
-test/                   # Shared unit test setup
-tests/browser/          # CSS and browser behavior contracts against Storybook
+├── __tests__/      # Unit contracts mirroring source ownership
+├── components/     # primitives/ and composites/
+├── hooks/          # Shared React hooks
+├── lib/            # Shared utilities and Looseleaf ink engine (lib/ink/)
+├── styles/         # theme.css, looseleaf-ink.css, KevinSans fonts
+└── index.ts        # Public entry point
+stories/            # Storybook stories for observable states
+test/               # Shared Vitest setup
+tests/browser/      # Playwright CSS/browser contracts against Storybook
 ```
 
-Place unit tests beneath `src/__tests__/` and mirror the source ownership
-path there. For example, a primitive belongs in
-`src/__tests__/components/primitives/`, while a composite belongs in
-`src/__tests__/components/composites/`. Do not add flat test files directly
-under the unit test root. CSS-dependent contracts belong in `tests/browser/`
-(see [Browser contracts](#browser-contracts)).
+Mirror source ownership under `src/__tests__/` (e.g.
+`src/__tests__/components/primitives/`, `src/__tests__/components/composites/`,
+`src/__tests__/lib/ink/`); never place flat test files at the test root.
 
 ## Development
 
-Run these commands from the repository root:
+Run from the repository root:
 
 ```bash
-# Start Storybook
-pnpm --filter @mico/ui storybook
-
-# Run the component tests
-pnpm --filter @mico/ui test
-
-# Type check the package and its Storybook configuration
-pnpm --filter @mico/ui typecheck
-
-# Build the static Storybook site
-pnpm --filter @mico/ui build:storybook
+pnpm --filter @mico/ui storybook        # Start Storybook
+pnpm --filter @mico/ui test             # Run unit and ink-engine tests
+pnpm --filter @mico/ui typecheck        # Type-check package and Storybook config
+pnpm --filter @mico/ui build:storybook  # Build static Storybook
 ```
 
-When adding a component, keep the source in `src/components`, follow the
-existing shadcn/ui composition patterns, add a Storybook story for its
-observable states, and add tests for meaningful interaction behavior.
+When adding a component, place source in `src/components/`, follow shadcn/ui
+composition patterns (`className`, standard props, `asChild` where supported),
+keep business logic out, add a Storybook story for observable states, and add
+unit tests in the matching `src/__tests__/` path. Ink engine unit tests live in
+`src/__tests__/lib/ink/` (`engine.test.ts`, `react-runtime.test.tsx`,
+`recipes.test.ts`).
 
 ### Browser contracts
 
 ```bash
-# Install the browser once (CI also installs its Linux system dependencies)
-pnpm exec playwright install chromium
-
-# Run the UI browser contracts
-pnpm --filter @mico/ui test:browser
+pnpm exec playwright install chromium   # Once locally (CI installs Linux deps)
+pnpm --filter @mico/ui test:browser     # Run Playwright browser contracts
 ```
 
-[playwright.config.ts](playwright.config.ts) owns the Chromium runner and starts
-Storybook through Playwright's `webServer`. It can reuse a local Storybook server;
-CI starts a fresh one. The existing UI matrix job in
-[the Test workflow](../../.github/workflows/test.yml) installs Chromium and runs
-these contracts alongside unit coverage.
+[playwright.config.ts](playwright.config.ts) runs Chromium against Storybook via
+Playwright's `webServer` (reusing a local server if running; fresh in CI). The
+UI matrix job in [the Test workflow](../../.github/workflows/test.yml) runs
+these contracts alongside Vitest coverage.
 
-Tests load the real stories and Tailwind stylesheet via the Storybook preview,
-with no copied CSS or injected visibility rules. IconSwap's interactive story
-owns the matching-icon opacity and final scale contract across From → To → From;
-retrying computed-style assertions wait for the state to settle. Its motion test
-seeks browser-created transitions to verify intermediate opacity and scale,
-and its reduced-motion test verifies the final state without transitions.
-Tailwind v4 expresses scaling through the individual CSS `scale` property.
-The jsdom test separately owns both icons remaining mounted and their decorative
-`aria-hidden` semantics. `toBeVisible()` alone does not detect opacity zero.
-Browser contracts do not establish animation timing or exact easing and do not
-contribute to Vitest's unit coverage report.
+Tests load real stories and Tailwind CSS through Storybook without copied CSS or
+injected visibility rules:
+
+- [`tests/browser/icon-swap.spec.ts`](tests/browser/icon-swap.spec.ts): `IconSwap`
+  computed opacity and Tailwind v4 `scale` across From → To → From, intermediate
+  transition seeking, and zero animations under reduced motion (jsdom owns
+  mounted icons and `aria-hidden`; `toBeVisible()` alone misses `opacity: 0`).
+- [`tests/browser/message-scroller.spec.ts`](tests/browser/message-scroller.spec.ts):
+  `MessageScroller` auto-follow at end, wheel-up pause preserving reading
+  position across appends, live `reducedMotion` switch jumping immediately
+  without transition, and auto-follow resumption.
+
+Browser contracts do not pin exact timing/easing and do not count toward Vitest
+unit coverage.

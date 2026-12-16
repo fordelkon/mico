@@ -1,20 +1,18 @@
 ﻿import { describe, expect, it } from 'vitest'
 
-import { createRequestNegotiator } from '../request-negotiator'
+import {
+  createRequestNegotiator,
+  type OptionalRequestFeature,
+  type RequestVariant
+} from '../request-negotiator'
 
-type RecordedVariant = {
-  includeThinking: boolean
-  useFallbackThinking: boolean
-  useFallbackAuth: boolean
-}
-
-function statusResponse(status: number): Response {
-  return new Response(null, { status })
+function statusResponse(status: number, body?: string): Response {
+  return new Response(body ?? null, { status })
 }
 
 function createRecorder(responses: Response[]) {
-  const variants: RecordedVariant[] = []
-  const attempt = async (variant: RecordedVariant) => {
+  const variants: RequestVariant[] = []
+  const attempt = async (variant: RequestVariant) => {
     variants.push({ ...variant })
     return responses[Math.min(variants.length, responses.length) - 1]
   }
@@ -108,5 +106,190 @@ describe('request negotiator', () => {
 
     expect(response.status).toBe(500)
     expect(variants).toHaveLength(1)
+  })
+
+  it('user gets optional feature stripped when a gateway returns 422, then rejection is remembered', async () => {
+    const { variants, attempt } = createRecorder([statusResponse(422), statusResponse(200)])
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: false
+    })
+    const features: OptionalRequestFeature[] = ['cacheControl']
+
+    const first = await negotiate({ thinkingEffort: null, features, attempt })
+    const second = await negotiate({ thinkingEffort: null, features, attempt })
+
+    expect(first.status).toBe(200)
+    expect(second.status).toBe(200)
+    expect(variants).toHaveLength(3)
+    expect(variants[0]?.disabledFeatures?.has('cacheControl')).toBe(false)
+    expect(variants[1]?.disabledFeatures?.has('cacheControl')).toBe(true)
+    expect(variants[2]?.disabledFeatures?.has('cacheControl')).toBe(true)
+  })
+
+  it('user sees context overflow preserved when optional features are active, then no fallback occurs', async () => {
+    const { variants, attempt } = createRecorder([
+      statusResponse(400, JSON.stringify({ error: { code: 'context_length_exceeded' } }))
+    ])
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: false
+    })
+
+    const response = await negotiate({
+      thinkingEffort: 'high',
+      features: ['cacheControl'],
+      attempt
+    })
+
+    expect(response.status).toBe(400)
+    expect(variants).toHaveLength(1)
+  })
+
+  it('user gets thinking dropped after budget fallback also fails when endpoint rejects both, then third attempt succeeds', async () => {
+    const { variants, attempt } = createRecorder([
+      statusResponse(400),
+      statusResponse(400),
+      statusResponse(200)
+    ])
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: true
+    })
+
+    const response = await negotiate({ thinkingEffort: 'max', attempt })
+
+    expect(response.status).toBe(200)
+    expect(variants).toEqual([
+      { includeThinking: true, useFallbackThinking: false, useFallbackAuth: false },
+      { includeThinking: true, useFallbackThinking: true, useFallbackAuth: false },
+      { includeThinking: false, useFallbackThinking: true, useFallbackAuth: false }
+    ])
+  })
+
+  it('user gets optional feature stripped before thinking fallback when both are sent, then thinking survives', async () => {
+    const { variants, attempt } = createRecorder([statusResponse(400), statusResponse(200)])
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: true
+    })
+
+    const response = await negotiate({
+      thinkingEffort: 'high',
+      features: ['cacheControl'],
+      attempt
+    })
+
+    expect(response.status).toBe(200)
+    expect(variants).toHaveLength(2)
+    expect(variants[1]?.includeThinking).toBe(true)
+    expect(variants[1]?.useFallbackThinking).toBe(false)
+    expect(variants[1]?.disabledFeatures?.has('cacheControl')).toBe(true)
+  })
+
+  it('user gets budget thinking with cacheControl kept when adaptive thinking returns 400, then caching survives', async () => {
+    const variants: RequestVariant[] = []
+    const attempt = async (variant: RequestVariant): Promise<Response> => {
+      variants.push({
+        ...variant,
+        disabledFeatures: variant.disabledFeatures ? new Set(variant.disabledFeatures) : undefined
+      })
+      if (variant.includeThinking && !variant.useFallbackThinking) return statusResponse(400)
+      return statusResponse(200)
+    }
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: true
+    })
+
+    const first = await negotiate({
+      thinkingEffort: 'high',
+      features: ['cacheControl'],
+      attempt
+    })
+    const second = await negotiate({
+      thinkingEffort: 'high',
+      features: ['cacheControl'],
+      attempt
+    })
+
+    expect(first.status).toBe(200)
+    expect(second.status).toBe(200)
+    const succeededFirst = variants.at(-2)
+    expect(succeededFirst?.includeThinking).toBe(true)
+    expect(succeededFirst?.useFallbackThinking).toBe(true)
+    expect(succeededFirst?.disabledFeatures?.has('cacheControl')).toBe(false)
+    const secondCall = variants.at(-1)
+    expect(secondCall?.includeThinking).toBe(true)
+    expect(secondCall?.useFallbackThinking).toBe(true)
+    expect(secondCall?.disabledFeatures?.has('cacheControl')).toBe(false)
+  })
+
+  it('user keeps promptCacheKey when a non-reasoning model rejects effort, then later calls retain caching', async () => {
+    const variants: RequestVariant[] = []
+    const attempt = async (variant: RequestVariant): Promise<Response> => {
+      variants.push({
+        ...variant,
+        disabledFeatures: variant.disabledFeatures ? new Set(variant.disabledFeatures) : undefined
+      })
+      return variant.includeThinking ? statusResponse(400) : statusResponse(200)
+    }
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: false
+    })
+
+    const first = await negotiate({
+      thinkingEffort: 'high',
+      features: ['promptCacheKey'],
+      attempt
+    })
+    const second = await negotiate({
+      thinkingEffort: 'high',
+      features: ['promptCacheKey'],
+      attempt
+    })
+
+    expect(first.status).toBe(200)
+    expect(second.status).toBe(200)
+    expect(variants.at(-2)?.includeThinking).toBe(false)
+    expect(variants.at(-2)?.disabledFeatures?.has('promptCacheKey')).toBe(false)
+    expect(variants.at(-1)?.includeThinking).toBe(false)
+    expect(variants.at(-1)?.disabledFeatures?.has('promptCacheKey')).toBe(false)
+  })
+
+  it('user gets no feature or thinking poisoning when an unrelated 400 fails all variants, then later calls stay intact', async () => {
+    let shouldFailAll = true
+    const variants: RequestVariant[] = []
+    const attempt = async (variant: RequestVariant): Promise<Response> => {
+      variants.push({
+        ...variant,
+        disabledFeatures: variant.disabledFeatures ? new Set(variant.disabledFeatures) : undefined
+      })
+      return shouldFailAll ? statusResponse(400, 'invalid_payload') : statusResponse(200)
+    }
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: true
+    })
+
+    const failed = await negotiate({
+      thinkingEffort: 'high',
+      features: ['cacheControl'],
+      attempt
+    })
+    shouldFailAll = false
+    const later = await negotiate({
+      thinkingEffort: 'high',
+      features: ['cacheControl'],
+      attempt
+    })
+
+    expect(failed.status).toBe(400)
+    expect(later.status).toBe(200)
+    const laterCall = variants.at(-1)
+    expect(laterCall?.includeThinking).toBe(true)
+    expect(laterCall?.useFallbackThinking).toBe(false)
+    expect(laterCall?.disabledFeatures?.has('cacheControl')).toBe(false)
   })
 })

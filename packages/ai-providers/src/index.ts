@@ -58,7 +58,37 @@ function withProviderFinish(provider: ChatProvider): ChatProvider {
 export { isProviderFinish, providerFinish }
 
 export { createChatProvider, discoverModels, testChatProvider }
+export {
+  clampPromptCacheKey,
+  safeParseJsonObject,
+  transformMessages,
+  type TransformMessagesOptions
+} from './transform-messages'
+export { repairJsonString } from './streaming/tool-calls'
+export {
+  createFauxChatProvider,
+  fauxError,
+  fauxInvalidToolCall,
+  fauxResponse,
+  fauxText,
+  fauxThinking,
+  fauxToolCall,
+  type FauxChatProvider,
+  type FauxChatProviderOptions,
+  type FauxContentPart,
+  type FauxErrorOptions,
+  type FauxInvalidToolCallPart,
+  type FauxProviderState,
+  type FauxResponseFactory,
+  type FauxResponseOptions,
+  type FauxTextPart,
+  type FauxThinkingPart,
+  type FauxToolCallPart,
+  type FauxTurnResponse,
+  type FauxTurnStep
+} from './faux-provider'
 export type {
+  CacheRetention,
   ChatProvider,
   ChatProviderAssistantMessage,
   ChatProviderConfiguration,

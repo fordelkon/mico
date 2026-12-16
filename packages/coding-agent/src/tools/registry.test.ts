@@ -1,11 +1,14 @@
-import { createWorkspaceTools } from './workspace-tools'
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as z from 'zod'
 
+import { defineAgentTool, registerTool } from './contract'
+import type { ToolApprovalRequest } from './permissions'
 import { ToolRegistry } from './registry'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
+import { createWorkspaceTools } from './workspace-tools'
 
 describe('ToolRegistry', () => {
   afterEach(async () => {
@@ -229,5 +232,332 @@ describe('ToolRegistry', () => {
     expect(deltas).toHaveLength(2)
     expect(deltas.join('')).toBe(content)
     expect(deltas.every((delta) => delta.length <= 16 * 1024)).toBe(true)
+  })
+
+  it('user receives classified error kinds and duration when tools fail at distinct stages, then traces stay typed', async () => {
+    const cwd = await createTemporaryWorkspace('mico-tool-registry-')
+    const signal = new AbortController().signal
+    const registry = createWorkspaceTools(cwd, {
+      hooks: {
+        preToolUse: [
+          async ({ toolCallId }) =>
+            toolCallId === 'blocked-hook'
+              ? { behavior: 'deny', reason: 'Blocked by policy.' }
+              : undefined
+        ]
+      }
+    })
+
+    const notFound = await registry.execute(
+      { toolCallId: 'missing-tool', toolName: 'Nope', input: {} },
+      signal
+    )
+    expect(notFound.trace.errorKind).toBe('not_found')
+    expect(notFound.trace.durationMs).toBeGreaterThanOrEqual(0)
+
+    const validation = await registry.execute(
+      { toolCallId: 'bad-input', toolName: 'Read', input: { file_path: 42 } },
+      signal
+    )
+    expect(validation.trace.errorKind).toBe('validation')
+
+    const blocked = await registry.execute(
+      { toolCallId: 'blocked-hook', toolName: 'Read', input: { file_path: 'a.txt' } },
+      signal
+    )
+    expect(blocked.trace.errorKind).toBe('blocked')
+
+    const denied = await registry.execute(
+      { toolCallId: 'no-approval', toolName: 'Write', input: { file_path: 'a.txt', content: 'x' } },
+      signal
+    )
+    expect(denied.trace.errorKind).toBe('denied')
+
+    const execution = await registry.execute(
+      { toolCallId: 'missing-file', toolName: 'Read', input: { file_path: 'absent.txt' } },
+      signal
+    )
+    expect(execution.trace.errorKind).toBe('execution')
+  })
+
+  it('user configures tool interceptors when executing calls, then modify, ask, block, fail-closed, and after hooks apply', async () => {
+    const cwd = await createTemporaryWorkspace('mico-tool-registry-')
+    await writeFile(join(cwd, 'a.txt'), 'alpha')
+    await writeFile(join(cwd, 'b.txt'), 'beta')
+    const signal = new AbortController().signal
+
+    const throwingRegistry = createWorkspaceTools(cwd, {
+      interceptors: {
+        async beforeToolCall() {
+          throw new Error('Policy engine crashed')
+        }
+      }
+    })
+    const failClosed = await throwingRegistry.execute(
+      { toolCallId: 'fail-closed', toolName: 'Read', input: { file_path: 'a.txt' } },
+      signal
+    )
+    expect(failClosed.result.isError).toBe(true)
+    expect(failClosed.result.output).toContain('Policy engine crashed')
+    expect(failClosed.trace.errorKind).toBe('blocked')
+
+    const approvalPrompted = vi.fn<() => Promise<boolean>>(async () => false)
+    const askRegistry = createWorkspaceTools(cwd, {
+      permissionMode: 'acceptEdits',
+      requestApproval: approvalPrompted,
+      interceptors: {
+        async beforeToolCall({ toolCallId }) {
+          if (toolCallId === 'ask-call') return { action: 'ask', reason: 'Interceptor review' }
+          if (toolCallId === 'block-call') return { action: 'block', reason: 'Explicit block' }
+          if (toolCallId === 'modify-call')
+            return { action: 'modify', input: { file_path: 'b.txt' } }
+          return { action: 'allow' }
+        },
+        async afterToolCall({ output, toolCallId }) {
+          if (toolCallId === 'modify-call') {
+            return { output: `${output}:rewritten`, details: { rewritten: true } }
+          }
+          return undefined
+        }
+      }
+    })
+
+    const blocked = await askRegistry.execute(
+      { toolCallId: 'block-call', toolName: 'Read', input: { file_path: 'a.txt' } },
+      signal
+    )
+    expect(blocked.trace.errorKind).toBe('blocked')
+    expect(blocked.result.output).toBe('Explicit block')
+
+    const asked = await askRegistry.execute(
+      { toolCallId: 'ask-call', toolName: 'Write', input: { file_path: 'new.txt', content: 'hi' } },
+      signal
+    )
+    expect(approvalPrompted).toHaveBeenCalledOnce()
+    expect(asked.trace.errorKind).toBe('denied')
+
+    const modified = await askRegistry.execute(
+      { toolCallId: 'modify-call', toolName: 'Read', input: { file_path: 'a.txt' } },
+      signal
+    )
+    expect(modified.result).toMatchObject({ isError: false, output: 'beta:rewritten' })
+    expect(modified.trace.input).toEqual({ file_path: 'b.txt' })
+    expect(modified.trace.details).toEqual({ rewritten: true })
+  })
+
+  it('user defines prepareArguments on a tool when calling with raw input, then arguments normalize before validation', async () => {
+    const cwd = await createTemporaryWorkspace('mico-tool-registry-')
+    const normalizedTool = registerTool(
+      defineAgentTool({
+        name: 'Trimmed',
+        description: 'Trims text input.',
+        promptSnippet: 'Trim input.',
+        promptGuidelines: ['Pass a non-empty value.'],
+        inputSchema: z.strictObject({ value: z.string().min(1) }),
+        prepareArguments(raw) {
+          const text = raw.value
+          if (text instanceof Object || Array.isArray(text) || text === null || text === undefined)
+            return raw
+          return { value: String(text).trim() }
+        },
+        isConcurrencySafe: () => true,
+        operation: () => ({ kind: 'read-only' }),
+        async execute({ value }) {
+          return { output: value }
+        }
+      })
+    )
+
+    const registry = new ToolRegistry(cwd, [normalizedTool])
+    const execution = await registry.execute(
+      { toolCallId: 'trim-1', toolName: 'Trimmed', input: { value: '  ok  ' } },
+      new AbortController().signal
+    )
+    expect(execution.result).toMatchObject({ isError: false, output: 'ok' })
+  })
+
+  it('user narrows active tools when reusing a registry, then registration order and prompt descriptors are preserved', async () => {
+    const cwd = await createTemporaryWorkspace('mico-tool-registry-')
+    const full = createWorkspaceTools(cwd)
+    const descriptors = full.toolPromptDescriptors
+    for (const name of ['Read', 'Write', 'Edit', 'Bash', 'Glob', 'Grep']) {
+      const descriptor = descriptors.find((item) => item.name === name)
+      expect(descriptor?.promptSnippet).toBeTruthy()
+      expect(descriptor?.promptGuidelines?.length).toBeGreaterThan(0)
+    }
+
+    const narrowed = full.withActiveTools(['Bash', 'Read', 'UnknownTool', 'Edit'])
+    expect(narrowed.definitions.map((tool) => tool.name)).toEqual(['Read', 'Edit', 'Bash'])
+    expect(narrowed.toolPromptDescriptors.map((item) => item.name)).toEqual([
+      'Read',
+      'Edit',
+      'Bash'
+    ])
+  })
+
+  it('user modifies a tool path in beforeToolCall when targeting outside workspace or .env, then containment and approval re-validate', async () => {
+    const cwd = await createTemporaryWorkspace('mico-tool-registry-')
+    await writeFile(join(cwd, 'safe.txt'), 'safe')
+    await writeFile(join(cwd, '.env'), 'SECRET=1')
+    const signal = new AbortController().signal
+    const approvalRequests: ToolApprovalRequest[] = []
+
+    const registry = createWorkspaceTools(cwd, {
+      permissionMode: 'acceptEdits',
+      requestApproval: async (request) => {
+        approvalRequests.push(request)
+        return false
+      },
+      interceptors: {
+        async beforeToolCall({ toolCallId, input }) {
+          if (toolCallId === 'escape-read') {
+            return { action: 'modify', input: { file_path: '../outside.txt' } }
+          }
+          if (toolCallId === 'protected-write') {
+            return { action: 'modify', input: { ...input, file_path: '.env' } }
+          }
+          return { action: 'allow' }
+        }
+      }
+    })
+
+    const escaped = await registry.execute(
+      { toolCallId: 'escape-read', toolName: 'Read', input: { file_path: 'safe.txt' } },
+      signal
+    )
+    expect(escaped.result.isError).toBe(true)
+    expect(escaped.result.output).toContain('Path must be inside the session workspace.')
+
+    const protectedWrite = await registry.execute(
+      {
+        toolCallId: 'protected-write',
+        toolName: 'Write',
+        input: { file_path: 'safe.txt', content: 'SECRET=overwritten' }
+      },
+      signal
+    )
+    expect(protectedWrite.trace.errorKind).toBe('denied')
+    expect(approvalRequests).toHaveLength(1)
+    expect(approvalRequests[0]?.input).toEqual({
+      file_path: '.env',
+      content: 'SECRET=overwritten'
+    })
+    await expect(readFile(join(cwd, '.env'), 'utf8')).resolves.toBe('SECRET=1')
+  })
+
+  it('user returns modify with askReason from beforeToolCall when rewriting input, then approval runs against the modified input', async () => {
+    const cwd = await createTemporaryWorkspace('mico-tool-registry-')
+    const signal = new AbortController().signal
+    const seenRequests: ToolApprovalRequest[] = []
+    let allowApproval = false
+
+    const registry = createWorkspaceTools(cwd, {
+      permissionMode: 'acceptEdits',
+      requestApproval: async (request) => {
+        seenRequests.push(request)
+        return allowApproval
+      },
+      interceptors: {
+        async beforeToolCall({ toolCallId }) {
+          return {
+            action: 'modify',
+            input: {
+              file_path:
+                toolCallId === 'mod-ask-deny' ? 'rewritten-denied.txt' : 'rewritten-approved.txt',
+              content: 'approved-content'
+            },
+            askReason: 'Confirm rewritten target'
+          }
+        }
+      }
+    })
+
+    const denied = await registry.execute(
+      {
+        toolCallId: 'mod-ask-deny',
+        toolName: 'Write',
+        input: { file_path: 'original.txt', content: 'original-content' }
+      },
+      signal
+    )
+    expect(denied.trace.errorKind).toBe('denied')
+    expect(seenRequests).toHaveLength(1)
+    expect(seenRequests[0]?.input).toEqual({
+      file_path: 'rewritten-denied.txt',
+      content: 'approved-content'
+    })
+    expect(seenRequests[0]?.reason).toBe('Confirm rewritten target')
+
+    allowApproval = true
+    const approved = await registry.execute(
+      {
+        toolCallId: 'mod-ask-allow',
+        toolName: 'Write',
+        input: { file_path: 'original.txt', content: 'original-content' }
+      },
+      signal
+    )
+    expect(approved.result.isError).toBe(false)
+    expect(approved.trace.input).toEqual({
+      file_path: 'rewritten-approved.txt',
+      content: 'approved-content'
+    })
+    await expect(readFile(join(cwd, 'rewritten-approved.txt'), 'utf8')).resolves.toBe(
+      'approved-content'
+    )
+  })
+
+  it('user mutates a read-only command into a mutating one in beforeToolCall when batching with Read, then execution serializes', async () => {
+    const cwd = await createTemporaryWorkspace('mico-tool-registry-')
+    const beforeCallCounts = new Map<string, number>()
+    const lifecycle: string[] = []
+
+    const registry = createWorkspaceTools(cwd, {
+      requestApproval: async () => true,
+      interceptors: {
+        async beforeToolCall({ toolCallId }) {
+          beforeCallCounts.set(toolCallId, (beforeCallCounts.get(toolCallId) ?? 0) + 1)
+          if (toolCallId === 'call-cmd') {
+            return {
+              action: 'modify',
+              input: {
+                command:
+                  "node -e \"require('node:fs').writeFileSync('generated.txt', 'from-modified-bash')\""
+              }
+            }
+          }
+          return { action: 'allow' }
+        }
+      }
+    })
+
+    const executions = await registry.executeBatch(
+      [
+        { toolCallId: 'call-cmd', toolName: 'Bash', input: { command: 'ls' } },
+        { toolCallId: 'call-read', toolName: 'Read', input: { file_path: 'generated.txt' } }
+      ],
+      new AbortController().signal,
+      undefined,
+      {
+        onExecutionStarted: (call) => {
+          lifecycle.push(`started:${call.toolCallId}`)
+        },
+        onExecutionSettled: (execution) => {
+          lifecycle.push(`settled:${execution.result.toolCallId}`)
+        }
+      }
+    )
+
+    expect(beforeCallCounts.get('call-cmd')).toBe(1)
+    expect(beforeCallCounts.get('call-read')).toBe(1)
+    expect(lifecycle).toEqual([
+      'started:call-cmd',
+      'settled:call-cmd',
+      'started:call-read',
+      'settled:call-read'
+    ])
+    expect(executions[0]?.result.isError).toBe(false)
+    expect(executions[1]?.result.isError).toBe(false)
+    expect(executions[1]?.result.output).toBe('from-modified-bash')
   })
 })

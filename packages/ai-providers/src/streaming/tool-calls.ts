@@ -1,9 +1,87 @@
 ﻿import type { UIMessageChunk } from 'ai'
 import * as z from 'zod'
 
+import type { JsonObject, JsonValue } from '../contracts'
+
 const ToolArgumentsSchema = z.record(z.string(), z.json())
 
-import type { JsonValue } from '../contracts'
+const VALID_SINGLE_ESCAPES = new Set(['"', '\\', '/', 'b', 'f', 'n', 'r', 't'])
+const HEX_QUAD_PATTERN = /^[0-9a-fA-F]{4}$/
+
+/**
+ * Conservatively repairs common LLM JSON string literal glitches without
+ * guessing missing syntax: escapes raw control characters (`0x00`-`0x1f`) and
+ * invalid backslash escapes inside quoted string literals while preserving
+ * valid JSON escapes and text outside strings.
+ */
+function repairJsonString(raw: string): string {
+  let inString = false
+  let repaired = ''
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw.charAt(i)
+    if (!inString) {
+      if (ch === '"') inString = true
+      repaired += ch
+      continue
+    }
+
+    if (ch === '"') {
+      inString = false
+      repaired += ch
+      continue
+    }
+
+    if (ch === '\\') {
+      if (i + 1 < raw.length) {
+        const next = raw.charAt(i + 1)
+        if (VALID_SINGLE_ESCAPES.has(next)) {
+          repaired += `\\${next}`
+          i += 1
+          continue
+        }
+        if (next === 'u' && i + 5 < raw.length && HEX_QUAD_PATTERN.test(raw.slice(i + 2, i + 6))) {
+          repaired += raw.slice(i, i + 6)
+          i += 5
+          continue
+        }
+        repaired += '\\\\'
+        continue
+      }
+      repaired += ch
+      continue
+    }
+
+    const code = raw.charCodeAt(i)
+    if (code < 0x20) {
+      if (ch === '\n') repaired += '\\n'
+      else if (ch === '\r') repaired += '\\r'
+      else if (ch === '\t') repaired += '\\t'
+      else repaired += `\\u${code.toString(16).padStart(4, '0')}`
+      continue
+    }
+
+    repaired += ch
+  }
+
+  return repaired
+}
+
+function parseToolArgumentsJson(argumentsJson: string): JsonObject | undefined {
+  try {
+    const result = ToolArgumentsSchema.safeParse(JSON.parse(argumentsJson))
+    return result.success ? result.data : undefined
+  } catch {
+    // Retry once after conservative string-literal repair when initial JSON parsing fails.
+  }
+
+  try {
+    const result = ToolArgumentsSchema.safeParse(JSON.parse(repairJsonString(argumentsJson)))
+    return result.success ? result.data : undefined
+  } catch {
+    return undefined
+  }
+}
 
 /** A completed call's arguments: either the validated record or the raw value preserved for the error chunk. */
 type ValidatedToolArguments =
@@ -43,18 +121,11 @@ function createToolCallAssembler(errorText: string): ToolCallAssembler {
       { type: 'tool-input-delta', toolCallId, inputTextDelta }
     ],
     completeJson: (toolCallId, toolName, argumentsJson) => {
-      try {
-        return [
-          {
-            type: 'tool-input-available',
-            toolCallId,
-            toolName,
-            input: ToolArgumentsSchema.parse(JSON.parse(argumentsJson))
-          }
-        ]
-      } catch {
-        return [{ type: 'tool-input-error', toolCallId, toolName, input: argumentsJson, errorText }]
+      const parsed = parseToolArgumentsJson(argumentsJson)
+      if (parsed !== undefined) {
+        return [{ type: 'tool-input-available', toolCallId, toolName, input: parsed }]
       }
+      return [{ type: 'tool-input-error', toolCallId, toolName, input: argumentsJson, errorText }]
     },
     completeValue: (toolCallId, toolName, parsed) =>
       parsed.isValid
@@ -71,5 +142,5 @@ function createToolCallAssembler(errorText: string): ToolCallAssembler {
   }
 }
 
-export { createToolCallAssembler }
+export { createToolCallAssembler, repairJsonString }
 export type { ToolCallAssembler }

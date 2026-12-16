@@ -1,0 +1,707 @@
+import {
+  createFauxChatProvider,
+  fauxError,
+  fauxResponse,
+  fauxToolCall,
+  ProviderError,
+  type ChatProviderMessage,
+  type ChatProviderTool
+} from '@mico/ai-providers'
+import type { UIMessageChunk } from 'ai'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  AgentController,
+  createAgentController,
+  StepLimitError,
+  type AgentEvent,
+  type ToolExecution,
+  type ToolExecutionPort
+} from './index'
+
+interface Deferred<T> {
+  promise: Promise<T>
+  resolve: (value: T) => void
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve: (value: T) => void = () => {}
+  const promise = new Promise<T>((complete) => {
+    resolve = complete
+  })
+  return { promise, resolve }
+}
+
+const READ_TOOL: ChatProviderTool = {
+  name: 'Read',
+  description: 'Read a file.',
+  inputSchema: { type: 'object', properties: { path: { type: 'string' } } }
+}
+
+function makeToolExecution(toolCallId: string, toolName: string, output: string): ToolExecution {
+  return {
+    result: { type: 'tool-result', toolCallId, toolName, output, isError: false },
+    trace: {
+      toolCallId,
+      toolName,
+      input: {},
+      output,
+      isError: false,
+      startedAt: 1,
+      finishedAt: 2,
+      durationMs: 1
+    }
+  }
+}
+
+describe('AgentController', () => {
+  it('user sends a single prompt when configured with a system prompt, then text, history, and usage are returned', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse('Hello world.', {
+          usage: { inputTokens: 12, outputTokens: 4, totalTokens: 16 }
+        })
+      ]
+    })
+    const chunks: UIMessageChunk[] = []
+    const controller = createAgentController({
+      provider,
+      systemPrompt: 'Be brief.',
+      onChunk: (chunk) => chunks.push(chunk)
+    })
+
+    const result = await controller.prompt('Hi')
+
+    expect(controller).toBeInstanceOf(AgentController)
+    expect(result.text).toBe('Hello world.')
+    expect(result.aborted).toBe(false)
+    expect(result.steps).toHaveLength(1)
+    expect(result.usage).toMatchObject({
+      inputTokens: 12,
+      outputTokens: 4,
+      totalTokens: 16,
+      stepsWithUsage: 1
+    })
+    expect(result.messages).toEqual([
+      { role: 'user', parts: [{ type: 'text', text: 'Hi' }] },
+      { role: 'assistant', parts: [{ type: 'text', text: 'Hello world.' }] }
+    ])
+    expect(provider.getState().requests[0].messages).toEqual([
+      { role: 'system', parts: [{ type: 'text', text: 'Be brief.' }] },
+      { role: 'user', parts: [{ type: 'text', text: 'Hi' }] }
+    ])
+    expect(chunks.some((chunk) => chunk.type === 'text-delta')).toBe(true)
+
+    const snapshot = controller.getState()
+    expect(snapshot.isRunning).toBe(false)
+    expect(snapshot.error).toBeNull()
+    expect(snapshot.totalUsage).toEqual(result.usage)
+  })
+
+  it('user runs a multi-step tool loop when tools are supplied, then results replay and final text returns', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'README.md' }, 'call-1')], {
+          usage: { inputTokens: 20, outputTokens: 10, totalTokens: 30 }
+        }),
+        fauxResponse('README contains docs.', {
+          usage: { inputTokens: 40, outputTokens: 8, totalTokens: 48 }
+        })
+      ]
+    })
+    const registry: ToolExecutionPort = {
+      executeBatch: async (calls, _signal, _onDelta, callbacks) => {
+        const execution = makeToolExecution(calls[0].toolCallId, calls[0].toolName, '# Docs')
+        callbacks?.onExecutionSettled?.(execution)
+        return [execution]
+      }
+    }
+    const controller = createAgentController({
+      provider,
+      tools: [READ_TOOL],
+      registry
+    })
+
+    const result = await controller.prompt('Inspect README')
+
+    expect(result.text).toBe('README contains docs.')
+    expect(result.steps).toHaveLength(2)
+    expect(result.usage.totalTokens).toBe(78)
+    expect(result.usage.stepsWithUsage).toBe(2)
+    expect(provider.getState().requests[0].tools).toEqual([READ_TOOL])
+    expect(result.messages.map((message) => message.role)).toEqual([
+      'user',
+      'assistant',
+      'tool',
+      'assistant'
+    ])
+  })
+
+  it('user steers in all mode when multiple updates arrive mid-turn, then all steering texts apply together', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+        fauxResponse('Applied all steering.')
+      ]
+    })
+    const controller = createAgentController({
+      provider,
+      tools: [READ_TOOL],
+      steeringMode: 'all',
+      registry: {
+        executeBatch: async (calls) => {
+          controller.steer('  First steer  ')
+          controller.steer('   ')
+          controller.steer('Second steer')
+          return calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'ok'))
+        }
+      }
+    })
+
+    const result = await controller.prompt('Start')
+
+    expect(result.text).toBe('Applied all steering.')
+    expect(provider.getState().callCount).toBe(2)
+    expect(controller.getState().steeringQueue).toEqual([])
+    const secondRequestTexts = provider
+      .getState()
+      .requests[1].messages.filter((message) => message.role === 'user')
+      .map((message) => (message.parts[0]?.type === 'text' ? message.parts[0].text : ''))
+    expect(secondRequestTexts).toEqual(['Start', 'First steer', 'Second steer'])
+  })
+
+  it('user steers in one-at-a-time mode when two updates arrive, then each update runs on its own step', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+        fauxResponse('Handled first.'),
+        fauxResponse('Handled second.')
+      ]
+    })
+    const controller = createAgentController({
+      provider,
+      tools: [READ_TOOL],
+      steeringMode: 'one-at-a-time',
+      registry: {
+        executeBatch: async (calls) => {
+          controller.steer('First correction')
+          controller.steer('Second correction')
+          return calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'ok'))
+        }
+      }
+    })
+
+    const result = await controller.prompt('Start')
+
+    expect(result.text).toBe('Handled second.')
+    expect(provider.getState().callCount).toBe(3)
+    expect(controller.getState().steeringQueue).toEqual([])
+    const secondTexts = provider
+      .getState()
+      .requests[1].messages.filter((message) => message.role === 'user')
+      .map((message) => (message.parts[0]?.type === 'text' ? message.parts[0].text : ''))
+    const thirdTexts = provider
+      .getState()
+      .requests[2].messages.filter((message) => message.role === 'user')
+      .map((message) => (message.parts[0]?.type === 'text' ? message.parts[0].text : ''))
+    expect(secondTexts).toEqual(['Start', 'First correction'])
+    expect(thirdTexts).toEqual(['Start', 'First correction', 'Second correction'])
+  })
+
+  it('user queues follow-ups when running in one-at-a-time or all mode, then follow-ups drain on success', async () => {
+    const oneAtATimeProvider = createFauxChatProvider({
+      responses: [fauxResponse('Turn 1.'), fauxResponse('Turn 2.'), fauxResponse('Turn 3.')]
+    })
+    const oneAtATime = createAgentController({
+      provider: oneAtATimeProvider,
+      followUpMode: 'one-at-a-time'
+    })
+    oneAtATime.followUp('  Second prompt  ')
+    oneAtATime.followUp('  ')
+    oneAtATime.followUp('Third prompt')
+
+    const firstResult = await oneAtATime.prompt('First prompt')
+
+    expect(firstResult.text).toBe('Turn 3.')
+    expect(firstResult.steps).toHaveLength(3)
+    expect(oneAtATimeProvider.getState().callCount).toBe(3)
+    expect(oneAtATime.getState().followUpQueue).toEqual([])
+
+    const allProvider = createFauxChatProvider({
+      responses: [fauxResponse('Turn 1.'), fauxResponse('Batch turn.')]
+    })
+    const batchController = createAgentController({
+      provider: allProvider,
+      followUpMode: 'all'
+    })
+    batchController.followUp('Follow A')
+    batchController.followUp('Follow B')
+
+    const batchResult = await batchController.prompt('Initial')
+
+    expect(batchResult.text).toBe('Batch turn.')
+    expect(allProvider.getState().callCount).toBe(2)
+    expect(batchController.getState().followUpQueue).toEqual([])
+    const secondUserTexts = allProvider
+      .getState()
+      .requests[1].messages.filter((message) => message.role === 'user')
+      .map((message) => (message.parts[0]?.type === 'text' ? message.parts[0].text : ''))
+    expect(secondUserTexts).toEqual(['Initial', 'Follow A', 'Follow B'])
+  })
+
+  it('user encounters an error when follow-ups are queued, then follow-ups stay paused and error clears on recovery', async () => {
+    const failure = new ProviderError('http', { status: 400 })
+    const provider = createFauxChatProvider({
+      responses: [fauxError(failure), fauxResponse('Recovered.')]
+    })
+    const controller = createAgentController({
+      provider,
+      maxAttempts: 1,
+      retryDelayMs: 0
+    })
+    controller.followUp('Keep waiting')
+
+    await expect(controller.prompt('Trigger failure')).rejects.toBe(failure)
+    expect(controller.getState().error).toBe(failure)
+    expect(controller.getState().followUpQueue).toEqual(['Keep waiting'])
+
+    controller.clearQueues()
+    expect(controller.getState().followUpQueue).toEqual([])
+
+    const recovered = await controller.continue()
+    expect(recovered.text).toBe('Recovered.')
+    expect(controller.getState().error).toBeNull()
+  })
+
+  it('user continues a conversation when ending on user, tool, or queued assistant tails, then invalid tails are rejected', async () => {
+    const emptyController = createAgentController({
+      provider: createFauxChatProvider()
+    })
+    await expect(emptyController.continue()).rejects.toThrow(/without a conversation message/i)
+
+    const systemOnly = createAgentController({
+      provider: createFauxChatProvider(),
+      initialMessages: [{ role: 'system', parts: [{ type: 'text', text: 'System only' }] }]
+    })
+    await expect(systemOnly.continue()).rejects.toThrow(/without a conversation message/i)
+
+    const systemTail = createAgentController({
+      provider: createFauxChatProvider(),
+      initialMessages: [
+        { role: 'user', parts: [{ type: 'text', text: 'Hi' }] },
+        { role: 'system', parts: [{ type: 'text', text: 'Trailing system' }] }
+      ]
+    })
+    await expect(systemTail.continue()).rejects.toThrow(/last message is a system message/i)
+
+    const assistantTailProvider = createFauxChatProvider({
+      responses: [fauxResponse('Steered reply.'), fauxResponse('Follow-up reply.')]
+    })
+    const assistantTail = createAgentController({
+      provider: assistantTailProvider,
+      initialMessages: [
+        { role: 'user', parts: [{ type: 'text', text: 'Hi' }] },
+        { role: 'assistant', parts: [{ type: 'text', text: 'Hello.' }] }
+      ]
+    })
+    await expect(assistantTail.continue()).rejects.toThrow(/without queued steering or follow-up/i)
+
+    assistantTail.steer('Adjust tone')
+    const steered = await assistantTail.continue()
+    expect(steered.text).toBe('Steered reply.')
+
+    assistantTail.followUp('Next question')
+    const followed = await assistantTail.continue()
+    expect(followed.text).toBe('Follow-up reply.')
+
+    const toolTailProvider = createFauxChatProvider({
+      responses: [fauxResponse('Resumed after tool.')]
+    })
+    const toolTailMessages: ChatProviderMessage[] = [
+      { role: 'user', parts: [{ type: 'text', text: 'Read file' }] },
+      {
+        role: 'assistant',
+        parts: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'Read', argumentsJson: '{}' }]
+      },
+      {
+        role: 'tool',
+        parts: [
+          { type: 'tool-result', toolCallId: 'c1', toolName: 'Read', output: 'ok', isError: false }
+        ]
+      }
+    ]
+    const toolTail = createAgentController({
+      provider: toolTailProvider,
+      initialMessages: toolTailMessages
+    })
+    const resumed = await toolTail.continue()
+    expect(resumed.text).toBe('Resumed after tool.')
+  })
+
+  it('user aborts an active run when using abort or external signal, then follow-ups pause and result marks aborted', async () => {
+    const toolStarted = deferred<void>()
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+        fauxResponse('Should not run.')
+      ]
+    })
+    const controller = createAgentController({
+      provider,
+      tools: [READ_TOOL],
+      registry: {
+        executeBatch: async (_calls, signal) => {
+          toolStarted.resolve()
+          await new Promise<void>((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+          })
+          return []
+        }
+      }
+    })
+    controller.followUp('Do not drain on abort')
+
+    const runPromise = controller.prompt('Start work')
+    await toolStarted.promise
+    expect(controller.getState().isRunning).toBe(true)
+
+    controller.abort()
+    const abortedResult = await runPromise
+
+    expect(abortedResult.aborted).toBe(true)
+    expect(controller.getState().isRunning).toBe(false)
+    expect(controller.getState().error).toBeNull()
+    expect(controller.getState().followUpQueue).toEqual(['Do not drain on abort'])
+
+    const externalAbort = new AbortController()
+    externalAbort.abort(new Error('Cancelled upfront'))
+    const preAbortedProvider = createFauxChatProvider({ responses: [fauxResponse('Unused')] })
+    const preAbortedController = createAgentController({ provider: preAbortedProvider })
+    const preAbortedResult = await preAbortedController.prompt('Never sent', {
+      signal: externalAbort.signal
+    })
+    expect(preAbortedResult.aborted).toBe(true)
+    expect(preAbortedProvider.getState().callCount).toBe(0)
+
+    const liveSignalAbort = new AbortController()
+    const liveStarted = deferred<void>()
+    const liveController = createAgentController({
+      provider: createFauxChatProvider({
+        responses: [fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-live')])]
+      }),
+      tools: [READ_TOOL],
+      registry: {
+        executeBatch: async (_calls, signal) => {
+          liveStarted.resolve()
+          await new Promise<void>((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+          })
+          return []
+        }
+      }
+    })
+    const liveRun = liveController.prompt('Abort via external signal', {
+      signal: liveSignalAbort.signal
+    })
+    await liveStarted.promise
+    liveSignalAbort.abort(new Error('External cancel'))
+    const liveResult = await liveRun
+    expect(liveResult.aborted).toBe(true)
+  })
+
+  it('user invokes concurrent operations when a run is active, then prompt, continue, and reset are rejected while waitForIdle waits', async () => {
+    const gate = deferred<void>()
+    const started = deferred<void>()
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+        fauxResponse('Finished.')
+      ]
+    })
+    const controller = createAgentController({
+      provider,
+      tools: [READ_TOOL],
+      registry: {
+        executeBatch: async (calls) => {
+          started.resolve()
+          await gate.promise
+          return calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'ok'))
+        }
+      }
+    })
+
+    await expect(controller.waitForIdle()).resolves.toBeUndefined()
+
+    const activeRun = controller.prompt('First')
+    await started.promise
+
+    let idleResolved = false
+    const idle = controller.waitForIdle().then(() => {
+      idleResolved = true
+    })
+
+    await expect(controller.prompt('Concurrent')).rejects.toThrow(/already running/i)
+    await expect(controller.continue()).rejects.toThrow(/already running/i)
+    expect(() => controller.reset()).toThrow(/cannot reset while the agent is running/i)
+    expect(idleResolved).toBe(false)
+
+    gate.resolve()
+    const result = await activeRun
+    await idle
+
+    expect(result.text).toBe('Finished.')
+    expect(idleResolved).toBe(true)
+  })
+
+  it('user subscribes to events when listeners unsubscribe or throw, then remaining subscribers still receive the lifecycle', async () => {
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse('First.'), fauxResponse('Second.')]
+    })
+    const controller = createAgentController({ provider })
+    const healthyEvents: string[] = []
+    const removedEvents: string[] = []
+
+    const unsubscribeRemoved = controller.subscribe((event) => removedEvents.push(event.type))
+    controller.subscribe(() => {
+      throw new Error('Listener failure')
+    })
+    controller.subscribe((event: AgentEvent) => healthyEvents.push(event.type))
+
+    await controller.prompt('Run 1')
+    unsubscribeRemoved()
+    await controller.prompt('Run 2')
+
+    expect(removedEvents).toEqual([
+      'agent_start',
+      'step_start',
+      'text_delta',
+      'step_end',
+      'agent_end'
+    ])
+    expect(healthyEvents).toEqual([
+      'agent_start',
+      'step_start',
+      'text_delta',
+      'step_end',
+      'agent_end',
+      'agent_start',
+      'step_start',
+      'text_delta',
+      'step_end',
+      'agent_end'
+    ])
+  })
+
+  it('user resets state when between runs, then history, queues, usage, and errors are cleared', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse('Done.', { usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } })
+      ]
+    })
+    const controller = createAgentController({ provider })
+    await controller.prompt('Hello')
+    controller.steer('Queued steer')
+    controller.followUp('Queued follow-up')
+
+    controller.reset()
+    expect(controller.getState()).toEqual({
+      messages: [],
+      isRunning: false,
+      steeringQueue: [],
+      followUpQueue: [],
+      totalUsage: {
+        inputTokens: 0,
+        cachedInputTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+        totalTokens: 0,
+        stepsWithUsage: 0
+      },
+      error: null
+    })
+
+    const seed: ChatProviderMessage[] = [{ role: 'user', parts: [{ type: 'text', text: 'Seed' }] }]
+    controller.reset(seed)
+    expect(controller.getState().messages).toEqual(seed)
+  })
+
+  it('user configures transformContext, cacheRetention, sessionId, and step hooks when prompting, then options forward cleanly', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+        fauxResponse('Final.')
+      ]
+    })
+    const transformContext = vi.fn<
+      (
+        messages: readonly ChatProviderMessage[],
+        toolsAllowed: boolean
+      ) => { messages: ChatProviderMessage[]; tools?: readonly ChatProviderTool[] }
+    >((messages) => ({
+      messages: [...messages, { role: 'user', parts: [{ type: 'text', text: 'Injected note' }] }]
+    }))
+    const controller = createAgentController({
+      provider,
+      tools: [READ_TOOL],
+      registry: {
+        executeBatch: async (calls) =>
+          calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'ok'))
+      },
+      cacheRetention: 'long',
+      sessionId: 'session-42',
+      maxSteps: 2,
+      transformContext,
+      prepareNextStep: ({ history }) => [
+        ...history,
+        { role: 'user', parts: [{ type: 'text', text: 'Post-step note' }] }
+      ],
+      onAfterStep: () => undefined
+    })
+
+    const result = await controller.prompt('Run')
+
+    expect(result.text).toBe('Final.')
+    expect(transformContext).toHaveBeenCalledTimes(2)
+    const firstRequest = provider.getState().requests[0]
+    expect(firstRequest.cacheRetention).toBe('long')
+    expect(firstRequest.sessionId).toBe('session-42')
+    expect(firstRequest.tools).toEqual([READ_TOOL])
+    expect(firstRequest.messages.at(-1)).toEqual({
+      role: 'user',
+      parts: [{ type: 'text', text: 'Injected note' }]
+    })
+    expect(
+      provider
+        .getState()
+        .requests[1].messages.some(
+          (message) =>
+            message.role === 'user' &&
+            message.parts[0]?.type === 'text' &&
+            message.parts[0].text === 'Post-step note'
+        )
+    ).toBe(true)
+
+    const customTool: ChatProviderTool = {
+      name: 'CustomTool',
+      description: 'Injected tool.',
+      inputSchema: { type: 'object' }
+    }
+    const overrideToolsProvider = createFauxChatProvider({ responses: [fauxResponse('Ok.')] })
+    const overrideController = createAgentController({
+      provider: overrideToolsProvider,
+      tools: [READ_TOOL],
+      transformContext: (messages) => ({ messages: [...messages], tools: [customTool] })
+    })
+    await overrideController.prompt('Use custom tools')
+    expect(overrideToolsProvider.getState().requests[0].tools).toEqual([customTool])
+
+    const limitedProvider = createFauxChatProvider({
+      responses: [fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')])]
+    })
+    const limitedController = createAgentController({
+      provider: limitedProvider,
+      maxSteps: 1,
+      registry: {
+        executeBatch: async (calls) =>
+          calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'ok'))
+      }
+    })
+    await expect(limitedController.prompt('Exceed')).rejects.toThrow(StepLimitError)
+    expect(() => createAgentController({ provider, maxSteps: 0 })).toThrow(RangeError)
+  })
+
+  it('user clears queues and steers again when prepareNextStep is pending, then the new steer stays queued', async () => {
+    const hookEntered = deferred<void>()
+    const hookGate = deferred<void>()
+    let hookCalls = 0
+    const seenHookHistories: Array<readonly ChatProviderMessage[]> = []
+
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+        fauxResponse('Applied stale.'),
+        fauxResponse('Applied fresh.')
+      ]
+    })
+    const controller = createAgentController({
+      provider,
+      tools: [READ_TOOL],
+      registry: {
+        executeBatch: async (calls) => {
+          controller.steer('Stale steer')
+          return calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'ok'))
+        }
+      },
+      prepareNextStep: async ({ history }) => {
+        hookCalls += 1
+        seenHookHistories.push(history)
+        if (hookCalls === 1) {
+          hookEntered.resolve()
+          await hookGate.promise
+        }
+        return [...history]
+      }
+    })
+
+    const runPromise = controller.prompt('Start')
+    await hookEntered.promise
+    controller.clearQueues()
+    controller.steer('Fresh steer')
+    hookGate.resolve()
+
+    const result = await runPromise
+
+    expect(result.text).toBe('Applied fresh.')
+    expect(provider.getState().callCount).toBe(3)
+    expect(controller.getState().steeringQueue).toEqual([])
+    expect(seenHookHistories[0]?.at(-1)).toEqual({
+      role: 'user',
+      parts: [{ type: 'text', text: 'Stale steer' }]
+    })
+    const step2UserTexts = provider
+      .getState()
+      .requests[1].messages.filter((message) => message.role === 'user')
+      .map((message) => (message.parts[0]?.type === 'text' ? message.parts[0].text : ''))
+    expect(step2UserTexts).toEqual(['Start', 'Stale steer'])
+    const step3UserTexts = provider
+      .getState()
+      .requests[2].messages.filter((message) => message.role === 'user')
+      .map((message) => (message.parts[0]?.type === 'text' ? message.parts[0].text : ''))
+    expect(step3UserTexts).toEqual(['Start', 'Stale steer', 'Fresh steer'])
+  })
+
+  it('user hits output limit before the next step fails when prompting, then continuationPrompt persists on messages', async () => {
+    const failure = new ProviderError('http', { status: 500 })
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse('Partial answer.', { finishReason: 'length' }),
+        fauxError(failure),
+        fauxResponse('Resumed cleanly.')
+      ]
+    })
+    const controller = createAgentController({
+      provider,
+      maxAttempts: 1,
+      retryDelayMs: 0
+    })
+
+    await expect(controller.prompt('Write essay')).rejects.toBe(failure)
+
+    expect(controller.getState().messages).toEqual([
+      { role: 'user', parts: [{ type: 'text', text: 'Write essay' }] },
+      { role: 'assistant', parts: [{ type: 'text', text: 'Partial answer.' }] },
+      {
+        role: 'user',
+        parts: [
+          {
+            type: 'text',
+            text: 'Output token limit hit. Resume directly from where you stopped. Do not apologize or recap.'
+          }
+        ]
+      }
+    ])
+
+    const resumed = await controller.continue()
+    expect(resumed.text).toBe('Resumed cleanly.')
+  })
+})

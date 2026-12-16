@@ -7,7 +7,6 @@ type ReasoningChunkEmitter = {
 
 function createReasoningChunkEmitter(createId: () => string): ReasoningChunkEmitter {
   let id: string | undefined
-  let finished = false
   let metadata: ProviderMetadata | undefined
 
   const mergeMetadata = (next: ProviderMetadata | undefined): void => {
@@ -33,11 +32,17 @@ function createReasoningChunkEmitter(createId: () => string): ReasoningChunkEmit
     },
     finish: (providerMetadata) => {
       mergeMetadata(providerMetadata)
-      if (!id || finished) return []
-      finished = true
-      return metadata
-        ? [{ type: 'reasoning-end', id, providerMetadata: metadata }]
-        : [{ type: 'reasoning-end', id }]
+      if (!id) {
+        metadata = undefined
+        return []
+      }
+      const closingId = id
+      const closingMetadata = metadata
+      id = undefined
+      metadata = undefined
+      return closingMetadata
+        ? [{ type: 'reasoning-end', id: closingId, providerMetadata: closingMetadata }]
+        : [{ type: 'reasoning-end', id: closingId }]
     }
   }
 }

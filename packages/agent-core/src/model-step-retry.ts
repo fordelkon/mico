@@ -1,6 +1,5 @@
 import type { ChatProvider, ChatProviderStreamInput, ProviderStreamPart } from '@mico/ai-providers'
 import { ProviderError } from '@mico/ai-providers'
-import { APICallError } from '@ai-sdk/provider'
 
 interface RetryEvent {
   attempt: number
@@ -92,14 +91,7 @@ function isRetryableProviderError(error: Error): boolean {
         (error.status === 408 || error.status >= 500))
     )
   }
-  if (error instanceof TypeError) return true
-  return (
-    APICallError.isInstance(error) &&
-    error.statusCode !== 401 &&
-    error.statusCode !== 403 &&
-    error.statusCode !== 404 &&
-    error.isRetryable
-  )
+  return error instanceof TypeError
 }
 
 export { ModelStepRetry, type RetryEvent }

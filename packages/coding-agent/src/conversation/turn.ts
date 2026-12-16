@@ -1,3 +1,4 @@
+import type { CacheRetention, ChatProviderMessage } from '@mico/ai-providers'
 import {
   TurnSteerRequestSchema,
   type SteeringReceipt,
@@ -6,16 +7,27 @@ import {
 } from '../contracts'
 import type { TurnStartRequest, TurnStreamEvent, TurnTerminalEvent } from '../contracts/turn'
 import type { SessionStore, TurnRunHandle } from './session-store'
-import { runModelLoop, TextGeneration } from '@mico/agent-core'
+import { runModelLoop, TextGeneration, type ModelLoopInput } from '@mico/agent-core'
+import {
+  createExtensionRunner,
+  type Extension,
+  type ExtensionErrorEvent,
+  type ExtensionRunner
+} from '../extensions'
+import type { PromptPreset } from '../prompt/system-prompt'
+import type { RegisteredAgentTool } from '../tools/contract'
 import type { ToolApprovalRequest } from '../tools/permissions'
 import type { ToolHooks } from '../tools/hooks'
 import type { McpToolSource } from '../tools/mcp-tools'
+import type { WorkspaceOperations } from '../tools/operations'
+import type { ToolProfile } from '../tools/profiles'
 import type { TurnMemory } from './turn-context'
 import { getMessageText } from './provider-messages'
 import { resolveEffectiveThinkingEffort, SessionModelProfile } from './model-profile'
 import { type SessionTitleUpdate, TitleGenerator } from './title-generator'
 import {
   captureTurnContext,
+  resolveTransformedBoundary,
   type CapturedTurnContext,
   type TurnContextOptions
 } from './turn-context'
@@ -82,8 +94,18 @@ type TurnExecutorOptions = {
   mcp?: McpToolSource
   toolHooks?: ToolHooks
   maxAssistantTextChars?: number
+  maxSteps?: number
   maxAttempts?: number
   retryDelayMs?: number
+  extensions?: readonly Extension[]
+  onExtensionError?: (event: ExtensionErrorEvent) => void
+  extensionHookTimeoutMs?: number
+  customTools?: readonly RegisteredAgentTool[]
+  toolProfile?: ToolProfile
+  excludeTools?: readonly string[]
+  operations?: WorkspaceOperations
+  promptPreset?: PromptPreset
+  cacheRetention?: CacheRetention
 }
 
 class TurnExecutor {
@@ -93,6 +115,7 @@ class TurnExecutor {
   private readonly activeTurns = new Map<string, ActiveTurn>()
   private readonly executions = new Map<Promise<void>, ActiveTurn>()
   private admissionClosed = false
+  private readonly maxSteps?: number
   private readonly maxAttempts?: number
   private readonly maxAssistantTextChars: number
   private readonly retryDelayMs?: number
@@ -104,6 +127,16 @@ class TurnExecutor {
   private readonly mcp?: McpToolSource
   private readonly compactor: TurnExecutorOptions['compactor']
   private readonly applicationInputBudgetTokens: number | false
+  private readonly extensions?: readonly Extension[]
+  private readonly onExtensionError?: (event: ExtensionErrorEvent) => void
+  private readonly extensionHookTimeoutMs?: number
+  private extensionRunnerPromise?: Promise<ExtensionRunner>
+  private readonly customTools?: readonly RegisteredAgentTool[]
+  private readonly toolProfile?: ToolProfile
+  private readonly excludeTools?: readonly string[]
+  private readonly operations?: WorkspaceOperations
+  private readonly promptPreset?: PromptPreset
+  private readonly cacheRetention?: CacheRetention
 
   constructor({
     requestApproval,
@@ -114,10 +147,23 @@ class TurnExecutor {
     memories,
     mcp,
     toolHooks = {},
+    maxSteps,
     maxAttempts,
     maxAssistantTextChars = DEFAULT_MAX_ASSISTANT_TEXT_CHARS,
-    retryDelayMs
+    retryDelayMs,
+    extensions,
+    onExtensionError,
+    extensionHookTimeoutMs,
+    customTools,
+    toolProfile,
+    excludeTools,
+    operations,
+    promptPreset,
+    cacheRetention
   }: TurnExecutorOptions) {
+    if (maxSteps !== undefined && (!Number.isInteger(maxSteps) || maxSteps < 1)) {
+      throw new RangeError('maxSteps must be a positive integer.')
+    }
     this.requestApproval = requestApproval
     this.profiles = profiles
     this.runtime = runtime
@@ -126,9 +172,19 @@ class TurnExecutor {
     this.memories = memories
     this.mcp = mcp
     this.toolHooks = toolHooks
+    this.maxSteps = maxSteps
     this.maxAttempts = maxAttempts
     this.maxAssistantTextChars = maxAssistantTextChars
     this.retryDelayMs = retryDelayMs
+    this.extensions = extensions
+    this.onExtensionError = onExtensionError
+    this.extensionHookTimeoutMs = extensionHookTimeoutMs
+    this.customTools = customTools
+    this.toolProfile = toolProfile
+    this.excludeTools = excludeTools
+    this.operations = operations
+    this.promptPreset = promptPreset
+    this.cacheRetention = cacheRetention
     this.titleGenerator = new TitleGenerator({
       textGeneration: this.textGeneration,
       renameIfCurrentTitle: (sessionId, currentTitle, title) =>
@@ -273,9 +329,35 @@ class TurnExecutor {
     onTitleUpdated?: (update: SessionTitleUpdate) => void
     previous: Promise<void>[]
   }): Promise<void> {
+    let extensionRunner: ExtensionRunner | undefined
+    let stepCount = 0
+    let beforeTurnCompleted = false
+    let afterTurnEmitted = false
+    const emitAfterTurn = async (
+      aborted: boolean,
+      assistantText: string,
+      errorMessage?: string
+    ): Promise<void> => {
+      if (!extensionRunner || !beforeTurnCompleted || afterTurnEmitted) return
+      afterTurnEmitted = true
+      const event: Parameters<ExtensionRunner['runAfterTurn']>[0] = {
+        sessionId: request.sessionId,
+        assistantText,
+        steps: stepCount,
+        aborted
+      }
+      if (errorMessage !== undefined) event.errorMessage = errorMessage
+      await extensionRunner.runAfterTurn(event)
+    }
+
     try {
       await Promise.all(previous)
       this.assertCanAccept(turn)
+      const pendingRunner = this.getExtensionRunner()
+      if (pendingRunner) {
+        extensionRunner = await waitForSetup(turn.controller.signal, pendingRunner)
+        turn.controller.signal.throwIfAborted()
+      }
       const isRetry = request.retry === true || request.retryRunId !== undefined
       const preview = isRetry
         ? undefined
@@ -309,6 +391,7 @@ class TurnExecutor {
         readTaskProgress: this.runtime.readTaskProgress?.bind(this.runtime, request.sessionId),
         permissionMode: request.permissionMode ?? 'default',
         hooks: this.toolHooks,
+        sessionId: request.sessionId,
         requestApproval: (call, signal) =>
           this.requestApproval(
             {
@@ -326,6 +409,14 @@ class TurnExecutor {
               })
           )
       }
+      if (extensionRunner !== undefined) preparationOptions.extensions = extensionRunner
+      if (this.customTools !== undefined) preparationOptions.customTools = this.customTools
+      if (this.toolProfile !== undefined) preparationOptions.toolProfile = this.toolProfile
+      if (this.excludeTools !== undefined) preparationOptions.excludeTools = this.excludeTools
+      if (this.operations !== undefined) preparationOptions.operations = this.operations
+      if (this.promptPreset !== undefined) preparationOptions.promptPreset = this.promptPreset
+      if (this.cacheRetention !== undefined) preparationOptions.cacheRetention = this.cacheRetention
+
       const capture = (source: Parameters<typeof captureTurnContext>[1]) =>
         waitForSetup(
           turn.controller.signal,
@@ -378,6 +469,18 @@ class TurnExecutor {
       captured ??= await capture(handle)
       const context = captured.accept(handle)
       turn.controller.signal.throwIfAborted()
+      if (extensionRunner) {
+        await waitForSetup(
+          turn.controller.signal,
+          extensionRunner.runBeforeTurn({
+            sessionId: request.sessionId,
+            promptText: getMessageText(request.userMessage),
+            cwd: handle.cwd
+          })
+        )
+        beforeTurnCompleted = true
+        turn.controller.signal.throwIfAborted()
+      }
       if (handle.shouldGenerateTitle)
         this.titleGenerator.maybeGenerate({
           sessionId: request.sessionId,
@@ -389,7 +492,32 @@ class TurnExecutor {
       const persist = (action: () => void): void => {
         if (turn.canPersist) action()
       }
-      await runModelLoop({
+
+      let stepMessagesOverride:
+        | { baseLength: number; boundary: number; messages: ChatProviderMessage[] }
+        | undefined
+      const prepareExtensionStep = async (
+        stepNumber: number,
+        history: readonly ChatProviderMessage[],
+        toolsAllowed: boolean
+      ): Promise<void> => {
+        if (!extensionRunner) return
+        const transformed = await extensionRunner.runTransformContext(history)
+        const outcome = await extensionRunner.runBeforeModelStep({
+          step: stepNumber,
+          messages: transformed,
+          toolsAllowed
+        })
+        stepMessagesOverride = {
+          baseLength: history.length,
+          boundary: resolveTransformedBoundary(history, context.boundary, outcome.messages),
+          messages: outcome.messages
+        }
+      }
+      await prepareExtensionStep(1, context.history, true)
+      turn.controller.signal.throwIfAborted()
+
+      const loopInput: ModelLoopInput = {
         provider,
         messages: context.history,
         registry: context.registry,
@@ -414,7 +542,23 @@ class TurnExecutor {
           }
         },
         prepareStep: (history, toolsAllowed) => {
-          const prepared = context.prepareStep(history, effectiveThinkingEffort, toolsAllowed)
+          let stepHistory = history
+          let stepBoundary: number | undefined
+          if (stepMessagesOverride) {
+            const extraTail = history.slice(stepMessagesOverride.baseLength)
+            stepHistory =
+              extraTail.length > 0
+                ? [...stepMessagesOverride.messages, ...extraTail]
+                : stepMessagesOverride.messages
+            stepBoundary = stepMessagesOverride.boundary
+            stepMessagesOverride = undefined
+          }
+          const prepared = context.prepareStep(
+            stepHistory,
+            effectiveThinkingEffort,
+            toolsAllowed,
+            stepBoundary
+          )
           const { estimatedInputTokens, applicationInputBudgetTokens } = prepared.measurement
           if (applicationInputBudgetTokens && estimatedInputTokens > applicationInputBudgetTokens)
             throw new StepBudgetExceeded(
@@ -449,13 +593,25 @@ class TurnExecutor {
           recordToolExecutionSettled: (execution) =>
             persist(() => handle.recordToolExecutionSettled(execution))
         },
-        onStep: (step) => persist(() => handle.recordStep(step)),
+        onStep: (step) => {
+          stepCount += 1
+          persist(() => handle.recordStep(step))
+        },
         onToolResult: (trace) => turn.assembler.recordTrace(trace)
-      })
+      }
+      if (this.maxSteps !== undefined) loopInput.maxSteps = this.maxSteps
+      if (extensionRunner) {
+        loopInput.prepareNextStep = async ({ step, history, toolsAllowed }) => {
+          await prepareExtensionStep(step, history, toolsAllowed)
+        }
+      }
+
+      await runModelLoop(loopInput)
 
       if (!turn.controller.signal.aborted) {
         const assistant = turn.assembler.buildMessage('complete')
         if (assistant) handle.complete(assistant)
+        await emitAfterTurn(false, assistant ? getMessageText(assistant) : '')
         // A completed turn is durable before its UI gains completion-only actions.
         emit({
           type: 'chunk',
@@ -469,13 +625,14 @@ class TurnExecutor {
         const failure = toTurnFailure(
           error instanceof Error ? error : new Error('Unknown chat provider error')
         )
+        const stopped = turn.assembler.buildMessage('stopped')
         if (turn.canPersist && turn.handle) {
-          const stopped = turn.assembler.buildMessage('stopped')
           // This guard runs between fully settled steps. Close that prefix for replay and
           // compaction, but signal an error so the client pauses pending follow-ups.
           if (error instanceof StepBudgetExceeded && stopped) turn.handle.complete(stopped)
           else turn.handle.fail(failure, stopped)
         }
+        await emitAfterTurn(false, stopped ? getMessageText(stopped) : '', failure.message)
         this.emitTerminal(turn, {
           type: 'error',
           requestId: request.requestId,
@@ -485,8 +642,35 @@ class TurnExecutor {
       if (error instanceof CompactionPersistenceFailed) throw error
     } finally {
       if (turn.controller.signal.aborted && turn.canPersist) this.cancelPersistedRun(turn)
+      if (turn.controller.signal.aborted) {
+        const stopped = turn.assembler.buildMessage('stopped')
+        await emitAfterTurn(true, stopped ? getMessageText(stopped) : '')
+      }
       if (this.activeTurns.get(key) === turn) this.activeTurns.delete(key)
     }
+  }
+
+  private getExtensionRunner(): Promise<ExtensionRunner> | undefined {
+    if (!this.extensions?.length) return undefined
+    if (!this.extensionRunnerPromise) {
+      const options =
+        this.onExtensionError !== undefined || this.extensionHookTimeoutMs !== undefined
+          ? {
+              onError: this.onExtensionError,
+              hookTimeoutMs: this.extensionHookTimeoutMs
+            }
+          : undefined
+      const pending = createExtensionRunner(this.extensions, options).catch((error) => {
+        if (this.extensionRunnerPromise === pending) {
+          this.extensionRunnerPromise = undefined
+        }
+        throw error
+      })
+      // Avoid an unhandled rejection if a turn aborts while extension setup fails.
+      void pending.catch(() => {})
+      this.extensionRunnerPromise = pending
+    }
+    return this.extensionRunnerPromise
   }
 
   private assertCanAccept(turn: ActiveTurn): void {

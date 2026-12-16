@@ -1,0 +1,687 @@
+{
+  "id": "03-replay-dataflow",
+  "diagramType": "data-flow",
+  "title": {
+    "en": "Replay Projection, Cross-Provider Normalization, Budgeting & Prompt Caching",
+    "zh": "重放投影、跨协议归一化、预算裁剪与提示词缓存数据流"
+  },
+  "subtitle": {
+    "en": "Request-only projections preserve durable facts intact while scrubbing foreign reasoning, deduplicating observations, negotiating features, and normalizing cache usage.",
+    "zh": "单次请求级投影在完整保全持久化事实的前提下，完成跨模型推理清洗、观测句柄去重、特性试探协商与四协议提示词缓存归一化。"
+  },
+  "direction": "LR",
+  "canvas": {
+    "width": 1240,
+    "height": 904,
+    "padding": 36
+  },
+  "legend": [
+    {
+      "role": "storage",
+      "tone": "slate",
+      "label": { "en": "Stage 1 · Durable Replay", "zh": "阶段 1 · 持久重放" }
+    },
+    {
+      "role": "loop",
+      "tone": "teal",
+      "label": { "en": "Stage 2 · Budget & Negotiation", "zh": "阶段 2 · 预算与协商" }
+    },
+    {
+      "role": "substrate",
+      "tone": "indigo",
+      "label": { "en": "Stage 3 · Wire Adapters", "zh": "阶段 3 · 协议适配" }
+    },
+    {
+      "role": "harness",
+      "tone": "emerald",
+      "label": { "en": "Stage 4 · Normalized Output", "zh": "阶段 4 · 归一化输出" }
+    }
+  ],
+  "groups": [
+    {
+      "id": "grp-col-1",
+      "label": { "en": "Sources & Hygiene", "zh": "源日志与跨协议清洗" },
+      "badge": { "en": "1", "zh": "1" },
+      "tone": "slate",
+      "x": 36,
+      "y": 124,
+      "w": 270,
+      "h": 732,
+      "dashed": false
+    },
+    {
+      "id": "grp-col-2",
+      "label": { "en": "Budget & Negotiation", "zh": "预算裁剪与试探协商" },
+      "badge": { "en": "2", "zh": "2" },
+      "tone": "teal",
+      "x": 334,
+      "y": 124,
+      "w": 270,
+      "h": 732,
+      "dashed": false
+    },
+    {
+      "id": "grp-col-3",
+      "label": { "en": "Four Wire Adapters", "zh": "四大协议适配器" },
+      "badge": { "en": "3", "zh": "3" },
+      "tone": "indigo",
+      "x": 632,
+      "y": 124,
+      "w": 276,
+      "h": 732,
+      "dashed": false
+    },
+    {
+      "id": "grp-col-4",
+      "label": { "en": "Stream & Usage", "zh": "归一化流与缓存指标" },
+      "badge": { "en": "4", "zh": "4" },
+      "tone": "emerald",
+      "x": 936,
+      "y": 124,
+      "w": 268,
+      "h": 732,
+      "dashed": false
+    }
+  ],
+  "nodes": [
+    {
+      "id": "n-durable-sources",
+      "group": "grp-col-1",
+      "role": "storage",
+      "tone": "slate",
+      "badge": { "en": "Source · Immutable", "zh": "持久源 · 不可变" },
+      "title": { "en": "SessionTree & SQLite Events", "zh": "会话树与 SQLite 事件表" },
+      "subtitle": {
+        "en": "Append-only JSONL entries & runtime_events store complete facts untouched by budgets.",
+        "zh": "只追加 JSONL 与 runtime_events 完整保存原始事实，绝不被预算裁剪改写。"
+      },
+      "code": "SessionTree / runtime_events",
+      "sources": [
+        "packages/coding-agent/src/session/session-tree.ts",
+        "packages/coding-agent/src/session/jsonl-session-store.ts",
+        "src/main/ai/conversation/journal/event-log.ts"
+      ],
+      "symbols": ["SessionTree", "JsonlSessionStore", "SessionEventLog"],
+      "invariants": {
+        "en": [
+          "Stored observations remain complete on disk; only per-request projections shorten them.",
+          "Supports both Pi-style tree sessions and Electron SQLite session journals."
+        ],
+        "zh": [
+          "磁盘记录永久保全完整观测内容，裁剪仅发生在请求投影层。",
+          "同时支撑轻量 JSONL 会话树与桌面端 SQLite 运行时日志。"
+        ]
+      },
+      "x": 50,
+      "y": 172,
+      "w": 242,
+      "h": 196
+    },
+    {
+      "id": "n-replay-bindings",
+      "group": "grp-col-1",
+      "role": "storage",
+      "tone": "slate",
+      "badge": { "en": "Replay · Pin", "zh": "重放 · 锚点" },
+      "title": { "en": "buildReplayBindings", "zh": "检查点重放投影" },
+      "subtitle": {
+        "en": "Strips pre-checkpoint OpenAI responseId while preserving signed reasoning & edits.",
+        "zh": "剥离检查点之前的 OpenAI responseId，保留带签名推理与非破坏编辑。"
+      },
+      "code": "buildReplayBindings / getSessionReplay",
+      "sources": [
+        "packages/coding-agent/src/session/session-tree.ts",
+        "src/main/ai/conversation/journal/replay.ts",
+        "packages/coding-agent/src/conversation/provider-messages.ts"
+      ],
+      "symbols": ["buildReplayBindings", "getSessionReplay", "toProviderCheckpointContext"],
+      "invariants": {
+        "en": [
+          "Prevents previous_response_id from re-inheriting history already compacted away.",
+          "Retains reasoning signatures and encrypted metadata on the kept suffix."
+        ],
+        "zh": [
+          "防止 previous_response_id 隐式继承已被压缩覆盖的历史前缀。",
+          "完整保留尾部消息上的推理签名与加密元信息。"
+        ]
+      },
+      "x": 50,
+      "y": 404,
+      "w": 242,
+      "h": 196
+    },
+    {
+      "id": "n-transform-messages",
+      "group": "grp-col-1",
+      "role": "gate",
+      "tone": "rose",
+      "badge": { "en": "Hygiene · Cross-Model", "zh": "清洗 · 跨模型" },
+      "title": { "en": "transformMessages", "zh": "跨协议消息清洗" },
+      "subtitle": {
+        "en": "Strips foreign reasoning, closes orphaned tool-calls & sanitizes protocol tool IDs.",
+        "zh": "跨模型剥离异源推理、为孤立 tool-call 补齐错误结果并规范化工具 ID。"
+      },
+      "code": "transformMessages / clampPromptCacheKey",
+      "sources": ["packages/ai-providers/src/transform-messages.ts"],
+      "symbols": ["transformMessages", "clampPromptCacheKey", "safeParseJsonObject"],
+      "invariants": {
+        "en": [
+          "Foreign provider/model reasoning blocks and continuations are stripped safely.",
+          "Clamps & hashes toolCallIds to protocol ceilings (40/64 chars) without collisions."
+        ],
+        "zh": [
+          "切换模型或厂商时自动剥离不兼容的推理块与续传标识。",
+          "按协议上限（40/64 字符）确定性哈希收敛 toolCallId，零冲突。"
+        ]
+      },
+      "x": 50,
+      "y": 636,
+      "w": 242,
+      "h": 198
+    },
+    {
+      "id": "n-provider-input",
+      "group": "grp-col-2",
+      "role": "loop",
+      "tone": "teal",
+      "badge": { "en": "Budget · Handles", "zh": "预算 · 句柄去重" },
+      "title": { "en": "provider-input Budgeting", "zh": "请求预算与观测归档" },
+      "subtitle": {
+        "en": "TurnObservations SHA-256 handle dedup, 96 KiB recent window & archivedArguments.",
+        "zh": "TurnObservations SHA-256 句柄去重、96 KiB 近期窗口与写参归档。"
+      },
+      "code": "prepareTurnInput / TurnObservations",
+      "sources": [
+        "packages/coding-agent/src/context/provider-input.ts",
+        "packages/coding-agent/src/context/observations.ts",
+        "packages/coding-agent/src/context/context-estimator.ts"
+      ],
+      "symbols": ["prepareTurnInput", "TurnObservations", "estimatePreparedContextTokens"],
+      "invariants": {
+        "en": [
+          "Deduplicates repeated large observations to short handles within a turn.",
+          "Reclaims write/edit argument bytes first so recent evidence stays intact."
+        ],
+        "zh": [
+          "同一轮内重复大输出自动折叠为短句柄，避免重复占用上下文。",
+          "超限时优先归档历史写参，把宝贵预算留给最新观测证据。"
+        ]
+      },
+      "x": 348,
+      "y": 172,
+      "w": 242,
+      "h": 196
+    },
+    {
+      "id": "n-read-tool-result",
+      "group": "grp-col-2",
+      "role": "loop",
+      "tone": "teal",
+      "badge": { "en": "Recovery · Paged", "zh": "按需恢复 · 分页" },
+      "title": { "en": "ReadToolResult Handles", "zh": "ReadToolResult 句柄分页" },
+      "subtitle": {
+        "en": "Recovers shortened outputs & archived edits by 24-hex handle + literal find.",
+        "zh": "按 24 位十六进制句柄与字面量查找分页取回被缩短输出，免重复执行。"
+      },
+      "code": "createReadToolResult (UTF-16 safe)",
+      "sources": [
+        "packages/coding-agent/src/tools/read-tool-result.ts",
+        "packages/coding-agent/src/context/observations.ts"
+      ],
+      "symbols": ["createReadToolResult", "TurnObservations", "splitsPair"],
+      "invariants": {
+        "en": [
+          "Strictly scoped to observations indexed within the current turn attempt.",
+          "Guards UTF-16 surrogate boundaries so paged slices never corrupt emojis/CJK."
+        ],
+        "zh": [
+          "严格限定仅可访问本轮索引的句柄，绝不越权读取其他会话。",
+          "校验 UTF-16 代理对边界，确保分页切片不破坏中文与 Emoji。"
+        ]
+      },
+      "x": 348,
+      "y": 404,
+      "w": 242,
+      "h": 196
+    },
+    {
+      "id": "n-negotiator",
+      "group": "grp-col-2",
+      "role": "gate",
+      "tone": "amber",
+      "badge": { "en": "Negotiate · 2xx Commit", "zh": "协商 · 成功提交" },
+      "title": { "en": "request-negotiator", "zh": "无污染特性试探协商" },
+      "subtitle": {
+        "en": "Probe-reject-remember on 400/422; commits disables only on 2xx—no cache poisoning.",
+        "zh": "遇 400/422 试探降级，仅在 2xx 成功时固化，绝不误禁用缓存特性。"
+      },
+      "code": "createRequestNegotiator",
+      "sources": [
+        "packages/ai-providers/src/request-negotiator.ts",
+        "packages/ai-providers/src/provider-error.ts"
+      ],
+      "symbols": [
+        "createRequestNegotiator",
+        "OptionalRequestFeature",
+        "RequestVariant",
+        "responseHasContextOverflow"
+      ],
+      "invariants": {
+        "en": [
+          "Excludes explicit context-overflow 400/422 responses from feature stripping.",
+          "Tentative per-request disables prevent adaptive-thinking 400s from poisoning cache."
+        ],
+        "zh": [
+          "显式上下文溢出错误直接透传，不触发无意义的特性降级。",
+          "单次试探状态仅在成功响应后提交，避免误伤提示词缓存。"
+        ]
+      },
+      "x": 348,
+      "y": 636,
+      "w": 242,
+      "h": 198
+    },
+    {
+      "id": "n-anthropic",
+      "group": "grp-col-3",
+      "role": "substrate",
+      "tone": "indigo",
+      "badge": { "en": "Adapter · Anthropic", "zh": "适配器 · Anthropic" },
+      "title": { "en": "Anthropic Compatible", "zh": "Anthropic 协议适配" },
+      "subtitle": {
+        "en": "3-point cache_control (system, last tool, last user) + redacted_thinking.",
+        "zh": "三断点 cache_control（系统、末工具、末用户）与 redacted_thinking。"
+      },
+      "code": "anthropic-compatible.ts",
+      "sources": [
+        "packages/ai-providers/src/adapters/anthropic-compatible.ts",
+        "packages/ai-providers/src/anthropic-auth.ts"
+      ],
+      "symbols": [
+        "applyCacheControlToTools",
+        "applyCacheControlToMessages",
+        "createAnthropicHeaders"
+      ],
+      "invariants": {
+        "en": [
+          "Replays thinking signatures and redacted_thinking blocks verbatim.",
+          "Supports x-api-key and Bearer fallback auth + adaptive/budget thinking."
+        ],
+        "zh": [
+          "原样回传 thinking 签名与 redacted_thinking 密文块。",
+          "支持 x-api-key 与 Bearer 双鉴权回退及自适应/预算思考切换。"
+        ]
+      },
+      "x": 646,
+      "y": 172,
+      "w": 248,
+      "h": 152
+    },
+    {
+      "id": "n-openai-responses",
+      "group": "grp-col-3",
+      "role": "substrate",
+      "tone": "indigo",
+      "badge": { "en": "Adapter · Responses", "zh": "适配器 · Responses" },
+      "title": { "en": "OpenAI Responses", "zh": "OpenAI Responses 适配" },
+      "subtitle": {
+        "en": "output_text, multi-item encrypted_content, previous_response_id & prompt_cache_key.",
+        "zh": "output_text、多段 encrypted_content、增量续传与 prompt_cache_key。"
+      },
+      "code": "openai-responses.ts",
+      "sources": ["packages/ai-providers/src/adapters/openai-responses.ts"],
+      "symbols": [
+        "createOpenAIResponsesProvider",
+        "toOpenAIInput",
+        "toEncryptedReasoningItem",
+        "getPreviousResponse"
+      ],
+      "invariants": {
+        "en": [
+          "Trims already-owned history behind previous_response_id while resending instructions.",
+          "Maps cacheRetention: 'long' to 24h prompt_cache_retention."
+        ],
+        "zh": [
+          "使用 previous_response_id 时仅发送增量输入并重传 instructions。",
+          "长缓存策略映射为 prompt_cache_retention: '24h'。"
+        ]
+      },
+      "x": 646,
+      "y": 344,
+      "w": 248,
+      "h": 152
+    },
+    {
+      "id": "n-openai-compat",
+      "group": "grp-col-3",
+      "role": "substrate",
+      "tone": "indigo",
+      "badge": { "en": "Adapter · Chat", "zh": "适配器 · OpenAI 兼容" },
+      "title": { "en": "OpenAI Compatible", "zh": "OpenAI 兼容协议适配" },
+      "subtitle": {
+        "en": "reasoning_content + tagged thinking, length guard & stream_options usage.",
+        "zh": "reasoning_content 与标签思考提取、截断保护及 stream_options 用量。"
+      },
+      "code": "openai-compatible.ts",
+      "sources": [
+        "packages/ai-providers/src/adapters/openai-compatible.ts",
+        "packages/ai-providers/src/streaming/tagged-thinking.ts"
+      ],
+      "symbols": ["createOpenAICompatibleProvider", "createTaggedThinkingExtractor"],
+      "invariants": {
+        "en": [
+          "Handles gateway schema quirks (null deltas, omitted tool index, string errors).",
+          "Negotiates stream_options and prompt_cache_key independently."
+        ],
+        "zh": [
+          "兼容各类网关异构流（空 delta、缺省工具索引、字符串错误）。",
+          "独立协商 stream_options 与 prompt_cache_key 可选参数。"
+        ]
+      },
+      "x": 646,
+      "y": 516,
+      "w": 248,
+      "h": 152
+    },
+    {
+      "id": "n-ollama",
+      "group": "grp-col-3",
+      "role": "substrate",
+      "tone": "indigo",
+      "badge": { "en": "Adapter · Local", "zh": "适配器 · Ollama" },
+      "title": { "en": "Ollama Native NDJSON", "zh": "Ollama 原生 NDJSON" },
+      "subtitle": {
+        "en": "Custom headers, think level mapping & prompt_eval_count / eval_count usage.",
+        "zh": "自定义请求头、think 强度映射及原生 prompt_eval_count 统计。"
+      },
+      "code": "ollama.ts / parseNdjson",
+      "sources": [
+        "packages/ai-providers/src/adapters/ollama.ts",
+        "packages/ai-providers/src/streaming/ndjson.ts"
+      ],
+      "symbols": ["createOllamaProvider", "createOllamaHeaders", "parseNdjson"],
+      "invariants": {
+        "en": [
+          "Preserves user custom headers while defaulting content-type to application/json.",
+          "Computes output tokens/sec from eval_count and eval_duration."
+        ],
+        "zh": [
+          "保留用户自定义请求头并自动补全 application/json。",
+          "基于 eval_count 与 eval_duration 计算本地吞吐指标。"
+        ]
+      },
+      "x": 646,
+      "y": 688,
+      "w": 248,
+      "h": 146
+    },
+    {
+      "id": "n-stream-guard",
+      "group": "grp-col-4",
+      "role": "harness",
+      "tone": "emerald",
+      "badge": { "en": "Output · Stream", "zh": "输出 · 流式守卫" },
+      "title": { "en": "withProviderFinish & Repair", "zh": "完结守卫与流组装" },
+      "subtitle": {
+        "en": "Assembles streamed tool JSON with repairJsonString & enforces terminal finish.",
+        "zh": "组装流式工具参数、按需修复 JSON 并强制校验终端 finish 分片。"
+      },
+      "code": "withProviderFinish / repairJsonString",
+      "sources": [
+        "packages/ai-providers/src/index.ts",
+        "packages/ai-providers/src/streaming/tool-calls.ts",
+        "packages/ai-providers/src/streaming/sequencer.ts"
+      ],
+      "symbols": [
+        "withProviderFinish",
+        "createToolCallAssembler",
+        "repairJsonString",
+        "createStreamSequencer"
+      ],
+      "invariants": {
+        "en": [
+          "Any stream ending without ProviderFinish raises incomplete_stream.",
+          "All transport exceptions normalize through throwNormalizedTransportError."
+        ],
+        "zh": [
+          "未收到 ProviderFinish 即结束的流一律抛出 incomplete_stream。",
+          "所有传输异常统一经 throwNormalizedTransportError 归一化。"
+        ]
+      },
+      "x": 950,
+      "y": 172,
+      "w": 240,
+      "h": 196
+    },
+    {
+      "id": "n-provider-usage",
+      "group": "grp-col-4",
+      "role": "harness",
+      "tone": "emerald",
+      "badge": { "en": "Output · Telemetry", "zh": "输出 · 缓存统计" },
+      "title": { "en": "Normalized ProviderUsage", "zh": "统一用量与缓存指标" },
+      "subtitle": {
+        "en": "Maps Anthropic/OpenAI/Ollama counters to cachedInputTokens & cacheWriteTokens.",
+        "zh": "统一映射各协议缓存读写计数至 cachedInputTokens 与 cacheWriteTokens。"
+      },
+      "code": "ProviderUsage / ProviderPerformanceMetrics",
+      "sources": ["packages/ai-providers/src/contracts.ts", "packages/agent-core/src/contracts.ts"],
+      "symbols": ["ProviderUsage", "ProviderPerformanceMetrics", "addProviderUsage"],
+      "invariants": {
+        "en": [
+          "Separates non-cached inputTokens from cachedInputTokens consistently.",
+          "Aggregates cleanly across multi-step turns via addProviderUsage."
+        ],
+        "zh": [
+          "一致拆分未命中 inputTokens 与缓存命中 cachedInputTokens。",
+          "通过 addProviderUsage 跨步汇总为整轮 AggregatedUsage。"
+        ]
+      },
+      "x": 950,
+      "y": 404,
+      "w": 240,
+      "h": 196
+    },
+    {
+      "id": "n-provider-error",
+      "group": "grp-col-4",
+      "role": "gate",
+      "tone": "rose",
+      "badge": { "en": "Output · Safety", "zh": "输出 · 隐私安全" },
+      "title": { "en": "Privacy-Safe ProviderError", "zh": "隐私安全错误边界" },
+      "subtitle": {
+        "en": "Typed ProviderErrorKind (auth, rate_limit, context_overflow) with zero raw body.",
+        "zh": "结构化错误分类（鉴权、限流、溢出），绝不留存上游原始报文。"
+      },
+      "code": "ProviderError / safeProviderFetch",
+      "sources": ["packages/ai-providers/src/provider-error.ts"],
+      "symbols": [
+        "ProviderError",
+        "ProviderErrorKind",
+        "safeProviderFetch",
+        "assertProviderResponse"
+      ],
+      "invariants": {
+        "en": [
+          "safeProviderFetch shields upstream errors from leaking sensitive prompts/keys.",
+          "Typed kinds drive deterministic retry and overflow-compaction decisions."
+        ],
+        "zh": [
+          "safeProviderFetch 防止上游错误体泄漏密钥或敏感上下文。",
+          "强类型错误码直接驱动重试策略与自动压缩恢复。"
+        ]
+      },
+      "x": 950,
+      "y": 636,
+      "w": 240,
+      "h": 198
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1-src-replay",
+      "from": "n-durable-sources",
+      "to": "n-replay-bindings",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "style": "solid",
+      "tone": "slate"
+    },
+    {
+      "id": "e2-replay-transform",
+      "from": "n-replay-bindings",
+      "to": "n-transform-messages",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "style": "solid",
+      "tone": "slate"
+    },
+    {
+      "id": "e3-replay-budget",
+      "from": "n-replay-bindings",
+      "to": "n-provider-input",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "solid",
+      "tone": "teal",
+      "waypoints": [[320, 502], [320, 270]]
+    },
+    {
+      "id": "e4-budget-read",
+      "from": "n-provider-input",
+      "to": "n-read-tool-result",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "style": "dashed",
+      "tone": "teal",
+      "label": { "en": "24-hex Handle", "zh": "24位观测句柄" },
+      "labelPos": [469, 386]
+    },
+    {
+      "id": "e5-transform-neg",
+      "from": "n-transform-messages",
+      "to": "n-negotiator",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "solid",
+      "tone": "amber"
+    },
+    {
+      "id": "e6-budget-neg",
+      "from": "n-read-tool-result",
+      "to": "n-negotiator",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "style": "solid",
+      "tone": "teal"
+    },
+    {
+      "id": "e7-neg-anth",
+      "from": "n-negotiator",
+      "to": "n-anthropic",
+      "fromSide": "right",
+      "toSide": "left",
+      "fromOffset": 0.25,
+      "style": "solid",
+      "tone": "indigo",
+      "waypoints": [[618, 685], [618, 248]]
+    },
+    {
+      "id": "e8-neg-resp",
+      "from": "n-negotiator",
+      "to": "n-openai-responses",
+      "fromSide": "right",
+      "toSide": "left",
+      "fromOffset": 0.42,
+      "style": "solid",
+      "tone": "indigo",
+      "waypoints": [[618, 719], [618, 420]]
+    },
+    {
+      "id": "e9-neg-compat",
+      "from": "n-negotiator",
+      "to": "n-openai-compat",
+      "fromSide": "right",
+      "toSide": "left",
+      "fromOffset": 0.6,
+      "style": "solid",
+      "tone": "indigo",
+      "waypoints": [[618, 755], [618, 592]]
+    },
+    {
+      "id": "e10-neg-ollama",
+      "from": "n-negotiator",
+      "to": "n-ollama",
+      "fromSide": "right",
+      "toSide": "left",
+      "fromOffset": 0.78,
+      "style": "solid",
+      "tone": "indigo",
+      "waypoints": [[618, 790], [618, 761]]
+    },
+    {
+      "id": "e11-anth-stream",
+      "from": "n-anthropic",
+      "to": "n-stream-guard",
+      "fromSide": "right",
+      "toSide": "left",
+      "toOffset": 0.35,
+      "style": "solid",
+      "tone": "emerald",
+      "waypoints": [[922, 248], [922, 240]]
+    },
+    {
+      "id": "e12-resp-stream",
+      "from": "n-openai-responses",
+      "to": "n-stream-guard",
+      "fromSide": "right",
+      "toSide": "left",
+      "toOffset": 0.65,
+      "style": "solid",
+      "tone": "emerald",
+      "waypoints": [[922, 420], [922, 300]]
+    },
+    {
+      "id": "e13-compat-usage",
+      "from": "n-openai-compat",
+      "to": "n-provider-usage",
+      "fromSide": "right",
+      "toSide": "left",
+      "toOffset": 0.5,
+      "style": "solid",
+      "tone": "emerald",
+      "waypoints": [[922, 592], [922, 502]]
+    },
+    {
+      "id": "e14-ollama-usage",
+      "from": "n-ollama",
+      "to": "n-provider-usage",
+      "fromSide": "right",
+      "toSide": "left",
+      "toOffset": 0.78,
+      "style": "solid",
+      "tone": "emerald",
+      "waypoints": [[922, 761], [922, 557]]
+    },
+    {
+      "id": "e15-stream-usage",
+      "from": "n-stream-guard",
+      "to": "n-provider-usage",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "style": "solid",
+      "tone": "emerald"
+    },
+    {
+      "id": "e16-usage-err",
+      "from": "n-provider-usage",
+      "to": "n-provider-error",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "style": "dashed",
+      "tone": "rose",
+      "label": { "en": "Failure Path", "zh": "异常归一化通道" },
+      "labelPos": [1070, 618]
+    }
+  ]
+}

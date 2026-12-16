@@ -24,6 +24,8 @@ const documents = [
   'docs/agent-context-loading.md',
   'packages/ui/README.md',
   'packages/ai-providers/README.md',
+  'packages/agent-core/README.md',
+  'packages/coding-agent/README.md',
   'tests/e2e/README.md'
 ]
 
@@ -101,6 +103,29 @@ describe('Project context hook', () => {
     expect(f.run('src/main/ai/models/index.ts')).toContain('CONTRACT docs/design.md')
     expect(f.run('src/shared/ipc/contracts.ts')).toContain('CONTRACT docs/design.md')
     expect(f.run('scripts/lint/architecture.mjs')).toContain('CONTRACT docs/design.md')
+  })
+
+  it('user opens agent package sources when package contracts apply, then receives package guidance', (t) => {
+    const f = fixture(t)
+    const core = f.run('packages/agent-core/src/model-loop.ts')
+    expect(core).toContain('CONTRACT docs/agent-guide.md')
+    expect(core).toContain('CONTRACT packages/agent-core/README.md')
+    expect(core).not.toContain('CONTRACT packages/coding-agent/README.md')
+
+    const coding = f.run('packages/coding-agent/src/harness/minimal-harness.ts', { tool: 'Edit' })
+    expect(coding).toContain('CONTRACT docs/agent-guide.md')
+    expect(coding).toContain('CONTRACT packages/coding-agent/README.md')
+    expect(coding).not.toContain('CONTRACT packages/agent-core/README.md')
+
+    const coreIndex = f.run('packages/agent-core/src/index.ts')
+    expect(coreIndex).toContain('CONTRACT packages/agent-core/README.md')
+    expect(coreIndex).toContain('CONTRACT docs/design.md')
+
+    const codingTest = f.run('packages/coding-agent/src/harness/minimal-harness.test.ts', {
+      tool: 'Write'
+    })
+    expect(codingTest).toContain('CONTRACT packages/coding-agent/README.md')
+    expect(codingTest).toContain('CONTRACT docs/testing.md')
   })
 
   it('user revisits guidance when its content changes, then receives the updated contract', (t) => {

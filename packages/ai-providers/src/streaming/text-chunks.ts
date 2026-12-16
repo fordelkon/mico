@@ -22,7 +22,12 @@ function createTextChunkEmitter(createId: () => string): TextChunkEmitter {
 
       return [{ type: 'text-delta', id, delta }]
     },
-    finish: () => (id ? [{ type: 'text-end', id }] : [])
+    finish: () => {
+      if (!id) return []
+      const closingId = id
+      id = undefined
+      return [{ type: 'text-end', id: closingId }]
+    }
   }
 }
 

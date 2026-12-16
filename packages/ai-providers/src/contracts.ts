@@ -22,6 +22,8 @@ type ModelReasoningCapabilities = {
   selectableEfforts: ThinkingSelection[]
   defaultEffort: ThinkingSelection
 }
+type CacheRetention = 'none' | 'short' | 'long'
+
 type ProviderFinishReason =
   | 'cancelled'
   | 'content-filter'
@@ -31,6 +33,7 @@ type ProviderFinishReason =
   | 'unknown'
 type ProviderUsage = {
   cachedInputTokens?: number
+  cacheWriteTokens?: number
   inputTokens?: number
   outputTokens?: number
   reasoningTokens?: number
@@ -66,12 +69,16 @@ type ChatProviderToolResultPart = {
 type ChatProviderReasoningPart = {
   type: 'reasoning'
   text: string
+  redacted?: boolean
+  signature?: string
   providerMetadata?: ProviderMetadata
 }
 
 type ChatProviderAssistantMessage = {
   role: 'assistant'
   parts: Array<ChatProviderTextPart | ChatProviderReasoningPart | ChatProviderToolCallPart>
+  provider?: DiscoverableProviderId
+  modelId?: string
   providerMetadata?: ProviderMetadata
   replay?: ProviderContinuation
 }
@@ -86,8 +93,12 @@ type ChatProviderMessage =
 type ChatProviderTool = { name: string; description: string; inputSchema: JsonObject }
 
 type ChatProviderStreamInput = {
+  cacheRetention?: CacheRetention
   collectPerformanceMetrics?: boolean
+  maxTokens?: number
   messages: ChatProviderMessage[]
+  sessionId?: string
+  temperature?: number
   tools?: readonly ChatProviderTool[]
   thinkingEffort: ThinkingSelection
   signal: AbortSignal
@@ -153,6 +164,7 @@ type ModelDiscoveryInput = {
   baseUrl: string
   apiKey?: string
   headers?: Record<string, string>
+  signal?: AbortSignal
 }
 type ModelDiscoveryDependencies = { fetch?: typeof fetch }
 
@@ -163,6 +175,7 @@ type ChatProviderDependencies = {
 
 export { THINKING_SELECTIONS, isProviderFinish, providerFinish }
 export type {
+  CacheRetention,
   ChatProvider,
   ChatProviderAssistantMessage,
   ChatProviderConfiguration,
