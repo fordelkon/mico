@@ -1,6 +1,5 @@
 import * as React from 'react'
 
-import { inkViewBox } from '../builder'
 import type { Frame } from './cache'
 
 export function InkSvg({
@@ -14,7 +13,6 @@ export function InkSvg({
   still?: boolean
   ref?: React.Ref<SVGSVGElement>
 }) {
-  const pad = frame?.pad ?? 0
   return (
     <svg
       ref={ref}
@@ -23,15 +21,14 @@ export function InkSvg({
       aria-hidden="true"
       focusable="false"
       className="pointer-events-none absolute"
-      viewBox={frame ? inkViewBox(frame) : undefined}
+      viewBox={frame ? `0 0 ${frame.w} ${frame.h}` : undefined}
       preserveAspectRatio="none"
       style={{
         position: 'absolute',
         pointerEvents: 'none',
-        left: -pad,
-        top: -pad,
-        width: `calc(100% + ${2 * pad}px)`,
-        height: `calc(100% + ${2 * pad}px)`,
+        inset: 0,
+        width: '100%',
+        height: '100%',
         overflow: 'visible',
         zIndex: -1
       }}
