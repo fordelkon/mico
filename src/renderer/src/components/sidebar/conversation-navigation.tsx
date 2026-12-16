@@ -268,11 +268,7 @@ function ProjectConversations({
             </div>
           </SidebarMenuItem>
         </SidebarMenu>
-        <CollapsibleContent
-          className="ml-2.5"
-          marginRule="pencil"
-          seed={`project-margin-${group.id}`}
-        >
+        <CollapsibleContent className="ml-3.5 border-l border-border-subtle/70 pl-1">
           {group.conversations.length ? (
             <ConversationList {...listProps} conversations={group.conversations} />
           ) : (
@@ -333,7 +329,7 @@ function ConversationNavigation({
         <>
           {groups.length > 0 && (
             <div className="px-3 py-2">
-              <Separator seed="sidebar-sections-rule" variant="pencil" />
+              <Separator className="bg-border-subtle/70" ink={false} variant="hairline" />
             </div>
           )}
           <SidebarGroupLabel className="px-3 text-[11px] font-medium tracking-wide text-text-tertiary">

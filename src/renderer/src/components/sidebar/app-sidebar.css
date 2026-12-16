@@ -36,8 +36,10 @@
 
 .app-sidebar [data-slot="sidebar-inner"] {
   position: relative;
+  border: 0;
   border-radius: var(--app-sidebar-corner-radius);
-  box-shadow: var(--sidebar-panel-shadow);
+  background: transparent;
+  box-shadow: none;
   transition:
     opacity 140ms ease-out 50ms,
     transform 180ms var(--app-sidebar-motion-easing) 50ms;
@@ -95,13 +97,8 @@
 }
 
 .app-sidebar__gliding-highlight {
-  border-radius: 10px 8px 11px 7px / 8px 10px 7px 9px;
-  background: linear-gradient(
-    96deg,
-    color-mix(in oklab, var(--sidebar-row-hover) 84%, var(--ll-hi-select)) 0%,
-    color-mix(in oklab, var(--sidebar-row-hover) 92%, var(--ll-hi-select)) 72%,
-    color-mix(in oklab, var(--sidebar-row-hover) 82%, transparent) 100%
-  );
+  border-radius: var(--radius-lg);
+  background: var(--sidebar-row-hover);
 }
 
 .project-group__bar {
@@ -143,7 +140,10 @@
 
 .app-sidebar__resize-handle {
   top: var(--app-sidebar-corner-radius);
+  right: 4px;
   bottom: var(--app-sidebar-corner-radius);
+  app-region: no-drag;
+  -webkit-app-region: no-drag;
 }
 
 .app-sidebar__resize-handle::after {
@@ -247,8 +247,7 @@
   .app-sidebar [data-slot="sidebar-inner"],
   .app-sidebar__resize-handle::after,
   .project-group__new-chat,
-  .project-group__count,
-  .home-workspace__paper-feed {
+  .project-group__count {
     transition: none;
   }
 }

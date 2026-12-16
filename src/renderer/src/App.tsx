@@ -1,4 +1,4 @@
-import { InkProvider, Separator, SidebarInset, SidebarProvider, Spinner } from '@mico/ui'
+import { InkProvider, SidebarInset, SidebarProvider, Spinner } from '@mico/ui'
 import { selectConversationWithPaperTransition } from '@renderer/utils/conversation-paper-transition'
 import { transitionSettingsPage } from '@renderer/utils/settings-paper-transition'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
@@ -143,10 +143,6 @@ function AppContent(): React.JSX.Element {
         settingsPage={settingsPage}
         settingsActive={activePage === 'settings'}
       />
-      <WindowControls />
-      <div aria-hidden="true" className="home-workspace__paper-feed">
-        <Separator className="home-workspace__paper-slot" ink={false} variant="hairline" />
-      </div>
       <SidebarInset
         aria-label="Main content"
         className="home-workspace__content"
@@ -173,6 +169,7 @@ function AppContent(): React.JSX.Element {
           />
         )}
       </SidebarInset>
+      <WindowControls />
     </SidebarProvider>
   )
 }

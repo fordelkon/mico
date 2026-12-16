@@ -355,7 +355,7 @@ function AppSidebar({
         inert={!isMobile && collapsed ? true : undefined}
         variant="floating"
       >
-        <SidebarContent className="pt-[60px]">
+        <SidebarContent className="pt-[56px]">
           <SidebarGroup>
             {settingsActive ? (
               <SidebarMenu
@@ -407,8 +407,12 @@ function AppSidebar({
           </SidebarGroup>
         </SidebarContent>
         {!settingsActive && (
-          <div className="px-3.5">
-            <Separator seed="sidebar-footer-rule" variant="pencil" />
+          <div className="px-2.5">
+            <Separator
+              className="mx-1 mb-1 w-auto opacity-45"
+              seed="sidebar-footer-rule"
+              variant="pencil"
+            />
           </div>
         )}
         <SidebarFooter>
@@ -445,7 +449,9 @@ function AppSidebar({
           tooltip={
             <>
               <span>Search threads and actions</span>
-              <Kbd seed="shortcut-search">{shortcutModifier} K</Kbd>
+              <Kbd ink={false} seed="shortcut-search">
+                {shortcutModifier} K
+              </Kbd>
             </>
           }
         />
@@ -468,7 +474,9 @@ function AppSidebar({
             ) : (
               <>
                 <span>New chat</span>
-                <Kbd seed="shortcut-new-chat">{shortcutModifier} N</Kbd>
+                <Kbd ink={false} seed="shortcut-new-chat">
+                  {shortcutModifier} N
+                </Kbd>
               </>
             )
           }
@@ -530,7 +538,11 @@ function AppSidebar({
               <SquarePen aria-hidden="true" />
               New chat
               <CommandShortcut>
-                <Kbd className="h-5 px-1.5 text-[10px] tracking-normal" seed="cmd-new-chat">
+                <Kbd
+                  className="h-5 px-1.5 text-[10px] tracking-normal"
+                  ink={false}
+                  seed="cmd-new-chat"
+                >
                   {shortcutModifier} N
                 </Kbd>
               </CommandShortcut>
@@ -558,21 +570,29 @@ function AppSidebar({
             ))}
           </CommandGroup>
         </CommandList>
-        <Separator seed="command-footer-rule" variant="pencil" />
+        <Separator className="bg-border-subtle/70" ink={false} variant="hairline" />
         <div aria-hidden="true" className="app-sidebar__search-command-footer">
           <span className="app-sidebar__search-command-hint">
             <span className="app-sidebar__search-command-key-pair">
-              <Kbd seed="cmd-up">↑</Kbd>
-              <Kbd seed="cmd-down">↓</Kbd>
+              <Kbd ink={false} seed="cmd-up">
+                ↑
+              </Kbd>
+              <Kbd ink={false} seed="cmd-down">
+                ↓
+              </Kbd>
             </span>
             navigate
           </span>
           <span className="app-sidebar__search-command-hint">
-            <Kbd seed="cmd-enter">↵</Kbd>
+            <Kbd ink={false} seed="cmd-enter">
+              ↵
+            </Kbd>
             select
           </span>
           <span className="app-sidebar__search-command-hint">
-            <Kbd seed="cmd-esc">esc</Kbd>
+            <Kbd ink={false} seed="cmd-esc">
+              esc
+            </Kbd>
             close
           </span>
         </div>
