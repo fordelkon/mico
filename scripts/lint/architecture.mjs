@@ -31,8 +31,37 @@ const conversation = 'src/main/ai/conversation'
 
 function moduleRoot(path) {
   if (path === chat || path.startsWith(`${chat}/`)) return chat
-  return /^src\/main\/ai\/(?:conversation|models|workspace|memory)(?=\/|$)/.exec(path)?.[0]
+  return /^src\/main\/ai\/(?:conversation|models|workspace|memory|mcp)(?=\/|$)/.exec(path)?.[0]
 }
+
+const internalPackageGuards = [
+  {
+    source: /^packages\/coding-agent\/src\/harness\//,
+    target: /^packages\/coding-agent\/src\/conversation(?=\/|$)/,
+    message: 'packages/coding-agent/src/harness must not import conversation.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/skills\//,
+    target: /^packages\/coding-agent\/src\/workspace(?=\/|$)/,
+    message: 'packages/coding-agent/src/skills must not import workspace.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/prompt\//,
+    target: /^packages\/coding-agent\/src\/extensions(?=\/|$)/,
+    message: 'packages/coding-agent/src/prompt must not import extensions.'
+  },
+  {
+    source:
+      /^packages\/coding-agent\/src\/session\/(?:session-tree|jsonl-session-store)\.[cm]?[jt]sx?$/,
+    target: /^packages\/coding-agent\/src\/conversation(?=\/|$)/,
+    message: 'packages/coding-agent/src/session tree stores must not import conversation.'
+  },
+  {
+    source: /^packages\/ai-providers\/src\//,
+    target: /^packages\/ai-providers\/src(?:\/index(?:\.[cm]?[jt]sx?)?)?$/,
+    message: 'packages/ai-providers/src modules must not import the package barrel index.'
+  }
+]
 
 function resolveImport(specifier, filename) {
   if (specifier.startsWith('.')) return projectPath(resolve(dirname(filename), specifier))
@@ -56,7 +85,8 @@ const processImports = {
       privateModule: 'Consume {{target}} through its public module root.',
       chatSdk: 'Keep SDK Chat instances and subscriptions inside the renderer chat runtime.',
       aiDirection:
-        '{{source}} must not import {{target}}. Conversation composes the desktop AI modules.'
+        '{{source}} must not import {{target}}. Conversation composes the desktop AI modules.',
+      packageDirection: '{{reason}}'
     }
   },
   create(context) {
@@ -65,7 +95,7 @@ const processImports = {
     const source = owner(path)
     if (!Object.hasOwn(allowed, source)) return {}
     const sourceModule = moduleRoot(path)
-    const isTest = /\.test\.[cm]?[jt]sx?$/.test(path)
+    const isTest = /(?:\/__tests__\/|\.test\.[cm]?[jt]sx?$)/.test(path)
     const ownsSdk =
       sourceModule === chat ||
       /^src\/renderer\/src\/services\/ai-transport\/[^/]+\.test\.[jt]s$/.test(path)
@@ -108,6 +138,19 @@ const processImports = {
         return
       }
       if (!targetPath) return
+      if (!isTest) {
+        const violated = internalPackageGuards.find(
+          (guard) => guard.source.test(path) && guard.target.test(targetPath)
+        )
+        if (violated) {
+          context.report({
+            node,
+            messageId: 'packageDirection',
+            data: { reason: violated.message }
+          })
+          return
+        }
+      }
       if (
         targetPath.startsWith('packages/') &&
         !specifier.startsWith('@mico/') &&

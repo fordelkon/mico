@@ -71,7 +71,21 @@ describe('Process imports', () => {
     ],
     ['src/renderer/src/components/chat/example.js', "import '@ai-sdk/react'"],
     ['src/renderer/src/components/chat/example.test.js', "import '@ai-sdk/react'"],
-    ['src/renderer/src/components/chat/example.js', "export * from '@ai-sdk/react/subscription'"]
+    ['src/renderer/src/components/chat/example.js', "export * from '@ai-sdk/react/subscription'"],
+    ['src/main/example.js', "import './ai/mcp/servers'"],
+    ['src/main/ai/mcp/example.js', "import '../conversation'"],
+    ['src/main/ai/models/example.js', "import '../mcp'"],
+    [
+      'packages/coding-agent/src/harness/minimal-harness.js',
+      "import '../conversation/coding-agent'"
+    ],
+    ['packages/coding-agent/src/skills/snapshot.js', "import '../workspace/project-guidance'"],
+    ['packages/coding-agent/src/prompt/system-prompt.js', "import '../extensions/runner'"],
+    ['packages/coding-agent/src/session/session-tree.js', "import '../conversation/session-store'"],
+    ['packages/coding-agent/src/session/jsonl-session-store.js', "import '../conversation'"],
+    ['packages/ai-providers/src/adapters/openai.js', "import '../index'"],
+    ['packages/ai-providers/src/adapters/openai.js', "import '..'"],
+    ['packages/ai-providers/src/adapters/openai.js', "import '@mico/ai-providers'"]
   ])('user checks %s when importing %s, then lint rejects it', (file, code) => {
     const messages = check(file, code)
     expect(messages).toHaveLength(1)
@@ -113,7 +127,25 @@ describe('Process imports', () => {
     [
       'src/renderer/src/services/ai-transport/electron-chat-transport.test.js',
       "import '@ai-sdk/react'"
-    ]
+    ],
+    ['src/main/example.js', "import './ai/mcp'"],
+    ['src/main/ai/conversation/example.js', "import '../mcp'"],
+    ['src/main/ai/mcp/example.js', "import './servers'"],
+    ['packages/coding-agent/src/harness/minimal-harness.js', "import '../extensions/runner'"],
+    [
+      'packages/coding-agent/src/harness/minimal-harness.test.js',
+      "import '../conversation/coding-agent'"
+    ],
+    ['packages/coding-agent/src/skills/snapshot.js', "import './files'"],
+    ['packages/coding-agent/src/prompt/system-prompt.js', "import '../skills/snapshot'"],
+    [
+      'packages/coding-agent/src/session/memory-session-store.js',
+      "import '../conversation/session-store'"
+    ],
+    ['packages/coding-agent/src/session/session-tree.js', "import '../contracts'"],
+    ['packages/ai-providers/src/adapters/openai.js', "import '../types'"],
+    ['packages/ai-providers/src/adapters/openai.test.js', "import '../index'"],
+    ['packages/ai-providers/src/__tests__/test-helpers.js', "import '../index'"]
   ])('user checks %s when importing %s, then lint accepts it', (file, code) => {
     expect(check(file, code)).toEqual([])
   })
