@@ -47,6 +47,11 @@ type PreparedStepInput = Pick<
   'messages' | 'tools' | 'cacheRetention' | 'sessionId' | 'maxTokens' | 'temperature'
 >
 
+interface ModelLoopPrepareStepContext {
+  readonly step: number
+  readonly toolsAllowed: boolean
+}
+
 interface NextStepContext {
   step: number
   history: readonly ChatProviderMessage[]
@@ -75,7 +80,7 @@ interface ModelLoopInput {
   registry?: ToolExecutionPort
   thinkingEffort: ThinkingSelection
   signal: AbortSignal
-  emit: (chunk: UIMessageChunk) => void
+  emit?: (chunk: UIMessageChunk) => void
   onStep?: (step: AgentStep) => void
   onToolResult?: (trace: ToolExecutionTrace) => void
   onEvent?: (event: AgentEvent) => void
@@ -84,7 +89,8 @@ interface ModelLoopInput {
   getSteering?: () => { texts: readonly string[]; apply(): void } | undefined
   prepareStep?: (
     history: readonly ChatProviderMessage[],
-    toolsAllowed: boolean
+    toolsAllowed: boolean,
+    context: ModelLoopPrepareStepContext
   ) => PreparedStepInput
   prepareNextStep?: (
     context: NextStepContext
@@ -156,13 +162,15 @@ function shouldKeepReasoningPart(part: ChatProviderReasoningPart): boolean {
   return Boolean(part.text || part.redacted || part.signature || part.providerMetadata)
 }
 
+function noopEmit(): void {}
+
 async function runModelLoop({
   provider,
   messages,
   registry,
   thinkingEffort,
   signal,
-  emit,
+  emit = noopEmit,
   onStep,
   onToolResult,
   onEvent,
@@ -249,7 +257,7 @@ async function runModelLoop({
     const stepNumber = responseCount + 1
     // Projection runs once per logical step; retries reuse this exact request.
     const request: ChatProviderStreamInput = {
-      ...prepareStep(history, toolsAllowed),
+      ...prepareStep(history, toolsAllowed, { step: stepNumber, toolsAllowed }),
       thinkingEffort,
       signal
     }
@@ -573,7 +581,10 @@ function appendTextPart(parts: ChatProviderAssistantMessage['parts'], delta: str
   parts.push({ type: 'text', text: delta })
 }
 
-function emitToolResult(result: ChatProviderToolResultPart, emit: ModelLoopInput['emit']): void {
+function emitToolResult(
+  result: ChatProviderToolResultPart,
+  emit: (chunk: UIMessageChunk) => void
+): void {
   if (result.isError) {
     emit({
       type: 'tool-output-error',
@@ -596,6 +607,7 @@ export type {
   AfterStepContext,
   AfterStepDecision,
   ModelLoopInput,
+  ModelLoopPrepareStepContext,
   NextStepContext,
   PreparedStepInput
 }

@@ -24,6 +24,35 @@ interface AgentRunOptions {
   signal?: AbortSignal
 }
 
+interface AgentHistoryPort {
+  getMessages(): readonly ChatProviderMessage[]
+  /** Synchronous append matching runModelLoop's synchronous onStep / steering_applied callbacks. */
+  append(messages: readonly ChatProviderMessage[]): void
+  /** Optional full-history replacement for mutable array stores; omitted by append-only SessionTree. */
+  replace?(messages: readonly ChatProviderMessage[]): void
+  /** Optional async durability barrier invoked after user/follow-up appends, each pass, and in finally. */
+  flush?(): Promise<void>
+  reset?(messages?: readonly ChatProviderMessage[]): void
+}
+
+interface AgentBeforeRunContext {
+  text?: string
+  signal: AbortSignal
+}
+
+interface AgentBeforePassContext {
+  passIndex: number
+  history: readonly ChatProviderMessage[]
+  signal: AbortSignal
+}
+
+interface AgentAfterRunContext {
+  text: string
+  steps: readonly AgentStep[]
+  aborted: boolean
+  error?: Error
+}
+
 interface AgentControllerOptions {
   provider: ChatProvider
   systemPrompt?: string
@@ -38,12 +67,18 @@ interface AgentControllerOptions {
   steeringMode?: QueueMode
   followUpMode?: QueueMode
   initialMessages?: readonly ChatProviderMessage[]
+  history?: AgentHistoryPort
   transformContext?: (
     messages: readonly ChatProviderMessage[],
     toolsAllowed: boolean
   ) => Pick<ChatProviderStreamInput, 'messages' | 'tools'>
+  prepareStep?: ModelLoopInput['prepareStep']
   prepareNextStep?: ModelLoopInput['prepareNextStep']
   onAfterStep?: ModelLoopInput['onAfterStep']
+  onBeforeRun?: (context: AgentBeforeRunContext) => Promise<void> | void
+  onBeforePass?: (context: AgentBeforePassContext) => Promise<void> | void
+  onAfterRun?: (context: AgentAfterRunContext) => Promise<void> | void
+  onReset?: () => void
   onChunk?: (chunk: UIMessageChunk) => void
 }
 
@@ -64,6 +99,12 @@ interface AgentControllerState {
   error: Error | null
 }
 
+interface ExecuteRunConfig {
+  promptText?: string
+  externalSignal?: AbortSignal
+  resolveInitialMessages: () => ChatProviderMessage[]
+}
+
 function createUserMessage(text: string): ChatProviderMessage {
   return { role: 'user', parts: [{ type: 'text', text }] }
 }
@@ -80,6 +121,25 @@ function takeQueuedItems(queue: string[], mode: QueueMode): string[] {
   return mode === 'one-at-a-time' ? queue.splice(0, 1) : queue.splice(0)
 }
 
+function createInMemoryHistoryPort(
+  initialMessages?: readonly ChatProviderMessage[]
+): AgentHistoryPort {
+  let messages: ChatProviderMessage[] = initialMessages ? [...initialMessages] : []
+  return {
+    getMessages: () => [...messages],
+    append: (nextMessages) => {
+      if (nextMessages.length === 0) return
+      messages = [...messages, ...nextMessages]
+    },
+    replace: (nextMessages) => {
+      messages = [...nextMessages]
+    },
+    reset: (nextMessages) => {
+      messages = nextMessages ? [...nextMessages] : []
+    }
+  }
+}
+
 /** Level-1 stateful mini harness managing history, queues, subscribers, and cancellation. */
 class AgentController {
   readonly #provider: ChatProvider
@@ -94,12 +154,17 @@ class AgentController {
   readonly #sessionId?: string
   readonly #steeringMode: QueueMode
   readonly #followUpMode: QueueMode
+  readonly #history: AgentHistoryPort
   readonly #transformContext?: AgentControllerOptions['transformContext']
+  readonly #prepareStepOverride?: ModelLoopInput['prepareStep']
   readonly #prepareNextStep?: ModelLoopInput['prepareNextStep']
   readonly #onAfterStep?: ModelLoopInput['onAfterStep']
+  readonly #onBeforeRun?: AgentControllerOptions['onBeforeRun']
+  readonly #onBeforePass?: AgentControllerOptions['onBeforePass']
+  readonly #onAfterRun?: AgentControllerOptions['onAfterRun']
+  readonly #onReset?: AgentControllerOptions['onReset']
   readonly #onChunk?: (chunk: UIMessageChunk) => void
 
-  #messages: ChatProviderMessage[]
   #isRunning = false
   readonly #steeringQueue: string[] = []
   #steeringGeneration = 0
@@ -129,47 +194,69 @@ class AgentController {
     this.#sessionId = options.sessionId
     this.#steeringMode = options.steeringMode ?? 'all'
     this.#followUpMode = options.followUpMode ?? 'one-at-a-time'
+    this.#history = options.history ?? createInMemoryHistoryPort(options.initialMessages)
     this.#transformContext = options.transformContext
+    this.#prepareStepOverride = options.prepareStep
     this.#prepareNextStep = options.prepareNextStep
     this.#onAfterStep = options.onAfterStep
+    this.#onBeforeRun = options.onBeforeRun
+    this.#onBeforePass = options.onBeforePass
+    this.#onAfterRun = options.onAfterRun
+    this.#onReset = options.onReset
     this.#onChunk = options.onChunk
-    this.#messages = options.initialMessages ? [...options.initialMessages] : []
   }
 
   async prompt(text: string, options?: AgentRunOptions): Promise<AgentRunResult> {
     if (this.#isRunning) {
       throw new Error('Agent is already running. Wait for the current run to finish or abort it.')
     }
-    this.#messages = [...this.#messages, createUserMessage(text)]
-    return this.#executeRun(options?.signal)
+    return this.#executeRun({
+      promptText: text,
+      externalSignal: options?.signal,
+      resolveInitialMessages: () => [createUserMessage(text)]
+    })
   }
 
   async continue(options?: AgentRunOptions): Promise<AgentRunResult> {
     if (this.#isRunning) {
       throw new Error('Agent is already running. Wait for the current run to finish or abort it.')
     }
-    const lastMessage = this.#messages.at(-1)
-    const hasNonSystemMessage = this.#messages.some((message) => message.role !== 'system')
+    const messages = this.#history.getMessages()
+    const lastMessage = messages.at(-1)
+    const hasNonSystemMessage = messages.some((message) => message.role !== 'system')
     if (!lastMessage || !hasNonSystemMessage) {
       throw new Error('Cannot continue without a conversation message.')
     }
     if (lastMessage.role === 'system') {
       throw new Error('Cannot continue when the last message is a system message.')
     }
-    if (lastMessage.role === 'assistant') {
-      const drainedSteering = this.#steeringQueue.length > 0
-      const queued = drainedSteering
-        ? takeQueuedItems(this.#steeringQueue, this.#steeringMode)
-        : takeQueuedItems(this.#followUpQueue, this.#followUpMode)
-      if (drainedSteering) this.#steeringGeneration += 1
-      if (queued.length === 0) {
-        throw new Error(
-          'Cannot continue from an assistant message without queued steering or follow-up messages.'
-        )
-      }
-      this.#messages = [...this.#messages, ...queued.map(createUserMessage)]
+    const drainAssistantTail = lastMessage.role === 'assistant'
+    if (
+      drainAssistantTail &&
+      this.#steeringQueue.length === 0 &&
+      this.#followUpQueue.length === 0
+    ) {
+      throw new Error(
+        'Cannot continue from an assistant message without queued steering or follow-up messages.'
+      )
     }
-    return this.#executeRun(options?.signal)
+    return this.#executeRun({
+      externalSignal: options?.signal,
+      resolveInitialMessages: () => {
+        if (!drainAssistantTail) return []
+        const drainedSteering = this.#steeringQueue.length > 0
+        const queued = drainedSteering
+          ? takeQueuedItems(this.#steeringQueue, this.#steeringMode)
+          : takeQueuedItems(this.#followUpQueue, this.#followUpMode)
+        if (drainedSteering) this.#steeringGeneration += 1
+        if (queued.length === 0) {
+          throw new Error(
+            'Cannot continue from an assistant message without queued steering or follow-up messages.'
+          )
+        }
+        return queued.map(createUserMessage)
+      }
+    })
   }
 
   steer(text: string): void {
@@ -202,12 +289,17 @@ class AgentController {
     if (this.#isRunning) {
       throw new Error('Cannot reset while the agent is running.')
     }
-    this.#messages = messages ? [...messages] : []
+    if (this.#history.reset) {
+      this.#history.reset(messages)
+    } else if (this.#history.replace) {
+      this.#history.replace(messages ? [...messages] : [])
+    }
     this.#steeringQueue.length = 0
     this.#steeringGeneration += 1
     this.#followUpQueue.length = 0
     this.#error = null
     this.#totalUsage = emptyAggregatedUsage()
+    this.#onReset?.()
   }
 
   subscribe(listener: (event: AgentEvent) => void): () => void {
@@ -219,7 +311,7 @@ class AgentController {
 
   getState(): AgentControllerState {
     return {
-      messages: [...this.#messages],
+      messages: [...this.#history.getMessages()],
       isRunning: this.#isRunning,
       steeringQueue: [...this.#steeringQueue],
       followUpQueue: [...this.#followUpQueue],
@@ -272,7 +364,8 @@ class AgentController {
     return prepared
   }
 
-  async #executeRun(externalSignal?: AbortSignal): Promise<AgentRunResult> {
+  async #executeRun(config: ExecuteRunConfig): Promise<AgentRunResult> {
+    const { promptText, externalSignal, resolveInitialMessages } = config
     this.#isRunning = true
     this.#error = null
     const runController = new AbortController()
@@ -297,111 +390,186 @@ class AgentController {
     const collectedSteps: AgentStep[] = []
     let runUsage = emptyAggregatedUsage()
     let aborted = false
+    let terminalError: Error | undefined
 
     try {
-      for (;;) {
-        let pendingReplacedHistory: ChatProviderMessage[] | undefined
-        const loopInput: ModelLoopInput = {
-          provider: this.#provider,
-          messages: this.#messages,
-          thinkingEffort: this.#thinkingEffort,
-          signal: runController.signal,
-          emit: (chunk) => {
-            this.#onChunk?.(chunk)
-          },
-          prepareStep: (history, toolsAllowed) => this.#prepareStep(history, toolsAllowed),
-          getSteering: () => {
-            if (this.#steeringQueue.length === 0) return undefined
-            const count = this.#steeringMode === 'one-at-a-time' ? 1 : this.#steeringQueue.length
-            const batch = this.#steeringQueue.slice(0, count)
-            const snapshotGeneration = this.#steeringGeneration
-            let applied = false
-            return {
-              texts: batch,
-              apply: () => {
-                if (applied) return
-                applied = true
-                if (this.#steeringGeneration !== snapshotGeneration) return
-                let matched = 0
-                while (
-                  matched < batch.length &&
-                  matched < this.#steeringQueue.length &&
-                  this.#steeringQueue[matched] === batch[matched]
-                ) {
-                  matched += 1
-                }
-                if (matched > 0) {
-                  this.#steeringQueue.splice(0, matched)
-                }
-              }
-            }
-          },
-          onStep: (step) => {
-            collectedSteps.push(step)
-            const nextMessages: ChatProviderMessage[] = [...this.#messages, step.assistant]
-            if (step.toolResults.length > 0) {
-              nextMessages.push({ role: 'tool', parts: step.toolResults })
-            }
-            if (step.continuationPrompt) {
-              nextMessages.push(createUserMessage(step.continuationPrompt))
-            }
-            this.#messages = nextMessages
-          },
-          onEvent: (event) => {
-            if (event.type === 'steering_applied') {
-              if (pendingReplacedHistory !== undefined) {
-                this.#messages = pendingReplacedHistory
-                pendingReplacedHistory = undefined
-              } else {
-                this.#messages = [...this.#messages, ...event.texts.map(createUserMessage)]
-              }
-            } else if (event.type === 'step_start') {
-              if (pendingReplacedHistory !== undefined) {
-                this.#messages = pendingReplacedHistory
-                pendingReplacedHistory = undefined
-              }
-            } else if (event.type === 'step_end') {
-              runUsage = addProviderUsage(runUsage, event.usage)
-              this.#totalUsage = addProviderUsage(this.#totalUsage, event.usage)
-            } else if (event.type === 'agent_end') {
-              this.#messages = [...event.messages]
-            }
-            this.#emitEvent(event)
-          }
-        }
-        if (this.#registry !== undefined) loopInput.registry = this.#registry
-        if (this.#maxSteps !== undefined) loopInput.maxSteps = this.#maxSteps
-        if (this.#maxAttempts !== undefined) loopInput.maxAttempts = this.#maxAttempts
-        if (this.#retryDelayMs !== undefined) loopInput.retryDelayMs = this.#retryDelayMs
-        if (this.#onAfterStep !== undefined) loopInput.onAfterStep = this.#onAfterStep
-        if (this.#prepareNextStep !== undefined) {
-          const prepareNextStep = this.#prepareNextStep
-          loopInput.prepareNextStep = async (context) => {
-            const replaced = await prepareNextStep(context)
-            if (replaced) {
-              pendingReplacedHistory = [...replaced]
-            }
-            return replaced
-          }
+      try {
+        runController.signal.throwIfAborted()
+
+        if (this.#onBeforeRun) {
+          const beforeContext: AgentBeforeRunContext =
+            promptText !== undefined
+              ? { text: promptText, signal: runController.signal }
+              : { signal: runController.signal }
+          await this.#onBeforeRun(beforeContext)
+          runController.signal.throwIfAborted()
         }
 
-        await runModelLoop(loopInput)
+        const initialMessages = resolveInitialMessages()
+        if (initialMessages.length > 0) {
+          this.#history.append(initialMessages)
+          await this.#history.flush?.()
+          runController.signal.throwIfAborted()
+        }
 
+        let passIndex = 0
+        for (;;) {
+          runController.signal.throwIfAborted()
+
+          if (this.#onBeforePass) {
+            await this.#onBeforePass({
+              passIndex,
+              history: this.#history.getMessages(),
+              signal: runController.signal
+            })
+            runController.signal.throwIfAborted()
+          }
+
+          let pendingReplacedHistory: ChatProviderMessage[] | undefined
+          const prepareStepOverride = this.#prepareStepOverride
+          const loopInput: ModelLoopInput = {
+            provider: this.#provider,
+            messages: this.#history.getMessages(),
+            thinkingEffort: this.#thinkingEffort,
+            signal: runController.signal,
+            prepareStep: prepareStepOverride
+              ? (history, toolsAllowed, context) =>
+                  prepareStepOverride(history, toolsAllowed, context)
+              : (history, toolsAllowed) => this.#prepareStep(history, toolsAllowed),
+            getSteering: () => {
+              if (this.#steeringQueue.length === 0) return undefined
+              const count = this.#steeringMode === 'one-at-a-time' ? 1 : this.#steeringQueue.length
+              const batch = this.#steeringQueue.slice(0, count)
+              const snapshotGeneration = this.#steeringGeneration
+              let applied = false
+              return {
+                texts: batch,
+                apply: () => {
+                  if (applied) return
+                  applied = true
+                  if (this.#steeringGeneration !== snapshotGeneration) return
+                  let matched = 0
+                  while (
+                    matched < batch.length &&
+                    matched < this.#steeringQueue.length &&
+                    this.#steeringQueue[matched] === batch[matched]
+                  ) {
+                    matched += 1
+                  }
+                  if (matched > 0) {
+                    this.#steeringQueue.splice(0, matched)
+                  }
+                }
+              }
+            },
+            onStep: (step) => {
+              collectedSteps.push(step)
+              const stepMessages: ChatProviderMessage[] = [step.assistant]
+              if (step.toolResults.length > 0) {
+                stepMessages.push({ role: 'tool', parts: step.toolResults })
+              }
+              if (step.continuationPrompt) {
+                stepMessages.push(createUserMessage(step.continuationPrompt))
+              }
+              this.#history.append(stepMessages)
+            },
+            onEvent: (event) => {
+              if (event.type === 'steering_applied') {
+                if (this.#history.replace && pendingReplacedHistory !== undefined) {
+                  this.#history.replace(pendingReplacedHistory)
+                  pendingReplacedHistory = undefined
+                } else {
+                  this.#history.append(event.texts.map(createUserMessage))
+                  pendingReplacedHistory = undefined
+                }
+              } else if (event.type === 'step_start') {
+                if (this.#history.replace && pendingReplacedHistory !== undefined) {
+                  this.#history.replace(pendingReplacedHistory)
+                  pendingReplacedHistory = undefined
+                }
+              } else if (event.type === 'step_end') {
+                runUsage = addProviderUsage(runUsage, event.usage)
+                this.#totalUsage = addProviderUsage(this.#totalUsage, event.usage)
+              } else if (event.type === 'agent_end') {
+                this.#history.replace?.(event.messages)
+              }
+              this.#emitEvent(event)
+            }
+          }
+          if (this.#onChunk !== undefined) {
+            const onChunk = this.#onChunk
+            loopInput.emit = (chunk) => onChunk(chunk)
+          }
+          if (this.#registry !== undefined) loopInput.registry = this.#registry
+          if (this.#maxSteps !== undefined) loopInput.maxSteps = this.#maxSteps
+          if (this.#maxAttempts !== undefined) loopInput.maxAttempts = this.#maxAttempts
+          if (this.#retryDelayMs !== undefined) loopInput.retryDelayMs = this.#retryDelayMs
+          if (this.#onAfterStep !== undefined) loopInput.onAfterStep = this.#onAfterStep
+          if (this.#prepareNextStep !== undefined) {
+            const prepareNextStep = this.#prepareNextStep
+            loopInput.prepareNextStep = async (context) => {
+              const replaced = await prepareNextStep(context)
+              if (replaced && this.#history.replace) {
+                pendingReplacedHistory = [...replaced]
+              }
+              return replaced
+            }
+          }
+
+          await runModelLoop(loopInput)
+          await this.#history.flush?.()
+
+          if (runController.signal.aborted) {
+            aborted = true
+            break
+          }
+          const followUps = takeQueuedItems(this.#followUpQueue, this.#followUpMode)
+          if (followUps.length === 0) break
+          this.#history.append(followUps.map(createUserMessage))
+          await this.#history.flush?.()
+          passIndex += 1
+        }
+      } catch (error) {
         if (runController.signal.aborted) {
           aborted = true
-          break
+        } else {
+          terminalError = error instanceof Error ? error : new Error(String(error))
+          this.#error = terminalError
         }
-        const followUps = takeQueuedItems(this.#followUpQueue, this.#followUpMode)
-        if (followUps.length === 0) break
-        this.#messages = [...this.#messages, ...followUps.map(createUserMessage)]
       }
-    } catch (error) {
-      if (runController.signal.aborted) {
-        aborted = true
-      } else {
-        const normalized = error instanceof Error ? error : new Error(String(error))
-        this.#error = normalized
-        throw normalized
+
+      if (this.#history.flush) {
+        try {
+          await this.#history.flush()
+        } catch (flushError) {
+          if (terminalError === undefined && !aborted) {
+            if (runController.signal.aborted) {
+              aborted = true
+            } else {
+              terminalError =
+                flushError instanceof Error ? flushError : new Error(String(flushError))
+              this.#error = terminalError
+            }
+          }
+        }
+      }
+
+      if (this.#onAfterRun) {
+        const lastStep = collectedSteps.at(-1)
+        const afterContext: AgentAfterRunContext = {
+          text: lastStep ? extractAssistantText(lastStep.assistant) : '',
+          steps: collectedSteps,
+          aborted
+        }
+        if (terminalError !== undefined) afterContext.error = terminalError
+        try {
+          await this.#onAfterRun(afterContext)
+        } catch (afterError) {
+          if (terminalError === undefined) {
+            terminalError = afterError instanceof Error ? afterError : new Error(String(afterError))
+            this.#error = terminalError
+          }
+        }
       }
     } finally {
       externalSignal?.removeEventListener('abort', onExternalAbort)
@@ -411,11 +579,15 @@ class AgentController {
       resolveIdle()
     }
 
+    if (terminalError !== undefined) {
+      throw terminalError
+    }
+
     const lastStep = collectedSteps.at(-1)
     return {
       text: lastStep ? extractAssistantText(lastStep.assistant) : '',
       steps: collectedSteps,
-      messages: [...this.#messages],
+      messages: [...this.#history.getMessages()],
       usage: runUsage,
       aborted
     }
@@ -428,8 +600,12 @@ function createAgentController(options: AgentControllerOptions): AgentController
 
 export { AgentController, createAgentController }
 export type {
+  AgentAfterRunContext,
+  AgentBeforePassContext,
+  AgentBeforeRunContext,
   AgentControllerOptions,
   AgentControllerState,
+  AgentHistoryPort,
   AgentRunOptions,
   AgentRunResult,
   QueueMode

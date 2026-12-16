@@ -13,7 +13,12 @@ import {
   AgentController,
   createAgentController,
   StepLimitError,
+  type AgentAfterRunContext,
+  type AgentBeforePassContext,
+  type AgentBeforeRunContext,
   type AgentEvent,
+  type AgentHistoryPort,
+  type ModelLoopPrepareStepContext,
   type ToolExecution,
   type ToolExecutionPort
 } from './index'
@@ -703,5 +708,353 @@ describe('AgentController', () => {
 
     const resumed = await controller.continue()
     expect(resumed.text).toBe('Resumed cleanly.')
+  })
+
+  it('user supplies an append-only history port when tools, steering, and follow-ups run, then entries append in order', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+        fauxResponse('Pass 1 done.'),
+        fauxResponse('Pass 2 done.')
+      ]
+    })
+    const stored: ChatProviderMessage[] = []
+    const timeline: string[] = []
+    const seenPasses: Array<{ passIndex: number; count: number }> = []
+    let resetCalls = 0
+
+    const history: AgentHistoryPort = {
+      getMessages: () => [...stored],
+      append: (messages) => {
+        stored.push(...messages)
+        timeline.push(`append:${messages.map((message) => message.role).join(',')}`)
+      },
+      flush: async () => {
+        timeline.push('flush')
+      }
+    }
+
+    const controller = createAgentController({
+      provider,
+      history,
+      tools: [READ_TOOL],
+      registry: {
+        executeBatch: async (calls) => {
+          controller.steer('Focus on summary')
+          return calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'file body'))
+        }
+      },
+      prepareNextStep: ({ history: stepHistory }) => [...stepHistory],
+      onBeforeRun: ({ text }) => {
+        timeline.push(`beforeRun:${text ?? ''}`)
+      },
+      onBeforePass: ({ passIndex, history: passHistory }: AgentBeforePassContext) => {
+        seenPasses.push({ passIndex, count: passHistory.length })
+        timeline.push(`beforePass:${passIndex}`)
+      },
+      onAfterRun: ({ text, aborted }: AgentAfterRunContext) => {
+        timeline.push(`afterRun:${aborted ? 'aborted' : text}`)
+      },
+      onReset: () => {
+        resetCalls += 1
+        stored.length = 0
+      }
+    })
+    controller.followUp('Follow-up question')
+
+    const result = await controller.prompt('Start')
+
+    expect(result.text).toBe('Pass 2 done.')
+    expect(result.aborted).toBe(false)
+    expect(seenPasses).toEqual([
+      { passIndex: 0, count: 1 },
+      { passIndex: 1, count: 6 }
+    ])
+    expect(stored.map((message) => message.role)).toEqual([
+      'user',
+      'assistant',
+      'tool',
+      'user',
+      'assistant',
+      'user',
+      'assistant'
+    ])
+    expect(
+      stored
+        .filter((message) => message.role === 'user')
+        .map((message) => (message.parts[0]?.type === 'text' ? message.parts[0].text : ''))
+    ).toEqual(['Start', 'Focus on summary', 'Follow-up question'])
+    expect(timeline).toEqual([
+      'beforeRun:Start',
+      'append:user',
+      'flush',
+      'beforePass:0',
+      'append:assistant,tool',
+      'append:user',
+      'append:assistant',
+      'flush',
+      'append:user',
+      'flush',
+      'beforePass:1',
+      'append:assistant',
+      'flush',
+      'flush',
+      'afterRun:Pass 2 done.'
+    ])
+
+    controller.reset()
+    expect(resetCalls).toBe(1)
+    expect(controller.getState().messages).toEqual([])
+  })
+
+  it('user encounters a flush error when finalizing a run, then clean runs fail while primary errors stay unmasked', async () => {
+    const cleanFlushError = new Error('Final flush disk full')
+    let cleanFlushes = 0
+    const cleanAfterRuns: AgentAfterRunContext[] = []
+    const cleanStore: ChatProviderMessage[] = []
+    const cleanController = createAgentController({
+      provider: createFauxChatProvider({ responses: [fauxResponse('Done.')] }),
+      history: {
+        getMessages: () => [...cleanStore],
+        append: (messages) => cleanStore.push(...messages),
+        flush: async () => {
+          cleanFlushes += 1
+          if (cleanFlushes === 3) throw cleanFlushError
+        }
+      },
+      onAfterRun: (context) => {
+        cleanAfterRuns.push(context)
+      }
+    })
+
+    await expect(cleanController.prompt('Clean turn')).rejects.toBe(cleanFlushError)
+    expect(cleanController.getState().error).toBe(cleanFlushError)
+    expect(cleanAfterRuns).toEqual([
+      {
+        text: 'Done.',
+        steps: expect.any(Array),
+        aborted: false,
+        error: cleanFlushError
+      }
+    ])
+
+    const primaryError = new ProviderError('http', { status: 400 })
+    const secondaryFlushError = new Error('Ignored finally flush error')
+    let failedFlushes = 0
+    const failedAfterRuns: AgentAfterRunContext[] = []
+    const failedStore: ChatProviderMessage[] = []
+    const failedController = createAgentController({
+      provider: createFauxChatProvider({ responses: [fauxError(primaryError)] }),
+      maxAttempts: 1,
+      retryDelayMs: 0,
+      history: {
+        getMessages: () => [...failedStore],
+        append: (messages) => failedStore.push(...messages),
+        flush: async () => {
+          failedFlushes += 1
+          if (failedFlushes === 2) throw secondaryFlushError
+        }
+      },
+      onAfterRun: (context) => {
+        failedAfterRuns.push(context)
+      }
+    })
+
+    await expect(failedController.prompt('Failing turn')).rejects.toBe(primaryError)
+    expect(failedController.getState().error).toBe(primaryError)
+    expect(failedAfterRuns).toEqual([
+      {
+        text: '',
+        steps: [],
+        aborted: false,
+        error: primaryError
+      }
+    ])
+
+    const abortFlushError = new Error('Ignored abort flush error')
+    let abortFlushes = 0
+    const abortAfterRuns: AgentAfterRunContext[] = []
+    const abortStore: ChatProviderMessage[] = []
+    const abortController = createAgentController({
+      provider: createFauxChatProvider({ responses: [fauxResponse('Unused.')] }),
+      history: {
+        getMessages: () => [...abortStore],
+        append: (messages) => abortStore.push(...messages),
+        flush: async () => {
+          abortFlushes += 1
+          if (abortFlushes === 2) throw abortFlushError
+        }
+      },
+      onBeforePass: () => {
+        abortController.abort()
+      },
+      onAfterRun: (context) => {
+        abortAfterRuns.push(context)
+      }
+    })
+
+    const abortedResult = await abortController.prompt('Abort in pass')
+    expect(abortedResult.aborted).toBe(true)
+    expect(abortController.getState().error).toBeNull()
+    expect(abortAfterRuns).toEqual([
+      {
+        text: '',
+        steps: [],
+        aborted: true
+      }
+    ])
+  })
+
+  it('user aborts while onBeforeRun is pending when starting a prompt, then single-flight holds and history stays clean', async () => {
+    const beforeEntered = deferred<void>()
+    let observedBeforeContext: AgentBeforeRunContext | undefined
+    let beforePassCalls = 0
+    const afterRuns: AgentAfterRunContext[] = []
+    const provider = createFauxChatProvider({ responses: [fauxResponse('Never sent.')] })
+
+    const controller = createAgentController({
+      provider,
+      onBeforeRun: async (context) => {
+        observedBeforeContext = context
+        beforeEntered.resolve()
+        await new Promise<void>((_resolve, reject) => {
+          context.signal.addEventListener('abort', () => reject(context.signal.reason), {
+            once: true
+          })
+        })
+      },
+      onBeforePass: () => {
+        beforePassCalls += 1
+      },
+      onAfterRun: (context) => {
+        afterRuns.push(context)
+      }
+    })
+
+    const runPromise = controller.prompt('Blocked prompt')
+    await beforeEntered.promise
+
+    expect(controller.getState().isRunning).toBe(true)
+    expect(observedBeforeContext?.text).toBe('Blocked prompt')
+    expect(observedBeforeContext?.signal.aborted).toBe(false)
+    await expect(controller.prompt('Concurrent')).rejects.toThrow(/already running/i)
+
+    controller.abort()
+    expect(observedBeforeContext?.signal.aborted).toBe(true)
+
+    const result = await runPromise
+    expect(result.aborted).toBe(true)
+    expect(result.messages).toEqual([])
+    expect(provider.getState().callCount).toBe(0)
+    expect(beforePassCalls).toBe(0)
+    expect(afterRuns).toEqual([{ text: '', steps: [], aborted: true }])
+    expect(controller.getState().isRunning).toBe(false)
+  })
+
+  it('user awaits waitForIdle when onAfterRun runs async teardown, then idle resolves only after onAfterRun completes', async () => {
+    const afterEntered = deferred<void>()
+    const afterGate = deferred<void>()
+    const provider = createFauxChatProvider({ responses: [fauxResponse('Complete.')] })
+    let runningDuringAfterRun = false
+    let receivedAfterContext: AgentAfterRunContext | undefined
+
+    const controller = createAgentController({
+      provider,
+      onAfterRun: async (context) => {
+        runningDuringAfterRun = controller.getState().isRunning
+        receivedAfterContext = context
+        afterEntered.resolve()
+        await afterGate.promise
+      }
+    })
+
+    const runPromise = controller.prompt('Work')
+    await afterEntered.promise
+
+    let idleResolved = false
+    const idlePromise = controller.waitForIdle().then(() => {
+      idleResolved = true
+    })
+    await Promise.resolve()
+
+    expect(runningDuringAfterRun).toBe(true)
+    expect(controller.getState().isRunning).toBe(true)
+    expect(idleResolved).toBe(false)
+    await expect(controller.prompt('Too early')).rejects.toThrow(/already running/i)
+
+    afterGate.resolve()
+    const result = await runPromise
+    await idlePromise
+
+    expect(idleResolved).toBe(true)
+    expect(controller.getState().isRunning).toBe(false)
+    expect(result.text).toBe('Complete.')
+    expect(receivedAfterContext).toEqual({
+      text: 'Complete.',
+      steps: result.steps,
+      aborted: false
+    })
+  })
+
+  it('user provides a custom prepareStep when prompting, then step context and overrides replace static defaults', async () => {
+    const dynamicTool: ChatProviderTool = {
+      name: 'DynamicTool',
+      description: 'Injected dynamically per step.',
+      inputSchema: { type: 'object' }
+    }
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('DynamicTool', {}, 'call-1')]),
+        fauxResponse('Dynamic step 2.'),
+        fauxResponse('Continued.')
+      ]
+    })
+    const seenPrepareSteps: Array<{ toolsAllowed: boolean; context: ModelLoopPrepareStepContext }> =
+      []
+    const beforeRunTexts: Array<string | undefined> = []
+
+    const controller = createAgentController({
+      provider,
+      systemPrompt: 'Static prompt that should be overridden',
+      tools: [READ_TOOL],
+      registry: {
+        executeBatch: async (calls) =>
+          calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'dynamic ok'))
+      },
+      onBeforeRun: ({ text }) => {
+        beforeRunTexts.push(text)
+      },
+      prepareStep: (history, toolsAllowed, context) => {
+        seenPrepareSteps.push({ toolsAllowed, context })
+        return {
+          messages: [
+            { role: 'system', parts: [{ type: 'text', text: `Dynamic step ${context.step}` }] },
+            ...history
+          ],
+          tools: toolsAllowed ? [dynamicTool] : undefined
+        }
+      }
+    })
+
+    const result = await controller.prompt('Run dynamic')
+    expect(result.text).toBe('Dynamic step 2.')
+    expect(seenPrepareSteps).toEqual([
+      { toolsAllowed: true, context: { step: 1, toolsAllowed: true } },
+      { toolsAllowed: true, context: { step: 2, toolsAllowed: true } }
+    ])
+    expect(provider.getState().requests[0]?.messages[0]).toEqual({
+      role: 'system',
+      parts: [{ type: 'text', text: 'Dynamic step 1' }]
+    })
+    expect(provider.getState().requests[0]?.tools).toEqual([dynamicTool])
+    expect(provider.getState().requests[1]?.messages[0]).toEqual({
+      role: 'system',
+      parts: [{ type: 'text', text: 'Dynamic step 2' }]
+    })
+
+    controller.followUp('Continue without prompt text')
+    const continued = await controller.continue()
+    expect(continued.text).toBe('Continued.')
+    expect(beforeRunTexts).toEqual(['Run dynamic', undefined])
   })
 })

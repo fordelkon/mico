@@ -22,6 +22,7 @@ import {
   type AgentStep,
   type ExecutionJournal,
   type ModelLoopInput,
+  type ModelLoopPrepareStepContext,
   type ToolExecution,
   type ToolExecutionPort,
   type ToolExecutionTrace
@@ -879,6 +880,64 @@ describe('runModelLoop', () => {
     expect(settledJournal).toHaveBeenCalledTimes(2)
     const replayedTool = requests[1]?.messages.find((message) => message.role === 'tool')
     expect(replayedTool?.role === 'tool' ? replayedTool.parts : []).toHaveLength(2)
+  })
+
+  it('user omits emit and reads step context in prepareStep when running tools, then step counts and toolsAllowed advance', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+        fauxResponse('Finished without emit.')
+      ]
+    })
+    const seenPrepareContexts: Array<{
+      toolsAllowedArg: boolean
+      context: ModelLoopPrepareStepContext
+    }> = []
+    const steps: AgentStep[] = []
+
+    await runModelLoop({
+      provider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect.' }] }],
+      registry: {
+        executeBatch: async (calls, _signal, onOutputDelta, callbacks) => {
+          onOutputDelta?.({
+            toolCallId: calls[0].toolCallId,
+            toolName: calls[0].toolName,
+            stream: 'stdout',
+            delta: 'line 1'
+          })
+          const execution = makeExecution(calls[0].toolCallId, calls[0].toolName, 'ok')
+          callbacks?.onExecutionSettled?.(execution)
+          return [execution]
+        }
+      },
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      prepareStep: (history, toolsAllowed, context) => {
+        seenPrepareContexts.push({ toolsAllowedArg: toolsAllowed, context })
+        return {
+          messages: [
+            { role: 'system', parts: [{ type: 'text', text: `Step ${context.step}` }] },
+            ...history
+          ]
+        }
+      },
+      onStep: (step) => steps.push(step)
+    })
+
+    expect(steps).toHaveLength(2)
+    expect(seenPrepareContexts).toEqual([
+      { toolsAllowedArg: true, context: { step: 1, toolsAllowed: true } },
+      { toolsAllowedArg: true, context: { step: 2, toolsAllowed: true } }
+    ])
+    expect(provider.getState().requests[0]?.messages[0]).toEqual({
+      role: 'system',
+      parts: [{ type: 'text', text: 'Step 1' }]
+    })
+    expect(provider.getState().requests[1]?.messages[0]).toEqual({
+      role: 'system',
+      parts: [{ type: 'text', text: 'Step 2' }]
+    })
   })
 })
 

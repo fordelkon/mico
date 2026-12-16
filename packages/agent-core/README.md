@@ -9,7 +9,7 @@
 | Entry point | Model & state ownership | Queues, concurrency & events | Best for |
 | --- | --- | --- | --- |
 | `runModelLoop` | Stateless single-run loop; caller owns `messages`, durability (`ExecutionJournal`), and request projection (`prepareStep`) | Caller supplies `getSteering`, `emit`, `onEvent`, `onStep`, `onToolResult`, and `AbortSignal` | Durable hosts (`CodingAgent`), custom orchestration loops, and external session stores |
-| `createAgentController` | Stateful Level-1 mini harness wrapping `runModelLoop`; owns `messages`, cumulative `AggregatedUsage`, and `getState()` | Built-in single-flight guard, `steer()` / `followUp()` queues (`'all' \| 'one-at-a-time'`), `subscribe()` broadcasting, `abort()`, `waitForIdle()`, `reset()` | In-memory chat agents, lightweight subagents, and non-filesystem tool agents |
+| `createAgentController` | Stateful Level-1 mini harness wrapping `runModelLoop`; owns in-memory `messages` or composes an external `AgentHistoryPort`, cumulative `AggregatedUsage`, and `getState()` | Built-in single-flight guard, `steer()` / `followUp()` queues (`'all' \| 'one-at-a-time'`), `subscribe()` broadcasting, `abort()`, `waitForIdle()`, `reset()` | In-memory chat agents, L2/L3 harness composition (`AgentHistoryPort`), lightweight subagents, and non-filesystem tool agents |
 | `TextGeneration` | Single-shot bounded text helper (`generate()`, `dispose()`, `drain()`) | Rejects tool calls, incomplete streams, and output beyond `maxOutputChars` (`TextGenerationRejected`) | Conversation titles, summaries, and other bounded tool-free text |
 
 ## Run a model turn (`runModelLoop`)
@@ -53,7 +53,7 @@ export async function answer(provider: ChatProvider, question: string, signal: A
 
 ## Level-1 stateful mini harness (`createAgentController`)
 
-`createAgentController` wraps `runModelLoop` with single-flight execution, owned conversation history, steering and follow-up queues (`'all'` or `'one-at-a-time'`), cumulative token usage, subscriber broadcasting, and cancellation.
+`createAgentController` wraps `runModelLoop` with single-flight execution, owned or pluggable conversation history (`AgentHistoryPort`), steering and follow-up queues (`'all'` or `'one-at-a-time'`), cumulative token usage, subscriber broadcasting, and cancellation. Higher-level harnesses (such as `@mico/coding-agent`'s `createMinimalHarness` and `createWorkspaceHarness`) pass a `SessionTree`-backed `AgentHistoryPort` (`getMessages`, `append`, optional `replace`/`flush`/`reset`) and lifecycle hooks (`onBeforeRun`, `onBeforePass`, `onAfterRun`) to compose `AgentController` directly without duplicating queue, steering, or abort logic.
 
 ```ts
 import { createAgentController } from '@mico/agent-core'

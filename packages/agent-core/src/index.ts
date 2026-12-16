@@ -5,6 +5,7 @@ export {
   type AfterStepContext,
   type AfterStepDecision,
   type ModelLoopInput,
+  type ModelLoopPrepareStepContext,
   type NextStepContext,
   type PreparedStepInput
 } from './model-loop'
@@ -14,8 +15,12 @@ export { TextGeneration, TextGenerationRejected } from './text-generation'
 export {
   AgentController,
   createAgentController,
+  type AgentAfterRunContext,
+  type AgentBeforePassContext,
+  type AgentBeforeRunContext,
   type AgentControllerOptions,
   type AgentControllerState,
+  type AgentHistoryPort,
   type AgentRunOptions,
   type AgentRunResult,
   type QueueMode
