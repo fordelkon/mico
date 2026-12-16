@@ -380,7 +380,7 @@
   </g>
   <g id="diagram-footer">
     <line x1="36" y1="1106" x2="1204" y2="1106" stroke="var(--hairline)" stroke-width="1"/>
-    <text x="36" y="1127" class="footer-text">Mico Harness 架构图谱 · 基于 refactor/harness-foundation 源码实证生成</text>
+    <text x="36" y="1127" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
     <text x="1204" y="1127" text-anchor="end" class="footer-text">12 个组件 · 23 处已校验源码路径</text>
   </g>
 </svg>

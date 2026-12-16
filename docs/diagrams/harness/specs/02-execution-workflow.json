@@ -491,6 +491,7 @@
       "sources": [
         "packages/agent-core/src/agent-controller.ts",
         "packages/coding-agent/src/conversation/display.ts",
+        "packages/coding-agent/src/extensions/runner.ts",
         "src/main/ai/conversation/session-follow-ups.ts"
       ],
       "symbols": ["SessionFollowUps", "TurnDisplayAssembler", "runAfterTurn"],

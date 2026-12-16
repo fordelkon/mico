@@ -5,6 +5,6 @@ description: Design or review Mico's frontend layout and interactions. Use for c
 
 # Mico Frontend
 
-Apply the project's [styling contract](../../../docs/styling.md) and the [UI package conventions](../../../packages/ui/README.md) for shared components.
+Design within Mico's Looseleaf paper-and-ink visual system: follow the [styling contract](../../../docs/styling.md) and [UI package conventions](../../../packages/ui/README.md). Prefer single-boundary paper surfaces (`Paper`, `InkProvider`, and `--ll-*` tokens in `looseleaf-ink.css`) derived from semantic theme tokens so light, dark, and preset themes stay coherent without hardcoded surface colors or nested borders.
 
-For Claude-style layout or interaction decisions, fetch [Open Claude UI documentation](https://openclaudeui.com/docs) and only the sections needed for the current decision. Keep this as an on-demand link; do not copy the documentation into local context or fetch it for unrelated frontend work. The community reference does not override project tokens, accessibility, or the user's chosen design.
+For chat or agent interaction patterns (message layout, tool disclosures, composer flows), fetch only the needed sections of [Open Claude UI documentation](https://openclaudeui.com/docs) on demand; do not copy it into local context or fetch it for unrelated UI work. External guidance never overrides Mico's Looseleaf tokens, accessibility, or user design decisions.

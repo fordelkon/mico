@@ -25,11 +25,11 @@ E2E scenarios, application sources, build inputs, and workflow changes also run
 packaged smoke. Manual runs and unavailable change ranges run all checks.
 Release validation always checks the resolved tag commit in full.
 
-Replace the former combined `Static checks` requirement in branch protection with
-`Formatting`, `Lint`, and `Typecheck`. Require `Tests` for the aggregate result of
-all five coverage jobs. If E2E or packaging jobs were required previously,
-update those requirements to the job names displayed by the new E2E workflow.
-Removing a workflow does not update repository rules automatically.
+Configure branch protection to require `Formatting`, `Lint`, `Typecheck`, and
+`Tests` (the aggregate result of all five coverage jobs). When protecting
+end-to-end or packaged verification, require the job names defined by the E2E
+workflow (`E2E / <os>` and `Packaged smoke / <platform>`). Removing or renaming
+a workflow does not update repository rules automatically.
 
 Each coverage job uploads its own report. See [coverage gates and local commands](testing.md#coverage-gate) for source scopes and the relationship between package and application coverage.
 Pinned Action revisions are maintained through Dependabot.

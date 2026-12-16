@@ -51,11 +51,11 @@ const DIAGRAM_EYEBROW = {
 
 const FOOTER_COPY = {
   en: {
-    prefix: 'Mico Harness Architecture · Grounded in refactor/harness-foundation',
+    prefix: 'Mico Harness Architecture · Grounded in Mico workspace source',
     stats: (nodes, sources) => `${nodes} components · ${sources} verified source files`
   },
   zh: {
-    prefix: 'Mico Harness 架构图谱 · 基于 refactor/harness-foundation 源码实证生成',
+    prefix: 'Mico Harness 架构图谱 · 基于 Mico 源码实证生成',
     stats: (nodes, sources) => `${nodes} 个组件 · ${sources} 处已校验源码路径`
   }
 }

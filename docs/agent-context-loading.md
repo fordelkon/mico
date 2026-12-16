@@ -17,8 +17,10 @@ For `Read`, `Edit`, and `Write`, the hook resolves canonical containment, includ
 | Source, package, or build configuration | [Agent guide](agent-guide.md) |
 | Test or spec files, and test directories | [Testing](testing.md) |
 | CSS | [Styling](styling.md) |
-| Shared UI package source | [UI conventions](../packages/ui/README.md) |
-| Provider package source | [Provider conventions](../packages/ai-providers/README.md) |
+| Shared UI package source (`packages/ui/src/`) | [UI conventions](../packages/ui/README.md) |
+| Provider package source (`packages/ai-providers/src/`) | [Provider conventions](../packages/ai-providers/README.md) |
+| Agent core package source (`packages/agent-core/src/`) | [Agent core conventions](../packages/agent-core/README.md) |
+| Coding agent package source (`packages/coding-agent/src/`) | [Coding agent conventions](../packages/coding-agent/README.md) |
 | Electron e2e paths | [E2E setup and isolation](../tests/e2e/README.md) |
 | Public module entries, shared IPC contracts, or architecture lint | [Design](design.md) |
 | Agent instructions, skills, hooks, or agent documentation | This contract and the agent guide |
@@ -31,7 +33,7 @@ The script is the executable authority for exact patterns. A document is emitted
 
 For shell reads, clients without this hook, or discovery failures, explicitly follow the task links in [AGENTS.md](../AGENTS.md). Read a project `SKILL.md` directly if the client cannot discover it. Codex has its own hook interfaces; this Claude registration does not prove Codex injection. No Codex hook configuration is installed by this change.
 
-The [frontend skill](../.agents/skills/mico-frontend/SKILL.md) holds an on-demand Open Claude UI link. Fetch it only for the matching design decision; external documentation is not copied into project instructions.
+The [frontend skill](../.agents/skills/mico-frontend/SKILL.md) guides Mico's Looseleaf desktop chat and agent workspace UI patterns and holds an on-demand Open Claude UI link. Fetch that external reference only for the matching design decision; external documentation is not copied into project instructions.
 
 ## Evidence
 

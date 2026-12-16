@@ -6,8 +6,8 @@
     "zh": "渐进式 Mini Harness 演进路线图（阶段 A → B → C）"
   },
   "subtitle": {
-    "en": "From landed L0–L5 foundation on refactor/harness-foundation through near-term isolation & observability upgrades to autonomous multi-worker eval horizons.",
-    "zh": "从 refactor/harness-foundation 已落地的 L0–L5 基座出发，经由近期沙箱隔离与显式可观测性升级，迈向自治多 Worker 与 A/B 评测前沿。"
+    "en": "From landed L0–L5 foundation in the Mico workspace through near-term isolation & observability upgrades to autonomous multi-worker eval horizons.",
+    "zh": "从 Mico 源码基座已落地的 L0–L5 架构出发，经由近期沙箱隔离与显式可观测性升级，迈向自治多 Worker 与 A/B 评测前沿。"
   },
   "direction": "LR",
   "canvas": {
@@ -20,8 +20,8 @@
       "role": "harness",
       "tone": "emerald",
       "label": {
-        "en": "LANDED · refactor/harness-foundation",
-        "zh": "已落地 · refactor/harness-foundation"
+        "en": "Phase A · Landed",
+        "zh": "阶段 A · 已落地"
       }
     },
     {
@@ -108,11 +108,11 @@
       ],
       "invariants": {
         "en": [
-          "97.3% line coverage in @mico/ai-providers; 98.3% in @mico/agent-core.",
+          "98.3% line coverage in @mico/ai-providers; 97.3% in @mico/agent-core.",
           "Enforced zero Node builtins in @mico/agent-core via ESLint architecture rule."
         ],
         "zh": [
-          "@mico/ai-providers 行覆盖率 97.3%，@mico/agent-core 达 98.3%。",
+          "@mico/ai-providers 行覆盖率 98.3%，@mico/agent-core 达 97.3%。",
           "ESLint 架构规则强制保障 @mico/agent-core 零 Node 内置依赖。"
         ]
       },
@@ -237,8 +237,8 @@
       "badge": { "en": "LANDED · L5", "zh": "已落地 · L5" },
       "title": { "en": "createTestHarness & Coverage", "zh": "createTestHarness 与高覆盖基线" },
       "subtitle": {
-        "en": "Isolated tmpdir eval harness; 97.3% / 98.3% / 89.8% package line coverage.",
-        "zh": "临时目录确定性测试基座；三大核心包行覆盖率达 97.3% / 98.3% / 89.8%。"
+        "en": "Isolated tmpdir eval harness; 98.3% / 97.3% / 89.8% package line coverage.",
+        "zh": "临时目录确定性测试基座；三大核心包行覆盖率达 98.3% / 97.3% / 89.8%。"
       },
       "code": "createTestHarness (zero live network)",
       "sources": [

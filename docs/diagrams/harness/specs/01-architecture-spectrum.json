@@ -413,6 +413,7 @@
       },
       "code": "createToolSet / ToolRegistry",
       "sources": [
+        "packages/coding-agent/src/tools/contract.ts",
         "packages/coding-agent/src/tools/profiles.ts",
         "packages/coding-agent/src/tools/registry.ts",
         "packages/coding-agent/src/tools/path-policy.ts",
@@ -602,6 +603,7 @@
         "packages/coding-agent/src/conversation/coding-agent.ts",
         "packages/coding-agent/src/conversation/turn.ts",
         "packages/coding-agent/src/conversation/compaction.ts",
+        "packages/coding-agent/src/tools/workspace-tools.ts",
         "packages/coding-agent/src/tools/delegate-research-tool.ts"
       ],
       "symbols": ["CodingAgent", "TurnExecutor", "SessionCompactor", "createWorkspaceTools"],
@@ -667,6 +669,8 @@
       },
       "code": "@mico/coding-agent/contracts",
       "sources": [
+        "packages/coding-agent/src/contracts/turn.ts",
+        "packages/coding-agent/src/contracts/permissions.ts",
         "src/preload/api.ts",
         "src/renderer/src/hooks/chat/index.ts",
         "src/renderer/src/hooks/chat/turn-steering.ts"

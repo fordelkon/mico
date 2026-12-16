@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1054" width="1240" height="1054" role="img" aria-labelledby="title-05-mini-harness-roadmap desc-05-mini-harness-roadmap">
   <title id="title-05-mini-harness-roadmap">渐进式 Mini Harness 演进路线图（阶段 A → B → C）</title>
-  <desc id="desc-05-mini-harness-roadmap">从 refactor/harness-foundation 已落地的 L0–L5 基座出发，经由近期沙箱隔离与显式可观测性升级，迈向自治多 Worker 与 A/B 评测前沿。</desc>
+  <desc id="desc-05-mini-harness-roadmap">从 Mico 源码基座已落地的 L0–L5 架构出发，经由近期沙箱隔离与显式可观测性升级，迈向自治多 Worker 与 A/B 评测前沿。</desc>
   <defs>
     <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
       <circle cx="1.5" cy="1.5" r="1" fill="var(--bg-dot)"/>
@@ -160,16 +160,16 @@
     <rect x="36" y="18" width="94" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
     <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">演进路线 · 05</text>
     <text x="142" y="34" class="title">渐进式 Mini Harness 演进路线图（阶段 A → B → C）</text>
-    <text x="36" y="58" class="subtitle">从 refactor/harness-foundation 已落地的 L0–L5 基座出发，经由近期沙箱隔离与显式可观测性升级，迈向自治多 Worker 与 A/B 评测前沿。</text>
-    <rect x="36" y="74" width="223" height="20" rx="10" fill="var(--tone-emerald-group)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
+    <text x="36" y="58" class="subtitle">从 Mico 源码基座已落地的 L0–L5 架构出发，经由近期沙箱隔离与显式可观测性升级，迈向自治多 Worker 与 A/B 评测前沿。</text>
+    <rect x="36" y="74" width="109" height="20" rx="10" fill="var(--tone-emerald-group)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
     <circle cx="46" cy="84" r="3.5" fill="var(--tone-emerald-stroke)"/>
-    <text x="54" y="87.5" class="legend-label">已落地 · refactor/harness-foundation</text>
-    <rect x="267" y="74" width="156" height="20" rx="10" fill="var(--tone-amber-group)" stroke="var(--tone-amber-border)" stroke-width="1"/>
-    <circle cx="277" cy="84" r="3.5" fill="var(--tone-amber-stroke)"/>
-    <text x="285" y="87.5" class="legend-label">近期演进 · 隔离与可观测</text>
-    <rect x="431" y="74" width="145" height="20" rx="10" fill="var(--tone-violet-group)" stroke="var(--tone-violet-border)" stroke-width="1"/>
-    <circle cx="441" cy="84" r="3.5" fill="var(--tone-violet-stroke)"/>
-    <text x="449" y="87.5" class="legend-label">远期前沿 · 自治与评测</text>
+    <text x="54" y="87.5" class="legend-label">阶段 A · 已落地</text>
+    <rect x="153" y="74" width="156" height="20" rx="10" fill="var(--tone-amber-group)" stroke="var(--tone-amber-border)" stroke-width="1"/>
+    <circle cx="163" cy="84" r="3.5" fill="var(--tone-amber-stroke)"/>
+    <text x="171" y="87.5" class="legend-label">近期演进 · 隔离与可观测</text>
+    <rect x="317" y="74" width="145" height="20" rx="10" fill="var(--tone-violet-group)" stroke="var(--tone-violet-border)" stroke-width="1"/>
+    <circle cx="327" cy="84" r="3.5" fill="var(--tone-violet-stroke)"/>
+    <text x="335" y="87.5" class="legend-label">远期前沿 · 自治与评测</text>
     <line x1="36" y1="106" x2="1204" y2="106" stroke="var(--hairline)" stroke-width="1"/>
   </g>
   <g id="diagram-groups">
@@ -228,8 +228,8 @@
       <rect x="66" y="846" width="78" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="858.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">已落地 · L5</text>
       <text x="66" y="882.5" class="node-title">createTestHarness 与高覆盖基线</text>
-      <text x="66" y="901.5" class="node-subtitle">临时目录确定性测试基座；三大核心包行覆盖率达 97.3% /</text>
-      <text x="66" y="916.0" class="node-subtitle">98.3% / 89.8%。</text>
+      <text x="66" y="901.5" class="node-subtitle">临时目录确定性测试基座；三大核心包行覆盖率达 98.3% /</text>
+      <text x="66" y="916.0" class="node-subtitle">97.3% / 89.8%。</text>
       <rect x="66" y="925.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="72" y="937.7" class="node-code">createTestHarness (zero live network)</text>
     </g>
@@ -354,7 +354,7 @@
   </g>
   <g id="diagram-footer">
     <line x1="36" y1="1020" x2="1204" y2="1020" stroke="var(--hairline)" stroke-width="1"/>
-    <text x="36" y="1041" class="footer-text">Mico Harness 架构图谱 · 基于 refactor/harness-foundation 源码实证生成</text>
+    <text x="36" y="1041" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
     <text x="1204" y="1041" text-anchor="end" class="footer-text">13 个组件 · 27 处已校验源码路径</text>
   </g>
 </svg>

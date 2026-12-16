@@ -6,13 +6,9 @@ Chat with your models, work inside a project, and follow the steps behind an ans
 
 Mico is an early-stage, open-source project built with Electron, React, and TypeScript. Connect a local model or your own provider to get started.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/production/workspace-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/production/workspace-light.png">
-  <img src="docs/production/workspace-light.png" alt="Mico showing a project conversation, a read-edit-test workflow, and the completed answer." width="1280">
-</picture>
+![Mico progressive coding agent harness architecture from L0 provider adapters through L5 deterministic evaluation.](docs/diagrams/harness/01-architecture-spectrum.svg)
 
-*One workspace, from the request to the result. [Light preview](docs/production/workspace-light.png) · [Dark preview](docs/production/workspace-dark.png)*
+*Explore all five interactive architecture views offline in the [Interactive Architecture Explorer](docs/diagrams/harness-explorer.html), or read the [Progressive Architecture Guide](docs/harness-architecture.md) · [简体中文](docs/harness-architecture.zh-CN.md).*
 
 ## What you can do
 
@@ -20,7 +16,8 @@ Mico is an early-stage, open-source project built with Electron, React, and Type
 - **Follow a response as it arrives.** Read streaming Markdown and highlighted code, expand reasoning when the provider supplies it, or stop an answer and continue the conversation.
 - **Adjust a running reply.** Type a plain-text correction and choose **Steer**. Mico waits for the current model step and any tools to finish. Decide pending approvals separately. Check the correction in the conversation to see whether it reached the next step. If the reply stops first, you can copy the correction and send it again.
 - **Queue a separate task.** Press Ctrl+Enter (Cmd+Enter on macOS) or choose **Queue** to send plain text after a successful reply. Preview, edit or remove pending messages above the composer. Reorder a focused item with Alt+Up or Alt+Down. In the editor, Ctrl+Enter or Cmd+Enter saves and Esc cancels. Choose **Pause queue** to keep messages on hold after editing. After a stop, failure or restart, choose **Resume queue** to continue.
-- **Inspect the work behind the answer.** Browse file reads, edits, search results, and shell output in expandable tool details.
+- **Inspect the work behind the answer.** Browse file reads, diffs, search results, and shell output alongside the conversation in expandable tool details. During streaming, expanding a read or reasoning step preserves that view as more steps arrive.
+- **Review actions before they run.** When the selected permission mode requires approval, Mico shows the requested operation so you can allow or deny it. A shield in the sidebar marks conversations and collapsed projects with pending approvals; denying an operation suppresses further prompts for that exact tool and input during the same attempt.
 - **Choose your models.** Connect Ollama, LM Studio, or endpoints using OpenAI Responses, Chat Completions, and Anthropic Messages. Adjust reasoning effort where supported.
 - **Bring project context and skills.** Use project instructions and invoke discovered skills with `$`. Use `/` for conversation commands, including manual context compaction.
 - **Continue longer conversations.** Open the input estimate to inspect the last request and summarize completed history without replacing your draft. Open **Runs** to see attempts, tool outcomes, checkpoints, corrections and available usage.
@@ -42,25 +39,6 @@ Follow a CI investigation from the first message through tool approval, context 
 | Coding agent package | [Coding agent package](packages/coding-agent/README.md) | [Coding Agent 包指南](packages/coding-agent/README.zh-CN.md) |
 | Agent core loop | [Agent core loop](packages/agent-core/README.md) | [Agent Core 核心循环](packages/agent-core/README.zh-CN.md) |
 | AI providers | [AI providers](packages/ai-providers/README.md) | [AI Providers 协议基底](packages/ai-providers/README.zh-CN.md) |
-
-## See what changed
-
-Tool calls stay alongside the conversation. Open a file diff to review an edit, or inspect the command and its output without leaving the app. During streaming, expanding a read or a reasoning step preserves that view as more steps arrive.
-
-![An expanded file diff and terminal test output in Mico's dark theme.](docs/production/tool-review.png)
-
-## Review actions before they run
-
-When the selected permission mode requires approval, Mico shows the requested operation and lets you allow or deny it. A shield in the sidebar identifies conversations and collapsed projects with pending approvals. If you deny an operation, Mico suppresses further prompts for that exact tool and input during the same attempt. You can review the outcome in the conversation.
-
-<details>
-<summary>Preview a command approval</summary>
-
-![Mico waiting for approval to run a test command in a sample workspace, with Allow once and Deny controls.](docs/production/approval.png)
-
-</details>
-
-*Screenshots use a sample project and a scripted local demo provider. The file edit and test command run through the application's real tools; the demo is not a model-quality benchmark.*
 
 ## Get started
 
@@ -109,7 +87,7 @@ The Electron host owns storage, approvals, and event delivery. [`@mico/coding-ag
 
 ## Inspiration
 
-Mico draws on [Pi](https://github.com/earendil-works/pi), [OpenAI Codex](https://github.com/openai/codex), and [dsh](https://github.com/deepseek-ai/deepseek-harness) for agent-runtime ideas; [shadcn/ui](https://ui.shadcn.com/), [Lody](https://github.com/LodyAI/Lody), and the community's [Open Claude UI analysis](https://openclaudeui.com/docs) inform the interface work.
+Mico draws on [Pi](https://github.com/earendil-works/pi), [OpenAI Codex](https://github.com/openai/codex), and [dsh](https://github.com/deepseek-ai/deepseek-harness) for agent-runtime ideas; the interface pairs Mico's Looseleaf paper-and-ink UI language with ideas from [shadcn/ui](https://ui.shadcn.com/), [Lody](https://github.com/LodyAI/Lody), and the community's [Open Claude UI analysis](https://openclaudeui.com/docs).
 
 ## License
 

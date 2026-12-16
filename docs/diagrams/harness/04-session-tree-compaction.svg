@@ -411,7 +411,7 @@
   </g>
   <g id="diagram-footer">
     <line x1="36" y1="1026" x2="1204" y2="1026" stroke="var(--hairline)" stroke-width="1"/>
-    <text x="36" y="1047" class="footer-text">Mico Harness Architecture · Grounded in refactor/harness-foundation</text>
+    <text x="36" y="1047" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
     <text x="1204" y="1047" text-anchor="end" class="footer-text">15 components · 5 verified source files</text>
   </g>
 </svg>

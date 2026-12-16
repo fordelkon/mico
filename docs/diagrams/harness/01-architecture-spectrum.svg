@@ -502,7 +502,7 @@
   </g>
   <g id="diagram-footer">
     <line x1="36" y1="1260" x2="1204" y2="1260" stroke="var(--hairline)" stroke-width="1"/>
-    <text x="36" y="1281" class="footer-text">Mico Harness Architecture · Grounded in refactor/harness-foundation</text>
-    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 components · 56 verified source files</text>
+    <text x="36" y="1281" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
+    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 components · 60 verified source files</text>
   </g>
 </svg>

@@ -61,7 +61,7 @@ Mico 将 AI 运行时组织为跨三个工作区包（`@mico/ai-providers`、`@m
 Mico 将磁盘上的**不可变持久事实**与发往模型的**单次请求投影**严格分层，既支持会话中途无缝切换模型与厂商，又能最大化跨步提示词缓存命中率：
 
 1. **重放投影与跨协议消息清洗**：`SessionTree` JSONL 与 SQLite `runtime_events` 永久保留完整原始事实，绝不被预算裁剪篡改。`buildReplayBindings` / `getSessionReplay` 从最新压缩节点或检查点向后投影活动历史，并**剥离检查点之前的 OpenAI Responses `responseId` 续传锚点**（防止 `previous_response_id` 隐式带回已被压缩覆盖的历史前缀），同时保留带签名的推理元数据与非破坏性 `context_edit` 覆盖层。随后 `transformMessages` 在所有适配器序列化前执行统一清洗：跨模型/跨厂商剥离异源推理块与续传标识、为孤立 `tool-call` 补齐合成错误 `tool-result`，并按协议上限（40 或 64 字符）确定性哈希收敛 `toolCallId` 且零冲突。
-2. **单次请求预算裁剪与句柄按需回读**：`prepareTurnInput`（`provider-input.ts`）仅在请求副本上应用预算策略。`TurnObservations` 使用 SHA-256 24 位十六进制句柄将重复的大输出折叠为 128 字节预览，同时保留 96 KiB 近期观测窗口与 512 字节较早预览；预算更紧张时，优先将已成功结算的 `Write`/`Edit` 入参归档为不可执行的 `archivedArguments` 引用，把上下文留给最新证据。模型可通过 `ReadToolResult` 按句柄、字面量 `find` 与 UTF-16 代理对安全边界（`splitsPair`）分页取回被省略原文，且严格限定于本轮尝试索引，不重复执行原工具。
+2. **单次请求预算裁剪与句柄按需回读**：`prepareTurnInput`（`packages/coding-agent/src/context/provider-input.ts`）仅在请求副本上应用预算策略。`TurnObservations` 使用 SHA-256 24 位十六进制句柄将重复的大输出折叠为 128 字节预览，同时保留 96 KiB 近期观测窗口与 512 字节较早预览；预算更紧张时，优先将已成功结算的 `Write`/`Edit` 入参归档为不可执行的 `archivedArguments` 引用，把上下文留给最新证据。模型可通过 `ReadToolResult` 按句柄、字面量 `find` 与 UTF-16 代理对安全边界（`splitsPair`）分页取回被省略原文，且严格限定于本轮尝试索引，不重复执行原工具。
 3. **无缓存污染的特性试探协商（`request-negotiator`）**：面对 HTTP 400/422 响应（显式排除 `responseHasContextOverflow` 上下文溢出），`createRequestNegotiator` 会试探降级可选协议特性（`cacheControl`、`promptCacheKey`、`streamOptions`、`thinkingDisabled` 以及自适应/预算思考切换）。关键不变量在于**所有特性禁用都先以单次试探态运行，仅在 2xx 重试成功后才提交固化**，彻底杜绝因无关思考参数报错而误禁用提示词缓存的污染问题。
 4. **四大协议适配器、完结守卫与统一用量统计**：
    - **`anthropic-compatible`**：自动挂载三断点 `cache_control`（系统块、末工具定义、末用户消息），原样回传 `thinking` 签名与 `redacted_thinking` 密文块，并支持 `x-api-key` / Bearer 双鉴权回退。
@@ -362,7 +362,7 @@ try {
 | --- | --- | --- |
 | `ChatProvider` | `@mico/ai-providers` → `@mico/agent-core` | 四套网络协议（`openai-responses`、`openai-compatible`、`anthropic-compatible`、`ollama`）、SSE 分帧、`transformMessages` 跨协议清洗、`repairJsonString`、Prompt Caching 协商、规范化 `ProviderUsage` 与隐私安全 `ProviderError` 分类。 |
 | `ToolExecutionPort` 与 `ExecutionJournal` | `@mico/coding-agent` / `src/main/ai` → `@mico/agent-core` | 保证 `@mico/agent-core` 不含任何 Node 内置模块、文件 I/O 或存储依赖；`runModelLoop` 专注无策略循环，由宿主负责审批与工具执行前的预写日志。 |
-| `WorkspaceOperations` | 宿主 / 测试框架 → 内置工具（`Read`、`Write`、`Edit`、`Bash`、`Glob`、`Grep`） | 将具体文件与 Shell 执行从工具契约中剥离，统一复用 `withFileMutationQueue`、`edit-diff.ts`（BOM/CRLF、模糊回退、窗口化 diff）、`truncate.ts` 首尾截断以及路径约束与审批后复核。 |
+| `WorkspaceOperations` | 宿主 / 测试框架 → 内置工具（`Read`、`Write`、`Edit`、`Bash`、`Glob`、`Grep`） | 将具体文件与 Shell 执行从工具契约中剥离，统一复用 `withFileMutationQueue`、`packages/coding-agent/src/tools/edit-diff.ts`（BOM/CRLF、模糊回退、窗口化 diff）、`packages/coding-agent/src/tools/truncate.ts` 首尾截断以及路径约束与审批后复核。 |
 | `Extension` / `ExtensionRunner` | 扩展 → L2/L3/L4 运行时 | 统一管理类型化生命周期钩子（`onBeforeTurn`、`onAfterTurn`、`onBeforeModelStep`、`onTransformContext`、`onToolCall`、`onToolResult`、`onBeforeCompact`、`onAfterCompact`）、自定义 Zod 工具与提示词区块，并提供钩子超时与 `onToolCall` fail-closed 保护。 |
 | `SessionStore` 与 `SessionTree` | 持久化后端 → `createWorkspaceHarness` / `CodingAgent` | 将回合编排与存储引擎解耦：L2/L3 与无头 L4 使用只追加 `SessionTree`（`JsonlSessionStore`、`InMemorySessionStore`），桌面宿主使用事务性 SQLite `SessionRuntimeService` 与 `SessionToolJournal`。 |
 
@@ -400,7 +400,7 @@ try {
 | --- | --- | --- |
 | **Provider 传输** | 跨 Provider 消息转换、Prompt Caching、完整用量会计、Faux Provider | 保持 Mico **零第三方 SDK** 的 HTTP/SSE 适配器（基于 `fetch`），统一通过 `transformMessages` 清洗、仅成功提交的 Anthropic `cache_control` 协商、OpenAI `prompt_cache_key`、不保留原始上游报错正文的 `ProviderError`，以及 `createFauxChatProvider`。 |
 | **工具基底与提示词** | 4 工具默认基底（`read`、`write`、`edit`、`bash`）+ 工具驱动精简提示词 | 落地为 L2 `createMinimalHarness`（`toolProfile: 'minimal'`、`promptPreset: 'minimal'`）；L3/L4 同时保留 `read-only`、`standard` 与 `full` 配置档（含 `RunToolProgram`、`DelegateResearch`、`ReadToolResult`、技能、记忆与 MCP）。 |
-| **编辑与命令可靠性** | 模糊匹配回退、BOM/CRLF 保留、统一 diff 输出、Unix 进程组终止 | 落地于 `edit-diff.ts`、`edit-tool.ts` 与 `createLocalBashOperations`，同时叠加 `withFileMutationQueue`、规范路径边界校验、受保护路径检查（`AGENTS.md`、技能目录）与审批后目标复核。 |
+| **编辑与命令可靠性** | 模糊匹配回退、BOM/CRLF 保留、统一 diff 输出、Unix 进程组终止 | 落地于 `packages/coding-agent/src/tools/edit-diff.ts`、`packages/coding-agent/src/tools/edit-tool.ts` 与 `createLocalBashOperations`，同时叠加 `withFileMutationQueue`、规范路径边界校验、受保护路径检查（`AGENTS.md`、技能目录）与审批后目标复核。 |
 | **扩展钩子** | 工具/上下文/压缩生命周期钩子与自定义工具 | 以类型化 `ExtensionRunner` 实现钩子超时与 **`onToolCall` fail-closed**；扩展只可收紧（`block`、`ask`、`modify`），绝不能绕过 Mico 的权限模式、`rememberDenials` 或桌面窗口级审批对话框。 |
 | **树状会话与切点压缩** | 只追加 JSONL `SessionTree`、原地分支、切点自动压缩与 `<read-files>` / `<modified-files>` | L3 `createWorkspaceHarness` 完整支持 `SessionTree`、`JsonlSessionStore`、`branch()`、`label()` 及切点手动/回合内自动压缩；L4 桌面端在 `SessionCompactor` 中追加 `<read-files>` / `<modified-files>`，并保持事务性 SQLite `SessionEventLog`、预写式 `ExecutionJournal`、已结算边界压缩以及未知工具结果阻断恢复的安全保证。 |
 | **诊断与执行轨迹** | 结构化工具 `details` 与类型化生命周期事件 | `ToolExecutionTrace` 携带 `details`、`errorKind` 与 `durationMs`；`SessionToolJournal` 持久化 `cacheWriteTokens` 与 `StoredToolTrace`，桌面 `getSessionDiagnostics` 优先读取结构化 `errorKind = 'denied'`（兼容历史消息文本回退）且绝不暴露提示词或输出正文。 |
@@ -411,16 +411,16 @@ try {
 
 *三阶段演进路线图：串联已落地的 L0–L5 基座（阶段 A）、近期隔离/交互/可观测/子代理升级（阶段 B）以及远期前沿自治探索（阶段 C）。详细验证依据与开放验收项见 [harness-evaluation.zh-CN.md](harness-evaluation.zh-CN.md#待实现能力与验收标准)。*
 
-### 阶段 A — 基座已落地（`refactor/harness-foundation`）
+### 阶段 A（已落地）— 基座
 
-全部六层地基与全仓验证门禁（`pnpm lint`、`pnpm typecheck`、`pnpm test:lint` 617 文件 0 警告 0 错误、`pnpm test`、`pnpm build` 及 5 份 `pnpm test:coverage` 覆盖率报告）已在 `refactor/harness-foundation` 分支全部通过：
+全部六层地基与全仓验证门禁（`pnpm lint`、`pnpm typecheck`、`pnpm test:lint` 为 `0 warnings / 0 errors`、`pnpm test` 跨应用套件、`@mico/ui` 与 `@mico/ai-providers` 共通过 **1,794** 项测试、`pnpm build` 及 5 份 `pnpm test:coverage` 覆盖率报告）在阶段 A（已落地）全部通过：
 
 | 里程碑 | 范围与已交付原语 | 已验证测试与覆盖率基线 |
 | --- | --- | --- |
 | **L0 + L1 协议基座与核心循环** | 四大零 SDK 适配器、`transformMessages`、仅成功提交的 `request-negotiator`、`repairJsonString`、`createFauxChatProvider`；零 Node 依赖 `runModelLoop`、`StepLimitError`、截断调用防护、逐工具实时结算、`AgentEvent`、`createAgentController` | `@mico/ai-providers`：**17 文件 / 239 用例**（**98.30%** 行 / **88.41%** 分支）<br/>`@mico/agent-core`：**4 文件 / 65 用例**（**97.33%** 行 / **92.48%** 分支） |
-| **L2 极简编程 Harness** | `createMinimalHarness`、4 工具 `minimal` 配置档（`Read`/`Write`/`Edit`/`Bash`）、< 600 token `promptPreset: 'minimal'`、可注入 `WorkspaceOperations`、`withFileMutationQueue`、带窗口化 diff 的容错 `Edit`、进程组 `Bash`、改写后 `executeBatch` 重分批 | 归属 `@mico/coding-agent`：**46 文件 / 418 用例**（**89.79%** 行 / **77.76%** 分支；较重构前 63.64% 行 / 57.14% 分支大幅提升） |
+| **L2 极简编程 Harness** | `createMinimalHarness`、4 工具 `minimal` 配置档（`Read`/`Write`/`Edit`/`Bash`）、< 600 token `promptPreset: 'minimal'`、可注入 `WorkspaceOperations`、`withFileMutationQueue`、带窗口化 diff 的容错 `Edit`、进程组 `Bash`、改写后 `executeBatch` 重分批 | 归属 `@mico/coding-agent`：**46 文件 / 418 用例**（**87.37%** 语句 \| **77.76%** 分支 \| **91.16%** 函数 \| **89.79%** 行） |
 | **L3 可扩展工作区 Harness** | `createWorkspaceHarness`、只追加 `SessionTree`、回滚安全 `JsonlSessionStore`、`buildReplayBindings`（自动剥离检查点前 OpenAI Responses 续传 ID）、失败关闭 8 钩子 `ExtensionRunner`、`AGENTS.md`/技能自动发现、`findSafeCutPoint` 与跨多轮 `<read-files>`/`<modified-files>` 自动压缩 | 归属 `@mico/coding-agent`（**418 用例**） |
-| **L4 桌面端对齐与诊断** | `CodingAgent` 选项对齐（`maxSteps`、`extensions`、`customTools`、`toolProfile`、`promptPreset`、`cacheRetention`）、桌面 `SessionCompactor` 文件操作跨轮传承、`StoredToolTrace` 结构化 `details`/`errorKind`/`durationMs`、`SessionToolJournal` `cacheWriteTokens`、SQLite 惰性元数据 `getSessionDiagnostics` | 应用套件（`vitest run --coverage`）：**112 文件 / 1,407 用例**（**89.78%** 行 / **80.02%** 分支）；`@mico/ui`：**30 文件 / 148 用例**（**96.72%** 行 / **90.73%** 分支） |
+| **L4 桌面端对齐与诊断** | `CodingAgent` 选项对齐（`maxSteps`、`extensions`、`customTools`、`toolProfile`、`promptPreset`、`cacheRetention`）、桌面 `SessionCompactor` 文件操作跨轮传承、`StoredToolTrace` 结构化 `details`/`errorKind`/`durationMs`、`SessionToolJournal` `cacheWriteTokens`、SQLite 惰性元数据 `getSessionDiagnostics` | 应用套件（`vitest run --coverage`）：**112 文件 / 1,407 用例**（**89.78%** 行 / **80.02%** 分支）；`@mico/ui`：**30 文件 / 148 用例**（**96.72%** 行 / **90.73%** 分支）；`pnpm test` 总计：**1,794 用例** |
 | **L5 确定性测试 Harness** | `createTestHarness` 集成隔离临时目录、预置文件、`createFauxChatProvider`（前缀缓存模拟）、全量 `AgentEvent`/`ToolExecutionTrace` 录制与确定性 `cleanup()` | 零外网覆盖 `@mico/coding-agent` 与应用套件中的 L0–L3 行为回归 |
 
 ### 阶段 B — 近期 Mini Harness 演进
@@ -429,10 +429,10 @@ try {
 
 | 里程碑 | 归属接缝 | 设计目标 | 明确验收门槛 |
 | --- | --- | --- | --- |
-| **1. 真虚拟化与沙箱 `WorkspaceOperations`** | `packages/coding-agent/src/tools/path-policy.ts`、`operations.ts`、`file-mutation-queue.ts` | 将 `Read`、`Edit`、`Write` 与 `authorizeTool` 中的路径规范化从宿主机 `fs.realpath` 解耦，使自定义 `WorkspaceOperations` 无需宿主机真实文件即可支持内存 VFS、macOS Seatbelt 或容器沙箱。 | 完整 `Read`/`Edit`/`Write`/`authorizeTool` 测试矩阵在纯内存 VFS 上零宿主文件系统访问通过，同时在虚拟与系统沙箱中等同保持审批后 `target.revalidate()` TOCTOU 不变量。 |
-| **2. 桌面 L4 可选步间压缩与会话树分支 UI** | `packages/coding-agent/src/session/session-tree.ts`、`conversation/turn.ts`、`src/main/ai/conversation/runtime.ts` | 将 L3 的安全切点自动压缩与无损 `SessionTree` 分支、书签标签与分支摘要，通过纯契约 `@mico/coding-agent/contracts` IPC 引入 Electron SQLite 与 Looseleaf 桌面 UI。 | 提供显式可选 UI 开关，通过回合内摘要中断与崩溃恢复测试、写操作单次执行验证、保留原始工具回执，且不削弱 SQLite 未知工具结果恢复门禁。 |
+| **1. 真虚拟化与沙箱 `WorkspaceOperations`** | `packages/coding-agent/src/tools/path-policy.ts`、`packages/coding-agent/src/tools/operations.ts`、`packages/coding-agent/src/tools/file-mutation-queue.ts` | 将 `Read`、`Edit`、`Write` 与 `authorizeTool` 中的路径规范化从宿主机 `fs.realpath` 解耦，使自定义 `WorkspaceOperations` 无需宿主机真实文件即可支持内存 VFS、macOS Seatbelt 或容器沙箱。 | 完整 `Read`/`Edit`/`Write`/`authorizeTool` 测试矩阵在纯内存 VFS 上零宿主文件系统访问通过，同时在虚拟与系统沙箱中等同保持审批后 `target.revalidate()` TOCTOU 不变量。 |
+| **2. 桌面 L4 可选步间压缩与会话树分支 UI** | `packages/coding-agent/src/session/session-tree.ts`、`packages/coding-agent/src/conversation/turn.ts`、`src/main/ai/conversation/runtime.ts` | 将 L3 的安全切点自动压缩与无损 `SessionTree` 分支、书签标签与分支摘要，通过纯契约 `@mico/coding-agent/contracts` IPC 引入 Electron SQLite 与 Looseleaf 桌面 UI。 | 提供显式可选 UI 开关，通过回合内摘要中断与崩溃恢复测试、写操作单次执行验证、保留原始工具回执，且不削弱 SQLite 未知工具结果恢复门禁。 |
 | **3. 零 ALS 类型化可观测契约（`TelemetryContext`）** | `packages/agent-core/src/contracts.ts`、`packages/ai-providers/src/contracts.ts`、`src/main/ai/conversation/diagnostics.ts` | 引入显式回调作用域 Span、跨持久边界的 Span Link、缓存命中率统计与无正文耗时/`errorKind` 指标（参考 `pi-telemetry`），零 `AsyncLocalStorage`，贯穿 L0–L5 使用。 | `@mico/agent-core` 保持 100% 零 Node 内置依赖（`architecture/process-imports` 全绿），隐私测试断言零提示词/参数/输出正文泄漏，且 Span Link 完整贯通 L0–L4 回合与重试。 |
-| **4. 可编程 Subagent 原语** | `packages/coding-agent/src/tools/delegate-research-tool.ts`、`harness/minimal-harness.ts`、`tools/registry.ts` | 超越只读 `DelegateResearch`，基于 `createMinimalHarness` + `withActiveTools()` 抽象可配置子 Harness（自定义提示词预设、工具配置档、模型选择、预算上限与流式子事件）。 | 通过 `createTestHarness` 确定性验证步数、工具调用次数、输入 Token、序列化字节与超时硬上限，并验证父子取消传播与结算等待。 |
+| **4. 可编程 Subagent 原语** | `packages/coding-agent/src/tools/delegate-research-tool.ts`、`packages/coding-agent/src/harness/minimal-harness.ts`、`packages/coding-agent/src/tools/registry.ts` | 超越只读 `DelegateResearch`，基于 `createMinimalHarness` + `withActiveTools()` 抽象可配置子 Harness（自定义提示词预设、工具配置档、模型选择、预算上限与流式子事件）。 | 通过 `createTestHarness` 确定性验证步数、工具调用次数、输入 Token、序列化字节与超时硬上限，并验证父子取消传播与结算等待。 |
 
 ### 阶段 C — 前沿自治 Harness 地平线
 
@@ -440,10 +440,10 @@ try {
 
 | 里程碑 | 依赖基础 | 前沿能力 | 明确验收门槛 |
 | --- | --- | --- | --- |
-| **1. Worktree 隔离可写 Worker** | 虚拟 `WorkspaceOperations`、`authorizeTool`、`edit-diff.ts` | 为每个写 Worker 分配独立 git worktree、显式权限作用域、窗口化 diff 预览、可审阅 Patch 提案以及落地前的确定性多 Worker 冲突检测。 | 两个并发 Worker 编辑同一文件时各自产出可审阅补丁提案且不触碰用户未提交工作树；Shell 与网络权限边界保持显式约束与审批。 |
+| **1. Worktree 隔离可写 Worker** | 虚拟 `WorkspaceOperations`、`authorizeTool`、`packages/coding-agent/src/tools/edit-diff.ts` | 为每个写 Worker 分配独立 git worktree、显式权限作用域、窗口化 diff 预览、可审阅 Patch 提案以及落地前的确定性多 Worker 冲突检测。 | 两个并发 Worker 编辑同一文件时各自产出可审阅补丁提案且不触碰用户未提交工作树；Shell 与网络权限边界保持显式约束与审批。 |
 | **2. 配对 A/B Harness 评测套件** | `createTestHarness`、`TelemetryContext`、`FauxChatProvider` | 确定性离线回归集结合真实模型配对 A/B 基准测试框架，采用交替臂任务编排、预植缺陷种子仓库、文件/测试自动评分、Token/缓存/延迟增量与统计学提升报告（参考 `pi-evals`）。 | 每次 Harness 策略或提示词变更须在相同种子仓库上证明相对基线的可复现净提升，清晰区分离线确定性回归与在线实测，且用量缺失与零严格分开。 |
-| **3. 语义记忆整合** | `memory/schema.ts`、`tools/memory-tools.ts`、`SessionTree` | 跨会话经验蒸馏与语义检索，严格以现有词法 `SearchMemory` / 召回基线为对照组验证。 | 在同义改写召回上超越词法基线，同时不退化准确率、修改/删除/墓碑标记新鲜度、跨项目隔离以及持久化写入/遗忘的显式用户授权。 |
-| **4. 持久化挂起任务与目标调度器** | `SessionRuntimeService`、`task-progress-tool.ts`、`JsonlSessionStore` | 面向长周期目标及 Webhook/审批等待的检查点挂起/信号唤醒/恢复阶段（参考 `pi-durable`），支持跨应用重启续跑。 | 具备崩溃安全重启身份校验、无人值守运行的显式时长/步数/Token 硬上限，且遇到未知工具副作用时绝不自动续跑。 |
+| **3. 语义记忆整合** | `packages/coding-agent/src/memory/schema.ts`、`packages/coding-agent/src/tools/memory-tools.ts`、`SessionTree` | 跨会话经验蒸馏与语义检索，严格以现有词法 `SearchMemory` / 召回基线为对照组验证。 | 在同义改写召回上超越词法基线，同时不退化准确率、修改/删除/墓碑标记新鲜度、跨项目隔离以及持久化写入/遗忘的显式用户授权。 |
+| **4. 持久化挂起任务与目标调度器** | `SessionRuntimeService`、`packages/coding-agent/src/tools/task-progress-tool.ts`、`JsonlSessionStore` | 面向长周期目标及 Webhook/审批等待的检查点挂起/信号唤醒/恢复阶段（参考 `pi-durable`），支持跨应用重启续跑。 | 具备崩溃安全重启身份校验、无人值守运行的显式时长/步数/Token 硬上限，且遇到未知工具副作用时绝不自动续跑。 |
 
 ### 架构图源码与本地校验
 

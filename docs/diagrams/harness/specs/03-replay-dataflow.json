@@ -98,6 +98,7 @@
       "code": "SessionTree / runtime_events",
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
+        "packages/coding-agent/src/session/jsonl-session-store.ts",
         "src/main/ai/conversation/journal/event-log.ts"
       ],
       "symbols": ["SessionTree", "JsonlSessionStore", "SessionEventLog"],
