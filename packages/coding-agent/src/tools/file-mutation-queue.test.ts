@@ -85,8 +85,10 @@ describe('file mutation queue', () => {
 
     const firstEntered = Promise.withResolvers<void>()
     const releaseFirst = Promise.withResolvers<void>()
+    const secondStarted = Promise.withResolvers<void>()
     let secondStartedBeforeRelease = false
     let firstReleased = false
+    const isCaseInsensitivePlatform = process.platform === 'darwin' || process.platform === 'win32'
 
     const first = withFileMutationQueue(lowerPath, async () => {
       firstEntered.resolve()
@@ -98,16 +100,20 @@ describe('file mutation queue', () => {
 
     const second = withFileMutationQueue(upperPath, async () => {
       secondStartedBeforeRelease = !firstReleased
+      secondStarted.resolve()
     })
 
-    // Allow microtasks and realpath lookups for the second call to complete.
-    for (let tick = 0; tick < 8; tick++) {
-      await Promise.resolve()
+    if (isCaseInsensitivePlatform) {
+      for (let tick = 0; tick < 8; tick++) {
+        await Promise.resolve()
+      }
+    } else {
+      await secondStarted.promise
     }
+
     releaseFirst.resolve()
     await Promise.all([first, second])
 
-    const isCaseInsensitivePlatform = process.platform === 'darwin' || process.platform === 'win32'
     expect(secondStartedBeforeRelease).toBe(!isCaseInsensitivePlatform)
   })
 
