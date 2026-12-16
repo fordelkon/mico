@@ -1,10 +1,10 @@
-import { existsSync } from 'node:fs'
-import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 import * as z from 'zod'
 
 import { defineAgentTool, emitToolOutputDelta, MAX_WRITE_BYTES, type AgentTool } from './contract'
+import { withFileMutationQueue } from './file-mutation-queue'
+import { defaultWriteOperations, type WriteOperations } from './operations'
 import { resolveWorkspacePath } from './path-policy'
 
 const WriteInputSchema = z.strictObject({
@@ -23,11 +23,22 @@ const WriteInputSchema = z.strictObject({
 })
 type WriteInput = z.infer<typeof WriteInputSchema>
 
-function createWriteTool(): AgentTool<WriteInput> {
+type WriteToolOptions = {
+  operations?: WriteOperations
+}
+
+function createWriteTool(options: WriteToolOptions = {}): AgentTool<WriteInput> {
+  const operations = options.operations ?? defaultWriteOperations
   return defineAgentTool({
     name: 'Write',
     description:
       'Create or overwrite a workspace file with complete UTF-8 content. Requires file_path and content. Creates parent directories. Read existing files before overwriting; prefer Edit for targeted replacements.',
+    promptSnippet:
+      'Create or overwrite a workspace file with complete UTF-8 content, creating parent directories as needed.',
+    promptGuidelines: [
+      'Use Write for new files or complete rewrites; prefer Edit for targeted changes to existing files.',
+      'Read an existing file before overwriting it with Write.'
+    ],
     inputSchema: WriteInputSchema,
     operation: ({ file_path }) => ({ kind: 'file-write', path: file_path, allowMissing: true }),
     async execute({ file_path, content }, context) {
@@ -35,16 +46,27 @@ function createWriteTool(): AgentTool<WriteInput> {
       const { path: target } = await resolveWorkspacePath(context.cwd, file_path, {
         allowMissing: true
       })
-      const existed = existsSync(target)
-      // This is a preview of the already validated input, not a claim that the
-      // file has been written. The final tool result remains the commit signal.
-      emitToolOutputDelta(context, { stream: 'preview', delta: content })
-      await mkdir(dirname(target), { recursive: true })
-      context.signal.throwIfAborted()
-      await writeFile(target, content, 'utf8')
-      return { output: `${existed ? 'Replaced' : 'Created'} ${file_path}.` }
+      return withFileMutationQueue(target, async () => {
+        context.signal.throwIfAborted()
+        const existed = await operations.exists(target)
+        // This is a preview of the already validated input, not a claim that the
+        // file has been written. The final tool result remains the commit signal.
+        emitToolOutputDelta(context, { stream: 'preview', delta: content })
+        await operations.mkdir(dirname(target))
+        context.signal.throwIfAborted()
+        await operations.writeFile(target, content)
+        const bytesWritten = Buffer.byteLength(content, 'utf8')
+        return {
+          output: `${existed ? 'Replaced' : 'Created'} ${file_path}.`,
+          details: {
+            path: file_path,
+            operation: existed ? 'replaced' : 'created',
+            bytesWritten
+          }
+        }
+      })
     }
   })
 }
 
-export { createWriteTool }
+export { createWriteTool, type WriteToolOptions }

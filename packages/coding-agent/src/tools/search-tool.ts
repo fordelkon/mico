@@ -1,10 +1,15 @@
-import { execFile } from 'node:child_process'
 import { relative, sep } from 'node:path'
-import { stat } from 'node:fs/promises'
-import { rgPath } from '@vscode/ripgrep'
+import type { JsonObject } from '@mico/ai-providers'
 import * as z from 'zod'
 
-import { defineAgentTool, emitToolOutputDelta, type ToolExecutionContext } from './contract'
+import {
+  defineAgentTool,
+  emitToolOutputDelta,
+  type AgentTool,
+  type ToolExecutionContext,
+  type ToolExecutionResult
+} from './contract'
+import { defaultSearchOperations, type SearchOperations } from './operations'
 import { resolveWorkspacePath } from './path-policy'
 
 const GlobInputSchema = z.strictObject({
@@ -16,6 +21,8 @@ const GlobInputSchema = z.strictObject({
     .optional()
     .describe('Directory inside the workspace to search. Defaults to the workspace.')
 })
+type GlobInput = z.infer<typeof GlobInputSchema>
+
 const GrepInputSchema = z.strictObject({
   pattern: z
     .string()
@@ -69,37 +76,10 @@ const GrepInputSchema = z.strictObject({
     .optional()
     .describe('Number of output entries to skip. Defaults to zero.')
 })
+type GrepInput = z.infer<typeof GrepInputSchema>
 
-const MAX_SEARCH_OUTPUT_BYTES = 1024 * 1024
-
-async function runSearch(args: string[], context: ToolExecutionContext): Promise<string[]> {
-  context.signal.throwIfAborted()
-  // Executables must live outside Electron's ASAR archive.
-  const executable = rgPath.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1')
-  const output = await new Promise<string>((resolve, reject) => {
-    execFile(
-      executable,
-      ['--no-config', '--color', 'never', '--no-follow', ...args],
-      {
-        cwd: context.cwd,
-        signal: context.signal,
-        windowsHide: true,
-        timeout: 30_000,
-        maxBuffer: MAX_SEARCH_OUTPUT_BYTES,
-        encoding: 'utf8'
-      },
-      (error, stdout, stderr) => {
-        if (error && error.code !== 1) {
-          reject(
-            new Error(
-              `Search failed: ${stderr.trim() || error.message}. Narrow the path or pattern and retry.`
-            )
-          )
-        } else resolve(stdout)
-      }
-    )
-  })
-  return output.trimEnd() ? output.trimEnd().split(/\r?\n/) : []
+type SearchToolOptions = {
+  operations?: SearchOperations
 }
 
 async function searchPath(
@@ -110,48 +90,71 @@ async function searchPath(
   return relative(context.cwd, target) || '.'
 }
 
-function publishSearch(output: string, context: ToolExecutionContext) {
+function publishSearch(
+  output: string,
+  details: JsonObject,
+  context: ToolExecutionContext
+): ToolExecutionResult {
   emitToolOutputDelta(context, { stream: 'preview', delta: output })
-  return { output }
+  return { output, details }
 }
 
-function createGlobTool() {
+function createGlobTool(options: SearchToolOptions = {}): AgentTool<GlobInput> {
+  const operations = options.operations ?? defaultSearchOperations
   return defineAgentTool({
     name: 'Glob',
     description:
       'Find workspace files by glob pattern. Returns filenames sorted by modification time, newest first. Respects ignore files; does not follow symlinks. Results are bounded to 200 paths. Use Grep to search file contents.',
+    promptSnippet:
+      'Find workspace files matching a glob pattern, sorted by modification time (newest first).',
+    promptGuidelines: [
+      'Use Glob to locate files by path or filename pattern before reading them.',
+      'Results are capped at 200 paths; narrow path or pattern when truncated.'
+    ],
     inputSchema: GlobInputSchema,
     isConcurrencySafe: () => true,
     operation: () => ({ kind: 'read-only' }),
     async execute({ pattern, path }, context) {
       const target = await searchPath(path, context)
       const { path: resolved } = await resolveWorkspacePath(context.cwd, target)
-      if (!(await stat(resolved)).isDirectory())
+      if (!(await operations.isDirectory(resolved)))
         throw new Error('Glob path must be a directory. Use Grep or Read for a file.')
-      const files = await runSearch(
+      const files = await operations.runRipgrep(
         ['--files', '--sortr', 'modified', '--glob', pattern, '--', target],
-        context
+        context.cwd,
+        context.signal
       )
       const visible = files
         .slice(0, 200)
         .map((file) => file.split(sep).join('/').replace(/^\.\//, ''))
+      const lines = [`Found ${files.length} file(s).`, ...visible]
+      if (files.length > 200) lines.push('Results truncated. Narrow path or pattern.')
       return publishSearch(
-        [
-          `Found ${files.length} file(s).`,
-          ...visible,
-          ...(files.length > 200 ? ['Results truncated. Narrow path or pattern.'] : [])
-        ].join('\n'),
+        lines.join('\n'),
+        {
+          pattern,
+          path: target,
+          totalMatches: files.length,
+          returnedMatches: visible.length,
+          truncated: files.length > 200
+        },
         context
       )
     }
   })
 }
 
-function createGrepTool() {
+function createGrepTool(options: SearchToolOptions = {}): AgentTool<GrepInput> {
+  const operations = options.operations ?? defaultSearchOperations
   return defineAgentTool({
     name: 'Grep',
     description:
       'Search workspace contents with ripgrep regular expressions. pattern is required. Defaults to case-sensitive filenames-only results; use output_mode="content" for matching lines or "count" for counts. Respects ignore files, skips binary files and does not follow symlinks. Invalid regex, glob or file types return errors. Output is bounded to 1 MiB.',
+    promptSnippet: 'Search workspace file contents with ripgrep regular expressions.',
+    promptGuidelines: [
+      'Prefer Grep over Bash (rg/grep) for searching file contents.',
+      'Start with output_mode="files_with_matches" to narrow files, then use output_mode="content" for matching lines.'
+    ],
     inputSchema: GrepInputSchema,
     isConcurrencySafe: () => true,
     operation: () => ({ kind: 'read-only' }),
@@ -171,8 +174,9 @@ function createGrepTool() {
       if (input.multiline) args.push('--multiline', '--multiline-dotall')
       if (input.glob !== undefined) args.push('--glob', input.glob)
       if (input.type !== undefined) args.push('--type', input.type)
-      args.push('--regexp', input.pattern, '--', await searchPath(input.path, context))
-      const lines = await runSearch(args, context)
+      const targetPath = await searchPath(input.path, context)
+      args.push('--regexp', input.pattern, '--', targetPath)
+      const lines = await operations.runRipgrep(args, context.cwd, context.signal)
       const offset = input.offset ?? 0
       const limit = input.head_limit ?? 200
       const visible = lines.slice(offset, limit === 0 ? undefined : offset + limit)
@@ -186,19 +190,24 @@ function createGrepTool() {
         mode === 'count'
           ? lines.reduce((sum, line) => sum + Number(line.slice(line.lastIndexOf(':') + 1)), 0)
           : undefined
-      return publishSearch(
-        [
-          summary,
-          ...visible,
-          ...(total !== undefined ? [`Total matching lines: ${total}.`] : []),
-          ...(offset + visible.length < lines.length
-            ? ['More results available. Increase head_limit or offset.']
-            : [])
-        ].join('\n'),
-        context
-      )
+      const outputLines = [summary, ...visible]
+      if (total !== undefined) outputLines.push(`Total matching lines: ${total}.`)
+      if (offset + visible.length < lines.length) {
+        outputLines.push('More results available. Increase head_limit or offset.')
+      }
+      const details: JsonObject = {
+        pattern: input.pattern,
+        path: targetPath,
+        mode,
+        totalMatches: lines.length,
+        returnedMatches: visible.length,
+        offset,
+        truncated: offset + visible.length < lines.length
+      }
+      if (total !== undefined) details.totalMatchingLines = total
+      return publishSearch(outputLines.join('\n'), details, context)
     }
   })
 }
 
-export { createGlobTool, createGrepTool }
+export { createGlobTool, createGrepTool, type SearchToolOptions }

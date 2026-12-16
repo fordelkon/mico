@@ -1,7 +1,16 @@
 import type { PermissionMode, ToolPermissionData } from '../contracts'
-import { toolRequestKey, type ToolCall } from '@mico/agent-core'
+import { toolRequestKey, type ToolCall, type ToolErrorKind } from '@mico/agent-core'
 import type { ToolOperation } from './contract'
 import { resolveWorkspacePath, type WorkspacePath } from './path-policy'
+
+class ToolPermissionDeniedError extends Error {
+  readonly errorKind: ToolErrorKind = 'denied'
+
+  constructor(message: string) {
+    super(message)
+    this.name = 'ToolPermissionDeniedError'
+  }
+}
 
 type ToolApprovalRequest = Readonly<ToolCall> &
   Pick<ToolPermissionData, 'mcp'> & { cwd: string; reason: string }
@@ -69,24 +78,28 @@ async function authorizeTool(
               ? 'This operation changes a protected configuration path and requires your approval.'
               : 'This operation changes workspace files and requires your approval.'))
   if (!options.requestApproval)
-    throw new Error(
+    throw new ToolPermissionDeniedError(
       `Permission required for ${call.toolName}. No approval interface is available; the operation was not executed.`
     )
-  const approved = await options.requestApproval(
-    {
-      ...call,
-      cwd,
-      reason,
-      ...(operation.kind === 'mcp' && { mcp: operation.server })
-    },
-    signal
-  )
+  const request: ToolApprovalRequest = {
+    ...call,
+    cwd,
+    reason
+  }
+  if (operation.kind === 'mcp') request.mcp = operation.server
+  const approved = await options.requestApproval(request, signal)
   signal.throwIfAborted()
   if (!approved)
-    throw new Error(
+    throw new ToolPermissionDeniedError(
       `Permission denied by the user for ${call.toolName}. The operation was not executed. Do not repeat this operation during this turn.`
     )
   await target?.revalidate()
 }
 
-export { authorizeTool, rememberDenials, type ToolPermissionOptions, type ToolApprovalRequest }
+export {
+  authorizeTool,
+  rememberDenials,
+  ToolPermissionDeniedError,
+  type ToolPermissionOptions,
+  type ToolApprovalRequest
+}

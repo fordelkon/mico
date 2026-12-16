@@ -1,17 +1,76 @@
-import type { ChatProviderTool, ChatProviderToolResultPart } from '@mico/ai-providers'
+import type { ChatProviderTool, ChatProviderToolResultPart, JsonValue } from '@mico/ai-providers'
 import type {
   ToolCall,
-  ToolOutputDelta,
+  ToolErrorKind,
   ToolExecution,
-  ToolExecutionCallbacks
+  ToolExecutionCallbacks,
+  ToolExecutionTrace,
+  ToolOutputDelta
 } from '@mico/agent-core'
 
-import type { RegisteredAgentTool, ToolInput } from './contract'
+import {
+  ToolExecutionFailureError,
+  ToolValidationError,
+  type RegisteredAgentTool,
+  type ToolInput
+} from './contract'
 import { runPostToolUse, runPreToolUse, type ToolHooks } from './hooks'
-import { authorizeTool, type ToolPermissionOptions } from './permissions'
+import { authorizeTool, ToolPermissionDeniedError, type ToolPermissionOptions } from './permissions'
+
+type BeforeToolCallContext = {
+  toolCallId: string
+  toolName: string
+  input: ToolInput
+  cwd: string
+  signal: AbortSignal
+}
+
+type BeforeToolCallDecision =
+  | { action: 'allow' }
+  | { action: 'ask'; reason?: string }
+  | { action: 'block'; reason: string }
+  | { action: 'modify'; input: ToolInput }
+
+type AfterToolCallContext = {
+  toolCallId: string
+  toolName: string
+  input: ToolInput
+  output: string
+  details?: JsonValue
+  isError: boolean
+  errorKind?: ToolErrorKind
+  cwd: string
+  signal: AbortSignal
+}
+
+type AfterToolCallModification = {
+  output?: string
+  details?: JsonValue
+  isError?: boolean
+}
+
+type ToolInterceptors = {
+  beforeToolCall?: (context: BeforeToolCallContext) => Promise<BeforeToolCallDecision | void>
+  afterToolCall?: (context: AfterToolCallContext) => Promise<AfterToolCallModification | void>
+}
+
+type ToolPromptDescriptor = {
+  readonly name: string
+  readonly description: string
+  readonly promptSnippet?: string
+  readonly promptGuidelines?: readonly string[]
+}
+
+type MutableToolPromptDescriptor = {
+  name: string
+  description: string
+  promptSnippet?: string
+  promptGuidelines?: readonly string[]
+}
 
 type ToolRegistryOptions = ToolPermissionOptions & {
   hooks?: ToolHooks
+  interceptors?: ToolInterceptors
 }
 
 // A UTF-16 slice may encode to up to four bytes per code unit. Keep each IPC
@@ -38,6 +97,28 @@ class ToolRegistry {
     return [...this.#tools.values()].map((tool) => tool.definition)
   }
 
+  get toolPromptDescriptors(): readonly ToolPromptDescriptor[] {
+    return [...this.#tools.values()].map((tool) => {
+      const descriptor: MutableToolPromptDescriptor = {
+        name: tool.definition.name,
+        description: tool.definition.description
+      }
+      if (tool.promptSnippet !== undefined) descriptor.promptSnippet = tool.promptSnippet
+      if (tool.promptGuidelines !== undefined) descriptor.promptGuidelines = tool.promptGuidelines
+      return descriptor
+    })
+  }
+
+  /**
+   * Returns a narrowed registry keeping only tools whose names appear in `names`,
+   * preserving original registration order for prompt-cache stability.
+   */
+  withActiveTools(names: readonly string[]): ToolRegistry {
+    const active = new Set(names)
+    const filtered = [...this.#tools.values()].filter((tool) => active.has(tool.definition.name))
+    return new ToolRegistry(this.#cwd, filtered, this.#options)
+  }
+
   async execute(
     call: ToolCall,
     signal: AbortSignal,
@@ -45,48 +126,119 @@ class ToolRegistry {
     callbacks?: ToolExecutionCallbacks
   ): Promise<ToolExecution> {
     const startedAt = Date.now()
-    const snapshot = { ...call, input: freezeInput(call.input) }
-    const hookContext = { ...snapshot, cwd: this.#cwd, signal }
+    const startedPerf = performance.now()
+    let snapshot: ToolCall = { ...call, input: freezeInput(call.input) }
     const hooks = this.#options.hooks ?? {}
+    const interceptors = this.#options.interceptors
     signal.throwIfAborted()
     const tool = this.#tools.get(call.toolName)
     let prepared: Awaited<ReturnType<RegisteredAgentTool['prepare']>> | undefined
     let result: ChatProviderToolResultPart | undefined
-    try {
-      if (!tool) result = this.errorResult(call, `Tool "${call.toolName}" is unavailable.`)
-      else {
-        prepared = await tool.prepare(snapshot.input, {
-          toolCallId: snapshot.toolCallId,
-          cwd: this.#cwd,
-          signal,
-          onOutputDelta: (delta) => {
-            for (let offset = 0; offset < delta.delta.length; offset += MAX_OUTPUT_DELTA_CHARS)
-              onOutputDelta?.({
-                toolCallId: call.toolCallId,
-                toolName: call.toolName,
-                stream: delta.stream,
-                delta: delta.delta.slice(offset, offset + MAX_OUTPUT_DELTA_CHARS)
-              })
+    let details: JsonValue | undefined
+    let errorKind: ToolErrorKind | undefined
+    let interceptorAskReason: string | undefined
+
+    if (!tool) {
+      result = this.errorResult(call, `Tool "${call.toolName}" is unavailable.`)
+      errorKind = 'not_found'
+    } else {
+      if (interceptors?.beforeToolCall) {
+        try {
+          const decision = await interceptors.beforeToolCall({
+            toolCallId: snapshot.toolCallId,
+            toolName: snapshot.toolName,
+            input: snapshot.input,
+            cwd: this.#cwd,
+            signal
+          })
+          signal.throwIfAborted()
+          if (decision?.action === 'block') {
+            result = this.errorResult(
+              call,
+              decision.reason || 'Tool call blocked by beforeToolCall interceptor.'
+            )
+            errorKind = 'blocked'
+          } else if (decision?.action === 'modify') {
+            snapshot = { ...call, input: freezeInput(decision.input) }
+          } else if (decision?.action === 'ask') {
+            interceptorAskReason = decision.reason ?? ''
           }
-        })
-        const askReason = await runPreToolUse(hooks, hookContext)
-        await authorizeTool(
-          snapshot,
-          this.#cwd,
-          signal,
-          prepared.operation,
-          this.#options,
-          askReason
-        )
-        signal.throwIfAborted()
+        } catch (error) {
+          if (signal.aborted) throw error
+          // Fail closed: interceptor errors block execution rather than bypassing checks.
+          result = this.errorResult(
+            call,
+            error instanceof Error
+              ? error.message
+              : 'Tool call blocked by beforeToolCall interceptor.'
+          )
+          errorKind = 'blocked'
+        }
       }
-    } catch (error) {
-      if (signal.aborted) throw error
-      result = this.errorResult(
-        call,
-        error instanceof Error ? error.message : 'Tool validation failed.'
-      )
+
+      if (!result) {
+        try {
+          prepared = await tool.prepare(snapshot.input, {
+            toolCallId: snapshot.toolCallId,
+            cwd: this.#cwd,
+            signal,
+            onOutputDelta: (delta) => {
+              for (let offset = 0; offset < delta.delta.length; offset += MAX_OUTPUT_DELTA_CHARS)
+                onOutputDelta?.({
+                  toolCallId: call.toolCallId,
+                  toolName: call.toolName,
+                  stream: delta.stream,
+                  delta: delta.delta.slice(offset, offset + MAX_OUTPUT_DELTA_CHARS)
+                })
+            }
+          })
+        } catch (error) {
+          if (signal.aborted) throw error
+          result = this.errorResult(
+            call,
+            error instanceof Error ? error.message : 'Tool validation failed.'
+          )
+          errorKind = classifyError(error instanceof Error ? error : undefined, 'validation')
+        }
+      }
+
+      let hookAskReason: string | undefined
+      if (!result && prepared) {
+        try {
+          hookAskReason = await runPreToolUse(hooks, { ...snapshot, cwd: this.#cwd, signal })
+        } catch (error) {
+          if (signal.aborted) throw error
+          result = this.errorResult(
+            call,
+            error instanceof Error ? error.message : 'Tool blocked by hook.'
+          )
+          errorKind = 'blocked'
+        }
+      }
+
+      if (!result && prepared) {
+        const combinedAskReason = combineAskReasons(interceptorAskReason, hookAskReason)
+        try {
+          await authorizeTool(
+            snapshot,
+            this.#cwd,
+            signal,
+            prepared.operation,
+            this.#options,
+            combinedAskReason
+          )
+          signal.throwIfAborted()
+        } catch (error) {
+          if (signal.aborted) throw error
+          result = this.errorResult(
+            call,
+            error instanceof Error ? error.message : 'Tool authorization failed.'
+          )
+          errorKind = classifyError(error instanceof Error ? error : undefined, 'execution')
+        }
+      }
     }
+
     if (!result && prepared) {
       callbacks?.onExecutionStarted?.(snapshot, Date.now())
       try {
@@ -98,6 +250,7 @@ class ToolRegistry {
           output: output.output,
           isError: false
         }
+        details = output.details
       } catch (error) {
         // An interrupted side effect has no known result; leave its durable start unsettled.
         if (signal.aborted) throw error
@@ -105,24 +258,67 @@ class ToolRegistry {
           call,
           error instanceof Error ? error.message : 'Tool execution failed.'
         )
+        errorKind = classifyError(error instanceof Error ? error : undefined, 'execution')
+        if (error instanceof ToolExecutionFailureError && error.details !== undefined) {
+          details = error.details
+        }
       }
     }
     if (!result) throw new Error('Tool execution produced no result.')
-    const execution: ToolExecution = {
-      result,
-      trace: {
+
+    if (interceptors?.afterToolCall && !signal.aborted) {
+      const afterContext: AfterToolCallContext = {
         toolCallId: snapshot.toolCallId,
         toolName: snapshot.toolName,
         input: snapshot.input,
         output: result.output,
         isError: result.isError,
-        startedAt,
-        finishedAt: Date.now()
+        cwd: this.#cwd,
+        signal
+      }
+      if (details !== undefined) afterContext.details = details
+      if (errorKind !== undefined) afterContext.errorKind = errorKind
+      try {
+        const modified = await interceptors.afterToolCall(afterContext)
+        if (modified) {
+          if (modified.output !== undefined) result = { ...result, output: modified.output }
+          if (modified.details !== undefined) details = modified.details
+          if (modified.isError !== undefined) {
+            result = { ...result, isError: modified.isError }
+            if (!modified.isError) errorKind = undefined
+            else if (errorKind === undefined) errorKind = 'execution'
+          }
+        }
+      } catch {
+        console.warn(`An afterToolCall interceptor failed for ${snapshot.toolName}.`)
       }
     }
+
+    const finishedAt = Date.now()
+    const durationMs = Math.max(0, Math.round(performance.now() - startedPerf))
+    const trace: ToolExecutionTrace = {
+      toolCallId: snapshot.toolCallId,
+      toolName: snapshot.toolName,
+      input: snapshot.input,
+      output: result.output,
+      isError: result.isError,
+      startedAt,
+      finishedAt,
+      durationMs
+    }
+    if (details !== undefined) trace.details = details
+    if (errorKind !== undefined) trace.errorKind = errorKind
+
+    const execution: ToolExecution = { result, trace }
     // Durability failures escape without becoming fabricated tool observations.
     callbacks?.onExecutionSettled?.(execution)
-    await runPostToolUse(hooks, { ...hookContext, output: result.output, isError: result.isError })
+    await runPostToolUse(hooks, {
+      ...snapshot,
+      cwd: this.#cwd,
+      signal,
+      output: result.output,
+      isError: result.isError
+    })
     return execution
   }
 
@@ -203,4 +399,28 @@ function partitionCalls(
   }, [])
 }
 
-export { type ToolRegistryOptions, ToolRegistry }
+function classifyError(error: Error | undefined, fallback: ToolErrorKind): ToolErrorKind {
+  if (error instanceof ToolValidationError) return error.errorKind
+  if (error instanceof ToolPermissionDeniedError) return error.errorKind
+  if (error instanceof ToolExecutionFailureError) return error.errorKind
+  return fallback
+}
+
+function combineAskReasons(
+  interceptorReason: string | undefined,
+  hookReason: string | undefined
+): string | undefined {
+  if (interceptorReason === undefined && hookReason === undefined) return undefined
+  return [interceptorReason?.trim(), hookReason?.trim()].filter(Boolean).join(' ')
+}
+
+export {
+  ToolRegistry,
+  type AfterToolCallContext,
+  type AfterToolCallModification,
+  type BeforeToolCallContext,
+  type BeforeToolCallDecision,
+  type ToolInterceptors,
+  type ToolPromptDescriptor,
+  type ToolRegistryOptions
+}

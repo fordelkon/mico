@@ -220,6 +220,93 @@ describe('bash tool', () => {
     }
   })
 
+  it('user runs a command when completion succeeds, then structured bash details are returned', async () => {
+    const context = await createContext()
+    const result = await createBashTool().execute(
+      { command: 'node -e "process.stdout.write(\'ok\')"' },
+      context
+    )
+
+    expect(result.output).toBe('ok')
+    expect(result.details).toMatchObject({
+      exitCode: 0,
+      timedOut: false,
+      truncated: false
+    })
+    expect(result.details).toEqual(expect.objectContaining({ durationMs: expect.any(Number) }))
+  })
+
+  it('user runs Bash with pluggable operations when executing a command, then custom exec handles output and details', async () => {
+    const context = await createStreamingContext()
+    const tool = createBashTool({
+      operations: {
+        async exec(command, _cwd, { onStdout, onStderr }) {
+          onStdout(`ran:${command}\n`)
+          onStderr('warn\n')
+          return { exitCode: 0, timedOut: false }
+        }
+      }
+    })
+
+    const result = await tool.execute({ command: 'echo test' }, context)
+    expect(result.output).toBe('ran:echo test\nwarn\n')
+    expect(result.details).toMatchObject({ exitCode: 0, timedOut: false, truncated: false })
+    expect(context.deltas).toEqual([
+      { stream: 'stdout', delta: 'ran:echo test\n' },
+      { stream: 'stderr', delta: 'warn\n' }
+    ])
+  })
+
+  it('user cancels a command with a background descendant when aborting, then the entire process group terminates', async () => {
+    const { cwd } = await createContext()
+    const controller = new AbortController()
+    const command =
+      "node -e \"const { spawn } = require('node:child_process'); const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' }); process.stdout.write(JSON.stringify({ parent: process.pid, child: child.pid })); setTimeout(() => {}, 30000)\""
+    let output = ''
+    const ready = Promise.withResolvers<void>()
+    let childPid: number | undefined
+
+    const pending = createBashTool().execute(
+      { command },
+      {
+        cwd,
+        toolCallId: 'bash-tree',
+        signal: controller.signal,
+        onOutputDelta: (delta) => {
+          if (delta.stream !== 'stdout') return
+          output += delta.delta
+          if (output.endsWith('}')) ready.resolve()
+        }
+      }
+    )
+    const drained = pending.catch(() => undefined)
+    const cleanup = async () => {
+      controller.abort()
+      await drained
+      if (childPid !== undefined) {
+        try {
+          process.kill(childPid, 'SIGKILL')
+        } catch {
+          // Already terminated.
+        }
+      }
+    }
+    commandCleanups.push(cleanup)
+
+    try {
+      await Promise.race([ready.promise, pending])
+      const pids: { parent: number; child: number } = JSON.parse(output)
+      childPid = pids.child
+      controller.abort()
+      await expect(pending).rejects.toThrow('Command aborted')
+      await removeTemporaryPaths()
+      expect(() => process.kill(pids.parent, 0)).toThrow(/ESRCH/)
+      expect(() => process.kill(pids.child, 0)).toThrow(/ESRCH/)
+    } finally {
+      await cleanup()
+    }
+  })
+
   it.each([
     ['ls -la', true],
     ['cat a.md && grep pattern b.md', true],

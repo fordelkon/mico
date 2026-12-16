@@ -1,4 +1,5 @@
-import type { ChatProviderTool, JsonObject } from '@mico/ai-providers'
+import type { ChatProviderTool, JsonObject, JsonValue } from '@mico/ai-providers'
+import type { ToolErrorKind } from '@mico/agent-core'
 import type { ToolPermissionData } from '../contracts/permissions'
 
 import * as z from 'zod'
@@ -26,8 +27,37 @@ type ToolExecutionContext = {
    */
   onOutputDelta?: (delta: ToolOutputDelta) => void
 }
-type ToolExecutionResult = { output: string }
+type ToolExecutionResult = {
+  output: string
+  details?: JsonValue
+}
 type ToolInput = JsonObject
+
+class ToolValidationError extends Error {
+  readonly errorKind: ToolErrorKind = 'validation'
+
+  constructor(message: string) {
+    super(message)
+    this.name = 'ToolValidationError'
+  }
+}
+
+type ToolExecutionFailureOptions = {
+  errorKind?: ToolErrorKind
+  details?: JsonValue
+}
+
+class ToolExecutionFailureError extends Error {
+  readonly errorKind: ToolErrorKind
+  readonly details?: JsonValue
+
+  constructor(message: string, options: ToolExecutionFailureOptions = {}) {
+    super(message)
+    this.name = 'ToolExecutionFailureError'
+    this.errorKind = options.errorKind ?? 'execution'
+    if (options.details !== undefined) this.details = options.details
+  }
+}
 /** Effects derived from schema-validated input, independent of provider tool names. */
 type ToolOperation =
   | { kind: 'read-only' }
@@ -48,6 +78,12 @@ type ToolValidationFailure = { message: string }
 type AgentTool<Input> = {
   name: string
   description: string
+  /** Concise one-line capability summary for prompt assembly. */
+  promptSnippet?: string
+  /** Behavioral guidelines emitted when this tool is active. */
+  promptGuidelines?: readonly string[]
+  /** Optional raw-argument normalizer applied before schema validation. */
+  prepareArguments?: (raw: ToolInput) => ToolInput
   /** Fixed allowance for one output in model history; defaults to 64 KiB. */
   maxHistoryOutputBytes?: number
   /** Single source of truth; declare with z.strictObject so unknown keys reject. */
@@ -100,6 +136,8 @@ function emitToolOutputDelta(context: ToolExecutionContext, delta: ToolOutputDel
 
 type RegisteredAgentTool = {
   definition: ChatProviderTool
+  promptSnippet?: string
+  promptGuidelines?: readonly string[]
   maxHistoryOutputBytes: number
   /**
    * Per-call evaluation against raw model input. Parse failure, a thrown
@@ -116,7 +154,7 @@ type RegisteredAgentTool = {
 }
 
 function registerTool<Input>(tool: AgentTool<Input>): RegisteredAgentTool {
-  return {
+  const registered: RegisteredAgentTool = {
     maxHistoryOutputBytes: tool.maxHistoryOutputBytes ?? MAX_TOOL_RESULT_HISTORY_BYTES,
     definition: {
       name: tool.name,
@@ -124,28 +162,50 @@ function registerTool<Input>(tool: AgentTool<Input>): RegisteredAgentTool {
       inputSchema: toProviderInputSchema(tool.inputSchema)
     },
     isConcurrencySafe(input) {
-      const parsed = tool.inputSchema.safeParse(input)
-      if (!parsed.success) return false
       try {
+        const normalized = tool.prepareArguments ? tool.prepareArguments(input) : input
+        const parsed = tool.inputSchema.safeParse(normalized)
+        if (!parsed.success) return false
         return tool.isConcurrencySafe(parsed.data)
       } catch {
-        // If classification throws (e.g. an unparseable command string),
+        // If preparation or classification throws (e.g. an unparseable command string),
         // treat as not concurrency-safe to be conservative.
         return false
       }
     },
     async prepare(input, context) {
-      const parsed = tool.inputSchema.safeParse(input)
+      let normalized = input
+      if (tool.prepareArguments) {
+        try {
+          normalized = tool.prepareArguments(input)
+        } catch (error) {
+          throw new ToolValidationError(
+            error instanceof Error ? error.message : 'Invalid tool input.'
+          )
+        }
+      }
+      const parsed = tool.inputSchema.safeParse(normalized)
       if (!parsed.success) {
         const issues = parsed.error.issues
           .slice(0, 3)
           .map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`)
           .join('; ')
         // Model-facing: state the failure and the recovery, not just a code.
-        throw new Error(`Invalid tool input. ${issues}. Correct the arguments and retry.`)
+        throw new ToolValidationError(
+          `Invalid tool input. ${issues}. Correct the arguments and retry.`
+        )
       }
-      const failure = await tool.validateInput?.(parsed.data, context)
-      if (failure) throw new Error(failure.message)
+      let failure: ToolValidationFailure | null | undefined
+      try {
+        failure = await tool.validateInput?.(parsed.data, context)
+      } catch (error) {
+        if (context.signal.aborted) throw error
+        if (error instanceof ToolValidationError) throw error
+        throw new ToolValidationError(
+          error instanceof Error ? error.message : 'Tool validation failed.'
+        )
+      }
+      if (failure) throw new ToolValidationError(failure.message)
       let operation: ToolOperation = { kind: 'unknown' }
       try {
         operation = tool.operation(parsed.data)
@@ -155,6 +215,9 @@ function registerTool<Input>(tool: AgentTool<Input>): RegisteredAgentTool {
       return { operation, execute: () => tool.execute(parsed.data, context) }
     }
   }
+  if (tool.promptSnippet !== undefined) registered.promptSnippet = tool.promptSnippet
+  if (tool.promptGuidelines !== undefined) registered.promptGuidelines = tool.promptGuidelines
+  return registered
 }
 
 export {
@@ -163,6 +226,8 @@ export {
   MAX_READ_BYTES,
   MAX_READ_LINES,
   MAX_WRITE_BYTES,
+  ToolExecutionFailureError,
+  ToolValidationError,
   defineAgentTool,
   emitToolOutputDelta,
   registerTool,
@@ -170,6 +235,7 @@ export {
   type AgentToolDefinition,
   type RegisteredAgentTool,
   type ToolExecutionContext,
+  type ToolExecutionFailureOptions,
   type ToolExecutionResult,
   type ToolInput,
   type ToolOperation,

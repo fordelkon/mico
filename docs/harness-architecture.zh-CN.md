@@ -74,6 +74,6 @@ flowchart TB
 - **阶段 1（架构设计文档）**：渐进架构蓝图已初始化。
 - **阶段 2（`@mico/ai-providers` 地基重构）**：已完成 —— 落地 `transformMessages`、四个协议适配器回放/用量/缓存修复与增强、`repairJsonString`、上下文溢出分类扩展、`discoverModels` 取消与传输加固及一等公民 `createFauxChatProvider`（17 个测试文件、231 个用例、98.59% 行覆盖率）。
 - **阶段 3（`@mico/agent-core` 循环与 L1 Harness）**：已完成 —— 落地 `StepLimitError` / `maxSteps`、不可变历史复制、截断工具调用防护、并行工具逐个实时结算发射、结构化 `ToolExecutionTrace`（`details`/`errorKind`/`durationMs`）、类型化 `AgentEvent` 与 `AggregatedUsage`、`prepareNextStep` / `onAfterStep` 钩子及 L1 `createAgentController`（4 个测试文件、60 个用例、97.32% 行覆盖率）。
-- **阶段 4（`@mico/coding-agent` 工具、扩展与会话基底）**：待启动。
+- **阶段 4（`@mico/coding-agent` 工具、扩展与会话基底）**：已完成 —— 落地可插拔工具 `Operations`、`withFileMutationQueue`、`truncate`、`edit-diff`（BOM/CRLF 保留 + 模糊回退 + 窗口化 diff）、进程组 `Bash`、结构化 `details`/`errorKind`/`durationMs`、`ToolProfile` / `createToolSet`、类型化 `ExtensionRunner`、分段式 `buildSystemPrompt`（`minimal` < 600 tokens 与 `standard`）、只追加 `SessionTree`（`InMemorySessionStore` / `JsonlSessionStore`）及安全切点与文件操作追踪模块 `cut-point.ts`。
 - **阶段 5（L2/L3/L5 Mini Harness 与 L4 桌面集成）**：待启动。
 - **阶段 6（文档终稿与全仓验收）**：待启动。

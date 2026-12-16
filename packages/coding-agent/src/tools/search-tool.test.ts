@@ -1,9 +1,10 @@
-import { createWorkspaceTools } from './workspace-tools'
 import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { createGlobTool, createGrepTool } from './search-tool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
+import { createWorkspaceTools } from './workspace-tools'
 
 describe('workspace search tools', () => {
   afterEach(() => removeTemporaryPaths())
@@ -156,5 +157,54 @@ describe('workspace search tools', () => {
     )
     expect(multiline.output).toContain('a.ts:2:start')
     expect(multiline.output).toContain('a.ts:3:end')
+  })
+
+  it('user searches with pluggable search operations when running Glob and Grep, then structured search details are returned', async () => {
+    const cwd = await createTemporaryWorkspace('mico-search-')
+    const signal = new AbortController().signal
+    const context = { cwd, toolCallId: 'search', signal }
+
+    const globResult = await createGlobTool({
+      operations: {
+        async isDirectory() {
+          return true
+        },
+        async runRipgrep() {
+          return ['src/a.ts', 'src/b.ts']
+        }
+      }
+    }).execute({ pattern: '**/*.ts' }, context)
+
+    expect(globResult.output).toBe('Found 2 file(s).\nsrc/a.ts\nsrc/b.ts')
+    expect(globResult.details).toEqual({
+      pattern: '**/*.ts',
+      path: '.',
+      totalMatches: 2,
+      returnedMatches: 2,
+      truncated: false
+    })
+
+    const grepResult = await createGrepTool({
+      operations: {
+        async isDirectory() {
+          return true
+        },
+        async runRipgrep() {
+          return ['src/a.ts:3', 'src/b.ts:2']
+        }
+      }
+    }).execute({ pattern: 'needle', output_mode: 'count', head_limit: 1 }, context)
+
+    expect(grepResult.output).toContain('Total matching lines: 5.')
+    expect(grepResult.details).toEqual({
+      pattern: 'needle',
+      path: '.',
+      mode: 'count',
+      totalMatches: 2,
+      returnedMatches: 1,
+      offset: 0,
+      truncated: true,
+      totalMatchingLines: 5
+    })
   })
 })
