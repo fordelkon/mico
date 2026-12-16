@@ -4,7 +4,7 @@ import type {
   ProviderPerformanceMetrics,
   ProviderTestResult
 } from './contracts'
-import { createChatProvider } from './index'
+import { createChatProvider } from './create-provider'
 
 type ProviderTestDependencies = ChatProviderDependencies & {
   now?: () => number
