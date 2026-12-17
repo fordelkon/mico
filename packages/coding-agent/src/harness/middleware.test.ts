@@ -465,4 +465,384 @@ describe('frontier harness middleware and correctness fixes', () => {
       await removeTemporaryPaths()
     }
   })
+
+  it('user inspects a workspace with grouped and typed TypeScript exports when snapshot builds, then bottom exports and types appear', async () => {
+    const testHarness = await createTestHarness({
+      files: {
+        'src/module.ts': [
+          'export interface Config { enabled: boolean }',
+          "export type Mode = 'fast' | 'safe'",
+          'export const enum Flag { None = 0 }',
+          'export let retries = 3',
+          'function helper() { return 1 }',
+          'function internalBar() { return 2 }',
+          'function mainDefault() { return 3 }',
+          'type HiddenType = string',
+          'export {',
+          '  // grouped bottom exports',
+          '  helper,',
+          '  internalBar as baz,',
+          '  /* alias default keeps original identifier */',
+          '  mainDefault as default,',
+          '  type HiddenType',
+          '}'
+        ].join('\n'),
+        'src/barrel.ts': [
+          "export { alpha, beta as gamma } from './source'",
+          "export type { Delta } from './source'"
+        ].join('\n')
+      },
+      extensions: [createLocalContextSnapshotExtension({ includeGitStatus: false })],
+      responses: [fauxResponse('Reviewed.')]
+    })
+
+    try {
+      await testHarness.prompt('Inspect exports.')
+      const requests = testHarness.provider.getState().requests
+      const snapMessage = requests[0].messages.find(
+        (m) =>
+          m.role === 'user' &&
+          m.parts.some((p) => p.type === 'text' && p.text.includes('Workspace snapshot'))
+      )
+      const snapshotText =
+        snapMessage?.parts
+          .filter((p) => p.type === 'text')
+          .map((p) => p.text)
+          .join('\n') ?? ''
+
+      expect(snapshotText).toContain('src/module.ts (16L):')
+      expect(snapshotText).toContain('let retries')
+      expect(snapshotText).toContain('enum Flag')
+      expect(snapshotText).toContain('interface Config')
+      expect(snapshotText).toContain('type Mode')
+      expect(snapshotText).toContain('helper')
+      expect(snapshotText).toContain('baz')
+      expect(snapshotText).not.toContain('internalBar')
+      expect(snapshotText).toContain('mainDefault')
+      expect(snapshotText).toContain('type HiddenType')
+
+      expect(snapshotText).toContain('src/barrel.ts (2L): alpha, gamma, type Delta')
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user opens a workspace with one verbose file when snapshot budget is tight, then fair water-filling preserves other file outlines', async () => {
+    const testHarness = await createTestHarness({
+      files: {
+        'package.json': JSON.stringify({ name: 'budget-demo', scripts: { test: 'node --test' } }),
+        'src/a.ts': 'export function alpha() {}\n',
+        'src/b.ts': 'export function beta() {}\n',
+        'src/verbose.ts': [
+          'export function verboseHandlerOne(firstArg, secondArg) {}',
+          'export function verboseHandlerTwo(firstArg, secondArg) {}',
+          'export function verboseHandlerThree(firstArg, secondArg) {}',
+          'export function verboseHandlerFour(firstArg, secondArg) {}',
+          'export function verboseHandlerFive(firstArg, secondArg) {}',
+          'export function verboseHandlerSix(firstArg, secondArg) {}',
+          'export function verboseHandlerSeven(firstArg, secondArg) {}',
+          'export function verboseHandlerEight(firstArg, secondArg) {}'
+        ].join('\n'),
+        'src/z.ts': 'export function zeta() {}\n'
+      },
+      extensions: [createLocalContextSnapshotExtension({ maxChars: 460, includeGitStatus: false })],
+      responses: [fauxResponse('Ready.')]
+    })
+
+    try {
+      await testHarness.prompt('Check files.')
+      const requests = testHarness.provider.getState().requests
+      const snapMessage = requests[0].messages.find(
+        (m) =>
+          m.role === 'user' &&
+          m.parts.some((p) => p.type === 'text' && p.text.includes('Workspace snapshot'))
+      )
+      const snapshotText =
+        snapMessage?.parts
+          .filter((p) => p.type === 'text')
+          .map((p) => p.text)
+          .join('\n') ?? ''
+
+      expect(snapshotText.length).toBeLessThanOrEqual(460)
+      expect(snapshotText).not.toContain('[...truncated]')
+      expect(snapshotText).toContain('src/a.ts (2L): fn alpha()')
+      expect(snapshotText).toContain('src/b.ts (2L): fn beta()')
+      expect(snapshotText).toContain('src/z.ts (2L): fn zeta()')
+      expect(snapshotText).toContain('package.json scripts:')
+      expect(snapshotText).toContain('test: node --test')
+      const verboseLine = snapshotText.split('\n').find((line) => line.includes('src/verbose.ts'))
+      expect(verboseLine).toContain('fn verboseHandlerOne(firstArg, secondArg)')
+      expect(verboseLine?.endsWith(', …')).toBe(true)
+      expect(verboseLine).not.toContain('verboseHandlerEight')
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user runs tests with quoted pipe or true filters when VerificationGate checks exit masking, then verification passes cleanly', async () => {
+    const testHarness = await createTestHarness({
+      files: {
+        'src/calc.mjs': 'export const add = (a, b) => a - b\n',
+        'test/calc.test.mjs': [
+          'import test from "node:test"',
+          'import assert from "node:assert/strict"',
+          'import { add } from "../src/calc.mjs"',
+          'test("adds alpha", () => assert.equal(add(1, 2), 3))',
+          'test("adds beta", () => assert.equal(add(2, 3), 5))'
+        ].join('\n')
+      },
+      extensions: [createVerificationGateExtension({ maxUnverifiedNudges: 1 })],
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/calc.mjs', old_string: 'a - b', new_string: 'a + b' },
+            'e1'
+          )
+        ]),
+        // Unquoted pipe after quoted filter must still be flagged as masked
+        fauxResponse([
+          fauxToolCall(
+            'Bash',
+            {
+              command:
+                'node --test --test-name-pattern "adds alpha|adds beta" test/calc.test.mjs | cat'
+            },
+            'b1'
+          )
+        ]),
+        // Double-quoted pipe inside filter must NOT be flagged
+        fauxResponse([
+          fauxToolCall(
+            'Bash',
+            {
+              command: 'node --test --test-name-pattern "adds alpha|adds beta" test/calc.test.mjs'
+            },
+            'b2'
+          )
+        ]),
+        // Edit again and verify with single-quoted `|| true` inside pattern
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/calc.mjs', old_string: 'a + b', new_string: '(a + b)' },
+            'e2'
+          )
+        ]),
+        fauxResponse([
+          fauxToolCall(
+            'Bash',
+            { command: "node --test --test-name-pattern 'adds alpha || true' test/calc.test.mjs" },
+            'b3'
+          )
+        ]),
+        fauxResponse('Verified with quoted filters.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Fix add and run filtered tests.')
+      expect(result.text).toBe('Verified with quoted filters.')
+      const traces = testHarness.getToolTraces()
+      expect(traces[1].output).toContain('piped or masked command')
+      expect(traces[2].output).not.toContain('piped or masked command')
+      expect(traces[4].output).not.toContain('piped or masked command')
+      expect(testHarness.eventsOfType('continuation_injected')).toHaveLength(0)
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user toggles modified files back to a prior failing state when error outputs differ, then VerificationGate emits one oscillation notice', async () => {
+    const testHarness = await createTestHarness({
+      files: {
+        'src/a.mjs': 'export const a = 0\n',
+        'src/b.mjs': 'export const b = 0\n',
+        'test/pair.test.mjs': [
+          'import test from "node:test"',
+          'import assert from "node:assert/strict"',
+          'import { a } from "../src/a.mjs"',
+          'import { b } from "../src/b.mjs"',
+          'test("sum equals ten", () => {',
+          '  assert.equal(a + b, 10, `run=${process.env.RUN_ID} sum=${a + b}`)',
+          '})'
+        ].join('\n')
+      },
+      extensions: [createVerificationGateExtension({ stallRepeatThreshold: 2 })],
+      responses: [
+        // State A: a=1, b=2
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/a.mjs', old_string: 'a = 0', new_string: 'a = 1' },
+            'e1'
+          ),
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/b.mjs', old_string: 'b = 0', new_string: 'b = 2' },
+            'e2'
+          )
+        ]),
+        fauxResponse([
+          fauxToolCall('Bash', { command: 'RUN_ID=first node --test test/pair.test.mjs' }, 'b1')
+        ]),
+        // State B: a=1, b=3
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/b.mjs', old_string: 'b = 2', new_string: 'b = 3' },
+            'e3'
+          )
+        ]),
+        fauxResponse([
+          fauxToolCall('Bash', { command: 'RUN_ID=second node --test test/pair.test.mjs' }, 'b2')
+        ]),
+        // Back to State A: a=1, b=2 (different error message due to RUN_ID=third)
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/b.mjs', old_string: 'b = 3', new_string: 'b = 2' },
+            'e4'
+          )
+        ]),
+        fauxResponse([
+          fauxToolCall('Bash', { command: 'RUN_ID=third node --test test/pair.test.mjs' }, 'b3')
+        ]),
+        // Back to State B again: notice must not repeat before a passing run
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/b.mjs', old_string: 'b = 2', new_string: 'b = 3' },
+            'e5'
+          )
+        ]),
+        fauxResponse([
+          fauxToolCall('Bash', { command: 'RUN_ID=fourth node --test test/pair.test.mjs' }, 'b4')
+        ]),
+        // Fix to State C: a=1, b=9 -> passes
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/b.mjs', old_string: 'b = 3', new_string: 'b = 9' },
+            'e6'
+          )
+        ]),
+        fauxResponse([
+          fauxToolCall('Bash', { command: 'RUN_ID=fifth node --test test/pair.test.mjs' }, 'b5')
+        ]),
+        fauxResponse('Resolved oscillation and passed tests.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Make a + b equal 10.')
+      expect(result.text).toBe('Resolved oscillation and passed tests.')
+      const bashTraces = testHarness.getToolTraces().filter((trace) => trace.toolName === 'Bash')
+      expect(bashTraces).toHaveLength(5)
+      expect(bashTraces[0].output).not.toContain('[Oscillation detected:')
+      expect(bashTraces[1].output).not.toContain('[Oscillation detected:')
+      expect(bashTraces[2].output).toContain(
+        '[Oscillation detected: modified files returned to a previously failing state across edits.'
+      )
+      expect(bashTraces[2].output).not.toContain('[Stall detected:')
+      expect(bashTraces[3].output).not.toContain('[Oscillation detected:')
+      expect(bashTraces[4].isError).toBe(false)
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user repeats read-only calls without editing when threshold is reached, then VerificationGate emits one notice and resets on Edit', async () => {
+    const testHarness = await createTestHarness({
+      files: { 'src/a.ts': 'export const value = 1\n' },
+      extensions: [
+        createVerificationGateExtension({ readDriftThreshold: 4, maxUnverifiedNudges: 0 })
+      ],
+      responses: [
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/a.ts' }, 'r1')]),
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/a.ts' }, 'r2')]),
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/a.ts' }, 'r3')]),
+        // 4th consecutive read: novelty 1/4 < 0.5 -> triggers one-shot exploration notice
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/a.ts' }, 'r4')]),
+        // 5th consecutive read: must NOT re-emit inside same read streak
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/a.ts' }, 'r5')]),
+        // Successful Edit resets read streak and warning latch
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/a.ts', old_string: 'value = 1', new_string: 'value = 2' },
+            'e1'
+          )
+        ]),
+        // 3 reads after Edit remain below threshold=4 -> no notice
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/a.ts' }, 'r6')]),
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/a.ts' }, 'r7')]),
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/a.ts' }, 'r8')]),
+        fauxResponse('Done after edit.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Inspect and update src/a.ts.')
+      expect(result.text).toBe('Done after edit.')
+      const traces = testHarness.getToolTraces()
+      expect(traces[0].output).not.toContain('[Exploration notice:')
+      expect(traces[1].output).not.toContain('[Exploration notice:')
+      expect(traces[2].output).not.toContain('[Exploration notice:')
+      expect(traces[3].output).toContain(
+        '[Exploration notice: 4 consecutive read-only calls without edits or verification.'
+      )
+      expect(traces[4].output).not.toContain('[Exploration notice:')
+      expect(traces[5].isError).toBe(false)
+      expect(traces[6].output).not.toContain('[Exploration notice:')
+      expect(traces[7].output).not.toContain('[Exploration notice:')
+      expect(traces[8].output).not.toContain('[Exploration notice:')
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user reads many distinct files consecutively when reaching streak ceiling, then VerificationGate emits one exploration notice', async () => {
+    const testHarness = await createTestHarness({
+      files: {
+        'src/f1.ts': 'export const f1 = 1\n',
+        'src/f2.ts': 'export const f2 = 2\n',
+        'src/f3.ts': 'export const f3 = 3\n',
+        'src/f4.ts': 'export const f4 = 4\n',
+        'src/f5.ts': 'export const f5 = 5\n',
+        'src/f6.ts': 'export const f6 = 6\n',
+        'src/f7.ts': 'export const f7 = 7\n'
+      },
+      extensions: [createVerificationGateExtension({ readDriftThreshold: 3 })],
+      responses: [
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/f1.ts' }, 'r1')]),
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/f2.ts' }, 'r2')]),
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/f3.ts' }, 'r3')]),
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/f4.ts' }, 'r4')]),
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/f5.ts' }, 'r5')]),
+        // 6th all-novel read hits readDriftThreshold + 3 -> triggers one-shot notice
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/f6.ts' }, 'r6')]),
+        // 7th read must not re-emit
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/f7.ts' }, 'r7')]),
+        fauxResponse('Finished exploration.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Survey all source files.')
+      expect(result.text).toBe('Finished exploration.')
+      const traces = testHarness.getToolTraces()
+      expect(traces[0].output).not.toContain('[Exploration notice:')
+      expect(traces[1].output).not.toContain('[Exploration notice:')
+      expect(traces[2].output).not.toContain('[Exploration notice:')
+      expect(traces[3].output).not.toContain('[Exploration notice:')
+      expect(traces[4].output).not.toContain('[Exploration notice:')
+      expect(traces[5].output).toContain(
+        '[Exploration notice: 6 consecutive read-only calls without edits or verification.'
+      )
+      expect(traces[6].output).not.toContain('[Exploration notice:')
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
 })

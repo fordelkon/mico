@@ -6,6 +6,7 @@ import type { TelemetryContext, TelemetrySpanEnd, TelemetrySpanStart } from '@mi
 import {
   isProviderFinish,
   type ChatProvider,
+  type JsonObject,
   type ProviderUsage,
   type ThinkingSelection
 } from '@mico/ai-providers'
@@ -15,6 +16,21 @@ import { defineExtension, type Extension } from '../extensions/types'
 const DEFAULT_SESSION_KEY = '__default__'
 const MAX_SNAPSHOT_SESSIONS = 64
 const MAX_OUTLINE_FILE_BYTES = 64 * 1024
+const MAX_OUTLINE_SYMBOLS_PER_FILE = 8
+const OUTLINE_TRUNCATION_SUFFIX = ', …'
+const MAX_OSCILLATION_FILES = 32
+const MAX_OSCILLATION_FILE_BYTES = 256 * 1024
+
+const READ_ONLY_TOOLS = new Set([
+  'Read',
+  'Glob',
+  'Grep',
+  'ReadToolResult',
+  'RunToolProgram',
+  'SearchSkills',
+  'SearchMcpTools',
+  'SearchMemory'
+])
 
 const IGNORED_SNAPSHOT_DIRS = new Set([
   '.git',
@@ -58,6 +74,15 @@ const BashCommandInputSchema = z.object({
   command: z.string().min(1)
 })
 
+const ReadTargetInputSchema = z.object({
+  file_path: z.string().optional(),
+  offset: z.number().optional(),
+  limit: z.number().optional(),
+  pattern: z.string().optional(),
+  path: z.string().optional(),
+  glob: z.string().optional()
+})
+
 const SpecCriticResponseSchema = z.object({
   verdict: z.enum(['PASS', 'GAP']),
   gaps: z
@@ -91,6 +116,8 @@ interface VerificationGateOptions {
   readonly budgetMs?: number
   readonly budgetWarnFraction?: number
   readonly stallRepeatThreshold?: number
+  readonly detectOscillation?: boolean
+  readonly readDriftThreshold?: number
 }
 
 interface SpecCriticOptions {
@@ -137,7 +164,7 @@ function formatDisplayPath(cwd: string | null | undefined, filePath: string): st
  * or explicit success swallowing (`|| true`, `; true`).
  */
 function hasMaskedExitCode(command: string): boolean {
-  const stripped = command.replaceAll("'[^']*'", '').replaceAll('"[^"]*"', '')
+  const stripped = command.replace(/'[^']*'/g, '').replace(/"(?:\\.|[^"\\])*"/g, '')
   if (/(?:\|\||;)\s*true\b/.test(stripped)) return true
   const hasPipe = /(?:^|[^|])\|(?:[^|]|$)/.test(stripped)
   if (hasPipe && !/\bpipefail\b/.test(stripped)) return true
@@ -146,10 +173,18 @@ function hasMaskedExitCode(command: string): boolean {
 
 function extractExportOutline(content: string, ext: string): string[] {
   const symbols: string[] = []
-  const seen = new Set<string>()
-  const add = (label: string) => {
-    if (symbols.length >= 6 || seen.has(label)) return
-    seen.add(label)
+  const seenLabels = new Set<string>()
+  const seenNames = new Set<string>()
+  const add = (label: string, symbolName = label) => {
+    if (
+      symbols.length >= MAX_OUTLINE_SYMBOLS_PER_FILE ||
+      seenLabels.has(label) ||
+      seenNames.has(symbolName)
+    ) {
+      return
+    }
+    seenLabels.add(label)
+    seenNames.add(symbolName)
     symbols.push(label)
   }
 
@@ -179,31 +214,74 @@ function extractExportOutline(content: string, ext: string): string[] {
   }
 
   for (const match of content.matchAll(
-    /^export\s+(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(([^)\n]{0,40})\)/gm
+    /^export\s+(?:default\s+)?(?:async\s+)?function\*?\s+([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*<[^>\n]{0,40}>)?\s*\((?:([^)\n]{0,40})\))?/gm
   )) {
-    add(`fn ${match[1]}(${match[2].trim()})`)
+    const params = match[2] !== undefined ? match[2].trim() : '…'
+    add(`fn ${match[1]}(${params})`, match[1])
   }
   for (const match of content.matchAll(
-    /^export\s+(?:default\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm
+    /^export\s+(?:default\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm
   )) {
-    add(`class ${match[1]}`)
+    add(`class ${match[1]}`, match[1])
   }
-  for (const match of content.matchAll(/^export\s+const\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=/gm)) {
-    add(`const ${match[1]}`)
+  for (const match of content.matchAll(
+    /^export\s+(const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?::[^=\n]+)?=/gm
+  )) {
+    add(`${match[1]} ${match[2]}`, match[2])
+  }
+  for (const match of content.matchAll(
+    /^export\s+(?:const\s+)?enum\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm
+  )) {
+    add(`enum ${match[1]}`, match[1])
+  }
+  for (const match of content.matchAll(/^export\s+interface\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm)) {
+    add(`interface ${match[1]}`, match[1])
+  }
+  for (const match of content.matchAll(
+    /^export\s+type\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:[=<])/gm
+  )) {
+    add(`type ${match[1]}`, match[1])
+  }
+  for (const match of content.matchAll(/^[ \t]*export\s+(type\s+)?\{([\s\S]*?)\}/gm)) {
+    const isBlockType = Boolean(match[1])
+    const cleaned = match[2].replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
+    for (const rawEntry of cleaned.split(',')) {
+      let spec = rawEntry.trim()
+      if (!spec) continue
+      const isTypeSpec = isBlockType || /^type\s+/.test(spec)
+      spec = spec.replace(/^type\s+/, '').trim()
+      if (!spec) continue
+      const asMatch = /^([A-Za-z_$][A-Za-z0-9_$]*)\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)$/.exec(spec)
+      let name: string | null = null
+      if (asMatch) {
+        const orig = asMatch[1]
+        const alias = asMatch[2]
+        name = alias === 'default' ? orig : alias
+      } else if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(spec)) {
+        name = spec
+      }
+      if (!name) continue
+      add(isTypeSpec ? `type ${name}` : name, name)
+    }
   }
   return symbols
+}
+
+type WorkspaceTreeEntry = {
+  baseLabel: string
+  symbols: readonly string[]
 }
 
 async function describeWorkspaceFile(
   fullPath: string,
   relPath: string,
   includeSymbolOutlines: boolean
-): Promise<string> {
+): Promise<WorkspaceTreeEntry> {
   let info
   try {
     info = await stat(fullPath)
   } catch {
-    return relPath
+    return { baseLabel: relPath, symbols: [] }
   }
   const ext = extname(relPath).toLowerCase()
   if (includeSymbolOutlines && OUTLINE_EXTENSIONS.has(ext) && info.size <= MAX_OUTLINE_FILE_BYTES) {
@@ -211,28 +289,25 @@ async function describeWorkspaceFile(
       const content = await readFile(fullPath, 'utf8')
       const lineCount = content.length === 0 ? 0 : content.split('\n').length
       const symbols = extractExportOutline(content, ext)
-      if (symbols.length > 0) {
-        return `${relPath} (${lineCount}L): ${symbols.join(', ')}`
-      }
-      return `${relPath} (${lineCount}L)`
+      return { baseLabel: `${relPath} (${lineCount}L)`, symbols }
     } catch {
-      return `${relPath} (${info.size}B)`
+      return { baseLabel: `${relPath} (${info.size}B)`, symbols: [] }
     }
   }
-  return `${relPath} (${info.size}B)`
+  return { baseLabel: `${relPath} (${info.size}B)`, symbols: [] }
 }
 
 /** Breadth-first workspace scan so large docs/assets folders never starve `src/` or `test/`. */
-async function collectTreeLinesBfs(
+async function collectTreeEntriesBfs(
   rootDir: string,
   maxDepth: number,
   maxEntries: number,
   includeSymbolOutlines: boolean
-): Promise<string[]> {
-  const lines: string[] = []
+): Promise<WorkspaceTreeEntry[]> {
+  const treeEntries: WorkspaceTreeEntry[] = []
   const queue: Array<{ dir: string; depth: number }> = [{ dir: rootDir, depth: 1 }]
 
-  while (queue.length > 0 && lines.length < maxEntries) {
+  while (queue.length > 0 && treeEntries.length < maxEntries) {
     const current = queue.shift()
     if (!current || current.depth > maxDepth) continue
     let entries
@@ -244,21 +319,76 @@ async function collectTreeLinesBfs(
     entries.sort((left, right) => left.name.localeCompare(right.name))
 
     for (const entry of entries) {
-      if (lines.length >= maxEntries) break
+      if (treeEntries.length >= maxEntries) break
       if (IGNORED_SNAPSHOT_DIRS.has(entry.name)) continue
       const fullPath = join(current.dir, entry.name)
       const relPath = relative(rootDir, fullPath).replaceAll('\\', '/')
       if (entry.isDirectory()) {
-        lines.push(`${relPath}/`)
+        treeEntries.push({ baseLabel: `${relPath}/`, symbols: [] })
         if (current.depth < maxDepth) {
           queue.push({ dir: fullPath, depth: current.depth + 1 })
         }
       } else if (entry.isFile()) {
-        lines.push(await describeWorkspaceFile(fullPath, relPath, includeSymbolOutlines))
+        treeEntries.push(await describeWorkspaceFile(fullPath, relPath, includeSymbolOutlines))
       }
     }
   }
-  return lines
+  return treeEntries
+}
+
+function formatOutlineSuffix(symbols: readonly string[], maxSuffixChars: number): string {
+  if (symbols.length === 0 || maxSuffixChars <= 0) return ''
+  const fullSuffix = `: ${symbols.join(', ')}`
+  if (fullSuffix.length <= maxSuffixChars) return fullSuffix
+
+  const included: string[] = []
+  let currentLength = 0
+  for (let i = 0; i < symbols.length - 1; i += 1) {
+    const separator = included.length === 0 ? ': ' : ', '
+    const nextLength = currentLength + separator.length + symbols[i].length
+    if (nextLength + OUTLINE_TRUNCATION_SUFFIX.length > maxSuffixChars) break
+    included.push(symbols[i])
+    currentLength = nextLength
+  }
+  if (included.length === 0) return ''
+  return `: ${included.join(', ')}${OUTLINE_TRUNCATION_SUFFIX}`
+}
+
+/**
+ * Water-filling fair character allocation across file symbol outlines: short outlines keep
+ * their full symbol list and donate surplus to remaining files, while verbose files truncate
+ * cleanly at whole-symbol boundaries so no single file starves others out of the snapshot.
+ */
+function allocateOutlineSuffixes(
+  entries: readonly WorkspaceTreeEntry[],
+  outlineBudget: number
+): string[] {
+  const suffixes = entries.map(() => '')
+  if (outlineBudget <= 0) return suffixes
+
+  const candidates = entries
+    .map((entry, index) => {
+      if (entry.symbols.length === 0) return null
+      const fullSuffix = `: ${entry.symbols.join(', ')}`
+      return { index, symbols: entry.symbols, fullSuffix, fullLength: fullSuffix.length }
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null)
+    .sort((left, right) => left.fullLength - right.fullLength || left.index - right.index)
+
+  let remainingBudget = outlineBudget
+  let remainingCount = candidates.length
+  for (const candidate of candidates) {
+    const fairShare = Math.floor(remainingBudget / remainingCount)
+    const chosen =
+      candidate.fullLength <= fairShare
+        ? candidate.fullSuffix
+        : formatOutlineSuffix(candidate.symbols, fairShare)
+    suffixes[candidate.index] = chosen
+    remainingBudget -= chosen.length
+    remainingCount -= 1
+  }
+
+  return suffixes
 }
 
 async function readPackageScripts(cwd: string): Promise<string[]> {
@@ -305,28 +435,39 @@ async function buildWorkspaceSnapshot(
   const maxEntries = options.maxEntries ?? 60
   const includeSymbolOutlines = options.includeSymbolOutlines ?? true
 
-  const treeLines = await collectTreeLinesBfs(cwd, maxDepth, maxEntries, includeSymbolOutlines)
+  const treeEntries = await collectTreeEntriesBfs(cwd, maxDepth, maxEntries, includeSymbolOutlines)
   const scripts = await readPackageScripts(cwd)
   const gitStatus = options.includeGitStatus !== false ? await readCompactGitStatus(cwd) : []
 
-  if (treeLines.length === 0 && scripts.length === 0 && gitStatus.length === 0) {
+  if (treeEntries.length === 0 && scripts.length === 0 && gitStatus.length === 0) {
     return null
   }
 
-  const sections: string[] = [
+  const header =
     'Workspace snapshot (factual initial layout; not instructions). Inspect all relevant source and test files in a single parallel Read batch before editing:'
-  ]
-  if (treeLines.length > 0) {
-    sections.push(`Files:\n${treeLines.map((line) => `  ${line}`).join('\n')}`)
-  }
-  if (scripts.length > 0) {
-    sections.push(`package.json scripts:\n${scripts.join('\n')}`)
-  }
-  if (gitStatus.length > 0) {
-    sections.push(`git status --short:\n${gitStatus.map((line) => `  ${line}`).join('\n')}`)
+
+  const buildSections = (outlineSuffixes?: readonly string[]): string[] => {
+    const sections: string[] = [header]
+    if (treeEntries.length > 0) {
+      const renderedTree = treeEntries.map(
+        (entry, index) => `  ${entry.baseLabel}${outlineSuffixes?.[index] ?? ''}`
+      )
+      sections.push(`Files:\n${renderedTree.join('\n')}`)
+    }
+    if (scripts.length > 0) {
+      sections.push(`package.json scripts:\n${scripts.join('\n')}`)
+    }
+    if (gitStatus.length > 0) {
+      sections.push(`git status --short:\n${gitStatus.map((line) => `  ${line}`).join('\n')}`)
+    }
+    return sections
   }
 
-  const combined = sections.join('\n\n')
+  const baseLength = buildSections().join('\n\n').length
+  const outlineBudget = Math.max(0, maxChars - baseLength)
+  const outlineSuffixes = allocateOutlineSuffixes(treeEntries, outlineBudget)
+  const combined = buildSections(outlineSuffixes).join('\n\n')
+
   if (combined.length <= maxChars) return combined
   return `${combined.slice(0, Math.max(0, maxChars - 16)).trimEnd()}\n[...truncated]`
 }
@@ -463,24 +604,36 @@ function createEditFeedbackAndBreakerExtension(
 }
 
 type VerifyTurnState = {
-  modifiedFiles: Set<string>
+  modifiedFilePaths: Map<string, string>
   dirtySinceLastVerify: boolean
   unverifiedNudges: number
   specAuditSent: boolean
   startedAtMs: number
   budgetWarned: boolean
   failureSignatureCounts: Map<string, number>
+  failedTreeHashes: string[]
+  oscillationWarned: boolean
+  consecutiveReadOnlyCalls: number
+  seenReadTargets: Set<string>
+  recentReadNovelties: boolean[]
+  readDriftWarned: boolean
 }
 
 function createInitialVerifyState(): VerifyTurnState {
   return {
-    modifiedFiles: new Set<string>(),
+    modifiedFilePaths: new Map<string, string>(),
     dirtySinceLastVerify: false,
     unverifiedNudges: 0,
     specAuditSent: false,
     startedAtMs: performance.now(),
     budgetWarned: false,
-    failureSignatureCounts: new Map<string, number>()
+    failureSignatureCounts: new Map<string, number>(),
+    failedTreeHashes: [],
+    oscillationWarned: false,
+    consecutiveReadOnlyCalls: 0,
+    seenReadTargets: new Set<string>(),
+    recentReadNovelties: [],
+    readDriftWarned: false
   }
 }
 
@@ -494,10 +647,59 @@ function hashVerificationFailure(output: string): string {
   return createHash('sha256').update(normalized).digest('hex').slice(0, 12)
 }
 
+async function hashModifiedFilesState(
+  modifiedFilePaths: ReadonlyMap<string, string>
+): Promise<string | null> {
+  if (modifiedFilePaths.size === 0 || modifiedFilePaths.size > MAX_OSCILLATION_FILES) {
+    return null
+  }
+  const entries = [...modifiedFilePaths.entries()].sort((left, right) =>
+    left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0
+  )
+  const hash = createHash('sha256')
+  for (const [displayPath, fullPath] of entries) {
+    try {
+      const info = await stat(fullPath)
+      if (info.size > MAX_OSCILLATION_FILE_BYTES) return null
+      const content = await readFile(fullPath, 'utf8')
+      hash.update(String(Buffer.byteLength(displayPath)))
+      hash.update('\0')
+      hash.update(displayPath)
+      hash.update('\0')
+      hash.update(String(Buffer.byteLength(content)))
+      hash.update('\0')
+      hash.update(content)
+      hash.update('\0')
+    } catch {
+      return null
+    }
+  }
+  return hash.digest('hex')
+}
+
+function buildReadTargetSignature(toolName: string, input: JsonObject, cwd: string): string {
+  const parsed = ReadTargetInputSchema.safeParse(input)
+  if (parsed.success) {
+    if (toolName === 'Read' && parsed.data.file_path) {
+      const pathKey = canonicalizeTrackedPath(cwd, parsed.data.file_path)
+      return `Read:${pathKey}:${parsed.data.offset ?? 1}:${parsed.data.limit ?? ''}`
+    }
+    if ((toolName === 'Glob' || toolName === 'Grep') && parsed.data.pattern) {
+      const pathKey = parsed.data.path ? canonicalizeTrackedPath(cwd, parsed.data.path) : ''
+      return `${toolName}:${parsed.data.pattern}:${pathKey}:${parsed.data.glob ?? ''}`
+    }
+  }
+  const sortedEntries = Object.entries(input).sort((left, right) =>
+    left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0
+  )
+  return `${toolName}:${JSON.stringify(sortedEntries)}`
+}
+
 /**
  * Enforces SemaPLC's edit-voids-verdicts invariant per session, rejects exit-code-masking
- * piped commands, detects identical verification failure stalls across edits, and emits a
- * single tail-appended time-budget wrap-up notice when `budgetMs` nears exhaustion.
+ * piped commands, detects identical verification failure stalls, cross-file working-tree
+ * oscillation cycles, and low-novelty read-only exploration drift, and emits a single
+ * tail-appended time-budget wrap-up notice when `budgetMs` nears exhaustion.
  */
 function createVerificationGateExtension(options: VerificationGateOptions = {}): Extension {
   const maxUnverifiedNudges = options.maxUnverifiedNudges ?? 2
@@ -507,6 +709,8 @@ function createVerificationGateExtension(options: VerificationGateOptions = {}):
   const budgetMs = options.budgetMs
   const budgetWarnFraction = options.budgetWarnFraction ?? 0.72
   const stallRepeatThreshold = options.stallRepeatThreshold ?? 2
+  const detectOscillation = options.detectOscillation ?? true
+  const readDriftThreshold = options.readDriftThreshold ?? 7
 
   const stateBySession = new Map<string, VerifyTurnState>()
 
@@ -531,17 +735,27 @@ function createVerificationGateExtension(options: VerificationGateOptions = {}):
         stateBySession.delete(resolveSessionKey(event.sessionId))
       })
 
-      api.onToolResult((event) => {
+      api.onToolResult(async (event) => {
         const state = getState(event.sessionId)
         const notices: string[] = []
 
         if (!event.isError && (event.toolName === 'Edit' || event.toolName === 'Write')) {
           const parsed = FilePathInputSchema.safeParse(event.input)
           if (parsed.success) {
-            state.modifiedFiles.add(formatDisplayPath(event.cwd, parsed.data.file_path))
+            const displayPath = formatDisplayPath(event.cwd, parsed.data.file_path)
+            const fullPath = resolve(event.cwd, parsed.data.file_path)
+            state.modifiedFilePaths.set(displayPath, fullPath)
           }
           state.dirtySinceLastVerify = true
+          state.consecutiveReadOnlyCalls = 0
+          state.recentReadNovelties = []
+          state.readDriftWarned = false
         } else if (event.toolName === 'Bash') {
+          if (!event.isError) {
+            state.consecutiveReadOnlyCalls = 0
+            state.recentReadNovelties = []
+            state.readDriftWarned = false
+          }
           const parsed = BashCommandInputSchema.safeParse(event.input)
           if (parsed.success && VERIFY_SUITE_CMD_PATTERN.test(parsed.data.command)) {
             if (!event.isError) {
@@ -552,6 +766,8 @@ function createVerificationGateExtension(options: VerificationGateOptions = {}):
               } else {
                 state.dirtySinceLastVerify = false
                 state.failureSignatureCounts.clear()
+                state.failedTreeHashes = []
+                state.oscillationWarned = false
               }
             } else {
               const sig = hashVerificationFailure(event.output)
@@ -562,6 +778,45 @@ function createVerificationGateExtension(options: VerificationGateOptions = {}):
                   `[Stall detected: verification failed with the exact same error ${count} times across edits. Re-read the failing assertion and trace the root cause across all involved files before editing again.]`
                 )
               }
+              if (detectOscillation && state.modifiedFilePaths.size > 0) {
+                const treeHash = await hashModifiedFilesState(state.modifiedFilePaths)
+                if (treeHash !== null) {
+                  const lastHash = state.failedTreeHashes.at(-1)
+                  if (treeHash !== lastHash) {
+                    const seenBefore = state.failedTreeHashes.includes(treeHash)
+                    state.failedTreeHashes.push(treeHash)
+                    if (seenBefore && !state.oscillationWarned) {
+                      state.oscillationWarned = true
+                      notices.push(
+                        '[Oscillation detected: modified files returned to a previously failing state across edits. Re-examine interactions across all modified files before making another toggle edit.]'
+                      )
+                    }
+                  }
+                }
+              }
+            }
+          }
+        } else if (READ_ONLY_TOOLS.has(event.toolName)) {
+          const sig = buildReadTargetSignature(event.toolName, event.input, event.cwd)
+          const isNovel = !state.seenReadTargets.has(sig)
+          state.seenReadTargets.add(sig)
+          state.consecutiveReadOnlyCalls += 1
+          state.recentReadNovelties.push(isNovel)
+          if (readDriftThreshold > 0 && state.recentReadNovelties.length > readDriftThreshold) {
+            state.recentReadNovelties.shift()
+          }
+          if (
+            readDriftThreshold > 0 &&
+            !state.readDriftWarned &&
+            state.consecutiveReadOnlyCalls >= readDriftThreshold
+          ) {
+            const novelCount = state.recentReadNovelties.filter(Boolean).length
+            const noveltyRatio = novelCount / state.recentReadNovelties.length
+            if (noveltyRatio < 0.5 || state.consecutiveReadOnlyCalls >= readDriftThreshold + 3) {
+              state.readDriftWarned = true
+              notices.push(
+                `[Exploration notice: ${state.consecutiveReadOnlyCalls} consecutive read-only calls without edits or verification. Synthesize findings now and either apply targeted edits or report your conclusion.]`
+              )
             }
           }
         }
@@ -587,9 +842,9 @@ function createVerificationGateExtension(options: VerificationGateOptions = {}):
         // Only intercept when the agent is attempting to finish (no tool calls in this step).
         if (event.step.toolResults.length > 0) return
         const state = getState(event.sessionId)
-        if (state.modifiedFiles.size === 0) return
+        if (state.modifiedFilePaths.size === 0) return
 
-        const fileList = [...state.modifiedFiles].sort().join(', ')
+        const fileList = [...state.modifiedFilePaths.keys()].sort().join(', ')
         if (state.dirtySinceLastVerify && state.unverifiedNudges < maxUnverifiedNudges) {
           state.unverifiedNudges += 1
           return {
