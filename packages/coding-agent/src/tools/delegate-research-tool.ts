@@ -6,11 +6,13 @@ import {
   type AggregatedUsage
 } from '@mico/agent-core'
 import type {
+  CacheRetention,
   ChatProvider,
   ChatProviderMessage,
   JsonObject,
   ProviderStreamPart
 } from '@mico/ai-providers'
+import { TurnObservations } from '../context/observations'
 import { prepareTurnInput } from '../context/provider-input'
 import {
   formatResearchProgress,
@@ -26,6 +28,11 @@ const MAX_TOOL_CALLS = 8
 const MAX_INPUT_TOKENS = 32_000
 const MAX_REPORT_CHARS = 8_192
 const TASK_TIMEOUT_MS = 120_000
+
+type DelegateResearchToolOptions = {
+  /** Prompt cache retention inherited from the parent turn; defaults to `'short'`. */
+  cacheRetention?: CacheRetention
+}
 
 class ResearchWorkerError extends Error {}
 
@@ -56,7 +63,8 @@ async function investigate(
   reads: ToolRegistry,
   task: string,
   signal: AbortSignal,
-  workerSessionId: string,
+  sharedPrefixKey: string,
+  cacheRetention: CacheRetention,
   projectInstructions?: string
 ): Promise<{ report: string; usage: AggregatedUsage }> {
   const messages: ChatProviderMessage[] = [
@@ -74,6 +82,7 @@ async function investigate(
     messages.push({ role: 'user', parts: [{ type: 'text', text: projectInstructions }] })
   messages.push({ role: 'user', parts: [{ type: 'text', text: task }] })
   const toolContext = {
+    observations: new TurnObservations(),
     definitions: reads.definitions,
     historyBudgets: new Map(reads.definitions.map(({ name }) => [name, 4_096]))
   }
@@ -89,6 +98,16 @@ async function investigate(
       thinkingEffort: 'none',
       maxSteps: MAX_MODEL_STEPS,
       maxAttempts: 1,
+      prepareNextStep({ step, history, toolsAllowed }) {
+        const nextCanRead = toolsAllowed && step < MAX_MODEL_STEPS && callsLeft > 0
+        if (nextCanRead && callsLeft > 2 && step < MAX_MODEL_STEPS - 1) return
+        const rounds = MAX_MODEL_STEPS - step
+        const text = nextCanRead
+          ? `You have ${callsLeft} read call${callsLeft === 1 ? '' : 's'} left in at most ${rounds} round${rounds === 1 ? '' : 's'}. Report now if the evidence is sufficient.`
+          : 'Finish your report using the evidence collected so far.'
+        // Append reminders into worker history so subsequent steps preserve an exact KV prefix.
+        return [...history, { role: 'user', parts: [{ type: 'text', text }] }]
+      },
       prepareStep(history, toolsAllowed, { step }) {
         canRead = toolsAllowed && step < MAX_MODEL_STEPS && callsLeft > 0
         // Keep tool definitions serialized identically across all 5 steps so the
@@ -100,21 +119,14 @@ async function investigate(
           toolsAllowed: true,
           thinkingEffort: 'none',
           signal,
-          prepareMessages: (projected) => {
-            if (canRead && callsLeft > 2 && step < MAX_MODEL_STEPS - 1) return [...projected]
-            const rounds = MAX_MODEL_STEPS - step
-            const text = canRead
-              ? `You have ${callsLeft} read call${callsLeft === 1 ? '' : 's'} left in at most ${rounds} round${rounds === 1 ? '' : 's'}. Report now if the evidence is sufficient.`
-              : 'Finish your report using the evidence collected so far.'
-            return [...projected, { role: 'user', parts: [{ type: 'text', text }] }]
-          }
+          prepareMessages: (projected) => [...projected]
         })
         if (measurement.estimatedInputTokens > MAX_INPUT_TOKENS)
           throw new ResearchWorkerError(
             'The research input budget was reached. Narrow the assignment.'
           )
-        request.cacheRetention = 'short'
-        request.sessionId = workerSessionId
+        request.cacheRetention = cacheRetention
+        request.sessionId = sharedPrefixKey
         request.collectPerformanceMetrics = true
         if (!canRead && request.tools?.length) {
           request.toolChoice = 'none'
@@ -167,9 +179,11 @@ async function investigate(
 function createDelegateResearchTool(
   provider: ChatProvider,
   readRegistry: (parentToolCallId: string) => ToolRegistry,
-  projectInstructions?: string
+  projectInstructions?: string,
+  options?: DelegateResearchToolOptions
 ) {
   let tasksLeft = MAX_TASKS_PER_TURN
+  const cacheRetention: CacheRetention = options?.cacheRetention ?? 'short'
   return defineAgentTool({
     name: 'DelegateResearch',
     description:
@@ -185,6 +199,7 @@ function createDelegateResearchTool(
         )
       tasksLeft -= tasks.length
       const reads = readRegistry(context.toolCallId)
+      const sharedPrefixKey = `research-${context.toolCallId}`
       const aggregatedWorkerUsage = { current: emptyAggregatedUsage() }
       const results = await Promise.all(
         tasks.map(async (task, index): Promise<ResearchResult> => {
@@ -200,13 +215,13 @@ function createDelegateResearchTool(
           }
           progress('started')
           try {
-            const workerSessionId = `research-${context.toolCallId}-${index}`
             const { report, usage } = await investigate(
               provider,
               reads,
               task,
               signal,
-              workerSessionId,
+              sharedPrefixKey,
+              cacheRetention,
               projectInstructions
             )
             if (usage.stepsWithUsage > 0) {
@@ -255,4 +270,4 @@ function createDelegateResearchTool(
   })
 }
 
-export { createDelegateResearchTool }
+export { createDelegateResearchTool, type DelegateResearchToolOptions }

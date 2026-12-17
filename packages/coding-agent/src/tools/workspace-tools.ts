@@ -1,4 +1,4 @@
-import type { ChatProvider } from '@mico/ai-providers'
+import type { CacheRetention, ChatProvider } from '@mico/ai-providers'
 import type { TurnObservations } from '../context/observations'
 import type { MemoryContext } from '../memory/schema'
 import type { SkillSnapshot } from '../skills/snapshot'
@@ -33,6 +33,7 @@ type WorkspaceToolOptions = ToolRegistryOptions & {
   mcpTools?: readonly McpTool[]
   researchProvider?: ChatProvider
   projectInstructions?: string
+  cacheRetention?: CacheRetention
   readTaskProgress?: () => TaskProgress | null
   toolProfile?: ToolProfile
   includeTools?: readonly string[]
@@ -70,6 +71,12 @@ function createWorkspaceTools(
   const registryOptions: ToolRegistryOptions = {}
   if (options.permissionMode !== undefined) registryOptions.permissionMode = options.permissionMode
   if (requestApproval !== undefined) registryOptions.requestApproval = requestApproval
+  if (options.autoAllowSafeCommands !== undefined)
+    registryOptions.autoAllowSafeCommands = options.autoAllowSafeCommands
+  if (options.blockDangerousCommands !== undefined)
+    registryOptions.blockDangerousCommands = options.blockDangerousCommands
+  if (options.protectSensitiveReads !== undefined)
+    registryOptions.protectSensitiveReads = options.protectSensitiveReads
   if (options.interceptors !== undefined) registryOptions.interceptors = options.interceptors
   if (options.hookTimeoutMs !== undefined) registryOptions.hookTimeoutMs = options.hookTimeoutMs
 
@@ -108,16 +115,22 @@ function createWorkspaceTools(
         registerTool(createToolProgram(readRegistry))
       )
       if (options.observations) tools.push(registerTool(createReadToolResult(options.observations)))
-      if (options.researchProvider)
+      if (options.researchProvider) {
+        const researchOptions =
+          options.cacheRetention !== undefined
+            ? { cacheRetention: options.cacheRetention }
+            : undefined
         tools.push(
           registerTool(
             createDelegateResearchTool(
               options.researchProvider,
               readRegistry,
-              options.projectInstructions
+              options.projectInstructions,
+              researchOptions
             )
           )
         )
+      }
       if (options.readTaskProgress) {
         const [read, record] = createTaskProgressTools(options.readTaskProgress)
         tools.push(registerTool(read), registerTool(record))

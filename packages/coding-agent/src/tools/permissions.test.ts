@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { defineAgentTool, registerTool, type ToolOperation } from './contract'
-import { authorizeTool } from './permissions'
+import { authorizeTool, type ToolApprovalRequest } from './permissions'
 import { createWriteTool } from './write-tool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 
@@ -350,4 +350,170 @@ describe('tool permissions', () => {
     expect(await readFile(join(cwd, 'created.txt'), 'utf8')).toBe('approved content')
     expect(warning).toHaveBeenCalledWith(expect.stringContaining('afterToolCall'))
   })
+
+  it('user enables autoAllowSafeCommands when running Bash, then safe commands run while standard and dangerous still prompt', async () => {
+    const cwd = await createTemporaryWorkspace('mico-permissions-')
+    const requests: ToolApprovalRequest[] = []
+    const executedCommands: string[] = []
+    const registry = createWorkspaceTools(cwd, {
+      autoAllowSafeCommands: true,
+      requestApproval: async (request) => {
+        requests.push(request)
+        return false
+      },
+      operations: {
+        bash: {
+          async exec(command) {
+            executedCommands.push(command)
+            return { exitCode: 0, timedOut: false }
+          }
+        }
+      }
+    })
+    const signal = new AbortController().signal
+
+    const readOnly = await registry.execute(
+      { toolCallId: 'b-ro', toolName: 'Bash', input: { command: 'ls -la' } },
+      signal
+    )
+    const verify = await registry.execute(
+      { toolCallId: 'b-ver', toolName: 'Bash', input: { command: 'pnpm test' } },
+      signal
+    )
+    const compoundBypass = await registry.execute(
+      {
+        toolCallId: 'b-compound',
+        toolName: 'Bash',
+        input: { command: 'pnpm test && rm -rf src/' }
+      },
+      signal
+    )
+    const dangerous = await registry.execute(
+      {
+        toolCallId: 'b-danger',
+        toolName: 'Bash',
+        input: { command: 'export LD_PRELOAD=/tmp/pwn.so && ls' }
+      },
+      signal
+    )
+
+    expect(readOnly.result.isError).toBe(false)
+    expect(verify.result.isError).toBe(false)
+    expect(compoundBypass.result.isError).toBe(true)
+    expect(dangerous.result.isError).toBe(true)
+    expect(executedCommands).toEqual(['ls -la', 'pnpm test'])
+    expect(requests).toHaveLength(2)
+    expect(requests[0]?.intent).toBe('standard')
+    expect(requests[1]?.intent).toBe('dangerous')
+    expect(requests[1]?.reason).toContain('Risk notice:')
+  })
+
+  it('user enables blockDangerousCommands when a dangerous command runs, then it is hard-blocked even under auto-approve', async () => {
+    const cwd = await createTemporaryWorkspace('mico-permissions-')
+    const requestApproval = vi.fn<() => Promise<boolean>>(async () => true)
+    const executedCommands: string[] = []
+    const registry = createWorkspaceTools(cwd, {
+      autoAllowSafeCommands: true,
+      blockDangerousCommands: true,
+      requestApproval,
+      operations: {
+        bash: {
+          async exec(command) {
+            executedCommands.push(command)
+            return { exitCode: 0, timedOut: false }
+          }
+        }
+      }
+    })
+
+    const { result, trace } = await registry.execute(
+      { toolCallId: 'b-rm', toolName: 'Bash', input: { command: 'rm -rf .git' } },
+      new AbortController().signal
+    )
+
+    expect(result.isError).toBe(true)
+    expect(result.output).toContain('Blocked dangerous command')
+    expect(trace.errorKind).toBe('denied')
+    expect(requestApproval).not.toHaveBeenCalled()
+    expect(executedCommands).toEqual([])
+  })
+
+  it('user enables protectSensitiveReads when reading credential files or symlinks, then sensitive reads prompt while ordinary reads succeed', async () => {
+    const cwd = await createTemporaryWorkspace('mico-permissions-')
+    await writeFile(join(cwd, 'notes.txt'), 'public note')
+    await writeFile(join(cwd, '.env'), 'SECRET=1')
+    await writeFile(join(cwd, '.env.local'), 'SECRET=2')
+    await writeFile(join(cwd, '.npmrc'), '//registry/:_authToken=abc')
+    await writeFile(join(cwd, '.yarnrc.yml'), 'npmAuthToken: abc')
+    await symlink(join(cwd, '.env'), join(cwd, 'alias-secret.txt'))
+
+    const requestedInputs: Array<ToolApprovalRequest['input']> = []
+    const registry = createWorkspaceTools(cwd, {
+      protectSensitiveReads: true,
+      requestApproval: async (request) => {
+        requestedInputs.push(request.input)
+        return false
+      }
+    })
+    const signal = new AbortController().signal
+
+    const ordinary = await registry.execute(
+      { toolCallId: 'r-ok', toolName: 'Read', input: { file_path: 'notes.txt' } },
+      signal
+    )
+    expect(ordinary.result.isError).toBe(false)
+    expect(ordinary.result.output).toContain('public note')
+
+    for (const filePath of ['.env', '.env.local', '.npmrc', '.yarnrc.yml', 'alias-secret.txt']) {
+      const denied = await registry.execute(
+        { toolCallId: `r-${filePath}`, toolName: 'Read', input: { file_path: filePath } },
+        signal
+      )
+      expect(denied.result.isError).toBe(true)
+      expect(denied.result.output).toContain('Permission denied')
+    }
+    expect(requestedInputs).toEqual([
+      { file_path: '.env' },
+      { file_path: '.env.local' },
+      { file_path: '.npmrc' },
+      { file_path: '.yarnrc.yml' },
+      { file_path: 'alias-secret.txt' }
+    ])
+  })
+
+  it.each([
+    'package.json',
+    'Makefile',
+    'GNUmakefile',
+    'justfile',
+    'pyproject.toml',
+    'setup.py',
+    'setup.cfg',
+    'conftest.py',
+    'Cargo.toml',
+    '.cargo/config.toml',
+    '.gitattributes',
+    '.gitconfig',
+    'pnpm-workspace.yaml',
+    '.pre-commit-config.yaml',
+    '.devcontainer/devcontainer.json',
+    '.idea/workspace.xml',
+    '.direnv/env'
+  ])(
+    'user writes build or indirect-execution path %s when accepting edits, then approval is still required',
+    async (file_path) => {
+      const cwd = await createTemporaryWorkspace('mico-permissions-')
+      const requestApproval = vi.fn<() => Promise<boolean>>(async () => false)
+      const { result } = await createWorkspaceTools(cwd, {
+        permissionMode: 'acceptEdits',
+        requestApproval
+      }).execute(
+        { ...writeCall, input: { file_path, content: 'changed' } },
+        new AbortController().signal
+      )
+      expect(requestApproval).toHaveBeenCalledOnce()
+      expect(result.isError).toBe(true)
+      await expect(access(join(cwd, file_path))).rejects.toThrow('ENOENT')
+    }
+  )
 })

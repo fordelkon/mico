@@ -100,7 +100,7 @@ const BASH_NEUTRAL_SEGMENTS = new Set(['echo', 'printf'])
 const BASH_GIT_READ_SUBCOMMANDS = new Set(['status', 'log', 'diff', 'show', 'ls-files'])
 
 const DANGEROUS_ENV_ASSIGNMENT_RE =
-  /(?:^|[;&|\n]|\benv\s+)(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*?(GIT_SSH_COMMAND|GIT_SSH|GIT_EXTERNAL_DIFF|GIT_ASKPASS|SSH_ASKPASS|GIT_EXEC_PATH|GIT_CONFIG_PARAMETERS|PAGER|GIT_PAGER|MANPAGER|LESSOPEN|LESSCLOSE|NODE_OPTIONS|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_INSERT_LIBRARIES|DYLD_FRAMEWORK_PATH|BASH_ENV|ENV|PROMPT_COMMAND|PYTHONPATH|PYTHONSTARTUP)=/
+  /(?:^|[;&|\n\r])\s*(?:(?:export|env|declare(?:\s+-[A-Za-z]+)*|typeset(?:\s+-[A-Za-z]+)*)\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)*?(GIT_SSH_COMMAND|GIT_SSH|GIT_EXTERNAL_DIFF|GIT_ASKPASS|SSH_ASKPASS|GIT_EXEC_PATH|GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_[A-Za-z0-9_]+|GIT_CONFIG_VALUE_[A-Za-z0-9_]+|ELECTRON_RUN_AS_NODE|(?:NPM_CONFIG|npm_config)_[A-Za-z0-9_]+|PERL5OPT|RUBYOPT|PAGER|GIT_PAGER|MANPAGER|LESSOPEN|LESSCLOSE|NODE_OPTIONS|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_INSERT_LIBRARIES|DYLD_FRAMEWORK_PATH|BASH_ENV|ENV|PROMPT_COMMAND|PYTHONPATH|PYTHONSTARTUP)=/
 
 const NETWORK_PIPE_EXEC_RE =
   /\b(?:curl|wget|fetch|aria2c)\b[^\n|;]*\|\s*(?:sudo\s+|env\s+)*(?:sh|bash|zsh|dash|ksh|node|deno|bun|python|python3|perl|ruby|osascript)\b/i
@@ -114,11 +114,147 @@ const ENCODED_PIPE_EXEC_RE =
 const DESTRUCTIVE_GIT_RE =
   /\bgit\s+(?:push\b[^\n;&|]*(?:--force(?:-with-lease)?|-f\b)|reset\s+--hard\b|clean\s+-[^\n;&|]*f|checkout\s+--\s+\.)/i
 
-const DESTRUCTIVE_FS_RE =
-  /\brm\s+-[^\n;&|]*r[^\n;&|]*f[^\n;&|]*\s+(?:\/(?:\s|$)|~(?:\/|\s|$)|\$HOME\b|\.\.(?:\/|\s|$))/i
+const RM_COMMAND_WRAPPERS = new Set(['sudo', 'env', 'command', 'nohup', 'nice'])
+
+const WORKSPACE_VERIFY_UNSAFE_SYNTAX_RE = /&&|\|\||[;&|`<>]|\$\(|[\r\n]/
 
 const WORKSPACE_VERIFY_RE =
-  /\b(?:(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?(?:test|lint|typecheck|check|build)\b|node\s+--test\b|vitest\b|jest\b|pytest\b|cargo\s+(?:test|check|clippy)\b|go\s+(?:test|vet)\b|tsc\b|oxlint\b|eslint\b)/i
+  /^(?:pnpm(?:\s+(?:--filter\s+\S+|-F\s+\S+|--dir\s+\S+|-C\s+\S+|--workspace-root|-w))*\s+(?:(?:run\s+)?(?:test|lint|typecheck|check|build)\b|exec\s+(?:vitest|jest|tsc|oxlint|eslint|biome)\b)|(?:npm|yarn|bun)\s+(?:run\s+)?(?:test|lint|typecheck|check|build)\b|(?:npx|bunx)\s+(?:vitest|jest|tsc|oxlint|eslint|biome)\b|node\s+--test\b|vitest\b|jest\b|pytest\b|cargo\s+(?:test|check|clippy)\b|go\s+(?:test|vet)\b|tsc\b|oxlint\b|eslint\b)/i
+
+const SENSITIVE_READ_BASENAMES = new Set([
+  '.env',
+  '.npmrc',
+  '.yarnrc',
+  '.yarnrc.yml',
+  '.netrc',
+  '.pypirc',
+  'providers.db',
+  'providers.db-wal',
+  'providers.db-shm',
+  'id_rsa',
+  'id_ed25519',
+  'id_ecdsa',
+  'credentials'
+])
+const SENSITIVE_READ_SEGMENTS = new Set(['.ssh', '.aws', '.gnupg', '.kube'])
+const SENSITIVE_SYSTEM_PATHS_RE =
+  /^\/(?:private\/)?etc\/(?:passwd|shadow|master\.passwd|sudoers)(?:$|\/)|^\/proc(?:$|\/)/i
+
+function stripSimpleQuotes(token: string): string {
+  if (
+    token.length >= 2 &&
+    ((token.startsWith('"') && token.endsWith('"')) ||
+      (token.startsWith("'") && token.endsWith("'")))
+  ) {
+    return token.slice(1, -1)
+  }
+  return token
+}
+
+function isHighBlastRadiusRmTarget(rawTarget: string): boolean {
+  const target = stripSimpleQuotes(rawTarget)
+  if (!target) return false
+  if (
+    target === '/' ||
+    target === '/*' ||
+    target === '*' ||
+    target === './*' ||
+    target === '.' ||
+    target === './' ||
+    target === '..' ||
+    target.startsWith('../') ||
+    target === '~' ||
+    target.startsWith('~/') ||
+    target === '$HOME' ||
+    target === '${HOME}' ||
+    target.startsWith('$HOME/') ||
+    target.startsWith('${HOME}/')
+  ) {
+    return true
+  }
+  const normalized = target.replace(/\/+$/, '')
+  return normalized === '.git' || normalized === './.git' || normalized.endsWith('/.git')
+}
+
+function isDestructiveRmCommand(command: string): boolean {
+  const segments = command.split(/&&|\|\||[;|&(\n\r`]/)
+  for (const segment of segments) {
+    const tokens = segment.trim().split(/\s+/).filter(Boolean)
+    let index = 0
+    while (index < tokens.length) {
+      const token = tokens[index]
+      if (RM_COMMAND_WRAPPERS.has(token) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) {
+        index += 1
+        continue
+      }
+      break
+    }
+    const program = tokens[index]
+    if (!program) continue
+    const baseProgram = program.includes('/')
+      ? program.slice(program.lastIndexOf('/') + 1)
+      : program
+    if (baseProgram !== 'rm') continue
+
+    let hasRecursive = false
+    let hasForce = false
+    let endOfOptions = false
+    const targets: string[] = []
+
+    for (let cursor = index + 1; cursor < tokens.length; cursor += 1) {
+      const token = tokens[cursor]
+      if (!endOfOptions && token === '--') {
+        endOfOptions = true
+        continue
+      }
+      if (!endOfOptions && token.startsWith('-')) {
+        if (token === '--recursive') {
+          hasRecursive = true
+        } else if (token === '--force') {
+          hasForce = true
+        } else if (/^-[A-Za-z]+$/.test(token)) {
+          if (/[rR]/.test(token)) hasRecursive = true
+          if (token.includes('f')) hasForce = true
+        }
+        continue
+      }
+      targets.push(token)
+    }
+
+    if (hasRecursive && hasForce && targets.some(isHighBlastRadiusRmTarget)) {
+      return true
+    }
+  }
+  return false
+}
+
+function targetsSensitiveReadPath(token: string): boolean {
+  if (!token) return false
+  // Check git revspecs such as `HEAD:.env` as well as direct file path operands.
+  const candidates = token.includes(':') ? [token, ...token.split(':').filter(Boolean)] : [token]
+  for (const candidate of candidates) {
+    if (candidate.startsWith('~')) return true
+    if (SENSITIVE_SYSTEM_PATHS_RE.test(candidate)) return true
+    const parts = candidate.split(/[\\/]/).filter(Boolean)
+    for (const rawPart of parts) {
+      if (rawPart === '..') return true
+      const part = rawPart.replace(/[. ]+$/u, '').toLowerCase()
+      if (SENSITIVE_READ_SEGMENTS.has(part)) return true
+    }
+    const last = parts.at(-1)
+    if (last !== undefined) {
+      const base = last.replace(/[. ]+$/u, '').toLowerCase()
+      if (
+        SENSITIVE_READ_BASENAMES.has(base) ||
+        base.startsWith('.env.') ||
+        base.startsWith('.yarnrc.')
+      ) {
+        return true
+      }
+    }
+  }
+  return false
+}
 
 /**
  * Zero-token deterministic command intent & composition classifier inspired by `nah`.
@@ -156,12 +292,12 @@ function classifyBashCommandIntent(command: string): BashCommandClassification {
     }
   }
 
-  if (DESTRUCTIVE_FS_RE.test(trimmed)) {
+  if (isDestructiveRmCommand(trimmed)) {
     return {
       intent: 'dangerous',
       matchedRule: 'destructive_fs_delete',
       riskNotice:
-        'Performs a recursive forced deletion targeting root, home, or parent traversal paths.'
+        'Performs a recursive forced deletion targeting root, home, wildcard, repository metadata, or parent traversal paths.'
     }
   }
 
@@ -178,7 +314,7 @@ function classifyBashCommandIntent(command: string): BashCommandClassification {
     return { intent: 'read_only' }
   }
 
-  if (WORKSPACE_VERIFY_RE.test(trimmed)) {
+  if (!WORKSPACE_VERIFY_UNSAFE_SYNTAX_RE.test(trimmed) && WORKSPACE_VERIFY_RE.test(trimmed)) {
     return { intent: 'workspace_verify' }
   }
 
@@ -195,6 +331,7 @@ function isReadOnlyBashCommand(command: string): boolean {
     const tokens = segment.trim().split(/\s+/).filter(Boolean)
     const program = tokens[0]
     if (!program || program.includes('=')) return false
+    if (tokens.slice(1).some(targetsSensitiveReadPath)) return false
     if (BASH_SEARCH_SEGMENTS.has(program)) return true
     if (BASH_READ_SEGMENTS.has(program)) return true
     if (BASH_LIST_SEGMENTS.has(program)) return true

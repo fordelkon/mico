@@ -46,34 +46,38 @@ function createWriteTool(options: WriteToolOptions = {}): AgentTool<WriteInput> 
     operation: ({ file_path }) => ({ kind: 'file-write', path: file_path, allowMissing: true }),
     async execute({ file_path, content }, context) {
       context.signal.throwIfAborted()
-      const { path: target } = await resolveWorkspacePath(context.cwd, file_path, {
+      const { path: target, canonical } = await resolveWorkspacePath(context.cwd, file_path, {
         allowMissing: true
       })
-      return withFileMutationQueue(target, async () => {
-        context.signal.throwIfAborted()
-        const existed = await operations.exists(target)
-        // This is a preview of the already validated input, not a claim that the
-        // file has been written. The final tool result remains the commit signal.
-        emitToolOutputDelta(context, { stream: 'preview', delta: content })
-        await operations.mkdir(dirname(target))
-        context.signal.throwIfAborted()
-        await operations.writeFile(target, content)
-        const bytesWritten = Buffer.byteLength(content, 'utf8')
-        const syntaxError = isLocalOperations
-          ? await checkWrittenFileSyntax(target, content, context.signal)
-          : null
-        const baseOutput = `${existed ? 'Replaced' : 'Created'} ${file_path}.`
-        const output = syntaxError
-          ? `${baseOutput}\n\n[Syntax error detected in ${file_path}]\n${syntaxError}`
-          : baseOutput
-        const details: JsonObject = {
-          path: file_path,
-          operation: existed ? 'replaced' : 'created',
-          bytesWritten
-        }
-        if (syntaxError) details.syntaxError = syntaxError
-        return { output, details }
-      })
+      return withFileMutationQueue(
+        target,
+        async () => {
+          context.signal.throwIfAborted()
+          const existed = await operations.exists(target)
+          // This is a preview of the already validated input, not a claim that the
+          // file has been written. The final tool result remains the commit signal.
+          emitToolOutputDelta(context, { stream: 'preview', delta: content })
+          await operations.mkdir(dirname(target))
+          context.signal.throwIfAborted()
+          await operations.writeFile(target, content)
+          const bytesWritten = Buffer.byteLength(content, 'utf8')
+          const syntaxError = isLocalOperations
+            ? await checkWrittenFileSyntax(target, content, context.signal)
+            : null
+          const baseOutput = `${existed ? 'Replaced' : 'Created'} ${file_path}.`
+          const output = syntaxError
+            ? `${baseOutput}\n\n[Syntax error detected in ${file_path}]\n${syntaxError}`
+            : baseOutput
+          const details: JsonObject = {
+            path: file_path,
+            operation: existed ? 'replaced' : 'created',
+            bytesWritten
+          }
+          if (syntaxError) details.syntaxError = syntaxError
+          return { output, details }
+        },
+        { canonicalPath: canonical }
+      )
     }
   })
 }

@@ -64,7 +64,9 @@ describe('Delegated research', () => {
     expect(inputs[2].tools).toEqual(inputs[0].tools)
     expect(inputs[2].toolChoice).toBe('none')
     expect(inputs[2].cacheRetention).toBe('short')
-    expect(inputs[2].sessionId).toBe('research-parent-0')
+    expect(inputs[2].sessionId).toBe('research-parent')
+    // Reminder appended to history stays in prefix so step 3 preserves step 2 byte-for-byte.
+    expect(inputs[2].messages.slice(0, inputs[1].messages.length)).toEqual(inputs[1].messages)
   })
 
   it('user delegates a large read when space runs low, then the worker keeps bounded evidence', async () => {
@@ -294,5 +296,114 @@ describe('Delegated research', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('user runs multi-step parallel research with parent cacheRetention when workers execute, then prefixes stay immutable and share a key', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-')
+    const largePayload = `START:${'A'.repeat(900)}:END`
+    await writeFile(join(cwd, 'a.txt'), largePayload)
+    await writeFile(join(cwd, 'b.txt'), 'small-b')
+
+    const requestsByTask = new Map<string, ChatProviderStreamInput[]>()
+    const registry = createWorkspaceTools(cwd, {
+      projectInstructions: 'Follow repository guidelines.',
+      cacheRetention: 'long',
+      researchProvider: provider(async (input) => {
+        const taskPart = input.messages[2]?.parts[0]
+        const taskKey = taskPart?.type === 'text' ? taskPart.text : 'unknown'
+        const list = requestsByTask.get(taskKey) ?? []
+        list.push(input)
+        requestsByTask.set(taskKey, list)
+
+        if (taskKey === 'Task-B') {
+          return answer('B done')
+        }
+
+        // Task-A takes 4 read steps + 1 synthesis step (Steps 1 -> 2 -> 3 -> 4 -> 5),
+        // re-reading large `a.txt` on Step 2 so TurnObservations collapses the duplicate forward-only.
+        if (list.length === 1) {
+          return response({
+            type: 'tool-input-available',
+            toolCallId: 'r1',
+            toolName: 'Read',
+            input: { file_path: 'a.txt' }
+          })
+        }
+        if (list.length === 2) {
+          return response({
+            type: 'tool-input-available',
+            toolCallId: 'r2',
+            toolName: 'Read',
+            input: { file_path: 'a.txt' }
+          })
+        }
+        if (list.length === 3) {
+          return response({
+            type: 'tool-input-available',
+            toolCallId: 'r3',
+            toolName: 'Read',
+            input: { file_path: 'b.txt' }
+          })
+        }
+        if (list.length === 4) {
+          return response({
+            type: 'tool-input-available',
+            toolCallId: 'r4',
+            toolName: 'Read',
+            input: { file_path: 'b.txt' }
+          })
+        }
+        return answer('A done')
+      })
+    })
+
+    const { result } = await registry.execute(
+      delegate(['Task-A', 'Task-B']),
+      new AbortController().signal
+    )
+    expect(result.isError).toBe(false)
+
+    const taskARequests = requestsByTask.get('Task-A') ?? []
+    const taskBRequests = requestsByTask.get('Task-B') ?? []
+    expect(taskARequests).toHaveLength(5)
+    expect(taskBRequests).toHaveLength(1)
+
+    // Parallel workers share one common prefix sessionId and honor parent cacheRetention.
+    expect(taskARequests.every((req) => req.sessionId === 'research-parent')).toBe(true)
+    expect(taskBRequests[0]?.sessionId).toBe('research-parent')
+    expect(taskARequests.every((req) => req.cacheRetention === 'long')).toBe(true)
+    expect(taskBRequests[0]?.cacheRetention).toBe('long')
+
+    // Every step 2..5 preserves the preceding step's messages byte-for-byte (no ephemeral reminder churn).
+    for (let step = 1; step < taskARequests.length; step += 1) {
+      const previous = taskARequests[step - 1].messages
+      const current = taskARequests[step].messages
+      expect(current.slice(0, previous.length)).toEqual(previous)
+    }
+
+    // Duplicate large read on step 2 collapses forward-only via TurnObservations while step 1 stays intact.
+    const toolMessages = taskARequests[2].messages.filter((message) => message.role === 'tool')
+    expect(toolMessages[0]?.parts[0]?.output).toBe(largePayload)
+    expect(toolMessages[1]?.parts[0]?.output).toContain('ReadToolResult handle=')
+    expect(toolMessages[1]?.parts[0]?.output.length).toBeLessThan(largePayload.length)
+  })
+
+  it('user disables parent prompt caching when delegating research, then worker requests honor cacheRetention none', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-')
+    const observedRetentions: Array<ChatProviderStreamInput['cacheRetention']> = []
+    const registry = createWorkspaceTools(cwd, {
+      cacheRetention: 'none',
+      researchProvider: provider(async (input) => {
+        observedRetentions.push(input.cacheRetention)
+        return answer('Uncached findings')
+      })
+    })
+
+    const { result } = await registry.execute(
+      delegate(['Check cache mode']),
+      new AbortController().signal
+    )
+    expect(result.isError).toBe(false)
+    expect(observedRetentions).toEqual(['none'])
   })
 })

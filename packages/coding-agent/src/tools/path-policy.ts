@@ -6,7 +6,9 @@ import { INSTRUCTION_FILES } from '../workspace/project-guidance'
 type ResolveWorkspacePathOptions = { allowMissing?: boolean }
 type WorkspacePath = {
   path: string
+  canonical: string
   isProtected: boolean
+  isSensitiveCredential: boolean
   /** Checks containment and identity again after an approval wait. */
   revalidate: () => Promise<void>
 }
@@ -22,7 +24,10 @@ const PROTECTED_DIRECTORIES = new Set([
   '.codex',
   '.pi',
   '.agents',
-  '.gemini'
+  '.gemini',
+  '.devcontainer',
+  '.idea',
+  '.direnv'
 ])
 const PROTECTED_FILES = new Set([
   ...INSTRUCTION_FILES.map((name) => name.toLowerCase()),
@@ -30,7 +35,20 @@ const PROTECTED_FILES = new Set([
   '.yarnrc',
   '.yarnrc.yml',
   '.gitmodules',
+  '.gitattributes',
+  '.gitconfig',
   '.envrc',
+  'package.json',
+  'makefile',
+  'gnumakefile',
+  'justfile',
+  'pyproject.toml',
+  'setup.py',
+  'setup.cfg',
+  'conftest.py',
+  'cargo.toml',
+  'pnpm-workspace.yaml',
+  '.pre-commit-config.yaml',
   '.bashrc',
   '.bash_profile',
   '.bash_login',
@@ -43,30 +61,67 @@ const PROTECTED_FILES = new Set([
   '.zlogout',
   'config.fish'
 ])
+const PROTECTED_SEGMENT_SEQUENCES: readonly (readonly string[])[] = [['.cargo', 'config.toml']]
+const SENSITIVE_CREDENTIAL_FILES = new Set(['.env', '.npmrc', '.yarnrc', '.netrc', '.pypirc'])
 
 function normalizePolicySegment(segment: string): string {
-  return segment
-    .normalize('NFKC')
-    .replace(/[. ]+$/u, '')
-    .toLowerCase()
+  const normalized = segment.normalize('NFKC')
+  // Strip Windows NTFS Alternate Data Stream suffixes (e.g., "AGENTS.md:$DATA").
+  const colonIndex = normalized.indexOf(':')
+  const withoutAds = colonIndex >= 0 ? normalized.slice(0, colonIndex) : normalized
+  return withoutAds.replace(/[. ]+$/u, '').toLowerCase()
+}
+
+const NORMALIZED_PROJECT_SKILL_ROOTS: readonly (readonly string[])[] = PROJECT_SKILL_ROOTS.map(
+  ({ directory }) => directory.split(/[\\/]/).filter(Boolean).map(normalizePolicySegment)
+)
+
+function hasSegmentPrefix(segments: readonly string[], prefix: readonly string[]): boolean {
+  if (prefix.length === 0 || segments.length < prefix.length) return false
+  return prefix.every((part, index) => segments[index] === part)
+}
+
+function containsSegmentSequence(
+  segments: readonly string[],
+  sequence: readonly string[]
+): boolean {
+  if (sequence.length === 0 || segments.length < sequence.length) return false
+  for (let start = 0; start <= segments.length - sequence.length; start += 1) {
+    if (sequence.every((part, offset) => segments[start + offset] === part)) return true
+  }
+  return false
+}
+
+function isSensitiveCredentialName(name: string): boolean {
+  return (
+    SENSITIVE_CREDENTIAL_FILES.has(name) || name.startsWith('.env.') || name.startsWith('.yarnrc.')
+  )
+}
+
+function isSensitiveCredentialPath(path: string): boolean {
+  return isSensitiveCredentialName(normalizePolicySegment(basename(path)))
 }
 
 function isProtectedPath(cwd: string, path: string): boolean {
   const localPath = relative(cwd, path)
-  const segments = localPath.split(sep).filter(Boolean).map(normalizePolicySegment)
+  const segments = localPath.split(/[\\/]/).filter(Boolean).map(normalizePolicySegment)
   const name = normalizePolicySegment(basename(path))
-  const lowerLocal = localPath.toLowerCase()
   return (
     segments.some((segment) => PROTECTED_DIRECTORIES.has(segment)) ||
-    PROJECT_SKILL_ROOTS.some(({ directory }) => lowerLocal.startsWith(directory + sep)) ||
+    NORMALIZED_PROJECT_SKILL_ROOTS.some((rootSegments) =>
+      hasSegmentPrefix(segments, rootSegments)
+    ) ||
+    PROTECTED_SEGMENT_SEQUENCES.some((sequence) => containsSegmentSequence(segments, sequence)) ||
     name === '.env' ||
     name.startsWith('.env.') ||
+    name.startsWith('.yarnrc.') ||
     PROTECTED_FILES.has(name)
   )
 }
 
 /** Matches one `..` path segment with its preceding separator. */
 const DOT_DOT_SEGMENT = /(^|[\\/])\.\.(?=[\\/]|$)/
+const MAX_DOT_DOT_ITERATIONS = 128
 
 async function resolveMissingPath(path: string, followedLinks = 0): Promise<string> {
   try {
@@ -95,21 +150,30 @@ async function resolveMissingPath(path: string, followedLinks = 0): Promise<stri
 }
 
 /**
- * Resolves a link target that contains `..` segments. Windows realpath
- * normalizes '..' lexically before following preceding symlinks, which would
- * silently retarget "link/../file" to the link's lexical parent; POSIX follows
- * the link first. Each '..' is therefore applied against the fully resolved
- * prefix (symlinks followed), one segment at a time.
+ * Iteratively resolves a link target containing one or more `..` segments.
+ * Windows realpath normalizes '..' lexically before following preceding symlinks,
+ * which would silently retarget "link/../file" to the link's lexical parent; POSIX
+ * follows the link first. Each '..' is applied against the canonicalized prefix
+ * without a trailing slash so dangling symlinks are followed cleanly.
  */
 async function resolveDotDotTarget(target: string, followedLinks: number): Promise<string> {
-  const dotDot = DOT_DOT_SEGMENT.exec(target)
-  if (!dotDot) return resolveMissingPath(target, followedLinks)
-
-  const base = target.slice(0, dotDot.index) + dotDot[1]
-  const suffix = target.slice(dotDot.index + dotDot[0].length)
-  const resolvedBase = await resolveMissingPath(base, followedLinks)
-  const applied = resolve(resolvedBase, '..')
-  return resolveMissingPath(suffix ? `${applied}${sep}${suffix}` : applied, followedLinks + 1)
+  let current = target
+  let iterations = 0
+  for (;;) {
+    const dotDot = DOT_DOT_SEGMENT.exec(current)
+    if (!dotDot) return resolveMissingPath(current, followedLinks)
+    iterations += 1
+    if (iterations > MAX_DOT_DOT_ITERATIONS) {
+      throw new Error('Too many parent directory traversals in the requested path.')
+    }
+    const rawBase = current.slice(0, dotDot.index)
+    const base =
+      rawBase === '' || /^[A-Za-z]:$/.test(rawBase) ? rawBase + (dotDot[1] || sep) : rawBase
+    const suffix = current.slice(dotDot.index + dotDot[0].length).replace(/^[\\/]+/, '')
+    const resolvedBase = await resolveMissingPath(base, followedLinks)
+    const applied = resolve(resolvedBase, '..')
+    current = suffix ? `${applied}${sep}${suffix}` : applied
+  }
 }
 
 /** Resolves the actual target, retaining missing suffixes and following dangling links. */
@@ -138,7 +202,12 @@ async function resolveTarget(
   cwd: string,
   requestedPath: string,
   { allowMissing = false }: ResolveWorkspacePathOptions = {}
-): Promise<{ path: string; canonical: string; isProtected: boolean }> {
+): Promise<{
+  path: string
+  canonical: string
+  isProtected: boolean
+  isSensitiveCredential: boolean
+}> {
   const lexicalWorkspace = resolve(cwd)
   const workspace = await realpath(lexicalWorkspace)
   const candidate = resolve(lexicalWorkspace, requestedPath)
@@ -153,7 +222,9 @@ async function resolveTarget(
     path: candidate,
     canonical: resolvedTarget,
     isProtected:
-      isProtectedPath(lexicalWorkspace, candidate) || isProtectedPath(workspace, resolvedTarget)
+      isProtectedPath(lexicalWorkspace, candidate) || isProtectedPath(workspace, resolvedTarget),
+    isSensitiveCredential:
+      isSensitiveCredentialPath(candidate) || isSensitiveCredentialPath(resolvedTarget)
   }
 }
 
@@ -165,7 +236,9 @@ async function resolveWorkspacePath(
   const target = await resolveTarget(cwd, requestedPath, options)
   return {
     path: target.path,
+    canonical: target.canonical,
     isProtected: target.isProtected,
+    isSensitiveCredential: target.isSensitiveCredential,
     revalidate: async () => {
       const current = await resolveTarget(cwd, requestedPath, options)
       if (current.canonical !== target.canonical)
@@ -176,4 +249,9 @@ async function resolveWorkspacePath(
   }
 }
 
-export { resolveWorkspacePath, type WorkspacePath }
+export {
+  isSensitiveCredentialPath,
+  normalizePolicySegment,
+  resolveWorkspacePath,
+  type WorkspacePath
+}

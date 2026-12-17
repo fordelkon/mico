@@ -1,6 +1,7 @@
 import * as z from 'zod'
 
 const PermissionModeSchema = z.enum(['default', 'acceptEdits'])
+const CommandIntentSchema = z.enum(['read_only', 'workspace_verify', 'standard', 'dangerous'])
 const PermissionResponseSchema = z.strictObject({
   approvalId: z.string().uuid(),
   decision: z.enum(['allow', 'deny'])
@@ -12,6 +13,7 @@ const ToolPermissionDataSchema = z.object({
   cwd: z.string().min(1),
   reason: z.string().min(1),
   input: z.record(z.string(), z.json()),
+  intent: CommandIntentSchema.optional(),
   mcp: z
     .object({
       serverId: z.uuid(),
@@ -22,9 +24,15 @@ const ToolPermissionDataSchema = z.object({
   state: z.enum(['pending', 'approved', 'denied', 'cancelled'])
 })
 
+type CommandIntent = z.infer<typeof CommandIntentSchema>
 type PermissionMode = z.infer<typeof PermissionModeSchema>
 type PermissionResponse = z.infer<typeof PermissionResponseSchema>
 type ToolPermissionData = z.infer<typeof ToolPermissionDataSchema>
 
-export { PermissionModeSchema, PermissionResponseSchema, ToolPermissionDataSchema }
-export type { PermissionMode, PermissionResponse, ToolPermissionData }
+export {
+  CommandIntentSchema,
+  PermissionModeSchema,
+  PermissionResponseSchema,
+  ToolPermissionDataSchema
+}
+export type { CommandIntent, PermissionMode, PermissionResponse, ToolPermissionData }

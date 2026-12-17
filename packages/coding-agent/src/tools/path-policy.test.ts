@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { resolveWorkspacePath } from './path-policy'
+import { normalizePolicySegment, resolveWorkspacePath } from './path-policy'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 
 describe('resolveWorkspacePath', () => {
@@ -103,5 +103,43 @@ describe('resolveWorkspacePath', () => {
     await expect(
       resolveWorkspacePath(workspace, join(outsideAlias, 'new.txt'), { allowMissing: true })
     ).rejects.toThrow('Path must be inside the session workspace.')
+  })
+
+  it('user follows chained parent traversals after a dangling symlink when writing, then outside targets are rejected', async () => {
+    const workspace = await createWorkspace()
+    const outsideRoot = join(workspace, '..', 'outside-chain')
+    await symlink(join(outsideRoot, 'missing', 'deep'), join(workspace, 'dangling-pivot'))
+    await symlink('dangling-pivot/../../escape.txt', join(workspace, 'alias.txt'))
+
+    await expect(
+      resolveWorkspacePath(workspace, 'alias.txt', { allowMissing: true })
+    ).rejects.toThrow('Path must be inside the session workspace.')
+  })
+
+  it('user accesses ADS-suffixed or skill-root paths when resolving policy, then protected and credential flags hold', async () => {
+    const workspace = await createWorkspace()
+    expect(normalizePolicySegment('AGENTS.md:$DATA')).toBe('agents.md')
+    expect(normalizePolicySegment('.npmrc :stream')).toBe('.npmrc')
+
+    const adsProtected = await resolveWorkspacePath(workspace, 'package.json:$DATA', {
+      allowMissing: true
+    })
+    expect(adsProtected.isProtected).toBe(true)
+
+    const skillDirTrailingSpace = await resolveWorkspacePath(workspace, 'skills /demo/SKILL.md', {
+      allowMissing: true
+    })
+    expect(skillDirTrailingSpace.isProtected).toBe(true)
+
+    const cargoConfig = await resolveWorkspacePath(workspace, 'crates/app/.cargo/config.toml', {
+      allowMissing: true
+    })
+    expect(cargoConfig.isProtected).toBe(true)
+
+    await writeFile(join(workspace, '.env.production'), 'KEY=1')
+    await symlink(join(workspace, '.env.production'), join(workspace, 'public-alias.txt'))
+    const viaAlias = await resolveWorkspacePath(workspace, 'public-alias.txt')
+    expect(viaAlias.isSensitiveCredential).toBe(true)
+    expect(viaAlias.canonical).toContain('.env.production')
   })
 })

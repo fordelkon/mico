@@ -13,10 +13,25 @@ class ToolPermissionDeniedError extends Error {
 }
 
 type ToolApprovalRequest = Readonly<ToolCall> &
-  Pick<ToolPermissionData, 'mcp'> & { cwd: string; reason: string }
+  Pick<ToolPermissionData, 'mcp' | 'intent'> & { cwd: string; reason: string }
 type ToolPermissionOptions = {
   permissionMode?: PermissionMode
   requestApproval?: (request: ToolApprovalRequest, signal: AbortSignal) => Promise<boolean>
+  /**
+   * When true, strictly validated `read_only` and `workspace_verify` Bash commands run
+   * without prompting. Dangerous commands always require explicit approval (or block).
+   */
+  autoAllowSafeCommands?: boolean
+  /**
+   * When true, commands classified as `dangerous` are hard-blocked before requesting
+   * approval, even when an auto-approving host callback is configured.
+   */
+  blockDangerousCommands?: boolean
+  /**
+   * When true, `file-read` calls targeting sensitive credential files (`.env`, `.env.*`,
+   * `.npmrc`, `.yarnrc*`, `.netrc`, `.pypirc`) require explicit approval.
+   */
+  protectSensitiveReads?: boolean
 }
 
 /** One workspace tool set belongs to a single turn attempt, including its nested reads. */
@@ -50,12 +65,33 @@ async function authorizeTool(
   if (fileOperation) {
     target = await resolveWorkspacePath(cwd, fileOperation.path, { allowMissing })
   }
+  if (
+    operation.kind === 'command' &&
+    operation.intent === 'dangerous' &&
+    options.blockDangerousCommands
+  ) {
+    const notice = operation.riskNotice ? ` Risk notice: ${operation.riskNotice}` : ''
+    throw new ToolPermissionDeniedError(
+      `Blocked dangerous command in ${call.toolName}.${notice} The operation was not executed.`
+    )
+  }
   if (hookAskReason === undefined) {
-    if (operation.kind === 'read-only' || operation.kind === 'file-read') return
+    if (operation.kind === 'read-only') return
+    if (
+      operation.kind === 'file-read' &&
+      !(options.protectSensitiveReads && target?.isSensitiveCredential)
+    )
+      return
     if (
       options.permissionMode === 'acceptEdits' &&
       operation.kind === 'file-write' &&
       !target?.isProtected
+    )
+      return
+    if (
+      options.autoAllowSafeCommands &&
+      operation.kind === 'command' &&
+      (operation.intent === 'read_only' || operation.intent === 'workspace_verify')
     )
       return
   }
@@ -74,11 +110,13 @@ async function authorizeTool(
           ? operation.riskNotice
             ? `This command runs on your computer without a sandbox and may access files outside this workspace. Risk notice: ${operation.riskNotice}`
             : 'This command runs on your computer without a sandbox and may access files outside this workspace.'
-          : operation.kind === 'memory-write'
-            ? `This operation changes persistent ${operation.scope} memory and requires your approval.`
-            : target?.isProtected
-              ? 'This operation changes a protected configuration path and requires your approval.'
-              : 'This operation changes workspace files and requires your approval.'))
+          : operation.kind === 'file-read'
+            ? 'This operation reads a sensitive credential file and requires your approval.'
+            : operation.kind === 'memory-write'
+              ? `This operation changes persistent ${operation.scope} memory and requires your approval.`
+              : target?.isProtected
+                ? 'This operation changes a protected configuration path and requires your approval.'
+                : 'This operation changes workspace files and requires your approval.'))
   if (!options.requestApproval)
     throw new ToolPermissionDeniedError(
       `Permission required for ${call.toolName}. No approval interface is available; the operation was not executed.`
@@ -89,6 +127,9 @@ async function authorizeTool(
     reason
   }
   if (operation.kind === 'mcp') request.mcp = operation.server
+  if (operation.kind === 'command' && operation.intent !== undefined) {
+    request.intent = operation.intent
+  }
   const approved = await options.requestApproval(request, signal)
   signal.throwIfAborted()
   if (!approved)

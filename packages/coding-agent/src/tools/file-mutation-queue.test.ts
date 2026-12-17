@@ -150,4 +150,75 @@ describe('file mutation queue', () => {
     await expect(failing).rejects.toThrow('Disk failure')
     await expect(following).resolves.toBe('recovered')
   })
+
+  it('user writes concurrently to a missing file and its dangling symlink when mutating, then both share one canonical queue', async () => {
+    const cwd = await createTemporaryWorkspace('mico-mutation-queue-')
+    const targetPath = join(cwd, 'missing-target.txt')
+    const danglingAlias = join(cwd, 'dangling-alias.txt')
+    await symlink(targetPath, danglingAlias)
+
+    const events: string[] = []
+    const firstEntered = Promise.withResolvers<void>()
+    const releaseFirst = Promise.withResolvers<void>()
+
+    const first = withFileMutationQueue(danglingAlias, async () => {
+      events.push('alias:start')
+      firstEntered.resolve()
+      await releaseFirst.promise
+      events.push('alias:end')
+    })
+
+    await firstEntered.promise
+
+    const second = withFileMutationQueue(targetPath, async () => {
+      events.push('target:start')
+      events.push('target:end')
+    })
+
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(events).toEqual(['alias:start'])
+
+    releaseFirst.resolve()
+    await Promise.all([first, second])
+    expect(events).toEqual(['alias:start', 'alias:end', 'target:start', 'target:end'])
+  })
+
+  it('user passes explicit canonicalPath or custom resolveKey when queuing mutations, then virtual aliases serialize cleanly', async () => {
+    const cwd = await createTemporaryWorkspace('mico-mutation-queue-')
+    const canonical = join(cwd, 'shared-canonical.txt')
+    const events: string[] = []
+    const firstEntered = Promise.withResolvers<void>()
+    const releaseFirst = Promise.withResolvers<void>()
+
+    const first = withFileMutationQueue(
+      join(cwd, 'virtual-a.txt'),
+      async () => {
+        events.push('a:start')
+        firstEntered.resolve()
+        await releaseFirst.promise
+        events.push('a:end')
+      },
+      { canonicalPath: canonical }
+    )
+
+    await firstEntered.promise
+
+    const second = withFileMutationQueue(
+      join(cwd, 'virtual-b.txt'),
+      async () => {
+        events.push('b:start')
+        events.push('b:end')
+      },
+      { resolveKey: () => canonical }
+    )
+
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(events).toEqual(['a:start'])
+
+    releaseFirst.resolve()
+    await Promise.all([first, second])
+    expect(events).toEqual(['a:start', 'a:end', 'b:start', 'b:end'])
+  })
 })

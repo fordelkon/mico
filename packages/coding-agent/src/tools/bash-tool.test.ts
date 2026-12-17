@@ -1,8 +1,18 @@
-import { realpath } from 'node:fs/promises'
+import { ChildProcess, type SpawnOptions } from 'node:child_process'
+import { mkdir, realpath, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { createBashTool } from './bash-tool'
+import { classifyBashCommandIntent, createBashTool, isReadOnlyBashCommand } from './bash-tool'
+import {
+  buildBwrapArgs,
+  buildSeatbeltProfile,
+  createLocalBashOperations,
+  isSeatbeltAvailable,
+  scrubbedParentEnv
+} from './operations'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 
 describe('bash tool', () => {
@@ -320,11 +330,371 @@ describe('bash tool', () => {
     ['echo hi > f.txt', false],
     ['git push', false],
     ['ls |', false],
-    ['node script.js', false]
+    ['node script.js', false],
+    ['cat /etc/passwd', false],
+    ['cat /etc/shadow', false],
+    ['cat ~/.ssh/id_rsa', false],
+    ['ls ~/.aws', false],
+    ['ls ~/.gnupg', false],
+    ['cat .env', false],
+    ['cat .env.local', false],
+    ['cat packages/app/.npmrc', false],
+    ['cat data/providers.db', false],
+    ['cat ../outside.txt', false],
+    ['git show HEAD:.env', false]
   ])(
     'user submits %s when scheduling tools, then parallel execution eligibility is %s',
     (command, safe) => {
       expect(createBashTool().isConcurrencySafe({ command })).toBe(safe)
+      expect(isReadOnlyBashCommand(command)).toBe(safe)
+    }
+  )
+
+  it('user scrubs parent environment when spawning Bash, then secrets are stripped and clean defaults apply', () => {
+    const cleaned = scrubbedParentEnv({
+      PATH: '/usr/bin:/bin',
+      HOME: '/Users/dev',
+      OPENAI_API_KEY: 'sk-secret',
+      DB_PASSWORD: 'pw',
+      APP_SECRET: 's',
+      GH_TOKEN: 'ghp_123',
+      GITHUB_ACTIONS: 'true',
+      AWS_ACCESS_KEY_ID: 'akia',
+      AZURE_CLIENT_ID: 'az',
+      GCP_PROJECT: 'gcp',
+      GOOGLE_APPLICATION_CREDENTIALS: '/tmp/key.json',
+      NPM_TOKEN: 'npm_123',
+      ELECTRON_RUN_AS_NODE: '1',
+      SSH_AUTH_SOCK: '/tmp/ssh.sock',
+      SESSION_COOKIE: 'abc',
+      PRIVATE_KEY_PATH: '/tmp/priv',
+      TERM: 'xterm-256color',
+      PAGER: 'less'
+    })
+
+    expect(cleaned.PATH).toBe('/usr/bin:/bin')
+    expect(cleaned.HOME).toBe('/Users/dev')
+    expect(cleaned.NO_COLOR).toBe('1')
+    expect(cleaned.TERM).toBe('dumb')
+    expect(cleaned.PAGER).toBe('cat')
+    expect(cleaned.GIT_PAGER).toBe('cat')
+    expect(cleaned.OPENAI_API_KEY).toBeUndefined()
+    expect(cleaned.DB_PASSWORD).toBeUndefined()
+    expect(cleaned.APP_SECRET).toBeUndefined()
+    expect(cleaned.GH_TOKEN).toBeUndefined()
+    expect(cleaned.GITHUB_ACTIONS).toBeUndefined()
+    expect(cleaned.AWS_ACCESS_KEY_ID).toBeUndefined()
+    expect(cleaned.AZURE_CLIENT_ID).toBeUndefined()
+    expect(cleaned.GCP_PROJECT).toBeUndefined()
+    expect(cleaned.GOOGLE_APPLICATION_CREDENTIALS).toBeUndefined()
+    expect(cleaned.NPM_TOKEN).toBeUndefined()
+    expect(cleaned.ELECTRON_RUN_AS_NODE).toBeUndefined()
+    expect(cleaned.SSH_AUTH_SOCK).toBeUndefined()
+    expect(cleaned.SESSION_COOKIE).toBeUndefined()
+    expect(cleaned.PRIVATE_KEY_PATH).toBeUndefined()
+  })
+
+  function createFakeChildProcess(options?: { pid?: number; exitCode?: number | null }) {
+    const child = new ChildProcess()
+    const stdout = new PassThrough()
+    const stderr = new PassThrough()
+    child.stdout = stdout
+    child.stderr = stderr
+    Object.defineProperty(child, 'pid', {
+      value: options?.pid ?? 2_000_000_000,
+      configurable: true
+    })
+    Object.defineProperty(child, 'exitCode', {
+      value: options?.exitCode ?? null,
+      writable: true,
+      configurable: true
+    })
+    child.kill = () => true
+    return { child, stdout, stderr }
+  }
+
+  it('user spawns Bash by default when executing, then non-login shell and scrubbed env apply unless inheritEnv is set', async () => {
+    const cwd = await createTemporaryWorkspace('mico-bash-env-')
+    const captured: Array<{ args: readonly string[]; options: SpawnOptions }> = []
+    const spawnImmediateOk = (_cmd: string, args: readonly string[], opts: SpawnOptions) => {
+      captured.push({ args, options: opts })
+      const { child, stdout, stderr } = createFakeChildProcess()
+      queueMicrotask(() => {
+        stdout.end('ok\n')
+        stderr.end()
+        Object.defineProperty(child, 'exitCode', { value: 0, configurable: true })
+        child.emit('exit', 0, null)
+        child.emit('close', 0, null)
+      })
+      return child
+    }
+
+    const previousSecret = process.env.MICO_TEST_SECRET_TOKEN
+    process.env.MICO_TEST_SECRET_TOKEN = 'top-secret'
+    try {
+      const scrubbedOps = createLocalBashOperations({ spawnProcess: spawnImmediateOk })
+      await scrubbedOps.exec('echo hi', cwd, {
+        timeoutMs: 5_000,
+        signal: new AbortController().signal,
+        onStdout: () => {},
+        onStderr: () => {}
+      })
+
+      const inheritedOps = createLocalBashOperations({
+        inheritEnv: true,
+        spawnProcess: spawnImmediateOk
+      })
+      await inheritedOps.exec('echo hi', cwd, {
+        timeoutMs: 5_000,
+        signal: new AbortController().signal,
+        onStdout: () => {},
+        onStderr: () => {}
+      })
+
+      expect(captured[0]?.args[0]).toBe(process.platform === 'win32' ? '/d' : '-c')
+      expect(captured[0]?.options.env?.MICO_TEST_SECRET_TOKEN).toBeUndefined()
+      expect(captured[0]?.options.env?.NO_COLOR).toBe('1')
+      expect(captured[0]?.options.env?.PAGER).toBe('cat')
+      expect(captured[1]?.options.env?.MICO_TEST_SECRET_TOKEN).toBe('top-secret')
+    } finally {
+      if (previousSecret === undefined) delete process.env.MICO_TEST_SECRET_TOKEN
+      else process.env.MICO_TEST_SECRET_TOKEN = previousSecret
+    }
+  })
+
+  it('user configures bwrap or seatbelt sandbox when spawning Bash, then profiles and failClosed enforce containment', async () => {
+    const cwd = await createTemporaryWorkspace('mico-bash-sandbox-')
+    await mkdir(join(cwd, '.git'), { recursive: true })
+    await writeFile(join(cwd, '.npmrc'), 'token=abc\n')
+    const deniedFile = join(cwd, 'providers.db')
+    await writeFile(deniedFile, 'db')
+    const canonicalCwd = await realpath(cwd)
+
+    const profile = buildSeatbeltProfile(cwd, { deniedReadPaths: [deniedFile] })
+    expect(profile).toContain(`(subpath "${canonicalCwd}")`)
+    expect(profile).toContain('(deny file-read*')
+    expect(profile).toContain('providers.db')
+    expect(profile).toContain('\\\\.env\\\\.[^/]+')
+
+    const bwrapArgs = buildBwrapArgs(cwd, { executable: '/bin/sh', arguments: ['-c'] }, 'echo hi', [
+      deniedFile
+    ])
+    expect(bwrapArgs.slice(0, 14)).toEqual([
+      '--ro-bind',
+      '/',
+      '/',
+      '--dev',
+      '/dev',
+      '--unshare-pid',
+      '--proc',
+      '/proc',
+      '--die-with-parent',
+      '--tmpfs',
+      '/tmp',
+      '--bind',
+      canonicalCwd,
+      canonicalCwd
+    ])
+    expect(bwrapArgs).toContain('--ro-bind')
+    expect(bwrapArgs).toContain('/dev/null')
+    expect(bwrapArgs.slice(-4)).toEqual(['--', '/bin/sh', '-c', 'echo hi'])
+
+    const unavailableMode = process.platform === 'darwin' ? 'bwrap' : 'seatbelt'
+    const failClosedOps = createLocalBashOperations({
+      sandbox: unavailableMode,
+      failClosed: true
+    })
+    await expect(
+      failClosedOps.exec('echo hi', cwd, {
+        timeoutMs: 5_000,
+        signal: new AbortController().signal,
+        onStdout: () => {},
+        onStderr: () => {}
+      })
+    ).rejects.toThrow(/failClosed/i)
+  })
+
+  it('user hits sandbox runner failure versus denial when running Bash, then notices stay distinct and actionable', async () => {
+    const cwd = await createTemporaryWorkspace('mico-bash-sandbox-notices-')
+    const canonicalCwd = await realpath(cwd)
+
+    const runWithStderr = async (stderrText: string): Promise<string> => {
+      const capturedStderr: string[] = []
+      const ops = createLocalBashOperations({
+        sandbox: 'bwrap',
+        spawnProcess: () => {
+          const { child, stdout, stderr } = createFakeChildProcess()
+          queueMicrotask(() => {
+            stdout.end()
+            stderr.end(stderrText)
+            Object.defineProperty(child, 'exitCode', { value: 1, configurable: true })
+            child.emit('exit', 1, null)
+            child.emit('close', 1, null)
+          })
+          return child
+        }
+      })
+      await ops.exec('touch /etc/forbidden', cwd, {
+        timeoutMs: 5_000,
+        signal: new AbortController().signal,
+        onStdout: () => {},
+        onStderr: (text) => capturedStderr.push(text)
+      })
+      return capturedStderr.join('')
+    }
+
+    const runnerFailure = await runWithStderr('bwrap: Creating new namespace failed: EPERM\n')
+    expect(runnerFailure).toContain('Sandbox notice')
+    expect(runnerFailure).toContain('runner failed')
+
+    const denial = await runWithStderr('touch: /etc/forbidden: Read-only file system\n')
+    expect(denial).toContain('Sandbox notice')
+    expect(denial).toContain('Allowed write scope:')
+    expect(denial).toContain(canonicalCwd)
+  })
+
+  it.runIf(isSeatbeltAvailable())(
+    'user enables Seatbelt with deniedReadPaths when writing protected files or reading secrets, then OS denies both',
+    async () => {
+      const cwd = await createTemporaryWorkspace('mico-seatbelt-live-')
+      await mkdir(join(cwd, 'packages', 'core', '.git', 'hooks'), { recursive: true })
+      const secretFile = join(cwd, 'providers.db')
+      await writeFile(secretFile, 'top-secret-db')
+
+      const ops = createLocalBashOperations({
+        sandbox: 'seatbelt',
+        deniedReadPaths: [secretFile]
+      })
+
+      const npmrcRes = await ops.exec('echo bad > packages/core/.npmrc', cwd, {
+        timeoutMs: 5_000,
+        signal: new AbortController().signal,
+        onStdout: () => {},
+        onStderr: () => {}
+      })
+      expect(npmrcRes.exitCode).not.toBe(0)
+
+      const envRes = await ops.exec('echo bad > packages/core/.env.local', cwd, {
+        timeoutMs: 5_000,
+        signal: new AbortController().signal,
+        onStdout: () => {},
+        onStderr: () => {}
+      })
+      expect(envRes.exitCode).not.toBe(0)
+
+      const readStderr: string[] = []
+      const readRes = await ops.exec('cat providers.db', cwd, {
+        timeoutMs: 5_000,
+        signal: new AbortController().signal,
+        onStdout: () => {},
+        onStderr: (text) => readStderr.push(text)
+      })
+      expect(readRes.exitCode).not.toBe(0)
+      expect(readStderr.join('')).toContain('Sandbox notice')
+    }
+  )
+
+  it('user has a background child holding stdout open when shell exits, then idle grace preserves output without hanging', async () => {
+    const cwd = await createTemporaryWorkspace('mico-bash-post-exit-')
+    vi.useFakeTimers()
+
+    const { child, stdout } = createFakeChildProcess()
+    const ops = createLocalBashOperations({
+      postExitPipeIdleMs: 100,
+      spawnProcess: () => child
+    })
+
+    let capturedOut = ''
+    const pending = ops.exec('echo done &', cwd, {
+      timeoutMs: 10_000,
+      signal: new AbortController().signal,
+      onStdout: (text) => {
+        capturedOut += text
+      },
+      onStderr: () => {}
+    })
+
+    stdout.write('part-1\n')
+    Object.defineProperty(child, 'exitCode', { value: 0, configurable: true })
+    child.emit('exit', 0, null)
+
+    // Chunk arriving within the 100ms idle grace resets the timer and is not truncated.
+    await vi.advanceTimersByTimeAsync(60)
+    stdout.write('part-2\n')
+    await vi.advanceTimersByTimeAsync(60)
+    expect(capturedOut).toBe('part-1\npart-2\n')
+
+    // After 100ms of silence following the final chunk, exec settles without waiting for timeoutMs.
+    await vi.advanceTimersByTimeAsync(100)
+    await expect(pending).resolves.toEqual({ exitCode: 0, timedOut: false })
+  })
+
+  it('user has a background child streaming past timeout when shell already exited, then diagnostic explains open stdio', async () => {
+    const cwd = await createTemporaryWorkspace('mico-bash-post-exit-timeout-')
+    vi.useFakeTimers()
+
+    const { child, stdout } = createFakeChildProcess({ exitCode: 0 })
+    const ops = createLocalBashOperations({
+      postExitPipeIdleMs: 100,
+      spawnProcess: () => child
+    })
+
+    const capturedErr: string[] = []
+    const pending = ops.exec('noisy-bg &', cwd, {
+      timeoutMs: 150,
+      signal: new AbortController().signal,
+      onStdout: () => {},
+      onStderr: (text) => capturedErr.push(text)
+    })
+
+    child.emit('exit', 0, null)
+    await vi.advanceTimersByTimeAsync(60)
+    stdout.write('still-streaming\n')
+    await vi.advanceTimersByTimeAsync(60)
+    stdout.write('still-streaming-2\n')
+    await vi.advanceTimersByTimeAsync(50)
+
+    await expect(pending).resolves.toEqual({ exitCode: null, timedOut: true })
+    expect(capturedErr.join('')).toContain('shell process already exited')
+    expect(capturedErr.join('')).toContain('background child process kept stdout/stderr open')
+  })
+
+  it.each([
+    ['pnpm test && rm -rf src/', 'standard'],
+    ['pnpm test; id', 'standard'],
+    ['pnpm test || true', 'standard'],
+    ['pnpm test | tee log.txt', 'standard'],
+    ['pnpm test > out.txt', 'standard'],
+    ['pnpm test < in.txt', 'standard'],
+    ['pnpm test `id`', 'standard'],
+    ['pnpm test $(id)', 'standard'],
+    ['pnpm test\nrm -rf src/', 'standard'],
+    ['pnpm test', 'workspace_verify'],
+    ['pnpm --filter @mico/coding-agent typecheck', 'workspace_verify'],
+    ['pnpm exec vitest run src/foo.test.ts', 'workspace_verify'],
+    ['node --test', 'workspace_verify'],
+    ['rm -rf build/', 'standard'],
+    ['rm -fr /', 'dangerous'],
+    ['rm -r -f ..', 'dangerous'],
+    ['rm --recursive --force ~', 'dangerous'],
+    ['rm -rf .git', 'dangerous'],
+    ['rm -rf *', 'dangerous'],
+    ['export LD_PRELOAD=/tmp/pwn.so && ls', 'dangerous'],
+    [
+      'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.sshCommand GIT_CONFIG_VALUE_0=id git status',
+      'dangerous'
+    ],
+    ['GIT_CONFIG_KEY_0=core.fsmonitor git status', 'dangerous'],
+    ['GIT_CONFIG_VALUE_0=evil git status', 'dangerous'],
+    ['ELECTRON_RUN_AS_NODE=1 node -e 1', 'dangerous'],
+    ['NPM_CONFIG_SCRIPT_SHELL=/tmp/evil npm test', 'dangerous'],
+    ['npm_config_script_shell=/tmp/evil npm test', 'dangerous'],
+    ['PERL5OPT=-Mevil perl -e 1', 'dangerous'],
+    ['RUBYOPT=-revil ruby -e 1', 'dangerous']
+  ] as const)(
+    'user classifies %s when checking command intent, then intent is %s',
+    (command, expectedIntent) => {
+      expect(classifyBashCommandIntent(command).intent).toBe(expectedIntent)
     }
   )
 })

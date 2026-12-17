@@ -192,76 +192,82 @@ function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput> {
       context.signal.throwIfAborted()
       const { file_path } = input
       const hunks = resolveHunks(input)
-      const { path: target } = await resolveWorkspacePath(context.cwd, file_path)
-      return withFileMutationQueue(target, async () => {
-        context.signal.throwIfAborted()
-        const original = await operations.readFile(target)
-        if (Buffer.byteLength(original, 'utf8') > MAX_WRITE_BYTES) {
-          throw new Error(
-            `File exceeds the ${MAX_WRITE_BYTES / 1024} KiB Edit size limit. Narrow edits or use a targeted script.`
-          )
-        }
-        const { bom, content: withoutBom } = splitBom(original)
-        const lineEnding = detectLineEnding(withoutBom)
-        const sourceLf = withoutBom.replaceAll('\r\n', '\n')
+      const { path: target, canonical } = await resolveWorkspacePath(context.cwd, file_path)
+      return withFileMutationQueue(
+        target,
+        async () => {
+          context.signal.throwIfAborted()
+          const original = await operations.readFile(target)
+          if (Buffer.byteLength(original, 'utf8') > MAX_WRITE_BYTES) {
+            throw new Error(
+              `File exceeds the ${MAX_WRITE_BYTES / 1024} KiB Edit size limit. Narrow edits or use a targeted script.`
+            )
+          }
+          const { bom, content: withoutBom } = splitBom(original)
+          const lineEnding = detectLineEnding(withoutBom)
+          const sourceLf = withoutBom.replaceAll('\r\n', '\n')
 
-        let currentLf = sourceLf
-        let totalReplacements = 0
-        let matchMode: 'exact' | 'fuzzy' = 'exact'
-        const previewLines: string[] = []
+          let currentLf = sourceLf
+          let totalReplacements = 0
+          let matchMode: 'exact' | 'fuzzy' = 'exact'
+          const previewLines: string[] = []
 
-        for (let index = 0; index < hunks.length; index += 1) {
-          const label = hunks.length > 1 ? `Edit[${index}] ` : 'Edit '
-          const applied = applySingleHunk(currentLf, hunks[index], label)
-          currentLf = applied.nextLf
-          totalReplacements += applied.replacements
-          if (applied.mode === 'fuzzy') matchMode = 'fuzzy'
-          previewLines.push(
-            ...applied.beforeLf.split('\n').map((line) => `- ${line}`),
-            ...applied.afterLf.split('\n').map((line) => `+ ${line}`)
-          )
-        }
+          for (let index = 0; index < hunks.length; index += 1) {
+            const label = hunks.length > 1 ? `Edit[${index}] ` : 'Edit '
+            const applied = applySingleHunk(currentLf, hunks[index], label)
+            currentLf = applied.nextLf
+            totalReplacements += applied.replacements
+            if (applied.mode === 'fuzzy') matchMode = 'fuzzy'
+            previewLines.push(
+              ...applied.beforeLf.split('\n').map((line) => `- ${line}`),
+              ...applied.afterLf.split('\n').map((line) => `+ ${line}`)
+            )
+          }
 
-        if (currentLf === sourceLf) {
-          throw new Error('Edit produced no change. Re-read the file and provide an actual change.')
-        }
+          if (currentLf === sourceLf) {
+            throw new Error(
+              'Edit produced no change. Re-read the file and provide an actual change.'
+            )
+          }
 
-        const summary = generateWindowedDiff(sourceLf, currentLf)
-        context.signal.throwIfAborted()
-        emitToolOutputDelta(context, {
-          stream: 'preview',
-          delta: previewLines.join('\n')
-        })
-        const finalContent =
-          bom + (lineEnding === '\r\n' ? currentLf.replaceAll('\n', '\r\n') : currentLf)
-        await operations.writeFile(target, finalContent)
+          const summary = generateWindowedDiff(sourceLf, currentLf)
+          context.signal.throwIfAborted()
+          emitToolOutputDelta(context, {
+            stream: 'preview',
+            delta: previewLines.join('\n')
+          })
+          const finalContent =
+            bom + (lineEnding === '\r\n' ? currentLf.replaceAll('\n', '\r\n') : currentLf)
+          await operations.writeFile(target, finalContent)
 
-        const syntaxError = isLocalOperations
-          ? await checkWrittenFileSyntax(target, finalContent, context.signal)
-          : null
+          const syntaxError = isLocalOperations
+            ? await checkWrittenFileSyntax(target, finalContent, context.signal)
+            : null
 
-        const baseOutput =
-          hunks.length > 1
-            ? `Successfully applied ${hunks.length} edit(s) (${totalReplacements} replacement(s)) in ${file_path}.`
-            : `Successfully replaced ${totalReplacements} occurrence(s) in ${file_path}.`
-        const output = syntaxError
-          ? `${baseOutput}\n\n[Syntax error detected in ${file_path}]\n${syntaxError}`
-          : baseOutput
+          const baseOutput =
+            hunks.length > 1
+              ? `Successfully applied ${hunks.length} edit(s) (${totalReplacements} replacement(s)) in ${file_path}.`
+              : `Successfully replaced ${totalReplacements} occurrence(s) in ${file_path}.`
+          const output = syntaxError
+            ? `${baseOutput}\n\n[Syntax error detected in ${file_path}]\n${syntaxError}`
+            : baseOutput
 
-        const details: JsonObject = {
-          path: file_path,
-          replacements: totalReplacements,
-          matchMode,
-          firstChangedLine: summary.firstChangedLine,
-          addedLines: summary.addedLines,
-          removedLines: summary.removedLines,
-          diff: summary.diff
-        }
-        if (hunks.length > 1) details.editsApplied = hunks.length
-        if (syntaxError) details.syntaxError = syntaxError
+          const details: JsonObject = {
+            path: file_path,
+            replacements: totalReplacements,
+            matchMode,
+            firstChangedLine: summary.firstChangedLine,
+            addedLines: summary.addedLines,
+            removedLines: summary.removedLines,
+            diff: summary.diff
+          }
+          if (hunks.length > 1) details.editsApplied = hunks.length
+          if (syntaxError) details.syntaxError = syntaxError
 
-        return { output, details }
-      })
+          return { output, details }
+        },
+        { canonicalPath: canonical }
+      )
     }
   })
 }
