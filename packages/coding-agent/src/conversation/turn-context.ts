@@ -26,6 +26,9 @@ import { RECORD_TASK_PROGRESS, type TaskProgress } from '../tools/task-progress-
 import type { TurnRunHandle } from './session-store'
 import { SkillInvocationError } from './turn-failure'
 
+const SHORT_CACHE_TTL_MS = 5.5 * 60_000
+const LONG_CACHE_TTL_MS = 60.5 * 60_000
+
 interface TurnMemory {
   openContext(binding: { projectId: string | null }): MemoryContext
 }
@@ -295,6 +298,16 @@ async function captureTurnContext(
         ? [...replay.slice(0, end), ...contextMessages, ...replay.slice(end)]
         : replay
       const boundary = end + contextMessages.length
+      const effectiveCacheRetention: CacheRetention = cacheRetention ?? 'short'
+      const cacheTtlMs =
+        effectiveCacheRetention === 'short'
+          ? SHORT_CACHE_TTL_MS
+          : effectiveCacheRetention === 'long'
+            ? LONG_CACHE_TTL_MS
+            : undefined
+      let lastStepAtMs: number | undefined
+      let catalogEligible = Boolean(catalog)
+      let handoffEligible = Boolean(handoff)
       let previousContext: string | undefined
       let explicitPrefixLength = 0
       return {
@@ -302,6 +315,12 @@ async function captureTurnContext(
         history: initial,
         boundary,
         prepareStep(history, thinkingEffort, toolsAllowed, stepBoundary) {
+          const now = Date.now()
+          const idleTtlExpired =
+            lastStepAtMs !== undefined &&
+            cacheTtlMs !== undefined &&
+            now - lastStepAtMs > cacheTtlMs
+          lastStepAtMs = now
           const effectiveBoundary = Math.max(0, Math.min(stepBoundary ?? boundary, history.length))
           const reference = currentMemoryReference(memoryPreferences, history)
           const prepared = prepareTurnInput({
@@ -310,9 +329,13 @@ async function captureTurnContext(
             history,
             thinkingEffort,
             toolsAllowed,
-            applicationInputBudgetTokens
+            applicationInputBudgetTokens,
+            idleTtlExpired
           })
           // Optional context must never displace a tool result or a correction.
+          // Once omitted on an earlier step (due to tight budget or retirement),
+          // keep it omitted for the rest of the turn so it never splices back in
+          // at `effectiveBoundary` and invalidates the cached prefix.
           const extras: ChatProviderMessage[] = []
           const include = (item: ReturnType<typeof optionalReference> | null): boolean => {
             if (!item || !fitsReference(prepared, item)) return false
@@ -320,20 +343,25 @@ async function captureTurnContext(
             prepared.measurement.estimatedInputTokens += item.cost
             return true
           }
-          const hasHandoff =
-            handoff &&
-            !history.slice(effectiveBoundary).some((message) => message.role === 'user') &&
-            !history.some(
-              (message) =>
-                message.role === 'tool' &&
-                message.parts.some(
-                  (part) =>
-                    !part.isError &&
-                    (part.toolName === RECORD_TASK_PROGRESS || part.toolName === 'ReadTaskProgress')
-                )
-            ) &&
-            include(handoff)
-          const hasCatalog = include(catalog)
+          const hasHandoff = Boolean(
+            handoffEligible &&
+              handoff &&
+              !history.slice(effectiveBoundary).some((message) => message.role === 'user') &&
+              !history.some(
+                (message) =>
+                  message.role === 'tool' &&
+                  message.parts.some(
+                    (part) =>
+                      !part.isError &&
+                      (part.toolName === RECORD_TASK_PROGRESS ||
+                        part.toolName === 'ReadTaskProgress')
+                  )
+              ) &&
+              include(handoff)
+          )
+          if (!hasHandoff) handoffEligible = false
+          const hasCatalog = Boolean(catalogEligible && include(catalog))
+          if (!hasCatalog) catalogEligible = false
           const { messages } = prepared.request
           messages.splice(prefix.length + effectiveBoundary, 0, ...extras)
           const reminder =
@@ -373,7 +401,7 @@ async function captureTurnContext(
               }
             }
           }
-          prepared.request.cacheRetention = cacheRetention ?? 'short'
+          prepared.request.cacheRetention = effectiveCacheRetention
           prepared.request.collectPerformanceMetrics = true
           if (sessionId !== undefined) prepared.request.sessionId = sessionId
           return prepared

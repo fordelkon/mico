@@ -133,6 +133,11 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
     if (rendered) skillsSummary = rendered
   }
 
+  const attributedContextMessages = buildAttributedContextMessages({
+    projectGuidance,
+    skillsSummary
+  })
+
   const textGeneration = new TextGeneration()
   let disposed = false
   let lastReportedInputTokens: number | undefined
@@ -230,6 +235,20 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
       .filter((entry): entry is string => Boolean(entry))
       .join('\n\n')
 
+    const cacheRetention = options.cacheRetention ?? 'short'
+    // Preserve system-role authority for operator/extension custom instructions;
+    // otherwise share the live session prefix for prompt-cached compaction.
+    const hotCacheContext =
+      runtimeRef && !combinedCustomInstructions && cacheRetention !== 'none'
+        ? {
+            systemPrompt: runtimeRef.getSystemPrompt(),
+            attributedContextMessages,
+            tools: runtimeRef.getActiveRegistry().definitions,
+            cacheRetention,
+            sessionId
+          }
+        : undefined
+
     const { summary: finalSummary, fileOps } = await generateCompactionSummary({
       textGeneration,
       provider: options.provider,
@@ -238,7 +257,8 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
       maxSummaryChars,
       priorFileOps,
       customInstructions: combinedCustomInstructions || undefined,
-      isSplitTurn: cut.isSplitTurn
+      isSplitTurn: cut.isSplitTurn,
+      hotCacheContext
     })
     signal.throwIfAborted()
 
@@ -275,11 +295,6 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
       modifiedFiles: fileOps.modifiedFiles
     }
   }
-
-  const attributedContextMessages = buildAttributedContextMessages({
-    projectGuidance,
-    skillsSummary
-  })
 
   const estimateCurrentRequestTokens = (
     extraMessages: readonly ChatProviderMessage[] = []

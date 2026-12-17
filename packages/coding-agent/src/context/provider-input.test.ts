@@ -133,7 +133,7 @@ describe('tool history projection', () => {
     )
   })
 
-  it('user repeats a large read when call IDs are reused, then one copy stays visible and exact evidence is scoped', () => {
+  it('user repeats a large read when call IDs are reused, then the first copy stays intact and later duplicates collapse', () => {
     const output = 'x'.repeat(16_384)
     const read = (output: string): ChatProviderMessage => ({
       role: 'tool',
@@ -151,9 +151,9 @@ describe('tool history projection', () => {
     const outputs = request.messages.flatMap((message) =>
       message.role === 'tool' ? message.parts.map((part) => part.output) : []
     )
-    expect(Buffer.byteLength(outputs[0])).toBeLessThanOrEqual(128)
-    expect(outputs.slice(1)).toEqual([output + 'changed', output])
-    const handle = /handle=([a-f0-9]+)/.exec(outputs[0])?.[1] ?? ''
+    expect(outputs.slice(0, 2)).toEqual([output, output + 'changed'])
+    expect(Buffer.byteLength(outputs[2])).toBeLessThanOrEqual(128)
+    const handle = /handle=([a-f0-9]+)/.exec(outputs[2])?.[1] ?? ''
     expect(observations.get(handle)).toBe(output)
     expect(new TurnObservations().get(handle)).toBeUndefined()
     expect(measurement.shortenedToolResults).toBe(1)
@@ -251,22 +251,169 @@ describe('tool history projection', () => {
     expect(first.output).toHaveLength(1_010)
   })
 
-  it('user continues a long tool chain when old observations fill context, then recent evidence and failures survive', () => {
-    const output = 'start-' + '界'.repeat(17_000) + '-end'
+  it('user reads four large files across steps when total exceeds 96 KiB, then earlier projected messages stay byte-identical', () => {
+    const observations = new TurnObservations()
+    const toolContext = { definitions: [], historyBudgets: new Map<string, number>(), observations }
+    const makeBatch = (id: string, fill: string, bytes: number): ChatProviderMessage => ({
+      role: 'tool',
+      parts: [
+        {
+          type: 'tool-result',
+          toolCallId: id,
+          toolName: 'Read',
+          isError: false,
+          output: `start-${id}-${fill.repeat(bytes)}-end`
+        }
+      ]
+    })
+    const oversizedRead: ChatProviderToolResultPart = {
+      type: 'tool-result',
+      toolCallId: 'oversized',
+      toolName: 'Read',
+      isError: false,
+      output: 'head-' + 'z'.repeat(50 * 1024) + '-tail'
+    }
+    const preserved = [
+      {
+        type: 'tool-result' as const,
+        toolCallId: 'skill',
+        toolName: 'LoadSkill',
+        isError: false,
+        output: 'k'.repeat(50 * 1024)
+      },
+      {
+        type: 'tool-result' as const,
+        toolCallId: 'failed',
+        toolName: 'Bash',
+        isError: true,
+        output: 'e'.repeat(50 * 1024)
+      }
+    ]
+
+    const history: ChatProviderMessage[] = [{ role: 'tool', parts: [oversizedRead, ...preserved] }]
+    const snapshots: ChatProviderMessage[][] = []
+    const steps = [
+      makeBatch('f1', 'a', 30 * 1024),
+      makeBatch('f2', 'b', 30 * 1024),
+      makeBatch('f3', 'c', 30 * 1024),
+      makeBatch('f4', 'd', 30 * 1024)
+    ]
+
+    for (const batch of steps) {
+      history.push(batch)
+      const { request } = prepareTurnInput({
+        history,
+        prepareMessages: (messages) => [...messages],
+        toolContext,
+        thinkingEffort: 'none',
+        signal: new AbortController().signal
+      })
+      snapshots.push(request.messages)
+    }
+
+    // Oversized observation is capped at 32 KiB on ingest, while LoadSkill and errors stay intact.
+    const firstBatch = snapshots[0][0]
+    if (firstBatch.role !== 'tool') throw new Error('Expected first tool batch.')
+    expect(Buffer.byteLength(firstBatch.parts[0].output)).toBeLessThanOrEqual(32 * 1024)
+    const handle = /ReadToolResult handle=([a-f0-9]+)/.exec(firstBatch.parts[0].output)?.[1] ?? ''
+    expect(observations.get(handle)).toBe(oversizedRead.output)
+    expect(firstBatch.parts.slice(1)).toEqual(preserved)
+
+    // Every earlier projected message stays byte-for-byte identical as new 30 KiB reads arrive (>120 KiB total).
+    for (let step = 1; step < snapshots.length; step += 1) {
+      expect(snapshots[step].slice(0, snapshots[step - 1].length)).toEqual(snapshots[step - 1])
+    }
+  })
+
+  it('user crosses the input budget when reading files, then one batch sweep reclaims headroom so the next step stays stable', () => {
+    const observations = new TurnObservations()
+    const toolContext = { definitions: [], historyBudgets: new Map<string, number>(), observations }
+    const makeRead = (id: string, ch: string, chars: number): ChatProviderMessage => ({
+      role: 'tool',
+      parts: [
+        {
+          type: 'tool-result',
+          toolCallId: id,
+          toolName: 'Read',
+          isError: false,
+          output: `${id}-start-${ch.repeat(chars)}-end`
+        }
+      ]
+    })
+
+    const budget = 3_600
+    const history: ChatProviderMessage[] = [
+      makeRead('b0', 'a', 4_000),
+      makeRead('b1', 'b', 4_000),
+      makeRead('b2', 'c', 4_000),
+      makeRead('b3', 'd', 4_000)
+    ]
+
+    const step4 = prepareTurnInput({
+      history,
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      applicationInputBudgetTokens: budget,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+
+    // Sawtooth phase reclaims ~25% headroom in one batch while preserving the newest batch.
+    expect(step4.measurement.estimatedInputTokens).toBeLessThanOrEqual(Math.floor(budget * 0.75))
+    expect(step4.measurement.estimatedInputTokens).toBe(
+      estimatePreparedContextTokens(step4.request.messages).estimatedInputTokens
+    )
+    const compactedFirst = step4.request.messages[0]
+    if (compactedFirst.role !== 'tool') throw new Error('Expected compacted first batch.')
+    expect(Buffer.byteLength(compactedFirst.parts[0].output)).toBeLessThanOrEqual(512)
+    const handle =
+      /ReadToolResult handle=([a-f0-9]+)/.exec(compactedFirst.parts[0].output)?.[1] ?? ''
+    const originalFirst = history[0]
+    if (originalFirst.role !== 'tool') throw new Error('Expected original first batch.')
+    expect(observations.get(handle)).toBe(originalFirst.parts[0].output)
+    expect(step4.request.messages[3]).toEqual(history[3])
+
+    // The next step fits inside the reclaimed headroom without mutating any earlier message.
+    const step5History = [...history, makeRead('b4', 'e', 400)]
+    const step5 = prepareTurnInput({
+      history: step5History,
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      applicationInputBudgetTokens: budget,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+    expect(step5.request.messages.slice(0, step4.request.messages.length)).toEqual(
+      step4.request.messages
+    )
+    expect(step5.measurement.estimatedInputTokens).toBeLessThanOrEqual(budget)
+    expect(step5.measurement.estimatedInputTokens).toBe(
+      estimatePreparedContextTokens(step5.request.messages).estimatedInputTokens
+    )
+  })
+
+  it('user resumes after prompt cache expires when idleTtlExpired is set, then older observations compact to handles', () => {
+    const observations = new TurnObservations()
+    const toolContext = { definitions: [], historyBudgets: new Map<string, number>(), observations }
+    const output = 'start-' + '界'.repeat(4_000) + '-end'
     const result = (
       toolCallId: string,
       toolName: string,
+      suffix: string,
       isError = false
     ): ChatProviderToolResultPart => ({
       type: 'tool-result',
       toolCallId,
       toolName,
       isError,
-      output
+      output: `${output}-${suffix}`
     })
-    const old = result('old', 'Read')
-    const preserved = [result('instructions', 'LoadSkill'), result('failed', 'Bash', true)]
-    const recent = [result('recent-a', 'Read'), result('recent-b', 'Grep')]
+    const old = result('old', 'Read', 'old')
+    const preserved = [
+      result('instructions', 'LoadSkill', 'skill'),
+      result('failed', 'Bash', 'err', true)
+    ]
+    const recent = [result('recent-a', 'Read', 'a'), result('recent-b', 'Grep', 'b')]
     const history: ChatProviderMessage[] = [
       { role: 'tool', parts: [old, ...preserved] },
       {
@@ -281,26 +428,41 @@ describe('tool history projection', () => {
       },
       { role: 'tool', parts: recent }
     ]
-    const { request } = prepareTurnInput({
+
+    const warm = prepareTurnInput({
       history,
       prepareMessages: (messages) => [...messages],
+      toolContext,
+      idleTtlExpired: false,
       thinkingEffort: 'none',
       signal: new AbortController().signal
     })
-    const first = request.messages[0]
+    expect(warm.request.messages).toEqual(history)
+
+    const expired = prepareTurnInput({
+      history,
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      idleTtlExpired: true,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+    const first = expired.request.messages[0]
     if (first.role !== 'tool') throw new Error('Expected replayed tool results.')
     expect(first.parts[0]).toMatchObject({
       toolCallId: 'old',
       toolName: 'Read',
       isError: false,
-      output: expect.stringMatching(/^start-.*shortened.*-end$/s)
+      output: expect.stringMatching(/^start-.*ReadToolResult handle=[a-f0-9]+.*-old$/s)
     })
     expect(Buffer.byteLength(first.parts[0].output)).toBeLessThanOrEqual(512)
     expect(first.parts[0].output).not.toContain('\uFFFD')
+    const handle = /ReadToolResult handle=([a-f0-9]+)/.exec(first.parts[0].output)?.[1] ?? ''
+    expect(observations.get(handle)).toBe(old.output)
     expect(first.parts.slice(1)).toEqual(preserved)
-    expect(request.messages[1]).not.toHaveProperty('replay')
-    expect(request.messages[2]).toEqual(history[2])
-    expect(old.output).toBe(output)
+    expect(expired.request.messages[1]).not.toHaveProperty('replay')
+    expect(expired.request.messages[2]).toEqual(history[2])
+    expect(old.output).toBe(`${output}-old`)
     expect(history[1]).toHaveProperty('replay.responseId', 'previous')
   })
 

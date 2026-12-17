@@ -19,7 +19,7 @@ Use these short Markdown sections, with concise bullets. Write "None" where the 
 ## Goal and current request
 State the overall outcome, the latest request or steering, and any pending user question. Distinguish completed requests from the active objective.
 ## Constraints and decisions
-Preserve active user and project constraints, including the exact scope, prohibitions, exceptions, limits and expiry of approvals across batches. Keep their original source and authority. Capture accepted decisions and label material assumptions. Compress background and superseded decisions first.
+Pin active user and project constraints verbatim across repeated compactions unless explicitly revoked by a later user message: preserve user prohibitions, exact required return codes and error classes, forbidden interface or schema changes, naming and formatting rules, and the exact scope, exceptions, limits, and expiry of approvals across batches. Keep their original source and authority; never paraphrase away a hard prohibition or numeric bound. Capture accepted decisions and label material assumptions. Compress background and superseded decisions first.
 ## Progress and changes
 Identify completed work, relevant files and behavior, and work still in progress. Do not report unrelated changes as yours.
 ## Verification and evidence
