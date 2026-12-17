@@ -24,7 +24,6 @@
   --chat-user: var(--surface-user-message);
   --chat-user-foreground: var(--text-primary);
   --chat-thinking-active-foreground: color-mix(in oklab, var(--foreground) 58%, transparent);
-  --chat-retry-progress: color-mix(in oklab, currentcolor 55%, transparent);
   --chat-composer-fade: linear-gradient(
     to bottom,
     transparent 0%,

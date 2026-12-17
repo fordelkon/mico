@@ -110,13 +110,16 @@ describe('ChatMessageList', () => {
       const countdown = screen.getByText(/^Retrying in \d+s/)
       return countdown.textContent ?? ''
     }
-    expect(visibleCountdown()).toBe('Retrying in 2s · attempt 2 of 5.')
+    expect(visibleCountdown()).toBe('Retrying in 2s')
+    expect(screen.getByText('2/5')).toBeVisible()
     const readsBeforeCountdownTick = messages.latestMessageReads
 
     await act(() => vi.advanceTimersByTimeAsync(1_500))
 
-    expect(visibleCountdown()).toBe('Retrying in 1s · attempt 2 of 5.')
+    expect(visibleCountdown()).toBe('Retrying in 1s')
     expect(messages.latestMessageReads).toBe(readsBeforeCountdownTick)
+    await act(() => vi.advanceTimersByTimeAsync(500))
+    expect(screen.getByText('Retrying…')).toBeVisible()
   })
 
   it('user sees a pending thinking state when the response has no content, then it clears on text', () => {
@@ -202,14 +205,13 @@ describe('ChatMessageList', () => {
     expect(screen.queryByRole('button', { name: 'Thinking' })).toBeNull()
   })
 
-  it('user sees a neutral interruption heading when the response fails, then the provider message and retry remain', () => {
+  it('user loses connection when sending, then sees the cause and retry action', () => {
     renderMessageList({
       errorMessage: 'The chat provider could not complete the response.',
       onRetry: () => undefined
     })
 
     const outcome = screen.getByRole('alert')
-    expect(outcome).toHaveTextContent('Response interrupted')
     expect(outcome).toHaveTextContent('The chat provider could not complete the response.')
     expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible()
   })
@@ -230,31 +232,54 @@ describe('ChatMessageList', () => {
       retry: { attempt: 2, maxAttempts: 5, retryDelayMs: 2_000, startedAt: Date.now() }
     })
 
-    const retryStatus = (): HTMLElement => {
-      const status = screen
-        .getAllByRole('status')
-        .find((element) => element.textContent?.includes('attempt'))
-      if (!status) throw new Error('Retry announcement is missing.')
-      return status
-    }
-    expect(retryStatus()).toHaveTextContent('Retrying · attempt 2 of 5.')
-    const announcedBeforeTick = retryStatus().textContent
+    expect(screen.getByRole('status')).toHaveTextContent('Retrying · attempt 2 of 5.')
+    const announcedBeforeTick = screen.getByRole('status').textContent
 
     act(() => {
-      vi.advanceTimersByTime(250)
+      vi.advanceTimersByTime(1_000)
     })
 
-    expect(retryStatus().textContent).toBe(announcedBeforeTick)
-    expect(screen.getByTestId('retry-progress')).toBeVisible()
+    expect(screen.getByRole('status').textContent).toBe(announcedBeforeTick)
+  })
+
+  it('user waits when an empty step retries, then retry replaces Working', () => {
+    renderMessageList({
+      isResponding: true,
+      isThinkingEnabled: false,
+      messages: [{ id: 'pending', role: 'assistant', parts: [{ type: 'step-start' }] }],
+      retry: { attempt: 2, maxAttempts: 5, retryDelayMs: 800, startedAt: Date.now() }
+    })
+    expect(screen.getByText('Retrying…')).toBeVisible()
+    expect(screen.queryByText('Working')).not.toBeInTheDocument()
+  })
+
+  it('user reads history when a reply fails, then only earlier stops keep their label', () => {
+    const stopped: MicoUIMessage = {
+      id: 'first',
+      role: 'assistant',
+      metadata: { completionState: 'stopped' },
+      parts: [{ type: 'text', text: 'Partial reply' }]
+    }
+    renderMessageList({
+      messages: [
+        stopped,
+        { id: 'next', role: 'user', parts: [{ type: 'text', text: 'Continue' }] },
+        { ...stopped, id: 'last' }
+      ],
+      failureCode: 'provider_error',
+      errorMessage: 'The stream ended early.'
+    })
+    expect(screen.getAllByText('Response stopped')).toHaveLength(1)
+    expect(screen.getByRole('alert')).toHaveTextContent('The stream ended early.')
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument()
   })
 
   it.each([
-    ['provider_error', 'The model provider request failed'],
-    ['step_limit', 'The model reached its step limit'],
-    ['token_limit', 'The model reached its output token limit'],
-    ['aborted', 'The response was stopped'],
-    ['no_model', 'No model is selected'],
-    ['process_interrupted', 'The app was closed during the response']
+    ['step_limit', 'Step limit reached'],
+    ['token_limit', 'Output limit reached'],
+    ['aborted', 'Response stopped'],
+    ['no_model', 'No model selected'],
+    ['process_interrupted', 'Response interrupted']
   ] as const)(
     'user reads a named heading when the failure is %s, then the detail and retry remain',
     (failureCode, heading) => {

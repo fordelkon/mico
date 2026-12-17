@@ -16,7 +16,7 @@ import {
 } from '@mico/ui'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import { formatExactBytes, utf8ByteLength } from '@renderer/utils/format-bytes'
-import { CheckIcon, CopyIcon, FileTextIcon } from 'lucide-react'
+import { CheckIcon, CircleMinusIcon, CopyIcon, FileTextIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { Markdown } from '../../markdown/markdown'
@@ -31,6 +31,7 @@ import { SteeringReceiptRow } from './steering-receipts'
 type ChatMessageProps = {
   message: MicoUIMessage
   isStreaming: boolean
+  feedback?: React.ReactNode
   pendingLabel?: string
   showActions?: boolean
 }
@@ -293,6 +294,7 @@ function groupAssistantParts(
 function ChatMessageComponent({
   message,
   isStreaming,
+  feedback,
   pendingLabel,
   showActions = false
 }: ChatMessageProps): React.JSX.Element {
@@ -377,6 +379,7 @@ function ChatMessageComponent({
                     // so it settles instead of staying live for the rest of the turn.
                     isSettled={index < assistantBlocks.length - 1}
                     isStreaming={isStreaming}
+                    isRetrying={isStreaming && Boolean(feedback)}
                     parts={block.parts}
                   />
                 ) : (
@@ -386,7 +389,9 @@ function ChatMessageComponent({
                         {/* Only the tail block still streams; settled interim
                             text must not carry the live caret. */}
                         <Markdown
-                          isStreaming={isStreaming && index === assistantBlocks.length - 1}
+                          isStreaming={
+                            isStreaming && !feedback && index === assistantBlocks.length - 1
+                          }
                           text={block.text}
                         />
                       </div>
@@ -396,7 +401,7 @@ function ChatMessageComponent({
               </div>
             ))
           : null}
-        {!isUser && isStreaming && !assistantBlocks.length && !documents.length ? (
+        {!isUser && isStreaming && !feedback && !assistantBlocks.length && !documents.length ? (
           <AgentLoadingIndicator label={pendingLabel} />
         ) : null}
         {isUser && (text || !documents.length) ? (
@@ -414,11 +419,13 @@ function ChatMessageComponent({
             </BubbleContent>
           </Bubble>
         ) : null}
-        {!isUser && message.metadata?.completionState === 'stopped' ? (
-          <div className="chat-process-row" data-tone="neutral" role="status">
-            <p className="chat-process-row__label">Response stopped</p>
-          </div>
-        ) : null}
+        {feedback ??
+          (!isUser && message.metadata?.completionState === 'stopped' ? (
+            <div className="chat-process-row" data-tone="neutral" role="status">
+              <CircleMinusIcon aria-hidden="true" className="size-4 text-text-tertiary" />
+              <p className="chat-process-row__label">Response stopped</p>
+            </div>
+          ) : null)}
         {canCopy && (
           <MessageFooter
             className={`min-h-6 text-text-tertiary motion-safe:transition-opacity ${showActions ? '' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100'}`}

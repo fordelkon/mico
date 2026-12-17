@@ -73,14 +73,16 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
   id,
   isSettled = false,
   isStreaming,
+  isRetrying = false,
   parts
 }: {
   id: string
   isSettled?: boolean
   isStreaming: boolean
+  isRetrying?: boolean
   parts: AgentActivityPart[]
 }): React.JSX.Element {
-  const isLive = isStreaming && !isSettled
+  const isLive = isStreaming && !isSettled && !isRetrying
   const [keepDetailsOpen, setKeepDetailsOpen] = React.useState(false)
   const timelineId = React.useId()
   const segments = React.useMemo(() => toTimelineSegments(parts), [parts])
@@ -125,7 +127,7 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
   // user inspected a row while it ran, keep that row and its viewport mounted.
   // Successful delegations and handoffs can still report failures or blockers.
   const canFold =
-    !isLive &&
+    (!isStreaming || isSettled) &&
     segments.length >= 4 &&
     tools.length > 0 &&
     completed.length === tools.length &&

@@ -7,12 +7,11 @@ import {
   MessageScrollerItem,
   MessageScrollerProvider,
   MessageScrollerViewport,
-  Spinner,
   useMessageScroller
 } from '@mico/ui'
 import { type ConversationTranscriptSource, useConversationTranscript } from '@renderer/hooks/chat'
 import type { ChatRetryState, MicoUIMessage } from '@renderer/types/chat'
-import { ArrowDownIcon, CircleAlertIcon } from 'lucide-react'
+import { ArrowDownIcon, CircleAlertIcon, RotateCwIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { ChatMessage } from './chat-message'
@@ -26,19 +25,16 @@ const PENDING_ASSISTANT_MESSAGE = {
   parts: []
 } satisfies MicoUIMessage
 
-/**
- * Readable headings for the persisted failure vocabulary; the detail message
- * still names the specific cause. Outcomes without a persisted kind — live
- * transport errors — stay neutral instead of guessing.
- */
+// Provider and transport messages already describe the cause. A generic
+// heading would obscure the actionable part and change during recovery.
 const OUTCOME_HEADINGS = {
-  provider_error: 'The model provider request failed',
-  step_limit: 'The model reached its step limit',
-  token_limit: 'The model reached its output token limit',
-  aborted: 'The response was stopped',
-  no_model: 'No model is selected',
-  process_interrupted: 'The app was closed during the response'
-} satisfies Record<TurnFailureCode, string>
+  provider_error: undefined,
+  step_limit: 'Step limit reached',
+  token_limit: 'Output limit reached',
+  aborted: 'Response stopped',
+  no_model: 'No model selected',
+  process_interrupted: 'Response interrupted'
+} satisfies Record<TurnFailureCode, string | undefined>
 
 type ChatMessageListProps = {
   receipts?: readonly SteeringReceipt[]
@@ -58,57 +54,80 @@ type SubscribedChatMessageListProps = Omit<ChatMessageListProps, 'messages'> & {
   source: ConversationTranscriptSource
 }
 
-type RetryProgressStyle = React.CSSProperties & { '--retry-delay': string }
-
 function ConversationScrollHandle({ ref }: { ref?: React.Ref<() => void> }): null {
   const { scrollToEnd } = useMessageScroller()
   React.useImperativeHandle(ref, () => () => scrollToEnd({ behavior: 'instant' }), [scrollToEnd])
   return null
 }
 
-/**
- * One compact live process row for a scheduled retry; the spinner is real work.
- * The spoken announcement stays stable while the visible countdown ticks, so
- * assistive tech hears one retry notice instead of a new one every 250 ms.
- */
 function ChatRetryStatus({ retry }: { retry: ChatRetryState }): React.JSX.Element {
-  const [now, setNow] = React.useState(() => Date.now())
+  const deadline = retry.startedAt + retry.retryDelayMs
+  const [remainingMs, setRemainingMs] = React.useState(() => deadline - Date.now())
 
+  // Align updates to the next visible second, including after switching chats.
   React.useEffect(() => {
-    const intervalId = window.setInterval(() => setNow(Date.now()), 250)
-    return () => window.clearInterval(intervalId)
-  }, [])
-
-  const remainingSeconds = Math.max(
-    0,
-    Math.ceil((retry.startedAt + retry.retryDelayMs - now) / 1_000)
-  )
-  const retryProgressStyle: RetryProgressStyle = {
-    '--retry-delay': `${retry.retryDelayMs}ms`
-  }
+    if (remainingMs <= 0) return
+    const nextSecond = Math.ceil(remainingMs / 1_000) - 1
+    const timer = window.setTimeout(
+      () => setRemainingMs(deadline - Date.now()),
+      Math.max(0, deadline - Date.now() - nextSecond * 1_000)
+    )
+    return () => window.clearTimeout(timer)
+  }, [deadline, remainingMs])
 
   return (
-    <div className="chat-process-row" data-live="true">
-      <span aria-hidden="true" className="chat-process-row__node">
-        <Spinner className="size-3.5" />
+    <div className="agent-activity__live-status tabular-nums">
+      <span className="sr-only" role="status">
+        Retrying · attempt {retry.attempt} of {retry.maxAttempts}.
       </span>
-      <p className="chat-process-row__label">
-        <span aria-hidden="true">
-          {remainingSeconds > 0
-            ? `Retrying in ${remainingSeconds}s · attempt ${retry.attempt} of ${retry.maxAttempts}.`
-            : `Retrying · attempt ${retry.attempt} of ${retry.maxAttempts}.`}
-        </span>
-        <span className="sr-only" role="status">
-          Retrying · attempt {retry.attempt} of {retry.maxAttempts}.
-        </span>
-      </p>
-      <span
-        aria-hidden="true"
-        className="chat-retry-progress"
-        data-testid="retry-progress"
-        key={retry.startedAt}
-        style={retryProgressStyle}
-      />
+      <span aria-hidden="true" className="chat-process-row__node">
+        <RotateCwIcon
+          className={remainingMs > 0 ? 'size-3.5' : 'size-3.5 motion-safe:animate-spin'}
+        />
+      </span>
+      <span aria-hidden="true">
+        {retry.retryDelayMs >= 1_000 && remainingMs > 0
+          ? `Retrying in ${Math.ceil(remainingMs / 1_000)}s`
+          : 'Retrying…'}
+      </span>
+      <span aria-hidden="true" className="text-xs text-text-tertiary">
+        {retry.attempt}/{retry.maxAttempts}
+      </span>
+    </div>
+  )
+}
+
+function ChatFailure({
+  message,
+  failureCode,
+  onRetry
+}: {
+  message: string
+  failureCode?: TurnFailureCode
+  onRetry?: () => void
+}): React.JSX.Element {
+  const heading = failureCode && OUTCOME_HEADINGS[failureCode]
+  return (
+    <div className="chat-response-failure" role="alert">
+      <CircleAlertIcon aria-hidden="true" className="mt-1 size-4 text-destructive" />
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <div className="min-w-0 leading-6 text-text-secondary [overflow-wrap:anywhere]">
+          {heading && <p className="font-medium text-text-primary">{heading}</p>}
+          <p>{message}</p>
+        </div>
+        {onRetry && (
+          <Button
+            className="gap-1.5 text-text-primary"
+            seed="chat-retry"
+            size="xs"
+            variant="ghost"
+            onClick={onRetry}
+          >
+            <RotateCwIcon aria-hidden="true" className="size-3.5" />
+            Try again
+          </Button>
+        )}
+      </div>
     </div>
   )
 }
@@ -130,7 +149,13 @@ function ChatMessageList({
   const corrections = React.useMemo(() => groupReceipts(messages, receipts), [messages, receipts])
   // Once the assistant exists, its own visible content determines the pending
   // state so empty protocol events do not replace the mounted message.
-  const showPendingActivity = isResponding && latestMessage?.role !== 'assistant'
+  const latestAssistant = latestMessage?.role === 'assistant' ? latestMessage : undefined
+  const feedback = retry ? (
+    <ChatRetryStatus key={retry.startedAt} retry={retry} />
+  ) : errorMessage ? (
+    <ChatFailure message={errorMessage} failureCode={failureCode} onRetry={onRetry} />
+  ) : null
+  const showPendingActivity = isResponding && !latestAssistant && !feedback
   const pendingLabel = isThinkingEnabled ? undefined : 'Working'
 
   return (
@@ -142,7 +167,7 @@ function ChatMessageList({
       >
         <MessageScrollerViewport>
           <MessageScrollerContent
-            aria-busy={isResponding}
+            aria-busy={isResponding && !retry}
             className="mx-auto w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] gap-7 px-4 pt-6 pb-8 sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6"
           >
             {/* Preserve the mounted transcript when a response completes so the browser retains scroll position. */}
@@ -151,13 +176,10 @@ function ChatMessageList({
                 <MessageScrollerItem key={message.id} messageId={message.id}>
                   <ChatMessage
                     message={message}
-                    showActions={message.role === 'assistant' && message.id === latestMessage?.id}
+                    showActions={message === latestAssistant}
+                    feedback={message === latestAssistant ? feedback : null}
                     pendingLabel={pendingLabel}
-                    isStreaming={
-                      isResponding &&
-                      message.role === 'assistant' &&
-                      message.id === latestMessage?.id
-                    }
+                    isStreaming={isResponding && message === latestAssistant}
                   />
                   {corrections.get(message.id)?.map((receipt) => (
                     <SteeringReceiptRow key={receipt.id} receipt={receipt} />
@@ -174,32 +196,7 @@ function ChatMessageList({
                 </MessageScrollerItem>
               )}
             </>
-            {errorMessage && (
-              <div className="agent-turn-outcome" role="alert">
-                <CircleAlertIcon aria-hidden="true" className="size-4 flex-none" />
-                <div className="min-w-0 flex-1">
-                  {/* Persisted recovery names the failure kind in the heading;
-                      live transport errors keep the neutral wording, and the
-                      detail message names what actually happened either way. */}
-                  <div className="agent-turn-outcome__heading">
-                    {failureCode ? OUTCOME_HEADINGS[failureCode] : 'Response interrupted'}
-                  </div>
-                  <p className="agent-turn-outcome__detail">{errorMessage}</p>
-                </div>
-                {onRetry && (
-                  <Button
-                    className="rounded-lg"
-                    ink={false}
-                    size="sm"
-                    variant="outline"
-                    onClick={onRetry}
-                  >
-                    Try again
-                  </Button>
-                )}
-              </div>
-            )}
-            {retry && <ChatRetryStatus retry={retry} />}
+            {!latestAssistant && feedback}
             {status}
           </MessageScrollerContent>
         </MessageScrollerViewport>

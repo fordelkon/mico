@@ -536,30 +536,17 @@
   color: var(--destructive);
 }
 
-.agent-turn-outcome {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.625rem;
-  padding: 0.625rem 0.75rem;
-  border: 1px solid color-mix(in srgb, var(--destructive) 24%, var(--border-subtle));
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--destructive) 6%, transparent);
-  color: var(--destructive);
+.chat-response-failure {
+  display: grid;
+  grid-template-columns: 1rem minmax(0, 1fr);
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.25rem;
   font-size: 0.8125rem;
 }
 
-.agent-turn-outcome__heading {
-  font-weight: 500;
-}
-
-.agent-turn-outcome__detail {
-  margin-top: 0.125rem;
-  color: var(--text-secondary);
-  line-height: 1.5;
-}
-
 /* Compact process row for conversation-local lifecycle feedback (compaction
-   outcome, scheduled retry). It borrows the agent activity row's box, type and
+   outcome, stopped response). It borrows the agent activity row's box, type and
    tones so transient state reads in the same rhythm as the timeline, without
    claiming to be part of the message history. */
 .chat-process-row {
@@ -655,24 +642,6 @@
   }
 }
 
-.chat-retry-progress {
-  position: absolute;
-  bottom: -0.35rem;
-  left: 0;
-  width: 100%;
-  height: 1px;
-  transform: scaleX(0);
-  transform-origin: left;
-  background-color: var(--chat-retry-progress);
-  animation: chat-retry-progress var(--retry-delay) linear forwards;
-}
-
-@keyframes chat-retry-progress {
-  to {
-    transform: scaleX(1);
-  }
-}
-
 @keyframes agent-activity-live-pulse {
   0%,
   100% {
@@ -722,11 +691,6 @@ html[data-navigation-transition="conversation"]::view-transition-new(conversatio
   .agent-activity__node {
     animation: none;
     transition: none;
-  }
-
-  .chat-retry-progress {
-    transform: scaleX(1);
-    animation: none;
   }
 
   .chat-message-scroller [data-slot="message-scroller-button"]::after {
