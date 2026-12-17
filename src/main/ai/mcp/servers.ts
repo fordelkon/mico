@@ -17,7 +17,7 @@ import {
   McpServersSchema,
   McpToolSummarySchema
 } from '@shared/ipc/schemas/mcp'
-import { type Connection, McpFailure, withConnection } from './connection'
+import { Connection, McpFailure, normalizeMcpError, withConnection } from './connection'
 import { parameterHeaders } from './parameter-headers'
 import { McpInputSchema, validArguments } from './tool-input'
 
@@ -46,20 +46,32 @@ const storage = z
 type Catalog = z.output<typeof catalogSchema>
 type DiscoveryAttempt = { target: string; catalog?: Catalog }
 type Storage = z.output<typeof storage>
+type PooledSession = {
+  revision: string
+  target: string
+  connection: Connection
+  controller: AbortController
+  idleTimer?: NodeJS.Timeout
+  queue: Promise<void>
+}
 const maxStorage = 4 * 1024 * 1024
+const MCP_POOL_IDLE_TTL_MS = 5 * 60_000
 
 function target(server: McpServer): string {
   return server.transport === 'http' ? server.url : JSON.stringify([server.command, ...server.args])
 }
 
-async function readCatalog(connection: Connection): Promise<Catalog> {
-  const { name, version } = await connection.open()
+async function readCatalog(
+  connection: Connection,
+  operationSignal?: AbortSignal
+): Promise<Catalog> {
+  const { name, version } = await connection.open(operationSignal)
   const tools: Catalog['tools'] = []
   const cursors = new Set<string>()
   let cursor: string | undefined
   let excluded = 0
   do {
-    const page = await connection.list(cursor)
+    const page = await connection.list(cursor, operationSignal)
     if (page.tools.length + tools.length + excluded > MAX_MCP_CATALOG_TOOLS)
       throw new McpFailure(
         `MCP catalog exceeded ${MAX_MCP_CATALOG_TOOLS} tools. Limit the tools exposed by the server.`
@@ -92,10 +104,115 @@ class McpServers implements McpToolSource {
   readonly #path: string
   readonly #shutdown = new AbortController()
   readonly #tested = new Map<string, DiscoveryAttempt>()
+  readonly #pool = new Map<string, PooledSession>()
   #document?: JsonDocument<Storage>
 
   constructor(userDataPath: string) {
     this.#path = join(userDataPath, 'mcp-servers.json')
+  }
+
+  #evictPooled(serverId: string): void {
+    const entry = this.#pool.get(serverId)
+    if (!entry) return
+    this.#pool.delete(serverId)
+    if (entry.idleTimer) clearTimeout(entry.idleTimer)
+    entry.controller.abort()
+    void entry.connection.close()
+  }
+
+  #touchPooled(serverId: string, entry: PooledSession): void {
+    if (entry.idleTimer) clearTimeout(entry.idleTimer)
+    const timer = setTimeout(() => {
+      if (this.#pool.get(serverId) === entry) this.#evictPooled(serverId)
+    }, MCP_POOL_IDLE_TTL_MS)
+    timer.unref()
+    entry.idleTimer = timer
+  }
+
+  async #withPooledConnection<T>(
+    server: McpServer,
+    revision: string,
+    callerSignal: AbortSignal,
+    assertCurrent: () => void,
+    run: (connection: Connection, operationSignal: AbortSignal) => Promise<T>
+  ): Promise<T> {
+    const serverTarget = target(server)
+    const combinedCaller = AbortSignal.any([callerSignal, this.#shutdown.signal])
+
+    while (true) {
+      assertCurrent()
+      if (combinedCaller.aborted) {
+        throw new McpFailure('MCP operation cancelled.')
+      }
+
+      let entry = this.#pool.get(server.id)
+      if (
+        entry &&
+        (entry.revision !== revision || entry.target !== serverTarget || entry.connection.isClosed)
+      ) {
+        this.#evictPooled(server.id)
+        entry = undefined
+      }
+      if (!entry) {
+        const controller = new AbortController()
+        const poolSignal = AbortSignal.any([this.#shutdown.signal, controller.signal])
+        entry = {
+          revision,
+          target: serverTarget,
+          connection: new Connection(server, poolSignal),
+          controller,
+          queue: Promise.resolve()
+        }
+        this.#pool.set(server.id, entry)
+      }
+
+      const activeEntry = entry
+      const previous = activeEntry.queue
+      let releaseQueue!: () => void
+      activeEntry.queue = new Promise<void>((resolve) => {
+        releaseQueue = resolve
+      })
+
+      try {
+        await previous
+        assertCurrent()
+        if (combinedCaller.aborted) {
+          throw new McpFailure('MCP operation cancelled.')
+        }
+        // Re-check pool ownership after waiting: if an earlier error or idle sweep
+        // evicted this entry, loop to attach to the current pool slot rather than
+        // resurrecting a stale session or racing with a replacement entry.
+        if (this.#pool.get(server.id) !== activeEntry || activeEntry.connection.isClosed) {
+          continue
+        }
+
+        const deadline = AbortSignal.timeout(30_000)
+        const operationSignal = AbortSignal.any([combinedCaller, deadline])
+        try {
+          this.#touchPooled(server.id, activeEntry)
+          const result = await run(activeEntry.connection, operationSignal)
+          this.#touchPooled(server.id, activeEntry)
+          return result
+        } catch (error) {
+          const normalized = normalizeMcpError(
+            error instanceof Error ? error : null,
+            combinedCaller,
+            deadline
+          )
+          // Preserve warm sessions across tool-reported application errors; evict on
+          // transport, timeout, cancellation, or schema-drift failures.
+          if (
+            normalized.message !==
+            'The MCP tool reported an error. Check its arguments and server logs.'
+          ) {
+            if (this.#pool.get(server.id) === activeEntry) this.#evictPooled(server.id)
+          }
+          throw normalized
+        }
+      } finally {
+        releaseQueue()
+      }
+    }
   }
 
   async initialize(): Promise<void> {
@@ -133,7 +250,9 @@ class McpServers implements McpToolSource {
     const combined = signal
       ? AbortSignal.any([signal, this.#shutdown.signal])
       : this.#shutdown.signal
-    const catalog = await withConnection(server, combined, readCatalog)
+    const catalog = await withConnection(server, combined, (connection, opSignal) =>
+      readCatalog(connection, opSignal)
+    )
     if (combined.aborted || this.#tested.get(server.id) !== test)
       throw new McpFailure('MCP discovery was cancelled. Test the server again.')
     test.catalog = catalog
@@ -172,6 +291,7 @@ class McpServers implements McpToolSource {
         )
       return result.data
     })
+    this.#evictPooled(server.id)
     if (this.#tested.get(server.id) === tested) this.#tested.delete(server.id)
     return this.list()
   }
@@ -182,6 +302,7 @@ class McpServers implements McpToolSource {
       ...current,
       entries: current.entries.filter((entry) => entry.server.id !== id)
     }))
+    this.#evictPooled(id)
     return this.list()
   }
 
@@ -214,11 +335,13 @@ class McpServers implements McpToolSource {
                 if (error instanceof McpFailure) throw error
                 throw new McpFailure('Unsupported MCP input schema. Check the server definition.')
               }
-              return withConnection(
+              return this.#withPooledConnection(
                 server,
-                AbortSignal.any([signal, this.#shutdown.signal]),
-                async (connection) => {
-                  const fresh = await readCatalog(connection)
+                revision,
+                signal,
+                assertCurrent,
+                async (connection, operationSignal) => {
+                  const fresh = await readCatalog(connection, operationSignal)
                   if (
                     fresh.name !== catalog.name ||
                     fresh.version !== catalog.version ||
@@ -231,7 +354,7 @@ class McpServers implements McpToolSource {
                       'MCP server or tool changed. Test it again and review the tool before retrying.'
                     )
                   assertCurrent()
-                  return connection.call(tool.name, args, tool.inputSchema)
+                  return connection.call(tool.name, args, tool.inputSchema, operationSignal)
                 }
               )
             }
@@ -242,6 +365,9 @@ class McpServers implements McpToolSource {
 
   close(): void {
     this.#shutdown.abort()
+    for (const serverId of this.#pool.keys()) {
+      this.#evictPooled(serverId)
+    }
     this.#tested.clear()
   }
 }

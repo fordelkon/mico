@@ -71,10 +71,14 @@ function boundedResponse(response: Response): Response {
 class Connection {
   readonly #transport: StdioClientTransport | StreamableHTTPClientTransport
   #modern = true
+  #started = false
+  #openedInfo?: { name: string; version: string }
+  #closed = false
   #method = ''
   #tool?: string
   #headers?: Headers
   #id = 0
+  #activeOperationSignal?: AbortSignal
 
   constructor(
     server: McpServer,
@@ -100,13 +104,16 @@ class Connection {
                 if (this.#tool) headers.set('Mcp-Name', this.#tool)
                 this.#headers?.forEach((value, key) => headers.set(key, value))
               }
+              const signals: AbortSignal[] = [signal]
+              if (this.#activeOperationSignal) signals.push(this.#activeOperationSignal)
+              if (init?.signal) signals.push(init.signal)
               const response = boundedResponse(
                 await fetch(url, {
                   ...init,
                   headers,
                   redirect: 'error',
                   credentials: 'omit',
-                  signal: AbortSignal.any([signal, ...(init?.signal ? [init.signal] : [])])
+                  signal: AbortSignal.any(signals)
                 })
               )
               if (this.#method === 'server/discover' && response.status === 400) {
@@ -120,33 +127,54 @@ class Connection {
           })
   }
 
-  async open() {
-    this.signal.throwIfAborted()
-    await this.#transport.start()
+  get isClosed(): boolean {
+    return this.#closed || this.signal.aborted
+  }
+
+  async open(operationSignal?: AbortSignal) {
+    const activeSignal = operationSignal
+      ? AbortSignal.any([this.signal, operationSignal])
+      : this.signal
+    activeSignal.throwIfAborted()
+    if (!this.#started) {
+      await this.#transport.start()
+      this.#started = true
+    } else if (!this.#modern && this.#openedInfo) {
+      // Stateful MCP sessions (stdio / StreamableHTTP sessionId) forbid duplicate
+      // `initialize` handshakes once initialized; reuse negotiated serverInfo.
+      return this.#openedInfo
+    }
     try {
-      const result = modernServer.parse(await this.#request('server/discover'))
-      return result._meta['io.modelcontextprotocol/serverInfo']
+      const result = modernServer.parse(await this.#request('server/discover', {}, operationSignal))
+      const info = result._meta['io.modelcontextprotocol/serverInfo']
+      this.#openedInfo = info
+      return info
     } catch (error) {
-      if (!(error instanceof LegacyProbe)) throw error
+      if (!(error instanceof LegacyProbe) || this.#openedInfo) throw error
     }
     this.#modern = false
     const { protocolVersion, capabilities, serverInfo } = InitializeResultSchema.parse(
-      await this.#request('initialize', {
-        clientInfo,
-        capabilities: {},
-        protocolVersion: LATEST_PROTOCOL_VERSION
-      })
+      await this.#request(
+        'initialize',
+        {
+          clientInfo,
+          capabilities: {},
+          protocolVersion: LATEST_PROTOCOL_VERSION
+        },
+        operationSignal
+      )
     )
     if (!SUPPORTED_PROTOCOL_VERSIONS.includes(protocolVersion) || !capabilities.tools)
       throw new McpFailure('This MCP server does not support compatible tools. Check its version.')
     if (this.#transport instanceof StreamableHTTPClientTransport)
       this.#transport.setProtocolVersion(protocolVersion)
     await this.#transport.send({ jsonrpc: '2.0', method: 'notifications/initialized' })
+    this.#openedInfo = serverInfo
     return serverInfo
   }
 
-  async list(cursor?: string) {
-    const response = await this.#request('tools/list', cursor ? { cursor } : {})
+  async list(cursor?: string, operationSignal?: AbortSignal) {
+    const response = await this.#request('tools/list', cursor ? { cursor } : {}, operationSignal)
     return this.#modern ? modernList.parse(response) : ListToolsResultSchema.parse(response)
   }
 
@@ -154,14 +182,19 @@ class Connection {
     return this.#modern && this.#transport instanceof StreamableHTTPClientTransport
   }
 
-  async call(name: string, args: JsonObject, schema: JsonObject): Promise<string> {
+  async call(
+    name: string,
+    args: JsonObject,
+    schema: JsonObject,
+    operationSignal?: AbortSignal
+  ): Promise<string> {
     this.#tool = name
     if (this.mirrorsParameters) {
       const headers = parameterHeaders(schema, args)
       if (!headers) throw new McpFailure('Invalid MCP header parameters. Check the tool arguments.')
       this.#headers = headers
     }
-    const response = await this.#request('tools/call', { name, arguments: args })
+    const response = await this.#request('tools/call', { name, arguments: args }, operationSignal)
     const result = this.#modern
       ? modernResult.parse(response)
       : CallToolResultSchema.parse(response)
@@ -180,6 +213,8 @@ class Connection {
   }
 
   async close(): Promise<void> {
+    if (this.#closed) return
+    this.#closed = true
     if (
       !this.#modern &&
       this.#transport instanceof StreamableHTTPClientTransport &&
@@ -191,23 +226,34 @@ class Connection {
   }
 
   // One operation owns the transport. Only the initial probe may fall back.
-  async #request(method: string, params: JsonObject = {}): Promise<Result> {
-    this.signal.throwIfAborted()
+  async #request(
+    method: string,
+    params: JsonObject = {},
+    operationSignal?: AbortSignal
+  ): Promise<Result> {
+    const activeSignal = operationSignal
+      ? AbortSignal.any([this.signal, operationSignal])
+      : this.signal
+    activeSignal.throwIfAborted()
     this.#method = method
+    this.#activeOperationSignal = operationSignal
     const id = ++this.#id
     const { promise, resolve, reject } = Promise.withResolvers<Result>()
-    const probe = method === 'server/discover'
+    const probe = method === 'server/discover' && !this.#openedInfo
     const stdio = this.#transport instanceof StdioClientTransport
     const onAbort = (): void => {
       if (stdio)
         void this.#transport
           .send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id } })
           .catch(() => undefined)
-      reject(this.signal.reason)
+      reject(activeSignal.reason)
     }
-    this.signal.addEventListener('abort', onAbort, { once: true })
+    activeSignal.addEventListener('abort', onAbort, { once: true })
     const timer = probe && stdio ? setTimeout(() => reject(new LegacyProbe()), 2500) : undefined
-    this.#transport.onclose = () => reject(new Error('Connection closed'))
+    this.#transport.onclose = () => {
+      this.#closed = true
+      reject(new Error('Connection closed'))
+    }
     this.#transport.onerror = reject
     this.#transport.onmessage = (message) => {
       if (!('id' in message) || message.id !== id || 'method' in message) return
@@ -228,34 +274,42 @@ class Connection {
       void this.#transport.send({ jsonrpc: '2.0', method, id, params }).catch(reject)
       return await promise
     } finally {
+      this.#activeOperationSignal = undefined
       clearTimeout(timer)
-      this.signal.removeEventListener('abort', onAbort)
+      activeSignal.removeEventListener('abort', onAbort)
     }
   }
+}
+
+function normalizeMcpError(
+  error: Error | null,
+  callerSignal: AbortSignal,
+  deadline: AbortSignal
+): McpFailure {
+  if (callerSignal.aborted) return new McpFailure('MCP operation cancelled.')
+  if (deadline.aborted)
+    return new McpFailure('MCP operation timed out. Check the server before retrying.')
+  if (error instanceof McpFailure) return error
+  if (error instanceof StreamableHTTPError && [401, 403].includes(error.code ?? 0))
+    return new McpFailure('MCP server denied access. Check the endpoint and server authentication.')
+  return new McpFailure('MCP connection failed. Check the server and test the connection again.')
 }
 
 async function withConnection<T>(
   server: McpServer,
   signal: AbortSignal,
-  run: (connection: Connection) => Promise<T>
+  run: (connection: Connection, operationSignal: AbortSignal) => Promise<T>
 ): Promise<T> {
   const deadline = AbortSignal.timeout(30_000)
-  const connection = new Connection(server, AbortSignal.any([signal, deadline]))
+  const operationSignal = AbortSignal.any([signal, deadline])
+  const connection = new Connection(server, operationSignal)
   try {
-    return await run(connection)
+    return await run(connection, operationSignal)
   } catch (error) {
-    if (signal.aborted) throw new McpFailure('MCP operation cancelled.')
-    if (deadline.aborted)
-      throw new McpFailure('MCP operation timed out. Check the server before retrying.')
-    if (error instanceof McpFailure) throw error
-    if (error instanceof StreamableHTTPError && [401, 403].includes(error.code ?? 0))
-      throw new McpFailure(
-        'MCP server denied access. Check the endpoint and server authentication.'
-      )
-    throw new McpFailure('MCP connection failed. Check the server and test the connection again.')
+    throw normalizeMcpError(error instanceof Error ? error : null, signal, deadline)
   } finally {
     await connection.close()
   }
 }
 
-export { type Connection, McpFailure, withConnection }
+export { Connection, McpFailure, normalizeMcpError, withConnection }

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { existsSync, watch } from 'node:fs'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer, type RequestListener } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -202,6 +203,119 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
     } finally {
       delete process.env.MICO_MCP_TEST_SECRET
     }
+  })
+
+  it('user calls a stateful stdio server repeatedly when pooled, then process state persists and save evicts it', async () => {
+    const script = join(root, 'stateful.cjs')
+    await writeFile(
+      script,
+      `
+let ready = false
+let counter = 0
+require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+  const { id, method, params } = JSON.parse(line)
+  const reply = payload => console.log(JSON.stringify({jsonrpc:'2.0',id, ...payload}))
+  if (method === 'initialize') reply({result:{protocolVersion:params.protocolVersion, serverInfo:{name:'stateful',version:'1'},capabilities:{tools:{}}}})
+  else if (method === 'notifications/initialized') ready = true
+  else if (ready && method === 'tools/list') reply({result:{tools:[${JSON.stringify(lookup)}]}})
+  else if (ready && method === 'tools/call') {
+    counter += 1
+    reply({result:{content:[{type:'text',text:process.pid + ':' + counter}]}})
+  }
+  else reply({error:{code:-32601,message:'Unknown method'}})
+})
+`
+    )
+    const server: McpServer = {
+      ...fields,
+      transport: 'stdio',
+      command: process.execPath,
+      args: [script]
+    }
+    const { catalogId } = await servers.discover(server)
+    await servers.save({ ...server, catalogId, enabled: true, allowedTools: ['lookup'] })
+    const tool = servers.snapshot()[0]
+    const firstOut = await tool.call({ key: 'one' }, signal)
+    const secondOut = await tool.call({ key: 'two' }, signal)
+    const [pid1, count1] = firstOut.split(':')
+    const [pid2, count2] = secondOut.split(':')
+    expect(count1).toBe('1')
+    expect(count2).toBe('2')
+    expect(pid2).toBe(pid1)
+
+    await servers.save({ ...server, catalogId, enabled: true, allowedTools: ['lookup'] })
+    const refreshedTool = servers.snapshot()[0]
+    const thirdOut = await refreshedTool.call({ key: 'three' }, signal)
+    const [pid3, count3] = thirdOut.split(':')
+    expect(count3).toBe('1')
+    expect(pid3).not.toBe(pid1)
+  })
+
+  it('user removes a pooled server when a second call is queued behind an in-flight call, then queued call fails without respawning it', async () => {
+    const script = join(root, 'queued.cjs')
+    const spawnsLog = join(root, 'spawns.log')
+    const holdingFlag = join(root, 'holding.flag')
+    await writeFile(
+      script,
+      `
+const fs = require('node:fs')
+let ready = false
+require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+  const { id, method, params } = JSON.parse(line)
+  const reply = payload => console.log(JSON.stringify({jsonrpc:'2.0',id, ...payload}))
+  if (method === 'initialize') {
+    fs.appendFileSync(${JSON.stringify(spawnsLog)}, String(process.pid) + '\\n')
+    reply({result:{protocolVersion:params.protocolVersion, serverInfo:{name:'queued',version:'1'},capabilities:{tools:{}}}})
+  }
+  else if (method === 'notifications/initialized') ready = true
+  else if (ready && method === 'tools/list') reply({result:{tools:[${JSON.stringify(lookup)}]}})
+  else if (ready && method === 'tools/call') {
+    if (params.arguments && params.arguments.key === 'hold') {
+      fs.writeFileSync(${JSON.stringify(holdingFlag)}, '1')
+      return
+    }
+    reply({result:{content:[{type:'text',text:'ok'}]}})
+  }
+  else if (id !== undefined) reply({error:{code:-32601,message:'Unknown method'}})
+})
+`
+    )
+    const server: McpServer = {
+      ...fields,
+      transport: 'stdio',
+      command: process.execPath,
+      args: [script]
+    }
+    const { catalogId } = await servers.discover(server)
+    await servers.save({ ...server, catalogId, enabled: true, allowedTools: ['lookup'] })
+    const [tool] = servers.snapshot()
+
+    const held = new Promise<void>((resolve) => {
+      const watcher = watch(root, (_event, filename) => {
+        if (filename === 'holding.flag' || existsSync(holdingFlag)) {
+          watcher.close()
+          resolve()
+        }
+      })
+      cleanup.push(async () => watcher.close())
+      if (existsSync(holdingFlag)) {
+        watcher.close()
+        resolve()
+      }
+    })
+
+    const firstCall = tool.call({ key: 'hold' }, signal)
+    await held
+
+    const queuedCall = tool.call({ key: 'second' }, signal)
+    await servers.remove(server.id)
+
+    await expect(firstCall).rejects.toThrow(/MCP/i)
+    await expect(queuedCall).rejects.toThrow(/changed/i)
+
+    const spawnedPids = (await readFile(spawnsLog, 'utf8')).trim().split('\n').filter(Boolean)
+    // Expect exactly 2 spawns: discovery + first call. The evicted queued call must never respawn.
+    expect(spawnedPids).toHaveLength(2)
   })
 
   it('user cancels discovery when a connection hangs, then the request closes and no tool is exposed', async () => {
