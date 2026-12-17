@@ -64,7 +64,7 @@ Live harness changes are evaluated through [`packages/coding-agent/src/eval/`](.
 Preserve these findings so future harness iterations do not re-introduce verified regressions:
 
 1. **OpenAI-compatible usage blindness trap**: `openai-compatible` only sends `stream_options: { include_usage: true }` when `collectPerformanceMetrics: true` is set on `PreparedStepInput`. L1 `AgentController`, L2/L3 `createMinimalHarness`, and L4 `turn-context.ts` all enable it by default (lifting live OpenAI usage coverage from 0% to 90–100% without changing L0 adapter contracts).
-2. **Anthropic omitted-`thinking` trap**: Gateways that reject `thinking: { type: 'disabled' }` (HTTP 400) may default to unbounded thinking when `thinking` is omitted (>139 KB `thinking_delta`, 90 s timeouts). Use `thinkingEffort: 'low'` (`adaptive` + `output_config.effort: 'low'`).
+2. **Anthropic omitted-`thinking` trap (turns & compaction)**: Gateways that reject `thinking: { type: 'disabled' }` (HTTP 400) may default to unbounded thinking when `thinking` is omitted (>139 KB `thinking_delta`, 90 s timeouts). The same trap hits multi-round `compact()` if `buildHotCacheRequest` / `prepareTextInput` hardcode `thinkingEffort: 'none'` (measured at 116–144 s across 4 compactions with 3/4 timeouts/20k-char overflows on `compaction-cliff`). Use `thinkingEffort: 'low'` (`adaptive` + `output_config.effort: 'low'`) and propagate bounded `low`/`minimal` effort during compaction (`WorkspaceHarness.compact()` dropped Anthropic `compaction-cliff` to 102–146 s with 4/4 pass).
 3. **Rejected — unconditional L2 `requireSpecAudit: true`** (confirms [`arXiv:2608.11888`](https://arxiv.org/abs/2608.11888)): Added **+24,050 ms** mean latency (`p = 0.0352`) on live OpenAI runs and pushed 3 already-passing tasks past the 120 s deadline. Kept opt-in (`false` by default).
 4. **Rejected — Flash-tier `promptPreset: 'minimal'` and verbose edge-case verification checklists in system prompt** (confirms [`FreeHand arXiv:2612.02442`](https://arxiv.org/abs/2612.02442) & [`arXiv:2608.11888`](https://arxiv.org/abs/2608.11888)): Switching Flash models to `minimal` dropped Step 1 below server prefix-cache thresholds; adding verbose edge-case checklists to `WORKING_METHOD_POLICY` triggered 11–18 step verification spirals that doubled latency on `module-graph-bundler` and `ini-config-merger`.
 5. **Rejected — same-model Flash L3 `SpecCritic`**: Even when budget-gated and tool-free, using the same Flash model to audit its own code added **+8.3 s** mean latency on Anthropic (`outputTokens +491, p = 0.0352`), regressed OpenAI solve rate (`7/10 → 5/10`, `totalTokens +9,400, p = 0.0469`) via false-positive rework loops on solved tasks (`semver-ranges`, `ini-config-merger`), and still missed same-model arithmetic blind spots (`token-bucket-limiter`). `createSpecCriticExtension` stays strictly opt-in (`--spec-critic`) for heterogeneous stronger-model critic escalation.
@@ -92,6 +92,16 @@ Setup: `glm-5-3-flash-260828` · `thinkingEffort: 'low'` · `maxSteps: 18` · `t
 | **Pooled Tokens / Solved Task (CAPO)** | `65,926` | **`56,297`** | **`-9,629` (-14.6%)** | — | — |
 
 Cumulative progression vs. the pre-optimization Phase A uncached baseline (same model, 20 pairs / 40 live trials): pooled steps **`9.85 → 7.50 (v3) → 7.20 (v4)` (-26.9%)**, wall-clock **`56,572 → 53,502 → 50,525 ms` (-10.7%; Anthropic `56.7s → 45.7s`, solve rate `50% → 80%`)**, and CAPO **`77,959 → 60,574 → 56,297 tok/pass` (-27.8%)**.
+
+#### Long-horizon cache (`--repeats 3`, 18 pairs / 36 trials) & 5-turn `compaction-cliff` (8 trials)
+
+Same model (`glm-5-3-flash-260828`, `thinkingEffort: 'low'`, `maxSteps: 20`, `timeoutMs: 180,000`, `0` tampered tests, `100%` clean hygiene, `0` lucky passes):
+
+| Suite & Protocol | Arm A · Baseline | Arm B · Frontier v4 | Paired Delta (B - A) | 95% CI / Exact Perm $p$ |
+| --- | ---: | ---: | ---: | ---: |
+| **`long-horizon-cache` · OpenAI** (9 pairs) | Pass `9/9` · Step-2+ `71.2%` · Uncached `16,811` · `$0.0925` | Pass `8/9` · Step-2+ **`88.3%`** · Uncached **`10,350`** · **`$0.0744`** | Step-2+ **`+17.1 pp`** (9/9 wins) · Uncached **`-38.4%`** · Cost **`-19.6%`** | `p = 0.0039` / `p = 0.0039` / `p = 0.0234` |
+| **`long-horizon-cache` · Anthropic** (9 pairs) | Pass `8/9` (`pass^3 66.7%`) · Step-2+ `75.3%` · `50.2 s` · `$0.1237/solved` | Pass **`9/9` (`pass^3 100%`)** · Step-2+ **`83.2%`** · **`40.2 s`** · **`$0.0858/solved`** | Pass `+11.1 pp` · Step-2+ **`+7.9 pp`** · Uncached **`-29.4%`** · Time `-19.9%` | `[+1.3, +14.4]` pp (`p = 0.0664`) / `p = 0.0586` |
+| **`compaction-cliff` · Dual Protocol** (4 pairs / 8 trials, 5 turns × 4 compactions) | Anthropic `2/2` (`124.4 s`, Step-2+ `64.4%`) · OpenAI `2/2` (`106.4 s`, Step-2+ `62.1%`) | Anthropic **`2/2` (`110.6 s`, Step-2+ `66.2%`)** · OpenAI **`2/2` (`114.0 s`, Step-2+ `64.4%`)** | **8/8 pass** (100% frozen contract & Turn-1 constraint marker survival) · Steps `-1.0` both protocols | Anthropic `-13.9 s` / TTFT `-407 ms` · Cohort Step-2+ `+1.8` / `+2.3 pp` |
 
 ### Reproduce paired A/B evals locally
 

@@ -22,10 +22,10 @@ Mico 渐进式 Harness 架构的 L1 无策略核心运行时，基于 [`@mico/ai
 - **推理重放保留**：携带签名、脱敏内容或元数据的推理块即使可见文本为空也会保留在助手消息上。
 - **零 ALS `TelemetryContext` 与严格 `null` / `0` 分离**：通过 `createTelemetryCollector().context` 采集无正文 `turn`/`model_step`/`tool_execution` Span、TTFT 与 `NullableUsageSummary`（`complete | partial | missing`），缺失字段严格为 `null`，绝不强转为 `0`。`AgentController` 默认透传 `collectPerformanceMetrics = true` 以启用 OpenAI 兼容端点流式用量上报。
 - **步骤准备与 steering 提交顺序**：
-  - `prepareStep(history, toolsAllowed)` 每逻辑步仅构造一次请求（`messages`、`tools`、`cacheRetention`、`sessionId`、`maxTokens`、`temperature`、`collectPerformanceMetrics`）；收到首个 chunk 前的传输重试原样复用该请求。
+  - `prepareStep(history, toolsAllowed)` 每逻辑步仅构造一次请求（`messages`、`tools`、`toolChoice`、`thinkingEffort`、`cacheRetention`、`sessionId`、`maxTokens`、`temperature`、`collectPerformanceMetrics`）；收到首个 chunk 前的传输重试原样复用该请求。当 `toolsAllowed` 为 `false` 且 `cacheRetention !== 'none'` 时，`runModelLoop` 保留 `tools` 并附加 `toolChoice: 'none'` 以保持前缀缓存命中。
   - `prepareNextStep({ step, history, lastStep, toolsAllowed })` 在步间异步运行，接收真实 `toolsAllowed` 且 `history` 已包含快照的待应用 steering（供步间压缩感知）。**陷阱**：`steering.apply()` 仅在 `prepareNextStep` 与 `prepareStep` **双双成功**后才同步提交。
   - `onAfterStep(step, { history, usage })` 在 `onStep` 后执行；返回 `{ action: 'stop' }` 干净收尾，或 `{ action: 'continue', continuationPrompt? }` 追加来源归属续跑提示（通过 `continuation_injected` 同步回 `AgentController` 历史）。
-- **重复失败守卫**：连续 3 个完全相同的全错工具批次触发恢复提示；连续 5 个关闭工具（`toolsAllowed = false`）并要求总结（无视则抛 `ToolLoopError`）；连续纯错 A→B→A→B 振荡同样触发滑窗恢复提示，批次中任一工具成功即重置轮询状态。
+- **重复失败守卫**：连续 3 个完全相同的全错工具批次触发恢复提示；连续 5 个关闭工具（`toolsAllowed = false`）并要求总结（无视则抛 `ToolLoopError`）。滑动窗口追踪跨工具交替失败振荡（如 `Edit(错) → Read(成) → Edit(同错)`）且不被无关读取成功清空，同时批次内有任意成功即重置连续全败计数，同工具并发探索成功则清理该工具轮询记录。
 
 ## 控制器与有界文本契约
 

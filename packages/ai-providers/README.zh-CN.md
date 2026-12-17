@@ -52,7 +52,7 @@ for await (const chunk of stream) {
 - 跨 Provider 或跨模型重放历史时，自动剥离异构推理块与续接锚点。
 - 当目标协议对工具调用 ID 有字符集或长度限制时，确定性清洗 ID 并保持调用与结果一一对齐。
 
-在 `provider.stream()` 中传入 `cacheRetention`（`'none' | 'short' | 'long'`）与 `sessionId` 即可启用 Prompt Caching：Anthropic 会在 `tools[last]`、`system` 以及最近两轮有效 user/tool-result 处附加最多 4 个 `cache_control` 断点（若代理网关拒绝 `cache_control`，则通过试探性提交协商平滑降级）；OpenAI 协议会传递按 64 个 Unicode 码位截断的 `prompt_cache_key`（在 Responses 且 `'long'` 模式下附加 `prompt_cache_retention: '24h'`）；三类适配器在 `sessionId` 存在且未禁用缓存时均会无冲突附带 `x-session-id` 会话亲和头。包根同时导出纯缓存保活决策与可重放性守卫（`evaluateCacheWarming`、`getCacheWarmingDelayMs`、`isCacheWarmingReplayable`）。`provider.stream()` 还支持按请求覆盖 `maxTokens` 与 `temperature`。
+在 `provider.stream()` 中传入 `cacheRetention`（`'none' | 'short' | 'long'`）、`sessionId` 以及可选 `toolChoice`（`'auto' | 'none'`）即可启用 Prompt Caching 并在综合/压缩步完整保留工具声明：Anthropic 会在 `tools[last]`、`system` 以及最近两轮有效 user/tool-result 处附加最多 4 个 `cache_control` 断点（若代理网关拒绝 `tool_choice` 或 `cache_control`，则通过试探性提交协商平滑降级）；OpenAI 协议会传递按 64 个 Unicode 码位截断的 `prompt_cache_key`（在 Responses 且 `'long'` 模式下附加 `prompt_cache_retention: '24h'`）；三类适配器在 `sessionId` 存在且未禁用缓存时均会无冲突附带 `x-session-id` 会话亲和头。包根同时导出纯缓存保活决策与可重放性守卫（`evaluateCacheWarming`、`getCacheWarmingDelayMs`、`isCacheWarmingReplayable`）。`provider.stream()` 还支持按请求覆盖 `maxTokens` 与 `temperature`。
 
 LM Studio 可在应用中通过其 OpenAI 兼容服务端点配置为自定义 `openai-compatible` Provider。
 
@@ -222,7 +222,7 @@ const readFile: ChatProviderTool = {
 
 只有在抵达 Provider 原生完成边界并成功解析 JSON 后，调用才会作为可执行的 `tool-input-available` 分片发出。在退化为 `tool-input-error` 之前，组装器会先运行保守的字符串修复（`repairJsonString`）处理 JSON 字符串中未转义的控制字符与非法反斜杠转义；格式损坏或非对象的完整参数会发出 `tool-input-error`。OpenAI Responses（`response.incomplete` 且原因为 `max_output_tokens`）与 OpenAI-compatible（`finish_reason: 'length'`）在工具调用中途触及原生输出上限时都会干净收尾：放弃未完成的部分工具调用（绝不输出可执行调用）并产生 `'length'` 的 `provider-finish`（Responses 还会保留 `continuation` 响应 ID）。若在没有原生长度上限信号的情况下流提前中断且仍有未完成调用，则仍以 `ProviderError`（`kind: 'incomplete_stream'`）失败。调用方应在继续对话前妥善处理这些结果。
 
-OpenAI Responses、OpenAI-compatible 与 Anthropic-compatible 适配器暴露统一的五档思考偏好（`none`、`low`、`medium`、`high`、`xhigh`），并乐观映射至各自的原生请求字段（Anthropic 自适应思考还会通过 `output_config.effort` 映射档位）。当端点对可选协议特性（`cache_control`、`prompt_cache_key`、`stream_options`）或思考参数返回 `400`/`422`（排除显式上下文超限错误）时，`request-negotiator` 会在当次请求内以试探方式重试降级候选，并**仅在某次重试返回 `2xx` 成功后**才将对应特性拒绝、自适应转预算思考降级或不支持的档位提交固化到 Provider 实例上——从而避免无关的 `400`/`422` 报错或自适应思考回退在后续会话中永久污染 `cache_control` 或 `prompt_cache_key`。
+OpenAI Responses、OpenAI-compatible 与 Anthropic-compatible 适配器暴露统一的五档思考偏好（`none`、`low`、`medium`、`high`、`xhigh`），并乐观映射至各自的原生请求字段（Anthropic 自适应思考还会通过 `output_config.effort` 映射档位）。当端点对可选协议特性（`toolChoiceNone`、`cacheControl`、`promptCacheKey`、`streamOptions`）或思考参数返回 `400`/`422`（排除显式上下文超限错误）时，`request-negotiator` 会在当次请求内以试探方式重试降级候选——优先剥离 `tool_choice: 'none'` 再触及缓存特性——并**仅在某次重试返回 `2xx` 成功后**才将对应特性拒绝、自适应转预算思考降级或不支持的档位提交固化到 Provider 实例上——从而避免无关的 `400`/`422` 报错、`tool_choice` 不兼容或自适应思考回退在后续会话中永久污染 `cache_control` 或 `prompt_cache_key`。
 
 ## Provider 错误分类与完成边界
 
