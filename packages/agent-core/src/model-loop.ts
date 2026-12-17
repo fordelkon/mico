@@ -263,13 +263,15 @@ async function runModelLoop({
         ? 'aborted'
         : 'error'
       : 'ok'
+    const finishedAtMs = telemetryNowMs()
+    const startedAtMs = Math.max(0, finishedAtMs - durationMs)
     const spanEnd: TelemetrySpanEnd = {
       traceId: telemetry.traceId,
       spanId,
       kind: 'tool_execution',
       name: `tool:${trace.toolName}`,
-      startedAtMs: trace.startedAt,
-      finishedAtMs: trace.finishedAt,
+      startedAtMs,
+      finishedAtMs,
       durationMs,
       status,
       step: stepNum,
