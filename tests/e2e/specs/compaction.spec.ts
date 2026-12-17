@@ -89,10 +89,14 @@ test('user runs /compact when the provider returns an empty summary, then the er
   provider
 }) => {
   await prepareConversation(app.window, provider)
+  // An empty cached-context summary falls back to a separate JSONL request.
+  provider.enqueue({ type: 'text', text: '' })
   provider.enqueue({ type: 'text', text: '' })
   await runCompactCommand(app.window)
   await expect(main(app.window).getByRole('alert')).toContainText('empty summary')
-  await expect(assistantMessages(app.window)).toHaveCount(1)
+  const replies = assistantMessages(app.window)
+  await expect(replies).toHaveCount(1)
+  await expect(replies.getByTestId('answer-content')).toHaveText('Original answer.')
 })
 
 test('user compacts context when the provider summarizes, then the confirmation survives theme changes', async ({
