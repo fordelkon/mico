@@ -10,6 +10,7 @@ import {
   collectProtocol,
   fetchCallRequestBody,
   readTool,
+  requestInitText,
   streamDependencies
 } from '../test-helpers'
 
@@ -298,27 +299,36 @@ describe('Anthropic-compatible provider', () => {
   })
 
   it('user sees a length finish when tokens run out, then xhigh reserves capacity', async () => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockResolvedValueOnce(new Response('', { status: 400 }))
-      .mockResolvedValue(
-        new Response(
-          'event: message_delta\ndata: {"delta":{"stop_reason":"max_tokens"}}\n\nevent: message_stop\ndata: {}\n\n'
-        )
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (_url, init) => {
+      const bodyText = await requestInitText(init)
+      if (bodyText.includes('"type":"adaptive"')) return new Response('', { status: 400 })
+      return new Response(
+        'event: message_delta\ndata: {"delta":{"stop_reason":"max_tokens"}}\n\nevent: message_stop\ndata: {}\n\n'
       )
+    })
     const provider = createChatProvider(
       providerConfig({ maxTokens: 8192 }),
       streamDependencies(fetch)
     )
 
+    expect(provider.isAdaptiveThinking?.()).toBe(true)
     const chunks = await collectProtocol(
       await provider.stream(streamInput('Hi', { thinkingEffort: 'xhigh' }))
     )
 
     expect(chunks).toContainEqual({ type: 'provider-finish', reason: 'length' })
+    expect(await fetchCallRequestBody(fetch, 0)).toMatchObject({
+      thinking: { type: 'adaptive' },
+      output_config: { effort: 'max' }
+    })
     expect(await fetchCallRequestBody(fetch, 1)).toMatchObject({
+      thinking: { type: 'adaptive' },
+      output_config: { effort: 'high' }
+    })
+    expect(await fetchCallRequestBody(fetch, 2)).toMatchObject({
       thinking: { type: 'enabled', budget_tokens: 7168 }
     })
+    expect(provider.isAdaptiveThinking?.()).toBe(false)
   })
 
   it('user gets adaptive thinking when a model is unknown, then the request probes it', async () => {
@@ -647,10 +657,11 @@ describe('Anthropic-compatible provider', () => {
   })
 
   it('user gets cache_control breakpoints when cacheRetention is enabled, then proxy rejection falls back cleanly', async () => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockResolvedValueOnce(new Response('', { status: 400 }))
-      .mockImplementation(async () => new Response('event: message_stop\ndata: {}\n\n'))
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (_url, init) => {
+      const bodyText = await requestInitText(init)
+      if (bodyText.includes('"cache_control"')) return new Response('', { status: 400 })
+      return new Response('event: message_stop\ndata: {}\n\n')
+    })
     const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
 
     const input = streamInput('Hi', {
@@ -665,7 +676,7 @@ describe('Anthropic-compatible provider', () => {
     await collect(await provider.stream(input))
     await collect(await provider.stream(input))
 
-    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(fetch).toHaveBeenCalledTimes(4)
     expect(await fetchCallRequestBody(fetch, 0)).toMatchObject({
       system: [
         {
@@ -694,10 +705,13 @@ describe('Anthropic-compatible provider', () => {
       ]
     })
     expect(await fetchCallRequestBody(fetch, 1)).toMatchObject({
+      system: [{ type: 'text', text: 'System rules.', cache_control: { type: 'ephemeral' } }]
+    })
+    expect(await fetchCallRequestBody(fetch, 2)).toMatchObject({
       system: 'System rules.',
       messages: [{ role: 'user', content: [{ type: 'text', text: 'Inspect.' }] }]
     })
-    expect(await fetchCallRequestBody(fetch, 2)).toMatchObject({
+    expect(await fetchCallRequestBody(fetch, 3)).toMatchObject({
       system: 'System rules.'
     })
   })
@@ -868,8 +882,13 @@ describe('Anthropic-compatible provider', () => {
         }
       ],
       messages: [
-        { role: 'user', content: [{ type: 'text', text: 'Workspace snapshot.' }] },
-        { role: 'user', content: [{ type: 'text', text: 'Inspect files.' }] },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'Workspace snapshot.' },
+            { type: 'text', text: 'Inspect files.' }
+          ]
+        },
         {
           role: 'assistant',
           content: [
@@ -911,7 +930,7 @@ describe('Anthropic-compatible provider', () => {
     expect(JSON.stringify(body).match(/"cache_control":/g)?.length).toBe(4)
   })
 
-  it('user gets both guidance and prompt cached when two user messages start a turn, then non-cacheable turns are skipped', async () => {
+  it('user gets adjacent user turns merged and non-cacheable turns skipped when breakpoints are placed, then two turns stay cached', async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValue(new Response('event: message_stop\ndata: {}\n\n'))
@@ -930,6 +949,9 @@ describe('Anthropic-compatible provider', () => {
                 { type: 'text', text: 'Second line.' }
               ]
             },
+            { role: 'assistant', parts: [{ type: 'text', text: 'Acknowledged.' }] },
+            { role: 'user', parts: [{ type: 'text', text: 'Follow up.' }] },
+            { role: 'assistant', parts: [{ type: 'text', text: 'Thinking.' }] },
             {
               role: 'user',
               parts: [{ type: 'reasoning', text: 'Opaque', signature: 'sig_only' }]
@@ -948,16 +970,7 @@ describe('Anthropic-compatible provider', () => {
         {
           role: 'user',
           content: [
-            {
-              type: 'text',
-              text: 'Project guidance.',
-              cache_control: { type: 'ephemeral', ttl: '1h' }
-            }
-          ]
-        },
-        {
-          role: 'user',
-          content: [
+            { type: 'text', text: 'Project guidance.' },
             { type: 'text', text: 'First line.' },
             {
               type: 'text',
@@ -966,6 +979,18 @@ describe('Anthropic-compatible provider', () => {
             }
           ]
         },
+        { role: 'assistant', content: [{ type: 'text', text: 'Acknowledged.' }] },
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: 'Follow up.',
+              cache_control: { type: 'ephemeral', ttl: '1h' }
+            }
+          ]
+        },
+        { role: 'assistant', content: [{ type: 'text', text: 'Thinking.' }] },
         {
           role: 'user',
           content: [{ type: 'thinking', thinking: 'Opaque', signature: 'sig_only' }]
@@ -994,9 +1019,11 @@ describe('Anthropic-compatible provider', () => {
       )
     )
 
-    expect(
-      new Request('https://example.test', fetch.mock.calls[0]?.[1]).headers.get('x-session-id')
-    ).toBe('a'.repeat(64))
+    const clampedHeader = new Request('https://example.test', fetch.mock.calls[0]?.[1]).headers.get(
+      'x-session-id'
+    )
+    expect(clampedHeader).toMatch(/^a{55}_[0-9a-f]{8}$/)
+    expect(clampedHeader?.length).toBe(64)
     expect(
       new Request('https://example.test', fetch.mock.calls[1]?.[1]).headers.get('x-session-id')
     ).toBe('sess-default')
@@ -1061,5 +1088,189 @@ describe('Anthropic-compatible provider', () => {
     expect(thirdBody).toMatchObject({
       tools: [{ name: 'read', cache_control: { type: 'ephemeral' } }]
     })
+  })
+
+  it('user merges tool results with trailing steering text when sending Anthropic turns, then breakpoints anchor prior turns', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(new Response('event: message_stop\ndata: {}\n\n'))
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+
+    await collect(
+      await provider.stream(
+        streamInput('Unused', {
+          cacheRetention: 'short',
+          messages: [
+            { role: 'user', parts: [{ type: 'text', text: 'Inspect files.' }] },
+            {
+              role: 'assistant',
+              parts: [
+                {
+                  type: 'tool-call',
+                  toolCallId: 'toolu_1',
+                  toolName: 'read',
+                  argumentsJson: '{"path":"a.ts"}'
+                }
+              ]
+            },
+            {
+              role: 'tool',
+              parts: [
+                {
+                  type: 'tool-result',
+                  toolCallId: 'toolu_1',
+                  toolName: 'read',
+                  output: 'file a',
+                  isError: false
+                }
+              ]
+            },
+            {
+              role: 'assistant',
+              parts: [
+                {
+                  type: 'tool-call',
+                  toolCallId: 'toolu_2',
+                  toolName: 'read',
+                  argumentsJson: '{"path":"b.ts"}'
+                }
+              ]
+            },
+            {
+              role: 'tool',
+              parts: [
+                {
+                  type: 'tool-result',
+                  toolCallId: 'toolu_2',
+                  toolName: 'read',
+                  output: 'file b',
+                  isError: false
+                }
+              ]
+            },
+            { role: 'user', parts: [{ type: 'text', text: 'Stay concise.' }] }
+          ]
+        })
+      )
+    )
+
+    const body = await fetchCallRequestBody(fetch)
+    expect(body).toEqual({
+      model: 'claude',
+      max_tokens: 8192,
+      stream: true,
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'Inspect files.' }] },
+        {
+          role: 'assistant',
+          content: [{ type: 'tool_use', id: 'toolu_1', name: 'read', input: { path: 'a.ts' } }]
+        },
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 'toolu_1',
+              content: 'file a',
+              is_error: false,
+              cache_control: { type: 'ephemeral' }
+            }
+          ]
+        },
+        {
+          role: 'assistant',
+          content: [{ type: 'tool_use', id: 'toolu_2', name: 'read', input: { path: 'b.ts' } }]
+        },
+        {
+          role: 'user',
+          content: [
+            { type: 'tool_result', tool_use_id: 'toolu_2', content: 'file b', is_error: false },
+            { type: 'text', text: 'Stay concise.', cache_control: { type: 'ephemeral' } }
+          ]
+        }
+      ]
+    })
+  })
+
+  it('user degrades 1h cache ttl to ephemeral when a gateway rejects ttl, then four-breakpoint caching stays active', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (_url, init) => {
+      const bodyText = await requestInitText(init)
+      if (bodyText.includes('"ttl":"1h"')) return new Response('', { status: 400 })
+      return new Response('event: message_stop\ndata: {}\n\n')
+    })
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+    const input = streamInput('Hi', {
+      cacheRetention: 'long',
+      tools: [readTool],
+      messages: [
+        { role: 'system', parts: [{ type: 'text', text: 'System rules.' }] },
+        { role: 'user', parts: [{ type: 'text', text: 'Turn 1.' }] },
+        { role: 'assistant', parts: [{ type: 'text', text: 'Reply 1.' }] },
+        { role: 'user', parts: [{ type: 'text', text: 'Turn 2.' }] }
+      ]
+    })
+
+    await collect(await provider.stream(input))
+    await collect(await provider.stream(input))
+
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(await fetchCallRequestBody(fetch, 0)).toMatchObject({
+      system: [
+        { type: 'text', text: 'System rules.', cache_control: { type: 'ephemeral', ttl: '1h' } }
+      ]
+    })
+    const secondBody = await fetchCallRequestBody(fetch, 1)
+    const thirdBody = await fetchCallRequestBody(fetch, 2)
+    expect(secondBody).toMatchObject({
+      system: [{ type: 'text', text: 'System rules.', cache_control: { type: 'ephemeral' } }],
+      tools: [{ name: 'read', cache_control: { type: 'ephemeral' } }]
+    })
+    expect(JSON.stringify(secondBody)).not.toContain('"ttl"')
+    expect(JSON.stringify(secondBody).match(/"cache_control":/g)?.length).toBe(4)
+    expect(thirdBody).toEqual(secondBody)
+  })
+
+  it('user downgrades xhigh effort to high under adaptive thinking when max is rejected, then provider stays adaptive', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (_url, init) => {
+      const bodyText = await requestInitText(init)
+      if (bodyText.includes('"effort":"max"')) return new Response('', { status: 400 })
+      return new Response('event: message_stop\ndata: {}\n\n')
+    })
+    const provider = createChatProvider(
+      providerConfig({ modelId: 'claude-sonnet-4-6' }),
+      streamDependencies(fetch)
+    )
+    const input = streamInput('Reason deeply.', {
+      thinkingEffort: 'xhigh',
+      cacheRetention: 'short'
+    })
+
+    expect(provider.provider).toBe('anthropic-compatible')
+    expect(provider.modelId).toBe('claude-sonnet-4-6')
+    expect(provider.isAdaptiveThinking?.()).toBe(true)
+
+    await collect(await provider.stream(input))
+    await collect(await provider.stream(input))
+
+    expect(provider.isAdaptiveThinking?.()).toBe(true)
+    expect(await fetchCallRequestBody(fetch, 0)).toMatchObject({
+      thinking: { type: 'adaptive' },
+      output_config: { effort: 'max' }
+    })
+    expect(await fetchCallRequestBody(fetch, 2)).toMatchObject({
+      thinking: { type: 'adaptive' },
+      output_config: { effort: 'high' },
+      messages: [
+        {
+          role: 'user',
+          content: [{ type: 'text', text: 'Reason deeply.', cache_control: { type: 'ephemeral' } }]
+        }
+      ]
+    })
+    expect(await fetchCallRequestBody(fetch, 3)).toMatchObject({
+      thinking: { type: 'adaptive' },
+      output_config: { effort: 'high' }
+    })
+    expect(fetch).toHaveBeenCalledTimes(4)
   })
 })

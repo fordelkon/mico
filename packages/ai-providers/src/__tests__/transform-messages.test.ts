@@ -424,14 +424,145 @@ describe('transformMessages', () => {
     expect(normalizeOpenAIResponsesToolCallId(oversized).length).toBe(64)
   })
 
-  it('user gets prompt cache keys clamped to 64 code points when sessions use long or emoji IDs, then surrogate pairs stay valid', () => {
+  it('user gets prompt cache keys clamped with a deterministic hash when sessions are long or emoji, then prefixes never collide', () => {
     const shortId = 'session-123'
     const longEmojiId = '😀'.repeat(70)
+    const sharedPrefix = 'workspace/organization/repository/long-shared-prefix-segment/'.repeat(2)
+    const firstLongId = `${sharedPrefix}session-a`
+    const secondLongId = `${sharedPrefix}session-b`
 
     expect(clampPromptCacheKey(shortId)).toBe(shortId)
-    const clamped = clampPromptCacheKey(longEmojiId)
-    expect(Array.from(clamped)).toHaveLength(64)
-    expect(clamped).toBe('😀'.repeat(64))
+
+    const clampedEmoji = clampPromptCacheKey(longEmojiId)
+    expect(Array.from(clampedEmoji)).toHaveLength(64)
+    expect(clampedEmoji.startsWith('😀'.repeat(55))).toBe(true)
+    expect(clampedEmoji.slice('😀'.repeat(55).length)).toMatch(/^_[0-9a-f]{8}$/)
+
+    const firstClamped = clampPromptCacheKey(firstLongId)
+    const secondClamped = clampPromptCacheKey(secondLongId)
+    expect(Array.from(firstClamped)).toHaveLength(64)
+    expect(Array.from(secondClamped)).toHaveLength(64)
+    expect(firstClamped).toBe(clampPromptCacheKey(firstLongId))
+    expect(firstClamped).not.toBe(secondClamped)
+    expect(firstClamped).toMatch(/_[0-9a-f]{8}$/)
+    expect(secondClamped).toMatch(/_[0-9a-f]{8}$/)
+  })
+
+  it('user gets orphaned and duplicate tool results stripped when history is truncated or malformed, then valid pairs remain', () => {
+    const messages: ChatProviderMessage[] = [
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call_before_any_assistant',
+            toolName: 'read',
+            output: 'stale',
+            isError: false
+          }
+        ]
+      },
+      { role: 'user', parts: [{ type: 'text', text: 'Inspect files.' }] },
+      {
+        role: 'assistant',
+        parts: [
+          { type: 'tool-call', toolCallId: 'call_valid', toolName: 'read', argumentsJson: '{}' }
+        ]
+      },
+      {
+        role: 'tool',
+        providerMetadata: { custom: { batch: 1 } },
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call_valid',
+            toolName: 'read',
+            output: 'ok',
+            isError: false
+          },
+          {
+            type: 'tool-result',
+            toolCallId: 'call_valid',
+            toolName: 'read',
+            output: 'duplicate',
+            isError: false
+          },
+          {
+            type: 'tool-result',
+            toolCallId: 'call_ghost',
+            toolName: 'read',
+            output: 'orphan',
+            isError: false
+          }
+        ]
+      },
+      {
+        role: 'assistant',
+        parts: [
+          { type: 'tool-call', toolCallId: 'call_aborted', toolName: 'run', argumentsJson: '{}' }
+        ]
+      },
+      { role: 'user', parts: [{ type: 'text', text: 'Stop.' }] },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call_aborted',
+            toolName: 'run',
+            output: 'late',
+            isError: false
+          }
+        ]
+      }
+    ]
+
+    const result = transformMessages(messages, {
+      targetProvider: 'anthropic-compatible',
+      targetModelId: 'claude'
+    })
+
+    expect(result).toEqual([
+      { role: 'user', parts: [{ type: 'text', text: 'Inspect files.' }] },
+      {
+        role: 'assistant',
+        parts: [
+          { type: 'tool-call', toolCallId: 'call_valid', toolName: 'read', argumentsJson: '{}' }
+        ]
+      },
+      {
+        role: 'tool',
+        providerMetadata: { custom: { batch: 1 } },
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call_valid',
+            toolName: 'read',
+            output: 'ok',
+            isError: false
+          }
+        ]
+      },
+      {
+        role: 'assistant',
+        parts: [
+          { type: 'tool-call', toolCallId: 'call_aborted', toolName: 'run', argumentsJson: '{}' }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call_aborted',
+            toolName: 'run',
+            output: 'No result provided.',
+            isError: true
+          }
+        ]
+      },
+      { role: 'user', parts: [{ type: 'text', text: 'Stop.' }] }
+    ])
   })
 
   it('user gets safe empty objects when tool JSON is malformed or non-object, then valid objects still parse', () => {

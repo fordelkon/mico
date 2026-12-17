@@ -24,13 +24,19 @@ function createChatProvider(
     descriptor.createProvider(configuration, {
       ...dependencies,
       fetch: safeProviderFetch(dependencies.fetch)
-    })
+    }),
+    configuration
   )
 }
 
-function withProviderFinish(provider: ChatProvider): ChatProvider {
+function withProviderFinish(
+  provider: ChatProvider,
+  configuration: ChatProviderConfiguration
+): ChatProvider {
   return {
     ...provider,
+    provider: provider.provider ?? configuration.provider,
+    modelId: provider.modelId ?? configuration.modelId,
     async stream(input) {
       const stream = await provider.stream(input)
       return (async function* () {

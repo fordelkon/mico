@@ -55,6 +55,14 @@ const optionalCount = z
   .nullable()
   .optional()
   .transform((value) => value ?? undefined)
+const optionalGatewayCount = z
+  .number()
+  .finite()
+  .nonnegative()
+  .nullable()
+  .optional()
+  .catch(undefined)
+  .transform((value) => value ?? undefined)
 
 // Compatible servers disagree on documented shapes: reasoning fields arrive as
 // null, single tool calls omit the index, multimodal servers stream content as
@@ -105,7 +113,16 @@ const EventSchema = z.object({
       prompt_tokens: optionalCount,
       completion_tokens: optionalCount,
       total_tokens: optionalCount,
-      prompt_tokens_details: z.object({ cached_tokens: optionalCount }).nullable().optional(),
+      cache_creation_input_tokens: optionalGatewayCount,
+      cache_write_tokens: optionalGatewayCount,
+      prompt_tokens_details: z
+        .object({
+          cached_tokens: optionalCount,
+          cache_creation_input_tokens: optionalGatewayCount,
+          cache_write_tokens: optionalGatewayCount
+        })
+        .nullable()
+        .optional(),
       completion_tokens_details: z.object({ reasoning_tokens: optionalCount }).nullable().optional()
     })
     .nullable()
@@ -115,8 +132,11 @@ const EventSchema = z.object({
       z.string().transform((message) => ({ message })),
       z.object({
         message: z.string().optional(),
-        code: z.string().nullable().optional(),
-        type: z.string().optional()
+        code: z
+          .union([z.string(), z.number().transform((value) => String(value))])
+          .nullable()
+          .optional(),
+        type: z.string().nullable().optional()
       })
     ])
     .optional()
@@ -205,15 +225,44 @@ function toTools(tools: readonly ChatProviderTool[]) {
 function toUsage(usage: z.infer<typeof EventSchema>['usage']): ProviderUsage | undefined {
   if (!usage) return undefined
   const cachedTokens = usage.prompt_tokens_details?.cached_tokens
+  const cacheWriteTokens =
+    usage.cache_creation_input_tokens ??
+    usage.cache_write_tokens ??
+    usage.prompt_tokens_details?.cache_creation_input_tokens ??
+    usage.prompt_tokens_details?.cache_write_tokens
   const reasoningTokens = usage.completion_tokens_details?.reasoning_tokens
   const result: ProviderUsage = {}
   if (usage.prompt_tokens !== undefined)
-    result.inputTokens = Math.max(0, usage.prompt_tokens - (cachedTokens ?? 0))
+    result.inputTokens = Math.max(
+      0,
+      usage.prompt_tokens - (cachedTokens ?? 0) - (cacheWriteTokens ?? 0)
+    )
   if (cachedTokens !== undefined) result.cachedInputTokens = cachedTokens
+  if (cacheWriteTokens !== undefined) result.cacheWriteTokens = cacheWriteTokens
   if (usage.completion_tokens !== undefined) result.outputTokens = usage.completion_tokens
   if (reasoningTokens !== undefined) result.reasoningTokens = reasoningTokens
   if (usage.total_tokens !== undefined) result.totalTokens = usage.total_tokens
   return Object.keys(result).length > 0 ? result : undefined
+}
+
+function pickReasoningDelta(
+  delta:
+    | {
+        reasoning_content?: string | null
+        reasoning?: string | null
+        reasoning_text?: string | null
+      }
+    | null
+    | undefined
+): string | undefined {
+  if (!delta) return undefined
+  // Some gateways (such as chutes.ai) mirror reasoning across multiple alias
+  // fields in the same delta chunk or leave an earlier alias empty. Pick the
+  // first non-empty string so reasoning is neither dropped nor emitted twice.
+  for (const candidate of [delta.reasoning_content, delta.reasoning, delta.reasoning_text]) {
+    if (candidate) return candidate
+  }
+  return undefined
 }
 
 function createOpenAICompatibleProvider(
@@ -226,6 +275,8 @@ function createOpenAICompatibleProvider(
     supportsFallbackThinking: false
   })
   return {
+    provider: 'openai-compatible',
+    modelId: configuration.modelId,
     getModelCapabilities: async () => getOptimisticThinkingCapabilities(),
     stream: async ({
       cacheRetention,
@@ -282,7 +333,9 @@ function createOpenAICompatibleProvider(
           if (collectPerformanceMetrics && !variant.disabledFeatures?.has('streamOptions'))
             body.stream_options = { include_usage: true }
           if (maxTokens !== undefined) body.max_tokens = maxTokens
-          if (temperature !== undefined) body.temperature = temperature
+          const reasoningEnabled = variant.includeThinking && thinkingEffort !== 'none'
+          // Reasoning models reject explicit temperature when reasoning is enabled.
+          if (temperature !== undefined && !reasoningEnabled) body.temperature = temperature
           if (promptCacheKey && !variant.disabledFeatures?.has('promptCacheKey'))
             body.prompt_cache_key = promptCacheKey
           if (variant.includeThinking) body.reasoning_effort = thinkingEffort
@@ -342,8 +395,7 @@ function createOpenAICompatibleProvider(
                       ? 'stop'
                       : 'unknown'
           }
-          const nativeReasoning =
-            delta?.reasoning_content ?? delta?.reasoning ?? delta?.reasoning_text
+          const nativeReasoning = pickReasoningDelta(delta)
           // Compatible servers disagree on the reasoning field name, while the
           // application deliberately has one reasoning stream representation.
           if (nativeReasoning) yield* seq.emitReasoning(nativeReasoning)

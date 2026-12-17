@@ -5,7 +5,14 @@ import {
   type ChatProviderStreamInput,
   createChatProvider
 } from '../../index'
-import { collect, collectProtocol, fetchCallRequestBody, streamDependencies } from '../test-helpers'
+import {
+  collect,
+  collectProtocol,
+  fetchCallRequestBody,
+  readTool,
+  requestInitText,
+  streamDependencies
+} from '../test-helpers'
 
 type ProviderConfiguration = Extract<ChatProviderConfiguration, { provider: 'openai-compatible' }>
 
@@ -654,16 +661,15 @@ describe('OpenAI-compatible provider', () => {
   })
 
   it('user gets prompt_cache_key, max_tokens, and temperature sent when configured, then strict gateway fallback drops optional fields', async () => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockResolvedValueOnce(new Response('', { status: 400 }))
-      .mockResolvedValueOnce(new Response('', { status: 400 }))
-      .mockImplementation(
-        async () =>
-          new Response(
-            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
-          )
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (_url, init) => {
+      const bodyText = await requestInitText(init)
+      if (bodyText.includes('"stream_options"') || bodyText.includes('"prompt_cache_key"')) {
+        return new Response('', { status: 400 })
+      }
+      return new Response(
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
       )
+    })
     const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
 
     await collect(
@@ -678,28 +684,36 @@ describe('OpenAI-compatible provider', () => {
       )
     )
 
-    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(fetch).toHaveBeenCalledTimes(4)
     expect(await fetchCallRequestBody(fetch, 0)).toMatchObject({
       stream_options: { include_usage: true },
-      prompt_cache_key: 'k'.repeat(64),
+      prompt_cache_key: expect.stringMatching(/^k{55}_[0-9a-f]{8}$/),
       max_tokens: 512,
       temperature: 0.2
     })
     expect(await fetchCallRequestBody(fetch, 1)).not.toHaveProperty('stream_options')
     expect(await fetchCallRequestBody(fetch, 1)).toMatchObject({
-      prompt_cache_key: 'k'.repeat(64)
+      prompt_cache_key: expect.stringMatching(/^k{55}_[0-9a-f]{8}$/)
     })
     expect(await fetchCallRequestBody(fetch, 2)).not.toHaveProperty('prompt_cache_key')
     expect(await fetchCallRequestBody(fetch, 2)).toMatchObject({
+      stream_options: { include_usage: true }
+    })
+    expect(await fetchCallRequestBody(fetch, 3)).not.toHaveProperty('stream_options')
+    expect(await fetchCallRequestBody(fetch, 3)).not.toHaveProperty('prompt_cache_key')
+    expect(await fetchCallRequestBody(fetch, 3)).toMatchObject({
       max_tokens: 512,
       temperature: 0.2
     })
-    expect(
-      new Request('https://example.test', fetch.mock.calls[0]?.[1]).headers.get('x-session-id')
-    ).toBe('k'.repeat(64))
-    expect(
-      new Request('https://example.test', fetch.mock.calls[2]?.[1]).headers.get('x-session-id')
-    ).toBe('k'.repeat(64))
+    const firstHeader = new Request('https://example.test', fetch.mock.calls[0]?.[1]).headers.get(
+      'x-session-id'
+    )
+    const finalHeader = new Request('https://example.test', fetch.mock.calls[3]?.[1]).headers.get(
+      'x-session-id'
+    )
+    expect(firstHeader).toMatch(/^k{55}_[0-9a-f]{8}$/)
+    expect(firstHeader?.length).toBe(64)
+    expect(finalHeader).toBe(firstHeader)
   })
 
   it('user omits x-session-id when cacheRetention is none, then custom X-Session-Id is preserved when set', async () => {
@@ -738,5 +752,189 @@ describe('OpenAI-compatible provider', () => {
     expect(await fetchCallRequestBody(fetch, 1)).toMatchObject({
       prompt_cache_key: 'sess-override'
     })
+  })
+
+  it('user isolates promptCacheKey rejection when toolChoice none and streamOptions are active, then other features survive', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (_url, init) => {
+      const bodyText = await requestInitText(init)
+      if (bodyText.includes('"prompt_cache_key"')) return new Response('', { status: 400 })
+      return new Response(
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+      )
+    })
+    const provider = createChatProvider(
+      providerConfig({ modelId: 'qwen-coder' }),
+      streamDependencies(fetch)
+    )
+    const input = streamInput('Synthesize.', {
+      tools: [readTool],
+      toolChoice: 'none',
+      collectPerformanceMetrics: true,
+      sessionId: 'sess-iso',
+      cacheRetention: 'short'
+    })
+
+    expect(provider.provider).toBe('openai-compatible')
+    expect(provider.modelId).toBe('qwen-coder')
+
+    await collect(await provider.stream(input))
+    await collect(await provider.stream(input))
+
+    expect(fetch).toHaveBeenCalledTimes(5)
+    const succeeded = await fetchCallRequestBody(fetch, 3)
+    expect(succeeded).not.toHaveProperty('prompt_cache_key')
+    expect(succeeded).toMatchObject({
+      tool_choice: 'none',
+      stream_options: { include_usage: true },
+      tools: [{ type: 'function', function: { name: 'read' } }]
+    })
+    expect(await fetchCallRequestBody(fetch, 4)).toEqual(succeeded)
+  })
+
+  it('user sets toolChoice none on OpenAI-compatible requests when tools stay cached, then rejection strips only tool_choice', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (_url, init) => {
+      const bodyText = await requestInitText(init)
+      if (bodyText.includes('"tool_choice":"none"')) return new Response('', { status: 400 })
+      return new Response(
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+      )
+    })
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+    const input = streamInput('Synthesize.', {
+      tools: [readTool],
+      toolChoice: 'none',
+      sessionId: 'sess-tc',
+      cacheRetention: 'short'
+    })
+
+    await collect(await provider.stream(input))
+    await collect(await provider.stream(input))
+
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(await fetchCallRequestBody(fetch, 0)).toMatchObject({
+      tool_choice: 'none',
+      prompt_cache_key: 'sess-tc'
+    })
+    const retried = await fetchCallRequestBody(fetch, 1)
+    expect(retried).not.toHaveProperty('tool_choice')
+    expect(retried).toMatchObject({
+      prompt_cache_key: 'sess-tc',
+      tools: [{ type: 'function', function: { name: 'read' } }]
+    })
+    expect(await fetchCallRequestBody(fetch, 2)).toEqual(retried)
+  })
+
+  it('user omits temperature when OpenAI-compatible reasoning is enabled, then disabled reasoning keeps temperature', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockImplementation(
+        async () =>
+          new Response(
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+          )
+      )
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+
+    await collect(
+      await provider.stream(streamInput('Think.', { thinkingEffort: 'high', temperature: 0.5 }))
+    )
+    await collect(
+      await provider.stream(streamInput('Plain.', { thinkingEffort: 'none', temperature: 0.5 }))
+    )
+
+    expect(await fetchCallRequestBody(fetch, 0)).not.toHaveProperty('temperature')
+    expect(await fetchCallRequestBody(fetch, 1)).toMatchObject({ temperature: 0.5 })
+  })
+
+  it.each([
+    {
+      label: 'top-level cache_creation_input_tokens',
+      usage: {
+        prompt_tokens: 200,
+        cache_creation_input_tokens: 60,
+        prompt_tokens_details: { cached_tokens: 40 },
+        completion_tokens: 25,
+        total_tokens: 225
+      },
+      expected: {
+        inputTokens: 100,
+        cachedInputTokens: 40,
+        cacheWriteTokens: 60,
+        outputTokens: 25,
+        totalTokens: 225
+      }
+    },
+    {
+      label: 'prompt_tokens_details cache_write_tokens',
+      usage: {
+        prompt_tokens: 150,
+        prompt_tokens_details: { cached_tokens: 30, cache_write_tokens: 50 },
+        completion_tokens: 20,
+        total_tokens: 170
+      },
+      expected: {
+        inputTokens: 70,
+        cachedInputTokens: 30,
+        cacheWriteTokens: 50,
+        outputTokens: 20,
+        totalTokens: 170
+      }
+    },
+    {
+      label: 'invalid negative cache_write_tokens ignored',
+      usage: {
+        prompt_tokens: 100,
+        cache_write_tokens: -5,
+        completion_tokens: 10,
+        total_tokens: 110
+      },
+      expected: {
+        inputTokens: 100,
+        outputTokens: 10,
+        totalTokens: 110
+      }
+    }
+  ])(
+    'user receives gateway usage with $label when streaming finishes, then cacheWriteTokens normalizes cleanly',
+    async ({ usage, expected }) => {
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValue(
+          new Response(
+            `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage })}\n\ndata: [DONE]\n\n`
+          )
+        )
+      const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+
+      const parts = await collectProtocol(await provider.stream(streamInput('Hi')))
+
+      expect(parts.at(-1)).toEqual({
+        type: 'provider-finish',
+        reason: 'stop',
+        usage: expected
+      })
+    }
+  )
+
+  it('user sees deduplicated reasoning when gateways mirror alias fields or leave earlier aliases empty, then each chunk emits once', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(
+        new Response(
+          'data: {"choices":[{"delta":{"reasoning_content":"First.","reasoning":"First.","reasoning_text":"First."}}]}\n\ndata: {"choices":[{"delta":{"reasoning_content":"","reasoning":" Second.","reasoning_text":" Second."}}]}\n\ndata: {"choices":[{"delta":{"reasoning_content":null,"reasoning":"","reasoning_text":" Third."}}]}\n\ndata: {"choices":[{"delta":{"content":"Answer."}}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+        )
+      )
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+
+    await expect(collect(await provider.stream(streamInput('Hi')))).resolves.toEqual([
+      { type: 'reasoning-start', id: 'part' },
+      { type: 'reasoning-delta', id: 'part', delta: 'First.' },
+      { type: 'reasoning-delta', id: 'part', delta: ' Second.' },
+      { type: 'reasoning-delta', id: 'part', delta: ' Third.' },
+      { type: 'reasoning-end', id: 'part' },
+      { type: 'text-start', id: 'part' },
+      { type: 'text-delta', id: 'part', delta: 'Answer.' },
+      { type: 'text-end', id: 'part' }
+    ])
   })
 })

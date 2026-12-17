@@ -291,5 +291,160 @@ describe('request negotiator', () => {
     expect(laterCall?.includeThinking).toBe(true)
     expect(laterCall?.useFallbackThinking).toBe(false)
     expect(laterCall?.disabledFeatures?.has('cacheControl')).toBe(false)
+    expect(negotiate.usesFallbackThinking()).toBe(false)
+    expect(negotiate.isFeatureRejected('cacheControl')).toBe(false)
+  })
+
+  it('user isolates a rejected promptCacheKey when multiple features are active, then other features survive', async () => {
+    const variants: RequestVariant[] = []
+    const attempt = async (variant: RequestVariant): Promise<Response> => {
+      variants.push({
+        ...variant,
+        disabledFeatures: variant.disabledFeatures ? new Set(variant.disabledFeatures) : undefined
+      })
+      return variant.disabledFeatures?.has('promptCacheKey')
+        ? statusResponse(200)
+        : statusResponse(400)
+    }
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: false
+    })
+    const features: OptionalRequestFeature[] = ['toolChoiceNone', 'streamOptions', 'promptCacheKey']
+
+    const first = await negotiate({ thinkingEffort: null, features, attempt })
+    const second = await negotiate({ thinkingEffort: null, features, attempt })
+
+    expect(first.status).toBe(200)
+    expect(second.status).toBe(200)
+    expect(variants.map((variant) => [...(variant.disabledFeatures ?? [])])).toEqual([
+      [],
+      ['toolChoiceNone'],
+      ['streamOptions'],
+      ['promptCacheKey'],
+      ['promptCacheKey']
+    ])
+    expect(negotiate.isFeatureRejected('promptCacheKey')).toBe(true)
+    expect(negotiate.isFeatureRejected('toolChoiceNone')).toBe(false)
+    expect(negotiate.isFeatureRejected('streamOptions')).toBe(false)
+  })
+
+  it('user falls back to cumulative stripping when two features are rejected together, then remaining features survive', async () => {
+    const variants: RequestVariant[] = []
+    const attempt = async (variant: RequestVariant): Promise<Response> => {
+      variants.push({
+        ...variant,
+        disabledFeatures: variant.disabledFeatures ? new Set(variant.disabledFeatures) : undefined
+      })
+      const disabled = variant.disabledFeatures
+      return disabled?.has('toolChoiceNone') && disabled.has('streamOptions')
+        ? statusResponse(200)
+        : statusResponse(400)
+    }
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: false
+    })
+    const features: OptionalRequestFeature[] = ['toolChoiceNone', 'streamOptions', 'promptCacheKey']
+
+    const response = await negotiate({ thinkingEffort: null, features, attempt })
+
+    expect(response.status).toBe(200)
+    expect(variants.map((variant) => [...(variant.disabledFeatures ?? [])])).toEqual([
+      [],
+      ['toolChoiceNone'],
+      ['streamOptions'],
+      ['promptCacheKey'],
+      ['toolChoiceNone', 'streamOptions']
+    ])
+    expect(negotiate.isFeatureRejected('toolChoiceNone')).toBe(true)
+    expect(negotiate.isFeatureRejected('streamOptions')).toBe(true)
+    expect(negotiate.isFeatureRejected('promptCacheKey')).toBe(false)
+  })
+
+  it('user downgrades adaptive effort before leaving adaptive mode when max effort is rejected, then stays adaptive', async () => {
+    const variants: RequestVariant[] = []
+    const attempt = async (variant: RequestVariant): Promise<Response> => {
+      variants.push({
+        ...variant,
+        disabledFeatures: variant.disabledFeatures ? new Set(variant.disabledFeatures) : undefined
+      })
+      if (variant.includeThinking && !variant.useFallbackThinking) {
+        return variant.thinkingEffortOverride === 'high' ? statusResponse(200) : statusResponse(400)
+      }
+      return statusResponse(200)
+    }
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: true
+    })
+
+    const first = await negotiate({
+      thinkingEffort: 'xhigh',
+      fallbackAdaptiveEffort: 'high',
+      features: ['cacheControl'],
+      attempt
+    })
+    const second = await negotiate({
+      thinkingEffort: 'xhigh',
+      fallbackAdaptiveEffort: 'high',
+      features: ['cacheControl'],
+      attempt
+    })
+
+    expect(first.status).toBe(200)
+    expect(second.status).toBe(200)
+    expect(negotiate.usesFallbackThinking()).toBe(false)
+    expect(negotiate.isFeatureRejected('cacheControl')).toBe(false)
+    expect(variants.at(-2)).toMatchObject({
+      includeThinking: true,
+      useFallbackThinking: false,
+      thinkingEffortOverride: 'high'
+    })
+    expect(variants.at(-2)?.disabledFeatures?.has('cacheControl')).toBe(false)
+    expect(variants.at(-1)).toMatchObject({
+      includeThinking: true,
+      useFallbackThinking: false,
+      thinkingEffortOverride: 'high'
+    })
+    expect(variants.at(-1)?.disabledFeatures?.has('cacheControl')).toBe(false)
+  })
+
+  it('user switches to fallback thinking when downgraded adaptive effort also fails, then fallback mode is remembered', async () => {
+    const variants: RequestVariant[] = []
+    const attempt = async (variant: RequestVariant): Promise<Response> => {
+      variants.push({ ...variant })
+      return variant.useFallbackThinking ? statusResponse(200) : statusResponse(400)
+    }
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: true
+    })
+
+    const first = await negotiate({
+      thinkingEffort: 'xhigh',
+      fallbackAdaptiveEffort: 'high',
+      attempt
+    })
+    const second = await negotiate({
+      thinkingEffort: 'xhigh',
+      fallbackAdaptiveEffort: 'high',
+      attempt
+    })
+
+    expect(first.status).toBe(200)
+    expect(second.status).toBe(200)
+    expect(negotiate.usesFallbackThinking()).toBe(true)
+    expect(variants).toEqual([
+      { includeThinking: true, useFallbackThinking: false, useFallbackAuth: false },
+      {
+        includeThinking: true,
+        useFallbackThinking: false,
+        thinkingEffortOverride: 'high',
+        useFallbackAuth: false
+      },
+      { includeThinking: true, useFallbackThinking: true, useFallbackAuth: false },
+      { includeThinking: true, useFallbackThinking: true, useFallbackAuth: false }
+    ])
   })
 })

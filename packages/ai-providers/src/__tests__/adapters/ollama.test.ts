@@ -331,4 +331,29 @@ describe('Ollama provider', () => {
     })
     expect(JSON.stringify(body)).not.toContain('Foreign thought.')
   })
+
+  it('user omits Ollama tools when toolChoice is none, then auto toolChoice keeps tool declarations', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockImplementation(async () => new Response('{"done":true}\n'))
+    const provider = createChatProvider(
+      providerConfig({ modelId: 'granite4.2:3b' }),
+      streamDependencies(fetch)
+    )
+
+    expect(provider.provider).toBe('ollama')
+    expect(provider.modelId).toBe('granite4.2:3b')
+
+    await collect(
+      await provider.stream(streamInput('Synthesize.', { tools: [readTool], toolChoice: 'none' }))
+    )
+    await collect(
+      await provider.stream(streamInput('Inspect.', { tools: [readTool], toolChoice: 'auto' }))
+    )
+
+    expect(await fetchCallRequestBody(fetch, 0)).not.toHaveProperty('tools')
+    expect(await fetchCallRequestBody(fetch, 1)).toMatchObject({
+      tools: [{ type: 'function', function: { name: 'read' } }]
+    })
+  })
 })

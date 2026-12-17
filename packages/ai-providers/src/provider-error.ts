@@ -57,8 +57,13 @@ export class ProviderError extends Error {
 }
 
 const OptionalErrorFieldSchema = z.string().nullable().optional().catch(undefined)
+const OptionalErrorCodeSchema = z
+  .union([z.string(), z.number().transform((value) => String(value))])
+  .nullable()
+  .optional()
+  .catch(undefined)
 const ErrorDetailsSchema = z.object({
-  code: OptionalErrorFieldSchema,
+  code: OptionalErrorCodeSchema,
   type: OptionalErrorFieldSchema,
   message: OptionalErrorFieldSchema
 })
@@ -75,7 +80,32 @@ const contextCodes = new Set([
   'too_many_tokens',
   'request_too_large'
 ])
-const quotaCodes = new Set(['insufficient_quota', 'quota_exceeded', 'billing_hard_limit_reached'])
+const quotaCodes = new Set([
+  'insufficient_quota',
+  'quota_exceeded',
+  'billing_hard_limit_reached',
+  'billing_not_active',
+  'insufficient_balance',
+  'gousagelimiterror',
+  '1308'
+])
+const streamRateLimitCodes = new Set([
+  'overloaded_error',
+  'rate_limit_error',
+  'rate_limit_exceeded'
+])
+const QUOTA_PATTERNS: readonly RegExp[] = [
+  /\binsufficient[\s_-]?quota\b/i,
+  /\bquota[\s_-]?(?:exceeded|exhausted|depleted|reached|limit)\b/i,
+  /\bexceeded\b.{0,40}\bquota\b/i,
+  /(?:^|[^a-z0-9])billing(?:$|[^a-z0-9])/i,
+  /\bgousagelimiterror\b/i,
+  /\b(?:monthly|daily|weekly)\b.{0,30}\b(?:usage|token|request|spend\w*|credit)?\s*limit\b/i,
+  /\busage[\s_-]?limit\b.{0,40}\b(?:exhausted|exceeded|reached|depleted)\b/i,
+  /\b(?:exhausted|exceeded|reached|depleted)\b.{0,40}\busage[\s_-]?limit\b/i,
+  /\b(?:insufficient|depleted|zero|no)\b.{0,30}\b(?:credits?|balance|funds)\b/i,
+  /\bcredit\s+balance\b.{0,30}\b(?:too low|insufficient|exhausted|depleted|zero)\b/i
+]
 const NON_OVERFLOW_PATTERNS: readonly RegExp[] = [
   /\bthrottl\w*/i,
   /\brate[\s_-]?limit/i,
@@ -140,9 +170,26 @@ function isContextOverflow(details: ProviderFailureDetails | undefined): boolean
   return Boolean(message && OVERFLOW_PATTERNS.some((pattern) => pattern.test(message)))
 }
 
+function isStreamRateLimit(details: ProviderFailureDetails | undefined): boolean {
+  if (!details) return false
+  return getFailureIdentifiers(details).some((identifier) =>
+    streamRateLimitCodes.has(identifier.toLowerCase())
+  )
+}
+
+function isQuotaExhausted(details: ProviderFailureDetails | undefined): boolean {
+  if (!details) return false
+  const identifiers = getFailureIdentifiers(details)
+  if (identifiers.some((identifier) => quotaCodes.has(identifier.toLowerCase()))) return true
+  const inspected = details.message ? [...identifiers, details.message] : identifiers
+  return inspected.some((text) => QUOTA_PATTERNS.some((pattern) => pattern.test(text)))
+}
+
 export function providerApiError(value: JsonValue | undefined): ProviderError {
   const details = parseFailure(value)
-  return new ProviderError(isContextOverflow(details) ? 'context_overflow' : 'provider')
+  if (isContextOverflow(details)) return new ProviderError('context_overflow')
+  if (isStreamRateLimit(details)) return new ProviderError('rate_limit')
+  return new ProviderError('provider')
 }
 
 function retryTiming(
@@ -233,7 +280,7 @@ export async function assertProviderResponse(
     const body = await readErrorBody(response, signal)
     const kind =
       response.status === 429
-        ? getFailureIdentifiers(body).some((identifier) => quotaCodes.has(identifier.toLowerCase()))
+        ? isQuotaExhausted(body)
           ? 'quota'
           : 'rate_limit'
         : [400, 413, 422].includes(response.status) && isContextOverflow(body)

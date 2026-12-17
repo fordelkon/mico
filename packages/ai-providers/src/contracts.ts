@@ -119,6 +119,9 @@ type ProviderTestResult = ProviderPerformanceMetrics & {
 }
 
 type ChatProvider = {
+  readonly provider?: DiscoverableProviderId
+  readonly modelId?: string
+  readonly isAdaptiveThinking?: () => boolean
   getModelCapabilities: () => Promise<ModelReasoningCapabilities | null>
   stream: (input: ChatProviderStreamInput) => Promise<AsyncIterable<ProviderStreamPart>>
 }

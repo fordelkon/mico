@@ -4,9 +4,11 @@ import { isOptimisticThinkingEffort } from './thinking-preferences'
 
 type OptionalRequestFeature =
   | 'cacheControl'
+  | 'cacheControlTtl'
   | 'promptCacheKey'
+  | 'promptCacheRetention'
+  | 'reasoningEncryptedContent'
   | 'streamOptions'
-  | 'thinkingDisabled'
   | 'toolChoiceNone'
 
 /**
@@ -17,6 +19,8 @@ type RequestVariant = {
   includeThinking: boolean
   /** Use the provider's fallback thinking format (for example, budget instead of adaptive thinking). */
   useFallbackThinking: boolean
+  /** Downgraded effort to use in place of the requested effort while keeping primary thinking mode. */
+  thinkingEffortOverride?: ThinkingSelection
   /** Use the fallback authentication variant (for example, bearer instead of x-api-key). */
   useFallbackAuth: boolean
   /** Optional protocol features rejected on this endpoint and omitted from this attempt. */
@@ -27,9 +31,21 @@ type NegotiatedRequest = {
   /** The optimistic thinking selection, or null when the request never carries thinking. */
   signal?: AbortSignal
   thinkingEffort: ThinkingSelection | null
+  /**
+   * Optional downgraded effort to probe under primary thinking before falling
+   * back to secondary thinking formats (for example, Anthropic adaptive 'max' -> 'high').
+   */
+  fallbackAdaptiveEffort?: ThinkingSelection
   /** Optional protocol features active on this request that may be stripped on 400/422. */
   features?: readonly OptionalRequestFeature[]
   attempt: (variant: RequestVariant) => Promise<Response>
+}
+
+type RequestNegotiator = ((request: NegotiatedRequest) => Promise<Response>) & {
+  /** True after a 2xx retry confirmed that primary thinking fell back to the secondary format. */
+  readonly usesFallbackThinking: () => boolean
+  /** True after a 2xx retry confirmed that an optional feature is unsupported on this endpoint. */
+  readonly isFeatureRejected: (feature: OptionalRequestFeature) => boolean
 }
 
 function isNegotiatedThinkingEffort(selection: ThinkingSelection): boolean {
@@ -39,14 +55,18 @@ function isNegotiatedThinkingEffort(selection: ThinkingSelection): boolean {
 type NegotiatedCandidate = {
   includeThinking: boolean
   useFallbackThinking: boolean
+  thinkingEffortOverride?: ThinkingSelection
   disabledFeatures: ReadonlySet<OptionalRequestFeature>
   commitFallbackThinking: boolean
+  commitDowngradedEffort?: ThinkingSelection
   commitRejectedEffort: boolean
 }
 
 function buildFallbackCandidates(options: {
   optimistic: boolean
   thinkingEffort: ThinkingSelection | null
+  fallbackAdaptiveEffort?: ThinkingSelection
+  activeDowngradedEffort?: ThinkingSelection
   supportsFallbackThinking: boolean
   thinkingFallbackRejected: boolean
   rejectedFeatures: ReadonlySet<OptionalRequestFeature>
@@ -57,41 +77,88 @@ function buildFallbackCandidates(options: {
   const pushFeatureStrips = (mode: {
     includeThinking: boolean
     useFallbackThinking: boolean
+    thinkingEffortOverride?: ThinkingSelection
     includeBaseline: boolean
     commitFallbackThinking: boolean
+    commitDowngradedEffort?: ThinkingSelection
     commitRejectedEffort: boolean
   }): void => {
-    const disabled = new Set(options.rejectedFeatures)
+    const baseDisabled = options.rejectedFeatures
     if (mode.includeBaseline) {
       candidates.push({
         includeThinking: mode.includeThinking,
         useFallbackThinking: mode.useFallbackThinking,
-        disabledFeatures: new Set(disabled),
+        thinkingEffortOverride: mode.thinkingEffortOverride,
+        disabledFeatures: new Set(baseDisabled),
         commitFallbackThinking: mode.commitFallbackThinking,
+        commitDowngradedEffort: mode.commitDowngradedEffort,
         commitRejectedEffort: mode.commitRejectedEffort
       })
     }
+    // Probe single-feature isolation strips first so rejecting one feature
+    // (for example promptCacheKey) never disables unrelated features.
     for (const feature of options.remainingFeatures) {
+      const disabled = new Set(baseDisabled)
       disabled.add(feature)
       candidates.push({
         includeThinking: mode.includeThinking,
         useFallbackThinking: mode.useFallbackThinking,
-        disabledFeatures: new Set(disabled),
+        thinkingEffortOverride: mode.thinkingEffortOverride,
+        disabledFeatures: disabled,
         commitFallbackThinking: mode.commitFallbackThinking,
+        commitDowngradedEffort: mode.commitDowngradedEffort,
         commitRejectedEffort: mode.commitRejectedEffort
       })
+    }
+    // Fall back to cumulative multi-feature strips only when single-feature
+    // isolation was insufficient (multiple optional features rejected together).
+    if (options.remainingFeatures.length > 1) {
+      const [firstFeature, ...restFeatures] = options.remainingFeatures
+      if (firstFeature !== undefined) {
+        const cumulative = new Set(baseDisabled)
+        cumulative.add(firstFeature)
+        for (const feature of restFeatures) {
+          cumulative.add(feature)
+          candidates.push({
+            includeThinking: mode.includeThinking,
+            useFallbackThinking: mode.useFallbackThinking,
+            thinkingEffortOverride: mode.thinkingEffortOverride,
+            disabledFeatures: new Set(cumulative),
+            commitFallbackThinking: mode.commitFallbackThinking,
+            commitDowngradedEffort: mode.commitDowngradedEffort,
+            commitRejectedEffort: mode.commitRejectedEffort
+          })
+        }
+      }
     }
   }
 
   pushFeatureStrips({
     includeThinking: options.optimistic,
     useFallbackThinking: options.thinkingFallbackRejected,
+    thinkingEffortOverride: options.activeDowngradedEffort,
     includeBaseline: false,
     commitFallbackThinking: false,
     commitRejectedEffort: false
   })
 
   if (options.optimistic && options.thinkingEffort !== null) {
+    if (
+      !options.thinkingFallbackRejected &&
+      options.fallbackAdaptiveEffort !== undefined &&
+      options.activeDowngradedEffort === undefined &&
+      options.fallbackAdaptiveEffort !== options.thinkingEffort
+    ) {
+      pushFeatureStrips({
+        includeThinking: true,
+        useFallbackThinking: false,
+        thinkingEffortOverride: options.fallbackAdaptiveEffort,
+        includeBaseline: true,
+        commitFallbackThinking: false,
+        commitDowngradedEffort: options.fallbackAdaptiveEffort,
+        commitRejectedEffort: false
+      })
+    }
     let triedFallbackThinking = options.thinkingFallbackRejected
     if (options.supportsFallbackThinking && !options.thinkingFallbackRejected) {
       triedFallbackThinking = true
@@ -125,6 +192,9 @@ function toRequestVariant(
     useFallbackThinking: candidate.useFallbackThinking,
     useFallbackAuth
   }
+  if (candidate.thinkingEffortOverride !== undefined) {
+    variant.thinkingEffortOverride = candidate.thinkingEffortOverride
+  }
   if (hasActiveFeatures) variant.disabledFeatures = new Set(candidate.disabledFeatures)
   return variant
 }
@@ -141,18 +211,23 @@ function toRequestVariant(
 function createRequestNegotiator(options: {
   supportsFallbackAuth: boolean
   supportsFallbackThinking: boolean
-}) {
+}): RequestNegotiator {
   const rejectedEfforts = new Set<ThinkingSelection>()
+  const downgradedEfforts = new Map<ThinkingSelection, ThinkingSelection>()
   const rejectedFeatures = new Set<OptionalRequestFeature>()
   let thinkingFallbackRejected = false
   let authRejected = false
 
-  return async function send(request: NegotiatedRequest): Promise<Response> {
+  async function send(request: NegotiatedRequest): Promise<Response> {
     const { thinkingEffort } = request
     const optimistic =
       thinkingEffort !== null &&
       isNegotiatedThinkingEffort(thinkingEffort) &&
       !rejectedEfforts.has(thinkingEffort)
+    const activeDowngradedEffort =
+      optimistic && !thinkingFallbackRejected && thinkingEffort !== null
+        ? downgradedEfforts.get(thinkingEffort)
+        : undefined
     const activeFeatures = request.features ?? []
     const hasActiveFeatures = activeFeatures.length > 0
     const remainingFeatures: OptionalRequestFeature[] = []
@@ -166,6 +241,7 @@ function createRequestNegotiator(options: {
     let current: NegotiatedCandidate = {
       includeThinking: optimistic,
       useFallbackThinking: thinkingFallbackRejected,
+      thinkingEffortOverride: activeDowngradedEffort,
       disabledFeatures: new Set(rejectedFeatures),
       commitFallbackThinking: false,
       commitRejectedEffort: false
@@ -188,6 +264,8 @@ function createRequestNegotiator(options: {
       const candidates = buildFallbackCandidates({
         optimistic,
         thinkingEffort,
+        fallbackAdaptiveEffort: request.fallbackAdaptiveEffort,
+        activeDowngradedEffort,
         supportsFallbackThinking: options.supportsFallbackThinking,
         thinkingFallbackRejected,
         rejectedFeatures,
@@ -213,6 +291,9 @@ function createRequestNegotiator(options: {
     if (response.ok) {
       if (tentativeFallbackAuth) authRejected = true
       for (const feature of current.disabledFeatures) rejectedFeatures.add(feature)
+      if (current.commitDowngradedEffort !== undefined && thinkingEffort !== null) {
+        downgradedEfforts.set(thinkingEffort, current.commitDowngradedEffort)
+      }
       if (current.commitFallbackThinking) thinkingFallbackRejected = true
       if (current.commitRejectedEffort && thinkingEffort !== null) {
         rejectedEfforts.add(thinkingEffort)
@@ -220,7 +301,12 @@ function createRequestNegotiator(options: {
     }
     return response
   }
+
+  return Object.assign(send, {
+    usesFallbackThinking: () => thinkingFallbackRejected,
+    isFeatureRejected: (feature: OptionalRequestFeature) => rejectedFeatures.has(feature)
+  })
 }
 
-export type { OptionalRequestFeature, RequestVariant }
+export type { OptionalRequestFeature, RequestNegotiator, RequestVariant }
 export { createRequestNegotiator }

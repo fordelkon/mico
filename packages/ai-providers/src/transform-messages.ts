@@ -55,7 +55,8 @@ function normalizeOpenAIResponsesToolCallId(id: string): string {
 function clampPromptCacheKey(sessionId: string): string {
   const codePoints = Array.from(sessionId)
   if (codePoints.length <= MAX_PROMPT_CACHE_KEY_CODE_POINTS) return sessionId
-  return codePoints.slice(0, MAX_PROMPT_CACHE_KEY_CODE_POINTS).join('')
+  const prefixLength = Math.max(0, MAX_PROMPT_CACHE_KEY_CODE_POINTS - HASH_LENGTH - 1)
+  return `${codePoints.slice(0, prefixLength).join('')}_${hashStringHex(sessionId)}`
 }
 
 function safeParseJsonObject(raw: string): JsonObject {
@@ -250,9 +251,16 @@ function transformMessages(
       continue
     }
     if (message.role === 'tool') {
-      output.push(message)
-      for (const part of message.parts) {
-        pendingToolCalls.delete(part.toolCallId)
+      const matchedParts = message.parts.filter((part) => pendingToolCalls.delete(part.toolCallId))
+      if (matchedParts.length > 0) {
+        const nextTool: Extract<ChatProviderMessage, { role: 'tool' }> = {
+          role: 'tool',
+          parts: matchedParts
+        }
+        if (message.providerMetadata !== undefined) {
+          nextTool.providerMetadata = message.providerMetadata
+        }
+        output.push(nextTool)
       }
       if (pendingToolCalls.size === 0 && deferredSystemMessages.length > 0) {
         output.push(...deferredSystemMessages)

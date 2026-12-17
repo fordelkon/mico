@@ -33,6 +33,10 @@ export async function fetchCallRequestBody(fetch: FetchMock, callIndex = 0): Pro
   return body as JsonValue
 }
 
+export async function requestInitText(init: RequestInit | undefined): Promise<string> {
+  return new Request('https://example.test', init).text()
+}
+
 export const readTool: ChatProviderTool = {
   name: 'read',
   description: 'Read a file.',

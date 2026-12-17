@@ -10,6 +10,7 @@ import {
   collectProtocol,
   fetchCallRequestBody,
   readTool,
+  requestInitText,
   streamDependencies
 } from '../test-helpers'
 
@@ -456,6 +457,7 @@ describe('OpenAI Responses provider', () => {
         model: 'gpt-5.2',
         stream: true,
         input: [{ role: 'user', content: [{ type: 'input_text', text: 'Hello' }] }],
+        include: ['reasoning.encrypted_content'],
         reasoning: { effort: 'xhigh', summary: 'auto' }
       })
     )
@@ -482,16 +484,18 @@ describe('OpenAI Responses provider', () => {
         model: 'gpt-5.1',
         stream: true,
         input: [{ role: 'user', content: [{ type: 'input_text', text: 'Hello' }] }],
+        include: ['reasoning.encrypted_content'],
         reasoning: { effort: 'xhigh', summary: 'auto' }
       })
     )
   })
 
   it('user gets a retry without reasoning when rejected, then the fallback is kept', async () => {
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(new Response('', { status: 400 }))
-      .mockImplementation(async () => new Response('event: response.completed\ndata: {}\n\n'))
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      const bodyText = await requestInitText(init)
+      if (bodyText.includes('"reasoning"')) return new Response('', { status: 400 })
+      return new Response('event: response.completed\ndata: {}\n\n')
+    })
     const provider = createChatProvider(
       providerConfig({ apiKey: 'key', modelId: 'model' }),
       streamDependencies(fetchMock, () => 'part-1')
@@ -501,12 +505,13 @@ describe('OpenAI Responses provider', () => {
     await collect(await provider.stream(input))
     await collect(await provider.stream(input))
 
-    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
     expect(await fetchCallRequestBody(fetchMock, 0)).toMatchObject({
-      reasoning: { effort: 'high' }
+      reasoning: { effort: 'high' },
+      include: ['reasoning.encrypted_content']
     })
-    expect(await fetchCallRequestBody(fetchMock, 1)).not.toHaveProperty('reasoning')
     expect(await fetchCallRequestBody(fetchMock, 2)).not.toHaveProperty('reasoning')
+    expect(await fetchCallRequestBody(fetchMock, 3)).not.toHaveProperty('reasoning')
   })
 
   it('user keeps streaming when response usage is null, then the finish carries the ID', async () => {
@@ -575,10 +580,16 @@ describe('OpenAI Responses provider', () => {
   })
 
   it('user gets prompt cache key, retention, maxTokens, and temperature when configured, then gateway rejection drops cache fields', async () => {
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(new Response('', { status: 400 }))
-      .mockImplementation(async () => sseResponse('event: response.completed\ndata: {}\n\n'))
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      const bodyText = await requestInitText(init)
+      if (
+        bodyText.includes('"prompt_cache_key"') ||
+        bodyText.includes('"prompt_cache_retention"')
+      ) {
+        return new Response('', { status: 400 })
+      }
+      return sseResponse('event: response.completed\ndata: {}\n\n')
+    })
     const provider = createChatProvider(providerConfig(), streamDependencies(fetchMock))
     const longSession = 's'.repeat(80)
 
@@ -593,26 +604,26 @@ describe('OpenAI Responses provider', () => {
       )
     )
 
-    expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect(await fetchCallRequestBody(fetchMock, 0)).toMatchObject({
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    const initialBody = await fetchCallRequestBody(fetchMock, 0)
+    expect(initialBody).toMatchObject({
       max_output_tokens: 1024,
       temperature: 0.4,
-      prompt_cache_key: 's'.repeat(64),
+      prompt_cache_key: expect.stringMatching(/^s{55}_[0-9a-f]{8}$/),
       prompt_cache_retention: '24h'
     })
-    const retriedBody = await fetchCallRequestBody(fetchMock, 1)
+    const retriedBody = await fetchCallRequestBody(fetchMock, 3)
     expect(retriedBody).toMatchObject({
       max_output_tokens: 1024,
       temperature: 0.4
     })
     expect(retriedBody).not.toHaveProperty('prompt_cache_key')
     expect(retriedBody).not.toHaveProperty('prompt_cache_retention')
-    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('x-session-id')).toBe(
-      's'.repeat(64)
-    )
-    expect(new Headers(fetchMock.mock.calls[1]?.[1]?.headers).get('x-session-id')).toBe(
-      's'.repeat(64)
-    )
+    const firstHeader = new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('x-session-id')
+    const lastHeader = new Headers(fetchMock.mock.calls[3]?.[1]?.headers).get('x-session-id')
+    expect(firstHeader).toMatch(/^s{55}_[0-9a-f]{8}$/)
+    expect(firstHeader?.length).toBe(64)
+    expect(lastHeader).toBe(firstHeader)
   })
 
   it('user omits prompt cache key when cacheRetention is none, then request stays uncached', async () => {
@@ -901,6 +912,7 @@ describe('OpenAI Responses provider', () => {
       const body = await fetchCallRequestBody(fetchMock)
       expect(body).not.toHaveProperty('reasoning')
       expect(body).toMatchObject({
+        include: ['reasoning.encrypted_content'],
         input: [
           {
             type: 'reasoning',
@@ -914,4 +926,138 @@ describe('OpenAI Responses provider', () => {
       })
     }
   )
+
+  it('user sets toolChoice none on Responses when tools stay cached, then gateway rejection strips only tool_choice', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      const bodyText = await requestInitText(init)
+      if (bodyText.includes('"tool_choice":"none"')) return new Response('', { status: 400 })
+      return sseResponse('event: response.completed\ndata: {}\n\n')
+    })
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetchMock))
+    const input = streamInput('Summarize.', {
+      tools: [readTool],
+      toolChoice: 'none',
+      sessionId: 'sess-tools',
+      cacheRetention: 'long'
+    })
+
+    await collect(await provider.stream(input))
+    await collect(await provider.stream(input))
+
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(await fetchCallRequestBody(fetchMock, 0)).toMatchObject({
+      tool_choice: 'none',
+      prompt_cache_key: 'sess-tools',
+      prompt_cache_retention: '24h'
+    })
+    const retried = await fetchCallRequestBody(fetchMock, 1)
+    expect(retried).not.toHaveProperty('tool_choice')
+    expect(retried).toMatchObject({
+      tools: [{ type: 'function', name: 'read' }],
+      prompt_cache_key: 'sess-tools',
+      prompt_cache_retention: '24h'
+    })
+    expect(await fetchCallRequestBody(fetchMock, 2)).not.toHaveProperty('tool_choice')
+  })
+
+  it('user degrades prompt_cache_retention when a gateway rejects 24h retention, then prompt_cache_key survives', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      const bodyText = await requestInitText(init)
+      if (bodyText.includes('"prompt_cache_retention"')) return new Response('', { status: 400 })
+      return sseResponse('event: response.completed\ndata: {}\n\n')
+    })
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetchMock))
+    const input = streamInput('Hello.', {
+      sessionId: 'sess-retain',
+      cacheRetention: 'long'
+    })
+
+    await collect(await provider.stream(input))
+    await collect(await provider.stream(input))
+
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(await fetchCallRequestBody(fetchMock, 0)).toMatchObject({
+      prompt_cache_key: 'sess-retain',
+      prompt_cache_retention: '24h'
+    })
+    const retried = await fetchCallRequestBody(fetchMock, 1)
+    expect(retried).toMatchObject({ prompt_cache_key: 'sess-retain' })
+    expect(retried).not.toHaveProperty('prompt_cache_retention')
+    expect(await fetchCallRequestBody(fetchMock, 2)).toEqual(retried)
+  })
+
+  it('user negotiates encrypted reasoning include when stateless thinking is active, then rejection strips only include', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      const bodyText = await requestInitText(init)
+      if (bodyText.includes('"include"')) return new Response('', { status: 400 })
+      return sseResponse('event: response.completed\ndata: {}\n\n')
+    })
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetchMock))
+    const input = streamInput('Think.', {
+      thinkingEffort: 'high',
+      sessionId: 'sess-enc',
+      cacheRetention: 'short'
+    })
+
+    await collect(await provider.stream(input))
+    await collect(await provider.stream(input))
+
+    expect(await fetchCallRequestBody(fetchMock, 0)).toMatchObject({
+      include: ['reasoning.encrypted_content'],
+      prompt_cache_key: 'sess-enc',
+      reasoning: { effort: 'high', summary: 'auto' }
+    })
+    const succeeded = await fetchCallRequestBody(fetchMock, 2)
+    expect(succeeded).not.toHaveProperty('include')
+    expect(succeeded).toMatchObject({
+      prompt_cache_key: 'sess-enc',
+      reasoning: { effort: 'high', summary: 'auto' }
+    })
+    expect(await fetchCallRequestBody(fetchMock, 3)).toEqual(succeeded)
+  })
+
+  it('user omits temperature when Responses reasoning is enabled, then disabled reasoning keeps temperature', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async () => sseResponse('event: response.completed\ndata: {}\n\n'))
+    const provider = createChatProvider(
+      providerConfig({ modelId: 'gpt-5.2' }),
+      streamDependencies(fetchMock)
+    )
+
+    expect(provider.provider).toBe('openai-responses')
+    expect(provider.modelId).toBe('gpt-5.2')
+
+    await collect(
+      await provider.stream(streamInput('Think.', { thinkingEffort: 'high', temperature: 0.6 }))
+    )
+    await collect(
+      await provider.stream(streamInput('Plain.', { thinkingEffort: 'none', temperature: 0.6 }))
+    )
+
+    expect(await fetchCallRequestBody(fetchMock, 0)).not.toHaveProperty('temperature')
+    expect(await fetchCallRequestBody(fetchMock, 1)).toMatchObject({ temperature: 0.6 })
+  })
+
+  it('user drops continuation on response.incomplete when a tool call is abandoned, then next turn avoids dangling call chains', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        sseResponse(
+          'event: response.output_item.done\ndata: {"output_index":0,"item":{"type":"function_call","call_id":"call_done","name":"read","arguments":"{\\"path\\":\\"a.ts\\"}"}}\n\nevent: response.output_item.added\ndata: {"output_index":1,"item":{"type":"function_call","call_id":"call_cut","name":"read","arguments":""}}\n\nevent: response.function_call_arguments.delta\ndata: {"output_index":1,"delta":"{\\"path\\":"}\n\nevent: response.incomplete\ndata: {"response":{"id":"resp_broken","incomplete_details":{"reason":"max_output_tokens"},"usage":{"output_tokens":80}}}\n\n'
+        )
+      )
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetchMock))
+
+    const parts = await collectProtocol(
+      await provider.stream(streamInput('Read files.', { tools: [readTool] }))
+    )
+
+    expect(parts.at(-1)).toEqual({
+      type: 'provider-finish',
+      reason: 'length',
+      usage: { outputTokens: 80 }
+    })
+    expect(parts.at(-1)).not.toHaveProperty('continuation')
+  })
 })

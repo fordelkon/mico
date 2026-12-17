@@ -38,7 +38,11 @@ const SummaryTextSchema = z.object({
 const OpenAIEventSchema = z.object({
   delta: z.string().optional(),
   message: z.string().optional(),
-  code: z.string().nullable().optional(),
+  type: z.string().nullable().optional(),
+  code: z
+    .union([z.string(), z.number().transform((value) => String(value))])
+    .nullable()
+    .optional(),
   output_index: z.number().int().nonnegative().optional(),
   response: z
     .object({
@@ -69,7 +73,14 @@ const OpenAIEventSchema = z.object({
   error: z
     .union([
       z.string().transform((message) => ({ message })),
-      z.object({ message: z.string().optional(), code: z.string().nullable().optional() })
+      z.object({
+        message: z.string().optional(),
+        type: z.string().nullable().optional(),
+        code: z
+          .union([z.string(), z.number().transform((value) => String(value))])
+          .nullable()
+          .optional()
+      })
     ])
     .optional(),
   item: z
@@ -122,6 +133,7 @@ type OpenAIResponsesRequest = {
   temperature?: number
   prompt_cache_key?: string
   prompt_cache_retention?: '24h'
+  include?: Array<'reasoning.encrypted_content'>
   reasoning?: { effort: string; summary: 'auto' }
 }
 
@@ -237,6 +249,8 @@ function createOpenAIResponsesProvider(
     supportsFallbackThinking: false
   })
   return {
+    provider: 'openai-responses',
+    modelId: configuration.modelId,
     getModelCapabilities: async () => getOptimisticThinkingCapabilities(),
     stream: async ({
       cacheRetention,
@@ -272,11 +286,13 @@ function createOpenAIResponsesProvider(
       const promptCacheKey =
         sessionId && cacheRetention !== 'none' ? clampPromptCacheKey(sessionId) : undefined
       const promptCacheRetention = cacheRetention === 'long' ? ('24h' as const) : undefined
+      const includeEncryptedReasoning = !previousResponse && thinkingEffort !== 'none'
       const features: OptionalRequestFeature[] = []
       if (tools?.length && toolChoice === 'none') features.push('toolChoiceNone')
-      if (promptCacheKey || promptCacheRetention) features.push('promptCacheKey')
+      if (promptCacheRetention) features.push('promptCacheRetention')
+      if (promptCacheKey) features.push('promptCacheKey')
+      if (includeEncryptedReasoning) features.push('reasoningEncryptedContent')
 
-      const includeEncryptedReasoning = !previousResponse && thinkingEffort !== 'none'
       const serializedInput = toOpenAIInput(inputMessages, { includeEncryptedReasoning })
 
       // Responses uses a different stream vocabulary from Chat Completions, so
@@ -301,10 +317,20 @@ function createOpenAIResponsesProvider(
             }
           }
           if (maxTokens !== undefined) body.max_output_tokens = maxTokens
-          if (temperature !== undefined) body.temperature = temperature
-          if (!variant.disabledFeatures?.has('promptCacheKey')) {
-            if (promptCacheKey) body.prompt_cache_key = promptCacheKey
-            if (promptCacheRetention) body.prompt_cache_retention = promptCacheRetention
+          const reasoningEnabled = variant.includeThinking && thinkingEffort !== 'none'
+          // Reasoning models reject explicit temperature when reasoning is enabled.
+          if (temperature !== undefined && !reasoningEnabled) body.temperature = temperature
+          if (promptCacheKey && !variant.disabledFeatures?.has('promptCacheKey')) {
+            body.prompt_cache_key = promptCacheKey
+          }
+          if (promptCacheRetention && !variant.disabledFeatures?.has('promptCacheRetention')) {
+            body.prompt_cache_retention = promptCacheRetention
+          }
+          if (
+            includeEncryptedReasoning &&
+            !variant.disabledFeatures?.has('reasoningEncryptedContent')
+          ) {
+            body.include = ['reasoning.encrypted_content']
           }
           if (variant.includeThinking) body.reasoning = { effort: thinkingEffort, summary: 'auto' }
 
@@ -448,6 +474,10 @@ function createOpenAIResponsesProvider(
           if (event.event === 'response.incomplete') {
             // Native output limits permit continuation, but pending arguments
             // have no executable completion boundary and must remain deltas.
+            // Omit continuation when partial tool calls are abandoned so the
+            // next turn does not chain previous_response_id onto unanswered calls.
+            const hasAbandonedToolCalls = calls.size > 0
+            calls.clear()
             yield* finishAllReasoning()
             yield* text.finish()
             const reason = data.response?.incomplete_details?.reason
@@ -456,7 +486,7 @@ function createOpenAIResponsesProvider(
             })
             const usage = toUsage(data.response?.usage)
             if (usage) finish.usage = usage
-            if (data.response?.id)
+            if (data.response?.id && !hasAbandonedToolCalls)
               finish.continuation = { provider: 'openai-responses', responseId: data.response.id }
             yield finish
             return

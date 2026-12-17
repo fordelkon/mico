@@ -135,7 +135,10 @@ const EventSchema = z.object({
     .object({
       message: z.string().optional(),
       type: z.string().optional(),
-      code: z.string().optional()
+      code: z
+        .union([z.string(), z.number().transform((value) => String(value))])
+        .nullable()
+        .optional()
     })
     .optional()
 })
@@ -161,10 +164,13 @@ function toAdaptiveEffort(selection: ThinkingSelection): AnthropicEffort | undef
 }
 
 function toCacheControl(
-  cacheRetention: CacheRetention | undefined
+  cacheRetention: CacheRetention | undefined,
+  allowTtl: boolean
 ): AnthropicCacheControl | undefined {
   if (!cacheRetention || cacheRetention === 'none') return undefined
-  return cacheRetention === 'long' ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' }
+  return cacheRetention === 'long' && allowTtl
+    ? { type: 'ephemeral', ttl: '1h' }
+    : { type: 'ephemeral' }
 }
 
 function getSignature(part: ChatProviderReasoningPart): string | undefined {
@@ -216,32 +222,37 @@ function toNonToolMessage(
 
 function toMessages(messages: readonly ChatProviderMessage[]): AnthropicMessage[] {
   const result: AnthropicMessage[] = []
-  for (let index = 0; index < messages.length; index += 1) {
-    const message = messages[index]
-    if (!message || message.role === 'system') continue
+  // Merge consecutive user-role Anthropic messages (including tool_result turns
+  // followed by steering/reminder user text) so strict Bedrock/Vertex gateways
+  // never reject adjacent user turns and rolling cache breakpoints anchor distinct turns.
+  const pushMessage = (next: AnthropicMessage): void => {
+    const previous = result.at(-1)
+    if (next.role === 'user' && previous?.role === 'user') {
+      previous.content.push(...next.content)
+      return
+    }
+    result.push(next)
+  }
+
+  for (const message of messages) {
+    if (message.role === 'system') continue
     if (message.role === 'tool') {
       const content: AnthropicContentBlock[] = []
-      while (index < messages.length) {
-        const current = messages[index]
-        if (!current || current.role !== 'tool') break
-        for (const part of current.parts) {
-          if (part.type === 'tool-result') {
-            content.push({
-              type: 'tool_result',
-              tool_use_id: part.toolCallId,
-              content: part.output,
-              is_error: part.isError
-            })
-          }
+      for (const part of message.parts) {
+        if (part.type === 'tool-result') {
+          content.push({
+            type: 'tool_result',
+            tool_use_id: part.toolCallId,
+            content: part.output,
+            is_error: part.isError
+          })
         }
-        index += 1
       }
-      index -= 1
-      if (content.length > 0) result.push({ role: 'user', content })
+      if (content.length > 0) pushMessage({ role: 'user', content })
       continue
     }
     const converted = toNonToolMessage(message)
-    if (converted) result.push(converted)
+    if (converted) pushMessage(converted)
   }
   return result
 }
@@ -318,6 +329,9 @@ function createAnthropicCompatibleProvider(
     supportsFallbackThinking: true
   })
   return {
+    provider: 'anthropic-compatible',
+    modelId: configuration.modelId,
+    isAdaptiveThinking: () => !negotiate.usesFallbackThinking(),
     getModelCapabilities: async () => getOptimisticThinkingCapabilities(),
     stream: async ({
       cacheRetention,
@@ -351,36 +365,48 @@ function createAnthropicCompatibleProvider(
             input_schema: tool.inputSchema
           }))
         : undefined
-      const cacheControl = toCacheControl(cacheRetention)
+      const wantsCacheControl = cacheRetention !== undefined && cacheRetention !== 'none'
+      const wantsCacheControlTtl =
+        cacheRetention === 'long' && !negotiate.isFeatureRejected('cacheControl')
       const sessionAffinityId =
         sessionId && cacheRetention !== 'none' ? clampPromptCacheKey(sessionId) : undefined
       const features: OptionalRequestFeature[] = []
       if (baseTools && toolChoice === 'none') features.push('toolChoiceNone')
-      if (cacheControl) features.push('cacheControl')
+      if (wantsCacheControlTtl) features.push('cacheControlTtl')
+      if (wantsCacheControl) features.push('cacheControl')
       const negotiatedThinkingEffort =
         thinkingEffort !== 'none' && thinkingEffort !== 'default' && thinkingEffort !== 'auto'
           ? thinkingEffort
           : null
+      const fallbackAdaptiveEffort =
+        negotiatedThinkingEffort !== null && toAdaptiveEffort(negotiatedThinkingEffort) === 'max'
+          ? ('high' as const)
+          : undefined
 
       const buildRequest = (variant: RequestVariant): AnthropicRequest => {
-        const useCacheControl =
-          cacheControl !== undefined && !variant.disabledFeatures?.has('cacheControl')
+        const allowCacheControl =
+          wantsCacheControl && !variant.disabledFeatures?.has('cacheControl')
+        const allowCacheControlTtl =
+          wantsCacheControlTtl && !variant.disabledFeatures?.has('cacheControlTtl')
+        const activeCacheControl = allowCacheControl
+          ? toCacheControl(cacheRetention, allowCacheControlTtl)
+          : undefined
         const body: AnthropicRequest = {
           model: configuration.modelId,
           max_tokens: effectiveMaxTokens,
-          messages: useCacheControl
-            ? applyCacheControlToMessages(requestMessages, cacheControl)
+          messages: activeCacheControl
+            ? applyCacheControlToMessages(requestMessages, activeCacheControl)
             : requestMessages,
           stream: true
         }
         if (system) {
-          body.system = useCacheControl
-            ? [{ type: 'text', text: system, cache_control: cacheControl }]
+          body.system = activeCacheControl
+            ? [{ type: 'text', text: system, cache_control: activeCacheControl }]
             : system
         }
         if (baseTools) {
-          body.tools = useCacheControl
-            ? applyCacheControlToTools(baseTools, cacheControl)
+          body.tools = activeCacheControl
+            ? applyCacheControlToTools(baseTools, activeCacheControl)
             : baseTools
           if (toolChoice === 'auto') {
             body.tool_choice = { type: 'auto' }
@@ -392,7 +418,9 @@ function createAnthropicCompatibleProvider(
         if (variant.includeThinking && negotiatedThinkingEffort !== null) {
           if (!variant.useFallbackThinking) {
             body.thinking = { type: 'adaptive' }
-            const effort = toAdaptiveEffort(negotiatedThinkingEffort)
+            const effort = toAdaptiveEffort(
+              variant.thinkingEffortOverride ?? negotiatedThinkingEffort
+            )
             if (effort) body.output_config = { effort }
             thinkingEnabled = true
           } else {
@@ -411,6 +439,7 @@ function createAnthropicCompatibleProvider(
       const response = await negotiate({
         signal,
         thinkingEffort: negotiatedThinkingEffort,
+        fallbackAdaptiveEffort,
         features,
         attempt: (variant) => {
           const body = buildRequest(variant)

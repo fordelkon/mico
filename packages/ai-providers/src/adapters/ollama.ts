@@ -149,6 +149,8 @@ function createOllamaProvider(
   chatUrl: string
 ): ChatProvider {
   return {
+    provider: 'ollama',
+    modelId: configuration.modelId,
     getModelCapabilities: async () => {
       const response = await dependencies.fetch(getModelDetailsUrl(configuration.baseUrl), {
         method: 'POST',
@@ -166,6 +168,7 @@ function createOllamaProvider(
       maxTokens,
       messages,
       temperature,
+      toolChoice,
       tools,
       thinkingEffort,
       signal,
@@ -181,7 +184,8 @@ function createOllamaProvider(
         messages: toMessages(transformedMessages),
         stream: true
       }
-      if (tools?.length) body.tools = toTools(tools)
+      // Ollama /api/chat has no native tool_choice: 'none', so omit tool declarations.
+      if (tools?.length && toolChoice !== 'none') body.tools = toTools(tools)
       if (think !== undefined) body.think = think
       if (maxTokens !== undefined || temperature !== undefined) {
         const requestOptions: OllamaRequestOptions = {}

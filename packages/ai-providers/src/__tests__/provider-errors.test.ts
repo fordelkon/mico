@@ -296,16 +296,154 @@ describe('public provider failures', () => {
     ).rejects.toMatchObject({ kind: 'provider' })
   })
 
-  it('user exhausts quota when sending, then the failure is distinct from retryable rate limits', async () => {
-    await expect(
-      consume(
-        providerWithResponse(
-          'openai-compatible',
-          new Response(JSON.stringify({ error: { code: 'insufficient_quota' } }), { status: 429 })
+  it.each([
+    {
+      label: 'insufficient_quota code',
+      body: { error: { code: 'insufficient_quota' } }
+    },
+    {
+      label: 'quota_exceeded code',
+      body: { error: { code: 'quota_exceeded', message: 'Account quota exceeded.' } }
+    },
+    {
+      label: 'billing message',
+      body: {
+        error: {
+          message: 'You exceeded your current quota, please check your plan and billing details.'
+        }
+      }
+    },
+    {
+      label: 'billing error type',
+      body: { error: { type: 'billing_error', message: 'Billing disabled.' } }
+    },
+    {
+      label: 'GoUsageLimitError type',
+      body: { error: { type: 'GoUsageLimitError', message: 'Plan limit reached.' } }
+    },
+    {
+      label: 'GoUsageLimitError in message',
+      body: { error: { message: 'GoUsageLimitError: account quota exhausted' } }
+    },
+    {
+      label: 'Zhipu numeric code 1308',
+      body: { error: { code: 1308, message: 'Usage limit reached.' } }
+    },
+    {
+      label: 'Zhipu string code 1308',
+      body: { error: { code: '1308', message: 'Usage limit reached.' } }
+    },
+    {
+      label: 'top-level Zhipu code 1308',
+      body: { code: 1308, msg: 'Usage limit reached.' }
+    },
+    {
+      label: 'monthly usage limit exhausted',
+      body: { error: { message: 'Your monthly usage limit has been exhausted.' } }
+    },
+    {
+      label: 'daily usage limit exhausted',
+      body: { error: { message: 'Daily usage limit exhausted for this API key.' } }
+    }
+  ])(
+    'user hits HTTP 429 with $label when sending, then it is classified as quota instead of rate limit',
+    async ({ body }) => {
+      await expect(
+        consume(
+          providerWithResponse(
+            'openai-compatible',
+            new Response(JSON.stringify(body), { status: 429 })
+          )
         )
-      )
-    ).rejects.toMatchObject({ kind: 'quota', status: 429 })
-  })
+      ).rejects.toMatchObject({ kind: 'quota', status: 429 })
+    }
+  )
+
+  it.each([
+    {
+      label: 'rate_limit_exceeded code',
+      body: { error: { code: 'rate_limit_exceeded', message: 'Too many requests.' } }
+    },
+    {
+      label: 'tokens per minute limit',
+      body: {
+        error: {
+          type: 'rate_limit_error',
+          message: 'Rate limit reached on tokens per min (TPM). Please try again in 2s.'
+        }
+      }
+    },
+    {
+      label: 'overloaded_error type',
+      body: { error: { type: 'overloaded_error', message: 'Overloaded.' } }
+    },
+    {
+      label: 'requests per second throttling',
+      body: { error: { message: 'Requests per second limit exceeded, slow down.' } }
+    }
+  ])(
+    'user hits HTTP 429 with $label when sending, then it stays a retryable rate limit',
+    async ({ body }) => {
+      await expect(
+        consume(
+          providerWithResponse(
+            'openai-compatible',
+            new Response(JSON.stringify(body), { status: 429 })
+          )
+        )
+      ).rejects.toMatchObject({ kind: 'rate_limit', status: 429 })
+    }
+  )
+
+  it.each([
+    {
+      label: 'Anthropic overloaded_error',
+      provider: 'anthropic-compatible' as const,
+      body: sse('error', {
+        type: 'error',
+        error: { type: 'overloaded_error', message: 'Overloaded' }
+      })
+    },
+    {
+      label: 'Anthropic rate_limit_error',
+      provider: 'anthropic-compatible' as const,
+      body: sse('error', {
+        type: 'error',
+        error: { type: 'rate_limit_error', message: 'Per-minute token limit reached' }
+      })
+    },
+    {
+      label: 'OpenAI Responses overloaded_error',
+      provider: 'openai-responses' as const,
+      body: sse('error', {
+        error: { type: 'overloaded_error', message: 'Server overloaded' }
+      })
+    },
+    {
+      label: 'OpenAI Responses response.failed rate_limit_error',
+      provider: 'openai-responses' as const,
+      body: sse('response.failed', {
+        response: { error: { code: 'rate_limit_error', message: 'Rate limit reached' } }
+      })
+    },
+    {
+      label: 'OpenAI-compatible stream overloaded_error',
+      provider: 'openai-compatible' as const,
+      body: sse('message', {
+        error: { type: 'overloaded_error', message: 'Backend overloaded' }
+      })
+    }
+  ])(
+    'user receives in-stream $label when reading, then it is classified as retryable rate limit',
+    async ({ provider, body }) => {
+      await expect(
+        consume(providerWithResponse(provider, new Response(body)))
+      ).rejects.toMatchObject({
+        name: 'ProviderError',
+        kind: 'rate_limit'
+      })
+    }
+  )
 
   it('user exceeds context when using thinking, then no fallback hides the rejection', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(
@@ -431,12 +569,12 @@ describe('public provider failures', () => {
         )
       )
     )
-    expect(parts.at(-1)).toMatchObject({
+    expect(parts.at(-1)).toEqual({
       type: 'provider-finish',
       reason: 'length',
-      continuation: { provider: 'openai-responses', responseId: 'resp' },
       usage: { outputTokens: 100 }
     })
+    expect(parts.at(-1)).not.toHaveProperty('continuation')
     expect(parts.filter((part) => part.type === 'tool-input-available')).toEqual([])
   })
 
