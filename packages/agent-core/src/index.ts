@@ -43,3 +43,21 @@ export {
   type ToolExecutionTrace,
   type ToolOutputDelta
 } from './contracts'
+export {
+  createChildTelemetryContext,
+  createTelemetryCollector,
+  createTelemetryId,
+  summarizeStepUsages,
+  telemetryNowMs,
+  type NullableUsageSummary,
+  type TelemetryCollector,
+  type TelemetryContext,
+  type TelemetryFinishReason,
+  type TelemetryRunSummary,
+  type TelemetrySink,
+  type TelemetrySpanEnd,
+  type TelemetrySpanKind,
+  type TelemetrySpanStart,
+  type TelemetrySpanStatus,
+  type UsageCoverageStatus
+} from './telemetry'

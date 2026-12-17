@@ -26,6 +26,14 @@ import {
   type ToolExecutionPort,
   type ToolExecutionTrace
 } from './contracts'
+import {
+  createTelemetryId,
+  telemetryNowMs,
+  type TelemetryContext,
+  type TelemetrySpanEnd,
+  type TelemetrySpanStart,
+  type TelemetrySpanStatus
+} from './telemetry'
 
 const MAX_OUTPUT_TOKEN_RECOVERIES = 1
 const OUTPUT_TOKEN_RECOVERY_MESSAGE =
@@ -44,7 +52,13 @@ class StepLimitError extends Error {
 
 type PreparedStepInput = Pick<
   ChatProviderStreamInput,
-  'messages' | 'tools' | 'cacheRetention' | 'sessionId' | 'maxTokens' | 'temperature'
+  | 'messages'
+  | 'tools'
+  | 'cacheRetention'
+  | 'sessionId'
+  | 'maxTokens'
+  | 'temperature'
+  | 'collectPerformanceMetrics'
 >
 
 interface ModelLoopPrepareStepContext {
@@ -66,6 +80,8 @@ interface AfterStepContext {
 
 interface AfterStepDecision {
   action: 'continue' | 'stop'
+  /** Optional user-role guidance appended to history when `action === 'continue'`. */
+  continuationPrompt?: string
 }
 
 interface InvalidToolEntry {
@@ -103,6 +119,7 @@ interface ModelLoopInput {
   maxAttempts?: number
   retryDelayMs?: number
   onRetry?: (event: RetryEvent) => void
+  telemetry?: TelemetryContext
 }
 
 const ToolOutputDeltaSchema = z.object({
@@ -182,7 +199,8 @@ async function runModelLoop({
   maxSteps,
   maxAttempts = 5,
   retryDelayMs = 1_000,
-  onRetry
+  onRetry,
+  telemetry
 }: ModelLoopInput): Promise<void> {
   if (maxSteps !== undefined && (!Number.isInteger(maxSteps) || maxSteps < 1)) {
     throw new RangeError('maxSteps must be a positive integer.')
@@ -213,194 +231,495 @@ async function runModelLoop({
     })
   }
 
+  const emitSpanStart = (span: TelemetrySpanStart): void => {
+    try {
+      telemetry?.sink.onSpanStart?.(span)
+    } catch {
+      // Telemetry observers must never disrupt the model loop.
+    }
+  }
+
+  const emitSpanEnd = (span: TelemetrySpanEnd): void => {
+    try {
+      telemetry?.sink.onSpanEnd?.(span)
+    } catch {
+      // Telemetry observers must never disrupt the model loop.
+    }
+  }
+
+  const recordToolSpan = (
+    parentSpanId: string | undefined,
+    stepNum: number,
+    trace: ToolExecutionTrace
+  ): void => {
+    if (!telemetry) return
+    const spanId = createTelemetryId('tool')
+    const durationMs =
+      trace.durationMs !== undefined
+        ? Math.max(0, Math.round(trace.durationMs))
+        : Math.max(0, trace.finishedAt - trace.startedAt)
+    const status: TelemetrySpanStatus = trace.isError
+      ? trace.errorKind === 'aborted'
+        ? 'aborted'
+        : 'error'
+      : 'ok'
+    const spanEnd: TelemetrySpanEnd = {
+      traceId: telemetry.traceId,
+      spanId,
+      kind: 'tool_execution',
+      name: `tool:${trace.toolName}`,
+      startedAtMs: trace.startedAt,
+      finishedAtMs: trace.finishedAt,
+      durationMs,
+      status,
+      step: stepNum,
+      toolName: trace.toolName
+    }
+    if (parentSpanId !== undefined) spanEnd.parentSpanId = parentSpanId
+    if (trace.errorKind !== undefined) spanEnd.errorKind = trace.errorKind
+    emitSpanEnd(spanEnd)
+  }
+
+  const turnSpanId = telemetry ? createTelemetryId('turn') : undefined
+  const turnStartedAtMs = telemetryNowMs()
+  let turnStatus: TelemetrySpanStatus = 'ok'
+  let turnErrorKind: TelemetrySpanEnd['errorKind']
+  if (telemetry && turnSpanId !== undefined) {
+    const startSpan: TelemetrySpanStart = {
+      traceId: telemetry.traceId,
+      spanId: turnSpanId,
+      kind: 'turn',
+      name: 'model_loop',
+      startedAtMs: turnStartedAtMs
+    }
+    if (telemetry.parentSpanId !== undefined) startSpan.parentSpanId = telemetry.parentSpanId
+    emitSpanStart(startSpan)
+  }
+
   onEvent?.({ type: 'agent_start' })
 
-  for (;;) {
-    signal.throwIfAborted()
-    let steering: { texts: readonly string[]; apply(): void } | undefined
-    if (finished) {
-      steering = responseCount > 0 ? getSteering?.() : undefined
-      if (!steering?.texts.length) {
-        emitAgentEnd()
-        return
-      }
-      finished = false
-    }
-    if (maxSteps !== undefined && responseCount >= maxSteps) {
-      throw new StepLimitError(
-        `The agent reached its step limit (${maxSteps} steps). Review progress and continue if more work is needed.`
-      )
-    }
-    if (!steering && responseCount > 0) {
-      steering = getSteering?.()
-    }
-    const steeringMessages: ChatProviderMessage[] = steering?.texts.length
-      ? steering.texts.map(
-          (text): ChatProviderMessage => ({ role: 'user', parts: [{ type: 'text', text }] })
-        )
-      : []
-    const stepHistory = steeringMessages.length > 0 ? [...history, ...steeringMessages] : history
-    const { toolsAllowed } = failures
-    if (lastStep !== undefined && prepareNextStep !== undefined) {
-      const nextHistory = await prepareNextStep({
-        step: responseCount + 1,
-        history: stepHistory,
-        lastStep,
-        toolsAllowed
-      })
+  try {
+    for (;;) {
       signal.throwIfAborted()
-      if (nextHistory) history = [...nextHistory]
-      else if (steeringMessages.length > 0) history = stepHistory
-    } else if (steeringMessages.length > 0) {
-      history = stepHistory
-    }
-    const stepNumber = responseCount + 1
-    // Projection runs once per logical step; retries reuse this exact request.
-    const request: ChatProviderStreamInput = {
-      ...prepareStep(history, toolsAllowed, { step: stepNumber, toolsAllowed }),
-      thinkingEffort,
-      signal
-    }
-    if (!toolsAllowed) request.tools = undefined
-    signal.throwIfAborted()
-    if (steering) {
-      steering.apply()
-      if (steering.texts.length) {
-        onEvent?.({ type: 'steering_applied', step: stepNumber, texts: [...steering.texts] })
-      }
-    }
-    onEvent?.({ type: 'step_start', step: stepNumber })
-    const stream = retry.stream(provider, request)
-    const invalidEntries: InvalidToolEntry[] = []
-    const calls: ToolCall[] = []
-    const parts: ChatProviderAssistantMessage['parts'] = []
-    const reasoningParts = new Map<string, ChatProviderReasoningPart>()
-    let finishReason: 'length' | 'stop' | 'tool-calls' | 'unknown' = 'stop'
-    let continuation: ChatProviderAssistantMessage['replay']
-    let usage: ProviderUsage | undefined
-    for await (const chunk of stream) {
-      if (isProviderFinish(chunk)) {
-        if (chunk.reason === 'unknown' || chunk.reason === 'content-filter')
-          throw new ProviderError('provider')
-        continuation = chunk.continuation
-        usage = chunk.usage
-        finishReason =
-          chunk.reason === 'length'
-            ? 'length'
-            : chunk.reason === 'tool-calls'
-              ? 'tool-calls'
-              : 'stop'
-        continue
-      }
-      if (chunk.type === 'text-delta') {
-        appendTextPart(parts, chunk.delta)
-        emit(chunk)
-        onEvent?.({ type: 'text_delta', step: stepNumber, delta: chunk.delta })
-        continue
-      }
-      if (chunk.type === 'tool-input-start') {
-        emit({ ...chunk, dynamic: true })
-        continue
-      }
-      const finish = FinishChunkSchema.safeParse(chunk)
-      if (finish.success) {
-        if (finish.data.finishReason === 'unknown') throw new ProviderError('provider')
-        finishReason = finish.data.finishReason ?? 'stop'
-        continue
-      }
-      const reasoningStart = ReasoningStartChunkSchema.safeParse(chunk)
-      if (reasoningStart.success) {
-        const part: ChatProviderReasoningPart = { type: 'reasoning', text: '' }
-        if (reasoningStart.data.providerMetadata) {
-          part.providerMetadata = reasoningStart.data.providerMetadata
+      let steering: { texts: readonly string[]; apply(): void } | undefined
+      if (finished) {
+        steering = responseCount > 0 ? getSteering?.() : undefined
+        if (!steering?.texts.length) {
+          emitAgentEnd()
+          return
         }
-        reasoningParts.set(reasoningStart.data.id, part)
-        parts.push(part)
-        emit(chunk)
-        continue
+        finished = false
       }
-      const reasoningDelta = ReasoningDeltaChunkSchema.safeParse(chunk)
-      if (reasoningDelta.success) {
-        const part = reasoningParts.get(reasoningDelta.data.id)
-        if (part) part.text += reasoningDelta.data.delta
-        emit(chunk)
-        onEvent?.({ type: 'thinking_delta', step: stepNumber, delta: reasoningDelta.data.delta })
-        continue
+      if (maxSteps !== undefined && responseCount >= maxSteps) {
+        throw new StepLimitError(
+          `The agent reached its step limit (${maxSteps} steps). Review progress and continue if more work is needed.`
+        )
       }
-      const reasoningEnd = ReasoningEndChunkSchema.safeParse(chunk)
-      if (reasoningEnd.success) {
-        const part = reasoningParts.get(reasoningEnd.data.id)
-        if (part && reasoningEnd.data.providerMetadata) {
-          part.providerMetadata = reasoningEnd.data.providerMetadata
+      if (!steering && responseCount > 0) {
+        steering = getSteering?.()
+      }
+      const steeringMessages: ChatProviderMessage[] = steering?.texts.length
+        ? steering.texts.map(
+            (text): ChatProviderMessage => ({ role: 'user', parts: [{ type: 'text', text }] })
+          )
+        : []
+      const stepHistory = steeringMessages.length > 0 ? [...history, ...steeringMessages] : history
+      const { toolsAllowed } = failures
+      if (lastStep !== undefined && prepareNextStep !== undefined) {
+        const nextHistory = await prepareNextStep({
+          step: responseCount + 1,
+          history: stepHistory,
+          lastStep,
+          toolsAllowed
+        })
+        signal.throwIfAborted()
+        if (nextHistory) history = [...nextHistory]
+        else if (steeringMessages.length > 0) history = stepHistory
+      } else if (steeringMessages.length > 0) {
+        history = stepHistory
+      }
+      const stepNumber = responseCount + 1
+      // Projection runs once per logical step; retries reuse this exact request.
+      const request: ChatProviderStreamInput = {
+        ...prepareStep(history, toolsAllowed, { step: stepNumber, toolsAllowed }),
+        thinkingEffort,
+        signal
+      }
+      if (!toolsAllowed) request.tools = undefined
+      signal.throwIfAborted()
+      if (steering) {
+        steering.apply()
+        if (steering.texts.length) {
+          onEvent?.({ type: 'steering_applied', step: stepNumber, texts: [...steering.texts] })
         }
-        emit(chunk)
+      }
+      onEvent?.({ type: 'step_start', step: stepNumber })
+      const stepSpanId = telemetry ? createTelemetryId('step') : undefined
+      const stepStartedAtMs = telemetryNowMs()
+      let firstTokenAtMs: number | undefined
+      if (telemetry && stepSpanId !== undefined) {
+        const stepStart: TelemetrySpanStart = {
+          traceId: telemetry.traceId,
+          spanId: stepSpanId,
+          kind: 'model_step',
+          name: `model_step:${stepNumber}`,
+          startedAtMs: stepStartedAtMs,
+          step: stepNumber
+        }
+        if (turnSpanId !== undefined) stepStart.parentSpanId = turnSpanId
+        emitSpanStart(stepStart)
+      }
+      const stream = retry.stream(provider, request)
+      const invalidEntries: InvalidToolEntry[] = []
+      const calls: ToolCall[] = []
+      const parts: ChatProviderAssistantMessage['parts'] = []
+      const reasoningParts = new Map<string, ChatProviderReasoningPart>()
+      let finishReason: 'length' | 'stop' | 'tool-calls' | 'unknown' = 'stop'
+      let continuation: ChatProviderAssistantMessage['replay']
+      let usage: ProviderUsage | undefined
+      let stepSpanClosed = false
+      const closeStepSpan = (
+        status: TelemetrySpanStatus,
+        errorKind?: TelemetrySpanEnd['errorKind']
+      ): void => {
+        if (!telemetry || stepSpanId === undefined || stepSpanClosed) return
+        stepSpanClosed = true
+        const finishedAtMs = telemetryNowMs()
+        const stepEnd: TelemetrySpanEnd = {
+          traceId: telemetry.traceId,
+          spanId: stepSpanId,
+          kind: 'model_step',
+          name: `model_step:${stepNumber}`,
+          startedAtMs: stepStartedAtMs,
+          finishedAtMs,
+          durationMs: Math.max(0, Math.round(finishedAtMs - stepStartedAtMs)),
+          status,
+          step: stepNumber,
+          finishReason
+        }
+        if (turnSpanId !== undefined) stepEnd.parentSpanId = turnSpanId
+        if (firstTokenAtMs !== undefined) {
+          stepEnd.timeToFirstTokenMs = Math.max(0, Math.round(firstTokenAtMs - stepStartedAtMs))
+        }
+        if (usage !== undefined) stepEnd.usage = usage
+        if (errorKind !== undefined) stepEnd.errorKind = errorKind
+        emitSpanEnd(stepEnd)
+      }
+      try {
+        for await (const chunk of stream) {
+          if (
+            firstTokenAtMs === undefined &&
+            (chunk.type === 'text-delta' ||
+              chunk.type === 'reasoning-delta' ||
+              chunk.type === 'tool-input-start' ||
+              chunk.type === 'tool-input-available')
+          ) {
+            firstTokenAtMs = telemetryNowMs()
+          }
+          if (isProviderFinish(chunk)) {
+            if (chunk.reason === 'unknown' || chunk.reason === 'content-filter')
+              throw new ProviderError('provider')
+            continuation = chunk.continuation
+            usage = chunk.usage
+            finishReason =
+              chunk.reason === 'length'
+                ? 'length'
+                : chunk.reason === 'tool-calls'
+                  ? 'tool-calls'
+                  : 'stop'
+            continue
+          }
+          if (chunk.type === 'text-delta') {
+            appendTextPart(parts, chunk.delta)
+            emit(chunk)
+            onEvent?.({ type: 'text_delta', step: stepNumber, delta: chunk.delta })
+            continue
+          }
+          if (chunk.type === 'tool-input-start') {
+            emit({ ...chunk, dynamic: true })
+            continue
+          }
+          const finish = FinishChunkSchema.safeParse(chunk)
+          if (finish.success) {
+            if (finish.data.finishReason === 'unknown') throw new ProviderError('provider')
+            finishReason = finish.data.finishReason ?? 'stop'
+            continue
+          }
+          const reasoningStart = ReasoningStartChunkSchema.safeParse(chunk)
+          if (reasoningStart.success) {
+            const part: ChatProviderReasoningPart = { type: 'reasoning', text: '' }
+            if (reasoningStart.data.providerMetadata) {
+              part.providerMetadata = reasoningStart.data.providerMetadata
+            }
+            reasoningParts.set(reasoningStart.data.id, part)
+            parts.push(part)
+            emit(chunk)
+            continue
+          }
+          const reasoningDelta = ReasoningDeltaChunkSchema.safeParse(chunk)
+          if (reasoningDelta.success) {
+            const part = reasoningParts.get(reasoningDelta.data.id)
+            if (part) part.text += reasoningDelta.data.delta
+            emit(chunk)
+            onEvent?.({
+              type: 'thinking_delta',
+              step: stepNumber,
+              delta: reasoningDelta.data.delta
+            })
+            continue
+          }
+          const reasoningEnd = ReasoningEndChunkSchema.safeParse(chunk)
+          if (reasoningEnd.success) {
+            const part = reasoningParts.get(reasoningEnd.data.id)
+            if (part && reasoningEnd.data.providerMetadata) {
+              part.providerMetadata = reasoningEnd.data.providerMetadata
+            }
+            emit(chunk)
+            continue
+          }
+          if (chunk.type === 'tool-input-error' && chunk.toolCallId && chunk.toolName) {
+            parts.push({
+              type: 'tool-call',
+              toolCallId: chunk.toolCallId,
+              toolName: chunk.toolName,
+              argumentsJson: '{}'
+            })
+            invalidEntries.push({
+              result: {
+                type: 'tool-result',
+                toolCallId: chunk.toolCallId,
+                toolName: chunk.toolName,
+                output: `Invalid tool arguments. ${chunk.errorText} Submit valid JSON object arguments.`,
+                isError: true
+              },
+              input: {},
+              errorKind: 'validation'
+            })
+            emit({ ...chunk, dynamic: true })
+            continue
+          }
+          if (chunk.type !== 'tool-input-available') {
+            emit(chunk)
+            continue
+          }
+          const call = toToolCall(chunk)
+          if (!call) {
+            emit(chunk)
+            continue
+          }
+          calls.push(call)
+          parts.push({
+            type: 'tool-call',
+            toolCallId: call.toolCallId,
+            toolName: call.toolName,
+            argumentsJson: JSON.stringify(call.input)
+          })
+          emit({ ...chunk, dynamic: true })
+          onEvent?.({ type: 'tool_call', step: stepNumber, call })
+        }
+        closeStepSpan('ok')
+      } catch (stepError) {
+        closeStepSpan(
+          signal.aborted ? 'aborted' : 'error',
+          stepError instanceof ProviderError ? 'provider' : signal.aborted ? 'aborted' : 'execution'
+        )
+        throw stepError
+      }
+      const assistant: ChatProviderAssistantMessage = {
+        role: 'assistant',
+        parts: parts.filter((part) => part.type !== 'reasoning' || shouldKeepReasoningPart(part))
+      }
+      const replayAssistant: ChatProviderAssistantMessage = continuation
+        ? { ...assistant, replay: continuation }
+        : assistant
+      journal?.recordModelStep(
+        usage === undefined
+          ? { index: stepNumber, assistant: replayAssistant }
+          : { index: stepNumber, assistant: replayAssistant, usage }
+      )
+      totalUsage = addProviderUsage(totalUsage, usage)
+      if (!calls.length && !invalidEntries.length) {
+        const shouldContinue =
+          finishReason === 'length' && outputTokenRecoveries < MAX_OUTPUT_TOKEN_RECOVERIES
+        const step: AgentStep = {
+          index: ++responseCount,
+          assistant: replayAssistant,
+          toolResults: []
+        }
+        if (shouldContinue) step.continuationPrompt = OUTPUT_TOKEN_RECOVERY_MESSAGE
+        history = [...history, replayAssistant]
+        onStep?.(step)
+        onEvent?.(buildStepEndEvent(step, usage))
+        const afterDecision = await onAfterStep?.(step, buildAfterStepContext(history, usage))
+        signal.throwIfAborted()
+        lastStep = step
+        if (afterDecision?.action === 'stop') {
+          emitAgentEnd()
+          return
+        }
+        if (finishReason === 'length') {
+          if (outputTokenRecoveries >= MAX_OUTPUT_TOKEN_RECOVERIES)
+            throw new OutputTokenLimitError(
+              'The model reached its output token limit twice. Lower thinking effort or increase the model output limit and try again.'
+            )
+          history = [
+            ...history,
+            { role: 'user', parts: [{ type: 'text', text: OUTPUT_TOKEN_RECOVERY_MESSAGE }] }
+          ]
+          outputTokenRecoveries += 1
+          continue
+        }
+        if (afterDecision?.action === 'continue') {
+          const injected = afterDecision.continuationPrompt?.trim()
+          if (injected) {
+            history = [...history, { role: 'user', parts: [{ type: 'text', text: injected }] }]
+            onEvent?.({ type: 'continuation_injected', step: step.index, text: injected })
+          }
+          continue
+        }
+        if (!getSteering) {
+          emitAgentEnd()
+          return
+        }
+        finished = true
         continue
       }
-      if (chunk.type === 'tool-input-error' && chunk.toolCallId && chunk.toolName) {
-        parts.push({
-          type: 'tool-call',
-          toolCallId: chunk.toolCallId,
-          toolName: chunk.toolName,
-          argumentsJson: '{}'
-        })
-        invalidEntries.push({
-          result: {
-            type: 'tool-result',
-            toolCallId: chunk.toolCallId,
-            toolName: chunk.toolName,
-            output: `Invalid tool arguments. ${chunk.errorText} Submit valid JSON object arguments.`,
-            isError: true
-          },
-          input: {},
-          errorKind: 'validation'
-        })
-        emit({ ...chunk, dynamic: true })
-        continue
+      if (!toolsAllowed) {
+        // A provider can still emit calls after definitions are withdrawn.
+        // Settle those intents without recording a start or invoking the dispatcher.
+        for (const call of calls) {
+          invalidEntries.push({
+            result: {
+              type: 'tool-result',
+              toolCallId: call.toolCallId,
+              toolName: call.toolName,
+              output: 'This call did not run. Tools were disabled after repeated tool failures.',
+              isError: true
+            },
+            input: call.input,
+            errorKind: 'blocked'
+          })
+        }
+        calls.length = 0
+      } else if (finishReason === 'length' && calls.length > 0) {
+        // Truncated responses may emit partial tool arguments; refuse execution and let the model retry.
+        for (const call of calls) {
+          invalidEntries.push({
+            result: {
+              type: 'tool-result',
+              toolCallId: call.toolCallId,
+              toolName: call.toolName,
+              output: TRUNCATED_TOOL_CALL_MESSAGE,
+              isError: true
+            },
+            input: call.input,
+            errorKind: 'execution'
+          })
+        }
+        calls.length = 0
+      } else if (!registry && calls.length) {
+        throw new Error('The model requested a tool outside a project session.')
       }
-      if (chunk.type !== 'tool-input-available') {
-        emit(chunk)
-        continue
+      responseCount += 1
+      for (const entry of invalidEntries) {
+        const now = Date.now()
+        const trace: ToolExecutionTrace = {
+          toolCallId: entry.result.toolCallId,
+          toolName: entry.result.toolName,
+          input: entry.input,
+          output: entry.result.output,
+          isError: true,
+          startedAt: now,
+          finishedAt: now,
+          durationMs: 0,
+          errorKind: entry.errorKind
+        }
+        const execution: ToolExecution = { result: entry.result, trace }
+        journal?.recordToolExecutionSettled({ index: responseCount, ...execution })
+        recordToolSpan(stepSpanId, responseCount, trace)
+        onToolResult?.(trace)
+        onEvent?.({ type: 'tool_execution_end', step: responseCount, execution })
+        emitToolResult(entry.result, emit)
       }
-      const call = toToolCall(chunk)
-      if (!call) {
-        emit(chunk)
-        continue
+      const settledToolCallCounts = new Map<string, number>()
+      const executions =
+        registry && toolsAllowed && calls.length
+          ? await registry.executeBatch(
+              calls,
+              signal,
+              (delta) => {
+                const parsed = ToolOutputDeltaSchema.safeParse(delta)
+                if (!parsed.success) return
+                emit({ type: 'data-tool-output-delta', data: parsed.data })
+                onEvent?.({
+                  type: 'tool_execution_update',
+                  step: responseCount,
+                  delta: parsed.data
+                })
+              },
+              {
+                onExecutionStarted: (call, startedAt) => {
+                  journal?.recordToolExecutionStarted({
+                    index: responseCount,
+                    toolCallId: call.toolCallId,
+                    startedAt
+                  })
+                  onEvent?.({ type: 'tool_execution_start', step: responseCount, call, startedAt })
+                },
+                onExecutionSettled: (execution) => {
+                  journal?.recordToolExecutionSettled({ index: responseCount, ...execution })
+                  recordToolSpan(stepSpanId, responseCount, execution.trace)
+                  onToolResult?.(execution.trace)
+                  onEvent?.({ type: 'tool_execution_end', step: responseCount, execution })
+                  const id = execution.result.toolCallId
+                  settledToolCallCounts.set(id, (settledToolCallCounts.get(id) ?? 0) + 1)
+                  emitToolResult(execution.result, emit)
+                }
+              }
+            )
+          : []
+      for (const execution of executions) {
+        const id = execution.result.toolCallId
+        const settledCount = settledToolCallCounts.get(id) ?? 0
+        if (settledCount > 0) {
+          settledToolCallCounts.set(id, settledCount - 1)
+          continue
+        }
+        journal?.recordToolExecutionSettled({ index: responseCount, ...execution })
+        recordToolSpan(stepSpanId, responseCount, execution.trace)
+        onToolResult?.(execution.trace)
+        onEvent?.({ type: 'tool_execution_end', step: responseCount, execution })
+        emitToolResult(execution.result, emit)
       }
-      calls.push(call)
-      parts.push({
-        type: 'tool-call',
-        toolCallId: call.toolCallId,
-        toolName: call.toolName,
-        argumentsJson: JSON.stringify(call.input)
-      })
-      emit({ ...chunk, dynamic: true })
-      onEvent?.({ type: 'tool_call', step: stepNumber, call })
-    }
-    const assistant: ChatProviderAssistantMessage = {
-      role: 'assistant',
-      parts: parts.filter((part) => part.type !== 'reasoning' || shouldKeepReasoningPart(part))
-    }
-    const replayAssistant: ChatProviderAssistantMessage = continuation
-      ? { ...assistant, replay: continuation }
-      : assistant
-    journal?.recordModelStep(
-      usage === undefined
-        ? { index: stepNumber, assistant: replayAssistant }
-        : { index: stepNumber, assistant: replayAssistant, usage }
-    )
-    totalUsage = addProviderUsage(totalUsage, usage)
-    if (!calls.length && !invalidEntries.length) {
-      const shouldContinue =
-        finishReason === 'length' && outputTokenRecoveries < MAX_OUTPUT_TOKEN_RECOVERIES
+      const invalidResults = invalidEntries.map((entry) => entry.result)
+      const allResults = [...invalidResults, ...executions.map((execution) => execution.result)]
+      const resultsByToolCallId = new Map<string, ChatProviderToolResultPart[]>()
+      for (const result of allResults) {
+        const queue = resultsByToolCallId.get(result.toolCallId)
+        if (queue) queue.push(result)
+        else resultsByToolCallId.set(result.toolCallId, [result])
+      }
+      const results: ChatProviderToolResultPart[] = []
+      for (const part of parts) {
+        if (part.type !== 'tool-call') continue
+        const next = resultsByToolCallId.get(part.toolCallId)?.shift()
+        if (next) results.push(next)
+      }
+      // Facts and history retain complete evidence; prepareStep owns request-only budgets.
       const step: AgentStep = {
-        index: ++responseCount,
+        index: responseCount,
         assistant: replayAssistant,
-        toolResults: []
+        toolResults: results
       }
-      if (shouldContinue) step.continuationPrompt = OUTPUT_TOKEN_RECOVERY_MESSAGE
-      history = [...history, replayAssistant]
+      const prompt = toolsAllowed ? failures.observe(calls, results) : undefined
+      if (prompt) step.continuationPrompt = prompt
+      history = [...history, replayAssistant, { role: 'tool', parts: results }]
       onStep?.(step)
       onEvent?.(buildStepEndEvent(step, usage))
+      if (!toolsAllowed)
+        throw new ToolLoopError(
+          'The model kept requesting tools after repeated tool failures. Review the failed calls and provide more details before continuing.'
+        )
       const afterDecision = await onAfterStep?.(step, buildAfterStepContext(history, usage))
       signal.throwIfAborted()
       lastStep = step
@@ -408,166 +727,47 @@ async function runModelLoop({
         emitAgentEnd()
         return
       }
-      if (finishReason === 'length') {
-        if (outputTokenRecoveries >= MAX_OUTPUT_TOKEN_RECOVERIES)
-          throw new OutputTokenLimitError(
-            'The model reached its output token limit twice. Lower thinking effort or increase the model output limit and try again.'
-          )
-        history = [
-          ...history,
-          { role: 'user', parts: [{ type: 'text', text: OUTPUT_TOKEN_RECOVERY_MESSAGE }] }
-        ]
-        outputTokenRecoveries += 1
-        continue
+      if (prompt) {
+        history = [...history, { role: 'user', parts: [{ type: 'text', text: prompt }] }]
       }
       if (afterDecision?.action === 'continue') {
-        continue
+        const injected = afterDecision.continuationPrompt?.trim()
+        if (injected) {
+          history = [...history, { role: 'user', parts: [{ type: 'text', text: injected }] }]
+          onEvent?.({ type: 'continuation_injected', step: step.index, text: injected })
+        }
       }
-      if (!getSteering) {
-        emitAgentEnd()
-        return
+    }
+  } catch (error) {
+    if (signal.aborted) {
+      turnStatus = 'aborted'
+      turnErrorKind = 'aborted'
+    } else {
+      turnStatus = 'error'
+      if (error instanceof StepLimitError) turnErrorKind = 'step_limit'
+      else if (error instanceof ToolLoopError) turnErrorKind = 'tool_loop'
+      else if (error instanceof OutputTokenLimitError) turnErrorKind = 'output_limit'
+      else if (error instanceof ProviderError) turnErrorKind = 'provider'
+      else turnErrorKind = 'execution'
+    }
+    throw error
+  } finally {
+    if (telemetry && turnSpanId !== undefined) {
+      const finishedAtMs = telemetryNowMs()
+      const endSpan: TelemetrySpanEnd = {
+        traceId: telemetry.traceId,
+        spanId: turnSpanId,
+        kind: 'turn',
+        name: 'model_loop',
+        startedAtMs: turnStartedAtMs,
+        finishedAtMs,
+        durationMs: Math.max(0, Math.round(finishedAtMs - turnStartedAtMs)),
+        status: turnStatus,
+        step: responseCount
       }
-      finished = true
-      continue
-    }
-    if (!toolsAllowed) {
-      // A provider can still emit calls after definitions are withdrawn.
-      // Settle those intents without recording a start or invoking the dispatcher.
-      for (const call of calls) {
-        invalidEntries.push({
-          result: {
-            type: 'tool-result',
-            toolCallId: call.toolCallId,
-            toolName: call.toolName,
-            output: 'This call did not run. Tools were disabled after repeated tool failures.',
-            isError: true
-          },
-          input: call.input,
-          errorKind: 'blocked'
-        })
-      }
-      calls.length = 0
-    } else if (finishReason === 'length' && calls.length > 0) {
-      // Truncated responses may emit partial tool arguments; refuse execution and let the model retry.
-      for (const call of calls) {
-        invalidEntries.push({
-          result: {
-            type: 'tool-result',
-            toolCallId: call.toolCallId,
-            toolName: call.toolName,
-            output: TRUNCATED_TOOL_CALL_MESSAGE,
-            isError: true
-          },
-          input: call.input,
-          errorKind: 'execution'
-        })
-      }
-      calls.length = 0
-    } else if (!registry && calls.length) {
-      throw new Error('The model requested a tool outside a project session.')
-    }
-    responseCount += 1
-    for (const entry of invalidEntries) {
-      const now = Date.now()
-      const trace: ToolExecutionTrace = {
-        toolCallId: entry.result.toolCallId,
-        toolName: entry.result.toolName,
-        input: entry.input,
-        output: entry.result.output,
-        isError: true,
-        startedAt: now,
-        finishedAt: now,
-        durationMs: 0,
-        errorKind: entry.errorKind
-      }
-      const execution: ToolExecution = { result: entry.result, trace }
-      journal?.recordToolExecutionSettled({ index: responseCount, ...execution })
-      onToolResult?.(trace)
-      onEvent?.({ type: 'tool_execution_end', step: responseCount, execution })
-      emitToolResult(entry.result, emit)
-    }
-    const settledToolCallCounts = new Map<string, number>()
-    const executions =
-      registry && toolsAllowed && calls.length
-        ? await registry.executeBatch(
-            calls,
-            signal,
-            (delta) => {
-              const parsed = ToolOutputDeltaSchema.safeParse(delta)
-              if (!parsed.success) return
-              emit({ type: 'data-tool-output-delta', data: parsed.data })
-              onEvent?.({ type: 'tool_execution_update', step: responseCount, delta: parsed.data })
-            },
-            {
-              onExecutionStarted: (call, startedAt) => {
-                journal?.recordToolExecutionStarted({
-                  index: responseCount,
-                  toolCallId: call.toolCallId,
-                  startedAt
-                })
-                onEvent?.({ type: 'tool_execution_start', step: responseCount, call, startedAt })
-              },
-              onExecutionSettled: (execution) => {
-                journal?.recordToolExecutionSettled({ index: responseCount, ...execution })
-                onToolResult?.(execution.trace)
-                onEvent?.({ type: 'tool_execution_end', step: responseCount, execution })
-                const id = execution.result.toolCallId
-                settledToolCallCounts.set(id, (settledToolCallCounts.get(id) ?? 0) + 1)
-                emitToolResult(execution.result, emit)
-              }
-            }
-          )
-        : []
-    for (const execution of executions) {
-      const id = execution.result.toolCallId
-      const settledCount = settledToolCallCounts.get(id) ?? 0
-      if (settledCount > 0) {
-        settledToolCallCounts.set(id, settledCount - 1)
-        continue
-      }
-      journal?.recordToolExecutionSettled({ index: responseCount, ...execution })
-      onToolResult?.(execution.trace)
-      onEvent?.({ type: 'tool_execution_end', step: responseCount, execution })
-      emitToolResult(execution.result, emit)
-    }
-    const invalidResults = invalidEntries.map((entry) => entry.result)
-    const allResults = [...invalidResults, ...executions.map((execution) => execution.result)]
-    const resultsByToolCallId = new Map<string, ChatProviderToolResultPart[]>()
-    for (const result of allResults) {
-      const queue = resultsByToolCallId.get(result.toolCallId)
-      if (queue) queue.push(result)
-      else resultsByToolCallId.set(result.toolCallId, [result])
-    }
-    const results: ChatProviderToolResultPart[] = []
-    for (const part of parts) {
-      if (part.type !== 'tool-call') continue
-      const next = resultsByToolCallId.get(part.toolCallId)?.shift()
-      if (next) results.push(next)
-    }
-    // Facts and history retain complete evidence; prepareStep owns request-only budgets.
-    const step: AgentStep = {
-      index: responseCount,
-      assistant: replayAssistant,
-      toolResults: results
-    }
-    const prompt = toolsAllowed ? failures.observe(calls, results) : undefined
-    if (prompt) step.continuationPrompt = prompt
-    history = [...history, replayAssistant, { role: 'tool', parts: results }]
-    onStep?.(step)
-    onEvent?.(buildStepEndEvent(step, usage))
-    if (!toolsAllowed)
-      throw new ToolLoopError(
-        'The model kept requesting tools after repeated tool failures. Review the failed calls and provide more details before continuing.'
-      )
-    const afterDecision = await onAfterStep?.(step, buildAfterStepContext(history, usage))
-    signal.throwIfAborted()
-    lastStep = step
-    if (afterDecision?.action === 'stop') {
-      emitAgentEnd()
-      return
-    }
-    if (prompt) {
-      history = [...history, { role: 'user', parts: [{ type: 'text', text: prompt }] }]
+      if (telemetry.parentSpanId !== undefined) endSpan.parentSpanId = telemetry.parentSpanId
+      if (turnErrorKind !== undefined) endSpan.errorKind = turnErrorKind
+      emitSpanEnd(endSpan)
     }
   }
 }

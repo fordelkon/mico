@@ -17,6 +17,7 @@ import {
   type ToolExecutionPort
 } from './contracts'
 import { runModelLoop, type ModelLoopInput, type PreparedStepInput } from './model-loop'
+import type { TelemetryContext } from './telemetry'
 
 type QueueMode = 'all' | 'one-at-a-time'
 
@@ -80,6 +81,7 @@ interface AgentControllerOptions {
   onAfterRun?: (context: AgentAfterRunContext) => Promise<void> | void
   onReset?: () => void
   onChunk?: (chunk: UIMessageChunk) => void
+  telemetry?: TelemetryContext
 }
 
 interface AgentRunResult {
@@ -164,6 +166,7 @@ class AgentController {
   readonly #onAfterRun?: AgentControllerOptions['onAfterRun']
   readonly #onReset?: AgentControllerOptions['onReset']
   readonly #onChunk?: (chunk: UIMessageChunk) => void
+  readonly #telemetry?: TelemetryContext
 
   #isRunning = false
   readonly #steeringQueue: string[] = []
@@ -204,6 +207,7 @@ class AgentController {
     this.#onAfterRun = options.onAfterRun
     this.#onReset = options.onReset
     this.#onChunk = options.onChunk
+    this.#telemetry = options.telemetry
   }
 
   async prompt(text: string, options?: AgentRunOptions): Promise<AgentRunResult> {
@@ -361,6 +365,7 @@ class AgentController {
     if (this.#sessionId !== undefined) {
       prepared.sessionId = this.#sessionId
     }
+    prepared.collectPerformanceMetrics = true
     return prepared
   }
 
@@ -482,6 +487,8 @@ class AgentController {
                   this.#history.append(event.texts.map(createUserMessage))
                   pendingReplacedHistory = undefined
                 }
+              } else if (event.type === 'continuation_injected') {
+                this.#history.append([createUserMessage(event.text)])
               } else if (event.type === 'step_start') {
                 if (this.#history.replace && pendingReplacedHistory !== undefined) {
                   this.#history.replace(pendingReplacedHistory)
@@ -505,6 +512,7 @@ class AgentController {
           if (this.#maxAttempts !== undefined) loopInput.maxAttempts = this.#maxAttempts
           if (this.#retryDelayMs !== undefined) loopInput.retryDelayMs = this.#retryDelayMs
           if (this.#onAfterStep !== undefined) loopInput.onAfterStep = this.#onAfterStep
+          if (this.#telemetry !== undefined) loopInput.telemetry = this.#telemetry
           if (this.#prepareNextStep !== undefined) {
             const prepareNextStep = this.#prepareNextStep
             loopInput.prepareNextStep = async (context) => {
