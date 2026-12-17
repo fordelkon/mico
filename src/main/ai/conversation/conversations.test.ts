@@ -47,10 +47,18 @@ function deferred<T>() {
 
 function isSummaryStream(input: ChatProviderStreamInput): boolean {
   const first = input.messages[0]?.parts[0]
-  return (
+  if (
     input.messages[0]?.role === 'system' &&
     first?.type === 'text' &&
     first.text.includes('conversation summary generator')
+  )
+    return true
+  const last = input.messages.at(-1)
+  const lastPart = last?.parts[0]
+  return (
+    last?.role === 'user' &&
+    lastPart?.type === 'text' &&
+    lastPart.text.startsWith('Compaction checkpoint request — respond with text ONLY.')
   )
 }
 
@@ -168,8 +176,11 @@ describe('Conversations', () => {
       ]
       expect(requests).toHaveLength(4)
       const initial = requests[0].messages.filter((message) => message.role === 'user')
-      expect(initial[0]).toEqual(userMessage('Copy notes'))
-      expect(JSON.stringify(initial)).toContain('Preserve original spelling.')
+      expect(initial[0]).toMatchObject({
+        role: 'user',
+        parts: [{ type: 'text', text: expect.stringContaining('Preserve original spelling.') }]
+      })
+      expect(initial.at(-1)).toEqual(userMessage('Copy notes'))
       for (const input of requests.slice(1)) {
         expect(input.messages.slice(-2)).toMatchObject(expected)
         expect(input.messages.filter((message) => message.role === 'user')).toEqual([
@@ -530,7 +541,13 @@ describe('Conversations', () => {
       }
     })
     expect(events.at(-1)?.type).toBe('finish')
-    expect(summaries.length).toBeGreaterThan(1)
+    // 60K-token workspace history now fits in a single hot-cache compaction request sharing Turn 1's prefix.
+    expect(summaries).toHaveLength(1)
+    expect(summaries[0].toolChoice).toBe('none')
+    expect(summaries[0].tools).toEqual(requests[0].tools)
+    expect(summaries[0].messages.slice(0, requests[0].messages.length)).toEqual(
+      requests[0].messages
+    )
     const pendingInput = JSON.stringify(requests[1].messages)
     expect(pendingInput).toContain('The earlier facts remain relevant.')
     expect(pendingInput).toContain('Original skill evidence')
@@ -782,13 +799,7 @@ describe('Conversations', () => {
       getModelCapabilities: async () => null,
       stream: async (input) => {
         if (isTitleStream(input)) return response('Recognize the conversation')
-        const first = input.messages[0]?.parts[0]
-        if (
-          input.messages[0]?.role === 'system' &&
-          first?.type === 'text' &&
-          first.text.includes('conversation summary generator')
-        )
-          return response('Checkpoint summary of the earlier turn.')
+        if (isSummaryStream(input)) return response('Checkpoint summary of the earlier turn.')
         requests.push(input)
         return response(`Answer ${requests.length}.`)
       }

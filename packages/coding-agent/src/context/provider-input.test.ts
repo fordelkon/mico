@@ -516,6 +516,253 @@ describe('tool history projection', () => {
     ])
     expect(result.output).toBe(output)
   })
+
+  it('user sweeps copy 1 after duplicate collapse when cache TTL expires, then copy 2 never re-inflates even after structuredClone', () => {
+    const observations = new TurnObservations()
+    const toolContext = { definitions: [], historyBudgets: new Map<string, number>(), observations }
+    const payload = `start-${'a'.repeat(10_000)}-end`
+    const readBatch = (toolCallId: string, output: string): ChatProviderMessage => ({
+      role: 'tool',
+      parts: [{ type: 'tool-result', toolCallId, toolName: 'Read', output, isError: false }]
+    })
+
+    // Step 2: Copy 1 stays intact, Copy 2 collapses to <= 128 B and latches.
+    const step2History: ChatProviderMessage[] = [
+      readBatch('call-1', payload),
+      readBatch('call-2', payload)
+    ]
+    const step2 = prepareTurnInput({
+      history: step2History,
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      idleTtlExpired: false,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+    const step2Copy2 = step2.request.messages[1]
+    if (step2Copy2.role !== 'tool') throw new Error('Expected copy 2 tool result.')
+    expect(Buffer.byteLength(step2Copy2.parts[0].output)).toBeLessThanOrEqual(128)
+
+    // Step 3: Idle TTL sweeps Copy 1 down to <= 512 B; Copy 2 stays <= 128 B.
+    const step3History: ChatProviderMessage[] = [
+      ...structuredClone(step2History),
+      readBatch('call-3', 'fresh-'.repeat(500))
+    ]
+    const step3 = prepareTurnInput({
+      history: step3History,
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      idleTtlExpired: true,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+    const step3Copy1 = step3.request.messages[0]
+    const step3Copy2 = step3.request.messages[1]
+    if (step3Copy1.role !== 'tool' || step3Copy2.role !== 'tool') {
+      throw new Error('Expected tool results on step 3.')
+    }
+    expect(Buffer.byteLength(step3Copy1.parts[0].output)).toBeLessThanOrEqual(512)
+    expect(Buffer.byteLength(step3Copy2.parts[0].output)).toBeLessThanOrEqual(128)
+
+    // Step 4: Warm replay over structuredClone(history) must keep Copy 1 at 512 B and Copy 2 at 128 B.
+    const step4History: ChatProviderMessage[] = [
+      ...structuredClone(step3History),
+      readBatch('call-4', 'another-'.repeat(200))
+    ]
+    const step4 = prepareTurnInput({
+      history: step4History,
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      idleTtlExpired: false,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+    expect(step4.request.messages.slice(0, step3.request.messages.length)).toEqual(
+      step3.request.messages
+    )
+    const step4Copy2 = step4.request.messages[1]
+    if (step4Copy2.role !== 'tool') throw new Error('Expected copy 2 tool result on step 4.')
+    expect(Buffer.byteLength(step4Copy2.parts[0].output)).toBeLessThanOrEqual(128)
+  })
+
+  it('user shrinks DelegateResearch under budget when space later opens, then research preview stays latched across clones', () => {
+    const observations = new TurnObservations()
+    const toolContext = { definitions: [], historyBudgets: new Map<string, number>(), observations }
+    const output = JSON.stringify([
+      { task: 'Audit', status: 'completed', report: `begin-${'r'.repeat(8_000)}-finish` }
+    ])
+    const researchMsg: ChatProviderMessage = {
+      role: 'tool',
+      parts: [
+        {
+          type: 'tool-result',
+          toolCallId: 'delegate-1',
+          toolName: 'DelegateResearch',
+          output,
+          isError: false
+        }
+      ]
+    }
+
+    const tight = prepareTurnInput({
+      history: [researchMsg],
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      applicationInputBudgetTokens: 400,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+    const tightResult = tight.request.messages[0]
+    if (tightResult.role !== 'tool') throw new Error('Expected DelegateResearch tool result.')
+    expect(Buffer.byteLength(tightResult.parts[0].output)).toBeLessThan(Buffer.byteLength(output))
+
+    // Later step with generous budget and cloned history must keep the latched research summary.
+    const later = prepareTurnInput({
+      history: [structuredClone(researchMsg)],
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      applicationInputBudgetTokens: 20_000,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+    expect(later.request.messages[0]).toEqual(tight.request.messages[0])
+  })
+
+  it('user reads oversized outputs when using openai-responses, then ingest capping keeps responseId and eviction strips stale ones', () => {
+    const observations = new TurnObservations()
+    const toolContext = { definitions: [], historyBudgets: new Map<string, number>(), observations }
+    const oversized = `head-${'z'.repeat(45 * 1024)}-tail`
+    const medium = `med-${'m'.repeat(10 * 1024)}-end`
+    const history: ChatProviderMessage[] = [
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'big-1',
+            toolName: 'Read',
+            output: oversized,
+            isError: false
+          }
+        ]
+      },
+      {
+        role: 'assistant',
+        replay: { provider: 'openai-responses', responseId: 'resp-after-big' },
+        parts: [{ type: 'tool-call', toolCallId: 'med-1', toolName: 'Read', argumentsJson: '{}' }]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'med-1',
+            toolName: 'Read',
+            output: medium,
+            isError: false
+          }
+        ]
+      },
+      {
+        role: 'assistant',
+        replay: { provider: 'openai-responses', responseId: 'resp-after-med' },
+        parts: [{ type: 'tool-call', toolCallId: 'dup-1', toolName: 'Read', argumentsJson: '{}' }]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'dup-1',
+            toolName: 'Read',
+            output: medium,
+            isError: false
+          }
+        ]
+      },
+      {
+        role: 'assistant',
+        replay: { provider: 'openai-responses', responseId: 'resp-after-dup' },
+        parts: [{ type: 'tool-call', toolCallId: 'tail-1', toolName: 'Read', argumentsJson: '{}' }]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'tail-1',
+            toolName: 'Read',
+            output: 'small',
+            isError: false
+          }
+        ]
+      }
+    ]
+
+    // Warm step: ingest cap (big-1) and duplicate collapse (dup-1) are deterministic, so all anchors survive.
+    const warm = prepareTurnInput({
+      history,
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      idleTtlExpired: false,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+    expect(warm.measurement.shortenedToolResults).toBe(2)
+    expect(warm.request.messages[1]).toHaveProperty('replay.responseId', 'resp-after-big')
+    expect(warm.request.messages[3]).toHaveProperty('replay.responseId', 'resp-after-med')
+    expect(warm.request.messages[5]).toHaveProperty('replay.responseId', 'resp-after-dup')
+
+    // TTL expiry retroactively shrinks big-1 and med-1, stripping all prior anchors.
+    const expired = prepareTurnInput({
+      history,
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      idleTtlExpired: true,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+    expect(expired.request.messages[1]).not.toHaveProperty('replay')
+    expect(expired.request.messages[3]).not.toHaveProperty('replay')
+    expect(expired.request.messages[5]).not.toHaveProperty('replay')
+
+    // A brand-new anchor created after the TTL sweep survives on the next warm step, while stale anchors remain stripped.
+    const nextHistory: ChatProviderMessage[] = [
+      ...structuredClone(history),
+      {
+        role: 'assistant',
+        replay: { provider: 'openai-responses', responseId: 'resp-post-eviction' },
+        parts: [{ type: 'tool-call', toolCallId: 'tail-2', toolName: 'Read', argumentsJson: '{}' }]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'tail-2',
+            toolName: 'Read',
+            output: 'small-2',
+            isError: false
+          }
+        ]
+      }
+    ]
+    const postEviction = prepareTurnInput({
+      history: nextHistory,
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      idleTtlExpired: false,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+    expect(postEviction.request.messages[1]).not.toHaveProperty('replay')
+    expect(postEviction.request.messages[3]).not.toHaveProperty('replay')
+    expect(postEviction.request.messages[5]).not.toHaveProperty('replay')
+    expect(postEviction.request.messages[7]).toHaveProperty(
+      'replay.responseId',
+      'resp-post-eviction'
+    )
+  })
 })
 
 describe('summary resource policy', () => {

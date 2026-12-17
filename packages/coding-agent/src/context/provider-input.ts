@@ -78,12 +78,43 @@ interface PreparedProviderInput {
 
 class ProviderInputLimitExceeded extends Error {}
 
+function computeToolPartOccurrences(
+  history: readonly ChatProviderMessage[],
+  observations?: TurnObservations
+): ReadonlyMap<number, readonly number[]> {
+  const occurrences = new Map<number, number[]>()
+  if (!observations) return occurrences
+  const counts = new Map<string, number>()
+  for (let messageIndex = 0; messageIndex < history.length; messageIndex += 1) {
+    const message = history[messageIndex]
+    if (message.role !== 'tool') continue
+    const perPart: number[] = []
+    for (const part of message.parts) {
+      const key = observations.identityKey(part)
+      const count = counts.get(key) ?? 0
+      counts.set(key, count + 1)
+      perPart.push(count)
+    }
+    occurrences.set(messageIndex, perPart)
+  }
+  return occurrences
+}
+
 /** Projects accepted values into one request; source lifetimes belong to the caller. */
 function prepareTurnInput(input: TurnInput): PreparedProviderInput {
   input.signal.throwIfAborted()
   const history = input.prepareMessages(input.history)
+  const observations = input.toolContext?.observations
+  const occurrences = computeToolPartOccurrences(history, observations)
+  const retroactivelyMutatedIndices = new Set<number>()
   const request: ChatProviderStreamInput = {
-    messages: projectToolHistory(history, input.toolContext, input.idleTtlExpired),
+    messages: projectToolHistory(
+      history,
+      input.toolContext,
+      input.idleTtlExpired,
+      occurrences,
+      retroactivelyMutatedIndices
+    ),
     thinkingEffort: input.thinkingEffort,
     signal: input.signal
   }
@@ -92,9 +123,16 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
   let measurement = estimatePreparedContextTokens(request.messages, request.tools)
   const budget = input.applicationInputBudgetTokens
   if (budget) {
-    const observations = input.toolContext?.observations
     if (measurement.estimatedInputTokens > budget)
-      fitObservations(request.messages, measurement, budget, history, observations)
+      fitObservations(
+        request.messages,
+        measurement,
+        budget,
+        history,
+        observations,
+        occurrences,
+        retroactivelyMutatedIndices
+      )
     if (measurement.estimatedInputTokens > budget && observations) {
       const archived = observations.archiveWrites(
         request.messages,
@@ -105,17 +143,32 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
         request.messages = projectToolHistory(
           request.messages.map((message, i) => (message.role === 'tool' ? history[i] : message)),
           input.toolContext,
-          input.idleTtlExpired
+          input.idleTtlExpired,
+          occurrences,
+          retroactivelyMutatedIndices
         )
         measurement = estimatePreparedContextTokens(request.messages, request.tools)
         measurement.archivedToolInputs = archived
         if (measurement.estimatedInputTokens > budget)
-          fitObservations(request.messages, measurement, budget, history, observations)
+          fitObservations(
+            request.messages,
+            measurement,
+            budget,
+            history,
+            observations,
+            occurrences,
+            retroactivelyMutatedIndices
+          )
       }
     }
     measurement.applicationInputBudgetTokens = budget
   }
-  const shortened = finalizeHistory(history, request.messages)
+  const shortened = finalizeHistory(
+    history,
+    request.messages,
+    retroactivelyMutatedIndices,
+    observations
+  )
   if (shortened) measurement.shortenedToolResults = shortened
   return { request, measurement }
 }
@@ -145,7 +198,9 @@ function prepareTextInput(input: TextInput | SummaryInput): ChatProviderStreamIn
 function projectToolHistory(
   history: readonly ChatProviderMessage[],
   toolContext?: ToolContext,
-  idleTtlExpired = false
+  idleTtlExpired = false,
+  occurrences: ReadonlyMap<number, readonly number[]> = new Map(),
+  retroactivelyMutatedIndices?: Set<number>
 ): ChatProviderMessage[] {
   const projected = [...history]
   const seen = new Set<string>()
@@ -160,7 +215,9 @@ function projectToolHistory(
     const message = history[index]
     if (message.role !== 'tool') continue
     const isNewestBatch = index === lastToolMessageIndex
-    const parts = message.parts.map((result) => {
+    const partOccurrences = occurrences.get(index)
+    const parts = message.parts.map((result, partIndex) => {
+      const occurrence = partOccurrences?.[partIndex] ?? 0
       const limit =
         toolContext?.historyBudgets.get(result.toolName) ?? DEFAULT_TOOL_RESULT_HISTORY_BYTES
       const size = Buffer.byteLength(result.output)
@@ -172,25 +229,32 @@ function projectToolHistory(
       if (!result.isError && OBSERVATION_TOOLS.has(result.toolName)) {
         const ingestCap = Math.min(limit, INGEST_OBSERVATION_BYTES)
         budget = ingestCap
-        const latched = toolContext?.observations?.getLatchedBudget(result)
+        const latched = toolContext?.observations?.getLatchedBudget(result, occurrence)
         if (latched !== undefined) {
           budget = Math.min(budget, latched)
         }
-        let sweptByIdleTtl = false
         if (handle && seen.has(handle)) {
-          budget = Math.min(limit, MIN_OBSERVATION_PREVIEW_BYTES)
-        } else if (latched !== undefined && latched <= OLDER_OBSERVATION_PREVIEW_BYTES) {
-          sweptByIdleTtl = true
+          budget = Math.min(budget, MIN_OBSERVATION_PREVIEW_BYTES)
+          // Latch collapsed duplicates so later TTL/sawtooth compaction of copy 1
+          // can never cause copy 2 to re-inflate on subsequent steps.
+          toolContext?.observations?.latchBudget(result, budget, occurrence, 'duplicate')
         } else if (
           idleTtlExpired &&
           !isNewestBatch &&
-          Math.min(size, ingestCap) > OLDER_OBSERVATION_PREVIEW_BYTES
+          Math.min(size, budget) > OLDER_OBSERVATION_PREVIEW_BYTES
         ) {
-          budget = Math.min(ingestCap, OLDER_OBSERVATION_PREVIEW_BYTES)
-          toolContext?.observations?.latchBudget(result, budget)
-          sweptByIdleTtl = true
+          budget = Math.min(budget, OLDER_OBSERVATION_PREVIEW_BYTES)
+          toolContext?.observations?.latchBudget(result, budget, occurrence, 'eviction')
+          retroactivelyMutatedIndices?.add(index)
         }
-        if (handle && !sweptByIdleTtl) seen.add(handle)
+        if (handle) seen.add(handle)
+      }
+      if (result.toolName === 'DelegateResearch' && !result.isError) {
+        const latched = toolContext?.observations?.getLatchedBudget(result, occurrence)
+        if (latched !== undefined) {
+          const preview = researchPreview(result)?.(latched)
+          if (preview && Buffer.byteLength(preview.output) <= budget) return preview
+        }
       }
       if (size <= budget) return result
       if (!result.isError) {
@@ -242,7 +306,9 @@ function fitObservations(
   measurement: ContextMeasurement,
   budget: number,
   history: readonly ChatProviderMessage[],
-  observations?: TurnObservations
+  observations?: TurnObservations,
+  occurrences: ReadonlyMap<number, readonly number[]> = new Map(),
+  retroactivelyMutatedIndices?: Set<number>
 ): void {
   let lastToolMessageIndex = -1
   for (let index = projected.length - 1; index >= 0; index -= 1) {
@@ -259,10 +325,12 @@ function fitObservations(
       if (measurement.estimatedInputTokens <= sawtoothTarget) break
       const message = projected[messageIndex]
       if (message.role !== 'tool') continue
+      const partOccurrences = occurrences.get(messageIndex)
       for (const [index, result] of message.parts.entries()) {
         if (measurement.estimatedInputTokens <= sawtoothTarget) break
         if (result.isError || !OBSERVATION_TOOLS.has(result.toolName)) continue
         if (Buffer.byteLength(result.output) <= OLDER_OBSERVATION_PREVIEW_BYTES) continue
+        const occurrence = partOccurrences?.[index] ?? 0
         const original = history[messageIndex].parts[index]
         const handle = original.type === 'tool-result' ? observations?.index(original) : undefined
         const page =
@@ -278,8 +346,14 @@ function fitObservations(
         const cost = estimateTextTokens(preview.output)
         if (cost >= current) continue
         if (original.type === 'tool-result') {
-          observations?.latchBudget(original, OLDER_OBSERVATION_PREVIEW_BYTES)
+          observations?.latchBudget(
+            original,
+            OLDER_OBSERVATION_PREVIEW_BYTES,
+            occurrence,
+            'eviction'
+          )
         }
+        retroactivelyMutatedIndices?.add(messageIndex)
         message.parts[index] = preview
         measurement.estimatedInputTokens -= current - cost
       }
@@ -291,22 +365,23 @@ function fitObservations(
   // Phase 2: exact budget fit across all remaining observations chronologically.
   for (const [messageIndex, message] of projected.entries()) {
     if (message.role !== 'tool') continue
+    const partOccurrences = occurrences.get(messageIndex)
     for (const [index, result] of message.parts.entries()) {
       if (measurement.estimatedInputTokens <= budget) return
       if (result.isError) continue
-      const research = result.toolName === 'DelegateResearch' ? researchPreview(result) : undefined
+      const original = history[messageIndex].parts[index]
+      const sourcePart = original.type === 'tool-result' ? original : result
+      const research =
+        result.toolName === 'DelegateResearch' ? researchPreview(sourcePart) : undefined
       if (!research && !OBSERVATION_TOOLS.has(result.toolName)) continue
       const size = Buffer.byteLength(result.output)
       if (size <= MIN_OBSERVATION_PREVIEW_BYTES) continue
-      const original = history[messageIndex].parts[index]
+      const occurrence = partOccurrences?.[index] ?? 0
       const handle = original.type === 'tool-result' ? observations?.index(original) : undefined
       const page =
         result.toolName === 'ReadToolResult' ? pagePreview(result) : searchPreview(result)
       const previewAt =
-        page ??
-        research ??
-        ((bytes: number) =>
-          shortenToolResult(original.type === 'tool-result' ? original : result, bytes, handle))
+        page ?? research ?? ((bytes: number) => shortenToolResult(sourcePart, bytes, handle))
       const current = estimateTextTokens(result.output)
       const target = current - (measurement.estimatedInputTokens - budget)
       let preview = previewAt(MIN_OBSERVATION_PREVIEW_BYTES)
@@ -314,8 +389,12 @@ function fitObservations(
       if (cost >= current) continue
       // Only the last affected observation needs a search. Retain as much of its
       // head and tail as possible without assuming a fixed byte-to-token ratio.
+      const existingLatched =
+        original.type === 'tool-result'
+          ? observations?.getLatchedBudget(original, occurrence)
+          : undefined
       let low = MIN_OBSERVATION_PREVIEW_BYTES
-      let high = size
+      let high = existingLatched !== undefined ? Math.min(size, existingLatched) : size
       while (cost < target && high - low > 1) {
         const middle = Math.floor((low + high) / 2)
         const candidate = previewAt(middle)
@@ -327,9 +406,13 @@ function fitObservations(
           cost = tokens
         }
       }
-      if (original.type === 'tool-result' && OBSERVATION_TOOLS.has(result.toolName)) {
-        observations?.latchBudget(original, low)
+      if (
+        original.type === 'tool-result' &&
+        (OBSERVATION_TOOLS.has(result.toolName) || research !== undefined)
+      ) {
+        observations?.latchBudget(original, low, occurrence, 'eviction')
       }
+      retroactivelyMutatedIndices?.add(messageIndex)
       message.parts[index] = preview
       measurement.estimatedInputTokens -= current - cost
     }
@@ -338,25 +421,31 @@ function fitObservations(
 
 function finalizeHistory(
   history: readonly ChatProviderMessage[],
-  projected: ChatProviderMessage[]
+  projected: ChatProviderMessage[],
+  retroactivelyMutatedIndices: ReadonlySet<number>,
+  observations?: TurnObservations
 ): number {
   let shortened = 0
-  let archived = false
+  let mutated = false
   for (let index = 0; index < projected.length; index++) {
     const message = projected[index]
     const original = history[index]
-    if (message.role === 'assistant' && message !== original) archived = true
+    if (message.role === 'assistant' && message !== original) mutated = true
     if (message.role === 'tool' && original.role === 'tool') {
       for (const [partIndex, part] of message.parts.entries()) {
         if (part !== original.parts[partIndex]) shortened++
       }
+      if (retroactivelyMutatedIndices.has(index)) mutated = true
     }
-    // A later Responses anchor would restore stale output from provider-owned state.
+    // Only strip a Responses anchor when earlier history was retroactively shrunk or archived
+    // after the anchor existed. Deterministic ingest capping and duplicate collapse happen
+    // before the anchor is created and stay identical across subsequent steps.
     if (
-      (shortened || archived) &&
       message.role === 'assistant' &&
-      message.replay?.provider === 'openai-responses'
+      message.replay?.provider === 'openai-responses' &&
+      (mutated || observations?.isResponseIdInvalidated(message.replay.responseId))
     ) {
+      observations?.invalidateResponseId(message.replay.responseId)
       const { replay: _replay, ...explicit } = message
       projected[index] = explicit
     }

@@ -10,12 +10,22 @@ import { createLazyExtensionRunner } from '../extensions/runner'
 import type { SessionStore } from './session-store'
 import { SessionModelProfile, type SessionModels } from './model-profile'
 import { TurnExecutor, type TurnExecutorOptions } from './turn'
+import {
+  createSessionTurnState,
+  resetSessionTurnState,
+  type SessionTurnState
+} from './turn-context'
 import { SessionCompactor, type SessionCompactionOutcome } from './compaction'
 import type { SessionTitleUpdate } from './title-generator'
 import { DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS } from './auto-compaction'
 
+const MAX_SESSION_TURN_STATES = 256
+
 interface CodingAgentOptions
-  extends Omit<TurnExecutorOptions, 'runtime' | 'profiles' | 'compactor' | 'getExtensionRunner'> {
+  extends Omit<
+    TurnExecutorOptions,
+    'runtime' | 'profiles' | 'compactor' | 'getExtensionRunner' | 'getSessionState'
+  > {
   runtime: SessionStore
   models: SessionModels
   maxSummaryChars?: number
@@ -26,6 +36,7 @@ class CodingAgent {
   private readonly profiles: SessionModelProfile
   private readonly executor: TurnExecutor
   private readonly compactor: SessionCompactor
+  private readonly sessionStates = new Map<string, SessionTurnState>()
 
   constructor({
     runtime,
@@ -47,7 +58,9 @@ class CodingAgent {
       runtime,
       modelProfile: this.profiles,
       maxSummaryChars,
-      getExtensionRunner
+      getExtensionRunner,
+      getHotCacheContext: (sessionId) => this.sessionStates.get(sessionId)?.hotCacheContext,
+      onCompacted: (sessionId) => this.clearSessionState(sessionId)
     })
     this.executor = new TurnExecutor({
       ...options,
@@ -55,8 +68,39 @@ class CodingAgent {
       profiles: this.profiles,
       compactor: this.compactor,
       applicationInputBudgetTokens,
-      getExtensionRunner
+      getExtensionRunner,
+      getSessionState: (sessionId) => this.getOrCreateSessionState(sessionId)
     })
+  }
+
+  private getOrCreateSessionState(sessionId: string): SessionTurnState {
+    const existing = this.sessionStates.get(sessionId)
+    if (existing) {
+      // Refresh recency for bounded LRU eviction.
+      this.sessionStates.delete(sessionId)
+      this.sessionStates.set(sessionId, existing)
+      return existing
+    }
+    if (this.sessionStates.size >= MAX_SESSION_TURN_STATES) {
+      const oldest = this.sessionStates.keys().next().value
+      if (oldest !== undefined) {
+        const evicted = this.sessionStates.get(oldest)
+        if (evicted) resetSessionTurnState(evicted)
+        this.sessionStates.delete(oldest)
+      }
+    }
+    const created = createSessionTurnState()
+    this.sessionStates.set(sessionId, created)
+    return created
+  }
+
+  /** Releases in-memory observation latches and prefix state for a compacted or deleted session. */
+  clearSessionState(sessionId: string): void {
+    const existing = this.sessionStates.get(sessionId)
+    if (existing) {
+      resetSessionTurnState(existing)
+      this.sessionStates.delete(sessionId)
+    }
   }
 
   startTurn(
@@ -144,7 +188,14 @@ class CodingAgent {
     try {
       this.executor.dispose()
     } finally {
-      this.compactor.dispose()
+      try {
+        this.compactor.dispose()
+      } finally {
+        for (const state of this.sessionStates.values()) {
+          resetSessionTurnState(state)
+        }
+        this.sessionStates.clear()
+      }
     }
   }
 }

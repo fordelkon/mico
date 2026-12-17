@@ -7,7 +7,11 @@ import { createExtensionRunner, defineExtension } from '../extensions'
 import { defineAgentTool, registerTool } from '../tools/contract'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
 import type { TurnRunHandle } from './session-store'
-import { captureTurnContext, resolveTransformedBoundary } from './turn-context'
+import {
+  captureTurnContext,
+  createSessionTurnState,
+  resolveTransformedBoundary
+} from './turn-context'
 import { SkillInvocationError } from './turn-failure'
 
 afterEach(removeTemporaryPaths)
@@ -270,5 +274,242 @@ describe('Turn context skill admission', () => {
       ])
     ).toBe(1)
     expect(resolveTransformedBoundary([u1, a1, u2], 3, [u2])).toBe(1)
+  })
+
+  it('user runs turn 2 when AGENTS.md and skills exist, then Ring-1 static prefix stays byte-identical ahead of turn 1', async () => {
+    const cwd = await createTemporaryWorkspace('mico-turn-ring1-')
+    await writeFile(join(cwd, 'AGENTS.md'), 'Always verify with tests.', 'utf8')
+    const skillDir = join(cwd, '.agents', 'skills', 'audit')
+    await mkdir(skillDir, { recursive: true })
+    await writeFile(
+      join(skillDir, 'SKILL.md'),
+      '---\nname: audit\ndescription: Audit repository\n---\nAudit instructions',
+      'utf8'
+    )
+    const signal = new AbortController().signal
+    const sessionState = createSessionTurnState()
+
+    const turn1User = { role: 'user' as const, parts: [{ type: 'text' as const, text: 'Turn 1' }] }
+    const captured1 = await captureTurnContext(
+      turn1User,
+      { cwd, projectId: 'project', contextMessages: undefined },
+      { sessionId: 'sess-ring1', sessionState, cacheRetention: 'short' },
+      signal
+    )
+    const handle1 = {
+      ...createMockHandle(cwd),
+      replayMessages: [
+        { role: 'user' as const, parts: [{ type: 'text' as const, text: 'Turn 1' }] }
+      ]
+    }
+    const prepared1 = captured1.accept(handle1)
+    const step1 = prepared1.prepareStep(prepared1.history, 'none', true)
+
+    // Turn 1 layout: [System, AGENTS.md, SkillCatalog, User1]
+    expect(step1.request.messages[0]?.role).toBe('system')
+    expect(JSON.stringify(step1.request.messages[1])).toContain('Always verify with tests.')
+    expect(JSON.stringify(step1.request.messages[2])).toContain('Audit repository')
+    expect(step1.request.messages[3]).toEqual({
+      role: 'user',
+      parts: [{ type: 'text', text: 'Turn 1' }]
+    })
+
+    const turn1Assistant: ChatProviderMessage = {
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'Done turn 1.' }],
+      replay: { provider: 'openai-responses', responseId: 'resp-turn-1' }
+    }
+    const turn2User = { role: 'user' as const, parts: [{ type: 'text' as const, text: 'Turn 2' }] }
+    const captured2 = await captureTurnContext(
+      turn2User,
+      { cwd, projectId: 'project', contextMessages: undefined },
+      { sessionId: 'sess-ring1', sessionState, cacheRetention: 'short' },
+      signal
+    )
+    const handle2 = {
+      ...createMockHandle(cwd),
+      replayMessages: [
+        { role: 'user' as const, parts: [{ type: 'text' as const, text: 'Turn 1' }] },
+        turn1Assistant,
+        { role: 'user' as const, parts: [{ type: 'text' as const, text: 'Turn 2' }] }
+      ]
+    }
+    const prepared2 = captured2.accept(handle2)
+    const step2 = prepared2.prepareStep(prepared2.history, 'none', true)
+
+    // Turn 1's entire prefix stays byte-identical in Turn 2 and preserves responseId.
+    expect(step2.request.messages.slice(0, step1.request.messages.length)).toEqual(
+      step1.request.messages
+    )
+    expect(step2.request.messages[4]).toMatchObject({
+      role: 'assistant',
+      replay: { provider: 'openai-responses', responseId: 'resp-turn-1' }
+    })
+    expect(step2.request.messages[5]).toEqual({
+      role: 'user',
+      parts: [{ type: 'text', text: 'Turn 2' }]
+    })
+  })
+
+  it('user disables tools when cache retention is active, then tools stay pinned with toolChoice none and responseId survives', async () => {
+    const cwd = await createTemporaryWorkspace('mico-turn-toolchoice-')
+    const signal = new AbortController().signal
+    const sessionState = createSessionTurnState()
+
+    const captured = await captureTurnContext(
+      { role: 'user', parts: [{ type: 'text', text: 'Inspect' }] },
+      { cwd, projectId: 'project', contextMessages: undefined },
+      { sessionId: 'sess-tc', sessionState, cacheRetention: 'short', toolProfile: 'minimal' },
+      signal
+    )
+    const prepared = captured.accept(createMockHandle(cwd))
+    const step1 = prepared.prepareStep(prepared.history, 'none', true)
+    expect(step1.request.tools?.length).toBeGreaterThan(0)
+    expect(step1.request.toolChoice).toBeUndefined()
+
+    const oversizedRead: ChatProviderMessage = {
+      role: 'tool',
+      parts: [
+        {
+          type: 'tool-result',
+          toolCallId: 'r1',
+          toolName: 'Read',
+          output: `head-${'x'.repeat(40 * 1024)}-tail`,
+          isError: false
+        }
+      ]
+    }
+    const step2History: ChatProviderMessage[] = [
+      ...prepared.history,
+      {
+        role: 'assistant',
+        replay: { provider: 'openai-responses', responseId: 'resp-1' },
+        parts: [{ type: 'tool-call', toolCallId: 'r1', toolName: 'Read', argumentsJson: '{}' }]
+      },
+      oversizedRead
+    ]
+    const step2 = prepared.prepareStep(step2History, 'none', true)
+    expect(step2.measurement.shortenedToolResults).toBe(1)
+    expect(step2.request.messages.find((m) => m.role === 'assistant')).toHaveProperty(
+      'replay.responseId',
+      'resp-1'
+    )
+
+    // Step 3 disables tools AND follows an ingest-capped tool result: tools stay pinned with toolChoice='none',
+    // and the newer responseId survives because neither tools nor preceding messages mutated.
+    const step3History: ChatProviderMessage[] = [
+      ...step2History,
+      {
+        role: 'assistant',
+        replay: { provider: 'openai-responses', responseId: 'resp-2' },
+        parts: [{ type: 'text', text: 'Retrying.' }]
+      }
+    ]
+    const step3 = prepared.prepareStep(step3History, 'none', false)
+    expect(step3.request.tools).toEqual(step1.request.tools)
+    expect(step3.request.toolChoice).toBe('none')
+    expect(step3.request.messages.filter((m) => m.role === 'assistant')[1]).toHaveProperty(
+      'replay.responseId',
+      'resp-2'
+    )
+
+    // With cacheRetention='none', toolsAllowed=false omits tools instead of keeping them.
+    const noCacheCaptured = await captureTurnContext(
+      { role: 'user', parts: [{ type: 'text', text: 'Inspect' }] },
+      { cwd, projectId: 'project', contextMessages: undefined },
+      { sessionId: 'sess-nocache', cacheRetention: 'none', toolProfile: 'minimal' },
+      signal
+    )
+    const noCachePrepared = noCacheCaptured.accept(createMockHandle(cwd))
+    const noCacheStep = noCachePrepared.prepareStep(noCachePrepared.history, 'none', false)
+    expect(noCacheStep.request.tools).toBeUndefined()
+    expect(noCacheStep.request.toolChoice).toBeUndefined()
+  })
+
+  it('user pauses past cache TTL between turns when session state persists, then turn 2 sweeps turn 1 observations to handles', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+      const cwd = await createTemporaryWorkspace('mico-turn-ttl-')
+      const signal = new AbortController().signal
+      const sessionState = createSessionTurnState()
+      const largeReadOutput = `start-${'a'.repeat(10_000)}-end`
+      const turn1ToolMsg: ChatProviderMessage = {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'old-read',
+            toolName: 'Read',
+            output: largeReadOutput,
+            isError: false
+          }
+        ]
+      }
+      const turn1CallMsg: ChatProviderMessage = {
+        role: 'assistant',
+        replay: { provider: 'openai-responses', responseId: 'resp-turn1' },
+        parts: [
+          { type: 'tool-call', toolCallId: 'old-read', toolName: 'Read', argumentsJson: '{}' }
+        ]
+      }
+
+      const captured1 = await captureTurnContext(
+        { role: 'user', parts: [{ type: 'text', text: 'Turn 1' }] },
+        { cwd, projectId: 'project', contextMessages: undefined },
+        { sessionId: 'sess-ttl', sessionState, cacheRetention: 'short', toolProfile: 'minimal' },
+        signal
+      )
+      const prepared1 = captured1.accept(createMockHandle(cwd))
+      prepared1.prepareStep([...prepared1.history, turn1CallMsg, turn1ToolMsg], 'none', true)
+
+      // Advance clock past 5.5m short cache TTL before Turn 2 begins.
+      vi.advanceTimersByTime(6 * 60_000)
+
+      const captured2 = await captureTurnContext(
+        { role: 'user', parts: [{ type: 'text', text: 'Turn 2' }] },
+        { cwd, projectId: 'project', contextMessages: undefined },
+        { sessionId: 'sess-ttl', sessionState, cacheRetention: 'short', toolProfile: 'minimal' },
+        signal
+      )
+      const turn2Replay: ChatProviderMessage[] = [
+        { role: 'user', parts: [{ type: 'text', text: 'Turn 1' }] },
+        structuredClone(turn1CallMsg),
+        structuredClone(turn1ToolMsg),
+        { role: 'assistant', parts: [{ type: 'text', text: 'Done 1.' }] },
+        { role: 'user', parts: [{ type: 'text', text: 'Turn 2' }] },
+        {
+          role: 'assistant',
+          parts: [
+            { type: 'tool-call', toolCallId: 'new-read', toolName: 'Read', argumentsJson: '{}' }
+          ]
+        },
+        {
+          role: 'tool',
+          parts: [
+            {
+              type: 'tool-result',
+              toolCallId: 'new-read',
+              toolName: 'Read',
+              output: 'fresh-small',
+              isError: false
+            }
+          ]
+        }
+      ]
+      const prepared2 = captured2.accept({
+        ...createMockHandle(cwd),
+        replayMessages: turn2Replay
+      })
+      const step2 = prepared2.prepareStep(prepared2.history, 'none', true)
+      const sweptTool = step2.request.messages.find(
+        (m) => m.role === 'tool' && m.parts[0]?.toolCallId === 'old-read'
+      )
+      if (!sweptTool || sweptTool.role !== 'tool') throw new Error('Expected swept tool message.')
+      expect(Buffer.byteLength(sweptTool.parts[0].output)).toBeLessThanOrEqual(512)
+      expect(sweptTool.parts[0].output).toContain('ReadToolResult handle=')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

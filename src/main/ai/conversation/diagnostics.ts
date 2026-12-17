@@ -39,10 +39,16 @@ const details = `
   ), facts AS MATERIALIZED (
     SELECT CASE WHEN octet_length(payload_json) <= 8192 THEN
       CASE kind WHEN 'model_step_accepted' THEN
-        json_object('tokens', COALESCE(
-          json_extract(payload_json, '$.usage.totalTokens'),
-          json_extract(payload_json, '$.usage.inputTokens') + json_extract(payload_json, '$.usage.outputTokens')
-        ))
+        json_object(
+          'tokens', COALESCE(
+            json_extract(payload_json, '$.usage.totalTokens'),
+            json_extract(payload_json, '$.usage.inputTokens') + json_extract(payload_json, '$.usage.outputTokens')
+          ),
+          'inputTokens', json_extract(payload_json, '$.usage.inputTokens'),
+          'outputTokens', json_extract(payload_json, '$.usage.outputTokens'),
+          'cachedInputTokens', json_extract(payload_json, '$.usage.cachedInputTokens'),
+          'cacheWriteTokens', json_extract(payload_json, '$.usage.cacheWriteTokens')
+        )
       ELSE json_object(
         'tool', json_extract(payload_json, '$.result.toolName'),
         'failed', json_extract(payload_json, '$.result.isError'),
@@ -63,7 +69,13 @@ const details = `
     COUNT(DISTINCT json_extract(fact, '$.tool')) FILTER (WHERE json_extract(fact, '$.failed') = 1) AS failedTools,
     COUNT(*) FILTER (WHERE json_extract(fact, '$.failed') = 1 AND json_extract(fact, '$.denied') = 1) AS permissionDenials,
     SUM(json_extract(fact, '$.tokens')) AS reportedTokens,
-    COUNT(json_extract(fact, '$.tokens')) AS tokenSteps
+    SUM(json_extract(fact, '$.inputTokens')) AS inputTokens,
+    SUM(json_extract(fact, '$.outputTokens')) AS outputTokens,
+    SUM(json_extract(fact, '$.cachedInputTokens')) AS cachedInputTokens,
+    SUM(json_extract(fact, '$.cacheWriteTokens')) AS cacheWriteTokens,
+    COUNT(json_extract(fact, '$.tokens')) AS tokenSteps,
+    COUNT(json_extract(fact, '$.cachedInputTokens')) AS cachedSteps,
+    COUNT(json_extract(fact, '$.cacheWriteTokens')) AS cacheWriteSteps
   FROM facts`
 
 type Attempt = Pick<
@@ -86,6 +98,45 @@ type Details = Pick<RunDiagnostics, 'permissionDenials' | 'reportedTokens' | 'to
   successes: number
   failures: number
   failedTools: number
+  inputTokens: number | null
+  outputTokens: number | null
+  cachedInputTokens: number | null
+  cacheWriteTokens: number | null
+  cachedSteps: number
+  cacheWriteSteps: number
+}
+
+interface RunTokenCacheSummary {
+  turnOrdinal: number
+  attempt: number
+  status: RunDiagnostics['status']
+  reportedTokens: number | null
+  inputTokens: number | null
+  outputTokens: number | null
+  cachedInputTokens: number | null
+  cacheWriteTokens: number | null
+  tokenSteps: number
+  cachedSteps: number
+  cacheWriteSteps: number
+  sampled: boolean
+}
+
+interface SessionTokenCacheSummary {
+  sessionId: string
+  reportedTokens: number | null
+  inputTokens: number | null
+  outputTokens: number | null
+  cachedInputTokens: number | null
+  cacheWriteTokens: number | null
+  tokenSteps: number
+  cachedSteps: number
+  cacheWriteSteps: number
+  recent: RunTokenCacheSummary[]
+}
+
+function addOptionalSum(current: number | null, delta: number | null): number | null {
+  if (delta === null) return current
+  return (current ?? 0) + delta
 }
 
 function getSessionDiagnostics(database: SessionDatabase, sessionId: string): SessionDiagnostics {
@@ -144,4 +195,64 @@ function getSessionDiagnostics(database: SessionDatabase, sessionId: string): Se
   return SessionDiagnosticsSchema.parse(report)
 }
 
-export { getSessionDiagnostics }
+/**
+ * Summarizes prompt-cache token metrics (`cachedInputTokens`, `cacheWriteTokens`)
+ * alongside total/input/output token counts without widening the strict IPC contract
+ * of `SessionDiagnosticsSchema`.
+ */
+function getSessionCacheDiagnostics(
+  database: SessionDatabase,
+  sessionId: string
+): SessionTokenCacheSummary {
+  const summary: SessionTokenCacheSummary = {
+    sessionId,
+    reportedTokens: null,
+    inputTokens: null,
+    outputTokens: null,
+    cachedInputTokens: null,
+    cacheWriteTokens: null,
+    tokenSteps: 0,
+    cachedSteps: 0,
+    cacheWriteSteps: 0,
+    recent: []
+  }
+  const inspect = database.connection.prepare(details)
+  // SAFETY: the fixed SELECT returns only schema-owned attempt fields and event counts.
+  const attempts = database.connection
+    .prepare(overview)
+    .iterate(sessionId, sessionId) as Iterable<Attempt>
+  let seen = 0
+  for (const { id, turnOrdinal, attempt, status, modelSteps, toolCalls } of attempts) {
+    // SAFETY: the aggregate query always returns a single row with the declared scalar fields.
+    const detail = inspect.get(id) as Details
+    summary.reportedTokens = addOptionalSum(summary.reportedTokens, detail.reportedTokens)
+    summary.inputTokens = addOptionalSum(summary.inputTokens, detail.inputTokens)
+    summary.outputTokens = addOptionalSum(summary.outputTokens, detail.outputTokens)
+    summary.cachedInputTokens = addOptionalSum(summary.cachedInputTokens, detail.cachedInputTokens)
+    summary.cacheWriteTokens = addOptionalSum(summary.cacheWriteTokens, detail.cacheWriteTokens)
+    summary.tokenSteps += detail.tokenSteps
+    summary.cachedSteps += detail.cachedSteps
+    summary.cacheWriteSteps += detail.cacheWriteSteps
+    if (seen < RECENT_RUN_LIMIT) {
+      summary.recent.push({
+        turnOrdinal,
+        attempt,
+        status,
+        reportedTokens: detail.reportedTokens,
+        inputTokens: detail.inputTokens,
+        outputTokens: detail.outputTokens,
+        cachedInputTokens: detail.cachedInputTokens,
+        cacheWriteTokens: detail.cacheWriteTokens,
+        tokenSteps: detail.tokenSteps,
+        cachedSteps: detail.cachedSteps,
+        cacheWriteSteps: detail.cacheWriteSteps,
+        sampled: detail.observed < modelSteps + toolCalls
+      })
+    }
+    seen += 1
+  }
+  return summary
+}
+
+export { getSessionCacheDiagnostics, getSessionDiagnostics }
+export type { RunTokenCacheSummary, SessionTokenCacheSummary }

@@ -125,34 +125,100 @@ function splitsPair(text: string, index: number): boolean {
   return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff
 }
 
+const MAX_LATCHED_BUDGETS = 2_048
+const MAX_INVALIDATED_RESPONSE_IDS = 2_048
+
+type BudgetLatchKind = 'eviction' | 'duplicate'
+
+interface BudgetLatch {
+  budget: number
+  kind: BudgetLatchKind
+}
+
 /** Index original journal strings by content. Provider call IDs can repeat across steps. */
 class TurnObservations {
-  readonly #handles = new WeakMap<Observation, string>()
+  readonly #hashes = new WeakMap<Observation, string>()
   readonly #outputs = new Map<string, string>()
-  readonly #latchedBudgets = new WeakMap<ChatProviderToolResultPart, number>()
+  readonly #latchedBudgets = new Map<string, BudgetLatch>()
+  readonly #invalidatedResponseIds = new Set<string>()
+
+  /** Stable deterministic identity surviving structuredClone and cross-turn replay. */
+  identityKey(result: ChatProviderToolResultPart): string {
+    return `${result.toolCallId}:${this.#hash(result, result.output)}`
+  }
 
   index(result: ChatProviderToolResultPart): string | undefined {
     if (result.isError || !LOCAL_OBSERVATIONS.has(result.toolName)) return
     return this.#store(result, result.output)
   }
 
-  /** Monotonic byte ceiling so compacted prefix slots never re-inflate on later steps. */
-  latchBudget(result: ChatProviderToolResultPart, budget: number): void {
-    const existing = this.#latchedBudgets.get(result)
-    if (existing === undefined || budget < existing) {
-      this.#latchedBudgets.set(result, budget)
+  /** Monotonic byte ceiling keyed by deterministic identity so clones and replays never re-inflate. */
+  latchBudget(
+    result: ChatProviderToolResultPart,
+    budget: number,
+    occurrence = 0,
+    kind: BudgetLatchKind = 'eviction'
+  ): void {
+    const key = this.#latchKey(result, occurrence)
+    const existing = this.#latchedBudgets.get(key)
+    if (existing === undefined) {
+      if (this.#latchedBudgets.size >= MAX_LATCHED_BUDGETS) {
+        const oldest = this.#latchedBudgets.keys().next().value
+        if (oldest !== undefined) this.#latchedBudgets.delete(oldest)
+      }
+      this.#latchedBudgets.set(key, { budget, kind })
+      return
+    }
+    if (budget < existing.budget) {
+      this.#latchedBudgets.set(key, {
+        budget,
+        kind: existing.kind === 'eviction' || kind === 'eviction' ? 'eviction' : 'duplicate'
+      })
+    } else if (budget === existing.budget && kind === 'eviction' && existing.kind !== 'eviction') {
+      this.#latchedBudgets.set(key, { budget, kind: 'eviction' })
     }
   }
 
-  getLatchedBudget(result: ChatProviderToolResultPart): number | undefined {
-    return this.#latchedBudgets.get(result)
+  getLatchedBudget(result: ChatProviderToolResultPart, occurrence = 0): number | undefined {
+    return this.#latchedBudgets.get(this.#latchKey(result, occurrence))?.budget
+  }
+
+  invalidateResponseId(responseId: string): void {
+    if (this.#invalidatedResponseIds.has(responseId)) return
+    if (this.#invalidatedResponseIds.size >= MAX_INVALIDATED_RESPONSE_IDS) {
+      const oldest = this.#invalidatedResponseIds.values().next().value
+      if (oldest !== undefined) this.#invalidatedResponseIds.delete(oldest)
+    }
+    this.#invalidatedResponseIds.add(responseId)
+  }
+
+  isResponseIdInvalidated(responseId: string): boolean {
+    return this.#invalidatedResponseIds.has(responseId)
+  }
+
+  clear(): void {
+    this.#outputs.clear()
+    this.#latchedBudgets.clear()
+    this.#invalidatedResponseIds.clear()
+  }
+
+  #latchKey(result: ChatProviderToolResultPart, occurrence: number): string {
+    const base = this.identityKey(result)
+    return occurrence > 0 ? `${base}#${occurrence}` : base
+  }
+
+  #hash(part: Observation, text: string): string {
+    let hash = this.#hashes.get(part)
+    if (!hash) {
+      hash = createHash('sha256').update(text, 'utf16le').digest('hex').slice(0, 24)
+      this.#hashes.set(part, hash)
+    }
+    return hash
   }
 
   #store(part: Observation, text: string): string {
-    let handle = this.#handles.get(part)
-    if (!handle) {
-      handle = createHash('sha256').update(text, 'utf16le').digest('hex').slice(0, 24)
-      this.#handles.set(part, handle)
+    const handle = this.#hash(part, text)
+    if (!this.#outputs.has(handle)) {
       this.#outputs.set(handle, text)
     }
     return handle

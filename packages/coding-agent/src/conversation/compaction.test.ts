@@ -709,4 +709,63 @@ describe('CodingAgent compaction extensions', () => {
       })
     ])
   })
+
+  it('user compacts a live CodingAgent session when prompt cache is warm, then hot-cache compaction reuses prefix and clears state', async () => {
+    const cwd = await createTemporaryWorkspace('mico-agent-hot-compact-')
+    await writeFile(join(cwd, 'AGENTS.md'), 'Keep schema versions backward-compatible.', 'utf8')
+    await writeFile(join(cwd, 'a.ts'), 'export const value = 42\n', 'utf8')
+    const store = new InMemorySessionStore()
+    const session = store.createSession({ cwd, title: 'Hot Cache Compaction Test' })
+
+    const provider = createFauxChatProvider({
+      simulatePromptCache: true,
+      responses: [
+        fauxResponse([fauxToolCall('Read', { file_path: 'a.ts' }, 'call-read')]),
+        fauxResponse('Read a.ts successfully.'),
+        fauxResponse('<analysis>Check prefix.</analysis>\n<summary>Hot-cached summary.</summary>')
+      ]
+    })
+    const cachedTokens: number[] = []
+    const observingProvider: ChatProvider = {
+      getModelCapabilities: provider.getModelCapabilities,
+      stream: async (input) => {
+        const inner = await provider.stream(input)
+        return (async function* () {
+          for await (const part of inner) {
+            if (part.type === 'provider-finish') {
+              cachedTokens.push(part.usage?.cachedInputTokens ?? 0)
+            }
+            yield part
+          }
+        })()
+      }
+    }
+
+    const agent = new CodingAgent({
+      runtime: store,
+      models: createModelsFor(observingProvider),
+      requestApproval: async () => true,
+      toolProfile: 'minimal',
+      cacheRetention: 'short'
+    })
+    agents.push(agent)
+
+    const turnEvents = await runTurn(agent, session.id, 'req-1', 'Inspect a.ts.')
+    expect(turnEvents.at(-1)).toEqual({ type: 'finish', requestId: 'req-1' })
+
+    const outcome = await agent.compact(session.id)
+    expect(outcome).toEqual({ status: 'accepted', checkpointEventId: expect.any(String) })
+
+    const requests = provider.getState().requests
+    expect(requests).toHaveLength(3)
+    const compactRequest = requests[2]
+    expect(compactRequest.tools).toEqual(requests[1].tools)
+    expect(compactRequest.toolChoice).toBe('none')
+    expect(compactRequest.cacheRetention).toBe('short')
+    expect(compactRequest.sessionId).toBe(session.id)
+    expect(compactRequest.messages.slice(0, requests[1].messages.length)).toEqual(
+      requests[1].messages
+    )
+    expect(cachedTokens[2]).toBeGreaterThan(0)
+  })
 })

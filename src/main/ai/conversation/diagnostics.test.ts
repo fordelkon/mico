@@ -362,4 +362,113 @@ describe('Session diagnostics', () => {
       }
     })
   })
+
+  it('user inspects cache token diagnostics when steps report cached reads and writes, then totals aggregate cleanly without breaking IPC', async () => {
+    const { database } = await createRuntime()
+    const runtime = new SessionRuntimeService({ database })
+    const sessionId = runtime.createSession({ title: 'cache-metrics', defaultProfile: profile }).id
+
+    const first = runtime.beginTurn({
+      sessionId,
+      requestId: 'turn-1',
+      profile,
+      userMessage,
+      retry: false
+    })
+    first.recordModelStep({
+      index: 1,
+      assistant,
+      usage: {
+        inputTokens: 1_000,
+        outputTokens: 100,
+        cachedInputTokens: 0,
+        cacheWriteTokens: 800,
+        totalTokens: 1_100
+      }
+    })
+    first.recordModelStep({
+      index: 2,
+      assistant,
+      usage: {
+        inputTokens: 1_200,
+        outputTokens: 150,
+        cachedInputTokens: 800,
+        cacheWriteTokens: 200,
+        totalTokens: 1_350
+      }
+    })
+    first.complete(assistant)
+
+    const second = runtime.beginTurn({
+      sessionId,
+      requestId: 'turn-2',
+      profile,
+      userMessage,
+      retry: false
+    })
+    second.recordModelStep({
+      index: 1,
+      assistant,
+      usage: {
+        inputTokens: 500,
+        outputTokens: 50,
+        totalTokens: 550
+      }
+    })
+    second.complete(assistant)
+
+    // Strict IPC diagnostics stays schema-clean and unchanged.
+    const ipcReport = runtime.getSessionDiagnostics(sessionId)
+    expect(ipcReport).toMatchObject({
+      sessionId,
+      turns: 2,
+      runs: 2,
+      modelSteps: 3
+    })
+
+    // Cache token summary aggregates cachedInputTokens and cacheWriteTokens cleanly,
+    // distinguishing absent cache metrics (null) from explicit zeros.
+    const cacheSummary = runtime.getSessionCacheDiagnostics(sessionId)
+    expect(cacheSummary).toEqual({
+      sessionId,
+      reportedTokens: 3_000,
+      inputTokens: 2_700,
+      outputTokens: 300,
+      cachedInputTokens: 800,
+      cacheWriteTokens: 1_000,
+      tokenSteps: 3,
+      cachedSteps: 2,
+      cacheWriteSteps: 2,
+      recent: [
+        {
+          turnOrdinal: 2,
+          attempt: 1,
+          status: 'completed',
+          reportedTokens: 550,
+          inputTokens: 500,
+          outputTokens: 50,
+          cachedInputTokens: null,
+          cacheWriteTokens: null,
+          tokenSteps: 1,
+          cachedSteps: 0,
+          cacheWriteSteps: 0,
+          sampled: false
+        },
+        {
+          turnOrdinal: 1,
+          attempt: 1,
+          status: 'completed',
+          reportedTokens: 2_450,
+          inputTokens: 2_200,
+          outputTokens: 250,
+          cachedInputTokens: 800,
+          cacheWriteTokens: 1_000,
+          tokenSteps: 2,
+          cachedSteps: 2,
+          cacheWriteSteps: 2,
+          sampled: false
+        }
+      ]
+    })
+  })
 })

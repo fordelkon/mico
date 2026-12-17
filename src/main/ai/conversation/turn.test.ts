@@ -428,7 +428,14 @@ describe('Coding agent turns', () => {
         expect(resumed.events.at(-1)?.type).toBe('finish')
       }
       expect(observed.map((value) => JSON.parse(value))).toEqual([progress, null])
-      expect(handoffs).toEqual([[expect.stringContaining(JSON.stringify(progress))], [], [], []])
+      // Once emitted in step 1 of a turn, the handoff stays latched in the turn prefix
+      // across step 2 so ReadTaskProgress never mutates earlier cached prefix slots.
+      expect(handoffs).toEqual([
+        [expect.stringContaining(JSON.stringify(progress))],
+        [expect.stringContaining(JSON.stringify(progress))],
+        [],
+        []
+      ])
     } finally {
       await reader.drain()
     }
@@ -1445,10 +1452,9 @@ describe('Coding agent turns', () => {
       expect(context).toContain('Original project guidance')
       expect(context).not.toContain('Changed project guidance')
     }
-    expect(calls[1]?.messages.slice(1, 2)).toEqual([
-      { role: 'user', parts: [{ type: 'text', text: 'Hello' }] }
-    ])
-    expect(calls[1]?.messages.at(-1)).toMatchObject({
+    // Ring-1 static workspace context (AGENTS.md, SkillCatalog) is anchored immediately
+    // after System and ahead of User1 so Turn 1's prefix never drifts on Turn 2+.
+    expect(calls[1]?.messages[1]).toMatchObject({
       role: 'user',
       parts: [
         {
@@ -1458,6 +1464,14 @@ describe('Coding agent turns', () => {
           )
         }
       ]
+    })
+    expect(calls[1]?.messages[2]).toMatchObject({
+      role: 'user',
+      parts: [{ type: 'text', text: expect.stringContaining('Review project') }]
+    })
+    expect(calls[1]?.messages.at(-1)).toEqual({
+      role: 'user',
+      parts: [{ type: 'text', text: 'Hello' }]
     })
     expect(calls[1]?.tools?.some((tool) => tool.name === 'LoadSkill')).toBe(true)
     expect(JSON.stringify(calls[1]?.messages[0])).not.toContain('Review project')

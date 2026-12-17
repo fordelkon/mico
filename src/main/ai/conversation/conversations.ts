@@ -18,6 +18,7 @@ type DesktopSessions = Pick<
   | 'updateFollowUps'
   | 'listSteering'
   | 'getSessionDiagnostics'
+  | 'getSessionCacheDiagnostics'
   | 'renameSession'
   | 'deleteSession'
   | 'recoverInterruptedRuns'
@@ -38,6 +39,9 @@ class Conversations {
       assertSessionIdle: (sessionId) => {
         if (agent?.isSessionActive(sessionId))
           throw new Error('Session has an active request. Wait for it to settle before continuing.')
+      },
+      onSessionDeleted: (sessionId) => {
+        agent?.clearSessionState(sessionId)
       }
     })
     const permissions = new PermissionRequests()

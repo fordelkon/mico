@@ -148,9 +148,23 @@ describe('Conversation memory', () => {
       const correction = 'Forget answer-style and continue with import-policy.'
       reuse.userMessage.parts = [{ type: 'text', text: correction }]
       expect((await send(reopened, reuse)).at(-1)?.type).toBe('finish')
-      expect(includesPreference(inputs.at(-2)!)).toBe(true)
-      expect(includesPreference(inputs.at(-1)!)).toBe(false)
-      const projection = JSON.stringify(inputs.at(-1)?.messages)
+      const step1 = inputs.at(-2)!
+      const step2 = inputs.at(-1)!
+      expect(includesPreference(step1)).toBe(true)
+      // Mid-turn prefix stays byte-identical after ForgetMemory so KV cache is preserved;
+      // the deletion receipt at the tail supersedes the earlier memory reference.
+      expect(step2.messages.slice(0, step1.messages.length)).toEqual(step1.messages)
+      expect(step2.messages.at(-1)).toMatchObject({
+        role: 'tool',
+        parts: [
+          expect.objectContaining({
+            toolName: 'ForgetMemory',
+            isError: false,
+            output: expect.stringContaining('"key":"answer-style"')
+          })
+        ]
+      })
+      const projection = JSON.stringify(step2.messages)
       expect(projection).toContain('Check the importer contract.')
       expect(projection).not.toContain('Full importer record stays on demand.')
       expect(reopened.sessions.loadSession(sameProject.id).messages[0]?.parts).toEqual([

@@ -215,8 +215,18 @@ const ATTRIBUTED_SYSTEM_USER_PREFIXES = [
   'Repeated file changes without an intervening check.',
   'Output token limit hit.',
   'The same tool requests failed repeatedly.',
-  'Compaction checkpoint request — respond with text ONLY.'
+  'Compaction checkpoint request — respond with text ONLY.',
+  'MCP tools are unavailable',
+  '[Branch summary]',
+  'Before concluding, carefully audit your changes in ',
+  'Your response contains ungrounded file:line citation(s):',
+  'Independent specification audit found concrete defect(s) in your modified files:'
 ] as const
+
+const VERIFICATION_GATE_UNVERIFIED_RE =
+  /^You modified [^\n]+ without running a passing test\/verification command since the last edit\./
+
+const FENCED_CODE_BLOCK_RE = /```[\s\S]*?```|~~~[\s\S]*?~~~/g
 
 const CHECKPOINT_REPLAY_PREFIX = 'Historical conversation checkpoint:'
 const CHECKPOINT_REPLAY_JSON_RE = /\n("[\s\S]*")$/
@@ -246,7 +256,10 @@ function cleanConstraintLine(raw: string): string {
 
 function isAttributedOrSyntheticUserText(text: string): boolean {
   const trimmed = text.trimStart()
-  return ATTRIBUTED_SYSTEM_USER_PREFIXES.some((prefix) => trimmed.startsWith(prefix))
+  return (
+    ATTRIBUTED_SYSTEM_USER_PREFIXES.some((prefix) => trimmed.startsWith(prefix)) ||
+    VERIFICATION_GATE_UNVERIFIED_RE.test(trimmed)
+  )
 }
 
 function parsePinnedConstraintsSection(text: string): string[] {
@@ -268,66 +281,64 @@ function parsePinnedConstraintsSection(text: string): string[] {
 }
 
 function extractPinnedConstraintsFromCheckpointText(text: string): string[] {
-  const direct = parsePinnedConstraintsSection(text)
-  if (direct.length > 0) return direct
   const match = CHECKPOINT_REPLAY_JSON_RE.exec(text.trim())
-  if (!match) return []
-  try {
-    const parsed = z.string().safeParse(JSON.parse(match[1]))
-    return parsed.success ? parsePinnedConstraintsSection(parsed.data) : []
-  } catch {
-    return []
+  if (match) {
+    try {
+      const parsed = z.string().safeParse(JSON.parse(match[1]))
+      if (parsed.success) return parsePinnedConstraintsSection(parsed.data)
+    } catch {
+      return []
+    }
   }
+  return parsePinnedConstraintsSection(text)
 }
 
 /**
  * Deterministically extracts user-authored hard constraints strictly from genuine
- * `role === 'user'` turns (ignoring tool outputs, assistant messages, and attributed
- * guidance/skill blocks to prevent Compaction-Eviction prompt injection) and carries
- * prior constraints forward losslessly across multi-round compactions.
+ * `role === 'user'` turns (ignoring tool outputs, assistant messages, markdown code
+ * fences, and attributed guidance/skill/middleware blocks to prevent Compaction-Eviction
+ * prompt injection) and carries prior constraints forward losslessly across multi-round
+ * compactions, keeping the newest constraints when capacity is reached.
  */
 function extractPinnedConstraints(
   messages: readonly ChatProviderMessage[],
   prior?: readonly string[]
 ): string[] {
-  const collected: string[] = []
-  const seen = new Set<string>()
-  let usedChars = 0
+  const byKey = new Map<string, string>()
 
-  const tryAdd = (raw: string): void => {
-    if (collected.length >= MAX_PINNED_CONSTRAINTS) return
+  const addConstraint = (raw: string): void => {
     const cleaned = cleanConstraintLine(raw)
     if (cleaned.length < 6) return
     const key = normalizeConstraintKey(cleaned)
-    if (!key || seen.has(key)) return
-    const nextChars = usedChars + cleaned.length + 3
-    if (nextChars > MAX_PINNED_CONSTRAINT_CHARS) return
-    seen.add(key)
-    collected.push(cleaned)
-    usedChars = nextChars
+    if (!key) return
+    if (byKey.has(key)) {
+      byKey.delete(key)
+    }
+    byKey.set(key, cleaned)
   }
 
   if (prior) {
-    for (const item of prior) tryAdd(item)
+    for (const item of prior) addConstraint(item)
   }
 
   for (const message of messages) {
     if (message.role !== 'user') continue
     for (const part of message.parts) {
       if (part.type !== 'text' || !part.text.trim()) continue
+      // Only verified checkpoint replay messages may supply <pinned-constraints> XML blocks.
       if (part.text.trimStart().startsWith(CHECKPOINT_REPLAY_PREFIX)) {
-        for (const item of extractPinnedConstraintsFromCheckpointText(part.text)) tryAdd(item)
-        continue
-      }
-      const embeddedFromCheckpoint = parsePinnedConstraintsSection(part.text)
-      if (embeddedFromCheckpoint.length > 0) {
-        for (const item of embeddedFromCheckpoint) tryAdd(item)
+        for (const item of extractPinnedConstraintsFromCheckpointText(part.text)) {
+          addConstraint(item)
+        }
         continue
       }
       if (isAttributedOrSyntheticUserText(part.text)) continue
-      // Strip fenced code blocks so code literals never masquerade as user constraints.
-      const withoutFences = part.text.replace(/```[\s\S]*?```/g, ' ')
-      for (const rawLine of withoutFences.split(/\r?\n/)) {
+      // Strip fenced code blocks and raw <pinned-constraints> tags so code literals or
+      // pasted blocks never masquerade as trusted checkpoint constraints.
+      const sanitized = part.text
+        .replace(FENCED_CODE_BLOCK_RE, ' ')
+        .replace(PINNED_CONSTRAINTS_SECTION_RE, ' ')
+      for (const rawLine of sanitized.split(/\r?\n/)) {
         const trimmedLine = rawLine.trim()
         if (!trimmedLine) continue
         const clauses = trimmedLine.split(/(?<=[.!?。！？;；])\s+/)
@@ -335,14 +346,24 @@ function extractPinnedConstraints(
           const candidate = clause.trim()
           if (!candidate) continue
           if (EN_HARD_CONSTRAINT_RE.test(candidate) || CJK_HARD_CONSTRAINT_RE.test(candidate)) {
-            tryAdd(candidate)
+            addConstraint(candidate)
           }
         }
       }
     }
   }
 
-  return collected
+  const collected = [...byKey.values()]
+  let usedChars = collected.reduce((sum, item) => sum + item.length + 3, 0)
+  let start = 0
+  while (
+    collected.length - start > MAX_PINNED_CONSTRAINTS ||
+    (usedChars > MAX_PINNED_CONSTRAINT_CHARS && collected.length - start > 1)
+  ) {
+    usedChars -= collected[start].length + 3
+    start += 1
+  }
+  return start === 0 ? collected : collected.slice(start)
 }
 
 function formatPinnedConstraintsSection(constraints: readonly string[]): string {

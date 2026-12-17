@@ -16,7 +16,11 @@ import {
   type FollowUpRequest
 } from '@shared/ipc/schemas/follow-ups'
 import { SessionFollowUps } from './session-follow-ups'
-import { getSessionDiagnostics } from './diagnostics'
+import {
+  getSessionCacheDiagnostics,
+  getSessionDiagnostics,
+  type SessionTokenCacheSummary
+} from './diagnostics'
 import type { SessionDiagnostics } from '@shared/ipc/schemas/diagnostics'
 import type { TaskProgress } from '@mico/coding-agent'
 import type { ToolExecutionTrace } from '@mico/agent-core'
@@ -64,6 +68,7 @@ interface TurnRunHandle extends AgentTurnHandle {
 }
 type SessionRuntimeServiceDependencies = {
   assertSessionIdle?: (sessionId: string) => void
+  onSessionDeleted?: (sessionId: string) => void
   createId?: () => string
   database: SessionDatabase
   now?: () => number
@@ -83,6 +88,7 @@ class SessionRuntimeService implements SessionStore {
     now: () => number
   }
   private readonly assertSessionIdle?: (sessionId: string) => void
+  private readonly onSessionDeleted?: (sessionId: string) => void
   private readonly eventLog: SessionEventLog
   private readonly journal: SessionToolJournal
   private readonly followUps: SessionFollowUps
@@ -99,10 +105,12 @@ class SessionRuntimeService implements SessionStore {
     database,
     createId = () => crypto.randomUUID(),
     now = () => Date.now(),
-    assertSessionIdle
+    assertSessionIdle,
+    onSessionDeleted
   }: SessionRuntimeServiceDependencies) {
     this.dependencies = { database, createId, now }
     this.assertSessionIdle = assertSessionIdle
+    this.onSessionDeleted = onSessionDeleted
     this.eventLog = new SessionEventLog(this.dependencies)
     this.journal = new SessionToolJournal(database, this.eventLog)
     this.followUps = new SessionFollowUps(database, this.eventLog)
@@ -174,6 +182,11 @@ class SessionRuntimeService implements SessionStore {
   getSessionDiagnostics(sessionId: string): SessionDiagnostics {
     this.findSession(sessionId)
     return getSessionDiagnostics(this.dependencies.database, sessionId)
+  }
+
+  getSessionCacheDiagnostics(sessionId: string): SessionTokenCacheSummary {
+    this.findSession(sessionId)
+    return getSessionCacheDiagnostics(this.dependencies.database, sessionId)
   }
 
   loadSession(sessionId: string): PersistedSession & { followUps?: FollowUp[] } {
@@ -455,6 +468,7 @@ class SessionRuntimeService implements SessionStore {
         .run(sessionId)
       if (!result.changes) throw new Error('Session does not exist.')
     })
+    this.onSessionDeleted?.(sessionId)
   }
 
   startTurn(input: StartTurnInput): StartedRun {

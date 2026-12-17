@@ -28,6 +28,7 @@ import {
   captureTurnContext,
   resolveTransformedBoundary,
   type CapturedTurnContext,
+  type SessionTurnState,
   type TurnContextOptions
 } from './turn-context'
 import { CompactionPersistenceFailed, type SessionCompactor } from './compaction'
@@ -101,6 +102,7 @@ type TurnExecutorOptions = {
   operations?: WorkspaceOperations
   promptPreset?: PromptPreset
   cacheRetention?: CacheRetention
+  getSessionState?: (sessionId: string) => SessionTurnState
 }
 
 class TurnExecutor {
@@ -128,6 +130,7 @@ class TurnExecutor {
   private readonly operations?: WorkspaceOperations
   private readonly promptPreset?: PromptPreset
   private readonly cacheRetention?: CacheRetention
+  private readonly getSessionState?: (sessionId: string) => SessionTurnState
 
   constructor({
     requestApproval,
@@ -150,7 +153,8 @@ class TurnExecutor {
     excludeTools,
     operations,
     promptPreset,
-    cacheRetention
+    cacheRetention,
+    getSessionState
   }: TurnExecutorOptions) {
     if (maxSteps !== undefined && (!Number.isInteger(maxSteps) || maxSteps < 1)) {
       throw new RangeError('maxSteps must be a positive integer.')
@@ -181,6 +185,7 @@ class TurnExecutor {
     this.operations = operations
     this.promptPreset = promptPreset
     this.cacheRetention = cacheRetention
+    this.getSessionState = getSessionState
     this.titleGenerator = new TitleGenerator({
       textGeneration: this.textGeneration,
       renameIfCurrentTitle: (sessionId, currentTitle, title) =>
@@ -411,6 +416,9 @@ class TurnExecutor {
       if (this.operations !== undefined) preparationOptions.operations = this.operations
       if (this.promptPreset !== undefined) preparationOptions.promptPreset = this.promptPreset
       if (this.cacheRetention !== undefined) preparationOptions.cacheRetention = this.cacheRetention
+      if (this.getSessionState !== undefined) {
+        preparationOptions.sessionState = this.getSessionState(request.sessionId)
+      }
 
       const capture = (source: Parameters<typeof captureTurnContext>[1]) =>
         waitForSetup(
@@ -528,6 +536,21 @@ class TurnExecutor {
       await prepareExtensionStep(1, context.history, true)
       turn.controller.signal.throwIfAborted()
 
+      const journal: NonNullable<ModelLoopInput['journal']> = {
+        recordModelStep: (step) => persist(() => handle.recordModelStep(step)),
+        recordToolExecutionStarted: (execution) => {
+          turn.controller.signal.throwIfAborted()
+          if (!turn.canPersist) throw new Error('Tool execution cannot start after shutdown.')
+          handle.recordToolExecutionStarted(execution)
+        },
+        recordToolExecutionSettled: (execution) =>
+          persist(() => handle.recordToolExecutionSettled(execution))
+      }
+      if (handle.recordContinuationPrompt) {
+        const recordContinuationPrompt = handle.recordContinuationPrompt
+        journal.recordContinuationPrompt = (step) => persist(() => recordContinuationPrompt(step))
+      }
+
       const loopInput: ModelLoopInput = {
         provider,
         messages: context.history,
@@ -596,16 +619,7 @@ class TurnExecutor {
           if (visibleChunk)
             emit({ type: 'chunk', requestId: request.requestId, chunk: visibleChunk })
         },
-        journal: {
-          recordModelStep: (step) => persist(() => handle.recordModelStep(step)),
-          recordToolExecutionStarted: (execution) => {
-            turn.controller.signal.throwIfAborted()
-            if (!turn.canPersist) throw new Error('Tool execution cannot start after shutdown.')
-            handle.recordToolExecutionStarted(execution)
-          },
-          recordToolExecutionSettled: (execution) =>
-            persist(() => handle.recordToolExecutionSettled(execution))
-        },
+        journal,
         onStep: (step) => {
           stepCount += 1
           persist(() => handle.recordStep(step))

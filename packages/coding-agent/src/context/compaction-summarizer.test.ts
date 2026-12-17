@@ -1,4 +1,4 @@
-import { TextGeneration } from '@mico/agent-core'
+import { TextGeneration, type TelemetrySpanEnd, type TelemetrySpanStart } from '@mico/agent-core'
 import {
   createFauxChatProvider,
   fauxError,
@@ -266,6 +266,7 @@ describe('compaction summarizer', () => {
       provider,
       messages: oversizedMessages,
       signal: new AbortController().signal,
+      hotCacheMaxInputTokens: 32_000,
       hotCacheContext: {
         systemPrompt: 'Main prompt.',
         tools: SAMPLE_TOOLS,
@@ -330,5 +331,150 @@ describe('compaction summarizer', () => {
     expect(requests[0].toolChoice).toBe('none')
     expect(requests[1].thinkingEffort).toBe('low')
     expect(result.summary).toContain('Cold fallback summary.')
+  })
+
+  it('user compacts a 50K token session with hotCacheContext when default limit applies, then single hot-cache request reuses prefix', async () => {
+    const provider = createFauxChatProvider({
+      simulatePromptCache: true,
+      responses: [fauxResponse('<summary>Compacted 50K session cleanly.</summary>')]
+    })
+    const textGeneration = new TextGeneration()
+    const largeHistory: ChatProviderMessage[] = [
+      { role: 'user', parts: [{ type: 'text', text: 'a'.repeat(200_000) }] },
+      { role: 'assistant', parts: [{ type: 'text', text: 'Reviewed.' }] }
+    ]
+
+    const result = await generateCompactionSummary({
+      textGeneration,
+      provider,
+      messages: largeHistory,
+      signal: new AbortController().signal,
+      hotCacheContext: {
+        systemPrompt: 'Main session prompt.',
+        tools: SAMPLE_TOOLS,
+        cacheRetention: 'short',
+        sessionId: 'sess-50k'
+      }
+    })
+
+    const requests = provider.getState().requests
+    expect(requests).toHaveLength(1)
+    expect(requests[0].tools).toEqual(SAMPLE_TOOLS)
+    expect(requests[0].toolChoice).toBe('none')
+    expect(result.summary).toBe('Compacted 50K session cleanly.')
+  })
+
+  it('user receives near-limit prose when compacting with constraints and files, then prose truncates so pinned sections survive', async () => {
+    const maxSummaryChars = 400
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse('P'.repeat(390))]
+    })
+    const textGeneration = new TextGeneration()
+    const messages: ChatProviderMessage[] = [
+      {
+        role: 'user',
+        parts: [{ type: 'text', text: 'Must never modify src/schema.ts. Keep API intact.' }]
+      },
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'c1',
+            toolName: 'Read',
+            argumentsJson: JSON.stringify({ file_path: 'src/schema.ts' })
+          },
+          {
+            type: 'tool-call',
+            toolCallId: 'c2',
+            toolName: 'Edit',
+            argumentsJson: JSON.stringify({
+              file_path: 'src/service.ts',
+              old_string: 'a',
+              new_string: 'b'
+            })
+          }
+        ]
+      }
+    ]
+
+    const result = await generateCompactionSummary({
+      textGeneration,
+      provider,
+      messages,
+      maxSummaryChars,
+      signal: new AbortController().signal
+    })
+
+    expect(result.summary.length).toBeLessThanOrEqual(maxSummaryChars)
+    expect(result.summary).toContain('<pinned-constraints>')
+    expect(result.summary).toContain('Must never modify src/schema.ts.')
+    expect(result.summary).toContain('<read-files>\nsrc/schema.ts\n</read-files>')
+    expect(result.summary).toContain('<modified-files>\nsrc/service.ts\n</modified-files>')
+    expect(result.summary).toContain('[Summary truncated to fit budget.]')
+  })
+
+  it('user compacts with telemetry when hot attempt falls back to cold batches, then compaction spans record usage on both paths', async () => {
+    const starts: TelemetrySpanStart[] = []
+    const ends: TelemetrySpanEnd[] = []
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/app.ts' }, 'bad')]),
+        fauxResponse('Cold fallback summary.', {
+          usage: { inputTokens: 120, cachedInputTokens: 30, outputTokens: 40, totalTokens: 160 }
+        })
+      ]
+    })
+    const textGeneration = new TextGeneration()
+
+    const result = await generateCompactionSummary({
+      textGeneration,
+      provider,
+      messages: SAMPLE_HISTORY,
+      signal: new AbortController().signal,
+      telemetry: {
+        traceId: 'trace-compact',
+        sink: {
+          onSpanStart: (span) => starts.push(span),
+          onSpanEnd: (span) => ends.push(span)
+        }
+      },
+      hotCacheContext: {
+        systemPrompt: 'Main prompt.',
+        tools: SAMPLE_TOOLS,
+        cacheRetention: 'short',
+        sessionId: 'sess-telemetry'
+      }
+    })
+
+    expect(result.summary).toContain('Cold fallback summary.')
+    expect(starts).toHaveLength(2)
+    expect(starts.every((span) => span.name === 'compaction')).toBe(true)
+    expect(ends).toHaveLength(2)
+    expect(ends[0]).toMatchObject({ name: 'compaction', status: 'error' })
+    expect(ends[1]).toMatchObject({
+      name: 'compaction',
+      status: 'ok',
+      usage: { inputTokens: 120, cachedInputTokens: 30, outputTokens: 40, totalTokens: 160 }
+    })
+  })
+
+  it('user gets a bloated summary when compacting substantial history, then convergence guard clamps prose below source length', async () => {
+    const sourceText = `Must not modify src/core.ts. ${'x'.repeat(5_000)}`
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse('B'.repeat(9_000))]
+    })
+    const textGeneration = new TextGeneration()
+
+    const result = await generateCompactionSummary({
+      textGeneration,
+      provider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: sourceText }] }],
+      signal: new AbortController().signal
+    })
+
+    expect(result.summary.length).toBeLessThan(sourceText.length)
+    expect(result.summary).toContain('<pinned-constraints>')
+    expect(result.summary).toContain('Must not modify src/core.ts.')
   })
 })

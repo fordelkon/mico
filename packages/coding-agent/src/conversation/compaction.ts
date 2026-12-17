@@ -3,7 +3,8 @@ import type { ChatProviderMessage } from '@mico/ai-providers'
 import * as z from 'zod'
 import {
   DEFAULT_MAX_SUMMARY_CHARS,
-  generateCompactionSummary
+  generateCompactionSummary,
+  type HotCacheCompactionContext
 } from '../context/compaction-summarizer'
 import { estimatePreparedContextTokens } from '../context/context-estimator'
 import {
@@ -134,6 +135,8 @@ type SessionCompactorDependencies = {
   modelProfile: Pick<SessionModelProfile, 'resolveForSession' | 'toProfile'>
   maxSummaryChars?: number
   getExtensionRunner?: () => Promise<ExtensionRunner> | undefined
+  getHotCacheContext?: (sessionId: string) => HotCacheCompactionContext | undefined
+  onCompacted?: (sessionId: string) => void
 }
 
 interface CompactionOptions {
@@ -300,6 +303,11 @@ class SessionCompactor {
         )
         const checkProfile = (): void =>
           this.assertProfileUnchanged(sessionId, capturedProfile, providerProfile)
+        // Preserve system-role authority for extension custom instructions;
+        // otherwise share the live session prefix for prompt-cached compaction.
+        const hotCacheContext = customInstructions
+          ? undefined
+          : this.dependencies.getHotCacheContext?.(sessionId)
         const { summary, fileOps } = await generateCompactionSummary({
           textGeneration: this.textGeneration,
           provider: selection.provider,
@@ -309,6 +317,7 @@ class SessionCompactor {
           priorFileOps: extractPriorFileOperations(source.messages),
           priorPinnedConstraints: extractPriorPinnedConstraints(source.messages),
           customInstructions,
+          hotCacheContext,
           onBeforeBatch: (batchIndex) => {
             // An earlier batch or overflow can yield long enough for the user to
             // switch providers. Do not send any more evidence to the old selection.
@@ -326,6 +335,7 @@ class SessionCompactor {
           coverage: { throughSequence: source.throughSequence },
           sourceDigest: source.sourceDigest
         })
+        this.dependencies.onCompacted?.(sessionId)
         if (extensionRunner) {
           await extensionRunner.runAfterCompact({
             sessionId,

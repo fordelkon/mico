@@ -1,4 +1,9 @@
-import { type TextGeneration, TextGenerationRejected } from '@mico/agent-core'
+import {
+  type TelemetryContext,
+  type TextGeneration,
+  type TextGenerationRequest,
+  TextGenerationRejected
+} from '@mico/agent-core'
 import {
   type CacheRetention,
   type ChatProvider,
@@ -19,15 +24,19 @@ import {
   stripPinnedConstraintsSection,
   type SerializedFileOperations
 } from './cut-point'
+import { splitsPair } from './observations'
 import { ProviderInputLimitExceeded } from './provider-input'
 import { SummaryInputPlan } from './summary-input'
 
 /** Hard ceiling for one accepted summary; accumulation stops here before memory can grow unbounded. */
 const DEFAULT_MAX_SUMMARY_CHARS = 20_000
+const DEFAULT_HOT_CACHE_MAX_INPUT_TOKENS = 128_000
 const SUMMARY_INPUT_BUDGET_TOKENS = 32_000
 const MAX_HOT_CACHE_INPUT_BYTES = 1024 * 1024
 const MAX_SUMMARY_REQUESTS = 64
 const MAX_OVERFLOW_RETRIES = 4
+const MIN_CONVERGENCE_SOURCE_CHARS = 4_000
+const SUMMARY_TRUNCATION_MARKER = '\n\n[Summary truncated to fit budget.]'
 
 interface HotCacheCompactionContext {
   systemPrompt?: string
@@ -49,6 +58,8 @@ interface CompactionSummaryInput {
   isSplitTurn?: boolean
   thinkingEffort?: ThinkingSelection
   hotCacheContext?: HotCacheCompactionContext
+  hotCacheMaxInputTokens?: number
+  telemetry?: TelemetryContext
   onBeforeBatch?: (batchIndex: number) => void
 }
 
@@ -130,6 +141,102 @@ function fitsHotCacheByteLimit(
   return true
 }
 
+function resolveHotCacheMaxInputTokens(requested?: number): number {
+  if (requested !== undefined && Number.isFinite(requested) && requested > 0) {
+    return requested
+  }
+  return DEFAULT_HOT_CACHE_MAX_INPUT_TOKENS
+}
+
+function measureSourceEvidenceChars(messages: readonly ChatProviderMessage[]): number {
+  let chars = 0
+  for (const message of messages) {
+    for (const part of message.parts) {
+      if (part.type === 'text') chars += part.text.length
+      else if (part.type === 'tool-call') chars += part.argumentsJson.length
+      else if (part.type === 'tool-result') chars += part.output.length
+    }
+  }
+  return chars
+}
+
+function truncateSummaryProse(text: string, limit: number): string {
+  if (limit <= 0 || !text) return ''
+  if (text.length <= limit) return text
+  const cut = (maxChars: number): string => {
+    let end = Math.max(0, Math.min(maxChars, text.length))
+    if (end > 0 && end < text.length && splitsPair(text, end)) end -= 1
+    return text.slice(0, end).trimEnd()
+  }
+  if (limit > SUMMARY_TRUNCATION_MARKER.length + 16) {
+    return `${cut(limit - SUMMARY_TRUNCATION_MARKER.length)}${SUMMARY_TRUNCATION_MARKER}`
+  }
+  if (limit >= 2) {
+    return `${cut(limit - 1)}…`
+  }
+  return cut(limit)
+}
+
+function assembleBoundedCompactionSummary({
+  prose,
+  fallbackRaw,
+  pinnedSection,
+  fileOps,
+  maxSummaryChars,
+  sourceChars
+}: {
+  prose: string
+  fallbackRaw: string
+  pinnedSection: string
+  fileOps: SerializedFileOperations
+  maxSummaryChars: number
+  sourceChars: number
+}): string {
+  // Reserve exact character budget for pinned constraints first, then file operations,
+  // so prose truncation can never silently drop critical metadata.
+  const reserved: string[] = []
+  let reservedChars = 0
+
+  if (pinnedSection && pinnedSection.length <= maxSummaryChars) {
+    reserved.push(pinnedSection)
+    reservedChars = pinnedSection.length
+  }
+
+  const fullFileOpsSection = formatFileOperationsSection(fileOps)
+  if (fullFileOpsSection) {
+    const separator = reservedChars > 0 ? 2 : 0
+    if (reservedChars + separator + fullFileOpsSection.length <= maxSummaryChars) {
+      reserved.push(fullFileOpsSection)
+      reservedChars += separator + fullFileOpsSection.length
+    } else if (fileOps.modifiedFiles.length > 0 && fileOps.readFiles.length > 0) {
+      const modifiedOnly = formatFileOperationsSection({
+        readFiles: [],
+        modifiedFiles: fileOps.modifiedFiles
+      })
+      if (modifiedOnly && reservedChars + separator + modifiedOnly.length <= maxSummaryChars) {
+        reserved.push(modifiedOnly)
+        reservedChars += separator + modifiedOnly.length
+      }
+    }
+  }
+
+  const baseProse = prose || (reserved.length === 0 ? fallbackRaw : '')
+  let proseBudget =
+    reservedChars > 0 ? Math.max(0, maxSummaryChars - reservedChars - 2) : maxSummaryChars
+
+  // Convergence guard: if the model bloated a summary beyond substantial source evidence,
+  // clamp prose strictly below source size so compaction always makes forward progress.
+  if (sourceChars >= MIN_CONVERGENCE_SOURCE_CHARS && baseProse.length > sourceChars) {
+    proseBudget = Math.min(proseBudget, Math.max(1, Math.floor(sourceChars * 0.9)))
+  }
+
+  const boundedProse = truncateSummaryProse(baseProse, proseBudget)
+  const parts: string[] = []
+  if (boundedProse) parts.push(boundedProse)
+  parts.push(...reserved)
+  return parts.join('\n\n')
+}
+
 function buildHotCacheRequest(
   input: CompactionSummaryInput,
   instructions: string
@@ -152,10 +259,8 @@ function buildHotCacheRequest(
   })
   const tools = hotCache.tools?.length ? hotCache.tools : undefined
   if (!fitsHotCacheByteLimit(messages, tools)) return undefined
-  if (
-    estimatePreparedContextTokens(messages, tools).estimatedInputTokens >
-    SUMMARY_INPUT_BUDGET_TOKENS
-  ) {
+  const hotCacheTokenLimit = resolveHotCacheMaxInputTokens(input.hotCacheMaxInputTokens)
+  if (estimatePreparedContextTokens(messages, tools).estimatedInputTokens > hotCacheTokenLimit) {
     return undefined
   }
   const request: ChatProviderStreamInput = {
@@ -187,6 +292,16 @@ async function generateCompactionSummary(
     input.customInstructions,
     input.isSplitTurn
   )
+  const buildGenerationRequest = (request: ChatProviderStreamInput): TextGenerationRequest => {
+    const genRequest: TextGenerationRequest = {
+      provider: input.provider,
+      request,
+      maxOutputChars: maxSummaryChars,
+      telemetrySpanName: 'compaction'
+    }
+    if (input.telemetry !== undefined) genRequest.telemetry = input.telemetry
+    return genRequest
+  }
   let summary: string | undefined
   let requests = 0
 
@@ -196,11 +311,7 @@ async function generateCompactionSummary(
     input.onBeforeBatch?.(requests)
     requests += 1
     try {
-      const raw = await input.textGeneration.generate({
-        provider: input.provider,
-        request: hotRequest,
-        maxOutputChars: maxSummaryChars
-      })
+      const raw = await input.textGeneration.generate(buildGenerationRequest(hotRequest))
       const extracted = extractHotCacheSummary(raw)
       if (extracted) {
         summary = extracted
@@ -236,11 +347,7 @@ async function generateCompactionSummary(
       if (lastOverflow && inputTokens >= lastOverflow.inputTokens) throw lastOverflow.error
       requests += 1
       try {
-        summary = await input.textGeneration.generate({
-          provider: input.provider,
-          request: batch.request,
-          maxOutputChars: maxSummaryChars
-        })
+        summary = await input.textGeneration.generate(buildGenerationRequest(batch.request))
         // Failed attempts never consume source evidence or advance the cursor.
         cursor = batch.next
         lastOverflow = undefined
@@ -270,26 +377,21 @@ async function generateCompactionSummary(
   const fileOps = extractFileOperations(input.messages, input.priorFileOps)
   const pinnedConstraints = extractPinnedConstraints(input.messages, input.priorPinnedConstraints)
   const pinnedSection = formatPinnedConstraintsSection(pinnedConstraints)
-  const fileOpsSection = formatFileOperationsSection(fileOps)
   const cleanedSummary = stripPinnedConstraintsSection(stripFileOperationsSection(summary))
-  let finalSummary = cleanedSummary || summary
-  if (pinnedSection) {
-    const withPinned = finalSummary ? `${finalSummary}\n\n${pinnedSection}` : pinnedSection
-    if (withPinned.length <= maxSummaryChars) {
-      finalSummary = withPinned
-    }
-  }
-  if (fileOpsSection) {
-    const withFileOps = finalSummary ? `${finalSummary}\n\n${fileOpsSection}` : fileOpsSection
-    if (withFileOps.length <= maxSummaryChars) {
-      finalSummary = withFileOps
-    }
-  }
+  const finalSummary = assembleBoundedCompactionSummary({
+    prose: cleanedSummary,
+    fallbackRaw: summary,
+    pinnedSection,
+    fileOps,
+    maxSummaryChars,
+    sourceChars: measureSourceEvidenceChars(input.messages)
+  })
 
   return { summary: finalSummary, fileOps, pinnedConstraints }
 }
 
 export {
+  DEFAULT_HOT_CACHE_MAX_INPUT_TOKENS,
   DEFAULT_MAX_SUMMARY_CHARS,
   extractHotCacheSummary,
   generateCompactionSummary,

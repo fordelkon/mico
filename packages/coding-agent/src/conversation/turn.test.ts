@@ -824,5 +824,190 @@ describe('TurnExecutor event delivery', () => {
       { step: 5, toolsAllowed: true },
       { step: 6, toolsAllowed: false }
     ])
+    // Step 6 must keep tool definitions pinned at Token 0 with toolChoice='none' for KV cache preservation.
+    const requests = provider.getState().requests
+    expect(requests[5]?.tools).toEqual(requests[0]?.tools)
+    expect(requests[5]?.toolChoice).toBe('none')
+  })
+
+  it('user runs two turns with AGENTS.md when prompt cache is enabled, then turn 2 hits cache with identical Ring-1 prefix', async () => {
+    const cwd = await createTemporaryWorkspace('mico-turn-kv-hit-')
+    await writeFile(join(cwd, 'AGENTS.md'), 'Always keep public interfaces stable.', 'utf8')
+    const store = new InMemorySessionStore()
+    const session = store.createSession({ cwd, title: 'KV Cache Hit Test' })
+    const provider = createFauxChatProvider({
+      simulatePromptCache: true,
+      responses: [fauxResponse('Turn 1 reply.'), fauxResponse('Turn 2 reply.')]
+    })
+    const cachedByStep: number[] = []
+    const observingProvider: ChatProvider = {
+      getModelCapabilities: provider.getModelCapabilities,
+      stream: async (input) => {
+        const inner = await provider.stream(input)
+        return (async function* () {
+          for await (const part of inner) {
+            if (part.type === 'provider-finish') {
+              cachedByStep.push(part.usage?.cachedInputTokens ?? 0)
+            }
+            yield part
+          }
+        })()
+      }
+    }
+    const configuration = {
+      provider: 'ollama' as const,
+      baseUrl: 'http://localhost:11434',
+      modelId: 'qwen3'
+    }
+    const models: SessionModels = {
+      resolveForSession: () => ({
+        provider: observingProvider,
+        configuration,
+        modelEntryId: profile.modelEntryId
+      }),
+      resolveForProfile: () => ({
+        provider: observingProvider,
+        configuration,
+        modelEntryId: profile.modelEntryId
+      }),
+      getCapabilities: observingProvider.getModelCapabilities,
+      getChatConfigurationForModelEntry: () => configuration,
+      toProfile: (_cfg, _entryId, thinkingEffort) => ({ ...profile, thinkingEffort })
+    }
+    const agent = new CodingAgent({
+      runtime: store,
+      models,
+      requestApproval: async () => true,
+      toolProfile: 'minimal',
+      cacheRetention: 'short'
+    })
+    agents.push(agent)
+
+    const turn1 = collectEvents()
+    agent.startTurn(
+      {
+        ownerId: 'window-1',
+        request: {
+          sessionId: session.id,
+          requestId: 'req-kv-1',
+          userMessage: { role: 'user', parts: [{ type: 'text', text: 'First question' }] }
+        }
+      },
+      turn1.emit
+    )
+    await turn1.terminal
+    expect(turn1.events.at(-1)).toEqual({ type: 'finish', requestId: 'req-kv-1' })
+
+    const turn2 = collectEvents()
+    agent.startTurn(
+      {
+        ownerId: 'window-1',
+        request: {
+          sessionId: session.id,
+          requestId: 'req-kv-2',
+          userMessage: { role: 'user', parts: [{ type: 'text', text: 'Second question' }] }
+        }
+      },
+      turn2.emit
+    )
+    await turn2.terminal
+    expect(turn2.events.at(-1)).toEqual({ type: 'finish', requestId: 'req-kv-2' })
+
+    const requests = provider.getState().requests
+    expect(requests).toHaveLength(2)
+    expect(requests[1].messages.slice(0, requests[0].messages.length)).toEqual(requests[0].messages)
+    expect(requests[1].tools).toEqual(requests[0].tools)
+    expect(cachedByStep[0]).toBe(0)
+    expect(cachedByStep[1]).toBeGreaterThan(0)
+  })
+
+  it('user continues via extension onAfterModelStep when handle supports recordContinuationPrompt, then prompt is persisted', async () => {
+    const continuationRecords: Array<{ index: number; text: string }> = []
+    let nudged = false
+    const extension = defineExtension({
+      name: 'continuation-ext',
+      setup(api) {
+        api.onAfterModelStep(() => {
+          if (nudged) return undefined
+          nudged = true
+          return { action: 'continue', continuationPrompt: 'Verify your conclusion before ending.' }
+        })
+      }
+    })
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse('Initial draft.'), fauxResponse('Verified final answer.')]
+    })
+    const configuration = {
+      provider: 'ollama' as const,
+      baseUrl: 'http://localhost:11434',
+      modelId: 'qwen3'
+    }
+    const runtime = {
+      previewTurn: vi.fn<SessionStore['previewTurn']>((_sid, _rid, userMessage) => ({
+        existing: false,
+        profile: undefined,
+        cwd: null,
+        projectId: null,
+        contextMessages: undefined,
+        replayMessages: [
+          {
+            role: 'user',
+            parts: [
+              {
+                type: 'text',
+                text: userMessage.parts[0].type === 'text' ? userMessage.parts[0].text : ''
+              }
+            ]
+          }
+        ]
+      })),
+      beginTurn: vi.fn<SessionStore['beginTurn']>((input) => ({
+        cwd: null,
+        projectId: null,
+        contextMessages: undefined,
+        replayMessages: [{ role: 'user', parts: [{ type: 'text', text: 'Hello' }] }],
+        profile: input.profile,
+        shouldGenerateTitle: false,
+        recordContext: vi.fn<TurnRunHandle['recordContext']>(),
+        recordStep: vi.fn<TurnRunHandle['recordStep']>(),
+        recordModelStep: vi.fn<TurnRunHandle['recordModelStep']>(),
+        recordToolExecutionStarted: vi.fn<TurnRunHandle['recordToolExecutionStarted']>(),
+        recordToolExecutionSettled: vi.fn<TurnRunHandle['recordToolExecutionSettled']>(),
+        recordContinuationPrompt: (step) => continuationRecords.push(step),
+        complete: vi.fn<TurnRunHandle['complete']>(),
+        fail: vi.fn<TurnRunHandle['fail']>(),
+        cancel: vi.fn<TurnRunHandle['cancel']>()
+      })),
+      renameSessionIfCurrentTitle: vi.fn<SessionStore['renameSessionIfCurrentTitle']>(),
+      getRetryProfile: vi.fn<SessionStore['getRetryProfile']>(() => profile),
+      getCompactionSource: vi.fn<SessionStore['getCompactionSource']>(),
+      getLatestCheckpointCoverage: vi.fn<SessionStore['getLatestCheckpointCoverage']>(),
+      getDefaultProfile: vi.fn<SessionStore['getDefaultProfile']>(() => null),
+      updateDefaultProfile: vi.fn<SessionStore['updateDefaultProfile']>(),
+      updateDefaultProfileIfCurrent: vi.fn<SessionStore['updateDefaultProfileIfCurrent']>()
+    }
+    const models: SessionModels = {
+      resolveForSession: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
+      resolveForProfile: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
+      getCapabilities: provider.getModelCapabilities,
+      getChatConfigurationForModelEntry: () => configuration,
+      toProfile: (_cfg, _entryId, thinkingEffort) => ({ ...profile, thinkingEffort })
+    }
+    const executor = new TurnExecutor({
+      profiles: new SessionModelProfile({ models, runtime }),
+      runtime,
+      requestApproval: async () => false,
+      extensions: [extension]
+    })
+    executors.push(executor)
+
+    const recorded = collectEvents()
+    executor.startTurn({ ownerId: 'window-1', request }, recorded.emit)
+    await recorded.terminal
+
+    expect(recorded.events.at(-1)).toEqual({ type: 'finish', requestId: 'request-1' })
+    expect(continuationRecords).toEqual([
+      { index: 1, text: 'Verify your conclusion before ending.' }
+    ])
   })
 })
