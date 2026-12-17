@@ -52,7 +52,7 @@ for await (const chunk of stream) {
 - 跨 Provider 或跨模型重放历史时，自动剥离异构推理块与续接锚点。
 - 当目标协议对工具调用 ID 有字符集或长度限制时，确定性清洗 ID 并保持调用与结果一一对齐。
 
-在 `provider.stream()` 中传入 `cacheRetention`（`'none' | 'short' | 'long'`）与 `sessionId` 即可启用 Prompt Caching：Anthropic 会在 system 块、工具声明以及最近一轮 user/tool-result 处附加 `cache_control` 断点（若代理网关拒绝 `cache_control`，则通过试探性提交协商平滑降级）；OpenAI 协议会传递按 64 个 Unicode 码位截断的 `prompt_cache_key`（在 Responses 且 `'long'` 模式下附加 `prompt_cache_retention: '24h'`）。`provider.stream()` 还支持按请求覆盖 `maxTokens` 与 `temperature`。
+在 `provider.stream()` 中传入 `cacheRetention`（`'none' | 'short' | 'long'`）与 `sessionId` 即可启用 Prompt Caching：Anthropic 会在 `tools[last]`、`system` 以及最近两轮有效 user/tool-result 处附加最多 4 个 `cache_control` 断点（若代理网关拒绝 `cache_control`，则通过试探性提交协商平滑降级）；OpenAI 协议会传递按 64 个 Unicode 码位截断的 `prompt_cache_key`（在 Responses 且 `'long'` 模式下附加 `prompt_cache_retention: '24h'`）；三类适配器在 `sessionId` 存在且未禁用缓存时均会无冲突附带 `x-session-id` 会话亲和头。包根同时导出纯缓存保活决策与可重放性守卫（`evaluateCacheWarming`、`getCacheWarmingDelayMs`、`isCacheWarmingReplayable`）。`provider.stream()` 还支持按请求覆盖 `maxTokens` 与 `temperature`。
 
 LM Studio 可在应用中通过其 OpenAI 兼容服务端点配置为自定义 `openai-compatible` Provider。
 

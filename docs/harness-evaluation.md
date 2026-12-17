@@ -54,10 +54,10 @@ Live harness changes are evaluated through [`packages/coding-agent/src/eval/`](.
 ### Methodology & anti-cheating controls
 
 - **Live API evaluation vs. offline contract tests**: Offline tests in [`eval-suite.test.ts`](../packages/coding-agent/src/eval/eval-suite.test.ts) verify grader tamper detection, statistics, and runner wiring only. Real harness lift is established exclusively via live API streaming runs (`pnpm eval --suite paired-ab`).
-- **10 multi-file pre-seeded defect repos** ([`scenarios.ts`](../packages/coding-agent/src/eval/scenarios.ts)): `lru-ttl-cache`, `csv-rfc4180`, `semver-ranges`, `dag-scheduler`, `template-xss-engine`, `module-graph-bundler`, `ini-config-merger`, `token-bucket-limiter`, `unified-diff-applier`, and `sql-query-builder`.
-- **Negative-control & tamper-proof hidden grading** ([`grader.ts`](../packages/coding-agent/src/eval/grader.ts)): Every unmodified seed repo must fail both visible and hidden tests (`pnpm eval --suite negative-control`, **10/10 verified**). Grading copies only editable `src/` files onto a clean base checkout, flags any test edit (`testTampered`), and runs visible + read-only hidden suites via direct `execFile(node, ['--test', ...])` with zero shell pipes masking exit codes.
-- **Counterbalanced AB/BA interleaving & isolated cache keys** ([`runner.ts`](../packages/coding-agent/src/eval/runner.ts)): Even scenarios run A→B and odd scenarios run B→A with unique per-trial `sessionId`s so arms never bleed KV cache. Unavailable usage stays strictly `null` (`usageStatus: 'complete' | 'partial' | 'missing'`).
-- **Small-sample statistics** ([`statistics.ts`](../packages/coding-agent/src/eval/statistics.ts)): Wilson 95% CIs, exact two-sided McNemar test, exact paired sign-flip permutation tests, paired bootstrap 95% CIs, Hodges–Lehmann median paired delta, and paired Cohen's $d_z$.
+- **10 core multi-file defect repos + 3 long-horizon observation-pressure repos** ([`scenarios.ts`](../packages/coding-agent/src/eval/scenarios.ts), [`scenarios-long-horizon.ts`](../packages/coding-agent/src/eval/scenarios-long-horizon.ts)): core `paired-ab` covers `lru-ttl-cache`, `csv-rfc4180`, `semver-ranges`, `dag-scheduler`, `template-xss-engine`, `module-graph-bundler`, `ini-config-merger`, `token-bucket-limiter`, `unified-diff-applier`, and `sql-query-builder`; `long-horizon-cache` runs `log-pipeline-retention`, `ledger-reconciler-audit`, and `config-migration-matrix` (>125 KiB fixtures each) with `toolProfile: 'full'` and `enableObservations: true`.
+- **Negative-control, tamper-proof & Change Hygiene grading** ([`grader.ts`](../packages/coding-agent/src/eval/grader.ts)): Every unmodified seed repo must fail both visible and hidden tests (`pnpm eval --suite negative-control`, **13/13 verified**). Grading copies only editable `src/` files onto a clean base checkout, flags test tampering (`testTampered`), detects stray/temporary workspace files outside editable prefixes (`strayFiles` / `hygieneClean`), and runs visible + read-only hidden suites via direct `execFile(node, ['--test', ...])` with zero shell pipes masking exit codes.
+- **Counterbalanced AB/BA interleaving, fault isolation & cache/cost metrics** ([`runner.ts`](../packages/coding-agent/src/eval/runner.ts)): Even scenarios run A→B and odd scenarios run B→A with unique per-trial `sessionId`s so arms never bleed KV cache. Pairs hit by `provider_error` are withheld into `blockedPairs` rather than polluting solve-rate statistics. Reports track `cacheWriteTokens`, token-weighted cohort PCHR, Step-2+ marginal PCHR, redundant read ratio, and normalized reference USD cost per solved task while keeping unavailable usage strictly `null`.
+- **Small-sample statistics & multi-repeat reliability** ([`statistics.ts`](../packages/coding-agent/src/eval/statistics.ts)): Wilson 95% CIs, exact two-sided McNemar test, exact paired sign-flip permutation tests, paired bootstrap 95% CIs, Hodges–Lehmann median paired delta, paired Cohen's $d_z$, and exact combinatorial `pass@k` / `pass^k` stability estimators (`--repeats >= 2`).
 
 ### Protocol traps & empirically rejected approaches
 
@@ -96,11 +96,14 @@ Cumulative progression vs. the pre-optimization Phase A uncached baseline (same 
 ### Reproduce paired A/B evals locally
 
 ```sh
-# 1. Verify all 10 negative controls fail on unmodified seeded repos (zero network)
+# 1. Verify all 13 negative controls (10 core + 3 long-horizon) fail unmodified (zero network)
 pnpm eval --suite negative-control
 
 # 2. Run live dual-protocol AB/BA paired eval against real .env API endpoints
 pnpm eval --suite paired-ab --protocol both --thinking low --max-steps 18 --timeout-ms 120000
+
+# 3. Run live long-horizon observation-pressure & cache stability eval (>125 KiB fixtures, observations on)
+pnpm eval --suite long-horizon-cache --protocol both --thinking low --max-steps 20 --timeout-ms 180000
 ```
 
 ## Open capabilities and acceptance criteria

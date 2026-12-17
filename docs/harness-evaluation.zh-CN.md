@@ -54,10 +54,10 @@ pnpm test:e2e --project=electron tests/e2e/specs/tools.spec.ts tests/e2e/specs/a
 ### 评测方法论与防作弊门禁
 
 - **真实 API 评测与离线契约单测分离**：[`eval-suite.test.ts`](../packages/coding-agent/src/eval/eval-suite.test.ts) 仅离线验证评分器防篡改、统计学公式与编排逻辑；Harness 实际效果只能通过真实流式 API 实测（`pnpm eval --suite paired-ab`）确立。
-- **10 个多文件预植缺陷种子仓库**（[`scenarios.ts`](../packages/coding-agent/src/eval/scenarios.ts)）：`lru-ttl-cache`、`csv-rfc4180`、`semver-ranges`、`dag-scheduler`、`template-xss-engine`、`module-graph-bundler`、`ini-config-merger`、`token-bucket-limiter`、`unified-diff-applier`、`sql-query-builder`。
-- **强制负对照与防篡改只读隐藏评分器**（[`grader.ts`](../packages/coding-agent/src/eval/grader.ts)）：未改动源码必须先验证可见与隐藏测试全败（`pnpm eval --suite negative-control`，**10/10 已验证**）；评分仅将可编辑 `src/` 拷贝到干净基准仓，检测并标记任何 `test/` 篡改（`testTampered`），直接通过 `execFile(node, ['--test', ...])` 核验退出码（无管道掩码）。
-- **AB/BA 交替编排与缓存隔离**（[`runner.ts`](../packages/coding-agent/src/eval/runner.ts)）：偶数场景先 A 后 B、奇数场景先 B 后 A，每次运行分配唯一 `sessionId` 彻底阻断双臂缓存串扰；缺失用量严格保留为 `null`（`usageStatus: 'complete' | 'partial' | 'missing'`）。
-- **小样本精确统计学检验**（[`statistics.ts`](../packages/coding-agent/src/eval/statistics.ts)）：Wilson 95% 置信区间、双侧 Exact McNemar 精确检验、精确配对符号翻转置换检验、配对 Bootstrap 95% CI、Hodges–Lehmann 配对中位差与配对 Cohen's $d_z$。
+- **10 个核心多文件缺陷仓 + 3 个长程观察压力仓**（[`scenarios.ts`](../packages/coding-agent/src/eval/scenarios.ts)、[`scenarios-long-horizon.ts`](../packages/coding-agent/src/eval/scenarios-long-horizon.ts)）：核心 `paired-ab` 含 `lru-ttl-cache`、`csv-rfc4180`、`semver-ranges`、`dag-scheduler`、`template-xss-engine`、`module-graph-bundler`、`ini-config-merger`、`token-bucket-limiter`、`unified-diff-applier`、`sql-query-builder`；`long-horizon-cache` 以 `toolProfile: 'full'` + `enableObservations: true` 运行 `log-pipeline-retention`、`ledger-reconciler-audit`、`config-migration-matrix`（各含 >125 KiB 夹具）。
+- **强制负对照、防篡改与提交卫生（Change Hygiene）评分器**（[`grader.ts`](../packages/coding-agent/src/eval/grader.ts)）：未改动源码必须先验证可见与隐藏测试全败（`pnpm eval --suite negative-control`，**13/13 已验证**）；评分仅拷贝可编辑 `src/` 到干净基准仓，标记测试篡改（`testTampered`）及越界/临时残留文件（`strayFiles` / `hygieneClean`），直接经 `execFile(node, ['--test', ...])` 核验退出码。
+- **AB/BA 交替编排、故障对隔离与缓存/成本指标**（[`runner.ts`](../packages/coding-agent/src/eval/runner.ts)）：偶数场景先 A 后 B、奇数场景先 B 后 A，单次运行独立 `sessionId` 阻断串扰；遇 `provider_error` 的配对记入 `blockedPairs` 并从通过率统计扣留；同步追踪 `cacheWriteTokens`、按 Token 加权的 Cohort PCHR、Step-2+ 边际 PCHR、冗余读取率与归一化参考单题成本，缺失用量严格保留为 `null`。
+- **小样本精确统计与多轮可靠性**（[`statistics.ts`](../packages/coding-agent/src/eval/statistics.ts)）：Wilson 95% 置信区间、双侧 Exact McNemar 精确检验、精确配对符号翻转置换检验、配对 Bootstrap 95% CI、Hodges–Lehmann 配对中位差、配对 Cohen's $d_z$，以及精确组合估计 `pass@k` / `pass^k`（`--repeats >= 2`）。
 
 ### 协议陷阱与已实证否决方案
 
@@ -96,11 +96,14 @@ pnpm test:e2e --project=electron tests/e2e/specs/tools.spec.ts tests/e2e/specs/a
 ### 本地复现配对 A/B 评测
 
 ```sh
-# 1. 零网络验证 10 个预植缺陷仓库负对照全部失败
+# 1. 零网络验证全部 13 个预植缺陷仓库（10 核心 + 3 长程）负对照全部失败
 pnpm eval --suite negative-control
 
 # 2. 针对 .env 中配置的 Anthropic 与 OpenAI 协议运行真实双协议 AB/BA 配对评测
 pnpm eval --suite paired-ab --protocol both --thinking low --max-steps 18 --timeout-ms 120000
+
+# 3. 运行长程观察压力与缓存稳定性评测（>125 KiB 夹具，开启 observations）
+pnpm eval --suite long-horizon-cache --protocol both --thinking low --max-steps 20 --timeout-ms 180000
 ```
 
 ## 待实现能力与验收标准
