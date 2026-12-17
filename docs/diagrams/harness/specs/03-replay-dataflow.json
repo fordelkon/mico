@@ -188,8 +188,8 @@
       "badge": { "en": "Budget · Handles", "zh": "预算 · 句柄去重" },
       "title": { "en": "provider-input Budgeting", "zh": "请求预算与观测归档" },
       "subtitle": {
-        "en": "TurnObservations SHA-256 handle dedup, 96 KiB recent window & archivedArguments.",
-        "zh": "TurnObservations SHA-256 句柄去重、96 KiB 近期窗口与写参归档。"
+        "en": "TurnObservations 32 KiB ingest, sawtooth ~75% trim & monotonic latchBudget.",
+        "zh": "TurnObservations 32 KiB 摄取、锯齿 ~75% 驱逐与单调 latchBudget 锁存。"
       },
       "code": "prepareTurnInput / TurnObservations",
       "sources": [
@@ -200,12 +200,12 @@
       "symbols": ["prepareTurnInput", "TurnObservations", "estimatePreparedContextTokens"],
       "invariants": {
         "en": [
-          "Deduplicates repeated large observations to short handles within a turn.",
-          "Reclaims write/edit argument bytes first so recent evidence stays intact."
+          "32 KiB ingest cap, forward-only 128 B duplicate handles, and sawtooth ~75% batch eviction protect prompt cache prefixes.",
+          "Monotonic TurnObservations.latchBudget prevents idleTtlExpired or trimmed handles from ever re-expanding and breaking the cache prefix."
         ],
         "zh": [
-          "同一轮内重复大输出自动折叠为短句柄，避免重复占用上下文。",
-          "超限时优先归档历史写参，把宝贵预算留给最新观测证据。"
+          "32 KiB 摄取上限、仅向前 128 B 重复折叠与锯齿 ~75% 批量驱逐稳定保护前缀缓存。",
+          "TurnObservations.latchBudget 单调锁存已收缩预算，防止 idleTtlExpired 恢复后旧观测反向膨胀击穿缓存。"
         ]
       },
       "x": 348,
@@ -270,11 +270,11 @@
       "invariants": {
         "en": [
           "Excludes explicit context-overflow 400/422 responses from feature stripping.",
-          "Tentative per-request disables prevent adaptive-thinking 400s from poisoning cache."
+          "Strips toolChoiceNone ahead of cacheControl/promptCacheKey on 400/422 retries and commits disables only on 2xx."
         ],
         "zh": [
           "显式上下文溢出错误直接透传，不触发无意义的特性降级。",
-          "单次试探状态仅在成功响应后提交，避免误伤提示词缓存。"
+          "400/422 重试时优先剥离 toolChoiceNone 完整保留缓存参数，且仅在 2xx 成功响应后固化降级。"
         ]
       },
       "x": 348,
@@ -290,8 +290,8 @@
       "badge": { "en": "Adapter · Anthropic", "zh": "适配器 · Anthropic" },
       "title": { "en": "Anthropic Compatible", "zh": "Anthropic 协议适配" },
       "subtitle": {
-        "en": "3-point cache_control (system, last tool, last user) + redacted_thinking.",
-        "zh": "三断点 cache_control（系统、末工具、末用户）与 redacted_thinking。"
+        "en": "Up to 4-point cache_control, tool_choice none, x-session-id & redacted_thinking.",
+        "zh": "至多 4 断点 cache_control、tool_choice none、x-session-id 与 redacted_thinking。"
       },
       "code": "anthropic-compatible.ts",
       "sources": [
@@ -305,12 +305,12 @@
       ],
       "invariants": {
         "en": [
-          "Replays thinking signatures and redacted_thinking blocks verbatim.",
-          "Supports x-api-key and Bearer fallback auth + adaptive/budget thinking."
+          "Places up to 4 cache_control points (tools[last], system, last 2 eligible turns), sends x-session-id affinity, and maps toolChoice: 'none' to preserve cached tool prefixes.",
+          "Replays thinking signatures and redacted_thinking verbatim; supports x-api-key/Bearer fallback and bounded thinkingEffort."
         ],
         "zh": [
-          "原样回传 thinking 签名与 redacted_thinking 密文块。",
-          "支持 x-api-key 与 Bearer 双鉴权回退及自适应/预算思考切换。"
+          "支持至多 4 处 cache_control（末工具、系统、最近两轮可缓存边界）、x-session-id 亲和头及 tool_choice: none 保前缀。",
+          "原样回传 thinking 签名与 redacted_thinking；支持双鉴权回退与有界 thinkingEffort。"
         ]
       },
       "x": 646,
@@ -339,12 +339,12 @@
       ],
       "invariants": {
         "en": [
-          "Trims already-owned history behind previous_response_id while resending instructions.",
-          "Maps cacheRetention: 'long' to 24h prompt_cache_retention."
+          "Trims already-owned history behind previous_response_id while resending instructions and x-session-id affinity.",
+          "Maps cacheRetention: 'long' to 24h prompt_cache_retention and negotiates tool_choice: 'none' to protect cached tool prefixes."
         ],
         "zh": [
-          "使用 previous_response_id 时仅发送增量输入并重传 instructions。",
-          "长缓存策略映射为 prompt_cache_retention: '24h'。"
+          "使用 previous_response_id 时仅发送增量输入并重传 instructions 与 x-session-id 亲和头。",
+          "长缓存映射为 24h prompt_cache_retention，并协商 tool_choice: 'none' 保护工具前缀缓存。"
         ]
       },
       "x": 646,
@@ -371,12 +371,12 @@
       "symbols": ["createOpenAICompatibleProvider", "createTaggedThinkingExtractor"],
       "invariants": {
         "en": [
-          "Handles gateway schema quirks (null deltas, omitted tool index, string errors).",
-          "Negotiates stream_options and prompt_cache_key independently."
+          "Handles gateway schema quirks (null deltas, omitted tool index, string errors) and forwards x-session-id affinity.",
+          "Negotiates toolChoiceNone, stream_options, and prompt_cache_key independently without poisoning prompt cache."
         ],
         "zh": [
-          "兼容各类网关异构流（空 delta、缺省工具索引、字符串错误）。",
-          "独立协商 stream_options 与 prompt_cache_key 可选参数。"
+          "兼容各类网关异构流（空 delta、缺省工具索引、字符串错误）并透传 x-session-id 亲和头。",
+          "独立协商 toolChoiceNone、stream_options 与 prompt_cache_key，绝不误杀前缀缓存。"
         ]
       },
       "x": 646,

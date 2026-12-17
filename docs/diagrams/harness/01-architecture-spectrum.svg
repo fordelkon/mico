@@ -322,7 +322,7 @@
       <rect x="626" y="868" width="101" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="634" y="880.2" class="node-badge" fill="var(--tone-violet-badge-fg)">L3 · Extensions</text>
       <text x="626" y="904.5" class="node-title">Typed ExtensionRunner</text>
-      <text x="626" y="923.5" class="node-subtitle">8 hooks, fail-closed ToolInterceptors,</text>
+      <text x="626" y="923.5" class="node-subtitle">9 hooks, fail-closed ToolInterceptors,</text>
       <text x="626" y="938.0" class="node-subtitle">custom tools &amp; prompt slices.</text>
       <rect x="626" y="947.5" width="238" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="632" y="959.7" class="node-code">defineExtension /</text>
@@ -508,6 +508,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1260" x2="1204" y2="1260" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1281" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 components · 67 verified source files</text>
+    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 components · 71 verified source files</text>
   </g>
 </svg>

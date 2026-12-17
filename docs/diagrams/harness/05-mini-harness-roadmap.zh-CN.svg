@@ -241,8 +241,8 @@
       <rect x="466" y="182" width="99" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="474" y="194.2" class="node-badge" fill="var(--tone-amber-badge-fg)">近期 · 沙箱解耦</text>
       <text x="466" y="218.5" class="node-title">虚拟化与沙箱 WorkspaceOperations</text>
-      <text x="466" y="237.5" class="node-subtitle">将 resolveWorkspacePath 从宿主机 realpath 解耦，支持内</text>
-      <text x="466" y="252.0" class="node-subtitle">存 VFS、macOS Seatbelt 与容器沙箱。</text>
+      <text x="466" y="237.5" class="node-subtitle">可选 macOS Seatbelt 已落地；下一步解耦</text>
+      <text x="466" y="252.0" class="node-subtitle">resolveWorkspacePath 以支持 VFS 与容器沙箱。</text>
       <rect x="466" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="472" y="273.7" class="node-code">Seam: path-policy.ts + operations.ts</text>
     </g>
@@ -308,8 +308,8 @@
       <rect x="866" y="602" width="111" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="874" y="614.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">已落地 · A/B 评测</text>
       <text x="866" y="638.5" class="node-title">配对 A/B Harness 评测套件</text>
-      <text x="866" y="657.5" class="node-subtitle">真实双协议 AB/BA 种子仓库框架、防篡改隐藏评分器、精</text>
-      <text x="866" y="672.0" class="node-subtitle">确检验与 Frontier v4 实测提升。</text>
+      <text x="866" y="657.5" class="node-subtitle">15 个种子仓库（核心、长程缓存、5 轮压缩悬崖）、</text>
+      <text x="866" y="672.0" class="node-subtitle">luckyPass 归因与精确统计检验。</text>
       <rect x="866" y="681.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="872" y="693.7" class="node-code">@mico/coding-agent/eval + pnpm eval</text>
     </g>
@@ -357,6 +357,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1020" x2="1204" y2="1020" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1041" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 个组件 · 38 处已校验源码路径</text>
+    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 个组件 · 42 处已校验源码路径</text>
   </g>
 </svg>

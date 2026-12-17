@@ -160,11 +160,11 @@
       ],
       "invariants": {
         "en": [
-          "Tracks identical failing tool requests by toolRequestKey to break infinite loops.",
+          "RepeatedToolFailures uses a sliding window to catch cross-tool oscillation; cached tool withdrawal keeps request.tools + toolChoice: 'none'.",
           "Only retries safe transient provider errors before side effects commit."
         ],
         "zh": [
-          "通过 toolRequestKey 追踪重复失败调用，及时熔断死循环。",
+          "RepeatedToolFailures 以滑动窗口捕获跨工具交替振荡；开启缓存时撤回工具保留工具声明并附加 toolChoice: 'none'。",
           "仅在无副作用阶段对瞬态协议错误执行退避重试。"
         ]
       },
@@ -292,11 +292,13 @@
       "code": "resolveWorkspacePath / authorizeTool / PendingApprovalStore",
       "sources": [
         "packages/coding-agent/src/tools/path-policy.ts",
+        "packages/coding-agent/src/tools/bash-tool.ts",
         "packages/coding-agent/src/tools/permissions.ts",
         "src/renderer/src/hooks/chat/pending-approvals.ts"
       ],
       "symbols": [
         "resolveWorkspacePath",
+        "classifyBashCommandIntent",
         "authorizeTool",
         "rememberDenials",
         "PendingApprovalStore",
@@ -305,11 +307,11 @@
       ],
       "invariants": {
         "en": [
-          "Follows dangling symlinks & resolves '..' one segment at a time against realpath; renderer tracks live approvals in PendingApprovalStore (no transcript re-scan).",
+          "Guards NFKC-normalized protected paths (.husky/.github/.npmrc) & flags Bash env-hijack / pipe-to-shell intent; PendingApprovalStore drives live approval UI.",
           "target.revalidate() aborts if canonical file identity changed during approval wait."
         ],
         "zh": [
-          "逐段解析悬空符号链接与 .. 片段阻断越界；渲染进程经 PendingApprovalStore 队列实时驱动审批卡片，无需重扫消息记录。",
+          "经 NFKC 归一化守护 .husky/.github/.npmrc 等间接执行路径并由 classifyBashCommandIntent 拦截高危 Bash/环境变量劫持；审批队列实时驱动 UI。",
           "用户审批等待后复验规范路径，目标被替换时立即中止。"
         ]
       },
@@ -335,14 +337,19 @@
         "packages/coding-agent/src/tools/operations.ts",
         "packages/coding-agent/src/tools/bash-tool.ts"
       ],
-      "symbols": ["withFileMutationQueue", "createLocalBashOperations", "terminateProcessTree"],
+      "symbols": [
+        "withFileMutationQueue",
+        "createLocalBashOperations",
+        "buildSeatbeltProfile",
+        "terminateProcessTree"
+      ],
       "invariants": {
         "en": [
-          "Distinct files edit concurrently; same canonical path serializes cleanly.",
+          "Distinct files edit concurrently; same canonical path serializes cleanly; optional macOS Seatbelt (sandbox: 'seatbelt') confines writes to workspace + /tmp.",
           "Unix kills -pid process group (SIGTERM then SIGKILL); Windows invokes taskkill /t."
         ],
         "zh": [
-          "不同文件并发修改，相同规范路径严格排队写盘。",
+          "不同文件并发修改，相同规范路径严格排队写盘；可选 macOS Seatbelt（sandbox: 'seatbelt'）将写操作隔离于工作区与 /tmp。",
           "Unix 杀进程组 -pid（先 SIGTERM 后 SIGKILL），Windows 调用 taskkill /t。"
         ]
       },
@@ -462,24 +469,31 @@
       "badge": { "en": "11 · Next Step", "zh": "11 · 步间准备" },
       "title": { "en": "prepareNextStep & Mid-Compact", "zh": "步间上下文变换与压缩" },
       "subtitle": {
-        "en": "Runs onAfterStep, beforeModelStep hooks, transformContext & auto-compaction.",
-        "zh": "触发 onAfterStep、beforeModelStep、transformContext 与步间自动压缩。"
+        "en": "Runs onAfterModelStep, beforeModelStep (thinking), transformContext & compact.",
+        "zh": "触发 onAfterModelStep、beforeModelStep（思考档位）、transformContext 与压缩。"
       },
-      "code": "prepareNextStep / onAfterStep / runBeforeModelStep",
+      "code": "prepareNextStep / runAfterModelStep / runBeforeModelStep",
       "sources": [
         "packages/agent-core/src/model-loop.ts",
         "packages/coding-agent/src/harness/minimal-harness.ts",
-        "packages/coding-agent/src/harness/workspace-harness.ts"
+        "packages/coding-agent/src/harness/workspace-harness.ts",
+        "packages/coding-agent/src/harness/middleware.ts"
       ],
-      "symbols": ["prepareNextStep", "onAfterStep", "runBeforeModelStep", "runTransformContext"],
+      "symbols": [
+        "prepareNextStep",
+        "runAfterModelStep",
+        "runBeforeModelStep",
+        "runTransformContext",
+        "createReasoningSandwichExtension"
+      ],
       "invariants": {
         "en": [
-          "Can replace working history mid-turn after safe cut-point compaction.",
-          "onAfterStep may return action: 'stop' to terminate the loop cleanly."
+          "onBeforeModelStep supports per-step thinkingEffort (ReasoningSandwich) with zero cache-prefix mutation; mid-turn safe cut-point compaction can replace working history.",
+          "onAfterModelStep drives VerificationGate (with file:line checks) and diff-first SpecCritic; onAfterStep may return action: 'stop'."
         ],
         "zh": [
-          "可在安全切点压缩后即时替换步间工作历史，延长长任务续航。",
-          "onAfterStep 返回 stop 可随时体面结束循环。"
+          "onBeforeModelStep 支持按步切换 thinkingEffort（ReasoningSandwich）且零前缀突变；步间安全切点压缩可即时替换工作历史。",
+          "onAfterModelStep 驱动含 file:line 校验的 VerificationGate 与窗口 Diff 级 SpecCritic；onAfterStep 可返回 stop 体面收尾。"
         ]
       },
       "x": 468,

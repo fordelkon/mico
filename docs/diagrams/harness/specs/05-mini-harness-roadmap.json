@@ -110,12 +110,12 @@
       ],
       "invariants": {
         "en": [
-          "L2/L3 compose L1 AgentController directly via AgentHistoryPort (zero duplicated queue/steering/abort loop).",
-          "Enforced zero Node builtins in @mico/agent-core and acyclic ai-providers !-> index via architecture/process-imports."
+          "Negotiates toolChoiceNone ahead of cacheControl/promptCacheKey; L1 sliding-window failure guard keeps tools + toolChoice: 'none' on cached withdrawal.",
+          "L2/L3 compose L1 AgentController via AgentHistoryPort; architecture/process-imports enforces zero Node builtins in agent-core and acyclic ai-providers."
         ],
         "zh": [
-          "L2/L3 通过 AgentHistoryPort 直接组合 L1 AgentController，彻底消除重复队列/转向/取消循环。",
-          "architecture/process-imports 强制保障 @mico/agent-core 零 Node 内置依赖及 ai-providers !-> index 无环约束。"
+          "L0 优先协商 toolChoiceNone 保前缀缓存；L1 滑动窗口捕获跨工具振荡并在缓存态以 toolChoice: 'none' 保留工具声明。",
+          "L2/L3 经 AgentHistoryPort 组合 L1 AgentController；lint 强制 agent-core 零 Node 内置依赖及 ai-providers 无环约束。"
         ]
       },
       "x": 52,
@@ -141,6 +141,8 @@
       "sources": [
         "packages/coding-agent/src/harness/minimal-harness.ts",
         "packages/coding-agent/src/tools/workspace-tools.ts",
+        "packages/coding-agent/src/tools/path-policy.ts",
+        "packages/coding-agent/src/tools/bash-tool.ts",
         "packages/coding-agent/src/tools/operations.ts",
         "packages/coding-agent/src/prompt/system-prompt.ts"
       ],
@@ -149,18 +151,20 @@
         "createWorkspaceTools",
         "ToolProfile",
         "ToolInterceptors",
+        "classifyBashCommandIntent",
+        "buildSeatbeltProfile",
         "WorkspaceOperations",
         "buildSystemPrompt",
         "buildAttributedContextMessages"
       ],
       "invariants": {
         "en": [
-          "Minimal prompt keeps baseline under 600 tokens while buildAttributedContextMessages isolates untrusted AGENTS.md/skills in role: 'user'.",
-          "Unified ToolInterceptors + cooperative hookTimeoutMs and injectable WorkspaceOperations anchor safe extension & VFS seams."
+          "Minimal prompt (<600t) isolates untrusted AGENTS.md/skills in role: 'user'; unified ToolInterceptors enforce cooperative hookTimeoutMs.",
+          "Hardened with NFKC-normalized protected paths (.husky/.github/.npmrc), classifyBashCommandIntent, and opt-in macOS Seatbelt write containment."
         ],
         "zh": [
-          "minimal 提示词将基础开销控制在 600 Token 内，同时 buildAttributedContextMessages 将不可信指导/技能隔离于 user 角色。",
-          "统一 ToolInterceptors、协作式 hookTimeoutMs 与可注入 WorkspaceOperations 夯实扩展与沙箱接缝。"
+          "minimal 提示词（<600t）将不可信指导/技能隔离于 user 角色；统一 ToolInterceptors 强制执行协作式 hookTimeoutMs。",
+          "纵深加固 NFKC 保护路径（.husky/.github/.npmrc 等）、classifyBashCommandIntent 与可选 macOS Seatbelt 写隔离。"
         ]
       },
       "x": 52,
@@ -182,6 +186,7 @@
       "code": "createWorkspaceHarness / generateCompactionSummary",
       "sources": [
         "packages/coding-agent/src/harness/workspace-harness.ts",
+        "packages/coding-agent/src/harness/middleware.ts",
         "packages/coding-agent/src/session/session-tree.ts",
         "packages/coding-agent/src/extensions/runner.ts",
         "packages/coding-agent/src/context/compaction-summarizer.ts",
@@ -193,16 +198,18 @@
         "ExtensionRunner",
         "toToolInterceptors",
         "generateCompactionSummary",
+        "extractPinnedConstraints",
+        "createReasoningSandwichExtension",
         "findSafeCutPoint"
       ],
       "invariants": {
         "en": [
-          "Shares generateCompactionSummary with L4 and adapts extensions directly via toToolInterceptors(); zero internal package cycles enforced by lint.",
-          "Preserves tool-call/tool-result pairing and cumulative file operations across compactions."
+          "Hot-cache compaction (toolChoice: 'none' + bounded thinking) carries file ops & user-only <pinned-constraints> across 5+ rounds.",
+          "Adds checkpointWorkspace/rewindWorkspace rollback alignment plus diff-first SpecCritic, ReasoningSandwich, and file:line VerificationGate middleware."
         ],
         "zh": [
-          "与 L4 共用 generateCompactionSummary 并经 toToolInterceptors() 直连工具层；lint 强制内部包零循环依赖。",
-          "严格保护工具调用/结果配对完整性与跨轮文件清单传承。"
+          "热缓存压缩（toolChoice: 'none' + 有界思考）跨 5 轮以上无损传承文件清单与纯用户 <pinned-constraints>。",
+          "新增 checkpointWorkspace/rewindWorkspace 磁盘对齐回滚，以及 Diff 级 SpecCritic、ReasoningSandwich 与 file:line 校验中间件。"
         ]
       },
       "x": 52,
@@ -224,10 +231,12 @@
       "code": "CodingAgent / Conversations / RendererSenderGate",
       "sources": [
         "packages/coding-agent/src/conversation/coding-agent.ts",
+        "packages/coding-agent/src/tools/task-progress-tool.ts",
         "src/main/ai/conversation/conversations.ts",
         "src/main/ai/conversation/runtime.ts",
         "src/main/ai/conversation/diagnostics.ts",
         "src/main/ai/models/models.ts",
+        "src/main/ai/mcp/servers.ts",
         "src/main/ipc/renderer-sender-gate.ts",
         "src/renderer/src/hooks/chat/pending-approvals.ts"
       ],
@@ -235,6 +244,8 @@
         "CodingAgent",
         "Conversations",
         "Models",
+        "McpServers",
+        "findStaleTaskDependencies",
         "SessionRuntimeService",
         "RendererSenderGate",
         "PendingApprovalStore",
@@ -242,12 +253,12 @@
       ],
       "invariants": {
         "en": [
-          "CodingAgent wires extension compaction hooks over shared generateCompactionSummary; deep Models runs 1-JOIN SQLite + SHA-256 LRU + close().",
-          "Zero-Zod manifest IPC, RendererSenderGate crash/navigation teardown, indexed SessionToolJournal and PendingApprovalStore harden desktop runtime."
+          "McpServers pools revision-pinned stateful sessions (5m idle TTL, per-server mutex, per-call TOCTOU check); RecordTaskProgress adds PlanFence SHA-256 dependencies.",
+          "Deep Models (1-JOIN + SHA-256 LRU), zero-Zod IPC, RendererSenderGate teardown, indexed Journal and PendingApprovalStore harden desktop runtime."
         ],
         "zh": [
-          "CodingAgent 在共享 generateCompactionSummary 上贯通扩展压缩钩子；深层 Models 实现单次 JOIN、SHA-256 LRU 与 close()。",
-          "零 Zod 清单 IPC、RendererSenderGate 崩溃/导航清理、索引化日志与 PendingApprovalStore 全面加固桌面运行时。"
+          "McpServers 实现版本绑定有状态热连接池（5 分钟回收、单服互斥、每次调用 TOCTOU 复验）；RecordTaskProgress 增加 PlanFence SHA-256 过期预警。",
+          "深层 Models（单次 JOIN + LRU）、零 Zod IPC、RendererSenderGate 清理、索引化日志与审批队列全面加固桌面运行时。"
         ]
       },
       "x": 52,
@@ -298,8 +309,8 @@
         "zh": "虚拟化与沙箱 WorkspaceOperations"
       },
       "subtitle": {
-        "en": "Decouple resolveWorkspacePath host realpath to support in-memory VFS, Seatbelt & containers.",
-        "zh": "将 resolveWorkspacePath 从宿主机 realpath 解耦，支持内存 VFS、macOS Seatbelt 与容器沙箱。"
+        "en": "Opt-in macOS Seatbelt landed; next decouple resolveWorkspacePath realpath for VFS/containers.",
+        "zh": "可选 macOS Seatbelt 已落地；下一步解耦 resolveWorkspacePath 以支持 VFS 与容器沙箱。"
       },
       "code": "Seam: path-policy.ts + operations.ts",
       "sources": [
@@ -307,15 +318,20 @@
         "packages/coding-agent/src/tools/operations.ts",
         "packages/coding-agent/src/tools/file-mutation-queue.ts"
       ],
-      "symbols": ["resolveWorkspacePath", "WorkspaceOperations", "withFileMutationQueue"],
+      "symbols": [
+        "resolveWorkspacePath",
+        "WorkspaceOperations",
+        "buildSeatbeltProfile",
+        "withFileMutationQueue"
+      ],
       "invariants": {
         "en": [
-          "Target: inject canonical path resolution into PathPolicy alongside WorkspaceOperations.",
-          "Preserves TOCTOU revalidation semantics identically inside virtual and OS sandboxes."
+          "Landed: opt-in macOS Seatbelt write containment (sandbox: 'seatbelt') in operations.ts; next inject canonical path resolution into PathPolicy.",
+          "Preserves TOCTOU revalidation semantics identically inside in-memory VFS and container sandboxes."
         ],
         "zh": [
-          "演进目标：将路径规范化纳入可注入策略，使工具层彻底摆脱宿主文件系统绑定。",
-          "在内存 VFS 与系统沙箱中同等保持审批后 TOCTOU 复验不变量。"
+          "已落地：operations.ts 可选 macOS Seatbelt 写隔离（sandbox: 'seatbelt'）；下一步将路径规范化纳入可注入策略，解耦宿主机 realpath。",
+          "在内存 VFS 与容器沙箱中同等保持审批后 TOCTOU 复验不变量。"
         ]
       },
       "x": 452,
@@ -500,30 +516,33 @@
       "badge": { "en": "LANDED · Grading", "zh": "已落地 · A/B 评测" },
       "title": { "en": "Paired A/B Harness Eval Suite", "zh": "配对 A/B Harness 评测套件" },
       "subtitle": {
-        "en": "Live AB/BA seeded-repo runner, tamper-proof hidden graders, exact stats & Frontier v4 lift.",
-        "zh": "真实双协议 AB/BA 种子仓库框架、防篡改隐藏评分器、精确检验与 Frontier v4 实测提升。"
+        "en": "15 seeded repos (core, long-horizon, 5-turn compaction-cliff), luckyPass & exact stats.",
+        "zh": "15 个种子仓库（核心、长程缓存、5 轮压缩悬崖）、luckyPass 归因与精确统计检验。"
       },
       "code": "@mico/coding-agent/eval + pnpm eval",
       "sources": [
         "packages/coding-agent/src/eval/runner.ts",
         "packages/coding-agent/src/eval/grader.ts",
         "packages/coding-agent/src/eval/statistics.ts",
+        "packages/coding-agent/src/eval/scenarios-long-horizon.ts",
+        "packages/coding-agent/src/eval/scenarios-compaction-cliff.ts",
         "packages/coding-agent/src/harness/middleware.ts"
       ],
       "symbols": [
         "runPairedEvalSuite",
         "gradeScenarioWorkspace",
         "exactMcNemarTest",
-        "createFrontierHarnessExtensions"
+        "createFrontierHarnessExtensions",
+        "createReasoningSandwichExtension"
       ],
       "invariants": {
         "en": [
-          "Landed: negative-control + tamper-proof hidden graders across 10 multi-file seeded repos.",
-          "Live 40-trial v4 vs Phase A: 0 edit errors, -26.9% steps (9.85->7.20), -27.8% CAPO, 80% Anthropic."
+          "Landed: 15 seeded repos (15/15 negative-control), tamper-proof hidden graders, Change Hygiene, luckyPass & 5-turn compaction-cliff (8/8 dual-protocol pass).",
+          "Live 36-trial long-horizon-cache: OpenAI Step-2+ PCHR 71.2%->88.3% (+17.1 pp, p=0.0039), Uncached -38.4%; Anthropic 8/9->9/9 (pass^3 100%), Ref USD/Solved -30.6%."
         ],
         "zh": [
-          "已落地：10 个多文件种子仓库配强制负对照与防篡改只读隐藏测试门禁。",
-          "真实双协议 40 次 v4 对比基线：0 编辑错误、步数 -26.9%、CAPO -27.8%、Anthropic 80%。"
+          "已落地：15 个种子仓库（15/15 负对照）、防篡改隐藏评分器、Change Hygiene、luckyPass 与 5 轮压缩悬崖（双协议 8/8 全通）。",
+          "36 次 long-horizon-cache 实测：OpenAI Step-2+ 命中率 71.2%→88.3%（+17.1 pp，p=0.0039）、未缓存输入 -38.4%；Anthropic 8/9→9/9（pass^3 100%）、单题成本 -30.6%。"
         ]
       },
       "x": 852,

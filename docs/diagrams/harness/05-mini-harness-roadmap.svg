@@ -241,8 +241,8 @@
       <rect x="466" y="182" width="109" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="474" y="194.2" class="node-badge" fill="var(--tone-amber-badge-fg)">NEXT · Isolation</text>
       <text x="466" y="218.5" class="node-title">Virtual / Sandboxed WorkspaceOps</text>
-      <text x="466" y="237.5" class="node-subtitle">Decouple resolveWorkspacePath host realpath to support</text>
-      <text x="466" y="252.0" class="node-subtitle">in-memory VFS, Seatbelt &amp; containers.</text>
+      <text x="466" y="237.5" class="node-subtitle">Opt-in macOS Seatbelt landed; next decouple</text>
+      <text x="466" y="252.0" class="node-subtitle">resolveWorkspacePath realpath for VFS/containers.</text>
       <rect x="466" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="472" y="273.7" class="node-code">Seam: path-policy.ts + operations.ts</text>
     </g>
@@ -308,8 +308,8 @@
       <rect x="866" y="602" width="113" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="874" y="614.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · Grading</text>
       <text x="866" y="638.5" class="node-title">Paired A/B Harness Eval Suite</text>
-      <text x="866" y="657.5" class="node-subtitle">Live AB/BA seeded-repo runner, tamper-proof hidden</text>
-      <text x="866" y="672.0" class="node-subtitle">graders, exact stats &amp; Frontier v4 lift.</text>
+      <text x="866" y="657.5" class="node-subtitle">15 seeded repos (core, long-horizon, 5-turn</text>
+      <text x="866" y="672.0" class="node-subtitle">compaction-cliff), luckyPass &amp; exact stats.</text>
       <rect x="866" y="681.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="872" y="693.7" class="node-code">@mico/coding-agent/eval + pnpm eval</text>
     </g>
@@ -357,6 +357,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1020" x2="1204" y2="1020" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1041" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 components · 38 verified source files</text>
+    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 components · 42 verified source files</text>
   </g>
 </svg>

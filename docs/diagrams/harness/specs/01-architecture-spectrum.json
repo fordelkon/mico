@@ -196,17 +196,18 @@
       "symbols": [
         "transformMessages",
         "createRequestNegotiator",
+        "OptionalRequestFeature",
         "ProviderError",
         "clampPromptCacheKey"
       ],
       "invariants": {
         "en": [
           "Privacy-safe ProviderError classifies errors without retaining raw upstream body.",
-          "Tentative feature disables commit only after a 2xx retry succeeds."
+          "Tentative 400/422 negotiation strips toolChoiceNone before cacheControl/promptCacheKey and commits disables only on 2xx."
         ],
         "zh": [
           "隐私安全 ProviderError 仅保留错误类别，绝不留存上游原始错误体。",
-          "协商降级仅在 2xx 重试成功后提交，防止误伤提示词缓存。"
+          "400/422 试探协商优先剥离 toolChoiceNone 并保留缓存断点，仅在 2xx 成功后固化降级。"
         ]
       },
       "x": 332,
@@ -280,11 +281,11 @@
       ],
       "invariants": {
         "en": [
-          "Zero Node.js builtins in runtime code; pure async generator + AbortSignal.",
+          "Zero Node.js builtins; RepeatedToolFailures uses a sliding window to catch cross-tool oscillation, and cached withdrawal keeps tools + toolChoice: 'none'.",
           "Truncated tool calls under finishReason === 'length' are never executed."
         ],
         "zh": [
-          "运行时零 Node 内置模块依赖，纯异步流与 AbortSignal 驱动。",
+          "运行时零 Node 内置依赖；RepeatedToolFailures 滑动窗口捕获跨工具交替振荡，缓存态撤回工具时保留声明并设 toolChoice: 'none'。",
           "当 finishReason === 'length' 时绝不执行被截断的工具调用。"
         ]
       },
@@ -424,6 +425,8 @@
         "packages/coding-agent/src/tools/workspace-tools.ts",
         "packages/coding-agent/src/tools/registry.ts",
         "packages/coding-agent/src/tools/path-policy.ts",
+        "packages/coding-agent/src/tools/bash-tool.ts",
+        "packages/coding-agent/src/tools/operations.ts",
         "packages/coding-agent/src/tools/file-mutation-queue.ts"
       ],
       "symbols": [
@@ -433,16 +436,18 @@
         "ToolInterceptors",
         "defineAgentTool",
         "resolveWorkspacePath",
+        "classifyBashCommandIntent",
+        "buildSeatbeltProfile",
         "withFileMutationQueue"
       ],
       "invariants": {
         "en": [
           "Consecutive concurrency-safe calls run in parallel; unsafe calls serialize. Unified ToolInterceptors enforce cooperative hookTimeoutMs.",
-          "resolveWorkspacePath revalidates canonical target identity after approval."
+          "NFKC-normalized protected paths (.husky/.github/.npmrc), classifyBashCommandIntent, opt-in macOS Seatbelt, and post-approval target.revalidate() enforce defense-in-depth."
         ],
         "zh": [
           "连续并发安全调用并行执行，写操作自动切分为串行批次；统一 ToolInterceptors 强制执行协作式 hookTimeoutMs。",
-          "审批等待结束后再次校验规范路径，阻断符号链接 TOCTOU 竞争。"
+          "NFKC 归一化保护路径（.husky/.github/.npmrc 等）、classifyBashCommandIntent、可选 macOS Seatbelt 与审批后路径复验构成纵深防御。"
         ]
       },
       "x": 332,
@@ -502,6 +507,7 @@
       "code": "createWorkspaceHarness / generateCompactionSummary",
       "sources": [
         "packages/coding-agent/src/harness/workspace-harness.ts",
+        "packages/coding-agent/src/harness/middleware.ts",
         "packages/coding-agent/src/context/compaction-summarizer.ts",
         "packages/coding-agent/src/workspace/project-guidance.ts",
         "packages/coding-agent/src/skills/snapshot.ts"
@@ -510,17 +516,19 @@
         "createWorkspaceHarness",
         "WorkspaceHarness",
         "generateCompactionSummary",
+        "createFrontierHarnessExtensions",
+        "createReasoningSandwichExtension",
         "loadProjectInstructions",
         "createSkillSnapshot"
       ],
       "invariants": {
         "en": [
-          "Shares generateCompactionSummary with L4 SessionCompactor and carries read/modified file inventories across multi-round compactions.",
-          "Composes L1 AgentController via AgentHistoryPort and retries context-overflow failures up to 4 bounded compaction attempts."
+          "Shares generateCompactionSummary (bounded thinkingEffort, hot-cache toolChoice: 'none') with L4 and carries file inventories plus user-only <pinned-constraints>.",
+          "Provides checkpointWorkspace/rewindWorkspace rollback alignment and composable middleware (diff-first SpecCritic, ReasoningSandwich, file:line VerificationGate)."
         ],
         "zh": [
-          "与 L4 SessionCompactor 共用 generateCompactionSummary，多轮压缩间自动继承已读与已修改文件清单。",
-          "通过 AgentHistoryPort 组合 L1 AgentController，上下文溢出时最多执行 4 次有界压缩并重试恢复。"
+          "与 L4 共用 generateCompactionSummary（有界 thinkingEffort、热缓存 toolChoice: 'none'），多轮压缩间继承文件清单与纯用户 <pinned-constraints>。",
+          "提供 checkpointWorkspace/rewindWorkspace 磁盘对齐回滚及可组合中间件（Diff 级 SpecCritic、ReasoningSandwich、file:line 引用校验）。"
         ]
       },
       "x": 52,
@@ -569,8 +577,8 @@
       "badge": { "en": "L3 · Extensions", "zh": "L3 · 扩展运行时" },
       "title": { "en": "Typed ExtensionRunner", "zh": "类型化扩展运行时" },
       "subtitle": {
-        "en": "8 hooks, fail-closed ToolInterceptors, custom tools & prompt slices.",
-        "zh": "8 个生命周期钩子、失败关闭 ToolInterceptors、自定义工具与提示词。"
+        "en": "9 hooks, fail-closed ToolInterceptors, custom tools & prompt slices.",
+        "zh": "9 个生命周期钩子、失败关闭 ToolInterceptors、自定义工具与提示词。"
       },
       "code": "defineExtension / toToolInterceptors",
       "sources": [
@@ -588,11 +596,11 @@
       "invariants": {
         "en": [
           "Adapts directly to ToolRegistry via ToolInterceptors (no bridge layer); any onToolCall error or timeout reports onError and blocks execution.",
-          "Prompt sections sort deterministically by priority then registration order."
+          "Supports 9 lifecycle hooks including per-step thinkingEffort override in onBeforeModelStep and post-step verification/critic checks in onAfterModelStep."
         ],
         "zh": [
           "通过 toToolInterceptors() 直接对接 ToolRegistry（无中间桥接层）；onToolCall 抛错或超时均上报 onError 并阻断执行。",
-          "扩展提示词片段按 priority 与注册顺序确定性排序。"
+          "提供 9 个生命周期钩子，含 onBeforeModelStep 按步覆写 thinkingEffort 与 onAfterModelStep 步后验证/审查拦截。"
         ]
       },
       "x": 612,
@@ -618,23 +626,25 @@
         "packages/coding-agent/src/conversation/compaction.ts",
         "packages/coding-agent/src/context/compaction-summarizer.ts",
         "packages/coding-agent/src/tools/workspace-tools.ts",
-        "packages/coding-agent/src/tools/delegate-research-tool.ts"
+        "packages/coding-agent/src/tools/delegate-research-tool.ts",
+        "packages/coding-agent/src/tools/task-progress-tool.ts"
       ],
       "symbols": [
         "CodingAgent",
         "TurnExecutor",
         "SessionCompactor",
         "generateCompactionSummary",
+        "findStaleTaskDependencies",
         "createWorkspaceTools"
       ],
       "invariants": {
         "en": [
-          "Wires ExtensionRunner onBeforeCompact/onAfterCompact into SessionCompactor on top of shared generateCompactionSummary; blocks turns during compaction.",
-          "DelegateResearch bounds worker steps, tool calls, tokens and byte volume."
+          "Wires ExtensionRunner onBeforeCompact/onAfterCompact into SessionCompactor; RecordTaskProgress pins SHA-256 file dependencies for PlanFence staleness alerts.",
+          "DelegateResearch uses isolated sessionId short-cache and keeps tools + toolChoice: 'none' on synthesis while bounding steps, calls, tokens and bytes."
         ],
         "zh": [
-          "将 ExtensionRunner 的 onBeforeCompact/onAfterCompact 接入复用 generateCompactionSummary 的 SessionCompactor，压缩期间拒绝新回合。",
-          "DelegateResearch 严格限定步数、只读调用次数、Token 与输出字节。"
+          "将 ExtensionRunner 压缩钩子接入共享 SessionCompactor；RecordTaskProgress 记录依赖文件 SHA-256 指纹并在外部改动时触发 PlanFence 过期预警。",
+          "DelegateResearch 启用独立 sessionId 短缓存并在综合步保持 tools + toolChoice: 'none'，同时严控步数、调用量、Token 与字节上限。"
         ]
       },
       "x": 52,
@@ -663,6 +673,7 @@
         "src/main/ai/conversation/diagnostics.ts",
         "src/main/ai/models/models.ts",
         "src/main/ai/mcp/index.ts",
+        "src/main/ai/mcp/servers.ts",
         "src/main/ipc/renderer-sender-gate.ts"
       ],
       "symbols": [
@@ -677,11 +688,11 @@
       ],
       "invariants": {
         "en": [
-          "Conversations exposes composed agent + sessions; Models runs 1-JOIN SQLite lookups, SHA-256 LRU caching and close().",
+          "Conversations exposes composed agent + sessions; Models runs 1-JOIN SQLite + SHA-256 LRU; McpServers pools revision-pinned sessions (5m idle TTL, per-server mutex, per-call TOCTOU check).",
           "Indexed SessionToolJournal enforces unknown-outcome recovery gates; RendererSenderGate tears down turns & compactions on crash/navigation."
         ],
         "zh": [
-          "Conversations 组合暴露 agent 与 sessions；Models 封装单次 JOIN 查询、SHA-256 LRU 缓存与显式 close() 生命周期。",
+          "Conversations 组合 agent 与 sessions；Models 封装单次 JOIN 与 LRU；McpServers 维护版本绑定热连接池（5 分钟回收、单服互斥、每次调用前 TOCTOU 复验）。",
           "索引化 SessionToolJournal 保障未知结果恢复门禁；RendererSenderGate 在崩溃或导航时自动中止回合与压缩。"
         ]
       },

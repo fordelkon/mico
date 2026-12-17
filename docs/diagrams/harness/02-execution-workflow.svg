@@ -306,10 +306,10 @@
       <rect x="482" y="910" width="88" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="490" y="922.2" class="node-badge" fill="var(--tone-violet-badge-fg)">11 · Next Step</text>
       <text x="482" y="946.5" class="node-title">prepareNextStep &amp; Mid-Compact</text>
-      <text x="482" y="965.5" class="node-subtitle">Runs onAfterStep, beforeModelStep hooks,</text>
-      <text x="482" y="980.0" class="node-subtitle">transformContext &amp; auto-compaction.</text>
+      <text x="482" y="965.5" class="node-subtitle">Runs onAfterModelStep, beforeModelStep (thinking),</text>
+      <text x="482" y="980.0" class="node-subtitle">transformContext &amp; compact.</text>
       <rect x="482" y="989.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="488" y="1001.7" class="node-code">prepareNextStep / onAfterStep /</text>
+      <text x="488" y="1001.7" class="node-code">prepareNextStep / runAfterModelStep /</text>
       <text x="488" y="1014.7" class="node-code">runBeforeModelStep</text>
     </g>
     <g id="n-followup">
@@ -382,6 +382,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1106" x2="1204" y2="1106" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1127" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="1127" text-anchor="end" class="footer-text">12 components · 25 verified source files</text>
+    <text x="1204" y="1127" text-anchor="end" class="footer-text">12 components · 26 verified source files</text>
   </g>
 </svg>

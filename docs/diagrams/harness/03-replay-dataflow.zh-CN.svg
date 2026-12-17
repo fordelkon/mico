@@ -224,8 +224,8 @@
       <rect x="362" y="182" width="99" height="18" rx="5" fill="var(--tone-teal-badge-bg)"/>
       <text x="370" y="194.2" class="node-badge" fill="var(--tone-teal-badge-fg)">预算 · 句柄去重</text>
       <text x="362" y="218.5" class="node-title">请求预算与观测归档</text>
-      <text x="362" y="237.5" class="node-subtitle">TurnObservations SHA-256 句柄去重、</text>
-      <text x="362" y="252.0" class="node-subtitle">96 KiB 近期窗口与写参归档。</text>
+      <text x="362" y="237.5" class="node-subtitle">TurnObservations 32 KiB 摄取、锯齿</text>
+      <text x="362" y="252.0" class="node-subtitle">~75% 驱逐与单调 latchBudget 锁存。</text>
       <rect x="362" y="261.5" width="216" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="368" y="273.7" class="node-code">prepareTurnInput /</text>
       <text x="368" y="286.7" class="node-code">TurnObservations</text>
@@ -259,10 +259,11 @@
       <rect x="660" y="182" width="114" height="18" rx="5" fill="var(--tone-indigo-badge-bg)"/>
       <text x="668" y="194.2" class="node-badge" fill="var(--tone-indigo-badge-fg)">适配器 · Anthropic</text>
       <text x="660" y="218.5" class="node-title">Anthropic 协议适配</text>
-      <text x="660" y="237.5" class="node-subtitle">三断点 cache_control（系统、末工具、末</text>
-      <text x="660" y="252.0" class="node-subtitle">用户）与 redacted_thinking。</text>
-      <rect x="660" y="261.5" width="222" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="666" y="273.7" class="node-code">anthropic-compatible.ts</text>
+      <text x="660" y="237.5" class="node-subtitle">至多 4 断点 cache_control、tool_choice</text>
+      <text x="660" y="252.0" class="node-subtitle">none、x-session-id 与 redacted_thinking</text>
+      <text x="660" y="266.5" class="node-subtitle">。</text>
+      <rect x="660" y="276.0" width="222" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="666" y="288.2" class="node-code">anthropic-compatible.ts</text>
     </g>
     <g id="n-openai-responses">
       <rect x="646" y="344" width="248" height="152" rx="10" fill="var(--bg-card)" stroke="var(--tone-indigo-border)" stroke-width="1.5" filter="url(#card-shadow)"/>

@@ -227,9 +227,9 @@
       <rect x="362" y="182" width="107" height="18" rx="5" fill="var(--tone-teal-badge-bg)"/>
       <text x="370" y="194.2" class="node-badge" fill="var(--tone-teal-badge-fg)">Budget · Handles</text>
       <text x="362" y="218.5" class="node-title">provider-input Budgeting</text>
-      <text x="362" y="237.5" class="node-subtitle">TurnObservations SHA-256 handle</text>
-      <text x="362" y="252.0" class="node-subtitle">dedup, 96 KiB recent window &amp;</text>
-      <text x="362" y="266.5" class="node-subtitle">archivedArguments.</text>
+      <text x="362" y="237.5" class="node-subtitle">TurnObservations 32 KiB ingest,</text>
+      <text x="362" y="252.0" class="node-subtitle">sawtooth ~75% trim &amp; monotonic</text>
+      <text x="362" y="266.5" class="node-subtitle">latchBudget.</text>
       <rect x="362" y="276.0" width="216" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="368" y="288.2" class="node-code">prepareTurnInput /</text>
       <text x="368" y="301.2" class="node-code">TurnObservations</text>
@@ -264,8 +264,8 @@
       <rect x="660" y="182" width="119" height="18" rx="5" fill="var(--tone-indigo-badge-bg)"/>
       <text x="668" y="194.2" class="node-badge" fill="var(--tone-indigo-badge-fg)">Adapter · Anthropic</text>
       <text x="660" y="218.5" class="node-title">Anthropic Compatible</text>
-      <text x="660" y="237.5" class="node-subtitle">3-point cache_control (system, last tool,</text>
-      <text x="660" y="252.0" class="node-subtitle">last user) + redacted_thinking.</text>
+      <text x="660" y="237.5" class="node-subtitle">Up to 4-point cache_control, tool_choice</text>
+      <text x="660" y="252.0" class="node-subtitle">none, x-session-id &amp; redacted_thinking.</text>
       <rect x="660" y="261.5" width="222" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="666" y="273.7" class="node-code">anthropic-compatible.ts</text>
     </g>

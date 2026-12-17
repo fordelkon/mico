@@ -304,8 +304,8 @@
       <rect x="666" y="678" width="82" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="674" y="690.2" class="node-badge" fill="var(--tone-violet-badge-fg)">3 · 跨轮切分</text>
       <text x="666" y="714.5" class="node-title">共享摘要器与轮内切分</text>
-      <text x="666" y="733.5" class="node-subtitle">共享 generateCompactionSummary 驱动 L3</text>
-      <text x="666" y="748.0" class="node-subtitle">与 L4，支持轮内切分与有界重试。</text>
+      <text x="666" y="733.5" class="node-subtitle">热缓存前缀复用（toolChoice none + 有界思</text>
+      <text x="666" y="748.0" class="node-subtitle">考）与 32k 冷 JSONL 回退。</text>
       <rect x="666" y="757.5" width="232" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="672" y="769.7" class="node-code">generateCompactionSummary /</text>
       <text x="672" y="782.7" class="node-code">turnPrefix</text>
@@ -325,25 +325,24 @@
     <g id="n-extract-ops">
       <rect x="52" y="852" width="354" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="53" y="860" width="3.5" height="128" rx="1.75" fill="var(--tone-amber-stroke)"/>
-      <rect x="66" y="862" width="99" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
-      <text x="74" y="874.2" class="node-badge" fill="var(--tone-amber-badge-fg)">文件追踪 · 提取</text>
-      <text x="66" y="898.5" class="node-title">工具调用文件操作提取</text>
-      <text x="66" y="917.5" class="node-subtitle">扫描 Read/Write/Edit 调用，自动去重排序并将已修改路径从</text>
-      <text x="66" y="932.0" class="node-subtitle">只读集提升。</text>
+      <rect x="66" y="862" width="122" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
+      <text x="74" y="874.2" class="node-badge" fill="var(--tone-amber-badge-fg)">提取 · 文件与硬约束</text>
+      <text x="66" y="898.5" class="node-title">文件操作与用户硬约束提取</text>
+      <text x="66" y="917.5" class="node-subtitle">扫描 Read/Write/Edit 调用，并仅从真实用户消息提取抗注入</text>
+      <text x="66" y="932.0" class="node-subtitle">硬约束。</text>
       <rect x="66" y="941.5" width="328" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="953.7" class="node-code">extractFileOperations(messages, prior)</text>
+      <text x="72" y="953.7" class="node-code">extractFileOperations / extractPinnedConstraints</text>
     </g>
     <g id="n-format-ops">
       <rect x="444" y="852" width="354" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="445" y="860" width="3.5" height="128" rx="1.75" fill="var(--tone-amber-stroke)"/>
-      <rect x="458" y="862" width="99" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
-      <text x="466" y="874.2" class="node-badge" fill="var(--tone-amber-badge-fg)">文件追踪 · 注入</text>
-      <text x="458" y="898.5" class="node-title">格式化与剥离文件清单块</text>
-      <text x="458" y="917.5" class="node-subtitle">在摘要末尾注入 &lt;read-files&gt; 与 &lt;modified-files&gt;，重压缩前剥</text>
-      <text x="458" y="932.0" class="node-subtitle">离防重复堆叠。</text>
-      <rect x="458" y="941.5" width="328" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="464" y="953.7" class="node-code">formatFileOperationsSection /</text>
-      <text x="464" y="966.7" class="node-code">stripFileOperationsSection</text>
+      <rect x="458" y="862" width="110" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
+      <text x="466" y="874.2" class="node-badge" fill="var(--tone-amber-badge-fg)">注入 · 确定性区块</text>
+      <text x="458" y="898.5" class="node-title">格式化与剥离确定性标签块</text>
+      <text x="458" y="917.5" class="node-subtitle">追加 &lt;read/modified-files&gt; 与 &lt;pinned-constraints&gt;，重压缩</text>
+      <text x="458" y="932.0" class="node-subtitle">前先剥离旧块。</text>
+      <rect x="458" y="941.5" width="328" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="464" y="953.7" class="node-code">format/strip FileOperations &amp; PinnedConstraints</text>
     </g>
     <g id="n-carry-forward">
       <rect x="836" y="852" width="352" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -351,11 +350,10 @@
       <rect x="850" y="862" width="105" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="858" y="874.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">首轮 -&gt; 多轮传承</text>
       <text x="850" y="898.5" class="node-title">跨多轮压缩无缝传承</text>
-      <text x="850" y="917.5" class="node-subtitle">结合条目字段与 parseFileOperationsSection 解析，确保多轮</text>
-      <text x="850" y="932.0" class="node-subtitle">压缩后文件记忆不丢。</text>
-      <rect x="850" y="941.5" width="326" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="856" y="953.7" class="node-code">getPriorCompactionFileOps /</text>
-      <text x="856" y="966.7" class="node-code">parseFileOperationsSection</text>
+      <text x="850" y="917.5" class="node-subtitle">跨 5 轮以上压缩无损传承文件读写记忆与用户硬约束，抵御治</text>
+      <text x="850" y="932.0" class="node-subtitle">理漂移。</text>
+      <rect x="850" y="941.5" width="326" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="856" y="953.7" class="node-code">parseFileOperations / parsePinnedConstraints</text>
     </g>
   </g>
   <g id="diagram-edges">
@@ -384,8 +382,8 @@
       <text x="355" y="835.5" text-anchor="middle" class="edge-label" fill="var(--tone-amber-badge-fg)">待压缩消息切片</text>
     </g>
     <g id="e14-carry-commit-label">
-      <rect x="1011" y="822" width="111" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
-      <text x="1066" y="835.5" text-anchor="middle" class="edge-label" fill="var(--tone-emerald-badge-fg)">注入文件读写清单</text>
+      <rect x="993" y="822" width="146" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
+      <text x="1066" y="835.5" text-anchor="middle" class="edge-label" fill="var(--tone-emerald-badge-fg)">注入文件清单与钉住约束</text>
     </g>
   </g>
   <g id="diagram-group-headers">
@@ -402,7 +400,7 @@
     <g id="grp-cut-point-header">
       <rect x="48" y="630" width="66" height="20" rx="6" fill="var(--tone-violet-badge-bg)"/>
       <text x="57" y="643.5" class="group-badge" fill="var(--tone-violet-badge-fg)">切点压缩</text>
-      <text x="123" y="644" class="group-label">安全切点压缩流水线 — 永不拆散工具配对与多轮文件操作清单传承</text>
+      <text x="123" y="644" class="group-label">安全切点压缩流水线 — 永不拆散工具配对、文件清单与硬约束传承</text>
     </g>
   </g>
   <g id="diagram-footer">

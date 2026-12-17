@@ -308,8 +308,8 @@
       <rect x="666" y="678" width="88" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="674" y="690.2" class="node-badge" fill="var(--tone-violet-badge-fg)">3 · Split Turn</text>
       <text x="666" y="714.5" class="node-title">Shared Summarizer &amp; Split-Turn</text>
-      <text x="666" y="733.5" class="node-subtitle">Shared generateCompactionSummary powers</text>
-      <text x="666" y="748.0" class="node-subtitle">L3 &amp; L4 with bounded batch retries.</text>
+      <text x="666" y="733.5" class="node-subtitle">Hot-cache prefix reuse (toolChoice none +</text>
+      <text x="666" y="748.0" class="node-subtitle">bounded thinking) &amp; 32k cold fallback.</text>
       <rect x="666" y="757.5" width="232" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="672" y="769.7" class="node-code">generateCompactionSummary /</text>
       <text x="672" y="782.7" class="node-code">turnPrefix</text>
@@ -329,25 +329,24 @@
     <g id="n-extract-ops">
       <rect x="52" y="852" width="354" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="53" y="860" width="3.5" height="128" rx="1.75" fill="var(--tone-amber-stroke)"/>
-      <rect x="66" y="862" width="111" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
-      <text x="74" y="874.2" class="node-badge" fill="var(--tone-amber-badge-fg)">File Ops · Extract</text>
-      <text x="66" y="898.5" class="node-title">extractFileOperations</text>
-      <text x="66" y="917.5" class="node-subtitle">Scans Read/Write/Edit tool calls; promotes written/edited</text>
-      <text x="66" y="932.0" class="node-subtitle">files out of read-only set.</text>
+      <rect x="66" y="862" width="132" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
+      <text x="74" y="874.2" class="node-badge" fill="var(--tone-amber-badge-fg)">Extract · Ops &amp; Rules</text>
+      <text x="66" y="898.5" class="node-title">extractFileOps &amp; Constraints</text>
+      <text x="66" y="917.5" class="node-subtitle">Scans Read/Write/Edit calls &amp; genuine user-only hard</text>
+      <text x="66" y="932.0" class="node-subtitle">constraints (injection-safe).</text>
       <rect x="66" y="941.5" width="328" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="953.7" class="node-code">extractFileOperations(messages, prior)</text>
+      <text x="72" y="953.7" class="node-code">extractFileOperations / extractPinnedConstraints</text>
     </g>
     <g id="n-format-ops">
       <rect x="444" y="852" width="354" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="445" y="860" width="3.5" height="128" rx="1.75" fill="var(--tone-amber-stroke)"/>
-      <rect x="458" y="862" width="93" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
-      <text x="466" y="874.2" class="node-badge" fill="var(--tone-amber-badge-fg)">File Ops · Tag</text>
-      <text x="458" y="898.5" class="node-title">format &amp; stripFileOperationsSection</text>
-      <text x="458" y="917.5" class="node-subtitle">Appends deterministic &lt;read-files&gt; &amp; &lt;modified-files&gt; blocks</text>
-      <text x="458" y="932.0" class="node-subtitle">without summary bloat.</text>
-      <rect x="458" y="941.5" width="328" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="464" y="953.7" class="node-code">formatFileOperationsSection /</text>
-      <text x="464" y="966.7" class="node-code">stripFileOperationsSection</text>
+      <rect x="458" y="862" width="117" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
+      <text x="466" y="874.2" class="node-badge" fill="var(--tone-amber-badge-fg)">Tag · Deterministic</text>
+      <text x="458" y="898.5" class="node-title">Format &amp; Strip XML Sections</text>
+      <text x="458" y="917.5" class="node-subtitle">Appends &lt;read/modified-files&gt; &amp; &lt;pinned-constraints&gt;;</text>
+      <text x="458" y="932.0" class="node-subtitle">strips prior blocks first.</text>
+      <rect x="458" y="941.5" width="328" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="464" y="953.7" class="node-code">format/strip FileOperations &amp; PinnedConstraints</text>
     </g>
     <g id="n-carry-forward">
       <rect x="836" y="852" width="352" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -355,11 +354,10 @@
       <rect x="850" y="862" width="116" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="858" y="874.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">1st -&gt; 2nd+ Rounds</text>
       <text x="850" y="898.5" class="node-title">Multi-Round Carry-Forward</text>
-      <text x="850" y="917.5" class="node-subtitle">getPriorCompactionFileOps + parseFileOperationsSection</text>
-      <text x="850" y="932.0" class="node-subtitle">preserves file memory indefinitely.</text>
-      <rect x="850" y="941.5" width="326" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="856" y="953.7" class="node-code">getPriorCompactionFileOps /</text>
-      <text x="856" y="966.7" class="node-code">parseFileOperationsSection</text>
+      <text x="850" y="917.5" class="node-subtitle">Preserves file inventories &amp; pinned constraints across 5+</text>
+      <text x="850" y="932.0" class="node-subtitle">rounds without decay.</text>
+      <rect x="850" y="941.5" width="326" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="856" y="953.7" class="node-code">parseFileOperations / parsePinnedConstraints</text>
     </g>
   </g>
   <g id="diagram-edges">
@@ -388,8 +386,8 @@
       <text x="355" y="835.5" text-anchor="middle" class="edge-label" fill="var(--tone-amber-badge-fg)">Summarized Slice</text>
     </g>
     <g id="e14-carry-commit-label">
-      <rect x="975" y="822" width="183" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
-      <text x="1066" y="835.5" text-anchor="middle" class="edge-label" fill="var(--tone-emerald-badge-fg)">&lt;read-files&gt; + &lt;modified-files&gt;</text>
+      <rect x="975" y="822" width="182" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
+      <text x="1066" y="835.5" text-anchor="middle" class="edge-label" fill="var(--tone-emerald-badge-fg)">&lt;files&gt; + &lt;pinned-constraints&gt;</text>
     </g>
   </g>
   <g id="diagram-group-headers">
@@ -406,7 +404,7 @@
     <g id="grp-cut-point-header">
       <rect x="48" y="630" width="72" height="20" rx="6" fill="var(--tone-violet-badge-bg)"/>
       <text x="57" y="643.5" class="group-badge" fill="var(--tone-violet-badge-fg)">COMPACT</text>
-      <text x="129" y="644" class="group-label">Cut-Point Compaction Pipeline — Zero Split Tool Pairs &amp; Multi-Round File Operations Carry-Forward</text>
+      <text x="129" y="644" class="group-label">Cut-Point Compaction Pipeline — Zero Split Tool Pairs, File Ops &amp; Pinned Constraints</text>
     </g>
   </g>
   <g id="diagram-footer">

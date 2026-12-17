@@ -306,10 +306,10 @@
       <rect x="482" y="910" width="84" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="490" y="922.2" class="node-badge" fill="var(--tone-violet-badge-fg)">11 · 步间准备</text>
       <text x="482" y="946.5" class="node-title">步间上下文变换与压缩</text>
-      <text x="482" y="965.5" class="node-subtitle">触发 onAfterStep、beforeModelStep、transformContext 与</text>
-      <text x="482" y="980.0" class="node-subtitle">步间自动压缩。</text>
+      <text x="482" y="965.5" class="node-subtitle">触发 onAfterModelStep、beforeModelStep（思考档位）、</text>
+      <text x="482" y="980.0" class="node-subtitle">transformContext 与压缩。</text>
       <rect x="482" y="989.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="488" y="1001.7" class="node-code">prepareNextStep / onAfterStep /</text>
+      <text x="488" y="1001.7" class="node-code">prepareNextStep / runAfterModelStep /</text>
       <text x="488" y="1014.7" class="node-code">runBeforeModelStep</text>
     </g>
     <g id="n-followup">
@@ -382,6 +382,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1106" x2="1204" y2="1106" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1127" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="1127" text-anchor="end" class="footer-text">12 个组件 · 25 处已校验源码路径</text>
+    <text x="1204" y="1127" text-anchor="end" class="footer-text">12 个组件 · 26 处已校验源码路径</text>
   </g>
 </svg>

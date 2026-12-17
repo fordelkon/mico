@@ -74,8 +74,8 @@
     {
       "id": "grp-cut-point",
       "label": {
-        "en": "Cut-Point Compaction Pipeline — Zero Split Tool Pairs & Multi-Round File Operations Carry-Forward",
-        "zh": "安全切点压缩流水线 — 永不拆散工具配对与多轮文件操作清单传承"
+        "en": "Cut-Point Compaction Pipeline — Zero Split Tool Pairs, File Ops & Pinned Constraints",
+        "zh": "安全切点压缩流水线 — 永不拆散工具配对、文件清单与硬约束传承"
       },
       "badge": { "en": "COMPACT", "zh": "切点压缩" },
       "tone": "violet",
@@ -402,8 +402,8 @@
       "badge": { "en": "3 · Split Turn", "zh": "3 · 跨轮切分" },
       "title": { "en": "Shared Summarizer & Split-Turn", "zh": "共享摘要器与轮内切分" },
       "subtitle": {
-        "en": "Shared generateCompactionSummary powers L3 & L4 with bounded batch retries.",
-        "zh": "共享 generateCompactionSummary 驱动 L3 与 L4，支持轮内切分与有界重试。"
+        "en": "Hot-cache prefix reuse (toolChoice none + bounded thinking) & 32k cold fallback.",
+        "zh": "热缓存前缀复用（toolChoice none + 有界思考）与 32k 冷 JSONL 回退。"
       },
       "code": "generateCompactionSummary / turnPrefix",
       "sources": [
@@ -420,11 +420,11 @@
       ],
       "invariants": {
         "en": [
-          "Shared compaction-summarizer.ts runs bounded 32k-token batches (4 overflow-halving retries, 64-request cap) for both L3 WorkspaceHarness and L4 SessionCompactor.",
+          "buildHotCacheRequest reuses the live cached prefix with toolChoice: 'none' and bounded thinkingEffort, falling back to 32k-token cold JSONL batches (4 halving retries, 64-call cap).",
           "Preserves the active turn's initiating user goal in turnPrefix when splitting mid-turn."
         ],
         "zh": [
-          "共享 compaction-summarizer.ts 以 32k token 分批、最多 4 次溢出减半重试与 64 次请求上限同时驱动 L3 WorkspaceHarness 与 L4 SessionCompactor。",
+          "buildHotCacheRequest 复用在线热缓存前缀并注入 toolChoice: 'none' 与有界 thinkingEffort；超限时回退至 32k 冷 JSONL 分批（4 次减半重试、64 次上限）。",
           "在多步工具轮中间切分时，通过 turnPrefix 保留本轮原始用户目标。"
         ]
       },
@@ -461,12 +461,12 @@
       ],
       "invariants": {
         "en": [
-          "Both L3 WorkspaceHarness and L4 CodingAgent/SessionCompactor invoke cancellable onBeforeCompact (with customInstructions) and onAfterCompact.",
-          "Links L3 compaction to firstKeptEntryId and L4 checkpoints to sourceDigest + throughSequence."
+          "Both L3 WorkspaceHarness and L4 CodingAgent/SessionCompactor invoke onBeforeCompact/onAfterCompact and persist pinnedConstraints alongside file inventories.",
+          "L3 pairs firstKeptEntryId / branch rollbacks with checkpointWorkspace/rewindWorkspace; L4 anchors checkpoints to sourceDigest + throughSequence."
         ],
         "zh": [
-          "L3 WorkspaceHarness 与 L4 CodingAgent/SessionCompactor 均触发可取消的 onBeforeCompact（支持 customInstructions）与 onAfterCompact。",
-          "L3 压缩精确锚定 firstKeptEntryId，L4 检查点严格校验 sourceDigest 与 throughSequence。"
+          "L3 与 L4 均贯通可取消 onBeforeCompact/onAfterCompact，并在压缩条目中同步持久化 pinnedConstraints 与文件读写清单。",
+          "L3 以 checkpointWorkspace/rewindWorkspace 对齐分支与磁盘状态；L4 检查点严格校验 sourceDigest 与 throughSequence。"
         ]
       },
       "x": 944,
@@ -479,23 +479,23 @@
       "group": "grp-cut-point",
       "role": "harness",
       "tone": "amber",
-      "badge": { "en": "File Ops · Extract", "zh": "文件追踪 · 提取" },
-      "title": { "en": "extractFileOperations", "zh": "工具调用文件操作提取" },
+      "badge": { "en": "Extract · Ops & Rules", "zh": "提取 · 文件与硬约束" },
+      "title": { "en": "extractFileOps & Constraints", "zh": "文件操作与用户硬约束提取" },
       "subtitle": {
-        "en": "Scans Read/Write/Edit tool calls; promotes written/edited files out of read-only set.",
-        "zh": "扫描 Read/Write/Edit 调用，自动去重排序并将已修改路径从只读集提升。"
+        "en": "Scans Read/Write/Edit calls & genuine user-only hard constraints (injection-safe).",
+        "zh": "扫描 Read/Write/Edit 调用，并仅从真实用户消息提取抗注入硬约束。"
       },
-      "code": "extractFileOperations(messages, prior)",
+      "code": "extractFileOperations / extractPinnedConstraints",
       "sources": ["packages/coding-agent/src/context/cut-point.ts"],
-      "symbols": ["extractFileOperations", "SerializedFileOperations"],
+      "symbols": ["extractFileOperations", "extractPinnedConstraints", "SerializedFileOperations"],
       "invariants": {
         "en": [
-          "Modified files never duplicate in readFiles; both arrays stay deterministically sorted.",
-          "Merges prior compaction inventories directly via the optional prior parameter."
+          "Modified files never duplicate in readFiles; both arrays stay deterministically sorted and merge prior compaction inventories.",
+          "extractPinnedConstraints scans only genuine role === 'user' turns (skipping tool outputs & attributed AGENTS/snapshot blocks) to defeat compaction-eviction injection."
         ],
         "zh": [
-          "已修改文件不会重复出现在 readFiles 中，两个列表均按字典序稳定排列。",
-          "通过 prior 参数直接并入前序压缩留存的文件集合。"
+          "已修改文件不会重复出现在 readFiles 中，两个列表均按字典序稳定排列并直接合并前序清单。",
+          "extractPinnedConstraints 仅扫描真实 role === 'user' 消息（跳过工具结果与归因上下文块），免疫压缩驱逐型提示词注入。"
         ]
       },
       "x": 52,
@@ -508,23 +508,28 @@
       "group": "grp-cut-point",
       "role": "harness",
       "tone": "amber",
-      "badge": { "en": "File Ops · Tag", "zh": "文件追踪 · 注入" },
-      "title": { "en": "format & stripFileOperationsSection", "zh": "格式化与剥离文件清单块" },
+      "badge": { "en": "Tag · Deterministic", "zh": "注入 · 确定性区块" },
+      "title": { "en": "Format & Strip XML Sections", "zh": "格式化与剥离确定性标签块" },
       "subtitle": {
-        "en": "Appends deterministic <read-files> & <modified-files> blocks without summary bloat.",
-        "zh": "在摘要末尾注入 <read-files> 与 <modified-files>，重压缩前剥离防重复堆叠。"
+        "en": "Appends <read/modified-files> & <pinned-constraints>; strips prior blocks first.",
+        "zh": "追加 <read/modified-files> 与 <pinned-constraints>，重压缩前先剥离旧块。"
       },
-      "code": "formatFileOperationsSection / stripFileOperationsSection",
+      "code": "format/strip FileOperations & PinnedConstraints",
       "sources": ["packages/coding-agent/src/context/cut-point.ts"],
-      "symbols": ["formatFileOperationsSection", "stripFileOperationsSection"],
+      "symbols": [
+        "formatFileOperationsSection",
+        "stripFileOperationsSection",
+        "formatPinnedConstraintsSection",
+        "stripPinnedConstraintsSection"
+      ],
       "invariants": {
         "en": [
           "Strips old XML blocks before re-summarizing so sections never duplicate across rounds.",
-          "Re-attaches exact machine-extracted paths after LLM summary generation."
+          "Re-attaches exact machine-extracted file paths and <pinned-constraints> verbatim after LLM summary generation."
         ],
         "zh": [
           "再次压缩前剥离旧标签块，防止摘要中出现多层嵌套清单。",
-          "在模型生成自然语言摘要后再追加精确的机器提取路径。"
+          "在模型生成自然语言摘要后原样追加机器提取的文件路径与 <pinned-constraints>。"
         ]
       },
       "x": 444,
@@ -540,25 +545,31 @@
       "badge": { "en": "1st -> 2nd+ Rounds", "zh": "首轮 -> 多轮传承" },
       "title": { "en": "Multi-Round Carry-Forward", "zh": "跨多轮压缩无缝传承" },
       "subtitle": {
-        "en": "getPriorCompactionFileOps + parseFileOperationsSection preserves file memory indefinitely.",
-        "zh": "结合条目字段与 parseFileOperationsSection 解析，确保多轮压缩后文件记忆不丢。"
+        "en": "Preserves file inventories & pinned constraints across 5+ rounds without decay.",
+        "zh": "跨 5 轮以上压缩无损传承文件读写记忆与用户硬约束，抵御治理漂移。"
       },
-      "code": "getPriorCompactionFileOps / parseFileOperationsSection",
+      "code": "parseFileOperations / parsePinnedConstraints",
       "sources": [
         "packages/coding-agent/src/context/compaction-summarizer.ts",
         "packages/coding-agent/src/harness/workspace-harness.ts",
         "packages/coding-agent/src/conversation/compaction.ts",
         "packages/coding-agent/src/context/cut-point.ts"
       ],
-      "symbols": ["parseFileOperationsSection", "extractFileOperations", "CompactionTreeEntry"],
+      "symbols": [
+        "parseFileOperationsSection",
+        "parsePinnedConstraintsSection",
+        "extractFileOperations",
+        "extractPinnedConstraints",
+        "CompactionTreeEntry"
+      ],
       "invariants": {
         "en": [
-          "Reads structured readFiles/modifiedFiles first; falls back to parsing XML tags in summary.",
-          "Guarantees 2nd, 3rd, and Nth compactions retain full workspace touch history."
+          "Reads structured readFiles/modifiedFiles/pinnedConstraints first; falls back to parsing XML sections in legacy summaries.",
+          "Defeats governance decay across 5+ sequential compactions while preserving full workspace touch history."
         ],
         "zh": [
-          "优先读取结构化字段，兼容降级解析摘要内嵌标签，兼容旧记录。",
-          "确保第 2 次及后续任意轮次压缩均完整延续工作区读写轨迹。"
+          "优先读取结构化 readFiles/modifiedFiles/pinnedConstraints 字段，并兼容解析旧摘要内嵌标签。",
+          "确保连续 5 轮及以上压缩均完整延续工作区读写轨迹与不可违背的用户禁令。"
         ]
       },
       "x": 836,
@@ -703,7 +714,7 @@
       "fromOffset": 0.65,
       "style": "dashed",
       "tone": "emerald",
-      "label": { "en": "<read-files> + <modified-files>", "zh": "注入文件读写清单" },
+      "label": { "en": "<files> + <pinned-constraints>", "zh": "注入文件清单与钉住约束" },
       "labelPos": [1066, 832]
     }
   ]
