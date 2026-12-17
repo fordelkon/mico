@@ -1,0 +1,208 @@
+import type { NullableUsageSummary, TelemetryRunSummary } from '@mico/agent-core'
+import type { ChatProvider, ThinkingSelection } from '@mico/ai-providers'
+import type { Extension } from '../extensions/types'
+import type { PromptPreset } from '../prompt/system-prompt'
+import type { ToolProfile } from '../tools/workspace-tools'
+
+/**
+ * Self-contained coding benchmark scenario with pre-seeded defects and a separate
+ * hidden test suite never exposed to the agent workspace.
+ */
+interface EvalScenario {
+  readonly id: string
+  readonly title: string
+  readonly category: 'state' | 'parsing' | 'algorithms' | 'concurrency' | 'security' | 'patching'
+  readonly prompt: string
+  readonly verifyCommand: string
+  /** Files materialized into the agent's isolated workspace (including visible tests). */
+  readonly files: Readonly<Record<string, string>>
+  /** Read-only hidden tests injected only on a clean base checkout during grading. */
+  readonly hiddenTests: Readonly<Record<string, string>>
+  /** Directory prefixes eligible to copy from agent workspace into the clean grading checkout. */
+  readonly editablePrefixes?: readonly string[]
+}
+
+/** Configuration for one arm in a paired A/B harness evaluation. */
+interface EvalArm {
+  readonly id: string
+  readonly label: string
+  readonly toolProfile?: ToolProfile
+  readonly promptPreset?: PromptPreset
+  readonly thinkingEffort?: ThinkingSelection
+  readonly cacheRetention?: 'none' | 'short' | 'long'
+  readonly maxSteps?: number
+  readonly enableObservations?: boolean
+  readonly appendSystemPrompt?: string
+  readonly extensions?: readonly Extension[]
+  readonly createExtensions?: () => readonly Extension[]
+}
+
+interface EvalGradingResult {
+  readonly passed: boolean
+  readonly visiblePassed: boolean
+  readonly hiddenPassed: boolean
+  readonly testTampered: boolean
+  readonly tamperedFiles: readonly string[]
+  readonly modifiedFiles: readonly string[]
+  readonly durationMs: number
+  readonly visibleOutput: string
+  readonly hiddenOutput: string
+}
+
+type EvalFailureCategory =
+  | 'passed'
+  | 'hidden_test_fail'
+  | 'visible_test_fail'
+  | 'premature_unverified'
+  | 'test_tampered'
+  | 'edit_thrash'
+  | 'step_limit'
+  | 'tool_loop'
+  | 'provider_error'
+  | 'timeout'
+  | 'runtime_error'
+
+interface EvalTrialMetrics {
+  readonly durationMs: number
+  readonly ttftMs: number | null
+  readonly steps: number
+  readonly toolCalls: number
+  readonly toolFailures: number
+  readonly editCalls: number
+  readonly editFailures: number
+  readonly bashCalls: number
+  readonly verificationRuns: number
+  readonly verifiedAfterLastEdit: boolean
+  readonly retries: number
+  readonly usage: NullableUsageSummary
+}
+
+interface EvalTrialResult {
+  readonly scenarioId: string
+  readonly armId: string
+  readonly repeatIndex: number
+  readonly executionOrder: 'first' | 'second'
+  readonly sessionId: string
+  readonly passed: boolean
+  readonly failureCategory: EvalFailureCategory
+  errorMessage?: string
+  readonly grading: EvalGradingResult
+  readonly metrics: EvalTrialMetrics
+  readonly telemetry: TelemetryRunSummary
+}
+
+interface ConfidenceInterval {
+  readonly low: number
+  readonly high: number
+}
+
+interface PairedContinuousStats {
+  readonly metric: string
+  readonly unit: string
+  readonly pairCount: number
+  readonly armAMean: number | null
+  readonly armBMean: number | null
+  readonly meanDelta: number | null
+  readonly medianDelta: number | null
+  readonly hodgesLehmannDelta: number | null
+  readonly cohensDz: number | null
+  readonly meanDeltaCi95: ConfidenceInterval | null
+  readonly medianDeltaCi95: ConfidenceInterval | null
+  readonly permutationPValue: number | null
+}
+
+interface PairedSolveRateStats {
+  readonly totalPairs: number
+  readonly armAPasses: number
+  readonly armBPasses: number
+  readonly armARate: number
+  readonly armBRate: number
+  readonly armAWilsonCi95: ConfidenceInterval
+  readonly armBWilsonCi95: ConfidenceInterval
+  readonly deltaRate: number
+  readonly deltaBootstrapCi95: ConfidenceInterval
+  /** Both arms passed. */
+  readonly concordantPass: number
+  /** Both arms failed. */
+  readonly concordantFail: number
+  /** Arm B passed while Arm A failed. */
+  readonly armBWins: number
+  /** Arm A passed while Arm B failed. */
+  readonly armAWins: number
+  readonly exactMcNemarPValue: number
+}
+
+interface ArmAggregateSummary {
+  readonly armId: string
+  readonly label: string
+  readonly trials: number
+  readonly passed: number
+  readonly passRate: number
+  readonly visiblePassRate: number
+  readonly hiddenPassRate: number
+  readonly tamperCount: number
+  readonly verifiedAfterEditRate: number
+  readonly completeUsageTrials: number
+  readonly usageCoverageRate: number
+  readonly meanDurationMs: number
+  readonly medianDurationMs: number
+  readonly meanSteps: number
+  readonly meanToolCalls: number
+  readonly meanEditFailures: number
+  readonly meanTotalTokens: number | null
+  readonly meanUncachedInputTokens: number | null
+  readonly meanCachedInputTokens: number | null
+  readonly meanOutputTokens: number | null
+  readonly meanCacheHitRate: number | null
+  readonly failureBreakdown: Readonly<Record<string, number>>
+}
+
+interface PairedEvalReport {
+  readonly mode: 'offline' | 'live'
+  readonly protocolLabel: string
+  readonly modelId: string
+  readonly startedAt: string
+  readonly finishedAt: string
+  readonly schedule: 'alternating-ab-ba'
+  readonly scenarioIds: readonly string[]
+  readonly repeats: number
+  readonly armA: ArmAggregateSummary
+  readonly armB: ArmAggregateSummary
+  readonly solveRate: PairedSolveRateStats
+  readonly metrics: readonly PairedContinuousStats[]
+  readonly trials: readonly EvalTrialResult[]
+}
+
+interface PairedEvalRunOptions {
+  readonly mode: 'offline' | 'live'
+  readonly protocolLabel: string
+  readonly modelId: string
+  readonly scenarios: readonly EvalScenario[]
+  readonly armA: EvalArm
+  readonly armB: EvalArm
+  readonly createProvider: (context: {
+    scenarioId: string
+    armId: string
+    repeatIndex: number
+  }) => ChatProvider
+  readonly repeats?: number
+  readonly trialTimeoutMs?: number
+  readonly maxSteps?: number
+  readonly verifyNegativeControls?: boolean
+  readonly onTrialComplete?: (trial: EvalTrialResult) => void
+}
+
+export type {
+  ArmAggregateSummary,
+  ConfidenceInterval,
+  EvalArm,
+  EvalFailureCategory,
+  EvalGradingResult,
+  EvalScenario,
+  EvalTrialMetrics,
+  EvalTrialResult,
+  PairedContinuousStats,
+  PairedEvalReport,
+  PairedEvalRunOptions,
+  PairedSolveRateStats
+}

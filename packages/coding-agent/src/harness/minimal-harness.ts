@@ -314,9 +314,9 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
       }
 
       if (!toolsAllowed) prepared.tools = undefined
-      if (options.cacheRetention !== undefined) {
-        prepared.cacheRetention = options.cacheRetention
-      }
+      // Enable prompt caching by default unless caller explicitly opts out via 'none'.
+      prepared.cacheRetention = options.cacheRetention ?? 'short'
+      prepared.collectPerformanceMetrics = true
       if (sessionId) {
         prepared.sessionId = sessionId
       }
@@ -343,8 +343,17 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
       await prepareExtensionStep(step, nextHistory, toolsAllowed)
       return replaced
     },
-    onAfterStep: (_step, context) => {
+    onAfterStep: async (step, context) => {
       config.onStepUsage?.(context.usage)
+      if (extensionRunner.extensionNames.length === 0) return undefined
+      const event: Parameters<ExtensionRunner['runAfterModelStep']>[0] = {
+        sessionId,
+        step,
+        history: context.history,
+        cwd
+      }
+      if (context.usage !== undefined) event.usage = context.usage
+      return extensionRunner.runAfterModelStep(event)
     },
     onAfterRun: async (afterContext) => {
       currentRunSignal = undefined
@@ -366,6 +375,7 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
   if (options.maxSteps !== undefined) controllerOptions.maxSteps = options.maxSteps
   if (options.maxAttempts !== undefined) controllerOptions.maxAttempts = options.maxAttempts
   if (options.retryDelayMs !== undefined) controllerOptions.retryDelayMs = options.retryDelayMs
+  if (options.telemetry !== undefined) controllerOptions.telemetry = options.telemetry
 
   const controller = createAgentController(controllerOptions)
 

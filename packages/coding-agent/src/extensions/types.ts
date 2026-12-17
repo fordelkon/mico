@@ -1,5 +1,5 @@
-import type { ToolErrorKind } from '@mico/agent-core'
-import type { ChatProviderMessage, JsonObject, JsonValue } from '@mico/ai-providers'
+import type { AgentStep, ToolErrorKind } from '@mico/agent-core'
+import type { ChatProviderMessage, JsonObject, JsonValue, ProviderUsage } from '@mico/ai-providers'
 
 import type { PromptSection } from '../prompt/system-prompt'
 import type { RegisteredAgentTool } from '../tools/contract'
@@ -74,6 +74,19 @@ type BeforeModelStepOutcome = {
   messages: ChatProviderMessage[]
 }
 
+type AfterModelStepHookEvent = {
+  sessionId: string
+  step: AgentStep
+  history: readonly ChatProviderMessage[]
+  usage?: ProviderUsage
+  cwd: string | null
+}
+
+type AfterModelStepHookResult = {
+  action: 'continue' | 'stop'
+  continuationPrompt?: string
+}
+
 type TransformContextHookEvent = {
   messages: readonly ChatProviderMessage[]
 }
@@ -112,6 +125,9 @@ type AfterTurnHandler = (event: AfterTurnHookEvent) => Promise<void> | void
 type BeforeModelStepHandler = (
   event: BeforeModelStepHookEvent
 ) => Promise<BeforeModelStepHookResult | void> | BeforeModelStepHookResult | void
+type AfterModelStepHandler = (
+  event: AfterModelStepHookEvent
+) => Promise<AfterModelStepHookResult | void> | AfterModelStepHookResult | void
 type TransformContextHandler = (
   event: TransformContextHookEvent
 ) => Promise<ChatProviderMessage[] | void> | ChatProviderMessage[] | void
@@ -132,6 +148,7 @@ type ExtensionAPI = {
   onBeforeTurn(handler: BeforeTurnHandler): void
   onAfterTurn(handler: AfterTurnHandler): void
   onBeforeModelStep(handler: BeforeModelStepHandler): void
+  onAfterModelStep(handler: AfterModelStepHandler): void
   onTransformContext(handler: TransformContextHandler): void
   onToolCall(handler: ToolCallHandler): void
   onToolResult(handler: ToolResultHandler): void
@@ -156,6 +173,9 @@ function defineExtension(extension: Extension): Extension {
 export {
   type AfterCompactHandler,
   type AfterCompactHookEvent,
+  type AfterModelStepHandler,
+  type AfterModelStepHookEvent,
+  type AfterModelStepHookResult,
   type AfterTurnHandler,
   type AfterTurnHookEvent,
   type BeforeCompactDecision,

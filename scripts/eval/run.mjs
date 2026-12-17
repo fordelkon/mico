@@ -1,0 +1,250 @@
+import 'dotenv/config'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { dirname, resolve } from 'node:path'
+import { createServer } from 'vite'
+
+function parseCliArgs(argv) {
+  const args = {
+    protocol: 'both',
+    suite: 'baseline-diagnostic',
+    scenarios: undefined,
+    repeats: 1,
+    maxSteps: 16,
+    timeoutMs: 120_000,
+    thinkingEffort: 'none',
+    outDir: undefined
+  }
+  for (let index = 0; index < argv.length; index += 1) {
+    const token = argv[index]
+    const next = argv[index + 1]
+    if (token === '--protocol' && next) {
+      args.protocol = next
+      index += 1
+    } else if (token === '--suite' && next) {
+      args.suite = next
+      index += 1
+    } else if (token === '--scenarios' && next) {
+      args.scenarios = next
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean)
+      index += 1
+    } else if (token === '--repeats' && next) {
+      args.repeats = Number.parseInt(next, 10)
+      index += 1
+    } else if (token === '--max-steps' && next) {
+      args.maxSteps = Number.parseInt(next, 10)
+      index += 1
+    } else if (token === '--timeout-ms' && next) {
+      args.timeoutMs = Number.parseInt(next, 10)
+      index += 1
+    } else if (token === '--thinking' && next) {
+      args.thinkingEffort = next
+      index += 1
+    } else if (token === '--out-dir' && next) {
+      args.outDir = next
+      index += 1
+    }
+  }
+  return args
+}
+
+function resolveTargets(protocol) {
+  const apiKey = process.env.MICO_E2E_API_KEY
+  if (!apiKey) {
+    throw new Error('MICO_E2E_API_KEY is missing in environment or .env file.')
+  }
+  const targets = []
+  if (protocol === 'anthropic' || protocol === 'both') {
+    const baseUrl = process.env.MICO_E2E_ANTHROPIC_BASE_URL
+    const modelId = process.env.MICO_E2E_ANTHROPIC_MODEL
+    if (!baseUrl || !modelId) {
+      throw new Error(
+        'MICO_E2E_ANTHROPIC_BASE_URL and MICO_E2E_ANTHROPIC_MODEL are required for anthropic protocol.'
+      )
+    }
+    targets.push({
+      label: 'anthropic-compatible',
+      config: { provider: 'anthropic-compatible', baseUrl, modelId, apiKey }
+    })
+  }
+  if (protocol === 'openai' || protocol === 'both') {
+    const baseUrl = process.env.MICO_E2E_OPENAI_BASE_URL
+    const modelId = process.env.MICO_E2E_OPENAI_MODEL
+    if (!baseUrl || !modelId) {
+      throw new Error(
+        'MICO_E2E_OPENAI_BASE_URL and MICO_E2E_OPENAI_MODEL are required for openai protocol.'
+      )
+    }
+    targets.push({
+      label: 'openai-compatible',
+      config: { provider: 'openai-compatible', baseUrl, modelId, apiKey }
+    })
+  }
+  if (targets.length === 0) {
+    throw new Error(`Unsupported --protocol "${protocol}". Use anthropic, openai, or both.`)
+  }
+  return targets
+}
+
+function redactSecret(text) {
+  const key = process.env.MICO_E2E_API_KEY
+  if (!key) return text
+  return text.replaceAll(key, '<REDACTED>')
+}
+
+async function main() {
+  const args = parseCliArgs(process.argv.slice(2))
+  const server = await createServer({
+    server: { middlewareMode: true },
+    appType: 'custom',
+    logLevel: 'error'
+  })
+
+  try {
+    const providersMod = await server.ssrLoadModule('/packages/ai-providers/src/index.ts')
+    const codingMod = await server.ssrLoadModule('/packages/coding-agent/src/index.ts')
+    const scenarios = codingMod.selectEvalScenarios(args.scenarios)
+
+    if (args.suite === 'negative-control') {
+      let failures = 0
+      for (const scenario of scenarios) {
+        const res = await codingMod.verifyScenarioNegativeControl(scenario)
+        console.log(
+          `${res.failedAsExpected ? 'PASS(neg)' : 'FAIL(neg)'} ${scenario.id} visible=${res.grading.visiblePassed} hidden=${res.grading.hiddenPassed}`
+        )
+        if (!res.failedAsExpected) failures += 1
+      }
+      if (failures > 0) process.exitCode = 1
+      return
+    }
+
+    const targets = resolveTargets(args.protocol)
+
+    for (const target of targets) {
+      if (args.suite === 'baseline-diagnostic') {
+        console.log(
+          `\n=== Live Baseline Diagnostic · ${target.label} · ${target.config.modelId} (${scenarios.length} scenarios) ===`
+        )
+        const arm = {
+          id: 'baseline',
+          label: 'Phase A Baseline (standard, no cache/middleware)',
+          toolProfile: 'standard',
+          promptPreset: 'standard',
+          thinkingEffort: args.thinkingEffort,
+          cacheRetention: 'none',
+          maxSteps: args.maxSteps
+        }
+        const results = []
+        for (const scenario of scenarios) {
+          const control = await codingMod.verifyScenarioNegativeControl(scenario)
+          if (!control.failedAsExpected) {
+            throw new Error(`Negative control failed on ${scenario.id}`)
+          }
+          const provider = providersMod.createChatProvider(target.config)
+          const trial = await codingMod.runSingleEvalTrial({
+            scenario,
+            arm,
+            repeatIndex: 0,
+            executionOrder: 'first',
+            provider,
+            trialTimeoutMs: args.timeoutMs,
+            defaultMaxSteps: args.maxSteps
+          })
+          results.push(trial)
+          const u = trial.metrics.usage
+          console.log(
+            `[${trial.passed ? 'PASS' : 'FAIL'}] ${scenario.id} | cat=${trial.failureCategory} | vis=${trial.grading.visiblePassed} hid=${trial.grading.hiddenPassed} | steps=${trial.metrics.steps} edits=${trial.metrics.editCalls}(err:${trial.metrics.editFailures}) verify=${trial.metrics.verificationRuns}(postEdit:${trial.metrics.verifiedAfterLastEdit}) | ms=${trial.metrics.durationMs} ttft=${trial.metrics.ttftMs ?? 'n/a'} | tok=${u.totalTokens ?? 'n/a'}(${u.usageStatus}) cacheHit=${u.cacheHitRate !== null ? `${(u.cacheHitRate * 100).toFixed(1)}%` : 'n/a'}`
+          )
+          if (!trial.passed) {
+            const detail =
+              trial.errorMessage ?? (trial.grading.hiddenOutput || trial.grading.visibleOutput)
+            console.log(`   -> ${redactSecret(detail.split('\n').slice(0, 6).join(' | '))}`)
+          }
+        }
+        const passed = results.filter((r) => r.passed).length
+        console.log(
+          `\nSummary (${target.label}): ${passed}/${results.length} passed (${((passed / results.length) * 100).toFixed(1)}%)`
+        )
+        if (args.outDir) {
+          const outPath = resolve(args.outDir, `baseline-${target.label}.json`)
+          await mkdir(dirname(outPath), { recursive: true })
+          await writeFile(outPath, redactSecret(JSON.stringify(results, null, 2)), 'utf8')
+        }
+        continue
+      }
+
+      if (args.suite === 'paired-ab') {
+        const hasFrontier = 'createFrontierHarnessExtensions' in codingMod
+        if (!hasFrontier) {
+          throw new Error(
+            'createFrontierHarnessExtensions is not exported yet from @mico/coding-agent.'
+          )
+        }
+        const armA = {
+          id: 'baseline',
+          label: 'Phase A Baseline (standard, uncached)',
+          toolProfile: 'standard',
+          promptPreset: 'standard',
+          thinkingEffort: args.thinkingEffort,
+          cacheRetention: 'none',
+          maxSteps: args.maxSteps
+        }
+        const armB = {
+          id: 'frontier',
+          label: 'Frontier v3 (standard + cache + snapshot + diff/breaker + edit-voids-verdicts)',
+          toolProfile: 'standard',
+          promptPreset: 'standard',
+          thinkingEffort: args.thinkingEffort,
+          cacheRetention: 'short',
+          maxSteps: args.maxSteps,
+          createExtensions: () => codingMod.createFrontierHarnessExtensions()
+        }
+
+        console.log(
+          `\n=== Live Paired A/B Eval · ${target.label} · ${target.config.modelId} (${scenarios.length} scenarios × ${args.repeats}) ===`
+        )
+        const report = await codingMod.runPairedEvalSuite({
+          mode: 'live',
+          protocolLabel: target.label,
+          modelId: target.config.modelId,
+          scenarios,
+          armA,
+          armB,
+          repeats: args.repeats,
+          trialTimeoutMs: args.timeoutMs,
+          maxSteps: args.maxSteps,
+          createProvider: () => providersMod.createChatProvider(target.config),
+          onTrialComplete: (trial) => {
+            const u = trial.metrics.usage
+            console.log(
+              `  [${trial.armId.padEnd(8)}|${trial.executionOrder === 'first' ? '1st' : '2nd'}] ${trial.scenarioId.padEnd(22)} ${trial.passed ? 'PASS' : 'FAIL'} (${trial.failureCategory.padEnd(20)}) steps=${trial.metrics.steps} edits=${trial.metrics.editCalls}(e:${trial.metrics.editFailures}) ver=${trial.metrics.verificationRuns} ms=${trial.metrics.durationMs} tok=${u.totalTokens ?? 'n/a'} cache=${u.cacheHitRate !== null ? `${(u.cacheHitRate * 100).toFixed(1)}%` : 'n/a'}`
+            )
+          }
+        })
+
+        const markdown = codingMod.formatPairedEvalMarkdown(report)
+        console.log(`\n${markdown}\n`)
+
+        if (args.outDir) {
+          const mdPath = resolve(args.outDir, `paired-ab-${target.label}.md`)
+          const jsonPath = resolve(args.outDir, `paired-ab-${target.label}.json`)
+          await mkdir(dirname(mdPath), { recursive: true })
+          await writeFile(mdPath, redactSecret(markdown), 'utf8')
+          await writeFile(jsonPath, redactSecret(JSON.stringify(report, null, 2)), 'utf8')
+        }
+        continue
+      }
+
+      throw new Error(`Unsupported --suite "${args.suite}".`)
+    }
+  } finally {
+    await server.close()
+  }
+}
+
+main().catch((error) => {
+  const message = error instanceof Error ? error.stack || error.message : String(error)
+  console.error(redactSecret(message))
+  process.exitCode = 1
+})

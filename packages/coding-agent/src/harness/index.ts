@@ -1,3 +1,13 @@
+export {
+  createEditFeedbackAndBreakerExtension,
+  createFrontierHarnessExtensions,
+  createLocalContextSnapshotExtension,
+  createVerificationGateExtension,
+  type EditFeedbackAndBreakerOptions,
+  type FrontierHarnessExtensionOptions,
+  type LocalContextSnapshotOptions,
+  type VerificationGateOptions
+} from './middleware'
 export { createMinimalHarness } from './minimal-harness'
 export { createTestHarness } from './test-harness'
 export { createWorkspaceHarness } from './workspace-harness'

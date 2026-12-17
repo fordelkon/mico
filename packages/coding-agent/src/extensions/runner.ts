@@ -5,6 +5,9 @@ import type { AfterToolCallModification, ToolInterceptors } from '../tools/regis
 import type {
   AfterCompactHandler,
   AfterCompactHookEvent,
+  AfterModelStepHandler,
+  AfterModelStepHookEvent,
+  AfterModelStepHookResult,
   AfterTurnHandler,
   AfterTurnHookEvent,
   BeforeCompactDecision,
@@ -48,6 +51,7 @@ type ExtensionState = {
   beforeTurn: RegisteredHandler<BeforeTurnHandler>[]
   afterTurn: RegisteredHandler<AfterTurnHandler>[]
   beforeModelStep: RegisteredHandler<BeforeModelStepHandler>[]
+  afterModelStep: RegisteredHandler<AfterModelStepHandler>[]
   transformContext: RegisteredHandler<TransformContextHandler>[]
   toolCall: RegisteredHandler<ToolCallHandler>[]
   toolResult: RegisteredHandler<ToolResultHandler>[]
@@ -63,6 +67,7 @@ function emptyExtensionState(): ExtensionState {
     beforeTurn: [],
     afterTurn: [],
     beforeModelStep: [],
+    afterModelStep: [],
     transformContext: [],
     toolCall: [],
     toolResult: [],
@@ -225,6 +230,36 @@ class ExtensionRunner {
       }
     }
     return { messages }
+  }
+
+  async runAfterModelStep(
+    event: AfterModelStepHookEvent
+  ): Promise<AfterModelStepHookResult | undefined> {
+    let decision: AfterModelStepHookResult | undefined
+    for (const { extensionName, handler } of this.#state.afterModelStep) {
+      try {
+        const result = await runWithTimeout('afterModelStep', this.hookTimeoutMs, () => {
+          const hookEvent: AfterModelStepHookEvent = {
+            sessionId: event.sessionId,
+            step: event.step,
+            history: [...event.history],
+            cwd: event.cwd
+          }
+          if (event.usage !== undefined) hookEvent.usage = event.usage
+          return handler(hookEvent)
+        })
+        if (!result) continue
+        if (result.action === 'stop') return { action: 'stop' }
+        decision = result
+      } catch (caught) {
+        this.#reportError(
+          extensionName,
+          'afterModelStep',
+          caught instanceof Error ? caught : new Error(String(caught))
+        )
+      }
+    }
+    return decision
   }
 
   /**
@@ -492,6 +527,7 @@ async function createExtensionRunner(
     const stagedBeforeTurn: BeforeTurnHandler[] = []
     const stagedAfterTurn: AfterTurnHandler[] = []
     const stagedBeforeModelStep: BeforeModelStepHandler[] = []
+    const stagedAfterModelStep: AfterModelStepHandler[] = []
     const stagedTransformContext: TransformContextHandler[] = []
     const stagedToolCall: ToolCallHandler[] = []
     const stagedToolResult: ToolResultHandler[] = []
@@ -518,6 +554,10 @@ async function createExtensionRunner(
       onBeforeModelStep(handler) {
         assertActive()
         stagedBeforeModelStep.push(handler)
+      },
+      onAfterModelStep(handler) {
+        assertActive()
+        stagedAfterModelStep.push(handler)
       },
       onTransformContext(handler) {
         assertActive()
@@ -557,6 +597,9 @@ async function createExtensionRunner(
     for (const handler of stagedAfterTurn) state.afterTurn.push({ extensionName, handler })
     for (const handler of stagedBeforeModelStep) {
       state.beforeModelStep.push({ extensionName, handler })
+    }
+    for (const handler of stagedAfterModelStep) {
+      state.afterModelStep.push({ extensionName, handler })
     }
     for (const handler of stagedTransformContext) {
       state.transformContext.push({ extensionName, handler })

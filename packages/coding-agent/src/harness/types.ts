@@ -3,6 +3,7 @@ import type {
   AgentStep,
   AggregatedUsage,
   QueueMode,
+  TelemetryContext,
   ToolExecutionTrace
 } from '@mico/agent-core'
 import type {
@@ -92,6 +93,7 @@ interface MinimalHarnessOptions {
   followUpMode?: QueueMode
   maxAttempts?: number
   retryDelayMs?: number
+  telemetry?: TelemetryContext
 }
 
 interface MinimalHarness {

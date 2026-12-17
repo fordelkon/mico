@@ -11,7 +11,7 @@ import {
   type ToolExecutionResult
 } from './contract'
 import { createLocalBashOperations, type BashOperations } from './operations'
-import { sliceUtf8Start, truncateHeadTail } from './truncate'
+import { sliceUtf8End, sliceUtf8Start, truncateHeadTail } from './truncate'
 
 const BashInputSchema = z.strictObject({
   command: z
@@ -77,23 +77,44 @@ async function executeShell(
   context: ToolExecutionContext
 ): Promise<ToolExecutionResult> {
   const startedPerf = performance.now()
-  let output = ''
-  let outputBytes = 0
+  const headBudget = Math.floor(MAX_BASH_OUTPUT_BYTES * 0.6)
+  const tailBudget = MAX_BASH_OUTPUT_BYTES - headBudget
+  let fullOutput = ''
+  let fullOutputBytes = 0
+  let totalBytes = 0
+  let headBuffer = ''
+  let tailBuffer = ''
+  let tailBytes = 0
   let previewLeft = MAX_BASH_OUTPUT_BYTES
-  let wasTruncated = false
+  let spilled = false
 
   const append = (stream: 'stdout' | 'stderr', text: string) => {
     if (!text) return
     const size = Buffer.byteLength(text, 'utf8')
-    output += text
-    outputBytes += size
-    // Amortize trimming for noisy commands while retaining late diagnostics.
-    if (outputBytes > MAX_BASH_OUTPUT_BYTES * 2) {
-      const trimmed = truncateHeadTail(output, MAX_BASH_OUTPUT_BYTES)
-      output = trimmed.content
-      outputBytes = trimmed.outputBytes
-      if (trimmed.truncated) wasTruncated = true
+    totalBytes += size
+
+    if (!spilled) {
+      if (fullOutputBytes + size <= MAX_BASH_OUTPUT_BYTES) {
+        fullOutput += text
+        fullOutputBytes += size
+      } else {
+        spilled = true
+        const combined = fullOutput + text
+        headBuffer = sliceUtf8Start(combined, headBudget)
+        tailBuffer = sliceUtf8End(combined, tailBudget)
+        tailBytes = Buffer.byteLength(tailBuffer, 'utf8')
+        fullOutput = ''
+      }
+    } else {
+      tailBuffer += text
+      tailBytes += size
+      // Retain a clean tail window without repeatedly re-truncating head or stacking markers.
+      if (tailBytes > tailBudget * 2) {
+        tailBuffer = sliceUtf8End(tailBuffer, tailBudget)
+        tailBytes = Buffer.byteLength(tailBuffer, 'utf8')
+      }
     }
+
     if (previewLeft <= 0) return
     const delta = size <= previewLeft ? text : sliceUtf8Start(text, previewLeft)
     previewLeft -= size
@@ -108,13 +129,26 @@ async function executeShell(
   })
 
   const durationMs = Math.max(0, Math.round(performance.now() - startedPerf))
-  const finalResult = truncateHeadTail(output, MAX_BASH_OUTPUT_BYTES)
-  const truncated = wasTruncated || finalResult.truncated
-  const displayOutput = finalResult.content || '(no output)'
+  let displayOutput: string
+  let truncated: boolean
+  if (!spilled) {
+    const finalResult = truncateHeadTail(fullOutput, MAX_BASH_OUTPUT_BYTES)
+    truncated = finalResult.truncated
+    displayOutput = finalResult.content || '(no output)'
+  } else {
+    truncated = true
+    const finalTail = sliceUtf8End(tailBuffer, tailBudget)
+    const marker = `\n\n[Output truncated (${totalBytes.toLocaleString('en-US')} total bytes). Showing head and tail within ${Math.round(MAX_BASH_OUTPUT_BYTES / 1024)} KiB limit.]\n\n`
+    const markerBytes = Buffer.byteLength(marker, 'utf8')
+    const safeHeadBudget = Math.max(0, Math.floor((MAX_BASH_OUTPUT_BYTES - markerBytes) * 0.6))
+    const safeTailBudget = Math.max(0, MAX_BASH_OUTPUT_BYTES - markerBytes - safeHeadBudget)
+    displayOutput = `${sliceUtf8Start(headBuffer, safeHeadBudget)}${marker}${sliceUtf8End(finalTail, safeTailBudget)}`
+  }
   const details = {
     exitCode: execResult.exitCode,
     timedOut: execResult.timedOut,
     truncated,
+    totalBytes,
     durationMs
   }
 

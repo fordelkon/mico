@@ -1,5 +1,16 @@
-import { runModelLoop, StepLimitError } from '@mico/agent-core'
-import type { ChatProvider, ChatProviderMessage, ProviderStreamPart } from '@mico/ai-providers'
+import {
+  addProviderUsage,
+  emptyAggregatedUsage,
+  runModelLoop,
+  StepLimitError,
+  type AggregatedUsage
+} from '@mico/agent-core'
+import type {
+  ChatProvider,
+  ChatProviderMessage,
+  JsonObject,
+  ProviderStreamPart
+} from '@mico/ai-providers'
 import { prepareTurnInput } from '../context/provider-input'
 import {
   formatResearchProgress,
@@ -46,7 +57,7 @@ async function investigate(
   task: string,
   signal: AbortSignal,
   projectInstructions?: string
-): Promise<string> {
+): Promise<{ report: string; usage: AggregatedUsage }> {
   const messages: ChatProviderMessage[] = [
     {
       role: 'system',
@@ -68,6 +79,7 @@ async function investigate(
   let callsLeft = MAX_TOOL_CALLS
   let canRead = true
   let report = ''
+  let workerUsage = emptyAggregatedUsage()
   try {
     await runModelLoop({
       provider: boundedResearchProvider(provider),
@@ -110,6 +122,11 @@ async function investigate(
           return reads.executeBatch(calls, childSignal, onDelta, callbacks)
         }
       },
+      onEvent(event) {
+        if (event.type === 'step_end') {
+          workerUsage = addProviderUsage(workerUsage, event.usage)
+        }
+      },
       onStep(step) {
         if (step.toolResults.length) {
           report = ''
@@ -118,8 +135,6 @@ async function investigate(
         for (const part of step.assistant.parts) {
           if (part.type === 'text') report += part.text
         }
-        if (report.length > MAX_REPORT_CHARS)
-          throw new ResearchWorkerError('The research report was too long. Narrow the assignment.')
       }
     })
   } catch (error) {
@@ -129,8 +144,14 @@ async function investigate(
     throw error
   }
   signal.throwIfAborted()
-  if (!report.trim()) throw new ResearchWorkerError('The research worker returned no findings.')
-  return report.trim()
+  const trimmed = report.trim()
+  if (!trimmed) throw new ResearchWorkerError('The research worker returned no findings.')
+  // Retain bounded findings instead of discarding completed multi-step research on overflow.
+  const boundedReport =
+    trimmed.length > MAX_REPORT_CHARS
+      ? `${trimmed.slice(0, MAX_REPORT_CHARS - 28).trimEnd()}\n\n[Research report truncated.]`
+      : trimmed
+  return { report: boundedReport, usage: workerUsage }
 }
 
 /** A fresh registry owns the delegation budget for one admitted parent turn. */
@@ -155,6 +176,7 @@ function createDelegateResearchTool(
         )
       tasksLeft -= tasks.length
       const reads = readRegistry(context.toolCallId)
+      const aggregatedWorkerUsage = { current: emptyAggregatedUsage() }
       const results = await Promise.all(
         tasks.map(async (task, index): Promise<ResearchResult> => {
           const controller = new AbortController()
@@ -169,7 +191,27 @@ function createDelegateResearchTool(
           }
           progress('started')
           try {
-            const report = await investigate(provider, reads, task, signal, projectInstructions)
+            const { report, usage } = await investigate(
+              provider,
+              reads,
+              task,
+              signal,
+              projectInstructions
+            )
+            if (usage.stepsWithUsage > 0) {
+              aggregatedWorkerUsage.current = {
+                inputTokens: aggregatedWorkerUsage.current.inputTokens + usage.inputTokens,
+                cachedInputTokens:
+                  aggregatedWorkerUsage.current.cachedInputTokens + usage.cachedInputTokens,
+                cacheWriteTokens:
+                  aggregatedWorkerUsage.current.cacheWriteTokens + usage.cacheWriteTokens,
+                outputTokens: aggregatedWorkerUsage.current.outputTokens + usage.outputTokens,
+                reasoningTokens:
+                  aggregatedWorkerUsage.current.reasoningTokens + usage.reasoningTokens,
+                totalTokens: aggregatedWorkerUsage.current.totalTokens + usage.totalTokens,
+                stepsWithUsage: aggregatedWorkerUsage.current.stepsWithUsage + usage.stepsWithUsage
+              }
+            }
             progress('completed')
             return { task, status: 'completed', report }
           } catch (error) {
@@ -190,7 +232,14 @@ function createDelegateResearchTool(
       context.signal.throwIfAborted()
       const output = JSON.stringify(results)
       if (results.every((result) => result.status === 'failed')) throw new Error(output)
-      return { output }
+      const details: JsonObject = {
+        completedTasks: results.filter((result) => result.status === 'completed').length,
+        failedTasks: results.filter((result) => result.status === 'failed').length
+      }
+      if (aggregatedWorkerUsage.current.stepsWithUsage > 0) {
+        details.workerUsage = { ...aggregatedWorkerUsage.current }
+      }
+      return { output, details }
     }
   })
 }

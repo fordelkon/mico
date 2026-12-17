@@ -2,6 +2,9 @@ export { createExtensionRunner, createLazyExtensionRunner, ExtensionRunner } fro
 export {
   type AfterCompactHandler,
   type AfterCompactHookEvent,
+  type AfterModelStepHandler,
+  type AfterModelStepHookEvent,
+  type AfterModelStepHookResult,
   type AfterTurnHandler,
   type AfterTurnHookEvent,
   type BeforeCompactDecision,

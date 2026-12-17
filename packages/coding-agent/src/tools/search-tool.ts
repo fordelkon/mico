@@ -192,7 +192,9 @@ function createGrepTool(options: SearchToolOptions = {}): AgentTool<GrepInput> {
       const outputLines = [summary, ...visible]
       if (total !== undefined) outputLines.push(`Total matching lines: ${total}.`)
       if (offset + visible.length < lines.length) {
-        outputLines.push('More results available. Increase head_limit or offset.')
+        outputLines.push(
+          `More results available. Use offset=${offset + visible.length} or increase head_limit.`
+        )
       }
       const details: JsonObject = {
         pattern: input.pattern,

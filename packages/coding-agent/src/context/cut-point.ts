@@ -158,6 +158,17 @@ function extractFileOperations(
     }
   }
 
+  // Track tool-result error flags so failed or denied Write/Edit calls never pollute <modified-files>.
+  const erroredToolCallIds = new Set<string>()
+  for (const message of messages) {
+    if (message.role !== 'tool') continue
+    for (const part of message.parts) {
+      if (part.type === 'tool-result' && part.isError) {
+        erroredToolCallIds.add(part.toolCallId)
+      }
+    }
+  }
+
   for (const message of messages) {
     if (message.role !== 'assistant') continue
     for (const part of message.parts) {
@@ -165,6 +176,7 @@ function extractFileOperations(
       if (part.toolName !== 'Read' && part.toolName !== 'Write' && part.toolName !== 'Edit') {
         continue
       }
+      if (erroredToolCallIds.has(part.toolCallId)) continue
       const parsed = FilePathArgumentSchema.safeParse(safeParseJsonObject(part.argumentsJson))
       if (!parsed.success) continue
       const filePath = parsed.data.file_path

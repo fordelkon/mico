@@ -48,19 +48,27 @@ export {
 
 // Progressive mini harnesses
 export {
+  createEditFeedbackAndBreakerExtension,
+  createFrontierHarnessExtensions,
+  createLocalContextSnapshotExtension,
   createMinimalHarness,
   createTestHarness,
+  createVerificationGateExtension,
   createWorkspaceHarness,
+  type EditFeedbackAndBreakerOptions,
+  type FrontierHarnessExtensionOptions,
   type HarnessApprovalPolicy,
   type HarnessAutoCompactionOptions,
   type HarnessCompactOptions,
   type HarnessCompactionResult,
   type HarnessPromptOptions,
   type HarnessTurnResult,
+  type LocalContextSnapshotOptions,
   type MinimalHarness,
   type MinimalHarnessOptions,
   type TestHarness,
   type TestHarnessOptions,
+  type VerificationGateOptions,
   type WorkspaceHarness,
   type WorkspaceHarnessOptions
 } from './harness'
@@ -94,6 +102,9 @@ export {
   ExtensionRunner,
   type AfterCompactHandler,
   type AfterCompactHookEvent,
+  type AfterModelStepHandler,
+  type AfterModelStepHookEvent,
+  type AfterModelStepHookResult,
   type AfterTurnHandler,
   type AfterTurnHookEvent,
   type BeforeCompactDecision,
@@ -166,3 +177,38 @@ export type {
   WorkspaceOperations,
   WriteOperations
 } from './tools/operations'
+
+// Paired A/B harness evaluation suite
+export {
+  ADVANCED_EVAL_SCENARIOS,
+  CORE_EVAL_SCENARIOS,
+  EVAL_SCENARIOS,
+  exactMcNemarTest,
+  formatPairedEvalMarkdown,
+  gradeScenarioWorkspace,
+  hodgesLehmannMedian,
+  isVerificationCommand,
+  materializeScenarioWorkspace,
+  mean,
+  median,
+  pairedBootstrapCI,
+  pairedCohensDz,
+  pairedPermutationTest,
+  runPairedEvalSuite,
+  runSingleEvalTrial,
+  selectEvalScenarios,
+  verifyScenarioNegativeControl,
+  wilsonInterval,
+  type ArmAggregateSummary,
+  type ConfidenceInterval,
+  type EvalArm,
+  type EvalFailureCategory,
+  type EvalGradingResult,
+  type EvalScenario,
+  type EvalTrialMetrics,
+  type EvalTrialResult,
+  type PairedContinuousStats,
+  type PairedEvalReport,
+  type PairedEvalRunOptions,
+  type PairedSolveRateStats
+} from './eval'

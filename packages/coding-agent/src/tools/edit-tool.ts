@@ -1,7 +1,14 @@
 import * as z from 'zod'
 
-import { defineAgentTool, emitToolOutputDelta, type AgentTool } from './contract'
-import { detectLineEnding, findEditMatches, generateWindowedDiff, splitBom } from './edit-diff'
+import { defineAgentTool, emitToolOutputDelta, MAX_WRITE_BYTES, type AgentTool } from './contract'
+import {
+  detectLineEnding,
+  findClosestEditLine,
+  findEditMatches,
+  findLineNumberAtOffset,
+  generateWindowedDiff,
+  splitBom
+} from './edit-diff'
 import { withFileMutationQueue } from './file-mutation-queue'
 import { defaultEditOperations, type EditOperations } from './operations'
 import { resolveWorkspacePath } from './path-policy'
@@ -63,6 +70,11 @@ function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput> {
       return withFileMutationQueue(target, async () => {
         context.signal.throwIfAborted()
         const original = await operations.readFile(target)
+        if (Buffer.byteLength(original, 'utf8') > MAX_WRITE_BYTES) {
+          throw new Error(
+            `File exceeds the ${MAX_WRITE_BYTES / 1024} KiB Edit size limit. Narrow edits or use a targeted script.`
+          )
+        }
         const { bom, content: withoutBom } = splitBom(original)
         const lineEnding = detectLineEnding(withoutBom)
         const sourceLf = withoutBom.replaceAll('\r\n', '\n')
@@ -70,10 +82,16 @@ function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput> {
         const afterLf = new_string.replaceAll('\r\n', '\n')
 
         const matchResult = findEditMatches(sourceLf, beforeLf)
-        if (matchResult.spans.length === 0)
+        if (matchResult.spans.length === 0) {
+          const hintLine = findClosestEditLine(sourceLf, beforeLf)
+          const locationHint =
+            hintLine !== null
+              ? ` Closest candidate starts near line ${hintLine}; check indentation and surrounding lines.`
+              : ''
           throw new Error(
-            'Edit old_string was not found. Read the file again and copy the exact text to replace.'
+            `Edit old_string was not found.${locationHint} Read the file again and copy the exact text to replace.`
           )
+        }
 
         if (!replace_all) {
           const hasOverlap =
@@ -82,10 +100,18 @@ function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput> {
               ? sourceLf.indexOf(beforeLf, matchResult.spans[0].start + 1) >= 0
               : findEditMatches(sourceLf.slice(matchResult.spans[0].start + 1), beforeLf).spans
                   .length > 0)
-          if (hasOverlap)
+          if (hasOverlap) {
+            const lineNumbers = matchResult.spans
+              .slice(0, 6)
+              .map((span) => findLineNumberAtOffset(sourceLf, span.start))
+            const locations =
+              matchResult.spans.length > 1
+                ? ` Found ${matchResult.spans.length} matches at line(s) ${lineNumbers.join(', ')}.`
+                : ''
             throw new Error(
-              'Edit old_string must match exactly once. Include more surrounding text, or set replace_all=true to change every occurrence.'
+              `Edit old_string must match exactly once.${locations} Include more surrounding text, or set replace_all=true to change every occurrence.`
             )
+          }
         }
 
         const selectedSpans = replace_all ? matchResult.spans : [matchResult.spans[0]]

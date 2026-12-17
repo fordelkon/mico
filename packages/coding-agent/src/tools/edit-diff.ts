@@ -574,9 +574,47 @@ function generateWindowedDiff(
   }
 }
 
+/** Returns the 1-based line number for a character offset in LF-normalized text. */
+function findLineNumberAtOffset(sourceLf: string, offset: number): number {
+  let line = 1
+  const clamped = Math.min(offset, sourceLf.length)
+  for (let index = 0; index < clamped; index += 1) {
+    if (sourceLf.charCodeAt(index) === 10) line += 1
+  }
+  return line
+}
+
+/**
+ * Finds the best single candidate 1-based line number when an Edit `old_string` fails to match,
+ * matching the first non-empty trimmed line to give a concise, low-noise localization hint.
+ */
+function findClosestEditLine(sourceLf: string, targetLf: string): number | null {
+  const firstNeedle = targetLf
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => line.length >= 3)
+  if (!firstNeedle) return null
+
+  const normalizedNeedle = normalizeLine(firstNeedle)
+  const sourceLines = sourceLf.split('\n')
+  for (let index = 0; index < sourceLines.length; index += 1) {
+    if (normalizeLine(sourceLines[index].trim()) === normalizedNeedle) {
+      return index + 1
+    }
+  }
+  for (let index = 0; index < sourceLines.length; index += 1) {
+    if (normalizeLine(sourceLines[index]).includes(normalizedNeedle)) {
+      return index + 1
+    }
+  }
+  return null
+}
+
 export {
   detectLineEnding,
+  findClosestEditLine,
   findEditMatches,
+  findLineNumberAtOffset,
   generateWindowedDiff,
   normalizeForFuzzyMatch,
   splitBom,

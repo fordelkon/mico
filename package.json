@@ -17,6 +17,7 @@
     "lint": "oxlint --fix && eslint . --ext .js,.jsx,.cjs,.mjs,.ts,.tsx,.cts,.mts --fix --cache && pnpm format",
     "test:lint": "oxlint --deny-warnings && eslint . --ext .js,.jsx,.cjs,.mjs,.ts,.tsx,.cts,.mts --cache",
     "test:e2e": "playwright test",
+    "eval": "node scripts/eval/run.mjs",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:providers": "pnpm --filter @mico/ai-providers typecheck",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",

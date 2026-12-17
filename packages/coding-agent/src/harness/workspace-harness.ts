@@ -353,10 +353,17 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
     },
     onPrepareNextStep:
       options.autoCompaction?.enabled && options.autoCompaction.midTurn !== false
-        ? async ({ signal }) => {
-            const compacted = await maybeAutoCompact(signal)
+        ? async ({ history, signal }) => {
+            const treeReplayBefore = runtime.harness.getTree().buildReplayMessages()
+            // Preserve uncommitted trailing messages (such as snapshotted steering) across compaction.
+            const uncommittedTrailing =
+              history.length > treeReplayBefore.length ? history.slice(treeReplayBefore.length) : []
+            const compacted = await maybeAutoCompact(signal, uncommittedTrailing)
             if (compacted) {
-              return runtime.harness.getTree().buildReplayMessages()
+              const compactedReplay = runtime.harness.getTree().buildReplayMessages()
+              return uncommittedTrailing.length > 0
+                ? [...compactedReplay, ...uncommittedTrailing]
+                : compactedReplay
             }
             return undefined
           }
