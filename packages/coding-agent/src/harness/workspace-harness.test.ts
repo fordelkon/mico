@@ -15,6 +15,7 @@ import {
   readlink,
   stat,
   symlink,
+  unlink,
   writeFile
 } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -651,7 +652,10 @@ describe('createWorkspaceHarness', () => {
     })
 
     try {
-      await expect(harness.prompt('Run lock tool')).rejects.toThrow(/EACCES|permission denied/i)
+      await expect(harness.prompt('Run lock tool')).rejects.toMatchObject({
+        code: expect.stringMatching(/^(EACCES|EPERM)$/),
+        path: sessionFile
+      })
       await new Promise<void>((resolve) => setImmediate(resolve))
       expect(unhandled).toEqual([])
       expect(provider.getState().callCount).toBe(1)
@@ -819,7 +823,10 @@ describe('createWorkspaceHarness', () => {
     await mkdir(join(cwd, 'node_modules', 'pkg'), { recursive: true })
     await mkdir(join(cwd, '.git', 'hooks'), { recursive: true })
     await writeFile(join(cwd, 'large.bin'), largeBuffer)
-    await writeFile(join(cwd, 'bin', 'run.sh'), '#!/bin/sh\necho v1\n', { mode: 0o755 })
+    const script = join(cwd, 'bin', 'run.sh')
+    await writeFile(script, '#!/bin/sh\necho v1\n', { mode: 0o755 })
+    // Windows does not expose Unix execute bits. Compare what the filesystem recorded.
+    const executeBits = (await stat(script)).mode & 0o111
     await symlink('large.bin', join(cwd, 'large.link'))
     await writeFile(join(cwd, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1\n', 'utf8')
     // Hostile hook in user's .git must NEVER execute during shadow-git snapshot or restore.
@@ -839,8 +846,10 @@ describe('createWorkspaceHarness', () => {
 
     // Mutate workspace heavily: truncate large file, drop exec bit, replace symlink, add stray files/dirs.
     await writeFile(join(cwd, 'large.bin'), 'corrupted', 'utf8')
-    await chmod(join(cwd, 'bin', 'run.sh'), 0o644)
-    await writeFile(join(cwd, 'bin', 'run.sh'), 'broken', 'utf8')
+    await chmod(script, 0o644)
+    await writeFile(script, 'broken', 'utf8')
+    await unlink(join(cwd, 'large.link'))
+    await writeFile(join(cwd, 'large.link'), 'no longer a link')
     await mkdir(join(cwd, 'stray-dir', 'nested'), { recursive: true })
     await writeFile(join(cwd, 'stray-dir', 'nested', 'junk.txt'), 'junk', 'utf8')
     await mkdir(join(cwd, 'empty-stray-dir'), { recursive: true })
@@ -848,8 +857,8 @@ describe('createWorkspaceHarness', () => {
     await store.restore(snapshot)
 
     expect((await readFile(join(cwd, 'large.bin'))).equals(largeBuffer)).toBe(true)
-    expect(await readFile(join(cwd, 'bin', 'run.sh'), 'utf8')).toBe('#!/bin/sh\necho v1\n')
-    expect((await stat(join(cwd, 'bin', 'run.sh'))).mode & 0o111).toBeGreaterThan(0)
+    expect(await readFile(script, 'utf8')).toBe('#!/bin/sh\necho v1\n')
+    expect((await stat(script)).mode & 0o111).toBe(executeBits)
     expect((await lstat(join(cwd, 'large.link'))).isSymbolicLink()).toBe(true)
     expect(await readlink(join(cwd, 'large.link'))).toBe('large.bin')
     await expect(access(join(cwd, 'stray-dir'))).rejects.toThrow('ENOENT')
@@ -869,7 +878,9 @@ describe('createWorkspaceHarness', () => {
 
   it('user checkpoints and rewinds a workspace when git is unavailable, then snapshot store falls back to memory cleanly', async () => {
     const cwd = await createTemporaryWorkspace('mico-ws-mem-fallback-')
-    await writeFile(join(cwd, 'script.sh'), '#!/bin/sh\necho ok\n', { mode: 0o755 })
+    const script = join(cwd, 'script.sh')
+    await writeFile(script, '#!/bin/sh\necho ok\n', { mode: 0o755 })
+    const executeBits = (await stat(script)).mode & 0o111
     await symlink('script.sh', join(cwd, 'script.link'))
 
     const store = new WorkspaceSnapshotStore(cwd, {
@@ -879,15 +890,16 @@ describe('createWorkspaceHarness', () => {
     expect(snapshot.backend).toBe('memory')
     expect(snapshot.fileCount).toBe(2)
 
-    await writeFile(join(cwd, 'script.sh'), 'corrupted', 'utf8')
-    await chmod(join(cwd, 'script.sh'), 0o644)
+    await writeFile(script, 'corrupted', 'utf8')
+    await chmod(script, 0o644)
+    await unlink(join(cwd, 'script.link'))
     await mkdir(join(cwd, 'new-empty-dir'), { recursive: true })
     await writeFile(join(cwd, 'stray.txt'), 'remove me', 'utf8')
 
     await store.restore(snapshot)
 
-    expect(await readFile(join(cwd, 'script.sh'), 'utf8')).toBe('#!/bin/sh\necho ok\n')
-    expect((await stat(join(cwd, 'script.sh'))).mode & 0o111).toBeGreaterThan(0)
+    expect(await readFile(script, 'utf8')).toBe('#!/bin/sh\necho ok\n')
+    expect((await stat(script)).mode & 0o111).toBe(executeBits)
     expect((await lstat(join(cwd, 'script.link'))).isSymbolicLink()).toBe(true)
     expect(await readlink(join(cwd, 'script.link'))).toBe('script.sh')
     await expect(access(join(cwd, 'stray.txt'))).rejects.toThrow('ENOENT')

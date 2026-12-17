@@ -18,6 +18,7 @@ import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 describe('bash tool', () => {
   const commandCleanups: Array<() => Promise<void>> = []
   afterEach(async () => {
+    vi.unstubAllEnvs()
     await Promise.all(commandCleanups.splice(0).map((cleanup) => cleanup()))
     vi.useRealTimers()
     await removeTemporaryPaths()
@@ -413,25 +414,36 @@ describe('bash tool', () => {
     return { child, stdout, stderr }
   }
 
-  it('user spawns Bash by default when executing, then non-login shell and scrubbed env apply unless inheritEnv is set', async () => {
-    const cwd = await createTemporaryWorkspace('mico-bash-env-')
-    const captured: Array<{ args: readonly string[]; options: SpawnOptions }> = []
-    const spawnImmediateOk = (_cmd: string, args: readonly string[], opts: SpawnOptions) => {
-      captured.push({ args, options: opts })
-      const { child, stdout, stderr } = createFakeChildProcess()
-      queueMicrotask(() => {
-        stdout.end('ok\n')
-        stderr.end()
-        Object.defineProperty(child, 'exitCode', { value: 0, configurable: true })
-        child.emit('exit', 0, null)
-        child.emit('close', 0, null)
-      })
-      return child
-    }
+  it.each(process.platform === 'win32' ? ['Git Bash', 'cmd'] : ['sh'])(
+    'user runs a command when %s is available, then shell flags and environment isolation apply',
+    async (shell) => {
+      const cwd = await createTemporaryWorkspace('mico-bash-env-')
+      // Exercise Windows discovery without depending on the host's Git installation.
+      const gitBash = join(cwd, 'Git', 'bin', 'bash.exe')
+      if (shell === 'Git Bash') {
+        await mkdir(join(cwd, 'Git', 'bin'), { recursive: true })
+        await writeFile(gitBash, '')
+      }
+      vi.stubEnv('ProgramFiles', cwd)
+      vi.stubEnv('ProgramFiles(x86)', undefined)
+      vi.stubEnv('ComSpec', 'cmd.exe')
+      vi.stubEnv('SHELL', '/bin/sh')
+      const captured: Array<{ command: string; args: readonly string[]; options: SpawnOptions }> =
+        []
+      const spawnImmediateOk = (command: string, args: readonly string[], opts: SpawnOptions) => {
+        captured.push({ command, args, options: opts })
+        const { child, stdout, stderr } = createFakeChildProcess()
+        queueMicrotask(() => {
+          stdout.end('ok\n')
+          stderr.end()
+          Object.defineProperty(child, 'exitCode', { value: 0, configurable: true })
+          child.emit('exit', 0, null)
+          child.emit('close', 0, null)
+        })
+        return child
+      }
 
-    const previousSecret = process.env.MICO_TEST_SECRET_TOKEN
-    process.env.MICO_TEST_SECRET_TOKEN = 'top-secret'
-    try {
+      vi.stubEnv('MICO_TEST_SECRET_TOKEN', 'top-secret')
       const scrubbedOps = createLocalBashOperations({ spawnProcess: spawnImmediateOk })
       await scrubbedOps.exec('echo hi', cwd, {
         timeoutMs: 5_000,
@@ -451,16 +463,18 @@ describe('bash tool', () => {
         onStderr: () => {}
       })
 
-      expect(captured[0]?.args[0]).toBe(process.platform === 'win32' ? '/d' : '-c')
+      const executable = shell === 'Git Bash' ? gitBash : shell === 'cmd' ? 'cmd.exe' : '/bin/sh'
+      const args = shell === 'cmd' ? ['/d', '/s', '/c', 'echo hi'] : ['-c', 'echo hi']
+      expect(captured.map(({ command, args }) => [command, ...args])).toEqual([
+        [executable, ...args],
+        [executable, ...args]
+      ])
       expect(captured[0]?.options.env?.MICO_TEST_SECRET_TOKEN).toBeUndefined()
       expect(captured[0]?.options.env?.NO_COLOR).toBe('1')
       expect(captured[0]?.options.env?.PAGER).toBe('cat')
       expect(captured[1]?.options.env?.MICO_TEST_SECRET_TOKEN).toBe('top-secret')
-    } finally {
-      if (previousSecret === undefined) delete process.env.MICO_TEST_SECRET_TOKEN
-      else process.env.MICO_TEST_SECRET_TOKEN = previousSecret
     }
-  })
+  )
 
   it('user configures bwrap or seatbelt sandbox when spawning Bash, then profiles and failClosed enforce containment', async () => {
     const cwd = await createTemporaryWorkspace('mico-bash-sandbox-')
@@ -471,9 +485,9 @@ describe('bash tool', () => {
     const canonicalCwd = await realpath(cwd)
 
     const profile = buildSeatbeltProfile(cwd, { deniedReadPaths: [deniedFile] })
-    expect(profile).toContain(`(subpath "${canonicalCwd}")`)
+    expect(profile).toContain(`(subpath ${JSON.stringify(canonicalCwd)})`)
     expect(profile).toContain('(deny file-read*')
-    expect(profile).toContain('providers.db')
+    expect(profile).toContain(`(literal ${JSON.stringify(await realpath(deniedFile))})`)
     expect(profile).toContain('\\\\.env\\\\.[^/]+')
 
     const bwrapArgs = buildBwrapArgs(cwd, { executable: '/bin/sh', arguments: ['-c'] }, 'echo hi', [

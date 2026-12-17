@@ -161,9 +161,10 @@ describe('JsonlSessionStore', () => {
 
     await chmod(filePath, 0o444)
     try {
-      await expect(store.appendMessage(userMsg('should fail'))).rejects.toThrow(
-        /EACCES|permission/i
-      )
+      await expect(store.appendMessage(userMsg('should fail'))).rejects.toMatchObject({
+        code: expect.stringMatching(/^(EACCES|EPERM)$/),
+        path: filePath
+      })
       expect(store.tree.size).toBe(1)
       expect(store.tree.leafId).toBe(m1.id)
       expect(store.buildReplayMessages()).toEqual([userMsg('persisted message')])
@@ -266,7 +267,10 @@ describe('JsonlSessionStore', () => {
       const failedAppend = store.appendMessage(userMsg('should fail on branch B'))
       store.branch(branchA.id)
 
-      await expect(failedAppend).rejects.toThrow(/EACCES|permission/i)
+      await expect(failedAppend).rejects.toMatchObject({
+        code: expect.stringMatching(/^(EACCES|EPERM)$/),
+        path: filePath
+      })
       expect(store.tree.leafId).toBe(branchA.id)
       expect(store.tree.size).toBe(3)
       expect(store.tree.getChildren(branchB.id)).toEqual([])
