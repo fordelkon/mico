@@ -1,8 +1,14 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import {
+  execFile,
+  spawn,
+  spawnSync,
+  type ChildProcess,
+  type SpawnOptions
+} from 'node:child_process'
 import { once } from 'node:events'
-import { constants, existsSync } from 'node:fs'
+import { constants, existsSync, realpathSync } from 'node:fs'
 import { access, mkdir, open, readFile, stat, writeFile, type FileHandle } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { rgPath } from '@vscode/ripgrep'
 
 import { MAX_READ_BYTES } from './contract'
@@ -304,18 +310,133 @@ async function terminateProcessTree(child: ChildProcess): Promise<void> {
   await exited
 }
 
-function createLocalBashOperations(): BashOperations {
+type LocalBashSandboxMode = 'none' | 'seatbelt'
+
+type LocalBashProcessSpawner = (
+  command: string,
+  args: readonly string[],
+  options: SpawnOptions
+) => ChildProcess
+
+type LocalBashOperationsOptions = {
+  /**
+   * Optional OS-level write containment. `'seatbelt'` wraps commands on macOS with
+   * `/usr/bin/sandbox-exec`, permitting writes only inside `cwd` and system temp folders
+   * while denying writes to protected hook/config directories (`.git`, `.husky`, `.mico`, etc.).
+   */
+  sandbox?: LocalBashSandboxMode
+  /** Optional process spawner override for deterministic testing. */
+  spawnProcess?: LocalBashProcessSpawner
+}
+
+let cachedSeatbeltAvailable: boolean | undefined
+
+/**
+ * Checks whether macOS Seatbelt (`sandbox-exec`) can initialize in the current process.
+ * Returns false on non-macOS platforms or when already nested inside an outer XNU Seatbelt sandbox.
+ */
+function isSeatbeltAvailable(): boolean {
+  if (process.platform !== 'darwin' || !existsSync(MACOS_SANDBOX_EXEC)) return false
+  if (cachedSeatbeltAvailable !== undefined) return cachedSeatbeltAvailable
+  try {
+    const probe = spawnSync(
+      MACOS_SANDBOX_EXEC,
+      ['-p', '(version 1)(allow default)', '/usr/bin/true'],
+      { stdio: 'ignore', timeout: 2_000 }
+    )
+    cachedSeatbeltAvailable = probe.status === 0
+  } catch {
+    cachedSeatbeltAvailable = false
+  }
+  return cachedSeatbeltAvailable
+}
+
+const MACOS_SANDBOX_EXEC = '/usr/bin/sandbox-exec'
+const SEATBELT_PROTECTED_SUBPATHS = [
+  '.git',
+  '.husky',
+  '.github',
+  '.mico',
+  '.claude',
+  '.vscode',
+  '.cursor',
+  '.codex',
+  '.pi',
+  '.agents',
+  '.gemini'
+] as const
+const SEATBELT_PROTECTED_FILES = [
+  '.npmrc',
+  '.yarnrc',
+  '.yarnrc.yml',
+  '.gitmodules',
+  '.env',
+  '.envrc',
+  'AGENTS.md',
+  'CLAUDE.md'
+] as const
+
+function escapeSbplString(value: string): string {
+  return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')
+}
+
+function buildSeatbeltProfile(cwd: string): string {
+  let canonicalCwd = resolve(cwd)
+  try {
+    canonicalCwd = realpathSync(canonicalCwd)
+  } catch {
+    // Keep resolved lexical path if realpath fails.
+  }
+  const escapedCwd = escapeSbplString(canonicalCwd)
+  const denySubpaths = SEATBELT_PROTECTED_SUBPATHS.map(
+    (sub) => `  (subpath "${escapedCwd}/${sub}")`
+  ).join('\n')
+  const denyLiterals = SEATBELT_PROTECTED_FILES.map(
+    (file) => `  (literal "${escapedCwd}/${file}")`
+  ).join('\n')
+
+  return [
+    '(version 1)',
+    '(allow default)',
+    '(deny file-write*)',
+    '(allow file-write*',
+    `  (subpath "${escapedCwd}")`,
+    '  (subpath "/tmp")',
+    '  (subpath "/private/tmp")',
+    '  (subpath "/var/folders")',
+    '  (subpath "/private/var/folders")',
+    '  (literal "/dev/null")',
+    '  (literal "/dev/tty")',
+    '  (literal "/dev/ptmx")',
+    ')',
+    '(deny file-write*',
+    denySubpaths,
+    denyLiterals,
+    ')'
+  ].join('\n')
+}
+
+function createLocalBashOperations(options: LocalBashOperationsOptions = {}): BashOperations {
+  const spawnFn = options.spawnProcess ?? spawn
+  const useSeatbelt =
+    options.sandbox === 'seatbelt' && (options.spawnProcess !== undefined || isSeatbeltAvailable())
+
   return {
     exec(command, cwd, { timeoutMs, signal, onStdout, onStderr }) {
-      return new Promise((resolve, reject) => {
+      return new Promise((resolvePromise, reject) => {
         if (signal.aborted) return reject(new Error('Command aborted'))
         const shell = getShellConfig()
-        const child = spawn(shell.executable, [...shell.arguments, command], {
+        const spawnExecutable = useSeatbelt ? MACOS_SANDBOX_EXEC : shell.executable
+        const spawnArgs = useSeatbelt
+          ? ['-p', buildSeatbeltProfile(cwd), shell.executable, ...shell.arguments, command]
+          : [...shell.arguments, command]
+        const child = spawnFn(spawnExecutable, spawnArgs, {
           cwd,
           detached: process.platform !== 'win32',
           stdio: ['ignore', 'pipe', 'pipe'],
           windowsHide: true
         })
+        let sawSandboxDenial = false
 
         let aborted = false
         let timedOut = false
@@ -332,31 +453,46 @@ function createLocalBashOperations(): BashOperations {
         const timeout = setTimeout(() => {
           if (settled || aborted || timedOut) return
           timedOut = true
-          void terminate().then(() => settle(() => resolve({ exitCode: null, timedOut: true })))
+          void terminate().then(() =>
+            settle(() => resolvePromise({ exitCode: null, timedOut: true }))
+          )
         }, timeoutMs)
 
+        const stdoutPipe = child.stdout
+        const stderrPipe = child.stderr
+        if (!stdoutPipe || !stderrPipe) {
+          clearTimeout(timeout)
+          return reject(new Error('Failed to open child process stdio pipes'))
+        }
+
         const stdoutDecoder = new TextDecoder()
-        child.stdout.on('data', (chunk: Buffer) => {
+        stdoutPipe.on('data', (chunk: Buffer) => {
           if (settled) return
           const text = stdoutDecoder.decode(chunk, { stream: true })
           if (text) onStdout(text)
         })
-        child.stdout.once('end', () => {
+        stdoutPipe.once('end', () => {
           if (settled) return
           const text = stdoutDecoder.decode()
           if (text) onStdout(text)
         })
 
         const stderrDecoder = new TextDecoder()
-        child.stderr.on('data', (chunk: Buffer) => {
+        stderrPipe.on('data', (chunk: Buffer) => {
           if (settled) return
           const text = stderrDecoder.decode(chunk, { stream: true })
-          if (text) onStderr(text)
+          if (text) {
+            if (useSeatbelt && /Operation not permitted/i.test(text)) sawSandboxDenial = true
+            onStderr(text)
+          }
         })
-        child.stderr.once('end', () => {
+        stderrPipe.once('end', () => {
           if (settled) return
           const text = stderrDecoder.decode()
-          if (text) onStderr(text)
+          if (text) {
+            if (useSeatbelt && /Operation not permitted/i.test(text)) sawSandboxDenial = true
+            onStderr(text)
+          }
         })
 
         child.once('error', (error) => {
@@ -365,7 +501,12 @@ function createLocalBashOperations(): BashOperations {
 
         child.once('close', (exitCode) => {
           if (aborted || timedOut) return
-          settle(() => resolve({ exitCode, timedOut: false }))
+          if (useSeatbelt && exitCode !== 0 && sawSandboxDenial) {
+            onStderr(
+              '\n[Sandbox notice: macOS Seatbelt blocked a write outside the workspace or to a protected repository path.]\n'
+            )
+          }
+          settle(() => resolvePromise({ exitCode, timedOut: false }))
         })
 
         signal.addEventListener('abort', stop, { once: true })
@@ -419,7 +560,9 @@ const defaultSearchOperations: SearchOperations = {
 }
 
 export {
+  buildSeatbeltProfile,
   createLocalBashOperations,
+  isSeatbeltAvailable,
   defaultEditOperations,
   defaultReadOperations,
   defaultSearchOperations,
@@ -427,6 +570,8 @@ export {
   type BashExecOptions,
   type BashExecResult,
   type BashOperations,
+  type LocalBashOperationsOptions,
+  type LocalBashSandboxMode,
   type EditOperations,
   type ReadOperations,
   type ReadWindowResult,

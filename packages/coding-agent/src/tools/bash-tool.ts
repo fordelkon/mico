@@ -7,6 +7,7 @@ import {
   MAX_BASH_OUTPUT_BYTES,
   ToolExecutionFailureError,
   type AgentTool,
+  type BashCommandClassification,
   type ToolExecutionContext,
   type ToolExecutionResult
 } from './contract'
@@ -98,21 +99,111 @@ const BASH_NEUTRAL_SEGMENTS = new Set(['echo', 'printf'])
 // git is writable overall, but these read-only subcommands are common in agent turns.
 const BASH_GIT_READ_SUBCOMMANDS = new Set(['status', 'log', 'diff', 'show', 'ls-files'])
 
-/** Only parallelize simple, recognized commands. */
+const DANGEROUS_ENV_ASSIGNMENT_RE =
+  /(?:^|[;&|\n]|\benv\s+)(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*?(GIT_SSH_COMMAND|GIT_SSH|GIT_EXTERNAL_DIFF|GIT_ASKPASS|SSH_ASKPASS|GIT_EXEC_PATH|GIT_CONFIG_PARAMETERS|PAGER|GIT_PAGER|MANPAGER|LESSOPEN|LESSCLOSE|NODE_OPTIONS|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_INSERT_LIBRARIES|DYLD_FRAMEWORK_PATH|BASH_ENV|ENV|PROMPT_COMMAND|PYTHONPATH|PYTHONSTARTUP)=/
+
+const NETWORK_PIPE_EXEC_RE =
+  /\b(?:curl|wget|fetch|aria2c)\b[^\n|;]*\|\s*(?:sudo\s+|env\s+)*(?:sh|bash|zsh|dash|ksh|node|deno|bun|python|python3|perl|ruby|osascript)\b/i
+
+const NETWORK_SUBST_EXEC_RE =
+  /\b(?:sh|bash|zsh|dash|eval|source|node|python|python3|perl|ruby)\b[^\n;]*(?:\$\(|<\(|`)\s*(?:curl|wget|fetch)\b/i
+
+const ENCODED_PIPE_EXEC_RE =
+  /\b(?:base64\s+(?:-d|-D|--decode)|openssl\s+enc\s+[^\n|]*-d)\b[^\n|;]*\|\s*(?:sudo\s+|env\s+)*(?:sh|bash|zsh|dash|eval|node|python|python3|perl|ruby)\b/i
+
+const DESTRUCTIVE_GIT_RE =
+  /\bgit\s+(?:push\b[^\n;&|]*(?:--force(?:-with-lease)?|-f\b)|reset\s+--hard\b|clean\s+-[^\n;&|]*f|checkout\s+--\s+\.)/i
+
+const DESTRUCTIVE_FS_RE =
+  /\brm\s+-[^\n;&|]*r[^\n;&|]*f[^\n;&|]*\s+(?:\/(?:\s|$)|~(?:\/|\s|$)|\$HOME\b|\.\.(?:\/|\s|$))/i
+
+const WORKSPACE_VERIFY_RE =
+  /\b(?:(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?(?:test|lint|typecheck|check|build)\b|node\s+--test\b|vitest\b|jest\b|pytest\b|cargo\s+(?:test|check|clippy)\b|go\s+(?:test|vet)\b|tsc\b|oxlint\b|eslint\b)/i
+
+/**
+ * Zero-token deterministic command intent & composition classifier inspired by `nah`.
+ * Detects piped network/encoded execution, environment-variable binary hijacking,
+ * and high-blast-radius git/filesystem mutations without extra model calls.
+ */
+function classifyBashCommandIntent(command: string): BashCommandClassification {
+  const trimmed = command.trim()
+  if (!trimmed) return { intent: 'read_only' }
+
+  if (NETWORK_PIPE_EXEC_RE.test(trimmed) || NETWORK_SUBST_EXEC_RE.test(trimmed)) {
+    return {
+      intent: 'dangerous',
+      matchedRule: 'network_pipe_exec',
+      riskNotice:
+        'Pipes or substitutes remote network content directly into an interpreter (remote code execution vector).'
+    }
+  }
+
+  if (ENCODED_PIPE_EXEC_RE.test(trimmed)) {
+    return {
+      intent: 'dangerous',
+      matchedRule: 'encoded_pipe_exec',
+      riskNotice:
+        'Pipes base64-decoded content directly into an interpreter (obfuscated execution vector).'
+    }
+  }
+
+  const envMatch = DANGEROUS_ENV_ASSIGNMENT_RE.exec(trimmed)
+  if (envMatch) {
+    return {
+      intent: 'dangerous',
+      matchedRule: 'env_binary_hijack',
+      riskNotice: `Overrides execution-hijacking environment variable ${envMatch[1]} before running a command.`
+    }
+  }
+
+  if (DESTRUCTIVE_FS_RE.test(trimmed)) {
+    return {
+      intent: 'dangerous',
+      matchedRule: 'destructive_fs_delete',
+      riskNotice:
+        'Performs a recursive forced deletion targeting root, home, or parent traversal paths.'
+    }
+  }
+
+  if (DESTRUCTIVE_GIT_RE.test(trimmed)) {
+    return {
+      intent: 'dangerous',
+      matchedRule: 'destructive_git_history',
+      riskNotice:
+        'Discards uncommitted work or rewrites remote Git history (force-push / hard-reset / clean).'
+    }
+  }
+
+  if (isReadOnlyBashCommand(trimmed)) {
+    return { intent: 'read_only' }
+  }
+
+  if (WORKSPACE_VERIFY_RE.test(trimmed)) {
+    return { intent: 'workspace_verify' }
+  }
+
+  return { intent: 'standard' }
+}
+
+/** Only parallelize simple, recognized commands without env-var hijacks or shell expansions. */
 function isReadOnlyBashCommand(command: string): boolean {
-  // Shell expansion and quoting can hide an additional command or output option.
-  if (/[<>&$`()"'\\%^]/.test(command.replaceAll('&&', ''))) return false
+  // Shell expansion, quoting, or leading VAR=value assignments can hide execution hooks.
+  if (/[<>&$`()"'\\%^=]/.test(command.replaceAll('&&', ''))) return false
   if (/\s--(?:output|pre|ext-diff|textconv)/.test(command)) return false
   const segments = command.split(/&&|\|\||[;|\n]/)
   return segments.every((segment) => {
-    const program = segment.trim().split(/\s+/).filter(Boolean)[0]
-    if (!program) return false
+    const tokens = segment.trim().split(/\s+/).filter(Boolean)
+    const program = tokens[0]
+    if (!program || program.includes('=')) return false
     if (BASH_SEARCH_SEGMENTS.has(program)) return true
     if (BASH_READ_SEGMENTS.has(program)) return true
     if (BASH_LIST_SEGMENTS.has(program)) return true
     if (BASH_NEUTRAL_SEGMENTS.has(program)) return true
     if (program === 'git') {
-      const subcommand = segment.trim().split(/\s+/).filter(Boolean)[1]
+      if (tokens.includes('-c') || tokens.some((tok) => tok.startsWith('--config-env'))) {
+        return false
+      }
+      const subcommand = tokens[1]
       return subcommand !== undefined && BASH_GIT_READ_SUBCOMMANDS.has(subcommand)
     }
     return false
@@ -237,7 +328,12 @@ function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput> {
     ],
     isConcurrencySafe: ({ command }) => isReadOnlyBashCommand(command),
     inputSchema: BashInputSchema,
-    operation: () => ({ kind: 'command' }),
+    operation: ({ command }) => {
+      const classified = classifyBashCommandIntent(command)
+      return classified.riskNotice
+        ? { kind: 'command', intent: classified.intent, riskNotice: classified.riskNotice }
+        : { kind: 'command', intent: classified.intent }
+    },
     execute({ command, timeout }, context) {
       return executeShell(
         operations,
@@ -249,4 +345,4 @@ function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput> {
   })
 }
 
-export { createBashTool, type BashToolOptions }
+export { classifyBashCommandIntent, createBashTool, isReadOnlyBashCommand, type BashToolOptions }

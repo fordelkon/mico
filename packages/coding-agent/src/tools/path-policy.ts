@@ -11,9 +11,26 @@ type WorkspacePath = {
   revalidate: () => Promise<void>
 }
 
-const PROTECTED_DIRECTORIES = new Set(['.git', '.mico', '.claude', '.vscode'])
+const PROTECTED_DIRECTORIES = new Set([
+  '.git',
+  '.mico',
+  '.claude',
+  '.vscode',
+  '.husky',
+  '.github',
+  '.cursor',
+  '.codex',
+  '.pi',
+  '.agents',
+  '.gemini'
+])
 const PROTECTED_FILES = new Set([
   ...INSTRUCTION_FILES.map((name) => name.toLowerCase()),
+  '.npmrc',
+  '.yarnrc',
+  '.yarnrc.yml',
+  '.gitmodules',
+  '.envrc',
   '.bashrc',
   '.bash_profile',
   '.bash_login',
@@ -27,12 +44,21 @@ const PROTECTED_FILES = new Set([
   'config.fish'
 ])
 
+function normalizePolicySegment(segment: string): string {
+  return segment
+    .normalize('NFKC')
+    .replace(/[. ]+$/u, '')
+    .toLowerCase()
+}
+
 function isProtectedPath(cwd: string, path: string): boolean {
-  const localPath = relative(cwd, path).toLowerCase()
-  const name = basename(path).toLowerCase()
+  const localPath = relative(cwd, path)
+  const segments = localPath.split(sep).filter(Boolean).map(normalizePolicySegment)
+  const name = normalizePolicySegment(basename(path))
+  const lowerLocal = localPath.toLowerCase()
   return (
-    localPath.split(sep).some((segment) => PROTECTED_DIRECTORIES.has(segment)) ||
-    PROJECT_SKILL_ROOTS.some(({ directory }) => localPath.startsWith(directory + sep)) ||
+    segments.some((segment) => PROTECTED_DIRECTORIES.has(segment)) ||
+    PROJECT_SKILL_ROOTS.some(({ directory }) => lowerLocal.startsWith(directory + sep)) ||
     name === '.env' ||
     name.startsWith('.env.') ||
     PROTECTED_FILES.has(name)

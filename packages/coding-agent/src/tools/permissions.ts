@@ -71,7 +71,9 @@ async function authorizeTool(
           ? hookAskReason.trim() || 'A beforeToolCall hook requires your approval.'
           : undefined) ??
         (operation.kind === 'command'
-          ? 'This command runs on your computer without a sandbox and may access files outside this workspace.'
+          ? operation.riskNotice
+            ? `This command runs on your computer without a sandbox and may access files outside this workspace. Risk notice: ${operation.riskNotice}`
+            : 'This command runs on your computer without a sandbox and may access files outside this workspace.'
           : operation.kind === 'memory-write'
             ? `This operation changes persistent ${operation.scope} memory and requires your approval.`
             : target?.isProtected

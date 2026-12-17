@@ -58,12 +58,20 @@ class ToolExecutionFailureError extends Error {
     if (options.details !== undefined) this.details = options.details
   }
 }
+type BashCommandIntent = 'read_only' | 'workspace_verify' | 'standard' | 'dangerous'
+
+type BashCommandClassification = {
+  intent: BashCommandIntent
+  riskNotice?: string
+  matchedRule?: string
+}
+
 /** Effects derived from schema-validated input, independent of provider tool names. */
 type ToolOperation =
   | { kind: 'read-only' }
   | { kind: 'file-read'; path: string }
   | { kind: 'file-write'; path: string; allowMissing: boolean }
-  | { kind: 'command' }
+  | { kind: 'command'; intent?: BashCommandIntent; riskNotice?: string }
   | { kind: 'mcp'; server: NonNullable<ToolPermissionData['mcp']> }
   | { kind: 'memory-write'; scope: 'user' | 'project' }
   | { kind: 'unknown' }
@@ -233,6 +241,8 @@ export {
   registerTool,
   type AgentTool,
   type AgentToolDefinition,
+  type BashCommandClassification,
+  type BashCommandIntent,
   type RegisteredAgentTool,
   type ToolExecutionContext,
   type ToolExecutionFailureOptions,
