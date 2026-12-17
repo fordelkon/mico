@@ -6,7 +6,11 @@ import {
   generateCompactionSummary
 } from '../context/compaction-summarizer'
 import { estimatePreparedContextTokens } from '../context/context-estimator'
-import { parseFileOperationsSection, type SerializedFileOperations } from '../context/cut-point'
+import {
+  parseFileOperationsSection,
+  parsePinnedConstraintsSection,
+  type SerializedFileOperations
+} from '../context/cut-point'
 import { ProviderInputLimitExceeded } from '../context/provider-input'
 import { toProviderCheckpointContext } from '../context/provider-messages'
 import type { ExecutionProfileSnapshot } from '../contracts'
@@ -64,6 +68,36 @@ function extractPriorFileOperations(
   const modifiedFiles = [...modified].sort()
   const readFiles = [...read].filter((filePath) => !modified.has(filePath)).sort()
   return { readFiles, modifiedFiles }
+}
+
+function extractPriorPinnedConstraints(
+  messages: readonly ChatProviderMessage[]
+): string[] | undefined {
+  if (!CHECKPOINT_CONTEXT_PREFIX) return undefined
+  const constraints: string[] = []
+  const seen = new Set<string>()
+
+  for (const message of messages) {
+    if (message.role !== 'user') continue
+    for (const part of message.parts) {
+      if (part.type !== 'text' || !part.text.startsWith(CHECKPOINT_CONTEXT_PREFIX)) continue
+      const encoded = part.text.slice(CHECKPOINT_CONTEXT_PREFIX.length)
+      try {
+        const parsed = CheckpointSummarySchema.safeParse(JSON.parse(encoded))
+        if (!parsed.success) continue
+        for (const item of parsePinnedConstraintsSection(parsed.data)) {
+          if (!seen.has(item)) {
+            seen.add(item)
+            constraints.push(item)
+          }
+        }
+      } catch {
+        // Ignore malformed checkpoint payloads.
+      }
+    }
+  }
+
+  return constraints.length > 0 ? constraints : undefined
 }
 
 /**
@@ -273,6 +307,7 @@ class SessionCompactor {
           signal,
           maxSummaryChars: this.maxSummaryChars,
           priorFileOps: extractPriorFileOperations(source.messages),
+          priorPinnedConstraints: extractPriorPinnedConstraints(source.messages),
           customInstructions,
           onBeforeBatch: (batchIndex) => {
             // An earlier batch or overflow can yield long enough for the user to

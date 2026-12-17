@@ -32,6 +32,7 @@ interface CompactionTreeEntry extends SessionTreeEntryBase {
   trigger: 'manual' | 'auto'
   readFiles?: string[]
   modifiedFiles?: string[]
+  pinnedConstraints?: string[]
 }
 
 interface BranchSummaryTreeEntry extends SessionTreeEntryBase {
@@ -191,7 +192,8 @@ const CompactionTreeEntrySchema: z.ZodType<CompactionTreeEntry> = z.strictObject
   tokensBefore: z.number().int().nonnegative(),
   trigger: z.enum(['manual', 'auto']),
   readFiles: z.array(z.string()).optional(),
-  modifiedFiles: z.array(z.string()).optional()
+  modifiedFiles: z.array(z.string()).optional(),
+  pinnedConstraints: z.array(z.string()).optional()
 })
 
 const BranchSummaryTreeEntrySchema: z.ZodType<BranchSummaryTreeEntry> = z.strictObject({

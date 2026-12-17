@@ -56,6 +56,7 @@ async function investigate(
   reads: ToolRegistry,
   task: string,
   signal: AbortSignal,
+  workerSessionId: string,
   projectInstructions?: string
 ): Promise<{ report: string; usage: AggregatedUsage }> {
   const messages: ChatProviderMessage[] = [
@@ -90,11 +91,13 @@ async function investigate(
       maxAttempts: 1,
       prepareStep(history, toolsAllowed, { step }) {
         canRead = toolsAllowed && step < MAX_MODEL_STEPS && callsLeft > 0
+        // Keep tool definitions serialized identically across all 5 steps so the
+        // final synthesis step hits the prompt cache instead of invalidating Token 0.
         const { request, measurement } = prepareTurnInput({
           history,
           toolContext,
           applicationInputBudgetTokens: MAX_INPUT_TOKENS,
-          toolsAllowed: canRead,
+          toolsAllowed: true,
           thinkingEffort: 'none',
           signal,
           prepareMessages: (projected) => {
@@ -110,6 +113,12 @@ async function investigate(
           throw new ResearchWorkerError(
             'The research input budget was reached. Narrow the assignment.'
           )
+        request.cacheRetention = 'short'
+        request.sessionId = workerSessionId
+        request.collectPerformanceMetrics = true
+        if (!canRead && request.tools?.length) {
+          request.toolChoice = 'none'
+        }
         return request
       },
       registry: {
@@ -191,11 +200,13 @@ function createDelegateResearchTool(
           }
           progress('started')
           try {
+            const workerSessionId = `research-${context.toolCallId}-${index}`
             const { report, usage } = await investigate(
               provider,
               reads,
               task,
               signal,
+              workerSessionId,
               projectInstructions
             )
             if (usage.stepsWithUsage > 0) {

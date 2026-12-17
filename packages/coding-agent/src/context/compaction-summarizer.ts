@@ -5,14 +5,18 @@ import {
   type ChatProviderMessage,
   type ChatProviderStreamInput,
   type ChatProviderTool,
-  ProviderError
+  ProviderError,
+  type ThinkingSelection
 } from '@mico/ai-providers'
 import { createSessionSummaryInstructions } from '../prompt/summary-instructions'
 import { estimatePreparedContextTokens } from './context-estimator'
 import {
   extractFileOperations,
+  extractPinnedConstraints,
   formatFileOperationsSection,
+  formatPinnedConstraintsSection,
   stripFileOperationsSection,
+  stripPinnedConstraintsSection,
   type SerializedFileOperations
 } from './cut-point'
 import { ProviderInputLimitExceeded } from './provider-input'
@@ -40,8 +44,10 @@ interface CompactionSummaryInput {
   signal: AbortSignal
   maxSummaryChars?: number
   priorFileOps?: SerializedFileOperations
+  priorPinnedConstraints?: readonly string[]
   customInstructions?: string
   isSplitTurn?: boolean
+  thinkingEffort?: ThinkingSelection
   hotCacheContext?: HotCacheCompactionContext
   onBeforeBatch?: (batchIndex: number) => void
 }
@@ -49,6 +55,7 @@ interface CompactionSummaryInput {
 interface CompactionSummaryResult {
   summary: string
   fileOps: SerializedFileOperations
+  pinnedConstraints: string[]
 }
 
 function buildSummaryInstructions(
@@ -153,10 +160,13 @@ function buildHotCacheRequest(
   }
   const request: ChatProviderStreamInput = {
     messages,
-    thinkingEffort: 'none',
+    thinkingEffort: input.thinkingEffort ?? 'none',
     signal: input.signal
   }
-  if (tools) request.tools = tools
+  if (tools) {
+    request.tools = tools
+    request.toolChoice = 'none'
+  }
   if (hotCache.cacheRetention !== undefined) request.cacheRetention = hotCache.cacheRetention
   if (hotCache.sessionId !== undefined) request.sessionId = hotCache.sessionId
   return request
@@ -207,7 +217,7 @@ async function generateCompactionSummary(
   }
 
   if (!summary) {
-    const plan = new SummaryInputPlan(input.messages, instructions)
+    const plan = new SummaryInputPlan(input.messages, instructions, input.thinkingEffort ?? 'none')
     let cursor = { index: 0, offset: 0 }
     let budget = SUMMARY_INPUT_BUDGET_TOKENS
     let overflowRetries = 0
@@ -258,17 +268,25 @@ async function generateCompactionSummary(
   }
 
   const fileOps = extractFileOperations(input.messages, input.priorFileOps)
+  const pinnedConstraints = extractPinnedConstraints(input.messages, input.priorPinnedConstraints)
+  const pinnedSection = formatPinnedConstraintsSection(pinnedConstraints)
   const fileOpsSection = formatFileOperationsSection(fileOps)
-  const cleanedSummary = stripFileOperationsSection(summary)
+  const cleanedSummary = stripPinnedConstraintsSection(stripFileOperationsSection(summary))
   let finalSummary = cleanedSummary || summary
+  if (pinnedSection) {
+    const withPinned = finalSummary ? `${finalSummary}\n\n${pinnedSection}` : pinnedSection
+    if (withPinned.length <= maxSummaryChars) {
+      finalSummary = withPinned
+    }
+  }
   if (fileOpsSection) {
-    const withFileOps = cleanedSummary ? `${cleanedSummary}\n\n${fileOpsSection}` : fileOpsSection
+    const withFileOps = finalSummary ? `${finalSummary}\n\n${fileOpsSection}` : fileOpsSection
     if (withFileOps.length <= maxSummaryChars) {
       finalSummary = withFileOps
     }
   }
 
-  return { summary: finalSummary, fileOps }
+  return { summary: finalSummary, fileOps, pinnedConstraints }
 }
 
 export {

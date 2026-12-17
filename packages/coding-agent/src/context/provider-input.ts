@@ -52,6 +52,7 @@ interface TextInput {
   purpose: 'text'
   instructions: string
   text: string
+  thinkingEffort?: ThinkingSelection
   signal: AbortSignal
 }
 
@@ -66,6 +67,7 @@ interface SummaryInput {
   instructions: string
   history: readonly SummarySourceMessage[]
   previousSummary?: string
+  thinkingEffort?: ThinkingSelection
   signal: AbortSignal
 }
 
@@ -129,7 +131,7 @@ function prepareTextInput(input: TextInput | SummaryInput): ChatProviderStreamIn
       { role: 'system', parts: [{ type: 'text', text: input.instructions }] },
       { role: 'user', parts: [{ type: 'text', text }] }
     ],
-    thinkingEffort: 'none',
+    thinkingEffort: input.thinkingEffort ?? 'none',
     signal: input.signal
   }
 }
@@ -170,15 +172,22 @@ function projectToolHistory(
       if (!result.isError && OBSERVATION_TOOLS.has(result.toolName)) {
         const ingestCap = Math.min(limit, INGEST_OBSERVATION_BYTES)
         budget = ingestCap
+        const latched = toolContext?.observations?.getLatchedBudget(result)
+        if (latched !== undefined) {
+          budget = Math.min(budget, latched)
+        }
         let sweptByIdleTtl = false
         if (handle && seen.has(handle)) {
           budget = Math.min(limit, MIN_OBSERVATION_PREVIEW_BYTES)
+        } else if (latched !== undefined && latched <= OLDER_OBSERVATION_PREVIEW_BYTES) {
+          sweptByIdleTtl = true
         } else if (
           idleTtlExpired &&
           !isNewestBatch &&
           Math.min(size, ingestCap) > OLDER_OBSERVATION_PREVIEW_BYTES
         ) {
           budget = Math.min(ingestCap, OLDER_OBSERVATION_PREVIEW_BYTES)
+          toolContext?.observations?.latchBudget(result, budget)
           sweptByIdleTtl = true
         }
         if (handle && !sweptByIdleTtl) seen.add(handle)
@@ -268,6 +277,9 @@ function fitObservations(
         const current = estimateTextTokens(result.output)
         const cost = estimateTextTokens(preview.output)
         if (cost >= current) continue
+        if (original.type === 'tool-result') {
+          observations?.latchBudget(original, OLDER_OBSERVATION_PREVIEW_BYTES)
+        }
         message.parts[index] = preview
         measurement.estimatedInputTokens -= current - cost
       }
@@ -314,6 +326,9 @@ function fitObservations(
           preview = candidate
           cost = tokens
         }
+      }
+      if (original.type === 'tool-result' && OBSERVATION_TOOLS.has(result.toolName)) {
+        observations?.latchBudget(original, low)
       }
       message.parts[index] = preview
       measurement.estimatedInputTokens -= current - cost

@@ -106,6 +106,9 @@ class SessionTree {
     }
     if (input.readFiles !== undefined) entry.readFiles = [...input.readFiles]
     if (input.modifiedFiles !== undefined) entry.modifiedFiles = [...input.modifiedFiles]
+    if (input.pinnedConstraints !== undefined) {
+      entry.pinnedConstraints = [...input.pinnedConstraints]
+    }
     return this.insertEntry(entry)
   }
 

@@ -1,4 +1,8 @@
-import type { ChatProviderMessage, ChatProviderStreamInput } from '@mico/ai-providers'
+import type {
+  ChatProviderMessage,
+  ChatProviderStreamInput,
+  ThinkingSelection
+} from '@mico/ai-providers'
 import { estimatePreparedContextTokens } from './context-estimator'
 import {
   prepareTextInput,
@@ -96,7 +100,8 @@ class SummaryInputPlan {
 
   constructor(
     history: readonly ChatProviderMessage[],
-    private readonly instructions: string
+    private readonly instructions: string,
+    private readonly thinkingEffort: ThinkingSelection = 'none'
   ) {
     let bytes = 0
     let exchange: Evidence['exchange']
@@ -133,6 +138,7 @@ class SummaryInputPlan {
       instructions: this.instructions,
       history: [],
       previousSummary,
+      thinkingEffort: this.thinkingEffort,
       signal
     })
     return estimatePreparedContextTokens(request.messages).estimatedInputTokens
@@ -156,6 +162,7 @@ class SummaryInputPlan {
           instructions: this.instructions,
           history: candidate,
           previousSummary,
+          thinkingEffort: this.thinkingEffort,
           signal
         })
         return estimatePreparedContextTokens(request.messages).estimatedInputTokens <=

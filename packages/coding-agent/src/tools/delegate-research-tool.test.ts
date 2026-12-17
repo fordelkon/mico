@@ -61,7 +61,10 @@ describe('Delegated research', () => {
       role: 'user',
       parts: [{ text: expect.stringMatching(/1 read call/) }]
     })
-    expect(inputs[2].tools).toBeUndefined()
+    expect(inputs[2].tools).toEqual(inputs[0].tools)
+    expect(inputs[2].toolChoice).toBe('none')
+    expect(inputs[2].cacheRetention).toBe('short')
+    expect(inputs[2].sessionId).toBe('research-parent-0')
   })
 
   it('user delegates a large read when space runs low, then the worker keeps bounded evidence', async () => {

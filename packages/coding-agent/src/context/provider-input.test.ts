@@ -464,6 +464,27 @@ describe('tool history projection', () => {
     expect(expired.request.messages[2]).toEqual(history[2])
     expect(old.output).toBe(`${output}-old`)
     expect(history[1]).toHaveProperty('replay.responseId', 'previous')
+
+    // Monotonic budget latch: once an observation was compacted after TTL expiry,
+    // the following warm step must NOT re-inflate it back to 12 KiB and bust the new cache.
+    const nextStepHistory: ChatProviderMessage[] = [
+      ...history,
+      {
+        role: 'tool',
+        parts: [result('step-4-read', 'Read', 'fresh')]
+      }
+    ]
+    const nextWarm = prepareTurnInput({
+      history: nextStepHistory,
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      idleTtlExpired: false,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+    expect(nextWarm.request.messages.slice(0, expired.request.messages.length)).toEqual(
+      expired.request.messages
+    )
   })
 
   it('user replays multibyte tool output when the budget splits a character, then both ends stay readable', () => {

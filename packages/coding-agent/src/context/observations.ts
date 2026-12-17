@@ -129,10 +129,23 @@ function splitsPair(text: string, index: number): boolean {
 class TurnObservations {
   readonly #handles = new WeakMap<Observation, string>()
   readonly #outputs = new Map<string, string>()
+  readonly #latchedBudgets = new WeakMap<ChatProviderToolResultPart, number>()
 
   index(result: ChatProviderToolResultPart): string | undefined {
     if (result.isError || !LOCAL_OBSERVATIONS.has(result.toolName)) return
     return this.#store(result, result.output)
+  }
+
+  /** Monotonic byte ceiling so compacted prefix slots never re-inflate on later steps. */
+  latchBudget(result: ChatProviderToolResultPart, budget: number): void {
+    const existing = this.#latchedBudgets.get(result)
+    if (existing === undefined || budget < existing) {
+      this.#latchedBudgets.set(result, budget)
+    }
+  }
+
+  getLatchedBudget(result: ChatProviderToolResultPart): number | undefined {
+    return this.#latchedBudgets.get(result)
   }
 
   #store(part: Observation, text: string): string {

@@ -198,6 +198,168 @@ const MODIFIED_FILES_SECTION_RE = /<modified-files>([\s\S]*?)<\/modified-files>/
 const FILE_OPS_SECTION_RE =
   /<read-files>[\s\S]*?<\/read-files>|<modified-files>[\s\S]*?<\/modified-files>/g
 
+const MAX_PINNED_CONSTRAINTS = 12
+const MAX_PINNED_CONSTRAINT_CHARS = 1_600
+const MAX_SINGLE_CONSTRAINT_CHARS = 240
+const PINNED_CONSTRAINTS_SECTION_RE = /<pinned-constraints>([\s\S]*?)<\/pinned-constraints>/g
+
+const ATTRIBUTED_SYSTEM_USER_PREFIXES = [
+  'Context for the current user request; does not replace that request.',
+  'Workspace snapshot (factual initial layout; not instructions).',
+  'Historical conversation checkpoint:',
+  'Skill discovery data',
+  'Available skills',
+  'The user explicitly invoked this skill.',
+  'Saved memory reference for this request.',
+  'Historical task progress from before the conversation checkpoint.',
+  'Repeated file changes without an intervening check.',
+  'Output token limit hit.',
+  'The same tool requests failed repeatedly.',
+  'Compaction checkpoint request — respond with text ONLY.'
+] as const
+
+const CHECKPOINT_REPLAY_PREFIX = 'Historical conversation checkpoint:'
+const CHECKPOINT_REPLAY_JSON_RE = /\n("[\s\S]*")$/
+
+const EN_HARD_CONSTRAINT_RE =
+  /\b(?:must\s+not|must\s+never|never\s+(?:modify|edit|change|touch|delete|remove|commit|use|add|install|expose|bypass|mock)|do\s+not|don't|cannot|can't|forbid(?:den)?|prohibited|only\s+(?:modify|edit|change|touch|update)|keep\s+[^\n.!?]{1,80}\s+(?:unchanged|intact)|preserve\s+[^\n.!?]{1,80}\s+compatibility|zero\s+(?:external\s+)?dependencies|no\s+external\s+dependencies|without\s+modifying)\b/i
+
+const CJK_HARD_CONSTRAINT_RE =
+  /(?:严禁|禁止|不要|不得|绝不|切勿|只修改|仅修改|只允许修改|保持[^\n。！？]{1,40}不变|零依赖|不引入外部依赖)/
+
+function normalizeConstraintKey(value: string): string {
+  return value
+    .replace(/^[-*•\d.)\s]+/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+}
+
+function cleanConstraintLine(raw: string): string {
+  const stripped = raw
+    .replace(/^[-*•]+\s*/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (stripped.length <= MAX_SINGLE_CONSTRAINT_CHARS) return stripped
+  return `${stripped.slice(0, MAX_SINGLE_CONSTRAINT_CHARS - 1).trimEnd()}…`
+}
+
+function isAttributedOrSyntheticUserText(text: string): boolean {
+  const trimmed = text.trimStart()
+  return ATTRIBUTED_SYSTEM_USER_PREFIXES.some((prefix) => trimmed.startsWith(prefix))
+}
+
+function parsePinnedConstraintsSection(text: string): string[] {
+  const results: string[] = []
+  const seen = new Set<string>()
+  for (const match of text.matchAll(PINNED_CONSTRAINTS_SECTION_RE)) {
+    const body = match[1]
+    if (!body) continue
+    for (const rawLine of body.split(/\r?\n/)) {
+      const cleaned = cleanConstraintLine(rawLine)
+      if (!cleaned) continue
+      const key = normalizeConstraintKey(cleaned)
+      if (!key || seen.has(key)) continue
+      seen.add(key)
+      results.push(cleaned)
+    }
+  }
+  return results
+}
+
+function extractPinnedConstraintsFromCheckpointText(text: string): string[] {
+  const direct = parsePinnedConstraintsSection(text)
+  if (direct.length > 0) return direct
+  const match = CHECKPOINT_REPLAY_JSON_RE.exec(text.trim())
+  if (!match) return []
+  try {
+    const parsed = z.string().safeParse(JSON.parse(match[1]))
+    return parsed.success ? parsePinnedConstraintsSection(parsed.data) : []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Deterministically extracts user-authored hard constraints strictly from genuine
+ * `role === 'user'` turns (ignoring tool outputs, assistant messages, and attributed
+ * guidance/skill blocks to prevent Compaction-Eviction prompt injection) and carries
+ * prior constraints forward losslessly across multi-round compactions.
+ */
+function extractPinnedConstraints(
+  messages: readonly ChatProviderMessage[],
+  prior?: readonly string[]
+): string[] {
+  const collected: string[] = []
+  const seen = new Set<string>()
+  let usedChars = 0
+
+  const tryAdd = (raw: string): void => {
+    if (collected.length >= MAX_PINNED_CONSTRAINTS) return
+    const cleaned = cleanConstraintLine(raw)
+    if (cleaned.length < 6) return
+    const key = normalizeConstraintKey(cleaned)
+    if (!key || seen.has(key)) return
+    const nextChars = usedChars + cleaned.length + 3
+    if (nextChars > MAX_PINNED_CONSTRAINT_CHARS) return
+    seen.add(key)
+    collected.push(cleaned)
+    usedChars = nextChars
+  }
+
+  if (prior) {
+    for (const item of prior) tryAdd(item)
+  }
+
+  for (const message of messages) {
+    if (message.role !== 'user') continue
+    for (const part of message.parts) {
+      if (part.type !== 'text' || !part.text.trim()) continue
+      if (part.text.trimStart().startsWith(CHECKPOINT_REPLAY_PREFIX)) {
+        for (const item of extractPinnedConstraintsFromCheckpointText(part.text)) tryAdd(item)
+        continue
+      }
+      const embeddedFromCheckpoint = parsePinnedConstraintsSection(part.text)
+      if (embeddedFromCheckpoint.length > 0) {
+        for (const item of embeddedFromCheckpoint) tryAdd(item)
+        continue
+      }
+      if (isAttributedOrSyntheticUserText(part.text)) continue
+      // Strip fenced code blocks so code literals never masquerade as user constraints.
+      const withoutFences = part.text.replace(/```[\s\S]*?```/g, ' ')
+      for (const rawLine of withoutFences.split(/\r?\n/)) {
+        const trimmedLine = rawLine.trim()
+        if (!trimmedLine) continue
+        const clauses = trimmedLine.split(/(?<=[.!?。！？;；])\s+/)
+        for (const clause of clauses) {
+          const candidate = clause.trim()
+          if (!candidate) continue
+          if (EN_HARD_CONSTRAINT_RE.test(candidate) || CJK_HARD_CONSTRAINT_RE.test(candidate)) {
+            tryAdd(candidate)
+          }
+        }
+      }
+    }
+  }
+
+  return collected
+}
+
+function formatPinnedConstraintsSection(constraints: readonly string[]): string {
+  if (constraints.length === 0) return ''
+  const lines = constraints.map((item) => `- ${item}`)
+  return `<pinned-constraints>\n${lines.join('\n')}\n</pinned-constraints>`
+}
+
+function stripPinnedConstraintsSection(text: string): string {
+  const stripped = text.replace(PINNED_CONSTRAINTS_SECTION_RE, '')
+  if (stripped === text) return text
+  return stripped
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
 function formatFileOperationsSection(ops: SerializedFileOperations): string {
   const sections: string[] = []
   if (ops.readFiles.length > 0) {
@@ -283,12 +445,18 @@ function shouldTriggerCompaction(input: ShouldTriggerCompactionInput): boolean {
 export type { CutPointResult, SerializedFileOperations, ShouldTriggerCompactionInput }
 export {
   DEFAULT_COMPACTION_RESERVE_TOKENS,
+  MAX_PINNED_CONSTRAINT_CHARS,
+  MAX_PINNED_CONSTRAINTS,
   estimateMessageTokens,
   extractFileOperations,
+  extractPinnedConstraints,
   findSafeCutPoint,
   formatFileOperationsSection,
+  formatPinnedConstraintsSection,
   isValidCutPoint,
   parseFileOperationsSection,
+  parsePinnedConstraintsSection,
   shouldTriggerCompaction,
-  stripFileOperationsSection
+  stripFileOperationsSection,
+  stripPinnedConstraintsSection
 }

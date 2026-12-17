@@ -302,4 +302,33 @@ describe('compaction summarizer', () => {
     expect(instructions).toMatch(/naming and formatting rules/i)
     expect(instructions).toMatch(/revoked by a later user message/i)
   })
+
+  it('user passes bounded thinkingEffort when compacting a thinking session, then both hot-cache and cold fallback preserve it', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/app.ts' }, 'unexpected')]),
+        fauxResponse('Cold fallback summary.')
+      ]
+    })
+    const textGeneration = new TextGeneration()
+    const result = await generateCompactionSummary({
+      textGeneration,
+      provider,
+      messages: SAMPLE_HISTORY,
+      signal: new AbortController().signal,
+      thinkingEffort: 'low',
+      hotCacheContext: {
+        systemPrompt: 'Main session prompt.',
+        tools: SAMPLE_TOOLS,
+        cacheRetention: 'short',
+        sessionId: 'sess-thinking'
+      }
+    })
+    const requests = provider.getState().requests
+    expect(requests).toHaveLength(2)
+    expect(requests[0].thinkingEffort).toBe('low')
+    expect(requests[0].toolChoice).toBe('none')
+    expect(requests[1].thinkingEffort).toBe('low')
+    expect(result.summary).toContain('Cold fallback summary.')
+  })
 })
