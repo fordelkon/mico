@@ -694,5 +694,49 @@ describe('OpenAI-compatible provider', () => {
       max_tokens: 512,
       temperature: 0.2
     })
+    expect(
+      new Request('https://example.test', fetch.mock.calls[0]?.[1]).headers.get('x-session-id')
+    ).toBe('k'.repeat(64))
+    expect(
+      new Request('https://example.test', fetch.mock.calls[2]?.[1]).headers.get('x-session-id')
+    ).toBe('k'.repeat(64))
+  })
+
+  it('user omits x-session-id when cacheRetention is none, then custom X-Session-Id is preserved when set', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockImplementation(
+        async () =>
+          new Response(
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+          )
+      )
+    const defaultProvider = createChatProvider(providerConfig(), streamDependencies(fetch))
+    const customProvider = createChatProvider(
+      providerConfig({ headers: { 'X-Session-Id': 'custom-session' } }),
+      streamDependencies(fetch)
+    )
+
+    await collect(
+      await defaultProvider.stream(
+        streamInput('Hi', { sessionId: 'sess-none', cacheRetention: 'none' })
+      )
+    )
+    await collect(
+      await customProvider.stream(
+        streamInput('Hi', { sessionId: 'sess-override', cacheRetention: 'short' })
+      )
+    )
+
+    expect(
+      new Request('https://example.test', fetch.mock.calls[0]?.[1]).headers.get('x-session-id')
+    ).toBeNull()
+    expect(await fetchCallRequestBody(fetch, 0)).not.toHaveProperty('prompt_cache_key')
+    expect(
+      new Request('https://example.test', fetch.mock.calls[1]?.[1]).headers.get('x-session-id')
+    ).toBe('custom-session')
+    expect(await fetchCallRequestBody(fetch, 1)).toMatchObject({
+      prompt_cache_key: 'sess-override'
+    })
   })
 })

@@ -30,6 +30,7 @@ import { createTextChunkEmitter } from '../streaming/text-chunks'
 import { createToolCallAssembler } from '../streaming/tool-calls'
 import { getOptimisticThinkingCapabilities } from '../thinking-preferences'
 import {
+  clampPromptCacheKey,
   normalizeAnthropicToolCallId,
   safeParseJsonObject,
   transformMessages
@@ -253,34 +254,37 @@ function applyCacheControlToTools(
   )
 }
 
+function findLastCacheableBlockIndex(content: readonly AnthropicContentBlock[]): number {
+  for (let index = content.length - 1; index >= 0; index -= 1) {
+    const block = content[index]
+    if (block && (block.type === 'text' || block.type === 'tool_result')) return index
+  }
+  return -1
+}
+
 function applyCacheControlToMessages(
   messages: readonly AnthropicMessage[],
   cacheControl: AnthropicCacheControl
 ): AnthropicMessage[] {
-  let targetMessageIndex = -1
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (messages[index]?.role === 'user') {
-      targetMessageIndex = index
-      break
-    }
+  // Mark up to two eligible user turns (latest and previous) so total request
+  // breakpoints stay <= 4 (tools[last] + system + <= 2 user messages) while
+  // pinning the previous step's prefix explicitly across multi-tool batches.
+  const targetBlocksByMessageIndex = new Map<number, number>()
+  for (
+    let index = messages.length - 1;
+    index >= 0 && targetBlocksByMessageIndex.size < 2;
+    index -= 1
+  ) {
+    const message = messages[index]
+    if (!message || message.role !== 'user') continue
+    const blockIndex = findLastCacheableBlockIndex(message.content)
+    if (blockIndex !== -1) targetBlocksByMessageIndex.set(index, blockIndex)
   }
-  if (targetMessageIndex === -1) return [...messages]
-
-  const target = messages[targetMessageIndex]
-  if (!target) return [...messages]
-
-  let targetBlockIndex = -1
-  for (let index = target.content.length - 1; index >= 0; index -= 1) {
-    const block = target.content[index]
-    if (block && (block.type === 'text' || block.type === 'tool_result')) {
-      targetBlockIndex = index
-      break
-    }
-  }
-  if (targetBlockIndex === -1) return [...messages]
+  if (targetBlocksByMessageIndex.size === 0) return [...messages]
 
   return messages.map((message, messageIndex) => {
-    if (messageIndex !== targetMessageIndex) return message
+    const targetBlockIndex = targetBlocksByMessageIndex.get(messageIndex)
+    if (targetBlockIndex === undefined) return message
     return {
       ...message,
       content: message.content.map((block, blockIndex) => {
@@ -318,6 +322,7 @@ function createAnthropicCompatibleProvider(
       cacheRetention,
       maxTokens: inputMaxTokens,
       messages,
+      sessionId,
       temperature,
       tools,
       thinkingEffort,
@@ -345,6 +350,8 @@ function createAnthropicCompatibleProvider(
           }))
         : undefined
       const cacheControl = toCacheControl(cacheRetention)
+      const sessionAffinityId =
+        sessionId && cacheRetention !== 'none' ? clampPromptCacheKey(sessionId) : undefined
       const features: OptionalRequestFeature[] = cacheControl ? ['cacheControl'] : []
       const negotiatedThinkingEffort =
         thinkingEffort !== 'none' && thinkingEffort !== 'default' && thinkingEffort !== 'auto'
@@ -404,6 +411,8 @@ function createAnthropicCompatibleProvider(
             variant.useFallbackAuth ? 'bearer' : 'api-key'
           )
           headers.set('content-type', 'application/json')
+          if (sessionAffinityId && !headers.has('x-session-id'))
+            headers.set('x-session-id', sessionAffinityId)
           return dependencies.fetch(chatUrl, {
             method: 'POST',
             headers,

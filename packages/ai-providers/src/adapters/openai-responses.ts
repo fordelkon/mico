@@ -305,6 +305,8 @@ function createOpenAIResponsesProvider(
           })
           if (configuration.apiKey && !headers.has('authorization'))
             headers.set('authorization', `Bearer ${configuration.apiKey}`)
+          if (promptCacheKey && !headers.has('x-session-id'))
+            headers.set('x-session-id', promptCacheKey)
           return dependencies.fetch(responsesUrl, {
             method: 'POST',
             headers,

@@ -762,4 +762,266 @@ describe('Anthropic-compatible provider', () => {
       ]
     })
   })
+
+  it('user gets four cache breakpoints across tools, system, and two user turns when history grows, then limit holds', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(new Response('event: message_stop\ndata: {}\n\n'))
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+    const writeTool = {
+      name: 'write',
+      description: 'Write a file.',
+      inputSchema: { type: 'object', properties: { path: { type: 'string' } } }
+    }
+
+    await collect(
+      await provider.stream(
+        streamInput('Unused', {
+          cacheRetention: 'short',
+          tools: [readTool, writeTool],
+          messages: [
+            { role: 'system', parts: [{ type: 'text', text: 'System rules.' }] },
+            { role: 'user', parts: [{ type: 'text', text: 'Workspace snapshot.' }] },
+            { role: 'user', parts: [{ type: 'text', text: 'Inspect files.' }] },
+            {
+              role: 'assistant',
+              parts: [
+                {
+                  type: 'tool-call',
+                  toolCallId: 'toolu_1',
+                  toolName: 'read',
+                  argumentsJson: '{"path":"a.ts"}'
+                },
+                {
+                  type: 'tool-call',
+                  toolCallId: 'toolu_2',
+                  toolName: 'read',
+                  argumentsJson: '{"path":"b.ts"}'
+                }
+              ]
+            },
+            {
+              role: 'tool',
+              parts: [
+                {
+                  type: 'tool-result',
+                  toolCallId: 'toolu_1',
+                  toolName: 'read',
+                  output: 'file a',
+                  isError: false
+                }
+              ]
+            },
+            {
+              role: 'tool',
+              parts: [
+                {
+                  type: 'tool-result',
+                  toolCallId: 'toolu_2',
+                  toolName: 'read',
+                  output: 'file b',
+                  isError: false
+                }
+              ]
+            },
+            {
+              role: 'assistant',
+              parts: [
+                {
+                  type: 'tool-call',
+                  toolCallId: 'toolu_3',
+                  toolName: 'read',
+                  argumentsJson: '{"path":"c.ts"}'
+                }
+              ]
+            },
+            {
+              role: 'tool',
+              parts: [
+                {
+                  type: 'tool-result',
+                  toolCallId: 'toolu_3',
+                  toolName: 'read',
+                  output: 'file c',
+                  isError: false
+                }
+              ]
+            }
+          ]
+        })
+      )
+    )
+
+    const body = await fetchCallRequestBody(fetch)
+    expect(body).toEqual({
+      model: 'claude',
+      max_tokens: 8192,
+      stream: true,
+      system: [{ type: 'text', text: 'System rules.', cache_control: { type: 'ephemeral' } }],
+      tools: [
+        { name: 'read', description: 'Read a file.', input_schema: readTool.inputSchema },
+        {
+          name: 'write',
+          description: 'Write a file.',
+          input_schema: writeTool.inputSchema,
+          cache_control: { type: 'ephemeral' }
+        }
+      ],
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'Workspace snapshot.' }] },
+        { role: 'user', content: [{ type: 'text', text: 'Inspect files.' }] },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'tool_use', id: 'toolu_1', name: 'read', input: { path: 'a.ts' } },
+            { type: 'tool_use', id: 'toolu_2', name: 'read', input: { path: 'b.ts' } }
+          ]
+        },
+        {
+          role: 'user',
+          content: [
+            { type: 'tool_result', tool_use_id: 'toolu_1', content: 'file a', is_error: false },
+            {
+              type: 'tool_result',
+              tool_use_id: 'toolu_2',
+              content: 'file b',
+              is_error: false,
+              cache_control: { type: 'ephemeral' }
+            }
+          ]
+        },
+        {
+          role: 'assistant',
+          content: [{ type: 'tool_use', id: 'toolu_3', name: 'read', input: { path: 'c.ts' } }]
+        },
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 'toolu_3',
+              content: 'file c',
+              is_error: false,
+              cache_control: { type: 'ephemeral' }
+            }
+          ]
+        }
+      ]
+    })
+    expect(JSON.stringify(body).match(/"cache_control":/g)?.length).toBe(4)
+  })
+
+  it('user gets both guidance and prompt cached when two user messages start a turn, then non-cacheable turns are skipped', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(new Response('event: message_stop\ndata: {}\n\n'))
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+
+    await collect(
+      await provider.stream(
+        streamInput('Unused', {
+          cacheRetention: 'long',
+          messages: [
+            { role: 'user', parts: [{ type: 'text', text: 'Project guidance.' }] },
+            {
+              role: 'user',
+              parts: [
+                { type: 'text', text: 'First line.' },
+                { type: 'text', text: 'Second line.' }
+              ]
+            },
+            {
+              role: 'user',
+              parts: [{ type: 'reasoning', text: 'Opaque', signature: 'sig_only' }]
+            }
+          ]
+        })
+      )
+    )
+
+    const body = await fetchCallRequestBody(fetch)
+    expect(body).toEqual({
+      model: 'claude',
+      max_tokens: 8192,
+      stream: true,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: 'Project guidance.',
+              cache_control: { type: 'ephemeral', ttl: '1h' }
+            }
+          ]
+        },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'First line.' },
+            {
+              type: 'text',
+              text: 'Second line.',
+              cache_control: { type: 'ephemeral', ttl: '1h' }
+            }
+          ]
+        },
+        {
+          role: 'user',
+          content: [{ type: 'thinking', thinking: 'Opaque', signature: 'sig_only' }]
+        }
+      ]
+    })
+    expect(JSON.stringify(body).match(/"cache_control":/g)?.length).toBe(2)
+  })
+
+  it('user sends a clamped x-session-id header when sessionId is set, then cacheRetention none omits it', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockImplementation(async () => new Response('event: message_stop\ndata: {}\n\n'))
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+    const longSessionId = 'a'.repeat(72)
+
+    await collect(
+      await provider.stream(
+        streamInput('Hi', { sessionId: longSessionId, cacheRetention: 'short' })
+      )
+    )
+    await collect(await provider.stream(streamInput('Hi', { sessionId: 'sess-default' })))
+    await collect(
+      await provider.stream(
+        streamInput('Hi', { sessionId: 'sess-uncached', cacheRetention: 'none' })
+      )
+    )
+
+    expect(
+      new Request('https://example.test', fetch.mock.calls[0]?.[1]).headers.get('x-session-id')
+    ).toBe('a'.repeat(64))
+    expect(
+      new Request('https://example.test', fetch.mock.calls[1]?.[1]).headers.get('x-session-id')
+    ).toBe('sess-default')
+    expect(
+      new Request('https://example.test', fetch.mock.calls[2]?.[1]).headers.get('x-session-id')
+    ).toBeNull()
+  })
+
+  it('user keeps custom X-Session-Id header when configured on Anthropic provider, then sessionId does not overwrite it', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(new Response('event: message_stop\ndata: {}\n\n'))
+    const provider = createChatProvider(
+      providerConfig({ headers: { 'X-Session-Id': 'custom-affinity' } }),
+      streamDependencies(fetch)
+    )
+
+    await collect(
+      await provider.stream(
+        streamInput('Hi', { sessionId: 'session-from-input', cacheRetention: 'short' })
+      )
+    )
+
+    expect(
+      new Request('https://example.test', fetch.mock.calls[0]?.[1]).headers.get('x-session-id')
+    ).toBe('custom-affinity')
+  })
 })

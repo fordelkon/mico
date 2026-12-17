@@ -607,6 +607,12 @@ describe('OpenAI Responses provider', () => {
     })
     expect(retriedBody).not.toHaveProperty('prompt_cache_key')
     expect(retriedBody).not.toHaveProperty('prompt_cache_retention')
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('x-session-id')).toBe(
+      's'.repeat(64)
+    )
+    expect(new Headers(fetchMock.mock.calls[1]?.[1]?.headers).get('x-session-id')).toBe(
+      's'.repeat(64)
+    )
   })
 
   it('user omits prompt cache key when cacheRetention is none, then request stays uncached', async () => {
@@ -627,6 +633,33 @@ describe('OpenAI Responses provider', () => {
     const body = await fetchCallRequestBody(fetchMock)
     expect(body).not.toHaveProperty('prompt_cache_key')
     expect(body).not.toHaveProperty('prompt_cache_retention')
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('x-session-id')).toBeNull()
+  })
+
+  it('user keeps custom X-Session-Id header on Responses requests when configured, then sessionId does not overwrite it', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(sseResponse('event: response.completed\ndata: {}\n\n'))
+    const provider = createChatProvider(
+      providerConfig({ headers: { 'X-Session-Id': 'pinned-session' } }),
+      streamDependencies(fetchMock)
+    )
+
+    await collect(
+      await provider.stream(
+        streamInput('Hello', {
+          sessionId: 'generated-session',
+          cacheRetention: 'short'
+        })
+      )
+    )
+
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('x-session-id')).toBe(
+      'pinned-session'
+    )
+    expect(await fetchCallRequestBody(fetchMock)).toMatchObject({
+      prompt_cache_key: 'generated-session'
+    })
   })
 
   it('user gets encrypted reasoning streamed and replayed statelessly when thinking is enabled, then disabled thinking omits it', async () => {

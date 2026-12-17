@@ -253,6 +253,8 @@ function createOpenAICompatibleProvider(
       const serializedTools = tools?.length ? toTools(tools) : undefined
       const promptCacheKey =
         sessionId && cacheRetention !== 'none' ? clampPromptCacheKey(sessionId) : undefined
+      if (promptCacheKey && !headers.has('x-session-id'))
+        headers.set('x-session-id', promptCacheKey)
       const features: OptionalRequestFeature[] = []
       if (collectPerformanceMetrics) features.push('streamOptions')
       if (promptCacheKey) features.push('promptCacheKey')
