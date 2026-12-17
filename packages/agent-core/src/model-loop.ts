@@ -54,12 +54,15 @@ type PreparedStepInput = Pick<
   ChatProviderStreamInput,
   | 'messages'
   | 'tools'
+  | 'toolChoice'
   | 'cacheRetention'
   | 'sessionId'
   | 'maxTokens'
   | 'temperature'
   | 'collectPerformanceMetrics'
->
+> & {
+  thinkingEffort?: ThinkingSelection
+}
 
 interface ModelLoopPrepareStepContext {
   readonly step: number
@@ -342,12 +345,19 @@ async function runModelLoop({
       }
       const stepNumber = responseCount + 1
       // Projection runs once per logical step; retries reuse this exact request.
+      const preparedStep = prepareStep(history, toolsAllowed, { step: stepNumber, toolsAllowed })
       const request: ChatProviderStreamInput = {
-        ...prepareStep(history, toolsAllowed, { step: stepNumber, toolsAllowed }),
-        thinkingEffort,
+        ...preparedStep,
+        thinkingEffort: preparedStep.thinkingEffort ?? thinkingEffort,
         signal
       }
-      if (!toolsAllowed) request.tools = undefined
+      if (!toolsAllowed) {
+        if (request.tools?.length && request.cacheRetention && request.cacheRetention !== 'none') {
+          request.toolChoice = 'none'
+        } else {
+          request.tools = undefined
+        }
+      }
       signal.throwIfAborted()
       if (steering) {
         steering.apply()

@@ -939,6 +939,130 @@ describe('runModelLoop', () => {
       parts: [{ type: 'text', text: 'Step 2' }]
     })
   })
+
+  it('user alternates failing Edit and succeeding Read when running loop, then oscillation warns without disabling tools', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Edit', { path: 'a.ts', old: 'x' }, 'e1')]),
+        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'r1')]),
+        fauxResponse([fauxToolCall('Edit', { path: 'a.ts', old: 'x' }, 'e2')]),
+        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'r2')]),
+        fauxResponse([fauxToolCall('Edit', { path: 'a.ts', old: 'x' }, 'e3')]),
+        fauxResponse('Changed strategy and finished.')
+      ],
+      simulatePromptCache: true
+    })
+    const steps: AgentStep[] = []
+
+    await runModelLoop({
+      provider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Fix a.ts' }] }],
+      thinkingEffort: 'medium',
+      signal: new AbortController().signal,
+      registry: {
+        executeBatch: async (calls) =>
+          calls.map((call) => {
+            if (call.toolName === 'Edit') {
+              return {
+                result: {
+                  type: 'tool-result',
+                  toolCallId: call.toolCallId,
+                  toolName: call.toolName,
+                  output: 'old_string not found',
+                  isError: true
+                },
+                trace: {
+                  toolCallId: call.toolCallId,
+                  toolName: call.toolName,
+                  input: call.input,
+                  output: 'old_string not found',
+                  isError: true,
+                  startedAt: 1,
+                  finishedAt: 2,
+                  durationMs: 1
+                }
+              }
+            }
+            return makeExecution(call.toolCallId, call.toolName, 'file contents')
+          })
+      },
+      prepareStep: (history, _toolsAllowed, context) => ({
+        messages: [...history],
+        tools: [
+          { name: 'Read', description: 'Read', inputSchema: { type: 'object' } },
+          { name: 'Edit', description: 'Edit', inputSchema: { type: 'object' } }
+        ],
+        cacheRetention: 'short',
+        sessionId: 'osc-1',
+        thinkingEffort: context.step === 1 ? 'high' : 'low'
+      }),
+      onStep: (step) => steps.push(step)
+    })
+
+    expect(steps[0]?.continuationPrompt).toBeUndefined()
+    expect(steps[2]?.continuationPrompt).toBeUndefined()
+    expect(steps[4]?.continuationPrompt).toContain(
+      'The tool "Edit" has failed with identical arguments 3 times recently.'
+    )
+    expect(provider.getState().requests[5]?.tools).toHaveLength(2)
+    expect(provider.getState().requests[0]?.thinkingEffort).toBe('high')
+    expect(provider.getState().requests[1]?.thinkingEffort).toBe('low')
+  })
+
+  it('user hits five consecutive tool failures when caching is active, then tools stay in prefix with toolChoice none', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Edit', { path: 'a.ts' }, 'f1')]),
+        fauxResponse([fauxToolCall('Edit', { path: 'a.ts' }, 'f2')]),
+        fauxResponse([fauxToolCall('Edit', { path: 'a.ts' }, 'f3')]),
+        fauxResponse([fauxToolCall('Edit', { path: 'a.ts' }, 'f4')]),
+        fauxResponse([fauxToolCall('Edit', { path: 'a.ts' }, 'f5')]),
+        fauxResponse('Summarizing blocker with warm cache.')
+      ],
+      simulatePromptCache: true
+    })
+
+    await runModelLoop({
+      provider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Edit file.' }] }],
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      registry: {
+        executeBatch: async (calls) =>
+          calls.map((call) => ({
+            result: {
+              type: 'tool-result',
+              toolCallId: call.toolCallId,
+              toolName: call.toolName,
+              output: 'failed',
+              isError: true
+            },
+            trace: {
+              toolCallId: call.toolCallId,
+              toolName: call.toolName,
+              input: call.input,
+              output: 'failed',
+              isError: true,
+              startedAt: 1,
+              finishedAt: 2,
+              durationMs: 1
+            }
+          }))
+      },
+      prepareStep: (history) => ({
+        messages: [...history],
+        tools: [{ name: 'Edit', description: 'Edit', inputSchema: { type: 'object' } }],
+        cacheRetention: 'short',
+        sessionId: 'cache-keep-tools'
+      })
+    })
+
+    const finalReq = provider.getState().requests[5]
+    expect(finalReq?.tools).toEqual([
+      { name: 'Edit', description: 'Edit', inputSchema: { type: 'object' } }
+    ])
+    expect(finalReq?.toolChoice).toBe('none')
+  })
 })
 
 describe('AggregatedUsage helpers', () => {

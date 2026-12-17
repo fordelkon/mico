@@ -36,14 +36,22 @@ class RepeatedToolFailures {
   }
 
   observe(calls: ToolCall[], results: ChatProviderToolResultPart[]): string | undefined {
-    const inputs = new Map(calls.map((call) => [call.toolCallId, call.input]))
-
-    if (!results.length || results.some((result) => !result.isError)) {
+    if (!results.length) {
       this.previous = undefined
       this.count = 0
-      this.recentFailedKeys.length = 0
-      this.warnedOscillationKeys.clear()
       return undefined
+    }
+
+    const inputs = new Map(calls.map((call) => [call.toolCallId, call.input]))
+    const hasSuccess = results.some((result) => !result.isError)
+
+    if (hasSuccess) {
+      // At least one tool call succeeded: reset the consecutive all-failing streak so
+      // tools are not disabled at 5, while preserving sliding-window oscillation state
+      // across alternating patterns such as Edit(fail) -> Read(ok) -> Edit(same fail).
+      this.previous = undefined
+      this.count = 0
+      return this.observeSlidingWindowFailures(inputs, results)
     }
 
     // Call IDs change between retries. Malformed arguments count by tool name,
@@ -54,7 +62,6 @@ class RepeatedToolFailures {
     this.count = signature === this.previous ? this.count + 1 : 1
     this.previous = signature
 
-    // Still record into the sliding window so mixed/oscillating patterns stay tracked.
     const windowPrompt = this.observeSlidingWindowFailures(inputs, results)
 
     if (!this.toolsAllowed)
@@ -68,16 +75,30 @@ class RepeatedToolFailures {
     inputs: ReadonlyMap<string, ToolCall['input']>,
     results: readonly ChatProviderToolResultPart[]
   ): string | undefined {
+    const succeededToolsInBatch = new Set<string>()
+    for (const result of results) {
+      if (!result.isError) succeededToolsInBatch.add(result.toolName)
+    }
+
     let triggeredToolName: string | undefined
     for (const result of results) {
       const key = toolRequestKey(result.toolName, inputs.get(result.toolCallId) ?? null)
       if (!result.isError) {
-        this.warnedOscillationKeys.delete(key)
+        this.purgeFailedKey(key)
+        continue
+      }
+      // Multi-target discovery batches where a sibling call of the same tool succeeded
+      // (e.g. Read([missing, exists])) clear that tool's polling history rather than oscillating.
+      if (succeededToolsInBatch.has(result.toolName)) {
+        this.purgeFailedToolPrefix(result.toolName)
         continue
       }
       this.recentFailedKeys.push(key)
       if (this.recentFailedKeys.length > OSCILLATION_WINDOW_SIZE) {
-        this.recentFailedKeys.shift()
+        const evicted = this.recentFailedKeys.shift()
+        if (evicted !== undefined && !this.recentFailedKeys.includes(evicted)) {
+          this.warnedOscillationKeys.delete(evicted)
+        }
       }
       let occurrences = 0
       for (const recorded of this.recentFailedKeys) {
@@ -92,6 +113,33 @@ class RepeatedToolFailures {
       return `The tool "${triggeredToolName}" has failed with identical arguments ${OSCILLATION_WARN_COUNT} times recently. Stop repeating the same failing call, re-inspect the target, and choose a different approach.`
     }
     return undefined
+  }
+
+  private purgeFailedKey(targetKey: string): void {
+    let writeIndex = 0
+    for (let readIndex = 0; readIndex < this.recentFailedKeys.length; readIndex += 1) {
+      if (this.recentFailedKeys[readIndex] !== targetKey) {
+        this.recentFailedKeys[writeIndex] = this.recentFailedKeys[readIndex]
+        writeIndex += 1
+      }
+    }
+    this.recentFailedKeys.length = writeIndex
+    this.warnedOscillationKeys.delete(targetKey)
+  }
+
+  private purgeFailedToolPrefix(toolName: string): void {
+    const prefix = `[${JSON.stringify(toolName)},`
+    let writeIndex = 0
+    for (let readIndex = 0; readIndex < this.recentFailedKeys.length; readIndex += 1) {
+      const entry = this.recentFailedKeys[readIndex]
+      if (entry.startsWith(prefix)) {
+        this.warnedOscillationKeys.delete(entry)
+      } else {
+        this.recentFailedKeys[writeIndex] = entry
+        writeIndex += 1
+      }
+    }
+    this.recentFailedKeys.length = writeIndex
   }
 }
 
