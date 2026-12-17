@@ -61,6 +61,7 @@ export type {
   ChatProviderToolCall,
   ChatProviderToolCallPart,
   ChatProviderToolResultPart,
+  ChatToolChoice,
   DiscoveredModel,
   DiscoverableProviderId,
   JsonObject,

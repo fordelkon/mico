@@ -1,4 +1,4 @@
-﻿import type { ProviderMetadata } from 'ai'
+import type { ProviderMetadata } from 'ai'
 import * as z from 'zod'
 
 import { createAnthropicHeaders } from '../anthropic-auth'
@@ -81,6 +81,7 @@ type AnthropicRequest = {
     | { type: 'disabled' }
     | { type: 'enabled'; budget_tokens: number }
   output_config?: { effort: AnthropicEffort }
+  tool_choice?: { type: 'auto' | 'none' }
   tools?: AnthropicTool[]
 }
 // 8192 is a conservative fallback, not a universal model limit. Callers can
@@ -324,6 +325,7 @@ function createAnthropicCompatibleProvider(
       messages,
       sessionId,
       temperature,
+      toolChoice,
       tools,
       thinkingEffort,
       signal,
@@ -352,7 +354,9 @@ function createAnthropicCompatibleProvider(
       const cacheControl = toCacheControl(cacheRetention)
       const sessionAffinityId =
         sessionId && cacheRetention !== 'none' ? clampPromptCacheKey(sessionId) : undefined
-      const features: OptionalRequestFeature[] = cacheControl ? ['cacheControl'] : []
+      const features: OptionalRequestFeature[] = []
+      if (baseTools && toolChoice === 'none') features.push('toolChoiceNone')
+      if (cacheControl) features.push('cacheControl')
       const negotiatedThinkingEffort =
         thinkingEffort !== 'none' && thinkingEffort !== 'default' && thinkingEffort !== 'auto'
           ? thinkingEffort
@@ -378,6 +382,11 @@ function createAnthropicCompatibleProvider(
           body.tools = useCacheControl
             ? applyCacheControlToTools(baseTools, cacheControl)
             : baseTools
+          if (toolChoice === 'auto') {
+            body.tool_choice = { type: 'auto' }
+          } else if (toolChoice === 'none' && !variant.disabledFeatures?.has('toolChoiceNone')) {
+            body.tool_choice = { type: 'none' }
+          }
         }
         let thinkingEnabled = false
         if (variant.includeThinking && negotiatedThinkingEffort !== null) {

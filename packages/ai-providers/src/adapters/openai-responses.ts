@@ -1,4 +1,4 @@
-﻿import type { ProviderMetadata } from 'ai'
+import type { ProviderMetadata } from 'ai'
 import * as z from 'zod'
 
 import type {
@@ -116,6 +116,7 @@ type OpenAIResponsesRequest = {
   instructions?: string
   stream: true
   input: OpenAIInputItem[]
+  tool_choice?: 'auto' | 'none'
   tools?: ReturnType<typeof toTools>
   max_output_tokens?: number
   temperature?: number
@@ -243,6 +244,7 @@ function createOpenAIResponsesProvider(
       messages,
       sessionId,
       temperature,
+      toolChoice,
       tools,
       thinkingEffort,
       signal,
@@ -270,8 +272,9 @@ function createOpenAIResponsesProvider(
       const promptCacheKey =
         sessionId && cacheRetention !== 'none' ? clampPromptCacheKey(sessionId) : undefined
       const promptCacheRetention = cacheRetention === 'long' ? ('24h' as const) : undefined
-      const features: OptionalRequestFeature[] =
-        promptCacheKey || promptCacheRetention ? ['promptCacheKey'] : []
+      const features: OptionalRequestFeature[] = []
+      if (tools?.length && toolChoice === 'none') features.push('toolChoiceNone')
+      if (promptCacheKey || promptCacheRetention) features.push('promptCacheKey')
 
       const includeEncryptedReasoning = !previousResponse && thinkingEffort !== 'none'
       const serializedInput = toOpenAIInput(inputMessages, { includeEncryptedReasoning })
@@ -290,7 +293,13 @@ function createOpenAIResponsesProvider(
           }
           if (instructions) body.instructions = instructions
           if (previousResponse) body.previous_response_id = previousResponse.responseId
-          if (tools?.length) body.tools = toTools(tools)
+          if (tools?.length) {
+            body.tools = toTools(tools)
+            if (toolChoice === 'auto') body.tool_choice = 'auto'
+            else if (toolChoice === 'none' && !variant.disabledFeatures?.has('toolChoiceNone')) {
+              body.tool_choice = 'none'
+            }
+          }
           if (maxTokens !== undefined) body.max_output_tokens = maxTokens
           if (temperature !== undefined) body.temperature = temperature
           if (!variant.disabledFeatures?.has('promptCacheKey')) {

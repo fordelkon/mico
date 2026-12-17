@@ -1,4 +1,4 @@
-﻿import * as z from 'zod'
+import * as z from 'zod'
 
 import type {
   ChatProvider,
@@ -39,6 +39,7 @@ type OpenAICompatibleRequest = {
   temperature?: number
   prompt_cache_key?: string
   reasoning_effort?: string
+  tool_choice?: 'auto' | 'none'
   tools?: Array<{
     type: 'function'
     function: {
@@ -233,6 +234,7 @@ function createOpenAICompatibleProvider(
       messages,
       sessionId,
       temperature,
+      toolChoice,
       tools,
       thinkingEffort,
       signal,
@@ -256,6 +258,7 @@ function createOpenAICompatibleProvider(
       if (promptCacheKey && !headers.has('x-session-id'))
         headers.set('x-session-id', promptCacheKey)
       const features: OptionalRequestFeature[] = []
+      if (serializedTools && toolChoice === 'none') features.push('toolChoiceNone')
       if (collectPerformanceMetrics) features.push('streamOptions')
       if (promptCacheKey) features.push('promptCacheKey')
 
@@ -269,7 +272,13 @@ function createOpenAICompatibleProvider(
             messages: serializedMessages,
             stream: true
           }
-          if (serializedTools) body.tools = serializedTools
+          if (serializedTools) {
+            body.tools = serializedTools
+            if (toolChoice === 'auto') body.tool_choice = 'auto'
+            else if (toolChoice === 'none' && !variant.disabledFeatures?.has('toolChoiceNone')) {
+              body.tool_choice = 'none'
+            }
+          }
           if (collectPerformanceMetrics && !variant.disabledFeatures?.has('streamOptions'))
             body.stream_options = { include_usage: true }
           if (maxTokens !== undefined) body.max_tokens = maxTokens

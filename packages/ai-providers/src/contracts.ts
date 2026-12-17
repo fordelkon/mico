@@ -92,6 +92,8 @@ type ChatProviderMessage =
   | { role: 'tool'; parts: ChatProviderToolResultPart[]; providerMetadata?: ProviderMetadata }
 type ChatProviderTool = { name: string; description: string; inputSchema: JsonObject }
 
+type ChatToolChoice = 'auto' | 'none'
+
 type ChatProviderStreamInput = {
   cacheRetention?: CacheRetention
   collectPerformanceMetrics?: boolean
@@ -99,6 +101,7 @@ type ChatProviderStreamInput = {
   messages: ChatProviderMessage[]
   sessionId?: string
   temperature?: number
+  toolChoice?: ChatToolChoice
   tools?: readonly ChatProviderTool[]
   thinkingEffort: ThinkingSelection
   signal: AbortSignal
@@ -188,6 +191,7 @@ export type {
   ChatProviderToolCallPart,
   ChatProviderToolResultPart,
   ChatProviderStreamInput,
+  ChatToolChoice,
   DiscoveredModel,
   DiscoverableProviderId,
   JsonObject,

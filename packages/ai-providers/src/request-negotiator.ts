@@ -1,4 +1,4 @@
-﻿import type { ThinkingSelection } from './contracts'
+import type { ThinkingSelection } from './contracts'
 import { responseHasContextOverflow } from './provider-error'
 import { isOptimisticThinkingEffort } from './thinking-preferences'
 
@@ -7,6 +7,7 @@ type OptionalRequestFeature =
   | 'promptCacheKey'
   | 'streamOptions'
   | 'thinkingDisabled'
+  | 'toolChoiceNone'
 
 /**
  * One attempt's request aspects. Adapters apply these flags when building

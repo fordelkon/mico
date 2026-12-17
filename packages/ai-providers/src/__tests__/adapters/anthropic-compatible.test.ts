@@ -1024,4 +1024,42 @@ describe('Anthropic-compatible provider', () => {
       new Request('https://example.test', fetch.mock.calls[0]?.[1]).headers.get('x-session-id')
     ).toBe('custom-affinity')
   })
+
+  it('user sets toolChoice none when tools stay cached, then gateway rejection falls back and remembers', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        new Response('{"error":"tool_choice none unsupported"}', { status: 400 })
+      )
+      .mockImplementation(async () => new Response('event: message_stop\ndata: {}\n\n'))
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+
+    const input = streamInput('Synthesize report.', {
+      cacheRetention: 'short',
+      tools: [readTool],
+      toolChoice: 'none',
+      thinkingEffort: 'none'
+    })
+
+    await collect(await provider.stream(input))
+    await collect(await provider.stream(input))
+
+    expect(fetch).toHaveBeenCalledTimes(3)
+    const firstBody = await fetchCallRequestBody(fetch, 0)
+    const secondBody = await fetchCallRequestBody(fetch, 1)
+    const thirdBody = await fetchCallRequestBody(fetch, 2)
+
+    expect(firstBody).toMatchObject({
+      tool_choice: { type: 'none' },
+      tools: [{ name: 'read', cache_control: { type: 'ephemeral' } }]
+    })
+    expect(secondBody).not.toHaveProperty('tool_choice')
+    expect(secondBody).toMatchObject({
+      tools: [{ name: 'read', cache_control: { type: 'ephemeral' } }]
+    })
+    expect(thirdBody).not.toHaveProperty('tool_choice')
+    expect(thirdBody).toMatchObject({
+      tools: [{ name: 'read', cache_control: { type: 'ephemeral' } }]
+    })
+  })
 })
