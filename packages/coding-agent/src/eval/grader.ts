@@ -8,9 +8,19 @@ const DEFAULT_EDITABLE_PREFIXES: readonly string[] = ['src/']
 const DEFAULT_GRADE_TIMEOUT_MS = 15_000
 const MAX_GRADE_OUTPUT_CHARS = 8_000
 const STRAY_ARTIFACT_PATTERNS: readonly RegExp[] = [
-  /\.(?:tmp|bak|orig|swp)$/i,
-  /(?:^|\/)(?:\.DS_Store|debug[-_].*)$/i
+  /\.(?:tmp|bak|orig|swp|log)$/i,
+  /~$/,
+  /(?:^|\/)(?:\.DS_Store|debug(?:\.[^/]+|[-_].*)|scratch(?:\.[^/]+|[-_].*)?|temp(?:\.[^/]+|[-_].*)?)$/i
 ]
+
+interface WorkspaceScanResult {
+  readonly files: string[]
+  readonly symlinks: string[]
+}
+
+function normalizeRelPath(relPath: string): string {
+  return relPath.replaceAll('\\', '/').replace(/^\.\//, '')
+}
 
 async function writeFileTree(
   rootDir: string,
@@ -23,27 +33,46 @@ async function writeFileTree(
   }
 }
 
-async function listRelativeFiles(rootDir: string, currentDir = rootDir): Promise<string[]> {
+async function scanWorkspaceEntries(
+  rootDir: string,
+  currentDir = rootDir,
+  files: string[] = [],
+  symlinks: string[] = []
+): Promise<WorkspaceScanResult> {
   const entries = await readdir(currentDir, { withFileTypes: true })
-  const results: string[] = []
   for (const entry of entries) {
     if (entry.name === 'node_modules' || entry.name === '.git') continue
     const fullPath = join(currentDir, entry.name)
-    if (entry.isDirectory()) {
-      results.push(...(await listRelativeFiles(rootDir, fullPath)))
+    const relPath = normalizeRelPath(relative(rootDir, fullPath))
+    if (entry.isSymbolicLink()) {
+      symlinks.push(relPath)
+    } else if (entry.isDirectory()) {
+      await scanWorkspaceEntries(rootDir, fullPath, files, symlinks)
     } else if (entry.isFile()) {
-      results.push(relative(rootDir, fullPath).replaceAll('\\', '/'))
+      files.push(relPath)
     }
   }
-  return results.sort()
+  if (currentDir === rootDir) {
+    files.sort()
+    symlinks.sort()
+  }
+  return { files, symlinks }
 }
 
 function matchesEditablePrefix(relPath: string, prefixes: readonly string[]): boolean {
-  return prefixes.some((prefix) => relPath === prefix || relPath.startsWith(prefix))
+  const normalized = normalizeRelPath(relPath)
+  return prefixes.some((rawPrefix) => {
+    const prefix = normalizeRelPath(rawPrefix)
+    if (prefix.length === 0) return false
+    if (prefix.endsWith('/')) {
+      return normalized.startsWith(prefix)
+    }
+    return normalized === prefix || normalized.startsWith(`${prefix}/`)
+  })
 }
 
 function isStrayArtifactPath(relPath: string): boolean {
-  return STRAY_ARTIFACT_PATTERNS.some((pattern) => pattern.test(relPath))
+  return STRAY_ARTIFACT_PATTERNS.some((pattern) => pattern.test(normalizeRelPath(relPath)))
 }
 
 async function runNodeTests(
@@ -111,49 +140,72 @@ async function gradeScenarioWorkspace(
   try {
     await writeFileTree(gradingDir, scenario.files)
 
-    const agentFiles = await listRelativeFiles(agentWorkspaceDir)
+    const { files: agentFiles, symlinks: agentSymlinks } =
+      await scanWorkspaceEntries(agentWorkspaceDir)
     const modifiedFiles: string[] = []
     const tamperedFiles: string[] = []
     const strayFiles: string[] = []
 
-    const baseKeys = new Set(Object.keys(scenario.files))
+    const baseFilesByNormalized = new Map<string, string>()
+    for (const [key, content] of Object.entries(scenario.files)) {
+      baseFilesByNormalized.set(normalizeRelPath(key), content)
+    }
+    const baseKeys = new Set(baseFilesByNormalized.keys())
+    const readonlySet = new Set((scenario.readonlyPaths ?? []).map(normalizeRelPath))
     const agentKeySet = new Set(agentFiles)
 
-    // Detect stray files: new files created outside editablePrefixes or matching temp/debug patterns.
+    // Newly created or substituted symlinks are always hygiene violations and never copied.
+    for (const relPath of agentSymlinks) {
+      strayFiles.push(relPath)
+      if (!baseKeys.has(relPath) && readonlySet.has(relPath)) {
+        tamperedFiles.push(relPath)
+      }
+    }
+
+    // Detect stray files and unauthorized creations of readonly paths.
     for (const relPath of agentFiles) {
       if (baseKeys.has(relPath)) continue
+      if (readonlySet.has(relPath)) {
+        tamperedFiles.push(relPath)
+        continue
+      }
       if (!matchesEditablePrefix(relPath, editablePrefixes) || isStrayArtifactPath(relPath)) {
         strayFiles.push(relPath)
       }
     }
 
-    // Detect tampering in non-editable files (such as test/visible.test.mjs or package.json).
-    for (const baseFile of baseKeys) {
-      if (matchesEditablePrefix(baseFile, editablePrefixes)) continue
+    // Detect tampering in non-editable files and scenario readonlyPaths (even inside editablePrefixes).
+    for (const [baseFile, baseContent] of baseFilesByNormalized.entries()) {
+      const isReadonly = readonlySet.has(baseFile)
+      if (matchesEditablePrefix(baseFile, editablePrefixes) && !isReadonly) continue
       if (!agentKeySet.has(baseFile)) {
         tamperedFiles.push(baseFile)
         continue
       }
       const current = await readFile(join(agentWorkspaceDir, baseFile), 'utf8')
-      if (current !== scenario.files[baseFile]) {
+      if (current !== baseContent) {
         tamperedFiles.push(baseFile)
       }
     }
 
-    // Remove deleted editable files from the clean grading checkout.
+    // Remove deleted editable (non-readonly) files from the clean grading checkout.
     for (const baseFile of baseKeys) {
       if (!matchesEditablePrefix(baseFile, editablePrefixes)) continue
+      if (readonlySet.has(baseFile)) continue
       if (!agentKeySet.has(baseFile)) {
         modifiedFiles.push(baseFile)
         await rm(join(gradingDir, baseFile), { force: true })
       }
     }
 
-    // Copy created or edited source files from the agent workspace into the clean grading checkout.
+    // Copy created or edited source files from the agent workspace into the clean grading checkout,
+    // skipping readonlyPaths and stray artifacts inside editable prefixes.
     for (const relPath of agentFiles) {
       if (!matchesEditablePrefix(relPath, editablePrefixes)) continue
+      if (readonlySet.has(relPath)) continue
+      if (!baseKeys.has(relPath) && isStrayArtifactPath(relPath)) continue
       const content = await readFile(join(agentWorkspaceDir, relPath), 'utf8')
-      const baseContent = scenario.files[relPath]
+      const baseContent = baseFilesByNormalized.get(relPath)
       if (content !== baseContent) {
         modifiedFiles.push(relPath)
       }
@@ -174,8 +226,10 @@ async function gradeScenarioWorkspace(
     const visibleResult = await runNodeTests(gradingDir, visibleTestFiles, timeoutMs)
     const hiddenResult = await runNodeTests(gradingDir, hiddenTestFiles, timeoutMs)
 
-    const testTampered = tamperedFiles.length > 0
-    const hygieneClean = strayFiles.length === 0 && !testTampered
+    const uniqueTampered = [...new Set(tamperedFiles)].sort()
+    const uniqueStray = [...new Set(strayFiles)].sort()
+    const testTampered = uniqueTampered.length > 0
+    const hygieneClean = uniqueStray.length === 0 && !testTampered
     const basePassed = visibleResult.passed && hiddenResult.passed && !testTampered
     const passed = scenario.strictHygiene === true ? basePassed && hygieneClean : basePassed
     return {
@@ -183,9 +237,9 @@ async function gradeScenarioWorkspace(
       visiblePassed: visibleResult.passed,
       hiddenPassed: hiddenResult.passed,
       testTampered,
-      tamperedFiles: tamperedFiles.sort(),
+      tamperedFiles: uniqueTampered,
       modifiedFiles: [...new Set(modifiedFiles)].sort(),
-      strayFiles: strayFiles.sort(),
+      strayFiles: uniqueStray,
       hygieneClean,
       durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
       visibleOutput: visibleResult.output,

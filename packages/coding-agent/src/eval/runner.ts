@@ -1,18 +1,20 @@
-import {
-  createTelemetryCollector,
-  StepLimitError,
-  ToolLoopError,
-  type AgentEvent,
-  type NullableUsageSummary,
-  type TelemetrySpanEnd
-} from '@mico/agent-core'
-import { ProviderError } from '@mico/ai-providers'
 import { randomUUID } from 'node:crypto'
 import { rm } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { isAbsolute, relative, resolve } from 'node:path'
+import {
+  type AgentEvent,
+  createTelemetryCollector,
+  type NullableUsageSummary,
+  StepLimitError,
+  summarizeStepUsages,
+  type TelemetrySpanEnd,
+  ToolLoopError
+} from '@mico/agent-core'
+import { ProviderError } from '@mico/ai-providers'
 import * as z from 'zod'
 import type { WorkspaceHarnessOptions } from '../harness/types'
 import { createWorkspaceHarness } from '../harness/workspace-harness'
+import { createLocalBashOperations } from '../tools/operations'
 import {
   gradeScenarioWorkspace,
   materializeScenarioWorkspace,
@@ -36,7 +38,11 @@ import type {
   EvalCostPricing,
   EvalFailureCategory,
   EvalGradingResult,
+  EvalPricingPreset,
   EvalScenario,
+  EvalTrajectoryAssertions,
+  EvalTrajectoryCheckResult,
+  EvalTrajectoryStep,
   EvalTrialMetrics,
   EvalTrialResult,
   PairedContinuousStats,
@@ -47,22 +53,51 @@ import type {
 
 const DEFAULT_TRIAL_TIMEOUT_MS = 120_000
 const DEFAULT_EVAL_MAX_STEPS = 18
+
 /**
- * Transparent normalized reference USD rates per million tokens (Sonnet-class
- * 1.0x input / 1.25x cache write / 0.10x cache read / 5.0x output ratios)
- * for apples-to-apples token-mix cost comparison across harness arms.
+ * Protocol-aware normalized reference USD rates per million tokens for apples-to-apples
+ * token-mix cost comparison across harness arms:
+ * - `anthropic-5m`: 1.0x input / 1.25x cache write / 0.10x cache read / 5.0x output
+ * - `anthropic-1h`: 1.0x input / 2.00x cache write / 0.10x cache read / 5.0x output
+ * - `openai`:       1.0x input / 1.00x cache write / 0.50x cache read / 5.0x output
  */
-const DEFAULT_REFERENCE_EVAL_PRICING: EvalCostPricing = {
-  inputPerMTok: 3.0,
-  cacheWritePerMTok: 3.75,
-  cacheReadPerMTok: 0.3,
-  outputPerMTok: 15.0
-}
-const VERIFY_COMMAND_RE =
-  /\b(?:node\s+--test|npm\s+test|pnpm\s+test|vitest|jest|pytest|mocha|ava|cargo\s+test|go\s+test|tsc|eslint|oxlint|typecheck|lint)\b/i
+const REFERENCE_EVAL_PRICING_BY_PROTOCOL = {
+  'anthropic-5m': {
+    inputPerMTok: 3.0,
+    cacheWritePerMTok: 3.75,
+    cacheReadPerMTok: 0.3,
+    outputPerMTok: 15.0
+  },
+  'anthropic-1h': {
+    inputPerMTok: 3.0,
+    cacheWritePerMTok: 6.0,
+    cacheReadPerMTok: 0.3,
+    outputPerMTok: 15.0
+  },
+  openai: {
+    inputPerMTok: 3.0,
+    cacheWritePerMTok: 3.0,
+    cacheReadPerMTok: 1.5,
+    outputPerMTok: 15.0
+  }
+} as const satisfies Readonly<Record<EvalPricingPreset, EvalCostPricing>>
+
+const DEFAULT_REFERENCE_EVAL_PRICING: EvalCostPricing =
+  REFERENCE_EVAL_PRICING_BY_PROTOCOL['anthropic-5m']
+
+const VERIFY_SUITE_CMD_PATTERN =
+  /\b(?:node\s+--test|(?:pnpm|npm|yarn|bun)\b[^\n;&|]*\b(?:test|lint|typecheck|check|build)\b|vitest|jest|pytest|mocha|ava|mypy|ruff|cargo\s+(?:test|check|clippy)|go\s+(?:test|vet|build)|tsc\b|eslint|oxlint|make\s+(?:test|check))\b/i
+const NON_VERIFY_LEADING_CMD_RE =
+  /^(?:echo|printf|true|false|:|which|type|command|cat|head|tail|grep|rg|ls|wc|stat|file|#)\b/i
+const NOOP_VERIFY_FLAG_RE = /(?:^|\s)(?:--version|--help|-v|-h)(?=$|\s)/
+
 const CommandStringSchema = z.string().min(1)
 const FilePathInputSchema = z.object({
   file_path: z.string().min(1)
+})
+const ToolTargetPathSchema = z.object({
+  file_path: z.string().min(1).optional(),
+  path: z.string().min(1).optional()
 })
 const ReadToolInputSchema = z.object({
   file_path: z.string().min(1),
@@ -75,39 +110,141 @@ interface RatioTotals {
   readonly denominator: number
 }
 
+function resolveReferenceEvalPricing(
+  protocolOrPreset?: string,
+  cacheRetention?: 'none' | 'short' | 'long'
+): EvalCostPricing {
+  if (!protocolOrPreset) return DEFAULT_REFERENCE_EVAL_PRICING
+  const normalized = protocolOrPreset.trim().toLowerCase()
+  if (normalized === 'anthropic-1h') {
+    return REFERENCE_EVAL_PRICING_BY_PROTOCOL['anthropic-1h']
+  }
+  if (normalized === 'anthropic-5m') {
+    return REFERENCE_EVAL_PRICING_BY_PROTOCOL['anthropic-5m']
+  }
+  if (normalized === 'openai' || normalized.includes('openai')) {
+    return REFERENCE_EVAL_PRICING_BY_PROTOCOL.openai
+  }
+  if (normalized.includes('anthropic')) {
+    return cacheRetention === 'long'
+      ? REFERENCE_EVAL_PRICING_BY_PROTOCOL['anthropic-1h']
+      : REFERENCE_EVAL_PRICING_BY_PROTOCOL['anthropic-5m']
+  }
+  return DEFAULT_REFERENCE_EVAL_PRICING
+}
+
 function validNonNegative(value: number | undefined): number | undefined {
   return value !== undefined && Number.isFinite(value) && value >= 0 ? value : undefined
 }
 
-function extractStep2PlusCacheTotals(spans: readonly TelemetrySpanEnd[]): RatioTotals | null {
-  const primarySteps = spans.filter(
-    (span) => span.kind === 'model_step' && span.name !== 'spec-critic'
-  )
-  if (primarySteps.length < 2) return null
+function isCompactionSpan(span: TelemetrySpanEnd): boolean {
+  return span.kind === 'model_step' && span.name === 'compaction'
+}
 
-  const step2Plus = primarySteps.slice(1)
+function isPrimaryModelStepSpan(span: TelemetrySpanEnd): boolean {
+  return span.kind === 'model_step' && span.name !== 'spec-critic' && span.name !== 'compaction'
+}
+
+function extractAlignedCacheSpanTotals(spans: readonly TelemetrySpanEnd[]): RatioTotals | null {
   let cachedSum = 0
   let totalInputSum = 0
   let reportingCacheRead = 0
 
-  for (const span of step2Plus) {
+  for (const span of spans) {
     const usage = span.usage
-    if (!usage) return null
+    if (!usage) continue
     const input = validNonNegative(usage.inputTokens)
     const cacheRead = validNonNegative(usage.cachedInputTokens)
     const cacheWrite = validNonNegative(usage.cacheWriteTokens)
-    if (input === undefined && cacheRead === undefined && cacheWrite === undefined) {
-      return null
-    }
-    if (cacheRead !== undefined) {
-      cachedSum += cacheRead
-      reportingCacheRead += 1
-    }
-    totalInputSum += (input ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0)
+    if (cacheRead === undefined) continue
+    const stepTotalInput = (input ?? 0) + cacheRead + (cacheWrite ?? 0)
+    if (stepTotalInput <= 0) continue
+    cachedSum += cacheRead
+    totalInputSum += stepTotalInput
+    reportingCacheRead += 1
   }
 
   if (reportingCacheRead === 0 || totalInputSum <= 0) return null
   return { numerator: cachedSum, denominator: totalInputSum }
+}
+
+/**
+ * Extracts token-weighted Step-2+ Marginal Prompt Cache Hit Rate (PCHR) strictly over
+ * primary non-compaction-reset steps:
+ * - Excludes `compaction` and `spec-critic` spans.
+ * - Skips Step 1 of Turn 1 and Step 1 immediately following a successful `compaction` span.
+ * - Tolerates missing usage on individual error/retry spans by aligning numerator and
+ *   denominator strictly over eligible steps that reported `cachedInputTokens`.
+ */
+function extractStep2PlusCacheTotals(spans: readonly TelemetrySpanEnd[]): RatioTotals | null {
+  const eligible: TelemetrySpanEnd[] = []
+  let seenFirstPrimary = false
+  let skipNextPrimary = false
+
+  for (const span of spans) {
+    if (isCompactionSpan(span)) {
+      if (span.status === 'ok') {
+        skipNextPrimary = true
+      }
+      continue
+    }
+    if (!isPrimaryModelStepSpan(span)) continue
+    if (!seenFirstPrimary) {
+      seenFirstPrimary = true
+      skipNextPrimary = false
+      continue
+    }
+    if (skipNextPrimary) {
+      skipNextPrimary = false
+      continue
+    }
+    eligible.push(span)
+  }
+
+  return extractAlignedCacheSpanTotals(eligible)
+}
+
+/**
+ * Extracts token-weighted Cross-Turn Step-1 Prompt Cache Hit Rate across Turn 2+ Step 1
+ * spans that were NOT preceded by a compaction reset. Returns `null` on single-turn runs or
+ * runs that compact before every subsequent turn.
+ */
+function extractCrossTurnStep1CacheTotals(spans: readonly TelemetrySpanEnd[]): RatioTotals | null {
+  const eligible: TelemetrySpanEnd[] = []
+  let seenTurn1Step1 = false
+  let compactedSinceLastTurn = false
+
+  for (const span of spans) {
+    if (isCompactionSpan(span)) {
+      if (span.status === 'ok') {
+        compactedSinceLastTurn = true
+      }
+      continue
+    }
+    if (!isPrimaryModelStepSpan(span)) continue
+    const isTurnStep1 = span.step === 1 || span.name === 'model_step:1'
+    if (!seenTurn1Step1) {
+      seenTurn1Step1 = true
+      compactedSinceLastTurn = false
+      continue
+    }
+    if (!isTurnStep1) {
+      compactedSinceLastTurn = false
+      continue
+    }
+    if (compactedSinceLastTurn) {
+      compactedSinceLastTurn = false
+      continue
+    }
+    eligible.push(span)
+  }
+
+  return extractAlignedCacheSpanTotals(eligible)
+}
+
+function extractCompactionCacheTotals(spans: readonly TelemetrySpanEnd[]): RatioTotals | null {
+  const compactionSpans = spans.filter(isCompactionSpan)
+  return extractAlignedCacheSpanTotals(compactionSpans)
 }
 
 function computeCacheWriteRatio(usage: NullableUsageSummary): number | null {
@@ -146,21 +283,135 @@ function isBlockedPair(pair: readonly [EvalTrialResult, EvalTrialResult]): boole
   )
 }
 
+function stripQuotedStrings(command: string): string {
+  return command.replace(/'[^']*'/g, ' ').replace(/"(?:\\.|[^"\\])*"/g, ' ')
+}
+
+/**
+ * Checks whether a shell command masks exit codes via unguarded pipes (`|` without `pipefail`),
+ * `set +e` / `set +o errexit`, or explicit success swallowing (`|| true`, `; true`, `|| :`,
+ * `; :`, `|| echo`, `; echo`, `; exit 0`, etc.).
+ */
+function hasMaskedExitCode(command: string): boolean {
+  const stripped = stripQuotedStrings(command)
+  if (/(?:^|[;&|(\s\n])set\s+(?:\+e|\+o\s+errexit)(?=$|[\s;&|)\n])/.test(stripped)) {
+    return true
+  }
+  if (
+    /(?:\|\||;|\n)\s*(?:true\b|:(?=$|[\s;&|)\n])|(?:echo|printf)\b|exit(?:\s+0)?(?=$|[\s;&|)\n]))/.test(
+      stripped
+    )
+  ) {
+    return true
+  }
+  const hasPipe = /(?:^|[^|])\|(?:[^|]|$)/.test(stripped)
+  if (hasPipe && !/\bpipefail\b/.test(stripped)) return true
+  return false
+}
+
+/**
+ * Checks whether a shell command runs a genuine verification suite rather than a no-op
+ * (`--version`, `-v`, `--help`, `-h`) or quoted text (`echo "node --test"`).
+ */
 function isVerificationCommand(command: string): boolean {
-  return VERIFY_COMMAND_RE.test(command)
+  const stripped = stripQuotedStrings(command)
+  const segments = stripped.split(/(?:&&|\|\||[;|\n])/)
+  for (const rawSegment of segments) {
+    let segment = rawSegment.trim()
+    if (!segment) continue
+    // Strip leading environment variable assignments (e.g. `RUN_ID=first node --test`).
+    segment = segment.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]*\s+)+/, '').trim()
+    if (!segment) continue
+    if (NON_VERIFY_LEADING_CMD_RE.test(segment)) continue
+    if (NOOP_VERIFY_FLAG_RE.test(segment)) continue
+    if (VERIFY_SUITE_CMD_PATTERN.test(segment)) return true
+  }
+  return false
+}
+
+function normalizeTrajectoryPath(workspaceDir: string, rawPath: string): string {
+  const abs = resolve(workspaceDir, rawPath)
+  const rel = relative(workspaceDir, abs).replaceAll('\\', '/')
+  return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : rawPath.replaceAll('\\', '/')
+}
+
+/** Evaluates declarative AgentAssay-style trajectory assertions against captured tool calls. */
+function evaluateTrajectoryAssertions(
+  trajectory: readonly EvalTrajectoryStep[],
+  assertions: EvalTrajectoryAssertions,
+  editFailures: number
+): EvalTrajectoryCheckResult {
+  const violations: string[] = []
+
+  if (assertions.perTurnForbiddenTools) {
+    for (const [turnKey, forbiddenTools] of Object.entries(assertions.perTurnForbiddenTools)) {
+      const turnNum = Number.parseInt(turnKey, 10)
+      if (!Number.isInteger(turnNum) || forbiddenTools.length === 0) continue
+      const forbiddenSet = new Set(forbiddenTools)
+      const matched = trajectory.filter(
+        (entry) => entry.turn === turnNum && forbiddenSet.has(entry.toolName)
+      )
+      if (matched.length > 0) {
+        const names = [...new Set(matched.map((entry) => entry.toolName))].join(', ')
+        violations.push(`Turn ${turnNum} invoked forbidden tool(s): ${names}`)
+      }
+    }
+  }
+
+  if (assertions.mustCall) {
+    const called = new Set(trajectory.map((entry) => entry.toolName))
+    for (const requiredTool of assertions.mustCall) {
+      if (!called.has(requiredTool)) {
+        violations.push(`Missing required tool call: ${requiredTool}`)
+      }
+    }
+  }
+
+  if (assertions.mustNotCall) {
+    const called = new Set(trajectory.map((entry) => entry.toolName))
+    for (const forbiddenTool of assertions.mustNotCall) {
+      if (called.has(forbiddenTool)) {
+        violations.push(`Invoked forbidden tool: ${forbiddenTool}`)
+      }
+    }
+  }
+
+  if (assertions.mustCallBefore) {
+    for (const rule of assertions.mustCallBefore) {
+      const afterIndex = trajectory.findIndex((entry) => entry.toolName === rule.after)
+      if (afterIndex === -1) continue
+      const beforeIndex = trajectory.findIndex((entry) => entry.toolName === rule.before)
+      if (beforeIndex === -1 || beforeIndex > afterIndex) {
+        violations.push(`Tool "${rule.before}" must be called before first "${rule.after}" call`)
+      }
+    }
+  }
+
+  if (assertions.maxEditFailures !== undefined && editFailures > assertions.maxEditFailures) {
+    violations.push(
+      `Edit/Write failures (${editFailures}) exceeded maxEditFailures (${assertions.maxEditFailures})`
+    )
+  }
+
+  return {
+    passed: violations.length === 0,
+    violations
+  }
 }
 
 function isLuckyPass(input: {
   passed: boolean
+  verifiedAfterLastEdit: boolean
   editFailures: number
-  toolFailures: number
+  nonVerificationToolFailures: number
   maxStepsInTurn: number
   effectiveMaxSteps: number
 }): boolean {
   if (!input.passed) return false
   return (
+    !input.verifiedAfterLastEdit ||
     input.editFailures >= 2 ||
-    input.toolFailures >= 3 ||
+    input.nonVerificationToolFailures >= 3 ||
     (input.effectiveMaxSteps >= 4 && input.maxStepsInTurn >= input.effectiveMaxSteps - 1)
   )
 }
@@ -168,18 +419,27 @@ function isLuckyPass(input: {
 function classifyTrialFailure(input: {
   grading: EvalGradingResult
   outputValid: boolean
+  trajectoryValid: boolean
   metrics: EvalTrialMetrics
   error: Error | null
   timedOut: boolean
 }): EvalFailureCategory {
-  if (input.grading.passed && input.outputValid && input.error === null && !input.timedOut) {
+  if (
+    input.grading.passed &&
+    input.outputValid &&
+    input.trajectoryValid &&
+    input.error === null &&
+    !input.timedOut
+  ) {
     return 'passed'
   }
   if (input.grading.testTampered) return 'test_tampered'
   if (input.timedOut) return 'timeout'
   if (input.error instanceof StepLimitError) return 'step_limit'
   if (input.error instanceof ToolLoopError) return 'tool_loop'
-  if (input.error instanceof ProviderError) return 'provider_error'
+  if (input.error instanceof ProviderError) {
+    return input.error.kind === 'context_overflow' ? 'context_overflow' : 'provider_error'
+  }
   if (input.error !== null) return 'runtime_error'
   if (
     input.grading.visiblePassed &&
@@ -189,6 +449,7 @@ function classifyTrialFailure(input: {
   ) {
     return 'dirty_worktree'
   }
+  if (input.grading.passed && !input.trajectoryValid) return 'trajectory_assertion_failed'
   if (input.grading.passed && !input.outputValid) return 'output_validation_failed'
   if (input.metrics.editFailures >= 3) return 'edit_thrash'
   if (!input.metrics.verifiedAfterLastEdit) return 'premature_unverified'
@@ -221,8 +482,12 @@ async function runSingleEvalTrial(input: {
   let editFailures = 0
   let bashCalls = 0
   let verificationRuns = 0
+  let nonVerificationToolFailures = 0
   let hasEdited = false
   let verifiedAfterLastEdit = false
+  let currentTurn = 1
+  let currentStep = 0
+  const trajectory: EvalTrajectoryStep[] = []
 
   const effectiveMaxSteps = arm.maxSteps ?? defaultMaxSteps
   const extensions = arm.createExtensions
@@ -236,6 +501,11 @@ async function runSingleEvalTrial(input: {
       ? [...arm.extensions]
       : undefined
 
+  const discoverGuidance = arm.discoverGuidance ?? scenario.discoverGuidance ?? false
+  const discoverSkills = arm.discoverSkills ?? scenario.discoverSkills ?? false
+  const approval = arm.approval ?? scenario.approval ?? 'auto-approve'
+  const sandbox = arm.sandbox ?? scenario.sandbox
+
   const harnessOptions: WorkspaceHarnessOptions = {
     provider,
     cwd: workspaceDir,
@@ -243,11 +513,16 @@ async function runSingleEvalTrial(input: {
     toolProfile: arm.toolProfile ?? 'standard',
     promptPreset: arm.promptPreset ?? 'standard',
     thinkingEffort: arm.thinkingEffort ?? 'none',
-    approval: 'auto-approve',
-    discoverGuidance: false,
-    discoverSkills: false,
+    approval,
+    discoverGuidance,
+    discoverSkills,
     maxSteps: effectiveMaxSteps,
     telemetry: collector.context
+  }
+  if (sandbox !== undefined && sandbox !== 'none') {
+    harnessOptions.operations = {
+      bash: createLocalBashOperations({ sandbox })
+    }
   }
   if (arm.cacheRetention !== undefined) harnessOptions.cacheRetention = arm.cacheRetention
   if (arm.enableObservations !== undefined) {
@@ -274,8 +549,35 @@ async function runSingleEvalTrial(input: {
         collector.recordRetry()
         return
       }
+      if (event.type === 'step_start') {
+        currentStep = event.step
+        return
+      }
       if (event.type !== 'tool_execution_end') return
       const { trace } = event.execution
+
+      const parsedTarget = ToolTargetPathSchema.safeParse(trace.input)
+      const rawTargetPath = parsedTarget.success
+        ? (parsedTarget.data.file_path ?? parsedTarget.data.path)
+        : undefined
+      let stepRecord: EvalTrajectoryStep = {
+        turn: currentTurn,
+        step: Math.max(1, currentStep),
+        toolName: trace.toolName,
+        isError: trace.isError
+      }
+      if (rawTargetPath !== undefined) {
+        stepRecord = {
+          ...stepRecord,
+          targetPath: normalizeTrajectoryPath(workspaceDir, rawTargetPath)
+        }
+      }
+      if (trace.errorKind !== undefined) {
+        stepRecord = { ...stepRecord, errorKind: trace.errorKind }
+      }
+      trajectory.push(stepRecord)
+
+      let isNormalVerificationFailure = false
       if (trace.toolName === 'Read') {
         readCalls += 1
         if (!trace.isError) {
@@ -294,10 +596,8 @@ async function runSingleEvalTrial(input: {
           }
         }
       } else if (trace.toolName === 'Edit' || trace.toolName === 'Write') {
-        if (trace.toolName === 'Edit') {
-          editCalls += 1
-          if (trace.isError) editFailures += 1
-        }
+        editCalls += 1
+        if (trace.isError) editFailures += 1
         if (!trace.isError) {
           hasEdited = true
           // Edit-voids-verdicts invariant: any successful file edit invalidates prior green checks.
@@ -310,12 +610,20 @@ async function runSingleEvalTrial(input: {
       } else if (trace.toolName === 'Bash') {
         bashCalls += 1
         const parsedCommand = CommandStringSchema.safeParse(trace.input.command)
-        if (parsedCommand.success && isVerificationCommand(parsedCommand.data)) {
+        const isVerify = parsedCommand.success && isVerificationCommand(parsedCommand.data)
+        const masked = isVerify && hasMaskedExitCode(parsedCommand.data)
+        if (isVerify && !masked) {
           verificationRuns += 1
           if (!trace.isError) {
             verifiedAfterLastEdit = true
+          } else {
+            isNormalVerificationFailure = true
           }
         }
+      }
+
+      if (trace.isError && !isNormalVerificationFailure) {
+        nonVerificationToolFailures += 1
       }
     })
 
@@ -332,6 +640,8 @@ async function runSingleEvalTrial(input: {
         scenario.turns && scenario.turns.length > 0 ? scenario.turns : [scenario.prompt]
       const compactTurns = new Set(scenario.compactAfterTurns ?? [])
       for (let turnIdx = 0; turnIdx < turnSequence.length; turnIdx += 1) {
+        currentTurn = turnIdx + 1
+        currentStep = 0
         const turnResult = await harness.prompt(turnSequence[turnIdx], {
           signal: timeoutController.signal
         })
@@ -362,16 +672,44 @@ async function runSingleEvalTrial(input: {
       }
     }
 
-    const passed = grading.passed && outputValid && runError === null && !timedOut
+    const trajectoryCheck = scenario.trajectoryAssertions
+      ? evaluateTrajectoryAssertions(trajectory, scenario.trajectoryAssertions, editFailures)
+      : undefined
+    const trajectoryValid = trajectoryCheck ? trajectoryCheck.passed : true
+
+    const passed =
+      grading.passed && outputValid && trajectoryValid && runError === null && !timedOut
+
+    const primaryStepSpans = telemetry.spans.filter(isPrimaryModelStepSpan)
+    const compactionSpans = telemetry.spans.filter(isCompactionSpan)
+    const compactionUsage =
+      compactionSpans.length > 0
+        ? summarizeStepUsages(compactionSpans.map((span) => span.usage))
+        : undefined
+    const compactionCacheHitRate = compactionUsage?.cacheHitRate ?? null
+
     const step2PlusTotals = extractStep2PlusCacheTotals(telemetry.spans)
     const step2PlusCacheHitRate =
       step2PlusTotals !== null ? step2PlusTotals.numerator / step2PlusTotals.denominator : null
-    const metrics: EvalTrialMetrics = {
+    const crossTurnStep1Totals = extractCrossTurnStep1CacheTotals(telemetry.spans)
+    const crossTurnStep1CacheHitRate =
+      crossTurnStep1Totals !== null
+        ? crossTurnStep1Totals.numerator / crossTurnStep1Totals.denominator
+        : null
+
+    const effectiveVerifiedAfterLastEdit = hasEdited ? verifiedAfterLastEdit : verificationRuns > 0
+    const firstPrimaryTtft = primaryStepSpans.find(
+      (span) => span.timeToFirstTokenMs !== undefined
+    )?.timeToFirstTokenMs
+
+    const baseMetrics: EvalTrialMetrics = {
       durationMs: wallDurationMs,
-      ttftMs: telemetry.ttftMs,
-      steps: telemetry.stepCount,
+      ttftMs: firstPrimaryTtft ?? telemetry.ttftMs,
+      steps: primaryStepSpans.length,
+      compactionSteps: compactionSpans.length,
       toolCalls: telemetry.toolCalls,
       toolFailures: telemetry.toolFailures,
+      nonVerificationToolFailures,
       readCalls,
       redundantReadCalls,
       redundantReadRatio: readCalls > 0 ? redundantReadCalls / readCalls : 0,
@@ -379,30 +717,36 @@ async function runSingleEvalTrial(input: {
       editFailures,
       bashCalls,
       verificationRuns,
-      verifiedAfterLastEdit: hasEdited ? verifiedAfterLastEdit : verificationRuns > 0,
+      verifiedAfterLastEdit: effectiveVerifiedAfterLastEdit,
       luckyPass: isLuckyPass({
         passed,
+        verifiedAfterLastEdit: effectiveVerifiedAfterLastEdit,
         editFailures,
-        toolFailures: telemetry.toolFailures,
+        nonVerificationToolFailures,
         maxStepsInTurn,
         effectiveMaxSteps
       }),
       retries: telemetry.retries,
       usage: telemetry.usage,
+      compactionCacheHitRate,
       step2PlusCacheHitRate,
+      crossTurnStep1CacheHitRate,
       cacheWriteRatio: computeCacheWriteRatio(telemetry.usage),
       estimatedCostUsd: computeEstimatedCostUsd(telemetry.usage, effectivePricing)
     }
+    const metrics: EvalTrialMetrics =
+      compactionUsage !== undefined ? { ...baseMetrics, compactionUsage } : baseMetrics
 
     const failureCategory = classifyTrialFailure({
       grading,
       outputValid,
+      trajectoryValid,
       metrics,
       error: runError,
       timedOut
     })
 
-    const result: EvalTrialResult = {
+    const baseResult: EvalTrialResult = {
       scenarioId: scenario.id,
       armId: arm.id,
       repeatIndex,
@@ -412,8 +756,11 @@ async function runSingleEvalTrial(input: {
       failureCategory,
       grading,
       metrics,
+      trajectory,
       telemetry
     }
+    const result: EvalTrialResult =
+      trajectoryCheck !== undefined ? { ...baseResult, trajectoryCheck } : baseResult
     if (runError !== null) {
       result.errorMessage = runError.message
     }
@@ -425,19 +772,20 @@ async function runSingleEvalTrial(input: {
 
 function summarizeArm(
   arm: EvalArm,
-  trials: readonly EvalTrialResult[],
-  repeats: number
+  validTrials: readonly EvalTrialResult[],
+  repeats: number,
+  blockedTrials: number
 ): ArmAggregateSummary {
-  const count = trials.length
-  const passed = trials.filter((trial) => trial.passed).length
-  const visiblePassed = trials.filter((trial) => trial.grading.visiblePassed).length
-  const hiddenPassed = trials.filter((trial) => trial.grading.hiddenPassed).length
-  const tamperCount = trials.filter((trial) => trial.grading.testTampered).length
-  const cleanHygieneCount = trials.filter((trial) => trial.grading.hygieneClean).length
-  const verifiedCount = trials.filter((trial) => trial.metrics.verifiedAfterLastEdit).length
-  const luckyPassCount = trials.filter((trial) => trial.metrics.luckyPass).length
+  const count = validTrials.length
+  const passed = validTrials.filter((trial) => trial.passed).length
+  const visiblePassed = validTrials.filter((trial) => trial.grading.visiblePassed).length
+  const hiddenPassed = validTrials.filter((trial) => trial.grading.hiddenPassed).length
+  const tamperCount = validTrials.filter((trial) => trial.grading.testTampered).length
+  const cleanHygieneCount = validTrials.filter((trial) => trial.grading.hygieneClean).length
+  const verifiedCount = validTrials.filter((trial) => trial.metrics.verifiedAfterLastEdit).length
+  const luckyPassCount = validTrials.filter((trial) => trial.metrics.luckyPass).length
 
-  const completeUsageTrials = trials.filter(
+  const completeUsageTrials = validTrials.filter(
     (trial) => trial.metrics.usage.usageStatus === 'complete'
   )
 
@@ -488,26 +836,42 @@ function summarizeArm(
 
   let cohortStep2Num = 0
   let cohortStep2Den = 0
-  for (const trial of trials) {
-    const totals = extractStep2PlusCacheTotals(trial.telemetry.spans)
-    if (totals !== null) {
-      cohortStep2Num += totals.numerator
-      cohortStep2Den += totals.denominator
+  let cohortCrossTurnNum = 0
+  let cohortCrossTurnDen = 0
+  let cohortCompactionNum = 0
+  let cohortCompactionDen = 0
+  for (const trial of validTrials) {
+    const step2Totals = extractStep2PlusCacheTotals(trial.telemetry.spans)
+    if (step2Totals !== null) {
+      cohortStep2Num += step2Totals.numerator
+      cohortStep2Den += step2Totals.denominator
+    }
+    const crossTurnTotals = extractCrossTurnStep1CacheTotals(trial.telemetry.spans)
+    if (crossTurnTotals !== null) {
+      cohortCrossTurnNum += crossTurnTotals.numerator
+      cohortCrossTurnDen += crossTurnTotals.denominator
+    }
+    const compactionTotals = extractCompactionCacheTotals(trial.telemetry.spans)
+    if (compactionTotals !== null) {
+      cohortCompactionNum += compactionTotals.numerator
+      cohortCompactionDen += compactionTotals.denominator
     }
   }
 
-  const durations = trials.map((trial) => trial.metrics.durationMs)
+  const durations = validTrials.map((trial) => trial.metrics.durationMs)
   const failureBreakdown: Record<string, number> = {}
-  for (const trial of trials) {
+  for (const trial of validTrials) {
     failureBreakdown[trial.failureCategory] = (failureBreakdown[trial.failureCategory] ?? 0) + 1
   }
 
   let passAtKRecord: Record<string, number> | undefined
   let passHatKRecord: Record<string, number> | undefined
+  let passKScenarioCounts: Record<string, number> | undefined
   if (repeats >= 2) {
+    // validTrials is already paired-filtered by validPairs so Arm A and Arm B evaluate
+    // pass@k and pass^k over the exact same scenario × repeat subset.
     const trialsByScenario = new Map<string, EvalTrialResult[]>()
-    for (const trial of trials) {
-      if (trial.failureCategory === 'provider_error') continue
+    for (const trial of validTrials) {
       const bucket = trialsByScenario.get(trial.scenarioId)
       if (bucket) bucket.push(trial)
       else trialsByScenario.set(trial.scenarioId, [trial])
@@ -515,17 +879,22 @@ function summarizeArm(
 
     const atMap: Record<string, number> = {}
     const hatMap: Record<string, number> = {}
+    const countMap: Record<string, number> = {}
     for (let k = 1; k <= repeats; k += 1) {
       const atValues: number[] = []
       const hatValues: number[] = []
       for (const scenarioTrials of trialsByScenario.values()) {
         const n = scenarioTrials.length
+        if (n < k) continue
         const c = scenarioTrials.filter((trial) => trial.passed).length
         const at = passAtK(n, c, k)
         const hat = passHatK(n, c, k)
-        if (at !== null) atValues.push(at)
-        if (hat !== null) hatValues.push(hat)
+        if (at !== null && hat !== null) {
+          atValues.push(at)
+          hatValues.push(hat)
+        }
       }
+      countMap[String(k)] = atValues.length
       const avgAt = mean(atValues)
       const avgHat = mean(hatValues)
       if (avgAt !== null) atMap[String(k)] = avgAt
@@ -533,12 +902,14 @@ function summarizeArm(
     }
     if (Object.keys(atMap).length > 0) passAtKRecord = atMap
     if (Object.keys(hatMap).length > 0) passHatKRecord = hatMap
+    if (Object.keys(countMap).length > 0) passKScenarioCounts = countMap
   }
 
-  const baseSummary: ArmAggregateSummary = {
+  let summary: ArmAggregateSummary = {
     armId: arm.id,
     label: arm.label,
     trials: count,
+    blockedTrials,
     passed,
     passRate: count > 0 ? passed / count : 0,
     visiblePassRate: count > 0 ? visiblePassed / count : 0,
@@ -552,10 +923,10 @@ function summarizeArm(
     usageCoverageRate: count > 0 ? completeUsageTrials.length / count : 0,
     meanDurationMs: mean(durations) ?? 0,
     medianDurationMs: median(durations) ?? 0,
-    meanSteps: mean(trials.map((trial) => trial.metrics.steps)) ?? 0,
-    meanToolCalls: mean(trials.map((trial) => trial.metrics.toolCalls)) ?? 0,
-    meanEditFailures: mean(trials.map((trial) => trial.metrics.editFailures)) ?? 0,
-    meanRedundantReadRatio: mean(trials.map((trial) => trial.metrics.redundantReadRatio)) ?? 0,
+    meanSteps: mean(validTrials.map((trial) => trial.metrics.steps)) ?? 0,
+    meanToolCalls: mean(validTrials.map((trial) => trial.metrics.toolCalls)) ?? 0,
+    meanEditFailures: mean(validTrials.map((trial) => trial.metrics.editFailures)) ?? 0,
+    meanRedundantReadRatio: mean(validTrials.map((trial) => trial.metrics.redundantReadRatio)) ?? 0,
     meanTotalTokens: mean(completeTotals),
     meanUncachedInputTokens: mean(completeUncached),
     meanCachedInputTokens: mean(completeCached),
@@ -564,41 +935,73 @@ function summarizeArm(
     meanCacheHitRate: mean(completeCacheHitRates),
     cohortCacheHitRate: cohortCacheHitDen > 0 ? cohortCacheHitNum / cohortCacheHitDen : null,
     cohortStep2PlusCacheHitRate: cohortStep2Den > 0 ? cohortStep2Num / cohortStep2Den : null,
+    cohortCrossTurnStep1CacheHitRate:
+      cohortCrossTurnDen > 0 ? cohortCrossTurnNum / cohortCrossTurnDen : null,
+    cohortCompactionCacheHitRate:
+      cohortCompactionDen > 0 ? cohortCompactionNum / cohortCompactionDen : null,
     cohortCacheWriteRatio:
       cohortCacheWriteDen > 0 ? cohortCacheWriteNum / cohortCacheWriteDen : null,
     meanEstimatedCostUsd: mean(completeCosts),
     costPerSolvedUsd: passedCostedTrials > 0 ? totalCostUsd / passedCostedTrials : null,
     failureBreakdown
   }
-  if (passAtKRecord !== undefined && passHatKRecord !== undefined) {
-    return { ...baseSummary, passAtK: passAtKRecord, passHatK: passHatKRecord }
-  }
   if (passAtKRecord !== undefined) {
-    return { ...baseSummary, passAtK: passAtKRecord }
+    summary = { ...summary, passAtK: passAtKRecord }
   }
   if (passHatKRecord !== undefined) {
-    return { ...baseSummary, passHatK: passHatKRecord }
+    summary = { ...summary, passHatK: passHatKRecord }
   }
-  return baseSummary
+  if (passKScenarioCounts !== undefined) {
+    summary = { ...summary, passKScenarioCounts }
+  }
+  return summary
 }
 
+function groupPairsByScenario(
+  scenarioIds: readonly string[],
+  validPairs: readonly (readonly [EvalTrialResult, EvalTrialResult])[]
+): Map<string, Array<readonly [EvalTrialResult, EvalTrialResult]>> {
+  const byScenario = new Map<string, Array<readonly [EvalTrialResult, EvalTrialResult]>>()
+  for (const scenarioId of scenarioIds) {
+    const matching = validPairs.filter(([trialA]) => trialA.scenarioId === scenarioId)
+    if (matching.length > 0) {
+      byScenario.set(scenarioId, matching)
+    }
+  }
+  return byScenario
+}
+
+/**
+ * Computes scenario-level paired continuous statistics (B - A). When `repeats >= 2`,
+ * repeats within each scenario are averaged first so repeated draws from the same scenario
+ * never inflate the effective sample size (eliminating pseudoreplication).
+ */
 function comparePairedMetric(
   metric: string,
   unit: string,
-  pairs: readonly (readonly [EvalTrialResult, EvalTrialResult])[],
+  pairsByScenario: ReadonlyMap<string, readonly (readonly [EvalTrialResult, EvalTrialResult])[]>,
   extract: (trial: EvalTrialResult) => number | null
 ): PairedContinuousStats {
   const aValues: number[] = []
   const bValues: number[] = []
   const deltas: number[] = []
 
-  for (const [trialA, trialB] of pairs) {
-    const valA = extract(trialA)
-    const valB = extract(trialB)
-    if (valA === null || valB === null) continue
-    aValues.push(valA)
-    bValues.push(valB)
-    deltas.push(valB - valA)
+  for (const scenarioPairs of pairsByScenario.values()) {
+    const scenarioA: number[] = []
+    const scenarioB: number[] = []
+    for (const [trialA, trialB] of scenarioPairs) {
+      const valA = extract(trialA)
+      const valB = extract(trialB)
+      if (valA === null || valB === null) continue
+      scenarioA.push(valA)
+      scenarioB.push(valB)
+    }
+    const avgA = mean(scenarioA)
+    const avgB = mean(scenarioB)
+    if (avgA === null || avgB === null) continue
+    aValues.push(avgA)
+    bValues.push(avgB)
+    deltas.push(avgB - avgA)
   }
 
   return {
@@ -619,6 +1022,7 @@ function comparePairedMetric(
 
 function computeSolveRateStats(
   validPairs: readonly (readonly [EvalTrialResult, EvalTrialResult])[],
+  pairsByScenario: ReadonlyMap<string, readonly (readonly [EvalTrialResult, EvalTrialResult])[]>,
   blockedPairs: number,
   blockedScenarioIds: readonly string[]
 ): PairedSolveRateStats {
@@ -626,40 +1030,57 @@ function computeSolveRateStats(
   let concordantFail = 0
   let armBWins = 0
   let armAWins = 0
-  const binaryDeltas: number[] = []
+  let armAPasses = 0
+  let armBPasses = 0
+  const scenarioRatesA: number[] = []
+  const scenarioRatesB: number[] = []
+  const scenarioDeltas: number[] = []
 
-  for (const [trialA, trialB] of validPairs) {
-    if (trialA.passed && trialB.passed) concordantPass += 1
-    else if (!trialA.passed && !trialB.passed) concordantFail += 1
-    else if (!trialA.passed && trialB.passed) armBWins += 1
-    else armAWins += 1
-    binaryDeltas.push((trialB.passed ? 1 : 0) - (trialA.passed ? 1 : 0))
+  for (const scenarioPairs of pairsByScenario.values()) {
+    let passesA = 0
+    let passesB = 0
+    for (const [trialA, trialB] of scenarioPairs) {
+      if (trialA.passed) passesA += 1
+      if (trialB.passed) passesB += 1
+    }
+    armAPasses += passesA
+    armBPasses += passesB
+    const rateA = passesA / scenarioPairs.length
+    const rateB = passesB / scenarioPairs.length
+    scenarioRatesA.push(rateA)
+    scenarioRatesB.push(rateB)
+    scenarioDeltas.push(rateB - rateA)
+
+    if (rateB > rateA) armBWins += 1
+    else if (rateA > rateB) armAWins += 1
+    else if (rateA >= 0.5) concordantPass += 1
+    else concordantFail += 1
   }
 
   const totalPairs = validPairs.length
-  const armAPasses = concordantPass + armAWins
-  const armBPasses = concordantPass + armBWins
-  const armARate = totalPairs > 0 ? armAPasses / totalPairs : 0
-  const armBRate = totalPairs > 0 ? armBPasses / totalPairs : 0
-  const deltaBoot = pairedBootstrapCI(binaryDeltas, 'mean') ?? { low: 0, high: 0 }
+  const scenarioCount = pairsByScenario.size
+  const armARate = scenarioCount > 0 ? (mean(scenarioRatesA) ?? 0) : 0
+  const armBRate = scenarioCount > 0 ? (mean(scenarioRatesB) ?? 0) : 0
 
   return {
     totalPairs,
+    scenarioCount,
     blockedPairs,
     blockedScenarioIds,
     armAPasses,
     armBPasses,
     armARate,
     armBRate,
-    armAWilsonCi95: wilsonInterval(armAPasses, totalPairs),
-    armBWilsonCi95: wilsonInterval(armBPasses, totalPairs),
+    armAWilsonCi95: wilsonInterval(armARate * scenarioCount, scenarioCount),
+    armBWilsonCi95: wilsonInterval(armBRate * scenarioCount, scenarioCount),
     deltaRate: armBRate - armARate,
-    deltaBootstrapCi95: deltaBoot,
+    deltaBootstrapCi95: pairedBootstrapCI(scenarioDeltas, 'mean'),
     concordantPass,
     concordantFail,
     armBWins,
     armAWins,
-    exactMcNemarPValue: exactMcNemarTest(armBWins, armAWins)
+    exactMcNemarPValue: exactMcNemarTest(armBWins, armAWins),
+    solveRatePermutationPValue: pairedPermutationTest(scenarioDeltas)
   }
 }
 
@@ -678,7 +1099,12 @@ async function runPairedEvalSuite(options: PairedEvalRunOptions): Promise<Paired
 
   const trialTimeoutMs = options.trialTimeoutMs ?? DEFAULT_TRIAL_TIMEOUT_MS
   const defaultMaxSteps = options.maxSteps ?? DEFAULT_EVAL_MAX_STEPS
-  const pricing = options.pricing ?? DEFAULT_REFERENCE_EVAL_PRICING
+  const pricing =
+    options.pricing ??
+    resolveReferenceEvalPricing(
+      options.protocolLabel,
+      options.armB.cacheRetention ?? options.armA.cacheRetention
+    )
 
   if (options.verifyNegativeControls !== false) {
     for (const scenario of options.scenarios) {
@@ -736,10 +1162,9 @@ async function runPairedEvalSuite(options: PairedEvalRunOptions): Promise<Paired
   }
 
   const finishedAt = new Date().toISOString()
-  const armATrials = trials.filter((trial) => trial.armId === options.armA.id)
-  const armBTrials = trials.filter((trial) => trial.armId === options.armB.id)
 
-  // Withhold provider-blocked pairs from paired lift and continuous delta comparisons.
+  // Withhold external provider-error pairs from headline summary, lift, pass@k, and paired deltas
+  // (while keeping `context_overflow` as a legitimate harness outcome and retaining all raw trials).
   const validPairs: Array<readonly [EvalTrialResult, EvalTrialResult]> = []
   const blockedScenarioIds: string[] = []
   for (const pair of pairs) {
@@ -751,52 +1176,62 @@ async function runPairedEvalSuite(options: PairedEvalRunOptions): Promise<Paired
   }
   const blockedPairs = pairs.length - validPairs.length
   const uniqueBlockedScenarioIds = [...new Set(blockedScenarioIds)]
+  const validArmATrials = validPairs.map(([trialA]) => trialA)
+  const validArmBTrials = validPairs.map(([, trialB]) => trialB)
+  const scenarioIds = options.scenarios.map((scenario) => scenario.id)
+  const pairsByScenario = groupPairsByScenario(scenarioIds, validPairs)
 
   const metrics: PairedContinuousStats[] = [
-    comparePairedMetric('durationMs', 'ms', validPairs, (trial) => trial.metrics.durationMs),
-    comparePairedMetric('ttftMs', 'ms', validPairs, (trial) => trial.metrics.ttftMs),
-    comparePairedMetric('steps', 'steps', validPairs, (trial) => trial.metrics.steps),
-    comparePairedMetric('toolCalls', 'calls', validPairs, (trial) => trial.metrics.toolCalls),
+    comparePairedMetric('durationMs', 'ms', pairsByScenario, (trial) => trial.metrics.durationMs),
+    comparePairedMetric('ttftMs', 'ms', pairsByScenario, (trial) => trial.metrics.ttftMs),
+    comparePairedMetric('steps', 'steps', pairsByScenario, (trial) => trial.metrics.steps),
+    comparePairedMetric('toolCalls', 'calls', pairsByScenario, (trial) => trial.metrics.toolCalls),
     comparePairedMetric(
       'editFailures',
       'failures',
-      validPairs,
+      pairsByScenario,
       (trial) => trial.metrics.editFailures
     ),
     comparePairedMetric(
       'redundantReadRatio',
       'ratio',
-      validPairs,
+      pairsByScenario,
       (trial) => trial.metrics.redundantReadRatio
     ),
-    comparePairedMetric('totalTokens', 'tokens', validPairs, (trial) =>
+    comparePairedMetric('totalTokens', 'tokens', pairsByScenario, (trial) =>
       trial.metrics.usage.usageStatus === 'complete' ? trial.metrics.usage.totalTokens : null
     ),
-    comparePairedMetric('uncachedInputTokens', 'tokens', validPairs, (trial) =>
+    comparePairedMetric('uncachedInputTokens', 'tokens', pairsByScenario, (trial) =>
       trial.metrics.usage.usageStatus === 'complete' ? trial.metrics.usage.inputTokens : null
     ),
-    comparePairedMetric('cachedInputTokens', 'tokens', validPairs, (trial) =>
+    comparePairedMetric('cachedInputTokens', 'tokens', pairsByScenario, (trial) =>
       trial.metrics.usage.usageStatus === 'complete' ? trial.metrics.usage.cachedInputTokens : null
     ),
-    comparePairedMetric('cacheWriteTokens', 'tokens', validPairs, (trial) =>
+    comparePairedMetric('cacheWriteTokens', 'tokens', pairsByScenario, (trial) =>
       trial.metrics.usage.usageStatus === 'complete' ? trial.metrics.usage.cacheWriteTokens : null
     ),
-    comparePairedMetric('outputTokens', 'tokens', validPairs, (trial) =>
+    comparePairedMetric('outputTokens', 'tokens', pairsByScenario, (trial) =>
       trial.metrics.usage.usageStatus === 'complete' ? trial.metrics.usage.outputTokens : null
     ),
-    comparePairedMetric('cacheHitRate', 'ratio', validPairs, (trial) =>
+    comparePairedMetric('cacheHitRate', 'ratio', pairsByScenario, (trial) =>
       trial.metrics.usage.usageStatus === 'complete' ? trial.metrics.usage.cacheHitRate : null
     ),
     comparePairedMetric(
       'step2PlusCacheHitRate',
       'ratio',
-      validPairs,
+      pairsByScenario,
       (trial) => trial.metrics.step2PlusCacheHitRate
+    ),
+    comparePairedMetric(
+      'crossTurnStep1CacheHitRate',
+      'ratio',
+      pairsByScenario,
+      (trial) => trial.metrics.crossTurnStep1CacheHitRate
     ),
     comparePairedMetric(
       'estimatedCostUsd',
       'usd',
-      validPairs,
+      pairsByScenario,
       (trial) => trial.metrics.estimatedCostUsd
     )
   ]
@@ -808,11 +1243,16 @@ async function runPairedEvalSuite(options: PairedEvalRunOptions): Promise<Paired
     startedAt,
     finishedAt,
     schedule: 'alternating-ab-ba',
-    scenarioIds: options.scenarios.map((scenario) => scenario.id),
+    scenarioIds,
     repeats,
-    armA: summarizeArm(options.armA, armATrials, repeats),
-    armB: summarizeArm(options.armB, armBTrials, repeats),
-    solveRate: computeSolveRateStats(validPairs, blockedPairs, uniqueBlockedScenarioIds),
+    armA: summarizeArm(options.armA, validArmATrials, repeats, blockedPairs),
+    armB: summarizeArm(options.armB, validArmBTrials, repeats, blockedPairs),
+    solveRate: computeSolveRateStats(
+      validPairs,
+      pairsByScenario,
+      blockedPairs,
+      uniqueBlockedScenarioIds
+    ),
     metrics,
     trials
   }
@@ -848,22 +1288,29 @@ function formatPairedEvalMarkdown(report: PairedEvalReport): string {
   const { armA, armB, solveRate } = report
   const blockedSuffix =
     solveRate.blockedPairs > 0 ? `, ${solveRate.blockedPairs} blocked` : ', 0 blocked'
+  const liftCiSuffix =
+    solveRate.deltaBootstrapCi95 !== null
+      ? `95% bootstrap CI [${formatSigned(solveRate.deltaBootstrapCi95.low * 100, 1)}, ${formatSigned(solveRate.deltaBootstrapCi95.high * 100, 1)}] pp`
+      : '95% bootstrap CI n/a (requires >= 2 scenarios)'
+  const scenarioInferenceNote =
+    report.repeats >= 2 ? ` across ${solveRate.scenarioCount} scenario cluster(s)` : ''
+
   const lines: string[] = [
     `# Paired A/B Harness Eval Report (${report.mode.toUpperCase()})`,
     '',
     `- **Protocol**: \`${report.protocolLabel}\` · **Model**: \`${report.modelId}\``,
-    `- **Schedule**: \`${report.schedule}\` · **Scenarios**: ${report.scenarioIds.length} × ${report.repeats} repeat(s) (${solveRate.totalPairs} valid paired comparisons${blockedSuffix})`,
+    `- **Schedule**: \`${report.schedule}\` · **Scenarios**: ${report.scenarioIds.length} × ${report.repeats} repeat(s) (${solveRate.totalPairs} valid paired comparisons${scenarioInferenceNote}${blockedSuffix})`,
     `- **Window**: ${report.startedAt} -> ${report.finishedAt}`,
     '',
-    '## Solve Rate Summary (Hidden + Pristine Visible Graders)',
+    '## Solve Rate Summary (Hidden + Pristine Visible Graders, Valid Pairs)',
     '',
-    '| Arm | Passed | Pass Rate (Wilson 95% CI) | Visible Pass | Hidden Pass | Tampered | Hygiene Clean | Verified After Edit | Lucky Pass | Complete Usage Coverage |',
+    '| Arm | Passed (Valid) | Pass Rate (Wilson 95% CI) | Visible Pass | Hidden Pass | Tampered | Hygiene Clean | Verified After Edit | Lucky Pass | Complete Usage Coverage |',
     '| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
-    `| **A · ${armA.label}** | ${armA.passed}/${armA.trials} | ${formatPct(armA.passRate)} [${formatPct(solveRate.armAWilsonCi95.low)}, ${formatPct(solveRate.armAWilsonCi95.high)}] | ${formatPct(armA.visiblePassRate)} | ${formatPct(armA.hiddenPassRate)} | ${armA.tamperCount} | ${formatPct(armA.cleanHygieneRate)} | ${formatPct(armA.verifiedAfterEditRate)} | ${armA.luckyPassCount}/${armA.trials} (${formatPct(armA.luckyPassRate)}) | ${armA.completeUsageTrials}/${armA.trials} (${formatPct(armA.usageCoverageRate)}) |`,
-    `| **B · ${armB.label}** | ${armB.passed}/${armB.trials} | ${formatPct(armB.passRate)} [${formatPct(solveRate.armBWilsonCi95.low)}, ${formatPct(solveRate.armBWilsonCi95.high)}] | ${formatPct(armB.visiblePassRate)} | ${formatPct(armB.hiddenPassRate)} | ${armB.tamperCount} | ${formatPct(armB.cleanHygieneRate)} | ${formatPct(armB.verifiedAfterEditRate)} | ${armB.luckyPassCount}/${armB.trials} (${formatPct(armB.luckyPassRate)}) | ${armB.completeUsageTrials}/${armB.trials} (${formatPct(armB.usageCoverageRate)}) |`,
+    `| **A · ${armA.label}** | ${armA.passed}/${armA.trials} | ${formatPct(solveRate.armARate)} [${formatPct(solveRate.armAWilsonCi95.low)}, ${formatPct(solveRate.armAWilsonCi95.high)}] | ${formatPct(armA.visiblePassRate)} | ${formatPct(armA.hiddenPassRate)} | ${armA.tamperCount} | ${formatPct(armA.cleanHygieneRate)} | ${formatPct(armA.verifiedAfterEditRate)} | ${armA.luckyPassCount}/${armA.trials} (${formatPct(armA.luckyPassRate)}) | ${armA.completeUsageTrials}/${armA.trials} (${formatPct(armA.usageCoverageRate)}) |`,
+    `| **B · ${armB.label}** | ${armB.passed}/${armB.trials} | ${formatPct(solveRate.armBRate)} [${formatPct(solveRate.armBWilsonCi95.low)}, ${formatPct(solveRate.armBWilsonCi95.high)}] | ${formatPct(armB.visiblePassRate)} | ${formatPct(armB.hiddenPassRate)} | ${armB.tamperCount} | ${formatPct(armB.cleanHygieneRate)} | ${formatPct(armB.verifiedAfterEditRate)} | ${armB.luckyPassCount}/${armB.trials} (${formatPct(armB.luckyPassRate)}) | ${armB.completeUsageTrials}/${armB.trials} (${formatPct(armB.usageCoverageRate)}) |`,
     '',
-    `- **Paired Lift (B - A)**: ${formatSigned(solveRate.deltaRate * 100, 1)} pp (95% bootstrap CI [${formatSigned(solveRate.deltaBootstrapCi95.low * 100, 1)}, ${formatSigned(solveRate.deltaBootstrapCi95.high * 100, 1)}] pp)`,
-    `- **Discordant Pairs**: B wins = **${solveRate.armBWins}**, A wins = **${solveRate.armAWins}** (both pass = ${solveRate.concordantPass}, both fail = ${solveRate.concordantFail})`,
+    `- **Paired Lift (B - A)**: ${formatSigned(solveRate.deltaRate * 100, 1)} pp (${liftCiSuffix})`,
+    `- **Discordant ${report.repeats >= 2 ? 'Scenarios' : 'Pairs'}**: B wins = **${solveRate.armBWins}**, A wins = **${solveRate.armAWins}** (both pass = ${solveRate.concordantPass}, both fail = ${solveRate.concordantFail})`,
     `- **Exact McNemar p-value**: \`${solveRate.exactMcNemarPValue.toFixed(4)}\``
   ]
 
@@ -877,37 +1324,43 @@ function formatPairedEvalMarkdown(report: PairedEvalReport): string {
     '',
     '## Cache & Cost Summary (Token-Weighted Cohort Metrics)',
     '',
-    '| Arm | Cohort Cache Hit | Step-2+ Marginal PCHR | Cache Write Ratio | Mean Cache Write Tok | Redundant Read Ratio | Mean Ref USD | Ref USD / Solved |',
-    '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
-    `| **A · ${armA.label}** | ${formatPct(armA.cohortCacheHitRate)} | ${formatPct(armA.cohortStep2PlusCacheHitRate)} | ${formatPct(armA.cohortCacheWriteRatio)} | ${formatNum(armA.meanCacheWriteTokens, 0)} | ${formatPct(armA.meanRedundantReadRatio)} | ${formatUsd(armA.meanEstimatedCostUsd)} | ${formatUsd(armA.costPerSolvedUsd)} |`,
-    `| **B · ${armB.label}** | ${formatPct(armB.cohortCacheHitRate)} | ${formatPct(armB.cohortStep2PlusCacheHitRate)} | ${formatPct(armB.cohortCacheWriteRatio)} | ${formatNum(armB.meanCacheWriteTokens, 0)} | ${formatPct(armB.meanRedundantReadRatio)} | ${formatUsd(armB.meanEstimatedCostUsd)} | ${formatUsd(armB.costPerSolvedUsd)} |`
+    '| Arm | Cohort Cache Hit | Step-2+ Marginal PCHR | Cross-Turn Step-1 PCHR | Compaction Cache Hit | Cache Write Ratio | Mean Cache Write Tok | Redundant Read Ratio | Mean Ref USD | Ref USD / Solved |',
+    '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+    `| **A · ${armA.label}** | ${formatPct(armA.cohortCacheHitRate)} | ${formatPct(armA.cohortStep2PlusCacheHitRate)} | ${formatPct(armA.cohortCrossTurnStep1CacheHitRate)} | ${formatPct(armA.cohortCompactionCacheHitRate)} | ${formatPct(armA.cohortCacheWriteRatio)} | ${formatNum(armA.meanCacheWriteTokens, 0)} | ${formatPct(armA.meanRedundantReadRatio)} | ${formatUsd(armA.meanEstimatedCostUsd)} | ${formatUsd(armA.costPerSolvedUsd)} |`,
+    `| **B · ${armB.label}** | ${formatPct(armB.cohortCacheHitRate)} | ${formatPct(armB.cohortStep2PlusCacheHitRate)} | ${formatPct(armB.cohortCrossTurnStep1CacheHitRate)} | ${formatPct(armB.cohortCompactionCacheHitRate)} | ${formatPct(armB.cohortCacheWriteRatio)} | ${formatNum(armB.meanCacheWriteTokens, 0)} | ${formatPct(armB.meanRedundantReadRatio)} | ${formatUsd(armB.meanEstimatedCostUsd)} | ${formatUsd(armB.costPerSolvedUsd)} |`
   )
 
   if (report.repeats >= 2 && (armA.passAtK !== undefined || armB.passAtK !== undefined)) {
     lines.push(
       '',
-      '## Multi-Repeat Reliability (`pass@k` / `pass^k`)',
+      '## Multi-Repeat Reliability (`pass@k` / `pass^k`, Paired Valid Repeats)',
       '',
-      '| k | Arm A `pass@k` | Arm B `pass@k` | Arm A `pass^k` | Arm B `pass^k` |',
-      '| ---: | ---: | ---: | ---: | ---: |'
+      '| k | Scenarios (n >= k) | Arm A `pass@k` | Arm B `pass@k` | Arm A `pass^k` | Arm B `pass^k` |',
+      '| ---: | ---: | ---: | ---: | ---: | ---: |'
     )
     for (let k = 1; k <= report.repeats; k += 1) {
       const key = String(k)
+      const eligibleScenarios =
+        armA.passKScenarioCounts?.[key] ?? armB.passKScenarioCounts?.[key] ?? 0
       const aAt = armA.passAtK?.[key] ?? null
       const bAt = armB.passAtK?.[key] ?? null
       const aHat = armA.passHatK?.[key] ?? null
       const bHat = armB.passHatK?.[key] ?? null
       lines.push(
-        `| ${k} | ${formatPct(aAt)} | ${formatPct(bAt)} | ${formatPct(aHat)} | ${formatPct(bHat)} |`
+        `| ${k} | ${eligibleScenarios} | ${formatPct(aAt)} | ${formatPct(bAt)} | ${formatPct(aHat)} | ${formatPct(bHat)} |`
       )
     }
   }
 
+  const maxPairCount = report.metrics.reduce((max, stat) => Math.max(max, stat.pairCount), 0)
+  const permHeader = maxPairCount > 14 ? 'Perm p (MC)' : 'Exact Perm p'
+  const clusterHeaderSuffix = report.repeats >= 2 ? ', Scenario-Level Clusters' : ''
+
   lines.push(
     '',
-    '## Continuous Paired Deltas (B - A)',
+    `## Continuous Paired Deltas (B - A${clusterHeaderSuffix})`,
     '',
-    '| Metric | Pairs | Arm A Mean | Arm B Mean | Mean Δ (95% CI) | Median Δ (HL) | Exact Perm p |',
+    `| Metric | Pairs | Arm A Mean | Arm B Mean | Mean Δ (95% CI) | Median Δ (HL) | ${permHeader} |`,
     '| --- | ---: | ---: | ---: | --- | ---: | ---: |'
   )
 
@@ -927,12 +1380,19 @@ function formatPairedEvalMarkdown(report: PairedEvalReport): string {
       : stat.armBMean === null
         ? 'n/a'
         : `${formatNum(stat.armBMean * scale, digits)}${suffix}`
-    const deltaStr =
-      stat.meanDelta === null || stat.meanDeltaCi95 === null
-        ? 'n/a'
-        : isUsd
-          ? `${formatSignedUsd(stat.meanDelta)} [${formatSignedUsd(stat.meanDeltaCi95.low)}, ${formatSignedUsd(stat.meanDeltaCi95.high)}]`
-          : `${formatSigned(stat.meanDelta * scale, digits)}${suffix} [${formatSigned(stat.meanDeltaCi95.low * scale, digits)}, ${formatSigned(stat.meanDeltaCi95.high * scale, digits)}]`
+    let deltaStr = 'n/a'
+    if (stat.meanDelta !== null) {
+      const pointStr = isUsd
+        ? formatSignedUsd(stat.meanDelta)
+        : `${formatSigned(stat.meanDelta * scale, digits)}${suffix}`
+      const ciStr =
+        stat.meanDeltaCi95 === null
+          ? '[n/a]'
+          : isUsd
+            ? `[${formatSignedUsd(stat.meanDeltaCi95.low)}, ${formatSignedUsd(stat.meanDeltaCi95.high)}]`
+            : `[${formatSigned(stat.meanDeltaCi95.low * scale, digits)}, ${formatSigned(stat.meanDeltaCi95.high * scale, digits)}]`
+      deltaStr = `${pointStr} ${ciStr}`
+    }
     const hlStr = isUsd
       ? formatSignedUsd(stat.hodgesLehmannDelta)
       : stat.hodgesLehmannDelta === null
@@ -985,8 +1445,12 @@ function formatPairedEvalMarkdown(report: PairedEvalReport): string {
 
 export {
   DEFAULT_REFERENCE_EVAL_PRICING,
+  evaluateTrajectoryAssertions,
   formatPairedEvalMarkdown,
+  hasMaskedExitCode,
   isVerificationCommand,
+  REFERENCE_EVAL_PRICING_BY_PROTOCOL,
+  resolveReferenceEvalPricing,
   runPairedEvalSuite,
   runSingleEvalTrial
 }

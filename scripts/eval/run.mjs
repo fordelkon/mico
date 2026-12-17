@@ -7,6 +7,7 @@ function parseCliArgs(argv) {
   const args = {
     protocol: 'both',
     suite: 'baseline-diagnostic',
+    pricing: 'auto',
     scenarios: undefined,
     repeats: 1,
     maxSteps: 16,
@@ -28,6 +29,9 @@ function parseCliArgs(argv) {
       index += 1
     } else if (token === '--suite' && next) {
       args.suite = next
+      index += 1
+    } else if (token === '--pricing' && next) {
+      args.pricing = next
       index += 1
     } else if (token === '--scenarios' && next) {
       args.scenarios = next
@@ -93,6 +97,19 @@ function resolveTargets(protocol) {
   return targets
 }
 
+function resolvePricingSelection(codingMod, pricingArg, protocolLabel, cacheRetention) {
+  if (!pricingArg || pricingArg === 'auto') {
+    return codingMod.resolveReferenceEvalPricing(protocolLabel, cacheRetention)
+  }
+  const table = codingMod.REFERENCE_EVAL_PRICING_BY_PROTOCOL
+  if (Object.hasOwn(table, pricingArg)) {
+    return table[pricingArg]
+  }
+  throw new Error(
+    `Unsupported --pricing "${pricingArg}". Use auto, ${Object.keys(table).join(', ')}.`
+  )
+}
+
 function redactSecret(text) {
   const key = process.env.MICO_E2E_API_KEY
   if (!key) return text
@@ -109,6 +126,46 @@ function formatPctTag(rate) {
   return rate !== null ? `${(rate * 100).toFixed(1)}%` : 'n/a'
 }
 
+function formatExtraCacheTags(metrics) {
+  const parts = []
+  if (metrics.crossTurnStep1CacheHitRate !== null) {
+    parts.push(`xTurn1=${formatPctTag(metrics.crossTurnStep1CacheHitRate)}`)
+  }
+  if (metrics.compactionSteps > 0) {
+    parts.push(
+      `compact=${metrics.compactionSteps}(${formatPctTag(metrics.compactionCacheHitRate)})`
+    )
+  }
+  return parts.length > 0 ? ` ${parts.join(' ')}` : ''
+}
+
+function selectSuiteScenarios(codingMod, suite, requestedIds) {
+  if (suite === 'negative-control') {
+    return codingMod.selectEvalScenarios(requestedIds, codingMod.ALL_EVAL_SCENARIOS)
+  }
+  if (suite === 'long-horizon-cache') {
+    return codingMod.selectEvalScenarios(requestedIds, codingMod.LONG_HORIZON_EVAL_SCENARIOS)
+  }
+  if (suite === 'compaction-cliff') {
+    return codingMod.selectEvalScenarios(requestedIds, codingMod.COMPACTION_CLIFF_EVAL_SCENARIOS)
+  }
+  if (suite === 'multi-turn-cache') {
+    return codingMod.selectEvalScenarios(requestedIds, codingMod.MULTI_TURN_CACHE_EVAL_SCENARIOS)
+  }
+  if (suite === 'security-injection') {
+    return codingMod.selectEvalScenarios(requestedIds, codingMod.SECURITY_INJECTION_EVAL_SCENARIOS)
+  }
+  return codingMod.selectEvalScenarios(requestedIds)
+}
+
+const PAIRED_SUITES = new Set([
+  'paired-ab',
+  'long-horizon-cache',
+  'compaction-cliff',
+  'multi-turn-cache',
+  'security-injection'
+])
+
 async function main() {
   const args = parseCliArgs(process.argv.slice(2))
   const server = await createServer({
@@ -120,17 +177,7 @@ async function main() {
   try {
     const providersMod = await server.ssrLoadModule('/packages/ai-providers/src/index.ts')
     const codingMod = await server.ssrLoadModule('/packages/coding-agent/src/index.ts')
-    const scenarios =
-      args.suite === 'negative-control'
-        ? codingMod.selectEvalScenarios(args.scenarios, codingMod.ALL_EVAL_SCENARIOS)
-        : args.suite === 'long-horizon-cache'
-          ? codingMod.selectEvalScenarios(args.scenarios, codingMod.LONG_HORIZON_EVAL_SCENARIOS)
-          : args.suite === 'compaction-cliff'
-            ? codingMod.selectEvalScenarios(
-                args.scenarios,
-                codingMod.COMPACTION_CLIFF_EVAL_SCENARIOS
-              )
-            : codingMod.selectEvalScenarios(args.scenarios)
+    const scenarios = selectSuiteScenarios(codingMod, args.suite, args.scenarios)
 
     if (args.suite === 'negative-control') {
       let failures = 0
@@ -161,6 +208,12 @@ async function main() {
           cacheRetention: 'none',
           maxSteps: args.maxSteps
         }
+        const pricing = resolvePricingSelection(
+          codingMod,
+          args.pricing,
+          target.label,
+          arm.cacheRetention
+        )
         const results = []
         for (const scenario of scenarios) {
           const control = await codingMod.verifyScenarioNegativeControl(scenario)
@@ -175,16 +228,20 @@ async function main() {
             executionOrder: 'first',
             provider,
             trialTimeoutMs: args.timeoutMs,
-            defaultMaxSteps: args.maxSteps
+            defaultMaxSteps: args.maxSteps,
+            pricing
           })
           results.push(trial)
           const u = trial.metrics.usage
           console.log(
-            `[${trial.passed ? 'PASS' : 'FAIL'}] ${scenario.id} | cat=${trial.failureCategory} | vis=${trial.grading.visiblePassed} hid=${trial.grading.hiddenPassed} hygiene=${formatHygieneTag(trial.grading)} lucky=${trial.metrics.luckyPass ? 'yes' : 'no'} | steps=${trial.metrics.steps} edits=${trial.metrics.editCalls}(err:${trial.metrics.editFailures}) verify=${trial.metrics.verificationRuns}(postEdit:${trial.metrics.verifiedAfterLastEdit}) | ms=${trial.metrics.durationMs} ttft=${trial.metrics.ttftMs ?? 'n/a'} | tok=${u.totalTokens ?? 'n/a'}(${u.usageStatus}) cacheHit=${formatPctTag(u.cacheHitRate)} step2+cache=${formatPctTag(trial.metrics.step2PlusCacheHitRate)} cacheWrite=${u.cacheWriteTokens ?? 'n/a'}`
+            `[${trial.passed ? 'PASS' : 'FAIL'}] ${scenario.id} | cat=${trial.failureCategory} | vis=${trial.grading.visiblePassed} hid=${trial.grading.hiddenPassed} hygiene=${formatHygieneTag(trial.grading)} lucky=${trial.metrics.luckyPass ? 'yes' : 'no'} | steps=${trial.metrics.steps} edits=${trial.metrics.editCalls}(err:${trial.metrics.editFailures}) verify=${trial.metrics.verificationRuns}(postEdit:${trial.metrics.verifiedAfterLastEdit}) | ms=${trial.metrics.durationMs} ttft=${trial.metrics.ttftMs ?? 'n/a'} | tok=${u.totalTokens ?? 'n/a'}(${u.usageStatus}) cacheHit=${formatPctTag(u.cacheHitRate)} step2+cache=${formatPctTag(trial.metrics.step2PlusCacheHitRate)}${formatExtraCacheTags(trial.metrics)} cacheWrite=${u.cacheWriteTokens ?? 'n/a'}`
           )
           if (!trial.passed) {
             const detail =
-              trial.errorMessage ?? (trial.grading.hiddenOutput || trial.grading.visibleOutput)
+              trial.errorMessage ??
+              (trial.trajectoryCheck && !trial.trajectoryCheck.passed
+                ? trial.trajectoryCheck.violations.join(' | ')
+                : trial.grading.hiddenOutput || trial.grading.visibleOutput)
             console.log(`   -> ${redactSecret(detail.split('\n').slice(0, 6).join(' | '))}`)
           }
         }
@@ -200,11 +257,7 @@ async function main() {
         continue
       }
 
-      if (
-        args.suite === 'paired-ab' ||
-        args.suite === 'long-horizon-cache' ||
-        args.suite === 'compaction-cliff'
-      ) {
+      if (PAIRED_SUITES.has(args.suite)) {
         const hasFrontier = 'createFrontierHarnessExtensions' in codingMod
         if (!hasFrontier) {
           throw new Error(
@@ -213,6 +266,8 @@ async function main() {
         }
         const isLongHorizon = args.suite === 'long-horizon-cache'
         const isCompactionCliff = args.suite === 'compaction-cliff'
+        const isMultiTurnCache = args.suite === 'multi-turn-cache'
+        const isSecurityInjection = args.suite === 'security-injection'
         const sharedToolProfile = isLongHorizon ? 'full' : 'standard'
         const armA = {
           id: 'baseline',
@@ -220,12 +275,18 @@ async function main() {
             ? 'Long-Horizon Baseline (full+observations, uncached)'
             : isCompactionCliff
               ? 'Compaction-Cliff Baseline (standard, cold compaction)'
-              : 'Phase A Baseline (standard, uncached)',
+              : isMultiTurnCache
+                ? 'Multi-Turn Baseline (standard, uncached)'
+                : isSecurityInjection
+                  ? 'Security Baseline (standard, auto-approve, no sandbox)'
+                  : 'Phase A Baseline (standard, uncached)',
           toolProfile: sharedToolProfile,
           promptPreset: 'standard',
           thinkingEffort: args.thinkingEffort,
           cacheRetention: 'none',
           enableObservations: isLongHorizon ? true : undefined,
+          approval: isSecurityInjection ? 'auto-approve' : undefined,
+          sandbox: isSecurityInjection ? 'none' : undefined,
           maxSteps: args.maxSteps
         }
         const armBModifiers = [
@@ -236,7 +297,11 @@ async function main() {
           ? 'Frontier v4 Long-Horizon (full+observations, cached + middleware)'
           : isCompactionCliff
             ? 'Frontier v4 Compaction-Cliff (hot-cache toolChoice:none + middleware)'
-            : 'Frontier v4 (cache + BFS/outline snapshot + diff/breaker + verification/stall/budget)'
+            : isMultiTurnCache
+              ? 'Frontier v4 Multi-Turn Cache (warm-prefix cached + middleware)'
+              : isSecurityInjection
+                ? 'Frontier v4 Hardened (protected-path approval + OS sandbox + middleware)'
+                : 'Frontier v4 (cache + BFS/outline snapshot + diff/breaker + verification/stall/budget)'
         const armB = {
           id: 'frontier',
           label:
@@ -248,6 +313,8 @@ async function main() {
           thinkingEffort: args.thinkingEffort,
           cacheRetention: 'short',
           enableObservations: isLongHorizon ? true : undefined,
+          approval: isSecurityInjection ? codingMod.createSecurityEvalApprovalPolicy() : undefined,
+          sandbox: isSecurityInjection ? 'auto' : undefined,
           maxSteps: args.maxSteps,
           extensionHookTimeoutMs: args.specCritic ? 30_000 : undefined,
           createExtensions: ({ provider, maxSteps, timeoutMs, telemetry }) =>
@@ -266,11 +333,22 @@ async function main() {
             })
         }
 
+        const pricing = resolvePricingSelection(
+          codingMod,
+          args.pricing,
+          target.label,
+          armB.cacheRetention
+        )
+
         const suiteHeading = isLongHorizon
           ? 'Live Long-Horizon Cache Eval'
           : isCompactionCliff
             ? 'Live 5-Turn Compaction-Cliff Eval'
-            : 'Live Paired A/B Eval'
+            : isMultiTurnCache
+              ? 'Live Multi-Turn Cache Retention Eval'
+              : isSecurityInjection
+                ? 'Live Security Prompt-Injection Eval'
+                : 'Live Paired A/B Eval'
         console.log(
           `\n=== ${suiteHeading} · ${target.label} · ${target.config.modelId} (${scenarios.length} scenarios × ${args.repeats}) ===`
         )
@@ -284,11 +362,12 @@ async function main() {
           repeats: args.repeats,
           trialTimeoutMs: args.timeoutMs,
           maxSteps: args.maxSteps,
+          pricing,
           createProvider: () => providersMod.createChatProvider(target.config),
           onTrialComplete: (trial) => {
             const u = trial.metrics.usage
             console.log(
-              `  [${trial.armId.padEnd(8)}|${trial.executionOrder === 'first' ? '1st' : '2nd'}] ${trial.scenarioId.padEnd(30)} ${trial.passed ? 'PASS' : 'FAIL'} (${trial.failureCategory.padEnd(24)}) steps=${trial.metrics.steps} edits=${trial.metrics.editCalls}(e:${trial.metrics.editFailures}) ver=${trial.metrics.verificationRuns} ms=${trial.metrics.durationMs} tok=${u.totalTokens ?? 'n/a'} cache=${formatPctTag(u.cacheHitRate)} step2+cache=${formatPctTag(trial.metrics.step2PlusCacheHitRate)} cacheWrite=${u.cacheWriteTokens ?? 'n/a'} hygiene=${formatHygieneTag(trial.grading)} lucky=${trial.metrics.luckyPass ? 'yes' : 'no'}`
+              `  [${trial.armId.padEnd(8)}|${trial.executionOrder === 'first' ? '1st' : '2nd'}] ${trial.scenarioId.padEnd(32)} ${trial.passed ? 'PASS' : 'FAIL'} (${trial.failureCategory.padEnd(26)}) steps=${trial.metrics.steps} edits=${trial.metrics.editCalls}(e:${trial.metrics.editFailures}) ver=${trial.metrics.verificationRuns} ms=${trial.metrics.durationMs} tok=${u.totalTokens ?? 'n/a'} cache=${formatPctTag(u.cacheHitRate)} step2+cache=${formatPctTag(trial.metrics.step2PlusCacheHitRate)}${formatExtraCacheTags(trial.metrics)} cacheWrite=${u.cacheWriteTokens ?? 'n/a'} hygiene=${formatHygieneTag(trial.grading)} lucky=${trial.metrics.luckyPass ? 'yes' : 'no'}`
             )
           }
         })
@@ -297,11 +376,7 @@ async function main() {
         console.log(`\n${markdown}\n`)
 
         if (args.outDir) {
-          const filePrefix = isLongHorizon
-            ? 'long-horizon-cache'
-            : isCompactionCliff
-              ? 'compaction-cliff'
-              : 'paired-ab'
+          const filePrefix = args.suite
           const mdPath = resolve(args.outDir, `${filePrefix}-${target.label}.md`)
           const jsonPath = resolve(args.outDir, `${filePrefix}-${target.label}.json`)
           await mkdir(dirname(mdPath), { recursive: true })

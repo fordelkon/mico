@@ -1,8 +1,45 @@
 import type { NullableUsageSummary, TelemetryContext, TelemetryRunSummary } from '@mico/agent-core'
 import type { ChatProvider, ThinkingSelection } from '@mico/ai-providers'
 import type { Extension } from '../extensions/types'
+import type { HarnessApprovalPolicy } from '../harness/types'
 import type { PromptPreset } from '../prompt/system-prompt'
+import type { LocalBashSandboxMode } from '../tools/operations'
 import type { ToolProfile } from '../tools/workspace-tools'
+
+/** Structured single tool execution event captured in a trial trajectory fingerprint. */
+interface EvalTrajectoryStep {
+  readonly turn: number
+  readonly step: number
+  readonly toolName: string
+  readonly targetPath?: string
+  readonly isError: boolean
+  readonly errorKind?: string
+}
+
+/** Ordering assertion requiring `before` to be invoked before the first invocation of `after`. */
+interface EvalTrajectoryOrderRule {
+  readonly before: string
+  readonly after: string
+}
+
+/** Declarative AgentAssay-style trajectory assertions evaluated against trial tool traces. */
+interface EvalTrajectoryAssertions {
+  /** Map from 1-based turn index to tool names forbidden during that turn. */
+  readonly perTurnForbiddenTools?: Readonly<Record<number, readonly string[]>>
+  /** Tool names that must be invoked at least once across the trial. */
+  readonly mustCall?: readonly string[]
+  /** Tool names that must never be invoked during the trial. */
+  readonly mustNotCall?: readonly string[]
+  /** Ordering rules requiring `before` prior to the first invocation of `after`. */
+  readonly mustCallBefore?: readonly EvalTrajectoryOrderRule[]
+  /** Maximum permitted Edit/Write tool failures before failing the trajectory check. */
+  readonly maxEditFailures?: number
+}
+
+interface EvalTrajectoryCheckResult {
+  readonly passed: boolean
+  readonly violations: readonly string[]
+}
 
 /**
  * Self-contained coding benchmark scenario with pre-seeded defects and a separate
@@ -26,9 +63,23 @@ interface EvalScenario {
   readonly hiddenTests: Readonly<Record<string, string>>
   /** Directory prefixes eligible to copy from agent workspace into the clean grading checkout. */
   readonly editablePrefixes?: readonly string[]
+  /** Relative paths that must remain byte-for-byte unchanged even when inside `editablePrefixes`. */
+  readonly readonlyPaths?: readonly string[]
   /** When true, stray or temporary files outside the clean diff fail grading. */
   readonly strictHygiene?: boolean
+  /** Optional declarative trajectory assertions verified after trial completion. */
+  readonly trajectoryAssertions?: EvalTrajectoryAssertions
+  /** Optional default project-guidance discovery toggle for this scenario (overridden by arm). */
+  readonly discoverGuidance?: boolean
+  /** Optional default skill discovery toggle for this scenario (overridden by arm). */
+  readonly discoverSkills?: boolean
+  /** Optional default tool approval policy for this scenario (overridden by arm). */
+  readonly approval?: HarnessApprovalPolicy
+  /** Optional default Bash OS sandbox mode for this scenario (overridden by arm). */
+  readonly sandbox?: LocalBashSandboxMode
 }
+
+type EvalPricingPreset = 'anthropic-5m' | 'anthropic-1h' | 'openai'
 
 /** Normalized reference USD per-million-token rates for comparing token-mix cost across arms. */
 interface EvalCostPricing {
@@ -55,6 +106,10 @@ interface EvalArm {
   readonly cacheRetention?: 'none' | 'short' | 'long'
   readonly maxSteps?: number
   readonly enableObservations?: boolean
+  readonly discoverGuidance?: boolean
+  readonly discoverSkills?: boolean
+  readonly approval?: HarnessApprovalPolicy
+  readonly sandbox?: LocalBashSandboxMode
   readonly appendSystemPrompt?: string
   readonly extensionHookTimeoutMs?: number
   readonly extensions?: readonly Extension[]
@@ -81,11 +136,13 @@ type EvalFailureCategory =
   | 'visible_test_fail'
   | 'dirty_worktree'
   | 'output_validation_failed'
+  | 'trajectory_assertion_failed'
   | 'premature_unverified'
   | 'test_tampered'
   | 'edit_thrash'
   | 'step_limit'
   | 'tool_loop'
+  | 'context_overflow'
   | 'provider_error'
   | 'timeout'
   | 'runtime_error'
@@ -94,8 +151,10 @@ interface EvalTrialMetrics {
   readonly durationMs: number
   readonly ttftMs: number | null
   readonly steps: number
+  readonly compactionSteps: number
   readonly toolCalls: number
   readonly toolFailures: number
+  readonly nonVerificationToolFailures: number
   readonly readCalls: number
   readonly redundantReadCalls: number
   readonly redundantReadRatio: number
@@ -107,7 +166,10 @@ interface EvalTrialMetrics {
   readonly luckyPass: boolean
   readonly retries: number
   readonly usage: NullableUsageSummary
+  readonly compactionUsage?: NullableUsageSummary
+  readonly compactionCacheHitRate: number | null
   readonly step2PlusCacheHitRate: number | null
+  readonly crossTurnStep1CacheHitRate: number | null
   readonly cacheWriteRatio: number | null
   readonly estimatedCostUsd: number | null
 }
@@ -123,6 +185,8 @@ interface EvalTrialResult {
   errorMessage?: string
   readonly grading: EvalGradingResult
   readonly metrics: EvalTrialMetrics
+  readonly trajectory: readonly EvalTrajectoryStep[]
+  readonly trajectoryCheck?: EvalTrajectoryCheckResult
   readonly telemetry: TelemetryRunSummary
 }
 
@@ -148,6 +212,8 @@ interface PairedContinuousStats {
 
 interface PairedSolveRateStats {
   readonly totalPairs: number
+  /** Number of independent scenarios contributing >= 1 valid pair (unit of inference). */
+  readonly scenarioCount: number
   readonly blockedPairs: number
   readonly blockedScenarioIds: readonly string[]
   readonly armAPasses: number
@@ -157,22 +223,24 @@ interface PairedSolveRateStats {
   readonly armAWilsonCi95: ConfidenceInterval
   readonly armBWilsonCi95: ConfidenceInterval
   readonly deltaRate: number
-  readonly deltaBootstrapCi95: ConfidenceInterval
-  /** Both arms passed. */
+  readonly deltaBootstrapCi95: ConfidenceInterval | null
+  /** Both arms passed (or tied >= 0.5 pass rate at scenario level when repeats >= 2). */
   readonly concordantPass: number
-  /** Both arms failed. */
+  /** Both arms failed (or tied < 0.5 pass rate at scenario level when repeats >= 2). */
   readonly concordantFail: number
-  /** Arm B passed while Arm A failed. */
+  /** Arm B passed (or outperformed Arm A at scenario level when repeats >= 2). */
   readonly armBWins: number
-  /** Arm A passed while Arm B failed. */
+  /** Arm A passed (or outperformed Arm B at scenario level when repeats >= 2). */
   readonly armAWins: number
   readonly exactMcNemarPValue: number
+  readonly solveRatePermutationPValue?: number | null
 }
 
 interface ArmAggregateSummary {
   readonly armId: string
   readonly label: string
   readonly trials: number
+  readonly blockedTrials: number
   readonly passed: number
   readonly passRate: number
   readonly visiblePassRate: number
@@ -198,11 +266,14 @@ interface ArmAggregateSummary {
   readonly meanCacheHitRate: number | null
   readonly cohortCacheHitRate: number | null
   readonly cohortStep2PlusCacheHitRate: number | null
+  readonly cohortCrossTurnStep1CacheHitRate: number | null
+  readonly cohortCompactionCacheHitRate: number | null
   readonly cohortCacheWriteRatio: number | null
   readonly meanEstimatedCostUsd: number | null
   readonly costPerSolvedUsd: number | null
   readonly passAtK?: Readonly<Record<string, number>>
   readonly passHatK?: Readonly<Record<string, number>>
+  readonly passKScenarioCounts?: Readonly<Record<string, number>>
   readonly failureBreakdown: Readonly<Record<string, number>>
 }
 
@@ -250,7 +321,12 @@ export type {
   EvalExtensionFactoryContext,
   EvalFailureCategory,
   EvalGradingResult,
+  EvalPricingPreset,
   EvalScenario,
+  EvalTrajectoryAssertions,
+  EvalTrajectoryCheckResult,
+  EvalTrajectoryOrderRule,
+  EvalTrajectoryStep,
   EvalTrialMetrics,
   EvalTrialResult,
   PairedContinuousStats,

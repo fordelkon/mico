@@ -134,8 +134,7 @@ function pairedBootstrapCI(
   seed = DEFAULT_SEED
 ): ConfidenceInterval | null {
   const n = deltas.length
-  if (n === 0) return null
-  if (n === 1) return { low: deltas[0], high: deltas[0] }
+  if (n < 2) return null
 
   const rng = createSeededRng(seed)
   const samples: number[] = []

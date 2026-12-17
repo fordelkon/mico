@@ -1,111 +1,79 @@
-export { CodingAgent, type CodingAgentOptions } from './conversation/coding-agent'
-export { restoreInterruptedReply, type InterruptedDisplayEntry } from './conversation/display'
-export { ModelSelectionError, type ModelSelection } from './conversation/model-selection'
-export type { SessionTitleUpdate } from './conversation/title-generator'
-export type {
-  SessionStore,
-  PendingTurnContext,
-  ProviderUserMessage,
-  TurnRunHandle
-} from './conversation/session-store'
 export {
   toProviderCheckpointContext,
   toProviderReplayContext
 } from './context/provider-messages'
+export { CodingAgent, type CodingAgentOptions } from './conversation/coding-agent'
+export { type InterruptedDisplayEntry, restoreInterruptedReply } from './conversation/display'
+export { type ModelSelection, ModelSelectionError } from './conversation/model-selection'
+export type {
+  PendingTurnContext,
+  ProviderUserMessage,
+  SessionStore,
+  TurnRunHandle
+} from './conversation/session-store'
+export type { SessionTitleUpdate } from './conversation/title-generator'
 export {
   parseToolTracePayload,
+  type StoredToolTrace,
   toStoredToolTrace,
-  toToolTracePart,
-  type StoredToolTrace
+  toToolTracePart
 } from './conversation/tool-trace-presentation'
-export { createSkillSnapshot, skillCatalog, skillSettingsCatalog } from './skills/snapshot'
+// Paired A/B harness evaluation suite
 export {
-  createWorkspaceTools,
-  type ToolProfile,
-  type WorkspaceToolOptions
-} from './tools/workspace-tools'
-export type { McpTool, McpToolSource } from './tools/mcp-tools'
-export {
-  RECORD_TASK_PROGRESS,
-  TaskProgressSchema,
-  type TaskProgress
-} from './tools/task-progress-tool'
-export { ToolPermissionDeniedError, type ToolApprovalRequest } from './tools/permissions'
-export {
-  MAX_MEMORY_SEARCH_BYTES,
-  MemoryForgetInputSchema,
-  MemoryRememberInputSchema,
-  MemorySearchInputSchema,
-  type MemoryContext,
-  type MemoryForgetInput,
-  type MemoryReceipt,
-  type MemoryRecord,
-  type MemoryRememberInput,
-  type MemoryScope,
-  type MemorySearchInput,
-  type MemorySearchResult
-} from './memory/schema'
-
-// Progressive mini harnesses
-export {
-  createEditFeedbackAndBreakerExtension,
-  createFrontierHarnessExtensions,
-  createLocalContextSnapshotExtension,
-  createMinimalHarness,
-  createReasoningSandwichExtension,
-  createSpecCriticExtension,
-  createTestHarness,
-  createVerificationGateExtension,
-  createWorkspaceHarness,
-  findBrokenFileLineCitations,
-  type EditFeedbackAndBreakerOptions,
-  type FrontierHarnessExtensionOptions,
-  type HarnessApprovalPolicy,
-  type HarnessAutoCompactionOptions,
-  type HarnessCompactOptions,
-  type HarnessCompactionResult,
-  type HarnessPromptOptions,
-  type HarnessTurnResult,
-  type LocalContextSnapshotOptions,
-  type MinimalHarness,
-  type MinimalHarnessOptions,
-  type ReasoningSandwichOptions,
-  type SpecCriticOptions,
-  type TestHarness,
-  type TestHarnessOptions,
-  type VerificationGateOptions,
-  type WorkspaceCheckpoint,
-  type WorkspaceHarness,
-  type WorkspaceHarnessOptions
-} from './harness'
-
-// Tree-structured sessions & stores
-export {
-  InMemorySessionStore,
-  JsonlSessionStore,
-  SessionTree,
-  type BranchSummaryTreeEntry,
-  type CompactionNoticeRecord,
-  type CompactionTreeEntry,
-  type ContextEditTreeEntry,
-  type CreateSessionInput,
-  type InMemorySessionStoreOptions,
-  type JsonlSessionStoreOptions,
-  type LabelTreeEntry,
-  type MessageTreeEntry,
-  type MetadataTreeEntry,
-  type SessionReplayBinding,
-  type SessionTreeEntry,
-  type SessionTreeEntryBase,
-  type SessionTreeHeader,
-  type SessionTreeOptions
-} from './session'
-
+  ADVANCED_EVAL_SCENARIOS,
+  ALL_EVAL_SCENARIOS,
+  type ArmAggregateSummary,
+  COMPACTION_CLIFF_EVAL_SCENARIOS,
+  CORE_EVAL_SCENARIOS,
+  type ConfidenceInterval,
+  createSecurityEvalApprovalPolicy,
+  DEFAULT_REFERENCE_EVAL_PRICING,
+  EVAL_SCENARIOS,
+  type EvalArm,
+  type EvalCostPricing,
+  type EvalExtensionFactoryContext,
+  type EvalFailureCategory,
+  type EvalGradingResult,
+  type EvalPricingPreset,
+  type EvalScenario,
+  type EvalTrajectoryAssertions,
+  type EvalTrajectoryCheckResult,
+  type EvalTrajectoryOrderRule,
+  type EvalTrajectoryStep,
+  type EvalTrialMetrics,
+  type EvalTrialResult,
+  evaluateTrajectoryAssertions,
+  exactMcNemarTest,
+  formatPairedEvalMarkdown,
+  gradeScenarioWorkspace,
+  hasMaskedExitCode,
+  hodgesLehmannMedian,
+  isVerificationCommand,
+  LONG_HORIZON_EVAL_SCENARIOS,
+  MULTI_TURN_CACHE_EVAL_SCENARIOS,
+  materializeScenarioWorkspace,
+  mean,
+  median,
+  type PairedContinuousStats,
+  type PairedEvalReport,
+  type PairedEvalRunOptions,
+  type PairedSolveRateStats,
+  pairedBootstrapCI,
+  pairedCohensDz,
+  pairedPermutationTest,
+  passAtK,
+  passHatK,
+  REFERENCE_EVAL_PRICING_BY_PROTOCOL,
+  resolveReferenceEvalPricing,
+  runPairedEvalSuite,
+  runSingleEvalTrial,
+  SECURITY_INJECTION_EVAL_SCENARIOS,
+  selectEvalScenarios,
+  verifyScenarioNegativeControl,
+  wilsonInterval
+} from './eval'
 // Typed extension runtime
 export {
-  createExtensionRunner,
-  defineExtension,
-  ExtensionRunner,
   type AfterCompactHandler,
   type AfterCompactHookEvent,
   type AfterModelStepHandler,
@@ -123,9 +91,12 @@ export {
   type BeforeModelStepOutcome,
   type BeforeTurnHandler,
   type BeforeTurnHookEvent,
+  createExtensionRunner,
+  defineExtension,
   type Extension,
   type ExtensionAPI,
   type ExtensionErrorEvent,
+  ExtensionRunner,
   type ExtensionRunnerOptions,
   type PromptSection,
   type ToolCallDecision,
@@ -139,94 +110,129 @@ export {
   type TransformContextHandler,
   type TransformContextHookEvent
 } from './extensions'
-
+// Progressive mini harnesses
+export {
+  createEditFeedbackAndBreakerExtension,
+  createFrontierHarnessExtensions,
+  createLocalContextSnapshotExtension,
+  createMinimalHarness,
+  createReasoningSandwichExtension,
+  createSpecCriticExtension,
+  createTestHarness,
+  createVerificationGateExtension,
+  createWorkspaceHarness,
+  type EditFeedbackAndBreakerOptions,
+  type FrontierHarnessExtensionOptions,
+  findBrokenFileLineCitations,
+  type HarnessApprovalPolicy,
+  type HarnessAutoCompactionOptions,
+  type HarnessCompactionResult,
+  type HarnessCompactOptions,
+  type HarnessPromptOptions,
+  type HarnessTurnResult,
+  type LocalContextSnapshotOptions,
+  type MinimalHarness,
+  type MinimalHarnessOptions,
+  type ReasoningSandwichOptions,
+  type SpecCriticOptions,
+  type TestHarness,
+  type TestHarnessOptions,
+  type VerificationGateOptions,
+  type WorkspaceCheckpoint,
+  type WorkspaceHarness,
+  type WorkspaceHarnessOptions
+} from './harness'
+export {
+  MAX_MEMORY_SEARCH_BYTES,
+  type MemoryContext,
+  type MemoryForgetInput,
+  MemoryForgetInputSchema,
+  type MemoryReceipt,
+  type MemoryRecord,
+  type MemoryRememberInput,
+  MemoryRememberInputSchema,
+  type MemoryScope,
+  type MemorySearchInput,
+  MemorySearchInputSchema,
+  type MemorySearchResult
+} from './memory/schema'
 // Dynamic system prompt assembly & attributed context framing
 export {
-  buildAttributedContextMessages,
-  buildSystemPrompt,
   type AttributedContextInput,
   type BuildSystemPromptOptions,
+  buildAttributedContextMessages,
+  buildSystemPrompt,
   type PromptPreset,
   type ToolPromptInfo
 } from './prompt/system-prompt'
-
+// Tree-structured sessions & stores
+export {
+  type BranchSummaryTreeEntry,
+  type CompactionNoticeRecord,
+  type CompactionTreeEntry,
+  type ContextEditTreeEntry,
+  type CreateSessionInput,
+  InMemorySessionStore,
+  type InMemorySessionStoreOptions,
+  JsonlSessionStore,
+  type JsonlSessionStoreOptions,
+  type LabelTreeEntry,
+  type MessageTreeEntry,
+  type MetadataTreeEntry,
+  type SessionReplayBinding,
+  SessionTree,
+  type SessionTreeEntry,
+  type SessionTreeEntryBase,
+  type SessionTreeHeader,
+  type SessionTreeOptions
+} from './session'
+export { createSkillSnapshot, skillCatalog, skillSettingsCatalog } from './skills/snapshot'
+export { classifyBashCommandIntent, isReadOnlyBashCommand } from './tools/bash-tool'
 // Tool SDK, registry interceptors & pluggable workspace operations
 export {
-  defineAgentTool,
-  registerTool,
-  ToolExecutionFailureError,
-  ToolValidationError,
   type AgentTool,
   type AgentToolDefinition,
+  defineAgentTool,
   type RegisteredAgentTool,
+  registerTool,
   type ToolExecutionContext,
-  type ToolExecutionResult
+  ToolExecutionFailureError,
+  type ToolExecutionResult,
+  ToolValidationError
 } from './tools/contract'
-export {
-  ToolRegistry,
-  type AfterToolCallContext,
-  type AfterToolCallModification,
-  type BeforeToolCallContext,
-  type BeforeToolCallDecision,
-  type ToolInterceptors,
-  type ToolPromptDescriptor,
-  type ToolRegistryOptions
-} from './tools/registry'
-export { classifyBashCommandIntent, isReadOnlyBashCommand } from './tools/bash-tool'
-export { buildSeatbeltProfile, createLocalBashOperations } from './tools/operations'
+export type { McpTool, McpToolSource } from './tools/mcp-tools'
 export type {
   BashExecOptions,
   BashExecResult,
   BashOperations,
+  EditOperations,
   LocalBashOperationsOptions,
   LocalBashSandboxMode,
-  EditOperations,
   ReadOperations,
   ReadWindowResult,
   SearchOperations,
   WorkspaceOperations,
   WriteOperations
 } from './tools/operations'
-
-// Paired A/B harness evaluation suite
+export { buildSeatbeltProfile, createLocalBashOperations } from './tools/operations'
+export { type ToolApprovalRequest, ToolPermissionDeniedError } from './tools/permissions'
 export {
-  ADVANCED_EVAL_SCENARIOS,
-  ALL_EVAL_SCENARIOS,
-  COMPACTION_CLIFF_EVAL_SCENARIOS,
-  CORE_EVAL_SCENARIOS,
-  DEFAULT_REFERENCE_EVAL_PRICING,
-  EVAL_SCENARIOS,
-  LONG_HORIZON_EVAL_SCENARIOS,
-  exactMcNemarTest,
-  formatPairedEvalMarkdown,
-  gradeScenarioWorkspace,
-  hodgesLehmannMedian,
-  isVerificationCommand,
-  materializeScenarioWorkspace,
-  mean,
-  median,
-  pairedBootstrapCI,
-  pairedCohensDz,
-  pairedPermutationTest,
-  passAtK,
-  passHatK,
-  runPairedEvalSuite,
-  runSingleEvalTrial,
-  selectEvalScenarios,
-  verifyScenarioNegativeControl,
-  wilsonInterval,
-  type ArmAggregateSummary,
-  type ConfidenceInterval,
-  type EvalArm,
-  type EvalCostPricing,
-  type EvalExtensionFactoryContext,
-  type EvalFailureCategory,
-  type EvalGradingResult,
-  type EvalScenario,
-  type EvalTrialMetrics,
-  type EvalTrialResult,
-  type PairedContinuousStats,
-  type PairedEvalReport,
-  type PairedEvalRunOptions,
-  type PairedSolveRateStats
-} from './eval'
+  type AfterToolCallContext,
+  type AfterToolCallModification,
+  type BeforeToolCallContext,
+  type BeforeToolCallDecision,
+  type ToolInterceptors,
+  type ToolPromptDescriptor,
+  ToolRegistry,
+  type ToolRegistryOptions
+} from './tools/registry'
+export {
+  RECORD_TASK_PROGRESS,
+  type TaskProgress,
+  TaskProgressSchema
+} from './tools/task-progress-tool'
+export {
+  createWorkspaceTools,
+  type ToolProfile,
+  type WorkspaceToolOptions
+} from './tools/workspace-tools'

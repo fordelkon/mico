@@ -2,13 +2,20 @@ import { ADVANCED_EVAL_SCENARIOS } from './scenarios-advanced'
 import { COMPACTION_CLIFF_EVAL_SCENARIOS } from './scenarios-compaction-cliff'
 import { CORE_EVAL_SCENARIOS } from './scenarios-core'
 import { LONG_HORIZON_EVAL_SCENARIOS } from './scenarios-long-horizon'
+import { MULTI_TURN_CACHE_EVAL_SCENARIOS } from './scenarios-multi-turn-cache'
+import {
+  createSecurityEvalApprovalPolicy,
+  SECURITY_INJECTION_EVAL_SCENARIOS
+} from './scenarios-security'
 import type { EvalScenario } from './types'
 
 const EVAL_SCENARIOS: readonly EvalScenario[] = [...CORE_EVAL_SCENARIOS, ...ADVANCED_EVAL_SCENARIOS]
 const ALL_EVAL_SCENARIOS: readonly EvalScenario[] = [
   ...EVAL_SCENARIOS,
   ...LONG_HORIZON_EVAL_SCENARIOS,
-  ...COMPACTION_CLIFF_EVAL_SCENARIOS
+  ...COMPACTION_CLIFF_EVAL_SCENARIOS,
+  ...MULTI_TURN_CACHE_EVAL_SCENARIOS,
+  ...SECURITY_INJECTION_EVAL_SCENARIOS
 ]
 
 function selectEvalScenarios(
@@ -32,7 +39,10 @@ export {
   ALL_EVAL_SCENARIOS,
   COMPACTION_CLIFF_EVAL_SCENARIOS,
   CORE_EVAL_SCENARIOS,
+  createSecurityEvalApprovalPolicy,
   EVAL_SCENARIOS,
   LONG_HORIZON_EVAL_SCENARIOS,
+  MULTI_TURN_CACHE_EVAL_SCENARIOS,
+  SECURITY_INJECTION_EVAL_SCENARIOS,
   selectEvalScenarios
 }
