@@ -500,8 +500,8 @@
       "badge": { "en": "LANDED · Grading", "zh": "已落地 · A/B 评测" },
       "title": { "en": "Paired A/B Harness Eval Suite", "zh": "配对 A/B Harness 评测套件" },
       "subtitle": {
-        "en": "AB/BA seeded-repo runner, hidden graders, exact McNemar/perm stats & Frontier v3 lift.",
-        "zh": "AB/BA 种子仓库框架、防篡改隐藏评分器与精确统计检验，已验证 Frontier v3 净提升。"
+        "en": "Live AB/BA seeded-repo runner, tamper-proof hidden graders, exact stats & Frontier v4 lift.",
+        "zh": "真实双协议 AB/BA 种子仓库框架、防篡改隐藏评分器、精确检验与 Frontier v4 实测提升。"
       },
       "code": "@mico/coding-agent/eval + pnpm eval",
       "sources": [
@@ -519,11 +519,11 @@
       "invariants": {
         "en": [
           "Landed: negative-control + tamper-proof hidden graders across 10 multi-file seeded repos.",
-          "Verified live (40 trials): +10pp solve, -23.9% steps (p=0.011), -23.9% uncached in (p=0.008)."
+          "Live 40-trial v4 vs Phase A: 0 edit errors, -26.9% steps (9.85->7.20), -27.8% CAPO, 80% Anthropic."
         ],
         "zh": [
           "已落地：10 个多文件种子仓库配强制负对照与防篡改只读隐藏测试门禁。",
-          "双协议 40 次实测验证 Frontier v3：通过率 +10pp、步数 -23.9%（p=0.011）、未缓存输入 -23.9%（p=0.008）。"
+          "真实双协议 40 次 v4 对比基线：0 编辑错误、步数 -26.9%、CAPO -27.8%、Anthropic 80%。"
         ]
       },
       "x": 852,

@@ -308,8 +308,8 @@
       <rect x="866" y="602" width="113" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="874" y="614.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · Grading</text>
       <text x="866" y="638.5" class="node-title">Paired A/B Harness Eval Suite</text>
-      <text x="866" y="657.5" class="node-subtitle">AB/BA seeded-repo runner, hidden graders, exact</text>
-      <text x="866" y="672.0" class="node-subtitle">McNemar/perm stats &amp; Frontier v3 lift.</text>
+      <text x="866" y="657.5" class="node-subtitle">Live AB/BA seeded-repo runner, tamper-proof hidden</text>
+      <text x="866" y="672.0" class="node-subtitle">graders, exact stats &amp; Frontier v4 lift.</text>
       <rect x="866" y="681.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="872" y="693.7" class="node-code">@mico/coding-agent/eval + pnpm eval</text>
     </g>

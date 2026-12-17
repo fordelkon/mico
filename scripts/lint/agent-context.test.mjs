@@ -216,4 +216,22 @@ describe('Project context hook', () => {
     expect(text).not.toContain('UI u')
     expect(text).not.toContain('DESIGN d')
   })
+
+  it('user opens agent-core or coding-agent source when real READMEs load, then both fit inline within the hook budget', (t) => {
+    const f = fixture(t)
+    for (const realDoc of [
+      'docs/agent-guide.md',
+      'packages/agent-core/README.md',
+      'packages/coding-agent/README.md'
+    ]) {
+      f.doc(realDoc, readFileSync(path.join(root, realDoc), 'utf8'))
+    }
+    const core = f.run('packages/agent-core/src/model-loop.ts')
+    expect(core).toContain('Project context from packages/agent-core/README.md:')
+    expect(core).not.toContain('read packages/agent-core/README.md')
+
+    const coding = f.run('packages/coding-agent/src/harness/minimal-harness.ts')
+    expect(coding).toContain('Project context from packages/coding-agent/README.md:')
+    expect(coding).not.toContain('read packages/coding-agent/README.md')
+  })
 })

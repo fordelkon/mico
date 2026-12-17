@@ -308,8 +308,8 @@
       <rect x="866" y="602" width="111" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="874" y="614.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">已落地 · A/B 评测</text>
       <text x="866" y="638.5" class="node-title">配对 A/B Harness 评测套件</text>
-      <text x="866" y="657.5" class="node-subtitle">AB/BA 种子仓库框架、防篡改隐藏评分器与精确统计检验，</text>
-      <text x="866" y="672.0" class="node-subtitle">已验证 Frontier v3 净提升。</text>
+      <text x="866" y="657.5" class="node-subtitle">真实双协议 AB/BA 种子仓库框架、防篡改隐藏评分器、精</text>
+      <text x="866" y="672.0" class="node-subtitle">确检验与 Frontier v4 实测提升。</text>
       <rect x="866" y="681.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="872" y="693.7" class="node-code">@mico/coding-agent/eval + pnpm eval</text>
     </g>
