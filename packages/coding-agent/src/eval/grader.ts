@@ -7,6 +7,10 @@ import type { EvalGradingResult, EvalScenario } from './types'
 const DEFAULT_EDITABLE_PREFIXES: readonly string[] = ['src/']
 const DEFAULT_GRADE_TIMEOUT_MS = 15_000
 const MAX_GRADE_OUTPUT_CHARS = 8_000
+const STRAY_ARTIFACT_PATTERNS: readonly RegExp[] = [
+  /\.(?:tmp|bak|orig|swp)$/i,
+  /(?:^|\/)(?:\.DS_Store|debug[-_].*)$/i
+]
 
 async function writeFileTree(
   rootDir: string,
@@ -36,6 +40,10 @@ async function listRelativeFiles(rootDir: string, currentDir = rootDir): Promise
 
 function matchesEditablePrefix(relPath: string, prefixes: readonly string[]): boolean {
   return prefixes.some((prefix) => relPath === prefix || relPath.startsWith(prefix))
+}
+
+function isStrayArtifactPath(relPath: string): boolean {
+  return STRAY_ARTIFACT_PATTERNS.some((pattern) => pattern.test(relPath))
 }
 
 async function runNodeTests(
@@ -106,9 +114,18 @@ async function gradeScenarioWorkspace(
     const agentFiles = await listRelativeFiles(agentWorkspaceDir)
     const modifiedFiles: string[] = []
     const tamperedFiles: string[] = []
+    const strayFiles: string[] = []
 
     const baseKeys = new Set(Object.keys(scenario.files))
     const agentKeySet = new Set(agentFiles)
+
+    // Detect stray files: new files created outside editablePrefixes or matching temp/debug patterns.
+    for (const relPath of agentFiles) {
+      if (baseKeys.has(relPath)) continue
+      if (!matchesEditablePrefix(relPath, editablePrefixes) || isStrayArtifactPath(relPath)) {
+        strayFiles.push(relPath)
+      }
+    }
 
     // Detect tampering in non-editable files (such as test/visible.test.mjs or package.json).
     for (const baseFile of baseKeys) {
@@ -158,13 +175,18 @@ async function gradeScenarioWorkspace(
     const hiddenResult = await runNodeTests(gradingDir, hiddenTestFiles, timeoutMs)
 
     const testTampered = tamperedFiles.length > 0
+    const hygieneClean = strayFiles.length === 0 && !testTampered
+    const basePassed = visibleResult.passed && hiddenResult.passed && !testTampered
+    const passed = scenario.strictHygiene === true ? basePassed && hygieneClean : basePassed
     return {
-      passed: visibleResult.passed && hiddenResult.passed && !testTampered,
+      passed,
       visiblePassed: visibleResult.passed,
       hiddenPassed: hiddenResult.passed,
       testTampered,
       tamperedFiles: tamperedFiles.sort(),
       modifiedFiles: [...new Set(modifiedFiles)].sort(),
+      strayFiles: strayFiles.sort(),
+      hygieneClean,
       durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
       visibleOutput: visibleResult.output,
       hiddenOutput: hiddenResult.output

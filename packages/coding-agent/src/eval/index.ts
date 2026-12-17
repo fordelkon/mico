@@ -4,6 +4,7 @@ export {
   verifyScenarioNegativeControl
 } from './grader'
 export {
+  DEFAULT_REFERENCE_EVAL_PRICING,
   formatPairedEvalMarkdown,
   isVerificationCommand,
   runPairedEvalSuite,
@@ -11,8 +12,10 @@ export {
 } from './runner'
 export {
   ADVANCED_EVAL_SCENARIOS,
+  ALL_EVAL_SCENARIOS,
   CORE_EVAL_SCENARIOS,
   EVAL_SCENARIOS,
+  LONG_HORIZON_EVAL_SCENARIOS,
   selectEvalScenarios
 } from './scenarios'
 export {
@@ -23,12 +26,16 @@ export {
   pairedBootstrapCI,
   pairedCohensDz,
   pairedPermutationTest,
+  passAtK,
+  passHatK,
   wilsonInterval
 } from './statistics'
 export type {
   ArmAggregateSummary,
   ConfidenceInterval,
   EvalArm,
+  EvalCostPricing,
+  EvalExtensionFactoryContext,
   EvalFailureCategory,
   EvalGradingResult,
   EvalScenario,

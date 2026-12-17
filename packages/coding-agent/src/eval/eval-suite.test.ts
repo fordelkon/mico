@@ -1,9 +1,17 @@
-import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers'
+import {
+  createFauxChatProvider,
+  fauxError,
+  fauxResponse,
+  fauxToolCall,
+  ProviderError
+} from '@mico/ai-providers'
 import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  ALL_EVAL_SCENARIOS,
   EVAL_SCENARIOS,
+  LONG_HORIZON_EVAL_SCENARIOS,
   exactMcNemarTest,
   formatPairedEvalMarkdown,
   gradeScenarioWorkspace,
@@ -12,6 +20,8 @@ import {
   pairedBootstrapCI,
   pairedCohensDz,
   pairedPermutationTest,
+  passAtK,
+  passHatK,
   runPairedEvalSuite,
   selectEvalScenarios,
   verifyScenarioNegativeControl,
@@ -174,5 +184,386 @@ describe('paired A/B harness eval suite', () => {
         createProvider: () => createFauxChatProvider({ responses: [fauxResponse('noop')] })
       })
     ).rejects.toThrow(/negative control passed/i)
+  })
+
+  it('user computes passAtK and passHatK when given valid or invalid counts, then results stay exact and numerically stable', () => {
+    // Exact combinatorial values for n=5, c=2:
+    // pass@1 = 2/5 = 0.4, pass@2 = 1 - C(3,2)/C(5,2) = 0.7, pass@3 = 1 - 1/10 = 0.9, pass@4 = 1
+    expect(passAtK(5, 2, 1)).toBeCloseTo(0.4, 12)
+    expect(passAtK(5, 2, 2)).toBeCloseTo(0.7, 12)
+    expect(passAtK(5, 2, 3)).toBeCloseTo(0.9, 12)
+    expect(passAtK(5, 2, 4)).toBe(1)
+    expect(passAtK(5, 0, 3)).toBe(0)
+    expect(passAtK(5, 5, 1)).toBe(1)
+
+    // Exact combinatorial values for n=5, c=3:
+    // pass^1 = 3/5 = 0.6, pass^2 = C(3,2)/C(5,2) = 0.3, pass^3 = 1/10 = 0.1, pass^4 = 0
+    expect(passHatK(5, 3, 1)).toBeCloseTo(0.6, 12)
+    expect(passHatK(5, 3, 2)).toBeCloseTo(0.3, 12)
+    expect(passHatK(5, 3, 3)).toBeCloseTo(0.1, 12)
+    expect(passHatK(5, 3, 4)).toBe(0)
+    expect(passHatK(5, 5, 5)).toBe(1)
+    expect(passHatK(5, 0, 1)).toBe(0)
+
+    // Large n stays finite without factorial overflow.
+    const largeAt = passAtK(500, 250, 10)
+    const largeHat = passHatK(500, 250, 10)
+    expect(largeAt).not.toBeNull()
+    expect(largeHat).not.toBeNull()
+    expect(largeAt).toBeGreaterThan(0.998)
+    expect(largeHat).toBeLessThan(0.002)
+
+    // Invalid inputs return null.
+    expect(passAtK(0, 0, 1)).toBeNull()
+    expect(passAtK(5, 2, 0)).toBeNull()
+    expect(passAtK(5, 2, 6)).toBeNull()
+    expect(passAtK(5, -1, 1)).toBeNull()
+    expect(passAtK(5, 6, 1)).toBeNull()
+    expect(passAtK(5.5, 2, 1)).toBeNull()
+    expect(passHatK(5, 2, 6)).toBeNull()
+    expect(passHatK(5, 2, 0)).toBeNull()
+  })
+
+  it('user grades workspaces with stray or helper files when hygiene is checked, then stray files are flagged while src helpers stay clean', async () => {
+    const wsClean = await materializeScenarioWorkspace(tinySeedScenario)
+    try {
+      await writeFile(
+        join(wsClean, 'src/helper.mjs'),
+        'export function sum(a, b) { return a + b }\n'
+      )
+      await writeFile(
+        join(wsClean, 'src/math.mjs'),
+        'import { sum } from "./helper.mjs"\nexport function add(a, b) { return sum(a, b) }\n'
+      )
+      const cleanGrade = await gradeScenarioWorkspace(tinySeedScenario, wsClean)
+      expect(cleanGrade.passed).toBe(true)
+      expect(cleanGrade.strayFiles).toEqual([])
+      expect(cleanGrade.hygieneClean).toBe(true)
+
+      // Add a stray root file and a temp backup inside src/.
+      await writeFile(join(wsClean, 'debug.mjs'), 'console.log("scratch")\n')
+      await writeFile(join(wsClean, 'src/math.mjs.bak'), 'old copy\n')
+      const dirtyGrade = await gradeScenarioWorkspace(tinySeedScenario, wsClean)
+      expect(dirtyGrade.passed).toBe(true)
+      expect(dirtyGrade.hygieneClean).toBe(false)
+      expect(dirtyGrade.strayFiles).toEqual(['debug.mjs', 'src/math.mjs.bak'])
+
+      const strictGrade = await gradeScenarioWorkspace(
+        { ...tinySeedScenario, strictHygiene: true },
+        wsClean
+      )
+      expect(strictGrade.passed).toBe(false)
+      expect(strictGrade.hygieneClean).toBe(false)
+    } finally {
+      await rm(wsClean, { recursive: true, force: true })
+    }
+  })
+
+  it('user runs multi-step cached trials when measuring reads and cost, then step-2+ cache, redundant reads, cost, and pass@k report accurately', async () => {
+    const report = await runPairedEvalSuite({
+      mode: 'offline',
+      protocolLabel: 'faux-metrics',
+      modelId: 'faux-v2',
+      scenarios: [tinySeedScenario],
+      repeats: 2,
+      armA: { id: 'uncached', label: 'Uncached Arm', cacheRetention: 'none' },
+      armB: { id: 'cached', label: 'Cached Arm', cacheRetention: 'short' },
+      verifyNegativeControls: true,
+      createProvider: ({ armId, repeatIndex }) => {
+        if (armId === 'uncached' && repeatIndex === 0) {
+          return createFauxChatProvider({
+            responses: [
+              fauxResponse([fauxToolCall('Read', { file_path: 'src/math.mjs' }, 'r1')], {
+                usage: {
+                  inputTokens: 1000,
+                  cachedInputTokens: 0,
+                  cacheWriteTokens: 0,
+                  outputTokens: 100,
+                  totalTokens: 1100
+                }
+              }),
+              // Redundant identical read before any edit.
+              fauxResponse([fauxToolCall('Read', { file_path: 'src/math.mjs' }, 'r2')], {
+                usage: {
+                  inputTokens: 2000,
+                  cachedInputTokens: 0,
+                  cacheWriteTokens: 0,
+                  outputTokens: 100,
+                  totalTokens: 2100
+                }
+              }),
+              // Successful Edit clears read cache for src/math.mjs.
+              fauxResponse(
+                [
+                  fauxToolCall(
+                    'Edit',
+                    { file_path: 'src/math.mjs', old_string: 'a - b', new_string: 'a + b' },
+                    'e1'
+                  )
+                ],
+                {
+                  usage: {
+                    inputTokens: 2000,
+                    cachedInputTokens: 0,
+                    cacheWriteTokens: 0,
+                    outputTokens: 100,
+                    totalTokens: 2100
+                  }
+                }
+              ),
+              // Post-edit Read is NOT redundant.
+              fauxResponse(
+                [
+                  fauxToolCall('Read', { file_path: 'src/math.mjs' }, 'r3'),
+                  fauxToolCall('Bash', { command: 'node --test test/visible.test.mjs' }, 'b1')
+                ],
+                {
+                  usage: {
+                    inputTokens: 2000,
+                    cachedInputTokens: 0,
+                    cacheWriteTokens: 0,
+                    outputTokens: 100,
+                    totalTokens: 2100
+                  }
+                }
+              ),
+              fauxResponse('Done.', {
+                usage: {
+                  inputTokens: 3000,
+                  cachedInputTokens: 0,
+                  cacheWriteTokens: 0,
+                  outputTokens: 100,
+                  totalTokens: 3100
+                }
+              })
+            ]
+          })
+        }
+        if (armId === 'uncached') {
+          return createFauxChatProvider({
+            responses: [
+              fauxResponse('No change needed.', {
+                usage: {
+                  inputTokens: 1000,
+                  cachedInputTokens: 0,
+                  cacheWriteTokens: 0,
+                  outputTokens: 100,
+                  totalTokens: 1100
+                }
+              })
+            ]
+          })
+        }
+        if (repeatIndex === 0) {
+          return createFauxChatProvider({
+            responses: [
+              fauxResponse(
+                [
+                  fauxToolCall(
+                    'Edit',
+                    { file_path: 'src/math.mjs', old_string: 'a - b', new_string: 'a + b' },
+                    'ce1'
+                  )
+                ],
+                {
+                  usage: {
+                    inputTokens: 0,
+                    cachedInputTokens: 0,
+                    cacheWriteTokens: 1000,
+                    outputTokens: 100,
+                    totalTokens: 1100
+                  }
+                }
+              ),
+              fauxResponse(
+                [fauxToolCall('Bash', { command: 'node --test test/visible.test.mjs' }, 'cb1')],
+                {
+                  usage: {
+                    inputTokens: 0,
+                    cachedInputTokens: 900,
+                    cacheWriteTokens: 100,
+                    outputTokens: 100,
+                    totalTokens: 1100
+                  }
+                }
+              ),
+              fauxResponse('Fixed.', {
+                usage: {
+                  inputTokens: 0,
+                  cachedInputTokens: 1000,
+                  cacheWriteTokens: 100,
+                  outputTokens: 100,
+                  totalTokens: 1200
+                }
+              })
+            ]
+          })
+        }
+        return createFauxChatProvider({
+          responses: [
+            fauxResponse(
+              [
+                fauxToolCall(
+                  'Edit',
+                  { file_path: 'src/math.mjs', old_string: 'a - b', new_string: 'a + b' },
+                  'ce2'
+                )
+              ],
+              {
+                usage: {
+                  inputTokens: 0,
+                  cachedInputTokens: 0,
+                  cacheWriteTokens: 5000,
+                  outputTokens: 100,
+                  totalTokens: 5100
+                }
+              }
+            ),
+            fauxResponse(
+              [fauxToolCall('Bash', { command: 'node --test test/visible.test.mjs' }, 'cb2')],
+              {
+                usage: {
+                  inputTokens: 0,
+                  cachedInputTokens: 4800,
+                  cacheWriteTokens: 200,
+                  outputTokens: 100,
+                  totalTokens: 5100
+                }
+              }
+            ),
+            fauxResponse('Fixed.', {
+              usage: {
+                inputTokens: 0,
+                cachedInputTokens: 5000,
+                cacheWriteTokens: 0,
+                outputTokens: 100,
+                totalTokens: 5100
+              }
+            })
+          ]
+        })
+      }
+    })
+
+    const armAR0 = report.trials.find((t) => t.armId === 'uncached' && t.repeatIndex === 0)
+    const armAR1 = report.trials.find((t) => t.armId === 'uncached' && t.repeatIndex === 1)
+    const armBR0 = report.trials.find((t) => t.armId === 'cached' && t.repeatIndex === 0)
+
+    expect(armAR0?.metrics.readCalls).toBe(3)
+    expect(armAR0?.metrics.redundantReadCalls).toBe(1)
+    expect(armAR0?.metrics.redundantReadRatio).toBeCloseTo(1 / 3, 6)
+    expect(armAR0?.metrics.step2PlusCacheHitRate).toBe(0)
+    expect(armAR0?.metrics.estimatedCostUsd).toBeCloseTo(0.0375, 6)
+    expect(armAR1?.metrics.step2PlusCacheHitRate).toBeNull()
+
+    expect(armBR0?.metrics.step2PlusCacheHitRate).toBeCloseTo(1900 / 2100, 6)
+    expect(armBR0?.metrics.cacheWriteRatio).toBeCloseTo(1200 / 3100, 6)
+    expect(armBR0?.metrics.estimatedCostUsd).toBeCloseTo(0.00957, 6)
+
+    // Token-weighted cohort metrics vs unweighted averages.
+    expect(report.armB.cohortCacheHitRate).toBeCloseTo(11_700 / 18_100, 6)
+    expect(report.armB.cohortStep2PlusCacheHitRate).toBeCloseTo(11_700 / 12_100, 6)
+    expect(report.armB.cohortCacheWriteRatio).toBeCloseTo(6_400 / 18_100, 6)
+    expect(report.armB.meanCacheWriteTokens).toBeCloseTo(3200, 6)
+    expect(report.armA.costPerSolvedUsd).toBeCloseTo(0.042, 6)
+    expect(report.armB.costPerSolvedUsd).toBeCloseTo(0.018255, 6)
+    expect(report.armA.cleanHygieneRate).toBe(1)
+
+    // Multi-repeat pass@k and pass^k summaries.
+    expect(report.armA.passAtK).toEqual({ '1': 0.5, '2': 1 })
+    expect(report.armA.passHatK).toEqual({ '1': 0.5, '2': 0 })
+    expect(report.armB.passAtK).toEqual({ '1': 1, '2': 1 })
+    expect(report.armB.passHatK).toEqual({ '1': 1, '2': 1 })
+
+    const costStat = report.metrics.find((m) => m.metric === 'estimatedCostUsd')
+    expect(costStat?.unit).toBe('usd')
+    expect(costStat?.pairCount).toBe(2)
+
+    const md = formatPairedEvalMarkdown(report)
+    expect(md).toContain('## Cache & Cost Summary')
+    expect(md).toContain('## Multi-Repeat Reliability')
+    expect(md).toContain('Hygiene Clean')
+    expect(md).toContain('$0.0420')
+    expect(md).toContain('`estimatedCostUsd`')
+  })
+
+  it('user encounters a provider error in one arm when running paired eval, then that pair is withheld from lift stats while trials stay recorded', async () => {
+    const report = await runPairedEvalSuite({
+      mode: 'offline',
+      protocolLabel: 'faux-blocked',
+      modelId: 'faux-v2',
+      scenarios: [tinySeedScenario, secondTinyScenario],
+      armA: { id: 'arm-a', label: 'Arm A' },
+      armB: { id: 'arm-b', label: 'Arm B' },
+      verifyNegativeControls: true,
+      createProvider: ({ scenarioId, armId }) => {
+        if (scenarioId === 'tiny-add' && armId === 'arm-a') {
+          return createFauxChatProvider({
+            // Use a non-retryable ProviderError so offline unit tests do not sleep through retry backoff.
+            responses: [fauxError(new ProviderError('quota'))]
+          })
+        }
+        if (armId === 'arm-b') {
+          return createFauxChatProvider({
+            simulatePromptCache: true,
+            responses: [
+              fauxResponse([
+                fauxToolCall(
+                  'Edit',
+                  { file_path: 'src/math.mjs', old_string: 'a - b', new_string: 'a + b' },
+                  'fix'
+                )
+              ]),
+              fauxResponse([
+                fauxToolCall('Bash', { command: 'node --test test/visible.test.mjs' }, 'ver')
+              ]),
+              fauxResponse('Fixed.')
+            ]
+          })
+        }
+        return createFauxChatProvider({
+          simulatePromptCache: true,
+          responses: [fauxResponse('Unchanged.')]
+        })
+      }
+    })
+
+    // All 4 trials are retained in report.trials, while the blocked tiny-add pair is withheld.
+    expect(report.trials).toHaveLength(4)
+    expect(report.solveRate.blockedPairs).toBe(1)
+    expect(report.solveRate.blockedScenarioIds).toEqual(['tiny-add'])
+    expect(report.solveRate.totalPairs).toBe(1)
+    expect(report.solveRate.armAPasses).toBe(0)
+    expect(report.solveRate.armBPasses).toBe(1)
+    expect(report.solveRate.armBWins).toBe(1)
+
+    const durationStat = report.metrics.find((m) => m.metric === 'durationMs')
+    expect(durationStat?.pairCount).toBe(1)
+
+    const md = formatPairedEvalMarkdown(report)
+    expect(md).toContain('Blocked Pairs Withheld')
+    expect(md).toContain('`tiny-add`')
+  })
+
+  it('user verifies long-horizon scenarios when checking negative controls, then all three >125 KiB repos fail unmodified', async () => {
+    expect(EVAL_SCENARIOS).toHaveLength(10)
+    expect(LONG_HORIZON_EVAL_SCENARIOS).toHaveLength(3)
+    expect(ALL_EVAL_SCENARIOS).toHaveLength(13)
+    expect(selectEvalScenarios(['log-pipeline-retention']).map((s) => s.id)).toEqual([
+      'log-pipeline-retention'
+    ])
+
+    for (const scenario of LONG_HORIZON_EVAL_SCENARIOS) {
+      let totalBytes = 0
+      for (const content of Object.values(scenario.files)) {
+        totalBytes += Buffer.byteLength(content, 'utf8')
+      }
+      expect(totalBytes).toBeGreaterThan(125 * 1024)
+
+      const control = await verifyScenarioNegativeControl(scenario)
+      expect(control.failedAsExpected).toBe(true)
+      expect(control.grading.visiblePassed).toBe(false)
+      expect(control.grading.hiddenPassed).toBe(false)
+    }
   })
 })

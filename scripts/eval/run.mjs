@@ -96,6 +96,16 @@ function redactSecret(text) {
   return text.replaceAll(key, '<REDACTED>')
 }
 
+function formatHygieneTag(grading) {
+  if (grading.hygieneClean) return 'clean'
+  if (grading.testTampered) return `tampered(${grading.tamperedFiles.length})`
+  return `stray(${grading.strayFiles.length})`
+}
+
+function formatPctTag(rate) {
+  return rate !== null ? `${(rate * 100).toFixed(1)}%` : 'n/a'
+}
+
 async function main() {
   const args = parseCliArgs(process.argv.slice(2))
   const server = await createServer({
@@ -107,7 +117,12 @@ async function main() {
   try {
     const providersMod = await server.ssrLoadModule('/packages/ai-providers/src/index.ts')
     const codingMod = await server.ssrLoadModule('/packages/coding-agent/src/index.ts')
-    const scenarios = codingMod.selectEvalScenarios(args.scenarios)
+    const scenarios =
+      args.suite === 'negative-control'
+        ? codingMod.selectEvalScenarios(args.scenarios, codingMod.ALL_EVAL_SCENARIOS)
+        : args.suite === 'long-horizon-cache'
+          ? codingMod.selectEvalScenarios(args.scenarios, codingMod.LONG_HORIZON_EVAL_SCENARIOS)
+          : codingMod.selectEvalScenarios(args.scenarios)
 
     if (args.suite === 'negative-control') {
       let failures = 0
@@ -157,7 +172,7 @@ async function main() {
           results.push(trial)
           const u = trial.metrics.usage
           console.log(
-            `[${trial.passed ? 'PASS' : 'FAIL'}] ${scenario.id} | cat=${trial.failureCategory} | vis=${trial.grading.visiblePassed} hid=${trial.grading.hiddenPassed} | steps=${trial.metrics.steps} edits=${trial.metrics.editCalls}(err:${trial.metrics.editFailures}) verify=${trial.metrics.verificationRuns}(postEdit:${trial.metrics.verifiedAfterLastEdit}) | ms=${trial.metrics.durationMs} ttft=${trial.metrics.ttftMs ?? 'n/a'} | tok=${u.totalTokens ?? 'n/a'}(${u.usageStatus}) cacheHit=${u.cacheHitRate !== null ? `${(u.cacheHitRate * 100).toFixed(1)}%` : 'n/a'}`
+            `[${trial.passed ? 'PASS' : 'FAIL'}] ${scenario.id} | cat=${trial.failureCategory} | vis=${trial.grading.visiblePassed} hid=${trial.grading.hiddenPassed} hygiene=${formatHygieneTag(trial.grading)} | steps=${trial.metrics.steps} edits=${trial.metrics.editCalls}(err:${trial.metrics.editFailures}) verify=${trial.metrics.verificationRuns}(postEdit:${trial.metrics.verifiedAfterLastEdit}) | ms=${trial.metrics.durationMs} ttft=${trial.metrics.ttftMs ?? 'n/a'} | tok=${u.totalTokens ?? 'n/a'}(${u.usageStatus}) cacheHit=${formatPctTag(u.cacheHitRate)} step2+cache=${formatPctTag(trial.metrics.step2PlusCacheHitRate)} cacheWrite=${u.cacheWriteTokens ?? 'n/a'}`
           )
           if (!trial.passed) {
             const detail =
@@ -177,31 +192,39 @@ async function main() {
         continue
       }
 
-      if (args.suite === 'paired-ab') {
+      if (args.suite === 'paired-ab' || args.suite === 'long-horizon-cache') {
         const hasFrontier = 'createFrontierHarnessExtensions' in codingMod
         if (!hasFrontier) {
           throw new Error(
             'createFrontierHarnessExtensions is not exported yet from @mico/coding-agent.'
           )
         }
+        const isLongHorizon = args.suite === 'long-horizon-cache'
+        const sharedToolProfile = isLongHorizon ? 'full' : 'standard'
         const armA = {
           id: 'baseline',
-          label: 'Phase A Baseline (standard, uncached)',
-          toolProfile: 'standard',
+          label: isLongHorizon
+            ? 'Long-Horizon Baseline (full+observations, uncached)'
+            : 'Phase A Baseline (standard, uncached)',
+          toolProfile: sharedToolProfile,
           promptPreset: 'standard',
           thinkingEffort: args.thinkingEffort,
           cacheRetention: 'none',
+          enableObservations: isLongHorizon ? true : undefined,
           maxSteps: args.maxSteps
         }
         const armB = {
           id: 'frontier',
           label: args.specCritic
             ? 'Frontier v4 + L3 SpecCritic (opt-in)'
-            : 'Frontier v4 (cache + BFS/outline snapshot + diff/breaker + verification/stall/budget)',
-          toolProfile: 'standard',
+            : isLongHorizon
+              ? 'Frontier v4 Long-Horizon (full+observations, cached + middleware)'
+              : 'Frontier v4 (cache + BFS/outline snapshot + diff/breaker + verification/stall/budget)',
+          toolProfile: sharedToolProfile,
           promptPreset: 'standard',
           thinkingEffort: args.thinkingEffort,
           cacheRetention: 'short',
+          enableObservations: isLongHorizon ? true : undefined,
           maxSteps: args.maxSteps,
           extensionHookTimeoutMs: args.specCritic ? 30_000 : undefined,
           createExtensions: ({ provider, maxSteps, timeoutMs, telemetry }) =>
@@ -219,8 +242,9 @@ async function main() {
             })
         }
 
+        const suiteHeading = isLongHorizon ? 'Live Long-Horizon Cache Eval' : 'Live Paired A/B Eval'
         console.log(
-          `\n=== Live Paired A/B Eval · ${target.label} · ${target.config.modelId} (${scenarios.length} scenarios × ${args.repeats}) ===`
+          `\n=== ${suiteHeading} · ${target.label} · ${target.config.modelId} (${scenarios.length} scenarios × ${args.repeats}) ===`
         )
         const report = await codingMod.runPairedEvalSuite({
           mode: 'live',
@@ -236,7 +260,7 @@ async function main() {
           onTrialComplete: (trial) => {
             const u = trial.metrics.usage
             console.log(
-              `  [${trial.armId.padEnd(8)}|${trial.executionOrder === 'first' ? '1st' : '2nd'}] ${trial.scenarioId.padEnd(22)} ${trial.passed ? 'PASS' : 'FAIL'} (${trial.failureCategory.padEnd(20)}) steps=${trial.metrics.steps} edits=${trial.metrics.editCalls}(e:${trial.metrics.editFailures}) ver=${trial.metrics.verificationRuns} ms=${trial.metrics.durationMs} tok=${u.totalTokens ?? 'n/a'} cache=${u.cacheHitRate !== null ? `${(u.cacheHitRate * 100).toFixed(1)}%` : 'n/a'}`
+              `  [${trial.armId.padEnd(8)}|${trial.executionOrder === 'first' ? '1st' : '2nd'}] ${trial.scenarioId.padEnd(24)} ${trial.passed ? 'PASS' : 'FAIL'} (${trial.failureCategory.padEnd(20)}) steps=${trial.metrics.steps} edits=${trial.metrics.editCalls}(e:${trial.metrics.editFailures}) ver=${trial.metrics.verificationRuns} ms=${trial.metrics.durationMs} tok=${u.totalTokens ?? 'n/a'} cache=${formatPctTag(u.cacheHitRate)} step2+cache=${formatPctTag(trial.metrics.step2PlusCacheHitRate)} cacheWrite=${u.cacheWriteTokens ?? 'n/a'} hygiene=${formatHygieneTag(trial.grading)}`
             )
           }
         })
@@ -245,8 +269,9 @@ async function main() {
         console.log(`\n${markdown}\n`)
 
         if (args.outDir) {
-          const mdPath = resolve(args.outDir, `paired-ab-${target.label}.md`)
-          const jsonPath = resolve(args.outDir, `paired-ab-${target.label}.json`)
+          const filePrefix = isLongHorizon ? 'long-horizon-cache' : 'paired-ab'
+          const mdPath = resolve(args.outDir, `${filePrefix}-${target.label}.md`)
+          const jsonPath = resolve(args.outDir, `${filePrefix}-${target.label}.json`)
           await mkdir(dirname(mdPath), { recursive: true })
           await writeFile(mdPath, redactSecret(markdown), 'utf8')
           await writeFile(jsonPath, redactSecret(JSON.stringify(report, null, 2)), 'utf8')

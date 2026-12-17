@@ -20,6 +20,16 @@ interface EvalScenario {
   readonly hiddenTests: Readonly<Record<string, string>>
   /** Directory prefixes eligible to copy from agent workspace into the clean grading checkout. */
   readonly editablePrefixes?: readonly string[]
+  /** When true, stray or temporary files outside the clean diff fail grading. */
+  readonly strictHygiene?: boolean
+}
+
+/** Normalized reference USD per-million-token rates for comparing token-mix cost across arms. */
+interface EvalCostPricing {
+  readonly inputPerMTok: number
+  readonly cacheWritePerMTok: number
+  readonly cacheReadPerMTok: number
+  readonly outputPerMTok: number
 }
 
 interface EvalExtensionFactoryContext {
@@ -52,6 +62,8 @@ interface EvalGradingResult {
   readonly testTampered: boolean
   readonly tamperedFiles: readonly string[]
   readonly modifiedFiles: readonly string[]
+  readonly strayFiles: readonly string[]
+  readonly hygieneClean: boolean
   readonly durationMs: number
   readonly visibleOutput: string
   readonly hiddenOutput: string
@@ -76,6 +88,9 @@ interface EvalTrialMetrics {
   readonly steps: number
   readonly toolCalls: number
   readonly toolFailures: number
+  readonly readCalls: number
+  readonly redundantReadCalls: number
+  readonly redundantReadRatio: number
   readonly editCalls: number
   readonly editFailures: number
   readonly bashCalls: number
@@ -83,6 +98,9 @@ interface EvalTrialMetrics {
   readonly verifiedAfterLastEdit: boolean
   readonly retries: number
   readonly usage: NullableUsageSummary
+  readonly step2PlusCacheHitRate: number | null
+  readonly cacheWriteRatio: number | null
+  readonly estimatedCostUsd: number | null
 }
 
 interface EvalTrialResult {
@@ -121,6 +139,8 @@ interface PairedContinuousStats {
 
 interface PairedSolveRateStats {
   readonly totalPairs: number
+  readonly blockedPairs: number
+  readonly blockedScenarioIds: readonly string[]
   readonly armAPasses: number
   readonly armBPasses: number
   readonly armARate: number
@@ -149,6 +169,7 @@ interface ArmAggregateSummary {
   readonly visiblePassRate: number
   readonly hiddenPassRate: number
   readonly tamperCount: number
+  readonly cleanHygieneRate: number
   readonly verifiedAfterEditRate: number
   readonly completeUsageTrials: number
   readonly usageCoverageRate: number
@@ -157,11 +178,20 @@ interface ArmAggregateSummary {
   readonly meanSteps: number
   readonly meanToolCalls: number
   readonly meanEditFailures: number
+  readonly meanRedundantReadRatio: number
   readonly meanTotalTokens: number | null
   readonly meanUncachedInputTokens: number | null
   readonly meanCachedInputTokens: number | null
+  readonly meanCacheWriteTokens: number | null
   readonly meanOutputTokens: number | null
   readonly meanCacheHitRate: number | null
+  readonly cohortCacheHitRate: number | null
+  readonly cohortStep2PlusCacheHitRate: number | null
+  readonly cohortCacheWriteRatio: number | null
+  readonly meanEstimatedCostUsd: number | null
+  readonly costPerSolvedUsd: number | null
+  readonly passAtK?: Readonly<Record<string, number>>
+  readonly passHatK?: Readonly<Record<string, number>>
   readonly failureBreakdown: Readonly<Record<string, number>>
 }
 
@@ -196,6 +226,7 @@ interface PairedEvalRunOptions {
   readonly repeats?: number
   readonly trialTimeoutMs?: number
   readonly maxSteps?: number
+  readonly pricing?: EvalCostPricing
   readonly verifyNegativeControls?: boolean
   readonly onTrialComplete?: (trial: EvalTrialResult) => void
 }
@@ -204,6 +235,7 @@ export type {
   ArmAggregateSummary,
   ConfidenceInterval,
   EvalArm,
+  EvalCostPricing,
   EvalExtensionFactoryContext,
   EvalFailureCategory,
   EvalGradingResult,

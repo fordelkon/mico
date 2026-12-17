@@ -185,6 +185,47 @@ function pairedCohensDz(deltas: readonly number[]): number | null {
   return avg / sd
 }
 
+function isValidPassCountInput(n: number, c: number, k: number): boolean {
+  return (
+    Number.isInteger(n) &&
+    Number.isInteger(c) &&
+    Number.isInteger(k) &&
+    n >= 1 &&
+    k >= 1 &&
+    k <= n &&
+    c >= 0 &&
+    c <= n
+  )
+}
+
+/**
+ * Unbiased pass@k estimator: 1 - C(n - c, k) / C(n, k).
+ * Evaluates the ratio as a direct product to remain numerically stable without factorial overflow.
+ */
+function passAtK(n: number, c: number, k: number): number | null {
+  if (!isValidPassCountInput(n, c, k)) return null
+  if (n - c < k) return 1
+  let failAll = 1
+  for (let i = 0; i < k; i += 1) {
+    failAll *= (n - c - i) / (n - i)
+  }
+  return Math.min(1, Math.max(0, 1 - failAll))
+}
+
+/**
+ * Unbiased pass^k (all-pass reliability) estimator: C(c, k) / C(n, k).
+ * Evaluates the ratio as a direct product to remain numerically stable without factorial overflow.
+ */
+function passHatK(n: number, c: number, k: number): number | null {
+  if (!isValidPassCountInput(n, c, k)) return null
+  if (c < k) return 0
+  let passAll = 1
+  for (let i = 0; i < k; i += 1) {
+    passAll *= (c - i) / (n - i)
+  }
+  return Math.min(1, Math.max(0, passAll))
+}
+
 export {
   exactMcNemarTest,
   hodgesLehmannMedian,
@@ -193,5 +234,7 @@ export {
   pairedBootstrapCI,
   pairedCohensDz,
   pairedPermutationTest,
+  passAtK,
+  passHatK,
   wilsonInterval
 }
