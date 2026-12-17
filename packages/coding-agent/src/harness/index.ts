@@ -2,10 +2,12 @@ export {
   createEditFeedbackAndBreakerExtension,
   createFrontierHarnessExtensions,
   createLocalContextSnapshotExtension,
+  createSpecCriticExtension,
   createVerificationGateExtension,
   type EditFeedbackAndBreakerOptions,
   type FrontierHarnessExtensionOptions,
   type LocalContextSnapshotOptions,
+  type SpecCriticOptions,
   type VerificationGateOptions
 } from './middleware'
 export { createMinimalHarness } from './minimal-harness'

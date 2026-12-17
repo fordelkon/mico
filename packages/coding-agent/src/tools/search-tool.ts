@@ -11,6 +11,35 @@ import {
 } from './contract'
 import { defaultSearchOperations, type SearchOperations } from './operations'
 import { resolveWorkspacePath } from './path-policy'
+import { truncateLine } from './truncate'
+
+const MAX_GREP_LINE_CHARS = 500
+
+function sortGrepLinesByPath(
+  lines: readonly string[],
+  mode: 'content' | 'files_with_matches' | 'count'
+): string[] {
+  if (mode === 'files_with_matches' || mode === 'count') {
+    return [...lines].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
+  }
+  const byFile = new Map<string, string[]>()
+  for (const line of lines) {
+    const sepIdx = line.indexOf(':')
+    const key = sepIdx > 0 ? line.slice(0, sepIdx) : line
+    const bucket = byFile.get(key)
+    if (bucket) bucket.push(line)
+    else byFile.set(key, [line])
+  }
+  const sortedKeys = [...byFile.keys()].sort((left, right) =>
+    left < right ? -1 : left > right ? 1 : 0
+  )
+  const ordered: string[] = []
+  for (const key of sortedKeys) {
+    const bucket = byFile.get(key)
+    if (bucket) ordered.push(...bucket)
+  }
+  return ordered
+}
 
 const GlobInputSchema = z.strictObject({
   pattern: z.string().min(1).max(4_096).describe('Glob pattern for filenames, e.g. **/*.ts.'),
@@ -159,11 +188,25 @@ function createGrepTool(options: SearchToolOptions = {}): AgentTool<GrepInput> {
     operation: () => ({ kind: 'read-only' }),
     async execute(input, context) {
       const mode = input.output_mode ?? 'files_with_matches'
-      const args = ['--sort', 'path', '--with-filename', '--no-heading']
+      const hasContextLines =
+        mode === 'content' &&
+        (input.context !== undefined ||
+          input['-C'] !== undefined ||
+          input['-A'] !== undefined ||
+          input['-B'] !== undefined)
+      // Omit --sort path when safe so ripgrep runs multi-threaded, then sort deterministically in JS.
+      const args = hasContextLines
+        ? ['--sort', 'path', '--with-filename', '--no-heading']
+        : ['--with-filename', '--no-heading']
       if (mode === 'files_with_matches') args.push('--files-with-matches')
       if (mode === 'count') args.push('--count')
       if (mode === 'content') {
-        args.push(input['-n'] === false ? '--no-line-number' : '--line-number')
+        args.push(
+          input['-n'] === false ? '--no-line-number' : '--line-number',
+          '--max-columns',
+          String(MAX_GREP_LINE_CHARS),
+          '--max-columns-preview'
+        )
         const surrounding = input.context ?? input['-C']
         if (surrounding !== undefined) args.push('--context', String(surrounding))
         if (input['-A'] !== undefined) args.push('--after-context', String(input['-A']))
@@ -175,7 +218,11 @@ function createGrepTool(options: SearchToolOptions = {}): AgentTool<GrepInput> {
       if (input.type !== undefined) args.push('--type', input.type)
       const { target: targetPath } = await resolveSearchTarget(input.path, context)
       args.push('--regexp', input.pattern, '--', targetPath)
-      const lines = await operations.runRipgrep(args, context.cwd, context.signal)
+      const rawLines = await operations.runRipgrep(args, context.cwd, context.signal)
+      const normalizedLines = rawLines.map((line) =>
+        mode === 'content' ? truncateLine(line, MAX_GREP_LINE_CHARS) : line
+      )
+      const lines = hasContextLines ? normalizedLines : sortGrepLinesByPath(normalizedLines, mode)
       const offset = input.offset ?? 0
       const limit = input.head_limit ?? 200
       const visible = lines.slice(offset, limit === 0 ? undefined : offset + limit)

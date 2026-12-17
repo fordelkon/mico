@@ -5,6 +5,7 @@ import type { PromptSection } from '../prompt/system-prompt'
 import type { RegisteredAgentTool } from '../tools/contract'
 
 type ToolCallHookEvent = {
+  sessionId?: string
   toolCallId: string
   toolName: string
   input: JsonObject
@@ -23,6 +24,7 @@ type ToolCallDecision =
   | { action: 'allow'; input: JsonObject; askReason?: string }
 
 type ToolResultHookEvent = {
+  sessionId?: string
   toolCallId: string
   toolName: string
   input: JsonObject
@@ -61,6 +63,7 @@ type AfterTurnHookEvent = {
 }
 
 type BeforeModelStepHookEvent = {
+  sessionId?: string
   step: number
   messages: readonly ChatProviderMessage[]
   toolsAllowed: boolean
@@ -88,6 +91,7 @@ type AfterModelStepHookResult = {
 }
 
 type TransformContextHookEvent = {
+  sessionId?: string
   messages: readonly ChatProviderMessage[]
 }
 

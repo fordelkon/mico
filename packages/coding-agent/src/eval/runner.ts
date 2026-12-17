@@ -91,8 +91,14 @@ async function runSingleEvalTrial(input: {
   let hasEdited = false
   let verifiedAfterLastEdit = false
 
+  const effectiveMaxSteps = arm.maxSteps ?? defaultMaxSteps
   const extensions = arm.createExtensions
-    ? arm.createExtensions()
+    ? arm.createExtensions({
+        provider,
+        maxSteps: effectiveMaxSteps,
+        timeoutMs: trialTimeoutMs,
+        telemetry: collector.context
+      })
     : arm.extensions
       ? [...arm.extensions]
       : undefined
@@ -107,7 +113,7 @@ async function runSingleEvalTrial(input: {
     approval: 'auto-approve',
     discoverGuidance: false,
     discoverSkills: false,
-    maxSteps: arm.maxSteps ?? defaultMaxSteps,
+    maxSteps: effectiveMaxSteps,
     telemetry: collector.context
   }
   if (arm.cacheRetention !== undefined) harnessOptions.cacheRetention = arm.cacheRetention
@@ -116,6 +122,9 @@ async function runSingleEvalTrial(input: {
   }
   if (arm.appendSystemPrompt !== undefined) {
     harnessOptions.appendSystemPrompt = arm.appendSystemPrompt
+  }
+  if (arm.extensionHookTimeoutMs !== undefined) {
+    harnessOptions.extensionHookTimeoutMs = arm.extensionHookTimeoutMs
   }
   if (extensions && extensions.length > 0) {
     harnessOptions.extensions = extensions

@@ -181,7 +181,10 @@ async function captureTurnContext(
   }
   if (combinedCustomTools !== undefined) workspaceToolOptions.customTools = combinedCustomTools
   if (extensions !== undefined) {
-    workspaceToolOptions.interceptors = extensions.toToolInterceptors(toolOptions.interceptors)
+    workspaceToolOptions.interceptors = extensions.toToolInterceptors(
+      toolOptions.interceptors,
+      sessionId
+    )
     workspaceToolOptions.hookTimeoutMs = extensions.hookTimeoutMs
   }
   const registry =
@@ -370,7 +373,8 @@ async function captureTurnContext(
               }
             }
           }
-          if (cacheRetention !== undefined) prepared.request.cacheRetention = cacheRetention
+          prepared.request.cacheRetention = cacheRetention ?? 'short'
+          prepared.request.collectPerformanceMetrics = true
           if (sessionId !== undefined) prepared.request.sessionId = sessionId
           return prepared
         }

@@ -29,7 +29,8 @@ import type {
   ToolResultHandler,
   ToolResultHookEvent,
   ToolResultOutcome,
-  TransformContextHandler
+  TransformContextHandler,
+  TransformContextHookEvent
 } from './types'
 
 const DEFAULT_HOOK_TIMEOUT_MS = 10_000
@@ -189,13 +190,16 @@ class ExtensionRunner {
   }
 
   async runTransformContext(
-    messages: readonly ChatProviderMessage[]
+    messages: readonly ChatProviderMessage[],
+    sessionId?: string
   ): Promise<ChatProviderMessage[]> {
     let current: ChatProviderMessage[] = [...messages]
     for (const { extensionName, handler } of this.#state.transformContext) {
       try {
+        const hookEvent: TransformContextHookEvent = { messages: [...current] }
+        if (sessionId !== undefined) hookEvent.sessionId = sessionId
         const next = await runWithTimeout('transformContext', this.hookTimeoutMs, () =>
-          handler({ messages: [...current] })
+          handler(hookEvent)
         )
         if (next !== undefined) current = [...next]
       } catch (caught) {
@@ -213,12 +217,14 @@ class ExtensionRunner {
     let messages: ChatProviderMessage[] = [...event.messages]
     for (const { extensionName, handler } of this.#state.beforeModelStep) {
       try {
+        const hookEvent: BeforeModelStepHookEvent = {
+          step: event.step,
+          toolsAllowed: event.toolsAllowed,
+          messages: [...messages]
+        }
+        if (event.sessionId !== undefined) hookEvent.sessionId = event.sessionId
         const result = await runWithTimeout('beforeModelStep', this.hookTimeoutMs, () =>
-          handler({
-            step: event.step,
-            toolsAllowed: event.toolsAllowed,
-            messages: [...messages]
-          })
+          handler(hookEvent)
         )
         if (result?.messages !== undefined) messages = [...result.messages]
       } catch (caught) {
@@ -277,14 +283,17 @@ class ExtensionRunner {
         const result = await runWithTimeout(
           'toolCall',
           this.hookTimeoutMs,
-          (signal) =>
-            handler({
+          (signal) => {
+            const hookEvent: ToolCallHookEvent = {
               toolCallId: event.toolCallId,
               toolName: event.toolName,
               input: structuredClone(currentInput),
               cwd: event.cwd,
               signal
-            }),
+            }
+            if (event.sessionId !== undefined) hookEvent.sessionId = event.sessionId
+            return handler(hookEvent)
+          },
           event.signal
         )
         if (!result || result.action === 'allow') continue
@@ -338,6 +347,7 @@ class ExtensionRunner {
               cwd: event.cwd,
               signal
             }
+            if (event.sessionId !== undefined) hookEvent.sessionId = event.sessionId
             if (details !== undefined) hookEvent.details = structuredClone(details)
             if (event.errorKind !== undefined) hookEvent.errorKind = event.errorKind
             return handler(hookEvent)
@@ -366,10 +376,13 @@ class ExtensionRunner {
   /**
    * Adapts this runner's `onToolCall` and `onToolResult` hooks into a `ToolInterceptors`
    * adapter for `ToolRegistry`, optionally composing an underlying base interceptor.
+   * Only attaches hooks that are actually registered so read-only extensions incur zero
+   * tool-batch serialization overhead.
    */
-  toToolInterceptors(base?: ToolInterceptors): ToolInterceptors {
-    return {
-      beforeToolCall: async (context) => {
+  toToolInterceptors(base?: ToolInterceptors, sessionId?: string): ToolInterceptors {
+    const interceptors: ToolInterceptors = {}
+    if (base?.beforeToolCall || this.#state.toolCall.length > 0) {
+      interceptors.beforeToolCall = async (context) => {
         let currentInput = context.input
         let askReason: string | undefined
 
@@ -383,13 +396,26 @@ class ExtensionRunner {
           if (baseDecision?.action === 'ask') askReason = baseDecision.reason ?? ''
         }
 
-        const decision = await this.runToolCall({
+        if (this.#state.toolCall.length === 0) {
+          if (JSON.stringify(currentInput) !== JSON.stringify(context.input)) {
+            return askReason !== undefined
+              ? { action: 'modify', input: currentInput, askReason }
+              : { action: 'modify', input: currentInput }
+          }
+          return askReason !== undefined
+            ? { action: 'ask', reason: askReason }
+            : { action: 'allow' }
+        }
+
+        const callEvent: ToolCallHookEvent = {
           toolCallId: context.toolCallId,
           toolName: context.toolName,
           input: currentInput,
           cwd: context.cwd,
           signal: context.signal
-        })
+        }
+        if (sessionId !== undefined) callEvent.sessionId = sessionId
+        const decision = await this.runToolCall(callEvent)
 
         if (decision.action === 'block') {
           return { action: 'block', reason: decision.reason }
@@ -406,8 +432,11 @@ class ExtensionRunner {
           return { action: 'ask', reason: combinedAskReason }
         }
         return { action: 'allow' }
-      },
-      afterToolCall: async (context) => {
+      }
+    }
+
+    if (base?.afterToolCall || this.#state.toolResult.length > 0) {
+      interceptors.afterToolCall = async (context) => {
         let output = context.output
         let details = context.details
         let isError = context.isError
@@ -425,6 +454,12 @@ class ExtensionRunner {
           }
         }
 
+        if (this.#state.toolResult.length === 0) {
+          const baseOnly: AfterToolCallModification = { output, isError }
+          if (details !== undefined) baseOnly.details = details
+          return baseOnly
+        }
+
         const hookEvent: ToolResultHookEvent = {
           toolCallId: context.toolCallId,
           toolName: context.toolName,
@@ -434,6 +469,7 @@ class ExtensionRunner {
           cwd: context.cwd,
           signal: context.signal
         }
+        if (sessionId !== undefined) hookEvent.sessionId = sessionId
         if (details !== undefined) hookEvent.details = details
         if (errorKind !== undefined) hookEvent.errorKind = errorKind
 
@@ -446,6 +482,8 @@ class ExtensionRunner {
         return patch
       }
     }
+
+    return interceptors
   }
 
   async runBeforeCompact(event: BeforeCompactHookEvent): Promise<BeforeCompactDecision> {

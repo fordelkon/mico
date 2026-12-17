@@ -123,7 +123,7 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
     }
 
     if (extensionRunner.extensionNames.length > 0) {
-      workspaceToolOptions.interceptors = extensionRunner.toToolInterceptors()
+      workspaceToolOptions.interceptors = extensionRunner.toToolInterceptors(undefined, sessionId)
       workspaceToolOptions.hookTimeoutMs = extensionRunner.hookTimeoutMs
     }
 
@@ -221,8 +221,9 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
     toolsAllowed: boolean
   ): Promise<void> => {
     if (extensionRunner.extensionNames.length === 0) return
-    const transformed = await extensionRunner.runTransformContext(history)
+    const transformed = await extensionRunner.runTransformContext(history, sessionId)
     const outcome = await extensionRunner.runBeforeModelStep({
+      sessionId,
       step: stepNumber,
       messages: transformed,
       toolsAllowed

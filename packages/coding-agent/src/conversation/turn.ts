@@ -497,8 +497,9 @@ class TurnExecutor {
         toolsAllowed: boolean
       ): Promise<void> => {
         if (!extensionRunner) return
-        const transformed = await extensionRunner.runTransformContext(history)
+        const transformed = await extensionRunner.runTransformContext(history, request.sessionId)
         const outcome = await extensionRunner.runBeforeModelStep({
+          sessionId: request.sessionId,
           step: stepNumber,
           messages: transformed,
           toolsAllowed
@@ -596,8 +597,19 @@ class TurnExecutor {
       }
       if (this.maxSteps !== undefined) loopInput.maxSteps = this.maxSteps
       if (extensionRunner) {
+        const runner = extensionRunner
         loopInput.prepareNextStep = async ({ step, history, toolsAllowed }) => {
           await prepareExtensionStep(step, history, toolsAllowed)
+        }
+        loopInput.onAfterStep = async (step, afterContext) => {
+          const event: Parameters<ExtensionRunner['runAfterModelStep']>[0] = {
+            sessionId: request.sessionId,
+            step,
+            history: afterContext.history,
+            cwd: handle.cwd
+          }
+          if (afterContext.usage !== undefined) event.usage = afterContext.usage
+          return runner.runAfterModelStep(event)
         }
       }
 

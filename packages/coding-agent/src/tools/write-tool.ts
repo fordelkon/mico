@@ -1,11 +1,13 @@
 import { dirname } from 'node:path'
 
+import type { JsonObject } from '@mico/ai-providers'
 import * as z from 'zod'
 
 import { defineAgentTool, emitToolOutputDelta, MAX_WRITE_BYTES, type AgentTool } from './contract'
 import { withFileMutationQueue } from './file-mutation-queue'
 import { defaultWriteOperations, type WriteOperations } from './operations'
 import { resolveWorkspacePath } from './path-policy'
+import { checkWrittenFileSyntax } from './syntax-check'
 
 const WriteInputSchema = z.strictObject({
   file_path: z
@@ -29,6 +31,7 @@ type WriteToolOptions = {
 
 function createWriteTool(options: WriteToolOptions = {}): AgentTool<WriteInput> {
   const operations = options.operations ?? defaultWriteOperations
+  const isLocalOperations = options.operations === undefined
   return defineAgentTool({
     name: 'Write',
     description:
@@ -56,14 +59,20 @@ function createWriteTool(options: WriteToolOptions = {}): AgentTool<WriteInput> 
         context.signal.throwIfAborted()
         await operations.writeFile(target, content)
         const bytesWritten = Buffer.byteLength(content, 'utf8')
-        return {
-          output: `${existed ? 'Replaced' : 'Created'} ${file_path}.`,
-          details: {
-            path: file_path,
-            operation: existed ? 'replaced' : 'created',
-            bytesWritten
-          }
+        const syntaxError = isLocalOperations
+          ? await checkWrittenFileSyntax(target, content, context.signal)
+          : null
+        const baseOutput = `${existed ? 'Replaced' : 'Created'} ${file_path}.`
+        const output = syntaxError
+          ? `${baseOutput}\n\n[Syntax error detected in ${file_path}]\n${syntaxError}`
+          : baseOutput
+        const details: JsonObject = {
+          path: file_path,
+          operation: existed ? 'replaced' : 'created',
+          bytesWritten
         }
+        if (syntaxError) details.syntaxError = syntaxError
+        return { output, details }
       })
     }
   })

@@ -13,6 +13,55 @@ import {
 import { createLocalBashOperations, type BashOperations } from './operations'
 import { sliceUtf8End, sliceUtf8Start, truncateHeadTail } from './truncate'
 
+// Strip ANSI CSI/OSC terminal color and cursor sequences so model context and literal
+// search handles stay clean without losing readable stdout/stderr content.
+function stripAnsi(text: string): string {
+  const esc = 0x1b
+  const bel = 0x07
+  if (!text.includes('\u001B')) return text
+  let out = ''
+  let index = 0
+  while (index < text.length) {
+    if (text.charCodeAt(index) !== esc) {
+      out += text[index]
+      index += 1
+      continue
+    }
+    const next = text.charCodeAt(index + 1)
+    if (next === 0x5b) {
+      // CSI sequence: ESC [ ... final byte 0x40-0x7E
+      let cursor = index + 2
+      while (cursor < text.length) {
+        const code = text.charCodeAt(cursor)
+        cursor += 1
+        if (code >= 0x40 && code <= 0x7e) break
+      }
+      index = cursor
+    } else if (next === 0x5d) {
+      // OSC sequence: ESC ] ... BEL or ST (ESC \)
+      let cursor = index + 2
+      while (cursor < text.length) {
+        const code = text.charCodeAt(cursor)
+        if (code === bel) {
+          cursor += 1
+          break
+        }
+        if (code === esc && text.charCodeAt(cursor + 1) === 0x5c) {
+          cursor += 2
+          break
+        }
+        cursor += 1
+      }
+      index = cursor
+    } else if (next >= 0x40 && next <= 0x5f) {
+      index += 2
+    } else {
+      index += 1
+    }
+  }
+  return out
+}
+
 const BashInputSchema = z.strictObject({
   command: z
     .string()
@@ -77,7 +126,8 @@ async function executeShell(
   context: ToolExecutionContext
 ): Promise<ToolExecutionResult> {
   const startedPerf = performance.now()
-  const headBudget = Math.floor(MAX_BASH_OUTPUT_BYTES * 0.6)
+  // Tail-biased 25% head / 75% tail preserves failing test assertions and stack tails.
+  const headBudget = Math.floor(MAX_BASH_OUTPUT_BYTES * 0.25)
   const tailBudget = MAX_BASH_OUTPUT_BYTES - headBudget
   let fullOutput = ''
   let fullOutputBytes = 0
@@ -132,17 +182,19 @@ async function executeShell(
   let displayOutput: string
   let truncated: boolean
   if (!spilled) {
-    const finalResult = truncateHeadTail(fullOutput, MAX_BASH_OUTPUT_BYTES)
+    const cleaned = stripAnsi(fullOutput)
+    const finalResult = truncateHeadTail(cleaned, MAX_BASH_OUTPUT_BYTES)
     truncated = finalResult.truncated
     displayOutput = finalResult.content || '(no output)'
   } else {
     truncated = true
-    const finalTail = sliceUtf8End(tailBuffer, tailBudget)
+    const finalTail = stripAnsi(sliceUtf8End(tailBuffer, tailBudget))
+    const cleanedHead = stripAnsi(headBuffer)
     const marker = `\n\n[Output truncated (${totalBytes.toLocaleString('en-US')} total bytes). Showing head and tail within ${Math.round(MAX_BASH_OUTPUT_BYTES / 1024)} KiB limit.]\n\n`
     const markerBytes = Buffer.byteLength(marker, 'utf8')
-    const safeHeadBudget = Math.max(0, Math.floor((MAX_BASH_OUTPUT_BYTES - markerBytes) * 0.6))
+    const safeHeadBudget = Math.max(0, Math.floor((MAX_BASH_OUTPUT_BYTES - markerBytes) * 0.25))
     const safeTailBudget = Math.max(0, MAX_BASH_OUTPUT_BYTES - markerBytes - safeHeadBudget)
-    displayOutput = `${sliceUtf8Start(headBuffer, safeHeadBudget)}${marker}${sliceUtf8End(finalTail, safeTailBudget)}`
+    displayOutput = `${sliceUtf8Start(cleanedHead, safeHeadBudget)}${marker}${sliceUtf8End(finalTail, safeTailBudget)}`
   }
   const details = {
     exitCode: execResult.exitCode,

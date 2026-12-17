@@ -296,7 +296,9 @@ function shortenToolResult(
   const contentBytes = budget - Buffer.byteLength(marker)
   if (contentBytes <= 0)
     return { ...result, output: TOOL_RESULT_TRUNCATION_MARKER.slice(0, budget) }
-  const headBytes = Math.floor(contentBytes * 0.75)
+  // Keep Bash output tail-biased so failing test assertions and error summaries survive shortening.
+  const headRatio = result.toolName === 'Bash' ? 0.25 : 0.75
+  const headBytes = Math.floor(contentBytes * headRatio)
   const tailBytes = contentBytes - headBytes
   let headEnd = headBytes
   while (headEnd > 0 && (bytes[headEnd] & 0xc0) === 0x80) headEnd -= 1

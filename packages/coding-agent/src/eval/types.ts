@@ -1,4 +1,4 @@
-import type { NullableUsageSummary, TelemetryRunSummary } from '@mico/agent-core'
+import type { NullableUsageSummary, TelemetryContext, TelemetryRunSummary } from '@mico/agent-core'
 import type { ChatProvider, ThinkingSelection } from '@mico/ai-providers'
 import type { Extension } from '../extensions/types'
 import type { PromptPreset } from '../prompt/system-prompt'
@@ -22,6 +22,13 @@ interface EvalScenario {
   readonly editablePrefixes?: readonly string[]
 }
 
+interface EvalExtensionFactoryContext {
+  readonly provider: ChatProvider
+  readonly maxSteps: number
+  readonly timeoutMs: number
+  readonly telemetry: TelemetryContext
+}
+
 /** Configuration for one arm in a paired A/B harness evaluation. */
 interface EvalArm {
   readonly id: string
@@ -33,8 +40,9 @@ interface EvalArm {
   readonly maxSteps?: number
   readonly enableObservations?: boolean
   readonly appendSystemPrompt?: string
+  readonly extensionHookTimeoutMs?: number
   readonly extensions?: readonly Extension[]
-  readonly createExtensions?: () => readonly Extension[]
+  readonly createExtensions?: (context: EvalExtensionFactoryContext) => readonly Extension[]
 }
 
 interface EvalGradingResult {
@@ -196,6 +204,7 @@ export type {
   ArmAggregateSummary,
   ConfidenceInterval,
   EvalArm,
+  EvalExtensionFactoryContext,
   EvalFailureCategory,
   EvalGradingResult,
   EvalScenario,

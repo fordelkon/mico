@@ -585,29 +585,102 @@ function findLineNumberAtOffset(sourceLf: string, offset: number): number {
 }
 
 /**
- * Finds the best single candidate 1-based line number when an Edit `old_string` fails to match,
- * matching the first non-empty trimmed line to give a concise, low-noise localization hint.
+ * Finds the best single candidate 1-based line number when an Edit `old_string` fails to match.
+ * Scores candidate lines across the most distinctive non-trivial lines in `targetLf` rather than
+ * blindly matching the first line (which is often boilerplate like `return {` or `} else {`).
  */
 function findClosestEditLine(sourceLf: string, targetLf: string): number | null {
-  const firstNeedle = targetLf
+  const targetLines = targetLf
     .split('\n')
-    .map((line) => line.trim())
-    .find((line) => line.length >= 3)
-  if (!firstNeedle) return null
+    .map((line, index) => ({ index, trimmed: normalizeLine(line.trim()) }))
+    .filter((entry) => entry.trimmed.length >= 3)
+  if (targetLines.length === 0) return null
 
-  const normalizedNeedle = normalizeLine(firstNeedle)
   const sourceLines = sourceLf.split('\n')
-  for (let index = 0; index < sourceLines.length; index += 1) {
-    if (normalizeLine(sourceLines[index].trim()) === normalizedNeedle) {
-      return index + 1
+  const normalizedSource = sourceLines.map((line) => normalizeLine(line.trim()))
+
+  // Prefer longer, alphanumeric-rich anchor lines over boilerplate punctuation.
+  const anchors = [...targetLines]
+    .sort((left, right) => {
+      const leftAlpha = left.trimmed.replace(/[^a-zA-Z0-9_$]/g, '').length
+      const rightAlpha = right.trimmed.replace(/[^a-zA-Z0-9_$]/g, '').length
+      return rightAlpha - leftAlpha || right.trimmed.length - left.trimmed.length
+    })
+    .slice(0, 4)
+
+  let bestStartLine: number | null = null
+  let bestScore = 0
+
+  for (const anchor of anchors) {
+    for (let srcIdx = 0; srcIdx < normalizedSource.length; srcIdx += 1) {
+      const line = normalizedSource[srcIdx]
+      const exact = line === anchor.trimmed
+      const partial = !exact && line.includes(anchor.trimmed)
+      if (!exact && !partial) continue
+
+      const candidateStart = Math.max(0, srcIdx - anchor.index)
+      let score = exact ? 3 : 1
+      for (const other of targetLines) {
+        if (other.index === anchor.index) continue
+        const checkIdx = candidateStart + other.index
+        if (checkIdx < 0 || checkIdx >= normalizedSource.length) continue
+        if (normalizedSource[checkIdx] === other.trimmed) score += 2
+        else if (normalizedSource[checkIdx].includes(other.trimmed)) score += 1
+      }
+      if (score > bestScore) {
+        bestScore = score
+        bestStartLine = candidateStart + 1
+      }
     }
   }
-  for (let index = 0; index < sourceLines.length; index += 1) {
-    if (normalizeLine(sourceLines[index]).includes(normalizedNeedle)) {
-      return index + 1
+
+  return bestStartLine
+}
+
+/**
+ * Formats a compact, 1-based numbered source snippet centered around `centerLine` so a failed
+ * Edit gives the agent exact live lines directly without burning an extra Read round-trip.
+ */
+function formatNumberedSnippet(
+  sourceLf: string,
+  centerLine: number,
+  radius = 6,
+  maxChars = 1_000
+): string {
+  const lines = sourceLf.split('\n')
+  if (lines.length === 0) return ''
+  const clampedCenter = Math.max(1, Math.min(lines.length, centerLine))
+  const start = Math.max(1, clampedCenter - radius)
+  const end = Math.min(lines.length, clampedCenter + radius)
+  const width = String(end).length
+  const out: string[] = []
+  let used = 0
+  for (let lineNo = start; lineNo <= end; lineNo += 1) {
+    const formatted = `${String(lineNo).padStart(width, ' ')}| ${lines[lineNo - 1]}`
+    if (out.length > 0 && used + formatted.length + 1 > maxChars) {
+      out.push('... [snippet truncated]')
+      break
     }
+    out.push(formatted)
+    used += formatted.length + 1
   }
-  return null
+  return out.join('\n')
+}
+
+/** Formats concise 1-line numbered previews for ambiguous multi-match Edit locations. */
+function formatMultiMatchPreview(
+  sourceLf: string,
+  spans: readonly EditSpan[],
+  maxMatches = 5
+): string {
+  const lines = sourceLf.split('\n')
+  const previews: string[] = []
+  for (const span of spans.slice(0, maxMatches)) {
+    const lineNo = findLineNumberAtOffset(sourceLf, span.start)
+    const text = (lines[lineNo - 1] ?? '').trim().slice(0, 100)
+    previews.push(`  line ${lineNo}: ${text}`)
+  }
+  return previews.join('\n')
 }
 
 export {
@@ -615,6 +688,8 @@ export {
   findClosestEditLine,
   findEditMatches,
   findLineNumberAtOffset,
+  formatMultiMatchPreview,
+  formatNumberedSnippet,
   generateWindowedDiff,
   normalizeForFuzzyMatch,
   splitBom,

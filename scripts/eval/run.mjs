@@ -12,12 +12,15 @@ function parseCliArgs(argv) {
     maxSteps: 16,
     timeoutMs: 120_000,
     thinkingEffort: 'none',
-    outDir: undefined
+    outDir: undefined,
+    specCritic: false
   }
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]
     const next = argv[index + 1]
-    if (token === '--protocol' && next) {
+    if (token === '--spec-critic') {
+      args.specCritic = true
+    } else if (token === '--protocol' && next) {
       args.protocol = next
       index += 1
     } else if (token === '--suite' && next) {
@@ -96,7 +99,7 @@ function redactSecret(text) {
 async function main() {
   const args = parseCliArgs(process.argv.slice(2))
   const server = await createServer({
-    server: { middlewareMode: true },
+    server: { middlewareMode: true, hmr: false, ws: false },
     appType: 'custom',
     logLevel: 'error'
   })
@@ -192,13 +195,28 @@ async function main() {
         }
         const armB = {
           id: 'frontier',
-          label: 'Frontier v3 (standard + cache + snapshot + diff/breaker + edit-voids-verdicts)',
+          label: args.specCritic
+            ? 'Frontier v4 + L3 SpecCritic (opt-in)'
+            : 'Frontier v4 (cache + BFS/outline snapshot + diff/breaker + verification/stall/budget)',
           toolProfile: 'standard',
           promptPreset: 'standard',
           thinkingEffort: args.thinkingEffort,
           cacheRetention: 'short',
           maxSteps: args.maxSteps,
-          createExtensions: () => codingMod.createFrontierHarnessExtensions()
+          extensionHookTimeoutMs: args.specCritic ? 30_000 : undefined,
+          createExtensions: ({ provider, maxSteps, timeoutMs, telemetry }) =>
+            codingMod.createFrontierHarnessExtensions({
+              verificationGate: { budgetMs: timeoutMs },
+              specCritic: args.specCritic
+                ? {
+                    provider,
+                    thinkingEffort: args.thinkingEffort,
+                    budgetMs: timeoutMs,
+                    maxSteps,
+                    telemetry
+                  }
+                : false
+            })
         }
 
         console.log(
