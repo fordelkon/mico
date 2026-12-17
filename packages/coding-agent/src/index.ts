@@ -52,10 +52,12 @@ export {
   createFrontierHarnessExtensions,
   createLocalContextSnapshotExtension,
   createMinimalHarness,
+  createReasoningSandwichExtension,
   createSpecCriticExtension,
   createTestHarness,
   createVerificationGateExtension,
   createWorkspaceHarness,
+  findBrokenFileLineCitations,
   type EditFeedbackAndBreakerOptions,
   type FrontierHarnessExtensionOptions,
   type HarnessApprovalPolicy,
@@ -67,10 +69,12 @@ export {
   type LocalContextSnapshotOptions,
   type MinimalHarness,
   type MinimalHarnessOptions,
+  type ReasoningSandwichOptions,
   type SpecCriticOptions,
   type TestHarness,
   type TestHarnessOptions,
   type VerificationGateOptions,
+  type WorkspaceCheckpoint,
   type WorkspaceHarness,
   type WorkspaceHarnessOptions
 } from './harness'
@@ -168,10 +172,14 @@ export {
   type ToolPromptDescriptor,
   type ToolRegistryOptions
 } from './tools/registry'
+export { classifyBashCommandIntent, isReadOnlyBashCommand } from './tools/bash-tool'
+export { buildSeatbeltProfile, createLocalBashOperations } from './tools/operations'
 export type {
   BashExecOptions,
   BashExecResult,
   BashOperations,
+  LocalBashOperationsOptions,
+  LocalBashSandboxMode,
   EditOperations,
   ReadOperations,
   ReadWindowResult,
@@ -184,6 +192,7 @@ export type {
 export {
   ADVANCED_EVAL_SCENARIOS,
   ALL_EVAL_SCENARIOS,
+  COMPACTION_CLIFF_EVAL_SCENARIOS,
   CORE_EVAL_SCENARIOS,
   DEFAULT_REFERENCE_EVAL_PRICING,
   EVAL_SCENARIOS,

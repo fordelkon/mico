@@ -13,13 +13,16 @@ function parseCliArgs(argv) {
     timeoutMs: 120_000,
     thinkingEffort: 'none',
     outDir: undefined,
-    specCritic: false
+    specCritic: false,
+    reasoningSandwich: false
   }
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]
     const next = argv[index + 1]
     if (token === '--spec-critic') {
       args.specCritic = true
+    } else if (token === '--reasoning-sandwich') {
+      args.reasoningSandwich = true
     } else if (token === '--protocol' && next) {
       args.protocol = next
       index += 1
@@ -122,7 +125,12 @@ async function main() {
         ? codingMod.selectEvalScenarios(args.scenarios, codingMod.ALL_EVAL_SCENARIOS)
         : args.suite === 'long-horizon-cache'
           ? codingMod.selectEvalScenarios(args.scenarios, codingMod.LONG_HORIZON_EVAL_SCENARIOS)
-          : codingMod.selectEvalScenarios(args.scenarios)
+          : args.suite === 'compaction-cliff'
+            ? codingMod.selectEvalScenarios(
+                args.scenarios,
+                codingMod.COMPACTION_CLIFF_EVAL_SCENARIOS
+              )
+            : codingMod.selectEvalScenarios(args.scenarios)
 
     if (args.suite === 'negative-control') {
       let failures = 0
@@ -172,7 +180,7 @@ async function main() {
           results.push(trial)
           const u = trial.metrics.usage
           console.log(
-            `[${trial.passed ? 'PASS' : 'FAIL'}] ${scenario.id} | cat=${trial.failureCategory} | vis=${trial.grading.visiblePassed} hid=${trial.grading.hiddenPassed} hygiene=${formatHygieneTag(trial.grading)} | steps=${trial.metrics.steps} edits=${trial.metrics.editCalls}(err:${trial.metrics.editFailures}) verify=${trial.metrics.verificationRuns}(postEdit:${trial.metrics.verifiedAfterLastEdit}) | ms=${trial.metrics.durationMs} ttft=${trial.metrics.ttftMs ?? 'n/a'} | tok=${u.totalTokens ?? 'n/a'}(${u.usageStatus}) cacheHit=${formatPctTag(u.cacheHitRate)} step2+cache=${formatPctTag(trial.metrics.step2PlusCacheHitRate)} cacheWrite=${u.cacheWriteTokens ?? 'n/a'}`
+            `[${trial.passed ? 'PASS' : 'FAIL'}] ${scenario.id} | cat=${trial.failureCategory} | vis=${trial.grading.visiblePassed} hid=${trial.grading.hiddenPassed} hygiene=${formatHygieneTag(trial.grading)} lucky=${trial.metrics.luckyPass ? 'yes' : 'no'} | steps=${trial.metrics.steps} edits=${trial.metrics.editCalls}(err:${trial.metrics.editFailures}) verify=${trial.metrics.verificationRuns}(postEdit:${trial.metrics.verifiedAfterLastEdit}) | ms=${trial.metrics.durationMs} ttft=${trial.metrics.ttftMs ?? 'n/a'} | tok=${u.totalTokens ?? 'n/a'}(${u.usageStatus}) cacheHit=${formatPctTag(u.cacheHitRate)} step2+cache=${formatPctTag(trial.metrics.step2PlusCacheHitRate)} cacheWrite=${u.cacheWriteTokens ?? 'n/a'}`
           )
           if (!trial.passed) {
             const detail =
@@ -192,7 +200,11 @@ async function main() {
         continue
       }
 
-      if (args.suite === 'paired-ab' || args.suite === 'long-horizon-cache') {
+      if (
+        args.suite === 'paired-ab' ||
+        args.suite === 'long-horizon-cache' ||
+        args.suite === 'compaction-cliff'
+      ) {
         const hasFrontier = 'createFrontierHarnessExtensions' in codingMod
         if (!hasFrontier) {
           throw new Error(
@@ -200,12 +212,15 @@ async function main() {
           )
         }
         const isLongHorizon = args.suite === 'long-horizon-cache'
+        const isCompactionCliff = args.suite === 'compaction-cliff'
         const sharedToolProfile = isLongHorizon ? 'full' : 'standard'
         const armA = {
           id: 'baseline',
           label: isLongHorizon
             ? 'Long-Horizon Baseline (full+observations, uncached)'
-            : 'Phase A Baseline (standard, uncached)',
+            : isCompactionCliff
+              ? 'Compaction-Cliff Baseline (standard, cold compaction)'
+              : 'Phase A Baseline (standard, uncached)',
           toolProfile: sharedToolProfile,
           promptPreset: 'standard',
           thinkingEffort: args.thinkingEffort,
@@ -213,13 +228,21 @@ async function main() {
           enableObservations: isLongHorizon ? true : undefined,
           maxSteps: args.maxSteps
         }
+        const armBModifiers = [
+          args.reasoningSandwich ? 'ReasoningSandwich' : null,
+          args.specCritic ? 'L3 SpecCritic' : null
+        ].filter(Boolean)
+        const armBBaseLabel = isLongHorizon
+          ? 'Frontier v4 Long-Horizon (full+observations, cached + middleware)'
+          : isCompactionCliff
+            ? 'Frontier v4 Compaction-Cliff (hot-cache toolChoice:none + middleware)'
+            : 'Frontier v4 (cache + BFS/outline snapshot + diff/breaker + verification/stall/budget)'
         const armB = {
           id: 'frontier',
-          label: args.specCritic
-            ? 'Frontier v4 + L3 SpecCritic (opt-in)'
-            : isLongHorizon
-              ? 'Frontier v4 Long-Horizon (full+observations, cached + middleware)'
-              : 'Frontier v4 (cache + BFS/outline snapshot + diff/breaker + verification/stall/budget)',
+          label:
+            armBModifiers.length > 0
+              ? `${armBBaseLabel} + ${armBModifiers.join(' + ')}`
+              : armBBaseLabel,
           toolProfile: sharedToolProfile,
           promptPreset: 'standard',
           thinkingEffort: args.thinkingEffort,
@@ -230,6 +253,7 @@ async function main() {
           createExtensions: ({ provider, maxSteps, timeoutMs, telemetry }) =>
             codingMod.createFrontierHarnessExtensions({
               verificationGate: { budgetMs: timeoutMs },
+              reasoningSandwich: args.reasoningSandwich ? {} : false,
               specCritic: args.specCritic
                 ? {
                     provider,
@@ -242,7 +266,11 @@ async function main() {
             })
         }
 
-        const suiteHeading = isLongHorizon ? 'Live Long-Horizon Cache Eval' : 'Live Paired A/B Eval'
+        const suiteHeading = isLongHorizon
+          ? 'Live Long-Horizon Cache Eval'
+          : isCompactionCliff
+            ? 'Live 5-Turn Compaction-Cliff Eval'
+            : 'Live Paired A/B Eval'
         console.log(
           `\n=== ${suiteHeading} · ${target.label} · ${target.config.modelId} (${scenarios.length} scenarios × ${args.repeats}) ===`
         )
@@ -260,7 +288,7 @@ async function main() {
           onTrialComplete: (trial) => {
             const u = trial.metrics.usage
             console.log(
-              `  [${trial.armId.padEnd(8)}|${trial.executionOrder === 'first' ? '1st' : '2nd'}] ${trial.scenarioId.padEnd(24)} ${trial.passed ? 'PASS' : 'FAIL'} (${trial.failureCategory.padEnd(20)}) steps=${trial.metrics.steps} edits=${trial.metrics.editCalls}(e:${trial.metrics.editFailures}) ver=${trial.metrics.verificationRuns} ms=${trial.metrics.durationMs} tok=${u.totalTokens ?? 'n/a'} cache=${formatPctTag(u.cacheHitRate)} step2+cache=${formatPctTag(trial.metrics.step2PlusCacheHitRate)} cacheWrite=${u.cacheWriteTokens ?? 'n/a'} hygiene=${formatHygieneTag(trial.grading)}`
+              `  [${trial.armId.padEnd(8)}|${trial.executionOrder === 'first' ? '1st' : '2nd'}] ${trial.scenarioId.padEnd(30)} ${trial.passed ? 'PASS' : 'FAIL'} (${trial.failureCategory.padEnd(24)}) steps=${trial.metrics.steps} edits=${trial.metrics.editCalls}(e:${trial.metrics.editFailures}) ver=${trial.metrics.verificationRuns} ms=${trial.metrics.durationMs} tok=${u.totalTokens ?? 'n/a'} cache=${formatPctTag(u.cacheHitRate)} step2+cache=${formatPctTag(trial.metrics.step2PlusCacheHitRate)} cacheWrite=${u.cacheWriteTokens ?? 'n/a'} hygiene=${formatHygieneTag(trial.grading)} lucky=${trial.metrics.luckyPass ? 'yes' : 'no'}`
             )
           }
         })
@@ -269,7 +297,11 @@ async function main() {
         console.log(`\n${markdown}\n`)
 
         if (args.outDir) {
-          const filePrefix = isLongHorizon ? 'long-horizon-cache' : 'paired-ab'
+          const filePrefix = isLongHorizon
+            ? 'long-horizon-cache'
+            : isCompactionCliff
+              ? 'compaction-cliff'
+              : 'paired-ab'
           const mdPath = resolve(args.outDir, `${filePrefix}-${target.label}.md`)
           const jsonPath = resolve(args.outDir, `${filePrefix}-${target.label}.json`)
           await mkdir(dirname(mdPath), { recursive: true })

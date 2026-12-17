@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   ALL_EVAL_SCENARIOS,
+  COMPACTION_CLIFF_EVAL_SCENARIOS,
   EVAL_SCENARIOS,
   LONG_HORIZON_EVAL_SCENARIOS,
   exactMcNemarTest,
@@ -53,7 +54,7 @@ const secondTinyScenario: EvalScenario = {
   title: 'Second deterministic math fixture'
 }
 
-describe('paired A/B harness eval suite', () => {
+describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
   it('user computes paired statistics when evaluating small samples, then exact McNemar, Wilson CI, and permutation tests stay deterministic', () => {
     const ci = wilsonInterval(8, 10)
     expect(ci.low).toBeGreaterThan(0.45)
@@ -483,6 +484,7 @@ describe('paired A/B harness eval suite', () => {
     expect(md).toContain('## Cache & Cost Summary')
     expect(md).toContain('## Multi-Repeat Reliability')
     expect(md).toContain('Hygiene Clean')
+    expect(md).toContain('Lucky Pass')
     expect(md).toContain('$0.0420')
     expect(md).toContain('`estimatedCostUsd`')
   })
@@ -545,12 +547,16 @@ describe('paired A/B harness eval suite', () => {
     expect(md).toContain('`tiny-add`')
   })
 
-  it('user verifies long-horizon scenarios when checking negative controls, then all three >125 KiB repos fail unmodified', async () => {
+  it('user verifies long-horizon and compaction-cliff scenarios when checking negative controls, then all fail unmodified', async () => {
     expect(EVAL_SCENARIOS).toHaveLength(10)
     expect(LONG_HORIZON_EVAL_SCENARIOS).toHaveLength(3)
-    expect(ALL_EVAL_SCENARIOS).toHaveLength(13)
+    expect(COMPACTION_CLIFF_EVAL_SCENARIOS).toHaveLength(2)
+    expect(ALL_EVAL_SCENARIOS).toHaveLength(15)
     expect(selectEvalScenarios(['log-pipeline-retention']).map((s) => s.id)).toEqual([
       'log-pipeline-retention'
+    ])
+    expect(selectEvalScenarios(['compaction-cliff-policy-engine']).map((s) => s.id)).toEqual([
+      'compaction-cliff-policy-engine'
     ])
 
     for (const scenario of LONG_HORIZON_EVAL_SCENARIOS) {
@@ -560,6 +566,16 @@ describe('paired A/B harness eval suite', () => {
       }
       expect(totalBytes).toBeGreaterThan(125 * 1024)
 
+      const control = await verifyScenarioNegativeControl(scenario)
+      expect(control.failedAsExpected).toBe(true)
+      expect(control.grading.visiblePassed).toBe(false)
+      expect(control.grading.hiddenPassed).toBe(false)
+    }
+
+    for (const scenario of COMPACTION_CLIFF_EVAL_SCENARIOS) {
+      expect(scenario.turns?.length).toBe(5)
+      expect(scenario.compactAfterTurns).toEqual([1, 2, 3, 4])
+      expect(scenario.strictHygiene).toBe(true)
       const control = await verifyScenarioNegativeControl(scenario)
       expect(control.failedAsExpected).toBe(true)
       expect(control.grading.visiblePassed).toBe(false)

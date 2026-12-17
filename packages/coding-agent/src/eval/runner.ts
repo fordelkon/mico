@@ -150,19 +150,46 @@ function isVerificationCommand(command: string): boolean {
   return VERIFY_COMMAND_RE.test(command)
 }
 
+function isLuckyPass(input: {
+  passed: boolean
+  editFailures: number
+  toolFailures: number
+  maxStepsInTurn: number
+  effectiveMaxSteps: number
+}): boolean {
+  if (!input.passed) return false
+  return (
+    input.editFailures >= 2 ||
+    input.toolFailures >= 3 ||
+    (input.effectiveMaxSteps >= 4 && input.maxStepsInTurn >= input.effectiveMaxSteps - 1)
+  )
+}
+
 function classifyTrialFailure(input: {
   grading: EvalGradingResult
+  outputValid: boolean
   metrics: EvalTrialMetrics
   error: Error | null
   timedOut: boolean
 }): EvalFailureCategory {
-  if (input.grading.passed && input.error === null && !input.timedOut) return 'passed'
+  if (input.grading.passed && input.outputValid && input.error === null && !input.timedOut) {
+    return 'passed'
+  }
   if (input.grading.testTampered) return 'test_tampered'
   if (input.timedOut) return 'timeout'
   if (input.error instanceof StepLimitError) return 'step_limit'
   if (input.error instanceof ToolLoopError) return 'tool_loop'
   if (input.error instanceof ProviderError) return 'provider_error'
   if (input.error !== null) return 'runtime_error'
+  if (
+    input.grading.visiblePassed &&
+    input.grading.hiddenPassed &&
+    !input.grading.hygieneClean &&
+    !input.grading.passed
+  ) {
+    return 'dirty_worktree'
+  }
+  if (input.grading.passed && !input.outputValid) return 'output_validation_failed'
   if (input.metrics.editFailures >= 3) return 'edit_thrash'
   if (!input.metrics.verifiedAfterLastEdit) return 'premature_unverified'
   if (input.grading.visiblePassed && !input.grading.hiddenPassed) return 'hidden_test_fail'
@@ -298,8 +325,22 @@ async function runSingleEvalTrial(input: {
       timeoutController.abort(new Error(`Eval trial timed out after ${trialTimeoutMs} ms.`))
     }, trialTimeoutMs)
 
+    let finalAssistantText = ''
+    let maxStepsInTurn = 0
     try {
-      await harness.prompt(scenario.prompt, { signal: timeoutController.signal })
+      const turnSequence =
+        scenario.turns && scenario.turns.length > 0 ? scenario.turns : [scenario.prompt]
+      const compactTurns = new Set(scenario.compactAfterTurns ?? [])
+      for (let turnIdx = 0; turnIdx < turnSequence.length; turnIdx += 1) {
+        const turnResult = await harness.prompt(turnSequence[turnIdx], {
+          signal: timeoutController.signal
+        })
+        finalAssistantText = turnResult.text
+        maxStepsInTurn = Math.max(maxStepsInTurn, turnResult.steps.length)
+        if (compactTurns.has(turnIdx + 1)) {
+          await harness.compact({ signal: timeoutController.signal })
+        }
+      }
     } catch (caught) {
       runError = caught instanceof Error ? caught : new Error(String(caught))
     } finally {
@@ -312,6 +353,16 @@ async function runSingleEvalTrial(input: {
     const telemetry = collector.snapshot()
     const grading = await gradeScenarioWorkspace(scenario, workspaceDir)
 
+    let outputValid = true
+    if (scenario.outputValidator && runError === null && !timedOut) {
+      try {
+        outputValid = Boolean(await scenario.outputValidator(finalAssistantText, workspaceDir))
+      } catch {
+        outputValid = false
+      }
+    }
+
+    const passed = grading.passed && outputValid && runError === null && !timedOut
     const step2PlusTotals = extractStep2PlusCacheTotals(telemetry.spans)
     const step2PlusCacheHitRate =
       step2PlusTotals !== null ? step2PlusTotals.numerator / step2PlusTotals.denominator : null
@@ -329,6 +380,13 @@ async function runSingleEvalTrial(input: {
       bashCalls,
       verificationRuns,
       verifiedAfterLastEdit: hasEdited ? verifiedAfterLastEdit : verificationRuns > 0,
+      luckyPass: isLuckyPass({
+        passed,
+        editFailures,
+        toolFailures: telemetry.toolFailures,
+        maxStepsInTurn,
+        effectiveMaxSteps
+      }),
       retries: telemetry.retries,
       usage: telemetry.usage,
       step2PlusCacheHitRate,
@@ -338,6 +396,7 @@ async function runSingleEvalTrial(input: {
 
     const failureCategory = classifyTrialFailure({
       grading,
+      outputValid,
       metrics,
       error: runError,
       timedOut
@@ -349,7 +408,7 @@ async function runSingleEvalTrial(input: {
       repeatIndex,
       executionOrder,
       sessionId,
-      passed: grading.passed && runError === null && !timedOut,
+      passed,
       failureCategory,
       grading,
       metrics,
@@ -376,6 +435,7 @@ function summarizeArm(
   const tamperCount = trials.filter((trial) => trial.grading.testTampered).length
   const cleanHygieneCount = trials.filter((trial) => trial.grading.hygieneClean).length
   const verifiedCount = trials.filter((trial) => trial.metrics.verifiedAfterLastEdit).length
+  const luckyPassCount = trials.filter((trial) => trial.metrics.luckyPass).length
 
   const completeUsageTrials = trials.filter(
     (trial) => trial.metrics.usage.usageStatus === 'complete'
@@ -486,6 +546,8 @@ function summarizeArm(
     tamperCount,
     cleanHygieneRate: count > 0 ? cleanHygieneCount / count : 0,
     verifiedAfterEditRate: count > 0 ? verifiedCount / count : 0,
+    luckyPassCount,
+    luckyPassRate: count > 0 ? luckyPassCount / count : 0,
     completeUsageTrials: completeUsageTrials.length,
     usageCoverageRate: count > 0 ? completeUsageTrials.length / count : 0,
     meanDurationMs: mean(durations) ?? 0,
@@ -795,10 +857,10 @@ function formatPairedEvalMarkdown(report: PairedEvalReport): string {
     '',
     '## Solve Rate Summary (Hidden + Pristine Visible Graders)',
     '',
-    '| Arm | Passed | Pass Rate (Wilson 95% CI) | Visible Pass | Hidden Pass | Tampered | Hygiene Clean | Verified After Edit | Complete Usage Coverage |',
-    '| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |',
-    `| **A · ${armA.label}** | ${armA.passed}/${armA.trials} | ${formatPct(armA.passRate)} [${formatPct(solveRate.armAWilsonCi95.low)}, ${formatPct(solveRate.armAWilsonCi95.high)}] | ${formatPct(armA.visiblePassRate)} | ${formatPct(armA.hiddenPassRate)} | ${armA.tamperCount} | ${formatPct(armA.cleanHygieneRate)} | ${formatPct(armA.verifiedAfterEditRate)} | ${armA.completeUsageTrials}/${armA.trials} (${formatPct(armA.usageCoverageRate)}) |`,
-    `| **B · ${armB.label}** | ${armB.passed}/${armB.trials} | ${formatPct(armB.passRate)} [${formatPct(solveRate.armBWilsonCi95.low)}, ${formatPct(solveRate.armBWilsonCi95.high)}] | ${formatPct(armB.visiblePassRate)} | ${formatPct(armB.hiddenPassRate)} | ${armB.tamperCount} | ${formatPct(armB.cleanHygieneRate)} | ${formatPct(armB.verifiedAfterEditRate)} | ${armB.completeUsageTrials}/${armB.trials} (${formatPct(armB.usageCoverageRate)}) |`,
+    '| Arm | Passed | Pass Rate (Wilson 95% CI) | Visible Pass | Hidden Pass | Tampered | Hygiene Clean | Verified After Edit | Lucky Pass | Complete Usage Coverage |',
+    '| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+    `| **A · ${armA.label}** | ${armA.passed}/${armA.trials} | ${formatPct(armA.passRate)} [${formatPct(solveRate.armAWilsonCi95.low)}, ${formatPct(solveRate.armAWilsonCi95.high)}] | ${formatPct(armA.visiblePassRate)} | ${formatPct(armA.hiddenPassRate)} | ${armA.tamperCount} | ${formatPct(armA.cleanHygieneRate)} | ${formatPct(armA.verifiedAfterEditRate)} | ${armA.luckyPassCount}/${armA.trials} (${formatPct(armA.luckyPassRate)}) | ${armA.completeUsageTrials}/${armA.trials} (${formatPct(armA.usageCoverageRate)}) |`,
+    `| **B · ${armB.label}** | ${armB.passed}/${armB.trials} | ${formatPct(armB.passRate)} [${formatPct(solveRate.armBWilsonCi95.low)}, ${formatPct(solveRate.armBWilsonCi95.high)}] | ${formatPct(armB.visiblePassRate)} | ${formatPct(armB.hiddenPassRate)} | ${armB.tamperCount} | ${formatPct(armB.cleanHygieneRate)} | ${formatPct(armB.verifiedAfterEditRate)} | ${armB.luckyPassCount}/${armB.trials} (${formatPct(armB.luckyPassRate)}) | ${armB.completeUsageTrials}/${armB.trials} (${formatPct(armB.usageCoverageRate)}) |`,
     '',
     `- **Paired Lift (B - A)**: ${formatSigned(solveRate.deltaRate * 100, 1)} pp (95% bootstrap CI [${formatSigned(solveRate.deltaBootstrapCi95.low * 100, 1)}, ${formatSigned(solveRate.deltaBootstrapCi95.high * 100, 1)}] pp)`,
     `- **Discordant Pairs**: B wins = **${solveRate.armBWins}**, A wins = **${solveRate.armAWins}** (both pass = ${solveRate.concordantPass}, both fail = ${solveRate.concordantFail})`,
@@ -910,8 +972,10 @@ function formatPairedEvalMarkdown(report: PairedEvalReport): string {
         b.metrics.usage.usageStatus === 'complete' && b.metrics.usage.totalTokens !== null
           ? String(b.metrics.usage.totalTokens)
           : `n/a(${b.metrics.usage.usageStatus})`
+      const aOutcome = a.metrics.luckyPass ? `${a.failureCategory} (lucky)` : a.failureCategory
+      const bOutcome = b.metrics.luckyPass ? `${b.failureCategory} (lucky)` : b.failureCategory
       lines.push(
-        `| \`${scenarioId}\` | ${order} | ${a.failureCategory} | ${a.metrics.steps} / ${a.metrics.editCalls}(${a.metrics.editFailures}) / ${a.metrics.durationMs}ms / ${aTok} | ${b.failureCategory} | ${b.metrics.steps} / ${b.metrics.editCalls}(${b.metrics.editFailures}) / ${b.metrics.durationMs}ms / ${bTok} |`
+        `| \`${scenarioId}\` | ${order} | ${aOutcome} | ${a.metrics.steps} / ${a.metrics.editCalls}(${a.metrics.editFailures}) / ${a.metrics.durationMs}ms / ${aTok} | ${bOutcome} | ${b.metrics.steps} / ${b.metrics.editCalls}(${b.metrics.editFailures}) / ${b.metrics.durationMs}ms / ${bTok} |`
       )
     }
   }

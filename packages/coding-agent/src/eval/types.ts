@@ -13,6 +13,12 @@ interface EvalScenario {
   readonly title: string
   readonly category: 'state' | 'parsing' | 'algorithms' | 'concurrency' | 'security' | 'patching'
   readonly prompt: string
+  /** Optional multi-turn user prompt sequence overriding single-turn `prompt`. */
+  readonly turns?: readonly string[]
+  /** 1-based turn indices after which `harness.compact()` runs automatically. */
+  readonly compactAfterTurns?: readonly number[]
+  /** Optional post-run validator checking final assistant output and/or workspace constraints. */
+  readonly outputValidator?: (finalText: string, workspaceDir: string) => boolean | Promise<boolean>
   readonly verifyCommand: string
   /** Files materialized into the agent's isolated workspace (including visible tests). */
   readonly files: Readonly<Record<string, string>>
@@ -73,6 +79,8 @@ type EvalFailureCategory =
   | 'passed'
   | 'hidden_test_fail'
   | 'visible_test_fail'
+  | 'dirty_worktree'
+  | 'output_validation_failed'
   | 'premature_unverified'
   | 'test_tampered'
   | 'edit_thrash'
@@ -96,6 +104,7 @@ interface EvalTrialMetrics {
   readonly bashCalls: number
   readonly verificationRuns: number
   readonly verifiedAfterLastEdit: boolean
+  readonly luckyPass: boolean
   readonly retries: number
   readonly usage: NullableUsageSummary
   readonly step2PlusCacheHitRate: number | null
@@ -171,6 +180,8 @@ interface ArmAggregateSummary {
   readonly tamperCount: number
   readonly cleanHygieneRate: number
   readonly verifiedAfterEditRate: number
+  readonly luckyPassCount: number
+  readonly luckyPassRate: number
   readonly completeUsageTrials: number
   readonly usageCoverageRate: number
   readonly meanDurationMs: number
