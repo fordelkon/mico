@@ -9,7 +9,7 @@ import {
   type ToolExecutionPort,
   type ToolExecutionTrace
 } from '@mico/agent-core'
-import type { ChatProviderMessage, ProviderUsage } from '@mico/ai-providers'
+import type { ChatProviderMessage, ProviderUsage, ThinkingSelection } from '@mico/ai-providers'
 import { TurnObservations } from '../context/observations'
 import { prepareTurnInput } from '../context/provider-input'
 import { createExtensionRunner, ExtensionRunner } from '../extensions/runner'
@@ -213,7 +213,13 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
   let currentRunSignal: AbortSignal | undefined
   let currentPromptText = ''
   let beforeTurnCompleted = false
-  let stepMessagesOverride: { baseLength: number; messages: ChatProviderMessage[] } | undefined
+  let stepMessagesOverride:
+    | {
+        baseLength: number
+        messages: ChatProviderMessage[]
+        thinkingEffort?: ThinkingSelection
+      }
+    | undefined
 
   const prepareExtensionStep = async (
     stepNumber: number,
@@ -228,7 +234,19 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
       messages: transformed,
       toolsAllowed
     })
-    stepMessagesOverride = { baseLength: history.length, messages: outcome.messages }
+    type StepMessagesOverride = {
+      baseLength: number
+      messages: ChatProviderMessage[]
+      thinkingEffort?: ThinkingSelection
+    }
+    const nextOverride: StepMessagesOverride = {
+      baseLength: history.length,
+      messages: outcome.messages
+    }
+    if (outcome.thinkingEffort !== undefined) {
+      nextOverride.thinkingEffort = outcome.thinkingEffort
+    }
+    stepMessagesOverride = nextOverride
   }
 
   const controllerOptions: AgentControllerOptions = {
@@ -269,15 +287,19 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
     },
     prepareStep: (history, toolsAllowed): PreparedStepInput => {
       let effectiveHistory = history
+      let stepThinkingOverride: ThinkingSelection | undefined
       if (stepMessagesOverride) {
         const trailing = history.slice(stepMessagesOverride.baseLength)
         effectiveHistory =
           trailing.length > 0
             ? [...stepMessagesOverride.messages, ...trailing]
             : stepMessagesOverride.messages
+        stepThinkingOverride = stepMessagesOverride.thinkingEffort
         stepMessagesOverride = undefined
       }
 
+      const effectiveCacheRetention = options.cacheRetention ?? 'short'
+      const keepToolsForCache = effectiveCacheRetention !== 'none'
       const systemPrompt = currentSystemPrompt
       const systemMessages: ChatProviderMessage[] =
         systemPrompt.length > 0
@@ -299,8 +321,8 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
             definitions: activeRegistry.definitions,
             historyBudgets: activeRegistry.historyBudgets
           },
-          toolsAllowed,
-          thinkingEffort,
+          toolsAllowed: keepToolsForCache ? true : toolsAllowed,
+          thinkingEffort: stepThinkingOverride ?? thinkingEffort,
           signal: currentRunSignal ?? new AbortController().signal
         })
         prepared = { messages: projected.request.messages }
@@ -309,14 +331,23 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
         }
       } else {
         prepared = { messages: assembleMessages(effectiveHistory) }
-        if (toolsAllowed && activeRegistry.definitions.length > 0) {
+        if ((toolsAllowed || keepToolsForCache) && activeRegistry.definitions.length > 0) {
           prepared.tools = activeRegistry.definitions
         }
       }
 
-      if (!toolsAllowed) prepared.tools = undefined
+      if (!toolsAllowed) {
+        if (keepToolsForCache && prepared.tools?.length) {
+          prepared.toolChoice = 'none'
+        } else {
+          prepared.tools = undefined
+        }
+      }
+      if (stepThinkingOverride !== undefined) {
+        prepared.thinkingEffort = stepThinkingOverride
+      }
       // Enable prompt caching by default unless caller explicitly opts out via 'none'.
-      prepared.cacheRetention = options.cacheRetention ?? 'short'
+      prepared.cacheRetention = effectiveCacheRetention
       prepared.collectPerformanceMetrics = true
       if (sessionId) {
         prepared.sessionId = sessionId

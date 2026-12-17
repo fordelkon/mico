@@ -1,5 +1,11 @@
 import type { AgentStep, ToolErrorKind } from '@mico/agent-core'
-import type { ChatProviderMessage, JsonObject, JsonValue, ProviderUsage } from '@mico/ai-providers'
+import type {
+  ChatProviderMessage,
+  JsonObject,
+  JsonValue,
+  ProviderUsage,
+  ThinkingSelection
+} from '@mico/ai-providers'
 
 import type { PromptSection } from '../prompt/system-prompt'
 import type { RegisteredAgentTool } from '../tools/contract'
@@ -71,10 +77,12 @@ type BeforeModelStepHookEvent = {
 
 type BeforeModelStepHookResult = {
   messages?: ChatProviderMessage[]
+  thinkingEffort?: ThinkingSelection
 }
 
 type BeforeModelStepOutcome = {
   messages: ChatProviderMessage[]
+  thinkingEffort?: ThinkingSelection
 }
 
 type AfterModelStepHookEvent = {

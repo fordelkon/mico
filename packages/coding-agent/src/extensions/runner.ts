@@ -1,4 +1,4 @@
-import type { ChatProviderMessage } from '@mico/ai-providers'
+import type { ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
 
 import type { RegisteredAgentTool } from '../tools/contract'
 import type { AfterToolCallModification, ToolInterceptors } from '../tools/registry'
@@ -215,6 +215,7 @@ class ExtensionRunner {
 
   async runBeforeModelStep(event: BeforeModelStepHookEvent): Promise<BeforeModelStepOutcome> {
     let messages: ChatProviderMessage[] = [...event.messages]
+    let thinkingEffort: ThinkingSelection | undefined
     for (const { extensionName, handler } of this.#state.beforeModelStep) {
       try {
         const hookEvent: BeforeModelStepHookEvent = {
@@ -227,6 +228,7 @@ class ExtensionRunner {
           handler(hookEvent)
         )
         if (result?.messages !== undefined) messages = [...result.messages]
+        if (result?.thinkingEffort !== undefined) thinkingEffort = result.thinkingEffort
       } catch (caught) {
         this.#reportError(
           extensionName,
@@ -235,7 +237,7 @@ class ExtensionRunner {
         )
       }
     }
-    return { messages }
+    return thinkingEffort !== undefined ? { messages, thinkingEffort } : { messages }
   }
 
   async runAfterModelStep(

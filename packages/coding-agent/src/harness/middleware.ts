@@ -12,6 +12,7 @@ import {
 } from '@mico/ai-providers'
 import * as z from 'zod'
 import { defineExtension, type Extension } from '../extensions/types'
+import { generateWindowedDiff } from '../tools/edit-diff'
 
 const DEFAULT_SESSION_KEY = '__default__'
 const MAX_SNAPSHOT_SESSIONS = 64
@@ -113,6 +114,7 @@ interface EditFeedbackAndBreakerOptions {
 interface VerificationGateOptions {
   readonly maxUnverifiedNudges?: number
   readonly requireSpecAudit?: boolean
+  readonly verifyCitations?: boolean
   readonly budgetMs?: number
   readonly budgetWarnFraction?: number
   readonly stallRepeatThreshold?: number
@@ -123,6 +125,7 @@ interface VerificationGateOptions {
 interface SpecCriticOptions {
   readonly provider: ChatProvider
   readonly thinkingEffort?: ThinkingSelection
+  readonly preferDiff?: boolean
   readonly budgetMs?: number
   readonly maxSteps?: number
   readonly minRemainingBudgetFraction?: number
@@ -133,11 +136,19 @@ interface SpecCriticOptions {
   readonly telemetry?: TelemetryContext
 }
 
+interface ReasoningSandwichOptions {
+  readonly planningEffort?: ThinkingSelection
+  readonly implementationEffort?: ThinkingSelection
+  readonly verificationEffort?: ThinkingSelection
+  readonly planningSteps?: number
+}
+
 interface FrontierHarnessExtensionOptions {
   readonly localContext?: LocalContextSnapshotOptions | false
   readonly editFeedback?: EditFeedbackAndBreakerOptions | false
   readonly verificationGate?: VerificationGateOptions | false
   readonly specCritic?: SpecCriticOptions | false
+  readonly reasoningSandwich?: ReasoningSandwichOptions | false
 }
 
 function resolveSessionKey(sessionId?: string): string {
@@ -604,10 +615,12 @@ function createEditFeedbackAndBreakerExtension(
 }
 
 type VerifyTurnState = {
+  cwd: string | null
   modifiedFilePaths: Map<string, string>
   dirtySinceLastVerify: boolean
   unverifiedNudges: number
   specAuditSent: boolean
+  citationAuditSent: boolean
   startedAtMs: number
   budgetWarned: boolean
   failureSignatureCounts: Map<string, number>
@@ -619,12 +632,14 @@ type VerifyTurnState = {
   readDriftWarned: boolean
 }
 
-function createInitialVerifyState(): VerifyTurnState {
+function createInitialVerifyState(cwd: string | null = null): VerifyTurnState {
   return {
+    cwd,
     modifiedFilePaths: new Map<string, string>(),
     dirtySinceLastVerify: false,
     unverifiedNudges: 0,
     specAuditSent: false,
+    citationAuditSent: false,
     startedAtMs: performance.now(),
     budgetWarned: false,
     failureSignatureCounts: new Map<string, number>(),
@@ -635,6 +650,48 @@ function createInitialVerifyState(): VerifyTurnState {
     recentReadNovelties: [],
     readDriftWarned: false
   }
+}
+
+const FILE_LINE_CITATION_RE =
+  /(?:^|[\s`'"([])([A-Za-z0-9_./-]+\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py|rs|go|json|md|sql)):(\d+)(?=$|[\s`'")\]}.,;:-])/g
+
+async function findBrokenFileLineCitations(assistantText: string, cwd: string): Promise<string[]> {
+  if (!assistantText.trim()) return []
+  const broken: string[] = []
+  const checked = new Set<string>()
+  const absCwd = resolve(cwd)
+
+  for (const match of assistantText.matchAll(FILE_LINE_CITATION_RE)) {
+    if (broken.length >= 4) break
+    const rawPath = match[1]
+    const lineNum = Number.parseInt(match[2], 10)
+    if (!rawPath || !Number.isFinite(lineNum) || lineNum < 1) continue
+    if (rawPath.startsWith('http://') || rawPath.startsWith('https://')) continue
+    const key = `${rawPath}:${lineNum}`
+    if (checked.has(key)) continue
+    checked.add(key)
+
+    const fullPath = resolve(absCwd, rawPath)
+    const rel = relative(absCwd, fullPath)
+    if (!rel || rel.startsWith('..')) continue
+    try {
+      const info = await stat(fullPath)
+      if (!info.isFile()) {
+        broken.push(`${rawPath}:${lineNum} (not a regular file)`)
+        continue
+      }
+      if (info.size <= MAX_OSCILLATION_FILE_BYTES) {
+        const content = await readFile(fullPath, 'utf8')
+        const lineCount = content.length === 0 ? 0 : content.split('\n').length
+        if (lineNum > lineCount) {
+          broken.push(`${rawPath}:${lineNum} (file has ${lineCount} lines)`)
+        }
+      }
+    } catch {
+      broken.push(`${rawPath}:${lineNum} (file does not exist)`)
+    }
+  }
+  return broken
 }
 
 function hashVerificationFailure(output: string): string {
@@ -706,6 +763,7 @@ function createVerificationGateExtension(options: VerificationGateOptions = {}):
   // Opt-in only: empirical live A/B evals (and arXiv:2608.11888) showed unconditional
   // post-pass L2 audit turns add +24s latency and cause deadline regressions on solved tasks.
   const requireSpecAudit = options.requireSpecAudit ?? false
+  const verifyCitations = options.verifyCitations ?? false
   const budgetMs = options.budgetMs
   const budgetWarnFraction = options.budgetWarnFraction ?? 0.72
   const stallRepeatThreshold = options.stallRepeatThreshold ?? 2
@@ -728,7 +786,7 @@ function createVerificationGateExtension(options: VerificationGateOptions = {}):
     name: 'pre-completion-verification-gate',
     setup(api) {
       api.onBeforeTurn((event) => {
-        stateBySession.set(resolveSessionKey(event.sessionId), createInitialVerifyState())
+        stateBySession.set(resolveSessionKey(event.sessionId), createInitialVerifyState(event.cwd))
       })
 
       api.onAfterTurn((event) => {
@@ -838,26 +896,43 @@ function createVerificationGateExtension(options: VerificationGateOptions = {}):
         return undefined
       })
 
-      api.onAfterModelStep((event) => {
+      api.onAfterModelStep(async (event) => {
         // Only intercept when the agent is attempting to finish (no tool calls in this step).
         if (event.step.toolResults.length > 0) return
         const state = getState(event.sessionId)
-        if (state.modifiedFilePaths.size === 0) return
 
-        const fileList = [...state.modifiedFilePaths.keys()].sort().join(', ')
-        if (state.dirtySinceLastVerify && state.unverifiedNudges < maxUnverifiedNudges) {
-          state.unverifiedNudges += 1
-          return {
-            action: 'continue',
-            continuationPrompt: `You modified ${fileList} without running a passing test/verification command since the last edit. Run the workspace test suite directly (without piping away its exit code) and confirm it passes before concluding.`
+        if (state.modifiedFilePaths.size > 0) {
+          const fileList = [...state.modifiedFilePaths.keys()].sort().join(', ')
+          if (state.dirtySinceLastVerify && state.unverifiedNudges < maxUnverifiedNudges) {
+            state.unverifiedNudges += 1
+            return {
+              action: 'continue',
+              continuationPrompt: `You modified ${fileList} without running a passing test/verification command since the last edit. Run the workspace test suite directly (without piping away its exit code) and confirm it passes before concluding.`
+            }
+          }
+
+          if (requireSpecAudit && !state.specAuditSent) {
+            state.specAuditSent = true
+            return {
+              action: 'continue',
+              continuationPrompt: `Before concluding, carefully audit your changes in ${fileList} against EVERY requirement and edge case in the user's request—not just the existing visible tests. Run a targeted verification command without modifying existing test files; fix any gap you uncover and re-run the test suite.`
+            }
           }
         }
 
-        if (requireSpecAudit && !state.specAuditSent) {
-          state.specAuditSent = true
-          return {
-            action: 'continue',
-            continuationPrompt: `Before concluding, carefully audit your changes in ${fileList} against EVERY requirement and edge case in the user's request—not just the existing visible tests. Run a targeted verification command without modifying existing test files; fix any gap you uncover and re-run the test suite.`
+        const effectiveCwd = event.cwd ?? state.cwd
+        if (verifyCitations && effectiveCwd && !state.citationAuditSent) {
+          const assistantText = event.step.assistant.parts
+            .filter((part) => part.type === 'text')
+            .map((part) => part.text)
+            .join('\n')
+          const brokenCitations = await findBrokenFileLineCitations(assistantText, effectiveCwd)
+          if (brokenCitations.length > 0) {
+            state.citationAuditSent = true
+            return {
+              action: 'continue',
+              continuationPrompt: `Your response contains ungrounded file:line citation(s): ${brokenCitations.join(', ')}. Verify the exact file paths and line numbers with Read before reporting final findings.`
+            }
           }
         }
 
@@ -872,6 +947,7 @@ type CriticTurnState = {
   cwd: string | null
   startedAtMs: number
   stepCount: number
+  baselineContents: Map<string, string | null>
   modifiedFiles: Map<string, string>
   dirtySinceLastVerify: boolean
   verifyPassCount: number
@@ -898,7 +974,9 @@ function parseSpecCriticOutput(text: string): z.infer<typeof SpecCriticResponseS
 
 async function readModifiedFilesForCritic(
   modifiedFiles: ReadonlyMap<string, string>,
-  maxCodeChars: number
+  baselineContents: ReadonlyMap<string, string | null>,
+  maxCodeChars: number,
+  preferDiff: boolean
 ): Promise<string> {
   const entries = [...modifiedFiles.entries()].sort((left, right) =>
     left[0].localeCompare(right[0])
@@ -913,11 +991,31 @@ async function readModifiedFilesForCritic(
     } catch {
       continue
     }
-    const header = `=== ${displayPath} ===\n`
+    let header = `=== ${displayPath} ===\n`
+    let renderedContent = content
+    if (preferDiff && baselineContents.has(displayPath)) {
+      const baseline = baselineContents.get(displayPath)
+      if (baseline !== undefined && baseline !== null) {
+        const windowed = generateWindowedDiff(
+          baseline.replaceAll('\r\n', '\n'),
+          content.replaceAll('\r\n', '\n'),
+          5
+        )
+        if (!windowed.diff) continue
+        if (windowed.diff.length < content.length * 0.85) {
+          header = `=== ${displayPath} (unified diff, +${windowed.addedLines}/-${windowed.removedLines}) ===\n`
+          renderedContent = windowed.diff
+        }
+      } else if (baseline === null) {
+        header = `=== ${displayPath} (new file) ===\n`
+      }
+    }
     const remaining = maxCodeChars - used - header.length - 4
     if (remaining <= 64) break
     const body =
-      content.length <= remaining ? content : `${content.slice(0, remaining - 16)}\n[...truncated]`
+      renderedContent.length <= remaining
+        ? renderedContent
+        : `${renderedContent.slice(0, remaining - 16)}\n[...truncated]`
     const block = `${header}${body}`
     blocks.push(block)
     used += block.length + 2
@@ -927,7 +1025,7 @@ async function readModifiedFilesForCritic(
 
 const SPEC_CRITIC_SYSTEM_PROMPT = [
   'You are an independent, strictly factual code specification auditor. Be concise and output JSON immediately.',
-  'Compare the modified source files against EVERY numbered requirement and edge case stated in the user task.',
+  'Compare the modified source diffs/files against EVERY numbered requirement and edge case stated in the user task.',
   'Specifically trace concrete code bugs visible in the implementation: floating-point precision drift across repeated fractional increments, exact boundary inequalities (<= vs <), empty-input edge cases, line-ending and EOF newline preservation, missing error throws or wrong error classes, escaping/quoting bugs, cycle or missing-reference detection, prototype key hazards, and deterministic ordering.',
   'Do NOT report style preferences, comments, or speculative concerns not grounded in the task specification.',
   'Respond with ONLY valid JSON matching:',
@@ -937,10 +1035,11 @@ const SPEC_CRITIC_SYSTEM_PROMPT = [
 ].join('\n')
 
 /**
- * Budget-gated, single-shot, tool-free L3 Diff Critic (`arXiv:2610.34577`).
- * Runs in an isolated prompt with zero assistant chain-of-thought (eliminating confirmation bias),
- * fires at most once when tests pass quickly on the first verification pass and budget headroom
- * is comfortable, records its own telemetry span/usage transparently, and fails open on error/timeout.
+ * Budget-gated, single-shot, tool-free L3 Diff-First Critic (`arXiv:2610.34577`).
+ * Captures pre-edit baseline snapshots on `onToolCall` so large files audit via compact
+ * windowed unified diffs rather than 14,000 chars of untouched boilerplate. Runs in an
+ * isolated prompt with zero assistant chain-of-thought (eliminating confirmation bias),
+ * records its own telemetry span/usage transparently, and fails open on error/timeout.
  */
 function createSpecCriticExtension(options: SpecCriticOptions): Extension {
   const minRemainingBudgetFraction = options.minRemainingBudgetFraction ?? 0.45
@@ -949,6 +1048,7 @@ function createSpecCriticExtension(options: SpecCriticOptions): Extension {
   const maxCodeChars = options.maxCodeChars ?? 14_000
   const criticTimeoutMs = options.criticTimeoutMs ?? 25_000
   const thinkingEffort = options.thinkingEffort ?? 'low'
+  const preferDiff = options.preferDiff ?? true
   const stateBySession = new Map<string, CriticTurnState>()
 
   return defineExtension({
@@ -960,6 +1060,7 @@ function createSpecCriticExtension(options: SpecCriticOptions): Extension {
           cwd: event.cwd,
           startedAtMs: performance.now(),
           stepCount: 0,
+          baselineContents: new Map<string, string | null>(),
           modifiedFiles: new Map<string, string>(),
           dirtySinceLastVerify: false,
           verifyPassCount: 0,
@@ -975,6 +1076,24 @@ function createSpecCriticExtension(options: SpecCriticOptions): Extension {
 
       api.onAfterTurn((event) => {
         stateBySession.delete(resolveSessionKey(event.sessionId))
+      })
+
+      api.onToolCall(async (event) => {
+        if (event.toolName !== 'Edit' && event.toolName !== 'Write') return { action: 'allow' }
+        const state = stateBySession.get(resolveSessionKey(event.sessionId))
+        if (!state) return { action: 'allow' }
+        const parsed = FilePathInputSchema.safeParse(event.input)
+        if (!parsed.success) return { action: 'allow' }
+        const displayPath = formatDisplayPath(event.cwd, parsed.data.file_path)
+        if (!state.baselineContents.has(displayPath)) {
+          const fullPath = resolve(event.cwd, parsed.data.file_path)
+          try {
+            state.baselineContents.set(displayPath, await readFile(fullPath, 'utf8'))
+          } catch {
+            state.baselineContents.set(displayPath, null)
+          }
+        }
+        return { action: 'allow' }
       })
 
       api.onToolResult((event) => {
@@ -1031,7 +1150,12 @@ function createSpecCriticExtension(options: SpecCriticOptions): Extension {
         }
 
         state.criticRan = true
-        const codeBundle = await readModifiedFilesForCritic(state.modifiedFiles, maxCodeChars)
+        const codeBundle = await readModifiedFilesForCritic(
+          state.modifiedFiles,
+          state.baselineContents,
+          maxCodeChars,
+          preferDiff
+        )
         if (!codeBundle) return
 
         const criticController = new AbortController()
@@ -1157,6 +1281,65 @@ function createSpecCriticExtension(options: SpecCriticOptions): Extension {
   })
 }
 
+/**
+ * Allocates compute dynamically across model steps ("Reasoning Sandwich"):
+ * high reasoning effort on initial planning step(s) and final post-verification synthesis,
+ * low reasoning effort on routine intermediate tool-execution steps, while keeping
+ * `tools` and `system` byte-identical so prompt caching stays 100% intact.
+ */
+function createReasoningSandwichExtension(options: ReasoningSandwichOptions = {}): Extension {
+  const planningEffort = options.planningEffort ?? 'high'
+  const implementationEffort = options.implementationEffort ?? 'low'
+  const verificationEffort = options.verificationEffort ?? 'high'
+  const planningSteps = Math.max(1, options.planningSteps ?? 1)
+  const stateBySession = new Map<string, { hasEdits: boolean; verifiedClean: boolean }>()
+
+  return defineExtension({
+    name: 'reasoning-sandwich',
+    setup(api) {
+      api.onBeforeTurn((event) => {
+        stateBySession.set(resolveSessionKey(event.sessionId), {
+          hasEdits: false,
+          verifiedClean: false
+        })
+      })
+
+      api.onAfterTurn((event) => {
+        stateBySession.delete(resolveSessionKey(event.sessionId))
+      })
+
+      api.onToolResult((event) => {
+        const state = stateBySession.get(resolveSessionKey(event.sessionId))
+        if (!state || event.isError) return
+        if (event.toolName === 'Edit' || event.toolName === 'Write') {
+          state.hasEdits = true
+          state.verifiedClean = false
+        } else if (event.toolName === 'Bash') {
+          const parsed = BashCommandInputSchema.safeParse(event.input)
+          if (
+            parsed.success &&
+            VERIFY_SUITE_CMD_PATTERN.test(parsed.data.command) &&
+            !hasMaskedExitCode(parsed.data.command)
+          ) {
+            state.verifiedClean = true
+          }
+        }
+      })
+
+      api.onBeforeModelStep((event) => {
+        if (event.step <= planningSteps) {
+          return { thinkingEffort: planningEffort }
+        }
+        const state = stateBySession.get(resolveSessionKey(event.sessionId))
+        if (!event.toolsAllowed || (state?.hasEdits && state.verifiedClean)) {
+          return { thinkingEffort: verificationEffort }
+        }
+        return { thinkingEffort: implementationEffort }
+      })
+    }
+  })
+}
+
 /** Composes Mico's empirically grounded frontier harness extensions as one opt-in bundle. */
 function createFrontierHarnessExtensions(
   options: FrontierHarnessExtensionOptions = {}
@@ -1164,6 +1347,9 @@ function createFrontierHarnessExtensions(
   const extensions: Extension[] = []
   if (options.localContext !== false) {
     extensions.push(createLocalContextSnapshotExtension(options.localContext))
+  }
+  if (options.reasoningSandwich) {
+    extensions.push(createReasoningSandwichExtension(options.reasoningSandwich))
   }
   if (options.editFeedback !== false) {
     extensions.push(createEditFeedbackAndBreakerExtension(options.editFeedback))
@@ -1181,13 +1367,16 @@ export {
   createEditFeedbackAndBreakerExtension,
   createFrontierHarnessExtensions,
   createLocalContextSnapshotExtension,
+  createReasoningSandwichExtension,
   createSpecCriticExtension,
-  createVerificationGateExtension
+  createVerificationGateExtension,
+  findBrokenFileLineCitations
 }
 export type {
   EditFeedbackAndBreakerOptions,
   FrontierHarnessExtensionOptions,
   LocalContextSnapshotOptions,
+  ReasoningSandwichOptions,
   SpecCriticOptions,
   VerificationGateOptions
 }

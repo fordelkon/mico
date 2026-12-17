@@ -1,5 +1,8 @@
+import { randomUUID } from 'node:crypto'
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { dirname, join, relative } from 'node:path'
 import { TextGeneration } from '@mico/agent-core'
-import type { ChatProviderMessage } from '@mico/ai-providers'
+import type { ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
 import {
   DEFAULT_MAX_SUMMARY_CHARS,
   generateCompactionSummary
@@ -9,6 +12,7 @@ import {
   DEFAULT_COMPACTION_RESERVE_TOKENS,
   findSafeCutPoint,
   parseFileOperationsSection,
+  parsePinnedConstraintsSection,
   shouldTriggerCompaction,
   type SerializedFileOperations,
   type ShouldTriggerCompactionInput
@@ -26,11 +30,65 @@ import type {
   HarnessAutoCompactionOptions,
   HarnessCompactOptions,
   HarnessCompactionResult,
+  WorkspaceCheckpoint,
   WorkspaceHarness,
   WorkspaceHarnessOptions
 } from './types'
 
 const DEFAULT_AUTO_KEEP_RECENT_TOKENS = 8_000
+const MAX_WORKSPACE_CHECKPOINTS = 16
+const MAX_CHECKPOINT_FILE_BYTES = 1024 * 1024
+const CHECKPOINT_IGNORED_DIRS = new Set([
+  '.git',
+  'node_modules',
+  'dist',
+  'out',
+  'coverage',
+  '.next',
+  '.turbo',
+  '.cache',
+  '__pycache__',
+  '.venv',
+  'venv',
+  'target',
+  'build'
+])
+
+interface StoredWorkspaceCheckpoint {
+  readonly meta: WorkspaceCheckpoint
+  readonly files: Map<string, Buffer>
+}
+
+async function snapshotWorkspaceFiles(
+  rootDir: string,
+  currentDir = rootDir,
+  out = new Map<string, Buffer>()
+): Promise<Map<string, Buffer>> {
+  let entries
+  try {
+    entries = await readdir(currentDir, { withFileTypes: true })
+  } catch {
+    return out
+  }
+  for (const entry of entries) {
+    if (CHECKPOINT_IGNORED_DIRS.has(entry.name)) continue
+    const fullPath = join(currentDir, entry.name)
+    if (entry.isDirectory()) {
+      await snapshotWorkspaceFiles(rootDir, fullPath, out)
+    } else if (entry.isFile()) {
+      try {
+        const info = await stat(fullPath)
+        if (info.size <= MAX_CHECKPOINT_FILE_BYTES) {
+          const rel = relative(rootDir, fullPath).replaceAll('\\', '/')
+          out.set(rel, await readFile(fullPath))
+        }
+      } catch {
+        // Ignore unreadable transient files.
+      }
+    }
+  }
+  return out
+}
 
 function getPriorCompactionFileOps(tree: SessionTree): SerializedFileOperations | undefined {
   const path = tree.getBranch()
@@ -50,6 +108,34 @@ function getPriorCompactionFileOps(tree: SessionTree): SerializedFileOperations 
     return undefined
   }
   return undefined
+}
+
+function getPriorCompactionPinnedConstraints(tree: SessionTree): string[] | undefined {
+  const path = tree.getBranch()
+  for (let index = path.length - 1; index >= 0; index -= 1) {
+    const entry = path[index]
+    if (entry.type !== 'compaction') continue
+    if (entry.pinnedConstraints && entry.pinnedConstraints.length > 0) {
+      return [...entry.pinnedConstraints]
+    }
+    const parsed = parsePinnedConstraintsSection(entry.summary)
+    return parsed.length > 0 ? parsed : undefined
+  }
+  return undefined
+}
+
+function resolveCompactionThinkingEffort(
+  sessionEffort: ThinkingSelection | undefined
+): ThinkingSelection {
+  if (
+    !sessionEffort ||
+    sessionEffort === 'none' ||
+    sessionEffort === 'default' ||
+    sessionEffort === 'auto'
+  ) {
+    return 'none'
+  }
+  return sessionEffort === 'minimal' ? 'minimal' : 'low'
 }
 
 function resolveCompactionThreshold(config: HarnessAutoCompactionOptions): number | undefined {
@@ -193,6 +279,7 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
     const bindings = currentTree.buildReplayBindings()
     const messages = bindings.map((binding) => binding.message)
     const priorFileOps = getPriorCompactionFileOps(currentTree)
+    const priorPinnedConstraints = getPriorCompactionPinnedConstraints(currentTree)
     const tokensBefore = estimatePreparedContextTokens(messages).estimatedInputTokens
 
     if (messages.length === 0) {
@@ -249,15 +336,21 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
           }
         : undefined
 
-    const { summary: finalSummary, fileOps } = await generateCompactionSummary({
+    const {
+      summary: finalSummary,
+      fileOps,
+      pinnedConstraints
+    } = await generateCompactionSummary({
       textGeneration,
       provider: options.provider,
       messages: messagesToSummarize,
       signal,
       maxSummaryChars,
       priorFileOps,
+      priorPinnedConstraints,
       customInstructions: combinedCustomInstructions || undefined,
       isSplitTurn: cut.isSplitTurn,
+      thinkingEffort: resolveCompactionThinkingEffort(options.thinkingEffort),
       hotCacheContext
     })
     signal.throwIfAborted()
@@ -270,6 +363,7 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
     }
     if (fileOps.readFiles.length > 0) compactionEntry.readFiles = fileOps.readFiles
     if (fileOps.modifiedFiles.length > 0) compactionEntry.modifiedFiles = fileOps.modifiedFiles
+    if (pinnedConstraints.length > 0) compactionEntry.pinnedConstraints = pinnedConstraints
 
     if (jsonlStore) {
       await jsonlStore.appendCompaction(compactionEntry)
@@ -292,7 +386,8 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
       summary: finalSummary,
       tokensBefore,
       readFiles: fileOps.readFiles,
-      modifiedFiles: fileOps.modifiedFiles
+      modifiedFiles: fileOps.modifiedFiles,
+      pinnedConstraints
     }
   }
 
@@ -423,6 +518,7 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
     assertNotDisposed
   })
   runtimeRef = runtime
+  const checkpoints = new Map<string, StoredWorkspaceCheckpoint>()
 
   const workspaceHarness: WorkspaceHarness = {
     ...runtime.harness,
@@ -458,9 +554,68 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
       }
     },
 
+    async checkpointWorkspace(label?: string): Promise<WorkspaceCheckpoint> {
+      assertNotDisposed()
+      if (runtime.isRunning()) {
+        throw new Error('Cannot checkpoint workspace while the harness is running.')
+      }
+      await flushStore()
+      const currentTree = runtime.harness.getTree()
+      const files = cwd ? await snapshotWorkspaceFiles(cwd) : new Map<string, Buffer>()
+      const baseMeta = {
+        id: `ckpt-${randomUUID().slice(0, 12)}`,
+        leafId: currentTree.leafId,
+        createdAt: Date.now(),
+        fileCount: files.size
+      }
+      const meta: WorkspaceCheckpoint = label !== undefined ? { ...baseMeta, label } : baseMeta
+      if (checkpoints.size >= MAX_WORKSPACE_CHECKPOINTS) {
+        const oldest = checkpoints.keys().next().value
+        if (oldest !== undefined) checkpoints.delete(oldest)
+      }
+      checkpoints.set(meta.id, { meta, files })
+      return meta
+    },
+
+    async rewindWorkspace(checkpointId: string): Promise<void> {
+      assertNotDisposed()
+      if (runtime.isRunning()) {
+        throw new Error('Cannot rewind workspace while the harness is running.')
+      }
+      const stored = checkpoints.get(checkpointId)
+      if (!stored) {
+        throw new Error(`Workspace checkpoint does not exist: ${checkpointId}`)
+      }
+      await flushStore()
+      lastReportedInputTokens = undefined
+      lastAutoCompactedLeafId = undefined
+      if (jsonlStore) {
+        jsonlStore.branch(stored.meta.leafId)
+      } else {
+        runtime.harness.getTree().branch(stored.meta.leafId)
+      }
+      if (cwd) {
+        const currentFiles = await snapshotWorkspaceFiles(cwd)
+        for (const relPath of currentFiles.keys()) {
+          if (!stored.files.has(relPath)) {
+            await rm(join(cwd, relPath), { force: true })
+          }
+        }
+        for (const [relPath, buf] of stored.files.entries()) {
+          const cur = currentFiles.get(relPath)
+          if (!cur || !cur.equals(buf)) {
+            const dest = join(cwd, relPath)
+            await mkdir(dirname(dest), { recursive: true })
+            await writeFile(dest, buf)
+          }
+        }
+      }
+    },
+
     async dispose(): Promise<void> {
       if (disposed) return
       disposed = true
+      checkpoints.clear()
       runtime.harness.abort()
       textGeneration.dispose()
       await runtime.harness.waitForIdle()

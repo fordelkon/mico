@@ -1,4 +1,4 @@
-import type { CacheRetention, ChatProviderMessage } from '@mico/ai-providers'
+import type { CacheRetention, ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
 import {
   TurnSteerRequestSchema,
   type SteeringReceipt,
@@ -489,7 +489,12 @@ class TurnExecutor {
       }
 
       let stepMessagesOverride:
-        | { baseLength: number; boundary: number; messages: ChatProviderMessage[] }
+        | {
+            baseLength: number
+            boundary: number
+            messages: ChatProviderMessage[]
+            thinkingEffort?: ThinkingSelection
+          }
         | undefined
       const prepareExtensionStep = async (
         stepNumber: number,
@@ -504,11 +509,21 @@ class TurnExecutor {
           messages: transformed,
           toolsAllowed
         })
-        stepMessagesOverride = {
+        type TurnStepMessagesOverride = {
+          baseLength: number
+          boundary: number
+          messages: ChatProviderMessage[]
+          thinkingEffort?: ThinkingSelection
+        }
+        const nextOverride: TurnStepMessagesOverride = {
           baseLength: history.length,
           boundary: resolveTransformedBoundary(history, context.boundary, outcome.messages),
           messages: outcome.messages
         }
+        if (outcome.thinkingEffort !== undefined) {
+          nextOverride.thinkingEffort = outcome.thinkingEffort
+        }
+        stepMessagesOverride = nextOverride
       }
       await prepareExtensionStep(1, context.history, true)
       turn.controller.signal.throwIfAborted()
@@ -540,6 +555,7 @@ class TurnExecutor {
         prepareStep: (history, toolsAllowed) => {
           let stepHistory = history
           let stepBoundary: number | undefined
+          let stepThinkingOverride: ThinkingSelection | undefined
           if (stepMessagesOverride) {
             const extraTail = history.slice(stepMessagesOverride.baseLength)
             stepHistory =
@@ -547,11 +563,12 @@ class TurnExecutor {
                 ? [...stepMessagesOverride.messages, ...extraTail]
                 : stepMessagesOverride.messages
             stepBoundary = stepMessagesOverride.boundary
+            stepThinkingOverride = stepMessagesOverride.thinkingEffort
             stepMessagesOverride = undefined
           }
           const prepared = context.prepareStep(
             stepHistory,
-            effectiveThinkingEffort,
+            stepThinkingOverride ?? effectiveThinkingEffort,
             toolsAllowed,
             stepBoundary
           )

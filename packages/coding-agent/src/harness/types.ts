@@ -50,6 +50,7 @@ interface HarnessCompactionResult {
   tokensBefore: number
   readFiles: string[]
   modifiedFiles: string[]
+  pinnedConstraints?: string[]
 }
 
 interface HarnessCompactOptions {
@@ -123,10 +124,20 @@ interface WorkspaceHarnessOptions extends MinimalHarnessOptions {
   maxSummaryChars?: number
 }
 
+interface WorkspaceCheckpoint {
+  readonly id: string
+  readonly label?: string
+  readonly leafId: string | null
+  readonly createdAt: number
+  readonly fileCount: number
+}
+
 interface WorkspaceHarness extends MinimalHarness {
   compact(options?: HarnessCompactOptions): Promise<HarnessCompactionResult>
   branch(entryId: string | null): void
   label(entryId: string, label: string): Promise<void>
+  checkpointWorkspace(label?: string): Promise<WorkspaceCheckpoint>
+  rewindWorkspace(checkpointId: string): Promise<void>
   dispose(): Promise<void>
 }
 
@@ -167,6 +178,7 @@ export type {
   MinimalHarnessOptions,
   TestHarness,
   TestHarnessOptions,
+  WorkspaceCheckpoint,
   WorkspaceHarness,
   WorkspaceHarnessOptions
 }
