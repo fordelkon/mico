@@ -6,6 +6,7 @@ import {
   fauxThinking,
   fauxToolCall,
   ProviderError,
+  transformMessages,
   type ChatProvider,
   type ChatProviderMessage,
   type ChatProviderStreamInput,
@@ -18,15 +19,19 @@ import {
   emptyAggregatedUsage,
   runModelLoop,
   StepLimitError,
+  type AfterStepContext,
   type AgentEvent,
   type AgentStep,
   type ExecutionJournal,
   type ModelLoopInput,
   type ModelLoopPrepareStepContext,
+  type NextStepContext,
+  type ToolCall,
   type ToolExecution,
   type ToolExecutionPort,
   type ToolExecutionTrace
 } from './index'
+import { RepeatedToolFailures } from './repeated-tool-failures'
 
 interface Deferred<T> {
   promise: Promise<T>
@@ -927,8 +932,14 @@ describe('runModelLoop', () => {
 
     expect(steps).toHaveLength(2)
     expect(seenPrepareContexts).toEqual([
-      { toolsAllowedArg: true, context: { step: 1, toolsAllowed: true } },
-      { toolsAllowedArg: true, context: { step: 2, toolsAllowed: true } }
+      {
+        toolsAllowedArg: true,
+        context: { step: 1, toolsAllowed: true, elapsedMs: expect.any(Number) }
+      },
+      {
+        toolsAllowedArg: true,
+        context: { step: 2, toolsAllowed: true, elapsedMs: expect.any(Number) }
+      }
     ])
     expect(provider.getState().requests[0]?.messages[0]).toEqual({
       role: 'system',
@@ -1062,6 +1073,555 @@ describe('runModelLoop', () => {
       { name: 'Edit', description: 'Edit', inputSchema: { type: 'object' } }
     ])
     expect(finalReq?.toolChoice).toBe('none')
+  })
+
+  it('user hits five consecutive failures when cacheRetention is omitted, then default caching preserves tools with toolChoice none', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Edit', { path: 'a.ts' }, 'f1')]),
+        fauxResponse([fauxToolCall('Edit', { path: 'a.ts' }, 'f2')]),
+        fauxResponse([fauxToolCall('Edit', { path: 'a.ts' }, 'f3')]),
+        fauxResponse([fauxToolCall('Edit', { path: 'a.ts' }, 'f4')]),
+        fauxResponse([fauxToolCall('Edit', { path: 'a.ts' }, 'f5')]),
+        fauxResponse('Summarizing blocker with default cache.')
+      ]
+    })
+
+    await runModelLoop({
+      provider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Edit file.' }] }],
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      registry: {
+        executeBatch: async (calls) =>
+          calls.map((call) => ({
+            result: {
+              type: 'tool-result' as const,
+              toolCallId: call.toolCallId,
+              toolName: call.toolName,
+              output: 'failed',
+              isError: true
+            },
+            trace: {
+              toolCallId: call.toolCallId,
+              toolName: call.toolName,
+              input: call.input,
+              output: 'failed',
+              isError: true,
+              startedAt: 1,
+              finishedAt: 2,
+              durationMs: 1
+            }
+          }))
+      },
+      prepareStep: (history) => ({
+        messages: [...history],
+        tools: [{ name: 'Edit', description: 'Edit', inputSchema: { type: 'object' } }]
+      })
+    })
+
+    const finalReq = provider.getState().requests[5]
+    expect(finalReq?.tools).toEqual([
+      { name: 'Edit', description: 'Edit', inputSchema: { type: 'object' } }
+    ])
+    expect(finalReq?.toolChoice).toBe('none')
+  })
+
+  it('user runs a provider with provenance metadata when switching models, then assistant messages enable stale signature stripping', async () => {
+    const baseProvider = createFauxChatProvider({
+      responses: [
+        fauxResponse([
+          fauxThinking('Internal plan', { signature: 'sig-sonnet-4' }),
+          fauxText('Initial answer.')
+        ])
+      ]
+    })
+    const provider: ChatProvider = {
+      provider: 'anthropic-compatible',
+      modelId: 'claude-sonnet-4',
+      getModelCapabilities: () => baseProvider.getModelCapabilities(),
+      stream: (input) => baseProvider.stream(input)
+    }
+    const steps: AgentStep[] = []
+
+    await runModelLoop({
+      provider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Explain design.' }] }],
+      thinkingEffort: 'high',
+      signal: new AbortController().signal,
+      onStep: (step) => steps.push(step)
+    })
+
+    const assistant = steps[0]?.assistant
+    expect(assistant?.provider).toBe('anthropic-compatible')
+    expect(assistant?.modelId).toBe('claude-sonnet-4')
+
+    const transformed = transformMessages(assistant ? [assistant] : [], {
+      targetProvider: 'anthropic-compatible',
+      targetModelId: 'claude-opus-4'
+    })
+    expect(transformed[0]?.role).toBe('assistant')
+    expect(transformed[0]?.parts).toEqual([{ type: 'text', text: 'Initial answer.' }])
+  })
+
+  it('user interleaves failing Edit with succeeding Read five times when key order varies, then warns at three and disables tools at five', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Edit', { file_path: 'a.ts', old: 'x' }, 'e1')]),
+        fauxResponse([fauxToolCall('Read', { file_path: 'a.ts' }, 'r1')]),
+        fauxResponse([fauxToolCall('Edit', { old: 'x', file_path: 'a.ts' }, 'e2')]),
+        fauxResponse([fauxToolCall('Read', { file_path: 'a.ts' }, 'r2')]),
+        fauxResponse([fauxToolCall('Edit', { file_path: 'a.ts', old: 'x' }, 'e3')]),
+        fauxResponse([fauxToolCall('Read', { file_path: 'a.ts' }, 'r3')]),
+        fauxResponse([fauxToolCall('Edit', { old: 'x', file_path: 'a.ts' }, 'e4')]),
+        fauxResponse([fauxToolCall('Read', { file_path: 'a.ts' }, 'r4')]),
+        fauxResponse([fauxToolCall('Edit', { file_path: 'a.ts', old: 'x' }, 'e5')]),
+        fauxResponse('Final summary without tools.')
+      ]
+    })
+    const steps: AgentStep[] = []
+    const observedToolsAllowed: boolean[] = []
+
+    await runModelLoop({
+      provider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Fix a.ts' }] }],
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      registry: {
+        executeBatch: async (calls) =>
+          calls.map((call) => {
+            if (call.toolName === 'Edit') {
+              return {
+                result: {
+                  type: 'tool-result' as const,
+                  toolCallId: call.toolCallId,
+                  toolName: call.toolName,
+                  output: 'old_string not found',
+                  isError: true
+                },
+                trace: {
+                  ...call,
+                  output: 'old_string not found',
+                  isError: true,
+                  startedAt: 1,
+                  finishedAt: 2,
+                  durationMs: 1
+                }
+              }
+            }
+            return makeExecution(call.toolCallId, call.toolName, 'file body')
+          })
+      },
+      prepareStep: (history, toolsAllowed) => {
+        observedToolsAllowed.push(toolsAllowed)
+        return {
+          messages: [...history],
+          tools: [
+            { name: 'Read', description: 'Read', inputSchema: { type: 'object' } },
+            { name: 'Edit', description: 'Edit', inputSchema: { type: 'object' } }
+          ]
+        }
+      },
+      onStep: (step) => steps.push(step)
+    })
+
+    expect(steps[4]?.continuationPrompt).toContain(
+      'The tool "Edit" has failed with identical arguments 3 times recently.'
+    )
+    expect(steps[6]?.continuationPrompt).toBeUndefined()
+    expect(steps[8]?.continuationPrompt).toContain(
+      'The tool "Edit" has failed with identical arguments 5 times recently. Tools are disabled'
+    )
+    expect(observedToolsAllowed.slice(0, 9)).toEqual(Array(9).fill(true))
+    expect(observedToolsAllowed[9]).toBe(false)
+    expect(provider.getState().requests[9]?.toolChoice).toBe('none')
+  })
+
+  it('user runs concurrent partial-success batches when Bash keeps failing beside Grep, then warns at three and disables tools at five', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([
+          fauxToolCall('Grep', { pattern: 'foo' }, 'g1'),
+          fauxToolCall('Bash', { command: 'pnpm test' }, 'b1')
+        ]),
+        fauxResponse([
+          fauxToolCall('Grep', { pattern: 'foo' }, 'g2'),
+          fauxToolCall('Bash', { command: 'pnpm test' }, 'b2')
+        ]),
+        fauxResponse([
+          fauxToolCall('Grep', { pattern: 'foo' }, 'g3'),
+          fauxToolCall('Bash', { command: 'pnpm test' }, 'b3')
+        ]),
+        fauxResponse([
+          fauxToolCall('Grep', { pattern: 'foo' }, 'g4'),
+          fauxToolCall('Bash', { command: 'pnpm test' }, 'b4')
+        ]),
+        fauxResponse([
+          fauxToolCall('Grep', { pattern: 'foo' }, 'g5'),
+          fauxToolCall('Bash', { command: 'pnpm test' }, 'b5')
+        ]),
+        fauxResponse('Blocked on Bash.')
+      ]
+    })
+    const steps: AgentStep[] = []
+    const observedToolsAllowed: boolean[] = []
+
+    await runModelLoop({
+      provider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Run checks.' }] }],
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      registry: {
+        executeBatch: async (calls) =>
+          calls.map((call) =>
+            call.toolName === 'Bash'
+              ? {
+                  result: {
+                    type: 'tool-result' as const,
+                    toolCallId: call.toolCallId,
+                    toolName: call.toolName,
+                    output: 'exit code 1',
+                    isError: true
+                  },
+                  trace: {
+                    ...call,
+                    output: 'exit code 1',
+                    isError: true,
+                    startedAt: 1,
+                    finishedAt: 2,
+                    durationMs: 1
+                  }
+                }
+              : makeExecution(call.toolCallId, call.toolName, 'match')
+          )
+      },
+      prepareStep: (history, toolsAllowed) => {
+        observedToolsAllowed.push(toolsAllowed)
+        return {
+          messages: [...history],
+          tools: [
+            { name: 'Grep', description: 'Grep', inputSchema: { type: 'object' } },
+            { name: 'Bash', description: 'Bash', inputSchema: { type: 'object' } }
+          ]
+        }
+      },
+      onStep: (step) => steps.push(step)
+    })
+
+    expect(steps[2]?.continuationPrompt).toContain(
+      'The tool "Bash" has failed with identical arguments 3 times recently.'
+    )
+    expect(steps[4]?.continuationPrompt).toContain(
+      'The tool "Bash" has failed with identical arguments 5 times recently. Tools are disabled'
+    )
+    expect(observedToolsAllowed[5]).toBe(false)
+    expect(provider.getState().requests[5]?.toolChoice).toBe('none')
+  })
+
+  it('user edits two files in one batch when sibling targets succeed, then unrelated failures still escalate while same-target success clears', () => {
+    const guard = new RepeatedToolFailures()
+    const makePair = (step: number) => ({
+      calls: [
+        { toolCallId: `a-${step}`, toolName: 'Edit', input: { file_path: 'a.ts', old: 'x' } },
+        { toolCallId: `b-${step}`, toolName: 'Edit', input: { file_path: 'b.ts', old: 'y' } }
+      ],
+      results: [
+        {
+          type: 'tool-result' as const,
+          toolCallId: `a-${step}`,
+          toolName: 'Edit',
+          output: 'fail',
+          isError: true
+        },
+        {
+          type: 'tool-result' as const,
+          toolCallId: `b-${step}`,
+          toolName: 'Edit',
+          output: 'ok',
+          isError: false
+        }
+      ]
+    })
+
+    expect(guard.observe(makePair(1).calls, makePair(1).results)).toBeUndefined()
+    expect(guard.observe(makePair(2).calls, makePair(2).results)).toBeUndefined()
+    const warn = guard.observe(makePair(3).calls, makePair(3).results)
+    expect(warn).toContain('The tool "Edit" has failed with identical arguments 3 times recently.')
+    expect(guard.toolsAllowed).toBe(true)
+
+    expect(guard.observe(makePair(4).calls, makePair(4).results)).toBeUndefined()
+    const stopPrompt = guard.observe(makePair(5).calls, makePair(5).results)
+    expect(stopPrompt).toContain('Tools are disabled')
+    expect(guard.toolsAllowed).toBe(false)
+
+    // Same-target success clears prior failures for that target without disabling tools.
+    const sameTargetGuard = new RepeatedToolFailures()
+    const failA: ToolCall = {
+      toolCallId: 'f1',
+      toolName: 'Edit',
+      input: { file_path: 'a.ts', old: 'x' }
+    }
+    const failAResult = {
+      type: 'tool-result' as const,
+      toolCallId: 'f1',
+      toolName: 'Edit',
+      output: 'fail',
+      isError: true
+    }
+    const okA: ToolCall = {
+      toolCallId: 'ok1',
+      toolName: 'Edit',
+      input: { file_path: 'a.ts', old: 'z' }
+    }
+    const okAResult = {
+      type: 'tool-result' as const,
+      toolCallId: 'ok1',
+      toolName: 'Edit',
+      output: 'ok',
+      isError: false
+    }
+
+    expect(sameTargetGuard.observe([failA], [failAResult])).toBeUndefined()
+    expect(sameTargetGuard.observe([failA], [failAResult])).toBeUndefined()
+    expect(sameTargetGuard.observe([okA], [okAResult])).toBeUndefined()
+    expect(sameTargetGuard.observe([failA], [failAResult])).toBeUndefined()
+    expect(sameTargetGuard.toolsAllowed).toBe(true)
+  })
+
+  it('user cycles four failing tools when repeating the sequence, then the window warns at three and disables tools at five', () => {
+    const guard = new RepeatedToolFailures()
+    const cycle: ToolCall[] = [
+      { toolCallId: 'c1', toolName: 'Read', input: { file_path: '1.ts' } },
+      { toolCallId: 'c2', toolName: 'Edit', input: { file_path: '2.ts' } },
+      { toolCallId: 'c3', toolName: 'Grep', input: { pattern: 'missing' } },
+      { toolCallId: 'c4', toolName: 'Bash', input: { command: 'npm test' } }
+    ]
+    const failFor = (call: ToolCall) => ({
+      type: 'tool-result' as const,
+      toolCallId: call.toolCallId,
+      toolName: call.toolName,
+      output: 'failed',
+      isError: true
+    })
+
+    for (let round = 0; round < 2; round += 1) {
+      for (const call of cycle) {
+        expect(guard.observe([call], [failFor(call)])).toBeUndefined()
+      }
+    }
+    const thirdRead = guard.observe([cycle[0]], [failFor(cycle[0])])
+    expect(thirdRead).toContain(
+      'The tool "Read" has failed with identical arguments 3 times recently.'
+    )
+    expect(guard.toolsAllowed).toBe(true)
+
+    // Complete round 3, round 4, and strike 5 of Read (17th failure in window).
+    for (const call of cycle.slice(1)) {
+      guard.observe([call], [failFor(call)])
+    }
+    for (const call of cycle) {
+      guard.observe([call], [failFor(call)])
+    }
+    const fifthRead = guard.observe([cycle[0]], [failFor(cycle[0])])
+    expect(fifthRead).toContain('Tools are disabled')
+    expect(guard.toolsAllowed).toBe(false)
+  })
+
+  it('user observes duplicate toolCallIds and simultaneous triggers when batches fail, then inputs pair cleanly and both tools report', () => {
+    const dupGuard = new RepeatedToolFailures()
+    const dupCalls: ToolCall[] = [
+      { toolCallId: 'dup-1', toolName: 'Edit', input: { file_path: 'a.ts', old: 'x' } },
+      { toolCallId: 'dup-1', toolName: 'Edit', input: { file_path: 'b.ts', old: 'y' } }
+    ]
+    const dupResults = [
+      {
+        type: 'tool-result' as const,
+        toolCallId: 'dup-1',
+        toolName: 'Edit',
+        output: 'fail',
+        isError: true
+      },
+      {
+        type: 'tool-result' as const,
+        toolCallId: 'dup-1',
+        toolName: 'Edit',
+        output: 'ok',
+        isError: false
+      }
+    ]
+    expect(dupGuard.observe(dupCalls, dupResults)).toBeUndefined()
+    expect(dupGuard.observe(dupCalls, dupResults)).toBeUndefined()
+    const dupWarn = dupGuard.observe(dupCalls, dupResults)
+    expect(dupWarn).toContain(
+      'The tool "Edit" has failed with identical arguments 3 times recently.'
+    )
+
+    const multiGuard = new RepeatedToolFailures()
+    const editCall: ToolCall = { toolCallId: 'e', toolName: 'Edit', input: { file_path: 'a.ts' } }
+    const bashCall: ToolCall = {
+      toolCallId: 'b',
+      toolName: 'Bash',
+      input: { command: 'pnpm test' }
+    }
+    const readCall: ToolCall = { toolCallId: 'r', toolName: 'Read', input: { file_path: 'ok.ts' } }
+    const errEdit = {
+      type: 'tool-result' as const,
+      toolCallId: 'e',
+      toolName: 'Edit',
+      output: 'err',
+      isError: true
+    }
+    const errBash = {
+      type: 'tool-result' as const,
+      toolCallId: 'b',
+      toolName: 'Bash',
+      output: 'err',
+      isError: true
+    }
+    const okRead = {
+      type: 'tool-result' as const,
+      toolCallId: 'r',
+      toolName: 'Read',
+      output: 'ok',
+      isError: false
+    }
+
+    expect(
+      multiGuard.observe([editCall, bashCall, readCall], [errEdit, errBash, okRead])
+    ).toBeUndefined()
+    expect(
+      multiGuard.observe([editCall, bashCall, readCall], [errEdit, errBash, okRead])
+    ).toBeUndefined()
+    const dualWarning = multiGuard.observe(
+      [editCall, bashCall, readCall],
+      [errEdit, errBash, okRead]
+    )
+    expect(dualWarning).toContain('"Edit"')
+    expect(dualWarning).toContain('"Bash"')
+  })
+
+  it('user sets maxSteps when running step hooks, then prepareStep, prepareNextStep, and onAfterStep receive budget and elapsedMs', async () => {
+    vi.useFakeTimers()
+    try {
+      const provider = createFauxChatProvider({
+        responses: [
+          fauxResponse([fauxToolCall('Read', { path: '1.ts' }, 'c1')]),
+          fauxResponse([fauxToolCall('Read', { path: '2.ts' }, 'c2')]),
+          fauxResponse('Done on step 3.')
+        ]
+      })
+      const prepareContexts: ModelLoopPrepareStepContext[] = []
+      const nextContexts: Array<
+        Pick<NextStepContext, 'step' | 'maxSteps' | 'remainingSteps' | 'elapsedMs'>
+      > = []
+      const afterContexts: Array<
+        Pick<AfterStepContext, 'maxSteps' | 'remainingSteps' | 'elapsedMs'>
+      > = []
+
+      await runModelLoop({
+        provider,
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Work within budget.' }] }],
+        thinkingEffort: 'none',
+        maxSteps: 3,
+        signal: new AbortController().signal,
+        registry: {
+          executeBatch: async (calls) => {
+            vi.advanceTimersByTime(25)
+            return calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'ok'))
+          }
+        },
+        prepareStep: (history, _toolsAllowed, context) => {
+          prepareContexts.push(context)
+          return { messages: [...history] }
+        },
+        prepareNextStep: ({ step, maxSteps, remainingSteps, elapsedMs }) => {
+          nextContexts.push({ step, maxSteps, remainingSteps, elapsedMs })
+        },
+        onAfterStep: (_step, { maxSteps, remainingSteps, elapsedMs }) => {
+          afterContexts.push({ maxSteps, remainingSteps, elapsedMs })
+          return undefined
+        }
+      })
+
+      expect(prepareContexts).toEqual([
+        { step: 1, toolsAllowed: true, maxSteps: 3, remainingSteps: 3, elapsedMs: 0 },
+        { step: 2, toolsAllowed: true, maxSteps: 3, remainingSteps: 2, elapsedMs: 25 },
+        { step: 3, toolsAllowed: true, maxSteps: 3, remainingSteps: 1, elapsedMs: 50 }
+      ])
+      expect(nextContexts).toEqual([
+        { step: 2, maxSteps: 3, remainingSteps: 2, elapsedMs: 25 },
+        { step: 3, maxSteps: 3, remainingSteps: 1, elapsedMs: 50 }
+      ])
+      expect(afterContexts).toEqual([
+        { maxSteps: 3, remainingSteps: 2, elapsedMs: 25 },
+        { maxSteps: 3, remainingSteps: 1, elapsedMs: 50 },
+        { maxSteps: 3, remainingSteps: 0, elapsedMs: 50 }
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('user returns continue or stop from onAfterStep when a journal is attached, then recordContinuationPrompt persists only non-stop prompts', async () => {
+    const continueProvider = createFauxChatProvider({
+      responses: [fauxResponse('Initial draft.'), fauxResponse('Verified answer.')]
+    })
+    const recordedPrompts: Array<{ index: number; text: string }> = []
+    const continueEvents: AgentEvent[] = []
+    let nudged = false
+
+    await runModelLoop({
+      provider: continueProvider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Check work.' }] }],
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      journal: {
+        recordModelStep: () => {},
+        recordToolExecutionStarted: () => {},
+        recordToolExecutionSettled: () => {},
+        recordContinuationPrompt: (entry) => recordedPrompts.push(entry)
+      },
+      onEvent: (event) => continueEvents.push(event),
+      onAfterStep: () => {
+        if (!nudged) {
+          nudged = true
+          return { action: 'continue', continuationPrompt: '  Verify before finishing.  ' }
+        }
+        return undefined
+      }
+    })
+
+    expect(recordedPrompts).toEqual([{ index: 1, text: 'Verify before finishing.' }])
+    expect(continueEvents).toContainEqual({
+      type: 'continuation_injected',
+      step: 1,
+      text: 'Verify before finishing.'
+    })
+
+    const stopProvider = createFauxChatProvider({
+      responses: [fauxResponse('Done immediately.'), fauxResponse('Never reached.')]
+    })
+    const stoppedPrompts: Array<{ index: number; text: string }> = []
+    const stopEvents: AgentEvent[] = []
+
+    await runModelLoop({
+      provider: stopProvider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Stop now.' }] }],
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      journal: {
+        recordModelStep: () => {},
+        recordToolExecutionStarted: () => {},
+        recordToolExecutionSettled: () => {},
+        recordContinuationPrompt: (entry) => stoppedPrompts.push(entry)
+      },
+      onEvent: (event) => stopEvents.push(event),
+      onAfterStep: () => ({ action: 'stop', continuationPrompt: 'Should not persist.' })
+    })
+
+    expect(stopProvider.getState().callCount).toBe(1)
+    expect(stoppedPrompts).toEqual([])
+    expect(stopEvents.some((event) => event.type === 'continuation_injected')).toBe(false)
   })
 })
 

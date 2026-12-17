@@ -1,38 +1,106 @@
-import type { ChatProviderToolResultPart, JsonValue } from '@mico/ai-providers'
+import type { ChatProviderToolResultPart, JsonObject, JsonValue } from '@mico/ai-providers'
+import * as z from 'zod'
 import type { ToolCall } from './contracts'
 
 const WARN_AFTER = 3
 const SUMMARIZE_AFTER = 5
-const OSCILLATION_WINDOW_SIZE = 8
+const OSCILLATION_WINDOW_SIZE = 20
 const OSCILLATION_WARN_COUNT = 3
+const OSCILLATION_STOP_COUNT = SUMMARIZE_AFTER
+const NonEmptyStringSchema = z.string().min(1)
 
-function orderedJson(value: JsonValue): JsonValue {
-  if (Array.isArray(value)) return value.map(orderedJson)
-  if (!(value instanceof Object)) return value
-  return Object.fromEntries(
-    Object.keys(value)
-      .sort()
-      .map((key) => [key, orderedJson(value[key])])
-  )
+const TARGET_FIELDS: ReadonlyArray<{ readonly field: string; readonly group: string }> = [
+  { field: 'file_path', group: 'path' },
+  { field: 'path', group: 'path' },
+  { field: 'command', group: 'command' }
+]
+
+interface FailedWindowEntry {
+  readonly key: string
+  readonly targetKey: string | null
+}
+
+interface PairedToolResult {
+  readonly result: ChatProviderToolResultPart
+  readonly key: string
+  readonly targetKey: string | null
+}
+
+function isJsonObject(value: JsonValue): value is JsonObject {
+  return value !== null && !Array.isArray(value) && Object(value) === value
+}
+
+function stableStringify(value: JsonValue): string {
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableStringify(item)).join(',')}]`
+  }
+  if (!isJsonObject(value)) {
+    return JSON.stringify(value)
+  }
+  const keys = Object.keys(value).sort()
+  const entries: string[] = []
+  for (const key of keys) {
+    const entryValue = value[key]
+    if (entryValue === undefined) continue
+    entries.push(`${JSON.stringify(key)}:${stableStringify(entryValue)}`)
+  }
+  return `{${entries.join(',')}}`
 }
 
 /** Compare the requested operation independently of the provider's call ID and object key order. */
 function toolRequestKey(toolName: string, input: ToolCall['input'] | null): string {
-  return JSON.stringify([toolName, orderedJson(input)])
+  return `[${JSON.stringify(toolName)},${stableStringify(input)}]`
+}
+
+function toolTargetKey(toolName: string, input: ToolCall['input'] | null): string | null {
+  if (input === null) return null
+  for (const { field, group } of TARGET_FIELDS) {
+    const parsed = NonEmptyStringSchema.safeParse(input[field])
+    if (parsed.success) {
+      return `${JSON.stringify(toolName)}:${group}:${parsed.data}`
+    }
+  }
+  return null
+}
+
+function pairCallsAndResults(
+  calls: readonly ToolCall[],
+  results: readonly ChatProviderToolResultPart[]
+): PairedToolResult[] {
+  const inputQueues = new Map<string, ToolCall['input'][]>()
+  for (const call of calls) {
+    const queue = inputQueues.get(call.toolCallId)
+    if (queue) queue.push(call.input)
+    else inputQueues.set(call.toolCallId, [call.input])
+  }
+  return results.map((result) => {
+    const input = inputQueues.get(result.toolCallId)?.shift() ?? null
+    return {
+      result,
+      key: toolRequestKey(result.toolName, input),
+      targetKey: toolTargetKey(result.toolName, input)
+    }
+  })
+}
+
+function formatToolList(toolNames: readonly string[]): string {
+  return toolNames.map((name) => `"${name}"`).join(', ')
 }
 
 /**
  * Tracks consecutive identical failing batches (disabling tools at 5) as well as
- * sliding-window repeated failing tool calls across mixed or A->B->A->B oscillating steps.
+ * sliding-window repeated failing tool calls across mixed or oscillating steps
+ * (warning at 3 and disabling tools at 5).
  */
 class RepeatedToolFailures {
   private previous?: string
   private count = 0
-  private readonly recentFailedKeys: string[] = []
+  private oscillationDisabled = false
+  private readonly recentFailures: FailedWindowEntry[] = []
   private readonly warnedOscillationKeys = new Set<string>()
 
   get toolsAllowed(): boolean {
-    return this.count < SUMMARIZE_AFTER
+    return this.count < SUMMARIZE_AFTER && !this.oscillationDisabled
   }
 
   observe(calls: ToolCall[], results: ChatProviderToolResultPart[]): string | undefined {
@@ -42,104 +110,125 @@ class RepeatedToolFailures {
       return undefined
     }
 
-    const inputs = new Map(calls.map((call) => [call.toolCallId, call.input]))
-    const hasSuccess = results.some((result) => !result.isError)
+    const paired = pairCallsAndResults(calls, results)
+    const hasSuccess = paired.some((entry) => !entry.result.isError)
 
     if (hasSuccess) {
-      // At least one tool call succeeded: reset the consecutive all-failing streak so
-      // tools are not disabled at 5, while preserving sliding-window oscillation state
-      // across alternating patterns such as Edit(fail) -> Read(ok) -> Edit(same fail).
+      // At least one tool call succeeded: reset the consecutive all-failing streak while
+      // preserving sliding-window oscillation state across interleaved or partial-success
+      // patterns such as Edit(fail) -> Read(ok) -> Edit(same fail).
       this.previous = undefined
       this.count = 0
-      return this.observeSlidingWindowFailures(inputs, results)
+      return this.observeSlidingWindowFailures(paired)
     }
 
     // Call IDs change between retries. Malformed arguments count by tool name,
     // without retaining the unparsed payload or conflating it with valid {}.
-    const signature = results
-      .map(({ toolName, toolCallId }) => toolRequestKey(toolName, inputs.get(toolCallId) ?? null))
-      .join('\n')
+    const signature = paired.map((entry) => entry.key).join('\n')
     this.count = signature === this.previous ? this.count + 1 : 1
     this.previous = signature
 
-    const windowPrompt = this.observeSlidingWindowFailures(inputs, results)
+    const windowPrompt = this.observeSlidingWindowFailures(paired)
 
-    if (!this.toolsAllowed)
+    if (this.count >= SUMMARIZE_AFTER) {
       return 'The same tool requests failed repeatedly. Tools are disabled for the rest of this response. Summarize verified work, explain what remains blocked and suggest a next step.'
-    if (this.count === WARN_AFTER)
+    }
+    if (!this.toolsAllowed) {
+      return (
+        windowPrompt ??
+        'The same tool requests failed repeatedly. Tools are disabled for the rest of this response. Summarize verified work, explain what remains blocked and suggest a next step.'
+      )
+    }
+    if (this.count === WARN_AFTER) {
       return 'The same tool requests failed repeatedly. Check the errors and try a different approach within the existing permissions, or explain the blocker.'
+    }
     return this.count < WARN_AFTER ? windowPrompt : undefined
   }
 
-  private observeSlidingWindowFailures(
-    inputs: ReadonlyMap<string, ToolCall['input']>,
-    results: readonly ChatProviderToolResultPart[]
-  ): string | undefined {
-    const succeededToolsInBatch = new Set<string>()
-    for (const result of results) {
-      if (!result.isError) succeededToolsInBatch.add(result.toolName)
+  private observeSlidingWindowFailures(paired: readonly PairedToolResult[]): string | undefined {
+    const succeededKeys = new Set<string>()
+    const succeededTargets = new Set<string>()
+    for (const entry of paired) {
+      if (!entry.result.isError) {
+        succeededKeys.add(entry.key)
+        if (entry.targetKey !== null) succeededTargets.add(entry.targetKey)
+        this.purgeMatchingFailures(entry.key, entry.targetKey)
+      }
     }
 
-    let triggeredToolName: string | undefined
-    for (const result of results) {
-      const key = toolRequestKey(result.toolName, inputs.get(result.toolCallId) ?? null)
-      if (!result.isError) {
-        this.purgeFailedKey(key)
-        continue
-      }
-      // Multi-target discovery batches where a sibling call of the same tool succeeded
-      // (e.g. Read([missing, exists])) clear that tool's polling history rather than oscillating.
-      if (succeededToolsInBatch.has(result.toolName)) {
-        this.purgeFailedToolPrefix(result.toolName)
-        continue
-      }
-      this.recentFailedKeys.push(key)
-      if (this.recentFailedKeys.length > OSCILLATION_WINDOW_SIZE) {
-        const evicted = this.recentFailedKeys.shift()
-        if (evicted !== undefined && !this.recentFailedKeys.includes(evicted)) {
-          this.warnedOscillationKeys.delete(evicted)
+    const triggeredWarnTools: string[] = []
+    const triggeredStopTools: string[] = []
+
+    for (const entry of paired) {
+      if (!entry.result.isError) continue
+      if (succeededKeys.has(entry.key)) continue
+      if (entry.targetKey !== null && succeededTargets.has(entry.targetKey)) continue
+
+      this.recentFailures.push({ key: entry.key, targetKey: entry.targetKey })
+      if (this.recentFailures.length > OSCILLATION_WINDOW_SIZE) {
+        const evicted = this.recentFailures.shift()
+        if (
+          evicted !== undefined &&
+          !this.recentFailures.some((recorded) => recorded.key === evicted.key)
+        ) {
+          this.warnedOscillationKeys.delete(evicted.key)
         }
       }
+
       let occurrences = 0
-      for (const recorded of this.recentFailedKeys) {
-        if (recorded === key) occurrences += 1
+      for (const recorded of this.recentFailures) {
+        if (recorded.key === entry.key) occurrences += 1
       }
-      if (occurrences >= OSCILLATION_WARN_COUNT && !this.warnedOscillationKeys.has(key)) {
-        this.warnedOscillationKeys.add(key)
-        triggeredToolName = result.toolName
+
+      if (occurrences >= OSCILLATION_STOP_COUNT) {
+        this.oscillationDisabled = true
+        if (!triggeredStopTools.includes(entry.result.toolName)) {
+          triggeredStopTools.push(entry.result.toolName)
+        }
+      } else if (
+        occurrences >= OSCILLATION_WARN_COUNT &&
+        !this.warnedOscillationKeys.has(entry.key)
+      ) {
+        this.warnedOscillationKeys.add(entry.key)
+        if (!triggeredWarnTools.includes(entry.result.toolName)) {
+          triggeredWarnTools.push(entry.result.toolName)
+        }
       }
     }
-    if (triggeredToolName !== undefined) {
-      return `The tool "${triggeredToolName}" has failed with identical arguments ${OSCILLATION_WARN_COUNT} times recently. Stop repeating the same failing call, re-inspect the target, and choose a different approach.`
+
+    if (triggeredStopTools.length > 0) {
+      const subject =
+        triggeredStopTools.length === 1
+          ? `The tool "${triggeredStopTools[0]}" has`
+          : `The tools ${formatToolList(triggeredStopTools)} have`
+      return `${subject} failed with identical arguments ${OSCILLATION_STOP_COUNT} times recently. Tools are disabled for the rest of this response. Summarize verified work, explain what remains blocked and suggest a next step.`
+    }
+    if (triggeredWarnTools.length > 0) {
+      const subject =
+        triggeredWarnTools.length === 1
+          ? `The tool "${triggeredWarnTools[0]}" has`
+          : `The tools ${formatToolList(triggeredWarnTools)} have`
+      const pluralCall = triggeredWarnTools.length === 1 ? 'call' : 'calls'
+      const pluralTarget = triggeredWarnTools.length === 1 ? 'target' : 'targets'
+      return `${subject} failed with identical arguments ${OSCILLATION_WARN_COUNT} times recently. Stop repeating the same failing ${pluralCall}, re-inspect the ${pluralTarget}, and choose a different approach.`
     }
     return undefined
   }
 
-  private purgeFailedKey(targetKey: string): void {
+  private purgeMatchingFailures(targetExactKey: string, targetKey: string | null): void {
     let writeIndex = 0
-    for (let readIndex = 0; readIndex < this.recentFailedKeys.length; readIndex += 1) {
-      if (this.recentFailedKeys[readIndex] !== targetKey) {
-        this.recentFailedKeys[writeIndex] = this.recentFailedKeys[readIndex]
-        writeIndex += 1
-      }
-    }
-    this.recentFailedKeys.length = writeIndex
-    this.warnedOscillationKeys.delete(targetKey)
-  }
-
-  private purgeFailedToolPrefix(toolName: string): void {
-    const prefix = `[${JSON.stringify(toolName)},`
-    let writeIndex = 0
-    for (let readIndex = 0; readIndex < this.recentFailedKeys.length; readIndex += 1) {
-      const entry = this.recentFailedKeys[readIndex]
-      if (entry.startsWith(prefix)) {
-        this.warnedOscillationKeys.delete(entry)
+    for (let readIndex = 0; readIndex < this.recentFailures.length; readIndex += 1) {
+      const entry = this.recentFailures[readIndex]
+      const matchesExact = entry.key === targetExactKey
+      const matchesTarget = targetKey !== null && entry.targetKey === targetKey
+      if (matchesExact || matchesTarget) {
+        this.warnedOscillationKeys.delete(entry.key)
       } else {
-        this.recentFailedKeys[writeIndex] = entry
+        this.recentFailures[writeIndex] = entry
         writeIndex += 1
       }
     }
-    this.recentFailedKeys.length = writeIndex
+    this.recentFailures.length = writeIndex
   }
 }
 

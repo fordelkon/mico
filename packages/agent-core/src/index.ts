@@ -11,7 +11,12 @@ export {
 } from './model-loop'
 export type { RetryEvent } from './model-step-retry'
 export { ToolLoopError, toolRequestKey } from './repeated-tool-failures'
-export { TextGeneration, TextGenerationRejected } from './text-generation'
+export {
+  TextGeneration,
+  TextGenerationRejected,
+  type TextGenerationRejection,
+  type TextGenerationRequest
+} from './text-generation'
 export {
   AgentController,
   createAgentController,

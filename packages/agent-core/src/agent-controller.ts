@@ -340,23 +340,27 @@ class AgentController {
         ? [{ role: 'system', parts: [{ type: 'text', text: this.#systemPrompt }] }, ...history]
         : [...history]
 
+    const preserveToolsForCache = !toolsAllowed && this.#cacheRetention !== 'none'
+    const shouldAttachDefaultTools =
+      (toolsAllowed || preserveToolsForCache) && this.#tools !== undefined && this.#tools.length > 0
+
     let prepared: PreparedStepInput
     if (this.#transformContext) {
       const transformed = this.#transformContext(baseMessages, toolsAllowed)
       prepared = { messages: [...transformed.messages] }
       if ('tools' in transformed) {
         prepared.tools = transformed.tools
-      } else if (toolsAllowed && this.#tools && this.#tools.length > 0) {
+      } else if (shouldAttachDefaultTools) {
         prepared.tools = this.#tools
       }
     } else {
       prepared = { messages: baseMessages }
-      if (toolsAllowed && this.#tools && this.#tools.length > 0) {
+      if (shouldAttachDefaultTools) {
         prepared.tools = this.#tools
       }
     }
 
-    if (!toolsAllowed) {
+    if (!toolsAllowed && this.#cacheRetention === 'none') {
       prepared.tools = undefined
     }
     if (this.#cacheRetention !== undefined) {

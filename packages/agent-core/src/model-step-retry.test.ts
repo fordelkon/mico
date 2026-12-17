@@ -145,4 +145,74 @@ describe('ModelStepRetry', () => {
       vi.useRealTimers()
     }
   })
+
+  it('user receives an excessive retryAfterMs header when rate limited, then retries abort immediately', async () => {
+    vi.useFakeTimers()
+    try {
+      const error = new ProviderError('rate_limit', { retryAfterMs: 3_600_000 })
+      const stream = vi.fn<ChatProvider['stream']>().mockRejectedValue(error)
+      const onRetry =
+        vi.fn<(event: { attempt: number; maxAttempts: number; retryDelayMs: number }) => void>()
+      const retry = new ModelStepRetry({ maxAttempts: 3, retryDelayMs: 1_000, onRetry })
+      await expect(
+        consume(retry.stream({ stream, getModelCapabilities: async () => null }, request))
+      ).rejects.toBe(error)
+      expect(stream).toHaveBeenCalledTimes(1)
+      expect(onRetry).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('user configures maxRetryAfterMs when provider sends retryAfterMs, then ceiling enforces immediate abort', async () => {
+    vi.useFakeTimers()
+    try {
+      const tooLong = new ProviderError('rate_limit', { retryAfterMs: 10_001 })
+      const rejectedStream = vi.fn<ChatProvider['stream']>().mockRejectedValue(tooLong)
+      const onRetryRejected =
+        vi.fn<(event: { attempt: number; maxAttempts: number; retryDelayMs: number }) => void>()
+      await expect(
+        consume(
+          new ModelStepRetry({
+            maxAttempts: 3,
+            retryDelayMs: 100,
+            maxRetryAfterMs: 10_000,
+            onRetry: onRetryRejected
+          }).stream({ stream: rejectedStream, getModelCapabilities: async () => null }, request)
+        )
+      ).rejects.toBe(tooLong)
+      expect(rejectedStream).toHaveBeenCalledTimes(1)
+      expect(onRetryRejected).not.toHaveBeenCalled()
+
+      let calls = 0
+      const attemptStarts: number[] = []
+      const allowedStream = vi.fn<ChatProvider['stream']>(async () => {
+        calls += 1
+        if (calls === 1) throw new ProviderError('rate_limit', { retryAfterMs: 10_000 })
+        return {
+          async *[Symbol.asyncIterator]() {
+            yield { type: 'text-delta' as const, id: 'a', delta: 'ok' }
+          }
+        }
+      })
+      const pending = consume(
+        new ModelStepRetry({
+          maxAttempts: 2,
+          retryDelayMs: 100,
+          maxRetryAfterMs: 10_000,
+          onAttemptStart: (attempt) => attemptStarts.push(attempt)
+        }).stream({ stream: allowedStream, getModelCapabilities: async () => null }, request)
+      )
+      await vi.advanceTimersByTimeAsync(9_999)
+      expect(attemptStarts).toEqual([1])
+      expect(allowedStream).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      await pending
+      expect(attemptStarts).toEqual([1, 2])
+      expect(allowedStream).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

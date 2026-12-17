@@ -1,5 +1,6 @@
-import type { ProviderUsage } from '@mico/ai-providers'
+import type { ChatToolChoice, ProviderUsage, ThinkingSelection } from '@mico/ai-providers'
 import type { ToolErrorKind } from './contracts'
+import type { RetryEvent } from './model-step-retry'
 
 type TelemetrySpanKind = 'turn' | 'model_step' | 'tool_batch' | 'tool_execution'
 type TelemetrySpanStatus = 'ok' | 'error' | 'aborted'
@@ -35,12 +36,15 @@ interface TelemetrySpanEnd {
   errorKind?: ToolErrorKind | 'step_limit' | 'tool_loop' | 'output_limit' | 'provider'
   finishReason?: TelemetryFinishReason
   timeToFirstTokenMs?: number
+  thinkingEffort?: ThinkingSelection
+  toolChoice?: ChatToolChoice
   usage?: ProviderUsage
 }
 
 interface TelemetrySink {
   onSpanStart?: (span: TelemetrySpanStart) => void
   onSpanEnd?: (span: TelemetrySpanEnd) => void
+  onRetry?: (event: RetryEvent) => void
 }
 
 /** Explicit zero-ALS telemetry context passed across L0–L5 boundaries. */
@@ -134,6 +138,7 @@ function summarizeStepUsages(
   let reasoningSum = 0
   let totalSum = 0
   let totalInputSum = 0
+  let cacheAlignedTotalInputSum = 0
 
   for (const usage of stepUsages) {
     if (!usage) continue
@@ -161,6 +166,7 @@ function summarizeStepUsages(
     if (cacheRead !== undefined) {
       cacheReadSum += cacheRead
       stepsReportingCacheRead += 1
+      cacheAlignedTotalInputSum += (input ?? 0) + cacheRead + (cacheWrite ?? 0)
     }
     if (cacheWrite !== undefined) {
       cacheWriteSum += cacheWrite
@@ -185,7 +191,12 @@ function summarizeStepUsages(
   }
 
   let usageStatus: UsageCoverageStatus = 'missing'
-  if (stepsTotal > 0 && stepsWithUsage === stepsTotal) {
+  if (
+    stepsTotal > 0 &&
+    stepsWithUsage === stepsTotal &&
+    stepsReportingInput === stepsTotal &&
+    stepsReportingOutput === stepsTotal
+  ) {
     usageStatus = 'complete'
   } else if (stepsWithUsage > 0) {
     usageStatus = 'partial'
@@ -194,8 +205,8 @@ function summarizeStepUsages(
   const totalInputTokens = stepsReportingAnyInput > 0 ? totalInputSum : null
   const cachedInputTokens = stepsReportingCacheRead > 0 ? cacheReadSum : null
   const cacheHitRate =
-    cachedInputTokens !== null && totalInputTokens !== null && totalInputTokens > 0
-      ? cachedInputTokens / totalInputTokens
+    cachedInputTokens !== null && cacheAlignedTotalInputSum > 0
+      ? cachedInputTokens / cacheAlignedTotalInputSum
       : null
 
   return {
@@ -219,11 +230,15 @@ function summarizeStepUsages(
 function createTelemetryCollector(options?: { traceId?: string }): TelemetryCollector {
   const traceId = options?.traceId ?? createTelemetryId('trace')
   const spans: TelemetrySpanEnd[] = []
-  let retries = 0
+  let sinkRetries = 0
+  let manualRetries = 0
 
   const sink: TelemetrySink = {
     onSpanEnd(span) {
       spans.push(span)
+    },
+    onRetry() {
+      sinkRetries += 1
     }
   }
 
@@ -234,7 +249,7 @@ function createTelemetryCollector(options?: { traceId?: string }): TelemetryColl
     sink,
     context,
     recordRetry() {
-      retries += 1
+      manualRetries += 1
     },
     snapshot(): TelemetryRunSummary {
       const turnSpans = spans.filter((span) => span.kind === 'turn')
@@ -282,7 +297,7 @@ function createTelemetryCollector(options?: { traceId?: string }): TelemetryColl
         toolFailures,
         toolErrorCounts,
         toolDurationsMs,
-        retries,
+        retries: Math.max(sinkRetries, manualRetries),
         finishReasons,
         usage: summarizeStepUsages(stepSpans.map((span) => span.usage)),
         spans: [...spans]

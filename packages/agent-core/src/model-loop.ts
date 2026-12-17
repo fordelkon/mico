@@ -67,6 +67,9 @@ type PreparedStepInput = Pick<
 interface ModelLoopPrepareStepContext {
   readonly step: number
   readonly toolsAllowed: boolean
+  readonly maxSteps?: number
+  readonly remainingSteps?: number
+  readonly elapsedMs?: number
 }
 
 interface NextStepContext {
@@ -74,11 +77,17 @@ interface NextStepContext {
   history: readonly ChatProviderMessage[]
   lastStep: AgentStep
   toolsAllowed: boolean
+  maxSteps?: number
+  remainingSteps?: number
+  elapsedMs?: number
 }
 
 interface AfterStepContext {
   history: readonly ChatProviderMessage[]
   usage?: ProviderUsage
+  maxSteps?: number
+  remainingSteps?: number
+  elapsedMs?: number
 }
 
 interface AfterStepDecision {
@@ -121,6 +130,7 @@ interface ModelLoopInput {
   maxSteps?: number
   maxAttempts?: number
   retryDelayMs?: number
+  maxRetryAfterMs?: number
   onRetry?: (event: RetryEvent) => void
   telemetry?: TelemetryContext
 }
@@ -171,11 +181,24 @@ function buildStepEndEvent(step: AgentStep, usage: ProviderUsage | undefined): A
 
 function buildAfterStepContext(
   history: readonly ChatProviderMessage[],
-  usage: ProviderUsage | undefined
+  usage: ProviderUsage | undefined,
+  maxSteps: number | undefined,
+  completedSteps: number,
+  elapsedMs: number
 ): AfterStepContext {
-  const context: AfterStepContext = { history }
+  const context: AfterStepContext = { history, elapsedMs }
   if (usage !== undefined) context.usage = usage
+  if (maxSteps !== undefined) {
+    context.maxSteps = maxSteps
+    context.remainingSteps = Math.max(0, maxSteps - completedSteps)
+  }
   return context
+}
+
+interface StartedToolSpan {
+  readonly spanId: string
+  readonly startedAtMs: number
+  readonly toolName: string
 }
 
 function shouldKeepReasoningPart(part: ChatProviderReasoningPart): boolean {
@@ -202,6 +225,7 @@ async function runModelLoop({
   maxSteps,
   maxAttempts = 5,
   retryDelayMs = 1_000,
+  maxRetryAfterMs,
   onRetry,
   telemetry
 }: ModelLoopInput): Promise<void> {
@@ -211,14 +235,30 @@ async function runModelLoop({
   signal.throwIfAborted()
   let history: ChatProviderMessage[] = [...messages]
   let totalUsage = emptyAggregatedUsage()
-  const retry = new ModelStepRetry({
+  let attemptStartedAtMs = 0
+
+  const emitRetryTelemetry = (event: RetryEvent): void => {
+    try {
+      telemetry?.sink.onRetry?.(event)
+    } catch {
+      // Telemetry observers must never disrupt the model loop.
+    }
+  }
+
+  const retryOptions: ConstructorParameters<typeof ModelStepRetry>[0] = {
     maxAttempts,
     retryDelayMs,
+    onAttemptStart: () => {
+      attemptStartedAtMs = telemetryNowMs()
+    },
     onRetry: (event) => {
+      emitRetryTelemetry(event)
       onRetry?.(event)
       onEvent?.({ type: 'retry', ...event })
     }
-  })
+  }
+  if (maxRetryAfterMs !== undefined) retryOptions.maxRetryAfterMs = maxRetryAfterMs
+  const retry = new ModelStepRetry(retryOptions)
   const failures = new RepeatedToolFailures()
   let outputTokenRecoveries = 0
   let responseCount = 0
@@ -253,21 +293,24 @@ async function runModelLoop({
   const recordToolSpan = (
     parentSpanId: string | undefined,
     stepNum: number,
-    trace: ToolExecutionTrace
+    trace: ToolExecutionTrace,
+    started?: StartedToolSpan
   ): void => {
     if (!telemetry) return
-    const spanId = createTelemetryId('tool')
+    const spanId = started?.spanId ?? createTelemetryId('tool')
+    const finishedAtMs = telemetryNowMs()
     const durationMs =
       trace.durationMs !== undefined
         ? Math.max(0, Math.round(trace.durationMs))
-        : Math.max(0, trace.finishedAt - trace.startedAt)
+        : started !== undefined
+          ? Math.max(0, Math.round(finishedAtMs - started.startedAtMs))
+          : Math.max(0, trace.finishedAt - trace.startedAt)
     const status: TelemetrySpanStatus = trace.isError
       ? trace.errorKind === 'aborted'
         ? 'aborted'
         : 'error'
       : 'ok'
-    const finishedAtMs = telemetryNowMs()
-    const startedAtMs = Math.max(0, finishedAtMs - durationMs)
+    const startedAtMs = started?.startedAtMs ?? Math.max(0, finishedAtMs - durationMs)
     const spanEnd: TelemetrySpanEnd = {
       traceId: telemetry.traceId,
       spanId,
@@ -287,6 +330,7 @@ async function runModelLoop({
 
   const turnSpanId = telemetry ? createTelemetryId('turn') : undefined
   const turnStartedAtMs = telemetryNowMs()
+  const getElapsedMs = (): number => Math.max(0, Math.round(telemetryNowMs() - turnStartedAtMs))
   let turnStatus: TelemetrySpanStatus = 'ok'
   let turnErrorKind: TelemetrySpanEnd['errorKind']
   if (telemetry && turnSpanId !== undefined) {
@@ -331,12 +375,18 @@ async function runModelLoop({
       const stepHistory = steeringMessages.length > 0 ? [...history, ...steeringMessages] : history
       const { toolsAllowed } = failures
       if (lastStep !== undefined && prepareNextStep !== undefined) {
-        const nextHistory = await prepareNextStep({
+        const nextStepContext: NextStepContext = {
           step: responseCount + 1,
           history: stepHistory,
           lastStep,
-          toolsAllowed
-        })
+          toolsAllowed,
+          elapsedMs: getElapsedMs()
+        }
+        if (maxSteps !== undefined) {
+          nextStepContext.maxSteps = maxSteps
+          nextStepContext.remainingSteps = Math.max(0, maxSteps - responseCount)
+        }
+        const nextHistory = await prepareNextStep(nextStepContext)
         signal.throwIfAborted()
         if (nextHistory) history = [...nextHistory]
         else if (steeringMessages.length > 0) history = stepHistory
@@ -344,18 +394,33 @@ async function runModelLoop({
         history = stepHistory
       }
       const stepNumber = responseCount + 1
+      const prepareContext: ModelLoopPrepareStepContext =
+        maxSteps !== undefined
+          ? {
+              step: stepNumber,
+              toolsAllowed,
+              maxSteps,
+              remainingSteps: Math.max(0, maxSteps - responseCount),
+              elapsedMs: getElapsedMs()
+            }
+          : {
+              step: stepNumber,
+              toolsAllowed,
+              elapsedMs: getElapsedMs()
+            }
       // Projection runs once per logical step; retries reuse this exact request.
-      const preparedStep = prepareStep(history, toolsAllowed, { step: stepNumber, toolsAllowed })
+      const preparedStep = prepareStep(history, toolsAllowed, prepareContext)
       const request: ChatProviderStreamInput = {
         ...preparedStep,
         thinkingEffort: preparedStep.thinkingEffort ?? thinkingEffort,
         signal
       }
       if (!toolsAllowed) {
-        if (request.tools?.length && request.cacheRetention && request.cacheRetention !== 'none') {
+        if (Boolean(request.tools?.length) && request.cacheRetention !== 'none') {
           request.toolChoice = 'none'
         } else {
           request.tools = undefined
+          if (request.toolChoice !== undefined) request.toolChoice = undefined
         }
       }
       signal.throwIfAborted()
@@ -368,6 +433,7 @@ async function runModelLoop({
       onEvent?.({ type: 'step_start', step: stepNumber })
       const stepSpanId = telemetry ? createTelemetryId('step') : undefined
       const stepStartedAtMs = telemetryNowMs()
+      attemptStartedAtMs = stepStartedAtMs
       let firstTokenAtMs: number | undefined
       if (telemetry && stepSpanId !== undefined) {
         const stepStart: TelemetrySpanStart = {
@@ -386,7 +452,7 @@ async function runModelLoop({
       const calls: ToolCall[] = []
       const parts: ChatProviderAssistantMessage['parts'] = []
       const reasoningParts = new Map<string, ChatProviderReasoningPart>()
-      let finishReason: 'length' | 'stop' | 'tool-calls' | 'unknown' = 'stop'
+      let finishReason: 'length' | 'stop' | 'tool-calls' | 'unknown' | undefined
       let continuation: ChatProviderAssistantMessage['replay']
       let usage: ProviderUsage | undefined
       let stepSpanClosed = false
@@ -407,12 +473,14 @@ async function runModelLoop({
           durationMs: Math.max(0, Math.round(finishedAtMs - stepStartedAtMs)),
           status,
           step: stepNumber,
-          finishReason
+          thinkingEffort: request.thinkingEffort
         }
         if (turnSpanId !== undefined) stepEnd.parentSpanId = turnSpanId
+        if (finishReason !== undefined) stepEnd.finishReason = finishReason
         if (firstTokenAtMs !== undefined) {
-          stepEnd.timeToFirstTokenMs = Math.max(0, Math.round(firstTokenAtMs - stepStartedAtMs))
+          stepEnd.timeToFirstTokenMs = Math.max(0, Math.round(firstTokenAtMs - attemptStartedAtMs))
         }
+        if (request.toolChoice !== undefined) stepEnd.toolChoice = request.toolChoice
         if (usage !== undefined) stepEnd.usage = usage
         if (errorKind !== undefined) stepEnd.errorKind = errorKind
         emitSpanEnd(stepEnd)
@@ -541,6 +609,12 @@ async function runModelLoop({
         role: 'assistant',
         parts: parts.filter((part) => part.type !== 'reasoning' || shouldKeepReasoningPart(part))
       }
+      if (assistant.provider === undefined && provider.provider !== undefined) {
+        assistant.provider = provider.provider
+      }
+      if (assistant.modelId === undefined && provider.modelId !== undefined) {
+        assistant.modelId = provider.modelId
+      }
       const replayAssistant: ChatProviderAssistantMessage = continuation
         ? { ...assistant, replay: continuation }
         : assistant
@@ -562,7 +636,10 @@ async function runModelLoop({
         history = [...history, replayAssistant]
         onStep?.(step)
         onEvent?.(buildStepEndEvent(step, usage))
-        const afterDecision = await onAfterStep?.(step, buildAfterStepContext(history, usage))
+        const afterDecision = await onAfterStep?.(
+          step,
+          buildAfterStepContext(history, usage, maxSteps, responseCount, getElapsedMs())
+        )
         signal.throwIfAborted()
         lastStep = step
         if (afterDecision?.action === 'stop') {
@@ -584,6 +661,7 @@ async function runModelLoop({
         if (afterDecision?.action === 'continue') {
           const injected = afterDecision.continuationPrompt?.trim()
           if (injected) {
+            journal?.recordContinuationPrompt?.({ index: step.index, text: injected })
             history = [...history, { role: 'user', parts: [{ type: 'text', text: injected }] }]
             onEvent?.({ type: 'continuation_injected', step: step.index, text: injected })
           }
@@ -654,42 +732,109 @@ async function runModelLoop({
         emitToolResult(entry.result, emit)
       }
       const settledToolCallCounts = new Map<string, number>()
-      const executions =
-        registry && toolsAllowed && calls.length
-          ? await registry.executeBatch(
-              calls,
-              signal,
-              (delta) => {
-                const parsed = ToolOutputDeltaSchema.safeParse(delta)
-                if (!parsed.success) return
-                emit({ type: 'data-tool-output-delta', data: parsed.data })
-                onEvent?.({
-                  type: 'tool_execution_update',
-                  step: responseCount,
-                  delta: parsed.data
+      const startedToolSpans = new Map<string, StartedToolSpan[]>()
+      const popStartedToolSpan = (toolCallId: string): StartedToolSpan | undefined => {
+        const queue = startedToolSpans.get(toolCallId)
+        if (!queue?.length) return undefined
+        const next = queue.shift()
+        if (queue.length === 0) startedToolSpans.delete(toolCallId)
+        return next
+      }
+      let executions: ToolExecution[] = []
+      if (registry && toolsAllowed && calls.length) {
+        try {
+          executions = await registry.executeBatch(
+            calls,
+            signal,
+            (delta) => {
+              const parsed = ToolOutputDeltaSchema.safeParse(delta)
+              if (!parsed.success) return
+              emit({ type: 'data-tool-output-delta', data: parsed.data })
+              onEvent?.({
+                type: 'tool_execution_update',
+                step: responseCount,
+                delta: parsed.data
+              })
+            },
+            {
+              onExecutionStarted: (call, startedAt) => {
+                journal?.recordToolExecutionStarted({
+                  index: responseCount,
+                  toolCallId: call.toolCallId,
+                  startedAt
                 })
-              },
-              {
-                onExecutionStarted: (call, startedAt) => {
-                  journal?.recordToolExecutionStarted({
-                    index: responseCount,
-                    toolCallId: call.toolCallId,
-                    startedAt
-                  })
-                  onEvent?.({ type: 'tool_execution_start', step: responseCount, call, startedAt })
-                },
-                onExecutionSettled: (execution) => {
-                  journal?.recordToolExecutionSettled({ index: responseCount, ...execution })
-                  recordToolSpan(stepSpanId, responseCount, execution.trace)
-                  onToolResult?.(execution.trace)
-                  onEvent?.({ type: 'tool_execution_end', step: responseCount, execution })
-                  const id = execution.result.toolCallId
-                  settledToolCallCounts.set(id, (settledToolCallCounts.get(id) ?? 0) + 1)
-                  emitToolResult(execution.result, emit)
+                if (telemetry) {
+                  const spanId = createTelemetryId('tool')
+                  const startedAtMs = telemetryNowMs()
+                  const entry: StartedToolSpan = {
+                    spanId,
+                    startedAtMs,
+                    toolName: call.toolName
+                  }
+                  const queue = startedToolSpans.get(call.toolCallId)
+                  if (queue) queue.push(entry)
+                  else startedToolSpans.set(call.toolCallId, [entry])
+                  const toolStart: TelemetrySpanStart = {
+                    traceId: telemetry.traceId,
+                    spanId,
+                    kind: 'tool_execution',
+                    name: `tool:${call.toolName}`,
+                    startedAtMs,
+                    step: responseCount,
+                    toolName: call.toolName
+                  }
+                  if (stepSpanId !== undefined) toolStart.parentSpanId = stepSpanId
+                  emitSpanStart(toolStart)
                 }
+                onEvent?.({ type: 'tool_execution_start', step: responseCount, call, startedAt })
+              },
+              onExecutionSettled: (execution) => {
+                journal?.recordToolExecutionSettled({ index: responseCount, ...execution })
+                recordToolSpan(
+                  stepSpanId,
+                  responseCount,
+                  execution.trace,
+                  popStartedToolSpan(execution.result.toolCallId)
+                )
+                onToolResult?.(execution.trace)
+                onEvent?.({ type: 'tool_execution_end', step: responseCount, execution })
+                const id = execution.result.toolCallId
+                settledToolCallCounts.set(id, (settledToolCallCounts.get(id) ?? 0) + 1)
+                emitToolResult(execution.result, emit)
               }
-            )
-          : []
+            }
+          )
+        } catch (batchError) {
+          if (telemetry && startedToolSpans.size > 0) {
+            const finishedAtMs = telemetryNowMs()
+            const status: TelemetrySpanStatus = signal.aborted ? 'aborted' : 'error'
+            const errorKind: TelemetrySpanEnd['errorKind'] = signal.aborted
+              ? 'aborted'
+              : 'execution'
+            for (const queue of startedToolSpans.values()) {
+              for (const started of queue) {
+                const spanEnd: TelemetrySpanEnd = {
+                  traceId: telemetry.traceId,
+                  spanId: started.spanId,
+                  kind: 'tool_execution',
+                  name: `tool:${started.toolName}`,
+                  startedAtMs: started.startedAtMs,
+                  finishedAtMs,
+                  durationMs: Math.max(0, Math.round(finishedAtMs - started.startedAtMs)),
+                  status,
+                  step: responseCount,
+                  toolName: started.toolName,
+                  errorKind
+                }
+                if (stepSpanId !== undefined) spanEnd.parentSpanId = stepSpanId
+                emitSpanEnd(spanEnd)
+              }
+            }
+            startedToolSpans.clear()
+          }
+          throw batchError
+        }
+      }
       for (const execution of executions) {
         const id = execution.result.toolCallId
         const settledCount = settledToolCallCounts.get(id) ?? 0
@@ -698,7 +843,12 @@ async function runModelLoop({
           continue
         }
         journal?.recordToolExecutionSettled({ index: responseCount, ...execution })
-        recordToolSpan(stepSpanId, responseCount, execution.trace)
+        recordToolSpan(
+          stepSpanId,
+          responseCount,
+          execution.trace,
+          popStartedToolSpan(execution.result.toolCallId)
+        )
         onToolResult?.(execution.trace)
         onEvent?.({ type: 'tool_execution_end', step: responseCount, execution })
         emitToolResult(execution.result, emit)
@@ -732,7 +882,10 @@ async function runModelLoop({
         throw new ToolLoopError(
           'The model kept requesting tools after repeated tool failures. Review the failed calls and provide more details before continuing.'
         )
-      const afterDecision = await onAfterStep?.(step, buildAfterStepContext(history, usage))
+      const afterDecision = await onAfterStep?.(
+        step,
+        buildAfterStepContext(history, usage, maxSteps, responseCount, getElapsedMs())
+      )
       signal.throwIfAborted()
       lastStep = step
       if (afterDecision?.action === 'stop') {
@@ -745,6 +898,7 @@ async function runModelLoop({
       if (afterDecision?.action === 'continue') {
         const injected = afterDecision.continuationPrompt?.trim()
         if (injected) {
+          journal?.recordContinuationPrompt?.({ index: step.index, text: injected })
           history = [...history, { role: 'user', parts: [{ type: 'text', text: injected }] }]
           onEvent?.({ type: 'continuation_injected', step: step.index, text: injected })
         }

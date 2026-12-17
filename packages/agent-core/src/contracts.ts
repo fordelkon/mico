@@ -80,6 +80,7 @@ interface ExecutionJournal {
   recordModelStep: (step: ModelStepAccepted) => void
   recordToolExecutionStarted: (execution: ToolExecutionStarted) => void
   recordToolExecutionSettled: (execution: ToolExecutionSettled) => void
+  recordContinuationPrompt?: (step: { index: number; text: string }) => void
 }
 
 interface AggregatedUsage {

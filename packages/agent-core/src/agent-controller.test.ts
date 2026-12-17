@@ -1039,8 +1039,14 @@ describe('AgentController', () => {
     const result = await controller.prompt('Run dynamic')
     expect(result.text).toBe('Dynamic step 2.')
     expect(seenPrepareSteps).toEqual([
-      { toolsAllowed: true, context: { step: 1, toolsAllowed: true } },
-      { toolsAllowed: true, context: { step: 2, toolsAllowed: true } }
+      {
+        toolsAllowed: true,
+        context: { step: 1, toolsAllowed: true, elapsedMs: expect.any(Number) }
+      },
+      {
+        toolsAllowed: true,
+        context: { step: 2, toolsAllowed: true, elapsedMs: expect.any(Number) }
+      }
     ])
     expect(provider.getState().requests[0]?.messages[0]).toEqual({
       role: 'system',
@@ -1056,5 +1062,74 @@ describe('AgentController', () => {
     const continued = await controller.continue()
     expect(continued.text).toBe('Continued.')
     expect(beforeRunTexts).toEqual(['Run dynamic', undefined])
+  })
+
+  it('user disables tools after five failures when cacheRetention is active or none, then prefix tools follow retention', async () => {
+    const failingRegistry: ToolExecutionPort = {
+      executeBatch: async (calls) =>
+        calls.map((call) => ({
+          result: {
+            type: 'tool-result' as const,
+            toolCallId: call.toolCallId,
+            toolName: call.toolName,
+            output: 'permission denied',
+            isError: true
+          },
+          trace: {
+            toolCallId: call.toolCallId,
+            toolName: call.toolName,
+            input: call.input,
+            output: 'permission denied',
+            isError: true,
+            startedAt: 1,
+            finishedAt: 2,
+            durationMs: 1
+          }
+        }))
+    }
+    const repeatedResponses = () => [
+      fauxResponse([fauxToolCall('Read', { path: 'secret.ts' }, 'f1')]),
+      fauxResponse([fauxToolCall('Read', { path: 'secret.ts' }, 'f2')]),
+      fauxResponse([fauxToolCall('Read', { path: 'secret.ts' }, 'f3')]),
+      fauxResponse([fauxToolCall('Read', { path: 'secret.ts' }, 'f4')]),
+      fauxResponse([fauxToolCall('Read', { path: 'secret.ts' }, 'f5')]),
+      fauxResponse('Summary after tools disabled.')
+    ]
+
+    const defaultRetentionProvider = createFauxChatProvider({ responses: repeatedResponses() })
+    const defaultRetentionController = createAgentController({
+      provider: defaultRetentionProvider,
+      tools: [READ_TOOL],
+      registry: failingRegistry
+    })
+    const defaultResult = await defaultRetentionController.prompt('Read secret')
+    expect(defaultResult.text).toBe('Summary after tools disabled.')
+    const defaultFinalRequest = defaultRetentionProvider.getState().requests[5]
+    expect(defaultFinalRequest?.tools).toEqual([READ_TOOL])
+    expect(defaultFinalRequest?.toolChoice).toBe('none')
+
+    const shortRetentionProvider = createFauxChatProvider({ responses: repeatedResponses() })
+    const shortRetentionController = createAgentController({
+      provider: shortRetentionProvider,
+      tools: [READ_TOOL],
+      registry: failingRegistry,
+      cacheRetention: 'short'
+    })
+    await shortRetentionController.prompt('Read secret with short cache')
+    const shortFinalRequest = shortRetentionProvider.getState().requests[5]
+    expect(shortFinalRequest?.tools).toEqual([READ_TOOL])
+    expect(shortFinalRequest?.toolChoice).toBe('none')
+
+    const noCacheProvider = createFauxChatProvider({ responses: repeatedResponses() })
+    const noCacheController = createAgentController({
+      provider: noCacheProvider,
+      tools: [READ_TOOL],
+      registry: failingRegistry,
+      cacheRetention: 'none'
+    })
+    await noCacheController.prompt('Read secret without cache')
+    const noCacheFinalRequest = noCacheProvider.getState().requests[5]
+    expect(noCacheFinalRequest?.tools).toBeUndefined()
+    expect(noCacheFinalRequest?.toolChoice).toBeUndefined()
   })
 })

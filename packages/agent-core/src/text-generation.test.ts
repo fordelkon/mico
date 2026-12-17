@@ -2,10 +2,16 @@ import {
   type ChatProvider,
   type ChatProviderStreamInput,
   type ProviderStreamPart,
+  type ProviderUsage,
   providerFinish
 } from '@mico/ai-providers'
-import { describe, expect, it } from 'vitest'
-import { TextGeneration, TextGenerationRejected } from './index'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  createTelemetryCollector,
+  TextGeneration,
+  TextGenerationRejected,
+  type TelemetrySpanStart
+} from './index'
 
 interface Deferred<T> {
   promise: Promise<T>
@@ -118,20 +124,53 @@ describe('TextGeneration', () => {
     }
   )
 
-  it('user exceeds the budget when reasoning and text add up, then the stream closes', async () => {
+  it('user receives reasoning beyond maxOutputChars when within maxReasoningChars, then text succeeds', async () => {
+    const runner = new TextGeneration()
+    const provider = providerFrom(async () =>
+      streamFrom([
+        { type: 'reasoning-delta', id: 'reasoning', delta: '1234567890' },
+        text('abc'),
+        stop
+      ])
+    )
+    await expect(runner.generate({ provider, request: input(), maxOutputChars: 6 })).resolves.toBe(
+      'abc'
+    )
+  })
+
+  it('user exceeds maxOutputChars when text deltas overflow, then the stream closes', async () => {
+    let closed = false
+    const runner = new TextGeneration()
+    const provider = providerFrom(async () =>
+      streamFrom([text('1234'), text('567'), stop], () => {
+        closed = true
+      })
+    )
+    await expect(
+      runner.generate({ provider, request: input(), maxOutputChars: 6 })
+    ).rejects.toThrow('maximum length of 6 characters')
+    expect(closed).toBe(true)
+  })
+
+  it('user exceeds maxReasoningChars when reasoning deltas overflow, then the stream closes', async () => {
     let closed = false
     const runner = new TextGeneration()
     const provider = providerFrom(async () =>
       streamFrom(
-        [{ type: 'reasoning-delta', id: 'reasoning', delta: '1234' }, text('abc'), stop],
+        [{ type: 'reasoning-delta', id: 'reasoning', delta: '12345' }, text('ok'), stop],
         () => {
           closed = true
         }
       )
     )
-    await expect(
-      runner.generate({ provider, request: input(), maxOutputChars: 6 })
-    ).rejects.toThrow('maximum length of 6 characters')
+    const pending = runner.generate({
+      provider,
+      request: input(),
+      maxOutputChars: 6,
+      maxReasoningChars: 4
+    })
+    await expect(pending).rejects.toThrow(TextGenerationRejected)
+    await expect(pending).rejects.toThrow('maximum length of 4 characters')
     expect(closed).toBe(true)
   })
 
@@ -303,5 +342,117 @@ describe('TextGeneration', () => {
       failure
     )
     await runner.drain()
+  })
+
+  it('user attaches telemetry and onUsage when generating text, then model_step span and usage are recorded', async () => {
+    vi.useFakeTimers()
+    try {
+      const collector = createTelemetryCollector({ traceId: 'trace-text-gen' })
+      const startedSpans: TelemetrySpanStart[] = []
+      const telemetry = {
+        traceId: collector.traceId,
+        parentSpanId: 'parent-compaction',
+        sink: {
+          onSpanStart: (span: TelemetrySpanStart) => {
+            startedSpans.push(span)
+          },
+          onSpanEnd: collector.sink.onSpanEnd
+        }
+      }
+      const receivedUsages: ProviderUsage[] = []
+      const usage: ProviderUsage = {
+        inputTokens: 120,
+        cachedInputTokens: 80,
+        outputTokens: 25,
+        totalTokens: 225
+      }
+      const provider = providerFrom(async () => ({
+        async *[Symbol.asyncIterator](): AsyncIterator<ProviderStreamPart> {
+          vi.advanceTimersByTime(35)
+          yield { type: 'reasoning-delta', id: 'r1', delta: 'brief check' }
+          vi.advanceTimersByTime(15)
+          yield text('Compacted summary.')
+          yield providerFinish({ reason: 'stop', usage })
+        }
+      }))
+      const runner = new TextGeneration()
+      const request: ChatProviderStreamInput = {
+        ...input(),
+        thinkingEffort: 'low',
+        toolChoice: 'none'
+      }
+
+      await expect(
+        runner.generate({
+          provider,
+          request,
+          maxOutputChars: 200,
+          telemetry,
+          telemetrySpanName: 'compaction_summary',
+          onUsage: (reported) => receivedUsages.push(reported)
+        })
+      ).resolves.toBe('Compacted summary.')
+
+      expect(receivedUsages).toEqual([usage])
+      expect(startedSpans).toHaveLength(1)
+      expect(startedSpans[0]).toMatchObject({
+        traceId: 'trace-text-gen',
+        parentSpanId: 'parent-compaction',
+        kind: 'model_step',
+        name: 'compaction_summary'
+      })
+
+      const summary = collector.snapshot()
+      expect(summary.stepCount).toBe(1)
+      expect(summary.ttftMs).toBe(35)
+      expect(summary.usage.usageStatus).toBe('complete')
+      expect(summary.usage.cacheHitRate).toBe(0.4)
+      expect(summary.spans[0]).toMatchObject({
+        spanId: startedSpans[0]?.spanId,
+        parentSpanId: 'parent-compaction',
+        kind: 'model_step',
+        name: 'compaction_summary',
+        status: 'ok',
+        finishReason: 'stop',
+        timeToFirstTokenMs: 35,
+        durationMs: 50,
+        thinkingEffort: 'low',
+        toolChoice: 'none',
+        usage
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('user encounters a rejection with telemetry attached when generating text, then error span omits fabricated stop', async () => {
+    const collector = createTelemetryCollector({ traceId: 'trace-text-err' })
+    const runner = new TextGeneration()
+    const usage: ProviderUsage = { inputTokens: 50, outputTokens: 10, totalTokens: 60 }
+    const observedUsages: ProviderUsage[] = []
+    const provider = providerFrom(async () =>
+      streamFrom([text('Truncated'), providerFinish({ reason: 'length', usage })])
+    )
+
+    await expect(
+      runner.generate({
+        provider,
+        request: input(),
+        maxOutputChars: 100,
+        telemetry: collector.context,
+        onUsage: (reported) => observedUsages.push(reported)
+      })
+    ).rejects.toThrow(TextGenerationRejected)
+
+    expect(observedUsages).toEqual([usage])
+    const summary = collector.snapshot()
+    expect(summary.spans[0]).toMatchObject({
+      kind: 'model_step',
+      name: 'text_generation',
+      status: 'error',
+      errorKind: 'execution',
+      finishReason: 'length',
+      usage
+    })
   })
 })

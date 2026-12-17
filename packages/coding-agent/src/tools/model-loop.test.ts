@@ -326,7 +326,6 @@ describe('Model loop with workspace tools', () => {
         [read(3, 'missing'), read(4, 'exists')],
         [read(5, 'missing')],
         [read(6, 'missing')],
-        ...Array.from({ length: 5 }, (_, index) => [read(index + 7, 'other')]),
         new ProviderError('transport'),
         [{ type: 'text-delta', id: 'summary', delta: 'Only one file could be read.' }]
       ],
@@ -345,14 +344,14 @@ describe('Model loop with workspace tools', () => {
         onContextMeasurement: (measurement) => measurements.push(measurement)
       })
     )
-    expect(prompts).toEqual([8, 10])
+    expect(prompts).toEqual([3, 5])
     expect(text).toEqual(['Only one file could be read.'])
-    expect(requests.slice(0, 10).every((request) => request.tools?.length)).toBe(true)
-    expect(requests[10].tools).toBeUndefined()
-    expect(requests[10].messages.filter(({ role }) => role === 'tool')).toHaveLength(10)
-    expect(requests[11]).toBe(requests[10])
-    expect(measurements).toHaveLength(11)
-    expect(measurements[10]).toEqual(estimatePreparedContextTokens(requests[10].messages))
+    expect(requests.slice(0, 5).every((request) => request.tools?.length)).toBe(true)
+    expect(requests[5].tools).toBeUndefined()
+    expect(requests[5].messages.filter(({ role }) => role === 'tool')).toHaveLength(5)
+    expect(requests[6]).toBe(requests[5])
+    expect(measurements).toHaveLength(6)
+    expect(measurements[5]).toEqual(estimatePreparedContextTokens(requests[5].messages))
   })
 
   it('user sees tool history replayed when the model is re-prompted, then it continues', async () => {

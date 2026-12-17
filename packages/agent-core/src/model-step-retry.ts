@@ -9,10 +9,17 @@ interface RetryEvent {
 interface RetryOptions {
   maxAttempts: number
   retryDelayMs: number
+  maxDelayMs?: number
+  maxRetryAfterMs?: number
   onRetry?: (event: RetryEvent) => void
+  onAttemptStart?: (attempt: number) => void
 }
 const MAX_BACKOFF_MS = 30_000
-const MAX_PROVIDER_WAIT_MS = 120_000
+const MIN_RETRY_AFTER_CEILING_MS = 60_000
+
+function resolveNonNegativeFinite(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) && value >= 0 ? value : fallback
+}
 
 function wait(delayMs: number, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted()
@@ -40,9 +47,15 @@ class ModelStepRetry {
     provider: ChatProvider,
     request: ChatProviderStreamInput
   ): AsyncIterable<ProviderStreamPart> {
-    const { maxAttempts, retryDelayMs, onRetry } = this.options
+    const { maxAttempts, retryDelayMs, onRetry, onAttemptStart } = this.options
+    const maxDelayMs = resolveNonNegativeFinite(this.options.maxDelayMs, MAX_BACKOFF_MS)
+    const maxRetryAfterMs = resolveNonNegativeFinite(
+      this.options.maxRetryAfterMs,
+      Math.max(MIN_RETRY_AFTER_CEILING_MS, maxDelayMs * 4)
+    )
     for (let attempt = 1; ; attempt += 1) {
       request.signal.throwIfAborted()
+      onAttemptStart?.(attempt)
       let observed = false
       try {
         const stream = await provider.stream(request)
@@ -62,15 +75,19 @@ class ModelStepRetry {
           !isRetryableProviderError(error)
         )
           throw error
-        const backoff = Math.min(MAX_BACKOFF_MS, retryDelayMs * 2 ** (attempt - 1))
-        const providerDelay =
+        const backoff = Math.min(maxDelayMs, retryDelayMs * 2 ** (attempt - 1))
+        const rawProviderDelay =
           error instanceof ProviderError
-            ? Math.max(
-                0,
-                error.retryAt !== undefined ? error.retryAt - Date.now() : (error.retryAfterMs ?? 0)
-              )
+            ? error.retryAt !== undefined
+              ? error.retryAt - Date.now()
+              : error.retryAfterMs
+            : undefined
+        if (rawProviderDelay === Number.POSITIVE_INFINITY) throw error
+        const providerDelay =
+          rawProviderDelay !== undefined && Number.isFinite(rawProviderDelay)
+            ? Math.max(0, rawProviderDelay)
             : 0
-        if (providerDelay > MAX_PROVIDER_WAIT_MS) throw error
+        if (providerDelay > maxRetryAfterMs) throw error
         const delay = Math.max(providerDelay, Math.floor(backoff * (0.8 + Math.random() * 0.2)))
         this.retries += 1
         onRetry?.({ attempt: attempt + 1, maxAttempts, retryDelayMs: delay })
