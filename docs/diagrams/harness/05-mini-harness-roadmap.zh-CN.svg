@@ -258,15 +258,15 @@
       <text x="472" y="483.7" class="node-code">Seam: session-tree.ts + runtime.ts</text>
     </g>
     <g id="n-b-telemetry">
-      <rect x="452" y="592" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
-      <rect x="453" y="600" width="3.5" height="170" rx="1.75" fill="var(--tone-amber-stroke)"/>
-      <rect x="466" y="602" width="99" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
-      <text x="474" y="614.2" class="node-badge" fill="var(--tone-amber-badge-fg)">近期 · 显式观测</text>
+      <rect x="452" y="592" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="453" y="600" width="3.5" height="170" rx="1.75" fill="var(--tone-emerald-stroke)"/>
+      <rect x="466" y="602" width="110" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="474" y="614.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">已落地 · 显式观测</text>
       <text x="466" y="638.5" class="node-title">显式 TelemetryContext（零 ALS）</text>
-      <text x="466" y="657.5" class="node-subtitle">零 AsyncLocalStorage 隐式上下文，提供纯回调 Span、缓</text>
-      <text x="466" y="672.0" class="node-subtitle">存命中统计与无正文隐私指标。</text>
+      <text x="466" y="657.5" class="node-subtitle">零 AsyncLocalStorage 回调 Span、TTFT/步耗统计与 null</text>
+      <text x="466" y="672.0" class="node-subtitle">≠ 0 严格脱敏指标。</text>
       <rect x="466" y="681.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="472" y="693.7" class="node-code">Seam: agent-core/contracts + diagnostics.ts</text>
+      <text x="472" y="693.7" class="node-code">packages/agent-core/src/telemetry.ts</text>
     </g>
     <g id="n-b-subagent">
       <rect x="452" y="802" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -283,44 +283,44 @@
     <g id="n-c-worktree">
       <rect x="852" y="172" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="853" y="180" width="3.5" height="170" rx="1.75" fill="var(--tone-violet-stroke)"/>
-      <rect x="866" y="182" width="126" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
-      <text x="874" y="194.2" class="node-badge" fill="var(--tone-violet-badge-fg)">前沿 · 隔离写 Worker</text>
+      <rect x="866" y="182" width="149" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="874" y="194.2" class="node-badge" fill="var(--tone-violet-badge-fg)">下一阶段 · 隔离写 Worker</text>
       <text x="866" y="218.5" class="node-title">Worktree 隔离可写子代理</text>
-      <text x="866" y="237.5" class="node-subtitle">为每个写 Worker 分配独立 git worktree 沙箱，经可审阅</text>
-      <text x="866" y="252.0" class="node-subtitle">Patch 门禁合并回主工作区。</text>
+      <text x="866" y="237.5" class="node-subtitle">独立 git worktree、git merge-tree 内存冲突探测与可审阅</text>
+      <text x="866" y="252.0" class="node-subtitle">Patch 审批门禁。</text>
       <rect x="866" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="872" y="273.7" class="node-code">Builds on: Virtual WorkspaceOps + authorizeTool</text>
     </g>
     <g id="n-c-memory">
       <rect x="852" y="382" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="853" y="390" width="3.5" height="170" rx="1.75" fill="var(--tone-violet-stroke)"/>
-      <rect x="866" y="392" width="99" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
-      <text x="874" y="404.2" class="node-badge" fill="var(--tone-violet-badge-fg)">前沿 · 语义记忆</text>
-      <text x="866" y="428.5" class="node-title">语义记忆整合与基准验证</text>
-      <text x="866" y="447.5" class="node-subtitle">跨会话经验蒸馏与语义检索，严格以现有词法</text>
-      <text x="866" y="462.0" class="node-subtitle">SearchMemory 为基线验证召回净增益。</text>
+      <rect x="866" y="392" width="122" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="874" y="404.2" class="node-badge" fill="var(--tone-violet-badge-fg)">下一阶段 · 语义记忆</text>
+      <text x="866" y="428.5" class="node-title">语义记忆整合与防投毒门禁</text>
+      <text x="866" y="447.5" class="node-subtitle">双时态墓碑、文件哈希标脏与混合检索，严格对照词法基线</text>
+      <text x="866" y="462.0" class="node-subtitle">验证净召回增益。</text>
       <rect x="866" y="471.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="872" y="483.7" class="node-code">Builds on: memory/schema.ts + SessionTree</text>
     </g>
     <g id="n-c-evals">
-      <rect x="852" y="592" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
-      <rect x="853" y="600" width="3.5" height="170" rx="1.75" fill="var(--tone-violet-stroke)"/>
-      <rect x="866" y="602" width="100" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
-      <text x="874" y="614.2" class="node-badge" fill="var(--tone-violet-badge-fg)">前沿 · A/B 评测</text>
+      <rect x="852" y="592" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="853" y="600" width="3.5" height="170" rx="1.75" fill="var(--tone-emerald-stroke)"/>
+      <rect x="866" y="602" width="111" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="874" y="614.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">已落地 · A/B 评测</text>
       <text x="866" y="638.5" class="node-title">配对 A/B Harness 评测套件</text>
-      <text x="866" y="657.5" class="node-subtitle">在种子仓库上对不同提示词/工具策略执行统计学通过率提</text>
-      <text x="866" y="672.0" class="node-subtitle">升、缓存命中率与成本评分。</text>
+      <text x="866" y="657.5" class="node-subtitle">AB/BA 种子仓库框架、防篡改隐藏评分器与精确统计检验，</text>
+      <text x="866" y="672.0" class="node-subtitle">已验证 Frontier v3 净提升。</text>
       <rect x="866" y="681.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="872" y="693.7" class="node-code">Builds on: createTestHarness + TelemetryContext</text>
+      <text x="872" y="693.7" class="node-code">@mico/coding-agent/eval + pnpm eval</text>
     </g>
     <g id="n-c-parked">
       <rect x="852" y="802" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="853" y="810" width="3.5" height="170" rx="1.75" fill="var(--tone-violet-stroke)"/>
-      <rect x="866" y="812" width="99" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
-      <text x="874" y="824.2" class="node-badge" fill="var(--tone-violet-badge-fg)">前沿 · 长程任务</text>
+      <rect x="866" y="812" width="122" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="874" y="824.2" class="node-badge" fill="var(--tone-violet-badge-fg)">下一阶段 · 长程任务</text>
       <text x="866" y="848.5" class="node-title">持久化挂起任务与可恢复调度</text>
-      <text x="866" y="867.5" class="node-subtitle">支持跨应用重启暂停与恢复的长周期目标调度器，内置硬预</text>
-      <text x="866" y="882.0" class="node-subtitle">算与安全恢复门禁。</text>
+      <text x="866" y="867.5" class="node-subtitle">Effect Sandwich + WAL 账本 + 目标态对账 + 跨重启硬预算</text>
+      <text x="866" y="882.0" class="node-subtitle">与安全恢复门禁。</text>
       <rect x="866" y="891.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="872" y="903.7" class="node-code">Builds on: runtime.ts + SessionTree + Subagent</text>
     </g>
@@ -357,6 +357,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1020" x2="1204" y2="1020" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1041" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 个组件 · 34 处已校验源码路径</text>
+    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 个组件 · 38 处已校验源码路径</text>
   </g>
 </svg>

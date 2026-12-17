@@ -359,29 +359,34 @@
     {
       "id": "n-b-telemetry",
       "group": "grp-phase-b",
-      "role": "roadmap",
-      "tone": "amber",
-      "badge": { "en": "NEXT · Observability", "zh": "近期 · 显式观测" },
+      "role": "harness",
+      "tone": "emerald",
+      "badge": { "en": "LANDED · Observability", "zh": "已落地 · 显式观测" },
       "title": { "en": "Explicit TelemetryContext", "zh": "显式 TelemetryContext（零 ALS）" },
       "subtitle": {
-        "en": "Zero-AsyncLocalStorage callback spans, cache-hit accounting & content-free latency metrics.",
-        "zh": "零 AsyncLocalStorage 隐式上下文，提供纯回调 Span、缓存命中统计与无正文隐私指标。"
+        "en": "Zero-ALS callback spans, TTFT/step/tool latency & null-safe usage accounting.",
+        "zh": "零 AsyncLocalStorage 回调 Span、TTFT/步耗统计与 null ≠ 0 严格脱敏指标。"
       },
-      "code": "Seam: agent-core/contracts + diagnostics.ts",
+      "code": "packages/agent-core/src/telemetry.ts",
       "sources": [
-        "packages/agent-core/src/contracts.ts",
-        "packages/ai-providers/src/contracts.ts",
-        "src/main/ai/conversation/diagnostics.ts"
+        "packages/agent-core/src/telemetry.ts",
+        "packages/agent-core/src/model-loop.ts",
+        "packages/coding-agent/src/harness/minimal-harness.ts"
       ],
-      "symbols": ["AgentEvent", "ProviderPerformanceMetrics", "getSessionDiagnostics"],
+      "symbols": [
+        "TelemetryContext",
+        "createTelemetryCollector",
+        "NullableUsageSummary",
+        "summarizeStepUsages"
+      ],
       "invariants": {
         "en": [
-          "Target: keep @mico/agent-core 100% Node-free by passing TelemetryContext explicitly.",
-          "Metrics stay strictly content-free (timings, token/cache ratios, errorKind counts)."
+          "Landed: @mico/agent-core stays 100% Node-free with explicit TelemetryContext spans.",
+          "Metrics stay content-free and keep unavailable usage strictly null (never 0)."
         ],
         "zh": [
-          "演进目标：以显式参数传递观测回调，继续维持 @mico/agent-core 零 Node 内置依赖。",
-          "指标严格脱敏，仅采集耗时、缓存命中率与错误分类计数。"
+          "已落地：显式传递 TelemetryContext，@mico/agent-core 保持 100% 零 Node 内置依赖。",
+          "指标严格无正文，且缺失用量保持 null 绝不混同为 0。"
         ]
       },
       "x": 452,
@@ -426,11 +431,11 @@
       "group": "grp-phase-c",
       "role": "extension",
       "tone": "violet",
-      "badge": { "en": "HORIZON · Multi-Agent", "zh": "前沿 · 隔离写 Worker" },
+      "badge": { "en": "NEXT · Multi-Agent", "zh": "下一阶段 · 隔离写 Worker" },
       "title": { "en": "Worktree-Isolated Writable Workers", "zh": "Worktree 隔离可写子代理" },
       "subtitle": {
-        "en": "Per-worker git worktree sandboxes with structured diffs & explicit patch approval gates.",
-        "zh": "为每个写 Worker 分配独立 git worktree 沙箱，经可审阅 Patch 门禁合并回主工作区。"
+        "en": "Per-worker git worktrees + git merge-tree --write-tree conflict probing & patch gates.",
+        "zh": "独立 git worktree、git merge-tree 内存冲突探测与可审阅 Patch 审批门禁。"
       },
       "code": "Builds on: Virtual WorkspaceOps + authorizeTool",
       "sources": [
@@ -441,12 +446,12 @@
       "symbols": ["WorkspaceOperations", "authorizeTool", "generateWindowedDiff"],
       "invariants": {
         "en": [
-          "Horizon: workers never mutate the user's live working tree without patch approval.",
-          "Uses windowed diffs and deterministic conflict checks prior to landing edits."
+          "Harness & secrets stay outside sandbox; git merge-tree --write-tree probes conflicts in-memory.",
+          "Must beat single-agent control in paired A/B evals before enabling parallel write fleets."
         ],
         "zh": [
-          "前沿目标：Worker 绝不未经审阅直接改写主工作树，所有变更通过 Patch 审批落地。",
-          "合并前提供窗口化 Diff 预览与确定性冲突检测。"
+          "编排器与凭据常驻沙箱外，以 git merge-tree --write-tree 实现零修改内存冲突检测。",
+          "落地前须在配对 A/B 评测中相对单代理对照组证明净收益高于多代理成本税。"
         ]
       },
       "x": 852,
@@ -459,11 +464,11 @@
       "group": "grp-phase-c",
       "role": "storage",
       "tone": "violet",
-      "badge": { "en": "HORIZON · Memory", "zh": "前沿 · 语义记忆" },
-      "title": { "en": "Semantic Memory Consolidation", "zh": "语义记忆整合与基准验证" },
+      "badge": { "en": "NEXT · Memory", "zh": "下一阶段 · 语义记忆" },
+      "title": { "en": "Semantic Memory Consolidation", "zh": "语义记忆整合与防投毒门禁" },
       "subtitle": {
-        "en": "Cross-session distillation & semantic retrieval strictly benchmarked against lexical baseline.",
-        "zh": "跨会话经验蒸馏与语义检索，严格以现有词法 SearchMemory 为基线验证召回净增益。"
+        "en": "Bi-temporal tombstones, file-hash staleness & hybrid recall gated on lexical baseline.",
+        "zh": "双时态墓碑、文件哈希标脏与混合检索，严格对照词法基线验证净召回增益。"
       },
       "code": "Builds on: memory/schema.ts + SessionTree",
       "sources": [
@@ -474,12 +479,12 @@
       "symbols": ["MemorySearchInputSchema", "MemoryRememberInputSchema", "MemoryRecord"],
       "invariants": {
         "en": [
-          "Horizon: adopts semantic recall only where A/B evals beat simple lexical search.",
-          "Preserves explicit user approval for persistent memory writes and deletions."
+          "Never replaces live rg/glob for code; benchmarks paraphrase recall vs BM25/lexical baseline.",
+          "Enforces provenance + user approval on memory writes to block cross-session poisoning."
         ],
         "zh": [
-          "前沿目标：仅在 A/B 评测明确超越词法检索的场景启用语义召回。",
-          "持续保留持久化记忆写入与遗忘操作的显式用户授权。"
+          "源码仍坚持确定性 rg/glob；仅在超越词法基线时启用语义检索。",
+          "写路径强制溯源与用户审批，防御跨会话记忆投毒并保持跨项目隔离。"
         ]
       },
       "x": 852,
@@ -490,28 +495,35 @@
     {
       "id": "n-c-evals",
       "group": "grp-phase-c",
-      "role": "eval",
-      "tone": "violet",
-      "badge": { "en": "HORIZON · Grading", "zh": "前沿 · A/B 评测" },
+      "role": "harness",
+      "tone": "emerald",
+      "badge": { "en": "LANDED · Grading", "zh": "已落地 · A/B 评测" },
       "title": { "en": "Paired A/B Harness Eval Suite", "zh": "配对 A/B Harness 评测套件" },
       "subtitle": {
-        "en": "Statistical pass-rate lift, prompt-cache hit ratio & token-cost grading on seeded repos.",
-        "zh": "在种子仓库上对不同提示词/工具策略执行统计学通过率提升、缓存命中率与成本评分。"
+        "en": "AB/BA seeded-repo runner, hidden graders, exact McNemar/perm stats & Frontier v3 lift.",
+        "zh": "AB/BA 种子仓库框架、防篡改隐藏评分器与精确统计检验，已验证 Frontier v3 净提升。"
       },
-      "code": "Builds on: createTestHarness + TelemetryContext",
+      "code": "@mico/coding-agent/eval + pnpm eval",
       "sources": [
-        "packages/coding-agent/src/harness/test-harness.ts",
-        "packages/ai-providers/src/faux-provider.ts"
+        "packages/coding-agent/src/eval/runner.ts",
+        "packages/coding-agent/src/eval/grader.ts",
+        "packages/coding-agent/src/eval/statistics.ts",
+        "packages/coding-agent/src/harness/middleware.ts"
       ],
-      "symbols": ["createTestHarness", "createFauxChatProvider", "getTotalUsage"],
+      "symbols": [
+        "runPairedEvalSuite",
+        "gradeScenarioWorkspace",
+        "exactMcNemarTest",
+        "createFrontierHarnessExtensions"
+      ],
       "invariants": {
         "en": [
-          "Horizon: every harness change proves measurable lift vs baseline before shipping.",
-          "Separates deterministic offline fixture regressions from live-model A/B benchmarks."
+          "Landed: negative-control + tamper-proof hidden graders across 10 multi-file seeded repos.",
+          "Verified live (40 trials): +10pp solve, -23.9% steps (p=0.011), -23.9% uncached in (p=0.008)."
         ],
         "zh": [
-          "前沿目标：所有 Harness 策略变更均需以对照基线的量化收益作为准入依据。",
-          "清晰区分零网络确定性回归套件与真实模型 A/B 基准评测。"
+          "已落地：10 个多文件种子仓库配强制负对照与防篡改只读隐藏测试门禁。",
+          "双协议 40 次实测验证 Frontier v3：通过率 +10pp、步数 -23.9%（p=0.011）、未缓存输入 -23.9%（p=0.008）。"
         ]
       },
       "x": 852,
@@ -524,11 +536,11 @@
       "group": "grp-phase-c",
       "role": "extension",
       "tone": "violet",
-      "badge": { "en": "HORIZON · Autonomy", "zh": "前沿 · 长程任务" },
+      "badge": { "en": "NEXT · Autonomy", "zh": "下一阶段 · 长程任务" },
       "title": { "en": "Durable Parked Tasks & Schedulers", "zh": "持久化挂起任务与可恢复调度" },
       "subtitle": {
-        "en": "Crash-safe resumable goals parked across app restarts with explicit budget & recovery gates.",
-        "zh": "支持跨应用重启暂停与恢复的长周期目标调度器，内置硬预算与安全恢复门禁。"
+        "en": "Effect Sandwich + WAL ledger + target reconciliation + restart-safe hard budgets.",
+        "zh": "Effect Sandwich + WAL 账本 + 目标态对账 + 跨重启硬预算与安全恢复门禁。"
       },
       "code": "Builds on: runtime.ts + SessionTree + Subagent",
       "sources": [
@@ -539,12 +551,12 @@
       "symbols": ["SessionRuntimeService", "RECORD_TASK_PROGRESS", "JsonlSessionStore"],
       "invariants": {
         "en": [
-          "Horizon: persists task checkpoints and never auto-resumes across unknown tool outcomes.",
-          "Bounds unattended runs with explicit wall-clock, step and token ceilings."
+          "Combines idempotency keys + local WAL + post-crash target reconciliation; blocks unknown outcomes.",
+          "Persists wall-clock/step/token/resume ceilings and never silently restores stale permissions."
         ],
         "zh": [
-          "前沿目标：持久化目标检查点，遇到未知工具副作用时绝不自动续跑。",
-          "为无人值守运行设置显式时长、步数与 Token 硬上限。"
+          "结合幂等键 + 本地 WAL + 崩溃后目标态对账，遇未知工具副作用绝不自动续跑。",
+          "持久化时长/步数/Token/恢复硬上限，跨进程重启绝不静默恢复过期授权。"
         ]
       },
       "x": 852,

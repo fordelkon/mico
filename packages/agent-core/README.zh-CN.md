@@ -44,12 +44,12 @@ export async function answer(provider: ChatProvider, question: string, signal: A
 - **截断工具调用防护与输出续写**：当模型响应以 `finishReason: 'length'` 结束且包含工具调用时，这些调用绝不会派发给 `registry`，而是立即以错误结果（`errorKind: 'execution'`）结算，让模型在下一步改用精简参数重试。纯文本的 `length` 响应最多执行一次有界续写，再次触顶时抛出 `OutputTokenLimitError`。
 - **工具完成实时结算与完整兜底**：当 `registry.executeBatch` 回调 `callbacks.onExecutionSettled` 时，每个工具在完成瞬间即触发 `journal.recordToolExecutionSettled`、`onToolResult`、`onEvent({ type: 'tool_execution_end', ... })` 与 UI 分片输出，同时 `AgentStep.toolResults` 及重放的 `tool` 历史严格保持助手提交顺序。若自定义 `ToolExecutionPort` 未调用 `onExecutionSettled`，批次结束后的兜底结算路径仍会对每个尚未结算的调用补调 `journal.recordToolExecutionSettled`、`onToolResult`、`tool_execution_end` 与 UI 分片输出，且绝不重复触发。
 - **推理重放保留**：携带脱敏标记、签名或 `providerMetadata` 的推理分片即使可见 `text` 为空，也会保留在助手消息中。
-- **结构化事件、轨迹与用量**：`onEvent` 持续推送 `agent_start`、`step_start`、`text_delta`、`thinking_delta`、`tool_call`、`tool_execution_start`、`tool_execution_update`、`tool_execution_end`、`steering_applied`、`retry`、`step_end` 与 `agent_end`（累计用量 `AggregatedUsage` 通过 `emptyAggregatedUsage` / `addProviderUsage` 汇总）。`ToolExecutionTrace` 保留结构化 `details`、`errorKind` 与 `durationMs`。
+- **结构化事件、轨迹、用量与零-ALS 遥测**：`onEvent` 持续推送 `agent_start`、`step_start`、`text_delta`、`thinking_delta`、`tool_call`、`tool_execution_start`、`tool_execution_update`、`tool_execution_end`、`steering_applied`、`continuation_injected`、`retry`、`step_end` 与 `agent_end`（累计用量 `AggregatedUsage` 通过 `emptyAggregatedUsage` / `addProviderUsage` 汇总）。传入显式 `TelemetryContext`（由 `createTelemetryCollector` 构建）可零 `AsyncLocalStorage`、零 Node 内置依赖地采集无正文 `turn` / `model_step` / `tool_execution` Span、TTFT、步耗与 `NullableUsageSummary`（`complete | partial | missing`，严格区分 `null` 与 `0`）。`ToolExecutionTrace` 保留结构化 `details`、`errorKind` 与 `durationMs`。
 - **步骤准备与状态流转**：
-  - `prepareStep(history, toolsAllowed)` 为每个逻辑步骤构建一次请求（`PreparedStepInput`：`messages`、`tools`、`cacheRetention`、`sessionId`、`maxTokens` 与 `temperature`）；在收到任意 Provider 分片前的传输重试会原样复用该请求。
+  - `prepareStep(history, toolsAllowed)` 为每个逻辑步骤构建一次请求（`PreparedStepInput`：`messages`、`tools`、`cacheRetention`、`sessionId`、`maxTokens`、`temperature` 与 `collectPerformanceMetrics`）；在收到任意 Provider 分片前的传输重试会原样复用该请求。
   - `prepareNextStep(context: NextStepContext)`（`{ step, history, lastStep, toolsAllowed }`）在循环继续时的步骤间隙异步运行。`NextStepContext` 会传入重复失败熔断器当前的真实 `toolsAllowed` 状态，并在运行前将快照到的 steering 消息预先并入 `history`（便于回合内压缩或历史替换感知待注入的纠正内容），而 `steering.apply()` 仍仅在 `prepareNextStep` 与 `prepareStep` 均成功完成后才真正提交。
-  - `onAfterStep(step, { history, usage })` 在 `onStep` 之后运行；返回 `{ action: 'stop' }` 可在发送 `agent_end` 后干净结束，返回 `{ action: 'continue' }` 则即便在纯文本回复后也可请求继续执行下一步。
-- **重复失败熔断与实时纠正（Steering）**：连续三次完全相同且全部出错的工具批次会注入恢复提示；连续五次会禁用工具（`toolsAllowed = false`）并要求总结（若模型仍强行调用工具则抛出 `ToolLoopError`）。`getSteering` 在已结算的步骤边界快照待注入的用户文本，并在请求准备成功后通过同步 `apply()` 提交一次。
+  - `onAfterStep(step, { history, usage })` 在 `onStep` 之后运行；返回 `{ action: 'stop' }` 可在发送 `agent_end` 后干净结束，返回 `{ action: 'continue', continuationPrompt? }` 则可请求继续执行下一步（并可通过 `continuation_injected` 事件同步将续跑提示写入 `AgentController` 历史）。
+- **重复失败熔断与实时纠正（Steering）**：连续三次完全相同且全部出错的工具批次会注入恢复提示；连续五次会禁用工具（`toolsAllowed = false`）并要求总结（若模型仍强行调用工具则抛出 `ToolLoopError`）；纯失败批次流中的 A→B→A→B 振荡同样触发滑动窗口恢复提示，且不干扰包含成功调用的轮询。`getSteering` 在已结算的步骤边界快照待注入的用户文本，并在请求准备成功后通过同步 `apply()` 提交一次。
 
 ## Level-1 有状态 Mini Harness（`createAgentController`）
 

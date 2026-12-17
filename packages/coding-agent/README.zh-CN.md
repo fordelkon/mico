@@ -82,9 +82,11 @@ await harness.dispose()
 
 `onToolCall` 默认 fail-closed：钩子抛出异常或超时会直接阻断工具执行，绝不会绕过授权。
 
-## 确定性测试（Level 5）
+## 确定性测试与配对 A/B 评测（Level 5）
 
-`createTestHarness` 创建隔离临时工作区并内置 `createFauxChatProvider`（默认开启前缀缓存模拟），自动采集 `AgentEvent`、`ToolExecutionTrace` 与 `AggregatedUsage`：
+`createTestHarness` 创建隔离临时工作区并内置 `createFauxChatProvider`（默认开启前缀缓存模拟），自动采集 `AgentEvent`、`ToolExecutionTrace` 与 `AggregatedUsage`。
+
+面向 Harness 策略优化，`@mico/coding-agent` 同时导出可组合的前沿中间件（`createFrontierHarnessExtensions`：`LocalContextSnapshot`、`EditFeedbackAndBreaker` 与 SemaPLC `Edit-Voids-Verdicts` 门禁 `VerificationGate`）以及配对 A/B 评测套件（`@mico/coding-agent/eval`：`EVAL_SCENARIOS`、`runPairedEvalSuite`、`gradeScenarioWorkspace`、`verifyScenarioNegativeControl`、`exactMcNemarTest`、`pairedPermutationTest`、`formatPairedEvalMarkdown`）。可通过 `pnpm eval --suite negative-control` 离线检验负对照，或通过 `pnpm eval --suite paired-ab --protocol both --thinking low` 针对 `.env` 执行真实双协议配对评测。详见[真实模型配对 A/B 评测报告](../../docs/harness-evaluation.zh-CN.md#真实模型配对-ab-harness-评测2026-年-12-月-17-日)。
 
 ```ts
 import { fauxResponse, fauxToolCall } from '@mico/ai-providers'

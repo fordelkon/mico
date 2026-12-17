@@ -82,9 +82,11 @@ await harness.dispose()
 
 Extensions adapt directly to `ToolRegistry`'s unified `ToolInterceptors` contract via `ExtensionRunner.toToolInterceptors()` under cooperative `hookTimeoutMs` deadlines. `onToolCall` fails closed: a thrown exception or hook timeout blocks tool execution rather than bypassing authorization. Both L3 `createWorkspaceHarness` and L4 `SessionCompactor` share `generateCompactionSummary` (`src/context/compaction-summarizer.ts`) for bounded batch summarization and cumulative `<read-files>` / `<modified-files>` carry-forward.
 
-## Deterministic testing (Level 5)
+## Deterministic testing & Paired A/B evals (Level 5)
 
-`createTestHarness` creates an isolated temporary workspace paired with `createFauxChatProvider` (prompt-cache simulation enabled by default) and records all `AgentEvent`s, `ToolExecutionTrace`s, and `AggregatedUsage`:
+`createTestHarness` creates an isolated temporary workspace paired with `createFauxChatProvider` (prompt-cache simulation enabled by default) and records all `AgentEvent`s, `ToolExecutionTrace`s, and `AggregatedUsage`.
+
+For harness optimization experiments, `@mico/coding-agent` also exports composable frontier middleware (`createFrontierHarnessExtensions`: `LocalContextSnapshot`, `EditFeedbackAndBreaker`, and SemaPLC `Edit-Voids-Verdicts` `VerificationGate`) and the Paired A/B Eval Suite (`@mico/coding-agent/eval`: `EVAL_SCENARIOS`, `runPairedEvalSuite`, `gradeScenarioWorkspace`, `verifyScenarioNegativeControl`, `exactMcNemarTest`, `pairedPermutationTest`, `formatPairedEvalMarkdown`). Run `pnpm eval --suite negative-control` offline or `pnpm eval --suite paired-ab --protocol both --thinking low` against `.env` credentials. See [harness-evaluation.md](../../docs/harness-evaluation.md#live-paired-ab-harness-evaluation-december-17-2026) for live benchmark results.
 
 ```ts
 import { fauxResponse, fauxToolCall } from '@mico/ai-providers'

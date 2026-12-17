@@ -98,14 +98,71 @@ pnpm test:e2e --project=electron tests/e2e/specs/tools.spec.ts tests/e2e/specs/a
 
 当时的投影保留了最近六份完整结果，其余每份保留 512 字节。分批输入为 `Evidence ` 后接从零开始的序号，指令为 `Summarize.`，预算为 12,000 个 token，无先前摘要。两版每批累计覆盖的记录数相同，依次为 750、1,491 和 2,000。测量使用 Node 24.19.0 和 Intel Core Ultra 9 275HX，每版预热两次，再交替进行五次计时。计时范围仅包括批次选择。
 
+## 真实模型配对 A/B Harness 评测（2026 年 12 月 17 日）
+
+基于对 [Awesome Harness Engineering](https://github.com/ai-boost/awesome-harness-engineering)（2025–2026 年约 645 项一手文献与工程实践）的全面调研，Mico 正式落地 **阶段 B 里程碑 3**（零-ALS `TelemetryContext` 与 `NullableUsageSummary`，位于 `packages/agent-core/src/telemetry.ts`）与 **阶段 C 里程碑 2**（配对 A/B Harness 评测套件 `packages/coding-agent/src/eval/` 与 CLI 入口 `pnpm eval`）。
+
+### 评测方法论与防作弊门禁
+
+- **离线确定性回归与在线真实评测严格分离**：[`eval-suite.test.ts`](../packages/coding-agent/src/eval/eval-suite.test.ts)、[`middleware.test.ts`](../packages/coding-agent/src/harness/middleware.test.ts) 与 [`telemetry.test.ts`](../packages/agent-core/src/telemetry.test.ts) 使用 `createFauxChatProvider` 零外网纳入 `pnpm test`；在线实测独立通过 `pnpm eval` 加载本地 `.env` 执行（严禁打印或记录凭据）。
+- **10 个多文件预植缺陷种子仓库**（`EVAL_SCENARIOS`，位于 [`scenarios.ts`](../packages/coding-agent/src/eval/scenarios.ts)）：`lru-ttl-cache`、`csv-rfc4180`、`semver-ranges`、`dag-scheduler`、`template-xss-engine`、`module-graph-bundler`、`ini-config-merger`、`token-bucket-limiter`、`unified-diff-applier`、`sql-query-builder`。
+- **强制负对照与防篡改只读隐藏评分器**（[`grader.ts`](../packages/coding-agent/src/eval/grader.ts)）：每个种子仓库在未改动源码上必须先验证测试失败（**10/10 全部验证通过**）；评分时仅将代理修改的 `src/` 文件拷贝到干净的基准工作树，检测并拒收任何对 `test/` 的篡改（`testTampered`），再注入只读隐藏测试通过 `execFile(node, ['--test', ...])` 直接核验退出码（无管道掩码）。
+- **AB/BA 交替编排与缓存隔离**（[`runner.ts`](../packages/coding-agent/src/eval/runner.ts)）：偶数场景先 A 后 B、奇数场景先 B 后 A，每次运行分配唯一 `sessionId` 彻底阻断双臂间 KV 缓存串扰；缺失用量严格保留为 `null`（`usageStatus: 'complete' | 'partial' | 'missing'`），绝不伪造为 `0`。
+- **小样本精确统计学检验**（[`statistics.ts`](../packages/coding-agent/src/eval/statistics.ts)）：通过率报告 Wilson 95% 置信区间与双侧 Exact McNemar 精确二项检验；连续指标采用精确配对符号翻转置换检验（$n \le 14$ 穷举 $2^n$，$n > 14$ 固定种子蒙特卡洛）、配对 Bootstrap 95% 置信区间、Hodges–Lehmann 配对中位差与配对 Cohen's $d_z$。
+
+### 轨迹驱动迭代发现（`glm-5-3-flash-260828`，Anthropic & OpenAI 双协议）
+
+在 `.env` 配置的 `anthropic-compatible` 与 `openai-compatible` 双协议端点上，经探活诊断与三轮实测迭代（v1 → v2 → v3），验证出四项关键工程结论：
+
+1. **修复 OpenAI 兼容端点用量盲区（L1–L3）**：`openai-compatible` 仅在传入 `collectPerformanceMetrics: true` 时发送 `stream_options: { include_usage: true }`。通过 `PreparedStepInput` 在 L1–L3 默认透传后，OpenAI 真实用量完整覆盖率从 **0% 提升至 90–100%**，同时 L0 协议单测零破坏。
+2. **定位 Anthropic 省略 `thinking` 触发无上限思考陷阱**：对拒绝 `thinking: { type: 'disabled' }`（HTTP 400）且默认开启无上限思考的网关，省略 `thinking` 会导致单步狂吐 >139 KB `thinking_delta` 并触发 90 s 超时（0/3）；改用 `thinkingEffort: 'low'`（`adaptive` + `output_config.effort: 'low'`）后单步耗时从 >20 s 降至 1.5 s。
+3. **实测提前拦截过度验证与 Flash 模型降级回退（v1 与 v2，现场复现 [`arXiv:2608.11888`](https://arxiv.org/abs/2608.11888) 与 [`FreeHand arXiv:2612.02442`](https://arxiv.org/abs/2612.02442)）**：
+   - **v1**（OpenAI 10 对 AB/BA，无条件开启 `requireSpecAudit: true`）：隐藏测试代码正确率从 `70%` 升至 `80%`，但平均耗时显著增加 **+24,050 ms**（`p = 0.0352`），把 3 个已通过测试的样本拖入 120 s 超时（净通过率反跌至 `5/10 vs 6/10`）。
+   - **v2**（Anthropic 8 对试点，在 Flash 模型上将提示词切为 `minimal` 并加入边界自检文案）：首步前缀跌破服务端缓存最小阈值，并在 `dag-scheduler`、`template-xss-engine`、`ini-config-merger` 上诱发 11–17 步临时脚本循环。
+4. **Frontier v3（纯结构化 ACI + 默认缓存，双臂严格保持同一 `promptPreset: 'standard'`）**：组合 `cacheRetention: 'short'`、`createLocalContextSnapshotExtension()`（不可变 `role: 'user'` 工作区快照）、`createEditFeedbackAndBreakerExtension()`（窗口化 diff 反馈 + 2 次连续失败熔断器）与 `createVerificationGateExtension({ requireSpecAudit: false })`（纯 SemaPLC *Edit-Voids-Verdicts* 门禁），并同步修复 `RepeatedToolFailures`、`cut-point.ts`、`bash-tool.ts`、`edit-tool.ts`、`search-tool.ts`、`workspace-harness.ts` 与 `delegate-research-tool.ts`。
+
+### 真实双协议配对 A/B 实测结果 — Frontier v3 vs. Phase A 基线（40 次实测 / 20 对 AB/BA）
+
+模型：`glm-5-3-flash-260828` · `thinkingEffort: 'low'` · `maxSteps: 18` · `timeoutMs: 120,000` · 双臂统一锁定 `promptPreset: 'standard'` 与 `toolProfile: 'standard'` · 全部 40 次运行测试篡改计数均为 `0`。
+
+| 统计维度 | Arm A · Phase A 基线 | Arm B · Frontier v3 | 配对差值（B - A） | 95% Bootstrap 置信区间 | 精确置换 / McNemar $p$ |
+| --- | ---: | ---: | ---: | --- | ---: |
+| **Anthropic 通过率**（10 对） | `5/10` (50.0%) | **`7/10` (70.0%)** | **+20.0 pp**（B 胜 2 / A 胜 0） | `[0.0, +50.0]` pp | `0.5000` |
+| **Anthropic 平均步数** | `10.10` | **`7.50`** | **`-2.60` (-25.7%)** | `[-4.60, -0.70]` | **`0.0430`** |
+| **Anthropic 未缓存输入 Token**（9 完整对） | `19,765` | **`15,190`** | **`-4,575` (-23.1%)** | `[-8,829, -1,246]` | **`0.0156`** |
+| **Anthropic 总 Token**（9 完整对） | `51,300` | **`41,460`** | **`-9,841` (-19.2%)** | `[-25,166, +3,069]` | `0.2422` |
+| **Anthropic 端到端耗时** | `56,748 ms` | **`49,244 ms`** | **`-7,505 ms` (-13.2%)** | `[-19,557, +2,773]` | `0.2578` |
+| **OpenAI 通过率**（10 对） | `7/10` (70.0%) | **`7/10` (70.0%)** | `0.0 pp`（B 胜 1 / A 胜 1） | `[-30.0, +30.0]` pp | `1.0000` |
+| **OpenAI 平均步数** | `9.60` | **`7.50`** | **`-2.10` (-21.9%)** | `[-4.50, +0.10]` | `0.1543` |
+| **OpenAI 未缓存输入 Token**（9 完整对） | `17,979` | **`13,536`** | **`-4,444` (-24.7%)** | `[-8,954, -1]` | `0.1133` |
+| **OpenAI 总 Token**（9 完整对） | `52,645` | **`36,467`** | **`-16,178` (-30.7%)** | `[-39,090, +4,235]` | `0.1992` |
+| **双协议合并通过率**（20 对 / 40 次实测） | `12/20` (60.0%) | **`14/20` (70.0%)** | **+10.0 pp**（B 胜 3 / A 胜 1） | Wilson: `[38.7%, 78.1%]` → `[48.1%, 85.5%]` | `0.6250` |
+| **双协议合并步数**（20 对） | `9.85` | **`7.50`** | **`-2.35` (-23.9%)**（$d_z = -0.66$） | `[-4.0, -0.8]` | **`0.0111`** |
+| **双协议合并未缓存输入 Token**（18 完整对） | `18,872` | **`14,363`** | **`-4,509` (-23.9%)**（$d_z = -0.69$） | `[-7,489, -1,713]` | **`0.0083`** |
+| **双协议合并总 Token**（18 完整对） | `51,973` | **`38,964`** | **`-13,009` (-25.0%)**（$d_z = -0.44$） | `[-26,942, -802]` | `0.0788` |
+| **双协议合并耗时**（20 对） | `56,572 ms` | **`53,502 ms`** | **`-3,070 ms` (-5.4%)**（HL `-4,062 ms`） | `[-14,006, +8,832]` | `0.6167` |
+| **双协议单通过成本（CAPO）** | `77,959 tok/pass` | **`60,574 tok/pass`** | **`-17,385` (-22.3%)** | — | — |
+
+### 本地复现配对 A/B 评测
+
+```sh
+# 1. 零网络验证 10 个预植缺陷仓库负对照全部失败
+pnpm eval --suite negative-control
+
+# 2. 运行离线确定性遥测、中间件与配对评测单元测试
+pnpm exec vitest run packages/agent-core/src/telemetry.test.ts packages/coding-agent/src/harness/middleware.test.ts packages/coding-agent/src/eval/eval-suite.test.ts
+
+# 3. 针对 .env 中配置的 Anthropic 与 OpenAI 协议运行真实双协议 AB/BA 配对评测
+pnpm eval --suite paired-ab --protocol both --thinking low --max-steps 18 --timeout-ms 120000
+```
+
 ## 待实现能力与验收标准
 
 ![渐进式 Mini Harness 演进路线图（阶段 A → B → C）](diagrams/harness/05-mini-harness-roadmap.zh-CN.svg)
 
-*阶段 A（L0–L5 基座：全工作区 1,794 用例——应用套件 1,407 用例，含 `@mico/coding-agent` 418 用例与 `@mico/agent-core` 65 用例；`@mico/ui` 148 用例；`@mico/ai-providers` 239 用例）已落地。下列开放验收标准对应阶段 B（虚拟化/沙箱 `WorkspaceOperations`、桌面 L4 步间压缩与会话树 UI、零 ALS `TelemetryContext`、可编程子代理）与阶段 C（Worktree 隔离可写 Worker、配对 A/B 评测套件、语义记忆整合、持久化挂起任务）。完整路线图见 [Mini Harness 演进路线图](harness-architecture.zh-CN.md#mini-harness-演进路线图阶段-a--阶段-b--阶段-c)与[交互式架构浏览器](diagrams/harness-explorer.html)。*
+*阶段 A（L0–L5 基座）、阶段 B 里程碑 3（零-ALS `TelemetryContext`）与阶段 C 里程碑 2（配对 A/B 评测套件 + Frontier v3 中间件）已落地。下列开放验收标准对应剩余阶段 B 升级（虚拟化/沙箱 `WorkspaceOperations`、桌面 L4 步间压缩与会话树 UI、可编程子代理）与阶段 C 前沿里程碑（Worktree 隔离可写 Worker、语义记忆整合、持久化挂起任务）。完整路线图见 [Mini Harness 演进路线图](harness-architecture.zh-CN.md#mini-harness-演进路线图阶段-a--阶段-b--阶段-c)与[交互式架构浏览器](diagrams/harness-explorer.html)。*
 
-1. **在运行中的回合内生成摘要检查点。** [Anthropic 的上下文工程指南](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents)讨论了精简历史与保留关键细节之间的取舍。L3 `createWorkspaceHarness` 已落地回合内切点自动压缩（`autoCompaction: { enabled: true, midTurn: true }`），在保持工具调用与结果配对完整的同时延续累积文件操作清单。在 L4 桌面宿主（`CodingAgent` + SQLite）中，请求投影可精简已结算的文件写入参数，必要上下文仍超限时目前仍默认在已结算边界停止，待桌面端可选开关 UI、回合内摘要中断恢复测试、变更单次执行验证及原始回执查阅补齐后再开放。
-2. **能独立编辑文件的子代理。** [Codex 工作流指南](https://developers.openai.com/blog/mastering-codex-remote-for-engineering)介绍了独立工作树。Mico 的研究子代理目前只有只读权限。允许写入时，需要隔离的工作副本、明确的权限范围、可审查的补丁和冲突处理机制。两个子代理编辑同一文件时，应各自产生一份可检查的方案，并保留用户尚未提交的改动。工作树本身无法限制 Shell 或网络访问。
-3. **持久目标与独立评估。** [Codex 目标机制](https://developers.openai.com/cookbook/examples/codex/using_goals_in_codex)利用代理进入空闲状态的时机和任务完成证据来判断进度。Mico 会保存交接记录，目前还没有自主目标调度器。引入调度器之前，应准备内容一致、预先植入相同缺陷的仓库副本，分别评估单代理执行和委派执行。按照 [Anthropic 的评估指南](https://www.anthropic.com/research/demystifying-evals-for-ai-agents)，根据最终文件和测试结果评分。记录重复操作、审批失败、耗时，以及主代理和子代理各次请求报告的用量。用量缺失和用量为零要分开记录。
-4. **语义召回与后台记忆整理。** 以现有词法检索为基线，比较同义改写的召回、误匹配和过时结果。样本要包含已纠正或删除的记录、不相关项目，以及用户明确拒绝过的操作。
-5. **通用代码执行与可恢复的子代理。** 当前读取程序按固定序列执行，研究子代理随父代理本次尝试结束。引入循环或独立执行之前，应验证隔离、取消、资源上限、重启后的身份识别和部分执行结果的核对。
+1. **在运行中的回合内生成摘要检查点。** [Anthropic 的上下文工程指南](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents)讨论了精简历史与保留关键细节之间的取舍。L3 `createWorkspaceHarness` 已落地回合内切点自动压缩（现已修复挂起 steering 保留与 `<modified-files>` 过滤失败编辑）。在 L4 桌面宿主（`CodingAgent` + SQLite）中，必要上下文超限时仍默认在已结算边界停止，待桌面端可选开关 UI、中断恢复测试、单次执行验证与 `Constraint Pinning`（`arXiv:2606.22528`）补齐后再开放。
+2. **Worktree 隔离可写 Worker（阶段 C 里程碑 1）。** 参考 [OpenAI Harness Engineering](https://openai.com/index/harness-engineering/) 与 [Codex 工作流指南](https://developers.openai.com/blog/mastering-codex-remote-for-engineering)，为每个写 Worker 分配独立 git worktree 并保持编排器、凭据与钩子配置严格置于沙箱外；落地前以 Git 2.38+ `git merge-tree --write-tree` 在内存中完成零修改冲突探测，并在临时工作树验证虚拟合并树编译与测试；同时在 `pnpm eval` 中以单代理为对照组验证净收益足以覆盖多代理 1.5–3.3× Token 税（`Carpool` 纪律）。
+3. **语义记忆整合（阶段 C 里程碑 3）。** 源码检索坚持实时确定性 `rg`/`glob`（[`arXiv:2609.00006`](https://arxiv.org/abs/2609.00006) 表明 0/11 生产编程 Harness 使用代码向量 RAG）。跨会话语义/混合检索须严格以 Mico 现有词法 `SearchMemory` / BM25 基线为对照组，验证同义改写召回净增益、双时态墓碑（`valid_from`/`valid_to`）、代码重构后的文件哈希标脏、跨项目隔离以及写路径防投毒门禁（强制来源溯源与显式用户审批，防范 [`arXiv:2609.13889`](https://arxiv.org/abs/2609.13889)）。
+4. **持久化挂起任务与目标调度器（阶段 C 里程碑 4）。** 结合 Pi Durable **Effect Sandwich**（持久化意图 → 执行 → 持久化结果）、确定性幂等键 + 本地 WAL 账本 + 崩溃后目标态对账（[`arXiv:2611.23353`](https://arxiv.org/abs/2611.23353)：仅有幂等键在崩溃重放时仍会产生 117/200 重复副作用）、对齐的上下文+工作区快照（`AgentRewind`）、跨重启持久化的单调安全硬上限（墙钟/步数/Token/恢复次数）、跨重启禁止静默恢复过期会话权限（[`arXiv:2604.14228`](https://arxiv.org/abs/2604.14228)），以及遇未知工具结果严格阻断自动续跑。
