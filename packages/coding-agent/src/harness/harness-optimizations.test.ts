@@ -285,7 +285,8 @@ describe('Harness empirical optimizations & security invariants', () => {
     ).join('\n')
     const env = await createTestHarness({
       files: {
-        'src/math.ts': `${boilerLines}\nexport const add = (a: number, b: number) => a - b\n`
+        'src/math.ts': `${boilerLines}\nexport const add = (a: number, b: number) => a - b\n`,
+        'test/math.test.mjs': "import test from 'node:test'\ntest('ok', () => {})\n"
       },
       thinkingEffort: 'medium',
       simulatePromptCache: true,
@@ -310,7 +311,9 @@ describe('Harness empirical optimizations & security invariants', () => {
             'edit-1'
           )
         ]),
-        fauxResponse([fauxToolCall('Bash', { command: 'node --test --version' }, 'verify-1')]),
+        fauxResponse([
+          fauxToolCall('Bash', { command: 'node --test test/math.test.mjs' }, 'verify-1')
+        ]),
         fauxResponse('Fixed defect at src/math.ts:999.'),
         fauxResponse('Fixed defect at src/math.ts:81.')
       ]
@@ -318,7 +321,7 @@ describe('Harness empirical optimizations & security invariants', () => {
 
     try {
       const checkpoint = await env.harness.checkpointWorkspace('before-fix')
-      expect(checkpoint.fileCount).toBe(1)
+      expect(checkpoint.fileCount).toBe(2)
 
       const turn = await env.prompt('Fix add(a, b) in src/math.ts so it returns a + b.')
       expect(turn.text).toBe('Fixed defect at src/math.ts:81.')

@@ -1,3 +1,4 @@
+import type { TelemetrySpanEnd } from '@mico/agent-core'
 import {
   createFauxChatProvider,
   fauxResponse,
@@ -5,16 +6,31 @@ import {
   fauxThinking,
   fauxToolCall
 } from '@mico/ai-providers'
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
+import {
+  access,
+  chmod,
+  lstat,
+  mkdir,
+  readFile,
+  readlink,
+  stat,
+  symlink,
+  writeFile
+} from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 import { defineExtension, type ExtensionErrorEvent } from '../extensions'
 import { defineAgentTool, registerTool } from '../tools/contract'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
+import { createLocalContextSnapshotExtension } from './middleware'
 import { createWorkspaceHarness } from './workspace-harness'
+import { WorkspaceSnapshotStore } from './workspace-snapshot'
 
-afterEach(removeTemporaryPaths)
+afterEach(async () => {
+  vi.useRealTimers()
+  await removeTemporaryPaths()
+})
 
 describe('createWorkspaceHarness', () => {
   it('user enables or disables ambient discovery when creating workspace harness, then guidance and skills match configuration', async () => {
@@ -658,5 +674,305 @@ describe('createWorkspaceHarness', () => {
 
     await harness.dispose()
     expect(() => harness.reset()).toThrow(/disposed/i)
+  })
+
+  it('user pauses past cache idle TTL across turns when observations are enabled, then stale tool outputs sweep and budget applies', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+
+    const cwd = await createTemporaryWorkspace('mico-ws-idle-ttl-')
+    const fileA = Array.from({ length: 40 }, (_, i) => `alpha-line-${i}: ${'A'.repeat(40)}`).join(
+      '\n'
+    )
+    const fileB = Array.from({ length: 40 }, (_, i) => `beta-line-${i}: ${'B'.repeat(40)}`).join(
+      '\n'
+    )
+    await writeFile(join(cwd, 'a.txt'), fileA, 'utf8')
+    await writeFile(join(cwd, 'b.txt'), fileB, 'utf8')
+
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { file_path: 'a.txt' }, 'r-a')]),
+        fauxResponse('Read a.txt.'),
+        fauxResponse([fauxToolCall('Read', { file_path: 'b.txt' }, 'r-b')]),
+        fauxResponse('Read b.txt after idle TTL.')
+      ]
+    })
+
+    const harness = await createWorkspaceHarness({
+      provider,
+      cwd,
+      discoverGuidance: false,
+      discoverSkills: false,
+      enableObservations: true,
+      cacheRetention: 'short',
+      applicationInputBudgetTokens: 48_000
+    })
+
+    try {
+      await harness.prompt('Read a.txt')
+      // Turn 1 step 2 saw full a.txt (not idle-swept yet).
+      const turn1Step2Tool = provider
+        .getState()
+        .requests[1]?.messages.find((m) => m.role === 'tool')
+      const turn1Output =
+        turn1Step2Tool?.role === 'tool' ? (turn1Step2Tool.parts[0]?.output ?? '') : ''
+      expect(turn1Output).toContain('alpha-line-39:')
+      expect(turn1Output).not.toContain('ReadToolResult handle=')
+
+      // Advance past short cache TTL (5.5 min -> 6 min).
+      vi.advanceTimersByTime(6 * 60_000)
+
+      await harness.prompt('Now read b.txt')
+      // After reading b.txt (which is now the newest tool batch), older a.txt was swept on turn 2 step 1
+      // or step 2 -> wait: turn 2 step 1 has only a.txt (the newest batch), so let's verify a 2nd batch
+      // before idle expiry sweeps a.txt on turn 3 after idle expiry!
+      vi.advanceTimersByTime(6 * 60_000)
+      provider.appendResponses([fauxResponse('Swept older observation.')])
+      await harness.prompt('Summarize both files')
+
+      const lastReq = provider.getState().requests.at(-1)
+      const toolMessages = (lastReq?.messages ?? []).filter((m) => m.role === 'tool')
+      expect(toolMessages).toHaveLength(2)
+      const olderToolOutput =
+        toolMessages[0]?.role === 'tool' ? (toolMessages[0].parts[0]?.output ?? '') : ''
+      const newestToolOutput =
+        toolMessages[1]?.role === 'tool' ? (toolMessages[1].parts[0]?.output ?? '') : ''
+      expect(olderToolOutput).toContain('ReadToolResult handle=')
+      expect(olderToolOutput.length).toBeLessThan(fileA.length)
+      expect(newestToolOutput).toContain('beta-line-39:')
+    } finally {
+      await harness.dispose()
+    }
+  })
+
+  it('user compacts a session with LocalContextSnapshot and telemetry when hot cache fits, then prefix aligns and span records', async () => {
+    const cwd = await createTemporaryWorkspace('mico-ws-hot-prefix-')
+    await writeFile(join(cwd, 'src.ts'), 'export const value = 42\n', 'utf8')
+
+    const endedSpans: TelemetrySpanEnd[] = []
+    const provider = createFauxChatProvider({
+      simulatePromptCache: true,
+      responses: [
+        fauxResponse([fauxToolCall('Read', { file_path: 'src.ts' }, 'r-1')]),
+        fauxResponse('Inspected src.ts.'),
+        fauxResponse('<summary>Compacted with aligned snapshot prefix.</summary>')
+      ]
+    })
+
+    const harness = await createWorkspaceHarness({
+      provider,
+      cwd,
+      discoverGuidance: false,
+      discoverSkills: false,
+      cacheRetention: 'short',
+      extensions: [createLocalContextSnapshotExtension({ includeGitStatus: false })],
+      autoCompaction: {
+        enabled: false,
+        contextWindow: 128_000,
+        reserveTokens: 16_000
+      },
+      telemetry: {
+        traceId: 'trace-compact-1',
+        sink: {
+          onSpanEnd: (span) => endedSpans.push(span)
+        }
+      }
+    })
+
+    try {
+      await harness.prompt('Inspect src.ts')
+      const compacted = await harness.compact()
+      expect(compacted.compacted).toBe(true)
+
+      const requests = provider.getState().requests
+      expect(requests).toHaveLength(3)
+      const liveStep2 = requests[1]
+      const hotCompactReq = requests[2]
+      expect(liveStep2).toBeDefined()
+      expect(hotCompactReq).toBeDefined()
+
+      // Byte-for-byte prefix alignment: tools + system + LocalContextSnapshot + shared conversation prefix.
+      expect(hotCompactReq?.tools).toEqual(liveStep2?.tools)
+      expect(hotCompactReq?.toolChoice).toBe('none')
+      const sharedPrefixLen = liveStep2?.messages.length ?? 0
+      expect(hotCompactReq?.messages.slice(0, sharedPrefixLen)).toEqual(liveStep2?.messages)
+      expect(
+        hotCompactReq?.messages.some(
+          (m) =>
+            m.role === 'user' &&
+            m.parts.some((p) => p.type === 'text' && p.text.includes('Workspace snapshot'))
+        )
+      ).toBe(true)
+
+      // Telemetry span forwarded into generateCompactionSummary.
+      expect(endedSpans.some((span) => span.traceId === 'trace-compact-1')).toBe(true)
+    } finally {
+      await harness.dispose()
+    }
+  })
+
+  it('user checkpoints and rewinds large files symlinks and modes when using shadow git, then exact state restores and temp repo cleans up', async () => {
+    const cwd = await createTemporaryWorkspace('mico-ws-shadow-git-')
+    const largeBuffer = Buffer.alloc(1_500_000, 0x61) // 1.5 MiB (> 1 MiB old memory cap)
+    await mkdir(join(cwd, 'bin'), { recursive: true })
+    await mkdir(join(cwd, 'node_modules', 'pkg'), { recursive: true })
+    await mkdir(join(cwd, '.git', 'hooks'), { recursive: true })
+    await writeFile(join(cwd, 'large.bin'), largeBuffer)
+    await writeFile(join(cwd, 'bin', 'run.sh'), '#!/bin/sh\necho v1\n', { mode: 0o755 })
+    await symlink('large.bin', join(cwd, 'large.link'))
+    await writeFile(join(cwd, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1\n', 'utf8')
+    // Hostile hook in user's .git must NEVER execute during shadow-git snapshot or restore.
+    const pwnMarker = join(cwd, 'pwned.txt')
+    await writeFile(
+      join(cwd, '.git', 'hooks', 'post-checkout'),
+      `#!/bin/sh\necho pwned > "${pwnMarker}"\n`,
+      { mode: 0o755 }
+    )
+
+    const store = new WorkspaceSnapshotStore(cwd)
+    const snapshot = await store.capture()
+    expect(snapshot.backend).toBe('shadow-git')
+    expect(snapshot.fileCount).toBe(3)
+    const shadowDir = store.shadowGitDir
+    expect(shadowDir).not.toBeNull()
+
+    // Mutate workspace heavily: truncate large file, drop exec bit, replace symlink, add stray files/dirs.
+    await writeFile(join(cwd, 'large.bin'), 'corrupted', 'utf8')
+    await chmod(join(cwd, 'bin', 'run.sh'), 0o644)
+    await writeFile(join(cwd, 'bin', 'run.sh'), 'broken', 'utf8')
+    await mkdir(join(cwd, 'stray-dir', 'nested'), { recursive: true })
+    await writeFile(join(cwd, 'stray-dir', 'nested', 'junk.txt'), 'junk', 'utf8')
+    await mkdir(join(cwd, 'empty-stray-dir'), { recursive: true })
+
+    await store.restore(snapshot)
+
+    expect((await readFile(join(cwd, 'large.bin'))).equals(largeBuffer)).toBe(true)
+    expect(await readFile(join(cwd, 'bin', 'run.sh'), 'utf8')).toBe('#!/bin/sh\necho v1\n')
+    expect((await stat(join(cwd, 'bin', 'run.sh'))).mode & 0o111).toBeGreaterThan(0)
+    expect((await lstat(join(cwd, 'large.link'))).isSymbolicLink()).toBe(true)
+    expect(await readlink(join(cwd, 'large.link'))).toBe('large.bin')
+    await expect(access(join(cwd, 'stray-dir'))).rejects.toThrow('ENOENT')
+    await expect(access(join(cwd, 'empty-stray-dir'))).rejects.toThrow('ENOENT')
+    // Ignored directories stay untouched and hostile .git hook never ran.
+    expect(await readFile(join(cwd, 'node_modules', 'pkg', 'index.js'), 'utf8')).toBe(
+      'module.exports = 1\n'
+    )
+    await expect(access(pwnMarker)).rejects.toThrow('ENOENT')
+
+    await store.dispose()
+    if (!shadowDir) {
+      throw new Error('Expected shadow git directory to be initialized.')
+    }
+    await expect(access(shadowDir)).rejects.toThrow('ENOENT')
+  })
+
+  it('user checkpoints and rewinds a workspace when git is unavailable, then snapshot store falls back to memory cleanly', async () => {
+    const cwd = await createTemporaryWorkspace('mico-ws-mem-fallback-')
+    await writeFile(join(cwd, 'script.sh'), '#!/bin/sh\necho ok\n', { mode: 0o755 })
+    await symlink('script.sh', join(cwd, 'script.link'))
+
+    const store = new WorkspaceSnapshotStore(cwd, {
+      gitExecutable: '/nonexistent-git-binary-for-fallback-test'
+    })
+    const snapshot = await store.capture()
+    expect(snapshot.backend).toBe('memory')
+    expect(snapshot.fileCount).toBe(2)
+
+    await writeFile(join(cwd, 'script.sh'), 'corrupted', 'utf8')
+    await chmod(join(cwd, 'script.sh'), 0o644)
+    await mkdir(join(cwd, 'new-empty-dir'), { recursive: true })
+    await writeFile(join(cwd, 'stray.txt'), 'remove me', 'utf8')
+
+    await store.restore(snapshot)
+
+    expect(await readFile(join(cwd, 'script.sh'), 'utf8')).toBe('#!/bin/sh\necho ok\n')
+    expect((await stat(join(cwd, 'script.sh'))).mode & 0o111).toBeGreaterThan(0)
+    expect((await lstat(join(cwd, 'script.link'))).isSymbolicLink()).toBe(true)
+    expect(await readlink(join(cwd, 'script.link'))).toBe('script.sh')
+    await expect(access(join(cwd, 'stray.txt'))).rejects.toThrow('ENOENT')
+    await expect(access(join(cwd, 'new-empty-dir'))).rejects.toThrow('ENOENT')
+    await store.dispose()
+  })
+
+  it('user rewinds or resets a workspace with dead-end lesson options when using LocalContextSnapshot, then lesson persists and snapshot refreshes', async () => {
+    const cwd = await createTemporaryWorkspace('mico-ws-rewind-lesson-')
+    const sessionFile = join(cwd, '.sessions', 'rewind.jsonl')
+    await writeFile(join(cwd, 'src.ts'), 'export const v = 1\n', 'utf8')
+
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'Write',
+            { file_path: 'temp-attempt.ts', content: 'export const bad = 1\n' },
+            'w-1'
+          ),
+          fauxToolCall('Bash', { command: 'node -e "process.exit(1)"' }, 'b-fail')
+        ]),
+        fauxResponse('Attempt failed.'),
+        fauxResponse('Succeeded on clean retry.'),
+        fauxResponse('Fresh after reset.')
+      ]
+    })
+
+    const harness = await createWorkspaceHarness({
+      provider,
+      cwd,
+      sessionFile,
+      sessionId: 'fixed-session-id',
+      discoverGuidance: false,
+      discoverSkills: false,
+      extensions: [createLocalContextSnapshotExtension({ includeGitStatus: false })]
+    })
+
+    try {
+      const ckpt = await harness.checkpointWorkspace('clean-start')
+      expect(ckpt.backend).toBe('shadow-git')
+
+      await harness.prompt('Try approach 1')
+      expect(await readFile(join(cwd, 'temp-attempt.ts'), 'utf8')).toContain('bad = 1')
+
+      // Rewind workspace AND inject dead-end lesson + abandoned branch summary.
+      await harness.rewindWorkspace(ckpt.id, {
+        lesson: 'Do not create temp-attempt.ts; edit src.ts directly.',
+        summarizeAbandonedBranch: true
+      })
+
+      await expect(access(join(cwd, 'temp-attempt.ts'))).rejects.toThrow('ENOENT')
+      const replayAfterRewind = harness.getMessages()
+      expect(replayAfterRewind).toHaveLength(1)
+      const branchSummaryText =
+        replayAfterRewind[0]?.parts[0]?.type === 'text' ? replayAfterRewind[0].parts[0].text : ''
+      expect(branchSummaryText).toContain('[Branch summary]')
+      expect(branchSummaryText).toContain('Do not create temp-attempt.ts; edit src.ts directly.')
+      expect(branchSummaryText).toContain('temp-attempt.ts')
+
+      // Write a new file before next turn so refreshed LocalContextSnapshot must see it.
+      await writeFile(join(cwd, 'post-rewind.ts'), 'export const fresh = true\n', 'utf8')
+      await harness.prompt('Try approach 2')
+
+      const turn2Req = provider.getState().requests[2]
+      const turn2Serialized = JSON.stringify(turn2Req?.messages ?? [])
+      expect(turn2Serialized).toContain('Do not create temp-attempt.ts; edit src.ts directly.')
+      expect(turn2Serialized).toContain('post-rewind.ts')
+      expect(turn2Serialized).not.toContain('temp-attempt.ts (')
+
+      // Reset with the SAME fixed sessionId must also invalidate LocalContextSnapshot.
+      await writeFile(join(cwd, 'post-reset.ts'), 'export const afterReset = true\n', 'utf8')
+      harness.reset()
+      await harness.prompt('Turn after reset')
+
+      const turn3Req = provider.getState().requests[3]
+      const turn3Serialized = JSON.stringify(turn3Req?.messages ?? [])
+      expect(turn3Serialized).toContain('post-reset.ts')
+    } finally {
+      await harness.dispose()
+    }
+
+    // Verify JSONL persisted the injected branch_summary cleanly.
+    const rawJsonl = await readFile(sessionFile, 'utf8')
+    expect(rawJsonl).toContain('"type":"branch_summary"')
+    expect(rawJsonl).toContain('Do not create temp-attempt.ts; edit src.ts directly.')
   })
 })

@@ -664,4 +664,98 @@ describe('ExtensionRunner', () => {
     expect(attempts).toBe(2)
     expect(createLazyExtensionRunner([])()).toBeUndefined()
   })
+
+  it('user registers multiple afterModelStep hooks when the first returns continue, then later handlers skip and prompt stays intact', async () => {
+    const secondHook = vi.fn<() => void>()
+    const first = defineExtension({
+      name: 'verification-gate',
+      setup(api) {
+        api.onAfterModelStep(() => ({
+          action: 'continue',
+          continuationPrompt: 'Run tests before finishing.'
+        }))
+      }
+    })
+    const second = defineExtension({
+      name: 'spec-critic',
+      setup(api) {
+        api.onAfterModelStep(() => {
+          secondHook()
+          return {
+            action: 'continue',
+            continuationPrompt: 'Critic prompt that must not overwrite.'
+          }
+        })
+      }
+    })
+
+    const runner = await createExtensionRunner([first, second])
+    const decision = await runner.runAfterModelStep({
+      sessionId: 'sess-1',
+      step: {
+        index: 1,
+        assistant: { role: 'assistant', parts: [{ type: 'text', text: 'Done' }] },
+        toolResults: []
+      },
+      history: [],
+      cwd: '/repo'
+    })
+
+    expect(decision).toEqual({
+      action: 'continue',
+      continuationPrompt: 'Run tests before finishing.'
+    })
+    expect(secondHook).not.toHaveBeenCalled()
+  })
+
+  it('user aborts turn signal when afterModelStep hook is running, then signal propagates immediately without extension error', async () => {
+    const onError = vi.fn<(event: ExtensionErrorEvent) => void>()
+    let observedAbort = false
+    let signalReady = (): void => {}
+    const started = new Promise<void>((resolve) => {
+      signalReady = resolve
+    })
+
+    const slowCritic = defineExtension({
+      name: 'slow-critic',
+      setup(api) {
+        api.onAfterModelStep(
+          (event) =>
+            new Promise((resolve) => {
+              signalReady()
+              event.signal?.addEventListener(
+                'abort',
+                () => {
+                  observedAbort = true
+                  resolve(undefined)
+                },
+                { once: true }
+              )
+            })
+        )
+      }
+    })
+
+    const runner = await createExtensionRunner([slowCritic], { onError, hookTimeoutMs: 25_000 })
+    const controller = new AbortController()
+    const pending = runner.runAfterModelStep({
+      sessionId: 'sess-abort',
+      step: {
+        index: 1,
+        assistant: { role: 'assistant', parts: [{ type: 'text', text: 'Done' }] },
+        toolResults: []
+      },
+      history: [],
+      cwd: '/repo',
+      signal: controller.signal
+    })
+
+    await started
+    controller.abort(new Error('turn cancelled'))
+    const decision = await pending
+
+    expect(decision).toBeUndefined()
+    expect(observedAbort).toBe(true)
+    expect(onError).not.toHaveBeenCalled()
+  })
 })

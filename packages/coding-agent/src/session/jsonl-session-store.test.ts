@@ -286,4 +286,39 @@ describe('JsonlSessionStore', () => {
       userMsg('continue on branch A')
     ])
   })
+
+  it('user switches branches with summary options on a JSONL store when abandoning a dead end, then branch summary persists across reload', async () => {
+    const dir = await createTempDir()
+    const filePath = join(dir, 'branch-lesson.jsonl')
+    const store = await JsonlSessionStore.open(filePath, { id: 'sess-lesson' })
+
+    const anchor = await store.appendMessage(userMsg('Investigate timeout'))
+    await store.appendMessage(assistantMsg('Tried polling loop.'))
+    await store.appendMessage({
+      role: 'tool',
+      parts: [
+        {
+          type: 'tool-result',
+          toolCallId: 'c1',
+          toolName: 'Bash',
+          output: 'ETIMEDOUT while waiting on socket',
+          isError: true
+        }
+      ]
+    })
+
+    const summaryEntry = await store.branchWithSummary(anchor.id, {
+      lesson: 'Polling loop starved event loop.',
+      summarizeAbandonedBranch: true
+    })
+    expect(summaryEntry?.type).toBe('branch_summary')
+
+    const reloaded = await JsonlSessionStore.open(filePath)
+    const replay = reloaded.buildReplayMessages()
+    expect(replay).toHaveLength(2)
+    const summaryText = replay[1]?.parts[0]?.type === 'text' ? replay[1].parts[0].text : ''
+    expect(summaryText).toContain('[Branch summary]')
+    expect(summaryText).toContain('Polling loop starved event loop.')
+    expect(summaryText).toContain('ETIMEDOUT while waiting on socket')
+  })
 })

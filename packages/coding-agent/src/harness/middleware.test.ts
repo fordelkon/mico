@@ -1,4 +1,9 @@
-import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers'
+import {
+  createFauxChatProvider,
+  fauxResponse,
+  fauxToolCall,
+  type ChatProvider
+} from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
 import { extractFileOperations } from '../context/cut-point'
 import { createBashTool } from '../tools/bash-tool'
@@ -8,11 +13,13 @@ import {
   createEditFeedbackAndBreakerExtension,
   createFrontierHarnessExtensions,
   createLocalContextSnapshotExtension,
+  createReasoningSandwichExtension,
   createSpecCriticExtension,
-  createVerificationGateExtension
+  createVerificationGateExtension,
+  findBrokenFileLineCitations
 } from './middleware'
 import { createTestHarness } from './test-harness'
-import { writeFile } from 'node:fs/promises'
+import { rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 describe('frontier harness middleware and correctness fixes', () => {
@@ -843,6 +850,390 @@ describe('frontier harness middleware and correctness fixes', () => {
       expect(traces[6].output).not.toContain('[Exploration notice:')
     } finally {
       await testHarness.cleanup()
+    }
+  })
+
+  it('user runs masked or no-op verification commands when VerificationGate is active, then dirty state stays until real tests pass', async () => {
+    const testHarness = await createTestHarness({
+      files: {
+        'src/calc.mjs': 'export const add = (a, b) => a - b\n',
+        'test/calc.test.mjs':
+          'import test from "node:test"\nimport assert from "node:assert/strict"\nimport { add } from "../src/calc.mjs"\ntest("adds", () => assert.equal(add(1, 2), 3))\n'
+      },
+      extensions: [createVerificationGateExtension({ maxUnverifiedNudges: 3 })],
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/calc.mjs', old_string: 'a - b', new_string: 'a + b' },
+            'e1'
+          )
+        ]),
+        // No-op commands that must NEVER clear dirty state:
+        fauxResponse([
+          fauxToolCall('Bash', { command: 'node --test --version' }, 'noop-ver'),
+          fauxToolCall('Bash', { command: 'node --test -h' }, 'noop-help'),
+          fauxToolCall('Bash', { command: 'echo "pnpm test"' }, 'noop-echo'),
+          fauxToolCall('Bash', { command: 'printf "node --test\\n"' }, 'noop-printf')
+        ]),
+        // Exit-code-masked commands that must emit warning and NOT clear dirty state:
+        fauxResponse([
+          fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs || :' }, 'mask-colon'),
+          fauxToolCall(
+            'Bash',
+            { command: 'node --test test/calc.test.mjs || echo ok' },
+            'mask-or-echo'
+          ),
+          fauxToolCall(
+            'Bash',
+            { command: 'node --test test/calc.test.mjs; echo done' },
+            'mask-semi-echo'
+          ),
+          fauxToolCall(
+            'Bash',
+            { command: 'node --test test/calc.test.mjs; exit 0' },
+            'mask-exit-zero'
+          ),
+          fauxToolCall('Bash', { command: 'set +e; node --test test/calc.test.mjs' }, 'mask-set-e')
+        ]),
+        // Attempt to finish prematurely -> gate must still nudge!
+        fauxResponse('Done after fake checks.'),
+        // Real unmasked test command clears dirty state cleanly:
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'real')]),
+        fauxResponse('Verified with real tests.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Fix add.')
+      expect(result.text).toBe('Verified with real tests.')
+      const traces = testHarness.getToolTraces()
+      // All 5 masked verification commands must emit the masking warning.
+      for (const id of [
+        'mask-colon',
+        'mask-or-echo',
+        'mask-semi-echo',
+        'mask-exit-zero',
+        'mask-set-e'
+      ]) {
+        const trace = traces.find((t) => t.toolCallId === id)
+        expect(trace?.output).toContain('piped or masked command')
+      }
+      // Premature finish was intercepted by VerificationGate.
+      expect(testHarness.eventsOfType('continuation_injected')).toHaveLength(1)
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user cites fenced code blocks ranges and trailing-newline lines when verifying citations, then only truly broken citations flag', async () => {
+    const cwd = await createTemporaryWorkspace('mico-citations-')
+    try {
+      // Exactly 3 lines ending with trailing newline (split('\n').length === 4, actual lines === 3).
+      await writeFile(join(cwd, 'sample.ts'), 'line1\nline2\nline3\n', 'utf8')
+
+      const text = [
+        'Valid single line: sample.ts:3 and valid range: sample.ts:1-3.',
+        '```ts',
+        'const fake = "nonexistent.ts:99 and sample.ts:999"',
+        '```',
+        '~~~',
+        'also/ignored.ts:50-100',
+        '~~~',
+        'Off-by-one trailing newline: sample.ts:4.',
+        'Broken range end: sample.ts:2-4.',
+        'Inverted range: sample.ts:3-1.'
+      ].join('\n')
+
+      const broken = await findBrokenFileLineCitations(text, cwd)
+      expect(broken).toEqual([
+        'sample.ts:4 (file has 3 lines)',
+        'sample.ts:2-4 (file has 3 lines)',
+        'sample.ts:3-1 (invalid line range)'
+      ])
+    } finally {
+      await removeTemporaryPaths()
+    }
+  })
+
+  it('user scans mts cts jsx declare re-export multiline const and CommonJS files when building snapshot, then export outlines appear', async () => {
+    const testHarness = await createTestHarness({
+      files: {
+        'src/types.mts': [
+          'export declare function parseToken(src: string): void',
+          'export declare const VERSION: string',
+          'export const multiLineConfig: {',
+          '  host: string',
+          '  port: number',
+          '} = { host: "localhost", port: 8080 }',
+          "export * from './shared'",
+          "export * as helpers from './helpers'"
+        ].join('\n'),
+        'src/legacy.cts': ['const load = () => 1', 'module.exports = { load, save: () => 2 }'].join(
+          '\n'
+        ),
+        'src/view.jsx': 'export function Button(props) { return props }\n'
+      },
+      extensions: [createLocalContextSnapshotExtension({ includeGitStatus: false })],
+      responses: [fauxResponse('Outlined.')]
+    })
+
+    try {
+      await testHarness.prompt('Check outlines.')
+      const req = testHarness.provider.getState().requests[0]
+      const snap = req?.messages.find(
+        (m) =>
+          m.role === 'user' &&
+          m.parts.some((p) => p.type === 'text' && p.text.includes('Workspace snapshot'))
+      )
+      const text = snap?.parts[0]?.type === 'text' ? snap.parts[0].text : ''
+
+      expect(text).toContain('src/types.mts')
+      expect(text).toContain('fn parseToken(src: string)')
+      expect(text).toContain('const VERSION')
+      expect(text).toContain('const multiLineConfig')
+      expect(text).toContain("* from './shared'")
+      expect(text).toContain('* as helpers')
+      expect(text).toContain('src/legacy.cts')
+      expect(text).toContain('load, save')
+      expect(text).toContain('src/view.jsx')
+      expect(text).toContain('fn Button(props)')
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user calls Edit on escaping symlink when SpecCritic is active, then baseline skips unsafe read and never leaks outside file', async () => {
+    const outsideDir = await createTemporaryWorkspace('mico-critic-outside-')
+    await writeFile(join(outsideDir, 'top-secret.txt'), 'OUTSIDE_SECRET_LINE\n', 'utf8')
+
+    const criticPrompts: string[] = []
+    const criticProvider = createFauxChatProvider({
+      responses: [
+        (input) => {
+          const text =
+            input.messages[1]?.parts[0]?.type === 'text' ? input.messages[1].parts[0].text : ''
+          criticPrompts.push(text)
+          return fauxResponse('{"verdict":"PASS","gaps":[]}')
+        }
+      ]
+    })
+
+    const testHarness = await createTestHarness({
+      files: {
+        'test/app.test.mjs': "import test from 'node:test'\ntest('ok', () => {})\n"
+      },
+      extensions: [createSpecCriticExtension({ provider: criticProvider, preferDiff: true })],
+      responses: [
+        // Step 1: attempt Edit on escaping symlink -> rejected AND SpecCritic must NOT pre-read outside target.
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'target.txt', old_string: 'OUTSIDE', new_string: 'NOPE' },
+            'escape-edit'
+          )
+        ]),
+        // Step 2: remove the symlink and write a legitimate workspace file at the same relative path.
+        fauxResponse([
+          fauxToolCall('Bash', { command: 'rm -f target.txt' }, 'rm-link'),
+          fauxToolCall(
+            'Write',
+            { file_path: 'target.txt', content: 'SAFE_WORKSPACE_CONTENT\n' },
+            'safe-write'
+          )
+        ]),
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/app.test.mjs' }, 'b1')]),
+        fauxResponse('Finished cleanly.')
+      ]
+    })
+
+    try {
+      await symlink(join(outsideDir, 'top-secret.txt'), join(testHarness.cwd, 'target.txt'))
+      const result = await testHarness.prompt('Update target.txt safely.')
+      expect(result.text).toBe('Finished cleanly.')
+      expect(testHarness.getToolTraces()[0]?.isError).toBe(true)
+      expect(criticPrompts).toHaveLength(1)
+      expect(criticPrompts[0]).toContain('SAFE_WORKSPACE_CONTENT')
+      expect(criticPrompts[0]).not.toContain('OUTSIDE_SECRET_LINE')
+    } finally {
+      await testHarness.cleanup()
+      await rm(outsideDir, { recursive: true, force: true })
+    }
+  })
+
+  it('user aborts a turn while SpecCritic is streaming when cancellation fires, then critic aborts immediately without extension error', async () => {
+    let criticAborted = false
+    let criticStartedResolve = (): void => {}
+    const criticStarted = new Promise<void>((resolve) => {
+      criticStartedResolve = resolve
+    })
+    const hangingCriticProvider: ChatProvider = {
+      getModelCapabilities: async () => null,
+      stream: async (input) => {
+        criticStartedResolve()
+        return {
+          [Symbol.asyncIterator]() {
+            return {
+              next: () =>
+                new Promise((_resolve, reject) => {
+                  if (input.signal.aborted) {
+                    criticAborted = true
+                    reject(new Error('aborted'))
+                    return
+                  }
+                  input.signal.addEventListener(
+                    'abort',
+                    () => {
+                      criticAborted = true
+                      reject(new Error('aborted'))
+                    },
+                    { once: true }
+                  )
+                })
+            }
+          }
+        }
+      }
+    }
+
+    const extensionErrors: string[] = []
+    const testHarness = await createTestHarness({
+      files: {
+        'src/app.mjs': 'export const ok = 1\n',
+        'test/app.test.mjs': "import test from 'node:test'\ntest('ok', () => {})\n"
+      },
+      onExtensionError: (event) => extensionErrors.push(`${event.extensionName}:${event.hook}`),
+      extensions: [
+        createSpecCriticExtension({
+          provider: hangingCriticProvider,
+          criticTimeoutMs: 25_000
+        })
+      ],
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/app.mjs', old_string: 'ok = 1', new_string: 'ok = 2' },
+            'valid-edit'
+          )
+        ]),
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/app.test.mjs' }, 'b1')]),
+        fauxResponse('Finished.')
+      ]
+    })
+
+    try {
+      const pendingTurn = testHarness.prompt('Edit app.mjs and finish.')
+      await criticStarted
+      testHarness.harness.abort()
+      const turn = await pendingTurn
+
+      expect(turn.aborted).toBe(true)
+      expect(criticAborted).toBe(true)
+      expect(extensionErrors).toEqual([])
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user runs ReasoningSandwich when using a budget-mode provider or hitting test failures, then budget mode stays passive and failures escalate', async () => {
+    // 1. Budget-mode provider (isAdaptiveThinking === false) must stay passive (no mid-turn effort change).
+    const budgetTest = await createTestHarness({
+      files: { 'src/a.mjs': 'export const a = 1\n' },
+      thinkingEffort: 'medium',
+      extensions: [
+        createReasoningSandwichExtension({
+          provider: { isAdaptiveThinking: () => false },
+          planningEffort: 'high',
+          implementationEffort: 'low',
+          verificationEffort: 'high'
+        })
+      ],
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/a.mjs', old_string: 'a = 1', new_string: 'a = 2' },
+            'e1'
+          )
+        ]),
+        fauxResponse('Done on budget mode.')
+      ]
+    })
+
+    try {
+      await budgetTest.prompt('Update a.')
+      expect(budgetTest.provider.getState().requests.map((req) => req.thinkingEffort)).toEqual([
+        'medium',
+        'medium'
+      ])
+    } finally {
+      await budgetTest.cleanup()
+    }
+
+    // 2. Adaptive provider escalates from low -> high after 2 consecutive verification failures.
+    const escalateTest = await createTestHarness({
+      files: {
+        'src/a.mjs': 'export const a = 1\n',
+        'test/a.test.mjs': [
+          "import test from 'node:test'",
+          "import assert from 'node:assert/strict'",
+          "import { a } from '../src/a.mjs'",
+          "test('is 3', () => assert.equal(a, 3))"
+        ].join('\n')
+      },
+      thinkingEffort: 'medium',
+      extensions: [
+        createReasoningSandwichExtension({
+          provider: { isAdaptiveThinking: () => true },
+          planningEffort: 'high',
+          implementationEffort: 'low',
+          escalationEffort: 'high',
+          escalateAfterVerifyFailures: 2,
+          verificationEffort: 'xhigh'
+        })
+      ],
+      responses: [
+        // Step 1 (planning -> high): edit to 2
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/a.mjs', old_string: 'a = 1', new_string: 'a = 2' },
+            'e1'
+          )
+        ]),
+        // Step 2 (impl -> low): test fails (#1)
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/a.test.mjs' }, 'b1')]),
+        // Step 3 (impl -> still low after 1 failure): test fails (#2)
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/a.test.mjs' }, 'b2')]),
+        // Step 4 (escalated -> high after 2 consecutive failures!): fix to 3
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/a.mjs', old_string: 'a = 2', new_string: 'a = 3' },
+            'e2'
+          )
+        ]),
+        // Step 5 (still escalated -> high until test passes): run passing test
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/a.test.mjs' }, 'b3')]),
+        // Step 6 (verified clean -> xhigh): finish
+        fauxResponse('Fixed after escalation.')
+      ]
+    })
+
+    try {
+      const result = await escalateTest.prompt('Make a equal 3.')
+      expect(result.text).toBe('Fixed after escalation.')
+      expect(escalateTest.provider.getState().requests.map((req) => req.thinkingEffort)).toEqual([
+        'high',
+        'low',
+        'low',
+        'high',
+        'high',
+        'xhigh'
+      ])
+    } finally {
+      await escalateTest.cleanup()
     }
   })
 })

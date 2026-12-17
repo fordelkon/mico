@@ -3,7 +3,13 @@ import { dirname } from 'node:path'
 import type { ChatProviderMessage, JsonValue } from '@mico/ai-providers'
 import * as z from 'zod'
 import type { ChatMessage } from '../contracts/chat'
-import { ROLLBACK_ENTRY, SessionTree } from './session-tree'
+import {
+  type AbandonedBranchCollection,
+  type BranchOptions,
+  ROLLBACK_ENTRY,
+  SessionTree,
+  summarizeAbandonedBranch
+} from './session-tree'
 import type {
   BranchSummaryTreeEntry,
   CompactionTreeEntry,
@@ -128,6 +134,45 @@ class JsonlSessionStore {
 
   branch(entryId: string | null): void {
     this._tree.branch(entryId)
+  }
+
+  collectAbandonedBranch(targetEntryId: string | null): AbandonedBranchCollection {
+    return this._tree.collectAbandonedBranch(this._tree.leafId, targetEntryId)
+  }
+
+  /**
+   * Switches the active leaf to `entryId` synchronously and, when `lesson` or
+   * `summarizeAbandonedBranch` is requested, appends and persists a `branch_summary`
+   * entry capturing dead-end observations from the abandoned LCA subtree.
+   */
+  branchWithSummary(
+    entryId: string | null,
+    options?: BranchOptions
+  ): Promise<BranchSummaryTreeEntry | undefined> {
+    if (entryId !== null && this._tree.getEntry(entryId) === undefined) {
+      throw new Error(`Session tree entry does not exist: ${entryId}`)
+    }
+    const previousLeafId = this._tree.leafId
+    const wantsSummary = Boolean(options?.lesson?.trim() || options?.summarizeAbandonedBranch)
+    const abandoned = wantsSummary
+      ? this._tree.collectAbandonedBranch(previousLeafId, entryId)
+      : undefined
+    this._tree.branch(entryId)
+
+    if (!wantsSummary || !abandoned) return Promise.resolve(undefined)
+    const built = summarizeAbandonedBranch(abandoned.entries, {
+      lesson: options?.lesson,
+      includeDetails: options?.summarizeAbandonedBranch === true
+    })
+    if (!built) return Promise.resolve(undefined)
+
+    const summaryInput: Omit<BranchSummaryTreeEntry, 'type' | 'id' | 'parentId' | 'timestamp'> = {
+      fromId: previousLeafId ?? entryId ?? 'root',
+      summary: built.summary
+    }
+    if (built.readFiles.length > 0) summaryInput.readFiles = built.readFiles
+    if (built.modifiedFiles.length > 0) summaryInput.modifiedFiles = built.modifiedFiles
+    return this.appendBranchSummary(summaryInput)
   }
 
   buildReplayMessages(leafId?: string | null): ChatProviderMessage[] {

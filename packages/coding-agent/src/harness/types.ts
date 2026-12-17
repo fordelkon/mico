@@ -97,6 +97,20 @@ interface MinimalHarnessOptions {
   telemetry?: TelemetryContext
 }
 
+interface SetActiveToolsOptions {
+  /** Force rebuilding the Token-0 `tools` and `systemPrompt` prefix even mid-session. */
+  rebuildPrefix?: boolean
+}
+
+interface HarnessBranchOptions {
+  /** Explicit dead-end lesson injected into the target branch via `appendBranchSummary`. */
+  lesson?: string
+  /** Deterministically collect abandoned actions, tool failures, and file ops from the LCA. */
+  summarizeAbandonedBranch?: boolean
+}
+
+type HarnessRewindOptions = HarnessBranchOptions
+
 interface MinimalHarness {
   prompt(text: string, options?: HarnessPromptOptions): Promise<HarnessTurnResult>
   steer(text: string): void
@@ -105,7 +119,7 @@ interface MinimalHarness {
   waitForIdle(): Promise<void>
   reset(): void
   subscribe(listener: (event: AgentEvent) => void): () => void
-  setActiveTools(names: readonly string[]): void
+  setActiveTools(names: readonly string[], options?: SetActiveToolsOptions): void
   getActiveTools(): readonly string[]
   getMessages(): readonly ChatProviderMessage[]
   getTree(): SessionTree
@@ -120,6 +134,7 @@ interface WorkspaceHarnessOptions extends MinimalHarnessOptions {
   discoverSkills?: boolean
   userHome?: string
   enableObservations?: boolean
+  applicationInputBudgetTokens?: number | false
   autoCompaction?: HarnessAutoCompactionOptions
   maxSummaryChars?: number
 }
@@ -130,14 +145,15 @@ interface WorkspaceCheckpoint {
   readonly leafId: string | null
   readonly createdAt: number
   readonly fileCount: number
+  readonly backend?: 'shadow-git' | 'memory'
 }
 
 interface WorkspaceHarness extends MinimalHarness {
   compact(options?: HarnessCompactOptions): Promise<HarnessCompactionResult>
-  branch(entryId: string | null): void
+  branch(entryId: string | null, options?: HarnessBranchOptions): void
   label(entryId: string, label: string): Promise<void>
   checkpointWorkspace(label?: string): Promise<WorkspaceCheckpoint>
-  rewindWorkspace(checkpointId: string): Promise<void>
+  rewindWorkspace(checkpointId: string, options?: HarnessRewindOptions): Promise<void>
   dispose(): Promise<void>
 }
 
@@ -170,12 +186,15 @@ interface TestHarness {
 export type {
   HarnessApprovalPolicy,
   HarnessAutoCompactionOptions,
+  HarnessBranchOptions,
   HarnessCompactOptions,
   HarnessCompactionResult,
   HarnessPromptOptions,
+  HarnessRewindOptions,
   HarnessTurnResult,
   MinimalHarness,
   MinimalHarnessOptions,
+  SetActiveToolsOptions,
   TestHarness,
   TestHarnessOptions,
   WorkspaceCheckpoint,

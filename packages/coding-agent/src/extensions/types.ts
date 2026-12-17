@@ -58,6 +58,8 @@ type BeforeTurnHookEvent = {
   sessionId: string
   promptText: string
   cwd: string | null
+  /** Monotonically incremented when the workspace or session baseline is reset or rewound. */
+  workspaceGeneration?: number
 }
 
 type AfterTurnHookEvent = {
@@ -73,6 +75,8 @@ type BeforeModelStepHookEvent = {
   step: number
   messages: readonly ChatProviderMessage[]
   toolsAllowed: boolean
+  /** Reports provider adaptive-thinking capability when known (false indicates budget-mode). */
+  adaptiveThinking?: boolean
 }
 
 type BeforeModelStepHookResult = {
@@ -91,6 +95,10 @@ type AfterModelStepHookEvent = {
   history: readonly ChatProviderMessage[]
   usage?: ProviderUsage
   cwd: string | null
+  signal?: AbortSignal
+  maxSteps?: number
+  remainingSteps?: number
+  elapsedMs?: number
 }
 
 type AfterModelStepHookResult = {

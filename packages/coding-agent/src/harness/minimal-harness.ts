@@ -19,15 +19,42 @@ import type { SkillSnapshot } from '../skills/snapshot'
 import { registerTool, type RegisteredAgentTool } from '../tools/contract'
 import type { ToolApprovalRequest } from '../tools/permissions'
 import { createReadToolResult } from '../tools/read-tool-result'
-import type { ToolRegistry } from '../tools/registry'
+import type { ToolInterceptors, ToolRegistry } from '../tools/registry'
 import { createWorkspaceTools, type WorkspaceToolOptions } from '../tools/workspace-tools'
 import type {
   HarnessApprovalPolicy,
   HarnessPromptOptions,
   HarnessTurnResult,
   MinimalHarness,
-  MinimalHarnessOptions
+  MinimalHarnessOptions,
+  SetActiveToolsOptions
 } from './types'
+
+const SHORT_CACHE_TTL_MS = 5.5 * 60_000
+const LONG_CACHE_TTL_MS = 55 * 60_000
+
+function extractExtensionPrefixMessages(
+  originalHistory: readonly ChatProviderMessage[],
+  transformedHistory: readonly ChatProviderMessage[]
+): ChatProviderMessage[] {
+  if (originalHistory.length === 0 || transformedHistory.length <= originalHistory.length) {
+    return []
+  }
+  const firstOriginal = originalHistory[0]
+  const firstOriginalJson = JSON.stringify(firstOriginal)
+  const candidatePrefixLen = transformedHistory.length - originalHistory.length
+  const candidateMsg = transformedHistory[candidatePrefixLen]
+  if (candidateMsg === firstOriginal || JSON.stringify(candidateMsg) === firstOriginalJson) {
+    return structuredClone(transformedHistory.slice(0, candidatePrefixLen))
+  }
+  const matchIndex = transformedHistory.findIndex(
+    (msg) => msg === firstOriginal || JSON.stringify(msg) === firstOriginalJson
+  )
+  if (matchIndex > 0) {
+    return structuredClone(transformedHistory.slice(0, matchIndex))
+  }
+  return []
+}
 
 function resolveApprovalHandler(
   policy: HarnessApprovalPolicy = 'auto-approve'
@@ -45,6 +72,8 @@ interface HarnessRuntimeConfig {
   skillsSummary?: string
   projectGuidance?: string
   enableObservations?: boolean
+  useTurnInputProjection?: boolean
+  applicationInputBudgetTokens?: number | false
   appendMessage?: (message: ChatProviderMessage) => void
   flushStore?: () => Promise<void>
   onBeforePrompt?: (promptText: string, signal: AbortSignal) => Promise<void>
@@ -64,6 +93,8 @@ interface HarnessRuntimeHandle {
   isRunning: () => boolean
   getSystemPrompt: () => string
   getActiveRegistry: () => ToolRegistry
+  getLivePrefixMessages: () => readonly ChatProviderMessage[]
+  invalidateWorkspaceState: () => void
   getSessionId: () => string
   getExtensionRunner: () => Promise<ExtensionRunner>
 }
@@ -86,6 +117,20 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
     config.initialExtensionRunner !== undefined || !options.extensions?.length
   let observations = enableObservations ? new TurnObservations() : undefined
   let activeToolNames: readonly string[] | null = null
+  let prefixToolNames: readonly string[] | null = null
+  let gatedActiveToolNames: ReadonlySet<string> | null = null
+  let pendingActiveToolsNotice: string | null = null
+  let hasRunFirstStep = false
+  let workspaceGeneration = 0
+  let lastStepAtMs: number | undefined
+  let latestExtensionPrefix: ChatProviderMessage[] = []
+
+  const getEffectiveActiveToolNames = (): string[] => {
+    const allNames = baseRegistry.definitions.map((definition) => definition.name)
+    if (activeToolNames === null) return allNames
+    const allowed = new Set(activeToolNames)
+    return allNames.filter((name) => allowed.has(name))
+  }
 
   const buildBaseRegistry = (): ToolRegistry => {
     const extensionTools = extensionRunner.getCustomTools()
@@ -122,16 +167,42 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
       workspaceToolOptions.projectInstructions = config.projectGuidance
     }
 
+    const activeToolGate: ToolInterceptors | undefined =
+      gatedActiveToolNames !== null
+        ? {
+            beforeToolCall: (context) => {
+              if (gatedActiveToolNames === null || gatedActiveToolNames.has(context.toolName)) {
+                return { action: 'allow' }
+              }
+              const activeList = getEffectiveActiveToolNames()
+              const activeSummary =
+                activeList.length > 0
+                  ? `Currently active tools: ${activeList.join(', ')}.`
+                  : 'No tools are currently active.'
+              return {
+                action: 'block',
+                reason: `Tool "${context.toolName}" is currently disabled. ${activeSummary}`
+              }
+            }
+          }
+        : undefined
+
     if (extensionRunner.extensionNames.length > 0) {
-      workspaceToolOptions.interceptors = extensionRunner.toToolInterceptors(undefined, sessionId)
+      workspaceToolOptions.interceptors = extensionRunner.toToolInterceptors(
+        activeToolGate,
+        sessionId
+      )
       workspaceToolOptions.hookTimeoutMs = extensionRunner.hookTimeoutMs
+    } else if (activeToolGate !== undefined) {
+      workspaceToolOptions.interceptors = activeToolGate
     }
 
     return createWorkspaceTools(cwd, workspaceToolOptions)
   }
 
   let baseRegistry = buildBaseRegistry()
-  let activeRegistry = baseRegistry
+  let prefixRegistry = baseRegistry
+  let executionRegistry = baseRegistry
 
   const attributedContextMessages = buildAttributedContextMessages({
     projectGuidance: config.projectGuidance,
@@ -143,7 +214,7 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
     return buildSystemPrompt({
       preset: promptPreset,
       cwd,
-      tools: activeRegistry.toolPromptDescriptors,
+      tools: prefixRegistry.toolPromptDescriptors,
       customSections: customSections.length > 0 ? customSections : undefined,
       appendText: options.appendSystemPrompt,
       overrideSystemPrompt: options.systemPrompt
@@ -152,11 +223,18 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
 
   let currentSystemPrompt = rebuildSystemPrompt()
 
-  const rebuildRegistries = (): void => {
+  const rebuildAllRegistries = (): void => {
     baseRegistry = buildBaseRegistry()
-    activeRegistry =
-      activeToolNames !== null ? baseRegistry.withActiveTools(activeToolNames) : baseRegistry
+    prefixRegistry =
+      prefixToolNames !== null ? baseRegistry.withActiveTools(prefixToolNames) : baseRegistry
+    executionRegistry = prefixRegistry
     currentSystemPrompt = rebuildSystemPrompt()
+  }
+
+  const refreshExecutionRegistry = (): void => {
+    baseRegistry = buildBaseRegistry()
+    executionRegistry =
+      prefixToolNames !== null ? baseRegistry.withActiveTools(prefixToolNames) : baseRegistry
   }
 
   const ensureExtensions = async (): Promise<ExtensionRunner> => {
@@ -170,13 +248,13 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
         : undefined
     extensionRunner = await createExtensionRunner(options.extensions ?? [], runnerOptions)
     extensionsInitialized = true
-    rebuildRegistries()
+    rebuildAllRegistries()
     return extensionRunner
   }
 
   const dynamicExecutionPort: ToolExecutionPort = {
     executeBatch(calls, signal, onOutputDelta, callbacks) {
-      return activeRegistry.executeBatch(calls, signal, onOutputDelta, callbacks)
+      return executionRegistry.executeBatch(calls, signal, onOutputDelta, callbacks)
     }
   }
 
@@ -206,7 +284,14 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
       if (enableObservations) {
         observations = new TurnObservations()
       }
-      rebuildRegistries()
+      hasRunFirstStep = false
+      lastStepAtMs = undefined
+      latestExtensionPrefix = []
+      workspaceGeneration += 1
+      gatedActiveToolNames = null
+      pendingActiveToolsNotice = null
+      prefixToolNames = activeToolNames !== null ? [...activeToolNames] : null
+      rebuildAllRegistries()
     }
   }
 
@@ -226,14 +311,23 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
     history: readonly ChatProviderMessage[],
     toolsAllowed: boolean
   ): Promise<void> => {
-    if (extensionRunner.extensionNames.length === 0) return
+    if (extensionRunner.extensionNames.length === 0) {
+      latestExtensionPrefix = []
+      return
+    }
     const transformed = await extensionRunner.runTransformContext(history, sessionId)
-    const outcome = await extensionRunner.runBeforeModelStep({
+    const adaptiveThinking = options.provider.isAdaptiveThinking?.()
+    const beforeStepEvent: Parameters<ExtensionRunner['runBeforeModelStep']>[0] = {
       sessionId,
       step: stepNumber,
       messages: transformed,
       toolsAllowed
-    })
+    }
+    if (adaptiveThinking !== undefined) {
+      beforeStepEvent.adaptiveThinking = adaptiveThinking
+    }
+    const outcome = await extensionRunner.runBeforeModelStep(beforeStepEvent)
+    latestExtensionPrefix = extractExtensionPrefixMessages(history, outcome.messages)
     type StepMessagesOverride = {
       baseLength: number
       messages: ChatProviderMessage[]
@@ -264,8 +358,8 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
       await ensureExtensions()
       signal.throwIfAborted()
       if (isCustomApprovalFunction) {
-        // Reset per-turn remembered denials when using a dynamic approval callback.
-        rebuildRegistries()
+        // Reset per-turn remembered denials without rebuilding systemPrompt or mutating prefix tools.
+        refreshExecutionRegistry()
       }
       if (config.onBeforePrompt && text !== undefined) {
         await config.onBeforePrompt(text, signal)
@@ -277,7 +371,8 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
         await extensionRunner.runBeforeTurn({
           sessionId,
           promptText: currentPromptText,
-          cwd
+          cwd,
+          workspaceGeneration
         })
         beforeTurnCompleted = true
         signal.throwIfAborted()
@@ -286,6 +381,7 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
       signal.throwIfAborted()
     },
     prepareStep: (history, toolsAllowed): PreparedStepInput => {
+      hasRunFirstStep = true
       let effectiveHistory = history
       let stepThinkingOverride: ThinkingSelection | undefined
       if (stepMessagesOverride) {
@@ -297,9 +393,27 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
         stepThinkingOverride = stepMessagesOverride.thinkingEffort
         stepMessagesOverride = undefined
       }
+      if (pendingActiveToolsNotice !== null) {
+        effectiveHistory = [
+          ...effectiveHistory,
+          { role: 'user', parts: [{ type: 'text', text: pendingActiveToolsNotice }] }
+        ]
+        pendingActiveToolsNotice = null
+      }
 
       const effectiveCacheRetention = options.cacheRetention ?? 'short'
       const keepToolsForCache = effectiveCacheRetention !== 'none'
+      const cacheTtlMs =
+        effectiveCacheRetention === 'short'
+          ? SHORT_CACHE_TTL_MS
+          : effectiveCacheRetention === 'long'
+            ? LONG_CACHE_TTL_MS
+            : undefined
+      const now = Date.now()
+      const idleTtlExpired =
+        lastStepAtMs !== undefined && cacheTtlMs !== undefined && now - lastStepAtMs > cacheTtlMs
+      lastStepAtMs = now
+
       const systemPrompt = currentSystemPrompt
       const systemMessages: ChatProviderMessage[] =
         systemPrompt.length > 0
@@ -311,32 +425,43 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
         ...msgs
       ]
 
+      const shouldProjectInput =
+        observations !== undefined ||
+        config.useTurnInputProjection === true ||
+        config.applicationInputBudgetTokens !== undefined
+
       let prepared: PreparedStepInput
-      if (observations) {
-        const projected = prepareTurnInput({
+      if (shouldProjectInput) {
+        const turnInput: Parameters<typeof prepareTurnInput>[0] = {
           history: effectiveHistory,
           prepareMessages: assembleMessages,
           toolContext: {
             observations,
-            definitions: activeRegistry.definitions,
-            historyBudgets: activeRegistry.historyBudgets
+            definitions: prefixRegistry.definitions,
+            historyBudgets: prefixRegistry.historyBudgets
           },
           toolsAllowed: keepToolsForCache ? true : toolsAllowed,
+          idleTtlExpired,
           thinkingEffort: stepThinkingOverride ?? thinkingEffort,
           signal: currentRunSignal ?? new AbortController().signal
-        })
+        }
+        if (config.applicationInputBudgetTokens !== undefined) {
+          turnInput.applicationInputBudgetTokens = config.applicationInputBudgetTokens
+        }
+        const projected = prepareTurnInput(turnInput)
         prepared = { messages: projected.request.messages }
         if (projected.request.tools !== undefined && projected.request.tools.length > 0) {
           prepared.tools = projected.request.tools
         }
       } else {
         prepared = { messages: assembleMessages(effectiveHistory) }
-        if ((toolsAllowed || keepToolsForCache) && activeRegistry.definitions.length > 0) {
-          prepared.tools = activeRegistry.definitions
+        if ((toolsAllowed || keepToolsForCache) && prefixRegistry.definitions.length > 0) {
+          prepared.tools = prefixRegistry.definitions
         }
       }
 
-      if (!toolsAllowed) {
+      const noActiveToolsGated = gatedActiveToolNames !== null && gatedActiveToolNames.size === 0
+      if (!toolsAllowed || noActiveToolsGated) {
         if (keepToolsForCache && prepared.tools?.length) {
           prepared.toolChoice = 'none'
         } else {
@@ -376,6 +501,7 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
       return replaced
     },
     onAfterStep: async (step, context) => {
+      lastStepAtMs = Date.now()
       config.onStepUsage?.(context.usage)
       if (extensionRunner.extensionNames.length === 0) return undefined
       const event: Parameters<ExtensionRunner['runAfterModelStep']>[0] = {
@@ -385,6 +511,10 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
         cwd
       }
       if (context.usage !== undefined) event.usage = context.usage
+      if (currentRunSignal !== undefined) event.signal = currentRunSignal
+      if (context.maxSteps !== undefined) event.maxSteps = context.maxSteps
+      if (context.remainingSteps !== undefined) event.remainingSteps = context.remainingSteps
+      if (context.elapsedMs !== undefined) event.elapsedMs = context.elapsedMs
       return extensionRunner.runAfterModelStep(event)
     },
     onAfterRun: async (afterContext) => {
@@ -463,14 +593,47 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
       return controller.subscribe(listener)
     },
 
-    setActiveTools(names: readonly string[]): void {
+    setActiveTools(names: readonly string[], setOptions?: SetActiveToolsOptions): void {
+      const requestedSet = new Set(names)
+      const effectiveActiveNames = baseRegistry.definitions
+        .map((definition) => definition.name)
+        .filter((name) => requestedSet.has(name))
+      const effectiveCacheRetention = options.cacheRetention ?? 'short'
+      const currentPrefixNames = new Set(
+        prefixRegistry.definitions.map((definition) => definition.name)
+      )
+      const addsUnseenTool = effectiveActiveNames.some((name) => !currentPrefixNames.has(name))
+      const shouldRebuildPrefix =
+        setOptions?.rebuildPrefix === true ||
+        effectiveCacheRetention === 'none' ||
+        !hasRunFirstStep ||
+        addsUnseenTool
+
       activeToolNames = [...names]
-      activeRegistry = baseRegistry.withActiveTools(activeToolNames)
-      currentSystemPrompt = rebuildSystemPrompt()
+
+      if (shouldRebuildPrefix) {
+        prefixToolNames = [...names]
+        gatedActiveToolNames = null
+        pendingActiveToolsNotice = null
+        rebuildAllRegistries()
+        return
+      }
+
+      // Mid-session cache-safe mode: keep Token-0 tools and systemPrompt byte-identical.
+      const hadGate = gatedActiveToolNames !== null
+      const allPrefixToolsActive = effectiveActiveNames.length === prefixRegistry.definitions.length
+      gatedActiveToolNames = allPrefixToolsActive ? null : new Set(effectiveActiveNames)
+      pendingActiveToolsNotice =
+        effectiveActiveNames.length > 0
+          ? `[Active tools updated: currently active tools are ${effectiveActiveNames.join(', ')}. Do not call disabled tools.]`
+          : '[Active tools updated: no tools are currently enabled for this session.]'
+      if (hadGate !== (gatedActiveToolNames !== null)) {
+        refreshExecutionRegistry()
+      }
     },
 
     getActiveTools(): readonly string[] {
-      return activeRegistry.definitions.map((definition) => definition.name)
+      return getEffectiveActiveToolNames()
     },
 
     getMessages(): readonly ChatProviderMessage[] {
@@ -490,7 +653,12 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
     harness,
     isRunning: () => controller.getState().isRunning,
     getSystemPrompt: () => currentSystemPrompt,
-    getActiveRegistry: () => activeRegistry,
+    getActiveRegistry: () => prefixRegistry,
+    getLivePrefixMessages: () => [...attributedContextMessages, ...latestExtensionPrefix],
+    invalidateWorkspaceState: () => {
+      workspaceGeneration += 1
+      latestExtensionPrefix = []
+    },
     getSessionId: () => sessionId,
     getExtensionRunner: ensureExtensions
   }

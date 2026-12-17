@@ -13,6 +13,7 @@ import {
 import * as z from 'zod'
 import { defineExtension, type Extension } from '../extensions/types'
 import { generateWindowedDiff } from '../tools/edit-diff'
+import { resolveWorkspacePath } from '../tools/path-policy'
 
 const DEFAULT_SESSION_KEY = '__default__'
 const MAX_SNAPSHOT_SESSIONS = 64
@@ -50,12 +51,28 @@ const IGNORED_SNAPSHOT_DIRS = new Set([
   'vendor'
 ])
 
-const OUTLINE_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.ts', '.tsx', '.py', '.go', '.rs'])
+const OUTLINE_EXTENSIONS = new Set([
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  '.ts',
+  '.tsx',
+  '.mts',
+  '.cts',
+  '.py',
+  '.go',
+  '.rs'
+])
 
 // Strict real verification commands — intentionally excludes bare `node -e` probes so ad-hoc
 // snippets never clear Edit-Voids-Verdicts without running an actual test/lint/build command.
 const VERIFY_SUITE_CMD_PATTERN =
   /\b(?:node\s+--test|(?:pnpm|npm|yarn|bun)\b[^\n;&|]*\b(?:test|lint|typecheck|check|build)\b|vitest|jest|pytest|mocha|ava|mypy|ruff|cargo\s+(?:test|check|clippy)|go\s+(?:test|vet|build)|tsc\b|eslint|oxlint|make\s+(?:test|check))\b/i
+
+const NON_VERIFY_LEADING_CMD_RE =
+  /^(?:echo|printf|true|false|:|which|type|command|cat|head|tail|grep|rg|ls|wc|stat|file|#)\b/i
+const NOOP_VERIFY_FLAG_RE = /(?:^|\s)(?:--version|--help|-v|-h)(?=$|\s)/
 
 const PackageScriptsSchema = z.object({
   scripts: z.record(z.string(), z.string()).optional()
@@ -141,6 +158,21 @@ interface ReasoningSandwichOptions {
   readonly implementationEffort?: ThinkingSelection
   readonly verificationEffort?: ThinkingSelection
   readonly planningSteps?: number
+  /**
+   * Optional provider inspected for budget-mode cache safety: when
+   * `provider.isAdaptiveThinking?.() === false`, mid-turn effort mutations are skipped
+   * unless `allowBudgetMode` is explicitly enabled.
+   */
+  readonly provider?: Pick<ChatProvider, 'isAdaptiveThinking'>
+  /** Allow per-step effort switching even on non-adaptive budget-mode providers. */
+  readonly allowBudgetMode?: boolean
+  /** Effort level to escalate to after repeated verification failures (default: `'medium'`). */
+  readonly escalationEffort?: ThinkingSelection
+  /**
+   * Consecutive verification failures before escalating from `implementationEffort` to
+   * `escalationEffort` (`false` or `0` disables escalation; default: `2`).
+   */
+  readonly escalateAfterVerifyFailures?: number | false
 }
 
 interface FrontierHarnessExtensionOptions {
@@ -170,15 +202,49 @@ function formatDisplayPath(cwd: string | null | undefined, filePath: string): st
   return rel && !rel.startsWith('..') ? rel : filePath.replaceAll('\\', '/')
 }
 
+function stripQuotedStrings(command: string): string {
+  return command.replace(/'[^']*'/g, ' ').replace(/"(?:\\.|[^"\\])*"/g, ' ')
+}
+
 /**
- * Checks whether a shell command masks exit codes via unguarded pipes (`|` without pipefail)
- * or explicit success swallowing (`|| true`, `; true`).
+ * Checks whether a shell command masks exit codes via unguarded pipes (`|` without pipefail),
+ * `set +e` / `set +o errexit`, or explicit success swallowing (`|| true`, `; true`, `|| :`,
+ * `; :`, `|| echo`, `; echo`, `; exit 0`, etc.).
  */
 function hasMaskedExitCode(command: string): boolean {
-  const stripped = command.replace(/'[^']*'/g, '').replace(/"(?:\\.|[^"\\])*"/g, '')
-  if (/(?:\|\||;)\s*true\b/.test(stripped)) return true
+  const stripped = stripQuotedStrings(command)
+  if (/(?:^|[;&|(\s\n])set\s+(?:\+e|\+o\s+errexit)(?=$|[\s;&|)\n])/.test(stripped)) {
+    return true
+  }
+  if (
+    /(?:\|\||;|\n)\s*(?:true\b|:(?=$|[\s;&|)\n])|(?:echo|printf)\b|exit(?:\s+0)?(?=$|[\s;&|)\n]))/.test(
+      stripped
+    )
+  ) {
+    return true
+  }
   const hasPipe = /(?:^|[^|])\|(?:[^|]|$)/.test(stripped)
   if (hasPipe && !/\bpipefail\b/.test(stripped)) return true
+  return false
+}
+
+/**
+ * Checks whether a shell command runs an actual verification suite rather than a no-op
+ * (`--version`, `-v`, `--help`, `-h`) or quoted text (`echo "pnpm test"`, `printf "node --test"`).
+ */
+function isVerificationSuiteCommand(command: string): boolean {
+  const stripped = stripQuotedStrings(command)
+  const segments = stripped.split(/(?:&&|\|\||[;|\n])/)
+  for (const rawSegment of segments) {
+    let segment = rawSegment.trim()
+    if (!segment) continue
+    // Strip leading environment variable assignments (e.g. `RUN_ID=first node --test`).
+    segment = segment.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]*\s+)+/, '').trim()
+    if (!segment) continue
+    if (NON_VERIFY_LEADING_CMD_RE.test(segment)) continue
+    if (NOOP_VERIFY_FLAG_RE.test(segment)) continue
+    if (VERIFY_SUITE_CMD_PATTERN.test(segment)) return true
+  }
   return false
 }
 
@@ -225,33 +291,40 @@ function extractExportOutline(content: string, ext: string): string[] {
   }
 
   for (const match of content.matchAll(
-    /^export\s+(?:default\s+)?(?:async\s+)?function\*?\s+([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*<[^>\n]{0,40}>)?\s*\((?:([^)\n]{0,40})\))?/gm
+    /^export\s+(?:default\s+)?(?:declare\s+)?(?:async\s+)?function\*?\s+([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*<[^>\n]{0,40}>)?\s*\((?:([^)\n]{0,40})\))?/gm
   )) {
     const params = match[2] !== undefined ? match[2].trim() : '…'
     add(`fn ${match[1]}(${params})`, match[1])
   }
   for (const match of content.matchAll(
-    /^export\s+(?:default\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm
+    /^export\s+(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm
   )) {
     add(`class ${match[1]}`, match[1])
   }
   for (const match of content.matchAll(
-    /^export\s+(const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?::[^=\n]+)?=/gm
+    /^export\s+(?:declare\s+)?(const|let|var)\s+(?!enum\b)([A-Za-z_$][A-Za-z0-9_$]*)\b/gm
   )) {
     add(`${match[1]} ${match[2]}`, match[2])
   }
   for (const match of content.matchAll(
-    /^export\s+(?:const\s+)?enum\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm
+    /^export\s+(?:declare\s+)?(?:const\s+)?enum\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm
   )) {
     add(`enum ${match[1]}`, match[1])
   }
-  for (const match of content.matchAll(/^export\s+interface\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm)) {
+  for (const match of content.matchAll(
+    /^export\s+(?:declare\s+)?interface\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm
+  )) {
     add(`interface ${match[1]}`, match[1])
   }
   for (const match of content.matchAll(
-    /^export\s+type\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:[=<])/gm
+    /^export\s+(?:declare\s+)?type\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:[=<])/gm
   )) {
     add(`type ${match[1]}`, match[1])
+  }
+  for (const match of content.matchAll(
+    /^export\s+declare\s+namespace\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm
+  )) {
+    add(`namespace ${match[1]}`, match[1])
   }
   for (const match of content.matchAll(/^[ \t]*export\s+(type\s+)?\{([\s\S]*?)\}/gm)) {
     const isBlockType = Boolean(match[1])
@@ -274,6 +347,44 @@ function extractExportOutline(content: string, ext: string): string[] {
       if (!name) continue
       add(isTypeSpec ? `type ${name}` : name, name)
     }
+  }
+  for (const match of content.matchAll(
+    /^[ \t]*export\s+\*(?:\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*))?\s+from\s+['"]([^'"\n]+)['"]/gm
+  )) {
+    if (match[1]) {
+      add(`* as ${match[1]}`, match[1])
+    } else {
+      add(`* from '${match[2]}'`)
+    }
+  }
+  for (const match of content.matchAll(/^[ \t]*module\.exports\s*=\s*\{([\s\S]*?)\}/gm)) {
+    const cleaned = match[1].replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
+    for (const rawEntry of cleaned.split(',')) {
+      const trimmed = rawEntry.trim()
+      if (!trimmed) continue
+      const keyMatch = /^(?:async\s+)?([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*[:(]|$)/.exec(trimmed)
+      if (keyMatch) add(keyMatch[1])
+    }
+  }
+  for (const match of content.matchAll(
+    /^[ \t]*module\.exports\s*=\s*(?:async\s+)?function\*?\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm
+  )) {
+    add(`fn ${match[1]}()`, match[1])
+  }
+  for (const match of content.matchAll(
+    /^[ \t]*module\.exports\s*=\s*class\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm
+  )) {
+    add(`class ${match[1]}`, match[1])
+  }
+  for (const match of content.matchAll(
+    /^[ \t]*module\.exports\s*=\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:;|$)/gm
+  )) {
+    add(match[1])
+  }
+  for (const match of content.matchAll(
+    /^[ \t]*(?:module\.)?exports\.([A-Za-z_$][A-Za-z0-9_$]*)\s*=/gm
+  )) {
+    add(match[1])
   }
   return symbols
 }
@@ -486,30 +597,41 @@ async function buildWorkspaceSnapshot(
 /**
  * Injects an immutable, cache-friendly `<workspace-snapshot>` attributed `role: 'user'` message
  * with BFS file tree, line counts, zero-token export outlines, and test scripts. Scoped per
- * `sessionId` and frozen on the first turn so multi-turn sessions never invalidate KV cache.
+ * `sessionId` and frozen on the first turn so multi-turn sessions never invalidate KV cache,
+ * refreshing automatically when `workspaceGeneration` increments after `reset()` or `rewindWorkspace()`.
  */
 function createLocalContextSnapshotExtension(options: LocalContextSnapshotOptions = {}): Extension {
-  const snapshotsBySession = new Map<string, string | null>()
+  const snapshotsBySession = new Map<
+    string,
+    { snapshot: string | null; generation: number; cwd: string | null }
+  >()
 
   return defineExtension({
     name: 'local-context-snapshot',
     setup(api) {
       api.onBeforeTurn(async (event) => {
         const key = resolveSessionKey(event.sessionId)
-        if (snapshotsBySession.has(key)) return
+        const generation = event.workspaceGeneration ?? 0
+        const existing = snapshotsBySession.get(key)
+        if (existing && existing.generation === generation && existing.cwd === event.cwd) {
+          return
+        }
         const snapshot = event.cwd ? await buildWorkspaceSnapshot(event.cwd, options) : null
-        if (snapshotsBySession.size >= MAX_SNAPSHOT_SESSIONS) {
+        if (!existing && snapshotsBySession.size >= MAX_SNAPSHOT_SESSIONS) {
           const oldest = snapshotsBySession.keys().next().value
           if (oldest !== undefined) snapshotsBySession.delete(oldest)
         }
-        snapshotsBySession.set(key, snapshot)
+        snapshotsBySession.set(key, { snapshot, generation, cwd: event.cwd })
       })
 
       api.onBeforeModelStep((event) => {
-        const snapshot = snapshotsBySession.get(resolveSessionKey(event.sessionId))
-        if (!snapshot) return
+        const cached = snapshotsBySession.get(resolveSessionKey(event.sessionId))
+        if (!cached?.snapshot) return
         return {
-          messages: [{ role: 'user', parts: [{ type: 'text', text: snapshot }] }, ...event.messages]
+          messages: [
+            { role: 'user', parts: [{ type: 'text', text: cached.snapshot }] },
+            ...event.messages
+          ]
         }
       })
     }
@@ -653,42 +775,61 @@ function createInitialVerifyState(cwd: string | null = null): VerifyTurnState {
 }
 
 const FILE_LINE_CITATION_RE =
-  /(?:^|[\s`'"([])([A-Za-z0-9_./-]+\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py|rs|go|json|md|sql)):(\d+)(?=$|[\s`'")\]}.,;:-])/g
+  /(?:^|[\s`'"([])([A-Za-z0-9_./-]+\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py|rs|go|json|md|sql)):(\d+)(?:-(\d+))?(?=$|[\s`'")\]}.,;:-])/g
+
+function stripFencedCodeBlocks(text: string): string {
+  return text.replace(/```[\s\S]*?(?:```|$)/g, ' ').replace(/~~~[\s\S]*?(?:~~~|$)/g, ' ')
+}
+
+function countActualFileLines(content: string): number {
+  if (content.length === 0) return 0
+  const lines = content.split('\n')
+  return content.endsWith('\n') ? lines.length - 1 : lines.length
+}
 
 async function findBrokenFileLineCitations(assistantText: string, cwd: string): Promise<string[]> {
   if (!assistantText.trim()) return []
+  const unscopedText = stripFencedCodeBlocks(assistantText)
   const broken: string[] = []
   const checked = new Set<string>()
   const absCwd = resolve(cwd)
 
-  for (const match of assistantText.matchAll(FILE_LINE_CITATION_RE)) {
+  for (const match of unscopedText.matchAll(FILE_LINE_CITATION_RE)) {
     if (broken.length >= 4) break
     const rawPath = match[1]
-    const lineNum = Number.parseInt(match[2], 10)
-    if (!rawPath || !Number.isFinite(lineNum) || lineNum < 1) continue
+    const startLine = Number.parseInt(match[2], 10)
+    const endLine = match[3] !== undefined ? Number.parseInt(match[3], 10) : undefined
+    if (!rawPath || !Number.isFinite(startLine) || startLine < 1) continue
+    if (endLine !== undefined && (!Number.isFinite(endLine) || endLine < 1)) continue
     if (rawPath.startsWith('http://') || rawPath.startsWith('https://')) continue
-    const key = `${rawPath}:${lineNum}`
-    if (checked.has(key)) continue
-    checked.add(key)
+    const citation =
+      endLine !== undefined ? `${rawPath}:${startLine}-${endLine}` : `${rawPath}:${startLine}`
+    if (checked.has(citation)) continue
+    checked.add(citation)
 
     const fullPath = resolve(absCwd, rawPath)
     const rel = relative(absCwd, fullPath)
     if (!rel || rel.startsWith('..')) continue
+    if (endLine !== undefined && endLine < startLine) {
+      broken.push(`${citation} (invalid line range)`)
+      continue
+    }
     try {
       const info = await stat(fullPath)
       if (!info.isFile()) {
-        broken.push(`${rawPath}:${lineNum} (not a regular file)`)
+        broken.push(`${citation} (not a regular file)`)
         continue
       }
       if (info.size <= MAX_OSCILLATION_FILE_BYTES) {
         const content = await readFile(fullPath, 'utf8')
-        const lineCount = content.length === 0 ? 0 : content.split('\n').length
-        if (lineNum > lineCount) {
-          broken.push(`${rawPath}:${lineNum} (file has ${lineCount} lines)`)
+        const lineCount = countActualFileLines(content)
+        const maxLine = endLine !== undefined ? Math.max(startLine, endLine) : startLine
+        if (maxLine > lineCount) {
+          broken.push(`${citation} (file has ${lineCount} lines)`)
         }
       }
     } catch {
-      broken.push(`${rawPath}:${lineNum} (file does not exist)`)
+      broken.push(`${citation} (file does not exist)`)
     }
   }
   return broken
@@ -815,7 +956,7 @@ function createVerificationGateExtension(options: VerificationGateOptions = {}):
             state.readDriftWarned = false
           }
           const parsed = BashCommandInputSchema.safeParse(event.input)
-          if (parsed.success && VERIFY_SUITE_CMD_PATTERN.test(parsed.data.command)) {
+          if (parsed.success && isVerificationSuiteCommand(parsed.data.command)) {
             if (!event.isError) {
               if (hasMaskedExitCode(parsed.data.command)) {
                 notices.push(
@@ -1084,11 +1225,23 @@ function createSpecCriticExtension(options: SpecCriticOptions): Extension {
         if (!state) return { action: 'allow' }
         const parsed = FilePathInputSchema.safeParse(event.input)
         if (!parsed.success) return { action: 'allow' }
-        const displayPath = formatDisplayPath(event.cwd, parsed.data.file_path)
+        let resolvedTarget
+        try {
+          resolvedTarget = await resolveWorkspacePath(event.cwd, parsed.data.file_path, {
+            allowMissing: true
+          })
+        } catch {
+          // Reject out-of-workspace / traversal / escaping symlink targets before reading.
+          return { action: 'allow' }
+        }
+        if (resolvedTarget.isProtected) {
+          // Never pre-read protected files (e.g. .env, .git/*) prior to authorization.
+          return { action: 'allow' }
+        }
+        const displayPath = formatDisplayPath(event.cwd, resolvedTarget.path)
         if (!state.baselineContents.has(displayPath)) {
-          const fullPath = resolve(event.cwd, parsed.data.file_path)
           try {
-            state.baselineContents.set(displayPath, await readFile(fullPath, 'utf8'))
+            state.baselineContents.set(displayPath, await readFile(resolvedTarget.path, 'utf8'))
           } catch {
             state.baselineContents.set(displayPath, null)
           }
@@ -1111,7 +1264,7 @@ function createSpecCriticExtension(options: SpecCriticOptions): Extension {
           const parsed = BashCommandInputSchema.safeParse(event.input)
           if (
             parsed.success &&
-            VERIFY_SUITE_CMD_PATTERN.test(parsed.data.command) &&
+            isVerificationSuiteCommand(parsed.data.command) &&
             !hasMaskedExitCode(parsed.data.command)
           ) {
             state.dirtySinceLastVerify = false
@@ -1123,22 +1276,24 @@ function createSpecCriticExtension(options: SpecCriticOptions): Extension {
 
       api.onAfterModelStep(async (event) => {
         if (event.step.toolResults.length > 0) return
+        if (event.signal?.aborted) return
         const state = stateBySession.get(resolveSessionKey(event.sessionId))
         if (!state || state.criticRan || state.modifiedFiles.size === 0) return
         if (state.dirtySinceLastVerify || !state.promptText.trim()) return
         // Skip critic when the agent already ran multiple passing verification iterations.
         if (state.verifyPassCount > maxPriorVerifyPasses) return
 
-        if (
-          options.maxSteps !== undefined &&
-          options.maxSteps - Math.max(1, state.stepCount) < minRemainingSteps
-        ) {
+        const remainingSteps =
+          options.maxSteps !== undefined
+            ? options.maxSteps - Math.max(1, state.stepCount)
+            : event.remainingSteps
+        if (remainingSteps !== undefined && remainingSteps < minRemainingSteps) {
           return
         }
 
         let effectiveTimeoutMs = criticTimeoutMs
         if (options.budgetMs !== undefined && options.budgetMs > 0) {
-          const elapsed = performance.now() - state.startedAtMs
+          const elapsed = event.elapsedMs ?? performance.now() - state.startedAtMs
           const remaining = options.budgetMs - elapsed
           if (remaining < options.budgetMs * minRemainingBudgetFraction) {
             return
@@ -1156,9 +1311,19 @@ function createSpecCriticExtension(options: SpecCriticOptions): Extension {
           maxCodeChars,
           preferDiff
         )
-        if (!codeBundle) return
+        if (!codeBundle || event.signal?.aborted) return
 
         const criticController = new AbortController()
+        const onParentAbort = (): void => {
+          criticController.abort(event.signal?.reason)
+        }
+        if (event.signal) {
+          if (event.signal.aborted) {
+            criticController.abort(event.signal.reason)
+          } else {
+            event.signal.addEventListener('abort', onParentAbort, { once: true })
+          }
+        }
         const timer = setTimeout(() => criticController.abort(), effectiveTimeoutMs)
         const spanId = `critic-${randomUUID().slice(0, 8)}`
         const spanStartMs = performance.now()
@@ -1275,6 +1440,7 @@ function createSpecCriticExtension(options: SpecCriticOptions): Extension {
           return undefined
         } finally {
           clearTimeout(timer)
+          event.signal?.removeEventListener('abort', onParentAbort)
         }
       })
     }
@@ -1286,13 +1452,26 @@ function createSpecCriticExtension(options: SpecCriticOptions): Extension {
  * high reasoning effort on initial planning step(s) and final post-verification synthesis,
  * low reasoning effort on routine intermediate tool-execution steps, while keeping
  * `tools` and `system` byte-identical so prompt caching stays 100% intact.
+ *
+ * Budget-mode safety: skips per-step effort overrides when `provider.isAdaptiveThinking?.() === false`
+ * (or `event.adaptiveThinking === false`) unless `allowBudgetMode` is explicitly enabled, preventing
+ * budget-token KV cache invalidations. Optionally escalates effort after consecutive verification failures.
  */
 function createReasoningSandwichExtension(options: ReasoningSandwichOptions = {}): Extension {
   const planningEffort = options.planningEffort ?? 'high'
   const implementationEffort = options.implementationEffort ?? 'low'
   const verificationEffort = options.verificationEffort ?? 'high'
+  const escalationEffort = options.escalationEffort ?? 'medium'
+  const escalateAfterVerifyFailures =
+    options.escalateAfterVerifyFailures === false
+      ? 0
+      : Math.max(0, options.escalateAfterVerifyFailures ?? 2)
   const planningSteps = Math.max(1, options.planningSteps ?? 1)
-  const stateBySession = new Map<string, { hasEdits: boolean; verifiedClean: boolean }>()
+  const allowBudgetMode = options.allowBudgetMode ?? false
+  const stateBySession = new Map<
+    string,
+    { hasEdits: boolean; verifiedClean: boolean; consecutiveVerifyFailures: number }
+  >()
 
   return defineExtension({
     name: 'reasoning-sandwich',
@@ -1300,7 +1479,8 @@ function createReasoningSandwichExtension(options: ReasoningSandwichOptions = {}
       api.onBeforeTurn((event) => {
         stateBySession.set(resolveSessionKey(event.sessionId), {
           hasEdits: false,
-          verifiedClean: false
+          verifiedClean: false,
+          consecutiveVerifyFailures: 0
         })
       })
 
@@ -1310,29 +1490,48 @@ function createReasoningSandwichExtension(options: ReasoningSandwichOptions = {}
 
       api.onToolResult((event) => {
         const state = stateBySession.get(resolveSessionKey(event.sessionId))
-        if (!state || event.isError) return
-        if (event.toolName === 'Edit' || event.toolName === 'Write') {
+        if (!state) return
+        if (!event.isError && (event.toolName === 'Edit' || event.toolName === 'Write')) {
           state.hasEdits = true
           state.verifiedClean = false
         } else if (event.toolName === 'Bash') {
           const parsed = BashCommandInputSchema.safeParse(event.input)
           if (
             parsed.success &&
-            VERIFY_SUITE_CMD_PATTERN.test(parsed.data.command) &&
+            isVerificationSuiteCommand(parsed.data.command) &&
             !hasMaskedExitCode(parsed.data.command)
           ) {
-            state.verifiedClean = true
+            if (!event.isError) {
+              state.verifiedClean = true
+              state.consecutiveVerifyFailures = 0
+            } else {
+              state.verifiedClean = false
+              state.consecutiveVerifyFailures += 1
+            }
           }
         }
       })
 
       api.onBeforeModelStep((event) => {
+        if (
+          !allowBudgetMode &&
+          (options.provider?.isAdaptiveThinking?.() === false || event.adaptiveThinking === false)
+        ) {
+          return undefined
+        }
         if (event.step <= planningSteps) {
           return { thinkingEffort: planningEffort }
         }
         const state = stateBySession.get(resolveSessionKey(event.sessionId))
         if (!event.toolsAllowed || (state?.hasEdits && state.verifiedClean)) {
           return { thinkingEffort: verificationEffort }
+        }
+        if (
+          escalateAfterVerifyFailures > 0 &&
+          state !== undefined &&
+          state.consecutiveVerifyFailures >= escalateAfterVerifyFailures
+        ) {
+          return { thinkingEffort: escalationEffort }
         }
         return { thinkingEffort: implementationEffort }
       })

@@ -451,4 +451,108 @@ describe('createMinimalHarness', () => {
       .map((message) => (message.parts[0]?.type === 'text' ? message.parts[0].text : ''))
     expect(userTexts).toEqual(['Second attempt', 'fresh steering'])
   })
+
+  it('user narrows active tools mid-session when prompt caching is active, then tools and system prompt stay identical and gate blocks calls', async () => {
+    const cwd = await createTemporaryWorkspace('mico-min-cache-safe-tools-')
+    await writeFile(join(cwd, 'a.txt'), 'original\n', 'utf8')
+
+    const provider = createFauxChatProvider({
+      simulatePromptCache: true,
+      responses: [
+        fauxResponse('Turn 1 ready.'),
+        fauxResponse([
+          fauxToolCall('Read', { file_path: 'a.txt' }, 'call-read-ok'),
+          fauxToolCall('Write', { file_path: 'a.txt', content: 'mutated' }, 'call-write-blocked')
+        ]),
+        fauxResponse('Handled blocked Write.'),
+        fauxResponse([
+          fauxToolCall('Write', { file_path: 'a.txt', content: 'restored\n' }, 'call-write-ok')
+        ]),
+        fauxResponse('Re-enabled Write succeeded.')
+      ]
+    })
+
+    const harness = createMinimalHarness({ provider, cwd, cacheRetention: 'short' })
+    expect(harness.getActiveTools()).toEqual(['Read', 'Write', 'Edit', 'Bash'])
+
+    await harness.prompt('Turn 1')
+    harness.setActiveTools(['Read'])
+    expect(harness.getActiveTools()).toEqual(['Read'])
+
+    const turn2 = await harness.prompt('Turn 2 read and attempt write')
+    expect(turn2.toolTraces[0]?.toolName).toBe('Read')
+    expect(turn2.toolTraces[0]?.isError).toBe(false)
+    expect(turn2.toolTraces[1]?.toolName).toBe('Write')
+    expect(turn2.toolTraces[1]?.isError).toBe(true)
+    expect(turn2.toolTraces[1]?.errorKind).toBe('blocked')
+    expect(turn2.toolTraces[1]?.output).toContain('Tool "Write" is currently disabled.')
+    expect(turn2.toolTraces[1]?.output).toContain('Currently active tools: Read.')
+    expect(await readFile(join(cwd, 'a.txt'), 'utf8')).toBe('original\n')
+
+    // Re-enable Write without rebuilding Token-0 prefix.
+    harness.setActiveTools(['Read', 'Write'])
+    expect(harness.getActiveTools()).toEqual(['Read', 'Write'])
+    const turn3 = await harness.prompt('Turn 3 write after re-enable')
+    expect(turn3.toolTraces[0]?.isError).toBe(false)
+    expect(await readFile(join(cwd, 'a.txt'), 'utf8')).toBe('restored\n')
+
+    const requests = provider.getState().requests
+    expect(requests).toHaveLength(5)
+    const initialTools = JSON.stringify(requests[0]?.tools)
+    const initialSystem = JSON.stringify(requests[0]?.messages[0])
+    for (const req of requests) {
+      expect(JSON.stringify(req.tools)).toBe(initialTools)
+      expect(JSON.stringify(req.messages[0])).toBe(initialSystem)
+    }
+    expect(turn2.usage.cachedInputTokens).toBeGreaterThan(0)
+    expect(turn3.usage.cachedInputTokens).toBeGreaterThan(0)
+
+    // Explicit rebuildPrefix opt-in updates Token-0 tools and system prompt.
+    provider.appendResponses([fauxResponse('Rebuilt prefix.')])
+    harness.setActiveTools(['Read'], { rebuildPrefix: true })
+    await harness.prompt('Turn 4 with explicit rebuild')
+    const rebuiltReq = provider.getState().requests[5]
+    expect(rebuiltReq?.tools?.map((tool) => tool.name)).toEqual(['Read'])
+    const rebuiltSystem = rebuiltReq?.messages[0]?.parts[0]
+    expect(rebuiltSystem?.type === 'text' ? rebuiltSystem.text : '').not.toContain('- Write:')
+  })
+
+  it('user runs turns with a custom approval callback when no tools change, then denials reset per turn without rebuilding system prompt', async () => {
+    const cwd = await createTemporaryWorkspace('mico-min-custom-approval-')
+    let shouldApprove = false
+    const approvalCalls: string[] = []
+    const provider = createFauxChatProvider({
+      simulatePromptCache: true,
+      responses: [
+        fauxResponse([fauxToolCall('Write', { file_path: 'out.txt', content: 'v1' }, 'w1')]),
+        fauxResponse([fauxToolCall('Write', { file_path: 'out.txt', content: 'v1' }, 'w2')]),
+        fauxResponse('Turn 1 denied.'),
+        fauxResponse([fauxToolCall('Write', { file_path: 'out.txt', content: 'v1' }, 'w3')]),
+        fauxResponse('Turn 2 approved.')
+      ]
+    })
+
+    const harness = createMinimalHarness({
+      provider,
+      cwd,
+      approval: async (req) => {
+        approvalCalls.push(`${req.toolCallId}:${shouldApprove}`)
+        return shouldApprove
+      }
+    })
+
+    const turn1 = await harness.prompt('Attempt write twice')
+    expect(turn1.toolTraces.every((trace) => trace.errorKind === 'denied')).toBe(true)
+    // Remembered denial suppresses second prompt within the same turn.
+    expect(approvalCalls).toEqual(['w1:false'])
+
+    shouldApprove = true
+    const turn2 = await harness.prompt('Retry write on next turn')
+    expect(turn2.toolTraces[0]?.isError).toBe(false)
+    expect(approvalCalls).toEqual(['w1:false', 'w3:true'])
+
+    const reqs = provider.getState().requests
+    expect(JSON.stringify(reqs[3]?.messages[0])).toBe(JSON.stringify(reqs[0]?.messages[0]))
+    expect(JSON.stringify(reqs[3]?.tools)).toBe(JSON.stringify(reqs[0]?.tools))
+  })
 })

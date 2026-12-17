@@ -224,6 +224,9 @@ class ExtensionRunner {
           messages: [...messages]
         }
         if (event.sessionId !== undefined) hookEvent.sessionId = event.sessionId
+        if (event.adaptiveThinking !== undefined) {
+          hookEvent.adaptiveThinking = event.adaptiveThinking
+        }
         const result = await runWithTimeout('beforeModelStep', this.hookTimeoutMs, () =>
           handler(hookEvent)
         )
@@ -243,23 +246,34 @@ class ExtensionRunner {
   async runAfterModelStep(
     event: AfterModelStepHookEvent
   ): Promise<AfterModelStepHookResult | undefined> {
-    let decision: AfterModelStepHookResult | undefined
+    if (event.signal?.aborted) return undefined
     for (const { extensionName, handler } of this.#state.afterModelStep) {
+      if (event.signal?.aborted) break
       try {
-        const result = await runWithTimeout('afterModelStep', this.hookTimeoutMs, () => {
-          const hookEvent: AfterModelStepHookEvent = {
-            sessionId: event.sessionId,
-            step: event.step,
-            history: [...event.history],
-            cwd: event.cwd
-          }
-          if (event.usage !== undefined) hookEvent.usage = event.usage
-          return handler(hookEvent)
-        })
+        const result = await runWithTimeout(
+          'afterModelStep',
+          this.hookTimeoutMs,
+          (signal) => {
+            const hookEvent: AfterModelStepHookEvent = {
+              sessionId: event.sessionId,
+              step: event.step,
+              history: [...event.history],
+              cwd: event.cwd,
+              signal
+            }
+            if (event.usage !== undefined) hookEvent.usage = event.usage
+            if (event.maxSteps !== undefined) hookEvent.maxSteps = event.maxSteps
+            if (event.remainingSteps !== undefined) hookEvent.remainingSteps = event.remainingSteps
+            if (event.elapsedMs !== undefined) hookEvent.elapsedMs = event.elapsedMs
+            return handler(hookEvent)
+          },
+          event.signal
+        )
         if (!result) continue
         if (result.action === 'stop') return { action: 'stop' }
-        decision = result
+        if (result.action === 'continue') return result
       } catch (caught) {
+        if (event.signal?.aborted) break
         this.#reportError(
           extensionName,
           'afterModelStep',
@@ -267,7 +281,7 @@ class ExtensionRunner {
         )
       }
     }
-    return decision
+    return undefined
   }
 
   /**

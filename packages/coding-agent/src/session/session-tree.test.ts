@@ -391,4 +391,89 @@ describe('SessionTree', () => {
       'missing targetId'
     )
   })
+
+  it('user collects abandoned entries across sibling branches when computing LCA, then only abandoned subtree entries return in order', () => {
+    const tree = createTree()
+    const root = tree.appendMessage(userMsg('root'))
+    const lca = tree.appendMessage(assistantMsg('shared ancestor'))
+    const a1 = tree.appendMessage(userMsg('dead end step 1'))
+    const a2 = tree.appendMessage(assistantMsg('dead end step 2'))
+
+    tree.branch(lca.id)
+    const b1 = tree.appendMessage(userMsg('target branch'))
+
+    const fromA = tree.collectAbandonedBranch(a2.id, b1.id)
+    expect(fromA.commonAncestorId).toBe(lca.id)
+    expect(fromA.entries.map((entry) => entry.id)).toEqual([a1.id, a2.id])
+
+    const toRootNull = tree.collectAbandonedBranch(a2.id, null)
+    expect(toRootNull.commonAncestorId).toBeNull()
+    expect(toRootNull.entries.map((entry) => entry.id)).toEqual([root.id, lca.id, a1.id, a2.id])
+
+    const descendantTarget = tree.collectAbandonedBranch(lca.id, a2.id)
+    expect(descendantTarget.commonAncestorId).toBe(lca.id)
+    expect(descendantTarget.entries).toEqual([])
+  })
+
+  it('user branches with lesson and summarizeAbandonedBranch when leaving a failed path, then replay includes dead-end summary', () => {
+    const tree = createTree()
+    const anchor = tree.appendMessage(userMsg('Fix parser edge cases'))
+    tree.appendMessage({
+      role: 'assistant',
+      parts: [
+        { type: 'text', text: 'Trying naive split approach.' },
+        {
+          type: 'tool-call',
+          toolCallId: 'tc-edit',
+          toolName: 'Edit',
+          argumentsJson: JSON.stringify({ file_path: 'src/parser.ts' })
+        },
+        {
+          type: 'tool-call',
+          toolCallId: 'tc-bash',
+          toolName: 'Bash',
+          argumentsJson: JSON.stringify({ command: 'node --test' })
+        }
+      ]
+    })
+    const failedLeaf = tree.appendMessage({
+      role: 'tool',
+      parts: [
+        {
+          type: 'tool-result',
+          toolCallId: 'tc-edit',
+          toolName: 'Edit',
+          output: 'edited',
+          isError: false
+        },
+        {
+          type: 'tool-result',
+          toolCallId: 'tc-bash',
+          toolName: 'Bash',
+          output: 'AssertionError: expected CRLF tokens to survive',
+          isError: true
+        }
+      ]
+    })
+
+    const summaryEntry = tree.branch(anchor.id, {
+      lesson: 'Naive split breaks quoted CRLF strings.',
+      summarizeAbandonedBranch: true
+    })
+
+    expect(summaryEntry).toBeDefined()
+    expect(summaryEntry?.fromId).toBe(failedLeaf.id)
+    expect(summaryEntry?.parentId).toBe(anchor.id)
+    expect(summaryEntry?.modifiedFiles).toEqual(['src/parser.ts'])
+    expect(summaryEntry?.summary).toContain('Naive split breaks quoted CRLF strings.')
+    expect(summaryEntry?.summary).toContain('src/parser.ts')
+    expect(summaryEntry?.summary).toContain('Bash: AssertionError: expected CRLF tokens to survive')
+
+    const replay = tree.buildReplayMessages()
+    expect(replay).toHaveLength(2)
+    expect(replay[1]?.role).toBe('user')
+    const replayText = replay[1]?.parts[0]?.type === 'text' ? replay[1].parts[0].text : ''
+    expect(replayText).toContain('[Branch summary]')
+    expect(replayText).toContain('Naive split breaks quoted CRLF strings.')
+  })
 })

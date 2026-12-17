@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join, relative } from 'node:path'
 import { TextGeneration } from '@mico/agent-core'
 import type { ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
 import {
+  type CompactionSummaryInput,
   DEFAULT_MAX_SUMMARY_CHARS,
   generateCompactionSummary
 } from '../context/compaction-summarizer'
@@ -28,66 +27,24 @@ import { loadProjectInstructions } from '../workspace/project-guidance'
 import { createHarnessRuntime } from './minimal-harness'
 import type {
   HarnessAutoCompactionOptions,
+  HarnessBranchOptions,
   HarnessCompactOptions,
   HarnessCompactionResult,
+  HarnessRewindOptions,
   WorkspaceCheckpoint,
   WorkspaceHarness,
   WorkspaceHarnessOptions
 } from './types'
+import { WorkspaceSnapshotStore, type WorkspaceSnapshotRecord } from './workspace-snapshot'
 
+const DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS = 48_000
 const DEFAULT_AUTO_KEEP_RECENT_TOKENS = 8_000
+const MIN_HOT_CACHE_MAX_INPUT_TOKENS = 32_000
 const MAX_WORKSPACE_CHECKPOINTS = 16
-const MAX_CHECKPOINT_FILE_BYTES = 1024 * 1024
-const CHECKPOINT_IGNORED_DIRS = new Set([
-  '.git',
-  'node_modules',
-  'dist',
-  'out',
-  'coverage',
-  '.next',
-  '.turbo',
-  '.cache',
-  '__pycache__',
-  '.venv',
-  'venv',
-  'target',
-  'build'
-])
 
 interface StoredWorkspaceCheckpoint {
   readonly meta: WorkspaceCheckpoint
-  readonly files: Map<string, Buffer>
-}
-
-async function snapshotWorkspaceFiles(
-  rootDir: string,
-  currentDir = rootDir,
-  out = new Map<string, Buffer>()
-): Promise<Map<string, Buffer>> {
-  let entries
-  try {
-    entries = await readdir(currentDir, { withFileTypes: true })
-  } catch {
-    return out
-  }
-  for (const entry of entries) {
-    if (CHECKPOINT_IGNORED_DIRS.has(entry.name)) continue
-    const fullPath = join(currentDir, entry.name)
-    if (entry.isDirectory()) {
-      await snapshotWorkspaceFiles(rootDir, fullPath, out)
-    } else if (entry.isFile()) {
-      try {
-        const info = await stat(fullPath)
-        if (info.size <= MAX_CHECKPOINT_FILE_BYTES) {
-          const rel = relative(rootDir, fullPath).replaceAll('\\', '/')
-          out.set(rel, await readFile(fullPath))
-        }
-      } catch {
-        // Ignore unreadable transient files.
-      }
-    }
-  }
-  return out
+  readonly snapshot: WorkspaceSnapshotRecord | null
 }
 
 function getPriorCompactionFileOps(tree: SessionTree): SerializedFileOperations | undefined {
@@ -174,6 +131,42 @@ function resolveAutoKeepRecentTokens(config: HarnessAutoCompactionOptions): numb
   const threshold = resolveCompactionThreshold(config)
   if (threshold === undefined) return DEFAULT_AUTO_KEEP_RECENT_TOKENS
   return Math.min(DEFAULT_AUTO_KEEP_RECENT_TOKENS, Math.floor(threshold * 0.25))
+}
+
+function resolveHotCacheMaxInputTokens(
+  autoConfig: HarnessAutoCompactionOptions | undefined
+): number | undefined {
+  if (
+    autoConfig?.contextWindow === undefined ||
+    !Number.isSafeInteger(autoConfig.contextWindow) ||
+    autoConfig.contextWindow <= 0
+  ) {
+    return undefined
+  }
+  const reserveTokens =
+    autoConfig.reserveTokens !== undefined &&
+    Number.isFinite(autoConfig.reserveTokens) &&
+    autoConfig.reserveTokens >= 0
+      ? autoConfig.reserveTokens
+      : DEFAULT_COMPACTION_RESERVE_TOKENS
+  return Math.max(MIN_HOT_CACHE_MAX_INPUT_TOKENS, autoConfig.contextWindow - reserveTokens)
+}
+
+function resolveApplicationInputBudgetTokens(
+  options: WorkspaceHarnessOptions,
+  enableObservations: boolean
+): number | false | undefined {
+  if (options.applicationInputBudgetTokens !== undefined) {
+    return options.applicationInputBudgetTokens
+  }
+  if (options.autoCompaction) {
+    const threshold = resolveCompactionThreshold(options.autoCompaction)
+    if (threshold !== undefined) return threshold
+  }
+  if (enableObservations) {
+    return DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS
+  }
+  return undefined
 }
 
 /** Level-3 extensible workspace harness with JSONL sessions, extensions, discovery, and compaction. */
@@ -324,23 +317,24 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
 
     const cacheRetention = options.cacheRetention ?? 'short'
     // Preserve system-role authority for operator/extension custom instructions;
-    // otherwise share the live session prefix for prompt-cached compaction.
+    // otherwise share the live session prefix (including LocalContextSnapshot / extension
+    // prefix messages) for byte-for-byte prompt-cached compaction.
+    const livePrefixMessages = runtimeRef
+      ? runtimeRef.getLivePrefixMessages()
+      : attributedContextMessages
     const hotCacheContext =
       runtimeRef && !combinedCustomInstructions && cacheRetention !== 'none'
         ? {
             systemPrompt: runtimeRef.getSystemPrompt(),
-            attributedContextMessages,
+            attributedContextMessages: livePrefixMessages,
             tools: runtimeRef.getActiveRegistry().definitions,
             cacheRetention,
             sessionId
           }
         : undefined
 
-    const {
-      summary: finalSummary,
-      fileOps,
-      pinnedConstraints
-    } = await generateCompactionSummary({
+    const hotCacheMaxInputTokens = resolveHotCacheMaxInputTokens(options.autoCompaction)
+    const summaryInput: CompactionSummaryInput = {
       textGeneration,
       provider: options.provider,
       messages: messagesToSummarize,
@@ -352,7 +346,19 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
       isSplitTurn: cut.isSplitTurn,
       thinkingEffort: resolveCompactionThinkingEffort(options.thinkingEffort),
       hotCacheContext
-    })
+    }
+    if (hotCacheMaxInputTokens !== undefined) {
+      summaryInput.hotCacheMaxInputTokens = hotCacheMaxInputTokens
+    }
+    if (options.telemetry !== undefined) {
+      summaryInput.telemetry = options.telemetry
+    }
+
+    const {
+      summary: finalSummary,
+      fileOps,
+      pinnedConstraints
+    } = await generateCompactionSummary(summaryInput)
     signal.throwIfAborted()
 
     const compactionEntry: Omit<CompactionTreeEntry, 'type' | 'id' | 'parentId' | 'timestamp'> = {
@@ -397,16 +403,19 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
     const currentTree = runtimeRef ? runtimeRef.harness.getTree() : tree
     const systemPrompt = runtimeRef ? runtimeRef.getSystemPrompt() : ''
     const definitions = runtimeRef ? runtimeRef.getActiveRegistry().definitions : []
+    const livePrefixMessages = runtimeRef
+      ? runtimeRef.getLivePrefixMessages()
+      : attributedContextMessages
     const replay = currentTree.buildReplayMessages()
     const allMessages: ChatProviderMessage[] =
       systemPrompt.length > 0
         ? [
             { role: 'system', parts: [{ type: 'text', text: systemPrompt }] },
-            ...attributedContextMessages,
+            ...livePrefixMessages,
             ...replay,
             ...extraMessages
           ]
-        : [...attributedContextMessages, ...replay, ...extraMessages]
+        : [...livePrefixMessages, ...replay, ...extraMessages]
     return estimatePreparedContextTokens(allMessages, definitions).estimatedInputTokens
   }
 
@@ -440,6 +449,16 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
     return result.compacted
   }
 
+  const applicationInputBudgetTokens = resolveApplicationInputBudgetTokens(
+    options,
+    enableObservations
+  )
+  const useTurnInputProjection = Boolean(
+    enableObservations ||
+      options.autoCompaction ||
+      options.applicationInputBudgetTokens !== undefined
+  )
+
   const runtime = createHarnessRuntime({
     options,
     tree,
@@ -448,6 +467,8 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
     skillsSummary,
     projectGuidance,
     enableObservations,
+    useTurnInputProjection,
+    applicationInputBudgetTokens,
     appendMessage: (message) => {
       if (jsonlStore) {
         trackWrite(jsonlStore.appendMessage(message))
@@ -518,6 +539,12 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
     assertNotDisposed
   })
   runtimeRef = runtime
+  const snapshotStore = cwd
+    ? new WorkspaceSnapshotStore(
+        cwd,
+        jsonlStore ? { excludedPaths: [jsonlStore.filePath] } : undefined
+      )
+    : null
   const checkpoints = new Map<string, StoredWorkspaceCheckpoint>()
 
   const workspaceHarness: WorkspaceHarness = {
@@ -530,17 +557,24 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
       return compactInternal('manual', compactOptions)
     },
 
-    branch(entryId: string | null): void {
+    branch(entryId: string | null, branchOptions?: HarnessBranchOptions): void {
       assertNotDisposed()
       if (runtime.isRunning()) {
         throw new Error('Cannot branch while the harness is running.')
       }
       lastReportedInputTokens = undefined
       lastAutoCompactedLeafId = undefined
+      const wantsSummary = Boolean(
+        branchOptions?.lesson?.trim() || branchOptions?.summarizeAbandonedBranch
+      )
       if (jsonlStore) {
-        jsonlStore.branch(entryId)
+        if (wantsSummary) {
+          trackWrite(jsonlStore.branchWithSummary(entryId, branchOptions))
+        } else {
+          jsonlStore.branch(entryId)
+        }
       } else {
-        runtime.harness.getTree().branch(entryId)
+        runtime.harness.getTree().branch(entryId, branchOptions)
       }
     },
 
@@ -561,23 +595,28 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
       }
       await flushStore()
       const currentTree = runtime.harness.getTree()
-      const files = cwd ? await snapshotWorkspaceFiles(cwd) : new Map<string, Buffer>()
-      const baseMeta = {
+      const snapshot = snapshotStore ? await snapshotStore.capture() : null
+      const baseMeta: WorkspaceCheckpoint = {
         id: `ckpt-${randomUUID().slice(0, 12)}`,
         leafId: currentTree.leafId,
         createdAt: Date.now(),
-        fileCount: files.size
+        fileCount: snapshot?.fileCount ?? 0
       }
-      const meta: WorkspaceCheckpoint = label !== undefined ? { ...baseMeta, label } : baseMeta
+      const withLabel: WorkspaceCheckpoint = label !== undefined ? { ...baseMeta, label } : baseMeta
+      const meta: WorkspaceCheckpoint =
+        snapshot !== null ? { ...withLabel, backend: snapshot.backend } : withLabel
       if (checkpoints.size >= MAX_WORKSPACE_CHECKPOINTS) {
         const oldest = checkpoints.keys().next().value
         if (oldest !== undefined) checkpoints.delete(oldest)
       }
-      checkpoints.set(meta.id, { meta, files })
+      checkpoints.set(meta.id, { meta, snapshot })
       return meta
     },
 
-    async rewindWorkspace(checkpointId: string): Promise<void> {
+    async rewindWorkspace(
+      checkpointId: string,
+      rewindOptions?: HarnessRewindOptions
+    ): Promise<void> {
       assertNotDisposed()
       if (runtime.isRunning()) {
         throw new Error('Cannot rewind workspace while the harness is running.')
@@ -589,27 +628,22 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
       await flushStore()
       lastReportedInputTokens = undefined
       lastAutoCompactedLeafId = undefined
+      const wantsSummary = Boolean(
+        rewindOptions?.lesson?.trim() || rewindOptions?.summarizeAbandonedBranch
+      )
       if (jsonlStore) {
-        jsonlStore.branch(stored.meta.leafId)
+        if (wantsSummary) {
+          await jsonlStore.branchWithSummary(stored.meta.leafId, rewindOptions)
+        } else {
+          jsonlStore.branch(stored.meta.leafId)
+        }
       } else {
-        runtime.harness.getTree().branch(stored.meta.leafId)
+        runtime.harness.getTree().branch(stored.meta.leafId, rewindOptions)
       }
-      if (cwd) {
-        const currentFiles = await snapshotWorkspaceFiles(cwd)
-        for (const relPath of currentFiles.keys()) {
-          if (!stored.files.has(relPath)) {
-            await rm(join(cwd, relPath), { force: true })
-          }
-        }
-        for (const [relPath, buf] of stored.files.entries()) {
-          const cur = currentFiles.get(relPath)
-          if (!cur || !cur.equals(buf)) {
-            const dest = join(cwd, relPath)
-            await mkdir(dirname(dest), { recursive: true })
-            await writeFile(dest, buf)
-          }
-        }
+      if (snapshotStore && stored.snapshot) {
+        await snapshotStore.restore(stored.snapshot)
       }
+      runtime.invalidateWorkspaceState()
     },
 
     async dispose(): Promise<void> {
@@ -618,9 +652,13 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
       checkpoints.clear()
       runtime.harness.abort()
       textGeneration.dispose()
-      await runtime.harness.waitForIdle()
-      await textGeneration.drain()
-      await flushStore()
+      try {
+        await runtime.harness.waitForIdle()
+        await textGeneration.drain()
+        await flushStore()
+      } finally {
+        await snapshotStore?.dispose()
+      }
     }
   }
 
