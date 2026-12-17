@@ -45,6 +45,7 @@ function ProvidersSidebar({
 }): React.JSX.Element {
   const [isAddProviderDialogOpen, setIsAddProviderDialogOpen] = React.useState(false)
   const isAddProviderDialogOpenRef = React.useRef(false)
+  const restoringAddProviderFocus = React.useRef(false)
   const [isExpanded, setIsExpanded] = React.useState(false)
   const [query, setQuery] = React.useState('')
   const railRef = React.useRef<HTMLElement>(null)
@@ -82,6 +83,7 @@ function ProvidersSidebar({
     }
   }
   const setAddProviderDialogOpen = (open: boolean): void => {
+    restoringAddProviderFocus.current = !open
     isAddProviderDialogOpenRef.current = open
     setIsAddProviderDialogOpen(open)
   }
@@ -212,12 +214,19 @@ function ProvidersSidebar({
               onOpenChange={setAddProviderDialogOpen}
               open={isAddProviderDialogOpen}
             >
-              <TooltipTrigger asChild>
+              <TooltipTrigger
+                asChild
+                onFocus={(event) => {
+                  // Keep the dialog's return focus without reopening the tooltip.
+                  if (!restoringAddProviderFocus.current) return
+                  restoringAddProviderFocus.current = false
+                  event.preventDefault()
+                }}
+              >
                 <Button
                   aria-label="Add custom provider"
                   className="h-10 w-full justify-start gap-0 overflow-hidden rounded-lg px-2.5 text-text-secondary hover:bg-sidebar-row-hover hover:text-text-primary"
                   ink={false}
-                  title="Add custom provider"
                   variant="ghost"
                 >
                   <span className="flex size-6 shrink-0 items-center justify-center">
