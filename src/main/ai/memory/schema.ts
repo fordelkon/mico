@@ -9,13 +9,19 @@ const lifecycle = {
   revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   updatedAt: z.number().int().nonnegative()
 }
+const optionalMetadata = {
+  createdAt: z.string().min(1).max(64).optional(),
+  lastVerifiedAt: z.string().min(1).max(64).optional()
+}
 const StoredRecordSchema = z.discriminatedUnion('deleted', [
   MemoryRememberInputSchema.pick({
     key: true,
     category: true,
     summary: true,
-    content: true
-  }).extend({ ...lifecycle, deleted: z.literal(false) }),
+    content: true,
+    evidence: true,
+    provenance: true
+  }).extend({ ...lifecycle, ...optionalMetadata, deleted: z.literal(false) }),
   MemoryRememberInputSchema.pick({ key: true }).extend({ ...lifecycle, deleted: z.literal(true) })
 ])
 const MemoryDocumentSchema = z

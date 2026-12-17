@@ -2,6 +2,8 @@ import * as z from 'zod'
 
 const MAX_MEMORY_CONTENT_BYTES = 4 * 1024
 const MAX_MEMORY_SEARCH_BYTES = 16 * 1024
+const MAX_MEMORY_EVIDENCE_ITEMS = 8
+const MAX_MEMORY_EVIDENCE_FILE_BYTES = 1024 * 1024
 
 const MemoryScopeSchema = z.enum(['user', 'project'])
 const MemoryCategorySchema = z.enum(['user', 'feedback', 'project', 'reference'])
@@ -18,6 +20,17 @@ const MemoryVersionSchema = z.object({
   scope: MemoryScopeSchema,
   key: MemoryKeySchema,
   revision: MemoryRevisionSchema
+})
+const MemoryEvidenceSchema = z.strictObject({
+  filePath: z.string().trim().min(1).max(512),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/)
+})
+const MemoryEvidencePathsSchema = z
+  .array(z.string().trim().min(1).max(512))
+  .max(MAX_MEMORY_EVIDENCE_ITEMS)
+const MemoryProvenanceSchema = z.strictObject({
+  sourceSessionId: z.string().trim().min(1).max(128).optional(),
+  sourceKind: z.enum(['user', 'assistant']).optional()
 })
 const MemorySearchInputSchema = z.strictObject({
   query: z.string().trim().min(1).max(256),
@@ -38,7 +51,9 @@ const MemoryRememberInputSchema = z.strictObject({
   category: MemoryCategorySchema,
   summary: MemorySummarySchema,
   content: MemoryContentSchema,
-  expectedRevision: MemoryRevisionSchema.optional()
+  expectedRevision: MemoryRevisionSchema.optional(),
+  evidence: z.array(MemoryEvidenceSchema).max(MAX_MEMORY_EVIDENCE_ITEMS).optional(),
+  provenance: MemoryProvenanceSchema.optional()
 })
 const MemoryForgetInputSchema = z.strictObject({
   scope: MemoryScopeSchema,
@@ -47,6 +62,8 @@ const MemoryForgetInputSchema = z.strictObject({
 })
 type MemoryScope = z.infer<typeof MemoryScopeSchema>
 type MemoryCategory = z.infer<typeof MemoryCategorySchema>
+type MemoryEvidence = z.infer<typeof MemoryEvidenceSchema>
+type MemoryProvenance = z.infer<typeof MemoryProvenanceSchema>
 type MemorySearchInput = z.infer<typeof MemorySearchInputSchema>
 type MemoryRememberInput = z.infer<typeof MemoryRememberInputSchema>
 type MemoryForgetInput = z.infer<typeof MemoryForgetInputSchema>
@@ -60,6 +77,10 @@ interface MemoryRecord {
   content: string
   revision: number
   updatedAt: number
+  evidence?: MemoryEvidence[]
+  createdAt?: string
+  lastVerifiedAt?: string
+  provenance?: MemoryProvenance
 }
 
 interface MemorySearchResult {
@@ -74,16 +95,25 @@ interface MemoryReceipt {
   deleted: boolean
 }
 
+interface MemoryQueryOptions {
+  cwd?: string
+}
+
 interface MemoryContext {
   /** One JSON line per summary with scope, key and revision enables in-turn invalidation. */
-  preferences(requestText?: string): Promise<string>
-  search(input: MemorySearchInput): Promise<MemorySearchResult>
+  preferences(requestText?: string, options?: MemoryQueryOptions): Promise<string>
+  search(input: MemorySearchInput, options?: MemoryQueryOptions): Promise<MemorySearchResult>
   remember(input: MemoryRememberInput, signal?: AbortSignal): Promise<MemoryReceipt>
   forget(input: MemoryForgetInput, signal?: AbortSignal): Promise<MemoryReceipt>
 }
 
 export {
+  MAX_MEMORY_EVIDENCE_FILE_BYTES,
+  MAX_MEMORY_EVIDENCE_ITEMS,
   MAX_MEMORY_SEARCH_BYTES,
+  MemoryEvidencePathsSchema,
+  MemoryEvidenceSchema,
+  MemoryProvenanceSchema,
   MemoryVersionSchema,
   MemorySearchInputSchema,
   MemoryRememberInputSchema,
@@ -92,6 +122,9 @@ export {
 export type {
   MemoryScope,
   MemoryCategory,
+  MemoryEvidence,
+  MemoryProvenance,
+  MemoryQueryOptions,
   MemorySearchInput,
   MemoryRememberInput,
   MemoryForgetInput,

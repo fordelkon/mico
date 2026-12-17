@@ -18,6 +18,9 @@ import {
   type MemorySearchInput,
   type MemorySearchResult
 } from '@mico/coding-agent'
+import { applyStaleAnnotation, findStaleMemoryAnnotations } from './evidence'
+import { formatRecallSummaries, rankSearchRecords, selectRecallRecords } from './recall'
+import { assertSafeMemoryWrite } from './safety'
 import {
   MAX_MEMORY_DOCUMENT_BYTES,
   MAX_MEMORY_RECORDS,
@@ -25,7 +28,6 @@ import {
   type MemoryDocument,
   type StoredRecord
 } from './schema'
-import { recallSummaries } from './recall'
 
 interface MemoriesOptions {
   directory: string
@@ -33,6 +35,7 @@ interface MemoriesOptions {
 
 interface MemoryBinding {
   projectId?: string | null
+  cwd?: string | null
 }
 
 interface BoundScope {
@@ -50,7 +53,7 @@ class Memories {
     this.#directory = resolve(directory)
   }
 
-  openContext({ projectId }: MemoryBinding = {}): MemoryContext {
+  openContext({ projectId, cwd }: MemoryBinding = {}): MemoryContext {
     if (
       projectId !== undefined &&
       projectId !== null &&
@@ -77,9 +80,19 @@ class Memories {
       return project
     }
     return {
-      preferences: async (requestText = '') =>
-        recallSummaries(await this.#records(scopes), requestText),
-      search: async (input) => this.#search(input, scopes, select),
+      preferences: async (requestText = '', options) => {
+        const records = await this.#records(scopes)
+        const selected = selectRecallRecords(records, requestText)
+        const activeCwd = options?.cwd ?? cwd
+        const candidates = [
+          ...selected.exactTopics,
+          ...selected.preferences,
+          ...selected.relatedTopics
+        ]
+        const staleAnnotations = await findStaleMemoryAnnotations(candidates, activeCwd)
+        return formatRecallSummaries(selected, staleAnnotations)
+      },
+      search: async (input, options) => this.#search(input, scopes, select, options?.cwd ?? cwd),
       remember: async (input, signal) => {
         const parsed = MemoryRememberInputSchema.parse(input)
         return this.#mutate(select(parsed.scope), parsed, false, signal)
@@ -94,27 +107,21 @@ class Memories {
   async #search(
     input: MemorySearchInput,
     scopes: readonly BoundScope[],
-    select: (scope: MemoryScope) => BoundScope
+    select: (scope: MemoryScope) => BoundScope,
+    cwd?: string | null
   ): Promise<MemorySearchResult> {
     const { query, scope, limit = 10 } = MemorySearchInputSchema.parse(input)
-    const key = query.normalize('NFKC').trim().toLowerCase()
-    const terms = key.split(/\s+/u)
-    const matches = (await this.#records(scope ? [select(scope)] : scopes)).filter((record) => {
-      const text = `${record.key}\n${record.summary}\n${record.content}`
-        .normalize('NFKC')
-        .toLowerCase()
-      return terms.every((term) => text.includes(term))
-    })
+    const matches = rankSearchRecords(await this.#records(scope ? [select(scope)] : scopes), query)
+    const staleAnnotations = await findStaleMemoryAnnotations(matches, cwd)
     const result: MemorySearchResult = { records: [], truncated: false }
-    // An exact key must survive a narrow limit even if a newer record mentions it.
-    matches.sort((a, b) => Number(b.key === key) - Number(a.key === key))
     // Reserve the longer 'false' flag. An untruncated response must fit too.
     let bytes = Buffer.byteLength(JSON.stringify(result))
-    for (const record of matches) {
+    for (const rawRecord of matches) {
       if (result.records.length >= limit) {
         result.truncated = true
         break
       }
+      const record = applyStaleAnnotation(rawRecord, staleAnnotations)
       const size = Buffer.byteLength(JSON.stringify(record)) + (result.records.length ? 1 : 0)
       if (bytes + size > MAX_MEMORY_SEARCH_BYTES) {
         result.truncated = true
@@ -150,6 +157,8 @@ class Memories {
     signal?: AbortSignal
   ): Promise<MemoryReceipt> {
     signal?.throwIfAborted()
+    const remembered = deleted ? undefined : MemoryRememberInputSchema.parse(input)
+    if (remembered) assertSafeMemoryWrite(remembered)
     const document = await this.#document(scope)
     const committed = await document.update((current) => {
       // Check inside the shared queue: an earlier write may have changed this key.
@@ -175,18 +184,27 @@ class Memories {
         )
       if (revision === Number.MAX_SAFE_INTEGER)
         throw new Error('This memory reached its revision limit. Use a new memory key.')
-      const metadata = { key: input.key, revision: revision + 1, updatedAt: Date.now() }
+      const updatedAt = Date.now()
+      const metadata = { key: input.key, revision: revision + 1, updatedAt }
       let record: StoredRecord
-      if (deleted) record = { ...metadata, deleted: true }
-      else {
-        const remembered = MemoryRememberInputSchema.parse(input)
-        record = {
+      if (deleted || !remembered) {
+        record = { ...metadata, deleted: true }
+      } else {
+        const nowIso = new Date(updatedAt).toISOString()
+        const createdAt =
+          existing && !existing.deleted && existing.createdAt ? existing.createdAt : nowIso
+        const liveRecord: Extract<StoredRecord, { deleted: false }> = {
           ...metadata,
           deleted: false,
           category: remembered.category,
           summary: remembered.summary,
-          content: remembered.content
+          content: remembered.content,
+          createdAt,
+          lastVerifiedAt: nowIso
         }
+        if (remembered.evidence?.length) liveRecord.evidence = remembered.evidence
+        if (remembered.provenance) liveRecord.provenance = remembered.provenance
+        record = liveRecord
       }
       const next = MemoryDocumentSchema.parse({
         version: 1,
@@ -244,7 +262,7 @@ class Memories {
           { cause: error }
         )
     }
-    return new JsonDocument(filePath, value)
+    return new JsonDocument(filePath, value, { mode: 0o600 })
   }
 }
 

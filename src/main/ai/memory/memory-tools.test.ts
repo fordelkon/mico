@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -242,6 +242,67 @@ describe('Memory tools', () => {
     expect(unavailable.result).toMatchObject({
       isError: true,
       output: expect.stringContaining('Project memory is unavailable')
+    })
+  })
+
+  it('user binds evidencePaths via RememberMemory when a file changes later, then SearchMemory annotates the stale record automatically', async () => {
+    const { memory } = await createMemory()
+    const workspace = await mkdtemp(join(tmpdir(), 'mico-memory-tool-ws-'))
+    directories.push(workspace)
+    await mkdir(join(workspace, 'src'), { recursive: true })
+    const policyFile = join(workspace, 'src', 'policy.ts')
+    await writeFile(policyFile, 'export const retries = 1\n', 'utf8')
+
+    const tools = createWorkspaceTools(workspace, {
+      memory,
+      requestApproval: async () => true
+    })
+    const saved = await tools.execute(
+      {
+        toolCallId: 'save-with-evidence',
+        toolName: 'RememberMemory',
+        input: {
+          scope: 'project',
+          key: 'retry-policy',
+          category: 'reference',
+          summary: 'Default retry budget is 1.',
+          content: 'src/policy.ts exports retries = 1.',
+          evidencePaths: ['src/policy.ts']
+        }
+      },
+      new AbortController().signal
+    )
+    expect(saved.result.isError).toBe(false)
+
+    const beforeEdit = await tools.execute(
+      {
+        toolCallId: 'search-before',
+        toolName: 'SearchMemory',
+        input: { query: 'retry-policy' }
+      },
+      new AbortController().signal
+    )
+    expect(outputOf(beforeEdit)).toMatchObject({
+      records: [{ key: 'retry-policy', summary: 'Default retry budget is 1.' }]
+    })
+
+    await writeFile(policyFile, 'export const retries = 3\n', 'utf8')
+    const afterEdit = await tools.execute(
+      {
+        toolCallId: 'search-after',
+        toolName: 'SearchMemory',
+        input: { query: 'retry-policy' }
+      },
+      new AbortController().signal
+    )
+    expect(outputOf(afterEdit)).toMatchObject({
+      records: [
+        {
+          key: 'retry-policy',
+          summary:
+            'Default retry budget is 1. [Stale memory: underlying files changed: src/policy.ts]'
+        }
+      ]
     })
   })
 })
