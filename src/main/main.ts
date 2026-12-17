@@ -157,11 +157,15 @@ if (gotTheLock) {
       await startup
       services?.tray.beginQuit()
       services?.conversations.agent.beginShutdown()
-      services?.mcp.close()
+      const mcpClose = services?.mcp.close()
       try {
         await services?.mainWindow.prepareToQuit()
       } finally {
-        await services?.conversations.agent.drain()
+        try {
+          await services?.conversations.agent.drain()
+        } finally {
+          await mcpClose
+        }
       }
     },
     dispose: () => {

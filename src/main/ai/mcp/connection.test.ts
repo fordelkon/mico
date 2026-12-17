@@ -1,0 +1,136 @@
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createServer, type RequestListener } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import * as z from 'zod'
+import type { McpServer } from '@shared/ipc/schemas/mcp'
+import { Connection } from './connection'
+
+const cleanup: Array<() => Promise<void>> = []
+let root: string
+const baseFields = { id: randomUUID(), name: 'Conn', enabled: true, allowedTools: ['lookup'] }
+
+async function listen(handler: RequestListener): Promise<McpServer> {
+  const server = createServer(handler)
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  cleanup.push(async () => {
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  })
+  const address = server.address()
+  if (!(address instanceof Object)) throw new Error('Missing test port.')
+  return { ...baseFields, transport: 'http', url: `http://127.0.0.1:${address.port}/mcp` }
+}
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'mico-mcp-conn-'))
+})
+
+afterEach(async () => {
+  for (const close of cleanup.splice(0)) await close()
+  await rm(root, { recursive: true, force: true })
+})
+
+describe('MCP Connection lifecycle', () => {
+  it('user keeps a pooled stdio connection idle when server sends list_changed and exits, then dirty flag and closure update immediately', async () => {
+    const script = join(root, 'lifecycle.cjs')
+    await writeFile(
+      script,
+      `
+let ready = false
+require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+  const { id, method, params } = JSON.parse(line)
+  const send = payload => console.log(JSON.stringify({ jsonrpc: '2.0', ...payload }))
+  if (method === 'initialize') {
+    send({ id, result: { protocolVersion: params.protocolVersion, serverInfo: { name: 'life', version: '1' }, capabilities: { tools: {} } } })
+  } else if (method === 'notifications/initialized') {
+    ready = true
+  } else if (ready && method === 'tools/list') {
+    send({ id, result: { tools: [{ name: 'lookup', inputSchema: { type: 'object', properties: {} } }] } })
+    send({ method: 'notifications/tools/list_changed' })
+    setImmediate(() => process.exit(0))
+  } else if (id !== undefined) {
+    send({ id, error: { code: -32601, message: 'Unknown method' } })
+  }
+})
+`
+    )
+
+    const dirtyEvent = Promise.withResolvers<void>()
+    const closedEvent = Promise.withResolvers<void>()
+    const connection = new Connection(
+      { ...baseFields, transport: 'stdio', command: process.execPath, args: [script] },
+      new AbortController().signal,
+      {
+        onCatalogDirty: () => dirtyEvent.resolve(),
+        onClose: () => closedEvent.resolve()
+      }
+    )
+    cleanup.push(() => connection.close())
+
+    await connection.open()
+    expect(connection.isOpened).toBe(true)
+    expect(connection.catalogDirty).toBe(false)
+
+    await connection.list()
+    await dirtyEvent.promise
+    expect(connection.catalogDirty).toBe(true)
+    connection.clearCatalogDirty()
+    expect(connection.catalogDirty).toBe(false)
+
+    await closedEvent.promise
+    expect(connection.isClosed).toBe(true)
+    // Subsequent request sees the persistent onclose state immediately without hanging.
+    await expect(connection.list()).rejects.toThrow('Connection closed')
+  })
+
+  it('user cancels opening a legacy HTTP connection when notifications/initialized hangs, then cancellation aborts the notification immediately', async () => {
+    const initializedReceived = Promise.withResolvers<void>()
+    const initializedClosed = Promise.withResolvers<void>()
+    const server = await listen(async (req, res) => {
+      let body = ''
+      for await (const chunk of req) body += chunk
+      const parsed = z
+        .object({ id: z.number().optional(), method: z.string() })
+        .parse(JSON.parse(body))
+      if (parsed.method === 'server/discover') {
+        res.writeHead(400).end()
+        return
+      }
+      if (parsed.method === 'initialize') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: parsed.id,
+            result: {
+              protocolVersion: '2025-11-25',
+              serverInfo: { name: 'Slow Init', version: '1' },
+              capabilities: { tools: {} }
+            }
+          })
+        )
+        return
+      }
+      if (parsed.method === 'notifications/initialized') {
+        res.once('close', initializedClosed.resolve)
+        initializedReceived.resolve()
+        return
+      }
+      res.writeHead(404).end()
+    })
+
+    const connection = new Connection(server, new AbortController().signal)
+    cleanup.push(() => connection.close())
+
+    const operationAbort = new AbortController()
+    const opening = connection.open(operationAbort.signal)
+    await initializedReceived.promise
+    operationAbort.abort(new Error('Caller cancelled'))
+
+    await expect(opening).rejects.toThrow(/Caller cancelled|abort/i)
+    await initializedClosed.promise
+  })
+})

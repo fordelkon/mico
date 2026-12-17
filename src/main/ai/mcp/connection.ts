@@ -18,6 +18,7 @@ import * as z from 'zod'
 import { parameterHeaders } from './parameter-headers'
 
 const MODERN = '2026-07-28'
+const MCP_TERMINATE_TIMEOUT_MS = 3_000
 const clientInfo = { name: 'Mico', version: '1.0.0' }
 const maxBytes = 1024 * 1024
 const modernServer = z.object({
@@ -66,24 +67,45 @@ function boundedResponse(response: Response): Response {
   return new Response(body, { status: response.status, headers: response.headers })
 }
 
+type PendingRequest = {
+  id: number
+  probe: boolean
+  resolve: (result: Result) => void
+  reject: (error: Error) => void
+}
+
+type ConnectionOptions = {
+  onCatalogDirty?: () => void
+  onClose?: () => void
+}
+
 // The SDK's session client negotiates through 2025-11-25. Use its transports
 // directly to probe the stateless protocol before any side-effecting request.
 class Connection {
   readonly #transport: StdioClientTransport | StreamableHTTPClientTransport
+  readonly #onCatalogDirty?: () => void
+  readonly #onClose?: () => void
   #modern = true
   #started = false
   #openedInfo?: { name: string; version: string }
   #closed = false
+  #closePromise?: Promise<void>
+  #catalogDirty = false
   #method = ''
   #tool?: string
   #headers?: Headers
   #id = 0
   #activeOperationSignal?: AbortSignal
+  #terminationSignal?: AbortSignal
+  #pending?: PendingRequest
 
   constructor(
     server: McpServer,
-    private readonly signal: AbortSignal
+    private readonly signal: AbortSignal,
+    options?: ConnectionOptions
   ) {
+    this.#onCatalogDirty = options?.onCatalogDirty
+    this.#onClose = options?.onClose
     this.#transport =
       server.transport === 'stdio'
         ? new StdioClientTransport({
@@ -101,11 +123,16 @@ class Connection {
               if (this.#modern) {
                 headers.set('MCP-Protocol-Version', MODERN)
                 headers.set('Mcp-Method', this.#method)
-                if (this.#tool) headers.set('Mcp-Name', this.#tool)
-                this.#headers?.forEach((value, key) => headers.set(key, value))
+                if (this.#method === 'tools/call') {
+                  if (this.#tool) headers.set('Mcp-Name', this.#tool)
+                  this.#headers?.forEach((value, key) => headers.set(key, value))
+                }
               }
-              const signals: AbortSignal[] = [signal]
-              if (this.#activeOperationSignal) signals.push(this.#activeOperationSignal)
+              const terminationSignal =
+                init?.method === 'DELETE' ? this.#terminationSignal : undefined
+              const signals: AbortSignal[] = terminationSignal ? [terminationSignal] : [signal]
+              if (!terminationSignal && this.#activeOperationSignal)
+                signals.push(this.#activeOperationSignal)
               if (init?.signal) signals.push(init.signal)
               const response = boundedResponse(
                 await fetch(url, {
@@ -125,10 +152,63 @@ class Connection {
               return response
             }
           })
+
+    this.#transport.onclose = () => {
+      this.#closed = true
+      this.#rejectPending(new Error('Connection closed'))
+      this.#onClose?.()
+    }
+    this.#transport.onerror = (error) => {
+      this.#rejectPending(error)
+    }
+    this.#transport.onmessage = (message) => {
+      if ('method' in message && !('id' in message)) {
+        if (message.method === 'notifications/tools/list_changed') {
+          this.#catalogDirty = true
+          this.#onCatalogDirty?.()
+        }
+        return
+      }
+      const pending = this.#pending
+      if (!pending || !('id' in message) || message.id !== pending.id || 'method' in message) return
+      this.#pending = undefined
+      if ('error' in message) {
+        if (pending.probe && !modernError.safeParse(message).success) {
+          pending.reject(new LegacyProbe())
+        } else {
+          pending.reject(new Error('MCP request rejected'))
+        }
+      } else if (message.result.resultType && message.result.resultType !== 'complete') {
+        pending.reject(
+          new McpFailure('The MCP tool requires additional interaction. Choose another tool.')
+        )
+      } else {
+        pending.resolve(message.result)
+      }
+    }
   }
 
   get isClosed(): boolean {
     return this.#closed || this.signal.aborted
+  }
+
+  get isOpened(): boolean {
+    return this.#openedInfo !== undefined
+  }
+
+  get catalogDirty(): boolean {
+    return this.#catalogDirty
+  }
+
+  clearCatalogDirty(): void {
+    this.#catalogDirty = false
+  }
+
+  #rejectPending(error: Error): void {
+    const pending = this.#pending
+    if (!pending) return
+    this.#pending = undefined
+    pending.reject(error)
   }
 
   async open(operationSignal?: AbortSignal) {
@@ -136,9 +216,11 @@ class Connection {
       ? AbortSignal.any([this.signal, operationSignal])
       : this.signal
     activeSignal.throwIfAborted()
+    if (this.#closed) throw new Error('Connection closed')
     if (!this.#started) {
       await this.#transport.start()
       this.#started = true
+      activeSignal.throwIfAborted()
     } else if (!this.#modern && this.#openedInfo) {
       // Stateful MCP sessions (stdio / StreamableHTTP sessionId) forbid duplicate
       // `initialize` handshakes once initialized; reuse negotiated serverInfo.
@@ -168,7 +250,14 @@ class Connection {
       throw new McpFailure('This MCP server does not support compatible tools. Check its version.')
     if (this.#transport instanceof StreamableHTTPClientTransport)
       this.#transport.setProtocolVersion(protocolVersion)
-    await this.#transport.send({ jsonrpc: '2.0', method: 'notifications/initialized' })
+    this.#method = 'notifications/initialized'
+    this.#activeOperationSignal = operationSignal
+    try {
+      await this.#sendNotification('notifications/initialized', activeSignal)
+    } finally {
+      this.#activeOperationSignal = undefined
+      this.#method = ''
+    }
     this.#openedInfo = serverInfo
     return serverInfo
   }
@@ -188,13 +277,22 @@ class Connection {
     schema: JsonObject,
     operationSignal?: AbortSignal
   ): Promise<string> {
-    this.#tool = name
+    let headers: Headers | undefined
     if (this.mirrorsParameters) {
-      const headers = parameterHeaders(schema, args)
-      if (!headers) throw new McpFailure('Invalid MCP header parameters. Check the tool arguments.')
-      this.#headers = headers
+      const mirrored = parameterHeaders(schema, args)
+      if (!mirrored)
+        throw new McpFailure('Invalid MCP header parameters. Check the tool arguments.')
+      headers = mirrored
     }
-    const response = await this.#request('tools/call', { name, arguments: args }, operationSignal)
+    this.#tool = name
+    this.#headers = headers
+    let response: Result
+    try {
+      response = await this.#request('tools/call', { name, arguments: args }, operationSignal)
+    } finally {
+      this.#tool = undefined
+      this.#headers = undefined
+    }
     const result = this.#modern
       ? modernResult.parse(response)
       : CallToolResultSchema.parse(response)
@@ -212,17 +310,49 @@ class Connection {
     )
   }
 
-  async close(): Promise<void> {
-    if (this.#closed) return
+  close(): Promise<void> {
+    if (this.#closePromise) return this.#closePromise
     this.#closed = true
+    this.#rejectPending(new Error('Connection closed'))
+    this.#closePromise = this.#closeTransport()
+    return this.#closePromise
+  }
+
+  async #closeTransport(): Promise<void> {
     if (
       !this.#modern &&
       this.#transport instanceof StreamableHTTPClientTransport &&
-      this.#transport.sessionId &&
-      !this.signal.aborted
-    )
-      await this.#transport.terminateSession().catch(() => undefined)
+      this.#transport.sessionId
+    ) {
+      // Use a dedicated bounded signal so session termination sends HTTP DELETE
+      // even after the pool or shutdown signal has already aborted active calls.
+      this.#terminationSignal = AbortSignal.timeout(MCP_TERMINATE_TIMEOUT_MS)
+      try {
+        await this.#transport.terminateSession().catch(() => undefined)
+      } finally {
+        this.#terminationSignal = undefined
+      }
+    }
     await this.#transport.close().catch(() => undefined)
+  }
+
+  async #sendNotification(method: string, activeSignal: AbortSignal): Promise<void> {
+    activeSignal.throwIfAborted()
+    if (this.#closed) throw new Error('Connection closed')
+    const { promise, resolve, reject } = Promise.withResolvers<void>()
+    const onAbort = (): void => {
+      const reason = activeSignal.reason
+      reject(reason instanceof Error ? reason : new Error('MCP operation cancelled.'))
+    }
+    activeSignal.addEventListener('abort', onAbort, { once: true })
+    try {
+      void this.#transport.send({ jsonrpc: '2.0', method }).then(resolve, (error) => {
+        reject(error instanceof Error ? error : new Error('MCP notification failed'))
+      })
+      await promise
+    } finally {
+      activeSignal.removeEventListener('abort', onAbort)
+    }
   }
 
   // One operation owns the transport. Only the initial probe may fall back.
@@ -235,35 +365,31 @@ class Connection {
       ? AbortSignal.any([this.signal, operationSignal])
       : this.signal
     activeSignal.throwIfAborted()
+    if (this.#closed) throw new Error('Connection closed')
     this.#method = method
     this.#activeOperationSignal = operationSignal
     const id = ++this.#id
     const { promise, resolve, reject } = Promise.withResolvers<Result>()
     const probe = method === 'server/discover' && !this.#openedInfo
     const stdio = this.#transport instanceof StdioClientTransport
+    this.#pending = { id, probe, resolve, reject }
     const onAbort = (): void => {
       if (stdio)
         void this.#transport
           .send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id } })
           .catch(() => undefined)
-      reject(activeSignal.reason)
+      if (this.#pending?.id === id) this.#pending = undefined
+      const reason = activeSignal.reason
+      reject(reason instanceof Error ? reason : new Error('MCP operation cancelled.'))
     }
     activeSignal.addEventListener('abort', onAbort, { once: true })
-    const timer = probe && stdio ? setTimeout(() => reject(new LegacyProbe()), 2500) : undefined
-    this.#transport.onclose = () => {
-      this.#closed = true
-      reject(new Error('Connection closed'))
-    }
-    this.#transport.onerror = reject
-    this.#transport.onmessage = (message) => {
-      if (!('id' in message) || message.id !== id || 'method' in message) return
-      if ('error' in message) {
-        if (probe && !modernError.safeParse(message).success) reject(new LegacyProbe())
-        else reject(new Error('MCP request rejected'))
-      } else if (message.result.resultType && message.result.resultType !== 'complete') {
-        reject(new McpFailure('The MCP tool requires additional interaction. Choose another tool.'))
-      } else resolve(message.result)
-    }
+    const timer =
+      probe && stdio
+        ? setTimeout(() => {
+            if (this.#pending?.id === id) this.#pending = undefined
+            reject(new LegacyProbe())
+          }, 2500)
+        : undefined
     if (this.#modern)
       params._meta = {
         'io.modelcontextprotocol/protocolVersion': MODERN,
@@ -271,14 +397,30 @@ class Connection {
         'io.modelcontextprotocol/clientInfo': clientInfo
       }
     try {
-      void this.#transport.send({ jsonrpc: '2.0', method, id, params }).catch(reject)
+      void this.#transport.send({ jsonrpc: '2.0', method, id, params }).catch((error) => {
+        if (this.#pending?.id === id) this.#pending = undefined
+        reject(error instanceof Error ? error : new Error('MCP request failed'))
+      })
       return await promise
     } finally {
+      if (this.#pending?.id === id) this.#pending = undefined
       this.#activeOperationSignal = undefined
+      this.#method = ''
       clearTimeout(timer)
       activeSignal.removeEventListener('abort', onAbort)
     }
   }
+}
+
+function isReconnectablePreCallError(
+  error: Error | null,
+  callerSignal: AbortSignal,
+  deadline: AbortSignal
+): boolean {
+  if (callerSignal.aborted || deadline.aborted) return false
+  if (error instanceof McpFailure) return false
+  if (error instanceof StreamableHTTPError && [401, 403].includes(error.code ?? 0)) return false
+  return true
 }
 
 function normalizeMcpError(
@@ -312,4 +454,5 @@ async function withConnection<T>(
   }
 }
 
-export { Connection, McpFailure, normalizeMcpError, withConnection }
+export { Connection, isReconnectablePreCallError, McpFailure, normalizeMcpError, withConnection }
+export type { ConnectionOptions }

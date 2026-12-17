@@ -17,9 +17,15 @@ import {
   McpServersSchema,
   McpToolSummarySchema
 } from '@shared/ipc/schemas/mcp'
-import { Connection, McpFailure, normalizeMcpError, withConnection } from './connection'
+import {
+  Connection,
+  isReconnectablePreCallError,
+  McpFailure,
+  normalizeMcpError,
+  withConnection
+} from './connection'
 import { parameterHeaders } from './parameter-headers'
-import { McpInputSchema, validArguments } from './tool-input'
+import { isMcpInputSchemaDeclarable, McpInputSchema, validArguments } from './tool-input'
 
 const catalogSchema = McpDiscoverySchema.extend({
   tools: z
@@ -56,6 +62,21 @@ type PooledSession = {
 }
 const maxStorage = 4 * 1024 * 1024
 const MCP_POOL_IDLE_TTL_MS = 5 * 60_000
+const MCP_CLOSE_TIMEOUT_MS = 5_000
+
+function waitForQueue(previous: Promise<void>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(new McpFailure('MCP operation cancelled.'))
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => {
+      reject(new McpFailure('MCP operation cancelled.'))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    void previous.then(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    })
+  })
+}
 
 function target(server: McpServer): string {
   return server.transport === 'http' ? server.url : JSON.stringify([server.command, ...server.args])
@@ -66,6 +87,7 @@ async function readCatalog(
   operationSignal?: AbortSignal
 ): Promise<Catalog> {
   const { name, version } = await connection.open(operationSignal)
+  connection.clearCatalogDirty()
   const tools: Catalog['tools'] = []
   const cursors = new Set<string>()
   let cursor: string | undefined
@@ -78,7 +100,11 @@ async function readCatalog(
       )
     for (const tool of page.tools) {
       const inputSchema = McpInputSchema.safeParse(tool.inputSchema).data
-      if (!inputSchema || (connection.mirrorsParameters && !parameterHeaders(inputSchema))) {
+      if (
+        !inputSchema ||
+        !isMcpInputSchemaDeclarable(inputSchema) ||
+        (connection.mirrorsParameters && !parameterHeaders(inputSchema))
+      ) {
         excluded++
         continue
       }
@@ -105,25 +131,31 @@ class McpServers implements McpToolSource {
   readonly #shutdown = new AbortController()
   readonly #tested = new Map<string, DiscoveryAttempt>()
   readonly #pool = new Map<string, PooledSession>()
+  readonly #closing = new Set<Promise<void>>()
   #document?: JsonDocument<Storage>
 
   constructor(userDataPath: string) {
     this.#path = join(userDataPath, 'mcp-servers.json')
   }
 
-  #evictPooled(serverId: string): void {
+  #evictPooled(serverId: string): Promise<void> {
     const entry = this.#pool.get(serverId)
-    if (!entry) return
+    if (!entry) return Promise.resolve()
     this.#pool.delete(serverId)
     if (entry.idleTimer) clearTimeout(entry.idleTimer)
     entry.controller.abort()
-    void entry.connection.close()
+    const closing = entry.connection.close().catch(() => undefined)
+    this.#closing.add(closing)
+    void closing.finally(() => {
+      this.#closing.delete(closing)
+    })
+    return closing
   }
 
   #touchPooled(serverId: string, entry: PooledSession): void {
     if (entry.idleTimer) clearTimeout(entry.idleTimer)
     const timer = setTimeout(() => {
-      if (this.#pool.get(serverId) === entry) this.#evictPooled(serverId)
+      if (this.#pool.get(serverId) === entry) void this.#evictPooled(serverId)
     }, MCP_POOL_IDLE_TTL_MS)
     timer.unref()
     entry.idleTimer = timer
@@ -134,10 +166,14 @@ class McpServers implements McpToolSource {
     revision: string,
     callerSignal: AbortSignal,
     assertCurrent: () => void,
-    run: (connection: Connection, operationSignal: AbortSignal) => Promise<T>
+    operations: {
+      prepare: (connection: Connection, operationSignal: AbortSignal) => Promise<void>
+      dispatch: (connection: Connection, operationSignal: AbortSignal) => Promise<T>
+    }
   ): Promise<T> {
     const serverTarget = target(server)
     const combinedCaller = AbortSignal.any([callerSignal, this.#shutdown.signal])
+    let retried = false
 
     while (true) {
       assertCurrent()
@@ -150,31 +186,39 @@ class McpServers implements McpToolSource {
         entry &&
         (entry.revision !== revision || entry.target !== serverTarget || entry.connection.isClosed)
       ) {
-        this.#evictPooled(server.id)
+        void this.#evictPooled(server.id)
         entry = undefined
       }
       if (!entry) {
         const controller = new AbortController()
         const poolSignal = AbortSignal.any([this.#shutdown.signal, controller.signal])
-        entry = {
+        const created: PooledSession = {
           revision,
           target: serverTarget,
-          connection: new Connection(server, poolSignal),
+          connection: new Connection(server, poolSignal, {
+            onClose: () => {
+              if (this.#pool.get(server.id) === created) void this.#evictPooled(server.id)
+            }
+          }),
           controller,
           queue: Promise.resolve()
         }
+        entry = created
         this.#pool.set(server.id, entry)
       }
 
       const activeEntry = entry
       const previous = activeEntry.queue
-      let releaseQueue!: () => void
-      activeEntry.queue = new Promise<void>((resolve) => {
-        releaseQueue = resolve
+      let releaseSelf!: () => void
+      const selfDone = new Promise<void>((resolve) => {
+        releaseSelf = resolve
       })
+      // Chain after `previous` so cancelling a queued caller never lets a later
+      // caller race with an operation still holding the single-flight transport.
+      activeEntry.queue = previous.then(() => selfDone)
 
       try {
-        await previous
+        await waitForQueue(previous, combinedCaller)
         assertCurrent()
         if (combinedCaller.aborted) {
           throw new McpFailure('MCP operation cancelled.')
@@ -188,29 +232,42 @@ class McpServers implements McpToolSource {
 
         const deadline = AbortSignal.timeout(30_000)
         const operationSignal = AbortSignal.any([combinedCaller, deadline])
+        const wasWarm = activeEntry.connection.isOpened
+        let dispatched = false
         try {
           this.#touchPooled(server.id, activeEntry)
-          const result = await run(activeEntry.connection, operationSignal)
+          await operations.prepare(activeEntry.connection, operationSignal)
+          assertCurrent()
+          dispatched = true
+          const result = await operations.dispatch(activeEntry.connection, operationSignal)
           this.#touchPooled(server.id, activeEntry)
           return result
         } catch (error) {
-          const normalized = normalizeMcpError(
-            error instanceof Error ? error : null,
-            combinedCaller,
-            deadline
-          )
+          const cause = error instanceof Error ? error : null
+          const normalized = normalizeMcpError(cause, combinedCaller, deadline)
           // Preserve warm sessions across tool-reported application errors; evict on
           // transport, timeout, cancellation, or schema-drift failures.
           if (
             normalized.message !==
             'The MCP tool reported an error. Check its arguments and server logs.'
           ) {
-            if (this.#pool.get(server.id) === activeEntry) this.#evictPooled(server.id)
+            if (this.#pool.get(server.id) === activeEntry) void this.#evictPooled(server.id)
+          }
+          // Allow at most one idempotent reconnect when a warm pooled transport
+          // failed before side-effecting `tools/call` was dispatched.
+          if (
+            wasWarm &&
+            !retried &&
+            !dispatched &&
+            isReconnectablePreCallError(cause, combinedCaller, deadline)
+          ) {
+            retried = true
+            continue
           }
           throw normalized
         }
       } finally {
-        releaseQueue()
+        releaseSelf()
       }
     }
   }
@@ -223,7 +280,7 @@ class McpServers implements McpToolSource {
     } catch (error) {
       if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) return // Fail closed without preventing the rest of the workspace from opening.
     }
-    this.#document = new JsonDocument(this.#path, value)
+    this.#document = new JsonDocument(this.#path, value, { mode: 0o600 })
   }
 
   get #store(): JsonDocument<Storage> {
@@ -291,7 +348,7 @@ class McpServers implements McpToolSource {
         )
       return result.data
     })
-    this.#evictPooled(server.id)
+    void this.#evictPooled(server.id)
     if (this.#tested.get(server.id) === tested) this.#tested.delete(server.id)
     return this.list()
   }
@@ -302,7 +359,7 @@ class McpServers implements McpToolSource {
       ...current,
       entries: current.entries.filter((entry) => entry.server.id !== id)
     }))
-    this.#evictPooled(id)
+    void this.#evictPooled(id)
     return this.list()
   }
 
@@ -335,12 +392,8 @@ class McpServers implements McpToolSource {
                 if (error instanceof McpFailure) throw error
                 throw new McpFailure('Unsupported MCP input schema. Check the server definition.')
               }
-              return this.#withPooledConnection(
-                server,
-                revision,
-                signal,
-                assertCurrent,
-                async (connection, operationSignal) => {
+              return this.#withPooledConnection(server, revision, signal, assertCurrent, {
+                prepare: async (connection, operationSignal) => {
                   const fresh = await readCatalog(connection, operationSignal)
                   if (
                     fresh.name !== catalog.name ||
@@ -353,22 +406,34 @@ class McpServers implements McpToolSource {
                     throw new McpFailure(
                       'MCP server or tool changed. Test it again and review the tool before retrying.'
                     )
-                  assertCurrent()
-                  return connection.call(tool.name, args, tool.inputSchema, operationSignal)
-                }
-              )
+                },
+                dispatch: (connection, operationSignal) =>
+                  connection.call(tool.name, args, tool.inputSchema, operationSignal)
+              })
             }
           })
         )
     })
   }
 
-  close(): void {
+  async close(): Promise<void> {
     this.#shutdown.abort()
-    for (const serverId of this.#pool.keys()) {
-      this.#evictPooled(serverId)
-    }
     this.#tested.clear()
+    const pending: Promise<void>[] = [...this.#closing]
+    for (const serverId of this.#pool.keys()) {
+      pending.push(this.#evictPooled(serverId))
+    }
+    if (!pending.length) return
+    let timer: NodeJS.Timeout | undefined
+    const bounded = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, MCP_CLOSE_TIMEOUT_MS)
+      timer.unref()
+    })
+    try {
+      await Promise.race([Promise.allSettled(pending), bounded])
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
   }
 }
 

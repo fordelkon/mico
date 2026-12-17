@@ -49,7 +49,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  servers.close()
+  await servers.close()
   for (const close of cleanup.splice(0)) await close()
   await rm(root, { recursive: true, force: true })
 })
@@ -149,7 +149,7 @@ describe('MCP servers', () => {
     await servers.save({ ...server, catalogId })
     expect(servers.snapshot()).toEqual([])
     await servers.save({ ...enabled, catalogId })
-    servers.close()
+    await servers.close()
     servers = new McpServers(root)
     await servers.initialize()
     const tools = servers.snapshot()
@@ -357,4 +357,349 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
       expect(McpServerSchema.safeParse({ ...fields, transport: 'http', url }).success).toBe(false)
     }
   )
+
+  it('user calls a pooled modern HTTP tool twice when parameter headers are mirrored, then catalog requests omit tool headers', async () => {
+    const annotated = {
+      ...lookup,
+      inputSchema: {
+        ...lookup.inputSchema,
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        properties: {
+          key: { type: 'string', 'x-mcp-header': 'Note' },
+          count: { type: 'integer', 'x-mcp-header': 'Count' }
+        }
+      }
+    }
+    const observed: Array<{
+      method: string
+      mcpName: string | string[] | undefined
+      note: string | string[] | undefined
+      count: string | string[] | undefined
+    }> = []
+    const server = await listen(async (req, res) => {
+      let body = ''
+      for await (const chunk of req) body += chunk
+      const rpc = requestSchema.parse(JSON.parse(body))
+      observed.push({
+        method: rpc.method,
+        mcpName: req.headers['mcp-name'],
+        note: req.headers['mcp-param-note'],
+        count: req.headers['mcp-param-count']
+      })
+      const result =
+        rpc.method === 'server/discover'
+          ? modern
+          : rpc.method === 'tools/list'
+            ? { tools: [annotated] }
+            : { content: [{ type: 'text', text: JSON.stringify(rpc.params.arguments) }] }
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }))
+    })
+
+    const { catalogId } = await servers.discover(server)
+    await servers.save({ ...server, catalogId, enabled: true, allowedTools: ['lookup'] })
+    const [tool] = servers.snapshot()
+
+    await expect(tool.call({ key: 'alpha', count: 1 }, signal)).resolves.toBeTruthy()
+    await expect(tool.call({ key: 'beta', count: 2 }, signal)).resolves.toBeTruthy()
+
+    const nonCallRequests = observed.filter((entry) => entry.method !== 'tools/call')
+    expect(nonCallRequests.length).toBeGreaterThanOrEqual(4)
+    for (const entry of nonCallRequests) {
+      expect(entry.mcpName).toBeUndefined()
+      expect(entry.note).toBeUndefined()
+      expect(entry.count).toBeUndefined()
+    }
+    const callRequests = observed.filter((entry) => entry.method === 'tools/call')
+    expect(callRequests).toEqual([
+      { method: 'tools/call', mcpName: 'lookup', note: 'alpha', count: '1' },
+      { method: 'tools/call', mcpName: 'lookup', note: 'beta', count: '2' }
+    ])
+  })
+
+  it('user closes a pooled legacy HTTP session when shutting down, then HTTP DELETE terminates the session before close resolves', async () => {
+    const deletedSessions: string[] = []
+    const server = await listen(async (req, res) => {
+      if (req.method === 'DELETE') {
+        const sessionId = req.headers['mcp-session-id']
+        if (sessionId && !Array.isArray(sessionId)) deletedSessions.push(sessionId)
+        res.writeHead(200).end()
+        return
+      }
+      let body = ''
+      for await (const chunk of req) body += chunk
+      const parsed = z
+        .object({
+          id: z.number().optional(),
+          method: z.string(),
+          params: z.record(z.string(), z.json()).optional()
+        })
+        .parse(JSON.parse(body))
+      if (parsed.method === 'server/discover') {
+        res.writeHead(400).end()
+        return
+      }
+      if (parsed.method === 'notifications/initialized') {
+        res.writeHead(202).end()
+        return
+      }
+      if (parsed.method === 'initialize') {
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'Mcp-Session-Id': 'legacy-session-1'
+        })
+        res.end(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: parsed.id,
+            result: {
+              protocolVersion: '2025-11-25',
+              serverInfo: { name: 'Legacy HTTP', version: '1' },
+              capabilities: { tools: {} }
+            }
+          })
+        )
+        return
+      }
+      const result =
+        parsed.method === 'tools/list'
+          ? { tools: [lookup] }
+          : { content: [{ type: 'text', text: 'ok' }] }
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result }))
+    })
+
+    const { catalogId } = await servers.discover(server)
+    await servers.save({ ...server, catalogId, enabled: true, allowedTools: ['lookup'] })
+    const [tool] = servers.snapshot()
+    await expect(tool.call({ key: 'one' }, signal)).resolves.toBe('ok')
+    deletedSessions.length = 0
+
+    await servers.close()
+    expect(deletedSessions).toEqual(['legacy-session-1'])
+  })
+
+  it('user invokes a pooled HTTP tool when the session expires before dispatch, then host reconnects once without replaying failed calls', async () => {
+    let nextSession = 0
+    let activeSession = ''
+    let initializeCount = 0
+    let callCount = 0
+    let failOnCall = false
+    const server = await listen(async (req, res) => {
+      if (req.method === 'DELETE') {
+        res.writeHead(200).end()
+        return
+      }
+      let body = ''
+      for await (const chunk of req) body += chunk
+      const parsed = z
+        .object({
+          id: z.number().optional(),
+          method: z.string(),
+          params: z.record(z.string(), z.json()).optional()
+        })
+        .parse(JSON.parse(body))
+      if (parsed.method === 'server/discover') {
+        res.writeHead(400).end()
+        return
+      }
+      if (parsed.method === 'notifications/initialized') {
+        res.writeHead(202).end()
+        return
+      }
+      if (parsed.method === 'initialize') {
+        initializeCount += 1
+        activeSession = `sess-${++nextSession}`
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'Mcp-Session-Id': activeSession
+        })
+        res.end(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: parsed.id,
+            result: {
+              protocolVersion: '2025-11-25',
+              serverInfo: { name: 'Stateful HTTP', version: '1' },
+              capabilities: { tools: {} }
+            }
+          })
+        )
+        return
+      }
+      if (req.headers['mcp-session-id'] !== activeSession) {
+        res.writeHead(404).end('Session expired')
+        return
+      }
+      if (parsed.method === 'tools/list') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: { tools: [lookup] } }))
+        return
+      }
+      callCount += 1
+      if (failOnCall) {
+        res.writeHead(500).end('Internal error after dispatch')
+        return
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: parsed.id,
+          result: { content: [{ type: 'text', text: `${activeSession}:${callCount}` }] }
+        })
+      )
+    })
+
+    const { catalogId } = await servers.discover(server)
+    await servers.save({ ...server, catalogId, enabled: true, allowedTools: ['lookup'] })
+    const [tool] = servers.snapshot()
+
+    await expect(tool.call({ key: 'first' }, signal)).resolves.toBe('sess-2:1')
+    expect(initializeCount).toBe(2)
+
+    // Expire the warm session before pre-call catalog verification.
+    activeSession = 'expired'
+    await expect(tool.call({ key: 'second' }, signal)).resolves.toBe('sess-3:2')
+    expect(initializeCount).toBe(3)
+    expect(callCount).toBe(2)
+
+    // Failures after side-effecting `tools/call` dispatch must never auto-retry.
+    failOnCall = true
+    await expect(tool.call({ key: 'third' }, signal)).rejects.toThrow(/MCP connection failed/i)
+    expect(callCount).toBe(3)
+  })
+
+  it('user cancels a queued MCP call when an earlier call is blocked, then it aborts immediately without letting a third call race', async () => {
+    const firstEntered = Promise.withResolvers<void>()
+    const releaseFirst = Promise.withResolvers<void>()
+    let inFlightCalls = 0
+    let maxConcurrentCalls = 0
+    const server = await listen(async (req, res) => {
+      let body = ''
+      for await (const chunk of req) body += chunk
+      const rpc = requestSchema.parse(JSON.parse(body))
+      if (rpc.method === 'server/discover') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: modern }))
+        return
+      }
+      if (rpc.method === 'tools/list') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { tools: [lookup] } }))
+        return
+      }
+      inFlightCalls += 1
+      maxConcurrentCalls = Math.max(maxConcurrentCalls, inFlightCalls)
+      const key = z.object({ key: z.string() }).safeParse(rpc.params.arguments).data?.key ?? ''
+      if (key === 'first') {
+        firstEntered.resolve()
+        await releaseFirst.promise
+      }
+      inFlightCalls -= 1
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: rpc.id,
+          result: { content: [{ type: 'text', text: key }] }
+        })
+      )
+    })
+
+    const { catalogId } = await servers.discover(server)
+    await servers.save({ ...server, catalogId, enabled: true, allowedTools: ['lookup'] })
+    const [tool] = servers.snapshot()
+
+    const call1 = tool.call({ key: 'first' }, signal)
+    await firstEntered.promise
+
+    const cancel2 = new AbortController()
+    const call2 = tool.call({ key: 'second' }, cancel2.signal)
+    const call3 = tool.call({ key: 'third' }, signal)
+
+    cancel2.abort()
+    await expect(call2).rejects.toThrow(/cancel/i)
+    expect(inFlightCalls).toBe(1)
+
+    releaseFirst.resolve()
+    await expect(call1).resolves.toBe('first')
+    await expect(call3).resolves.toBe('third')
+    expect(maxConcurrentCalls).toBe(1)
+  })
+
+  it('user discovers an MCP server when a tool has undeclarable schema property keys, then the tool is excluded cleanly', async () => {
+    const server = await listen(async (req, res) => {
+      let body = ''
+      for await (const chunk of req) body += chunk
+      const rpc = requestSchema.parse(JSON.parse(body))
+      const result =
+        rpc.method === 'server/discover'
+          ? modern
+          : {
+              tools: [
+                lookup,
+                {
+                  name: 'bad_props',
+                  description: 'Has spaces in property name',
+                  inputSchema: {
+                    type: 'object',
+                    properties: { 'bad key': { type: 'string' } }
+                  }
+                }
+              ]
+            }
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }))
+    })
+
+    const discovery = await servers.discover(server)
+    expect(discovery.tools.map((tool) => tool.name)).toEqual(['lookup'])
+    expect(discovery.excluded).toBe(1)
+  })
+
+  it('user invokes a pooled stdio server when the worker crashes during pre-call listing, then host reconnects once', async () => {
+    const script = join(root, 'crash-on-second-list.cjs')
+    const stateFile = join(root, 'crash-state.json')
+    await writeFile(stateFile, JSON.stringify({ crashedOnce: false }))
+    await writeFile(
+      script,
+      `
+const fs = require('node:fs')
+let ready = false
+let listCount = 0
+require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+  const { id, method, params } = JSON.parse(line)
+  const reply = payload => console.log(JSON.stringify({ jsonrpc: '2.0', id, ...payload }))
+  if (method === 'initialize') reply({ result: { protocolVersion: params.protocolVersion, serverInfo: { name: 'flaky', version: '1' }, capabilities: { tools: {} } } })
+  else if (method === 'notifications/initialized') ready = true
+  else if (ready && method === 'tools/list') {
+    listCount += 1
+    const state = JSON.parse(fs.readFileSync(${JSON.stringify(stateFile)}, 'utf8'))
+    if (listCount === 2 && !state.crashedOnce) {
+      fs.writeFileSync(${JSON.stringify(stateFile)}, JSON.stringify({ crashedOnce: true }))
+      process.exit(1)
+    }
+    reply({ result: { tools: [${JSON.stringify(lookup)}] } })
+  } else if (ready && method === 'tools/call') {
+    reply({ result: { content: [{ type: 'text', text: String(process.pid) }] } })
+  } else if (id !== undefined) reply({ error: { code: -32601, message: 'Unknown method' } })
+})
+`
+    )
+
+    const server: McpServer = {
+      ...fields,
+      transport: 'stdio',
+      command: process.execPath,
+      args: [script]
+    }
+    const { catalogId } = await servers.discover(server)
+    await servers.save({ ...server, catalogId, enabled: true, allowedTools: ['lookup'] })
+    const [tool] = servers.snapshot()
+
+    const pid1 = await tool.call({ key: 'one' }, signal)
+    const pid2 = await tool.call({ key: 'two' }, signal)
+    expect(pid2).not.toBe(pid1)
+  })
 })
