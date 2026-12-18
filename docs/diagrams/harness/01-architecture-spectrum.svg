@@ -344,11 +344,11 @@
       <rect x="333" y="1096" width="3.5" height="126" rx="1.75" fill="var(--tone-amber-stroke)"/>
       <rect x="346" y="1098" width="115" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="354" y="1110.2" class="node-badge" fill="var(--tone-amber-badge-fg)">L4 · Electron Main</text>
-      <text x="346" y="1134.5" class="node-title">Conversations, Models &amp; SQLite</text>
-      <text x="346" y="1153.5" class="node-subtitle">Composed agent+sessions, deep Models,</text>
-      <text x="346" y="1168.0" class="node-subtitle">indexed Journal, MCP &amp; SenderGate.</text>
+      <text x="346" y="1134.5" class="node-title">SessionHost, Models &amp; SQLite</text>
+      <text x="346" y="1153.5" class="node-subtitle">Binds the agent to SQLite, model selection</text>
+      <text x="346" y="1168.0" class="node-subtitle">and window approvals.</text>
       <rect x="346" y="1177.5" width="238" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="352" y="1189.7" class="node-code">Conversations / Models /</text>
+      <text x="352" y="1189.7" class="node-code">SessionHost / Models /</text>
       <text x="352" y="1202.7" class="node-code">RendererSenderGate</text>
     </g>
     <g id="n-contracts-ui">
@@ -357,10 +357,10 @@
       <rect x="626" y="1098" width="92" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="634" y="1110.2" class="node-badge" fill="var(--tone-amber-badge-fg)">L4 · IPC / UI</text>
       <text x="626" y="1134.5" class="node-title">Preload &amp; Renderer Chat</text>
-      <text x="626" y="1153.5" class="node-subtitle">Zero-Zod manifest IPC,</text>
-      <text x="626" y="1168.0" class="node-subtitle">PendingApprovalStore &amp; React chat hooks.</text>
+      <text x="626" y="1153.5" class="node-subtitle">Preload exposes window.api. Chat hooks</text>
+      <text x="626" y="1168.0" class="node-subtitle">read messages and approvals.</text>
       <rect x="626" y="1177.5" width="238" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="632" y="1189.7" class="node-code">createPreloadApi /</text>
+      <text x="632" y="1189.7" class="node-code">createDesktopApi /</text>
       <text x="632" y="1202.7" class="node-code">PendingApprovalStore</text>
     </g>
     <g id="n-faux-provider">
@@ -508,6 +508,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1260" x2="1204" y2="1260" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1281" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 components · 87 verified source files</text>
+    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 components · 105 verified source files</text>
   </g>
 </svg>

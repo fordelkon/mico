@@ -188,9 +188,9 @@
       <rect x="64" y="182" width="118" height="18" rx="5" fill="var(--tone-slate-badge-bg)"/>
       <text x="72" y="194.2" class="node-badge" fill="var(--tone-slate-badge-fg)">Source · Immutable</text>
       <text x="64" y="218.5" class="node-title">SessionTree &amp; SQLite Events</text>
-      <text x="64" y="237.5" class="node-subtitle">Append-only JSONL, SessionEventLog</text>
-      <text x="64" y="252.0" class="node-subtitle">&amp; indexed O(1)/O(K)</text>
-      <text x="64" y="266.5" class="node-subtitle">SessionToolJournal.</text>
+      <text x="64" y="237.5" class="node-subtitle">Headless sessions append tree entries.</text>
+      <text x="64" y="252.0" class="node-subtitle">Desktop sessions append SQLite</text>
+      <text x="64" y="266.5" class="node-subtitle">events.</text>
       <rect x="64" y="276.0" width="216" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="70" y="288.2" class="node-code">SessionTree / SessionEventLog /</text>
       <text x="70" y="301.2" class="node-code">SessionToolJournal</text>
@@ -396,6 +396,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="870" x2="1204" y2="870" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="891" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="891" text-anchor="end" class="footer-text">13 components · 27 verified source files</text>
+    <text x="1204" y="891" text-anchor="end" class="footer-text">13 components · 30 verified source files</text>
   </g>
 </svg>

@@ -8,7 +8,7 @@ Mico is an early-stage, open-source project built with Electron, React, and Type
 
 ![Mico progressive coding agent harness architecture from L0 provider adapters through L5 deterministic evaluation.](docs/diagrams/harness/01-architecture-spectrum.svg)
 
-*Explore the interactive Archify [System Architecture](docs/diagrams/mico-architecture.html) ([SVG](docs/diagrams/mico-architecture.svg)) and [Runtime Workflow](docs/diagrams/mico-runtime-workflow.html) ([SVG](docs/diagrams/mico-runtime-workflow.svg)), browse all five L0–L5 views offline in the [Interactive Harness Explorer](docs/diagrams/harness-explorer.html), or read the [Progressive Architecture Guide](docs/harness-architecture.md) · [简体中文](docs/harness-architecture.zh-CN.md).*
+[Explore the desktop architecture](#architecture-maps) · [Trace a turn](docs/agent-harness.md) · [简体中文](docs/agent-harness.zh-CN.md)
 
 ## What you can do
 
@@ -26,13 +26,22 @@ Mico is an early-stage, open-source project built with Electron, React, and Type
 - **Split up project research.** Follow read-only workers, expand their reports and inspect failures. Open a read sequence to see how one step supplies the next. When the agent saves progress, open **Handoff** beside the project name to review blockers, copy next steps and check completed work.
 - **Make the workspace comfortable.** Choose light, dark, or system appearance, theme presets, and code highlighting themes. Resize the sidebar and navigate with keyboard shortcuts.
 
+## Architecture maps
+
+Start with the SVG previews on GitHub. For interactive diagrams, open the HTML files from a local checkout and keep them together in [docs/diagrams](docs/diagrams/) so the links between maps work offline.
+
+| Question | Archify map | Source entry |
+| --- | --- | --- |
+| How does a chat action reach the desktop host? | [Desktop architecture](docs/diagrams/mico-architecture.html) · [SVG](docs/diagrams/mico-architecture.svg) | [Chat workspace](src/renderer/hooks/chat/use-chat-workspace.ts) → [Preload bridge](src/preload/desktop-api.ts) → [IPC registration](src/main/ipc/register.ts) |
+| Where do desktop and headless agents share execution? | [Coding agent](docs/diagrams/mico-coding-agent.html) · [SVG](docs/diagrams/mico-coding-agent.svg) | [Session host](src/main/ai/session/session-host.ts) · [Model loop](packages/agent-core/src/loop/model-loop.ts) |
+| How does a turn survive a restart? | [Turn workflow](docs/diagrams/mico-runtime-workflow.html) · [SVG](docs/diagrams/mico-runtime-workflow.svg) | [SQLite session store](src/main/ai/session/sqlite-session-store.ts) → [Run lifecycle](src/main/ai/session/runs.ts) → [Journal](src/main/ai/session/journal/) |
+
 ## How the coding agent works
 
 Follow a CI investigation from the first message through tool approval, context compaction and recovery. The guide explains when a correction reaches the model and how the agent can inspect an earlier tool result without rerunning the command.
 
 | Guide | English | 简体中文 |
 | --- | --- | --- |
-| System architecture (Archify) | [Interactive architecture](docs/diagrams/mico-architecture.html) ([SVG](docs/diagrams/mico-architecture.svg)) · [Runtime workflow](docs/diagrams/mico-runtime-workflow.html) | [交互式系统架构图](docs/diagrams/mico-architecture.html)（[SVG](docs/diagrams/mico-architecture.svg)）· [运行时工作流](docs/diagrams/mico-runtime-workflow.html) |
 | Interactive harness explorer | [Harness explorer (5 views, EN/中文, path trace)](docs/diagrams/harness-explorer.html) | [交互式 Harness 浏览器（5 视图、中英切换、路径追踪）](docs/diagrams/harness-explorer.html) |
 | Progressive architecture | [Harness architecture (L0–L5)](docs/harness-architecture.md) | [渐进式 Harness 架构设计](docs/harness-architecture.zh-CN.md) |
 | Execution and recovery | [Coding agent harness](docs/agent-harness.md) | [编程代理如何执行与恢复任务](docs/agent-harness.zh-CN.md) |

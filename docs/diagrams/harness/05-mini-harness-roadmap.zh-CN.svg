@@ -218,11 +218,9 @@
       <rect x="66" y="680" width="78" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="692.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">已落地 · L4</text>
       <text x="66" y="716.5" class="node-title">桌面 CodingAgent 与诊断对齐</text>
-      <text x="66" y="735.5" class="node-subtitle">深度 Conversations/Models、零 Zod IPC、SenderGate 与</text>
-      <text x="66" y="750.0" class="node-subtitle">审批队列。</text>
-      <rect x="66" y="759.5" width="310" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="771.7" class="node-code">CodingAgent / Conversations /</text>
-      <text x="72" y="784.7" class="node-code">RendererSenderGate</text>
+      <text x="66" y="735.5" class="node-subtitle">会话存储、模型选择与实时审批队列。</text>
+      <rect x="66" y="745.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="757.2" class="node-code">CodingAgent / SessionHost / RendererSenderGate</text>
     </g>
     <g id="n-a-l5">
       <rect x="52" y="836" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -255,7 +253,7 @@
       <text x="466" y="447.5" class="node-subtitle">在桌面端按需开放 L3 步间安全压缩，并提供可视化</text>
       <text x="466" y="462.0" class="node-subtitle">SessionTree 分支切换与回溯体验。</text>
       <rect x="466" y="471.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="472" y="483.7" class="node-code">Seam: session-tree.ts + runtime.ts</text>
+      <text x="472" y="483.7" class="node-code">Seam: session-tree.ts + SqliteSessionStore</text>
     </g>
     <g id="n-b-telemetry">
       <rect x="452" y="592" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -320,8 +318,9 @@
       <text x="866" y="848.5" class="node-title">持久化挂起任务与可恢复调度</text>
       <text x="866" y="867.5" class="node-subtitle">Effect Sandwich + WAL 账本 + 目标态对账 + 跨重启硬预算</text>
       <text x="866" y="882.0" class="node-subtitle">与安全恢复门禁。</text>
-      <rect x="866" y="891.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="872" y="903.7" class="node-code">Builds on: runtime.ts + SessionTree + Subagent</text>
+      <rect x="866" y="891.5" width="310" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="872" y="903.7" class="node-code">Builds on: SqliteSessionStore + SessionTree +</text>
+      <text x="872" y="916.7" class="node-code">Subagent</text>
     </g>
   </g>
   <g id="diagram-edges">
@@ -356,6 +355,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1020" x2="1204" y2="1020" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1041" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 个组件 · 52 处已校验源码路径</text>
+    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 个组件 · 56 处已校验源码路径</text>
   </g>
 </svg>

@@ -284,8 +284,8 @@
       <rect x="868" y="672" width="87" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="876" y="684.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">9 · Durability</text>
       <text x="868" y="708.5" class="node-title">ExecutionJournal &amp; Event Log</text>
-      <text x="868" y="727.5" class="node-subtitle">Persists tool_execution_settled &amp; model_step_accepted</text>
-      <text x="868" y="742.0" class="node-subtitle">to SQLite / SessionTree.</text>
+      <text x="868" y="727.5" class="node-subtitle">The desktop journal records accepted model steps, tool</text>
+      <text x="868" y="742.0" class="node-subtitle">starts and results.</text>
       <rect x="868" y="751.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="874" y="763.7" class="node-code">ExecutionJournal / SessionToolJournal</text>
     </g>
@@ -318,11 +318,10 @@
       <rect x="868" y="910" width="79" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="876" y="922.2" class="node-badge" fill="var(--tone-violet-badge-fg)">12 · Closure</text>
       <text x="868" y="946.5" class="node-title">Follow-Up Drain &amp; Settlement</text>
-      <text x="868" y="965.5" class="node-subtitle">Drains follow-ups, runs afterTurn &amp; tears down via</text>
-      <text x="868" y="980.0" class="node-subtitle">RendererSenderGate.</text>
-      <rect x="868" y="989.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="874" y="1001.7" class="node-code">followUpQueue -&gt; runAfterTurn /</text>
-      <text x="874" y="1014.7" class="node-code">RendererSenderGate</text>
+      <text x="868" y="965.5" class="node-subtitle">The live renderer advances the queue after a successful</text>
+      <text x="868" y="980.0" class="node-subtitle">reply.</text>
+      <rect x="868" y="989.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="874" y="1001.7" class="node-code">FollowUpQueue / SessionFollowUps</text>
     </g>
   </g>
   <g id="diagram-edges">
@@ -382,6 +381,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1106" x2="1204" y2="1106" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1127" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="1127" text-anchor="end" class="footer-text">12 components · 42 verified source files</text>
+    <text x="1204" y="1127" text-anchor="end" class="footer-text">12 components · 48 verified source files</text>
   </g>
 </svg>

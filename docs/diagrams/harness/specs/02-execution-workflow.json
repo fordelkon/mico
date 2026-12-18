@@ -310,13 +310,16 @@
         "packages/coding-agent/src/tools/path-policy.ts",
         "packages/coding-agent/src/tools/bash-tool.ts",
         "packages/coding-agent/src/tools/permissions.ts",
-        "src/renderer/src/hooks/chat/pending-approvals.ts"
+        "src/main/ai/session/approvals.ts",
+        "src/renderer/hooks/chat/conversation-transcript.ts",
+        "src/renderer/hooks/chat/pending-approvals.ts"
       ],
       "symbols": [
         "resolveWorkspacePath",
         "classifyBashCommandIntent",
         "authorizeTool",
         "rememberDenials",
+        "ToolApprovals",
         "PendingApprovalStore",
         "usePendingApprovals",
         "ToolPermissionDeniedError"
@@ -418,14 +421,16 @@
       "badge": { "en": "9 · Durability", "zh": "9 · 持久日志" },
       "title": { "en": "ExecutionJournal & Event Log", "zh": "执行日志与崩溃恢复门禁" },
       "subtitle": {
-        "en": "Persists tool_execution_settled & model_step_accepted to SQLite / SessionTree.",
-        "zh": "将工具结算与模型步进写入 SQLite runtime_events 或 SessionTree。"
+        "en": "The desktop journal records accepted model steps, tool starts and results.",
+        "zh": "桌面端将模型步骤、工具启动和执行结果写入 SQLite。"
       },
       "code": "ExecutionJournal / SessionToolJournal",
       "sources": [
         "packages/agent-core/src/contracts.ts",
-        "src/main/ai/conversation/journal/tool-journal.ts",
-        "src/main/ai/conversation/runtime.ts"
+        "src/main/ai/session/runs.ts",
+        "src/main/ai/session/journal/event-log.ts",
+        "src/main/ai/session/journal/tool-journal.ts",
+        "src/main/ai/session/sqlite-session-store.ts"
       ],
       "symbols": [
         "ExecutionJournal",
@@ -435,11 +440,11 @@
       ],
       "invariants": {
         "en": [
-          "Indexed SessionToolJournal lookups (O(1)/O(K) over SessionEventLog) detect started-but-unsettled tools and activate the recovery gate.",
+          "SessionRuns blocks retry if the journal contains a tool start without a matching settlement for that attempt, step and call.",
           "Durability write failures escape directly instead of fabricating tool errors."
         ],
         "zh": [
-          "基于 SessionEventLog 的索引化 SessionToolJournal 查询（O(1)/O(K)）识别未结算工具并激活恢复门禁。",
+          "SessionRuns 按执行尝试、步骤与调用 ID 核对工具记录。工具已启动但结果未知时，禁止重试。",
           "持久化失败直接上抛，严禁伪装成普通工具执行错误继续推理。"
         ]
       },
@@ -463,7 +468,7 @@
       "sources": [
         "packages/agent-core/src/loop/model-loop.ts",
         "packages/agent-core/src/agent-controller.ts",
-        "src/main/ai/conversation/journal/steering.ts"
+        "src/main/ai/session/journal/steering.ts"
       ],
       "symbols": ["getSteering", "SessionSteering", "SteeringReceipt", "QueueMode"],
       "invariants": {
@@ -533,26 +538,29 @@
       "badge": { "en": "12 · Closure", "zh": "12 · 追问收尾" },
       "title": { "en": "Follow-Up Drain & Settlement", "zh": "追问队列与终端结算" },
       "subtitle": {
-        "en": "Drains follow-ups, runs afterTurn & tears down via RendererSenderGate.",
-        "zh": "收敛后消费追问、执行 afterTurn，并由 RendererSenderGate 守护崩溃/导航清理。"
+        "en": "The live renderer advances the queue after a successful reply.",
+        "zh": "回复成功后，当前渲染进程才会自动发送下一条追问。"
       },
-      "code": "followUpQueue -> runAfterTurn / RendererSenderGate",
+      "code": "FollowUpQueue / SessionFollowUps",
       "sources": [
         "packages/agent-core/src/agent-controller.ts",
         "packages/coding-agent/src/presentation/display.ts",
         "packages/coding-agent/src/presentation/tool-trace-presentation.ts",
         "packages/coding-agent/src/extensions/runner.ts",
-        "src/main/ai/conversation/session-follow-ups.ts",
+        "src/renderer/hooks/chat/use-chat-sessions.ts",
+        "src/renderer/hooks/chat/follow-up-queue.ts",
+        "src/main/ai/session/follow-ups.ts",
+        "src/main/ai/session/runs.ts",
         "src/main/ipc/renderer-sender-gate.ts"
       ],
-      "symbols": ["SessionFollowUps", "TurnDisplayAssembler", "runAfterTurn", "RendererSenderGate"],
+      "symbols": ["FollowUpQueue", "SessionFollowUps", "TurnDisplayAssembler", "runAfterTurn", "RendererSenderGate"],
       "invariants": {
         "en": [
-          "Follow-up messages wait until the active assistant turn finishes cleanly; afterTurn observes final text, steps and usage.",
+          "The queue head is consumed in the same transaction as the new turn. If admission fails, the item remains queued.",
           "RendererSenderGate aborts active turns and cancels compactions on render-process-gone, cross-document did-start-navigation, or destroyed."
         ],
         "zh": [
-          "追问消息仅在当前回复收敛后接续执行；afterTurn 扩展可观测最终文本、步数与汇总用量。",
+          "消费队首和写入新回合在同一事务中完成。准入失败时，消息留在队列里。",
           "RendererSenderGate 监听 render-process-gone、跨文档 did-start-navigation 与 destroyed，统一中止在途回合与压缩。"
         ]
       },

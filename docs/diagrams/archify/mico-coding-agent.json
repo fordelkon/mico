@@ -11,14 +11,14 @@
       {
         "id": "headless",
         "label": "Headless runs",
-        "focus": ["minimal", "workspace", "harness", "controller", "tree", "loop"],
-        "note": "Minimal and Workspace share a controller. Workspace adds discovery, compaction and optional JSONL storage."
+        "focus": ["test_harness", "minimal", "workspace", "harness", "controller", "tree", "loop"],
+        "note": "Minimal and Workspace share a controller. Test runs wrap Workspace with an isolated directory and a scripted provider."
       },
       {
         "id": "durable",
         "label": "Durable turns",
-        "focus": ["desktop", "runtime", "store", "memory", "context", "loop"],
-        "note": "CodingAgent calls the loop directly so the host can record tool intent before dispatch and results before display."
+        "focus": ["desktop", "runtime", "store", "sqlite_journal", "memory", "context", "loop"],
+        "note": "SessionHost supplies a SQLite store. CodingAgent calls the model loop directly and journals tool outcomes through the store."
       },
       {
         "id": "step",
@@ -36,9 +36,17 @@
       "id": "desktop",
       "type": "external",
       "label": "Desktop host",
-      "sublabel": "Conversations",
-      "tag": "src/main/ai",
-      "explanation": "Conversations binds the selected model, window approvals, scoped memory and the SQLite session store."
+      "sublabel": "SessionHost · ToolApprovals",
+      "tag": "src/main/ai/session",
+      "explanation": "session-host.ts constructs SqliteSessionStore and injects it into CodingAgent along with a window-scoped approval callback. src/main/ipc/register.ts routes turn requests to the agent and session queries to the store."
+    },
+    {
+      "id": "test_harness",
+      "type": "backend",
+      "label": "L5 · Isolated tests",
+      "sublabel": "createTestHarness",
+      "tag": "harness/test.ts",
+      "explanation": "Creates a temporary workspace, seeds requested files and supplies a faux chat provider to createWorkspaceHarness. Guidance and skill discovery default to off."
     },
     {
       "id": "minimal",
@@ -54,7 +62,7 @@
       "label": "L3 · Workspace",
       "sublabel": "createWorkspaceHarness",
       "tag": "harness",
-      "explanation": "Discovers guidance and skills, supports JSONL persistence and keeps file snapshots separate from history branches. harness/compaction.ts manages manual and automatic compaction. The L5 test harness uses this entry with a temporary workspace and a faux provider."
+      "explanation": "Discovers guidance and skills, supports JSONL persistence and keeps file snapshots separate from history branches. harness/compaction.ts manages manual and automatic compaction."
     },
     {
       "id": "runtime",
@@ -62,7 +70,7 @@
       "label": "L4 · Durable runtime",
       "sublabel": "CodingAgent",
       "tag": "runtime/turn",
-      "explanation": "CodingAgent checks the input budget before opening a turn, passes an ExecutionJournal to runModelLoop and persists the outcome before publishing completion. SessionCompactor verifies the source before committing a checkpoint.",
+      "explanation": "runtime/turn/admission.ts checks the budget before accepting a new turn. executor.ts calls runModelLoop with an ExecutionJournal. settlement.ts coordinates terminal events and the run handle. Cancellation can reach the UI while tools are still settling.",
       "drilldowns": [
         {
           "href": "mico-runtime-workflow.html",
@@ -82,10 +90,18 @@
     {
       "id": "store",
       "type": "database",
-      "label": "Session journal",
-      "sublabel": "SessionStore · Replay",
-      "tag": "session",
-      "explanation": "The SQLite journal and InMemorySessionStore use replayToolResults in session/tool-replay.ts to restore model order. Replay distinguishes calls that never started from calls with unknown outcomes. Unknown outcomes block retries."
+      "label": "Session storage contract",
+      "sublabel": "SessionStore · TurnRunHandle",
+      "tag": "coding-agent/session",
+      "explanation": "The runtime opens a run through SessionStore and records model steps and tool outcomes on its handle. InMemorySessionStore and the desktop store share session/tool-replay.ts to restore results in model order. A started call without a known outcome blocks retry."
+    },
+    {
+      "id": "sqlite_journal",
+      "type": "database",
+      "label": "Desktop persistence",
+      "sublabel": "SqliteSessionStore · SessionRuns",
+      "tag": "ai/session",
+      "explanation": "runs.ts starts, retries, finishes and recovers attempts. journal/ records events, validates checkpoint sources and rebuilds replay history. src/main/data/sessions/ owns the database and schema migrations."
     },
     {
       "id": "memory",
@@ -149,8 +165,28 @@
       "id": "desktop-runtime",
       "from": "desktop",
       "to": "runtime",
-      "label": "startTurn",
+      "label": "agent.startTurn",
       "variant": "emphasis"
+    },
+    {
+      "id": "test-workspace",
+      "from": "test_harness",
+      "to": "workspace",
+      "label": "isolated run",
+      "variant": "dashed"
+    },
+    {
+      "id": "desktop-sqlite",
+      "from": "desktop",
+      "to": "sqlite_journal",
+      "label": "construct"
+    },
+    {
+      "id": "store-sqlite",
+      "from": "store",
+      "to": "sqlite_journal",
+      "label": "desktop adapter",
+      "variant": "dashed"
     },
     {
       "id": "minimal-harness",
@@ -235,7 +271,7 @@
       "dot": "cyan",
       "title": "Durable execution",
       "items": [
-        "The host records intent before dispatch and each result as it arrives.",
+        "The desktop store records tool intent before dispatch and each result before display.",
         "Replay restores the order in which the model requested the tools."
       ]
     },
@@ -244,7 +280,7 @@
       "title": "Headless execution",
       "items": [
         "Minimal and Workspace share tool selection and step preparation.",
-        "Workspace can compact history without changing files."
+        "The test harness runs Workspace in a temporary directory with a faux provider."
       ]
     },
     {

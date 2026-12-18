@@ -284,10 +284,9 @@
       <rect x="868" y="672" width="82" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="876" y="684.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">9 · 持久日志</text>
       <text x="868" y="708.5" class="node-title">执行日志与崩溃恢复门禁</text>
-      <text x="868" y="727.5" class="node-subtitle">将工具结算与模型步进写入 SQLite runtime_events 或</text>
-      <text x="868" y="742.0" class="node-subtitle">SessionTree。</text>
-      <rect x="868" y="751.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="874" y="763.7" class="node-code">ExecutionJournal / SessionToolJournal</text>
+      <text x="868" y="727.5" class="node-subtitle">桌面端将模型步骤、工具启动和执行结果写入 SQLite。</text>
+      <rect x="868" y="737.0" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="874" y="749.2" class="node-code">ExecutionJournal / SessionToolJournal</text>
     </g>
     <g id="n-steering">
       <rect x="82" y="900" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -318,11 +317,9 @@
       <rect x="868" y="910" width="86" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="876" y="922.2" class="node-badge" fill="var(--tone-violet-badge-fg)">12 · 追问收尾</text>
       <text x="868" y="946.5" class="node-title">追问队列与终端结算</text>
-      <text x="868" y="965.5" class="node-subtitle">收敛后消费追问、执行 afterTurn，并由</text>
-      <text x="868" y="980.0" class="node-subtitle">RendererSenderGate 守护崩溃/导航清理。</text>
-      <rect x="868" y="989.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="874" y="1001.7" class="node-code">followUpQueue -&gt; runAfterTurn /</text>
-      <text x="874" y="1014.7" class="node-code">RendererSenderGate</text>
+      <text x="868" y="965.5" class="node-subtitle">回复成功后，当前渲染进程才会自动发送下一条追问。</text>
+      <rect x="868" y="975.0" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="874" y="987.2" class="node-code">FollowUpQueue / SessionFollowUps</text>
     </g>
   </g>
   <g id="diagram-edges">
@@ -382,6 +379,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1106" x2="1204" y2="1106" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1127" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="1127" text-anchor="end" class="footer-text">12 个组件 · 42 处已校验源码路径</text>
+    <text x="1204" y="1127" text-anchor="end" class="footer-text">12 个组件 · 48 处已校验源码路径</text>
   </g>
 </svg>

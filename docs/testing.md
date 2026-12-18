@@ -16,7 +16,7 @@ Missing an answer blocks authoring; code changes and coverage alone never justif
 ## Test Behavior, Not Implementation
 
 - Assert observable behavior and invariants (including failure/edge cases) to survive refactors; inspect broken contracts after reorganization before rewriting or deleting.
-- Assert delegation only at an explicit seam (`src/main/ipc.test.ts`).
+- Assert delegation only at an explicit seam (`src/main/ipc/register.test.ts`).
 - Regression fixes must fail pre-fix for the intended reason and pass post-fix once at the owner boundary (not every layer); disclose if baseline repro is unavailable.
 
 ## Low-Value Patterns and Retention

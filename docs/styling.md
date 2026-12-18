@@ -11,7 +11,7 @@ Apply these rules when changing CSS, component styling, or themes. Keep visual d
 - Use the app's resolved appearance state; components never infer light/dark mode or select presets. Keep app colors separate from syntax-highlighting themes.
 - Looseleaf `--ll-*` paper, ink, and shadow tokens bridge from Mico semantic tokens across light, `.dark`, and presets. Never hardcode paper or surface colors on components in ways that bypass this bridge and break presets or dark mode.
 
-Shared contracts live in [the UI theme](../packages/ui/src/styles/theme.css) and [the Looseleaf ink layer](../packages/ui/src/styles/looseleaf-ink.css); product derivations live in [the renderer theme](../src/renderer/src/assets/theme.css); palette overrides live in [theme presets](../src/renderer/src/assets/theme-presets.css).
+Shared contracts live in [the UI theme](../packages/ui/src/styles/theme.css) and [the Looseleaf ink layer](../packages/ui/src/styles/looseleaf-ink.css); product derivations live in [the renderer theme](../src/renderer/assets/theme.css); palette overrides live in [theme presets](../src/renderer/assets/theme-presets.css).
 
 ## Give Every Token a Purpose and an Owner
 

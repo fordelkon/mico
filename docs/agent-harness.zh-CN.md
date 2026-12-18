@@ -16,10 +16,10 @@
 
 *端到端回合执行流程：准入与循环防护（阶段 1）、失败关闭扩展与权限闸门（阶段 2，详见[第 5 节](#5-授权与外部工具)）、受控执行与实时日志结算（阶段 3）以及转向与追问收尾（阶段 4）。打开[交互式架构浏览器](diagrams/harness-explorer.html)可定位节点源码与不变量。*
 
-1. [输入框](../src/renderer/src/components/chat/composer/draft/composer-drafts.ts)还原长粘贴的正文。[传输层](../src/renderer/src/services/ai-transport/electron-chat-transport.ts)先订阅事件，再启动请求，按请求 ID 筛选返回内容。渲染进程只提交当前消息和选项，宿主从存储里重建历史。
+1. [输入框](../src/renderer/components/chat/composer/draft/composer-drafts.ts)还原长粘贴的正文。[传输层](../src/renderer/services/ai-transport/electron-chat-transport.ts)先订阅事件，再通过[预加载接口](../src/preload/desktop-api.ts)提交当前消息和选项，按请求 ID 筛选回复。[主进程 IPC](../src/main/ipc/register.ts)核实调用方并[校验请求](../src/main/ipc/define-channel.ts)，再交给[会话宿主](../src/main/ai/session/session-host.ts)从存储中重建历史。
 2. [CodingAgent](../packages/coding-agent/src/runtime/coding-agent.ts)协调活动请求与摘要任务。[TurnExecutor](../packages/coding-agent/src/runtime/turn/executor.ts)管理回复生命周期，委托[回合准入](../packages/coding-agent/src/runtime/turn/admission.ts)解析模型能力和思考等级、捕获工作区上下文并检查待发送的请求。同一会话同时只能有一条活动回复，其他会话可以独立运行。
-3. [桌面宿主](../src/main/ai/conversation/runtime.ts)在 SQLite 中接受新回合，固定本轮执行配置和检查点。准备期间用户切换了默认模型，后续新回合尊重这次选择。重试沿用原配置和原检查点。如果模型或端点配置已变，恢复可能被阻止。
-4. [模型循环](../packages/agent-core/src/loop/model-loop.ts)通过[服务商适配器](../packages/ai-providers/README.zh-CN.md)发送请求——适配器暴露只读 `provider`、`modelId` 与 `isAdaptiveThinking` 元数据（为助手消息记录来源归属），先经 `transformMessages` 规整跨服务商历史（含哈希化 `clampPromptCacheKey` 与孤立 `tool-result` 清理）并附加 Prompt Caching 提示（`cacheRetention` / `sessionId`）——再接收流式输出、收集完整工具调用，通过 `ExecutionJournal.recordContinuationPrompt` 持久化扩展注入的非终止续接提示，等工具结算后发起下一步。[标题生成](../packages/coding-agent/src/runtime/title-generator.ts)使用独立请求为新会话命名，失败不影响正文回复。
+3. [SQLite 存储](../src/main/ai/session/sqlite-session-store.ts)开启事务。[SessionRuns](../src/main/ai/session/runs.ts)为新回合固定最新检查点、记录执行配置。如果请求来自追问队列，还会在同一事务中移除匹配的队首项。准备期间切换的默认模型对后续新回合生效。重试沿用原配置和原检查点。[Models](../src/main/ai/models/models.ts)允许修正 API 密钥，但原模型或端点变更会阻止重试。
+4. [服务商工厂](../packages/ai-providers/src/create-provider.ts)在适配器序列化前规整历史。[模型循环](../packages/agent-core/src/loop/model-loop.ts)收集[助手响应流](../packages/agent-core/src/loop/assistant-stream.ts)，记录模型步骤，再[派发可执行的工具调用](../packages/agent-core/src/loop/tool-batch.ts)。如果模型同时请求读取 A 和 B，B 先完成，桌面端会立即记录并显示 B 的结果。下一步模型仍按 A、B 的顺序接收结果。恢复时，[工具重放](../packages/coding-agent/src/session/tool-replay.ts)也按该顺序重建结果。[标题生成](../packages/coding-agent/src/runtime/title-generator.ts)使用独立请求，失败不影响正文回复。
 
 ## 2. 回复进行中如何改变方向
 
@@ -34,11 +34,11 @@
 
 待发消息在被接受前不会进入模型历史。运行中的会话在上一条回复成功后投递队首。编辑期间暂缓投递，取消、失败或重新打开后暂停，点 **Resume queue** 继续。宿主在接受新回合的同一个事务中复核队首 ID 和正文并移除该项。准入失败时，消息还在队列里。
 
-[纠正日志](../src/main/ai/conversation/journal/steering.ts) · [队列存储](../src/main/ai/conversation/session-follow-ups.ts) · [队列投递](../src/renderer/src/hooks/chat/follow-up-queue.ts)
+[纠正日志](../src/main/ai/session/journal/steering.ts) · [队列存储](../src/main/ai/session/follow-ups.ts) · [队列投递](../src/renderer/hooks/chat/follow-up-queue.ts)
 
 ## 3. 模型究竟能看到什么
 
-[上下文组装器](../packages/coding-agent/src/runtime/turn/context.ts)为每种来源规定保留时间与缓存友好位置。静态 Ring-1 工作区上下文（`AGENTS.md`、第 1 步准入后的可选 `SkillCatalog` 以及 MCP 不可用提示）在跨回合请求中始终锚定在 `System` 之后、`User1` 之前，确保第 1 回合的完整前缀在第 2 回合及以后逐字节保持不变。[回放层](../src/main/ai/conversation/journal/replay.ts)用 `turnContextEnd` 标记原始请求和已接受上下文的结束位置；每轮交接提醒与第 1 步锁存的记忆引用放在此处，排在回放的工具交互和纠正之前。这样，即使用户重试，「只看 Windows」也仍排在它所纠正的结果之后。
+[回合上下文构建器](../packages/coding-agent/src/runtime/turn/context.ts)将工作区说明、已纳入的技能目录和 MCP 不可用提示放在系统消息与首条用户消息之间，方便后续回合复用未变化的前缀。[重放模块](../src/main/ai/session/journal/replay.ts)使用 `turnContextEnd` 标记原始请求与已接纳上下文的末尾。交接提醒和记忆引用插在此处，排在重放的工具交互与纠正之前。因此重试时，“只看 Windows”仍位于它纠正的结果之后。
 
 | 来源 | 如何进入请求 |
 | --- | --- |
@@ -92,7 +92,7 @@
 
 ## 5. 授权与外部工具
 
-Mico 在派发前记录模型提出的调用意图。如[第 1 节执行流程图](#1-从一条消息到一次模型请求)阶段 2–3（及[交互式架构浏览器](diagrams/harness-explorer.html)）所示，[工具注册表](../packages/coding-agent/src/tools/registry.ts)严格按失败关闭顺序执行：校验参数、在协作式 `hookTimeoutMs` 约束下运行统一的 `ToolInterceptors` `beforeToolCall` 钩子（抛错或超时即阻断）、在改写入参后重新评估 `isConcurrencySafe`、解析规范路径、取得审批并在执行前复核目标。实际执行前记录开始，得到已知结果后逐工具实时记录结算再展示。并行操作可以按不同顺序结束，下一次模型请求仍按提交顺序配对调用和结果。
+桌面宿主先记录模型提出的工具调用，再派发任务。[调度器](../packages/coding-agent/src/tools/execution/batch.ts)保存输入快照。如果 [beforeToolCall 钩子](../packages/coding-agent/src/tools/execution/interceptors.ts)改写了参数，调度器会重新判断候选调用能否并行。钩子抛错或超时会阻止调用。[工具注册表](../packages/coding-agent/src/tools/registry.ts)用最终输入准备操作、检查权限，在实际执行前记录启动事件。需要审批时，[ToolApprovals](../src/main/ai/session/approvals.ts)只接受发起窗口的决定。[渲染端队列](../src/renderer/hooks/chat/pending-approvals.ts)独立于消息列表跟踪待审批项。
 
 * **本地文件。** [路径策略](../packages/coding-agent/src/tools/path-policy.ts)同时检查请求路径和解析后的真实路径（执行 NFKC、尾点与 Windows NTFS ADS 后缀归一化），审批后再次核对目标。`acceptEdits` 可以自动允许普通工作区文件修改。项目指导文件（`AGENTS.md`、`CLAUDE.md`）、间接执行钩子/配置目录（`.git`、`.husky`、`.github`、`.mico`、`.claude`、`.vscode`、`.cursor`、`.codex`、`.pi`、`.agents`、`.gemini`、`.devcontainer`、`.idea`、`.direnv`）、构建/包管理与 Shell 启动配置（`package.json`、`Makefile`、`pyproject.toml`、`Cargo.toml`、`.cargo/config.toml`、`pnpm-workspace.yaml`、`.npmrc`、`.yarnrc*`、`.gitmodules`、`.env`、`.envrc`、`.pre-commit-config.yaml` 及各类 Shell 启动脚本）以及已登记的项目技能目录仍需审批。可选的 `protectSensitiveReads` 还可对敏感凭据文件（`.env*`、`.npmrc`、`.yarnrc*`、`.netrc`、`.pypirc`）的读取启用审批门禁。钩子可以拒绝操作或要求审批。
 * **命令。** `Bash` 使用经 `scrubbedParentEnv` 净化的非登录 `-c` Shell（剥离令牌、密钥、云/CI 环境变量与 `ELECTRON_RUN_AS_NODE`），默认在两种权限模式下都需要审批，并通过加固版 `classifyBashCommandIntent` 为管道直连解释器、base64/eval 混淆执行、环境变量二进制劫持（`GIT_SSH_COMMAND=`、`GIT_EXTERNAL_DIFF=`、`LD_PRELOAD=`、`NODE_OPTIONS=`）及破坏性 Git/文件系统操作提供确定性 `riskNotice` 风险提示——同时支持可选的 `autoAllowSafeCommands`（自动放行严格校验的 `read_only`/`workspace_verify` 命令）与 `blockDangerousCommands`（即便配置自动放行回调也硬阻断 `dangerous` 命令）。`createLocalBashOperations` 支持跨平台操作系统级写隔离（`sandbox: 'seatbelt' | 'bwrap' | 'auto'`，支持 `failClosed`、`deniedReadPaths` 以及沙箱运行器故障与权限拒绝的区分分类）。在 Unix 平台上，命令运行于独立进程组，取消或超时时会终止整个进程组，且 `waitForChildProcess` 采用 100 ms 动态退出后管道空闲宽限（`postExitPipeIdleMs`），避免遗留后台子进程占用管道导致已完成命令卡死。即使某个简单命令可以和读取并行运行，也不会获得额外权限。输出过长时，工具在 256 KiB 的采集额度内保留首尾。命令失败也可能已经产生部分影响。
@@ -126,7 +126,7 @@ Mico 在派发前记录模型提出的调用意图。如[第 1 节执行流程�
 
 ## 7. 检查点能保留什么
 
-会话空闲时可用 `/compact`。手动压缩和自动压缩共用一个[压缩器](../packages/coding-agent/src/runtime/compaction/compactor.ts)及其底层的[共享摘要器](../packages/coding-agent/src/context/compaction/summarizer.ts)（同时驱动 L3 `createWorkspaceHarness`，并在配置扩展时执行 `onBeforeCompact`/`onAfterCompact` 钩子）。检查点改变后续请求从哪里开始回放，原对话和事件日志仍然保留。
+会话空闲时可使用 `/compact`。桌面[压缩器](../packages/coding-agent/src/runtime/compaction/compactor.ts)处理手动和自动压缩，与[工作区 Harness](../packages/coding-agent/src/harness/compaction.ts)共用[摘要生成器](../packages/coding-agent/src/context/compaction/summarizer.ts)。两个调用方各自运行已配置的 `onBeforeCompact` 和 `onAfterCompact` 钩子。桌面检查点改变后续请求的重放起点，保留原始对话和日志。
 
 ![只追加 SessionTree、JsonlSessionStore 与安全切点压缩](diagrams/harness/04-session-tree-compaction.zh-CN.svg)
 
@@ -134,8 +134,8 @@ Mico 在派发前记录模型提出的调用意图。如[第 1 节执行流程�
 
 1. **选择覆盖范围。** 从最新检查点开始，找出其后可以安全纳入摘要的连续已完成历史。没有新的可覆盖内容就不发摘要请求。如果还有更早的未覆盖回合，且最近一个完整回合不超过 8,000 个估算 token，就尽量原样保留最近一轮。自动准入还为最大摘要、已捕获的上下文、工具和待发送消息预留空间。
 2. **规划批次。** 当单批次压缩命中主会话热前缀（相同 system、含 `LocalContextSnapshot` / Ring-1 指导的归属上下文、带可协商 `toolChoice: 'none'` 的工具声明、有界压缩 `thinkingEffort` 与缓存策略）且在解锁后的 128,000 token（或模型窗口）预算内时，摘要器直接复用该热缓存并追加尾部压缩指令（落盘剥离 `<analysis>` 草稿并产出 `compaction` 遥测 Span），若遇工具调用或溢出则无缝回退到冷 JSONL 分批流程。冷路径由[分批器](../packages/coding-agent/src/context/compaction/summary-input.ts)按顺序提供证据，略去推理内容，尽量让工具调用和结果留在同一批。整组过大时，可把结果的开头和调用一起发送。分片元数据记录消息、内容块和 UTF-16 位置范围。[摘要指令](../packages/coding-agent/src/prompt/summary-instructions.ts)要求跨轮执行约束钉死（Constraint Pinning），同时 `extractPinnedConstraints` 严格从真实用户消息确定性提取硬性禁令与不变量，以不可变 `<pinned-constraints>` 区块（仅允许已校验的检查点重放消息携带 `<pinned-constraints>` XML，并在普通用户正文中剥离围栏代码块与原始标签，阻断 Compaction-Eviction 注入）连同累积 `<read-files>` 与 `<modified-files>` 清单跨多轮压缩无损传递；有界摘要组装会优先为 `<pinned-constraints>` 与文件操作清单预留字符预算，再按需截断正文。重要结论仍要对照原始证据核实。
-3. **限制重试。** 摘要源上限为 8 MiB。每次请求最多 32,000 个估算输入 token，且指令、临时摘要和新证据合计最多 1 MiB。默认输出上限为 20,000 个字符。只有被识别为上下文溢出的错误才允许缩小请求重试。保留固定开销，将可变证据预算减半，最多重试 4 次，整个操作最多请求 64 次。
-4. **一次提交。** 中间摘要只保存在内存里。Mico 在后续批次发送前检查模型和服务商配置，最后再次验证来源和配置才提交。失败或取消时保留原检查点。回放会移除可能把已覆盖或已改变内容重新带回来的 OpenAI Responses 续接 ID，带签名的推理元数据仍可保留在回放里。
+3. **限制重试。** 冷路径接受最多 8 MiB 的源材料，每批初始预算为 32,000 个估算输入 token。识别到上下文溢出后会保留固定开销，将可变证据预算减半，最多缩小重试四次。两条路径合计最多请求 64 次，默认输出上限为 20,000 个字符。
+4. **一次提交。** 中间摘要只保存在内存中。压缩器复核执行配置，[检查点日志](../src/main/ai/session/journal/checkpoints.ts)核实覆盖范围止于已完成的运行，并重新计算来源摘要值，排除先前的检查点和压缩通知事件。失败或取消时保留原检查点。重放时会移除可能带回已覆盖历史的 OpenAI Responses 续接 ID，带签名的推理元数据仍可保留。
 
 ## 8. 记忆、任务进度与日志
 
@@ -143,12 +143,12 @@ Mico 在派发前记录模型提出的调用意图。如[第 1 节执行流程�
 
 | 记录 | 适用范围与更新方式 |
 | --- | --- |
-| 工具日志 | [执行事实](../src/main/ai/conversation/journal/tool-journal.ts)属于对应的执行尝试。缩短模型输入不会改写这些记录。 |
+| 工具日志 | [执行事实](../src/main/ai/session/journal/tool-journal.ts)属于对应的执行尝试。缩短模型输入不会改写这些记录。 |
 | 任务交接 | `RecordTaskProgress` 用 `goal`、`completed`、`next` 和 `blockers` 替换本会话的整份快照，并为引用的工作区文件自动记录 SHA-256 `dependencies` 指纹（超过 1 MiB 的文件记录大小/mtime 快照）。异步 `ReadTaskProgress` 读取最近一次成功结算的内容，压缩后仍可读取；`ReadTaskProgress` 与 `prepareHandoff` 均会对照磁盘核验 PlanFence 时效（拦截符号链接越界），若引用文件发生变更则追加 `[Derivation currency warning]` 过期提示。同项目的另一会话有自己的交接。 |
 | 持久记忆 | 用户作用域跨项目共享。项目作用域绑定已登记的项目 ID，改名后仍有效。桌面端在工作区外的应用数据目录中按作用域分别存储。 |
 | 检查点 | 模型摘要覆盖某个会话中截至指定位置的历史，可能遗漏细节。它不能自行保存偏好或批准命令。 |
 
-[自动提醒](../src/main/ai/conversation/runtime.ts)要求交接中仍有待办或阻塞项、本轮固定的检查点已覆盖这份交接，且请求还有空间。之后生效的用户纠正会让旧提醒失效，直到重新记录进度。尚在等待或已经过期的纠正不会废弃已保存的交接。回放中已成功读取或更新进度时也会省略提醒。仍可在 **Handoff** 或手动读取结果中查看历史交接。
+[自动提醒](../src/main/ai/session/sqlite-session-store.ts)要求交接中仍有待办或阻塞项、本轮固定的检查点已覆盖这份交接，且请求还有空间。之后生效的用户纠正会让旧提醒失效，直到重新记录进度。尚在等待或已经过期的纠正不会废弃已保存的交接。回放中已成功读取或更新进度时也会省略提醒。仍可在 **Handoff** 或手动读取结果中查看历史交接。
 
 ### 保存的知识如何进入请求
 
@@ -161,7 +161,7 @@ Mico 在派发前记录模型提出的调用意图。如[第 1 节执行流程�
 
 ## 9. 流式显示、重试与恢复
 
-[显示组装器](../packages/coding-agent/src/presentation/display.ts)会把工具调用或已生效纠正前后的正文分开，即使服务商复用了相同的流片段 ID。渲染进程合并相邻正文，最多等待 16 ms 或积累 4,096 个 UTF-16 单元。切换到不同内容块或正常结束前，会先发出已有正文。[消息列表](../src/renderer/src/components/chat/conversation/chat-message-list.tsx)按 50 ms 节流更新。用户在本地停止时，尚未发出的显示片段可能丢弃，持久快照由宿主负责。
+[显示组装器](../packages/coding-agent/src/presentation/display.ts)会把工具调用或已生效纠正前后的正文分开，即使服务商复用了相同的流片段 ID。渲染进程合并相邻正文，最多等待 16 ms 或积累 4,096 个 UTF-16 单元。切换到不同内容块或正常结束前，会先发出已有正文。[消息列表](../src/renderer/components/chat/conversation/chat-message-list.tsx)通过[会话记录](../src/renderer/hooks/chat/conversation-transcript.ts)订阅消息，按 50 ms 节流更新。[活动状态](../src/renderer/hooks/chat/use-chat-activity.ts)独立跟踪正在进行的回复和压缩任务。用户在本地停止时，尚未发出的显示片段可能丢弃，持久快照由宿主负责。
 
 | 遇到的情况 | Mico 如何处理 |
 | --- | --- |
@@ -171,11 +171,11 @@ Mico 在派发前记录模型提出的调用意图。如[第 1 节执行流程�
 | 相同批次连续失败或跨工具交替失败振荡 | [连续 3 次相同失败或在 20 条滑窗内累计 3 次重复失败时触发提醒，累计 5 次升级为禁用工具](../packages/agent-core/src/loop/repeated-tool-failures.ts)（只要 `cacheRetention !== 'none'` 即保留 `tools` 并附加可协商的 `toolChoice: 'none'` 以保持前缀热度）并要求总结。按目标作用域清除机制会在某个文件路径或命令成功后清除该目标的失败记录，而不误清其他仍在失败的目标。禁权后再请求调用会直接返回错误，不执行操作。 |
 | 连续三轮都只有一次操作，且都成功修改同一路径 | 工具可用且空间足够时，提醒模型检查差异并验证行为。提醒本身无法证明验证通过。 |
 | 准备阶段卡住，或用户取消 | 取消可以结束对只读准备工作的等待，底层查询可能稍后才结束。已启动的工具仍要收尾。只有开始记录却没有已知结果时，先检查工作区。恢复流程会阻止不安全的重试。 |
-| 应用重启 | 从 SQLite 重建已记录的正文、工具和生效的纠正。原实时连接和没有记录的片段无法恢复。需要手动恢复队列。 |
+| 应用重启 | [启动流程](../src/main/main.ts)在注册 IPC 处理器前标记中断的运行。[重放模块](../src/main/ai/session/journal/replay.ts)恢复已记录的正文、工具交互和生效的纠正。尚未启动的调用会收到错误结果，已启动但结果未知的调用会阻止重试。队列需要手动恢复。 |
 
 ## 10. 如何检查一次运行
 
-打开 **Runs** 查看尝试状态、耗时、模型步骤、工具结果、纠正、检查点事件和可用的用量数据（上游上报时包含 `cachedInputTokens` 与 `cacheWriteTokens`，同时可通过 `getSessionCacheDiagnostics` 在不放宽 `SessionDiagnosticsSchema` 严格契约的前提下汇总会话级缓存指标）。[诊断快照](../src/main/ai/conversation/diagnostics.ts)不在报告里传递提示词、参数或结果正文。详情采样覆盖最近 10 次尝试，每次最多取最近 128 个模型或工具事件，跳过载荷超过 8 KiB 的记录。用量缺失表示未知。拒绝次数优先依据结构化 `trace.errorKind = 'denied'` 统计（兼容早期日志的文案回退），包括被抑制的重复请求。这里的重复失败按工具名称统计，执行循环的失败保护则比较整批调用。
+打开 **Runs** 查看尝试状态、耗时、模型步骤、工具结果、纠正、检查点事件和可用的用量数据（上游上报时包含 `cachedInputTokens` 与 `cacheWriteTokens`，同时可通过 `getSessionCacheDiagnostics` 在不放宽 `SessionDiagnosticsSchema` 严格契约的前提下汇总会话级缓存指标）。[诊断快照](../src/main/ai/session/diagnostics.ts)不在报告里传递提示词、参数或结果正文。详情采样覆盖最近 10 次尝试，每次最多取最近 128 个模型或工具事件，跳过载荷超过 8 KiB 的记录。用量缺失表示未知。拒绝次数优先依据结构化 `trace.errorKind = 'denied'` 统计（兼容早期日志的文案回退），包括被抑制的重复请求。这里的重复失败按工具名称统计，执行循环的失败保护则比较整批调用。
 
 输入估算展示最近一次通过准入的请求。[测量事件](../packages/coding-agent/src/contracts/context-measurement.ts)还可报告 `shortenedToolResults` 和 `archivedToolInputs`。如果下一步在发送前被拒绝，界面可能仍显示上一步的估算值。重试前先看错误和已完成的操作。
 

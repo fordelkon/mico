@@ -345,10 +345,10 @@
       <rect x="346" y="1098" width="78" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="354" y="1110.2" class="node-badge" fill="var(--tone-amber-badge-fg)">L4 · 主进程</text>
       <text x="346" y="1134.5" class="node-title">桌面宿主、模型与 SQLite</text>
-      <text x="346" y="1153.5" class="node-subtitle">Conversations 组合、深层 Models、索引日</text>
-      <text x="346" y="1168.0" class="node-subtitle">志、MCP 与 RendererSenderGate。</text>
+      <text x="346" y="1153.5" class="node-subtitle">连接 Agent、SQLite 会话、模型选择与窗口审</text>
+      <text x="346" y="1168.0" class="node-subtitle">批。</text>
       <rect x="346" y="1177.5" width="238" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="352" y="1189.7" class="node-code">Conversations / Models /</text>
+      <text x="352" y="1189.7" class="node-code">SessionHost / Models /</text>
       <text x="352" y="1202.7" class="node-code">RendererSenderGate</text>
     </g>
     <g id="n-contracts-ui">
@@ -357,10 +357,10 @@
       <rect x="626" y="1098" width="107" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="634" y="1110.2" class="node-badge" fill="var(--tone-amber-badge-fg)">L4 · 预加载/渲染</text>
       <text x="626" y="1134.5" class="node-title">Preload 与渲染进程 UI</text>
-      <text x="626" y="1153.5" class="node-subtitle">零 Zod 清单 IPC、PendingApprovalStore 与</text>
-      <text x="626" y="1168.0" class="node-subtitle">纯契约 React 聊天 hooks。</text>
+      <text x="626" y="1153.5" class="node-subtitle">预加载层暴露 window.api，聊天界面分别订阅</text>
+      <text x="626" y="1168.0" class="node-subtitle">消息和审批。</text>
       <rect x="626" y="1177.5" width="238" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="632" y="1189.7" class="node-code">createPreloadApi /</text>
+      <text x="632" y="1189.7" class="node-code">createDesktopApi /</text>
       <text x="632" y="1202.7" class="node-code">PendingApprovalStore</text>
     </g>
     <g id="n-faux-provider">
@@ -508,6 +508,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1260" x2="1204" y2="1260" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1281" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 个组件 · 87 处已校验源码路径</text>
+    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 个组件 · 105 处已校验源码路径</text>
   </g>
 </svg>

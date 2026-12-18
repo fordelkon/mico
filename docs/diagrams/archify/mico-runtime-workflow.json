@@ -11,8 +11,8 @@
       {
         "id": "admission-prompt",
         "label": "入站与信任隔离",
-        "focus": ["ipc_admission", "prompt_assembly", "model_loop"],
-        "note": "主进程校验请求并绑定窗口生命周期。通过预算检查后，模型循环把系统指令和工作区资料分开传入。"
+        "focus": ["renderer_request", "ipc_admission", "prompt_assembly", "model_loop"],
+        "note": "渲染端通过 window.api 提交请求。主进程验证来源和参数，绑定窗口生命周期。新回合通过预算检查后才写入会话库。"
       },
       {
         "id": "stream-replay",
@@ -108,6 +108,7 @@
     }
   ],
   "mainPath": [
+    "renderer_request",
     "ipc_admission",
     "prompt_assembly",
     "model_loop",
@@ -119,14 +120,24 @@
   ],
   "nodes": [
     {
-      "id": "ipc_admission",
+      "id": "renderer_request",
       "lane": "renderer_ipc",
       "col": 0,
+      "type": "frontend",
+      "label": "发送会话请求",
+      "sublabel": "ElectronChatTransport",
+      "tag": "window.api.chat",
+      "explanation": "src/renderer/main.tsx 挂载 App。hooks/chat/use-chat-workspace.ts 协调发送，use-chat-sessions.ts 管理对应会话的 Chat 实例。ElectronChatTransport 通过 window.api.chat.startTurn 发出请求。src/preload/index.ts 暴露由 desktop-api.ts 创建的接口。"
+    },
+    {
+      "id": "ipc_admission",
+      "lane": "renderer_ipc",
+      "col": 1,
       "type": "security",
-      "label": "IPC 入站 · RendererSenderGate",
-      "sublabel": "registerInvokeChannels · 崩溃中止",
-      "tag": "Zod 校验 · 导航中止",
-      "explanation": "src/main/ipc.ts 通过 registerInvokeChannels 在主进程单点完成输入 Zod 校验；src/main/ipc/renderer-sender-gate.ts (RendererSenderGate.connectTurn) 绑定 destroyed、render-process-gone 与主框架跨文档 did-start-navigation 事件，异常时立刻调用 abortAllTurns 与 cancelCompaction。"
+      "label": "校验窗口与请求",
+      "sublabel": "registerIpc · RendererSenderGate",
+      "tag": "SessionHost",
+      "explanation": "src/main/ipc/register.ts 检查发送方窗口与主框架 URL，define-channel.ts 校验参数。RendererSenderGate 将事件和中止操作绑定到该窗口，随后由 sessionHost.agent.startTurn 启动回合。"
     },
     {
       "id": "ui_projection",
@@ -134,9 +145,9 @@
       "col": 5,
       "type": "frontend",
       "label": "类型化事件流与 UI 投影",
-      "sublabel": "ElectronChatTransport",
+      "sublabel": "hooks/chat · 消息与审批",
       "tag": "PendingApprovalStore",
-      "explanation": "主进程经 src/main/ipc/define-channel.ts (sendIpcEvent) 推送类型化 TurnStreamEvent；渲染进程 src/renderer/src/services/ai-transport/electron-chat-transport.ts (ElectronChatTransport) 消费流并同步至 src/renderer/src/hooks/chat/pending-approvals.ts (PendingApprovalStore) 与对话 Transcript 渲染。"
+      "explanation": "主进程通过 sendIpcEvent 推送 TurnStreamEvent。ElectronChatTransport 将流式消息交给 Chat，审批事件更新 PendingApprovalStore。hooks/chat/conversation-transcript.ts 分别提供消息和审批订阅，use-chat-activity.ts 维护回复及摘要状态。"
     },
     {
       "id": "prompt_assembly",
@@ -144,9 +155,9 @@
       "col": 1,
       "type": "backend",
       "label": "请求准入与上下文",
-      "sublabel": "Turn admission · Context",
-      "tag": "新请求先检查预算",
-      "explanation": "runtime/turn/admission.ts 为新请求预览历史与预算。workspace/sources.ts 加载项目指令和技能，memory/reference.ts 过滤过期记忆。runtime/turn/context.ts 将外部内容作为用户数据加入模型请求。重试复用已接受的上下文。"
+      "sublabel": "CodingAgent · SessionStore",
+      "tag": "L4 · 准入",
+      "explanation": "coding-agent/src/runtime/turn/admission.ts 预览新回合历史和预算，装配项目指令、技能与记忆。通过检查后，src/main/ai/session/sqlite-session-store.ts 通过 SessionRuns 接受本次运行。重试沿用已记录的上下文与模型配置。"
     },
     {
       "id": "model_loop",
@@ -154,10 +165,10 @@
       "col": 2,
       "type": "backend",
       "label": "模型流与工具批次",
-      "sublabel": "runModelLoop · Stream",
-      "tag": "prepareToolBatch",
+      "sublabel": "runModelLoop · ChatProvider",
+      "tag": "L1 循环 · L0 模型",
       "emphasis": true,
-      "explanation": "TurnExecutor 调用 agent-core/src/loop/model-loop.ts 的 runModelLoop。assistant-stream.ts 汇集文本、推理、工具调用和用量。宿主记录模型步骤后，tool-batch.ts 的 prepareToolBatch 将无效、截断或已禁用的调用直接结算为错误，其余调用交给 ToolRegistry。"
+      "explanation": "TurnExecutor 直接调用 agent-core/src/loop/model-loop.ts 的 runModelLoop。L0 提供商规范化模型事件，assistant-stream.ts 汇集文本、推理、工具调用和用量。记录模型步骤后，tool-batch.ts 筛选可执行的调用交给 ToolRegistry。"
     },
     {
       "id": "compaction_loop",
@@ -167,7 +178,7 @@
       "label": "生成并提交检查点",
       "sublabel": "SessionCompactor · Summary",
       "tag": "准入时或手动",
-      "explanation": "runtime/compaction/automatic.ts 在新请求超预算且存在可压缩历史时尝试一次压缩。compactor.ts 验证来源与模型后提交。runtime/session-runtime.ts 原位重置临时状态，保留待准入回合的引用。"
+      "explanation": "新请求超预算且存在可压缩历史时，runtime/compaction/automatic.ts 尝试一次压缩。SessionCompactor 验证来源和模型，SqliteSessionStore 通过 journal/checkpoints.ts 核对历史边界与来源摘要后保存检查点。"
     },
     {
       "id": "before_hook_partition",
@@ -187,7 +198,7 @@
       "label": "授权审批与路径重校验",
       "sublabel": "authorizeTool · revalidate",
       "tag": "Fail-Closed",
-      "explanation": "tools/registry.ts 使用审核后的输入准备操作。tools/permissions.ts 的 authorizeTool 根据操作、权限模式和钩子要求决定是否请求审批。用户批准后，存在文件目标时调用 target.revalidate()，防止等待期间路径被替换。"
+      "explanation": "tools/permissions.ts 按操作、权限模式和钩子要求判断是否需要审批。桌面端通过 src/main/ai/session/approvals.ts 的 ToolApprovals 匹配窗口和答复。文件操作获批后再次校验目标路径。"
     },
     {
       "id": "blocked_denied",
@@ -215,17 +226,24 @@
       "col": 4,
       "type": "database",
       "label": "逐项结算与有序回放",
-      "sublabel": "ExecutionJournal · Replay",
+      "sublabel": "SessionToolJournal · Replay",
       "tag": "先记录再展示",
-      "explanation": "每次 onExecutionSettled 先经 ExecutionJournal 记录结果，再发布工具轨迹。并行组等待已启动的调用结束，循环按助手提交顺序组装下一步历史。恢复会话时，内存和 SQLite 宿主共用 session/tool-replay.ts 的 replayToolResults，按原调用顺序重建结果。"
+      "explanation": "ExecutionJournal 通过 src/main/ai/session/journal/tool-journal.ts 记录每次工具结算，再发布工具轨迹。模型按原调用顺序读取结果。运行结束时 runs.ts 记录终态，恢复时 journal/replay.ts 重建历史。"
     }
   ],
   "edges": [
     {
+      "id": "renderer-to-ipc",
+      "from": "renderer_request",
+      "to": "ipc_admission",
+      "label": "startTurn",
+      "variant": "emphasis"
+    },
+    {
       "id": "admit-to-prompt",
       "from": "ipc_admission",
       "to": "prompt_assembly",
-      "label": "校验入站",
+      "label": "窗口绑定",
       "variant": "emphasis"
     },
     {

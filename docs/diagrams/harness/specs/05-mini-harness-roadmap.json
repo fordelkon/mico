@@ -232,28 +232,32 @@
       "badge": { "en": "LANDED · L4", "zh": "已落地 · L4" },
       "title": { "en": "Desktop CodingAgent & Diagnostics", "zh": "桌面 CodingAgent 与诊断对齐" },
       "subtitle": {
-        "en": "Deep Conversations/Models, zero-Zod IPC, SenderGate & PendingApprovalStore.",
-        "zh": "深度 Conversations/Models、零 Zod IPC、SenderGate 与审批队列。"
+        "en": "Session storage, model selection and live approval updates.",
+        "zh": "会话存储、模型选择与实时审批队列。"
       },
-      "code": "CodingAgent / Conversations / RendererSenderGate",
+      "code": "CodingAgent / SessionHost / RendererSenderGate",
       "sources": [
         "packages/coding-agent/src/runtime/coding-agent.ts",
         "packages/coding-agent/src/tools/task-progress-tool.ts",
-        "src/main/ai/conversation/conversations.ts",
-        "src/main/ai/conversation/runtime.ts",
-        "src/main/ai/conversation/diagnostics.ts",
+        "src/main/ai/session/session-host.ts",
+        "src/main/ai/session/sqlite-session-store.ts",
+        "src/main/ai/session/diagnostics.ts",
         "src/main/ai/models/models.ts",
+        "src/main/ai/models/provider-library.ts",
+        "src/main/ai/models/provider-cache.ts",
+        "src/preload/desktop-api.ts",
+        "src/main/ipc/register.ts",
         "src/main/ai/mcp/servers.ts",
         "src/main/ipc/renderer-sender-gate.ts",
-        "src/renderer/src/hooks/chat/pending-approvals.ts"
+        "src/renderer/hooks/chat/pending-approvals.ts"
       ],
       "symbols": [
         "CodingAgent",
-        "Conversations",
+        "SessionHost",
         "Models",
         "McpServers",
         "findStaleTaskDependencies",
-        "SessionRuntimeService",
+        "SqliteSessionStore",
         "RendererSenderGate",
         "PendingApprovalStore",
         "getSessionDiagnostics"
@@ -261,11 +265,11 @@
       "invariants": {
         "en": [
           "McpServers pools revision-pinned stateful sessions (5m idle TTL, per-server mutex, per-call TOCTOU check); RecordTaskProgress adds PlanFence SHA-256 dependencies.",
-          "Deep Models (1-JOIN + SHA-256 LRU), zero-Zod IPC, RendererSenderGate teardown, indexed Journal and PendingApprovalStore harden desktop runtime."
+          "The host checks model availability before retry. Preload exposes typed methods, main validates IPC, and the renderer tracks approvals by session."
         ],
         "zh": [
           "McpServers 实现版本绑定有状态热连接池（5 分钟回收、单服互斥、每次调用 TOCTOU 复验）；RecordTaskProgress 增加 PlanFence SHA-256 过期预警。",
-          "深层 Models（单次 JOIN + LRU）、零 Zod IPC、RendererSenderGate 清理、索引化日志与审批队列全面加固桌面运行时。"
+          "宿主在重试前检查原模型是否可用。预加载层暴露类型化方法，主进程校验 IPC，渲染端按会话维护审批队列。"
         ]
       },
       "x": 52,
@@ -360,15 +364,15 @@
         "en": "Expose L3 mid-turn cut-point compaction & interactive SessionTree branching in desktop chat.",
         "zh": "在桌面端按需开放 L3 步间安全压缩，并提供可视化 SessionTree 分支切换与回溯体验。"
       },
-      "code": "Seam: session-tree.ts + runtime.ts",
+      "code": "Seam: session-tree.ts + SqliteSessionStore",
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
         "packages/coding-agent/src/runtime/turn/executor.ts",
         "packages/coding-agent/src/runtime/turn/settlement.ts",
         "packages/coding-agent/src/runtime/session-runtime.ts",
-        "src/main/ai/conversation/runtime.ts"
+        "src/main/ai/session/sqlite-session-store.ts"
       ],
-      "symbols": ["SessionTree", "TurnExecutor", "SessionRuntimeService"],
+      "symbols": ["SessionTree", "TurnExecutor", "SqliteSessionStore"],
       "invariants": {
         "en": [
           "Target: bridge SessionTree branches and labels across typed IPC contracts.",
@@ -579,13 +583,13 @@
         "en": "Effect Sandwich + WAL ledger + target reconciliation + restart-safe hard budgets.",
         "zh": "Effect Sandwich + WAL 账本 + 目标态对账 + 跨重启硬预算与安全恢复门禁。"
       },
-      "code": "Builds on: runtime.ts + SessionTree + Subagent",
+      "code": "Builds on: SqliteSessionStore + SessionTree + Subagent",
       "sources": [
-        "src/main/ai/conversation/runtime.ts",
+        "src/main/ai/session/sqlite-session-store.ts",
         "packages/coding-agent/src/tools/task-progress-tool.ts",
         "packages/coding-agent/src/session/jsonl-session-store.ts"
       ],
-      "symbols": ["SessionRuntimeService", "RECORD_TASK_PROGRESS", "JsonlSessionStore"],
+      "symbols": ["SqliteSessionStore", "RECORD_TASK_PROGRESS", "JsonlSessionStore"],
       "invariants": {
         "en": [
           "Combines idempotency keys + local WAL + post-crash target reconciliation; blocks unknown outcomes.",

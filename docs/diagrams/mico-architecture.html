@@ -3414,7 +3414,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       body { background: #ffffff !important; padding: 0; }
       .container { max-width: none; }
       .toolbar, .diagram-nav, .focus-chip, .archify-toast, .no-print { display: none !important; }
-      
+
       .diagram-container, .card { box-shadow: none; border-color: #e2e8f0; }
       .diagram-container { --archify-nav-reserve: 0px !important; }
       html[data-preset="signal-flow"] .diagram-container,
@@ -4839,24 +4839,24 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       .route-journey-controls button { min-height: 2.75rem; }
       .route-probe-status { padding: 0.05rem 0.48rem 0.38rem; }
       .route-probe-node { max-width: 7.5rem; }
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
+
+
+
+
+
+
+
+
+
+
+
       html[data-embed="true"][data-share-playback="true"] .diagram-container {
         padding-top: 4.25rem;
       }
       html[data-embed="true"][data-share-moment="true"] .diagram-container {
         padding-top: 4.25rem;
       }
-      
+
       .cards {
         grid-template-columns: 1fr;
         margin-top: 1rem;
@@ -4899,7 +4899,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         text-overflow: ellipsis;
         white-space: nowrap;
       }
-      
+
       html[data-present="true"]:not([data-embed="true"]) .diagram-container { padding: 0.5rem 0.5rem 3.75rem; }
       html[data-present="true"]:not([data-embed="true"]) .diagram-container[data-wide-diagram="true"] > svg {
         width: 720px;
@@ -5999,7 +5999,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       .semantic-lens,
       .diagram-guide,
       .overview-map-live { animation: none !important; }
-      
+
       .intent-trace-flow {
         animation: none !important;
         stroke-dasharray: none;
@@ -6213,7 +6213,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       </div>
     </div>
 
-    <script id="archify-explanations-data" type="application/json">{"ui_library":"Looseleaf Ink 独立 UI 包 (packages/ui)：提供 EnsureTooltipProvider 避免嵌套 TooltipProvider 开销、自包含 packages/ui/src/styles/theme.css 样式变量，以及通过 @mico/ui/lib/ink 导出的视觉与纸张墨迹工具；严格禁止反向依赖应用代码。","renderer_ui":"渲染进程界面层：src/renderer/src/App.tsx 提供单一根级 TooltipProvider；src/renderer/src/components/providers/provider-library.tsx 提供 ProviderLibraryProvider 与防抖自动保存队列；src/renderer/src/components/chat/chat-main.tsx (ChatMain) 与 composer/chat-approval.tsx (ChatApproval) 渲染对话流与工具审批卡片。","chat_runtime":"渲染进程对话运行时边界 (src/renderer/src/hooks/chat/index.ts)：包含按会话维护 FIFO 审批队列的 PendingApprovalStore (pending-approvals.ts)、TurnSteering (turn-steering.ts) 与 ElectronChatTransport (src/renderer/src/services/ai-transport/electron-chat-transport.ts)。architecture/process-imports 将 @ai-sdk/react 严格收敛在此模块内。","arch_lint":"scripts/lint/architecture.mjs 检查进程和包内导入方向。L0 的 replay、streaming 和 transport 不依赖具体适配器。L1 的 loop 不导入控制器。coding-agent 的 harness 与 runtime 独立组合共享模块。","shared_contracts":"跨进程契约单一事实源：src/shared/IpcChannel.ts 导出纯 JS ipcManifest；src/shared/ipc/contracts.ts 提供穷举类型映射 (DesktopApi / InvokeChannel / EventChannel)；src/shared/theme/theme-registry.ts 管理主题注册表；src/shared/data/schemas 与 src/shared/ipc/schemas 定义 Provider、MCP、Session 与附件校验 Schema。","preload_bridge":"src/preload/api.ts 中的 createPreloadApi 直接依据纯 JS ipcManifest 动态映射 invoke / event / ackEvent 方法，并通过 contextBridge 暴露 window.api。校验逻辑完全留在主进程 IPC 边界，使构建产物 out/preload/index.js 缩减至 5.8 KB 且零 Zod 依赖。","desktop_host":"src/main/ai/conversation/conversations.ts 中的 Conversations 组合 CodingAgent、模型选择和窗口级工具审批。conversation/runtime.ts 中的 SessionRuntimeService 实现 SessionStore，负责接受回合、记录执行事实和提交检查点。PreferenceService 负责桌面偏好设置。","ipc_gate":"src/main/ipc.ts 与 src/main/ipc/define-channel.ts (registerInvokeChannels / sendIpcEvent) 在主进程唯一入口完成输入 Zod 校验与类型化事件推送；src/main/ipc/renderer-sender-gate.ts (RendererSenderGate) 统一监听 destroyed、render-process-gone 与主框架跨文档 did-start-navigation，在渲染进程崩溃、重载或关闭时自动中止活跃 Turn 与摘要压缩任务。","sqlite_store":"src/main/data/session-database.ts 管理 SQLite 会话库。src/main/ai/conversation/journal/ 下的 event-log.ts 追加事件，tool-journal.ts 按运行、步骤和调用 ID 查询启动与结算记录。它与内存存储共用 coding-agent 的 session/tool-replay.ts，区分未启动与已启动但结果未知的调用。ProviderDatabase 另存模型目录。","host_services":"src/main/ai/ 下的四个深度领域服务：Models (models/models.ts) 采用单次 SQL JOIN 加载、SHA-256 配置哈希 LRU 缓存与显式 close() 资源释放；McpServers (mcp/index.ts \u0026 servers.ts) 管理本地/远端 MCP 发现与调用；Memories (memory/memories.ts) 负责记忆存储与召回；Workspaces (workspace/workspaces.ts) 管理项目上下文与技能目录。","coding_agent":"packages/coding-agent/src/ 下，harness/controller.ts 为无头入口组合 AgentController，active-tools.ts 管理可执行工具，compaction.ts 负责工作区压缩。runtime/turn/ 独立处理桌面回合的准入、执行和结算。两条路径复用扩展、上下文准备和 tools/execution/ 的批次调度。harness/test.ts 提供 L5 隔离测试环境。","agent_core":"packages/agent-core/src/loop/ 下，assistant-stream.ts 汇集一次响应，model-loop.ts 先通过可选日志记录模型步骤，再交给 tool-batch.ts 分发工具并逐项结算。agent-controller.ts 管理队列和历史。text-generation.ts 为标题与摘要提供有界文本生成。","ai_providers":"packages/ai-providers/src/create-provider.ts 按 provider-registry.ts 选择工具调用 ID 规则，在协议序列化前调用 replay/transform-messages.ts 规整历史。transport/ 负责 HTTP 错误与特性协商，adapters/ 和 streaming/ 解析原生响应。工厂检查完成信号，faux-provider.ts 支持离线测试。"}</script>
+    <script id="archify-explanations-data" type="application/json">{"ui_library":"Looseleaf Ink 独立 UI 包 (packages/ui)：提供 EnsureTooltipProvider 避免嵌套 TooltipProvider 开销、自包含 packages/ui/src/styles/theme.css 样式变量，以及通过 @mico/ui/lib/ink 导出的视觉与纸张墨迹工具；严格禁止反向依赖应用代码。","renderer_ui":"src/renderer/index.html 加载 main.tsx，由 App.tsx 组合侧栏、聊天和设置。ChatMain 负责对话与输入框，ChatApproval 订阅待审批操作。组件通过 hooks/chat/index.ts 获取聊天状态。","chat_runtime":"src/renderer/hooks/chat/use-chat-workspace.ts 协调导航与发送。use-chat-sessions.ts 管理每个会话的 Chat 实例与取消确认，use-chat-activity.ts 跟踪回复和压缩。conversation-transcript.ts 提供独立的消息、审批和纠正订阅。services/ai-transport/electron-chat-transport.ts 负责传输。","arch_lint":"scripts/lint/architecture.mjs 检查进程和包内导入方向。L0 的 replay、streaming 和 transport 不依赖具体适配器。L1 的 loop 不导入控制器。coding-agent 的 harness 与 runtime 独立组合共享模块。","shared_contracts":"跨进程契约单一事实源：src/shared/IpcChannel.ts 导出纯 JS ipcManifest；src/shared/ipc/contracts.ts 提供穷举类型映射 (DesktopApi / InvokeChannel / EventChannel)；src/shared/theme/theme-registry.ts 管理主题注册表；src/shared/data/schemas 与 src/shared/ipc/schemas 定义 Provider、MCP、Session 与附件校验 Schema。","preload_bridge":"src/preload/index.ts 通过 contextBridge 暴露 window.api。desktop-api.ts 中的 createDesktopApi 从 ipcManifest 创建调用、事件订阅及回执方法，向渲染端隐藏 ipcRenderer。主进程负责请求校验。","desktop_shell":"src/main/main.ts 初始化存储并恢复中断的运行，创建 MainWindow 和 SystemTray。desktop/ 下的 appearance-preferences.ts 管理外观，provider-draft-flush.ts 协调草稿保存，lifecycle.ts 拦截退出请求，由 main.ts 等待任务结束并关闭存储。","desktop_host":"session-host.ts 将模型、记忆和 MCP 能力与 SqliteSessionStore、ToolApprovals 一起交给 CodingAgent。IPC 通过 agent 启动回合，通过 sessions 访问历史，审批答复按窗口身份匹配。","ipc_gate":"src/main/ipc/register.ts 注册各领域处理器并检查主框架与可信 URL。define-channel.ts 校验调用参数、返回值和推送事件。renderer-sender-gate.ts 监听窗口关闭、渲染进程退出和跨文档导航，中止该窗口的回合与压缩。","session_store":"sqlite-session-store.ts 实现 SessionStore。runs.ts 管理运行的开始、重试、结束与中断恢复。journal/ 下的 event-log.ts 记录事件，tool-journal.ts 记录工具启动和结算，checkpoints.ts 校验检查点来源，replay.ts 重建模型输入。","sqlite_store":"src/main/data/sessions/ 和 providers/ 分别维护数据库与迁移。两者共享 sqlite-database.ts 的连接与事务基础设施。会话事件和工具结果写入会话库，模型目录与提供商配置写入独立的配置库。","host_services":"src/main/ai/models/ 的 provider-library.ts 处理模型目录，provider-cache.ts 缓存提供商实例。workspace/ 管理项目目录与技能设置，memory/ 负责记忆保存与检索，mcp/ 管理服务器发现与调用。main.ts 将工作区直接交给 IPC 处理器。","coding_agent":"packages/coding-agent/src/ 下，harness/controller.ts 为无头入口组合 AgentController，active-tools.ts 管理可执行工具，compaction.ts 负责工作区压缩。runtime/turn/ 独立处理桌面回合的准入、执行和结算。两条路径复用扩展、上下文准备和 tools/execution/ 的批次调度。harness/test.ts 提供 L5 隔离测试环境。","agent_core":"packages/agent-core/src/loop/ 下，assistant-stream.ts 汇集一次响应，model-loop.ts 先通过可选日志记录模型步骤，再交给 tool-batch.ts 分发工具并逐项结算。agent-controller.ts 管理队列和历史。text-generation.ts 为标题与摘要提供有界文本生成。","ai_providers":"packages/ai-providers/src/create-provider.ts 按 provider-registry.ts 选择工具调用 ID 规则，在协议序列化前调用 replay/transform-messages.ts 规整历史。transport/ 负责 HTTP 错误与特性协商，adapters/ 和 streaming/ 解析原生响应。工厂检查完成信号，faux-provider.ts 支持离线测试。"}</script>
 
 
     <script id="archify-i18n-data" type="application/json">{"locale":"zh-CN","messages":{"viewer.kind.frontend":"前端","viewer.kind.backend":"后端","viewer.kind.database":"数据库","viewer.kind.cloud":"云服务","viewer.kind.security":"安全","viewer.kind.messagebus":"消息总线","viewer.kind.external":"外部系统","viewer.kind.neutral":"中性","viewer.kind.node":"节点","viewer.kind.start":"开始","viewer.kind.active":"活动","viewer.kind.waiting":"等待","viewer.kind.decision":"决策","viewer.kind.success":"成功","viewer.kind.failure":"失败","viewer.toolbar.actions":"图表操作","viewer.diagnosis.button":"架构诊断","viewer.diagnosis.title":"架构诊断","viewer.diagnosis.local":"Archify 自带，在本机运行","viewer.diagnosis.starMapTitle":"环形星图","viewer.diagnosis.starMap":"用环形星图查看文件和函数之间的依赖关系。","viewer.diagnosis.modelTitle":"可旋转 3D 模型","viewer.diagnosis.model":"旋转 3D 模型，查看各模块是怎么连在一起的。","viewer.diagnosis.countsTitle":"组件问题数","viewer.diagnosis.counts":"在这张图上查看各组件的问题数，找出依赖最密集的区域、循环依赖，以及图中没画出的依赖。","viewer.diagnosis.findingsTitle":"源码与 AI 修复","viewer.diagnosis.findings":"每条发现都能点开查看对应的源码，也能交给 AI 作为修复任务。","viewer.diagnosis.ask":"对你的 AI 助手说：","viewer.diagnosis.prompt":"用 Archify 为当前项目生成架构图，并启动架构诊断","viewer.diagnosis.copy":"复制提示词","viewer.theme.toggle.title":"切换主题（T）","viewer.theme.toggle":"切换颜色主题","viewer.theme.dark":"深色","viewer.theme.light":"浅色","viewer.preset.choose.title":"选择视觉风格（S 循环切换）","viewer.preset.choose":"选择视觉风格","viewer.preset.style":"风格","viewer.preset.menu":"视觉风格","viewer.preset.identity":"视觉表达","viewer.preset.cycles":"循环切换","viewer.preset.classic":"经典","viewer.preset.classic.short":"经典","viewer.preset.classic.hint":"稳定的技术默认风格","viewer.preset.flow":"信号流","viewer.preset.flow.short":"流动","viewer.preset.flow.hint":"突出动态流向","viewer.preset.blueprint":"蓝图","viewer.preset.blueprint.hint":"工程评审","viewer.preset.editorial":"编辑风格","viewer.preset.editorial.hint":"适合发布与上线说明","viewer.preset.badge.signalFlow":"信号流","viewer.preset.badge.blueprint":"蓝图 / 修订 01","viewer.preset.badge.editorial":"编辑风格 / 现场笔记","viewer.preset.badge.editorialPlate":"ARCHIFY / 图版 04","viewer.preset.current":"当前视觉风格：{style}。选择视觉风格","viewer.motion.live":"动态","viewer.motion.still":"静态","viewer.motion.pause":"暂停动效","viewer.motion.resume":"恢复动效","viewer.motion.reduced":"已根据减少动态效果偏好暂停动效","viewer.motion.hidden":"页面不可见时已暂停动效","viewer.motion.yielding":"暂停动效；当前让位于{owner}","viewer.motion.yielding.title":"动态预览已启用 · 正在让位于{owner}","viewer.owner.route":"路径探测","viewer.owner.lens":"语义透镜","viewer.owner.relationship":"关系预览","viewer.owner.intent":"意图追踪","viewer.owner.focus":"语义聚焦","viewer.owner.legend":"图例预览","viewer.owner.reader":"读者交互","viewer.present.enter":"进入演示模式","viewer.present.enter.title":"演示模式（F）","viewer.present.exit":"退出演示模式","viewer.present.exit.title":"退出演示模式（F 或 Escape）","viewer.present.present":"演示","viewer.present.exit.label":"退出","viewer.export.button":"导出","viewer.export.button.title":"导出图表（E）","viewer.export.diagram":"导出图表","viewer.export.menu":"导出","viewer.export.subtitle":"便携、整洁的输出","viewer.export.share":"分享","viewer.export.shareCard":"分享卡片","viewer.export.routeShareCard":"路径分享卡片","viewer.export.reachShareCard":"可达范围分享卡片","viewer.export.copyDiagram":"复制图表","viewer.export.clipboardPng":"复制 PNG 到剪贴板","viewer.export.raster":"位图","viewer.export.image":"图像","viewer.export.lossless":"无损图像","viewer.export.compact":"紧凑图像","viewer.export.modern":"现代图像格式","viewer.export.vectorMotion":"矢量与动效","viewer.export.vectorMotion.heading":"矢量与动效","viewer.export.editable":"可编辑矢量图","viewer.export.svg.auto":"SVG · 自动","viewer.export.svg.auto.hint":"匹配宿主主题","viewer.export.svg.light":"SVG · 浅色","viewer.export.svg.light.hint":"始终浅色","viewer.export.svg.dark":"SVG · 深色","viewer.export.svg.dark.hint":"始终深色","viewer.export.motion6s":"6 秒动效","viewer.export.unsupported":"当前浏览器不支持","viewer.export.clipboardUnsupported":"当前浏览器不支持写入图片剪贴板","viewer.export.clipboardUnsupported.short":"此浏览器不支持写入图片剪贴板。","viewer.export.motionUnavailable":"当前浏览器无法录制动效","viewer.export.webmUnavailable":"当前浏览器不支持 WebM","viewer.export.failed":"导出失败：{message}","viewer.export.unknownVariant":"未知的分享卡片类型：{variant}","viewer.export.routeRequired":"请先追踪路径，再导出路径分享卡片","viewer.export.reachRequired":"请先追踪编写可达范围，再导出可达范围分享卡片","viewer.export.unknown":"未知错误","viewer.export.routeFailed":"路径分享卡片导出失败：{message}","viewer.export.reachFailed":"可达范围分享卡片导出失败：{message}","viewer.export.copyFailed":"复制失败：{message}","viewer.export.copiedPng":"已将 PNG 复制到剪贴板","viewer.export.downloadedRoute":"已下载路径分享卡片","viewer.export.downloadedReach":"已下载可达范围分享卡片","viewer.export.downloadedWebm":"已下载 WebM","viewer.export.recording":"正在录制 6 秒动效…","viewer.export.card.routeSummary.one":"路径：{source} → {target} · {count} 步","viewer.export.card.routeSummary.other":"路径：{source} → {target} · {count} 步","viewer.export.card.reachSummary":"从{origin}开始的编写{direction} · {nodes} · {links} · 最深 {hops}","viewer.export.card.node.one":"{count} 个节点","viewer.export.card.node.other":"{count} 个节点","viewer.export.card.link.one":"{count} 条连接","viewer.export.card.link.other":"{count} 条连接","viewer.export.card.hop.one":"{count} 跳","viewer.export.card.hop.other":"{count} 跳","viewer.export.card.routeBadge":"ARCHIFY · 路径 · {hops}","viewer.export.card.reachBadge":"ARCHIFY · {direction}可达范围","viewer.export.direction.upstream":"上游","viewer.export.direction.downstream":"下游","viewer.export.error.canvasUnavailable":"无法为{label}使用画布","viewer.export.error.contextUnavailable":"无法为{label}创建二维画布上下文","viewer.export.error.toBlobUnavailable":"{label}无法使用 canvas.toBlob","viewer.export.error.toBlobNull":"{label}的 canvas.toBlob 未返回数据","viewer.export.error.variantsCombined":"无法同时组合多种分享卡片类型","viewer.export.error.viewerState":"分享卡片导出无法移除临时 Viewer 状态","viewer.export.error.routeState":"路径卡片导出无法安全保留已解析路径","viewer.export.error.reachState":"可达范围卡片导出无法安全保留编写的可达范围","viewer.export.error.webmRequirements":"WebM 动效导出需要追踪动画及浏览器 MediaRecorder 支持","viewer.export.error.mediaRecorder":"MediaRecorder 录制失败","viewer.export.error.emptyWebm":"MediaRecorder 生成了空的 WebM","viewer.export.error.webmBackground":"无法为 WebM 导出加载 SVG 背景","viewer.guide.title":"探索此系统","viewer.focus.selectedNodes":"已选择 {count} 个节点","viewer.guide.eyebrow":"图表指南","viewer.guide.close":"关闭图表指南","viewer.guide.inspecting":"正在检查已编译语义","viewer.guide.actions":"图表探索操作","viewer.guide.find":"查找任意节点","viewer.guide.find.hint":"搜索标签、职责、类型和稳定 ID。","viewer.guide.route":"追踪路径","viewer.guide.route.aria":"追踪有向路径","viewer.guide.route.hint":"查看两个语义节点如何按编写方向连接。","viewer.guide.map":"查看完整系统","viewer.guide.map.hint":"打开带实时视口和稳定节点的语义雷达。","viewer.guide.lens":"比较语义类型","viewer.guide.lens.hint":"统计角色、显示流量并比较直接编写的连接。","viewer.guide.present":"进入演示模式","viewer.guide.present.hint":"让实时图表占满视口，同时不改变导出。","viewer.guide.shortcuts":"其他键盘快捷键","viewer.guide.shortcut.export":"导出","viewer.guide.shortcut.theme":"主题","viewer.guide.shortcut.style":"风格","viewer.guide.shortcut.reset":"重置","viewer.guide.shortcut.zoomIn":"放大","viewer.guide.shortcut.zoomOut":"缩小","viewer.guide.shortcut.close":"关闭","viewer.guide.credit":"觉得好用？在 GitHub 给 Archify 点个 Star","viewer.guide.star":"Star","viewer.feedback.label":"反馈与支持","viewer.feedback.tagline":"把你想理解、规划或分享的事，变成可以互动的可视化作品。","viewer.feedback.trigger":"反馈","viewer.feedback.issue":"提交 Issue","viewer.feedback.issueHint":"反馈问题或功能建议","viewer.feedback.email":"发邮件反馈","viewer.feedback.copyEmail":"复制邮箱地址","viewer.feedback.starPrompt":"如果 Archify 帮到了你","viewer.feedback.star":"点个 Star","viewer.feedback.starLabel":"在 GitHub 给 Archify 点 Star","viewer.feedback.starTitle":"在 GitHub 支持 Archify","viewer.feedback.starBody":"你的每一颗 Star，都是我们持续开源打磨的最大动力。","viewer.guide.facts":"{nodes} · {relationships}","viewer.guide.fact.node.one":"{count} 个语义节点","viewer.guide.fact.node.other":"{count} 个语义节点","viewer.guide.fact.relationship.one":"{count} 条关系","viewer.guide.fact.relationship.other":"{count} 条关系","viewer.guide.open":"打开图表指南","viewer.finder.title":"查找节点","viewer.finder.close":"关闭节点查找器","viewer.finder.placeholder":"搜索标签或 ID","viewer.finder.search":"搜索图表节点","viewer.finder.results":"图表节点","viewer.finder.empty":"没有匹配的节点","viewer.finder.result.focus":"聚焦{label}","viewer.finder.result.routeStart":"选择{label}作为路径起点","viewer.finder.result.routeTarget":"选择{label}作为路径终点，{links}","viewer.finder.status.empty":"没有匹配的节点","viewer.finder.status.count.one":"{count} 个匹配节点","viewer.finder.status.count.other":"{count} 个匹配节点","viewer.finder.noun.nodes":"个节点","viewer.finder.link.one":"{count} 条连接","viewer.finder.link.other":"{count} 条连接","viewer.finder.result.focus.one":"聚焦{label}，{count} 条相关连接","viewer.finder.result.focus.other":"聚焦{label}，{count} 条相关连接","viewer.finder.status.filtered":"{visible}/{available} {noun}","viewer.finder.status.all":"{available} {noun}","viewer.passport.eyebrow":"语义护照","viewer.passport.metadata":"节点元数据","viewer.passport.evidence":"已验证的源代码证据","viewer.passport.verified":"已验证来源","viewer.passport.verificationScope":"已按固定修订版本验证本地 Git 证据，未检查远程访问权限。","viewer.passport.payload":"载荷","viewer.passport.payload.role.request":"请求","viewer.passport.payload.role.response":"响应","viewer.passport.payload.role.flow":"数据流","viewer.passport.payload.diff":"新增 {added} · 删除 {removed} · 修改 {modified} · 未变 {unchanged}","viewer.passport.payload.unchanged":"{count} 个未变字段","viewer.passport.payload.sample":"示例载荷（只读）","viewer.passport.payload.after":"变更后的载荷（只读）","viewer.passport.payload.before":"变更前的载荷（只读）","viewer.passport.payload.field.added":"新增 {path}：{after}","viewer.passport.payload.field.removed":"删除 {path}：{before}","viewer.passport.payload.field.modified":"修改 {path}：{before} → {after}","viewer.passport.payload.field.unchanged":"{path}：{after}","viewer.passport.reach":"编写可达范围","viewer.passport.reach.trace":"追踪编写的可达性","viewer.passport.upstream":"上游","viewer.passport.downstream":"下游","viewer.passport.upstream.trace":"追踪上游编写可达性","viewer.passport.downstream.trace":"追踪下游编写可达性","viewer.passport.close":"关闭语义护照","viewer.passport.move":"移动语义护照。可拖动、使用方向键移动，或按 Home 恢复自动位置。","viewer.passport.copy":"复制链接","viewer.passport.copy.focus":"复制聚焦节点的链接","viewer.passport.relations":"关系","viewer.passport.relations.show":"显示关联关系","viewer.passport.relations.hide":"隐藏关联关系","viewer.passport.relations.list":"关联关系","viewer.passport.copyRelation":"复制关系","viewer.passport.copyNode":"复制节点","viewer.passport.copyPinned":"复制固定关系的链接","viewer.passport.copySource":"复制来源节点的链接","viewer.passport.copy.focused.success":"已复制聚焦节点链接","viewer.passport.copy.pinned.success":"已复制固定关系链接","viewer.passport.copy.focused.failed":"无法复制聚焦节点链接","viewer.passport.copy.pinned.failed":"无法复制固定关系链接","viewer.passport.relationship.none":"没有关联关系","viewer.passport.relationship.count.one":"{count} 条关系","viewer.passport.relationship.count.other":"{count} 条关系","viewer.passport.relationship.show.one":"显示 {count} 条关联关系","viewer.passport.relationship.show.other":"显示 {count} 条关联关系","viewer.passport.relationship.summary":"{out} 条出向 · {in} 条入向{loops}","viewer.passport.relationship.loops":" · {count} 条自环","viewer.passport.relationship.explorer":"直接关系浏览器","viewer.passport.relationship.help":"使用方向键浏览关系。按 Enter 或空格键固定详情；按 Escape 清除。","viewer.passport.relationship.loopsBack":"回环","viewer.passport.relationship.connectsTo":"连接到","viewer.passport.relationship.connectsFrom":"连接自","viewer.passport.relationship.pinned":"已固定关系 · {from} → {to} · {label}","viewer.passport.relationship.inspect":"检查第 {index}/{total} 条关系：{from} 到 {to}，{label}。按 Enter 查看详情。","viewer.passport.relationship.group.out":"出向","viewer.passport.relationship.group.in":"入向","viewer.passport.relationship.group.loop":"自环","viewer.passport.relationship.row":"{group}：{relationship}，{neighbor}","viewer.passport.relationship.direction.out":"出 →","viewer.passport.relationship.direction.in":"← 入","viewer.passport.relationship.direction.loop":"自环","viewer.passport.sourceCount.one":"{count} 个已验证来源引用","viewer.passport.sourceCount.other":"{count} 个已验证来源引用","viewer.passport.repository.open":"打开已验证的仓库修订版本 {revision}","viewer.passport.source.open":"打开修订版本 {revision} 中已验证的来源 {path}","viewer.passport.source.openLink":"打开 ↗","viewer.passport.reach.upstream.one":"追踪 {count} 个上游编写节点","viewer.passport.reach.upstream.other":"追踪 {count} 个上游编写节点","viewer.passport.reach.downstream.one":"追踪 {count} 个下游编写节点","viewer.passport.reach.downstream.other":"追踪 {count} 个下游编写节点","viewer.passport.reach.noUpstream":"没有上游编写节点","viewer.passport.reach.noDownstream":"没有下游编写节点","viewer.passport.reach.status":"{direction} · {nodes} 个节点 · {links} 条连接 · 最深 {hops} 跳","viewer.route.eyebrow":"路径","viewer.route.start":"点击路径的起点","viewer.route.start.find":"查找起点","viewer.route.start.find.aria":"查找路径起点","viewer.route.copy":"复制链接","viewer.route.copy.aria":"复制已追踪路径的链接","viewer.route.clear":"清除","viewer.route.clear.aria":"清除路径探测","viewer.route.traced":"路径","viewer.route.pickTwo":"在图上点两个节点","viewer.route.pickOne":"在图上点一个节点","viewer.route.controls":"路径旅程控制","viewer.route.previous":"上一个路径位置","viewer.route.play":"播放路径旅程","viewer.route.pause":"暂停路径旅程","viewer.route.replay":"重播路径旅程","viewer.route.next":"下一个路径位置","viewer.route.journey":"旅程","viewer.route.pause.label":"暂停","viewer.route.replay.label":"重播","viewer.route.overview":"总览","viewer.route.overview.aria":"显示完整路径总览","viewer.route.instructions":"先点起点，再点终点，沿箭头方向找路。","viewer.route.destination":"从{label}出发，走到哪里？","viewer.route.destination.find":"查找目标","viewer.route.destination.find.aria":"查找可达的路径目标","viewer.route.differentDestination":"选择其他目标","viewer.route.distinct":"请选两个不同的节点。","viewer.route.unreachable":"走不到{label}","viewer.route.unreachable.detail":"沿箭头方向，从{source}走不到{target}。请选一个高亮节点。","viewer.route.start.instructions":"接着选终点，能走到的节点会亮起。","viewer.route.copy.success":"已复制路径链接","viewer.route.copy.failed":"无法复制路径链接","viewer.route.position":"路径位置 {index}/{total}：{label}","viewer.route.step":"第 {index}/{total} 步 · {phase} · {label}","viewer.route.motionRequired":"自动旅程需要动态模式","viewer.route.trigger.clear":"清除已追踪路径","viewer.route.overview.status":"{nodes} · {hops} · 最短路径","viewer.route.overview.node.one":"{count} 个节点","viewer.route.overview.node.other":"{count} 个节点","viewer.route.overview.hop.one":"{count} 步","viewer.route.overview.hop.other":"{count} 步","viewer.route.phase.playing":"播放中","viewer.route.phase.complete":"已完成","viewer.route.phase.inspecting":"检查中","viewer.route.destination.count.one":"有 {count} 个能走到的节点已高亮，点一下。","viewer.route.destination.count.other":"有 {count} 个能走到的节点已高亮，点一个。","viewer.route.noOutgoing":"这个节点没有向外的箭头。清除后换一个起点。","viewer.route.result.title":"{source} 到 {target}","viewer.route.finder.source.title":"选择路径起点","viewer.route.finder.source.placeholder":"搜索路径来源","viewer.route.finder.source.empty":"没有匹配的路径来源","viewer.route.finder.source.results":"可作为路径起点的节点","viewer.route.finder.source.noun":"个路径来源","viewer.route.finder.source.badge":"起点","viewer.route.finder.target.title":"从{label}出发的目标","viewer.route.finder.target.placeholder":"搜索可达目标","viewer.route.finder.target.empty":"没有匹配的可达目标","viewer.route.finder.target.results":"可达路径目标","viewer.route.finder.target.noun":"个可达目标","viewer.route.hop.one":"{count} 跳","viewer.route.hop.other":"{count} 跳","viewer.lens.eyebrow":"语义透镜","viewer.lens.title":"比较系统角色","viewer.lens.close":"关闭语义透镜","viewer.lens.instruction":"最多选择两种语义类型。选择一种可显示其真实流量；选择两种只比较直接编写的关系。","viewer.lens.kinds":"语义类型","viewer.lens.choose":"选择一种类型以检查其节点和相连关系。","viewer.lens.copy":"复制语义透镜链接","viewer.lens.clear":"清除语义透镜","viewer.lens.open":"打开语义透镜","viewer.lens.openActive":"打开当前语义透镜","viewer.lens.legend":"语义图例","viewer.lens.legend.inspect.one":"检查{label}，{count} 个节点","viewer.lens.legend.inspect.other":"检查{label}，{count} 个节点","viewer.lens.kind.count.one":"{label}，{count} 个节点","viewer.lens.kind.count.other":"{label}，{count} 个节点","viewer.lens.compare.one":"{first} → {second}：{forward} · {second} → {first}：{reverse} · 共 {count} 条直接关系","viewer.lens.compare.other":"{first} → {second}：{forward} · {second} → {first}：{reverse} · 共 {count} 条直接关系","viewer.lens.single":"{nodes} · {relationships} · 已连接节点保持可见","viewer.lens.node.one":"{count} 个{label}节点","viewer.lens.node.other":"{count} 个{label}节点","viewer.lens.relationship.one":"{count} 条相连关系","viewer.lens.relationship.other":"{count} 条相连关系","viewer.radar.title":"语义雷达","viewer.radar.building":"正在构建总览","viewer.radar.openFull":"打开完整语义雷达","viewer.radar.open":"打开雷达","viewer.radar.close":"关闭语义雷达","viewer.radar.surface":"图表总览。点击节点进行聚焦，或使用方向键平移。","viewer.radar.click":"点击节点","viewer.radar.drag":"拖动平移","viewer.radar.space":"语义雷达需要更多地图可见空间。","viewer.radar.nodes":"语义图表雷达节点","viewer.radar.focus":"从语义雷达聚焦{label}","viewer.radar.status":"{count} 个节点 · {viewport}","viewer.radar.fullMap":"{count} 个节点 · 完整地图","viewer.radar.compacted":"已收紧雷达，避免遮挡语义护照或地图控件。","viewer.radar.cancelWaiting":"取消等待更多地图空间的语义雷达","viewer.radar.needsSpace":"语义雷达需要更多可见地图空间","viewer.radar.viewport.full":"完整地图","viewer.radar.viewport.width":"宽度 {percent}%","viewer.radar.viewport.scale":"视口 {percent}%","viewer.nav.controls":"图表视图控制","viewer.nav.route":"追踪有向路径","viewer.nav.route.title":"追踪路径（R）","viewer.nav.route.short":"路径","viewer.nav.radar":"打开语义雷达","viewer.nav.radar.title":"语义雷达（M）","viewer.nav.radar.short":"地图","viewer.nav.lens":"打开语义透镜","viewer.nav.lens.title":"语义透镜（L）","viewer.nav.lens.short":"透镜","viewer.nav.find":"查找节点","viewer.nav.find.title":"查找节点（/）","viewer.outline.title":"节点索引","viewer.rail.show":"要点与索引","viewer.rail.controls":"侧栏","viewer.rail.collapse":"收起侧栏","viewer.rail.bottom":"移到图下方","viewer.rail.right":"移到图右侧","viewer.nav.guide":"打开图表指南","viewer.nav.guide.title":"图表指南（?）","viewer.nav.zoomOut":"缩小","viewer.nav.zoomOut.title":"缩小（-）","viewer.nav.reset":"重置图表视图","viewer.nav.reset.title":"重置视图（0）","viewer.nav.read":"阅读","viewer.nav.zoomIn":"放大","viewer.nav.zoomIn.title":"放大（+）","viewer.nav.camera":"{hint}。重置图表视图","viewer.nav.camera.title":"{semantic}{hint} · 重置视图（0）","viewer.nav.camera.semantic":"语义相机已启用 · ","viewer.nav.level.map":"概览","viewer.nav.level.read":"阅读","viewer.nav.level.full":"完整","viewer.nav.level.auto":"自动","viewer.nav.detail.map":"放大以显示关系标签和节点上下文","viewer.nav.detail.read":"再次放大以显示标签和注释","viewer.nav.detail.full":"完整图表详情","viewer.intent.summary":"{label}。{out} 条出向，{in} 条入向{loops}。共 {total} 条连接。按 Enter 查看详情。","viewer.intent.loops":"，{count} 条自环","viewer.common.copied":"已复制","viewer.common.copyFailed":"复制失败","viewer.common.copyLink":"复制链接","viewer.common.clear":"清除","viewer.common.close":"关闭","viewer.passport.explain":"解释","viewer.passport.explain.show":"显示此节点的解释","viewer.passport.explanation":"解释","viewer.passport.explanation.back":"{label} 的解释。激活以返回语义护照","viewer.passport.explanation.backLink":"返回语义护照","viewer.passport.drilldowns":"子图","viewer.passport.drilldowns.list":"打开子图","viewer.passport.drilldowns.hint":"Ctrl+单击或双击打开列表第一项","viewer.passport.drilldowns.open":"打开{label}","viewer.passport.back":"返回上一级","viewer.passport.back.aria":"返回父级图","viewer.nav.back":"返回","viewer.nav.back.title":"返回父级图"}}</script>
@@ -6271,7 +6271,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
         <rect data-graph-role="structural-frame" data-composition-frame-kind="security-group" data-composition-frame-id="1" data-composition-frame-label="Preload 与共享契约边界" x="416" y="206" width="732" height="122" rx="8" class="c-security-group" stroke-width="1"/>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="2" data-composition-frame-label="Electron 主进程 (src/main)" x="416" y="390" width="732" height="286" rx="12" class="c-region" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="2" data-composition-frame-label="Electron 主进程 (src/main)" x="20" y="390" width="1128" height="286" rx="12" class="c-region" stroke-width="1"/>
 
         <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="3" data-composition-frame-label="Mico 分层 AI 包 (packages/)" x="20" y="738" width="1128" height="122" rx="12" class="c-region" stroke-width="1"/>
 
@@ -6293,52 +6293,64 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <path data-edge-from="preload_bridge" data-edge-to="shared_contracts" data-edge-label="ipcManifest" data-edge-key="3" data-edge-id="preload-reads-manifest" data-composition-points="842,272;722,272" data-composition-crossover="halo" data-composition-independent="true" d="M 842 272 L 722 272" class="a-dashed" data-animate="edge" style="--step:3" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:4">
-          <path data-graph-role="automatic-crossover-underlay" d="M 987 308 L 987 420" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="preload_bridge" data-edge-to="ipc_gate" data-edge-label="IPC Invoke / Event" data-edge-key="4" data-edge-id="preload-to-ipc-gate" data-composition-points="987,308;987,420" data-composition-crossover="halo" data-composition-independent="true" d="M 987 308 L 987 420" class="a-security" data-animate="edge" style="--step:4" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 994 308 L 994 420" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="preload_bridge" data-edge-to="ipc_gate" data-edge-label="IPC Invoke / Event" data-edge-key="4" data-edge-id="preload-to-ipc-gate" data-composition-points="994,308;994,420" data-composition-crossover="halo" data-composition-independent="true" d="M 994 308 L 994 420" class="a-security" data-animate="edge" style="--step:4" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:5">
-          <path data-graph-role="automatic-crossover-underlay" d="M 973 420 L 973 404 Q 973 396 965 396 L 592 396 Q 584 396 584 388 L 584 308" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="ipc_gate" data-edge-to="shared_contracts" data-edge-label="Zod 边界校验" data-edge-key="5" data-edge-id="ipc-validates-contracts" data-composition-points="973,420;973,396;584,396;584,308" data-composition-crossover="halo" data-composition-independent="true" d="M 973 420 L 973 404 Q 973 396 965 396 L 592 396 Q 584 396 584 388 L 584 308" class="a-dashed" data-animate="edge" style="--step:5" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 980 420 L 980 388 Q 980 380 972 380 L 592 380 Q 584 380 584 372 L 584 308" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="ipc_gate" data-edge-to="shared_contracts" data-edge-label="Zod 边界校验" data-edge-key="5" data-edge-id="ipc-validates-contracts" data-composition-points="980,420;980,380;584,380;584,308" data-composition-crossover="halo" data-composition-independent="true" d="M 980 420 L 980 388 Q 980 380 972 380 L 592 380 Q 584 380 584 372 L 584 308" class="a-dashed" data-animate="edge" style="--step:5" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:6">
           <path data-graph-role="automatic-crossover-underlay" d="M 842 456 L 722 456" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
           <path data-edge-from="ipc_gate" data-edge-to="desktop_host" data-edge-label="校验后分发" data-edge-key="6" data-edge-id="ipc-to-desktop-host" data-composition-points="842,456;722,456" data-composition-crossover="halo" data-composition-independent="true" d="M 842 456 L 722 456" class="a-emphasis" data-animate="edge" style="--step:6" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:7">
-          <path data-graph-role="automatic-crossover-underlay" d="M 591 492 L 591 530 Q 591 538 599 538 L 972 538 Q 980 538 980 546 L 980 584" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="desktop_host" data-edge-to="host_services" data-edge-label="宿主能力组合" data-edge-key="7" data-edge-id="host-composes-services" data-composition-points="591,492;591,538;980,538;980,584" data-composition-crossover="halo" data-composition-independent="true" d="M 591 492 L 591 530 Q 591 538 599 538 L 972 538 Q 980 538 980 546 L 980 584" class="a-default" data-animate="edge" style="--step:7" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 584 492 L 584 552 Q 584 560 592 560 L 965 560 Q 973 560 973 568 L 973 584" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="desktop_host" data-edge-to="host_services" data-edge-label="模型、记忆与 MCP" data-edge-key="7" data-edge-id="host-composes-services" data-composition-points="584,492;584,560;973,560;973,584" data-composition-crossover="halo" data-composition-independent="true" d="M 584 492 L 584 552 Q 584 560 592 560 L 965 560 Q 973 560 973 568 L 973 584" class="a-default" data-animate="edge" style="--step:7" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:8">
-          <path data-graph-role="automatic-crossover-underlay" d="M 577 492 L 577 584" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="desktop_host" data-edge-to="sqlite_store" data-edge-label="事件日志 / 账本" data-edge-key="8" data-edge-id="host-persists-sessions" data-composition-points="577,492;577,584" data-composition-crossover="halo" data-composition-independent="true" d="M 577 492 L 577 584" class="a-default" data-animate="edge" style="--step:8" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 966 420 L 966 390 Q 966 382 958 382 L 196 382 Q 188 382 188 390 L 188 420" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="ipc_gate" data-edge-to="desktop_shell" data-edge-label="窗口与外观" data-edge-key="8" data-edge-id="ipc-desktop-controls" data-composition-points="966,420;966,382;188,382;188,420" data-composition-crossover="halo" data-composition-independent="true" d="M 966 420 L 966 390 Q 966 382 958 382 L 196 382 Q 188 382 188 390 L 188 420" class="a-default" data-animate="edge" style="--step:8" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:9">
-          <path data-graph-role="automatic-crossover-underlay" d="M 842 620 L 722 620" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="host_services" data-edge-to="sqlite_store" data-edge-label="ProviderDatabase" data-edge-key="9" data-edge-id="services-persists-providers" data-composition-points="842,620;722,620" data-composition-crossover="halo" data-composition-independent="true" d="M 842 620 L 722 620" class="a-default" data-animate="edge" style="--step:9" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 987 492 L 987 584" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="ipc_gate" data-edge-to="host_services" data-edge-label="工作区与设置" data-edge-key="9" data-edge-id="ipc-workspace" data-composition-points="987,492;987,584" data-composition-crossover="halo" data-composition-independent="true" d="M 987 492 L 987 584" class="a-default" data-animate="edge" style="--step:9" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:10">
-          <path data-graph-role="automatic-crossover-underlay" d="M 446 456 L 203 456 Q 195 456 195 464 L 195 768" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="desktop_host" data-edge-to="coding_agent" data-edge-label="CodingAgent 编排" data-edge-key="10" data-edge-id="host-drives-coding-agent" data-composition-points="446,456;195,456;195,768" data-composition-crossover="halo" data-composition-independent="true" d="M 446 456 L 203 456 Q 195 456 195 464 L 195 768" class="a-emphasis" data-animate="edge" style="--step:10" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 446 447.95 L 358 447.95 Q 350 447.95 350 455.95 L 350 605 Q 350 613 342 613 L 326 613" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="desktop_host" data-edge-to="session_store" data-edge-label="注入 SessionStore" data-edge-key="10" data-edge-id="host-persists-sessions" data-composition-points="446,447.95;350,447.95;350,613;326,613" data-composition-crossover="halo" data-composition-independent="true" d="M 446 447.95 L 358 447.95 Q 350 447.95 350 455.95 L 350 605 Q 350 613 342 613 L 326 613" class="a-default" data-animate="edge" style="--step:10" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:11">
-          <path data-graph-role="automatic-crossover-underlay" d="M 326 804 L 446 804" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="coding_agent" data-edge-to="agent_core" data-edge-label="runModelLoop" data-edge-key="11" data-edge-id="coding-agent-to-core" data-composition-points="326,804;446,804" data-composition-crossover="halo" data-composition-independent="true" d="M 326 804 L 446 804" class="a-emphasis" data-animate="edge" style="--step:11" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 326 627 L 446 627" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="session_store" data-edge-to="sqlite_store" data-edge-label="会话事务" data-edge-key="11" data-edge-id="session-database" data-composition-points="326,627;446,627" data-composition-crossover="halo" data-composition-independent="true" d="M 326 627 L 446 627" class="a-default" data-animate="edge" style="--step:11" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:12">
-          <path data-graph-role="automatic-crossover-underlay" d="M 722 804 L 842 804" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="agent_core" data-edge-to="ai_providers" data-edge-label="ChatProvider" data-edge-key="12" data-edge-id="core-to-providers" data-composition-points="722,804;842,804" data-composition-crossover="halo" data-composition-independent="true" d="M 722 804 L 842 804" class="a-emphasis" data-animate="edge" style="--step:12" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 842 620 L 722 620" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="host_services" data-edge-to="sqlite_store" data-edge-label="ProviderDatabase" data-edge-key="12" data-edge-id="services-persists-providers" data-composition-points="842,620;722,620" data-composition-crossover="halo" data-composition-independent="true" d="M 842 620 L 722 620" class="a-default" data-animate="edge" style="--step:12" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:13">
-          <path data-graph-role="automatic-crossover-underlay" d="M 980 656 L 980 768" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="host_services" data-edge-to="ai_providers" data-edge-label="LRU 缓存 / 发现" data-edge-key="13" data-edge-id="services-caches-providers" data-composition-points="980,656;980,768" data-composition-crossover="halo" data-composition-independent="true" d="M 980 656 L 980 768" class="a-dashed" data-animate="edge" style="--step:12" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 446 463 L 416 463 Q 408 463 408 471 L 408 789 Q 408 797 400 797 L 326 797" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="desktop_host" data-edge-to="coding_agent" data-edge-label="CodingAgent 编排" data-edge-key="13" data-edge-id="host-drives-coding-agent" data-composition-points="446,463;408,463;408,797;326,797" data-composition-crossover="halo" data-composition-independent="true" d="M 446 463 L 416 463 Q 408 463 408 471 L 408 789 Q 408 797 400 797 L 326 797" class="a-emphasis" data-animate="edge" style="--step:12" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:14">
-          <path data-graph-role="automatic-crossover-underlay" d="M 326 272 L 446 272" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="arch_lint" data-edge-to="shared_contracts" data-edge-label="进程隔离校验" data-edge-key="14" data-edge-id="lint-guards-processes" data-composition-points="326,272;446,272" data-composition-crossover="halo" data-composition-independent="true" d="M 326 272 L 446 272" class="a-security" data-animate="edge" style="--step:12" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 326 813.1 L 446 813.1" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="coding_agent" data-edge-to="agent_core" data-edge-label="runModelLoop" data-edge-key="14" data-edge-id="coding-agent-to-core" data-composition-points="326,813.1;446,813.1" data-composition-crossover="halo" data-composition-independent="true" d="M 326 813.1 L 446 813.1" class="a-emphasis" data-animate="edge" style="--step:12" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:15">
-          <path data-graph-role="automatic-crossover-underlay" d="M 179.95 308 L 179.95 768" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="arch_lint" data-edge-to="coding_agent" data-edge-label="模块导入检查" data-edge-key="15" data-edge-id="lint-guards-dag" data-composition-points="179.95,308;179.95,768" data-composition-crossover="halo" data-composition-independent="true" d="M 179.95 308 L 179.95 768" class="a-security" data-animate="edge" style="--step:12" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 722 804 L 842 804" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="agent_core" data-edge-to="ai_providers" data-edge-label="ChatProvider" data-edge-key="15" data-edge-id="core-to-providers" data-composition-points="722,804;842,804" data-composition-crossover="halo" data-composition-independent="true" d="M 722 804 L 842 804" class="a-emphasis" data-animate="edge" style="--step:12" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:16">
+          <path data-graph-role="automatic-crossover-underlay" d="M 980 656 L 980 768" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="host_services" data-edge-to="ai_providers" data-edge-label="LRU 缓存 / 发现" data-edge-key="16" data-edge-id="services-caches-providers" data-composition-points="980,656;980,768" data-composition-crossover="halo" data-composition-independent="true" d="M 980 656 L 980 768" class="a-dashed" data-animate="edge" style="--step:12" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:17">
+          <path data-graph-role="automatic-crossover-underlay" d="M 326 272 L 446 272" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="arch_lint" data-edge-to="shared_contracts" data-edge-label="进程隔离校验" data-edge-key="17" data-edge-id="lint-guards-processes" data-composition-points="326,272;446,272" data-composition-crossover="halo" data-composition-independent="true" d="M 326 272 L 446 272" class="a-security" data-animate="edge" style="--step:12" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:18">
+          <path data-graph-role="automatic-crossover-underlay" d="M 50 272 L 34 272 Q 26 272 26 280 L 26 796 Q 26 804 34 804 L 50 804" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="arch_lint" data-edge-to="coding_agent" data-edge-label="模块导入检查" data-edge-key="18" data-edge-id="lint-guards-dag" data-composition-points="50,272;26,272;26,804;50,804" data-composition-crossover="halo" data-composition-independent="true" d="M 50 272 L 34 272 Q 26 272 26 280 L 26 796 Q 26 804 34 804 L 50 804" class="a-security" data-animate="edge" style="--step:12" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
         </g>
 
         <!-- Components -->
@@ -6357,8 +6369,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="fine" x="188" y="130" class="t-frontend" font-size="7" text-anchor="middle">packages/ui</text>
         </g>
 
-        <g id="node-renderer_ui" data-node-id="renderer_ui" data-node-label="React 聊天与设置 UI" tabindex="0" role="button" aria-label="聚焦React 聊天与设置 UI，App.tsx · ChatMain · ChatApproval, 渲染进程 (src/renderer + @mico/ui)" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="App.tsx · ChatMain · ChatApproval" data-node-tag="src/renderer/src" data-node-context="渲染进程 (src/renderer + @mico/ui)">
-          <title>React 聊天与设置 UI · App.tsx · ChatMain · ChatApproval · 渲染进程 (src/renderer + @mico/ui) · src/renderer/src</title>
+        <g id="node-renderer_ui" data-node-id="renderer_ui" data-node-label="React 聊天与设置 UI" tabindex="0" role="button" aria-label="聚焦React 聊天与设置 UI，main.tsx · App.tsx · ChatMain, 渲染进程 (src/renderer + @mico/ui)" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="main.tsx · App.tsx · ChatMain" data-node-tag="src/renderer" data-node-context="渲染进程 (src/renderer + @mico/ui)">
+          <title>React 聊天与设置 UI · main.tsx · App.tsx · ChatMain · 渲染进程 (src/renderer + @mico/ui) · src/renderer</title>
           <rect x="446" y="66" width="276" height="72" rx="8" class="c-mask"/>
           <rect x="446" y="66" width="276" height="72" rx="8" class="c-frontend" data-animate="node" style="--step:0" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(452 72) scale(0.6875)">
@@ -6368,12 +6380,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
             <circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="584" y="100" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">React 聊天与设置 UI</text>
-        <text data-detail="context" x="584" y="116" class="t-muted" font-size="10.5" text-anchor="middle">App.tsx · ChatMain · ChatApproval</text>
-        <text data-detail="fine" x="584" y="130" class="t-frontend" font-size="7" text-anchor="middle">src/renderer/src</text>
+        <text data-detail="context" x="584" y="116" class="t-muted" font-size="10.5" text-anchor="middle">main.tsx · App.tsx · ChatMain</text>
+        <text data-detail="fine" x="584" y="130" class="t-frontend" font-size="7" text-anchor="middle">src/renderer</text>
         </g>
 
-        <g id="node-chat_runtime" data-node-id="chat_runtime" data-node-label="渲染进程 Chat 运行时" tabindex="0" role="button" aria-label="聚焦渲染进程 Chat 运行时，PendingApprovalStore · TurnSteering, 渲染进程 (src/renderer + @mico/ui)" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="PendingApprovalStore · TurnSteering" data-node-tag="hooks/chat" data-node-context="渲染进程 (src/renderer + @mico/ui)">
-          <title>渲染进程 Chat 运行时 · PendingApprovalStore · TurnSteering · 渲染进程 (src/renderer + @mico/ui) · hooks/chat</title>
+        <g id="node-chat_runtime" data-node-id="chat_runtime" data-node-label="会话状态与消息订阅" tabindex="0" role="button" aria-label="聚焦会话状态与消息订阅，useChatSessions · ElectronChatTransport, 渲染进程 (src/renderer + @mico/ui)" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="useChatSessions · ElectronChatTransport" data-node-tag="hooks/chat" data-node-context="渲染进程 (src/renderer + @mico/ui)">
+          <title>会话状态与消息订阅 · useChatSessions · ElectronChatTransport · 渲染进程 (src/renderer + @mico/ui) · hooks/chat</title>
           <rect x="842" y="66" width="276" height="72" rx="8" class="c-mask"/>
           <rect x="842" y="66" width="276" height="72" rx="8" class="c-frontend" data-animate="node" style="--step:2" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(848 72) scale(0.6875)">
@@ -6382,20 +6394,20 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
             <circle cx="4.1" cy="4.8" r=".7" class="sigil-fill"/>
             <circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="980" y="100" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">渲染进程 Chat 运行时</text>
-        <text data-detail="context" x="980" y="116" class="t-muted" font-size="10.5" text-anchor="middle">PendingApprovalStore · TurnSteering</text>
+          <text data-node-label="" data-detail-anchor="" x="980" y="100" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">会话状态与消息订阅</text>
+        <text data-detail="context" x="980" y="116" class="t-muted" font-size="10.5" text-anchor="middle">useChatSessions · ElectronChatTransport</text>
         <text data-detail="fine" x="980" y="130" class="t-frontend" font-size="7" text-anchor="middle">hooks/chat</text>
         </g>
 
-        <g id="node-arch_lint" data-node-id="arch_lint" data-node-label="机械化边界护栏" tabindex="0" role="button" aria-label="聚焦机械化边界护栏，architecture/process-imports, 架构组件" aria-pressed="false" data-node-kind="security" data-node-sublabel="architecture/process-imports" data-node-tag="scripts/lint" data-node-context="架构组件">
-          <title>机械化边界护栏 · architecture/process-imports · 架构组件 · scripts/lint</title>
+        <g id="node-arch_lint" data-node-id="arch_lint" data-node-label="进程与模块导入检查" tabindex="0" role="button" aria-label="聚焦进程与模块导入检查，architecture/process-imports, 架构组件" aria-pressed="false" data-node-kind="security" data-node-sublabel="architecture/process-imports" data-node-tag="scripts/lint" data-node-context="架构组件">
+          <title>进程与模块导入检查 · architecture/process-imports · 架构组件 · scripts/lint</title>
           <rect x="50" y="236" width="276" height="72" rx="8" class="c-mask"/>
           <rect x="50" y="236" width="276" height="72" rx="8" class="c-security" data-animate="node" style="--step:12" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(56 242) scale(0.6875)">
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="188" y="270" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">机械化边界护栏</text>
+          <text data-node-label="" data-detail-anchor="" x="188" y="270" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">进程与模块导入检查</text>
         <text data-detail="context" x="188" y="286" class="t-muted" font-size="10.5" text-anchor="middle">architecture/process-imports</text>
         <text data-detail="fine" x="188" y="300" class="t-security" font-size="7" text-anchor="middle">scripts/lint</text>
         </g>
@@ -6415,73 +6427,97 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="fine" x="584" y="300" class="t-messagebus" font-size="7" text-anchor="middle">src/shared</text>
         </g>
 
-        <g id="node-preload_bridge" data-node-id="preload_bridge" data-node-label="零 Zod Preload 桥接" tabindex="0" role="button" aria-label="聚焦零 Zod Preload 桥接，createPreloadApi · contextBridge, Preload 与共享契约边界" aria-pressed="false" data-node-kind="security" data-node-sublabel="createPreloadApi · contextBridge" data-node-tag="5.8 KB" data-node-context="Preload 与共享契约边界">
-          <title>零 Zod Preload 桥接 · createPreloadApi · contextBridge · Preload 与共享契约边界 · 5.8 KB</title>
+        <g id="node-preload_bridge" data-node-id="preload_bridge" data-node-label="预加载脚本与桌面接口" tabindex="0" role="button" aria-label="聚焦预加载脚本与桌面接口，createDesktopApi · contextBridge, Preload 与共享契约边界" aria-pressed="false" data-node-kind="security" data-node-sublabel="createDesktopApi · contextBridge" data-node-tag="src/preload" data-node-context="Preload 与共享契约边界">
+          <title>预加载脚本与桌面接口 · createDesktopApi · contextBridge · Preload 与共享契约边界 · src/preload</title>
           <rect x="842" y="236" width="276" height="72" rx="8" class="c-mask"/>
           <rect x="842" y="236" width="276" height="72" rx="8" class="c-security" data-animate="node" style="--step:3" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(848 242) scale(0.6875)">
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="980" y="270" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">零 Zod Preload 桥接</text>
-        <text data-detail="context" x="980" y="286" class="t-muted" font-size="10.5" text-anchor="middle">createPreloadApi · contextBridge</text>
-        <text data-detail="fine" x="980" y="300" class="t-security" font-size="7" text-anchor="middle">5.8 KB</text>
+          <text data-node-label="" data-detail-anchor="" x="980" y="270" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">预加载脚本与桌面接口</text>
+        <text data-detail="context" x="980" y="286" class="t-muted" font-size="10.5" text-anchor="middle">createDesktopApi · contextBridge</text>
+        <text data-detail="fine" x="980" y="300" class="t-security" font-size="7" text-anchor="middle">src/preload</text>
         </g>
 
-        <g id="node-desktop_host" data-node-id="desktop_host" data-node-label="桌面宿主组合层" tabindex="0" role="button" aria-label="聚焦桌面宿主组合层，Conversations · PreferenceService, Electron 主进程 (src/main)" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Conversations · PreferenceService" data-node-tag="src/main" data-node-context="Electron 主进程 (src/main)">
-          <title>桌面宿主组合层 · Conversations · PreferenceService · Electron 主进程 (src/main) · src/main</title>
+        <g id="node-desktop_shell" data-node-id="desktop_shell" data-node-label="窗口与应用生命周期" tabindex="0" role="button" aria-label="聚焦窗口与应用生命周期，MainWindow · SystemTray · lifecycle, Electron 主进程 (src/main)" aria-pressed="false" data-node-kind="backend" data-node-sublabel="MainWindow · SystemTray · lifecycle" data-node-tag="src/main/desktop" data-node-context="Electron 主进程 (src/main)">
+          <title>窗口与应用生命周期 · MainWindow · SystemTray · lifecycle · Electron 主进程 (src/main) · src/main/desktop</title>
+          <rect x="50" y="420" width="276" height="72" rx="8" class="c-mask"/>
+          <rect x="50" y="420" width="276" height="72" rx="8" class="c-backend" data-animate="node" style="--step:9" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(56 426) scale(0.6875)">
+            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+          </g>
+          <text data-node-label="" data-detail-anchor="" x="188" y="454" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">窗口与应用生命周期</text>
+        <text data-detail="context" x="188" y="470" class="t-muted" font-size="10.5" text-anchor="middle">MainWindow · SystemTray · lifecycle</text>
+        <text data-detail="fine" x="188" y="484" class="t-backend" font-size="7" text-anchor="middle">src/main/desktop</text>
+        </g>
+
+        <g id="node-desktop_host" data-node-id="desktop_host" data-node-label="桌面会话宿主" tabindex="0" role="button" aria-label="聚焦桌面会话宿主，SessionHost · ToolApprovals, Electron 主进程 (src/main)" aria-pressed="false" data-node-kind="backend" data-node-sublabel="SessionHost · ToolApprovals" data-node-tag="src/main/ai/session" data-node-context="Electron 主进程 (src/main)">
+          <title>桌面会话宿主 · SessionHost · ToolApprovals · Electron 主进程 (src/main) · src/main/ai/session</title>
           <rect x="446" y="420" width="276" height="72" rx="8" class="c-mask"/>
           <rect x="446" y="420" width="276" height="72" rx="8" class="c-backend" data-animate="node" style="--step:7" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(452 426) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="584" y="454" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">桌面宿主组合层</text>
-        <text data-detail="context" x="584" y="470" class="t-muted" font-size="10.5" text-anchor="middle">Conversations · PreferenceService</text>
-        <text data-detail="fine" x="584" y="484" class="t-backend" font-size="7" text-anchor="middle">src/main</text>
+          <text data-node-label="" data-detail-anchor="" x="584" y="454" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">桌面会话宿主</text>
+        <text data-detail="context" x="584" y="470" class="t-muted" font-size="10.5" text-anchor="middle">SessionHost · ToolApprovals</text>
+        <text data-detail="fine" x="584" y="484" class="t-backend" font-size="7" text-anchor="middle">src/main/ai/session</text>
         </g>
 
-        <g id="node-ipc_gate" data-node-id="ipc_gate" data-node-label="IPC 与生命周期闸门" tabindex="0" role="button" aria-label="聚焦IPC 与生命周期闸门，registerInvokeChannels · RendererSenderGate, Electron 主进程 (src/main)" aria-pressed="false" data-node-kind="security" data-node-sublabel="registerInvokeChannels · RendererSenderGate" data-node-tag="src/main/ipc" data-node-context="Electron 主进程 (src/main)" data-emphasis="">
-          <title>IPC 与生命周期闸门 · registerInvokeChannels · RendererSenderGate · Electron 主进程 (src/main) · src/main/ipc</title>
+        <g id="node-ipc_gate" data-node-id="ipc_gate" data-node-label="IPC 注册与窗口校验" tabindex="0" role="button" aria-label="聚焦IPC 注册与窗口校验，registerIpc · RendererSenderGate, Electron 主进程 (src/main)" aria-pressed="false" data-node-kind="security" data-node-sublabel="registerIpc · RendererSenderGate" data-node-tag="src/main/ipc" data-node-context="Electron 主进程 (src/main)" data-emphasis="">
+          <title>IPC 注册与窗口校验 · registerIpc · RendererSenderGate · Electron 主进程 (src/main) · src/main/ipc</title>
           <rect x="842" y="420" width="276" height="72" rx="8" class="c-mask"/>
           <rect x="842" y="420" width="276" height="72" rx="8" class="c-security" data-animate="node" style="--step:5" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(848 426) scale(0.6875)">
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="980" y="454" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">IPC 与生命周期闸门</text>
-        <text data-detail="context" x="980" y="470" class="t-muted" font-size="10.3" text-anchor="middle">registerInvokeChannels · RendererSenderGate</text>
+          <text data-node-label="" data-detail-anchor="" x="980" y="454" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">IPC 注册与窗口校验</text>
+        <text data-detail="context" x="980" y="470" class="t-muted" font-size="10.5" text-anchor="middle">registerIpc · RendererSenderGate</text>
         <text data-detail="fine" x="980" y="484" class="t-security" font-size="7" text-anchor="middle">src/main/ipc</text>
         </g>
 
-        <g id="node-sqlite_store" data-node-id="sqlite_store" data-node-label="SQLite 持久化存储" tabindex="0" role="button" aria-label="聚焦SQLite 持久化存储，SessionEventLog · SessionToolJournal, Electron 主进程 (src/main)" aria-pressed="false" data-node-kind="database" data-node-sublabel="SessionEventLog · SessionToolJournal" data-node-tag="runtime_events" data-node-context="Electron 主进程 (src/main)">
-          <title>SQLite 持久化存储 · SessionEventLog · SessionToolJournal · Electron 主进程 (src/main) · runtime_events</title>
+        <g id="node-session_store" data-node-id="session_store" data-node-label="回合与会话日志" tabindex="0" role="button" aria-label="聚焦回合与会话日志，SqliteSessionStore · SessionRuns, Electron 主进程 (src/main)" aria-pressed="false" data-node-kind="backend" data-node-sublabel="SqliteSessionStore · SessionRuns" data-node-tag="ai/session" data-node-context="Electron 主进程 (src/main)">
+          <title>回合与会话日志 · SqliteSessionStore · SessionRuns · Electron 主进程 (src/main) · ai/session</title>
+          <rect x="50" y="584" width="276" height="72" rx="8" class="c-mask"/>
+          <rect x="50" y="584" width="276" height="72" rx="8" class="c-backend" data-animate="node" style="--step:11" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(56 590) scale(0.6875)">
+            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+          </g>
+          <text data-node-label="" data-detail-anchor="" x="188" y="618" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">回合与会话日志</text>
+        <text data-detail="context" x="188" y="634" class="t-muted" font-size="10.5" text-anchor="middle">SqliteSessionStore · SessionRuns</text>
+        <text data-detail="fine" x="188" y="648" class="t-backend" font-size="7" text-anchor="middle">ai/session</text>
+        </g>
+
+        <g id="node-sqlite_store" data-node-id="sqlite_store" data-node-label="会话库与模型配置库" tabindex="0" role="button" aria-label="聚焦会话库与模型配置库，SessionDatabase · ProviderDatabase, Electron 主进程 (src/main)" aria-pressed="false" data-node-kind="database" data-node-sublabel="SessionDatabase · ProviderDatabase" data-node-tag="src/main/data" data-node-context="Electron 主进程 (src/main)">
+          <title>会话库与模型配置库 · SessionDatabase · ProviderDatabase · Electron 主进程 (src/main) · src/main/data</title>
           <rect x="446" y="584" width="276" height="72" rx="8" class="c-mask"/>
-          <rect x="446" y="584" width="276" height="72" rx="8" class="c-database" data-animate="node" style="--step:9" stroke-width="1.5"/>
+          <rect x="446" y="584" width="276" height="72" rx="8" class="c-database" data-animate="node" style="--step:12" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(452 590) scale(0.6875)">
             <ellipse cx="8" cy="4" rx="5" ry="2"/>
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="584" y="618" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">SQLite 持久化存储</text>
-        <text data-detail="context" x="584" y="634" class="t-muted" font-size="10.5" text-anchor="middle">SessionEventLog · SessionToolJournal</text>
-        <text data-detail="fine" x="584" y="648" class="t-database" font-size="7" text-anchor="middle">runtime_events</text>
+          <text data-node-label="" data-detail-anchor="" x="584" y="618" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">会话库与模型配置库</text>
+        <text data-detail="context" x="584" y="634" class="t-muted" font-size="10.5" text-anchor="middle">SessionDatabase · ProviderDatabase</text>
+        <text data-detail="fine" x="584" y="648" class="t-database" font-size="7" text-anchor="middle">src/main/data</text>
         </g>
 
-        <g id="node-host_services" data-node-id="host_services" data-node-label="桌面宿主能力" tabindex="0" role="button" aria-label="聚焦桌面宿主能力，Models · McpServers · Memories · Workspaces, Electron 主进程 (src/main)" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Models · McpServers · Memories · Workspaces" data-node-tag="src/main/ai" data-node-context="Electron 主进程 (src/main)">
-          <title>桌面宿主能力 · Models · McpServers · Memories · Workspaces · Electron 主进程 (src/main) · src/main/ai</title>
+        <g id="node-host_services" data-node-id="host_services" data-node-label="模型、工作区、记忆与 MCP" tabindex="0" role="button" aria-label="聚焦模型、工作区、记忆与 MCP，Models · Workspaces · Memories · McpServers, Electron 主进程 (src/main)" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Models · Workspaces · Memories · McpServers" data-node-tag="src/main/ai" data-node-context="Electron 主进程 (src/main)">
+          <title>模型、工作区、记忆与 MCP · Models · Workspaces · Memories · McpServers · Electron 主进程 (src/main) · src/main/ai</title>
           <rect x="842" y="584" width="276" height="72" rx="8" class="c-mask"/>
           <rect x="842" y="584" width="276" height="72" rx="8" class="c-backend" data-animate="node" style="--step:8" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(848 590) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="980" y="618" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">桌面宿主能力</text>
-        <text data-detail="context" x="980" y="634" class="t-muted" font-size="10.3" text-anchor="middle">Models · McpServers · Memories · Workspaces</text>
+          <text data-node-label="" data-detail-anchor="" x="980" y="618" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">模型、工作区、记忆与 MCP</text>
+        <text data-detail="context" x="980" y="634" class="t-muted" font-size="10.3" text-anchor="middle">Models · Workspaces · Memories · McpServers</text>
         <text data-detail="fine" x="980" y="648" class="t-backend" font-size="7" text-anchor="middle">src/main/ai</text>
         </g>
 
         <g id="node-coding_agent" data-node-id="coding_agent" data-node-label="@mico/coding-agent (L2–L5)" tabindex="0" role="button" aria-label="聚焦@mico/coding-agent (L2–L5)，Harness · Runtime · Tools, Mico 分层 AI 包 (packages/)" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Harness · Runtime · Tools" data-node-tag="packages/coding-agent" data-node-context="Mico 分层 AI 包 (packages/)" data-node-drilldowns="[{&quot;href&quot;:&quot;mico-coding-agent.html&quot;,&quot;label&quot;:&quot;Coding Agent 模块协作&quot;,&quot;diagram_type&quot;:&quot;architecture&quot;},{&quot;href&quot;:&quot;mico-runtime-workflow.html&quot;,&quot;label&quot;:&quot;Turn 执行、安全闸门与压缩工作流&quot;,&quot;diagram_type&quot;:&quot;workflow&quot;}]" data-emphasis="">
           <title>@mico/coding-agent (L2–L5) · Harness · Runtime · Tools · Mico 分层 AI 包 (packages/) · packages/coding-agent</title>
           <rect x="50" y="768" width="276" height="72" rx="8" class="c-mask"/>
-          <rect x="50" y="768" width="276" height="72" rx="8" class="c-backend" data-animate="node" style="--step:11" stroke-width="1.5"/>
+          <rect x="50" y="768" width="276" height="72" rx="8" class="c-backend" data-animate="node" style="--step:12" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(56 774) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
@@ -6536,52 +6572,64 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <text x="782" y="262" class="t-edge-dashed" font-size="10" font-weight="500" textLength="58.8" lengthAdjust="spacingAndGlyphs" text-anchor="middle">ipcManifest</text>
         </g>
         <g data-detail="context" data-edge-from="preload_bridge" data-edge-to="ipc_gate" data-edge-label="IPC Invoke / Event" data-edge-key="4" data-edge-id="preload-to-ipc-gate">
-          <rect x="884.5999999999999" y="357" width="96.39999999999999" height="14" rx="3" class="c-mask"/>
-          <text x="932.8" y="367" class="t-edge-security" font-size="10" font-weight="500" textLength="92.39999999999999" lengthAdjust="spacingAndGlyphs" text-anchor="middle">IPC Invoke / Event</text>
+          <rect x="1000" y="357" width="96.39999999999999" height="14" rx="3" class="c-mask"/>
+          <text x="1048.2" y="367" class="t-edge-security" font-size="10" font-weight="500" textLength="92.39999999999999" lengthAdjust="spacingAndGlyphs" text-anchor="middle">IPC Invoke / Event</text>
         </g>
         <g data-detail="context" data-edge-from="ipc_gate" data-edge-to="shared_contracts" data-edge-label="Zod 边界校验" data-edge-key="5" data-edge-id="ipc-validates-contracts">
-          <rect x="744.7" y="376" width="67.6" height="14" rx="3" class="c-mask"/>
-          <text x="778.5" y="386" class="t-edge-dashed" font-size="9.3" font-weight="500" text-anchor="middle">Zod 边界校验</text>
+          <rect x="510.40000000000003" y="337" width="67.6" height="14" rx="3" class="c-mask"/>
+          <text x="544.2" y="347" class="t-edge-dashed" font-size="9.3" font-weight="500" text-anchor="middle">Zod 边界校验</text>
         </g>
         <g data-detail="context" data-edge-from="ipc_gate" data-edge-to="desktop_host" data-edge-label="校验后分发" data-edge-key="6" data-edge-id="ipc-to-desktop-host">
           <rect x="753" y="436" width="58" height="14" rx="3" class="c-mask"/>
           <text x="782" y="446" class="t-edge-emphasis" font-size="9.8" font-weight="500" text-anchor="middle">校验后分发</text>
         </g>
-        <g data-detail="context" data-edge-from="desktop_host" data-edge-to="host_services" data-edge-label="宿主能力组合" data-edge-key="7" data-edge-id="host-composes-services">
-          <rect x="751.7" y="518" width="67.6" height="14" rx="3" class="c-mask"/>
-          <text x="785.5" y="528" class="t-edge-default" font-size="9.6" font-weight="500" text-anchor="middle">宿主能力组合</text>
+        <g data-detail="context" data-edge-from="desktop_host" data-edge-to="host_services" data-edge-label="模型、记忆与 MCP" data-edge-key="7" data-edge-id="host-composes-services">
+          <rect x="735.1" y="540" width="86.8" height="14" rx="3" class="c-mask"/>
+          <text x="778.5" y="550" class="t-edge-default" font-size="9.2" font-weight="500" text-anchor="middle">模型、记忆与 MCP</text>
         </g>
-        <g data-detail="context" data-edge-from="desktop_host" data-edge-to="sqlite_store" data-edge-label="事件日志 / 账本" data-edge-key="8" data-edge-id="host-persists-sessions">
-          <rect x="489" y="531" width="82" height="14" rx="3" class="c-mask"/>
-          <text x="530" y="541" class="t-edge-default" font-size="9.2" font-weight="500" text-anchor="middle">事件日志 / 账本</text>
+        <g data-detail="context" data-edge-from="ipc_gate" data-edge-to="desktop_shell" data-edge-label="窗口与外观" data-edge-key="8" data-edge-id="ipc-desktop-controls">
+          <rect x="902" y="394" width="58" height="14" rx="3" class="c-mask"/>
+          <text x="931" y="404" class="t-edge-default" font-size="9.8" font-weight="500" text-anchor="middle">窗口与外观</text>
         </g>
-        <g data-detail="context" data-edge-from="host_services" data-edge-to="sqlite_store" data-edge-label="ProviderDatabase" data-edge-key="9" data-edge-id="services-persists-providers">
+        <g data-detail="context" data-edge-from="ipc_gate" data-edge-to="host_services" data-edge-label="工作区与设置" data-edge-key="9" data-edge-id="ipc-workspace">
+          <rect x="913.4000000000001" y="531" width="67.6" height="14" rx="3" class="c-mask"/>
+          <text x="947.2" y="541" class="t-edge-default" font-size="9.6" font-weight="500" text-anchor="middle">工作区与设置</text>
+        </g>
+        <g data-detail="context" data-edge-from="desktop_host" data-edge-to="session_store" data-edge-label="注入 SessionStore" data-edge-key="10" data-edge-id="host-persists-sessions">
+          <rect x="304.2" y="510.475" width="91.6" height="14" rx="3" class="c-mask"/>
+          <text x="350" y="520.475" class="t-edge-default" font-size="8.7" font-weight="500" text-anchor="middle">注入 SessionStore</text>
+        </g>
+        <g data-detail="context" data-edge-from="session_store" data-edge-to="sqlite_store" data-edge-label="会话事务" data-edge-key="11" data-edge-id="session-database">
+          <rect x="331.8" y="637" width="48.4" height="14" rx="3" class="c-mask"/>
+          <text x="356" y="647" class="t-edge-default" font-size="10" font-weight="500" text-anchor="middle">会话事务</text>
+        </g>
+        <g data-detail="context" data-edge-from="host_services" data-edge-to="sqlite_store" data-edge-label="ProviderDatabase" data-edge-key="12" data-edge-id="services-persists-providers">
           <rect x="738.6" y="600" width="86.8" height="14" rx="3" class="c-mask"/>
           <text x="782" y="610" class="t-edge-default" font-size="10" font-weight="500" textLength="82.8" lengthAdjust="spacingAndGlyphs" text-anchor="middle">ProviderDatabase</text>
         </g>
-        <g data-detail="context" data-edge-from="desktop_host" data-edge-to="coding_agent" data-edge-label="CodingAgent 编排" data-edge-key="10" data-edge-id="host-drives-coding-agent">
-          <rect x="277.1" y="436" width="86.8" height="14" rx="3" class="c-mask"/>
-          <text x="320.5" y="446" class="t-edge-emphasis" font-size="8.8" font-weight="500" text-anchor="middle">CodingAgent 编排</text>
+        <g data-detail="context" data-edge-from="desktop_host" data-edge-to="coding_agent" data-edge-label="CodingAgent 编排" data-edge-key="13" data-edge-id="host-drives-coding-agent">
+          <rect x="414" y="539.5" width="86.8" height="14" rx="3" class="c-mask"/>
+          <text x="457.4" y="549.5" class="t-edge-emphasis" font-size="8.8" font-weight="500" text-anchor="middle">CodingAgent 编排</text>
         </g>
-        <g data-detail="context" data-edge-from="coding_agent" data-edge-to="agent_core" data-edge-label="runModelLoop" data-edge-key="11" data-edge-id="coding-agent-to-core">
-          <rect x="352.2" y="784" width="67.6" height="14" rx="3" class="c-mask"/>
-          <text x="386" y="794" class="t-edge-emphasis" font-size="10" font-weight="500" textLength="63.599999999999994" lengthAdjust="spacingAndGlyphs" text-anchor="middle">runModelLoop</text>
+        <g data-detail="context" data-edge-from="coding_agent" data-edge-to="agent_core" data-edge-label="runModelLoop" data-edge-key="14" data-edge-id="coding-agent-to-core">
+          <rect x="352.2" y="823.1" width="67.6" height="14" rx="3" class="c-mask"/>
+          <text x="386" y="833.1" class="t-edge-emphasis" font-size="10" font-weight="500" textLength="63.599999999999994" lengthAdjust="spacingAndGlyphs" text-anchor="middle">runModelLoop</text>
         </g>
-        <g data-detail="context" data-edge-from="agent_core" data-edge-to="ai_providers" data-edge-label="ChatProvider" data-edge-key="12" data-edge-id="core-to-providers">
+        <g data-detail="context" data-edge-from="agent_core" data-edge-to="ai_providers" data-edge-label="ChatProvider" data-edge-key="15" data-edge-id="core-to-providers">
           <rect x="748.2" y="784" width="67.6" height="14" rx="3" class="c-mask"/>
           <text x="782" y="794" class="t-edge-emphasis" font-size="10" font-weight="500" textLength="63.599999999999994" lengthAdjust="spacingAndGlyphs" text-anchor="middle">ChatProvider</text>
         </g>
-        <g data-detail="context" data-edge-from="host_services" data-edge-to="ai_providers" data-edge-label="LRU 缓存 / 发现" data-edge-key="13" data-edge-id="services-caches-providers">
+        <g data-detail="context" data-edge-from="host_services" data-edge-to="ai_providers" data-edge-label="LRU 缓存 / 发现" data-edge-key="16" data-edge-id="services-caches-providers">
           <rect x="892" y="705" width="82" height="14" rx="3" class="c-mask"/>
           <text x="933" y="715" class="t-edge-dashed" font-size="9" font-weight="500" text-anchor="middle">LRU 缓存 / 发现</text>
         </g>
-        <g data-detail="context" data-edge-from="arch_lint" data-edge-to="shared_contracts" data-edge-label="进程隔离校验" data-edge-key="14" data-edge-id="lint-guards-processes">
+        <g data-detail="context" data-edge-from="arch_lint" data-edge-to="shared_contracts" data-edge-label="进程隔离校验" data-edge-key="17" data-edge-id="lint-guards-processes">
           <rect x="352.2" y="252" width="67.6" height="14" rx="3" class="c-mask"/>
           <text x="386" y="262" class="t-edge-security" font-size="9.6" font-weight="500" text-anchor="middle">进程隔离校验</text>
         </g>
-        <g data-detail="context" data-edge-from="arch_lint" data-edge-to="coding_agent" data-edge-label="模块导入检查" data-edge-key="15" data-edge-id="lint-guards-dag">
-          <rect x="106.34999999999998" y="531" width="67.6" height="14" rx="3" class="c-mask"/>
-          <text x="140.14999999999998" y="541" class="t-edge-security" font-size="9.6" font-weight="500" text-anchor="middle">模块导入检查</text>
+        <g data-detail="context" data-edge-from="arch_lint" data-edge-to="coding_agent" data-edge-label="模块导入检查" data-edge-key="18" data-edge-id="lint-guards-dag">
+          <rect x="32" y="531" width="67.6" height="14" rx="3" class="c-mask"/>
+          <text x="65.8" y="541" class="t-edge-security" font-size="9.6" font-weight="500" text-anchor="middle">模块导入检查</text>
         </g>
 
         <!-- Boundary labels (foreground masks keep routes out of titles) -->
@@ -6596,13 +6644,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         </g>
 
         <g data-graph-role="structural-frame-label" data-composition-frame-id="2" data-composition-frame-kind="region" data-composition-frame-label="Electron 主进程 (src/main)">
-          <rect data-graph-role="structural-frame-label-mask" x="420" y="400" width="150.4" height="16" rx="3" class="c-mask"/>
-          <text data-boundary-label="" x="424" y="413" class="t-cloud" font-size="9" font-weight="600">Electron 主进程 (src/main)</text>
+          <rect data-graph-role="structural-frame-label-mask" x="29.599999999999994" y="400" width="150.4" height="16" rx="3" class="c-mask"/>
+          <text data-boundary-label="" x="33.599999999999994" y="413" class="t-cloud" font-size="9" font-weight="600">Electron 主进程 (src/main)</text>
         </g>
 
         <g data-graph-role="structural-frame-label" data-composition-frame-id="3" data-composition-frame-kind="region" data-composition-frame-label="Mico 分层 AI 包 (packages/)">
-          <rect data-graph-role="structural-frame-label-mask" x="203" y="748" width="155.79999999999998" height="16" rx="3" class="c-mask"/>
-          <text data-boundary-label="" x="207" y="761" class="t-cloud" font-size="9" font-weight="600">Mico 分层 AI 包 (packages/)</text>
+          <rect data-graph-role="structural-frame-label-mask" x="34" y="748" width="155.79999999999998" height="16" rx="3" class="c-mask"/>
+          <text data-boundary-label="" x="38" y="761" class="t-cloud" font-size="9" font-weight="600">Mico 分层 AI 包 (packages/)</text>
         </g>
 
         <!-- Legend -->
@@ -6835,12 +6883,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <div class="card">
         <div class="card-header">
           <div class="card-dot cyan"></div>
-          <h3>进程与 Preload 深度收敛</h3>
+          <h3>桌面入口与进程隔离</h3>
         </div>
         <ul>
-          <li>createPreloadApi 基于纯 JS ipcManifest 生成，out/preload/index.js 仅 5.8 KB（零 Zod）</li>
-          <li>RendererSenderGate 统一监听 destroyed / render-process-gone / did-start-navigation 及时释放活跃 Turn 与压缩</li>
-          <li>App.tsx 统一单一根级 TooltipProvider，@mico/ui 通过 EnsureTooltipProvider 与自包含 theme.css 解耦</li>
+          <li>src/renderer/main.tsx 挂载 App，hooks/chat/index.ts 提供聊天接口。</li>
+          <li>src/preload/index.ts 暴露 window.api，desktop-api.ts 按通道清单创建方法。</li>
+          <li>主进程先校验窗口与输入，窗口失效时中止相关任务。</li>
         </ul>
       </div>
 
@@ -6852,7 +6900,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <ul>
           <li>SessionEventLog 追加事件，SessionToolJournal 查询每次工具调用的启动与结算记录。</li>
           <li>replayToolResults 依照模型提交顺序重建结果。已启动但缺少结算的调用标记为结果未知。</li>
-          <li>恢复时先核对工作区，避免重复执行可能已经生效的操作。</li>
+          <li>SessionRuns 恢复中断的运行。工具已启动但结果未知时，重试和压缩都会受阻。</li>
         </ul>
       </div>
 
@@ -6874,8 +6922,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <h3>导入规则</h3>
         </div>
         <ul>
-          <li>scripts/lint/architecture.mjs 强制进程所有权、src/main/ai/mcp 公共根入口与包内单向依赖</li>
-          <li>@ai-sdk/react 被严格限制在 src/renderer/src/hooks/chat 内部，杜绝 UI 层耦合 SDK 实例</li>
+          <li>scripts/lint/architecture.mjs 检查跨进程导入、主进程 AI 模块的公共入口及包内依赖方向。</li>
+          <li>渲染端业务代码只在 hooks/chat 中使用 @ai-sdk/react，组件通过公开接口订阅消息。</li>
         </ul>
       </div>
     </div>

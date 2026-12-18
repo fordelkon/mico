@@ -674,27 +674,40 @@
       "role": "storage",
       "tone": "amber",
       "badge": { "en": "L4 · Electron Main", "zh": "L4 · 主进程" },
-      "title": { "en": "Conversations, Models & SQLite", "zh": "桌面宿主、模型与 SQLite" },
+      "title": { "en": "SessionHost, Models & SQLite", "zh": "桌面宿主、模型与 SQLite" },
       "subtitle": {
-        "en": "Composed agent+sessions, deep Models, indexed Journal, MCP & SenderGate.",
-        "zh": "Conversations 组合、深层 Models、索引日志、MCP 与 RendererSenderGate。"
+        "en": "Binds the agent to SQLite, model selection and window approvals.",
+        "zh": "连接 Agent、SQLite 会话、模型选择与窗口审批。"
       },
-      "code": "Conversations / Models / RendererSenderGate",
+      "code": "SessionHost / Models / RendererSenderGate",
       "sources": [
-        "src/main/ai/conversation/conversations.ts",
-        "src/main/ai/conversation/runtime.ts",
-        "src/main/ai/conversation/journal/tool-journal.ts",
-        "src/main/ai/conversation/journal/replay.ts",
-        "src/main/ai/conversation/tool-approvals.ts",
-        "src/main/ai/conversation/diagnostics.ts",
+        "src/main/main.ts",
+        "src/main/desktop/lifecycle.ts",
+        "src/main/ipc/register.ts",
+        "src/main/ai/session/session-host.ts",
+        "src/main/ai/session/runs.ts",
+        "src/main/ai/session/journal/checkpoints.ts",
+        "src/main/data/sessions/database.ts",
+        "src/main/ai/session/sqlite-session-store.ts",
+        "src/main/ai/session/journal/tool-journal.ts",
+        "src/main/ai/session/journal/replay.ts",
+        "src/main/ai/session/approvals.ts",
+        "src/main/ai/session/diagnostics.ts",
         "src/main/ai/models/models.ts",
+        "src/main/ai/models/provider-library.ts",
+        "src/main/ai/models/provider-cache.ts",
+        "src/main/data/providers/database.ts",
         "src/main/ai/mcp/index.ts",
         "src/main/ai/mcp/servers.ts",
         "src/main/ipc/renderer-sender-gate.ts"
       ],
       "symbols": [
-        "Conversations",
-        "SessionRuntimeService",
+        "SessionHost",
+        "SessionRuns",
+        "SessionCheckpoints",
+        "ProviderCache",
+        "registerIpc",
+        "SqliteSessionStore",
         "SessionToolJournal",
         "Models",
         "McpServers",
@@ -704,12 +717,12 @@
       ],
       "invariants": {
         "en": [
-          "Conversations exposes composed agent + sessions; Models runs 1-JOIN SQLite + SHA-256 LRU; McpServers pools revision-pinned sessions (5m idle TTL, per-server mutex, per-call TOCTOU check).",
-          "Indexed SessionToolJournal enforces unknown-outcome recovery gates; RendererSenderGate tears down turns & compactions on crash/navigation."
+          "SessionHost connects CodingAgent to SqliteSessionStore and window approvals. SessionRuns validates replay before the transaction commits.",
+          "Models resolves enabled entries in one query. ProviderCache includes credentials in the cache key. A stored retry profile excludes the API key."
         ],
         "zh": [
-          "Conversations 组合 agent 与 sessions；Models 封装单次 JOIN 与 LRU；McpServers 维护版本绑定热连接池（5 分钟回收、单服互斥、每次调用前 TOCTOU 复验）。",
-          "索引化 SessionToolJournal 保障未知结果恢复门禁；RendererSenderGate 在崩溃或导航时自动中止回合与压缩。"
+          "SessionHost 将 CodingAgent 接到 SQLite 会话和窗口审批。SessionRuns 在事务提交前校验历史重放。",
+          "Models 用一次查询解析已启用的模型。实例缓存键包含凭据，持久化的重试配置摘要排除 API 密钥。"
         ]
       },
       "x": 332,
@@ -725,20 +738,32 @@
       "badge": { "en": "L4 · IPC / UI", "zh": "L4 · 预加载/渲染" },
       "title": { "en": "Preload & Renderer Chat", "zh": "Preload 与渲染进程 UI" },
       "subtitle": {
-        "en": "Zero-Zod manifest IPC, PendingApprovalStore & React chat hooks.",
-        "zh": "零 Zod 清单 IPC、PendingApprovalStore 与纯契约 React 聊天 hooks。"
+        "en": "Preload exposes window.api. Chat hooks read messages and approvals.",
+        "zh": "预加载层暴露 window.api，聊天界面分别订阅消息和审批。"
       },
-      "code": "createPreloadApi / PendingApprovalStore",
+      "code": "createDesktopApi / PendingApprovalStore",
       "sources": [
         "packages/coding-agent/src/contracts/turn.ts",
         "packages/coding-agent/src/contracts/permissions.ts",
-        "src/preload/api.ts",
-        "src/renderer/src/hooks/chat/index.ts",
-        "src/renderer/src/hooks/chat/pending-approvals.ts",
-        "src/renderer/src/hooks/chat/turn-steering.ts"
+        "src/shared/IpcChannel.ts",
+        "src/shared/ipc/contracts.ts",
+        "src/preload/index.ts",
+        "src/preload/desktop-api.ts",
+        "src/main/ipc/define-channel.ts",
+        "src/renderer/hooks/chat/use-chat-workspace.ts",
+        "src/renderer/hooks/chat/use-chat-sessions.ts",
+        "src/renderer/hooks/chat/use-chat-activity.ts",
+        "src/renderer/hooks/chat/conversation-transcript.ts",
+        "src/renderer/services/ai-transport/electron-chat-transport.ts",
+        "src/renderer/hooks/chat/index.ts",
+        "src/renderer/hooks/chat/pending-approvals.ts",
+        "src/renderer/hooks/chat/turn-steering.ts"
       ],
       "symbols": [
-        "createPreloadApi",
+        "createDesktopApi",
+        "useChatSessions",
+        "useChatActivity",
+        "useConversationTranscript",
         "PendingApprovalStore",
         "usePendingApprovals",
         "TurnStreamEvent",
@@ -748,12 +773,12 @@
       ],
       "invariants": {
         "en": [
-          "Preload builds window.api directly from ipcManifest without Zod; renderer reads approvals from PendingApprovalStore (no transcript re-scans).",
-          "@ai-sdk/react stays isolated inside src/renderer/src/hooks/chat."
+          "Preload maps ipcManifest to window.api. Main validates the sender, request and response for each invocation.",
+          "Chat hooks own SDK sessions. PendingApprovalStore updates the approval queue independently of transcript rendering."
         ],
         "zh": [
-          "Preload 直接由 ipcManifest 构建零 Zod 的 window.api；Renderer 通过 PendingApprovalStore 订阅审批队列而非重扫消息列表。",
-          "@ai-sdk/react 严格封装在 renderer chat hooks 运行时内。"
+          "预加载层根据 ipcManifest 构建 window.api。主进程对每次调用校验发送方、请求和响应。",
+          "聊天模块管理 SDK 会话。PendingApprovalStore 独立更新审批队列，无需重新扫描消息列表。"
         ]
       },
       "x": 612,
@@ -914,7 +939,7 @@
       "code": "contracts/index.ts / diagnostics.ts",
       "sources": [
         "packages/coding-agent/src/contracts/index.ts",
-        "src/main/ai/conversation/diagnostics.ts"
+        "src/main/ai/session/diagnostics.ts"
       ],
       "symbols": ["TurnStreamEvent", "ContextMeasurement", "getSessionDiagnostics"],
       "invariants": {

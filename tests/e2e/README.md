@@ -126,5 +126,5 @@ replace real-provider checks.
 
 Skill catalog tests follow [docs/testing.md](../../docs/testing.md) owners:
 `packages/coding-agent/src/skills/snapshot.test.ts` (discovery/containment),
-`src/renderer/src/components/settings/skills/skills-settings.test.tsx` (settings),
+`src/renderer/components/settings/skills/skills-settings.test.tsx` (settings),
 and `tools.spec.ts` / `composer-editing.spec.ts` (`$` invocation).

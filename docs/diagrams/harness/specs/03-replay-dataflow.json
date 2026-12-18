@@ -92,25 +92,27 @@
       "badge": { "en": "Source · Immutable", "zh": "持久源 · 不可变" },
       "title": { "en": "SessionTree & SQLite Events", "zh": "会话树与 SQLite 事件表" },
       "subtitle": {
-        "en": "Append-only JSONL, SessionEventLog & indexed O(1)/O(K) SessionToolJournal.",
-        "zh": "只追加 JSONL、SessionEventLog 与索引化 O(1)/O(K) SessionToolJournal。"
+        "en": "Headless sessions append tree entries. Desktop sessions append SQLite events.",
+        "zh": "无头会话追加会话树条目，桌面端按顺序追加 SQLite 事件。"
       },
       "code": "SessionTree / SessionEventLog / SessionToolJournal",
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
         "packages/coding-agent/src/session/jsonl-session-store.ts",
         "packages/coding-agent/src/session/tool-replay.ts",
-        "src/main/ai/conversation/journal/event-log.ts",
-        "src/main/ai/conversation/journal/tool-journal.ts"
+        "src/main/ai/session/journal/event-log.ts",
+        "src/main/ai/session/journal/event-integrity.ts",
+        "src/main/data/canonical-json.ts",
+        "src/main/ai/session/journal/tool-journal.ts"
       ],
       "symbols": ["SessionTree", "JsonlSessionStore", "SessionEventLog", "SessionToolJournal"],
       "invariants": {
         "en": [
-          "SessionEventLog owns event encoding, digests and sequence allocation; indexed SessionToolJournal runs O(1)/O(K) step and settlement lookups.",
+          "SessionEventLog assigns sequence numbers and hashes canonical JSON. SessionToolJournal pairs tool starts and results within a run.",
           "Stored observations remain complete on disk; only per-request projections shorten them."
         ],
         "zh": [
-          "SessionEventLog 独占事件编码、摘要校验与序列分配；索引化 SessionToolJournal 以 O(1)/O(K) 完成步骤与结算查询。",
+          "SessionEventLog 分配事件序号并计算规范化 JSON 的摘要。SessionToolJournal 在同一次执行内匹配工具启动记录和结果。",
           "磁盘记录永久保全完整观测内容，裁剪仅发生在请求投影层。"
         ]
       },
@@ -133,17 +135,18 @@
       "code": "buildReplayBindings / getSessionReplay",
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
-        "src/main/ai/conversation/journal/replay.ts",
+        "src/main/ai/session/journal/replay.ts",
+        "src/main/ai/session/journal/checkpoints.ts",
         "packages/coding-agent/src/context/provider-messages.ts"
       ],
-      "symbols": ["buildReplayBindings", "getSessionReplay", "toProviderCheckpointContext"],
+      "symbols": ["buildReplayBindings", "getSessionReplay", "SessionCheckpoints", "toProviderCheckpointContext"],
       "invariants": {
         "en": [
-          "Prevents previous_response_id from re-inheriting history already compacted away.",
+          "Retries reuse the original checkpoint. The desktop store verifies its source digest before replay and drops response IDs from other checkpoints.",
           "Retains reasoning signatures and encrypted metadata on the kept suffix."
         ],
         "zh": [
-          "防止 previous_response_id 隐式继承已被压缩覆盖的历史前缀。",
+          "重试沿用原检查点。桌面端在重放前校验来源摘要，并移除其他检查点下生成的响应 ID。",
           "完整保留尾部消息上的推理签名与加密元信息。"
         ]
       },

@@ -11,13 +11,20 @@
         "id": "ipc-seam",
         "label": "IPC 与进程隔离",
         "focus": ["chat_runtime", "preload_bridge", "shared_contracts", "ipc_gate"],
-        "note": "零 Zod Preload 桥接与主进程唯一边界校验，叠加 RendererSenderGate 生命周期防护。"
+        "note": "渲染端通过 window.api 请求操作，预加载脚本映射 IPC 通道。主进程检查调用窗口与请求内容，并跟踪窗口生命周期。"
       },
       {
         "id": "main-host",
         "label": "主进程宿主与持久化",
-        "focus": ["ipc_gate", "desktop_host", "host_services", "sqlite_store"],
-        "note": "Conversations 注入 SessionStore。SQLite 记录模型步骤、工具启动和结算，恢复时按模型提交顺序重放结果。"
+        "focus": [
+          "ipc_gate",
+          "desktop_shell",
+          "desktop_host",
+          "session_store",
+          "host_services",
+          "sqlite_store"
+        ],
+        "note": "main.ts 装配桌面服务和会话宿主。SessionHost 将 SqliteSessionStore 注入 CodingAgent，由会话库保存运行和工具记录。"
       },
       {
         "id": "ai-packages",
@@ -45,26 +52,26 @@
       "id": "renderer_ui",
       "type": "frontend",
       "label": "React 聊天与设置 UI",
-      "sublabel": "App.tsx · ChatMain · ChatApproval",
-      "tag": "src/renderer/src",
+      "sublabel": "main.tsx · App.tsx · ChatMain",
+      "tag": "src/renderer",
       "pos": [446, 66],
       "size": [276, 72],
-      "explanation": "渲染进程界面层：src/renderer/src/App.tsx 提供单一根级 TooltipProvider；src/renderer/src/components/providers/provider-library.tsx 提供 ProviderLibraryProvider 与防抖自动保存队列；src/renderer/src/components/chat/chat-main.tsx (ChatMain) 与 composer/chat-approval.tsx (ChatApproval) 渲染对话流与工具审批卡片。"
+      "explanation": "src/renderer/index.html 加载 main.tsx，由 App.tsx 组合侧栏、聊天和设置。ChatMain 负责对话与输入框，ChatApproval 订阅待审批操作。组件通过 hooks/chat/index.ts 获取聊天状态。"
     },
     {
       "id": "chat_runtime",
       "type": "frontend",
-      "label": "渲染进程 Chat 运行时",
-      "sublabel": "PendingApprovalStore · TurnSteering",
+      "label": "会话状态与消息订阅",
+      "sublabel": "useChatSessions · ElectronChatTransport",
       "tag": "hooks/chat",
       "pos": [842, 66],
       "size": [276, 72],
-      "explanation": "渲染进程对话运行时边界 (src/renderer/src/hooks/chat/index.ts)：包含按会话维护 FIFO 审批队列的 PendingApprovalStore (pending-approvals.ts)、TurnSteering (turn-steering.ts) 与 ElectronChatTransport (src/renderer/src/services/ai-transport/electron-chat-transport.ts)。architecture/process-imports 将 @ai-sdk/react 严格收敛在此模块内。"
+      "explanation": "src/renderer/hooks/chat/use-chat-workspace.ts 协调导航与发送。use-chat-sessions.ts 管理每个会话的 Chat 实例与取消确认，use-chat-activity.ts 跟踪回复和压缩。conversation-transcript.ts 提供独立的消息、审批和纠正订阅。services/ai-transport/electron-chat-transport.ts 负责传输。"
     },
     {
       "id": "arch_lint",
       "type": "security",
-      "label": "机械化边界护栏",
+      "label": "进程与模块导入检查",
       "sublabel": "architecture/process-imports",
       "tag": "scripts/lint",
       "pos": [50, 236],
@@ -84,53 +91,73 @@
     {
       "id": "preload_bridge",
       "type": "security",
-      "label": "零 Zod Preload 桥接",
-      "sublabel": "createPreloadApi · contextBridge",
-      "tag": "5.8 KB",
+      "label": "预加载脚本与桌面接口",
+      "sublabel": "createDesktopApi · contextBridge",
+      "tag": "src/preload",
       "pos": [842, 236],
       "size": [276, 72],
-      "explanation": "src/preload/api.ts 中的 createPreloadApi 直接依据纯 JS ipcManifest 动态映射 invoke / event / ackEvent 方法，并通过 contextBridge 暴露 window.api。校验逻辑完全留在主进程 IPC 边界，使构建产物 out/preload/index.js 缩减至 5.8 KB 且零 Zod 依赖。"
+      "explanation": "src/preload/index.ts 通过 contextBridge 暴露 window.api。desktop-api.ts 中的 createDesktopApi 从 ipcManifest 创建调用、事件订阅及回执方法，向渲染端隐藏 ipcRenderer。主进程负责请求校验。"
+    },
+    {
+      "id": "desktop_shell",
+      "type": "backend",
+      "label": "窗口与应用生命周期",
+      "sublabel": "MainWindow · SystemTray · lifecycle",
+      "tag": "src/main/desktop",
+      "pos": [50, 420],
+      "size": [276, 72],
+      "explanation": "src/main/main.ts 初始化存储并恢复中断的运行，创建 MainWindow 和 SystemTray。desktop/ 下的 appearance-preferences.ts 管理外观，provider-draft-flush.ts 协调草稿保存，lifecycle.ts 拦截退出请求，由 main.ts 等待任务结束并关闭存储。"
     },
     {
       "id": "desktop_host",
       "type": "backend",
-      "label": "桌面宿主组合层",
-      "sublabel": "Conversations · PreferenceService",
-      "tag": "src/main",
+      "label": "桌面会话宿主",
+      "sublabel": "SessionHost · ToolApprovals",
+      "tag": "src/main/ai/session",
       "pos": [446, 420],
       "size": [276, 72],
-      "explanation": "src/main/ai/conversation/conversations.ts 中的 Conversations 组合 CodingAgent、模型选择和窗口级工具审批。conversation/runtime.ts 中的 SessionRuntimeService 实现 SessionStore，负责接受回合、记录执行事实和提交检查点。PreferenceService 负责桌面偏好设置。"
+      "explanation": "session-host.ts 将模型、记忆和 MCP 能力与 SqliteSessionStore、ToolApprovals 一起交给 CodingAgent。IPC 通过 agent 启动回合，通过 sessions 访问历史，审批答复按窗口身份匹配。"
     },
     {
       "id": "ipc_gate",
       "type": "security",
-      "label": "IPC 与生命周期闸门",
-      "sublabel": "registerInvokeChannels · RendererSenderGate",
+      "label": "IPC 注册与窗口校验",
+      "sublabel": "registerIpc · RendererSenderGate",
       "tag": "src/main/ipc",
       "emphasis": true,
       "pos": [842, 420],
       "size": [276, 72],
-      "explanation": "src/main/ipc.ts 与 src/main/ipc/define-channel.ts (registerInvokeChannels / sendIpcEvent) 在主进程唯一入口完成输入 Zod 校验与类型化事件推送；src/main/ipc/renderer-sender-gate.ts (RendererSenderGate) 统一监听 destroyed、render-process-gone 与主框架跨文档 did-start-navigation，在渲染进程崩溃、重载或关闭时自动中止活跃 Turn 与摘要压缩任务。"
+      "explanation": "src/main/ipc/register.ts 注册各领域处理器并检查主框架与可信 URL。define-channel.ts 校验调用参数、返回值和推送事件。renderer-sender-gate.ts 监听窗口关闭、渲染进程退出和跨文档导航，中止该窗口的回合与压缩。"
+    },
+    {
+      "id": "session_store",
+      "type": "backend",
+      "label": "回合与会话日志",
+      "sublabel": "SqliteSessionStore · SessionRuns",
+      "tag": "ai/session",
+      "pos": [50, 584],
+      "size": [276, 72],
+      "explanation": "sqlite-session-store.ts 实现 SessionStore。runs.ts 管理运行的开始、重试、结束与中断恢复。journal/ 下的 event-log.ts 记录事件，tool-journal.ts 记录工具启动和结算，checkpoints.ts 校验检查点来源，replay.ts 重建模型输入。"
     },
     {
       "id": "sqlite_store",
       "type": "database",
-      "label": "SQLite 持久化存储",
-      "sublabel": "SessionEventLog · SessionToolJournal",
-      "tag": "runtime_events",
+      "label": "会话库与模型配置库",
+      "sublabel": "SessionDatabase · ProviderDatabase",
+      "tag": "src/main/data",
       "pos": [446, 584],
       "size": [276, 72],
-      "explanation": "src/main/data/session-database.ts 管理 SQLite 会话库。src/main/ai/conversation/journal/ 下的 event-log.ts 追加事件，tool-journal.ts 按运行、步骤和调用 ID 查询启动与结算记录。它与内存存储共用 coding-agent 的 session/tool-replay.ts，区分未启动与已启动但结果未知的调用。ProviderDatabase 另存模型目录。"
+      "explanation": "src/main/data/sessions/ 和 providers/ 分别维护数据库与迁移。两者共享 sqlite-database.ts 的连接与事务基础设施。会话事件和工具结果写入会话库，模型目录与提供商配置写入独立的配置库。"
     },
     {
       "id": "host_services",
       "type": "backend",
-      "label": "桌面宿主能力",
-      "sublabel": "Models · McpServers · Memories · Workspaces",
+      "label": "模型、工作区、记忆与 MCP",
+      "sublabel": "Models · Workspaces · Memories · McpServers",
       "tag": "src/main/ai",
       "pos": [842, 584],
       "size": [276, 72],
-      "explanation": "src/main/ai/ 下的四个深度领域服务：Models (models/models.ts) 采用单次 SQL JOIN 加载、SHA-256 配置哈希 LRU 缓存与显式 close() 资源释放；McpServers (mcp/index.ts & servers.ts) 管理本地/远端 MCP 发现与调用；Memories (memory/memories.ts) 负责记忆存储与召回；Workspaces (workspace/workspaces.ts) 管理项目上下文与技能目录。"
+      "explanation": "src/main/ai/models/ 的 provider-library.ts 处理模型目录，provider-cache.ts 缓存提供商实例。workspace/ 管理项目目录与技能设置，memory/ 负责记忆保存与检索，mcp/ 管理服务器发现与调用。main.ts 将工作区直接交给 IPC 处理器。"
     },
     {
       "id": "coding_agent",
@@ -190,7 +217,14 @@
     {
       "kind": "region",
       "label": "Electron 主进程 (src/main)",
-      "wraps": ["desktop_host", "ipc_gate", "sqlite_store", "host_services"]
+      "wraps": [
+        "desktop_shell",
+        "desktop_host",
+        "ipc_gate",
+        "session_store",
+        "sqlite_store",
+        "host_services"
+      ]
     },
     {
       "kind": "region",
@@ -254,15 +288,35 @@
       "id": "host-composes-services",
       "from": "desktop_host",
       "to": "host_services",
-      "label": "宿主能力组合",
+      "label": "模型、记忆与 MCP",
       "fromSide": "bottom",
       "toSide": "top"
     },
     {
+      "id": "ipc-desktop-controls",
+      "from": "ipc_gate",
+      "to": "desktop_shell",
+      "label": "窗口与外观",
+      "fromSide": "top",
+      "toSide": "top"
+    },
+    {
+      "id": "ipc-workspace",
+      "from": "ipc_gate",
+      "to": "host_services",
+      "label": "工作区与设置"
+    },
+    {
       "id": "host-persists-sessions",
       "from": "desktop_host",
+      "to": "session_store",
+      "label": "注入 SessionStore"
+    },
+    {
+      "id": "session-database",
+      "from": "session_store",
       "to": "sqlite_store",
-      "label": "事件日志 / 账本"
+      "label": "会话事务"
     },
     {
       "id": "services-persists-providers",
@@ -277,7 +331,7 @@
       "label": "CodingAgent 编排",
       "variant": "emphasis",
       "fromSide": "left",
-      "toSide": "top"
+      "toSide": "right"
     },
     {
       "id": "coding-agent-to-core",
@@ -313,18 +367,18 @@
       "to": "coding_agent",
       "label": "模块导入检查",
       "variant": "security",
-      "fromSide": "bottom",
-      "toSide": "top"
+      "fromSide": "left",
+      "toSide": "left"
     }
   ],
   "cards": [
     {
       "dot": "cyan",
-      "title": "进程与 Preload 深度收敛",
+      "title": "桌面入口与进程隔离",
       "items": [
-        "createPreloadApi 基于纯 JS ipcManifest 生成，out/preload/index.js 仅 5.8 KB（零 Zod）",
-        "RendererSenderGate 统一监听 destroyed / render-process-gone / did-start-navigation 及时释放活跃 Turn 与压缩",
-        "App.tsx 统一单一根级 TooltipProvider，@mico/ui 通过 EnsureTooltipProvider 与自包含 theme.css 解耦"
+        "src/renderer/main.tsx 挂载 App，hooks/chat/index.ts 提供聊天接口。",
+        "src/preload/index.ts 暴露 window.api，desktop-api.ts 按通道清单创建方法。",
+        "主进程先校验窗口与输入，窗口失效时中止相关任务。"
       ]
     },
     {
@@ -333,7 +387,7 @@
       "items": [
         "SessionEventLog 追加事件，SessionToolJournal 查询每次工具调用的启动与结算记录。",
         "replayToolResults 依照模型提交顺序重建结果。已启动但缺少结算的调用标记为结果未知。",
-        "恢复时先核对工作区，避免重复执行可能已经生效的操作。"
+        "SessionRuns 恢复中断的运行。工具已启动但结果未知时，重试和压缩都会受阻。"
       ]
     },
     {
@@ -349,8 +403,8 @@
       "dot": "rose",
       "title": "导入规则",
       "items": [
-        "scripts/lint/architecture.mjs 强制进程所有权、src/main/ai/mcp 公共根入口与包内单向依赖",
-        "@ai-sdk/react 被严格限制在 src/renderer/src/hooks/chat 内部，杜绝 UI 层耦合 SDK 实例"
+        "scripts/lint/architecture.mjs 检查跨进程导入、主进程 AI 模块的公共入口及包内依赖方向。",
+        "渲染端业务代码只在 hooks/chat 中使用 @ai-sdk/react，组件通过公开接口订阅消息。"
       ]
     }
   ]
