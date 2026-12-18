@@ -1,0 +1,359 @@
+import type {
+  CustomProvider,
+  ModelEntry,
+  ProviderConfiguration,
+  ProviderLibrary
+} from '@shared/data/schemas/provider'
+import {
+  CustomProviderSchema,
+  ProviderHeadersSchema,
+  toCustomProviderConfiguration
+} from '@shared/data/schemas/provider'
+import type { AddModelRequest, SyncModelsRequest } from '@shared/ipc/schemas/providers'
+import { and, eq } from 'drizzle-orm'
+import type { ProviderDatabase } from '@main/data/providers/database'
+import { providerLibraryState, providerModels, providers } from '@main/data/providers/schema'
+
+function readState(database: ProviderDatabase['db']) {
+  return database.select().from(providerLibraryState).where(eq(providerLibraryState.id, 1)).get()
+}
+
+function readLibrary(database: ProviderDatabase['db']): ProviderLibrary {
+  const state = readState(database)
+  const providerRows = database.select().from(providers).all()
+  return {
+    configurations: providerRows.filter(({ kind }) => kind === 'builtin').map(toConfiguration),
+    customProviders: providerRows.filter(({ kind }) => kind === 'custom').map(toCustomProvider),
+    enabledProviderIds: sortProviders(providerRows)
+      .filter(({ enabled }) => enabled)
+      .map(({ id }) => id),
+    models: sortModels(database.select().from(providerModels).all()).map(toModelEntry),
+    selectedModelId: state?.selectedModelId ?? null,
+    selectedProviderId: state?.selectedProviderId ?? null
+  }
+}
+
+function replaceLibrary(database: ProviderDatabase, library: ProviderLibrary): void {
+  // A removal draft may still reference the provider or model it just removed.
+  const selectedProviderId = sanitizeSelection(library.selectedProviderId, [
+    ...library.configurations.map(({ provider }) => provider),
+    ...library.customProviders.map(({ id }) => id)
+  ])
+  const selectedModelId = sanitizeSelection(
+    library.selectedModelId,
+    library.models.map(({ id }) => id)
+  )
+  const enabledProviderOrders = new Map(
+    library.enabledProviderIds.map((providerId, index) => [providerId, index])
+  )
+  let nextEnabledOrder = 0
+
+  database.connection.transaction(() => {
+    database.db.delete(providerModels).run()
+    database.db.delete(providers).run()
+
+    const providerRows = [
+      ...library.configurations.map((configuration) => ({
+        ...toProviderValues(configuration),
+        id: configuration.provider,
+        kind: 'builtin' as const,
+        enabledOrder: enabledProviderOrders.get(configuration.provider) ?? null
+      })),
+      ...library.customProviders.map((provider) => ({
+        ...toCustomProviderValues(provider),
+        enabledOrder: enabledProviderOrders.get(provider.id) ?? null
+      }))
+    ]
+    if (providerRows.length) database.db.insert(providers).values(providerRows).run()
+
+    if (library.models.length)
+      database.db
+        .insert(providerModels)
+        .values(
+          library.models.map((model, discoveryOrder) => ({
+            id: model.id,
+            providerId: model.provider,
+            modelId: model.modelId,
+            displayName: model.displayName,
+            enabled: model.enabled,
+            discoveryOrder,
+            enabledOrder: model.enabled ? nextEnabledOrder++ : null
+          }))
+        )
+        .run()
+
+    database.db
+      .update(providerLibraryState)
+      .set({ selectedModelId, selectedProviderId })
+      .where(eq(providerLibraryState.id, 1))
+      .run()
+  })()
+}
+
+function syncProviderModels(
+  database: ProviderDatabase,
+  { models, provider }: SyncModelsRequest,
+  createId: () => string
+): void {
+  database.connection.transaction(() => {
+    const existingModels = database.db
+      .select()
+      .from(providerModels)
+      .where(eq(providerModels.providerId, provider))
+      .all()
+    const existingByModelId = new Map(existingModels.map((model) => [model.modelId, model]))
+    const fetchedModelIds = new Set(models.map(({ modelId }) => modelId))
+    const selectedId = readState(database.db)?.selectedModelId
+
+    for (const model of existingModels) {
+      if (fetchedModelIds.has(model.modelId)) continue
+      database.db.delete(providerModels).where(eq(providerModels.id, model.id)).run()
+      if (model.id === selectedId)
+        database.db
+          .update(providerLibraryState)
+          .set({ selectedModelId: null })
+          .where(eq(providerLibraryState.id, 1))
+          .run()
+    }
+    for (const [discoveryOrder, model] of models.entries()) {
+      const existing = existingByModelId.get(model.modelId)
+      if (existing)
+        database.db
+          .update(providerModels)
+          .set({ displayName: model.displayName, discoveryOrder })
+          .where(eq(providerModels.id, existing.id))
+          .run()
+      else
+        database.db
+          .insert(providerModels)
+          .values({
+            id: createId(),
+            providerId: provider,
+            modelId: model.modelId,
+            displayName: model.displayName,
+            enabled: false,
+            discoveryOrder,
+            enabledOrder: null
+          })
+          .run()
+    }
+  })()
+}
+
+function addProviderModel(
+  database: ProviderDatabase['db'],
+  model: AddModelRequest,
+  createId: () => string
+): ModelEntry {
+  const findEntry = () =>
+    database
+      .select()
+      .from(providerModels)
+      .where(
+        and(
+          eq(providerModels.providerId, model.provider),
+          eq(providerModels.modelId, model.modelId)
+        )
+      )
+      .get()
+  const existing = findEntry()
+  if (existing) return toModelEntry(existing)
+
+  database
+    .insert(providerModels)
+    .values({
+      id: createId(),
+      providerId: model.provider,
+      modelId: model.modelId,
+      displayName: model.displayName ?? model.modelId,
+      enabled: false,
+      // New manual entries lead the inactive list, making the next activation easy to find.
+      discoveryOrder: getFirstDiscoveryOrder(database, model.provider),
+      enabledOrder: null
+    })
+    .run()
+  const saved = findEntry()
+  if (!saved) throw new Error('Provider model was not saved.')
+  return toModelEntry(saved)
+}
+
+/** Resolve the global selection or a specific entry in a single query, applying both enablement checks. */
+function findEnabledModel(database: ProviderDatabase['db'], modelEntryId: string | null) {
+  const query = database
+    .select({
+      modelEntryId: providerModels.id,
+      modelId: providerModels.modelId,
+      provider: providers
+    })
+    .from(providerModels)
+    .innerJoin(providers, eq(providerModels.providerId, providers.id))
+  const enabled = and(eq(providerModels.enabled, true), eq(providers.enabled, true))
+  const row =
+    modelEntryId === null
+      ? query
+          .innerJoin(
+            providerLibraryState,
+            eq(providerLibraryState.selectedModelId, providerModels.id)
+          )
+          .where(and(eq(providerLibraryState.id, 1), enabled))
+          .get()
+      : query.where(and(eq(providerModels.id, modelEntryId), enabled)).get()
+  if (!row) return null
+  return {
+    modelEntryId: row.modelEntryId,
+    modelId: row.modelId,
+    configuration:
+      row.provider.kind === 'builtin'
+        ? toConfiguration(row.provider)
+        : toCustomProviderConfiguration(toCustomProvider(row.provider))
+  }
+}
+
+function toConfiguration(row: typeof providers.$inferSelect): ProviderConfiguration {
+  const headers = parseHeaders(row.headers)
+  switch (row.id) {
+    case 'ollama': {
+      const configuration: Extract<ProviderConfiguration, { provider: 'ollama' }> = {
+        provider: 'ollama' as const,
+        baseUrl: row.baseUrl,
+        enabled: row.enabled
+      }
+      if (Object.keys(headers).length) configuration.headers = headers
+      return configuration
+    }
+    case 'openai-responses': {
+      const configuration: Extract<ProviderConfiguration, { provider: 'openai-responses' }> = {
+        provider: 'openai-responses' as const,
+        baseUrl: row.baseUrl,
+        enabled: row.enabled
+      }
+      if (row.apiKey) configuration.apiKey = row.apiKey
+      if (Object.keys(headers).length) configuration.headers = headers
+      return configuration
+    }
+    case 'openai-compatible': {
+      const configuration: Extract<ProviderConfiguration, { provider: 'openai-compatible' }> = {
+        provider: 'openai-compatible' as const,
+        baseUrl: row.baseUrl,
+        enabled: row.enabled
+      }
+      if (row.apiKey) configuration.apiKey = row.apiKey
+      if (Object.keys(headers).length) configuration.headers = headers
+      return configuration
+    }
+    case 'anthropic-compatible': {
+      const configuration: Extract<ProviderConfiguration, { provider: 'anthropic-compatible' }> = {
+        provider: 'anthropic-compatible' as const,
+        baseUrl: row.baseUrl,
+        enabled: row.enabled
+      }
+      if (row.apiKey) configuration.apiKey = row.apiKey
+      if (Object.keys(headers).length) configuration.headers = headers
+      if (row.maxTokens !== null) configuration.maxTokens = row.maxTokens
+      return configuration
+    }
+    default:
+      throw new Error(`Unknown built-in provider '${row.id}'.`)
+  }
+}
+
+/** Returns the selection when it still exists among the given ids, else null. */
+function sanitizeSelection(selection: string | null, existingIds: string[]): string | null {
+  return selection !== null && existingIds.includes(selection) ? selection : null
+}
+
+function toProviderValues(configuration: ProviderConfiguration) {
+  return {
+    apiFormat: null,
+    apiKey: 'apiKey' in configuration ? (configuration.apiKey ?? null) : null,
+    baseUrl: configuration.baseUrl,
+    enabled: configuration.enabled ?? false,
+    headers: JSON.stringify(configuration.headers ?? {}),
+    icon: null,
+    maxTokens:
+      configuration.provider === 'anthropic-compatible' ? (configuration.maxTokens ?? null) : null,
+    name: null
+  }
+}
+
+function toCustomProvider(row: typeof providers.$inferSelect): CustomProvider {
+  if (!row.apiFormat || !row.icon || !row.name)
+    throw new Error(`Custom provider '${row.id}' is incomplete.`)
+  return CustomProviderSchema.parse({
+    apiFormat: row.apiFormat,
+    apiKey: row.apiKey ?? undefined,
+    baseUrl: row.baseUrl,
+    enabled: row.enabled,
+    headers: parseHeaders(row.headers),
+    icon: row.icon,
+    id: row.id,
+    name: row.name
+  })
+}
+
+function toCustomProviderValues(provider: CustomProvider) {
+  return {
+    id: provider.id,
+    kind: 'custom' as const,
+    apiFormat: provider.apiFormat,
+    apiKey: provider.apiKey ?? null,
+    baseUrl: provider.baseUrl,
+    enabled: provider.enabled ?? false,
+    headers: JSON.stringify(provider.headers),
+    icon: provider.icon,
+    maxTokens: null,
+    name: provider.name
+  }
+}
+
+function toModelEntry(model: typeof providerModels.$inferSelect): ModelEntry {
+  return {
+    id: model.id,
+    provider: model.providerId,
+    modelId: model.modelId,
+    displayName: model.displayName,
+    enabled: model.enabled
+  }
+}
+
+function getFirstDiscoveryOrder(database: ProviderDatabase['db'], providerId: string): number {
+  const discoveryOrders = database
+    .select({ discoveryOrder: providerModels.discoveryOrder })
+    .from(providerModels)
+    .where(eq(providerModels.providerId, providerId))
+    .all()
+  return Math.min(0, ...discoveryOrders.map(({ discoveryOrder }) => discoveryOrder)) - 1
+}
+
+function sortProviders(providerRows: Array<typeof providers.$inferSelect>) {
+  return [...providerRows].sort((left, right) => {
+    if (left.enabled && right.enabled)
+      return (
+        (left.enabledOrder ?? Number.MAX_SAFE_INTEGER) -
+        (right.enabledOrder ?? Number.MAX_SAFE_INTEGER)
+      )
+    if (left.enabled) return -1
+    if (right.enabled) return 1
+    return 0
+  })
+}
+
+function sortModels(models: Array<typeof providerModels.$inferSelect>) {
+  return [...models].sort((left, right) => {
+    if (left.providerId !== right.providerId) return left.providerId.localeCompare(right.providerId)
+    if (left.enabled && right.enabled) return (left.enabledOrder ?? 0) - (right.enabledOrder ?? 0)
+    if (left.enabled) return -1
+    if (right.enabled) return 1
+    return left.discoveryOrder - right.discoveryOrder
+  })
+}
+
+function parseHeaders(value: string): Record<string, string> {
+  try {
+    return ProviderHeadersSchema.safeParse(JSON.parse(value)).data ?? {}
+  } catch {
+    return {}
+  }
+}
+
+export { addProviderModel, findEnabledModel, readLibrary, replaceLibrary, syncProviderModels }

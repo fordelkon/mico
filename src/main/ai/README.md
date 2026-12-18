@@ -1,15 +1,15 @@
 # Desktop AI Host
 
-The main process connects the coding agent to desktop storage, approvals, and event delivery.
+[Main startup](../main.ts) passes models, memory, MCP servers and the session database to [`SessionHost`](session/session-host.ts). It recovers interrupted runs before [registering IPC handlers](../ipc/register.ts). Import each AI module through its `index.ts`.
 
-| Module | Responsibility |
+| Public entry | Where to make a change |
 | --- | --- |
-| `conversation` | SQLite session transactions, journal and replay, pending window approvals, and composition of the coding agent |
-| `models` | Provider settings, model discovery, provider construction, and saved profile resolution |
-| `workspace` | Registered project roots and workspace selection |
-| `memory` | Atomic user and project memory storage, revision checks, and deletion |
-| `mcp` | [Server settings, discovery and approved tool calls](../../../docs/mcp.md) |
+| [SessionHost](session/index.ts) | [SQLite session operations](session/sqlite-session-store.ts), [window-scoped approvals](session/approvals.ts) and [run diagnostics](session/diagnostics.ts) |
+| [Models](models/index.ts) | [Model discovery and profile resolution](models/models.ts), [saved provider settings](models/provider-library.ts) and [live provider reuse](models/provider-cache.ts) |
+| [Workspaces](workspace/index.ts) | [Project registration, workspace selection and skill browsing](workspace/workspaces.ts) |
+| [Memories](memory/index.ts) | [User and project records](memory/memories.ts), [recall](memory/recall.ts) and [evidence verification](memory/evidence.ts) |
+| [McpServers](mcp/index.ts) | [Reviewed server settings](mcp/servers.ts), [connections](mcp/connection.ts) and [approved tool calls](../../../docs/mcp.md) |
 
-[`@mico/coding-agent`](../../../packages/coding-agent/README.md) owns tools, skill discovery, prompts, context projection, and session orchestration. The host implements its interfaces and forwards events through the typed IPC surface. The environment-neutral `@mico/coding-agent/contracts` entry supplies the schemas used by main, preload, and renderer.
+`SessionHost.agent` runs turns through [`@mico/coding-agent`](../../../packages/coding-agent/README.md). `SessionHost.sessions` exposes the desktop operations on the same [`SessionStore`](../../../packages/coding-agent/src/session/session-store.ts) that the agent uses. Permission responses go through `SessionHost.respondToPermission` so only the requesting window can resolve an approval.
 
-See [design and lifecycle contracts](../../../docs/design.md#main-ai-modules) for the ownership of admission, compaction, recovery, and shutdown.
+For transaction boundaries, replay and shutdown, see [Main AI Modules](../../../docs/design.md#main-ai-modules).

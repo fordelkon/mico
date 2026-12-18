@@ -1,27 +1,27 @@
 import { join } from 'node:path'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { app } from 'electron'
-import { Conversations } from './ai/conversation'
 import { McpServers } from './ai/mcp'
-import { Models } from './ai/models'
 import { Memories } from './ai/memory'
+import { Models } from './ai/models'
+import { SessionHost } from './ai/session'
 import { Workspaces } from './ai/workspace'
-import { SessionDatabase } from './data/session-database'
-import { registerIpc } from './ipc'
-import { MainWindowService } from './services/main-window-service'
-import { PreferenceService } from './services/preference-service'
-import { registerProviderDraftFlush } from './services/provider-draft-flush'
-import { TrayService } from './services/tray-service'
-import { registerAppQuitHandler } from './services/window-lifecycle'
+import { SessionDatabase } from './data/sessions/database'
+import { AppearancePreferences } from './desktop/appearance-preferences'
+import { registerAppQuitHandler } from './desktop/lifecycle'
+import { MainWindow } from './desktop/main-window'
+import { registerProviderDraftFlush } from './desktop/provider-draft-flush'
+import { SystemTray } from './desktop/tray'
+import { registerIpc } from './ipc/register'
 
 type MainServices = {
-  mainWindow: MainWindowService
-  conversations: Conversations
-  preference: PreferenceService
+  mainWindow: MainWindow
+  sessionHost: SessionHost
+  appearancePreferences: AppearancePreferences
   models: Models
   mcp: McpServers
   sessionDatabase: SessionDatabase
-  tray: TrayService
+  tray: SystemTray
   workspace: Workspaces
 }
 
@@ -32,48 +32,48 @@ type MainServices = {
  */
 async function createMainServices(): Promise<MainServices> {
   const flushProviderDraft = registerProviderDraftFlush()
-  const preference = new PreferenceService()
+  const appearancePreferences = new AppearancePreferences()
   const models = new Models()
   const sessionDatabase = new SessionDatabase()
   const workspace = new Workspaces()
   const mcp = new McpServers(app.getPath('userData'))
 
-  await preference.initialize()
+  await appearancePreferences.initialize()
   await models.initialize()
   await sessionDatabase.initialize()
   await workspace.initialize()
   await mcp.initialize()
 
   const memories = new Memories({ directory: join(app.getPath('userData'), 'memory') })
-  const conversations = new Conversations({
+  const sessionHost = new SessionHost({
     database: sessionDatabase,
     mcp,
     models,
     memories
   })
-  conversations.sessions.recoverInterruptedRuns()
+  sessionHost.sessions.recoverInterruptedRuns()
 
   // The tray is constructed after the window it monitors; the closure defers the
   // reference so the quit behavior reads the final tray instance.
-  let trayService: TrayService
-  const mainWindow = new MainWindowService({
-    shouldKeepWindowOpen: () => trayService.shouldKeepWindowOpen(),
+  let tray: SystemTray
+  const mainWindow = new MainWindow({
+    shouldKeepWindowOpen: () => tray.shouldKeepWindowOpen(),
     flushProviderDraft,
-    getInitialBackgroundColor: () => preference.getWindowBackgroundColor()
+    getInitialBackgroundColor: () => appearancePreferences.getWindowBackgroundColor()
   })
-  trayService = new TrayService(mainWindow)
+  tray = new SystemTray(mainWindow)
 
   mainWindow.initialize()
-  trayService.initialize()
+  tray.initialize()
 
   return {
     mainWindow,
-    conversations,
+    sessionHost,
     mcp,
-    preference,
+    appearancePreferences,
     models,
     sessionDatabase,
-    tray: trayService,
+    tray,
     workspace
   }
 }
@@ -81,9 +81,9 @@ async function createMainServices(): Promise<MainServices> {
 function startApp(services: MainServices): void {
   registerIpc({
     mcp: services.mcp,
-    conversations: services.conversations,
+    sessionHost: services.sessionHost,
     mainWindow: services.mainWindow,
-    preference: services.preference,
+    appearancePreferences: services.appearancePreferences,
     models: services.models,
     workspace: services.workspace
   })
@@ -156,13 +156,13 @@ if (gotTheLock) {
     prepareToQuit: async () => {
       await startup
       services?.tray.beginQuit()
-      services?.conversations.agent.beginShutdown()
+      services?.sessionHost.agent.beginShutdown()
       const mcpClose = services?.mcp.close()
       try {
         await services?.mainWindow.prepareToQuit()
       } finally {
         try {
-          await services?.conversations.agent.drain()
+          await services?.sessionHost.agent.drain()
         } finally {
           await mcpClose
         }
@@ -170,7 +170,7 @@ if (gotTheLock) {
     },
     dispose: () => {
       try {
-        services?.conversations.agent.dispose()
+        services?.sessionHost.agent.dispose()
       } finally {
         try {
           services?.models.close()

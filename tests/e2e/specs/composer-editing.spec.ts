@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { WindowApiType } from '../../../src/preload/api'
+import type { DesktopApi } from '../../../src/shared/ipc/contracts'
 import { expect, test } from '../fixtures/local-provider.fixture'
 import { composer } from '../utils/chat'
 import { editKeys } from '../utils/edit-keys'
@@ -31,7 +31,7 @@ test('user edits an invocation when drafting, then completion, atomic deletion, 
   const defaultRoot = await app.window.evaluate(async () => {
     if (!('api' in window)) throw new Error('The renderer preload API is unavailable.')
     // SAFETY: The real preload exposes this public API at the checked window property.
-    const api = window.api as WindowApiType
+    const api = window.api as DesktopApi
     const project = (await api.workspaces.list()).find(({ isDefault }) => isDefault)
     if (!project) throw new Error('Default workspace is missing.')
     return project.rootPath

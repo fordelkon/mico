@@ -12,7 +12,7 @@ import type { ProviderLibrary } from '@shared/data/schemas/provider'
 import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { ProviderDatabase } from '@main/data/provider-database'
+import { ProviderDatabase } from '@main/data/providers/database'
 import { Models } from './models'
 
 type CreatedProvider = Pick<ChatProvider, 'getModelCapabilities' | 'stream'>
@@ -540,6 +540,28 @@ describe('Models', () => {
         enabled: false
       }
     ])
+  })
+
+  it('user syncs when providers share a model name, then only removing the selected entry clears selection', async () => {
+    const models = await createModels()
+    const selected = await selectOllamaModel(models, 'shared-model')
+    const library = models.getLibrary()
+    await models.saveLibrary({
+      ...library,
+      configurations: [
+        ...library.configurations,
+        { provider: 'openai-compatible', baseUrl: 'https://example.test/v1', enabled: true }
+      ]
+    })
+    await models.addModel({ provider: 'openai-compatible', modelId: selected.modelId })
+
+    await models.syncModels({ provider: 'openai-compatible', models: [] })
+    expect(models.getLibrary().selectedModelId).toBe(selected.id)
+    expect(models.resolveForSession(null).configuration.provider).toBe('ollama')
+
+    await models.syncModels({ provider: 'ollama', models: [] })
+    expect(models.getLibrary().selectedModelId).toBeNull()
+    expect(() => models.resolveForSession(null)).toThrow(ModelSelectionError)
   })
 
   it('user sees manual models added when the library is synced, then they are disabled, first, and unique', async () => {

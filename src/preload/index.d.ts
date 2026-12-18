@@ -1,7 +1,7 @@
-import type { WindowApiType } from './api'
+import type { DesktopApi } from '@shared/ipc/contracts'
 
 declare global {
   interface Window {
-    api: WindowApiType
+    api: DesktopApi
   }
 }

@@ -1,6 +1,8 @@
-import { contextBridge } from 'electron'
+import { contextBridge, ipcRenderer } from 'electron'
 
-import { api } from './api'
+import { createDesktopApi } from './desktop-api'
+
+const api = createDesktopApi(ipcRenderer, process.platform)
 
 if (process.contextIsolated) {
   try {

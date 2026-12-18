@@ -24,47 +24,47 @@ function check(file, code) {
 
 describe('Process imports', () => {
   it.each([
-    ['src/renderer/src/example.js', "import 'node:fs'"],
+    ['src/renderer/example.js', "import 'node:fs'"],
     ['src/shared/example.js', "import 'path'"],
     ['src/shared/example.js', "import 'react'"],
-    ['src/renderer/src/example.js', "import '@electron-toolkit/utils'"],
+    ['src/renderer/example.js', "import '@electron-toolkit/utils'"],
     ['packages/ai-providers/src/example.js', "import 'electron'"],
     ['packages/ai-providers/src/example.js', "import 'node:fs'"],
     ['packages/ai-providers/src/adapters/openai.js', "import 'node:path'"],
     ['packages/ai-providers/src/example.js', "import 'crypto'"],
-    ['src/renderer/src/example.js', "import('@main/main')"],
-    ['src/renderer/src/example.js', "import '@shared/../main/main'"],
-    ['src/renderer/src/example.js', "export * from '../../main/main'"],
-    ['src/shared/example.js', "export { value } from '../renderer/src/App'"],
+    ['src/renderer/example.js', "import('@main/main')"],
+    ['src/renderer/example.js', "import '@shared/../main/main'"],
+    ['src/renderer/example.js', "export * from '../main/main'"],
+    ['src/shared/example.js', "export { value } from '../renderer/App'"],
     ['src/preload/example.js', "require('../main/main')"],
     ['packages/ui/src/example.js', "import '@shared/data/types'"],
     ['packages/ai-providers/src/example.js', "import '../../../src/main/main'"],
     ['src/main/example.js', "import '../../packages/ai-providers/src/index'"],
     ['src/main/example.js', "import '@mico/ai-providers/streaming/sse'"],
-    ['src/renderer/src/example.js', "import '@mico/ui/src/index'"],
-    ['src/renderer/src/example.js', "import 'electron'"],
-    ['src/renderer/src/example.js', "import '@mico/ai-providers'"],
-    ['src/main/example.js', "import './ai/conversation/runtime'"],
-    ['src/main/ai/models/example.js', "import '../conversation'"],
+    ['src/renderer/example.js', "import '@mico/ui/src/index'"],
+    ['src/renderer/example.js', "import 'electron'"],
+    ['src/renderer/example.js', "import '@mico/ai-providers'"],
+    ['src/main/example.js', "import './ai/session/sqlite-session-store'"],
+    ['src/main/ai/models/example.js', "import '../session'"],
     ['src/main/ai/workspace/example.js', "require('../models')"],
-    ['src/main/ai/conversation/example.js', "import '../models/index/../resolver'"],
-    ['src/main/example.js', "import '@renderer/../../main/ai/conversation/runtime'"],
-    ['packages/agent-core/src/example.js', "import '@main/ai/conversation'"],
-    ['packages/agent-core/src/example.js', "import '../../../src/main/data/session-database'"],
+    ['src/main/ai/session/example.js', "import '../models/index/../resolver'"],
+    ['src/main/example.js', "import '@renderer/../main/ai/session/sqlite-session-store'"],
+    ['packages/agent-core/src/example.js', "import '@main/ai/session'"],
+    ['packages/agent-core/src/example.js', "import '../../../src/main/data/sessions/database'"],
     ['packages/agent-core/src/example.js', "import '@shared/data/types'"],
     ['packages/agent-core/src/example.js', "import 'node:fs/promises'"],
     ['packages/agent-core/src/example.js', "import 'electron'"],
     ['packages/ai-providers/src/example.js', "import '@mico/agent-core'"],
-    ['src/renderer/src/example.js', "import '@mico/agent-core'"],
+    ['src/renderer/example.js', "import '@mico/agent-core'"],
     ['src/main/example.js', "import '../../packages/agent-core'"],
     ['packages/coding-agent/src/tools/example.js', "import 'electron'"],
     ['packages/coding-agent/src/tools/example.js', "import '@shared/data/types'"],
     ['packages/coding-agent/src/tools/example.js', "import '@main/ai/memory'"],
     ['packages/agent-core/src/example.js', "import '@mico/coding-agent'"],
     ['src/main/example.js', "import '@mico/coding-agent/tools'"],
-    ['src/renderer/src/example.js', "import '@mico/coding-agent'"],
+    ['src/renderer/example.js', "import '@mico/coding-agent'"],
     ['src/main/example.js', "import '@mico/ui/lib/utils'"],
-    ['src/renderer/src/example.js', "import '@mico/ui/styles/missing.css'"],
+    ['src/renderer/example.js', "import '@mico/ui/styles/missing.css'"],
     ['src/shared/example.js', "import '@mico/coding-agent/contracts/skills'"],
     ['src/preload/example.js', "import '../../packages/coding-agent/src/contracts'"],
     ['packages/coding-agent/src/contracts/example.js', "export * from '../tools'"],
@@ -85,18 +85,15 @@ describe('Process imports', () => {
     ['packages/coding-agent/src/contracts/example.ts', "export * from 'ai'"],
     ['packages/coding-agent/src/contracts/example.ts', "import('ai')"],
     ['packages/coding-agent/src/contracts/example.ts', "require('ai')"],
-    ['src/main/ai/memory/example.js', "import('../conversation')"],
-    ['src/main/ai/conversation/example.js', "import '@mico/agent-core/src/loop/model-loop'"],
-    ['src/renderer/src/App.js', "import './hooks/chat/chat-session-instances'"],
-    [
-      'src/renderer/src/components/example.js',
-      "import('../hooks/chat/index/../chat-session-instances')"
-    ],
-    ['src/renderer/src/components/chat/example.js', "import '@ai-sdk/react'"],
-    ['src/renderer/src/components/chat/example.test.js', "import '@ai-sdk/react'"],
-    ['src/renderer/src/components/chat/example.js', "export * from '@ai-sdk/react/subscription'"],
+    ['src/main/ai/memory/example.js', "import('../session')"],
+    ['src/main/ai/session/example.js', "import '@mico/agent-core/src/loop/model-loop'"],
+    ['src/renderer/App.js', "import './hooks/chat/use-chat-sessions'"],
+    ['src/renderer/components/example.js', "import('../hooks/chat/index/../use-chat-sessions')"],
+    ['src/renderer/components/chat/example.js', "import '@ai-sdk/react'"],
+    ['src/renderer/components/chat/example.test.js', "import '@ai-sdk/react'"],
+    ['src/renderer/components/chat/example.js', "export * from '@ai-sdk/react/subscription'"],
     ['src/main/example.js', "import './ai/mcp/servers'"],
-    ['src/main/ai/mcp/example.js', "import '../conversation'"],
+    ['src/main/ai/mcp/example.js', "import '../session'"],
     ['src/main/ai/models/example.js', "import '../mcp'"],
     ['packages/coding-agent/src/runtime/turn/executor.ts', "import '../../harness/workspace'"],
     ['packages/coding-agent/src/extensions/runner.ts', "import './builtin/frontier'"],
@@ -170,20 +167,20 @@ describe('Process imports', () => {
     ['src/main/example.js', "import '@mico/ai-providers'"],
     ['src/main/example.js', "import 'node:fs/promises'"],
     ['src/preload/example.js', "import 'electron'"],
-    ['src/renderer/src/example.js', "import '@mico/ui'"],
-    ['src/renderer/src/example.js', "import('@shared/theme/theme-registry')"],
+    ['src/renderer/example.js', "import '@mico/ui'"],
+    ['src/renderer/example.js', "import('@shared/theme/theme-registry')"],
     ['src/shared/example.js', "import './data/types'"],
     ['packages/ui/src/example.js', "import '@mico/ui/lib/utils'"],
     ['packages/ai-providers/src/example.js', "import './streaming/sse'"],
     ['packages/ai-providers/src/example.test.js', "import 'node:fs/promises'"],
     ['packages/ai-providers/src/__tests__/helper.js', "import 'node:path'"],
-    ['src/main/example.js', "import './ai/conversation'"],
+    ['src/main/example.js', "import './ai/session'"],
     ['src/main/example.js', "import '@main/ai/models/index'"],
-    ['src/main/ai/conversation/example.js', "import '../workspace'"],
-    ['src/main/ai/conversation/example.js', "export * from '../models/index.js'"],
-    ['src/main/ai/conversation/example.js', "import './runtime'"],
+    ['src/main/ai/session/example.js', "import '../workspace'"],
+    ['src/main/ai/session/example.js', "export * from '../models/index.js'"],
+    ['src/main/ai/session/example.js', "import './sqlite-session-store'"],
     ['src/main/ai/workspace/example.js', "import '@mico/coding-agent'"],
-    ['src/main/ai/conversation/example.js', "import '../memory'"],
+    ['src/main/ai/session/example.js', "import '../memory'"],
     ['packages/coding-agent/src/tools/example.js', "export * from '@mico/agent-core'"],
     ['packages/coding-agent/src/tools/example.js', "import '@mico/ai-providers'"],
     ['packages/coding-agent/src/tools/example.js', "import 'node:fs'"],
@@ -196,24 +193,24 @@ describe('Process imports', () => {
     ['packages/coding-agent/src/contracts/example.ts', "export { type UIMessageChunk } from 'ai'"],
     ['packages/coding-agent/src/contracts/example.ts', "export type * from 'ai'"],
     ['packages/coding-agent/src/contracts/example.test.ts', "import { describe } from 'vitest'"],
-    ['src/renderer/src/example.js', "import '@mico/coding-agent/contracts'"],
+    ['src/renderer/example.js', "import '@mico/coding-agent/contracts'"],
     ['src/shared/example.js', "import '@mico/coding-agent/contracts'"],
     ['src/preload/example.js', "import '@mico/coding-agent/contracts'"],
     ['packages/agent-core/src/example.js', "import './contracts'"],
     ['packages/agent-core/src/example.js', "import '@mico/ai-providers'"],
     ['packages/agent-core/src/loop/model-loop.test.js', "import '../index'"],
-    ['src/main/ai/models/example.test.js', "import '../conversation'"],
+    ['src/main/ai/models/example.test.js', "import '../session'"],
     ['packages/agent-core/src/example.test.js', "import 'node:fs/promises'"],
-    ['src/renderer/src/App.js', "import './hooks/chat'"],
-    ['src/renderer/src/components/chat/example.js', "import '@renderer/hooks/chat/index'"],
-    ['src/renderer/src/hooks/chat/example.js', "import './chat-session-instances'"],
-    ['src/renderer/src/hooks/chat/example.test.js', "import '@ai-sdk/react'"],
+    ['src/renderer/App.js', "import './hooks/chat'"],
+    ['src/renderer/components/chat/example.js', "import '@renderer/hooks/chat/index'"],
+    ['src/renderer/hooks/chat/example.js', "import './use-chat-sessions'"],
+    ['src/renderer/hooks/chat/example.test.js', "import '@ai-sdk/react'"],
     [
-      'src/renderer/src/services/ai-transport/electron-chat-transport.test.js',
+      'src/renderer/services/ai-transport/electron-chat-transport.test.js',
       "import '@ai-sdk/react'"
     ],
     ['src/main/example.js', "import './ai/mcp'"],
-    ['src/main/ai/conversation/example.js', "import '../mcp'"],
+    ['src/main/ai/session/example.js', "import '../mcp'"],
     ['src/main/ai/mcp/example.js', "import './servers'"],
     ['packages/coding-agent/src/runtime/turn/executor.ts', "import '../../models/model-profile'"],
     ['packages/coding-agent/src/runtime/turn/executor.ts', "import '../../presentation/display'"],
@@ -238,7 +235,7 @@ describe('Process imports', () => {
 
   it.each([
     [
-      'src/renderer/src/example.js',
+      'src/renderer/example.js',
       "import 'node:fs'",
       [
         'node:fs',
@@ -249,7 +246,7 @@ describe('Process imports', () => {
       ]
     ],
     [
-      'src/renderer/src/example.js',
+      'src/renderer/example.js',
       "import '@mico/coding-agent'",
       ['@mico/coding-agent', '@mico/coding-agent/contracts']
     ],
@@ -278,7 +275,7 @@ describe('Process imports', () => {
       ]
     ],
     [
-      'src/renderer/src/example.js',
+      'src/renderer/example.js',
       "import '@mico/ai-providers/streaming/sse'",
       [
         '@mico/ai-providers/streaming/sse',
@@ -292,9 +289,9 @@ describe('Process imports', () => {
       ['../../packages/coding-agent/src/contracts', '@mico/coding-agent/contracts']
     ],
     [
-      'src/renderer/src/App.js',
-      "import './hooks/chat/chat-session-instances'",
-      ['./hooks/chat/chat-session-instances', '@renderer/hooks/chat', 'index.ts']
+      'src/renderer/App.js',
+      "import './hooks/chat/use-chat-sessions'",
+      ['./hooks/chat/use-chat-sessions', '@renderer/hooks/chat', 'index.ts']
     ],
     [
       'src/main/example.js',
@@ -302,18 +299,18 @@ describe('Process imports', () => {
       ['./ai/mcp/servers', '@main/ai/mcp', 'src/main/ai/mcp/index.ts']
     ],
     [
-      'src/renderer/src/components/chat/example.js',
+      'src/renderer/components/chat/example.js',
       "import '@ai-sdk/react'",
       ['@ai-sdk/react', '@renderer/hooks/chat', 'useConversationTranscript', 'usePendingApprovals']
     ],
     [
       'src/main/ai/models/example.js',
-      "import '../conversation'",
+      "import '../session'",
       [
-        '../conversation',
-        'conversation -> models, workspace, memory, mcp',
+        '../session',
+        'session -> models, workspace, memory, mcp',
         'src/shared/',
-        'src/main/ai/conversation/'
+        'src/main/ai/session/'
       ]
     ],
     [
@@ -377,7 +374,7 @@ describe('Process imports', () => {
       ['agent-core', '@mico/coding-agent', 'AgentHistoryPort', 'agent-core, ai-providers']
     ],
     [
-      'src/renderer/src/example.js',
+      'src/renderer/example.js',
       "import '@mico/ui/src/index'",
       ['@mico/ui/src/index', '@mico/ui', 'packages/ui/src/index.ts']
     ],
@@ -387,7 +384,7 @@ describe('Process imports', () => {
       ['@mico/coding-agent/tools', '@mico/coding-agent', 'packages/coding-agent/src/index.ts']
     ],
     [
-      'src/main/ai/conversation/example.js',
+      'src/main/ai/session/example.js',
       "import '@mico/agent-core/src/loop/model-loop'",
       [
         '@mico/agent-core/src/loop/model-loop',
@@ -397,11 +394,11 @@ describe('Process imports', () => {
     ],
     [
       'src/main/example.js',
-      "import './ai/conversation/runtime'",
-      ['./ai/conversation/runtime', '@main/ai/conversation', 'src/main/ai/conversation/index.ts']
+      "import './ai/session/sqlite-session-store'",
+      ['./ai/session/sqlite-session-store', '@main/ai/session', 'src/main/ai/session/index.ts']
     ],
     [
-      'src/main/ai/conversation/example.js',
+      'src/main/ai/session/example.js',
       "import '../models/index/../resolver'",
       ['../models/index/../resolver', '@main/ai/models', 'src/main/ai/models/index.ts']
     ],

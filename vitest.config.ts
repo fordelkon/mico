@@ -7,7 +7,7 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
-      '@renderer': fileURLToPath(new URL('./src/renderer/src', import.meta.url)),
+      '@renderer': fileURLToPath(new URL('./src/renderer', import.meta.url)),
       '@shared': fileURLToPath(new URL('./src/shared', import.meta.url))
     }
   },
@@ -35,7 +35,7 @@ export default defineConfig({
         extends: true,
         test: {
           environment: 'jsdom',
-          include: ['src/renderer/src/**/*.{test,spec}.{ts,tsx}', 'src/shared/**/*.{test,spec}.ts'],
+          include: ['src/renderer/**/*.{test,spec}.{ts,tsx}', 'src/shared/**/*.{test,spec}.ts'],
           name: 'renderer',
           setupFiles: ['./src/renderer/test/setup.ts']
         }

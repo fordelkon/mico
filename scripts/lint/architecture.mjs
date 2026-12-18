@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const workspace = createRequire(import.meta.url)
-const aliases = { '@main': 'src/main', '@renderer': 'src/renderer/src', '@shared': 'src/shared' }
+const aliases = { '@main': 'src/main', '@renderer': 'src/renderer', '@shared': 'src/shared' }
 const allowed = {
   main: ['main', 'shared', 'agent-core', 'ai-providers', 'coding-agent', 'contracts'],
   preload: ['preload', 'shared', 'contracts'],
@@ -26,12 +26,12 @@ function owner(path) {
   return /^(?:src|packages)\/([^/]+)/.exec(path)?.[1]
 }
 
-const chat = 'src/renderer/src/hooks/chat'
-const conversation = 'src/main/ai/conversation'
+const chat = 'src/renderer/hooks/chat'
+const session = 'src/main/ai/session'
 
 const modulePublicAlias = {
   [chat]: '@renderer/hooks/chat',
-  [conversation]: '@main/ai/conversation',
+  [session]: '@main/ai/session',
   'src/main/ai/models': '@main/ai/models',
   'src/main/ai/workspace': '@main/ai/workspace',
   'src/main/ai/memory': '@main/ai/memory',
@@ -40,7 +40,7 @@ const modulePublicAlias = {
 
 function moduleRoot(path) {
   if (path === chat || path.startsWith(`${chat}/`)) return chat
-  return /^src\/main\/ai\/(?:conversation|models|workspace|memory|mcp)(?=\/|$)/.exec(path)?.[0]
+  return /^src\/main\/ai\/(?:session|models|workspace|memory|mcp)(?=\/|$)/.exec(path)?.[0]
 }
 
 const internalPackageGuards = [
@@ -359,9 +359,9 @@ const processImports = {
       privateModule:
         'Cannot import internal file "{{specifier}}" from {{target}}. Fix: Import from its public barrel "{{publicEntry}}" (or re-export the symbol from {{target}}/index.ts if it is not yet public).',
       chatSdk:
-        'Renderer modules outside src/renderer/src/hooks/chat must not import "{{specifier}}". Fix: Consume chat state via "@renderer/hooks/chat" (e.g., useConversationTranscript, usePendingApprovals) so SDK Chat instances and subscriptions stay encapsulated.',
+        'Renderer modules outside src/renderer/hooks/chat must not import "{{specifier}}". Fix: Consume chat state via "@renderer/hooks/chat" (e.g., useConversationTranscript, usePendingApprovals) so SDK Chat instances and subscriptions stay encapsulated.',
       aiDirection:
-        '{{source}} must not import "{{specifier}}" ({{target}}). src/main/ai/ follows one-way composition (conversation -> models, workspace, memory, mcp). Fix: Hoist shared types/contracts into src/shared/ or @mico/coding-agent/contracts, or compose these modules inside src/main/ai/conversation/.',
+        '{{source}} must not import "{{specifier}}" ({{target}}). src/main/ai/ follows one-way composition (session -> models, workspace, memory, mcp). Fix: Hoist shared types/contracts into src/shared/ or @mico/coding-agent/contracts, or compose these modules inside src/main/ai/session/.',
       packageDirection: '{{reason}} (imported "{{specifier}}"). Fix: {{remediation}}'
     }
   },
@@ -374,7 +374,7 @@ const processImports = {
     const isTest = /(?:\/__tests__\/|\.test\.[cm]?[jt]sx?$)/.test(path)
     const ownsSdk =
       sourceModule === chat ||
-      /^src\/renderer\/src\/services\/ai-transport\/[^/]+\.test\.[jt]s$/.test(path)
+      /^src\/renderer\/services\/ai-transport\/[^/]+\.test\.[jt]s$/.test(path)
 
     function check(node) {
       const specifier = node?.value
@@ -466,7 +466,7 @@ const processImports = {
       }
       const targetModule = moduleRoot(targetPath)
       if (!targetModule || targetModule === sourceModule) return
-      if (source === 'main' && sourceModule && sourceModule !== conversation && !isTest) {
+      if (source === 'main' && sourceModule && sourceModule !== session && !isTest) {
         context.report({
           node,
           messageId: 'aiDirection',

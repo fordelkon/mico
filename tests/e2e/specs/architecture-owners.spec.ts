@@ -1,4 +1,4 @@
-import type { WindowApiType } from '../../../src/preload/api'
+import type { DesktopApi } from '../../../src/shared/ipc/contracts'
 
 import { expect, test } from '../fixtures/local-provider.fixture'
 
@@ -30,7 +30,7 @@ test('user quits with a pending provider edit when restarting, then the latest U
     await app.window.evaluate(async () => {
       if (!('api' in window)) throw new Error('The renderer preload API is unavailable.')
       // SAFETY: The real renderer preload exposes the public API at the checked window property.
-      const api = window.api as WindowApiType
+      const api = window.api as DesktopApi
       const library = await api.providers.getLibrary()
       return library.customProviders.find(({ name }) => name === 'E2E Local')?.baseUrl
     })
