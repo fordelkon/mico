@@ -34,13 +34,13 @@ for await (const chunk of stream) {
 - `anthropic-compatible` — 兼容 Anthropic Messages 协议的端点
 - `ollama` — Ollama 原生 `/api/chat` API
 
-所有适配器均输出 `reasoning-start`、`reasoning-delta`、`reasoning-end` 与文本分片，并在 `provider-finish` 中上报归一化的 `ProviderUsage` 计数（上游协议提供时包含 `inputTokens`、`cachedInputTokens`、`cacheWriteTokens`、`outputTokens`、`reasoningTokens` 与 `totalTokens`）。各适配器统一采用“非缓存输入 token”口径：`inputTokens` 不重复包含缓存命中与缓存写入部分，使得这些字段存在时满足 `inputTokens + cachedInputTokens + cacheWriteTokens + outputTokens === totalTokens`。
+所有适配器在 `ChatProvider` 上暴露只读的 `provider` 与 `modelId` 元数据（Anthropic 另暴露 `isAdaptiveThinking()`），均输出 `reasoning-start`、`reasoning-delta`、`reasoning-end` 与文本分片，并在 `provider-finish` 中上报归一化的 `ProviderUsage` 计数（上游协议提供时包含 `inputTokens`、`cachedInputTokens`、`cacheWriteTokens`、`outputTokens`、`reasoningTokens` 与 `totalTokens`）。各适配器（包括在顶层或 `prompt_tokens_details` 上报 `cache_creation_input_tokens` / `cache_write_tokens` 的 OpenAI-compatible 网关）统一采用“非缓存输入 token”口径：`inputTokens` 不重复包含缓存命中与缓存写入部分，使得这些字段存在时满足 `inputTokens + cachedInputTokens + cacheWriteTokens + outputTokens === totalTokens`。
 
 消息历史由调用方应用持有，Provider 专属的重放数据保存在 `providerMetadata` 与 `replay` 字段中：
 
-- Anthropic 将推理签名与 `redacted_thinking` 数据块保留在 reasoning 分片上。
-- OpenAI Responses 同时支持 `previous_response_id` 续接与无状态加密推理重放：单次响应中多个加密推理项会按 `output_index` 完整保留，并在未使用 `previous_response_id` 且 `thinkingEffort !== 'none'` 时自动重放（覆盖 `'default'`、`'auto'` 以及所有显式推理档位）。
-- OpenAI-compatible 适配器在同 Provider 的工具调用多轮交互间保留 `reasoning_content`。
+- Anthropic 将推理签名与 `redacted_thinking` 数据块保留在 reasoning 分片上，并自动合并连续的 `user` 角色消息（包括紧随 `tool_result` 的 steering 或提醒文本），避免严格的 Bedrock/Vertex 网关拒绝相邻 `user` 回合，并确保滚动缓存断点锚定在不同回合上。
+- OpenAI Responses 同时支持 `previous_response_id` 续接与无状态加密推理重放：只要未使用 `previous_response_id` 且 `thinkingEffort !== 'none'`，就会请求 `include: ['reasoning.encrypted_content']`（经 `reasoningEncryptedContent` 独立协商），按 `output_index` 完整保留单次响应中的多个加密推理项，并在 `'default'`、`'auto'` 与显式思考档位下自动重放。
+- OpenAI-compatible 适配器在同 Provider 的工具调用多轮交互间保留 `reasoning_content`，并在单个增量分片上对镜像的网关推理别名字段（`reasoning_content`、`reasoning`、`reasoning_text`）去重，取首个非空字段，既不丢弃推理也不重复输出。
 
 ## 跨 Provider 重放与 Prompt Caching
 
@@ -48,11 +48,11 @@ for await (const chunk of stream) {
 
 每个适配器在序列化请求前都会通过 `transformMessages` 规整历史，且绝不原地修改调用方传入的数组或对象：
 
-- 因中断或崩溃遗留的孤儿 `tool-call` 分片会自动补齐合成错误 `tool-result`，避免上游 API 拒绝悬空调用。
+- 因中断或崩溃遗留的孤儿 `tool-call` 分片会自动补齐合成错误 `tool-result`，没有对应前置待决调用的孤儿 `tool-result` 分片也会被清理，避免上游 API 拒绝损坏的调用/结果配对。
 - 跨 Provider 或跨模型重放历史时，自动剥离异构推理块与续接锚点。
 - 当目标协议对工具调用 ID 有字符集或长度限制时，确定性清洗 ID 并保持调用与结果一一对齐。
 
-在 `provider.stream()` 中传入 `cacheRetention`（`'none' | 'short' | 'long'`）、`sessionId` 以及可选 `toolChoice`（`'auto' | 'none'`）即可启用 Prompt Caching 并在综合/压缩步完整保留工具声明：Anthropic 会在 `tools[last]`、`system` 以及最近两轮有效 user/tool-result 处附加最多 4 个 `cache_control` 断点（若代理网关拒绝 `tool_choice` 或 `cache_control`，则通过试探性提交协商平滑降级）；OpenAI 协议会传递按 64 个 Unicode 码位截断的 `prompt_cache_key`（在 Responses 且 `'long'` 模式下附加 `prompt_cache_retention: '24h'`）；三类适配器在 `sessionId` 存在且未禁用缓存时均会无冲突附带 `x-session-id` 会话亲和头。包根同时导出纯缓存保活决策与可重放性守卫（`evaluateCacheWarming`、`getCacheWarmingDelayMs`、`isCacheWarmingReplayable`）。`provider.stream()` 还支持按请求覆盖 `maxTokens` 与 `temperature`。
+在 `provider.stream()` 中传入 `cacheRetention`（`'none' | 'short' | 'long'`）、`sessionId` 以及可选 `toolChoice`（`'auto' | 'none'`）即可启用 Prompt Caching 并在综合/压缩步完整保留工具声明：Anthropic 会在 `tools[last]`、`system` 以及最近两轮有效 user/tool-result 处附加最多 4 个 `cache_control` 断点（`'long'` 模式下附加 `ttl: '1h'`）；OpenAI 协议通过带哈希后缀的 `clampPromptCacheKey` 传递不超过 64 个 Unicode 码位的 `prompt_cache_key`（超出 64 码位时以 `_<hash>` 保留唯一性，Responses 在 `'long'` 模式下另附 `prompt_cache_retention: '24h'`）；`ollama` 因 `/api/chat` 不支持原生 `tool_choice: 'none'`，在 `toolChoice === 'none'` 时省略 `tools`。Anthropic、OpenAI Responses 与 OpenAI-compatible 在 `sessionId` 存在且未禁用缓存时均会无冲突附带 `x-session-id` 会话亲和头。包根同时导出纯缓存保活决策与可重放性守卫（`evaluateCacheWarming`、`getCacheWarmingDelayMs`、`isCacheWarmingReplayable`）。`provider.stream()` 还支持按请求覆盖 `maxTokens` 与 `temperature`，并在 Anthropic、OpenAI Responses 与 OpenAI-compatible 开启推理/思考模式时自动省略 `temperature`。
 
 LM Studio 可在应用中通过其 OpenAI 兼容服务端点配置为自定义 `openai-compatible` Provider。
 
@@ -220,13 +220,13 @@ const readFile: ChatProviderTool = {
 | `anthropic-compatible` | 支持 |
 | `ollama` | 支持 |
 
-只有在抵达 Provider 原生完成边界并成功解析 JSON 后，调用才会作为可执行的 `tool-input-available` 分片发出。在退化为 `tool-input-error` 之前，组装器会先运行保守的字符串修复（`repairJsonString`）处理 JSON 字符串中未转义的控制字符与非法反斜杠转义；格式损坏或非对象的完整参数会发出 `tool-input-error`。OpenAI Responses（`response.incomplete` 且原因为 `max_output_tokens`）与 OpenAI-compatible（`finish_reason: 'length'`）在工具调用中途触及原生输出上限时都会干净收尾：放弃未完成的部分工具调用（绝不输出可执行调用）并产生 `'length'` 的 `provider-finish`（Responses 还会保留 `continuation` 响应 ID）。若在没有原生长度上限信号的情况下流提前中断且仍有未完成调用，则仍以 `ProviderError`（`kind: 'incomplete_stream'`）失败。调用方应在继续对话前妥善处理这些结果。
+只有在抵达 Provider 原生完成边界并成功解析 JSON 后，调用才会作为可执行的 `tool-input-available` 分片发出。在退化为 `tool-input-error` 之前，组装器会先运行保守的字符串修复（`repairJsonString`）处理 JSON 字符串中未转义的控制字符与非法反斜杠转义；格式损坏或非对象的完整参数会发出 `tool-input-error`。OpenAI Responses（`response.incomplete` 且原因为 `max_output_tokens`）与 OpenAI-compatible（`finish_reason: 'length'`）在工具调用中途触及原生输出上限时都会干净收尾：放弃未完成的部分工具调用（绝不输出可执行调用）并产生 `'length'` 的 `provider-finish`；当 Responses 放弃了部分工具调用时，会剥离 `continuation`（`responseId`），避免下一轮将 `previous_response_id` 续接到未应答调用上（仅在未放弃工具调用时保留 `continuation`）。若在没有原生长度上限信号的情况下流提前中断且仍有未完成调用，则仍以 `ProviderError`（`kind: 'incomplete_stream'`）失败。调用方应在继续对话前妥善处理这些结果。
 
-OpenAI Responses、OpenAI-compatible 与 Anthropic-compatible 适配器暴露统一的五档思考偏好（`none`、`low`、`medium`、`high`、`xhigh`），并乐观映射至各自的原生请求字段（Anthropic 自适应思考还会通过 `output_config.effort` 映射档位）。当端点对可选协议特性（`toolChoiceNone`、`cacheControl`、`promptCacheKey`、`streamOptions`）或思考参数返回 `400`/`422`（排除显式上下文超限错误）时，`request-negotiator` 会在当次请求内以试探方式重试降级候选——优先剥离 `tool_choice: 'none'` 再触及缓存特性——并**仅在某次重试返回 `2xx` 成功后**才将对应特性拒绝、自适应转预算思考降级或不支持的档位提交固化到 Provider 实例上——从而避免无关的 `400`/`422` 报错、`tool_choice` 不兼容或自适应思考回退在后续会话中永久污染 `cache_control` 或 `prompt_cache_key`。
+OpenAI Responses、OpenAI-compatible 与 Anthropic-compatible 适配器暴露统一的五档思考偏好（`none`、`low`、`medium`、`high`、`xhigh`），并乐观映射至各自的原生请求字段（Anthropic 自适应思考还会通过 `output_config.effort` 映射档位）。当端点对细粒度可选协议特性（`toolChoiceNone`、`cacheControlTtl`、`cacheControl`、`promptCacheRetention`、`promptCacheKey`、`reasoningEncryptedContent`、`streamOptions`）或思考参数返回 `400`/`422`（排除显式上下文超限错误）时，`request-negotiator` 会**优先执行单特性隔离试探**——确保拒绝 `cacheControlTtl` 或 `promptCacheRetention` 等细粒度特性不会连带关闭基础 `cacheControl` 或 `promptCacheKey`——仅在单特性隔离不足时才回退至累积剥离。针对 Anthropic 自适应思考，`'xhigh'` 会先试探自适应降档至 `'high'`，再回退到预算模式思考。所有特性拒绝、档位降级、自适应转预算回退或不支持档位均**仅在某次重试返回 `2xx` 成功后**才提交固化到 Provider 实例上，避免无关的 `400`/`422` 报错、`tool_choice` 不兼容或自适应思考回退在后续会话中永久污染 Prompt Caching。
 
 ## Provider 错误分类与完成边界
 
-从包根导出的 `ProviderError` 携带安全的 `message` 与错误类别 `kind`：`http`、`rate_limit`、`quota`、`context_overflow`、`transport`、`incomplete_stream` 或 `provider`。HTTP 错误会保留 `status` 以及合法的 `Retry-After` 元数据（`retryAfterMs` 与 Unix 毫秒 `retryAt`）。原始响应载荷与上游错误消息/cause 永远不会被保留。上下文超限（`context_overflow`）要求明确的已识别错误码或保守的上下文超限文本匹配，仅靠 `400`/`413` 状态码不足以判定；显式上下文超限错误不会触发思考参数协商。错误响应体最多检视 1 秒且不超过 16 KiB，未读连接会被及时取消而不阻塞分类。调用方取消会立刻中止检视且绝不发起降级重试。
+从包根导出的 `ProviderError` 携带安全的 `message` 与错误类别 `kind`：`http`、`rate_limit`、`quota`、`context_overflow`、`transport`、`incomplete_stream` 或 `provider`。HTTP 错误会保留 `status` 以及合法的 `Retry-After` 元数据（`retryAfterMs` 与 Unix 毫秒 `retryAt`）；HTTP `429` 响应会结合错误码与保守的账单/额度文案区分不可重试的 `quota` 耗尽与可重试的 `rate_limit` 限流，流内 SSE 错误若携带 `overloaded_error`、`rate_limit_error` 或 `rate_limit_exceeded` 同样归类为可重试的 `rate_limit`。原始响应载荷与上游错误消息/cause 永远不会被保留。上下文超限（`context_overflow`）要求明确的已识别错误码或保守的上下文超限文本匹配，仅靠 `400`/`413` 状态码不足以判定；显式上下文超限错误不会触发思考参数协商。错误响应体最多检视 1 秒且不超过 16 KiB，未读连接会被及时取消而不阻塞分类。调用方取消会立刻中止检视且绝不发起降级重试。
 
 流只有在抵达原生完成信号后才算成功：Chat Completions 需要非空的 `finish_reason`（仅 `[DONE]` 不足够），Anthropic 需要 `message_stop`，Responses 需要 `response.completed` 或 `response.incomplete`，Ollama 需要 `done: true`。原生输出上限保留为 `provider-finish` 的 `length` 信号；失败响应或提前 EOF 会直接抛错，绝不伪造成功结束。调用方主动取消仍保持为 abort，而 `fetch` 网络 TypeError 与超时会转化为安全的 `transport` 失败。
 

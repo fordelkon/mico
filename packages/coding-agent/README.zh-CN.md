@@ -2,31 +2,31 @@
 
 [English](README.md) · [架构与使用示例](../../docs/harness-architecture.zh-CN.md) · [执行指南](../../docs/agent-harness.zh-CN.md) · [评测与实证](../../docs/harness-evaluation.zh-CN.md)
 
-基于 [`@mico/agent-core`](../agent-core/README.zh-CN.md) 与 [`@mico/ai-providers`](../ai-providers/README.zh-CN.md) 构建的渐进式 Node 编程代理 Harness。完整示例与层次边界见 [harness-architecture.zh-CN.md](../../docs/harness-architecture.zh-CN.md)，实测基线与已否决方案见 [harness-evaluation.zh-CN.md](../../docs/harness-evaluation.zh-CN.md)。
+基于 [`@mico/agent-core`](../agent-core/README.zh-CN.md) 与 [`@mico/ai-providers`](../ai-providers/README.zh-CN.md) 构建的渐进式 Node 编程代理 Harness。
 
 ## 入口选型
 
 | 导出 | 层级 | 职责 |
 | --- | --- | --- |
 | `createMinimalHarness` | L2 | 4 工具极简循环（`Read`、`Write`、`Edit`、`Bash`）、精简提示词、内存 `SessionTree`、零磁盘自动发现 |
-| `createWorkspaceHarness` | L3 | 持久化 `SessionTree` / `JsonlSessionStore`、`defineExtension`、`branch()`、`label()`、`checkpointWorkspace()` / `rewindWorkspace()`、`AGENTS.md`/技能发现、安全切点 `compact()` 与步间 `autoCompaction` |
+| `createWorkspaceHarness` | L3 | 持久化 `SessionTree` / `JsonlSessionStore`、`defineExtension`、LCA `branch()`/`branchWithSummary()`、`label()`、shadow-git `WorkspaceRewind`（`checkpointWorkspace()`/`rewindWorkspace()`）、`AGENTS.md`/技能发现、安全切点 `compact()` 与步间 `autoCompaction` |
 | `CodingAgent` | L4 | 面向 `SessionStore`（`InMemorySessionStore` 或桌面 SQLite）的持久化多会话宿主：审批、记忆、steering、研究子代理、MCP、优雅关闭 |
 | `createTestHarness` | L5 | 隔离临时工作区 + `createFauxChatProvider`，用于零外网契约单元测试的事件/轨迹/缓存采集 |
 
 ## Harness、工具与扩展契约
 
-- **L2/L3 组合与信任边界**：`createMinimalHarness` 与 `createWorkspaceHarness` 通过 `AgentHistoryPort` 直接复用 L1 `createAgentController`，经 `toolProfile`（`'minimal' | 'read-only' | 'standard' | 'full'`）/`setActiveTools()`/可插拔 `WorkspaceOperations` 配置工具，由 `buildSystemPrompt` 拼装系统规则。**信任门禁**：不可信的仓库 `AGENTS.md`、工作区快照与技能摘要必须经 `buildAttributedContextMessages` 以 `role: 'user'` 注入，绝不进入系统角色。
-- **工具与写操作安全**：`withFileMutationQueue` 串行化同规范路径修改；`Edit` 支持原子 `additional_edits`、失配行号片段与写后语法校验（`.json`/`.js`/`.mjs`/`.cjs`）；`Bash` 采用尾部优先（25/75）截断、ANSI 清理、独立 Unix 进程组终止、`classifyBashCommandIntent` 风险提示及可选 macOS Seatbelt 写隔离；`Grep` 施加 `--max-columns 500`。受保护路径（`AGENTS.md`、`.husky`、`.github`、`.cursor`、`.npmrc`、`.envrc`、技能目录，含 NFKC 归一化）在 `acceptEdits` 模式下仍须审批，审批后经 `target.revalidate()` 防护 TOCTOU。
-- **扩展系统（`ExtensionRunner`）**：9 个钩子（`onBeforeTurn`、`onAfterTurn`、支持单步 `thinkingEffort` 覆盖的 `onBeforeModelStep`、`onAfterModelStep`、`onTransformContext`、`onToolCall`、`onToolResult`、`onBeforeCompact`、`onAfterCompact`）经 `toToolInterceptors()` 接入 `ToolRegistry`。**Fail-closed 门禁**：`onToolCall` 抛错或超时直接阻断执行；扩展只可收紧（`block`、`ask`、`modify`），绝不能绕过权限模式、`rememberDenials` 或桌面审批。
-- **前沿中间件与配对 A/B 评测**：`createFrontierHarnessExtensions()` 组合 `LocalContextSnapshot`（BFS + 导出大纲）、`EditFeedbackAndBreaker`、`VerificationGate`（Edit-Voids-Verdicts + 管道退出码守卫 + 停滞/震荡/只读空转检测 + `verifyCitations` + `TimeBudget`）、可选 `createReasoningSandwichExtension` 与 Diff 优先 L3 `SpecCritic`。`@mico/coding-agent/eval`（`pnpm eval`）提供负对照、`paired-ab`、`long-horizon-cache` 与 5 轮 `compaction-cliff` 评测（含提交卫生、`luckyPass`、故障对扣留、Step-2+ PCHR 与 `pass@k`/`pass^k`，见 [harness-evaluation.zh-CN.md](../../docs/harness-evaluation.zh-CN.md#配对-ab-harness-评测)）。
-- **压缩共享**：L3 与 L4 `SessionCompactor` 共用 `generateCompactionSummary`（`src/context/compaction-summarizer.ts`），支持热缓存前缀复用（`toolChoice: 'none'` + 有界 `thinkingEffort`，冷 JSONL 回退）、纯用户 `<pinned-constraints>`、`findSafeCutPoint` 及累积 `<read-files>` / `<modified-files>`。`TurnObservations.latchBudget` 保持收缩预览单调不回涨；`RecordTaskProgress` 为 PlanFence 过期检测记录 SHA-256 `dependencies`。
+- **L2/L3 组合与信任边界**：`createMinimalHarness` 与 `createWorkspaceHarness` 通过 `AgentHistoryPort` 直接复用 L1 `createAgentController`，经 `toolProfile`（`'minimal' | 'read-only' | 'standard' | 'full'`）、缓存安全的 `setActiveTools()`（软门控停用工具而不改动 Token-0 Schema，除非显式传 `rebuildPrefix: true`）与可插拔 `WorkspaceOperations` 配置工具，由 `buildSystemPrompt` 拼装系统规则。**信任门禁**：不可信 `AGENTS.md`、工作区快照与技能摘要必须经 `buildAttributedContextMessages` 以 `role: 'user'` 注入。
+- **工具与写操作安全**：规范化 `withFileMutationQueue`（符号链接/大小写归一）串行化同路径写操作；`Edit`/`Write` 支持原子 `additional_edits`、失配行号片段与写后语法校验（`.json`/`.js`/`.mjs`/`.cjs` 及 Node 22 `.ts`/`.mts`/`.cts`）。`Bash` 使用 `scrubbedParentEnv`、尾部优先（25/75）截断、ANSI 清理、独立进程组终止、退出后管道空闲宽限、跨平台 Seatbelt/`bwrap`/`auto` 沙箱（分离运行器失败与权限拒绝），以及加固版 `classifyBashCommandIntent` 与可选 `autoAllowSafeCommands`/`blockDangerousCommands`/`protectSensitiveReads`；`Grep` 施加 `--max-columns 500`。扩展后的受保护路径（构建/CI/钩子/shell 配置如 `package.json`、`Makefile`、`pyproject.toml`、`Cargo.toml`、`.git`、`.husky`、`.github`、`.cursor`、`.npmrc`、`.env*`、`AGENTS.md` 与技能目录，含 NFKC/ADS 归一化）在 `acceptEdits` 下仍须审批，审批后经 `target.revalidate()` 防护 TOCTOU。
+- **扩展系统（`ExtensionRunner`）**：9 个钩子（`onBeforeTurn`、`onAfterTurn`、支持单步 `thinkingEffort` 覆盖的 `onBeforeModelStep`、`onAfterModelStep`、`onTransformContext`、`onToolCall`、`onToolResult`、`onBeforeCompact`、`onAfterCompact`）经 `toToolInterceptors()` 接入。**Fail-closed**：`onToolCall` 抛错或超时直接阻断执行；扩展只可收紧（`block`、`ask`、`modify`），绝不能绕过权限、`rememberDenials` 或桌面审批。
+- **前沿中间件与 19 场景评测**：`createFrontierHarnessExtensions()` 组合 `LocalContextSnapshot`（BFS + 导出大纲）、`EditFeedbackAndBreaker`、`VerificationGate`（Edit-Voids-Verdicts 含直跑 `node *.test.*` 验证 + 统一 `hasMaskedExitCode` + 停滞/震荡/只读空转检测 + `verifyCitations` + `TimeBudget`）、预算缓存安全的 `createReasoningSandwichExtension` 与 Diff 优先 L3 `SpecCritic`。`@mico/coding-agent/eval`（`pnpm eval`）运行 19 个场景（`paired-ab`、`long-horizon-cache`、`compaction-cliff`、`multi-turn-cache`、`security-injection`），覆盖轨迹断言、提交卫生、`luckyPass`、故障对扣留、Step-2+ PCHR 与 `pass@k`/`pass^k`（[harness-evaluation.zh-CN.md](../../docs/harness-evaluation.zh-CN.md#配对-ab-harness-评测)）。
+- **压缩与交接**：L3 与 L4 `SessionCompactor` 共用 `generateCompactionSummary`，支持解锁至 128K 默认值或模型窗口减预留的热缓存前缀复用（`toolChoice: 'none'` + 有界 `thinkingEffort`，冷 32K JSONL 回退）、校验来源的 `<pinned-constraints>` 与 `<read-files>`/`<modified-files>` 优先保留后再截断正文，以及 `findSafeCutPoint`。会话级 `TurnObservations` 按 `${toolCallId}:${contentHash}` 单调锁存收缩预览；`RecordTaskProgress` 记录 SHA-256 `dependencies`，`ReadTaskProgress` 执行异步 PlanFence 时效校验。
 
 ## 持久化宿主（`CodingAgent`）不变量与陷阱
 
 - **必填依赖**：`runtime`（`SessionStore`）、`models`（`SessionModels`）与 `requestApproval`（按 owner/session/request 隔离并响应取消）。跨回合保持同一 `CodingAgent` 实例，确保 `abortTurn`、`steerTurn` 与 `compact` 命中活动任务。
-- **默认策略与关闭顺序**：`turn-context.ts` 默认 `cacheRetention = 'short'`（显式传 `'none'` 关闭）并设置 `collectPerformanceMetrics = true`。**关闭顺序**：`beginShutdown()` → 保存草稿 → `drain()` → 关闭存储。
-- **预算与记忆**：`applicationInputBudgetTokens` 默认 `48,000`；设为 `false` 仅停用准入/步骤预算，工具历史配额、去重与 `maxSummaryChars`（`20,000`）仍生效。`memories.openContext({ projectId })` 须严格绑定注册 `projectId` 或用户作用域、校验最新 revision、双权限模式均需审批，且仅在落盘后返回回执。
-- **Steering 与交接**：`steerTurn` 重试须复用客户端 `id`；`applied` 仅表示写入准备好的请求输入（不代表送达或遵守）；未应用的 steering/follow-up 不进入重放。**陷阱**：省略 `TurnRunHandle.turnContextEnd` 会把新工作区上下文放在重放步骤之后。较晚的已应用纠偏会使更早的 `checkpointTaskProgress` 退役。
+- **默认策略、Ring-1 前缀与关闭**：`turn-context.ts` 默认 `cacheRetention = 'short'`（传 `'none'` 关闭）并设置 `collectPerformanceMetrics = true`，跨回合将 Ring-1 静态前缀（`AGENTS.md`、`SkillCatalog`、MCP 提示）固定在 `System` 之后、`User1` 之前并配合会话级 `TurnObservations`。**关闭顺序**：`beginShutdown()` → 保存草稿 → `drain()` → 关闭存储。
+- **预算与记忆**：`applicationInputBudgetTokens` 默认 `48,000`（设为 `false` 仅停用准入/步骤预算，工具历史配额、去重与 `maxSummaryChars` `20,000` 仍生效）。`memories.openContext({ projectId })` 绑定注册 `projectId`/用户作用域、拦截投毒写入、校验 revision 与可选 `evidencePaths` 过期状态、双权限模式均需审批，且仅在落盘后返回回执。
+- **Steering 与交接**：`steerTurn` 重试须复用客户端 `id`；`applied` 仅表示写入准备好的请求输入；未应用的 steering/follow-up 不进入重放。**陷阱**：省略 `TurnRunHandle.turnContextEnd` 会把单回合动态引用（`MemoryRef`/交接提示）放在重放步骤之后。较晚的已应用纠偏会使更早的 `checkpointTaskProgress` 退役。
 
 ## 在输入压力下核查证据
 
