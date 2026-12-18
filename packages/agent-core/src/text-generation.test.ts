@@ -455,4 +455,49 @@ describe('TextGeneration', () => {
       usage
     })
   })
+
+  it('user requests text with telemetry or onUsage when collectPerformanceMetrics is omitted, then usage metrics are enabled automatically', async () => {
+    const receivedRequests: ChatProviderStreamInput[] = []
+    const provider = providerFrom(async (request) => {
+      receivedRequests.push(request)
+      return streamFrom([text('OK'), providerFinish({ reason: 'stop' })])
+    })
+    const runner = new TextGeneration()
+    const collector = createTelemetryCollector({ traceId: 'trace-perf-metrics' })
+
+    // 1. Telemetry attached with collectPerformanceMetrics omitted -> defaults to true.
+    await runner.generate({
+      provider,
+      request: input(),
+      maxOutputChars: 100,
+      telemetry: collector.context
+    })
+    // 2. onUsage attached with collectPerformanceMetrics omitted -> defaults to true.
+    await runner.generate({
+      provider,
+      request: input(),
+      maxOutputChars: 100,
+      onUsage: () => undefined
+    })
+    // 3. Explicit collectPerformanceMetrics: false is respected even with telemetry attached.
+    await runner.generate({
+      provider,
+      request: { ...input(), collectPerformanceMetrics: false },
+      maxOutputChars: 100,
+      telemetry: collector.context
+    })
+    // 4. Neither telemetry nor onUsage attached -> leaves collectPerformanceMetrics undefined.
+    await runner.generate({
+      provider,
+      request: input(),
+      maxOutputChars: 100
+    })
+
+    expect(receivedRequests.map((req) => req.collectPerformanceMetrics)).toEqual([
+      true,
+      true,
+      false,
+      undefined
+    ])
+  })
 })

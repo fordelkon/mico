@@ -161,8 +161,14 @@ class TextGeneration {
       }
     }
 
+    const streamRequest: ChatProviderStreamInput =
+      (telemetry !== undefined || onUsage !== undefined) &&
+      request.collectPerformanceMetrics === undefined
+        ? { ...request, collectPerformanceMetrics: true }
+        : request
+
     try {
-      const stream = await provider.stream(request)
+      const stream = await provider.stream(streamRequest)
       if (signal.aborted) {
         await stream[Symbol.asyncIterator]().return?.()
         signal.throwIfAborted()
