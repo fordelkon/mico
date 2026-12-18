@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { getNativeApiUrl, getVersionedApiUrl, getVersionedSiblingApiUrl } from '../url'
+import { getNativeApiUrl, getVersionedApiUrl, getVersionedSiblingApiUrl } from '../../transport/url'
 
 describe('provider API URL resolution', () => {
   it.each([

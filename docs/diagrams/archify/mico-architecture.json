@@ -17,13 +17,13 @@
         "id": "main-host",
         "label": "主进程宿主与持久化",
         "focus": ["ipc_gate", "desktop_host", "host_services", "sqlite_store"],
-        "note": "Conversations 组合层、Models 1-JOIN + SHA-256 LRU 缓存与索引化 O(1)/O(K) 工具账本。"
+        "note": "Conversations 注入 SessionStore。SQLite 记录模型步骤、工具启动和结算，恢复时按模型提交顺序重放结果。"
       },
       {
         "id": "ai-packages",
         "label": "运行时与无头执行",
         "focus": ["coding_agent", "agent_core", "ai_providers", "arch_lint"],
-        "note": "桌面端的 CodingAgent 直接调用 runModelLoop。无头 Harness 经 AgentController 调用相同循环。"
+        "note": "无头 Harness 经 AgentController 追加完整步骤。桌面端直接向 runModelLoop 传入 ExecutionJournal，逐次记录工具执行。"
       }
     ]
   },
@@ -69,7 +69,7 @@
       "tag": "scripts/lint",
       "pos": [50, 236],
       "size": [276, 72],
-      "explanation": "scripts/lint/architecture.mjs 通过 ESLint 限制进程和模块之间的导入。底层模块不能反向导入运行时或无头执行入口。"
+      "explanation": "scripts/lint/architecture.mjs 检查进程和包内导入方向。L0 的 replay、streaming 和 transport 不依赖具体适配器。L1 的 loop 不导入控制器。coding-agent 的 harness 与 runtime 独立组合共享模块。"
     },
     {
       "id": "shared_contracts",
@@ -99,7 +99,7 @@
       "tag": "src/main",
       "pos": [446, 420],
       "size": [276, 72],
-      "explanation": "桌面宿主编排层：src/main/ai/conversation/conversations.ts 中的 Conversations 组合 agent (CodingAgent)、sessions (SessionRuntimeService) 与窗口作用域工具审批 respondToPermission；src/main/services/preference-service.ts (PreferenceService) 驱动 MainWindowService (main-window-service.ts) 同步外观、主题与可信渲染 URL 策略。"
+      "explanation": "src/main/ai/conversation/conversations.ts 中的 Conversations 组合 CodingAgent、模型选择和窗口级工具审批。conversation/runtime.ts 中的 SessionRuntimeService 实现 SessionStore，负责接受回合、记录执行事实和提交检查点。PreferenceService 负责桌面偏好设置。"
     },
     {
       "id": "ipc_gate",
@@ -117,15 +117,15 @@
       "type": "database",
       "label": "SQLite 持久化存储",
       "sublabel": "SessionEventLog · SessionToolJournal",
-      "tag": "src/main/data",
+      "tag": "runtime_events",
       "pos": [446, 584],
       "size": [276, 72],
-      "explanation": "本地持久化层：src/main/data/session-database.ts 承载追加式 SessionEventLog (journal/event-log.ts) 与索引化 O(1)/O(K) 查询结算的 SessionToolJournal (journal/tool-journal.ts)，保障崩溃恢复与校验摘要一致性；src/main/data/provider-database.ts (ProviderDatabase) 持久化 Provider 与模型目录。"
+      "explanation": "src/main/data/session-database.ts 管理 SQLite 会话库。src/main/ai/conversation/journal/ 下的 event-log.ts 追加事件，tool-journal.ts 按运行、步骤和调用 ID 查询启动与结算记录。它与内存存储共用 coding-agent 的 session/tool-replay.ts，区分未启动与已启动但结果未知的调用。ProviderDatabase 另存模型目录。"
     },
     {
       "id": "host_services",
       "type": "backend",
-      "label": "深度宿主服务",
+      "label": "桌面宿主能力",
       "sublabel": "Models · McpServers · Memories · Workspaces",
       "tag": "src/main/ai",
       "pos": [842, 584],
@@ -135,8 +135,8 @@
     {
       "id": "coding_agent",
       "type": "backend",
-      "label": "@mico/coding-agent (L2-L4)",
-      "sublabel": "Runtime · Harness · Extensions",
+      "label": "@mico/coding-agent (L2–L5)",
+      "sublabel": "Harness · Runtime · Tools",
       "tag": "packages/coding-agent",
       "emphasis": true,
       "pos": [50, 768],
@@ -153,7 +153,7 @@
           "diagram_type": "workflow"
         }
       ],
-      "explanation": "packages/coding-agent/src/runtime/coding-agent.ts 组合准入、执行和结算。harness/minimal.ts 与 harness/workspace.ts 复用 AgentController。两条路径共用 extensions/step-projection.ts、context/provider-input.ts 和工具注册表。打开下级视图查看模块分工。"
+      "explanation": "packages/coding-agent/src/ 下，harness/controller.ts 为无头入口组合 AgentController，active-tools.ts 管理可执行工具，compaction.ts 负责工作区压缩。runtime/turn/ 独立处理桌面回合的准入、执行和结算。两条路径复用扩展、上下文准备和 tools/execution/ 的批次调度。harness/test.ts 提供 L5 隔离测试环境。"
     },
     {
       "id": "agent_core",
@@ -163,17 +163,17 @@
       "tag": "零 Node 依赖",
       "pos": [446, 768],
       "size": [276, 72],
-      "explanation": "策略无关的 L1 核心运行引擎 (packages/agent-core)：model-loop.ts (runModelLoop) 驱动多步模型循环、步数上限与 length 截断防护；agent-controller.ts (AgentController + AgentHistoryPort) 管理无政策依赖的队列、转向与历史适配；text-generation.ts (TextGeneration) 提供有界文本生成（用于标题与摘要压缩）。全程零 Node 内置模块依赖。"
+      "explanation": "packages/agent-core/src/loop/ 下，assistant-stream.ts 汇集一次响应，model-loop.ts 先通过可选日志记录模型步骤，再交给 tool-batch.ts 分发工具并逐项结算。agent-controller.ts 管理队列和历史。text-generation.ts 为标题与摘要提供有界文本生成。"
     },
     {
       "id": "ai_providers",
       "type": "cloud",
       "label": "@mico/ai-providers (L0)",
-      "sublabel": "createChatProvider · transformMessages",
-      "tag": "零 SDK 依赖",
+      "sublabel": "createChatProvider · ChatProvider",
+      "tag": "HTTP · SSE · NDJSON",
       "pos": [842, 768],
       "size": [276, 72],
-      "explanation": "零外部 SDK 的 L0 协议适配层 (packages/ai-providers)：create-provider.ts (createChatProvider) 封装直连 HTTP/SSE 适配器；transform-messages.ts (transformMessages) 规范化跨厂商消息与工具记录；request-negotiator.ts 实现试探提交 (tentative-commit) 提示词缓存协商；faux-provider.ts (createFauxChatProvider) 支撑全链路确定性测试。"
+      "explanation": "packages/ai-providers/src/create-provider.ts 按 provider-registry.ts 选择工具调用 ID 规则，在协议序列化前调用 replay/transform-messages.ts 规整历史。transport/ 负责 HTTP 错误与特性协商，adapters/ 和 streaming/ 解析原生响应。工厂检查完成信号，faux-provider.ts 支持离线测试。"
     }
   ],
   "boundaries": [
@@ -194,7 +194,7 @@
     },
     {
       "kind": "region",
-      "label": "Pi 风格分层 AI 包 (packages/)",
+      "label": "Mico 分层 AI 包 (packages/)",
       "wraps": ["coding_agent", "agent_core", "ai_providers"]
     }
   ],
@@ -290,7 +290,7 @@
       "id": "core-to-providers",
       "from": "agent_core",
       "to": "ai_providers",
-      "label": "HTTP/SSE 流",
+      "label": "ChatProvider",
       "variant": "emphasis"
     },
     {
@@ -329,20 +329,20 @@
     },
     {
       "dot": "emerald",
-      "title": "深度宿主服务与 O(1)/O(K) 存储",
+      "title": "桌面日志与中断恢复",
       "items": [
-        "Conversations 统一封装 agent + sessions + respondToPermission；PreferenceService 驱动 MainWindowService",
-        "Models 合并为 1-JOIN SQLite 查询、SHA-256 配置哈希 LRU 缓存，并提供显式 close()",
-        "SessionToolJournal 引入索引化 O(1)/O(K) 查询结算，与 SessionEventLog、ProviderDatabase 职责清晰分离"
+        "SessionEventLog 追加事件，SessionToolJournal 查询每次工具调用的启动与结算记录。",
+        "replayToolResults 依照模型提交顺序重建结果。已启动但缺少结算的调用标记为结果未知。",
+        "恢复时先核对工作区，避免重复执行可能已经生效的操作。"
       ]
     },
     {
       "dot": "violet",
       "title": "两种执行入口",
       "items": [
-        "桌面端通过 SessionStore 记录执行意图与结果，完成后再通知界面。",
-        "无头入口使用 SessionTree 管理历史，工作区模式支持分支与恢复。",
-        "两条路径复用同一模型循环与工具执行策略。"
+        "无头入口经 AgentController 向 SessionTree 追加完整步骤。",
+        "桌面端向 runModelLoop 传入 ExecutionJournal，工具结算写入后再通知界面。",
+        "两条路径共用模型循环。L0 工厂在发送前统一处理跨模型重放。"
       ]
     },
     {

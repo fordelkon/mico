@@ -189,9 +189,10 @@
       },
       "code": "transformMessages / request-negotiator",
       "sources": [
-        "packages/ai-providers/src/transform-messages.ts",
-        "packages/ai-providers/src/request-negotiator.ts",
-        "packages/ai-providers/src/provider-error.ts"
+        "packages/ai-providers/src/replay/transform-messages.ts",
+        "packages/ai-providers/src/replay/identifiers.ts",
+        "packages/ai-providers/src/transport/request-negotiator.ts",
+        "packages/ai-providers/src/transport/provider-error.ts"
       ],
       "symbols": [
         "transformMessages",
@@ -268,9 +269,11 @@
       "code": "runModelLoop / ModelStepRetry",
       "sources": [
         "packages/agent-core/src/index.ts",
-        "packages/agent-core/src/model-loop.ts",
-        "packages/agent-core/src/model-step-retry.ts",
-        "packages/agent-core/src/repeated-tool-failures.ts"
+        "packages/agent-core/src/loop/model-loop.ts",
+        "packages/agent-core/src/loop/assistant-stream.ts",
+        "packages/agent-core/src/loop/tool-batch.ts",
+        "packages/agent-core/src/loop/model-step-retry.ts",
+        "packages/agent-core/src/loop/repeated-tool-failures.ts"
       ],
       "symbols": [
         "runModelLoop",
@@ -384,6 +387,8 @@
       "code": "createMinimalHarness",
       "sources": [
         "packages/coding-agent/src/harness/minimal.ts",
+        "packages/coding-agent/src/harness/controller.ts",
+        "packages/coding-agent/src/harness/active-tools.ts",
         "packages/coding-agent/src/harness/types.ts",
         "packages/coding-agent/src/harness/index.ts"
       ],
@@ -510,6 +515,7 @@
       "code": "createWorkspaceHarness / generateCompactionSummary",
       "sources": [
         "packages/coding-agent/src/harness/workspace.ts",
+        "packages/coding-agent/src/harness/compaction.ts",
         "packages/coding-agent/src/workspace/sources.ts",
         "packages/coding-agent/src/extensions/builtin/frontier.ts",
         "packages/coding-agent/src/extensions/builtin/verification-gate.ts",

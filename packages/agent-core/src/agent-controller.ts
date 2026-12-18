@@ -16,7 +16,7 @@ import {
   type AggregatedUsage,
   type ToolExecutionPort
 } from './contracts'
-import { runModelLoop, type ModelLoopInput, type PreparedStepInput } from './model-loop'
+import { runModelLoop, type ModelLoopInput, type PreparedStepInput } from './loop/model-loop'
 import type { TelemetryContext } from './telemetry'
 
 type QueueMode = 'all' | 'one-at-a-time'

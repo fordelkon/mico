@@ -107,7 +107,7 @@ describe('Project context hook', () => {
 
   it('user opens agent package sources when package contracts apply, then receives package guidance', (t) => {
     const f = fixture(t)
-    const core = f.run('packages/agent-core/src/model-loop.ts')
+    const core = f.run('packages/agent-core/src/loop/model-loop.ts')
     expect(core).toContain('CONTRACT docs/agent-guide.md')
     expect(core).toContain('CONTRACT packages/agent-core/README.md')
     expect(core).not.toContain('CONTRACT packages/coding-agent/README.md')
@@ -226,7 +226,7 @@ describe('Project context hook', () => {
     ]) {
       f.doc(realDoc, readFileSync(path.join(root, realDoc), 'utf8'))
     }
-    const core = f.run('packages/agent-core/src/model-loop.ts')
+    const core = f.run('packages/agent-core/src/loop/model-loop.ts')
     expect(core).toContain('Project context from packages/agent-core/README.md:')
     expect(core).not.toContain('read packages/agent-core/README.md')
 

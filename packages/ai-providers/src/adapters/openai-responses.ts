@@ -13,19 +13,22 @@ import type {
   ProviderUsage
 } from '../contracts'
 import { providerFinish } from '../contracts'
-import { assertProviderResponse, ProviderError, providerApiError } from '../provider-error'
-import { createRequestNegotiator, type OptionalRequestFeature } from '../request-negotiator'
+import {
+  assertProviderResponse,
+  ProviderError,
+  providerApiError
+} from '../transport/provider-error'
+import {
+  createRequestNegotiator,
+  type OptionalRequestFeature
+} from '../transport/request-negotiator'
 import { parseEvent } from '../streaming/event-parse'
 import { createReasoningChunkEmitter, type ReasoningChunkEmitter } from '../streaming/parts'
 import { parseSse } from '../streaming/sse'
 import { createTextChunkEmitter } from '../streaming/text-chunks'
 import { createToolCallAssembler } from '../streaming/tool-calls'
 import { getOptimisticThinkingCapabilities } from '../thinking-preferences'
-import {
-  clampPromptCacheKey,
-  normalizeOpenAIResponsesToolCallId,
-  transformMessages
-} from '../transform-messages'
+import { clampPromptCacheKey } from '../replay/identifiers'
 
 type OpenAIResponsesConfiguration = Extract<
   ChatProviderConfiguration,
@@ -249,8 +252,6 @@ function createOpenAIResponsesProvider(
     supportsFallbackThinking: false
   })
   return {
-    provider: 'openai-responses',
-    modelId: configuration.modelId,
     getModelCapabilities: async () => getOptimisticThinkingCapabilities(),
     stream: async ({
       cacheRetention,
@@ -264,15 +265,10 @@ function createOpenAIResponsesProvider(
       signal,
       onPerformanceMetrics
     }) => {
-      const transformed = transformMessages(messages, {
-        targetProvider: 'openai-responses',
-        targetModelId: configuration.modelId,
-        normalizeToolCallId: normalizeOpenAIResponsesToolCallId
-      })
-      const previousResponse = getPreviousResponse(transformed)
+      const previousResponse = getPreviousResponse(messages)
       // Responses does not inherit instructions through previous_response_id.
       // Read the current system text before trimming provider-owned history.
-      const instructions = transformed
+      const instructions = messages
         .filter((message) => message.role === 'system')
         .flatMap((message) =>
           message.parts.flatMap((part) => (part.type === 'text' ? [part.text] : []))
@@ -281,8 +277,8 @@ function createOpenAIResponsesProvider(
       // Responses owns the prior assistant state behind responseId. Re-sending
       // that history would duplicate reasoning and tool calls in the new turn.
       const inputMessages = previousResponse
-        ? transformed.slice(previousResponse.historyStart)
-        : transformed
+        ? messages.slice(previousResponse.historyStart)
+        : messages
       const promptCacheKey =
         sessionId && cacheRetention !== 'none' ? clampPromptCacheKey(sessionId) : undefined
       const promptCacheRetention = cacheRetention === 'long' ? ('24h' as const) : undefined

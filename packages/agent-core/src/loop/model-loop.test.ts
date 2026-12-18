@@ -30,7 +30,7 @@ import {
   type ToolExecution,
   type ToolExecutionPort,
   type ToolExecutionTrace
-} from './index'
+} from '../index'
 import { RepeatedToolFailures } from './repeated-tool-failures'
 
 interface Deferred<T> {

@@ -8,9 +8,8 @@ export {
   type ModelLoopPrepareStepContext,
   type NextStepContext,
   type PreparedStepInput
-} from './model-loop'
-export type { RetryEvent } from './model-step-retry'
-export { ToolLoopError, toolRequestKey } from './repeated-tool-failures'
+} from './loop/model-loop'
+export { ToolLoopError, toolRequestKey } from './loop/repeated-tool-failures'
 export {
   TextGeneration,
   TextGenerationRejected,
@@ -38,6 +37,7 @@ export {
   type AggregatedUsage,
   type ExecutionJournal,
   type ModelStepAccepted,
+  type RetryEvent,
   type ToolCall,
   type ToolErrorKind,
   type ToolExecution,

@@ -12,6 +12,32 @@ import { createMinimalHarness } from './minimal'
 afterEach(removeTemporaryPaths)
 
 describe('createMinimalHarness', () => {
+  it('user starts a new session when resetting, then step hooks see the new tree ID', async () => {
+    const sessions: (string | undefined)[] = []
+    const harness = createMinimalHarness({
+      cwd: null,
+      provider: createFauxChatProvider({ responses: [fauxResponse('One'), fauxResponse('Two')] }),
+      extensions: [
+        defineExtension({
+          name: 'session-tracker',
+          setup(api) {
+            api.onBeforeModelStep(({ sessionId }) => {
+              sessions.push(sessionId)
+            })
+          }
+        })
+      ]
+    })
+    const first = harness.getTree().header.id
+    await harness.prompt('First')
+    harness.reset()
+    const second = harness.getTree().header.id
+    await harness.prompt('Second')
+
+    expect(second).not.toBe(first)
+    expect(sessions).toEqual([first, second])
+  })
+
   it('user runs minimal harness in a workspace when ambient guidance exists, then disk discovery is skipped unless provided', async () => {
     const cwd = await createTemporaryWorkspace('mico-min-ambient-')
     await writeFile(join(cwd, 'AGENTS.md'), 'SECRET_AMBIENT_GUIDANCE', 'utf8')

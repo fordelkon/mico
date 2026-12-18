@@ -200,9 +200,12 @@ describe('ModelStepRetry', () => {
         new ModelStepRetry({
           maxAttempts: 2,
           retryDelayMs: 100,
-          maxRetryAfterMs: 10_000,
-          onAttemptStart: (attempt) => attemptStarts.push(attempt)
-        }).stream({ stream: allowedStream, getModelCapabilities: async () => null }, request)
+          maxRetryAfterMs: 10_000
+        }).stream(
+          { stream: allowedStream, getModelCapabilities: async () => null },
+          request,
+          (attempt) => attemptStarts.push(attempt)
+        )
       )
       await vi.advanceTimersByTimeAsync(9_999)
       expect(attemptStarts).toEqual([1])

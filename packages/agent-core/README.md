@@ -12,7 +12,7 @@ Level-1 policy-free core runtime running model turns and stateful agent sessions
 | `createAgentController` | Stateful L1 controller over `runModelLoop`; owns in-memory messages or external `AgentHistoryPort`, single-flight lock, `steer()` / `followUp()` queues (`'all' \| 'one-at-a-time'`), `subscribe()`, `abort()`, `waitForIdle()`, `reset()` | Headless agents, L2/L3 harness composition (`AgentHistoryPort`), lightweight non-FS subagents |
 | `TextGeneration` | Single-shot bounded text (`generate()`, `dispose()`, `drain()`) | Titles, summaries, or other tool-free bounded text |
 
-See [harness-architecture.md](../../docs/harness-architecture.md#level-1-stateful-core-controller-micoagent-core) for usage examples and [src/index.ts](src/index.ts) for exact exports.
+The [loop](src/loop/model-loop.ts) owns step ordering. [Stream collection](src/loop/assistant-stream.ts) and [tool batches](src/loop/tool-batch.ts) share execution facts through [contracts](src/contracts.ts). See [harness-architecture.md](../../docs/harness-architecture.md#level-1-stateful-core-controller-micoagent-core) for usage examples and [src/index.ts](src/index.ts) for exact exports.
 
 ## Loop invariants and silent traps
 

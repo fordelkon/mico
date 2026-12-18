@@ -1,14 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import type { ChatProviderMessage } from '../contracts'
+import { type ChatProviderMessage, safeParseJsonObject, transformMessages } from '../../index'
 import {
   clampPromptCacheKey,
   normalizeAnthropicToolCallId,
   normalizeOpenAIResponsesToolCallId,
-  normalizeOpenAIToolCallId,
-  safeParseJsonObject,
-  transformMessages
-} from '../transform-messages'
+  normalizeOpenAIToolCallId
+} from '../../replay/identifiers'
 
 describe('transformMessages', () => {
   it('user gets untouched input arrays when messages are transformed, then nothing mutates', () => {

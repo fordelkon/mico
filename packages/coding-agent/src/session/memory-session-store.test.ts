@@ -241,6 +241,52 @@ describe('InMemorySessionStore', () => {
     expect(store.getTree(session.id).buildReplayMessages()).toHaveLength(5)
   })
 
+  it('user cancels when only one call has started, then replay distinguishes unknown and unstarted calls', () => {
+    const store = createStore()
+    const { id } = store.createSession()
+    const run = store.beginTurn({
+      sessionId: id,
+      requestId: 'req-1',
+      userMessage: userChat('Run two commands'),
+      profile: baseProfile,
+      retry: false
+    })
+    run.recordModelStep({
+      index: 1,
+      assistant: {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'first',
+            toolName: 'Bash',
+            argumentsJson: '{"command":"pwd"}'
+          },
+          {
+            type: 'tool-call',
+            toolCallId: 'next',
+            toolName: 'Bash',
+            argumentsJson: '{"command":"ls"}'
+          }
+        ]
+      }
+    })
+    run.recordToolExecutionStarted({ index: 1, toolCallId: 'first', startedAt: 100 })
+    run.cancel()
+
+    expect(store.getTree(id).buildReplayMessages().at(-1)).toMatchObject({
+      role: 'tool',
+      parts: [
+        {
+          toolCallId: 'first',
+          isError: true,
+          output: expect.stringContaining('outcome is unknown')
+        },
+        { toolCallId: 'next', isError: true, output: expect.stringContaining('not executed') }
+      ]
+    })
+  })
+
   it('user attempts to retry when a started tool never settled, then retry is blocked for unknown tool outcome', () => {
     const store = createStore()
     const session = store.createSession()

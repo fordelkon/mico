@@ -1,0 +1,429 @@
+import { StepProjection } from '../extensions/step-projection'
+import {
+  createAgentController,
+  type AgentControllerOptions,
+  type AgentEvent,
+  type AgentHistoryPort,
+  type AggregatedUsage,
+  type PreparedStepInput,
+  type ToolExecutionTrace
+} from '@mico/agent-core'
+import type { ChatProviderMessage, ProviderUsage } from '@mico/ai-providers'
+import { TurnObservations } from '../context/observations'
+import { prepareTurnInput } from '../context/provider-input'
+import { createExtensionRunner, ExtensionRunner } from '../extensions/runner'
+import { buildAttributedContextMessages } from '../prompt/system-prompt'
+import { SessionTree } from '../session/session-tree'
+import type { SkillSnapshot } from '../skills/snapshot'
+import { createHarnessTools } from './active-tools'
+import type { HotCacheCompactionContext } from '../context/compaction/summarizer'
+import type {
+  HarnessPromptOptions,
+  HarnessTurnResult,
+  MinimalHarness,
+  MinimalHarnessOptions
+} from './types'
+
+const SHORT_CACHE_TTL_MS = 5.5 * 60_000
+const LONG_CACHE_TTL_MS = 55 * 60_000
+
+function extractExtensionPrefixMessages(
+  originalHistory: readonly ChatProviderMessage[],
+  transformedHistory: readonly ChatProviderMessage[]
+): ChatProviderMessage[] {
+  if (originalHistory.length === 0 || transformedHistory.length <= originalHistory.length) {
+    return []
+  }
+  const firstOriginal = originalHistory[0]
+  const firstOriginalJson = JSON.stringify(firstOriginal)
+  const candidatePrefixLen = transformedHistory.length - originalHistory.length
+  const candidateMsg = transformedHistory[candidatePrefixLen]
+  if (candidateMsg === firstOriginal || JSON.stringify(candidateMsg) === firstOriginalJson) {
+    return structuredClone(transformedHistory.slice(0, candidatePrefixLen))
+  }
+  const matchIndex = transformedHistory.findIndex(
+    (msg) => msg === firstOriginal || JSON.stringify(msg) === firstOriginalJson
+  )
+  if (matchIndex > 0) {
+    return structuredClone(transformedHistory.slice(0, matchIndex))
+  }
+  return []
+}
+
+interface HarnessRuntimeConfig {
+  options: MinimalHarnessOptions
+  tree: SessionTree
+  initialExtensionRunner?: ExtensionRunner
+  skills?: SkillSnapshot
+  skillsSummary?: string
+  projectGuidance?: string
+  enableObservations?: boolean
+  useTurnInputProjection?: boolean
+  applicationInputBudgetTokens?: number | false
+  appendMessage?: (message: ChatProviderMessage) => void
+  flushStore?: () => Promise<void>
+  onBeforePrompt?: (promptText: string, signal: AbortSignal) => Promise<void>
+  onPrepareNextStep?: (
+    history: readonly ChatProviderMessage[],
+    signal: AbortSignal
+  ) => Promise<ChatProviderMessage[] | void>
+  onStepUsage?: (usage: ProviderUsage | undefined) => void
+  onReset?: () => SessionTree
+  assertNotDisposed?: () => void
+}
+
+interface HarnessRuntimeHandle {
+  harness: MinimalHarness
+  isRunning: () => boolean
+  getPrefix: () => Required<HotCacheCompactionContext>
+  invalidateWorkspaceState: () => void
+}
+
+function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandle {
+  const { options } = config
+  const { cwd } = options
+  const thinkingEffort = options.thinkingEffort ?? 'none'
+  const enableObservations = Boolean(config.enableObservations && cwd)
+  let tree = config.tree
+  const session = {
+    id: options.sessionId ?? tree.header.id,
+    extensions: config.initialExtensionRunner ?? ExtensionRunner.empty(),
+    observations: enableObservations ? new TurnObservations() : undefined
+  }
+  let projection = new StepProjection(session.id)
+  const tools = createHarnessTools(options, config, session)
+  let extensionsInitialized =
+    config.initialExtensionRunner !== undefined || !options.extensions?.length
+  let workspaceGeneration = 0
+  let lastStepAtMs: number | undefined
+  let latestExtensionPrefix: ChatProviderMessage[] = []
+
+  const attributedContextMessages = buildAttributedContextMessages({
+    projectGuidance: config.projectGuidance,
+    skillsSummary: config.skillsSummary
+  })
+
+  const ensureExtensions = async (): Promise<void> => {
+    if (extensionsInitialized) return
+    const runnerOptions =
+      options.onExtensionError !== undefined || options.extensionHookTimeoutMs !== undefined
+        ? {
+            onError: options.onExtensionError,
+            hookTimeoutMs: options.extensionHookTimeoutMs
+          }
+        : undefined
+    session.extensions = await createExtensionRunner(options.extensions ?? [], runnerOptions)
+    extensionsInitialized = true
+    tools.rebuild()
+  }
+
+  const persistMessage = (message: ChatProviderMessage): void => {
+    if (config.appendMessage) {
+      config.appendMessage(message)
+      return
+    }
+    tree.appendMessage(message)
+  }
+
+  const historyPort: AgentHistoryPort = {
+    getMessages: () => tree.buildReplayMessages(),
+    append: (messages) => {
+      for (const message of messages) {
+        persistMessage(message)
+      }
+    },
+    flush: config.flushStore,
+    reset: () => {
+      if (config.onReset) {
+        tree = config.onReset()
+      } else {
+        tree = new SessionTree({ cwd, id: options.sessionId })
+      }
+      session.id = options.sessionId ?? tree.header.id
+      projection = new StepProjection(session.id)
+      if (enableObservations) session.observations = new TurnObservations()
+      lastStepAtMs = undefined
+      latestExtensionPrefix = []
+      workspaceGeneration += 1
+      tools.reset()
+    }
+  }
+
+  let currentRunSignal: AbortSignal | undefined
+  let currentPromptText = ''
+  let beforeTurnCompleted = false
+
+  const prepareExtensionStep = async (
+    stepNumber: number,
+    history: readonly ChatProviderMessage[],
+    toolsAllowed: boolean
+  ): Promise<void> => {
+    if (session.extensions.extensionNames.length === 0) {
+      latestExtensionPrefix = []
+      return
+    }
+    const messages = await projection.prepare(
+      session.extensions,
+      stepNumber,
+      history,
+      toolsAllowed,
+      options.provider.isAdaptiveThinking?.()
+    )
+    latestExtensionPrefix = extractExtensionPrefixMessages(history, messages)
+  }
+
+  const controllerOptions: AgentControllerOptions = {
+    provider: options.provider,
+    registry: tools.execution,
+    thinkingEffort,
+    history: historyPort,
+    steeringMode: options.steeringMode ?? 'all',
+    followUpMode: options.followUpMode ?? 'one-at-a-time',
+    onBeforeRun: async ({ text, signal }) => {
+      currentRunSignal = signal
+      currentPromptText = text ?? ''
+      beforeTurnCompleted = false
+      projection.reset()
+      await ensureExtensions()
+      signal.throwIfAborted()
+      tools.beginTurn()
+      if (config.onBeforePrompt && text !== undefined) {
+        await config.onBeforePrompt(text, signal)
+        signal.throwIfAborted()
+      }
+    },
+    onBeforePass: async ({ passIndex, history, signal }) => {
+      if (passIndex === 0) {
+        await session.extensions.runBeforeTurn({
+          sessionId: session.id,
+          promptText: currentPromptText,
+          cwd,
+          workspaceGeneration
+        })
+        beforeTurnCompleted = true
+        signal.throwIfAborted()
+      }
+      await prepareExtensionStep(1, history, true)
+      signal.throwIfAborted()
+    },
+    prepareStep: (history, toolsAllowed): PreparedStepInput => {
+      const active = tools.prepareStep()
+      const { observations } = session
+      const { messages, thinkingEffort: stepThinkingOverride } = projection.take(history)
+      let effectiveHistory = messages
+      if (active.notice !== null) {
+        effectiveHistory = [
+          ...effectiveHistory,
+          { role: 'user', parts: [{ type: 'text', text: active.notice }] }
+        ]
+      }
+
+      const effectiveCacheRetention = options.cacheRetention ?? 'short'
+      const keepToolsForCache = effectiveCacheRetention !== 'none'
+      const cacheTtlMs =
+        effectiveCacheRetention === 'short'
+          ? SHORT_CACHE_TTL_MS
+          : effectiveCacheRetention === 'long'
+            ? LONG_CACHE_TTL_MS
+            : undefined
+      const now = Date.now()
+      const idleTtlExpired =
+        lastStepAtMs !== undefined && cacheTtlMs !== undefined && now - lastStepAtMs > cacheTtlMs
+      lastStepAtMs = now
+
+      const { systemPrompt } = active
+      const systemMessages: ChatProviderMessage[] =
+        systemPrompt.length > 0
+          ? [{ role: 'system', parts: [{ type: 'text', text: systemPrompt }] }]
+          : []
+      const assembleMessages = (msgs: readonly ChatProviderMessage[]): ChatProviderMessage[] => [
+        ...systemMessages,
+        ...attributedContextMessages,
+        ...msgs
+      ]
+
+      const shouldProjectInput =
+        observations !== undefined ||
+        config.useTurnInputProjection === true ||
+        config.applicationInputBudgetTokens !== undefined
+
+      let prepared: PreparedStepInput
+      if (shouldProjectInput) {
+        const turnInput: Parameters<typeof prepareTurnInput>[0] = {
+          history: effectiveHistory,
+          prepareMessages: assembleMessages,
+          toolContext: {
+            observations,
+            definitions: active.definitions,
+            historyBudgets: active.historyBudgets
+          },
+          toolsAllowed: keepToolsForCache ? true : toolsAllowed,
+          idleTtlExpired,
+          thinkingEffort: stepThinkingOverride ?? thinkingEffort,
+          signal: currentRunSignal ?? new AbortController().signal
+        }
+        if (config.applicationInputBudgetTokens !== undefined) {
+          turnInput.applicationInputBudgetTokens = config.applicationInputBudgetTokens
+        }
+        const projected = prepareTurnInput(turnInput)
+        prepared = { messages: projected.request.messages }
+        if (projected.request.tools !== undefined && projected.request.tools.length > 0) {
+          prepared.tools = projected.request.tools
+        }
+      } else {
+        prepared = { messages: assembleMessages(effectiveHistory) }
+        if ((toolsAllowed || keepToolsForCache) && active.definitions.length > 0) {
+          prepared.tools = active.definitions
+        }
+      }
+
+      if (!toolsAllowed || active.disabled) {
+        if (keepToolsForCache && prepared.tools?.length) {
+          prepared.toolChoice = 'none'
+        } else {
+          prepared.tools = undefined
+        }
+      }
+      if (stepThinkingOverride !== undefined) {
+        prepared.thinkingEffort = stepThinkingOverride
+      }
+      // Enable prompt caching by default unless caller explicitly opts out via 'none'.
+      prepared.cacheRetention = effectiveCacheRetention
+      prepared.collectPerformanceMetrics = true
+      if (session.id) prepared.sessionId = session.id
+      return prepared
+    },
+    prepareNextStep: async ({ step, history, toolsAllowed }) => {
+      if (config.flushStore) await config.flushStore()
+      const signal = currentRunSignal ?? new AbortController().signal
+      const replaced = await config.onPrepareNextStep?.(history, signal)
+      signal.throwIfAborted()
+      await prepareExtensionStep(step, replaced ?? history, toolsAllowed)
+      return replaced
+    },
+    onAfterStep: async (step, context) => {
+      lastStepAtMs = Date.now()
+      config.onStepUsage?.(context.usage)
+      if (session.extensions.extensionNames.length === 0) return undefined
+      const event: Parameters<ExtensionRunner['runAfterModelStep']>[0] = {
+        sessionId: session.id,
+        step,
+        history: context.history,
+        cwd
+      }
+      if (context.usage !== undefined) event.usage = context.usage
+      if (currentRunSignal !== undefined) event.signal = currentRunSignal
+      if (context.maxSteps !== undefined) event.maxSteps = context.maxSteps
+      if (context.remainingSteps !== undefined) event.remainingSteps = context.remainingSteps
+      if (context.elapsedMs !== undefined) event.elapsedMs = context.elapsedMs
+      return session.extensions.runAfterModelStep(event)
+    },
+    onAfterRun: async (afterContext) => {
+      currentRunSignal = undefined
+      projection.reset()
+      if (!beforeTurnCompleted) return
+      beforeTurnCompleted = false
+      const afterEvent: Parameters<ExtensionRunner['runAfterTurn']>[0] = {
+        sessionId: session.id,
+        assistantText: afterContext.text,
+        steps: afterContext.steps.length,
+        aborted: afterContext.aborted
+      }
+      if (afterContext.error !== undefined) {
+        afterEvent.errorMessage = afterContext.error.message
+      }
+      await session.extensions.runAfterTurn(afterEvent)
+    }
+  }
+  if (options.maxSteps !== undefined) controllerOptions.maxSteps = options.maxSteps
+  if (options.maxAttempts !== undefined) controllerOptions.maxAttempts = options.maxAttempts
+  if (options.retryDelayMs !== undefined) controllerOptions.retryDelayMs = options.retryDelayMs
+  if (options.telemetry !== undefined) controllerOptions.telemetry = options.telemetry
+
+  const controller = createAgentController(controllerOptions)
+
+  const harness: MinimalHarness = {
+    async prompt(text: string, promptOptions?: HarnessPromptOptions): Promise<HarnessTurnResult> {
+      config.assertNotDisposed?.()
+      const collectedEvents: AgentEvent[] = []
+      const collectedTraces: ToolExecutionTrace[] = []
+      const unsubscribe = controller.subscribe((event) => {
+        collectedEvents.push(event)
+        if (event.type === 'tool_execution_end') {
+          collectedTraces.push(event.execution.trace)
+        }
+      })
+      try {
+        const result = await controller.prompt(text, promptOptions)
+        return {
+          text: result.text,
+          steps: result.steps,
+          toolTraces: collectedTraces,
+          messages: result.messages,
+          usage: result.usage,
+          events: collectedEvents,
+          aborted: result.aborted
+        }
+      } finally {
+        unsubscribe()
+      }
+    },
+
+    steer(text: string): void {
+      controller.steer(text)
+    },
+
+    followUp(text: string): void {
+      controller.followUp(text)
+    },
+
+    abort(): void {
+      controller.abort()
+    },
+
+    waitForIdle(): Promise<void> {
+      return controller.waitForIdle()
+    },
+
+    reset(): void {
+      config.assertNotDisposed?.()
+      controller.reset()
+    },
+
+    subscribe(listener: (event: AgentEvent) => void): () => void {
+      return controller.subscribe(listener)
+    },
+
+    setActiveTools: tools.setActiveTools,
+    getActiveTools: tools.getActiveTools,
+
+    getMessages(): readonly ChatProviderMessage[] {
+      return tree.buildReplayMessages()
+    },
+
+    getTree(): SessionTree {
+      return tree
+    },
+
+    getTotalUsage(): AggregatedUsage {
+      return controller.getState().totalUsage
+    }
+  }
+
+  return {
+    harness,
+    isRunning: () => controller.getState().isRunning,
+    getPrefix: () => ({
+      ...tools.getPrefix(),
+      attributedContextMessages: [...attributedContextMessages, ...latestExtensionPrefix],
+      sessionId: session.id,
+      cacheRetention: options.cacheRetention ?? 'short'
+    }),
+    invalidateWorkspaceState: () => {
+      workspaceGeneration += 1
+      latestExtensionPrefix = []
+    }
+  }
+}
+
+export { createHarnessRuntime }

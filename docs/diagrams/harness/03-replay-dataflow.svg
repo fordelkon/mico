@@ -396,6 +396,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="870" x2="1204" y2="870" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="891" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="891" text-anchor="end" class="footer-text">13 components · 25 verified source files</text>
+    <text x="1204" y="891" text-anchor="end" class="footer-text">13 components · 27 verified source files</text>
   </g>
 </svg>

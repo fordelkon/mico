@@ -356,6 +356,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1020" x2="1204" y2="1020" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1041" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 个组件 · 51 处已校验源码路径</text>
+    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 个组件 · 52 处已校验源码路径</text>
   </g>
 </svg>

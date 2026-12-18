@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg viewBox="0 0 1211 684" data-layout-contract="readable-v2" role="img" lang="zh-CN" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-parent-href="mico-architecture.html" data-quality-profile="showcase" data-node-ui="" style="--flow-cycle: 8.000s; width: 1211px; height: 684px; min-width: 0px;" width="1211" height="684" xmlns="http://www.w3.org/2000/svg"><style>
+<svg viewBox="0 0 1104 684" data-layout-contract="readable-v2" role="img" lang="zh-CN" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-parent-href="mico-architecture.html" data-quality-profile="showcase" data-node-ui="" style="--flow-cycle: 8.262s; width: 1104px; height: 684px; min-width: 0px;" width="1104" height="684" xmlns="http://www.w3.org/2000/svg"><style>
 /*
 JetBrains Mono variable WOFF2 subsets from Google Fonts service revision v24.
 These fixed bytes are shared by the viewer and its SVG/raster exports.
@@ -443,210 +443,210 @@ svg[data-preset="editorial"] { --flow-halo-peak: 0.07; --flow-glow-peak: 0.28; -
 }
 @keyframes archify-relay-ripple {
   0% { r: 2px; opacity: var(--flow-peak, 0.6); }
-  9.375%, 100% { r: 20px; opacity: 0; }
+  9.078%, 100% { r: 20px; opacity: 0; }
 }
 @keyframes archify-relay-comet-0 {
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.5% { opacity: var(--flow-peak, 0.9); }
-  8.929% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  10.929%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.452% { opacity: var(--flow-peak, 0.9); }
+  8.645% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  10.582%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-0 {
-  0%, 2.679% { opacity: 0; }
-  8.929% { opacity: var(--flow-peak, 0.3); }
-  20.179%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  0%, 2.594% { opacity: 0; }
+  8.645% { opacity: var(--flow-peak, 0.3); }
+  19.539%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-1 {
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.5% { opacity: var(--flow-peak, 0.9); }
-  18.75% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  20.75%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.452% { opacity: var(--flow-peak, 0.9); }
+  18.155% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  20.092%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-1 {
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  18.75% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  30%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  18.155% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  29.049%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-2 {
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.05% { opacity: var(--flow-peak, 0.9); }
-  5.25% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  7.25%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.017% { opacity: var(--flow-peak, 0.9); }
+  5.084% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  7.02%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-2 {
-  0%, 1.575% { opacity: 0; }
-  5.25% { opacity: var(--flow-peak, 0.3); }
-  16.5%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  0%, 1.525% { opacity: 0; }
+  5.084% { opacity: var(--flow-peak, 0.3); }
+  15.977%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-3 {
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.05% { opacity: var(--flow-peak, 0.9); }
-  5.25% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  7.25%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.017% { opacity: var(--flow-peak, 0.9); }
+  5.084% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  7.02%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-3 {
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  5.25% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  16.5%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  5.084% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  15.977%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-4 {
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.05% { opacity: var(--flow-peak, 0.9); }
-  5.25% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  7.25%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.017% { opacity: var(--flow-peak, 0.9); }
+  5.084% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  7.02%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-4 {
-  0%, 1.575% { opacity: 0; }
-  5.25% { opacity: var(--flow-peak, 0.3); }
-  16.5%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  0%, 1.525% { opacity: 0; }
+  5.084% { opacity: var(--flow-peak, 0.3); }
+  15.977%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-5 {
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.5% { opacity: var(--flow-peak, 0.9); }
-  13.346% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  15.346%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.452% { opacity: var(--flow-peak, 0.9); }
+  12.75% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  14.687%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-5 {
-  0%, 4.004% { opacity: 0; }
-  13.346% { opacity: var(--flow-peak, 0.3); }
-  24.596%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  0%, 3.825% { opacity: 0; }
+  12.75% { opacity: var(--flow-peak, 0.3); }
+  23.643%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-6 {
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.05% { opacity: var(--flow-peak, 0.9); }
-  5.25% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  7.25%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.017% { opacity: var(--flow-peak, 0.9); }
+  5.084% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  7.02%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-6 {
-  0%, 1.575% { opacity: 0; }
-  5.25% { opacity: var(--flow-peak, 0.3); }
-  16.5%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  0%, 1.525% { opacity: 0; }
+  5.084% { opacity: var(--flow-peak, 0.3); }
+  15.977%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-7 {
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.5% { opacity: var(--flow-peak, 0.9); }
-  18.75% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  20.75%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.452% { opacity: var(--flow-peak, 0.9); }
+  18.155% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  20.092%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-7 {
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  18.75% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  30%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  18.155% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  29.049%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-8 {
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.05% { opacity: var(--flow-peak, 0.9); }
-  5.25% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  7.25%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.452% { opacity: var(--flow-peak, 0.9); }
+  8.255% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  10.191%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-8 {
-  0%, 1.575% { opacity: 0; }
-  5.25% { opacity: var(--flow-peak, 0.3); }
-  16.5%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  0%, 2.476% { opacity: 0; }
+  8.255% { opacity: var(--flow-peak, 0.3); }
+  19.148%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-9 {
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.05% { opacity: var(--flow-peak, 0.9); }
-  5.25% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  7.25%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.017% { opacity: var(--flow-peak, 0.9); }
+  5.084% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  7.02%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-9 {
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  5.25% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  16.5%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  5.084% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  15.977%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-10 {
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.05% { opacity: var(--flow-peak, 0.9); }
-  5.25% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  7.25%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.017% { opacity: var(--flow-peak, 0.9); }
+  5.084% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  7.02%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-10 {
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  5.25% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  16.5%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  5.084% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  15.977%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-11 {
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.5% { opacity: var(--flow-peak, 0.9); }
-  18.75% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  20.75%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.452% { opacity: var(--flow-peak, 0.9); }
+  18.155% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  20.092%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-11 {
-  0%, 5.625% { opacity: 0; }
-  18.75% { opacity: var(--flow-peak, 0.3); }
-  30%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  0%, 5.447% { opacity: 0; }
+  18.155% { opacity: var(--flow-peak, 0.3); }
+  29.049%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-12 {
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.5% { opacity: var(--flow-peak, 0.9); }
-  18.75% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  20.75%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.452% { opacity: var(--flow-peak, 0.9); }
+  18.155% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  20.092%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-12 {
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  18.75% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  30%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  18.155% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  29.049%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-node-0 {
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
   0% { filter: var(--ambient-node-base-filter, none); }
-  1.5%, 5.25% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  15% { filter: var(--ambient-node-base-filter, none); }
+  1.452%, 5.084% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  14.524% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-1 {
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  18.75% { filter: var(--ambient-node-base-filter, none); }
-  20.25%, 24% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  33.75% { filter: var(--ambient-node-base-filter, none); }
+  18.155% { filter: var(--ambient-node-base-filter, none); }
+  19.608%, 23.239% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  32.68% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-2 {
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  28.929% { filter: var(--ambient-node-base-filter, none); }
-  30.429%, 34.179% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  43.929% { filter: var(--ambient-node-base-filter, none); }
+  28.011% { filter: var(--ambient-node-base-filter, none); }
+  29.464%, 33.095% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  42.536% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-3 {
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  25.25% { filter: var(--ambient-node-base-filter, none); }
-  26.75%, 30.5% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  40.25% { filter: var(--ambient-node-base-filter, none); }
+  24.449% { filter: var(--ambient-node-base-filter, none); }
+  25.902%, 29.533% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  38.974% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-4 {
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  45.25% { filter: var(--ambient-node-base-filter, none); }
-  46.75%, 50.5% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  60.25% { filter: var(--ambient-node-base-filter, none); }
+  43.815% { filter: var(--ambient-node-base-filter, none); }
+  45.268%, 48.899% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  58.339% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-5 {
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  31.75% { filter: var(--ambient-node-base-filter, none); }
-  33.25%, 37% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  46.75% { filter: var(--ambient-node-base-filter, none); }
+  33.914% { filter: var(--ambient-node-base-filter, none); }
+  35.367%, 38.998% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  48.439% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-6 {
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  38.25% { filter: var(--ambient-node-base-filter, none); }
-  39.75%, 43.5% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  53.25% { filter: var(--ambient-node-base-filter, none); }
+  40.208% { filter: var(--ambient-node-base-filter, none); }
+  41.661%, 45.292% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  54.732% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-7 {
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  44.75% { filter: var(--ambient-node-base-filter, none); }
-  46.25%, 50% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  59.75% { filter: var(--ambient-node-base-filter, none); }
+  46.502% { filter: var(--ambient-node-base-filter, none); }
+  47.954%, 51.586% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  61.026% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-8 {
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  44.75% { filter: var(--ambient-node-base-filter, none); }
-  46.25%, 50% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  59.75% { filter: var(--ambient-node-base-filter, none); }
+  46.502% { filter: var(--ambient-node-base-filter, none); }
+  47.954%, 51.586% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  61.026% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-9 {
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  51.25% { filter: var(--ambient-node-base-filter, none); }
-  52.75%, 56.5% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  66.25% { filter: var(--ambient-node-base-filter, none); }
+  52.796% { filter: var(--ambient-node-base-filter, none); }
+  54.248%, 57.879% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  67.32% { filter: var(--ambient-node-base-filter, none); }
 }
 svg[data-node-ui] [data-node-id] &gt; rect:not(.c-mask) { stroke-width: 1.25px; }
 :is([data-theme="dark"] svg[data-node-ui], svg[data-node-ui][data-theme="dark"]) [data-node-id] &gt; rect:not(.c-mask).c-frontend { fill: color-mix(in srgb, var(--frontend-stroke) 13%, var(--mask)); stroke: color-mix(in srgb, var(--frontend-stroke) 72%, var(--mask)); }
@@ -672,7 +672,7 @@ svg[data-node-ui][data-preset="editorial"] :is([data-graph-role="structural-fram
 svg[data-theme="light"] { --bg: #f4f5f7; --grid: #e9edf2; --canvas-dot: #e2e7ec; --text: #111827; --text-muted: #5b6474; --text-dim: #9aa3b2; --text-faint: #6b7280; --panel: #ffffff; --panel-border: #e5e7eb; --lane-fill: rgba(248, 250, 252, 0.65); --lane-stroke: #cbd5e1; --arrow: #64748b; --arrow-emphasis: #059669; --arrow-security: #b43b57; --arrow-dashed: #6d4fc2; --edge-label: #5b6474; --mask: #ffffff; --frontend-fill: rgba(34, 211, 238, 0.15); --frontend-stroke: #0891b2; --backend-fill: rgba(52, 211, 153, 0.18); --backend-stroke: #059669; --database-fill: rgba(167, 139, 250, 0.2); --database-stroke: #7c3aed; --cloud-fill: rgba(251, 191, 36, 0.18); --cloud-stroke: #d97706; --security-fill: rgba(251, 113, 133, 0.15); --security-stroke: #e11d48; --messagebus-fill: rgba(251, 146, 60, 0.15); --messagebus-stroke: #ea580c; --external-fill: rgba(148, 163, 184, 0.18); --external-stroke: #64748b; --toolbar-bg: rgba(255, 255, 255, 0.92); --toolbar-border: #cbd5e1; --toolbar-text: #334155; --toolbar-hover: #ffffff; --toolbar-menu-bg: #ffffff; --reader-accent: #077f9c; --flow-cycle: ; --flow-halo-peak: ; --flow-glow-peak: ; --flow-tail-peak: ; --flow-head-peak: ; --flow-wake-peak: ; --flow-ripple-peak: ; --flow-peak: ; }
 svg[data-theme="dark"] { --bg: #020617; --grid: #1e293b; --canvas-dot: rgba(148, 163, 184, 0.16); --text: #ffffff; --text-muted: #94a3b8; --text-dim: #475569; --text-faint: #7d8da1; --panel: rgba(15, 23, 42, 0.5); --panel-border: #1e293b; --lane-fill: rgba(15, 23, 42, 0.22); --lane-stroke: #334155; --arrow: #94a3b8; --arrow-emphasis: #34d399; --arrow-security: #e28295; --arrow-dashed: #9d8df1; --edge-label: #94a3b8; --mask: #0f172a; --frontend-fill: rgba(8, 51, 68, 0.4); --frontend-stroke: #22d3ee; --backend-fill: rgba(6, 78, 59, 0.4); --backend-stroke: #34d399; --database-fill: rgba(76, 29, 149, 0.4); --database-stroke: #a78bfa; --cloud-fill: rgba(120, 53, 15, 0.3); --cloud-stroke: #fbbf24; --security-fill: rgba(136, 19, 55, 0.4); --security-stroke: #fb7185; --messagebus-fill: rgba(251, 146, 60, 0.3); --messagebus-stroke: #fb923c; --external-fill: rgba(30, 41, 59, 0.5); --external-stroke: #94a3b8; --toolbar-bg: rgba(15, 23, 42, 0.8); --toolbar-border: #334155; --toolbar-text: #e2e8f0; --toolbar-hover: rgba(15, 23, 42, 0.95); --toolbar-menu-bg: #0f172a; --reader-accent: #077f9c; --flow-cycle: ; --flow-halo-peak: ; --flow-glow-peak: ; --flow-tail-peak: ; --flow-head-peak: ; --flow-wake-peak: ; --flow-ripple-peak: ; --flow-peak: ; }
 rect.c-bg-rect { fill: var(--bg); }
-</style><rect x="0" y="0" width="1211" height="684" class="c-bg-rect"/><metadata id="archify-software-notices">NOTICE
+</style><rect x="0" y="0" width="1104" height="684" class="c-bg-rect"/><metadata id="archify-software-notices">NOTICE
 Archify
 Copyright (c) 2026 tt-a1i (Archify)
 Copyright (c) 2025 Cocoon AI
@@ -1084,52 +1084,52 @@ opened. The complete license is preserved in
         <rect width="100%" height="100%" fill="url(#grid)"/>
 
         <!-- Swimlanes -->
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-0" x="40" y="52" width="1141" height="106" rx="10" class="c-lane" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-0" x="40" y="52" width="1020" height="106" rx="10" class="c-lane" stroke-width="1"/>
         <text x="54" y="74" class="t-muted" font-size="10" font-weight="600">01 / 渲染进程与 IPC 边界</text>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-1" x="40" y="178" width="1141" height="114" rx="10" class="c-lane" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-1" x="40" y="178" width="1020" height="114" rx="10" class="c-lane" stroke-width="1"/>
         <text x="54" y="200" class="t-muted" font-size="10" font-weight="600">02 / 编排、模型循环与压缩</text>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-2" x="40" y="312" width="1141" height="114" rx="10" class="c-lane" stroke-width="1"/>
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="exception-lane" data-composition-frame-id="lane-2-exception" x="46" y="318" width="1129" height="102" rx="8" class="c-security-group" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-2" x="40" y="312" width="1020" height="114" rx="10" class="c-lane" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="exception-lane" data-composition-frame-id="lane-2-exception" x="46" y="318" width="1008" height="102" rx="8" class="c-security-group" stroke-width="1"/>
         <text x="54" y="334" class="t-security" font-size="10" font-weight="600">EX / Fail-Closed 安全闸门</text>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-3" x="40" y="446" width="1141" height="114" rx="10" class="c-lane" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-3" x="40" y="446" width="1020" height="114" rx="10" class="c-lane" stroke-width="1"/>
         <text x="54" y="468" class="t-muted" font-size="10" font-weight="600">04 / 检查点、工具与日志</text>
 
         <!-- Phase headers -->
         <path d="M 106 35 H 302" class="a-default phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
         <rect x="155.6" y="27" width="96.8" height="16" rx="8" class="c-mask phase-chip"/>
         <text x="204" y="38.5" class="t-muted" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">入站与上下文装配</text>
-        <path d="M 465.20000000000005 35 H 768" class="a-emphasis phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
-        <rect x="563.4" y="27" width="106.39999999999999" height="16" rx="8" class="c-mask phase-chip"/>
-        <text x="616.6" y="38.5" class="t-backend" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">模型循环与安全闸门</text>
-        <path d="M 924.4000000000001 35 H 1120.4" class="a-dashed phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
-        <rect x="988.4000000000001" y="27" width="68" height="16" rx="8" class="c-mask phase-chip"/>
-        <text x="1022.4000000000001" y="38.5" class="t-messagebus" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">结算与投影</text>
+        <path d="M 419.20000000000005 35 H 695.2" class="a-emphasis phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
+        <rect x="504.00000000000006" y="27" width="106.39999999999999" height="16" rx="8" class="c-mask phase-chip"/>
+        <text x="557.2" y="38.5" class="t-backend" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">模型循环与安全闸门</text>
+        <path d="M 822 35 H 1018" class="a-dashed phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
+        <rect x="886" y="27" width="68" height="16" rx="8" class="c-mask phase-chip"/>
+        <text x="920" y="38.5" class="t-messagebus" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">结算与投影</text>
 
         <!-- Workflow groups -->
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="group" data-composition-frame-id="group-0" x="174" y="216" width="401.20000000000005" height="72" rx="9" class="c-lane" stroke-width="1"/>
-        <text x="184" y="214" class="t-backend" font-size="7" font-weight="600">信任隔离与 L1 循环</text>
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="group" data-composition-frame-id="group-1" x="407.2" y="350" width="625.2" height="72" rx="9" class="c-security-group" stroke-width="1"/>
-        <text x="417.2" y="348" class="t-security" font-size="7" font-weight="600">统一安全拦截与审批</text>
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="group" data-composition-frame-id="group-2" x="644" y="484" width="416.4000000000001" height="72" rx="9" class="c-lane" stroke-width="1"/>
-        <text x="654" y="482" class="t-messagebus" font-size="7" font-weight="600">沙箱执行与预写结算</text>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="group" data-composition-frame-id="group-0" x="204" y="216" width="309.20000000000005" height="72" rx="9" class="c-lane" stroke-width="1"/>
+        <text x="214" y="214" class="t-backend" font-size="7" font-weight="600">信任隔离与 L1 循环</text>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="group" data-composition-frame-id="group-1" x="385.2" y="350" width="544.8" height="72" rx="9" class="c-security-group" stroke-width="1"/>
+        <text x="395.2" y="348" class="t-security" font-size="7" font-weight="600">统一安全拦截与审批</text>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="group" data-composition-frame-id="group-2" x="571.2" y="484" width="352.79999999999995" height="72" rx="9" class="c-lane" stroke-width="1"/>
+        <text x="581.2" y="482" class="t-messagebus" font-size="7" font-weight="600">工具执行与逐项结算</text>
 
         <!-- Edge paths -->
         <path data-edge-from="prompt_assembly" data-edge-to="compaction_loop" data-edge-label="超预算且可压缩" data-edge-key="0" data-edge-id="admission-compaction" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="264,287;264,487" d="M 264 287 L 264 487" class="a-dashed" data-animate="edge" style="--step: 8;" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
         <path data-edge-from="ipc_admission" data-edge-to="prompt_assembly" data-edge-label="校验入站" data-edge-key="1" data-edge-id="admit-to-prompt" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="48,120;32,120;32,308;240,308;240,287" d="M 48 120 L 40 120 Q 32 120 32 128 L 32 300 Q 32 308 40 308 L 232 308 Q 240 308 240 300 L 240 287" class="a-emphasis" data-animate="edge" style="--step: 0;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="auth_revalidate" data-edge-to="blocked_denied" data-edge-label="阻断 / 拒绝" data-edge-key="2" data-edge-id="auth-to-blocked" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="818,387;896.4,387" d="M 818 387 L 896.4 387" class="a-security" data-animate="edge" style="--step: 10;" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="auth_revalidate" data-edge-to="sandbox_exec" data-edge-label="通过 + 重校验" data-edge-key="3" data-edge-id="auth-to-sandbox" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="796,421;796,487" d="M 796 421 L 796 487" class="a-emphasis" data-animate="edge" style="--step: 4;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="blocked_denied" data-edge-to="tool_settle" data-edge-label="记录错误" data-edge-key="4" data-edge-id="blocked-to-settle" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="962.4,421;962.4,487" d="M 962.4 421 L 962.4 487" class="a-dashed" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
-        <path data-edge-from="compaction_loop" data-edge-to="prompt_assembly" data-edge-label="重新估算" data-edge-key="5" data-edge-id="checkpoint-recheck" data-composition-routing="workflow-v2-auto" data-edge-role="return" data-composition-points="330,521;346,521;346,369;288,369;288,287" d="M 330 521 L 338 521 Q 346 521 346 513 L 346 377 Q 346 369 338 369 L 296 369 Q 288 369 288 361 L 288 287" class="a-dashed" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
-        <path data-edge-from="before_hook_partition" data-edge-to="auth_revalidate" data-edge-label="重分区" data-edge-key="6" data-edge-id="hook-to-auth" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="595.2,387;642,387" d="M 595.2 387 L 642 387" class="a-security" data-animate="edge" style="--step: 3;" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="model_loop" data-edge-to="ui_projection" data-edge-label="增量与终态" data-edge-key="7" data-edge-id="loop-streams-ui" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="503.2,219;503.2,120;992.4000000000001,120" d="M 503.2 219 L 503.2 128 Q 503.2 120 511.2 120 L 992.4000000000001 120" class="a-emphasis" data-animate="edge" style="--step: 12;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="model_loop" data-edge-to="before_hook_partition" data-edge-label="工具批次" data-edge-key="8" data-edge-id="loop-to-before-hook" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="555.2,287;555.2,353" d="M 555.2 287 L 555.2 353" class="a-security" data-animate="edge" style="--step: 2;" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="prompt_assembly" data-edge-to="model_loop" data-edge-label="预算通过并开轮" data-edge-key="9" data-edge-id="prompt-to-loop" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="350,253;435.2,253" d="M 350 253 L 435.2 253" class="a-emphasis" data-animate="edge" style="--step: 1;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="sandbox_exec" data-edge-to="tool_settle" data-edge-label="工具输出" data-edge-key="10" data-edge-id="sandbox-to-settle" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="812,521;868.4,521" d="M 812 521 L 868.4 521" class="a-emphasis" data-animate="edge" style="--step: 5;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="tool_settle" data-edge-to="model_loop" data-edge-label="结果回流循环" data-edge-key="11" data-edge-id="settle-returns-loop" data-composition-routing="workflow-v2-auto" data-edge-role="return" data-composition-points="1056.4,521;1193,521;1193,253;571.2,253" d="M 1056.4 521 L 1185 521 Q 1193 521 1193 513 L 1193 261 Q 1193 253 1185 253 L 571.2 253" class="a-dashed" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
-        <path data-edge-from="tool_settle" data-edge-to="ui_projection" data-edge-label="工具轨迹" data-edge-key="12" data-edge-id="settle-streams-ui" data-composition-routing="workflow-v2-auto" data-edge-role="return" data-composition-points="962.4,555;962.4,571;1194.8,571;1194.8,70;1082.4,70;1082.4,86" d="M 962.4 555 L 962.4 563 Q 962.4 571 970.4 571 L 1186.8 571 Q 1194.8 571 1194.8 563 L 1194.8 78 Q 1194.8 70 1186.8 70 L 1090.4 70 Q 1082.4 70 1082.4 78 L 1082.4 86" class="a-emphasis" data-animate="edge" style="--step: 6;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="auth_revalidate" data-edge-to="blocked_denied" data-edge-label="阻断 / 拒绝" data-edge-key="2" data-edge-id="auth-to-blocked" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="723.2,387;794,387" d="M 723.2 387 L 794 387" class="a-security" data-animate="edge" style="--step: 10;" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="auth_revalidate" data-edge-to="sandbox_exec" data-edge-label="授权通过" data-edge-key="3" data-edge-id="auth-to-sandbox" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="707.2,421;707.2,487" d="M 707.2 421 L 707.2 487" class="a-emphasis" data-animate="edge" style="--step: 4;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="blocked_denied" data-edge-to="tool_settle" data-edge-label="记录错误" data-edge-key="4" data-edge-id="blocked-to-settle" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="860,421;860,487" d="M 860 421 L 860 487" class="a-dashed" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="compaction_loop" data-edge-to="prompt_assembly" data-edge-label="重新估算" data-edge-key="5" data-edge-id="checkpoint-recheck" data-composition-routing="workflow-v2-auto" data-edge-role="return" data-composition-points="326,521;342,521;342,369;288,369;288,287" d="M 326 521 L 334 521 Q 342 521 342 513 L 342 377 Q 342 369 334 369 L 296 369 Q 288 369 288 361 L 288 287" class="a-dashed" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="before_hook_partition" data-edge-to="auth_revalidate" data-edge-label="审核后输入" data-edge-key="6" data-edge-id="hook-to-auth" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="525.2,387;591.2,387" d="M 525.2 387 L 591.2 387" class="a-security" data-animate="edge" style="--step: 3;" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="model_loop" data-edge-to="ui_projection" data-edge-label="增量与终态" data-edge-key="7" data-edge-id="loop-streams-ui" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="457.2,219;457.2,120;908,120" d="M 457.2 219 L 457.2 128 Q 457.2 120 465.2 120 L 908 120" class="a-emphasis" data-animate="edge" style="--step: 12;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="model_loop" data-edge-to="before_hook_partition" data-edge-label="可执行调用" data-edge-key="8" data-edge-id="loop-to-before-hook" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="457.2,287;457.2,314;373.2,314;373.2,387;389.2,387" d="M 457.2 287 L 457.2 306 Q 457.2 314 449.2 314 L 381.2 314 Q 373.2 314 373.2 322 L 373.2 379 Q 373.2 387 381.2 387 L 389.2 387" class="a-security" data-animate="edge" style="--step: 2;" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="prompt_assembly" data-edge-to="model_loop" data-edge-label="预算通过并开轮" data-edge-key="9" data-edge-id="prompt-to-loop" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="320,253;405.2,253" d="M 320 253 L 405.2 253" class="a-emphasis" data-animate="edge" style="--step: 1;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="sandbox_exec" data-edge-to="tool_settle" data-edge-label="工具输出" data-edge-key="10" data-edge-id="sandbox-to-settle" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="739.2,521;800,521" d="M 739.2 521 L 800 521" class="a-emphasis" data-animate="edge" style="--step: 5;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="tool_settle" data-edge-to="model_loop" data-edge-label="按提交顺序回放" data-edge-key="11" data-edge-id="settle-returns-loop" data-composition-routing="workflow-v2-auto" data-edge-role="return" data-composition-points="920,521;1072,521;1072,253;509.2,253" d="M 920 521 L 1064 521 Q 1072 521 1072 513 L 1072 261 Q 1072 253 1064 253 L 509.2 253" class="a-dashed" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="tool_settle" data-edge-to="ui_projection" data-edge-label="逐项展示轨迹" data-edge-key="12" data-edge-id="settle-streams-ui" data-composition-routing="workflow-v2-auto" data-edge-role="return" data-composition-points="860,555;860,571;1088,571;1088,120;1052,120" d="M 860 555 L 860 563 Q 860 571 868 571 L 1080 571 Q 1088 571 1088 563 L 1088 128 Q 1088 120 1080 120 L 1052 120" class="a-emphasis" data-animate="edge" style="--step: 6;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
 
         <!-- Nodes -->
         <g id="node-ipc_admission" data-node-id="ipc_admission" data-node-label="IPC 入站 · RendererSenderGate" tabindex="0" role="button" aria-label="聚焦IPC 入站 · RendererSenderGate，registerInvokeChannels · 崩溃中止, 渲染进程与 IPC 边界 › 入站与上下文装配" aria-pressed="false" data-node-kind="security" data-node-sublabel="registerInvokeChannels · 崩溃中止" data-node-tag="Zod 校验 · 导航中止" data-node-context="渲染进程与 IPC 边界 › 入站与上下文装配">
@@ -1145,123 +1145,123 @@ opened. The complete license is preserved in
         <text x="144" y="145.2" class="t-security" font-size="7" text-anchor="middle">Zod 校验 · 导航中止</text>
         </g>
 
-        <g id="node-ui_projection" data-node-id="ui_projection" data-node-label="类型化事件流与 UI 投影" tabindex="0" role="button" aria-label="聚焦类型化事件流与 UI 投影，sendIpcEvent · ElectronChatTransport, 渲染进程与 IPC 边界 › 结算与投影" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="sendIpcEvent · ElectronChatTransport" data-node-tag="PendingApprovalStore" data-node-context="渲染进程与 IPC 边界 › 结算与投影">
-          <title>类型化事件流与 UI 投影 · sendIpcEvent · ElectronChatTransport · 渲染进程与 IPC 边界 › 结算与投影 · PendingApprovalStore</title>
-          <rect x="992.4000000000001" y="86" width="180" height="68" rx="8" class="c-mask"/>
-          <rect x="992.4000000000001" y="86" width="180" height="68" rx="8" class="c-frontend" data-animate="node" style="--step: 7; --flow-node-name: archify-relay-node-4;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(998.4000000000001 92) scale(0.6875)">
+        <g id="node-ui_projection" data-node-id="ui_projection" data-node-label="类型化事件流与 UI 投影" tabindex="0" role="button" aria-label="聚焦类型化事件流与 UI 投影，ElectronChatTransport, 渲染进程与 IPC 边界 › 结算与投影" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="ElectronChatTransport" data-node-tag="PendingApprovalStore" data-node-context="渲染进程与 IPC 边界 › 结算与投影">
+          <title>类型化事件流与 UI 投影 · ElectronChatTransport · 渲染进程与 IPC 边界 › 结算与投影 · PendingApprovalStore</title>
+          <rect x="908" y="86" width="144" height="68" rx="8" class="c-mask"/>
+          <rect x="908" y="86" width="144" height="68" rx="8" class="c-frontend" data-animate="node" style="--step: 7; --flow-node-name: archify-relay-node-4;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(914 92) scale(0.6875)">
             <rect x="2" y="3" width="12" height="10" rx="2"/>
             <path d="M2 6.5h12"/>
             <circle cx="4.1" cy="4.8" r=".7" class="sigil-fill"/>
             <circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
           </g>
-          <text data-node-label="" x="1084" y="107" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">类型化事件流与 UI 投影</text>
-          <text x="1082.4" y="124" class="t-muted" font-size="7.9" text-anchor="middle">sendIpcEvent · ElectronChatTransport</text>
-        <text x="1082.4" y="142" class="t-frontend" font-size="7" text-anchor="middle">PendingApprovalStore</text>
+          <text data-node-label="" x="980" y="117.4" class="t-primary" font-size="10.3" font-weight="600" text-anchor="middle">类型化事件流与 UI 投影</text>
+          <text x="980" y="132.1" class="t-muted" font-size="8" text-anchor="middle">ElectronChatTransport</text>
+        <text x="980" y="144.9" class="t-frontend" font-size="7" text-anchor="middle">PendingApprovalStore</text>
         </g>
 
-        <g id="node-prompt_assembly" data-node-id="prompt_assembly" data-node-label="请求准入与上下文" tabindex="0" role="button" aria-label="聚焦请求准入与上下文，Turn admission · Workspace sources, 编排、模型循环与压缩 › 信任隔离与 L1 循环 › 入站与上下文装配" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Turn admission · Workspace sources" data-node-tag="新请求先检查预算" data-node-context="编排、模型循环与压缩 › 信任隔离与 L1 循环 › 入站与上下文装配">
-          <title>请求准入与上下文 · Turn admission · Workspace sources · 编排、模型循环与压缩 › 信任隔离与 L1 循环 › 入站与上下文装配 · 新请求先检查预算</title>
-          <rect x="178" y="219" width="172" height="68" rx="8" class="c-mask"/>
-          <rect x="178" y="219" width="172" height="68" rx="8" class="c-backend" data-animate="node" style="--step: 1; --flow-node-name: archify-relay-node-1;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(184 225) scale(0.6875)">
+        <g id="node-prompt_assembly" data-node-id="prompt_assembly" data-node-label="请求准入与上下文" tabindex="0" role="button" aria-label="聚焦请求准入与上下文，Turn admission · Context, 编排、模型循环与压缩 › 信任隔离与 L1 循环 › 入站与上下文装配" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Turn admission · Context" data-node-tag="新请求先检查预算" data-node-context="编排、模型循环与压缩 › 信任隔离与 L1 循环 › 入站与上下文装配">
+          <title>请求准入与上下文 · Turn admission · Context · 编排、模型循环与压缩 › 信任隔离与 L1 循环 › 入站与上下文装配 · 新请求先检查预算</title>
+          <rect x="208" y="219" width="112" height="68" rx="8" class="c-mask"/>
+          <rect x="208" y="219" width="112" height="68" rx="8" class="c-backend" data-animate="node" style="--step: 1; --flow-node-name: archify-relay-node-1;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(214 225) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" x="264" y="240" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">请求准入与上下文</text>
-          <text x="264" y="257" class="t-muted" font-size="8" text-anchor="middle">Turn admission · Workspace sources</text>
-        <text x="264" y="275" class="t-backend" font-size="7" text-anchor="middle">新请求先检查预算</text>
+          <text data-node-label="" x="264" y="251" class="t-primary" font-size="10.8" font-weight="600" text-anchor="middle">请求准入与上下文</text>
+          <text x="264" y="264.9" class="t-muted" font-size="7.2" text-anchor="middle">Turn admission · Context</text>
+        <text x="264" y="277.5" class="t-backend" font-size="7" text-anchor="middle">新请求先检查预算</text>
         </g>
 
-        <g id="node-model_loop" data-node-id="model_loop" data-node-label="回合执行与模型循环" tabindex="0" role="button" aria-label="聚焦回合执行与模型循环，TurnExecutor · runModelLoop, 编排、模型循环与压缩 › 信任隔离与 L1 循环 › 模型循环与安全闸门" aria-pressed="false" data-node-kind="backend" data-node-sublabel="TurnExecutor · runModelLoop" data-node-tag="maxSteps · 截断防护" data-node-context="编排、模型循环与压缩 › 信任隔离与 L1 循环 › 模型循环与安全闸门" data-emphasis="">
-          <title>回合执行与模型循环 · TurnExecutor · runModelLoop · 编排、模型循环与压缩 › 信任隔离与 L1 循环 › 模型循环与安全闸门 · maxSteps · 截断防护</title>
-          <rect x="435.2" y="219" width="136" height="68" rx="8" class="c-mask"/>
-          <rect x="435.2" y="219" width="136" height="68" rx="8" class="c-backend" data-animate="node" style="--step: 2; --flow-node-name: archify-relay-node-3;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(441.2 225) scale(0.6875)">
+        <g id="node-model_loop" data-node-id="model_loop" data-node-label="模型流与工具批次" tabindex="0" role="button" aria-label="聚焦模型流与工具批次，runModelLoop · Stream, 编排、模型循环与压缩 › 信任隔离与 L1 循环 › 模型循环与安全闸门" aria-pressed="false" data-node-kind="backend" data-node-sublabel="runModelLoop · Stream" data-node-tag="prepareToolBatch" data-node-context="编排、模型循环与压缩 › 信任隔离与 L1 循环 › 模型循环与安全闸门" data-emphasis="">
+          <title>模型流与工具批次 · runModelLoop · Stream · 编排、模型循环与压缩 › 信任隔离与 L1 循环 › 模型循环与安全闸门 · prepareToolBatch</title>
+          <rect x="405.2" y="219" width="104" height="68" rx="8" class="c-mask"/>
+          <rect x="405.2" y="219" width="104" height="68" rx="8" class="c-backend" data-animate="node" style="--step: 2; --flow-node-name: archify-relay-node-3;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(411.2 225) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" x="503.2" y="251.2" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">回合执行与模型循环</text>
-          <text x="503.2" y="266" class="t-muted" font-size="7.9" text-anchor="middle">TurnExecutor · runModelLoop</text>
-        <text x="503.2" y="278.8" class="t-backend" font-size="7" text-anchor="middle">maxSteps · 截断防护</text>
+          <text data-node-label="" x="457.2" y="250" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">模型流与工具批次</text>
+          <text x="457.2" y="264.2" class="t-muted" font-size="7.6" text-anchor="middle">runModelLoop · Stream</text>
+        <text x="457.2" y="276.9" class="t-backend" font-size="7" text-anchor="middle">prepareToolBatch</text>
         </g>
 
-        <g id="node-before_hook_partition" data-node-id="before_hook_partition" data-node-label="前置拦截与并发重分区" tabindex="0" role="button" aria-label="聚焦前置拦截与并发重分区，beforeToolCall (10s) · modify 重分区, Fail-Closed 安全闸门 › 统一安全拦截与审批 › 模型循环与安全闸门" aria-pressed="false" data-node-kind="security" data-node-sublabel="beforeToolCall (10s) · modify 重分区" data-node-tag="ExtensionRunner" data-node-context="Fail-Closed 安全闸门 › 统一安全拦截与审批 › 模型循环与安全闸门">
-          <title>前置拦截与并发重分区 · beforeToolCall (10s) · modify 重分区 · Fail-Closed 安全闸门 › 统一安全拦截与审批 › 模型循环与安全闸门 · ExtensionRunner</title>
-          <rect x="411.2" y="353" width="184" height="68" rx="8" class="c-mask"/>
-          <rect x="411.2" y="353" width="184" height="68" rx="8" class="c-security" data-animate="node" style="--step: 3; --flow-node-name: archify-relay-node-5;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(417.2 359) scale(0.6875)">
+        <g id="node-before_hook_partition" data-node-id="before_hook_partition" data-node-label="输入快照与并发分组" tabindex="0" role="button" aria-label="聚焦输入快照与并发分组，ToolRegistry · beforeToolCall, Fail-Closed 安全闸门 › 统一安全拦截与审批 › 模型循环与安全闸门" aria-pressed="false" data-node-kind="security" data-node-sublabel="ToolRegistry · beforeToolCall" data-node-tag="modify 后重新分组" data-node-context="Fail-Closed 安全闸门 › 统一安全拦截与审批 › 模型循环与安全闸门">
+          <title>输入快照与并发分组 · ToolRegistry · beforeToolCall · Fail-Closed 安全闸门 › 统一安全拦截与审批 › 模型循环与安全闸门 · modify 后重新分组</title>
+          <rect x="389.2" y="353" width="136" height="68" rx="8" class="c-mask"/>
+          <rect x="389.2" y="353" width="136" height="68" rx="8" class="c-security" data-animate="node" style="--step: 3; --flow-node-name: archify-relay-node-5;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(395.2 359) scale(0.6875)">
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" x="503.2" y="374" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">前置拦截与并发重分区</text>
-          <text x="503.2" y="391" class="t-muted" font-size="8" text-anchor="middle">beforeToolCall (10s) · modify 重分区</text>
-        <text x="503.2" y="409" class="t-security" font-size="7" text-anchor="middle">ExtensionRunner</text>
+          <text data-node-label="" x="457.2" y="385.2" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">输入快照与并发分组</text>
+          <text x="457.2" y="399.3" class="t-muted" font-size="7.3" text-anchor="middle">ToolRegistry · beforeToolCall</text>
+        <text x="457.2" y="411.9" class="t-security" font-size="7" text-anchor="middle">modify 后重新分组</text>
         </g>
 
-        <g id="node-auth_revalidate" data-node-id="auth_revalidate" data-node-label="授权审批与路径重校验" tabindex="0" role="button" aria-label="聚焦授权审批与路径重校验，authorizeTool · target.revalidate(), Fail-Closed 安全闸门 › 统一安全拦截与审批 › 模型循环与安全闸门" aria-pressed="false" data-node-kind="security" data-node-sublabel="authorizeTool · target.revalidate()" data-node-tag="Fail-Closed" data-node-context="Fail-Closed 安全闸门 › 统一安全拦截与审批 › 模型循环与安全闸门">
-          <title>授权审批与路径重校验 · authorizeTool · target.revalidate() · Fail-Closed 安全闸门 › 统一安全拦截与审批 › 模型循环与安全闸门 · Fail-Closed</title>
-          <rect x="642" y="353" width="176" height="68" rx="8" class="c-mask"/>
-          <rect x="642" y="353" width="176" height="68" rx="8" class="c-security" data-animate="node" style="--step: 4; --flow-node-name: archify-relay-node-6;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(648 359) scale(0.6875)">
+        <g id="node-auth_revalidate" data-node-id="auth_revalidate" data-node-label="授权审批与路径重校验" tabindex="0" role="button" aria-label="聚焦授权审批与路径重校验，authorizeTool · revalidate, Fail-Closed 安全闸门 › 统一安全拦截与审批 › 模型循环与安全闸门" aria-pressed="false" data-node-kind="security" data-node-sublabel="authorizeTool · revalidate" data-node-tag="Fail-Closed" data-node-context="Fail-Closed 安全闸门 › 统一安全拦截与审批 › 模型循环与安全闸门">
+          <title>授权审批与路径重校验 · authorizeTool · revalidate · Fail-Closed 安全闸门 › 统一安全拦截与审批 › 模型循环与安全闸门 · Fail-Closed</title>
+          <rect x="591.2" y="353" width="132" height="68" rx="8" class="c-mask"/>
+          <rect x="591.2" y="353" width="132" height="68" rx="8" class="c-security" data-animate="node" style="--step: 4; --flow-node-name: archify-relay-node-6;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(597.2 359) scale(0.6875)">
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" x="730" y="374" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">授权审批与路径重校验</text>
-          <text x="730" y="391" class="t-muted" font-size="8" text-anchor="middle">authorizeTool · target.revalidate()</text>
-        <text x="730" y="409" class="t-security" font-size="7" text-anchor="middle">Fail-Closed</text>
+          <text data-node-label="" x="657.2" y="384.4" class="t-primary" font-size="10.3" font-weight="600" text-anchor="middle">授权审批与路径重校验</text>
+          <text x="657.2" y="399" class="t-muted" font-size="7.9" text-anchor="middle">authorizeTool · revalidate</text>
+        <text x="657.2" y="411.8" class="t-security" font-size="7" text-anchor="middle">Fail-Closed</text>
         </g>
 
         <g id="node-blocked_denied" data-node-id="blocked_denied" data-node-label="阻断、超时与拒绝路径" tabindex="0" role="button" aria-label="聚焦阻断、超时与拒绝路径，block / 超时 / 用户拒绝, Fail-Closed 安全闸门 › 统一安全拦截与审批 › 结算与投影" aria-pressed="false" data-node-kind="security" data-node-sublabel="block / 超时 / 用户拒绝" data-node-tag="结构化错误" data-node-context="Fail-Closed 安全闸门 › 统一安全拦截与审批 › 结算与投影">
           <title>阻断、超时与拒绝路径 · block / 超时 / 用户拒绝 · Fail-Closed 安全闸门 › 统一安全拦截与审批 › 结算与投影 · 结构化错误</title>
-          <rect x="896.4" y="353" width="132" height="68" rx="8" class="c-mask"/>
-          <rect x="896.4" y="353" width="132" height="68" rx="8" class="c-security" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-7;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(902.4 359) scale(0.6875)">
+          <rect x="794" y="353" width="132" height="68" rx="8" class="c-mask"/>
+          <rect x="794" y="353" width="132" height="68" rx="8" class="c-security" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-7;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(800 359) scale(0.6875)">
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" x="962.4" y="384.4" class="t-primary" font-size="10.3" font-weight="600" text-anchor="middle">阻断、超时与拒绝路径</text>
-          <text x="962.4" y="399.1" class="t-muted" font-size="8" text-anchor="middle">block / 超时 / 用户拒绝</text>
-        <text x="962.4" y="411.9" class="t-security" font-size="7" text-anchor="middle">结构化错误</text>
+          <text data-node-label="" x="860" y="384.4" class="t-primary" font-size="10.3" font-weight="600" text-anchor="middle">阻断、超时与拒绝路径</text>
+          <text x="860" y="399.1" class="t-muted" font-size="8" text-anchor="middle">block / 超时 / 用户拒绝</text>
+        <text x="860" y="411.9" class="t-security" font-size="7" text-anchor="middle">结构化错误</text>
         </g>
 
         <g id="node-compaction_loop" data-node-id="compaction_loop" data-node-label="生成并提交检查点" tabindex="0" role="button" aria-label="聚焦生成并提交检查点，SessionCompactor · Summary, 检查点、工具与日志 › 入站与上下文装配" aria-pressed="false" data-node-kind="database" data-node-sublabel="SessionCompactor · Summary" data-node-tag="准入时或手动" data-node-context="检查点、工具与日志 › 入站与上下文装配">
           <title>生成并提交检查点 · SessionCompactor · Summary · 检查点、工具与日志 › 入站与上下文装配 · 准入时或手动</title>
-          <rect x="198" y="487" width="132" height="68" rx="8" class="c-mask"/>
-          <rect x="198" y="487" width="132" height="68" rx="8" class="c-database" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-2;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(204 493) scale(0.6875)">
+          <rect x="202" y="487" width="124" height="68" rx="8" class="c-mask"/>
+          <rect x="202" y="487" width="124" height="68" rx="8" class="c-database" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-2;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(208 493) scale(0.6875)">
             <ellipse cx="8" cy="4" rx="5" ry="2"/>
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
-          <text data-node-label="" x="269.8" y="508" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">生成并提交检查点</text>
-          <text x="264" y="525" class="t-muted" font-size="7.9" text-anchor="middle">SessionCompactor · Summary</text>
-        <text x="264" y="543" class="t-database" font-size="7" text-anchor="middle">准入时或手动</text>
+          <text data-node-label="" x="264" y="519.2" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">生成并提交检查点</text>
+          <text x="264" y="533.4" class="t-muted" font-size="7.4" text-anchor="middle">SessionCompactor · Summary</text>
+        <text x="264" y="546.1" class="t-database" font-size="7" text-anchor="middle">准入时或手动</text>
         </g>
 
-        <g id="node-sandbox_exec" data-node-id="sandbox_exec" data-node-label="工具执行与文件写入" tabindex="0" role="button" aria-label="聚焦工具执行与文件写入，WorkspaceOperations · File queue, 检查点、工具与日志 › 沙箱执行与预写结算 › 模型循环与安全闸门" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="WorkspaceOperations · File queue" data-node-tag="按配置启用沙箱" data-node-context="检查点、工具与日志 › 沙箱执行与预写结算 › 模型循环与安全闸门">
-          <title>工具执行与文件写入 · WorkspaceOperations · File queue · 检查点、工具与日志 › 沙箱执行与预写结算 › 模型循环与安全闸门 · 按配置启用沙箱</title>
-          <rect x="648" y="487" width="164" height="68" rx="8" class="c-mask"/>
-          <rect x="648" y="487" width="164" height="68" rx="8" class="c-messagebus" data-animate="node" style="--step: 5; --flow-node-name: archify-relay-node-8;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="messagebus" class="semantic-sigil s-messagebus" transform="translate(654 493) scale(0.6875)">
+        <g id="node-sandbox_exec" data-node-id="sandbox_exec" data-node-label="工具执行与文件写入" tabindex="0" role="button" aria-label="聚焦工具执行与文件写入，WorkspaceOperations · File queue, 检查点、工具与日志 › 工具执行与逐项结算 › 模型循环与安全闸门" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="WorkspaceOperations · File queue" data-node-tag="按配置启用沙箱" data-node-context="检查点、工具与日志 › 工具执行与逐项结算 › 模型循环与安全闸门">
+          <title>工具执行与文件写入 · WorkspaceOperations · File queue · 检查点、工具与日志 › 工具执行与逐项结算 › 模型循环与安全闸门 · 按配置启用沙箱</title>
+          <rect x="575.2" y="487" width="164" height="68" rx="8" class="c-mask"/>
+          <rect x="575.2" y="487" width="164" height="68" rx="8" class="c-messagebus" data-animate="node" style="--step: 5; --flow-node-name: archify-relay-node-8;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="messagebus" class="semantic-sigil s-messagebus" transform="translate(581.2 493) scale(0.6875)">
             <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/>
             <circle cx="5" cy="4.5" r="1" class="sigil-fill"/>
             <circle cx="10.5" cy="8" r="1" class="sigil-fill"/>
             <circle cx="7" cy="11.5" r="1" class="sigil-fill"/>
           </g>
-          <text data-node-label="" x="730" y="508" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">工具执行与文件写入</text>
-          <text x="730" y="525" class="t-muted" font-size="8" text-anchor="middle">WorkspaceOperations · File queue</text>
-        <text x="730" y="543" class="t-messagebus" font-size="7" text-anchor="middle">按配置启用沙箱</text>
+          <text data-node-label="" x="657.2" y="508" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">工具执行与文件写入</text>
+          <text x="657.2" y="525" class="t-muted" font-size="8" text-anchor="middle">WorkspaceOperations · File queue</text>
+        <text x="657.2" y="543" class="t-messagebus" font-size="7" text-anchor="middle">按配置启用沙箱</text>
         </g>
 
-        <g id="node-tool_settle" data-node-id="tool_settle" data-node-label="工具结果结算" tabindex="0" role="button" aria-label="聚焦工具结果结算，ExecutionJournal · SessionToolJournal, 检查点、工具与日志 › 沙箱执行与预写结算 › 结算与投影" aria-pressed="false" data-node-kind="database" data-node-sublabel="ExecutionJournal · SessionToolJournal" data-node-tag="先记录再展示" data-node-context="检查点、工具与日志 › 沙箱执行与预写结算 › 结算与投影">
-          <title>工具结果结算 · ExecutionJournal · SessionToolJournal · 检查点、工具与日志 › 沙箱执行与预写结算 › 结算与投影 · 先记录再展示</title>
-          <rect x="868.4" y="487" width="188" height="68" rx="8" class="c-mask"/>
-          <rect x="868.4" y="487" width="188" height="68" rx="8" class="c-database" data-animate="node" style="--step: 6; --flow-node-name: archify-relay-node-9;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(874.4 493) scale(0.6875)">
+        <g id="node-tool_settle" data-node-id="tool_settle" data-node-label="逐项结算与有序回放" tabindex="0" role="button" aria-label="聚焦逐项结算与有序回放，ExecutionJournal · Replay, 检查点、工具与日志 › 工具执行与逐项结算 › 结算与投影" aria-pressed="false" data-node-kind="database" data-node-sublabel="ExecutionJournal · Replay" data-node-tag="先记录再展示" data-node-context="检查点、工具与日志 › 工具执行与逐项结算 › 结算与投影">
+          <title>逐项结算与有序回放 · ExecutionJournal · Replay · 检查点、工具与日志 › 工具执行与逐项结算 › 结算与投影 · 先记录再展示</title>
+          <rect x="800" y="487" width="120" height="68" rx="8" class="c-mask"/>
+          <rect x="800" y="487" width="120" height="68" rx="8" class="c-database" data-animate="node" style="--step: 6; --flow-node-name: archify-relay-node-9;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(806 493) scale(0.6875)">
             <ellipse cx="8" cy="4" rx="5" ry="2"/>
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
-          <text data-node-label="" x="962.4" y="508" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">工具结果结算</text>
-          <text x="962.4" y="525" class="t-muted" font-size="8" text-anchor="middle">ExecutionJournal · SessionToolJournal</text>
-        <text x="962.4" y="543" class="t-database" font-size="7" text-anchor="middle">先记录再展示</text>
+          <text data-node-label="" x="860" y="518.4" class="t-primary" font-size="10.3" font-weight="600" text-anchor="middle">逐项结算与有序回放</text>
+          <text x="860" y="532.4" class="t-muted" font-size="7.4" text-anchor="middle">ExecutionJournal · Replay</text>
+        <text x="860" y="545.1" class="t-database" font-size="7" text-anchor="middle">先记录再展示</text>
         </g>
 
         <!-- Edge labels -->
@@ -1274,48 +1274,48 @@ opened. The complete license is preserved in
           <text x="136" y="298" class="t-edge-emphasis" font-size="8" text-anchor="middle">校验入站</text>
         </g>
         <g data-edge-from="auth_revalidate" data-edge-to="blocked_denied" data-edge-label="阻断 / 拒绝" data-edge-key="2" data-edge-id="auth-to-blocked">
-          <rect x="825.8000000000001" y="367" width="62.8" height="14" rx="3" class="c-mask"/>
-          <text x="857.2" y="377" class="t-edge-security" font-size="8" text-anchor="middle">阻断 / 拒绝</text>
+          <rect x="727.2" y="367" width="62.8" height="14" rx="3" class="c-mask"/>
+          <text x="758.6" y="377" class="t-edge-security" font-size="8" text-anchor="middle">阻断 / 拒绝</text>
         </g>
-        <g data-edge-from="auth_revalidate" data-edge-to="sandbox_exec" data-edge-label="通过 + 重校验" data-edge-key="3" data-edge-id="auth-to-sandbox">
-          <rect x="759.8" y="444" width="72.4" height="14" rx="3" class="c-mask"/>
-          <text x="796" y="454" class="t-edge-emphasis" font-size="8" text-anchor="middle">通过 + 重校验</text>
+        <g data-edge-from="auth_revalidate" data-edge-to="sandbox_exec" data-edge-label="授权通过" data-edge-key="3" data-edge-id="auth-to-sandbox">
+          <rect x="683" y="444" width="48.4" height="14" rx="3" class="c-mask"/>
+          <text x="707.2" y="454" class="t-edge-emphasis" font-size="8" text-anchor="middle">授权通过</text>
         </g>
         <g data-edge-from="blocked_denied" data-edge-to="tool_settle" data-edge-label="记录错误" data-edge-key="4" data-edge-id="blocked-to-settle">
-          <rect x="938.1999999999999" y="444" width="48.4" height="14" rx="3" class="c-mask"/>
-          <text x="962.4" y="454" class="t-edge-dashed" font-size="8" text-anchor="middle">记录错误</text>
+          <rect x="835.8" y="444" width="48.4" height="14" rx="3" class="c-mask"/>
+          <text x="860" y="454" class="t-edge-dashed" font-size="8" text-anchor="middle">记录错误</text>
         </g>
         <g data-edge-from="compaction_loop" data-edge-to="prompt_assembly" data-edge-label="重新估算" data-edge-key="5" data-edge-id="checkpoint-recheck">
-          <rect x="292.8" y="349" width="48.4" height="14" rx="3" class="c-mask"/>
-          <text x="317" y="359" class="t-edge-dashed" font-size="8" text-anchor="middle">重新估算</text>
+          <rect x="290.8" y="349" width="48.4" height="14" rx="3" class="c-mask"/>
+          <text x="315" y="359" class="t-edge-dashed" font-size="8" text-anchor="middle">重新估算</text>
         </g>
-        <g data-edge-from="before_hook_partition" data-edge-to="auth_revalidate" data-edge-label="重分区" data-edge-key="6" data-edge-id="hook-to-auth">
-          <rect x="599.2" y="367" width="38.8" height="14" rx="3" class="c-mask"/>
-          <text x="618.6" y="377" class="t-edge-security" font-size="8" text-anchor="middle">重分区</text>
+        <g data-edge-from="before_hook_partition" data-edge-to="auth_revalidate" data-edge-label="审核后输入" data-edge-key="6" data-edge-id="hook-to-auth">
+          <rect x="529.2" y="367" width="58" height="14" rx="3" class="c-mask"/>
+          <text x="558.2" y="377" class="t-edge-security" font-size="8" text-anchor="middle">审核后输入</text>
         </g>
         <g data-edge-from="model_loop" data-edge-to="ui_projection" data-edge-label="增量与终态" data-edge-key="7" data-edge-id="loop-streams-ui">
-          <rect x="718.8000000000001" y="100" width="58" height="14" rx="3" class="c-mask"/>
-          <text x="747.8000000000001" y="110" class="t-edge-emphasis" font-size="8" text-anchor="middle">增量与终态</text>
+          <rect x="653.6" y="100" width="58" height="14" rx="3" class="c-mask"/>
+          <text x="682.6" y="110" class="t-edge-emphasis" font-size="8" text-anchor="middle">增量与终态</text>
         </g>
-        <g data-edge-from="model_loop" data-edge-to="before_hook_partition" data-edge-label="工具批次" data-edge-key="8" data-edge-id="loop-to-before-hook">
-          <rect x="531" y="310" width="48.4" height="14" rx="3" class="c-mask"/>
-          <text x="555.2" y="320" class="t-edge-security" font-size="8" text-anchor="middle">工具批次</text>
+        <g data-edge-from="model_loop" data-edge-to="before_hook_partition" data-edge-label="可执行调用" data-edge-key="8" data-edge-id="loop-to-before-hook">
+          <rect x="386.2" y="294" width="58" height="14" rx="3" class="c-mask"/>
+          <text x="415.2" y="304" class="t-edge-security" font-size="8" text-anchor="middle">可执行调用</text>
         </g>
         <g data-edge-from="prompt_assembly" data-edge-to="model_loop" data-edge-label="预算通过并开轮" data-edge-key="9" data-edge-id="prompt-to-loop">
-          <rect x="354" y="233" width="77.2" height="14" rx="3" class="c-mask"/>
-          <text x="392.6" y="243" class="t-edge-emphasis" font-size="8" text-anchor="middle">预算通过并开轮</text>
+          <rect x="324" y="233" width="77.2" height="14" rx="3" class="c-mask"/>
+          <text x="362.6" y="243" class="t-edge-emphasis" font-size="8" text-anchor="middle">预算通过并开轮</text>
         </g>
         <g data-edge-from="sandbox_exec" data-edge-to="tool_settle" data-edge-label="工具输出" data-edge-key="10" data-edge-id="sandbox-to-settle">
-          <rect x="816" y="501" width="48.4" height="14" rx="3" class="c-mask"/>
-          <text x="840.2" y="511" class="t-edge-emphasis" font-size="8" text-anchor="middle">工具输出</text>
+          <rect x="745.4" y="501" width="48.4" height="14" rx="3" class="c-mask"/>
+          <text x="769.6" y="511" class="t-edge-emphasis" font-size="8" text-anchor="middle">工具输出</text>
         </g>
-        <g data-edge-from="tool_settle" data-edge-to="model_loop" data-edge-label="结果回流循环" data-edge-key="11" data-edge-id="settle-returns-loop">
-          <rect x="848.3000000000001" y="233" width="67.6" height="14" rx="3" class="c-mask"/>
-          <text x="882.1" y="243" class="t-edge-dashed" font-size="8" text-anchor="middle">结果回流循环</text>
+        <g data-edge-from="tool_settle" data-edge-to="model_loop" data-edge-label="按提交顺序回放" data-edge-key="11" data-edge-id="settle-returns-loop">
+          <rect x="752" y="233" width="77.2" height="14" rx="3" class="c-mask"/>
+          <text x="790.6" y="243" class="t-edge-dashed" font-size="8" text-anchor="middle">按提交顺序回放</text>
         </g>
-        <g data-edge-from="tool_settle" data-edge-to="ui_projection" data-edge-label="工具轨迹" data-edge-key="12" data-edge-id="settle-streams-ui">
-          <rect x="1054.3999999999999" y="551" width="48.4" height="14" rx="3" class="c-mask"/>
-          <text x="1078.6" y="561" class="t-edge-emphasis" font-size="8" text-anchor="middle">工具轨迹</text>
+        <g data-edge-from="tool_settle" data-edge-to="ui_projection" data-edge-label="逐项展示轨迹" data-edge-key="12" data-edge-id="settle-streams-ui">
+          <rect x="940.2" y="551" width="67.6" height="14" rx="3" class="c-mask"/>
+          <text x="974" y="561" class="t-edge-emphasis" font-size="8" text-anchor="middle">逐项展示轨迹</text>
         </g>
 
         <!-- Legend -->

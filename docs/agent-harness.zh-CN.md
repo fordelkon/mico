@@ -19,7 +19,7 @@
 1. [输入框](../src/renderer/src/components/chat/composer/draft/composer-drafts.ts)还原长粘贴的正文。[传输层](../src/renderer/src/services/ai-transport/electron-chat-transport.ts)先订阅事件，再启动请求，按请求 ID 筛选返回内容。渲染进程只提交当前消息和选项，宿主从存储里重建历史。
 2. [CodingAgent](../packages/coding-agent/src/runtime/coding-agent.ts)协调活动请求与摘要任务。[TurnExecutor](../packages/coding-agent/src/runtime/turn/executor.ts)管理回复生命周期，委托[回合准入](../packages/coding-agent/src/runtime/turn/admission.ts)解析模型能力和思考等级、捕获工作区上下文并检查待发送的请求。同一会话同时只能有一条活动回复，其他会话可以独立运行。
 3. [桌面宿主](../src/main/ai/conversation/runtime.ts)在 SQLite 中接受新回合，固定本轮执行配置和检查点。准备期间用户切换了默认模型，后续新回合尊重这次选择。重试沿用原配置和原检查点。如果模型或端点配置已变，恢复可能被阻止。
-4. [模型循环](../packages/agent-core/src/model-loop.ts)通过[服务商适配器](../packages/ai-providers/README.zh-CN.md)发送请求——适配器暴露只读 `provider`、`modelId` 与 `isAdaptiveThinking` 元数据（为助手消息记录来源归属），先经 `transformMessages` 规整跨服务商历史（含哈希化 `clampPromptCacheKey` 与孤立 `tool-result` 清理）并附加 Prompt Caching 提示（`cacheRetention` / `sessionId`）——再接收流式输出、收集完整工具调用，通过 `ExecutionJournal.recordContinuationPrompt` 持久化扩展注入的非终止续接提示，等工具结算后发起下一步。[标题生成](../packages/coding-agent/src/runtime/title-generator.ts)使用独立请求为新会话命名，失败不影响正文回复。
+4. [模型循环](../packages/agent-core/src/loop/model-loop.ts)通过[服务商适配器](../packages/ai-providers/README.zh-CN.md)发送请求——适配器暴露只读 `provider`、`modelId` 与 `isAdaptiveThinking` 元数据（为助手消息记录来源归属），先经 `transformMessages` 规整跨服务商历史（含哈希化 `clampPromptCacheKey` 与孤立 `tool-result` 清理）并附加 Prompt Caching 提示（`cacheRetention` / `sessionId`）——再接收流式输出、收集完整工具调用，通过 `ExecutionJournal.recordContinuationPrompt` 持久化扩展注入的非终止续接提示，等工具结算后发起下一步。[标题生成](../packages/coding-agent/src/runtime/title-generator.ts)使用独立请求为新会话命名，失败不影响正文回复。
 
 ## 2. 回复进行中如何改变方向
 
@@ -165,10 +165,10 @@ Mico 在派发前记录模型提出的调用意图。如[第 1 节执行流程�
 
 | 遇到的情况 | Mico 如何处理 |
 | --- | --- |
-| 收到第一个流片段前，服务商出现可恢复的临时错误 | 在共享额度内[重试同一个已准备好的步骤](../packages/agent-core/src/model-step-retry.ts)，默认整次执行尝试最多重试 4 次，保留先前工具结算结果。流内 `overloaded_error` 归类为可重试的 `rate_limit`，而 HTTP 429 计费/配额耗尽归类为不可重试错误；同时通过 `Retry-After` 上限守卫（`maxRetryAfterMs`）拒绝过长或无界等待。已开始接收片段的步骤失败后不会自动重试。 |
+| 收到第一个流片段前，服务商出现可恢复的临时错误 | 在共享额度内[重试同一个已准备好的步骤](../packages/agent-core/src/loop/model-step-retry.ts)，默认整次执行尝试最多重试 4 次，保留先前工具结算结果。流内 `overloaded_error` 归类为可重试的 `rate_limit`，而 HTTP 429 计费/配额耗尽归类为不可重试错误；同时通过 `Retry-After` 上限守卫（`maxRetryAfterMs`）拒绝过长或无界等待。已开始接收片段的步骤失败后不会自动重试。 |
 | 服务商报告达到输出长度上限，且没有工具调用 | 允许续写一次。再次触及长度上限时，本次尝试报错结束。若截断响应中带有工具调用，一律不派发执行，而是直接返回截断错误供模型精简参数后重试。 |
 | 本次尝试触及配置的 `maxSteps` 步数上限 | 在发起下一步模型请求前抛出 `StepLimitError` 终止（`CodingAgent` 中映射为 `step_limit` 失败码）。 |
-| 相同批次连续失败或跨工具交替失败振荡 | [连续 3 次相同失败或在 20 条滑窗内累计 3 次重复失败时触发提醒，累计 5 次升级为禁用工具](../packages/agent-core/src/repeated-tool-failures.ts)（只要 `cacheRetention !== 'none'` 即保留 `tools` 并附加可协商的 `toolChoice: 'none'` 以保持前缀热度）并要求总结。按目标作用域清除机制会在某个文件路径或命令成功后清除该目标的失败记录，而不误清其他仍在失败的目标。禁权后再请求调用会直接返回错误，不执行操作。 |
+| 相同批次连续失败或跨工具交替失败振荡 | [连续 3 次相同失败或在 20 条滑窗内累计 3 次重复失败时触发提醒，累计 5 次升级为禁用工具](../packages/agent-core/src/loop/repeated-tool-failures.ts)（只要 `cacheRetention !== 'none'` 即保留 `tools` 并附加可协商的 `toolChoice: 'none'` 以保持前缀热度）并要求总结。按目标作用域清除机制会在某个文件路径或命令成功后清除该目标的失败记录，而不误清其他仍在失败的目标。禁权后再请求调用会直接返回错误，不执行操作。 |
 | 连续三轮都只有一次操作，且都成功修改同一路径 | 工具可用且空间足够时，提醒模型检查差异并验证行为。提醒本身无法证明验证通过。 |
 | 准备阶段卡住，或用户取消 | 取消可以结束对只读准备工作的等待，底层查询可能稍后才结束。已启动的工具仍要收尾。只有开始记录却没有已知结果时，先检查工作区。恢复流程会阻止不安全的重试。 |
 | 应用重启 | 从 SQLite 重建已记录的正文、工具和生效的纠正。原实时连接和没有记录的片段无法恢复。需要手动恢复队列。 |

@@ -93,6 +93,12 @@ interface AggregatedUsage {
   stepsWithUsage: number
 }
 
+interface RetryEvent {
+  attempt: number
+  maxAttempts: number
+  retryDelayMs: number
+}
+
 type AgentEvent =
   | { type: 'agent_start' }
   | { type: 'step_start'; step: number }
@@ -104,7 +110,7 @@ type AgentEvent =
   | { type: 'tool_execution_end'; step: number; execution: ToolExecution }
   | { type: 'steering_applied'; step: number; texts: readonly string[] }
   | { type: 'continuation_injected'; step: number; text: string }
-  | { type: 'retry'; attempt: number; maxAttempts: number; retryDelayMs: number }
+  | ({ type: 'retry' } & RetryEvent)
   | { type: 'step_end'; step: AgentStep; usage?: ProviderUsage }
   | {
       type: 'agent_end'
@@ -165,6 +171,7 @@ export type {
   AggregatedUsage,
   ExecutionJournal,
   ModelStepAccepted,
+  RetryEvent,
   ToolCall,
   ToolErrorKind,
   ToolExecution,

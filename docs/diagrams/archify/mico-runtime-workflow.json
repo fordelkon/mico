@@ -12,7 +12,13 @@
         "id": "admission-prompt",
         "label": "入站与信任隔离",
         "focus": ["ipc_admission", "prompt_assembly", "model_loop"],
-        "note": "IPC 单点校验 + RendererSenderGate 生命周期绑定 + 系统指令与非信任上下文隔离。"
+        "note": "主进程校验请求并绑定窗口生命周期。通过预算检查后，模型循环把系统指令和工作区资料分开传入。"
+      },
+      {
+        "id": "stream-replay",
+        "label": "模型流与工具回放",
+        "focus": ["model_loop", "before_hook_partition", "tool_settle", "ui_projection"],
+        "note": "readAssistantStream 汇集回复。记录模型步骤后，prepareToolBatch 筛选可执行调用。工具每完成一项就记录并展示，下一步按模型提交顺序读取结果。"
       },
       {
         "id": "security-gate",
@@ -24,13 +30,13 @@
           "sandbox_exec",
           "tool_settle"
         ],
-        "note": "10s 超时前置拦截、modify 后并发重分区、用户审批、路径重校验与 O(1)/O(K) 账本结算。"
+        "note": "ToolRegistry 按输入快照检查并发安全性。前置钩子改写参数后重新分组，需审批的文件操作在获批后重新校验路径。"
       },
       {
         "id": "compaction-ui",
         "label": "共享压缩与 UI 投影",
         "focus": ["model_loop", "compaction_loop", "ui_projection"],
-        "note": "L3/L4 共用 CompactionSummarizer 与扩展钩子，通过类型化事件流驱动前端状态。"
+        "note": "L3 和 L4 共用 generateCompactionSummary。桌面端提交检查点前核对来源和模型，通过类型化事件通知界面。"
       }
     ]
   },
@@ -94,7 +100,7 @@
     },
     {
       "id": "sandbox_journal",
-      "label": "沙箱执行与预写结算",
+      "label": "工具执行与逐项结算",
       "lane": "tools_storage",
       "fromCol": 3,
       "toCol": 4,
@@ -128,7 +134,7 @@
       "col": 5,
       "type": "frontend",
       "label": "类型化事件流与 UI 投影",
-      "sublabel": "sendIpcEvent · ElectronChatTransport",
+      "sublabel": "ElectronChatTransport",
       "tag": "PendingApprovalStore",
       "explanation": "主进程经 src/main/ipc/define-channel.ts (sendIpcEvent) 推送类型化 TurnStreamEvent；渲染进程 src/renderer/src/services/ai-transport/electron-chat-transport.ts (ElectronChatTransport) 消费流并同步至 src/renderer/src/hooks/chat/pending-approvals.ts (PendingApprovalStore) 与对话 Transcript 渲染。"
     },
@@ -138,7 +144,7 @@
       "col": 1,
       "type": "backend",
       "label": "请求准入与上下文",
-      "sublabel": "Turn admission · Workspace sources",
+      "sublabel": "Turn admission · Context",
       "tag": "新请求先检查预算",
       "explanation": "runtime/turn/admission.ts 为新请求预览历史与预算。workspace/sources.ts 加载项目指令和技能，memory/reference.ts 过滤过期记忆。runtime/turn/context.ts 将外部内容作为用户数据加入模型请求。重试复用已接受的上下文。"
     },
@@ -147,11 +153,11 @@
       "lane": "agent_core",
       "col": 2,
       "type": "backend",
-      "label": "回合执行与模型循环",
-      "sublabel": "TurnExecutor · runModelLoop",
-      "tag": "maxSteps · 截断防护",
+      "label": "模型流与工具批次",
+      "sublabel": "runModelLoop · Stream",
+      "tag": "prepareToolBatch",
       "emphasis": true,
-      "explanation": "runtime/turn/executor.ts 直接调用 agent-core 的 runModelLoop。每步使用 extensions/step-projection.ts 合并扩展变换和随后到达的用户修正。达到步间输入预算上限时保留已结算前缀，停止继续请求。"
+      "explanation": "TurnExecutor 调用 agent-core/src/loop/model-loop.ts 的 runModelLoop。assistant-stream.ts 汇集文本、推理、工具调用和用量。宿主记录模型步骤后，tool-batch.ts 的 prepareToolBatch 将无效、截断或已禁用的调用直接结算为错误，其余调用交给 ToolRegistry。"
     },
     {
       "id": "compaction_loop",
@@ -168,10 +174,10 @@
       "lane": "security_gate",
       "col": 2,
       "type": "security",
-      "label": "前置拦截与并发重分区",
-      "sublabel": "beforeToolCall (10s) · modify 重分区",
-      "tag": "ExtensionRunner",
-      "explanation": "packages/coding-agent/src/extensions/runner.ts (ExtensionRunner.toToolInterceptors) 与 tools/registry.ts 在工具执行前运行 beforeToolCall 拦截器（默认 10s 协作超时截止信号）；若拦截器返回 modify 改写输入，则对整批调用执行 post-modify 并发安全重分区 (partitionResolvedCalls)，防止并发竞态。"
+      "label": "输入快照与并发分组",
+      "sublabel": "ToolRegistry · beforeToolCall",
+      "tag": "modify 后重新分组",
+      "explanation": "tools/registry.ts 将批次交给 tools/execution/batch.ts。interceptors.ts 的 snapshotToolCall 冻结输入副本，前置钩子默认限时 10 秒。若钩子改写并行批次中的参数，调度器对改写后的快照重新判定安全性。只有相邻且安全的调用可以并行。"
     },
     {
       "id": "auth_revalidate",
@@ -179,9 +185,9 @@
       "col": 3,
       "type": "security",
       "label": "授权审批与路径重校验",
-      "sublabel": "authorizeTool · target.revalidate()",
+      "sublabel": "authorizeTool · revalidate",
       "tag": "Fail-Closed",
-      "explanation": "packages/coding-agent/src/tools/permissions.ts (authorizeTool) 结合规则、拦截器 askReason 与桌面窗口作用域 PendingApprovalStore 请求用户审批；审批通过后立刻调用 path-policy.ts 的 target.revalidate() 重新校验真实路径与符号链接，防范 TOCTOU 越界。"
+      "explanation": "tools/registry.ts 使用审核后的输入准备操作。tools/permissions.ts 的 authorizeTool 根据操作、权限模式和钩子要求决定是否请求审批。用户批准后，存在文件目标时调用 target.revalidate()，防止等待期间路径被替换。"
     },
     {
       "id": "blocked_denied",
@@ -201,17 +207,17 @@
       "label": "工具执行与文件写入",
       "sublabel": "WorkspaceOperations · File queue",
       "tag": "按配置启用沙箱",
-      "explanation": "tools/operations/bash.ts 负责本地命令，sandbox.ts 根据配置选择平台策略。tools/filesystem/ 下的 Edit 和 Write 共用路径写入队列与语法反馈。"
+      "explanation": "工具通过授权后，onExecutionStarted 先写入启动记录，随后才执行操作。tools/operations/bash.ts 负责本地命令，sandbox.ts 根据配置选择平台策略。tools/filesystem/ 下的 Edit 和 Write 对同一路径串行写入。"
     },
     {
       "id": "tool_settle",
       "lane": "tools_storage",
       "col": 4,
       "type": "database",
-      "label": "工具结果结算",
-      "sublabel": "ExecutionJournal · SessionToolJournal",
+      "label": "逐项结算与有序回放",
+      "sublabel": "ExecutionJournal · Replay",
       "tag": "先记录再展示",
-      "explanation": "工具启动前记录执行意图，结束后由宿主确认结果，再发布工具轨迹。恢复时若工具结果未知，禁止自动重放。runtime/turn/settlement.ts 管理回合终态。"
+      "explanation": "每次 onExecutionSettled 先经 ExecutionJournal 记录结果，再发布工具轨迹。并行组等待已启动的调用结束，循环按助手提交顺序组装下一步历史。恢复会话时，内存和 SQLite 宿主共用 session/tool-replay.ts 的 replayToolResults，按原调用顺序重建结果。"
     }
   ],
   "edges": [
@@ -233,14 +239,14 @@
       "id": "loop-to-before-hook",
       "from": "model_loop",
       "to": "before_hook_partition",
-      "label": "工具批次",
+      "label": "可执行调用",
       "variant": "security"
     },
     {
       "id": "hook-to-auth",
       "from": "before_hook_partition",
       "to": "auth_revalidate",
-      "label": "重分区",
+      "label": "审核后输入",
       "variant": "security"
     },
     {
@@ -255,7 +261,7 @@
       "id": "auth-to-sandbox",
       "from": "auth_revalidate",
       "to": "sandbox_exec",
-      "label": "通过 + 重校验",
+      "label": "授权通过",
       "variant": "emphasis"
     },
     {
@@ -277,7 +283,7 @@
       "id": "settle-returns-loop",
       "from": "tool_settle",
       "to": "model_loop",
-      "label": "结果回流循环",
+      "label": "按提交顺序回放",
       "variant": "dashed",
       "role": "return"
     },
@@ -308,7 +314,7 @@
       "id": "settle-streams-ui",
       "from": "tool_settle",
       "to": "ui_projection",
-      "label": "工具轨迹",
+      "label": "逐项展示轨迹",
       "variant": "emphasis",
       "role": "return"
     }
@@ -316,20 +322,20 @@
   "cards": [
     {
       "dot": "rose",
-      "title": "信任边界与 Fail-Closed 安全闸门",
+      "title": "请求准入与执行保护",
       "items": [
-        "buildSystemPrompt 与 buildAttributedContextMessages 严格分离可信策略与非信任工作区文件 (role:'user')",
-        "beforeToolCall 10s 超时保护 + modify 后并发重分区 + authorizeTool + target.revalidate() 防范 TOCTOU",
-        "RendererSenderGate 在崩溃、关闭或跨文档导航时自动触发 abortAllTurns 与 cancelCompaction"
+        "窗口崩溃、关闭或跨文档导航时，RendererSenderGate 中止回合和压缩。",
+        "工作区资料以用户消息传入，系统指令单独组装。",
+        "前置钩子失败或超时会阻止执行。改写后的调用不能越过原有的串行操作。"
       ]
     },
     {
       "dot": "cyan",
-      "title": "工具执行与回合结算",
+      "title": "完成顺序与回放顺序",
       "items": [
-        "模型循环在工具执行前记录意图，完成后确认结果。",
-        "同一路径的 Edit 与 Write 串行写入。",
-        "回合完成后再发出 finish。取消立即通知，后台等待工具结算，即使取消写入失败也释放活动状态。"
+        "模型先请求读取 A，再请求读取 B。若 B 先完成，宿主先记录 B 并展示其结果。",
+        "两项都完成后，下一次模型请求仍按 A、B 排列结果。",
+        "取消时立即通知界面，后台等待已启动的工具结束。日志写入失败会向上传播。"
       ]
     },
     {
@@ -337,7 +343,8 @@
       "title": "压缩与恢复",
       "items": [
         "新请求压缩成功后重新计算预算，再决定能否开轮。用户也可在空闲时手动压缩。",
-        "内存与 SQLite 适配器提供相同的 SessionStore 接口。未知工具结果阻止重试与压缩。"
+        "内存和 SQLite 宿主通过 replayToolResults 区分未启动的调用与已启动却缺少结果的调用。",
+        "已启动的工具缺少结算记录时，执行结果未知。桌面端阻止重试和压缩，避免重复执行。"
       ]
     }
   ]

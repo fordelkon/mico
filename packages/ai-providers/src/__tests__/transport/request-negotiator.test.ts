@@ -1,10 +1,10 @@
-﻿import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import {
   createRequestNegotiator,
   type OptionalRequestFeature,
   type RequestVariant
-} from '../request-negotiator'
+} from '../../transport/request-negotiator'
 
 function statusResponse(status: number, body?: string): Response {
   return new Response(body ?? null, { status })

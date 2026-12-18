@@ -46,7 +46,7 @@ The application owns message history. Provider-specific replay data is carried i
 
 ![Replay normalization, budgeting, and prompt caching data flow](../../docs/diagrams/harness/03-replay-dataflow.svg)
 
-Every adapter normalizes history through `transformMessages` before serialization without mutating caller inputs:
+`createChatProvider` applies [transformMessages](src/replay/transform-messages.ts) once per stream, using the [descriptor](src/provider-registry.ts) for the target protocol's call ID rules. Adapters receive normalized history and leave caller inputs unchanged.
 
 - Orphaned `tool-call` parts left by aborts or crashes are closed with synthetic error `tool-result` messages, and unmatched orphan `tool-result` parts without a pending prior call are stripped so upstream APIs never reject broken call/result pairs.
 - Foreign reasoning blocks and continuation anchors are stripped when replaying history across providers or models.
@@ -292,4 +292,4 @@ pnpm --filter @mico/ai-providers typecheck
 
 ## Test layout
 
-Keep tests beneath `src/__tests__/` and group them by the source boundary they exercise: provider protocol tests in `adapters/`, stream parser and emitter tests in `streaming/`, and root-module tests alongside their owning module. Do not add flat, unowned test files to the package test root.
+Keep tests beneath `src/__tests__/` and mirror the source layout. Use `adapters/` for wire protocols, `replay/` for history and identifier rules, `transport/` for URLs, errors and negotiation, and `streaming/` for parsers and emitters. Root modules have matching tests at the test root.

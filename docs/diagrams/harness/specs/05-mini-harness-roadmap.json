@@ -398,8 +398,8 @@
       "code": "packages/agent-core/src/telemetry.ts",
       "sources": [
         "packages/agent-core/src/telemetry.ts",
-        "packages/agent-core/src/model-loop.ts",
-        "packages/coding-agent/src/harness/minimal.ts"
+        "packages/agent-core/src/loop/model-loop.ts",
+        "packages/coding-agent/src/harness/controller.ts"
       ],
       "symbols": [
         "TelemetryContext",

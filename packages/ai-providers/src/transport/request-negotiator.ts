@@ -1,6 +1,6 @@
-import type { ThinkingSelection } from './contracts'
+import type { ThinkingSelection } from '../contracts'
 import { responseHasContextOverflow } from './provider-error'
-import { isOptimisticThinkingEffort } from './thinking-preferences'
+import { isOptimisticThinkingEffort } from '../thinking-preferences'
 
 type OptionalRequestFeature =
   | 'cacheControl'

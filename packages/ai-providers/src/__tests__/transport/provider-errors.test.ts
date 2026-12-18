@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { createChatProvider, type JsonValue, type ChatProviderConfiguration } from '../index'
-import { collectProtocol, streamDependencies } from './test-helpers'
+import { createChatProvider, type JsonValue, type ChatProviderConfiguration } from '../../index'
+import { collectProtocol, streamDependencies } from '../test-helpers'
 
 const providers = [
   'openai-compatible',

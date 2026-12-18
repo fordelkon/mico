@@ -99,6 +99,7 @@
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
         "packages/coding-agent/src/session/jsonl-session-store.ts",
+        "packages/coding-agent/src/session/tool-replay.ts",
         "src/main/ai/conversation/journal/event-log.ts",
         "src/main/ai/conversation/journal/tool-journal.ts"
       ],
@@ -163,7 +164,11 @@
         "zh": "跨模型剥离异源推理、为孤立 tool-call 补齐错误结果并规范化工具 ID。"
       },
       "code": "transformMessages / clampPromptCacheKey",
-      "sources": ["packages/ai-providers/src/transform-messages.ts"],
+      "sources": [
+        "packages/ai-providers/src/create-provider.ts",
+        "packages/ai-providers/src/replay/transform-messages.ts",
+        "packages/ai-providers/src/replay/identifiers.ts"
+      ],
       "symbols": ["transformMessages", "clampPromptCacheKey", "safeParseJsonObject"],
       "invariants": {
         "en": [
@@ -258,8 +263,8 @@
       },
       "code": "createRequestNegotiator",
       "sources": [
-        "packages/ai-providers/src/request-negotiator.ts",
-        "packages/ai-providers/src/provider-error.ts"
+        "packages/ai-providers/src/transport/request-negotiator.ts",
+        "packages/ai-providers/src/transport/provider-error.ts"
       ],
       "symbols": [
         "createRequestNegotiator",
@@ -296,7 +301,7 @@
       "code": "anthropic-compatible.ts",
       "sources": [
         "packages/ai-providers/src/adapters/anthropic-compatible.ts",
-        "packages/ai-providers/src/anthropic-auth.ts"
+        "packages/ai-providers/src/adapters/anthropic-auth.ts"
       ],
       "symbols": [
         "applyCacheControlToTools",
@@ -496,7 +501,7 @@
         "zh": "结构化错误分类（鉴权、限流、溢出），绝不留存上游原始报文。"
       },
       "code": "ProviderError / safeProviderFetch",
-      "sources": ["packages/ai-providers/src/provider-error.ts"],
+      "sources": ["packages/ai-providers/src/transport/provider-error.ts"],
       "symbols": [
         "ProviderError",
         "ProviderErrorKind",

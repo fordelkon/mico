@@ -86,7 +86,7 @@ describe('Process imports', () => {
     ['packages/coding-agent/src/contracts/example.ts', "import('ai')"],
     ['packages/coding-agent/src/contracts/example.ts', "require('ai')"],
     ['src/main/ai/memory/example.js', "import('../conversation')"],
-    ['src/main/ai/conversation/example.js', "import '@mico/agent-core/src/model-loop'"],
+    ['src/main/ai/conversation/example.js', "import '@mico/agent-core/src/loop/model-loop'"],
     ['src/renderer/src/App.js', "import './hooks/chat/chat-session-instances'"],
     [
       'src/renderer/src/components/example.js',
@@ -142,12 +142,21 @@ describe('Process imports', () => {
     ['packages/coding-agent/src/memory/schema.js', "import '../harness'"],
     ['packages/coding-agent/src/memory/schema.js', "import '../runtime/turn/context'"],
     ['packages/coding-agent/src/memory/schema.js', "import '../tools/memory-tools'"],
+    ['packages/ai-providers/src/replay/transform-messages.ts', "import '../adapters/ollama'"],
+    ['packages/ai-providers/src/transport/provider-error.ts', "import '../provider-registry'"],
+    ['packages/ai-providers/src/adapters/ollama.ts', "import '../create-provider'"],
+    ['packages/agent-core/src/loop/assistant-stream.ts', "import '../agent-controller'"],
+    ['packages/agent-core/src/telemetry.ts', "import './loop/model-step-retry'"],
+    ['packages/coding-agent/src/harness/controller.ts', "import './workspace'"],
+    ['packages/coding-agent/src/harness/workspace.ts', "import './minimal'"],
+    ['packages/coding-agent/src/harness/workspace.js', "import './index'"],
+    ['packages/coding-agent/src/tools/execution/batch.ts', "import '../registry'"],
     ['packages/ai-providers/src/adapters/openai.js', "import '../index'"],
     ['packages/ai-providers/src/adapters/openai.js', "import '..'"],
     ['packages/ai-providers/src/adapters/openai.js', "import '@mico/ai-providers'"],
-    ['packages/agent-core/src/model-loop.js', "import './index'"],
-    ['packages/agent-core/src/model-loop.js', "import '.'"],
-    ['packages/agent-core/src/model-loop.js', "import '@mico/agent-core'"],
+    ['packages/agent-core/src/loop/model-loop.js', "import '../index'"],
+    ['packages/agent-core/src/loop/model-loop.js', "import '..'"],
+    ['packages/agent-core/src/loop/model-loop.js', "import '@mico/agent-core'"],
     ['packages/coding-agent/src/tools/bash-tool.js', "import '../index'"],
     ['packages/coding-agent/src/tools/bash-tool.js', "import '..'"],
     ['packages/coding-agent/src/tools/bash-tool.js', "import '@mico/coding-agent'"]
@@ -192,7 +201,7 @@ describe('Process imports', () => {
     ['src/preload/example.js', "import '@mico/coding-agent/contracts'"],
     ['packages/agent-core/src/example.js', "import './contracts'"],
     ['packages/agent-core/src/example.js', "import '@mico/ai-providers'"],
-    ['packages/agent-core/src/model-loop.test.js', "import './index'"],
+    ['packages/agent-core/src/loop/model-loop.test.js', "import '../index'"],
     ['src/main/ai/models/example.test.js', "import '../conversation'"],
     ['packages/agent-core/src/example.test.js', "import 'node:fs/promises'"],
     ['src/renderer/src/App.js', "import './hooks/chat'"],
@@ -209,13 +218,17 @@ describe('Process imports', () => {
     ['packages/coding-agent/src/runtime/turn/executor.ts', "import '../../models/model-profile'"],
     ['packages/coding-agent/src/runtime/turn/executor.ts', "import '../../presentation/display'"],
     ['packages/coding-agent/src/harness/minimal.js', "import '../extensions/runner'"],
-    ['packages/coding-agent/src/harness/workspace.js', "import './index'"],
     ['packages/coding-agent/src/harness/minimal.test.js', "import '../runtime/coding-agent'"],
     ['packages/coding-agent/src/tools/bash-tool.test.js', "import '../index'"],
     ['packages/coding-agent/src/skills/snapshot.js', "import './files'"],
     ['packages/coding-agent/src/prompt/system-prompt.js', "import '../skills/snapshot'"],
     ['packages/coding-agent/src/session/memory-session-store.js', "import './session-store'"],
     ['packages/coding-agent/src/session/session-tree.js', "import '../contracts'"],
+    ['packages/ai-providers/src/adapters/ollama.ts', "import '../transport/url'"],
+    ['packages/agent-core/src/agent-controller.ts', "import './loop/model-loop'"],
+    ['packages/agent-core/src/loop/model-loop.ts', "import '../telemetry'"],
+    ['packages/coding-agent/src/harness/workspace.ts', "import './controller'"],
+    ['packages/coding-agent/src/tools/registry.ts', "import './execution/batch'"],
     ['packages/ai-providers/src/adapters/openai.js', "import '../types'"],
     ['packages/ai-providers/src/adapters/openai.test.js', "import '../index'"],
     ['packages/ai-providers/src/__tests__/test-helpers.js', "import '../index'"]
@@ -246,7 +259,7 @@ describe('Process imports', () => {
       ['ai-providers', 'node:fs', 'port interface', '@mico/coding-agent']
     ],
     [
-      'packages/agent-core/src/model-loop.js',
+      'packages/agent-core/src/loop/model-loop.js',
       "import 'node:fs/promises'",
       ['agent-core', 'node:fs/promises', 'port interface', '@mico/coding-agent']
     ],
@@ -319,9 +332,9 @@ describe('Process imports', () => {
       ['../harness/minimal', 'WorkspaceOperations']
     ],
     [
-      'packages/agent-core/src/model-loop.js',
-      "import './index'",
-      ['./index', './contracts', '@mico/agent-core']
+      'packages/agent-core/src/loop/model-loop.js',
+      "import '../index'",
+      ['../index', '../contracts', '@mico/agent-core']
     ],
     [
       'packages/coding-agent/src/tools/bash-tool.js',
@@ -375,8 +388,12 @@ describe('Process imports', () => {
     ],
     [
       'src/main/ai/conversation/example.js',
-      "import '@mico/agent-core/src/model-loop'",
-      ['@mico/agent-core/src/model-loop', '@mico/agent-core', 'packages/agent-core/src/index.ts']
+      "import '@mico/agent-core/src/loop/model-loop'",
+      [
+        '@mico/agent-core/src/loop/model-loop',
+        '@mico/agent-core',
+        'packages/agent-core/src/index.ts'
+      ]
     ],
     [
       'src/main/example.js',
@@ -411,7 +428,7 @@ describe('Process imports', () => {
     [
       'packages/ai-providers/src/adapters/openai.js',
       "import '../index'",
-      ['../index', '../create-provider', '../contracts']
+      ['../index', '../transport/provider-error', '../contracts']
     ]
   ])(
     'user inspects %s when violating %s, then lint reports actionable remediation',

@@ -1,7 +1,7 @@
 import type { ProviderMetadata } from 'ai'
 import * as z from 'zod'
 
-import { createAnthropicHeaders } from '../anthropic-auth'
+import { createAnthropicHeaders } from './anthropic-auth'
 import type {
   CacheRetention,
   ChatProvider,
@@ -18,23 +18,23 @@ import type {
   ThinkingSelection
 } from '../contracts'
 import { providerFinish } from '../contracts'
-import { assertProviderResponse, ProviderError, providerApiError } from '../provider-error'
+import {
+  assertProviderResponse,
+  ProviderError,
+  providerApiError
+} from '../transport/provider-error'
 import {
   createRequestNegotiator,
   type OptionalRequestFeature,
   type RequestVariant
-} from '../request-negotiator'
+} from '../transport/request-negotiator'
 import { createReasoningChunkEmitter, type ReasoningChunkEmitter } from '../streaming/parts'
 import { parseSse } from '../streaming/sse'
 import { createTextChunkEmitter } from '../streaming/text-chunks'
 import { createToolCallAssembler } from '../streaming/tool-calls'
 import { getOptimisticThinkingCapabilities } from '../thinking-preferences'
-import {
-  clampPromptCacheKey,
-  normalizeAnthropicToolCallId,
-  safeParseJsonObject,
-  transformMessages
-} from '../transform-messages'
+import { clampPromptCacheKey } from '../replay/identifiers'
+import { safeParseJsonObject } from '../replay/transform-messages'
 
 type AnthropicConfiguration = Extract<
   ChatProviderConfiguration,
@@ -329,8 +329,6 @@ function createAnthropicCompatibleProvider(
     supportsFallbackThinking: true
   })
   return {
-    provider: 'anthropic-compatible',
-    modelId: configuration.modelId,
     isAdaptiveThinking: () => !negotiate.usesFallbackThinking(),
     getModelCapabilities: async () => getOptimisticThinkingCapabilities(),
     stream: async ({
@@ -346,18 +344,13 @@ function createAnthropicCompatibleProvider(
       onPerformanceMetrics
     }) => {
       const effectiveMaxTokens = inputMaxTokens ?? configuredMaxTokens
-      const transformedMessages = transformMessages(messages, {
-        targetProvider: 'anthropic-compatible',
-        targetModelId: configuration.modelId,
-        normalizeToolCallId: normalizeAnthropicToolCallId
-      })
-      const system = transformedMessages
+      const system = messages
         .filter((message) => message.role === 'system')
         .flatMap((message) =>
           message.parts.filter((part) => part.type === 'text').map((part) => part.text)
         )
         .join('\n')
-      const requestMessages = toMessages(transformedMessages)
+      const requestMessages = toMessages(messages)
       const baseTools: AnthropicTool[] | undefined = tools?.length
         ? tools.map((tool: ChatProviderTool) => ({
             name: tool.name,

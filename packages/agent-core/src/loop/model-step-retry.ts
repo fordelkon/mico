@@ -1,18 +1,13 @@
 import type { ChatProvider, ChatProviderStreamInput, ProviderStreamPart } from '@mico/ai-providers'
 import { ProviderError } from '@mico/ai-providers'
+import type { RetryEvent } from '../contracts'
 
-interface RetryEvent {
-  attempt: number
-  maxAttempts: number
-  retryDelayMs: number
-}
 interface RetryOptions {
   maxAttempts: number
   retryDelayMs: number
   maxDelayMs?: number
   maxRetryAfterMs?: number
   onRetry?: (event: RetryEvent) => void
-  onAttemptStart?: (attempt: number) => void
 }
 const MAX_BACKOFF_MS = 30_000
 const MIN_RETRY_AFTER_CEILING_MS = 60_000
@@ -45,9 +40,10 @@ class ModelStepRetry {
 
   async *stream(
     provider: ChatProvider,
-    request: ChatProviderStreamInput
+    request: ChatProviderStreamInput,
+    onAttemptStart?: (attempt: number) => void
   ): AsyncIterable<ProviderStreamPart> {
-    const { maxAttempts, retryDelayMs, onRetry, onAttemptStart } = this.options
+    const { maxAttempts, retryDelayMs, onRetry } = this.options
     const maxDelayMs = resolveNonNegativeFinite(this.options.maxDelayMs, MAX_BACKOFF_MS)
     const maxRetryAfterMs = resolveNonNegativeFinite(
       this.options.maxRetryAfterMs,
@@ -111,4 +107,4 @@ function isRetryableProviderError(error: Error): boolean {
   return error instanceof TypeError
 }
 
-export { ModelStepRetry, type RetryEvent }
+export { ModelStepRetry }

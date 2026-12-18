@@ -12,19 +12,22 @@ import type {
   ProviderUsage
 } from '../contracts'
 import { providerFinish } from '../contracts'
-import { assertProviderResponse, ProviderError, providerApiError } from '../provider-error'
-import { createRequestNegotiator, type OptionalRequestFeature } from '../request-negotiator'
+import {
+  assertProviderResponse,
+  ProviderError,
+  providerApiError
+} from '../transport/provider-error'
+import {
+  createRequestNegotiator,
+  type OptionalRequestFeature
+} from '../transport/request-negotiator'
 import { parseEvent } from '../streaming/event-parse'
 import { createStreamSequencer } from '../streaming/sequencer'
 import { parseSse } from '../streaming/sse'
 import { createTaggedThinkingExtractor } from '../streaming/tagged-thinking'
 import { createToolCallAssembler } from '../streaming/tool-calls'
 import { getOptimisticThinkingCapabilities } from '../thinking-preferences'
-import {
-  clampPromptCacheKey,
-  normalizeOpenAIToolCallId,
-  transformMessages
-} from '../transform-messages'
+import { clampPromptCacheKey } from '../replay/identifiers'
 
 type OpenAICompatibleConfiguration = Extract<
   ChatProviderConfiguration,
@@ -275,8 +278,6 @@ function createOpenAICompatibleProvider(
     supportsFallbackThinking: false
   })
   return {
-    provider: 'openai-compatible',
-    modelId: configuration.modelId,
     getModelCapabilities: async () => getOptimisticThinkingCapabilities(),
     stream: async ({
       cacheRetention,
@@ -291,18 +292,13 @@ function createOpenAICompatibleProvider(
       signal,
       onPerformanceMetrics
     }) => {
-      const transformedMessages = transformMessages(messages, {
-        targetProvider: 'openai-compatible',
-        targetModelId: configuration.modelId,
-        normalizeToolCallId: normalizeOpenAIToolCallId
-      })
       const headers = new Headers({
         'content-type': 'application/json',
         ...configuration.headers
       })
       if (configuration.apiKey && !headers.has('authorization'))
         headers.set('authorization', `Bearer ${configuration.apiKey}`)
-      const serializedMessages = toMessages(transformedMessages)
+      const serializedMessages = toMessages(messages)
       const serializedTools = tools?.length ? toTools(tools) : undefined
       const promptCacheKey =
         sessionId && cacheRetention !== 'none' ? clampPromptCacheKey(sessionId) : undefined

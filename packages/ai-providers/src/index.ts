@@ -15,8 +15,8 @@ export {
 } from './cache-warming'
 export { createChatProvider } from './create-provider'
 export { discoverModels } from './discovery'
-export { ProviderError } from './provider-error'
-export type { ProviderErrorKind, ProviderErrorOptions } from './provider-error'
+export { ProviderError } from './transport/provider-error'
+export type { ProviderErrorKind, ProviderErrorOptions } from './transport/provider-error'
 export { resolveThinkingSelection } from './reasoning'
 export { testChatProvider, type ProviderTestDependencies } from './testing'
 export { isProviderFinish, providerFinish } from './contracts'
@@ -24,7 +24,7 @@ export {
   safeParseJsonObject,
   transformMessages,
   type TransformMessagesOptions
-} from './transform-messages'
+} from './replay/transform-messages'
 export {
   createFauxChatProvider,
   fauxError,

@@ -46,7 +46,7 @@ for await (const chunk of stream) {
 
 ![跨 Provider 重放清洗、预算降压与 Prompt Caching 数据流](../../docs/diagrams/harness/03-replay-dataflow.zh-CN.svg)
 
-每个适配器在序列化请求前都会通过 `transformMessages` 规整历史，且绝不原地修改调用方传入的数组或对象：
+`createChatProvider` 在适配器序列化请求前统一通过 `transformMessages` 规整历史，且绝不原地修改调用方传入的数组或对象：
 
 - 因中断或崩溃遗留的孤儿 `tool-call` 分片会自动补齐合成错误 `tool-result`，没有对应前置待决调用的孤儿 `tool-result` 分片也会被清理，避免上游 API 拒绝损坏的调用/结果配对。
 - 跨 Provider 或跨模型重放历史时，自动剥离异构推理块与续接锚点。
@@ -292,4 +292,4 @@ pnpm --filter @mico/ai-providers typecheck
 
 ## 测试目录规范
 
-所有测试放在 `src/__tests__/` 下，并按所测源码边界分组：Provider 协议测试放入 `adapters/`，流解析与分片发射测试放入 `streaming/`，顶层模块测试归属对应模块。不要在包测试根目录堆放无归属的扁平测试文件。
+所有测试放在 `src/__tests__/` 下，并按所测源码边界分组：Provider 协议测试放入 `adapters/`，流解析与分片发射测试放入 `streaming/`，重放与调用 ID 测试放入 `replay/`，传输与协商测试放入 `transport/`，顶层模块测试归属对应模块。不要在包测试根目录堆放无归属的扁平测试文件。

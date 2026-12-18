@@ -167,6 +167,7 @@ export {
   type PromptPreset,
   type ToolPromptInfo
 } from './prompt/system-prompt'
+export { replayToolResults } from './session/tool-replay'
 // Tree-structured sessions & stores
 export {
   type BranchSummaryTreeEntry,

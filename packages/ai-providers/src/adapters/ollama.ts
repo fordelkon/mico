@@ -13,13 +13,17 @@ import type {
   ThinkingSelection
 } from '../contracts'
 import { providerFinish } from '../contracts'
-import { assertProviderResponse, ProviderError, providerApiError } from '../provider-error'
+import {
+  assertProviderResponse,
+  ProviderError,
+  providerApiError
+} from '../transport/provider-error'
 import { parseNdjson } from '../streaming/ndjson'
 import { createStreamSequencer } from '../streaming/sequencer'
 import { createToolCallAssembler } from '../streaming/tool-calls'
 import { getOptimisticThinkingCapabilities } from '../thinking-preferences'
-import { safeParseJsonObject, transformMessages } from '../transform-messages'
-import { getNativeApiUrl } from '../url'
+import { safeParseJsonObject } from '../replay/transform-messages'
+import { getNativeApiUrl } from '../transport/url'
 
 type OllamaConfiguration = Extract<ChatProviderConfiguration, { provider: 'ollama' }>
 type OllamaMessage = {
@@ -149,8 +153,6 @@ function createOllamaProvider(
   chatUrl: string
 ): ChatProvider {
   return {
-    provider: 'ollama',
-    modelId: configuration.modelId,
     getModelCapabilities: async () => {
       const response = await dependencies.fetch(getModelDetailsUrl(configuration.baseUrl), {
         method: 'POST',
@@ -174,14 +176,10 @@ function createOllamaProvider(
       signal,
       onPerformanceMetrics
     }) => {
-      const transformedMessages = transformMessages(messages, {
-        targetProvider: 'ollama',
-        targetModelId: configuration.modelId
-      })
       const think = toThink(thinkingEffort)
       const body: OllamaRequest = {
         model: configuration.modelId,
-        messages: toMessages(transformedMessages),
+        messages: toMessages(messages),
         stream: true
       }
       // Ollama /api/chat has no native tool_choice: 'none', so omit tool declarations.

@@ -1141,7 +1141,7 @@ opened. The complete license is preserved in
 
         <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="2" data-composition-frame-label="Electron 主进程 (src/main)" x="416" y="390" width="732" height="286" rx="12" class="c-region" stroke-width="1"/>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="3" data-composition-frame-label="Pi 风格分层 AI 包 (packages/)" x="20" y="738" width="1128" height="122" rx="12" class="c-region" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="3" data-composition-frame-label="Mico 分层 AI 包 (packages/)" x="20" y="738" width="1128" height="122" rx="12" class="c-region" stroke-width="1"/>
 
         <!-- Connection paths (before components for correct z-order) -->
         <g data-graph-role="automatic-crossover" style="--step:0">
@@ -1194,7 +1194,7 @@ opened. The complete license is preserved in
         </g>
         <g data-graph-role="automatic-crossover" style="--step:12">
           <path data-graph-role="automatic-crossover-underlay" d="M 722 804 L 842 804" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="agent_core" data-edge-to="ai_providers" data-edge-label="HTTP/SSE 流" data-edge-key="12" data-edge-id="core-to-providers" data-composition-points="722,804;842,804" data-composition-crossover="halo" data-composition-independent="true" d="M 722 804 L 842 804" class="a-emphasis" data-animate="edge" style="--step: 12;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-edge-from="agent_core" data-edge-to="ai_providers" data-edge-label="ChatProvider" data-edge-key="12" data-edge-id="core-to-providers" data-composition-points="722,804;842,804" data-composition-crossover="halo" data-composition-independent="true" d="M 722 804 L 842 804" class="a-emphasis" data-animate="edge" style="--step: 12;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:13">
           <path data-graph-role="automatic-crossover-underlay" d="M 980 656 L 980 768" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
@@ -1321,8 +1321,8 @@ opened. The complete license is preserved in
         <text x="980" y="484" class="t-security" font-size="7" text-anchor="middle">src/main/ipc</text>
         </g>
 
-        <g id="node-sqlite_store" data-node-id="sqlite_store" data-node-label="SQLite 持久化存储" tabindex="0" role="button" aria-label="聚焦SQLite 持久化存储，SessionEventLog · SessionToolJournal, Electron 主进程 (src/main)" aria-pressed="false" data-node-kind="database" data-node-sublabel="SessionEventLog · SessionToolJournal" data-node-tag="src/main/data" data-node-context="Electron 主进程 (src/main)">
-          <title>SQLite 持久化存储 · SessionEventLog · SessionToolJournal · Electron 主进程 (src/main) · src/main/data</title>
+        <g id="node-sqlite_store" data-node-id="sqlite_store" data-node-label="SQLite 持久化存储" tabindex="0" role="button" aria-label="聚焦SQLite 持久化存储，SessionEventLog · SessionToolJournal, Electron 主进程 (src/main)" aria-pressed="false" data-node-kind="database" data-node-sublabel="SessionEventLog · SessionToolJournal" data-node-tag="runtime_events" data-node-context="Electron 主进程 (src/main)">
+          <title>SQLite 持久化存储 · SessionEventLog · SessionToolJournal · Electron 主进程 (src/main) · runtime_events</title>
           <rect x="446" y="584" width="276" height="72" rx="8" class="c-mask"/>
           <rect x="446" y="584" width="276" height="72" rx="8" class="c-database" data-animate="node" style="--step: 9; --flow-node-name: archify-relay-node-11;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(452 590) scale(0.6875)">
@@ -1331,30 +1331,30 @@ opened. The complete license is preserved in
           </g>
           <text data-node-label="" x="584" y="618" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">SQLite 持久化存储</text>
         <text x="584" y="634" class="t-muted" font-size="10.5" text-anchor="middle">SessionEventLog · SessionToolJournal</text>
-        <text x="584" y="648" class="t-database" font-size="7" text-anchor="middle">src/main/data</text>
+        <text x="584" y="648" class="t-database" font-size="7" text-anchor="middle">runtime_events</text>
         </g>
 
-        <g id="node-host_services" data-node-id="host_services" data-node-label="深度宿主服务" tabindex="0" role="button" aria-label="聚焦深度宿主服务，Models · McpServers · Memories · Workspaces, Electron 主进程 (src/main)" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Models · McpServers · Memories · Workspaces" data-node-tag="src/main/ai" data-node-context="Electron 主进程 (src/main)">
-          <title>深度宿主服务 · Models · McpServers · Memories · Workspaces · Electron 主进程 (src/main) · src/main/ai</title>
+        <g id="node-host_services" data-node-id="host_services" data-node-label="桌面宿主能力" tabindex="0" role="button" aria-label="聚焦桌面宿主能力，Models · McpServers · Memories · Workspaces, Electron 主进程 (src/main)" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Models · McpServers · Memories · Workspaces" data-node-tag="src/main/ai" data-node-context="Electron 主进程 (src/main)">
+          <title>桌面宿主能力 · Models · McpServers · Memories · Workspaces · Electron 主进程 (src/main) · src/main/ai</title>
           <rect x="842" y="584" width="276" height="72" rx="8" class="c-mask"/>
           <rect x="842" y="584" width="276" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 8; --flow-node-name: archify-relay-node-10;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(848 590) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" x="980" y="618" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">深度宿主服务</text>
+          <text data-node-label="" x="980" y="618" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">桌面宿主能力</text>
         <text x="980" y="634" class="t-muted" font-size="10.3" text-anchor="middle">Models · McpServers · Memories · Workspaces</text>
         <text x="980" y="648" class="t-backend" font-size="7" text-anchor="middle">src/main/ai</text>
         </g>
 
-        <g id="node-coding_agent" data-node-id="coding_agent" data-node-label="@mico/coding-agent (L2-L4)" tabindex="0" role="button" aria-label="聚焦@mico/coding-agent (L2-L4)，Runtime · Harness · Extensions, Pi 风格分层 AI 包 (packages/)" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Runtime · Harness · Extensions" data-node-tag="packages/coding-agent" data-node-context="Pi 风格分层 AI 包 (packages/)" data-node-drilldowns="[{&quot;href&quot;:&quot;mico-coding-agent.html&quot;,&quot;label&quot;:&quot;Coding Agent 模块协作&quot;,&quot;diagram_type&quot;:&quot;architecture&quot;},{&quot;href&quot;:&quot;mico-runtime-workflow.html&quot;,&quot;label&quot;:&quot;Turn 执行、安全闸门与压缩工作流&quot;,&quot;diagram_type&quot;:&quot;workflow&quot;}]" data-emphasis="">
-          <title>@mico/coding-agent (L2-L4) · Runtime · Harness · Extensions · Pi 风格分层 AI 包 (packages/) · packages/coding-agent</title>
+        <g id="node-coding_agent" data-node-id="coding_agent" data-node-label="@mico/coding-agent (L2–L5)" tabindex="0" role="button" aria-label="聚焦@mico/coding-agent (L2–L5)，Harness · Runtime · Tools, Mico 分层 AI 包 (packages/)" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Harness · Runtime · Tools" data-node-tag="packages/coding-agent" data-node-context="Mico 分层 AI 包 (packages/)" data-node-drilldowns="[{&quot;href&quot;:&quot;mico-coding-agent.html&quot;,&quot;label&quot;:&quot;Coding Agent 模块协作&quot;,&quot;diagram_type&quot;:&quot;architecture&quot;},{&quot;href&quot;:&quot;mico-runtime-workflow.html&quot;,&quot;label&quot;:&quot;Turn 执行、安全闸门与压缩工作流&quot;,&quot;diagram_type&quot;:&quot;workflow&quot;}]" data-emphasis="">
+          <title>@mico/coding-agent (L2–L5) · Harness · Runtime · Tools · Mico 分层 AI 包 (packages/) · packages/coding-agent</title>
           <rect x="50" y="768" width="276" height="72" rx="8" class="c-mask"/>
           <rect x="50" y="768" width="276" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 11; --flow-node-name: archify-relay-node-5;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(56 774) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" x="188" y="802" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">@mico/coding-agent (L2-L4)</text>
-        <text x="188" y="818" class="t-muted" font-size="10.5" text-anchor="middle">Runtime · Harness · Extensions</text>
+          <text data-node-label="" x="188" y="802" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">@mico/coding-agent (L2–L5)</text>
+        <text x="188" y="818" class="t-muted" font-size="10.5" text-anchor="middle">Harness · Runtime · Tools</text>
         <text x="188" y="832" class="t-backend" font-size="7" text-anchor="middle">packages/coding-agent</text>
           <g class="archify-drilldown-mark" transform="translate(315 829)" aria-hidden="true">
           <circle r="6" class="archify-drilldown-mark-disc"/>
@@ -1362,8 +1362,8 @@ opened. The complete license is preserved in
         </g>
         </g>
 
-        <g id="node-agent_core" data-node-id="agent_core" data-node-label="@mico/agent-core (L1)" tabindex="0" role="button" aria-label="聚焦@mico/agent-core (L1)，runModelLoop · AgentController, Pi 风格分层 AI 包 (packages/)" aria-pressed="false" data-node-kind="backend" data-node-sublabel="runModelLoop · AgentController" data-node-tag="零 Node 依赖" data-node-context="Pi 风格分层 AI 包 (packages/)">
-          <title>@mico/agent-core (L1) · runModelLoop · AgentController · Pi 风格分层 AI 包 (packages/) · 零 Node 依赖</title>
+        <g id="node-agent_core" data-node-id="agent_core" data-node-label="@mico/agent-core (L1)" tabindex="0" role="button" aria-label="聚焦@mico/agent-core (L1)，runModelLoop · AgentController, Mico 分层 AI 包 (packages/)" aria-pressed="false" data-node-kind="backend" data-node-sublabel="runModelLoop · AgentController" data-node-tag="零 Node 依赖" data-node-context="Mico 分层 AI 包 (packages/)">
+          <title>@mico/agent-core (L1) · runModelLoop · AgentController · Mico 分层 AI 包 (packages/) · 零 Node 依赖</title>
           <rect x="446" y="768" width="276" height="72" rx="8" class="c-mask"/>
           <rect x="446" y="768" width="276" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-9;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(452 774) scale(0.6875)">
@@ -1374,16 +1374,16 @@ opened. The complete license is preserved in
         <text x="584" y="832" class="t-backend" font-size="7" text-anchor="middle">零 Node 依赖</text>
         </g>
 
-        <g id="node-ai_providers" data-node-id="ai_providers" data-node-label="@mico/ai-providers (L0)" tabindex="0" role="button" aria-label="聚焦@mico/ai-providers (L0)，createChatProvider · transformMessages, Pi 风格分层 AI 包 (packages/)" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="createChatProvider · transformMessages" data-node-tag="零 SDK 依赖" data-node-context="Pi 风格分层 AI 包 (packages/)">
-          <title>@mico/ai-providers (L0) · createChatProvider · transformMessages · Pi 风格分层 AI 包 (packages/) · 零 SDK 依赖</title>
+        <g id="node-ai_providers" data-node-id="ai_providers" data-node-label="@mico/ai-providers (L0)" tabindex="0" role="button" aria-label="聚焦@mico/ai-providers (L0)，createChatProvider · ChatProvider, Mico 分层 AI 包 (packages/)" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="createChatProvider · ChatProvider" data-node-tag="HTTP · SSE · NDJSON" data-node-context="Mico 分层 AI 包 (packages/)">
+          <title>@mico/ai-providers (L0) · createChatProvider · ChatProvider · Mico 分层 AI 包 (packages/) · HTTP · SSE · NDJSON</title>
           <rect x="842" y="768" width="276" height="72" rx="8" class="c-mask"/>
           <rect x="842" y="768" width="276" height="72" rx="8" class="c-cloud" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-12;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(848 774) scale(0.6875)">
             <path d="M4.3 12.5h7.3a2.4 2.4 0 0 0 .2-4.8 4 4 0 0 0-7.5-1.3A3.1 3.1 0 0 0 4.3 12.5Z"/>
           </g>
           <text data-node-label="" x="980" y="802" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">@mico/ai-providers (L0)</text>
-        <text x="980" y="818" class="t-muted" font-size="10.5" text-anchor="middle">createChatProvider · transformMessages</text>
-        <text x="980" y="832" class="t-cloud" font-size="7" text-anchor="middle">零 SDK 依赖</text>
+        <text x="980" y="818" class="t-muted" font-size="10.5" text-anchor="middle">createChatProvider · ChatProvider</text>
+        <text x="980" y="832" class="t-cloud" font-size="7" text-anchor="middle">HTTP · SSE · NDJSON</text>
         </g>
 
         <!-- Connection labels -->
@@ -1435,9 +1435,9 @@ opened. The complete license is preserved in
           <rect x="352.2" y="784" width="67.6" height="14" rx="3" class="c-mask"/>
           <text x="386" y="794" class="t-edge-emphasis" font-size="10" font-weight="500" textLength="63.599999999999994" lengthAdjust="spacingAndGlyphs" text-anchor="middle">runModelLoop</text>
         </g>
-        <g data-edge-from="agent_core" data-edge-to="ai_providers" data-edge-label="HTTP/SSE 流" data-edge-key="12" data-edge-id="core-to-providers">
-          <rect x="750.6" y="784" width="62.8" height="14" rx="3" class="c-mask"/>
-          <text x="782" y="794" class="t-edge-emphasis" font-size="9" font-weight="500" text-anchor="middle">HTTP/SSE 流</text>
+        <g data-edge-from="agent_core" data-edge-to="ai_providers" data-edge-label="ChatProvider" data-edge-key="12" data-edge-id="core-to-providers">
+          <rect x="748.2" y="784" width="67.6" height="14" rx="3" class="c-mask"/>
+          <text x="782" y="794" class="t-edge-emphasis" font-size="10" font-weight="500" textLength="63.599999999999994" lengthAdjust="spacingAndGlyphs" text-anchor="middle">ChatProvider</text>
         </g>
         <g data-edge-from="host_services" data-edge-to="ai_providers" data-edge-label="LRU 缓存 / 发现" data-edge-key="13" data-edge-id="services-caches-providers">
           <rect x="892" y="705" width="82" height="14" rx="3" class="c-mask"/>
@@ -1468,9 +1468,9 @@ opened. The complete license is preserved in
           <text data-boundary-label="" x="424" y="413" class="t-cloud" font-size="9" font-weight="600">Electron 主进程 (src/main)</text>
         </g>
 
-        <g data-graph-role="structural-frame-label" data-composition-frame-id="3" data-composition-frame-kind="region" data-composition-frame-label="Pi 风格分层 AI 包 (packages/)">
-          <rect data-graph-role="structural-frame-label-mask" x="203" y="748" width="166.6" height="16" rx="3" class="c-mask"/>
-          <text data-boundary-label="" x="207" y="761" class="t-cloud" font-size="9" font-weight="600">Pi 风格分层 AI 包 (packages/)</text>
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="3" data-composition-frame-kind="region" data-composition-frame-label="Mico 分层 AI 包 (packages/)">
+          <rect data-graph-role="structural-frame-label-mask" x="203" y="748" width="155.79999999999998" height="16" rx="3" class="c-mask"/>
+          <text data-boundary-label="" x="207" y="761" class="t-cloud" font-size="9" font-weight="600">Mico 分层 AI 包 (packages/)</text>
         </g>
 
         <!-- Legend -->

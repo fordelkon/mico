@@ -2,10 +2,16 @@ import {
   isProviderFinish,
   type ChatProvider,
   type ChatProviderConfiguration,
-  type ChatProviderDependencies
+  type ChatProviderDependencies,
+  type ProviderStreamPart
 } from './contracts'
-import { ProviderError, safeProviderFetch, throwNormalizedTransportError } from './provider-error'
+import {
+  ProviderError,
+  safeProviderFetch,
+  throwNormalizedTransportError
+} from './transport/provider-error'
 import { providerDescriptors, type ChatProviderDescriptor } from './provider-registry'
+import { transformMessages } from './replay/transform-messages'
 
 const defaultDependencies: ChatProviderDependencies = {
   fetch,
@@ -20,39 +26,40 @@ function createChatProvider(
   // configuration union, so the entry matches configuration's provider; the
   // wide descriptor type is the correlated-union access TS cannot infer.
   const descriptor = providerDescriptors[configuration.provider] as ChatProviderDescriptor
-  return withProviderFinish(
-    descriptor.createProvider(configuration, {
-      ...dependencies,
-      fetch: safeProviderFetch(dependencies.fetch)
-    }),
-    configuration
-  )
-}
-
-function withProviderFinish(
-  provider: ChatProvider,
-  configuration: ChatProviderConfiguration
-): ChatProvider {
+  const adapter = descriptor.createProvider(configuration, {
+    ...dependencies,
+    fetch: safeProviderFetch(dependencies.fetch)
+  })
+  const { provider } = configuration
   return {
-    ...provider,
-    provider: provider.provider ?? configuration.provider,
-    modelId: provider.modelId ?? configuration.modelId,
+    ...adapter,
+    provider,
+    modelId: configuration.modelId,
     async stream(input) {
-      const stream = await provider.stream(input)
-      return (async function* () {
-        let receivedFinish = false
-        try {
-          for await (const part of stream) {
-            if (isProviderFinish(part)) receivedFinish = true
-            yield part
-          }
-        } catch (error) {
-          throwNormalizedTransportError(error)
-        }
-        if (!receivedFinish) throw new ProviderError('incomplete_stream')
-      })()
+      // Normalize once before the adapter selects a continuation or negotiates a request.
+      const messages = transformMessages(input.messages, {
+        targetProvider: provider,
+        targetModelId: configuration.modelId,
+        normalizeToolCallId: descriptor.normalizeToolCallId
+      })
+      return withProviderFinish(await adapter.stream({ ...input, messages }))
     }
   }
+}
+
+async function* withProviderFinish(
+  stream: AsyncIterable<ProviderStreamPart>
+): AsyncIterable<ProviderStreamPart> {
+  let receivedFinish = false
+  try {
+    for await (const part of stream) {
+      if (isProviderFinish(part)) receivedFinish = true
+      yield part
+    }
+  } catch (error) {
+    throwNormalizedTransportError(error)
+  }
+  if (!receivedFinish) throw new ProviderError('incomplete_stream')
 }
 
 export { createChatProvider }

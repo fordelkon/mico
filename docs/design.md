@@ -50,6 +50,13 @@ Fix limitations at the owning module rather than compensating in consumers. Proc
 
 ## Main AI Modules
 
+The [harness source map](harness-architecture.md#where-to-change-behavior) follows a request across three packages. The import rules preserve the following directions.
+
+- Provider factories select adapters. Replay, streaming and transport remain independent of adapter selection.
+- The stateful controller calls the model loop. Contracts, telemetry and bounded text generation work independently of the loop.
+- Minimal and workspace harnesses share a controller. The workspace harness owns persistence and compaction. The tool registry supplies execution and concurrency checks to the scheduler.
+- Both session stores supply recorded outcomes to `replayToolResults`. Each store owns its record encoding and recovery checks.
+
 Follow an entire request in the [coding agent guide](agent-harness.md) ([简体中文](agent-harness.zh-CN.md)). See the [progressive harness architecture](harness-architecture.md) ([简体中文](harness-architecture.zh-CN.md)) for the L0–L5 layering and seam map. The [evaluation guide](harness-evaluation.md) ([简体中文](harness-evaluation.zh-CN.md)) links each design choice to its local checks.
 
 The [coding agent](../packages/coding-agent/README.md) runs coding sessions across a progressive spectrum—from headless `createMinimalHarness` (L2), extensible `createWorkspaceHarness` (L3), and deterministic `createTestHarness` (L5) to the durable host coordinator `CodingAgent` (L4). `CodingAgent` coordinates turn admission, streamed output, tool execution and settlement, model profiles, title requests, cancellation, manual and automatic compaction, and shutdown. Its host supplies model selection, approvals, and durable session operations. Turn events are delivered to a caller-supplied listener.

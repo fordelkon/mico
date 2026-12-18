@@ -45,6 +45,47 @@ function moduleRoot(path) {
 
 const internalPackageGuards = [
   {
+    source: /^packages\/ai-providers\/src\/(?:replay|streaming|transport)\//,
+    target: /^packages\/ai-providers\/src\/adapters(?=\/|$)/,
+    reason: 'Shared provider logic cannot select a protocol adapter',
+    remediation: 'Pass protocol choices through the provider descriptor or adapter.'
+  },
+  {
+    source: /^packages\/ai-providers\/src\/(?:adapters|replay|streaming|transport)\//,
+    target:
+      /^packages\/ai-providers\/src\/(?:create-provider|provider-registry|discovery|testing)(?:\.[cm]?[jt]s)?$/,
+    reason: 'Provider implementations cannot import provider composition',
+    remediation: 'Use the provider contracts and inject configuration through createChatProvider.'
+  },
+  {
+    source: /^packages\/agent-core\/src\/(?:loop\/|(?:contracts|telemetry|text-generation)\.)/,
+    target: /^packages\/agent-core\/src\/(?:agent-controller|text-generation)(?:\.[cm]?[jt]s)?$/,
+    reason: 'The model loop and shared execution logic cannot depend on their callers',
+    remediation: 'Keep shared execution facts in contracts and span handling in telemetry.'
+  },
+  {
+    source: /^packages\/agent-core\/src\/(?:contracts|telemetry|text-generation)\./,
+    target: /^packages\/agent-core\/src\/loop(?=\/|$)/,
+    reason: 'Shared execution logic and bounded generation must stay independent of the model loop',
+    remediation: 'Share types through contracts and model timing through telemetry.'
+  },
+  {
+    source:
+      /^packages\/coding-agent\/src\/harness\/(?:controller|active-tools|compaction|minimal|workspace)\./,
+    target:
+      /^packages\/coding-agent\/src\/harness(?:\/(?:minimal|workspace|test|index)(?:\.[cm]?[jt]s)?)?$/,
+    reason: 'Headless harness factories must compose independently',
+    remediation:
+      'Use createHarnessRuntime from ./controller and share harness options through ./types.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/tools\/execution\//,
+    target: /^packages\/coding-agent\/src\/tools\/(?:registry|workspace-tools)(?:\.[cm]?[jt]s)?$/,
+    reason: 'Tool scheduling cannot depend on a concrete registry',
+    remediation:
+      'Supply the concurrency check, interceptors and execution through the batch dispatcher.'
+  },
+  {
     source: /^packages\/coding-agent\/src\/runtime\//,
     target: /^packages\/coding-agent\/src\/harness(?=\/|$)/,
     reason: 'Durable execution must not depend on the headless harness',
@@ -157,14 +198,14 @@ const internalPackageGuards = [
     target: /^packages\/ai-providers\/src(?:\/index(?:\.[cm]?[jt]sx?)?)?$/,
     reason: 'packages/ai-providers/src modules must not import the package barrel index',
     remediation:
-      'Import sibling modules directly (e.g., ../create-provider, ../contracts, ../provider-error) to keep @mico/ai-providers acyclic.'
+      'Import sibling modules directly (e.g., ../contracts, ../transport/provider-error) to keep @mico/ai-providers acyclic.'
   },
   {
     source: /^packages\/agent-core\/src\//,
     target: /^packages\/agent-core\/src(?:\/index(?:\.[cm]?[jt]sx?)?)?$/,
     reason: 'packages/agent-core/src modules must not import the package barrel index',
     remediation:
-      'Import sibling modules directly (e.g., ./contracts, ./model-loop, ./telemetry) to keep @mico/agent-core acyclic.'
+      'Import modules directly (e.g., ../contracts or ../telemetry from loop/) to keep @mico/agent-core acyclic.'
   },
   {
     source: /^packages\/coding-agent\/src\//,

@@ -156,9 +156,10 @@
       },
       "code": "runModelLoop / ModelStepRetry / RepeatedToolFailures",
       "sources": [
-        "packages/agent-core/src/model-loop.ts",
-        "packages/agent-core/src/model-step-retry.ts",
-        "packages/agent-core/src/repeated-tool-failures.ts"
+        "packages/agent-core/src/loop/model-loop.ts",
+        "packages/agent-core/src/loop/model-step-retry.ts",
+        "packages/agent-core/src/loop/assistant-stream.ts",
+        "packages/agent-core/src/loop/repeated-tool-failures.ts"
       ],
       "symbols": [
         "runModelLoop",
@@ -194,7 +195,10 @@
         "zh": "命中 finishReason === 'length' 时拦截不完整调用并注入合成错误与恢复提示。"
       },
       "code": "finishReason === 'length' / OutputTokenLimitError",
-      "sources": ["packages/agent-core/src/model-loop.ts"],
+      "sources": [
+        "packages/agent-core/src/loop/model-loop.ts",
+        "packages/agent-core/src/loop/tool-batch.ts"
+      ],
       "symbols": [
         "OutputTokenLimitError",
         "MAX_OUTPUT_TOKEN_RECOVERIES",
@@ -230,6 +234,8 @@
       "sources": [
         "packages/coding-agent/src/extensions/runner.ts",
         "packages/coding-agent/src/extensions/types.ts",
+        "packages/coding-agent/src/harness/active-tools.ts",
+        "packages/coding-agent/src/tools/execution/interceptors.ts",
         "packages/coding-agent/src/tools/registry.ts"
       ],
       "symbols": [
@@ -268,6 +274,7 @@
       },
       "code": "executeBatch -> partitionResolvedCalls",
       "sources": [
+        "packages/coding-agent/src/tools/execution/batch.ts",
         "packages/coding-agent/src/tools/registry.ts",
         "packages/coding-agent/src/tools/bash-tool.ts"
       ],
@@ -383,6 +390,7 @@
       },
       "code": "runToolResult -> callbacks.onExecutionSettled",
       "sources": [
+        "packages/agent-core/src/loop/tool-batch.ts",
         "packages/coding-agent/src/tools/registry.ts",
         "packages/coding-agent/src/extensions/runner.ts"
       ],
@@ -453,7 +461,7 @@
       },
       "code": "getSteering() -> { texts, apply() }",
       "sources": [
-        "packages/agent-core/src/model-loop.ts",
+        "packages/agent-core/src/loop/model-loop.ts",
         "packages/agent-core/src/agent-controller.ts",
         "src/main/ai/conversation/journal/steering.ts"
       ],
@@ -486,9 +494,9 @@
       },
       "code": "prepareNextStep / runAfterModelStep / runBeforeModelStep",
       "sources": [
-        "packages/agent-core/src/model-loop.ts",
-        "packages/coding-agent/src/harness/minimal.ts",
-        "packages/coding-agent/src/harness/workspace.ts",
+        "packages/agent-core/src/loop/model-loop.ts",
+        "packages/coding-agent/src/harness/controller.ts",
+        "packages/coding-agent/src/harness/compaction.ts",
         "packages/coding-agent/src/workspace/sources.ts",
         "packages/coding-agent/src/extensions/builtin/frontier.ts",
         "packages/coding-agent/src/extensions/builtin/verification-gate.ts",

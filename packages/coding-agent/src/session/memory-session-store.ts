@@ -8,7 +8,6 @@ import type {
 import type {
   ChatProviderAssistantMessage,
   ChatProviderMessage,
-  ChatProviderToolResultPart,
   JsonValue
 } from '@mico/ai-providers'
 import * as z from 'zod'
@@ -40,6 +39,7 @@ import {
   type TaskProgress,
   TaskProgressSchema
 } from '../contracts/task-progress'
+import { replayToolResults } from './tool-replay'
 import { SessionTree } from './session-tree'
 import type { CompactionTreeEntry, SessionTreeEntry } from './types'
 
@@ -213,44 +213,14 @@ function projectRunMessages(
       const { index, assistant } = event
       messages.push({ message: structuredClone(assistant) })
 
-      const toolResults: ChatProviderToolResultPart[] = []
       const agentStep = run.agentSteps.get(index)
-      for (const part of assistant.parts) {
-        if (part.type !== 'tool-call') continue
-        const key = toolKey(index, part.toolCallId)
-        const settled = run.settledTools.get(key)
-        if (settled) {
-          toolResults.push(structuredClone(settled.result))
-          continue
-        }
-        const agentResult = agentStep?.toolResults.find(
-          (result) => result.toolCallId === part.toolCallId
-        )
-        if (agentResult) {
-          toolResults.push(structuredClone(agentResult))
-          continue
-        }
-        if (run.startedTools.has(key)) {
-          toolResults.push({
-            type: 'tool-result',
-            toolCallId: part.toolCallId,
-            toolName: part.toolName,
-            output:
-              'Tool execution outcome is unknown. Inspect the workspace before starting a new request.',
-            isError: true
-          })
-          continue
-        }
-        toolResults.push({
-          type: 'tool-result',
-          toolCallId: part.toolCallId,
-          toolName: part.toolName,
-          output:
-            'This tool call was not executed because the run ended before execution started. Review the request and submit it again if needed.',
-          isError: true
-        })
-      }
-
+      const toolResults = replayToolResults(assistant, (id) => {
+        const key = toolKey(index, id)
+        const result =
+          run.settledTools.get(key)?.result ??
+          agentStep?.toolResults.find((part) => part.toolCallId === id)
+        return { started: run.startedTools.has(key), result: result && structuredClone(result) }
+      })
       if (toolResults.length > 0) {
         messages.push({ message: { role: 'tool', parts: toolResults } })
       }

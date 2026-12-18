@@ -17,7 +17,7 @@ import {
   type ProviderPerformanceMetrics,
   type ProviderStreamPart
 } from '../contracts'
-import { ProviderError } from '../provider-error'
+import { ProviderError } from '../transport/provider-error'
 import { collectProtocol, readTool } from './test-helpers'
 
 function createStreamInput(

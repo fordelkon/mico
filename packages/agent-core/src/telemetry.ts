@@ -1,6 +1,5 @@
 import type { ChatToolChoice, ProviderUsage, ThinkingSelection } from '@mico/ai-providers'
-import type { ToolErrorKind } from './contracts'
-import type { RetryEvent } from './model-step-retry'
+import type { RetryEvent, ToolErrorKind } from './contracts'
 
 type TelemetrySpanKind = 'turn' | 'model_step' | 'tool_batch' | 'tool_execution'
 type TelemetrySpanStatus = 'ok' | 'error' | 'aborted'
@@ -112,6 +111,84 @@ function createTelemetryId(prefix: string): string {
 
 function telemetryNowMs(): number {
   return performance.now()
+}
+
+function emitSpanStart(context: TelemetryContext, span: TelemetrySpanStart): void {
+  try {
+    context.sink.onSpanStart?.(span)
+  } catch {
+    // Observers must never disrupt model or tool execution.
+  }
+}
+
+function emitSpanEnd(context: TelemetryContext, span: TelemetrySpanEnd): void {
+  try {
+    context.sink.onSpanEnd?.(span)
+  } catch {
+    // Preserve the original outcome even when an observer fails.
+  }
+}
+
+interface ModelStepSpan {
+  readonly children: TelemetryContext
+  startAttempt: () => void
+  firstToken(): void
+  end(
+    result: Pick<
+      TelemetrySpanEnd,
+      'status' | 'errorKind' | 'finishReason' | 'usage' | 'thinkingEffort' | 'toolChoice'
+    >
+  ): void
+}
+
+/** Duration includes retries and backoff. The first token is timed from the final attempt. */
+function startModelStepSpan(
+  context: TelemetryContext | undefined,
+  name: string,
+  step?: number
+): ModelStepSpan | undefined {
+  if (!context) return undefined
+  const spanId = createTelemetryId('step')
+  const startedAtMs = telemetryNowMs()
+  const start: TelemetrySpanStart = {
+    traceId: context.traceId,
+    spanId,
+    kind: 'model_step',
+    name,
+    startedAtMs
+  }
+  if (context.parentSpanId !== undefined) start.parentSpanId = context.parentSpanId
+  if (step !== undefined) start.step = step
+  emitSpanStart(context, { ...start })
+  let attemptStartedAtMs = startedAtMs
+  let firstTokenAtMs: number | undefined
+  return {
+    children: createChildTelemetryContext(context, spanId),
+    startAttempt() {
+      attemptStartedAtMs = telemetryNowMs()
+    },
+    firstToken() {
+      firstTokenAtMs ??= telemetryNowMs()
+    },
+    end({ status, errorKind, finishReason, usage, thinkingEffort, toolChoice }) {
+      const finishedAtMs = telemetryNowMs()
+      const end: TelemetrySpanEnd = {
+        ...start,
+        finishedAtMs,
+        durationMs: Math.max(0, Math.round(finishedAtMs - startedAtMs)),
+        status,
+        thinkingEffort
+      }
+      if (firstTokenAtMs !== undefined) {
+        end.timeToFirstTokenMs = Math.max(0, Math.round(firstTokenAtMs - attemptStartedAtMs))
+      }
+      if (errorKind !== undefined) end.errorKind = errorKind
+      if (finishReason !== undefined) end.finishReason = finishReason
+      if (usage !== undefined) end.usage = usage
+      if (toolChoice !== undefined) end.toolChoice = toolChoice
+      emitSpanEnd(context, end)
+    }
+  }
 }
 
 function validNonNegativeNumber(value: number | undefined): number | undefined {
@@ -321,6 +398,9 @@ export {
   createChildTelemetryContext,
   createTelemetryCollector,
   createTelemetryId,
+  emitSpanEnd,
+  emitSpanStart,
+  startModelStepSpan,
   summarizeStepUsages,
   telemetryNowMs
 }

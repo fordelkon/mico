@@ -13,7 +13,7 @@ import {
   type ProviderStreamPart,
   type ProviderUsage
 } from './contracts'
-import { ProviderError } from './provider-error'
+import { ProviderError } from './transport/provider-error'
 
 type FauxTextPart = {
   type: 'text'

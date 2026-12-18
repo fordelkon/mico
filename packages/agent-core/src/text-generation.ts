@@ -6,12 +6,10 @@ import {
   type ProviderUsage
 } from '@mico/ai-providers'
 import {
-  createTelemetryId,
-  telemetryNowMs,
+  startModelStepSpan,
   type TelemetryContext,
   type TelemetryFinishReason,
   type TelemetrySpanEnd,
-  type TelemetrySpanStart,
   type TelemetrySpanStatus
 } from './telemetry'
 
@@ -122,9 +120,7 @@ class TextGeneration {
 
     const effectiveMaxReasoningChars = resolveMaxReasoningChars(maxOutputChars, maxReasoningChars)
     const spanName = telemetrySpanName ?? 'text_generation'
-    const spanId = telemetry ? createTelemetryId('step') : undefined
-    const startedAtMs = telemetryNowMs()
-    let firstTokenAtMs: number | undefined
+    const span = startModelStepSpan(telemetry, spanName)
     let usage: ProviderUsage | undefined
     let telemetryFinishReason: TelemetryFinishReason | undefined
     let spanStatus: TelemetrySpanStatus = 'ok'
@@ -143,22 +139,6 @@ class TextGeneration {
         return
       }
       onUsage(usage)
-    }
-
-    if (telemetry && spanId !== undefined) {
-      const spanStart: TelemetrySpanStart = {
-        traceId: telemetry.traceId,
-        spanId,
-        kind: 'model_step',
-        name: spanName,
-        startedAtMs
-      }
-      if (telemetry.parentSpanId !== undefined) spanStart.parentSpanId = telemetry.parentSpanId
-      try {
-        telemetry.sink.onSpanStart?.(spanStart)
-      } catch {
-        // Telemetry observers must never disrupt text generation.
-      }
     }
 
     const streamRequest: ChatProviderStreamInput =
@@ -186,12 +166,7 @@ class TextGeneration {
             'The generated text stream exceeded its resource limit. Try again.',
             'stream-limit'
           )
-        if (
-          firstTokenAtMs === undefined &&
-          (part.type === 'text-delta' || part.type === 'reasoning-delta')
-        ) {
-          firstTokenAtMs = telemetryNowMs()
-        }
+        if (part.type === 'text-delta' || part.type === 'reasoning-delta') span?.firstToken()
         if (part.type === 'text-delta') {
           textChars += part.delta.length
           if (textChars > maxOutputChars)
@@ -256,33 +231,14 @@ class TextGeneration {
       }
       throw error
     } finally {
-      if (telemetry && spanId !== undefined) {
-        const finishedAtMs = telemetryNowMs()
-        const spanEnd: TelemetrySpanEnd = {
-          traceId: telemetry.traceId,
-          spanId,
-          kind: 'model_step',
-          name: spanName,
-          startedAtMs,
-          finishedAtMs,
-          durationMs: Math.max(0, Math.round(finishedAtMs - startedAtMs)),
-          status: spanStatus,
-          thinkingEffort: request.thinkingEffort
-        }
-        if (telemetry.parentSpanId !== undefined) spanEnd.parentSpanId = telemetry.parentSpanId
-        if (telemetryFinishReason !== undefined) spanEnd.finishReason = telemetryFinishReason
-        if (firstTokenAtMs !== undefined) {
-          spanEnd.timeToFirstTokenMs = Math.max(0, Math.round(firstTokenAtMs - startedAtMs))
-        }
-        if (request.toolChoice !== undefined) spanEnd.toolChoice = request.toolChoice
-        if (usage !== undefined) spanEnd.usage = usage
-        if (spanErrorKind !== undefined) spanEnd.errorKind = spanErrorKind
-        try {
-          telemetry.sink.onSpanEnd?.(spanEnd)
-        } catch {
-          // Telemetry observers must never disrupt text generation.
-        }
-      }
+      span?.end({
+        status: spanStatus,
+        errorKind: spanErrorKind,
+        finishReason: telemetryFinishReason,
+        usage,
+        thinkingEffort: request.thinkingEffort,
+        toolChoice: request.toolChoice
+      })
     }
   }
 }

@@ -1,5 +1,5 @@
 import * as z from 'zod'
-import type { JsonValue } from './contracts'
+import type { JsonValue } from '../contracts'
 
 export type ProviderErrorKind =
   | 'http'

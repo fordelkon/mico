@@ -13,7 +13,7 @@ import {
   parseAgentStepPayload,
   parseMessagePayload
 } from './transcript'
-import { toStoredToolTrace } from '@mico/coding-agent'
+import { replayToolResults, toStoredToolTrace } from '@mico/coding-agent'
 import { TurnSteerRequestSchema } from '@mico/coding-agent/contracts'
 
 type JournalRow = {
@@ -214,32 +214,9 @@ class SessionToolJournal {
       const results: ChatProviderToolResultPart[] =
         entry.kind === 'agent_step_recorded'
           ? entry.step.toolResults
-          : step.assistant.parts.flatMap((part) => {
-              if (part.type !== 'tool-call') return []
-              const key = `${step.index}:${part.toolCallId}`
-              const settled = settledByKey.get(key)
-              if (settled) return [settled]
-              if (startedKeys.has(key))
-                return [
-                  {
-                    type: 'tool-result' as const,
-                    toolCallId: part.toolCallId,
-                    toolName: part.toolName,
-                    output:
-                      'Tool execution outcome is unknown. Inspect the workspace before starting a new request.',
-                    isError: true
-                  }
-                ]
-              return [
-                {
-                  type: 'tool-result' as const,
-                  toolCallId: part.toolCallId,
-                  toolName: part.toolName,
-                  output:
-                    'This tool call was not executed because the run ended before execution started. Review the request and submit it again if needed.',
-                  isError: true
-                }
-              ]
+          : replayToolResults(step.assistant, (id) => {
+              const key = `${step.index}:${id}`
+              return { started: startedKeys.has(key), result: settledByKey.get(key) }
             })
       if (results.length) messages.push({ role: 'tool', parts: results })
       const continuation = legacyByIndex.get(step.index)?.continuationPrompt

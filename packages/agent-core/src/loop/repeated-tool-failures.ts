@@ -1,6 +1,6 @@
 import type { ChatProviderToolResultPart, JsonObject, JsonValue } from '@mico/ai-providers'
 import * as z from 'zod'
-import type { ToolCall } from './contracts'
+import type { ToolCall } from '../contracts'
 
 const WARN_AFTER = 3
 const SUMMARIZE_AFTER = 5

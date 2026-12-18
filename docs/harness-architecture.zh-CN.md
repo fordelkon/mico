@@ -2,11 +2,27 @@
 
 [English](harness-architecture.md) · [交互式架构浏览器](diagrams/harness-explorer.html) · [执行指南](agent-harness.zh-CN.md) · [设计原则](design.md) · [评估与验证](harness-evaluation.zh-CN.md)
 
-Mico 将 AI 运行时组织为跨三个工作区包（`@mico/ai-providers`、`@mico/agent-core`、`@mico/coding-agent`）以及 Electron 桌面宿主（`src/main/ai/`）的**渐进式极简到完备 Harness 光谱**。每一层都是自包含、可独立测试、接口紧凑的深度模块，逐层向上叠加能力，而不向底层泄漏宿主细节。
+Mico 的无头 Harness 和 Electron 桌面端共用一套模型循环。模型协议由 `@mico/ai-providers` 处理，`@mico/agent-core` 决定何时请求模型、分发工具和结束循环，`@mico/coding-agent` 组合工作区、审批、扩展和会话。桌面宿主通过 `SessionStore` 接入 SQLite。
 
 本架构吸收了 [Pi（`@earendil-works/pi-*`）](https://pi.dev) v1.10.0 与前沿 Harness Engineering 的基础实践——极简工具基底、跨 Provider 消息重放规整、Prompt Caching、截断调用防护、可插拔工具操作层、只追加树状会话、切点压缩与文件操作追踪、类型化扩展钩子以及确定性 Faux Provider 测试——同时完整保留 Mico 的零第三方 SDK HTTP 适配器、fail-closed 工具审批策略和 SQLite 桌面持久化保证。
 
-> **交互式视图：** 直接在任意浏览器打开离线[交互式架构浏览器](diagrams/harness-explorer.html)，即可同步浏览全部 5 张 L0–L5 Harness 架构视图，支持中英文即时切换、缩放拖拽、节点源码/符号/不变量卡片查看以及上下游依赖路径追踪。如需查看涵盖 Electron 进程与全工作区包的系统总览及运行时工作流，请打开 Archify 交互图：[Coding Agent 模块图](diagrams/mico-coding-agent.html)（[SVG](diagrams/mico-coding-agent.svg)）、[系统架构全景](diagrams/mico-architecture.html)（[SVG](diagrams/mico-architecture.svg)）与[运行时执行工作流](diagrams/mico-runtime-workflow.html)（[SVG](diagrams/mico-runtime-workflow.svg)）。
+从[系统总览](diagrams/mico-architecture.html)（[SVG](diagrams/mico-architecture.svg)）进入 [Coding Agent 模块图](diagrams/mico-coding-agent.html)（[SVG](diagrams/mico-coding-agent.svg)），可以对比两条执行路径。沿[回合工作流](diagrams/mico-runtime-workflow.html)（[SVG](diagrams/mico-runtime-workflow.svg)）查看工具审批和持久化顺序。[双语架构浏览器](diagrams/harness-explorer.html)提供五张专题图，可沿依赖追踪到源码和测试。
+
+## 按行为定位源码
+
+| 要修改的行为 | 从这里开始 | 相关模块的分工 |
+| --- | --- | --- |
+| 跨模型重放与调用 ID | [Provider 工厂](../packages/ai-providers/src/create-provider.ts)、[重放规则](../packages/ai-providers/src/replay/) | [协议描述表](../packages/ai-providers/src/provider-registry.ts)选择 ID 规则，工厂在序列化前统一规整历史。[传输模块](../packages/ai-providers/src/transport/)处理 HTTP 错误和特性协商。 |
+| 模型响应与工具结果 | [模型循环](../packages/agent-core/src/loop/model-loop.ts) | [流处理](../packages/agent-core/src/loop/assistant-stream.ts)汇集一条助手消息。接入日志时，循环先记录这一步，再[分发工具](../packages/agent-core/src/loop/tool-batch.ts)。工具逐个结算，结果按提交顺序重放。 |
+| 无头入口与工作区分支 | [最小 Harness](../packages/coding-agent/src/harness/minimal.ts)、[工作区 Harness](../packages/coding-agent/src/harness/workspace.ts)、[测试 Harness](../packages/coding-agent/src/harness/test.ts) | 最小与工作区入口通过[无头控制器](../packages/coding-agent/src/harness/controller.ts)组合 L1。桌面端在 [runtime/turn](../packages/coding-agent/src/runtime/turn/) 独立处理准入和结算。 |
+| 无头工具选择与压缩 | [可用工具](../packages/coding-agent/src/harness/active-tools.ts)、[工作区压缩](../packages/coding-agent/src/harness/compaction.ts) | 运行期间可缩小允许执行的工具集合，同时保留缓存前缀中的工具声明。压缩时沿用该前缀估算输入并生成摘要。 |
+| 工具并发与审批 | [批次调度](../packages/coding-agent/src/tools/execution/batch.ts)、[拦截器](../packages/coding-agent/src/tools/execution/interceptors.ts) | 审查与执行使用同一份输入快照。钩子改写参数后重新判断并发安全性，只有相邻的安全调用可以并行。 |
+| 中断后的结果重放 | [工具重放](../packages/coding-agent/src/session/tool-replay.ts) | [SQLite 工具日志](../src/main/ai/conversation/journal/tool-journal.ts)与[内存存储](../packages/coding-agent/src/session/memory-session-store.ts)各自查找启动和结算记录，共用同一规则区分未启动和结果未知的调用。 |
+| 项目说明与技能发现 | [工作区来源](../packages/coding-agent/src/workspace/sources.ts) | 显式传入的说明优先，空字符串也有效。技能有独立开关和目录。[工作区快照](../packages/coding-agent/src/workspace/snapshot.ts)负责恢复文件。 |
+| 上下文预算 | [压缩切点与摘要](../packages/coding-agent/src/context/compaction/) | [桌面压缩器](../packages/coding-agent/src/runtime/compaction/compactor.ts)在提交前复核来源和模型。[自动压缩](../packages/coding-agent/src/runtime/compaction/automatic.ts)可在新回合开始前执行一次。 |
+| 可选的模型行为 | [内置扩展](../packages/coding-agent/src/extensions/builtin/frontier.ts) | [扩展执行器](../packages/coding-agent/src/extensions/runner.ts)运行传入的钩子。验证门禁、规格检查与评测共用[验证命令识别](../packages/coding-agent/src/extensions/builtin/verification-command.ts)。 |
+| 文件修改 | [文件工具](../packages/coding-agent/src/tools/filesystem/) | Edit 与 Write 按路径串行写入并共用语法检查。[操作实现](../packages/coding-agent/src/tools/operations/)负责磁盘访问、子进程清理和平台沙箱。 |
+| 评测覆盖 | [场景选择](../packages/coding-agent/src/eval/scenarios/index.ts) | [评分器](../packages/coding-agent/src/eval/grader.ts)独立检查工作区中的实际结果。 |
 
 ## 分层 Harness 光谱
 
@@ -49,7 +65,7 @@ Mico 将 AI 运行时组织为跨三个工作区包（`@mico/ai-providers`、`@m
 1. **阶段 1 — 准入检查、循环熔断与截断调用防护**：`TurnExecutor` 委托[回合准入](../packages/coding-agent/src/runtime/turn/admission.ts)处理准备工作。准入流程先通过 `previewTurn` 预估预算，超限时最多执行一次有界预压缩 `compactPendingContext`（压缩后仍超限则抛出 `ContextBudgetExceeded` 拒绝入队），通过后经 `beginTurn` 落库固定配置。在 `@mico/agent-core` 内，`runModelLoop` 强制执行 `maxSteps` 上限（超限抛出 `StepLimitError`，并在步上下文暴露 `maxSteps`/`remainingSteps`/`elapsedMs`），在副作用发生前通过 `ModelStepRetry`（内置 `Retry-After` 上限守卫 `maxRetryAfterMs`，区分可重试的流内 `overloaded_error` 与不可重试的 HTTP 429 配额耗尽）对瞬态服务商错误做退避重试，并为助手消息标注 `provider`/`modelId` 来源归属。`RepeatedToolFailures` 同时追踪连续相同失败与 20 条滑窗内的交替振荡失败（3 告警 / 5 禁权升级，且在单个文件路径或命令成功后按目标作用域清除失败记录）；只要 `cacheRetention !== 'none'`，`AgentController` 与 `runModelLoop` 会保留 `tools` 声明并附加可协商 `toolChoice: 'none'`，维持 Token 0 热度。当响应以 `finishReason === 'length'` 结束时，**截断工具调用防护**会直接阻断所有半成品工具调用并注入可重试的合成错误结果，且最多自动续写 `MAX_OUTPUT_TOKEN_RECOVERIES`（1 次），再次截断则抛出 `OutputTokenLimitError`。有界辅助文本生成（`TextGeneration`）额外设置独立的 `maxReasoningChars` 上限，并在观测遥测 Span 或 `onUsage` 时自动开启 `collectPerformanceMetrics: true`。
 2. **阶段 2 — 严格的失败关闭安全闸门排序**：
    - **缓存安全工具门禁与失败关闭 `beforeToolCall`（`setActiveTools` + `ExtensionRunner.toToolInterceptors()` + `ToolRegistry`）**：`setActiveTools()` 默认冻结 Token-0 提示词与工具声明前缀、改为在运行时执行激活态拦截（仅在显式传入 `{ rebuildPrefix: true }` 时重建前缀）。扩展通过 `toToolInterceptors()` 直接对接 `ToolRegistry` 的统一 `ToolInterceptors` 契约（无多余桥接层）。每个扩展收到 `structuredClone(input)` 深拷贝以防篡改共享状态；钩子按注册顺序在 `ToolRegistry` 协作式 deadline `AbortSignal`（`hookTimeoutMs`，默认 10 秒）下求值 `allow | modify | ask | block`，任何抛出异常或超时都会通知 `onError` 并立即返回 `action: 'block'`。
-   - **改写后并发安全重分批（`ToolRegistry.executeBatch`）**：`partitionResolvedCalls` 在 `beforeToolCall` 完成入参改写**之后**才重新评估 `isConcurrencySafe`。如果某个扩展把只读调用改写为非安全操作，该调用会立即拆出到串行批次，绝不与相邻只读操作并发执行。
+   - **改写后的并发检查**。实际调度由 [`executeToolBatch`](../packages/coding-agent/src/tools/execution/batch.ts) 负责。它按输入快照分组，依次运行当前并行批次的审查钩子。若钩子把只读调用改成需要串行执行的操作，调度器会重新分组，后续调用必须等它完成。
    - **规范路径边界、审批与 TOCTOU 复核（`resolveWorkspacePath` + `authorizeTool` + `target.revalidate()`）**：路径校验逐段比对规范 `realpath`（执行 NFKC、尾点与 Windows NTFS ADS 后缀归一化，覆盖悬空符号链接与 `..` 穿越）以阻断工作区逃逸；`authorizeTool` 统一执行权限模式、扩展后的受保护构建/配置路径守护（`AGENTS.md`、`package.json`、`Makefile`、`pyproject.toml`、`Cargo.toml`、`.cargo/config.toml`、`pnpm-workspace.yaml`、`.git`/`.husky`/`.github`/`.devcontainer`/`.idea`/`.direnv`、Shell 启动脚本与已注册技能目录）、加固版 `classifyBashCommandIntent` 与可选 `autoAllowSafeCommands`/`blockDangerousCommands`/`protectSensitiveReads` 路由以及本轮拒绝记忆 `rememberDenials`，而桌面渲染进程通过 `PendingApprovalStore`（`usePendingApprovals`）直接订阅实时审批队列，避免重扫消息列表；在用户审批等待结束后，工具写入前必须通过 `target.revalidate()` 复核规范目标身份未发生替换。
 3. **阶段 3 — 受控写执行与实时日志结算**：规范化 `withFileMutationQueue` 对指向同一规范路径的并发写/编辑严格串行排队，同时不阻塞其他文件的并发修改；`Edit` 与 `Write` 均会对 `.js`/`.mjs`/`.cjs` 与 `.ts`/`.mts`/`.cts` 执行零依赖 Node 22 语法检查（`stripTypeScriptTypes` + `node --check`）。`createLocalBashOperations` 使用经 `scrubbedParentEnv` 净化的非登录 `-c` Shell（剥离令牌、密钥、云/CI 环境变量与 `ELECTRON_RUN_AS_NODE`），支持跨平台系统级写隔离（`sandbox: 'seatbelt' | 'bwrap' | 'auto'`，带 `failClosed`、`deniedReadPaths` 以及沙箱运行器故障与权限拒绝分离分类），在 Unix 平台启用独立进程组（`detached: true`）并由 `terminateProcessTree`（Unix `-pid` `SIGTERM` → `SIGKILL`；Windows `taskkill /t`）终止整棵进程树，同时通过受 Pi 启发的 `waitForChildProcess` 100 ms 动态退出后管道空闲宽限（`postExitPipeIdleMs`）避免后台残留子进程占用管道导致已完成命令卡死。工具完成后立即执行后置钩子 `ExtensionRunner.runToolResult`（钩子出错时降级为告警而不丢失已产生的真实输出），并**逐个工具实时触发** `onExecutionStarted` / `onExecutionSettled` 落盘到 `ExecutionJournal` / 索引化 `SessionToolJournal`（基于 `SessionEventLog` 的 O(1)/O(K) 查询）——而回放给模型的 `tool-result` 片段仍严格保持助手提交顺序。持久化写入失败直接向上抛出，绝不伪造工具执行错误；若出现已开始但未结算的副作用，桌面端将激活未知结果恢复门禁。
 4. **阶段 4 — 转向快照提交、步间准备与追问收尾**：`getSteering()` 采用先快照后 `apply()` 的提交机制，仅在下一步模型请求准入时提交一次，确保瞬态重试不丢失中途用户纠正。`prepareNextStep`、`onAfterStep`、`runBeforeModelStep`、`runAfterModelStep`（首个返回 `continue` 或 `stop` 的扩展即刻短路，避免后续中间件覆盖既有裁决）与 `runTransformContext` 支持回合内切点压缩（L3）、加固中间件门禁（`VerificationGate` 具备引号感知 `splitShellSegments`、直接 `node *.test.*` 支持、`hasMaskedExitCode`/空操作守卫与围栏代码感知的 `findBrokenFileLineCitations`；`SpecCritic` 具备 `resolveWorkspacePath` 基线路径策略校验与回合中止联动；`ReasoningSandwich` 具备 `isAdaptiveThinking() === false` 预算模式守卫与验证失败升级）或提前体面终止循环（`action: 'stop'`），并通过 `ExecutionJournal.recordContinuationPrompt` 持久化非终止续接提示，最终由 `followUpQueue`、`runAfterTurn` 与 `TurnDisplayAssembler` 完成回合收尾。在桌面宿主中，`RendererSenderGate` 对每个窗口一次性注册监听，并在 `render-process-gone`、跨文档 `did-start-navigation` 或 `destroyed` 时统一中止在途回合与压缩任务。
@@ -60,7 +76,7 @@ Mico 将 AI 运行时组织为跨三个工作区包（`@mico/ai-providers`、`@m
 
 Mico 将磁盘上的**不可变持久事实**与发往模型的**单次请求投影**严格分层，既支持会话中途无缝切换模型与厂商，又能最大化跨步提示词缓存命中率：
 
-1. **重放投影、Ring-1 前缀锚定与跨协议消息清洗**：`SessionTree` JSONL 与 SQLite `runtime_events`（`SessionEventLog` + 索引化 O(1)/O(K) `SessionToolJournal`）永久保留完整原始事实，绝不被预算裁剪篡改。在 L4 `context.ts` 中，静态 Ring-1 工作区上下文（`AGENTS.md`、第 1 步准入后的 `SkillCatalog` 以及 MCP 不可用提示）在跨回合请求中始终锚定在 `System` 之后、`User1`（`history[0]`）之前，使第 1 回合的完整前缀在第 2 回合及以后逐字节保持不变。`buildReplayBindings` / `getSessionReplay`（依托共享的 `packages/coding-agent/src/context/provider-messages.ts`）从最新压缩节点或检查点向后投影活动历史，并**剥离检查点之前的 OpenAI Responses `responseId` 续传锚点**（防止 `previous_response_id` 隐式带回已被压缩覆盖的历史前缀），同时保留带签名的推理元数据与非破坏性 `context_edit` 覆盖层。随后 `transformMessages` 在所有适配器序列化前执行统一清洗：依据助手 `provider`/`modelId` 来源剥离异源推理块与续传标识、为孤立 `tool-call` 补齐合成错误 `tool-result`、清理孤立 `tool-result`、经 `clampPromptCacheKey` 哈希收敛缓存键，并按协议上限（40 或 64 字符）确定性哈希收敛 `toolCallId` 且零冲突。
+1. **重放历史与续传**。无头 [`SessionTree`](../packages/coding-agent/src/session/session-tree.ts) 根据当前分支和压缩节点构建重放消息。桌面 [`getSessionReplay`](../src/main/ai/conversation/journal/replay.ts) 结合检查点与事件日志恢复历史。两条路径都保留适合重放的推理元数据。检查点之前的 OpenAI Responses 续传 ID 会被移除，避免 `previous_response_id` 带回已压缩的内容。桌面[回合上下文](../packages/coding-agent/src/runtime/turn/context.ts)将静态项目说明和技能目录放在系统消息与首条用户消息之间，便于后续回合复用前缀。发送前由 L0 工厂按目标协议和模型清理异源推理与续传标识，修复工具调用和结果的配对。
 2. **单次请求预算裁剪与句柄按需回读**：`prepareTurnInput`（`packages/coding-agent/src/context/provider-input.ts`）仅在请求副本上应用预算策略，并依托跨回合存活的会话级 `SessionTurnState`（`TurnObservations` 与 `lastStepAtMs` 支持跨回合空闲 TTL 缓存清理）。`TurnObservations` 在首次入队时按 32 KiB 定型符合条件的观察——在确定性入队截断时保留 OpenAI Responses `previous_response_id`（仅在回溯改写或驱逐时才失效）——用 SHA-256 24 位十六进制句柄将后续重复大输出前向折叠为 128 字节预览，并在空闲 TTL 清理或约 75% 水位锯齿批驱逐后经 `latchBudget` 以确定性 `${toolCallId}:${contentHash}` 标识（可穿越 `structuredClone` 与跨回合重放）单调锁存缩小后的上限，防止后续热步反向膨胀旧预览击穿缓存前缀；预算更紧张时优先将已成功结算的 `Write`/`Edit` 入参归档为不可执行的 `archivedArguments` 引用，把上下文留给最新证据。`DelegateResearch` 子代理同样启用独立 `TurnObservations`、持久化追加进子代理历史的步数提醒以及共享批次缓存键前缀（`research-<toolCallId>`）与继承自父回合的 `cacheRetention`。模型可通过 `ReadToolResult` 按句柄、字面量 `find` 与 UTF-16 代理对安全边界（`splitsPair`）分页取回被省略原文，且严格限定于本轮尝试索引，不重复执行原工具。
 3. **单特性隔离试探协商（`request-negotiator`）**：可选协议特性细粒度拆分为 `toolChoiceNone`、`cacheControl`、`cacheControlTtl`（`1h`）、`promptCacheKey`、`promptCacheRetention`（`24h`）、`reasoningEncryptedContent` 与 `streamOptions`，面对 HTTP 400/422 响应（显式排除 `responseHasContextOverflow` 上下文溢出）执行试探降级。关键不变量在于：**先执行单特性隔离禁用试探、不足时才回退到多特性累积剥离**；思考模式先试探自适应 `'xhigh' → 'high'`（及 `'max' → 'high'`）降档再退回预算模式；优先剥离 `toolChoiceNone` 再触及缓存特性；且**所有特性禁用都先以单次试探态运行，仅在 2xx 重试成功后才提交固化**，彻底杜绝因单一不受支持项（如 `cacheControlTtl` 或 `promptCacheKey`）而误伤整场会话的提示词缓存。
 4. **四大协议适配器、完结守卫与统一用量统计**：
@@ -68,7 +84,7 @@ Mico 将磁盘上的**不可变持久事实**与发往模型的**单次请求投
    - **`openai-responses`**：支持 `output_text`、通过可协商的 `include: ['reasoning.encrypted_content']`（`reasoningEncryptedContent`）采集多段 `encrypted_content`、对含放弃工具调用的 `response.incomplete` 自动剥离续传标识、带 `instructions` 重传的增量 `previous_response_id`、哈希化 `clampPromptCacheKey`，并将 `promptCacheRetention`（`cacheRetention: 'long'` 对应的 `24h`）独立协商。
    - **`openai-compatible`**：同时提取 `reasoning_content` 与标签式思考片段，容忍网关异构流（空 delta、缺省工具索引、字符串错误），并独立协商 `stream_options` 与哈希化 `prompt_cache_key`。
    - **`ollama`**：原生 NDJSON 流式解析（`parseNdjson`），在 `toolChoice: 'none'` 时省略 `tools` 定义，保留用户自定义请求头，映射 `think` 思考强度，并基于 `prompt_eval_count` / `eval_count` 上报本地用量与吞吐。
-   - 四个适配器统一经由无环 `create-provider.ts` 工厂挂载的 `withProviderFinish`（附加只读 `provider`/`modelId` 元数据，未收到终止 `ProviderFinish` 即抛出 `incomplete_stream`）与保守工具参数 JSON 修复输出归一化流，生成统一 `ProviderUsage`（清晰区分未命中 `inputTokens`、缓存命中 `cachedInputTokens` 与缓存写入 `cacheWriteTokens`，经 `addProviderUsage` 跨步累加）与隐私安全 `ProviderError`（`safeProviderFetch`，绝不留存上游原始错误体，将流内 `overloaded_error` 归类为可重试 `rate_limit`，同时将 HTTP 429 计费/配额耗尽判定为不可重试 `quota`）。
+   - [Provider 工厂](../packages/ai-providers/src/create-provider.ts)提供只读 `provider` 和 `modelId`，并用 `withProviderFinish` 检查流的完成信号。流提前结束时抛出 `incomplete_stream`。各协议分别报告未命中、缓存命中和缓存写入的 Token 数，L1 用 `addProviderUsage` 跨步累加。[`ProviderError`](../packages/ai-providers/src/transport/provider-error.ts) 隐去原始错误体，将流内 `overloaded_error` 归为可重试的 `rate_limit`，将 HTTP 429 中的配额耗尽归为不可重试的 `quota`。
 
 ### 只追加会话树与安全切点压缩
 
@@ -356,7 +372,7 @@ try {
 
 ## 接缝划分与深度模块归属
 
-各层边界通过包导出与 `architecture/process-imports` 静态规则强制执行——该规则已升级为结构化 **RCEM**（Rule / Cause / Evidence / Mediation）诊断格式，统一守卫 Electron 进程边界、L0 `@mico/ai-providers` 与 L1 `@mico/agent-core` 的零 `node:*` 内置依赖约束、`src/main/ai` 单向编排（含 `src/main/ai/mcp`）以及内部包无环 DAG 守卫（覆盖 `coding-agent` 子模块——`harness`、`skills`、`prompt`、`session`、`tools`、`context`、`extensions`、`workspace`、`memory`——共 12 条子模块与入口桶守卫，并禁止 `@mico/ai-providers`、`@mico/agent-core` 与 `@mico/coding-agent` 内部反向导入各自根 `index`；见 [design.md](design.md#enforce-boundaries-with-mechanisms-not-vigilance)）：
+包导出与 [`architecture/process-imports`](../scripts/lint/architecture.mjs) 共同约束依赖方向。L0 的重放、分帧和传输模块不导入具体协议适配器。L1 的 `loop/` 不导入控制器或有界文本生成模块。L0 与 L1 的运行时代码均不依赖 Node 内置模块。编程代理的 `harness/` 和 `runtime/` 各自组合共享模块，二者互不导入。完整规则见[设计与归属](design.md#enforce-boundaries-with-mechanisms-not-vigilance)。
 
 | 接缝 | 提供方 → 消费方 | 深度模块封装的复杂度 |
 | --- | --- | --- |
@@ -364,13 +380,26 @@ try {
 | `ToolExecutionPort`、`AgentHistoryPort` 与 `ExecutionJournal` | `@mico/coding-agent` / `src/main/ai` → `@mico/agent-core` | 保证 `@mico/agent-core` 不含任何 Node 内置模块、文件 I/O 或存储依赖；`runModelLoop` 专注无策略循环，由宿主负责审批与预写日志（含 `recordContinuationPrompt`）；L2/L3 Harness 通过 `AgentHistoryPort` 直接组合复用 `AgentController`，零重复队列/转向/取消循环。 |
 | `WorkspaceOperations` | 宿主 / 测试框架 → 内置工具（`Read`、`Write`、`Edit`、`Bash`、`Glob`、`Grep`） | 将具体文件与 Shell 执行从工具契约中剥离，统一复用 `createWorkspaceTools`、规范化 `withFileMutationQueue`、`packages/coding-agent/src/tools/filesystem/edit-diff.ts`（BOM/CRLF、模糊回退、窗口化 diff）、零依赖 Node 22 `.ts/.mts/.cts` 语法检查、`scrubbedParentEnv` + `seatbelt`/`bwrap`/`auto` + 100 ms 管道空闲宽限 `Bash`、`packages/coding-agent/src/tools/truncate.ts` 首尾截断以及路径约束与审批后复核。 |
 | `Extension` / `ExtensionRunner` 与 `ToolInterceptors` | 扩展 → L2/L3/L4 运行时 | 统一管理类型化生命周期钩子（`onBeforeTurn`、`onAfterTurn`、`onBeforeModelStep`、首个决策短路 `onAfterModelStep`、`onTransformContext`、`onToolCall`、`onToolResult`、`onBeforeCompact`、`onAfterCompact`）、自定义 Zod 工具与提示词区块，并通过 `toToolInterceptors()` 直接对接 `ToolRegistry`，提供协作式 `hookTimeoutMs` 与 `onToolCall` fail-closed 保护。 |
-| `SessionStore`、`SessionTree` 与 `WorkspaceSnapshotStore` | 持久化与快照后端 → `createWorkspaceHarness` / `CodingAgent` | 将回合编排与存储及回溯机制解耦：L2/L3 与无头 L4 使用只追加 `SessionTree`（`JsonlSessionStore`、`InMemorySessionStore`）+ LCA `branchWithSummary` + 隔离影子 Git `WorkspaceSnapshotStore`，桌面宿主使用事务性 SQLite `SessionRuntimeService`、索引化 `SessionToolJournal` 与 `SessionEventLog`。 |
+| `SessionStore`、`SessionTree` 与 `WorkspaceSnapshotStore` | 持久化与快照后端 → `createWorkspaceHarness` / `CodingAgent` | 无头 Harness 通过 `SessionTree` 管理分支，可用 `JsonlSessionStore` 保存到磁盘。工作区文件由 `WorkspaceSnapshotStore` 恢复。L4 的 `SessionStore` 可由内存存储或桌面 SQLite 宿主实现。 |
+
+### 回合状态与中断恢复
+
+无头与桌面两条路径都调用 `runModelLoop`，写入历史的时机不同。无头入口由 [`AgentController`](../packages/agent-core/src/agent-controller.ts) 通过 `AgentHistoryPort` 追加已完成的步骤。桌面[回合执行器](../packages/coding-agent/src/runtime/turn/executor.ts)直接传入 `ExecutionJournal`，在分发前记录模型提交的调用，在工具实际执行前记录启动，结算写入后才通知界面。
+
+例如，模型依次请求读取 A 和 B，B 先返回。宿主立刻记录 B 的结果。若进程此时退出，恢复时 [`SessionEventLog`](../src/main/ai/conversation/journal/event-log.ts) 提供事件，[工具日志](../src/main/ai/conversation/journal/tool-journal.ts)按运行、步骤和调用 ID 查找记录。[`replayToolResults`](../packages/coding-agent/src/session/tool-replay.ts) 仍按 A、B 的顺序重建结果。A 没有启动记录时标记为未执行。A 已经启动却没有结算记录时标记为结果未知，需先检查工作区，避免重复执行。
+
+| 状态 | 负责模块 | 生命周期 |
+| --- | --- | --- |
+| 会话与检查点 | [存储接口](../packages/coding-agent/src/session/session-store.ts)、[桌面实现](../src/main/ai/conversation/runtime.ts) | 宿主预览并接受回合，记录执行结果并提交检查点。[会话树](../packages/coding-agent/src/session/session-tree.ts)维护分支与当前叶节点。 |
+| 请求与缓存 | [输入投影](../packages/coding-agent/src/context/provider-input.ts)、[续传锚点](../packages/coding-agent/src/context/replay-anchors.ts)、[会话运行状态](../packages/coding-agent/src/runtime/session-runtime.ts) | 每次请求从历史构建预算内的消息。压缩后原地重置观察和续传状态，保留正在执行的回合引用。 |
+| 项目记忆与上下文 | [记忆引用](../packages/coding-agent/src/memory/reference.ts)、[回合上下文](../packages/coding-agent/src/runtime/turn/context.ts) | 每次被接受的尝试固定首次记忆投影，包含空结果。重新准备请求时，把动态引用放回原请求所在的位置。 |
+| 回合与步骤 | [准入](../packages/coding-agent/src/runtime/turn/admission.ts)、[步骤投影](../packages/coding-agent/src/extensions/step-projection.ts)、[结算](../packages/coding-agent/src/runtime/turn/settlement.ts) | 准入前检查输入预算。每一步只消费一次扩展快照，同时保留新追加的转向消息。回合完成事件在持久化成功后发出。 |
 
 ## 核心地基设计决策
 
 ### 1. 零 SDK Provider 基底与跨 Provider 重放规整（`@mico/ai-providers`）
 
-- **统一消息转换管线（`transformMessages`）**：所有适配器在序列化前共享同一纯函数转换管线——为孤儿 `tool-call` 注入合成错误 `tool-result`、清理孤立 `tool-result`、跨模型/跨 Provider 剥离不兼容推理签名、通过 `clampPromptCacheKey` 哈希收敛缓存键，并按目标协议约束清洗映射 `toolCallId` 同时保持调用与结果成对一致。
+- **统一消息重放**。[`createChatProvider`](../packages/ai-providers/src/create-provider.ts) 在每次调用原生适配器前执行一次 [`transformMessages`](../packages/ai-providers/src/replay/transform-messages.ts)，补齐缺失的工具结果、移除无对应调用的结果及异源推理签名，并同步映射调用和结果的 ID。需要缓存键的适配器再单独调用 [`clampPromptCacheKey`](../packages/ai-providers/src/replay/identifiers.ts)。
 - **Prompt Caching、单特性隔离协商与元数据**：`ChatProvider` 暴露只读 `provider`、`modelId` 与 `isAdaptiveThinking` 元数据；`ChatProviderStreamInput` 支持 `cacheRetention`（`'none' | 'short' | 'long'`）、`sessionId` 与 `toolChoice`（`'auto' | 'none'`）。`createRequestNegotiator` 针对细粒度拆分特性（`toolChoiceNone`、`cacheControl`、`cacheControlTtl`、`promptCacheKey`、`promptCacheRetention`、`reasoningEncryptedContent`、`streamOptions`）先执行单特性隔离试探再回退至累积剥离。Anthropic 合并相邻 `user` 消息以稳固滚动 `cache_control` 断点，并在退回预算模式前先试探自适应 `'xhigh' → 'high'` 降档；OpenAI Responses 协商 `include: ['reasoning.encrypted_content']` 并对含放弃工具调用的 `response.incomplete` 剥离续传标识；Ollama 在 `toolChoice: 'none'` 时省略 `tools`。四个适配器均上报规范化 `ProviderUsage`（`inputTokens`、`cachedInputTokens`、`cacheWriteTokens`、`outputTokens`、`reasoningTokens`、`totalTokens`）。
 - **容错解析与隐私安全错误**：工具参数 JSON 解析在判定 `tool-input-error` 前通过 `repairJsonString` 执行保守修复；`ProviderError` 识别 20+ 家上游上下文溢出模式（排除限流误报），将流内 `overloaded_error` 归类为可重试 `rate_limit` 而将 HTTP 429 计费/配额耗尽归类为不可重试 `quota`，且始终不保留原始上游错误文本。
 - **一等公民 Faux Provider（`createFauxChatProvider`）**：以真实流式契约支持脚本化静态响应与动态工厂回调、模拟前缀缓存命中、逐片取消检查与完整请求记录。
@@ -431,7 +460,7 @@ try {
 | --- | --- | --- | --- |
 | **1. 真虚拟化与沙箱 `WorkspaceOperations`** | `packages/coding-agent/src/tools/path-policy.ts`、`packages/coding-agent/src/tools/operations/index.ts`、`packages/coding-agent/src/tools/filesystem/file-mutation-queue.ts` | 在已落地的跨平台系统沙箱（`tools/operations/` 中 `sandbox: 'seatbelt' \| 'bwrap' \| 'auto'`，含 `failClosed`、`deniedReadPaths` 与 `scrubbedParentEnv`）基础上，将 `Read`、`Edit`、`Write` 与 `authorizeTool` 中的路径规范化从宿主机 `fs.realpath` 解耦，使自定义 `WorkspaceOperations` 无需宿主机真实文件即可支持内存 VFS 或容器沙箱。 | 完整 `Read`/`Edit`/`Write`/`authorizeTool` 测试矩阵在纯内存 VFS 上零宿主文件系统访问通过，同时在虚拟与系统沙箱中等同保持审批后 `target.revalidate()` TOCTOU 不变量。 |
 | **2. 桌面 L4 可选步间压缩与会话树分支 UI** | `packages/coding-agent/src/session/session-tree.ts`、`packages/coding-agent/src/runtime/turn/executor.ts`、`src/main/ai/conversation/runtime.ts` | 将 L3 的安全切点自动压缩与无损 `SessionTree` 分支、书签标签与分支摘要，通过纯契约 `@mico/coding-agent/contracts` IPC 引入 Electron SQLite 与 Looseleaf 桌面 UI。 | 提供显式可选 UI 开关，通过回合内摘要中断与崩溃恢复测试、写操作单次执行验证、保留原始工具回执，且不削弱 SQLite 未知工具结果恢复门禁。 |
-| **3. 零 ALS 类型化可观测契约（`TelemetryContext`）** *（已落地）* | `packages/agent-core/src/telemetry.ts`、`packages/agent-core/src/model-loop.ts`、`packages/agent-core/src/text-generation.ts`、`packages/coding-agent/src/harness/minimal.ts` | 显式回调作用域 Span（`turn`、`model_step`、`tool_execution`、`compaction`/`text_generation`）、父子 Span Link、纯无重试 TTFT 与步耗/工具耗时，以及无正文 `NullableUsageSummary`（`complete \| partial \| missing`，含对齐缓存覆盖率计数并严格分离 `null` 与 `0`），零 `AsyncLocalStorage`，贯穿 L0–L5 使用。 | **已落地并通过验证**：`@mico/ai-providers` 与 `@mico/agent-core` 保持 100% 零 Node 内置依赖（`architecture/process-imports` 全绿），隐私测试断言零提示词/参数/输出正文泄漏，异常与超步时 Span 安全关闭，且 `ModelLoop`/`TextGeneration` 在挂载遥测或用量回调时自动开启 `collectPerformanceMetrics: true`。 |
+| **3. 零 ALS 类型化可观测契约（`TelemetryContext`）** *（已落地）* | `packages/agent-core/src/telemetry.ts`、`packages/agent-core/src/loop/model-loop.ts`、`packages/agent-core/src/text-generation.ts`、`packages/coding-agent/src/harness/controller.ts` | 显式回调作用域 Span（`turn`、`model_step`、`tool_execution`、`compaction`/`text_generation`）、父子 Span Link、纯无重试 TTFT 与步耗/工具耗时，以及无正文 `NullableUsageSummary`（`complete \| partial \| missing`，含对齐缓存覆盖率计数并严格分离 `null` 与 `0`），零 `AsyncLocalStorage`，贯穿 L0–L5 使用。 | **已落地并通过验证**：`@mico/ai-providers` 与 `@mico/agent-core` 保持 100% 零 Node 内置依赖（`architecture/process-imports` 全绿），隐私测试断言零提示词/参数/输出正文泄漏，异常与超步时 Span 安全关闭，且 `ModelLoop`/`TextGeneration` 在挂载遥测或用量回调时自动开启 `collectPerformanceMetrics: true`。 |
 | **4. 可编程 Subagent 原语** | `packages/coding-agent/src/tools/delegate-research-tool.ts`、`packages/coding-agent/src/harness/minimal.ts`、`packages/coding-agent/src/tools/registry.ts` | 超越只读 `DelegateResearch`，基于 `createMinimalHarness` + `withActiveTools()` 抽象可配置子 Harness（自定义提示词预设、工具配置档、模型选择、预算上限与流式子事件）。 | 通过 `createTestHarness` 确定性验证步数、工具调用次数、输入 Token、序列化字节与超时硬上限，并验证父子取消传播与结算等待。 |
 
 ### 阶段 C — 前沿自治 Harness 地平线
@@ -446,6 +475,10 @@ try {
 | **4. 持久化挂起任务与目标调度器** *（下一阶段）* | `SessionRuntimeService`、`packages/coding-agent/src/tools/task-progress-tool.ts`、`JsonlSessionStore` | 面向长周期目标及 Webhook/审批等待的检查点挂起/信号唤醒/恢复阶段，融合 Pi Durable **Effect Sandwich**（持久化意图 → 执行 → 持久化结果）、确定性幂等键 + 本地 WAL 动作账本 + 崩溃后目标态对账（`arXiv:2611.23353`）、对齐的上下文+工作区快照（`AgentRewind`）、跨重启持久化的单调安全预算，以及跨 `--resume` 禁止静默继承旧会话权限。 | 具备崩溃安全重启身份校验、崩溃+重放故障注入下零重复副作用、跨重启生效的墙钟/步数/Token/恢复次数硬上限、跨进程重启重新校验授权，且遇到未知工具副作用时绝不自动续跑。 |
 
 > **Harness 过期清理纪律（`HARNESS_CHECKLIST` 与 `FreeHand arXiv:2612.02442`）**：每项 Harness 中间件均需明确记录“存在原因与退出条件”。底层结构化 ACI 与安全边界永久保留（`resolveWorkspacePath`、`authorizeTool`、`ExecutionJournal`、`TelemetryContext`），而面向特定模型代际的提示词或过程门禁须随更强模型发布定期重跑配对 A/B 消融，一旦基线在更低延迟与成本下追平即及时下线，防止 Harness 腐化。
+
+### Archify 系统图与工作流
+
+[系统总览](diagrams/archify/mico-architecture.json)、[Coding Agent 模块图](diagrams/archify/mico-coding-agent.json)与[回合工作流](diagrams/archify/mico-runtime-workflow.json)分别维护可编辑的 Archify 图源。每张图导出 HTML 和 SVG，三个 HTML 文件放在同一目录，离线打开时即可在总览与下级视图之间跳转。生成命令与版本见[英文版 Archify 说明](harness-architecture.md#archify-diagrams)。
 
 ### 架构图源码与本地校验
 

@@ -1,4 +1,4 @@
-import { createAnthropicHeaders } from './anthropic-auth'
+import { createAnthropicHeaders } from './adapters/anthropic-auth'
 import type {
   ChatProvider,
   ChatProviderConfiguration,
@@ -10,7 +10,13 @@ import { createAnthropicCompatibleProvider } from './adapters/anthropic-compatib
 import { createOllamaProvider } from './adapters/ollama'
 import { createOpenAICompatibleProvider } from './adapters/openai-compatible'
 import { createOpenAIResponsesProvider } from './adapters/openai-responses'
-import { getNativeApiUrl, getVersionedApiUrl, getVersionedSiblingApiUrl } from './url'
+import {
+  normalizeAnthropicToolCallId,
+  normalizeOpenAIResponsesToolCallId,
+  normalizeOpenAIToolCallId
+} from './replay/identifiers'
+import type { TransformMessagesOptions } from './replay/transform-messages'
+import { getNativeApiUrl, getVersionedApiUrl, getVersionedSiblingApiUrl } from './transport/url'
 import * as z from 'zod'
 
 type ModelCandidate = { modelId?: string; displayName?: string }
@@ -73,6 +79,8 @@ function getChatUrl(provider: DiscoverableProviderId, baseUrl: string): string {
  */
 type ChatProviderDescriptor<C extends ChatProviderConfiguration = ChatProviderConfiguration> = {
   displayName: string
+  /** Protocol-specific ID restrictions. Ollama can replay the original IDs. */
+  normalizeToolCallId: TransformMessagesOptions['normalizeToolCallId']
   /** Model-list request for discovery, including the single 401 auth retry when supported. */
   planModelDiscovery: (input: ModelDiscoveryInput) => {
     url: string
@@ -100,6 +108,7 @@ type ProviderDescriptorTable = {
 const providerDescriptors = {
   'openai-responses': {
     displayName: 'OpenAI Responses',
+    normalizeToolCallId: normalizeOpenAIResponsesToolCallId,
     planModelDiscovery: (input) => ({
       url: getVersionedSiblingApiUrl(input.baseUrl, chatEndpoints['openai-responses'], 'models'),
       headers: getBearerHeaders(input.apiKey, input.headers),
@@ -115,6 +124,7 @@ const providerDescriptors = {
   },
   'openai-compatible': {
     displayName: 'OpenAI-compatible',
+    normalizeToolCallId: normalizeOpenAIToolCallId,
     planModelDiscovery: (input) => ({
       url: getVersionedSiblingApiUrl(input.baseUrl, chatEndpoints['openai-compatible'], 'models'),
       headers: getBearerHeaders(input.apiKey, input.headers),
@@ -130,6 +140,7 @@ const providerDescriptors = {
   },
   'anthropic-compatible': {
     displayName: 'Anthropic-compatible',
+    normalizeToolCallId: normalizeAnthropicToolCallId,
     planModelDiscovery: (input) => ({
       url: getVersionedSiblingApiUrl(
         input.baseUrl,
@@ -153,6 +164,7 @@ const providerDescriptors = {
   },
   ollama: {
     displayName: 'Ollama',
+    normalizeToolCallId: undefined,
     planModelDiscovery: (input) => ({
       url: getNativeApiUrl(input.baseUrl, 'api/tags'),
       headers: getBearerHeaders(input.apiKey, input.headers),

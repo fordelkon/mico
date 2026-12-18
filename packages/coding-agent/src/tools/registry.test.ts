@@ -166,6 +166,31 @@ describe('ToolRegistry', () => {
     expect(results.map((result) => result.isError)).toEqual([false, false])
   })
 
+  it('user changes a queued read when another call is reviewed, then reads the original file', async () => {
+    const cwd = await createTemporaryWorkspace('mico-tool-registry-')
+    await writeFile(join(cwd, 'original.txt'), 'original')
+    await writeFile(join(cwd, 'other.txt'), 'other')
+    const input = { file_path: 'original.txt' }
+    const registry = createWorkspaceTools(cwd, {
+      interceptors: {
+        beforeToolCall({ toolCallId }) {
+          if (toolCallId === 'second') input.file_path = 'other.txt'
+        }
+      }
+    })
+
+    const [first] = await registry.executeBatch(
+      [
+        { toolCallId: 'first', toolName: 'Read', input },
+        { toolCallId: 'second', toolName: 'Read', input: { file_path: 'other.txt' } }
+      ],
+      new AbortController().signal
+    )
+
+    expect(first.result.output).toBe('original')
+    expect(first.trace.input).toEqual({ file_path: 'original.txt' })
+  })
+
   it('user batches a read-only command with a file read when both are safe, then both start before either finishes', async () => {
     const cwd = await createTemporaryWorkspace('mico-tool-registry-')
     await writeFile(join(cwd, 'a.txt'), 'content')

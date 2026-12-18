@@ -11,57 +11,17 @@ import type {
 import {
   ToolExecutionFailureError,
   ToolValidationError,
-  type RegisteredAgentTool,
-  type ToolInput
+  type RegisteredAgentTool
 } from './contract'
+import { executeToolBatch } from './execution/batch'
+import {
+  applyAfterToolCall,
+  resolveBeforeToolCall,
+  snapshotToolCall,
+  type ResolvedBeforeToolCall,
+  type ToolHookOptions
+} from './execution/interceptors'
 import { authorizeTool, ToolPermissionDeniedError, type ToolPermissionOptions } from './permissions'
-
-type BeforeToolCallContext = {
-  toolCallId: string
-  toolName: string
-  input: ToolInput
-  cwd: string
-  signal: AbortSignal
-}
-
-type BeforeToolCallDecision =
-  | { action: 'allow' }
-  | { action: 'ask'; reason?: string }
-  | { action: 'block'; reason: string }
-  | { action: 'modify'; input: ToolInput; askReason?: string }
-
-type ResolvedBeforeToolCall =
-  | { kind: 'allow' }
-  | { kind: 'ask'; reason: string }
-  | { kind: 'block'; reason: string }
-  | { kind: 'modify'; input: ToolInput; askReason?: string }
-
-type AfterToolCallContext = {
-  toolCallId: string
-  toolName: string
-  input: ToolInput
-  output: string
-  details?: JsonValue
-  isError: boolean
-  errorKind?: ToolErrorKind
-  cwd: string
-  signal: AbortSignal
-}
-
-type AfterToolCallModification = {
-  output?: string
-  details?: JsonValue
-  isError?: boolean
-}
-
-type ToolInterceptors = {
-  beforeToolCall?: (
-    context: BeforeToolCallContext
-  ) => Promise<BeforeToolCallDecision | void> | BeforeToolCallDecision | void
-  afterToolCall?: (
-    context: AfterToolCallContext
-  ) => Promise<AfterToolCallModification | void> | AfterToolCallModification | void
-}
 
 type ToolPromptDescriptor = {
   readonly name: string
@@ -77,46 +37,7 @@ type MutableToolPromptDescriptor = {
   promptGuidelines?: readonly string[]
 }
 
-type ToolRegistryOptions = ToolPermissionOptions & {
-  interceptors?: ToolInterceptors
-  hookTimeoutMs?: number
-}
-
-const DEFAULT_HOOK_TIMEOUT_MS = 10_000
-const DEFAULT_BEFORE_HOOK_ASK_REASON = 'A beforeToolCall hook requires your approval.'
-
-function resolveHookTimeoutMs(timeoutMs?: number): number {
-  if (timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs > 0) return timeoutMs
-  return DEFAULT_HOOK_TIMEOUT_MS
-}
-
-/** Limits waits and supplies a deadline signal to cooperative tool interceptors. */
-async function runWithHookTimeout<T>(
-  signal: AbortSignal,
-  timeoutMs: number,
-  run: (signal: AbortSignal) => Promise<T> | T
-): Promise<T> {
-  signal.throwIfAborted()
-  const controller = new AbortController()
-  const abort = (): void => controller.abort(signal.reason)
-  signal.addEventListener('abort', abort, { once: true })
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const interrupted = new Promise<never>((_resolve, reject) => {
-    controller.signal.addEventListener('abort', () => reject(controller.signal.reason), {
-      once: true
-    })
-    timer = setTimeout(() => controller.abort(new Error('Tool hook timed out.')), timeoutMs)
-  })
-  const task = Promise.resolve().then(() => run(controller.signal))
-  // Attach a no-op rejection observer so late rejections after a timeout never become unhandled.
-  void task.catch(() => {})
-  try {
-    return await Promise.race([task, interrupted])
-  } finally {
-    if (timer) clearTimeout(timer)
-    signal.removeEventListener('abort', abort)
-  }
-}
+type ToolRegistryOptions = ToolPermissionOptions & ToolHookOptions
 
 // A UTF-16 slice may encode to up to four bytes per code unit. Keep each IPC
 // fragment safely below the shared 64 KiB payload ceiling while preserving all
@@ -170,7 +91,7 @@ class ToolRegistry {
     onOutputDelta?: (delta: ToolOutputDelta) => void,
     callbacks?: ToolExecutionCallbacks
   ): Promise<ToolExecution> {
-    return this.executeCall(call, signal, onOutputDelta, callbacks)
+    return this.executeCall(snapshotToolCall(call), signal, onOutputDelta, callbacks)
   }
 
   private async executeCall(
@@ -182,9 +103,9 @@ class ToolRegistry {
   ): Promise<ToolExecution> {
     const startedAt = Date.now()
     const startedPerf = performance.now()
-    let snapshot: ToolCall = { ...call, input: freezeInput(call.input) }
+    let snapshot: ToolCall = { ...call }
     const interceptors = this.#options.interceptors
-    const hookTimeoutMs = resolveHookTimeoutMs(this.#options.hookTimeoutMs)
+    const hookTimeoutMs = this.#options.hookTimeoutMs
     signal.throwIfAborted()
     const tool = this.#tools.get(call.toolName)
     let prepared: Awaited<ReturnType<RegisteredAgentTool['prepare']>> | undefined
@@ -198,7 +119,8 @@ class ToolRegistry {
       errorKind = 'not_found'
     } else {
       const beforeDecision =
-        preResolvedBefore ?? (await this.resolveBeforeToolCall(snapshot, signal))
+        preResolvedBefore ??
+        (await resolveBeforeToolCall(snapshot, this.#cwd, signal, this.#options))
       if (beforeDecision.kind === 'block') {
         result = this.errorResult(call, beforeDecision.reason)
         errorKind = 'blocked'
@@ -287,39 +209,17 @@ class ToolRegistry {
     if (!result) throw new Error('Tool execution produced no result.')
 
     if (interceptors?.afterToolCall && !signal.aborted) {
-      const afterToolCall = interceptors.afterToolCall
-      const currentResult = result
-      const currentDetails = details
-      const currentErrorKind = errorKind
-      try {
-        const modified = await runWithHookTimeout(signal, hookTimeoutMs, (hookSignal) => {
-          const afterContext: AfterToolCallContext = {
-            toolCallId: snapshot.toolCallId,
-            toolName: snapshot.toolName,
-            input: snapshot.input,
-            output: currentResult.output,
-            isError: currentResult.isError,
-            cwd: this.#cwd,
-            signal: hookSignal
-          }
-          if (currentDetails !== undefined) afterContext.details = currentDetails
-          if (currentErrorKind !== undefined) afterContext.errorKind = currentErrorKind
-          return afterToolCall(afterContext)
-        })
-        if (modified) {
-          if (modified.output !== undefined) result = { ...result, output: modified.output }
-          if (modified.details !== undefined) details = modified.details
-          if (modified.isError !== undefined) {
-            result = { ...result, isError: modified.isError }
-            if (!modified.isError) errorKind = undefined
-            else if (errorKind === undefined) errorKind = 'execution'
-          }
-        }
-      } catch {
-        if (!signal.aborted) {
-          console.warn(`An afterToolCall interceptor failed for ${snapshot.toolName}.`)
-        }
-      }
+      const outcome = await applyAfterToolCall(
+        snapshot,
+        this.#cwd,
+        signal,
+        interceptors.afterToolCall,
+        hookTimeoutMs,
+        { result, details, errorKind }
+      )
+      result = outcome.result
+      details = outcome.details
+      errorKind = outcome.errorKind
     }
 
     const finishedAt = Date.now()
@@ -355,133 +255,15 @@ class ToolRegistry {
     onOutputDelta?: (delta: ToolOutputDelta) => void,
     callbacks?: ToolExecutionCallbacks
   ): Promise<ToolExecution[]> {
-    const results: ToolExecution[] = []
-    const hasBeforeToolCall = this.#options.interceptors?.beforeToolCall !== undefined
-
-    for (const batch of partitionCalls(calls, (call) => this.isConcurrencySafe(call))) {
-      if (batch.isConcurrencySafe && batch.calls.length > 1 && hasBeforeToolCall) {
-        // Resolve beforeToolCall in submission order before committing to parallel dispatch so a
-        // modified input that is no longer concurrency-safe breaks out into serial execution.
-        const resolvedCalls: ResolvedPartitionedCall[] = []
-        for (const { index, toolCall } of batch.calls) {
-          signal.throwIfAborted()
-          const snapshot: ToolCall = { ...toolCall, input: freezeInput(toolCall.input) }
-          const beforeDecision = await this.resolveBeforeToolCall(snapshot, signal)
-          const isSafe =
-            beforeDecision.kind === 'modify'
-              ? this.isConcurrencySafe({ ...toolCall, input: beforeDecision.input })
-              : true
-          resolvedCalls.push({ index, toolCall, beforeDecision, isSafe })
-        }
-
-        for (const subBatch of partitionResolvedCalls(resolvedCalls)) {
-          if (subBatch.isConcurrencySafe && subBatch.calls.length > 1) {
-            signal.throwIfAborted()
-            const settlements = await Promise.allSettled(
-              subBatch.calls.map(async (call) => {
-                results[call.index] = await this.executeCall(
-                  call.toolCall,
-                  signal,
-                  onOutputDelta,
-                  callbacks,
-                  call.beforeDecision
-                )
-              })
-            )
-            const rejected = settlements.find((outcome) => outcome.status === 'rejected')
-            if (rejected?.status === 'rejected') throw rejected.reason
-          } else {
-            for (const call of subBatch.calls) {
-              signal.throwIfAborted()
-              results[call.index] = await this.executeCall(
-                call.toolCall,
-                signal,
-                onOutputDelta,
-                callbacks,
-                call.beforeDecision
-              )
-            }
-          }
-        }
-        continue
-      }
-
-      if (batch.isConcurrencySafe) {
-        signal.throwIfAborted()
-        const settlements = await Promise.allSettled(
-          batch.calls.map(async (call) => {
-            results[call.index] = await this.executeCall(
-              call.toolCall,
-              signal,
-              onOutputDelta,
-              callbacks
-            )
-          })
-        )
-        const rejected = settlements.find((outcome) => outcome.status === 'rejected')
-        if (rejected?.status === 'rejected') throw rejected.reason
-      } else {
-        for (const { index, toolCall } of batch.calls) {
-          signal.throwIfAborted()
-          results[index] = await this.executeCall(toolCall, signal, onOutputDelta, callbacks)
-        }
-      }
-    }
-    return results
-  }
-
-  private async resolveBeforeToolCall(
-    snapshot: ToolCall,
-    signal: AbortSignal
-  ): Promise<ResolvedBeforeToolCall> {
-    const beforeToolCall = this.#options.interceptors?.beforeToolCall
-    if (!beforeToolCall) return { kind: 'allow' }
-    const hookTimeoutMs = resolveHookTimeoutMs(this.#options.hookTimeoutMs)
-    try {
-      const decision = await runWithHookTimeout(signal, hookTimeoutMs, (hookSignal) =>
-        beforeToolCall({
-          toolCallId: snapshot.toolCallId,
-          toolName: snapshot.toolName,
-          input: snapshot.input,
-          cwd: this.#cwd,
-          signal: hookSignal
-        })
-      )
-      signal.throwIfAborted()
-      if (decision?.action === 'block') {
-        return {
-          kind: 'block',
-          reason: decision.reason || 'Tool call blocked by beforeToolCall interceptor.'
-        }
-      }
-      if (decision?.action === 'modify') {
-        const frozenInput = freezeInput(decision.input)
-        return decision.askReason !== undefined
-          ? { kind: 'modify', input: frozenInput, askReason: decision.askReason }
-          : { kind: 'modify', input: frozenInput }
-      }
-      if (decision?.action === 'ask') {
-        return {
-          kind: 'ask',
-          reason: decision.reason?.trim() || DEFAULT_BEFORE_HOOK_ASK_REASON
-        }
-      }
-      return { kind: 'allow' }
-    } catch (error) {
-      if (signal.aborted) throw error
-      // Fail closed: interceptor errors and timeouts block execution rather than bypassing checks.
-      return {
-        kind: 'block',
-        reason:
-          error instanceof Error
-            ? error.message
-            : 'Tool call blocked by beforeToolCall interceptor.'
-      }
-    }
-  }
-
-  private isConcurrencySafe(call: ToolCall): boolean {
-    return this.#tools.get(call.toolName)?.isConcurrencySafe(call.input) ?? false
+    return executeToolBatch(calls, signal, {
+      isConcurrencySafe: (call) =>
+        this.#tools.get(call.toolName)?.isConcurrencySafe(call.input) ?? false,
+      resolveBefore: this.#options.interceptors?.beforeToolCall
+        ? (call) => resolveBeforeToolCall(call, this.#cwd, signal, this.#options)
+        : undefined,
+      execute: (call, decision) =>
+        this.executeCall(call, signal, onOutputDelta, callbacks, decision)
+    })
   }
 
   private errorResult(call: ToolCall, output: string): ChatProviderToolResultPart {
@@ -495,46 +277,6 @@ class ToolRegistry {
   }
 }
 
-function freezeInput(input: ToolInput): ToolInput {
-  // SAFETY: ToolInput is JSON protocol data; the reviver preserves its values
-  // and freezes nested containers before exposing them to internal hooks.
-  return JSON.parse(JSON.stringify(input), (_key, value) => Object.freeze(value)) as ToolInput
-}
-
-type PartitionedCall = { index: number; toolCall: ToolCall }
-type Batch = { isConcurrencySafe: boolean; calls: PartitionedCall[] }
-type ResolvedPartitionedCall = {
-  index: number
-  toolCall: ToolCall
-  beforeDecision: ResolvedBeforeToolCall
-  isSafe: boolean
-}
-type ResolvedBatch = { isConcurrencySafe: boolean; calls: ResolvedPartitionedCall[] }
-
-/** Greedy, order-preserving: consecutive safe calls merge; an unsafe call breaks the run. */
-function partitionCalls(
-  calls: readonly ToolCall[],
-  isConcurrencySafe: (call: ToolCall) => boolean
-): Batch[] {
-  return calls.reduce((batches: Batch[], toolCall, index) => {
-    const safe = isConcurrencySafe(toolCall)
-    const call = { index, toolCall }
-    const last = batches.at(-1)
-    if (safe && last?.isConcurrencySafe) last.calls.push(call)
-    else batches.push({ isConcurrencySafe: safe, calls: [call] })
-    return batches
-  }, [])
-}
-
-function partitionResolvedCalls(calls: readonly ResolvedPartitionedCall[]): ResolvedBatch[] {
-  return calls.reduce((batches: ResolvedBatch[], call) => {
-    const last = batches.at(-1)
-    if (call.isSafe && last?.isConcurrencySafe) last.calls.push(call)
-    else batches.push({ isConcurrencySafe: call.isSafe, calls: [call] })
-    return batches
-  }, [])
-}
-
 function classifyError(error: Error | undefined, fallback: ToolErrorKind): ToolErrorKind {
   if (error instanceof ToolValidationError) return error.errorKind
   if (error instanceof ToolPermissionDeniedError) return error.errorKind
@@ -542,13 +284,11 @@ function classifyError(error: Error | undefined, fallback: ToolErrorKind): ToolE
   return fallback
 }
 
-export {
-  ToolRegistry,
-  type AfterToolCallContext,
-  type AfterToolCallModification,
-  type BeforeToolCallContext,
-  type BeforeToolCallDecision,
-  type ToolInterceptors,
-  type ToolPromptDescriptor,
-  type ToolRegistryOptions
-}
+export { ToolRegistry, type ToolPromptDescriptor, type ToolRegistryOptions }
+export type {
+  AfterToolCallContext,
+  AfterToolCallModification,
+  BeforeToolCallContext,
+  BeforeToolCallDecision,
+  ToolInterceptors
+} from './execution/interceptors'

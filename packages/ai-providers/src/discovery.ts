@@ -1,5 +1,5 @@
 import { providerDescriptors } from './provider-registry'
-import { safeProviderFetch, throwNormalizedTransportError } from './provider-error'
+import { safeProviderFetch, throwNormalizedTransportError } from './transport/provider-error'
 import type { DiscoveredModel, ModelDiscoveryDependencies, ModelDiscoveryInput } from './contracts'
 
 function normalizeModels(

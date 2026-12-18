@@ -12,8 +12,8 @@ import {
 import { describe, expect, it, vi } from 'vitest'
 import { createAgentController } from './agent-controller'
 import type { AgentEvent, ToolCall, ToolExecutionPort } from './contracts'
-import { runModelLoop, StepLimitError } from './model-loop'
-import { RepeatedToolFailures } from './repeated-tool-failures'
+import { runModelLoop, StepLimitError } from './loop/model-loop'
+import { RepeatedToolFailures } from './loop/repeated-tool-failures'
 import {
   createChildTelemetryContext,
   createTelemetryCollector,

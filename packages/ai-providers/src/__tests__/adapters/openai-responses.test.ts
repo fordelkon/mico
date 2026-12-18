@@ -765,7 +765,7 @@ describe('OpenAI Responses provider', () => {
     ])
   })
 
-  it('user loses stale previous_response_id when switching models and closes orphan tool calls, then request stays valid', async () => {
+  it('user switches models when a tool call is open, then Responses replays a valid pair', async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
       .mockResolvedValue(sseResponse('event: response.completed\ndata: {}\n\n'))
@@ -786,7 +786,7 @@ describe('OpenAI Responses provider', () => {
               parts: [
                 {
                   type: 'tool-call',
-                  toolCallId: 'call_orphan',
+                  toolCallId: `call:${'r'.repeat(80)}`,
                   toolName: 'read',
                   argumentsJson: '{}'
                 }
@@ -800,10 +800,14 @@ describe('OpenAI Responses provider', () => {
 
     const body = await fetchCallRequestBody(fetchMock)
     expect(body).not.toHaveProperty('previous_response_id')
+    // Responses permits 64 characters and preserves punctuation in replayed IDs.
+    const replayedId = JSON.stringify(body).match(/"call_id":"([^"]+)"/)?.[1]
+    expect(replayedId).toHaveLength(64)
+    expect(replayedId).toMatch(/^call:/)
     expect(body).toMatchObject({
       input: [
-        { type: 'function_call', call_id: 'call_orphan', name: 'read', arguments: '{}' },
-        { type: 'function_call_output', call_id: 'call_orphan', output: 'No result provided.' },
+        { type: 'function_call', call_id: replayedId, name: 'read', arguments: '{}' },
+        { type: 'function_call_output', call_id: replayedId, output: 'No result provided.' },
         { role: 'user', content: [{ type: 'input_text', text: 'Retry' }] }
       ]
     })
