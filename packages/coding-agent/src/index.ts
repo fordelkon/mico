@@ -2,22 +2,22 @@ export {
   toProviderCheckpointContext,
   toProviderReplayContext
 } from './context/provider-messages'
-export { CodingAgent, type CodingAgentOptions } from './conversation/coding-agent'
-export { type InterruptedDisplayEntry, restoreInterruptedReply } from './conversation/display'
-export { type ModelSelection, ModelSelectionError } from './conversation/model-selection'
+export { CodingAgent, type CodingAgentOptions } from './runtime/coding-agent'
+export { type InterruptedDisplayEntry, restoreInterruptedReply } from './presentation/display'
+export { type ModelSelection, ModelSelectionError } from './models/model-selection'
 export type {
   PendingTurnContext,
   ProviderUserMessage,
   SessionStore,
   TurnRunHandle
-} from './conversation/session-store'
-export type { SessionTitleUpdate } from './conversation/title-generator'
+} from './session/session-store'
+export type { SessionTitleUpdate } from './runtime/title-generator'
 export {
   parseToolTracePayload,
   type StoredToolTrace,
   toStoredToolTrace,
   toToolTracePart
-} from './conversation/tool-trace-presentation'
+} from './presentation/tool-trace-presentation'
 // Paired A/B harness evaluation suite
 export {
   ADVANCED_EVAL_SCENARIOS,
@@ -110,34 +110,36 @@ export {
   type TransformContextHandler,
   type TransformContextHookEvent
 } from './extensions'
-// Progressive mini harnesses
 export {
   createEditFeedbackAndBreakerExtension,
   createFrontierHarnessExtensions,
   createLocalContextSnapshotExtension,
-  createMinimalHarness,
   createReasoningSandwichExtension,
   createSpecCriticExtension,
-  createTestHarness,
   createVerificationGateExtension,
-  createWorkspaceHarness,
+  findBrokenFileLineCitations,
   type EditFeedbackAndBreakerOptions,
   type FrontierHarnessExtensionOptions,
-  findBrokenFileLineCitations,
+  type LocalContextSnapshotOptions,
+  type ReasoningSandwichOptions,
+  type SpecCriticOptions,
+  type VerificationGateOptions
+} from './extensions/builtin'
+// Progressive mini harnesses
+export {
+  createMinimalHarness,
+  createTestHarness,
+  createWorkspaceHarness,
   type HarnessApprovalPolicy,
   type HarnessAutoCompactionOptions,
   type HarnessCompactionResult,
   type HarnessCompactOptions,
   type HarnessPromptOptions,
   type HarnessTurnResult,
-  type LocalContextSnapshotOptions,
   type MinimalHarness,
   type MinimalHarnessOptions,
-  type ReasoningSandwichOptions,
-  type SpecCriticOptions,
   type TestHarness,
   type TestHarnessOptions,
-  type VerificationGateOptions,
   type WorkspaceCheckpoint,
   type WorkspaceHarness,
   type WorkspaceHarnessOptions

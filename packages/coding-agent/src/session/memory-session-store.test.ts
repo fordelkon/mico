@@ -6,10 +6,10 @@ import type {
   ExecutionProfileSnapshot,
   TurnStreamEvent
 } from '../contracts'
-import { CodingAgent } from '../conversation/coding-agent'
-import type { SessionModels } from '../conversation/model-profile'
+import { CodingAgent } from '../runtime/coding-agent'
+import type { SessionModels } from '../models/model-profile'
 import { toProviderCheckpointContext } from '../context/provider-messages'
-import { RECORD_TASK_PROGRESS, type TaskProgress } from '../tools/task-progress-tool'
+import { RECORD_TASK_PROGRESS, type TaskProgress } from '../contracts/task-progress'
 import { InMemorySessionStore } from './memory-session-store'
 
 const baseProfile: ExecutionProfileSnapshot = {

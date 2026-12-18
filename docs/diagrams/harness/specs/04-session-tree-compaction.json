@@ -346,8 +346,9 @@
       },
       "code": "shouldTriggerCompaction",
       "sources": [
-        "packages/coding-agent/src/context/cut-point.ts",
-        "packages/coding-agent/src/harness/workspace-harness.ts"
+        "packages/coding-agent/src/context/compaction/cut-point.ts",
+        "packages/coding-agent/src/harness/workspace.ts",
+        "packages/coding-agent/src/workspace/sources.ts"
       ],
       "symbols": ["shouldTriggerCompaction", "DEFAULT_COMPACTION_RESERVE_TOKENS"],
       "invariants": {
@@ -377,7 +378,7 @@
         "zh": "按 keepRecentTokens 反向累加；isValidCutPoint 严格跳过 role: 'tool'。"
       },
       "code": "findSafeCutPoint / isValidCutPoint",
-      "sources": ["packages/coding-agent/src/context/cut-point.ts"],
+      "sources": ["packages/coding-agent/src/context/compaction/cut-point.ts"],
       "symbols": ["findSafeCutPoint", "isValidCutPoint", "CutPointResult"],
       "invariants": {
         "en": [
@@ -407,10 +408,11 @@
       },
       "code": "generateCompactionSummary / turnPrefix",
       "sources": [
-        "packages/coding-agent/src/context/compaction-summarizer.ts",
-        "packages/coding-agent/src/context/cut-point.ts",
-        "packages/coding-agent/src/harness/workspace-harness.ts",
-        "packages/coding-agent/src/conversation/compaction.ts"
+        "packages/coding-agent/src/context/compaction/summarizer.ts",
+        "packages/coding-agent/src/context/compaction/cut-point.ts",
+        "packages/coding-agent/src/harness/workspace.ts",
+        "packages/coding-agent/src/workspace/sources.ts",
+        "packages/coding-agent/src/runtime/compaction/compactor.ts"
       ],
       "symbols": [
         "generateCompactionSummary",
@@ -448,10 +450,11 @@
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
         "packages/coding-agent/src/session/types.ts",
-        "packages/coding-agent/src/context/compaction-summarizer.ts",
-        "packages/coding-agent/src/harness/workspace-harness.ts",
-        "packages/coding-agent/src/conversation/compaction.ts",
-        "packages/coding-agent/src/conversation/coding-agent.ts"
+        "packages/coding-agent/src/context/compaction/summarizer.ts",
+        "packages/coding-agent/src/harness/workspace.ts",
+        "packages/coding-agent/src/workspace/sources.ts",
+        "packages/coding-agent/src/runtime/compaction/compactor.ts",
+        "packages/coding-agent/src/runtime/coding-agent.ts"
       ],
       "symbols": [
         "CompactionTreeEntry",
@@ -486,7 +489,7 @@
         "zh": "扫描 Read/Write/Edit 调用，并仅从真实用户消息提取抗注入硬约束。"
       },
       "code": "extractFileOperations / extractPinnedConstraints",
-      "sources": ["packages/coding-agent/src/context/cut-point.ts"],
+      "sources": ["packages/coding-agent/src/context/compaction/cut-point.ts"],
       "symbols": ["extractFileOperations", "extractPinnedConstraints", "SerializedFileOperations"],
       "invariants": {
         "en": [
@@ -515,7 +518,7 @@
         "zh": "追加 <read/modified-files> 与 <pinned-constraints>，重压缩前先剥离旧块。"
       },
       "code": "format/strip FileOperations & PinnedConstraints",
-      "sources": ["packages/coding-agent/src/context/cut-point.ts"],
+      "sources": ["packages/coding-agent/src/context/compaction/cut-point.ts"],
       "symbols": [
         "formatFileOperationsSection",
         "stripFileOperationsSection",
@@ -550,10 +553,11 @@
       },
       "code": "parseFileOperations / parsePinnedConstraints",
       "sources": [
-        "packages/coding-agent/src/context/compaction-summarizer.ts",
-        "packages/coding-agent/src/harness/workspace-harness.ts",
-        "packages/coding-agent/src/conversation/compaction.ts",
-        "packages/coding-agent/src/context/cut-point.ts"
+        "packages/coding-agent/src/context/compaction/summarizer.ts",
+        "packages/coding-agent/src/harness/workspace.ts",
+        "packages/coding-agent/src/workspace/sources.ts",
+        "packages/coding-agent/src/runtime/compaction/compactor.ts",
+        "packages/coding-agent/src/context/compaction/cut-point.ts"
       ],
       "symbols": [
         "parseFileOperationsSection",

@@ -191,8 +191,8 @@
       <rect x="96" y="196" width="80" height="18" rx="5" fill="var(--tone-indigo-badge-bg)"/>
       <text x="104" y="208.2" class="node-badge" fill="var(--tone-indigo-badge-fg)">1 · 准入检查</text>
       <text x="96" y="232.5" class="node-title">Turn 准入与预算预压缩</text>
-      <text x="96" y="251.5" class="node-subtitle">previewTurn 评估输入预算，超限时触发有界预压缩，随后</text>
-      <text x="96" y="266.0" class="node-subtitle">beginTurn 落库立项。</text>
+      <text x="96" y="251.5" class="node-subtitle">准入流程检查输入预算，必要时执行有界预压缩，再调用</text>
+      <text x="96" y="266.0" class="node-subtitle">beginTurn。</text>
       <rect x="96" y="275.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="102" y="287.7" class="node-code">previewTurn -&gt; compactPendingContext -&gt;</text>
       <text x="102" y="300.7" class="node-code">beginTurn</text>
@@ -382,6 +382,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1106" x2="1204" y2="1106" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1127" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="1127" text-anchor="end" class="footer-text">12 个组件 · 26 处已校验源码路径</text>
+    <text x="1204" y="1127" text-anchor="end" class="footer-text">12 个组件 · 37 处已校验源码路径</text>
   </g>
 </svg>

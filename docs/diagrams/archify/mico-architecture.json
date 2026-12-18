@@ -2,14 +2,14 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "Mico 重构后深度模块系统架构",
+    "title": "Mico 桌面架构与 Agent 执行入口",
     "locale": "zh-CN",
     "output": "docs/diagrams/mico-architecture.html",
     "quality_profile": "showcase",
     "views": [
       {
         "id": "ipc-seam",
-        "label": "IPC 与安全契约缝隙",
+        "label": "IPC 与进程隔离",
         "focus": ["chat_runtime", "preload_bridge", "shared_contracts", "ipc_gate"],
         "note": "零 Zod Preload 桥接与主进程唯一边界校验，叠加 RendererSenderGate 生命周期防护。"
       },
@@ -21,9 +21,9 @@
       },
       {
         "id": "ai-packages",
-        "label": "Pi 风格分层 AI 包",
+        "label": "运行时与无头执行",
         "focus": ["coding_agent", "agent_core", "ai_providers", "arch_lint"],
-        "note": "L4 CodingAgent / L2-L3 Harness -> L1 零 Node agent-core -> L0 零 SDK ai-providers 无环 DAG。"
+        "note": "桌面端的 CodingAgent 直接调用 runModelLoop。无头 Harness 经 AgentController 调用相同循环。"
       }
     ]
   },
@@ -65,11 +65,11 @@
       "id": "arch_lint",
       "type": "security",
       "label": "机械化边界护栏",
-      "sublabel": "architecture/process-imports · 0 cycles",
+      "sublabel": "architecture/process-imports",
       "tag": "scripts/lint",
       "pos": [50, 236],
       "size": [276, 72],
-      "explanation": "scripts/lint/architecture.mjs 实现 Oxlint 自定义规则 architecture/process-imports，在 lint 阶段机械化强制：Electron 进程所有权隔离 (main / preload / renderer / shared)、src/main/ai/{conversation,models,workspace,memory,mcp} 公共根入口约束、@ai-sdk/react 仅限 hooks/chat，以及 packages/ 严格无环依赖 DAG（当前环路数 = 0）。"
+      "explanation": "scripts/lint/architecture.mjs 通过 ESLint 限制进程和模块之间的导入。底层模块不能反向导入运行时或无头执行入口。"
     },
     {
       "id": "shared_contracts",
@@ -136,19 +136,24 @@
       "id": "coding_agent",
       "type": "backend",
       "label": "@mico/coding-agent (L2-L4)",
-      "sublabel": "Harness · CodingAgent · Extensions",
+      "sublabel": "Runtime · Harness · Extensions",
       "tag": "packages/coding-agent",
       "emphasis": true,
       "pos": [50, 768],
       "size": [276, 72],
       "drilldowns": [
         {
+          "href": "mico-coding-agent.html",
+          "label": "Coding Agent 模块协作",
+          "diagram_type": "architecture"
+        },
+        {
           "href": "mico-runtime-workflow.html",
           "label": "Turn 执行、安全闸门与压缩工作流",
           "diagram_type": "workflow"
         }
       ],
-      "explanation": "Pi 风格渐进式编排层 (packages/coding-agent)：L2 createMinimalHarness 与 L3 createWorkspaceHarness 统一组合 AgentController；L4 CodingAgent 对接桌面会话；共享 context/compaction-summarizer.ts (generateCompactionSummary)；prompt/system-prompt.ts 区分可信系统指令 buildSystemPrompt 与非信任归因上下文 buildAttributedContextMessages；ToolRegistry 统一 ToolInterceptors 与 ExtensionRunner；session/ 提供 SessionTree 与 JsonlSessionStore。"
+      "explanation": "packages/coding-agent/src/runtime/coding-agent.ts 组合准入、执行和结算。harness/minimal.ts 与 harness/workspace.ts 复用 AgentController。两条路径共用 extensions/step-projection.ts、context/provider-input.ts 和工具注册表。打开下级视图查看模块分工。"
     },
     {
       "id": "agent_core",
@@ -278,7 +283,7 @@
       "id": "coding-agent-to-core",
       "from": "coding_agent",
       "to": "agent_core",
-      "label": "AgentController",
+      "label": "runModelLoop",
       "variant": "emphasis"
     },
     {
@@ -306,7 +311,7 @@
       "id": "lint-guards-dag",
       "from": "arch_lint",
       "to": "coding_agent",
-      "label": "无环 DAG 校验",
+      "label": "模块导入检查",
       "variant": "security",
       "fromSide": "bottom",
       "toSide": "top"
@@ -333,16 +338,16 @@
     },
     {
       "dot": "violet",
-      "title": "Pi 风格四层 AI 包解耦",
+      "title": "两种执行入口",
       "items": [
-        "L0 @mico/ai-providers 零 SDK 直连 HTTP/SSE，支持 transformMessages 与试探提交缓存",
-        "L1 @mico/agent-core 零 Node 依赖，提供 runModelLoop、AgentController、AgentHistoryPort 与 TextGeneration",
-        "L2/L3 Harness 与 L4 CodingAgent 共用 CompactionSummarizer、信任隔离提示词与统一 ToolInterceptors"
+        "桌面端通过 SessionStore 记录执行意图与结果，完成后再通知界面。",
+        "无头入口使用 SessionTree 管理历史，工作区模式支持分支与恢复。",
+        "两条路径复用同一模型循环与工具执行策略。"
       ]
     },
     {
       "dot": "rose",
-      "title": "机械化边界守护 (0 Cycles)",
+      "title": "导入规则",
       "items": [
         "scripts/lint/architecture.mjs 强制进程所有权、src/main/ai/mcp 公共根入口与包内单向依赖",
         "@ai-sdk/react 被严格限制在 src/renderer/src/hooks/chat 内部，杜绝 UI 层耦合 SDK 实例"

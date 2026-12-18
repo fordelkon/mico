@@ -139,11 +139,14 @@
       },
       "code": "createMinimalHarness / createWorkspaceTools",
       "sources": [
-        "packages/coding-agent/src/harness/minimal-harness.ts",
+        "packages/coding-agent/src/harness/minimal.ts",
         "packages/coding-agent/src/tools/workspace-tools.ts",
         "packages/coding-agent/src/tools/path-policy.ts",
         "packages/coding-agent/src/tools/bash-tool.ts",
-        "packages/coding-agent/src/tools/operations.ts",
+        "packages/coding-agent/src/tools/operations/index.ts",
+        "packages/coding-agent/src/tools/operations/bash.ts",
+        "packages/coding-agent/src/tools/operations/sandbox.ts",
+        "packages/coding-agent/src/tools/operations/process.ts",
         "packages/coding-agent/src/prompt/system-prompt.ts"
       ],
       "symbols": [
@@ -185,12 +188,16 @@
       },
       "code": "createWorkspaceHarness / generateCompactionSummary",
       "sources": [
-        "packages/coding-agent/src/harness/workspace-harness.ts",
-        "packages/coding-agent/src/harness/middleware.ts",
+        "packages/coding-agent/src/harness/workspace.ts",
+        "packages/coding-agent/src/workspace/sources.ts",
+        "packages/coding-agent/src/extensions/builtin/frontier.ts",
+        "packages/coding-agent/src/extensions/builtin/verification-gate.ts",
+        "packages/coding-agent/src/extensions/builtin/spec-critic.ts",
+        "packages/coding-agent/src/extensions/builtin/verification-command.ts",
         "packages/coding-agent/src/session/session-tree.ts",
         "packages/coding-agent/src/extensions/runner.ts",
-        "packages/coding-agent/src/context/compaction-summarizer.ts",
-        "packages/coding-agent/src/context/cut-point.ts"
+        "packages/coding-agent/src/context/compaction/summarizer.ts",
+        "packages/coding-agent/src/context/compaction/cut-point.ts"
       ],
       "symbols": [
         "createWorkspaceHarness",
@@ -230,7 +237,7 @@
       },
       "code": "CodingAgent / Conversations / RendererSenderGate",
       "sources": [
-        "packages/coding-agent/src/conversation/coding-agent.ts",
+        "packages/coding-agent/src/runtime/coding-agent.ts",
         "packages/coding-agent/src/tools/task-progress-tool.ts",
         "src/main/ai/conversation/conversations.ts",
         "src/main/ai/conversation/runtime.ts",
@@ -279,8 +286,8 @@
       },
       "code": "createTestHarness (zero live network)",
       "sources": [
-        "packages/coding-agent/src/harness/test-harness.ts",
-        "packages/coding-agent/src/harness/test-harness.test.ts"
+        "packages/coding-agent/src/harness/test.ts",
+        "packages/coding-agent/src/harness/test.test.ts"
       ],
       "symbols": ["createTestHarness", "TestHarness", "eventsOfType", "getToolTraces"],
       "invariants": {
@@ -312,11 +319,14 @@
         "en": "Opt-in macOS Seatbelt landed; next decouple resolveWorkspacePath realpath for VFS/containers.",
         "zh": "可选 macOS Seatbelt 已落地；下一步解耦 resolveWorkspacePath 以支持 VFS 与容器沙箱。"
       },
-      "code": "Seam: path-policy.ts + operations.ts",
+      "code": "Seam: path-policy.ts + operations/",
       "sources": [
         "packages/coding-agent/src/tools/path-policy.ts",
-        "packages/coding-agent/src/tools/operations.ts",
-        "packages/coding-agent/src/tools/file-mutation-queue.ts"
+        "packages/coding-agent/src/tools/operations/index.ts",
+        "packages/coding-agent/src/tools/operations/bash.ts",
+        "packages/coding-agent/src/tools/operations/sandbox.ts",
+        "packages/coding-agent/src/tools/operations/process.ts",
+        "packages/coding-agent/src/tools/filesystem/file-mutation-queue.ts"
       ],
       "symbols": [
         "resolveWorkspacePath",
@@ -326,11 +336,11 @@
       ],
       "invariants": {
         "en": [
-          "Landed: opt-in macOS Seatbelt write containment (sandbox: 'seatbelt') in operations.ts; next inject canonical path resolution into PathPolicy.",
+          "Landed: opt-in macOS Seatbelt write containment (sandbox: 'seatbelt') in tools/operations/seatbelt.ts; next inject canonical path resolution into PathPolicy.",
           "Preserves TOCTOU revalidation semantics identically inside in-memory VFS and container sandboxes."
         ],
         "zh": [
-          "已落地：operations.ts 可选 macOS Seatbelt 写隔离（sandbox: 'seatbelt'）；下一步将路径规范化纳入可注入策略，解耦宿主机 realpath。",
+          "已落地：operations/ 可选 macOS Seatbelt 写隔离（sandbox: 'seatbelt'）；下一步将路径规范化纳入可注入策略，解耦宿主机 realpath。",
           "在内存 VFS 与容器沙箱中同等保持审批后 TOCTOU 复验不变量。"
         ]
       },
@@ -353,7 +363,9 @@
       "code": "Seam: session-tree.ts + runtime.ts",
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
-        "packages/coding-agent/src/conversation/turn.ts",
+        "packages/coding-agent/src/runtime/turn/executor.ts",
+        "packages/coding-agent/src/runtime/turn/settlement.ts",
+        "packages/coding-agent/src/runtime/session-runtime.ts",
         "src/main/ai/conversation/runtime.ts"
       ],
       "symbols": ["SessionTree", "TurnExecutor", "SessionRuntimeService"],
@@ -387,7 +399,7 @@
       "sources": [
         "packages/agent-core/src/telemetry.ts",
         "packages/agent-core/src/model-loop.ts",
-        "packages/coding-agent/src/harness/minimal-harness.ts"
+        "packages/coding-agent/src/harness/minimal.ts"
       ],
       "symbols": [
         "TelemetryContext",
@@ -421,10 +433,10 @@
         "en": "Generalize bounded worker runner with custom prompt, tool profile & model beyond DelegateResearch.",
         "zh": "超越只读 DelegateResearch，抽象支持自定义提示词、工具子集、模型与预算上限的通用子代理。"
       },
-      "code": "Seam: delegate-research-tool.ts + minimal-harness.ts",
+      "code": "Seam: delegate-research-tool.ts + minimal.ts",
       "sources": [
         "packages/coding-agent/src/tools/delegate-research-tool.ts",
-        "packages/coding-agent/src/harness/minimal-harness.ts"
+        "packages/coding-agent/src/harness/minimal.ts"
       ],
       "symbols": ["createMinimalHarness", "ToolRegistry", "withActiveTools"],
       "invariants": {
@@ -455,9 +467,12 @@
       },
       "code": "Builds on: Virtual WorkspaceOps + authorizeTool",
       "sources": [
-        "packages/coding-agent/src/tools/operations.ts",
+        "packages/coding-agent/src/tools/operations/index.ts",
+        "packages/coding-agent/src/tools/operations/bash.ts",
+        "packages/coding-agent/src/tools/operations/sandbox.ts",
+        "packages/coding-agent/src/tools/operations/process.ts",
         "packages/coding-agent/src/tools/permissions.ts",
-        "packages/coding-agent/src/tools/edit-diff.ts"
+        "packages/coding-agent/src/tools/filesystem/edit-diff.ts"
       ],
       "symbols": ["WorkspaceOperations", "authorizeTool", "generateWindowedDiff"],
       "invariants": {
@@ -524,9 +539,12 @@
         "packages/coding-agent/src/eval/runner.ts",
         "packages/coding-agent/src/eval/grader.ts",
         "packages/coding-agent/src/eval/statistics.ts",
-        "packages/coding-agent/src/eval/scenarios-long-horizon.ts",
-        "packages/coding-agent/src/eval/scenarios-compaction-cliff.ts",
-        "packages/coding-agent/src/harness/middleware.ts"
+        "packages/coding-agent/src/eval/scenarios/long-horizon.ts",
+        "packages/coding-agent/src/eval/scenarios/compaction-cliff.ts",
+        "packages/coding-agent/src/extensions/builtin/frontier.ts",
+        "packages/coding-agent/src/extensions/builtin/verification-gate.ts",
+        "packages/coding-agent/src/extensions/builtin/spec-critic.ts",
+        "packages/coding-agent/src/extensions/builtin/verification-command.ts"
       ],
       "symbols": [
         "runPairedEvalSuite",

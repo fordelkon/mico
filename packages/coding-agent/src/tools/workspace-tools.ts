@@ -5,15 +5,15 @@ import type { SkillSnapshot } from '../skills/snapshot'
 import { createBashTool } from './bash-tool'
 import { registerTool, type RegisteredAgentTool } from './contract'
 import { createDelegateResearchTool } from './delegate-research-tool'
-import { createEditTool } from './edit-tool'
+import { createEditTool } from './filesystem/edit-tool'
 import { createMcpTools, type McpTool } from './mcp-tools'
 import { createMemoryTools } from './memory-tools'
 import type { WorkspaceOperations } from './operations'
 import { rememberDenials } from './permissions'
-import { createReadTool } from './read-tool'
+import { createReadTool } from './filesystem/read-tool'
 import { createReadToolResult } from './read-tool-result'
 import { ToolRegistry, type ToolRegistryOptions } from './registry'
-import { createGlobTool, createGrepTool } from './search-tool'
+import { createGlobTool, createGrepTool } from './filesystem/search-tool'
 import {
   createLoadSkillTool,
   createReadSkillResourceTool,
@@ -21,7 +21,7 @@ import {
 } from './skill-tools'
 import { createTaskProgressTools, type TaskProgress } from './task-progress-tool'
 import { createToolProgram } from './tool-program'
-import { createWriteTool } from './write-tool'
+import { createWriteTool } from './filesystem/write-tool'
 
 type ToolProfile = 'minimal' | 'read-only' | 'standard' | 'full'
 

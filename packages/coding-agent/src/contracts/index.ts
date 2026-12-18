@@ -2,7 +2,12 @@ export * from './skills'
 export * from './research'
 export { McpCallResultSchema, McpSearchResultsSchema } from './mcp'
 export { formatProgramProgress, type ToolProgramStep } from './tool-program'
-export * from './task-progress'
+export {
+  TaskDependencySchema,
+  TaskProgressSchema,
+  type TaskDependency,
+  type TaskProgress
+} from './task-progress'
 export {
   PermissionResponseSchema,
   ToolPermissionDataSchema,

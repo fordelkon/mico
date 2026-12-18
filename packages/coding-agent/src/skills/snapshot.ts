@@ -33,7 +33,7 @@ interface SkillSnapshot {
   readonly skills: readonly SkillMetadata[]
   readonly diagnostics: readonly SkillDiagnostic[]
   load(idOrName: string): Promise<string>
-  loadForUser(id: string): Promise<string>
+  loadForUser(id: string, selection?: { displayName: string }): Promise<string>
   readResource(idOrName: string, relativePath: string): Promise<string>
   readDocument(id: string): SkillDocument
 }
@@ -352,7 +352,7 @@ async function createSkillSnapshot(
       const skill = resolveSkill(registered, idOrName)
       return formatSkill(skill, 'SKILL.md', skill.body, MAX_SKILL_DOCUMENT_BYTES)
     },
-    async loadForUser(id: string): Promise<string> {
+    async loadForUser(id: string, selection?: { displayName: string }): Promise<string> {
       const skill = registered.find(({ metadata }) => metadata.id === id)
       if (!skill)
         throw new Error(`Unknown skill "${id}". Refresh the skill catalog and select it again.`)
@@ -361,6 +361,10 @@ async function createSkillSnapshot(
           `Skill "${skill.metadata.name}" cannot be invoked by users. Select another skill.`
         )
       }
+      if (selection && skill.metadata.name !== selection.displayName)
+        throw new Error(
+          'The selected skill identity changed. Refresh the catalog and select it again.'
+        )
       return formatSkill(skill, 'SKILL.md', skill.body, MAX_SKILL_DOCUMENT_BYTES)
     },
     async readResource(idOrName: string, relativePath: string): Promise<string> {

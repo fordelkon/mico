@@ -191,8 +191,8 @@
       <rect x="96" y="196" width="86" height="18" rx="5" fill="var(--tone-indigo-badge-bg)"/>
       <text x="104" y="208.2" class="node-badge" fill="var(--tone-indigo-badge-fg)">1 · Admission</text>
       <text x="96" y="232.5" class="node-title">Turn Admission &amp; Auto-Compact</text>
-      <text x="96" y="251.5" class="node-subtitle">previewTurn estimates budget, runs bounded</text>
-      <text x="96" y="266.0" class="node-subtitle">auto-compaction, then pins beginTurn.</text>
+      <text x="96" y="251.5" class="node-subtitle">Admission checks the budget, compacts if needed and</text>
+      <text x="96" y="266.0" class="node-subtitle">calls beginTurn.</text>
       <rect x="96" y="275.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="102" y="287.7" class="node-code">previewTurn -&gt; compactPendingContext -&gt;</text>
       <text x="102" y="300.7" class="node-code">beginTurn</text>
@@ -382,6 +382,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1106" x2="1204" y2="1106" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1127" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="1127" text-anchor="end" class="footer-text">12 components · 26 verified source files</text>
+    <text x="1204" y="1127" text-anchor="end" class="footer-text">12 components · 37 verified source files</text>
   </g>
 </svg>

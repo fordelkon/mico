@@ -8,7 +8,7 @@ import {
   ProviderError
 } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
-import { createSpecCriticExtension } from '../harness/middleware'
+import { createSpecCriticExtension } from '../extensions/builtin'
 import {
   ALL_EVAL_SCENARIOS,
   COMPACTION_CLIFF_EVAL_SCENARIOS,

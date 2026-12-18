@@ -17,9 +17,9 @@
 *端到端回合执行流程：准入与循环防护（阶段 1）、失败关闭扩展与权限闸门（阶段 2，详见[第 5 节](#5-授权与外部工具)）、受控执行与实时日志结算（阶段 3）以及转向与追问收尾（阶段 4）。打开[交互式架构浏览器](diagrams/harness-explorer.html)可定位节点源码与不变量。*
 
 1. [输入框](../src/renderer/src/components/chat/composer/draft/composer-drafts.ts)还原长粘贴的正文。[传输层](../src/renderer/src/services/ai-transport/electron-chat-transport.ts)先订阅事件，再启动请求，按请求 ID 筛选返回内容。渲染进程只提交当前消息和选项，宿主从存储里重建历史。
-2. [CodingAgent](../packages/coding-agent/src/conversation/coding-agent.ts)协调活动请求与摘要任务。[TurnExecutor](../packages/coding-agent/src/conversation/turn.ts)解析模型能力和思考等级，捕获工作区信息，检查待发送的请求。同一会话同时只能有一条活动回复，其他会话可以独立运行。
+2. [CodingAgent](../packages/coding-agent/src/runtime/coding-agent.ts)协调活动请求与摘要任务。[TurnExecutor](../packages/coding-agent/src/runtime/turn/executor.ts)管理回复生命周期，委托[回合准入](../packages/coding-agent/src/runtime/turn/admission.ts)解析模型能力和思考等级、捕获工作区上下文并检查待发送的请求。同一会话同时只能有一条活动回复，其他会话可以独立运行。
 3. [桌面宿主](../src/main/ai/conversation/runtime.ts)在 SQLite 中接受新回合，固定本轮执行配置和检查点。准备期间用户切换了默认模型，后续新回合尊重这次选择。重试沿用原配置和原检查点。如果模型或端点配置已变，恢复可能被阻止。
-4. [模型循环](../packages/agent-core/src/model-loop.ts)通过[服务商适配器](../packages/ai-providers/README.zh-CN.md)发送请求——适配器暴露只读 `provider`、`modelId` 与 `isAdaptiveThinking` 元数据（为助手消息记录来源归属），先经 `transformMessages` 规整跨服务商历史（含哈希化 `clampPromptCacheKey` 与孤立 `tool-result` 清理）并附加 Prompt Caching 提示（`cacheRetention` / `sessionId`）——再接收流式输出、收集完整工具调用，通过 `ExecutionJournal.recordContinuationPrompt` 持久化扩展注入的非终止续接提示，等工具结算后发起下一步。[标题生成](../packages/coding-agent/src/conversation/title-generator.ts)使用独立请求为新会话命名，失败不影响正文回复。
+4. [模型循环](../packages/agent-core/src/model-loop.ts)通过[服务商适配器](../packages/ai-providers/README.zh-CN.md)发送请求——适配器暴露只读 `provider`、`modelId` 与 `isAdaptiveThinking` 元数据（为助手消息记录来源归属），先经 `transformMessages` 规整跨服务商历史（含哈希化 `clampPromptCacheKey` 与孤立 `tool-result` 清理）并附加 Prompt Caching 提示（`cacheRetention` / `sessionId`）——再接收流式输出、收集完整工具调用，通过 `ExecutionJournal.recordContinuationPrompt` 持久化扩展注入的非终止续接提示，等工具结算后发起下一步。[标题生成](../packages/coding-agent/src/runtime/title-generator.ts)使用独立请求为新会话命名，失败不影响正文回复。
 
 ## 2. 回复进行中如何改变方向
 
@@ -38,7 +38,7 @@
 
 ## 3. 模型究竟能看到什么
 
-[上下文组装器](../packages/coding-agent/src/conversation/turn-context.ts)为每种来源规定保留时间与缓存友好位置。静态 Ring-1 工作区上下文（`AGENTS.md`、第 1 步准入后的可选 `SkillCatalog` 以及 MCP 不可用提示）在跨回合请求中始终锚定在 `System` 之后、`User1` 之前，确保第 1 回合的完整前缀在第 2 回合及以后逐字节保持不变。[回放层](../src/main/ai/conversation/journal/replay.ts)用 `turnContextEnd` 标记原始请求和已接受上下文的结束位置；每轮交接提醒与第 1 步锁存的记忆引用放在此处，排在回放的工具交互和纠正之前。这样，即使用户重试，「只看 Windows」也仍排在它所纠正的结果之后。
+[上下文组装器](../packages/coding-agent/src/runtime/turn/context.ts)为每种来源规定保留时间与缓存友好位置。静态 Ring-1 工作区上下文（`AGENTS.md`、第 1 步准入后的可选 `SkillCatalog` 以及 MCP 不可用提示）在跨回合请求中始终锚定在 `System` 之后、`User1` 之前，确保第 1 回合的完整前缀在第 2 回合及以后逐字节保持不变。[回放层](../src/main/ai/conversation/journal/replay.ts)用 `turnContextEnd` 标记原始请求和已接受上下文的结束位置；每轮交接提醒与第 1 步锁存的记忆引用放在此处，排在回放的工具交互和纠正之前。这样，即使用户重试，「只看 Windows」也仍排在它所纠正的结果之后。
 
 | 来源 | 如何进入请求 |
 | --- | --- |
@@ -103,7 +103,7 @@ Mico 在派发前记录模型提出的调用意图。如[第 1 节执行流程�
 
 [估算器](../packages/coding-agent/src/context/context-estimator.ts)统计准备好的消息和已启用的工具定义。`unicode-heuristic-v1` 对每个文本字段按 4 个 ASCII 码点约 1 个 token、每个非 ASCII 码点约 1 个 token 合计后向上取整。应用默认预算为 **48,000 个估算 token**。服务商协议开销、隐藏状态和实际计费可能与估算值有差异。
 
-**新回合开始前**，[准入流程](../packages/coding-agent/src/conversation/auto-compaction.ts)测量必要输入。如果超预算且有可以安全压缩的新历史，Mico 最多自动生成一次检查点，然后重新估算。如果仍然超限，宿主可以在记录本轮用户消息前拒绝请求。
+**新回合开始前**，[准入流程](../packages/coding-agent/src/runtime/compaction/automatic.ts)测量必要输入。如果超预算且有可以安全压缩的新历史，Mico 最多自动生成一次检查点，然后重新估算。如果仍然超限，宿主可以在记录本轮用户消息前拒绝请求。
 
 **回合执行期间**，[请求投影](../packages/coding-agent/src/context/provider-input.ts)只修改本次发给模型的副本。
 
@@ -126,14 +126,14 @@ Mico 在派发前记录模型提出的调用意图。如[第 1 节执行流程�
 
 ## 7. 检查点能保留什么
 
-会话空闲时可用 `/compact`。手动压缩和自动压缩共用一个[压缩器](../packages/coding-agent/src/conversation/compaction.ts)及其底层的[共享摘要器](../packages/coding-agent/src/context/compaction-summarizer.ts)（同时驱动 L3 `createWorkspaceHarness`，并在配置扩展时执行 `onBeforeCompact`/`onAfterCompact` 钩子）。检查点改变后续请求从哪里开始回放，原对话和事件日志仍然保留。
+会话空闲时可用 `/compact`。手动压缩和自动压缩共用一个[压缩器](../packages/coding-agent/src/runtime/compaction/compactor.ts)及其底层的[共享摘要器](../packages/coding-agent/src/context/compaction/summarizer.ts)（同时驱动 L3 `createWorkspaceHarness`，并在配置扩展时执行 `onBeforeCompact`/`onAfterCompact` 钩子）。检查点改变后续请求从哪里开始回放，原对话和事件日志仍然保留。
 
 ![只追加 SessionTree、JsonlSessionStore 与安全切点压缩](diagrams/harness/04-session-tree-compaction.zh-CN.svg)
 
 *L3 `createWorkspaceHarness` 采用的只追加树状分支与工具配对安全切点压缩（`findSafeCutPoint` 与跨轮 `<read-files>` / `<modified-files>` 清单传承），并在 L4 桌面端 `SessionCompactor` 检查点中对齐相同的文件操作延续语义。打开[交互式架构浏览器](diagrams/harness-explorer.html)查看源码与不变量。*
 
 1. **选择覆盖范围。** 从最新检查点开始，找出其后可以安全纳入摘要的连续已完成历史。没有新的可覆盖内容就不发摘要请求。如果还有更早的未覆盖回合，且最近一个完整回合不超过 8,000 个估算 token，就尽量原样保留最近一轮。自动准入还为最大摘要、已捕获的上下文、工具和待发送消息预留空间。
-2. **规划批次。** 当单批次压缩命中主会话热前缀（相同 system、含 `LocalContextSnapshot` / Ring-1 指导的归属上下文、带可协商 `toolChoice: 'none'` 的工具声明、有界压缩 `thinkingEffort` 与缓存策略）且在解锁后的 128,000 token（或模型窗口）预算内时，摘要器直接复用该热缓存并追加尾部压缩指令（落盘剥离 `<analysis>` 草稿并产出 `compaction` 遥测 Span），若遇工具调用或溢出则无缝回退到冷 JSONL 分批流程。冷路径由[分批器](../packages/coding-agent/src/context/summary-input.ts)按顺序提供证据，略去推理内容，尽量让工具调用和结果留在同一批。整组过大时，可把结果的开头和调用一起发送。分片元数据记录消息、内容块和 UTF-16 位置范围。[摘要指令](../packages/coding-agent/src/prompt/summary-instructions.ts)要求跨轮执行约束钉死（Constraint Pinning），同时 `extractPinnedConstraints` 严格从真实用户消息确定性提取硬性禁令与不变量，以不可变 `<pinned-constraints>` 区块（仅允许已校验的检查点重放消息携带 `<pinned-constraints>` XML，并在普通用户正文中剥离围栏代码块与原始标签，阻断 Compaction-Eviction 注入）连同累积 `<read-files>` 与 `<modified-files>` 清单跨多轮压缩无损传递；有界摘要组装会优先为 `<pinned-constraints>` 与文件操作清单预留字符预算，再按需截断正文。重要结论仍要对照原始证据核实。
+2. **规划批次。** 当单批次压缩命中主会话热前缀（相同 system、含 `LocalContextSnapshot` / Ring-1 指导的归属上下文、带可协商 `toolChoice: 'none'` 的工具声明、有界压缩 `thinkingEffort` 与缓存策略）且在解锁后的 128,000 token（或模型窗口）预算内时，摘要器直接复用该热缓存并追加尾部压缩指令（落盘剥离 `<analysis>` 草稿并产出 `compaction` 遥测 Span），若遇工具调用或溢出则无缝回退到冷 JSONL 分批流程。冷路径由[分批器](../packages/coding-agent/src/context/compaction/summary-input.ts)按顺序提供证据，略去推理内容，尽量让工具调用和结果留在同一批。整组过大时，可把结果的开头和调用一起发送。分片元数据记录消息、内容块和 UTF-16 位置范围。[摘要指令](../packages/coding-agent/src/prompt/summary-instructions.ts)要求跨轮执行约束钉死（Constraint Pinning），同时 `extractPinnedConstraints` 严格从真实用户消息确定性提取硬性禁令与不变量，以不可变 `<pinned-constraints>` 区块（仅允许已校验的检查点重放消息携带 `<pinned-constraints>` XML，并在普通用户正文中剥离围栏代码块与原始标签，阻断 Compaction-Eviction 注入）连同累积 `<read-files>` 与 `<modified-files>` 清单跨多轮压缩无损传递；有界摘要组装会优先为 `<pinned-constraints>` 与文件操作清单预留字符预算，再按需截断正文。重要结论仍要对照原始证据核实。
 3. **限制重试。** 摘要源上限为 8 MiB。每次请求最多 32,000 个估算输入 token，且指令、临时摘要和新证据合计最多 1 MiB。默认输出上限为 20,000 个字符。只有被识别为上下文溢出的错误才允许缩小请求重试。保留固定开销，将可变证据预算减半，最多重试 4 次，整个操作最多请求 64 次。
 4. **一次提交。** 中间摘要只保存在内存里。Mico 在后续批次发送前检查模型和服务商配置，最后再次验证来源和配置才提交。失败或取消时保留原检查点。回放会移除可能把已覆盖或已改变内容重新带回来的 OpenAI Responses 续接 ID，带签名的推理元数据仍可保留在回放里。
 
@@ -161,7 +161,7 @@ Mico 在派发前记录模型提出的调用意图。如[第 1 节执行流程�
 
 ## 9. 流式显示、重试与恢复
 
-[显示组装器](../packages/coding-agent/src/conversation/display.ts)会把工具调用或已生效纠正前后的正文分开，即使服务商复用了相同的流片段 ID。渲染进程合并相邻正文，最多等待 16 ms 或积累 4,096 个 UTF-16 单元。切换到不同内容块或正常结束前，会先发出已有正文。[消息列表](../src/renderer/src/components/chat/conversation/chat-message-list.tsx)按 50 ms 节流更新。用户在本地停止时，尚未发出的显示片段可能丢弃，持久快照由宿主负责。
+[显示组装器](../packages/coding-agent/src/presentation/display.ts)会把工具调用或已生效纠正前后的正文分开，即使服务商复用了相同的流片段 ID。渲染进程合并相邻正文，最多等待 16 ms 或积累 4,096 个 UTF-16 单元。切换到不同内容块或正常结束前，会先发出已有正文。[消息列表](../src/renderer/src/components/chat/conversation/chat-message-list.tsx)按 50 ms 节流更新。用户在本地停止时，尚未发出的显示片段可能丢弃，持久快照由宿主负责。
 
 | 遇到的情况 | Mico 如何处理 |
 | --- | --- |

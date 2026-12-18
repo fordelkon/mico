@@ -10,6 +10,41 @@ describe('prepareWorkspaceSources', () => {
     await Promise.all(directories.splice(0).map((cwd) => rm(cwd, { recursive: true, force: true })))
   })
 
+  it('user selects a private home when one source is disabled, then the other remains available', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'mico-sources-'))
+    directories.push(cwd)
+    const userHome = join(cwd, 'home')
+    const base = join(userHome, '.agents', 'skills', 'review')
+    await mkdir(base, { recursive: true })
+    await writeFile(join(base, 'SKILL.md'), 'Private review instructions')
+    await writeFile(join(cwd, 'AGENTS.md'), 'Project guidance')
+
+    const skillsOnly = await prepareWorkspaceSources(cwd, { userHome, discoverGuidance: false })
+    expect(skillsOnly.projectInstructions).toBeNull()
+    expect(await skillsOnly.loadInvokedSkill('user-agents:review', 'review')).toContain(
+      'Private review instructions'
+    )
+
+    const guidanceOnly = await prepareWorkspaceSources(cwd, { userHome, discoverSkills: false })
+    expect(guidanceOnly.skills).toBeUndefined()
+    expect(guidanceOnly.projectInstructions).toContain('Project guidance')
+  })
+
+  it('user supplies guidance when empty or outside a workspace, then discovery respects the override', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'mico-sources-'))
+    directories.push(cwd)
+    await writeFile(join(cwd, 'AGENTS.md'), 'Project guidance')
+    const empty = await prepareWorkspaceSources(cwd, { projectGuidance: '', discoverSkills: false })
+    expect(empty.projectInstructions).toBe('')
+
+    const detached = await prepareWorkspaceSources(null, {
+      projectGuidance: 'Explicit guidance',
+      discoverGuidance: false
+    })
+    expect(detached.projectInstructions).toBe('Explicit guidance')
+    expect(detached.skills).toBeUndefined()
+  })
+
   it('user changes guidance when a snapshot exists, then its captured sources remain stable', async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'mico-sources-'))
     directories.push(cwd)
@@ -37,6 +72,21 @@ describe('prepareWorkspaceSources', () => {
     expect(refreshed.projectInstructions).toContain('Changed guidance')
     expect(await refreshed.loadInvokedSkill('project-agents:review', 'review')).toContain(
       'Changed body'
+    )
+  })
+
+  it('user selects a stale name when a skill is model-only, then invocation stays forbidden', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'mico-sources-'))
+    directories.push(cwd)
+    const base = join(cwd, '.agents', 'skills', 'hidden')
+    await mkdir(base, { recursive: true })
+    await writeFile(
+      join(base, 'SKILL.md'),
+      '---\nname: hidden\ndescription: Model only\nuser-invocable: false\n---\nInstructions'
+    )
+    const turn = await prepareWorkspaceSources(cwd, { userHome: join(cwd, 'home') })
+    await expect(turn.loadInvokedSkill('project-agents:hidden', 'old')).rejects.toThrow(
+      'cannot be invoked by users'
     )
   })
 

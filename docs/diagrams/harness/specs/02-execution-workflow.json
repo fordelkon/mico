@@ -109,16 +109,25 @@
       "badge": { "en": "1 · Admission", "zh": "1 · 准入检查" },
       "title": { "en": "Turn Admission & Auto-Compact", "zh": "Turn 准入与预算预压缩" },
       "subtitle": {
-        "en": "previewTurn estimates budget, runs bounded auto-compaction, then pins beginTurn.",
-        "zh": "previewTurn 评估输入预算，超限时触发有界预压缩，随后 beginTurn 落库立项。"
+        "en": "Admission checks the budget, compacts if needed and calls beginTurn.",
+        "zh": "准入流程检查输入预算，必要时执行有界预压缩，再调用 beginTurn。"
       },
       "code": "previewTurn -> compactPendingContext -> beginTurn",
       "sources": [
-        "packages/coding-agent/src/conversation/turn.ts",
-        "packages/coding-agent/src/conversation/auto-compaction.ts",
-        "packages/coding-agent/src/conversation/session-store.ts"
+        "packages/coding-agent/src/runtime/turn/executor.ts",
+        "packages/coding-agent/src/runtime/turn/settlement.ts",
+        "packages/coding-agent/src/runtime/session-runtime.ts",
+        "packages/coding-agent/src/runtime/turn/admission.ts",
+        "packages/coding-agent/src/runtime/compaction/automatic.ts",
+        "packages/coding-agent/src/session/session-store.ts"
       ],
-      "symbols": ["TurnExecutor", "compactPendingContext", "previewTurn", "beginTurn"],
+      "symbols": [
+        "TurnExecutor",
+        "createTurnAdmission",
+        "compactPendingContext",
+        "previewTurn",
+        "beginTurn"
+      ],
       "invariants": {
         "en": [
           "At most one bounded pre-turn compaction runs before admission commits.",
@@ -333,8 +342,11 @@
       },
       "code": "withFileMutationQueue / terminateProcessTree",
       "sources": [
-        "packages/coding-agent/src/tools/file-mutation-queue.ts",
-        "packages/coding-agent/src/tools/operations.ts",
+        "packages/coding-agent/src/tools/filesystem/file-mutation-queue.ts",
+        "packages/coding-agent/src/tools/operations/index.ts",
+        "packages/coding-agent/src/tools/operations/bash.ts",
+        "packages/coding-agent/src/tools/operations/sandbox.ts",
+        "packages/coding-agent/src/tools/operations/process.ts",
         "packages/coding-agent/src/tools/bash-tool.ts"
       ],
       "symbols": [
@@ -475,9 +487,13 @@
       "code": "prepareNextStep / runAfterModelStep / runBeforeModelStep",
       "sources": [
         "packages/agent-core/src/model-loop.ts",
-        "packages/coding-agent/src/harness/minimal-harness.ts",
-        "packages/coding-agent/src/harness/workspace-harness.ts",
-        "packages/coding-agent/src/harness/middleware.ts"
+        "packages/coding-agent/src/harness/minimal.ts",
+        "packages/coding-agent/src/harness/workspace.ts",
+        "packages/coding-agent/src/workspace/sources.ts",
+        "packages/coding-agent/src/extensions/builtin/frontier.ts",
+        "packages/coding-agent/src/extensions/builtin/verification-gate.ts",
+        "packages/coding-agent/src/extensions/builtin/spec-critic.ts",
+        "packages/coding-agent/src/extensions/builtin/verification-command.ts"
       ],
       "symbols": [
         "prepareNextStep",
@@ -515,7 +531,8 @@
       "code": "followUpQueue -> runAfterTurn / RendererSenderGate",
       "sources": [
         "packages/agent-core/src/agent-controller.ts",
-        "packages/coding-agent/src/conversation/display.ts",
+        "packages/coding-agent/src/presentation/display.ts",
+        "packages/coding-agent/src/presentation/tool-trace-presentation.ts",
         "packages/coding-agent/src/extensions/runner.ts",
         "src/main/ai/conversation/session-follow-ups.ts",
         "src/main/ipc/renderer-sender-gate.ts"

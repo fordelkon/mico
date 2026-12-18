@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { JsonObject } from '@mico/ai-providers'
-import { parseToolTracePayload, toStoredToolTrace } from '../conversation/tool-trace-presentation'
+import { parseToolTracePayload, toStoredToolTrace } from '../presentation/tool-trace-presentation'
 import { McpCallResultSchema, McpSearchResultsSchema } from '../contracts/mcp'
 import type { McpTool } from './mcp-tools'
 import type { ToolPermissionOptions } from './permissions'

@@ -1,0 +1,199 @@
+import type { CacheRetention } from '@mico/ai-providers'
+import type { ToolPermissionData, TurnStartRequest } from '../../contracts'
+import type { SessionStore } from '../../session/session-store'
+import type { ExtensionRunner } from '../../extensions'
+import type { PromptPreset } from '../../prompt/system-prompt'
+import type { RegisteredAgentTool } from '../../tools/contract'
+import type { ToolApprovalRequest } from '../../tools/permissions'
+import type { McpToolSource } from '../../tools/mcp-tools'
+import type { WorkspaceOperations } from '../../tools/operations'
+import type { ToolProfile } from '../../tools/workspace-tools'
+import type { TurnMemory } from '../../memory/reference'
+import {
+  resolveEffectiveThinkingEffort,
+  type SessionModelProfile
+} from '../../models/model-profile'
+import { captureTurnContext, type CapturedTurnContext, type TurnContextOptions } from './context'
+import type { ActiveTurn } from './settlement'
+import type { SessionTurnState } from '../session-runtime'
+import type { SessionCompactor } from '../compaction/compactor'
+import { compactPendingContext, validateApplicationInputBudget } from '../compaction/automatic'
+
+/** Read-only setup may use a host lookup without cancellation support.
+ * Never detach journal writes, tool executions or compaction this way. */
+async function waitForSetup<T>(signal: AbortSignal, pending: Promise<T>): Promise<T> {
+  const cancelled = Promise.withResolvers<never>()
+  const abort = (): void => cancelled.reject(signal.reason)
+  signal.addEventListener('abort', abort, { once: true })
+  if (signal.aborted) abort()
+  try {
+    return await Promise.race([pending, cancelled.promise])
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
+}
+
+type RequestApproval = (
+  request: ToolApprovalRequest & { ownerId: string; sessionId: string; requestId: string },
+  signal: AbortSignal,
+  emit: (data: ToolPermissionData) => void
+) => Promise<boolean>
+
+type TurnAdmissionOptions = {
+  requestApproval: RequestApproval
+  profiles: SessionModelProfile
+  runtime: Pick<
+    SessionStore,
+    | 'beginTurn'
+    | 'getRetryProfile'
+    | 'previewTurn'
+    | 'readTaskProgress'
+    | 'getCompactionSource'
+    | 'getLatestCheckpointCoverage'
+  >
+  compactor?: Pick<SessionCompactor, 'compact'>
+  applicationInputBudgetTokens?: number | false
+  memories?: TurnMemory
+  mcp?: McpToolSource
+  customTools?: readonly RegisteredAgentTool[]
+  toolProfile?: ToolProfile
+  excludeTools?: readonly string[]
+  operations?: WorkspaceOperations
+  promptPreset?: PromptPreset
+  cacheRetention?: CacheRetention
+  getSessionState?: (sessionId: string) => SessionTurnState
+}
+
+interface AdmissionRequest {
+  request: TurnStartRequest
+  turn: ActiveTurn
+  extensionRunner?: ExtensionRunner
+  assertCanAccept: () => void
+}
+
+function createTurnAdmission({
+  runtime,
+  profiles,
+  requestApproval,
+  compactor,
+  getSessionState,
+  applicationInputBudgetTokens: budget = false,
+  ...contextOptions
+}: TurnAdmissionOptions) {
+  const applicationInputBudgetTokens = validateApplicationInputBudget(budget)
+  return async function accept({
+    request,
+    turn,
+    extensionRunner,
+    assertCanAccept
+  }: AdmissionRequest) {
+    const {
+      ownerId,
+      emit,
+      controller: { signal }
+    } = turn
+    assertCanAccept()
+    const isRetry = request.retry === true || request.retryRunId !== undefined
+    const preview = isRetry
+      ? undefined
+      : runtime.previewTurn(request.sessionId, request.requestId, request.userMessage)
+    const retryProfile = isRetry
+      ? runtime.getRetryProfile(request.sessionId, request.retryRunId)
+      : preview?.profile
+    const selection = retryProfile
+      ? profiles.resolveForProfile(retryProfile)
+      : profiles.resolveForSession(request.sessionId)
+    const provider = selection.provider
+    const originalDefaultProfile = profiles.getStoredProfile(request.sessionId)
+
+    const requestedThinkingEffort =
+      retryProfile?.thinkingEffort ?? request.thinkingEffort ?? 'default'
+    let effectiveThinkingEffort = requestedThinkingEffort
+    const { configuration, modelEntryId } = selection
+    if (!isRetry && !preview?.existing) {
+      effectiveThinkingEffort = await waitForSetup(
+        signal,
+        resolveEffectiveThinkingEffort(provider, requestedThinkingEffort)
+      )
+      assertCanAccept()
+    }
+    const preparationOptions: TurnContextOptions = {
+      ...contextOptions,
+      applicationInputBudgetTokens,
+      extensions: extensionRunner,
+      sessionState: getSessionState?.(request.sessionId),
+      researchProvider: provider,
+      readTaskProgress: runtime.readTaskProgress?.bind(runtime, request.sessionId),
+      permissionMode: request.permissionMode ?? 'default',
+      sessionId: request.sessionId,
+      requestApproval: (call, signal) =>
+        requestApproval(
+          {
+            ...call,
+            ownerId,
+            sessionId: request.sessionId,
+            requestId: request.requestId
+          },
+          signal,
+          (data) =>
+            emit({
+              type: 'chunk',
+              requestId: request.requestId,
+              chunk: { type: 'data-tool-permission', id: data.approvalId, data }
+            })
+        )
+    }
+    const capture = (source: Parameters<typeof captureTurnContext>[1]) =>
+      waitForSetup(
+        signal,
+        captureTurnContext(request.userMessage, source, preparationOptions, signal)
+      )
+    let captured: CapturedTurnContext | undefined
+    if (preview && !preview.existing) {
+      captured = await capture(preview)
+      assertCanAccept()
+      await compactPendingContext({
+        sessionId: request.sessionId,
+        budget: applicationInputBudgetTokens,
+        captured,
+        replay: () =>
+          runtime.previewTurn(request.sessionId, request.requestId, request.userMessage)
+            .replayMessages,
+        runtime,
+        compactor,
+        thinkingEffort: effectiveThinkingEffort,
+        signal
+      })
+      assertCanAccept()
+      profiles.resolveForProfile(
+        profiles.toProfile(configuration, modelEntryId, effectiveThinkingEffort)
+      )
+    }
+    assertCanAccept()
+    const handle = runtime.beginTurn({
+      sessionId: request.sessionId,
+      requestId: request.requestId,
+      userMessage: request.userMessage,
+      profile: profiles.toProfile(configuration, modelEntryId, effectiveThinkingEffort),
+      retry: isRetry,
+      retryRunId: request.retryRunId
+    })
+    // Own the run before profile updates or replay capture can fail.
+    turn.handle = handle
+    signal.throwIfAborted()
+    if (!isRetry && !preview?.existing)
+      profiles.acceptSessionProfile(
+        request.sessionId,
+        originalDefaultProfile,
+        profiles.toProfile(configuration, modelEntryId, requestedThinkingEffort)
+      )
+
+    captured ??= await capture(handle)
+    signal.throwIfAborted()
+    const context = captured.accept(handle)
+
+    return { handle, context, provider }
+  }
+}
+
+export { createTurnAdmission, waitForSetup, type TurnAdmissionOptions }

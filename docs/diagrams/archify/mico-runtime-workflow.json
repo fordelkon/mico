@@ -2,7 +2,7 @@
   "schema_version": 2,
   "diagram_type": "workflow",
   "meta": {
-    "title": "Mico Turn 执行、安全闸门与摘要压缩工作流",
+    "title": "Mico 桌面请求从准入到结算",
     "locale": "zh-CN",
     "output": "docs/diagrams/mico-runtime-workflow.html",
     "quality_profile": "showcase",
@@ -35,13 +35,31 @@
     ]
   },
   "lanes": [
-    { "id": "renderer_ipc", "label": "渲染进程与 IPC 边界" },
-    { "id": "agent_core", "label": "编排、模型循环与压缩" },
-    { "id": "security_gate", "label": "Fail-Closed 安全闸门", "variant": "exception" },
-    { "id": "tools_storage", "label": "沙箱执行与索引账本" }
+    {
+      "id": "renderer_ipc",
+      "label": "渲染进程与 IPC 边界"
+    },
+    {
+      "id": "agent_core",
+      "label": "编排、模型循环与压缩"
+    },
+    {
+      "id": "security_gate",
+      "label": "Fail-Closed 安全闸门",
+      "variant": "exception"
+    },
+    {
+      "id": "tools_storage",
+      "label": "检查点、工具与日志"
+    }
   ],
   "phases": [
-    { "id": "admission", "label": "入站与上下文装配", "fromCol": 0, "toCol": 1 },
+    {
+      "id": "admission",
+      "label": "入站与上下文装配",
+      "fromCol": 0,
+      "toCol": 1
+    },
     {
       "id": "loop_gate",
       "label": "模型循环与安全闸门",
@@ -51,7 +69,7 @@
     },
     {
       "id": "settle_stream",
-      "label": "结算、压缩与投影",
+      "label": "结算与投影",
       "fromCol": 4,
       "toCol": 5,
       "variant": "dashed"
@@ -119,31 +137,31 @@
       "lane": "agent_core",
       "col": 1,
       "type": "backend",
-      "label": "信任隔离提示与上下文装配",
-      "sublabel": "buildSystemPrompt · AttributedContext",
-      "tag": "Turn 前压缩预检",
-      "explanation": "packages/coding-agent/src/prompt/system-prompt.ts 严格隔离可信系统策略 (buildSystemPrompt) 与非信任工作区内容 (buildAttributedContextMessages，以 role:'user' 包装 AGENTS.md 与技能文档)；packages/coding-agent/src/conversation/turn-context.ts 与 auto-compaction.ts 在进入模型循环前执行上下文预算与自动压缩预检。"
+      "label": "请求准入与上下文",
+      "sublabel": "Turn admission · Workspace sources",
+      "tag": "新请求先检查预算",
+      "explanation": "runtime/turn/admission.ts 为新请求预览历史与预算。workspace/sources.ts 加载项目指令和技能，memory/reference.ts 过滤过期记忆。runtime/turn/context.ts 将外部内容作为用户数据加入模型请求。重试复用已接受的上下文。"
     },
     {
       "id": "model_loop",
       "lane": "agent_core",
       "col": 2,
       "type": "backend",
-      "label": "核心模型循环 (L1)",
-      "sublabel": "runModelLoop · AgentController",
+      "label": "回合执行与模型循环",
+      "sublabel": "TurnExecutor · runModelLoop",
       "tag": "maxSteps · 截断防护",
       "emphasis": true,
-      "explanation": "packages/agent-core/src/model-loop.ts (runModelLoop) 与 agent-controller.ts (AgentController + AgentHistoryPort) 驱动多步流式推理：执行 maxSteps 上限 (StepLimitError)、finishReason='length' 截断防护 (OutputTokenLimitError)、重复工具失败熔断 (ToolLoopError) 与运行中转向控制。"
+      "explanation": "runtime/turn/executor.ts 直接调用 agent-core 的 runModelLoop。每步使用 extensions/step-projection.ts 合并扩展变换和随后到达的用户修正。达到步间输入预算上限时保留已结算前缀，停止继续请求。"
     },
     {
       "id": "compaction_loop",
-      "lane": "agent_core",
-      "col": 5,
+      "lane": "tools_storage",
+      "col": 1,
       "type": "database",
-      "label": "共享摘要压缩循环",
-      "sublabel": "CompactionSummarizer · ExtensionRunner",
-      "tag": "L3 / L4 共用",
-      "explanation": "packages/coding-agent/src/context/compaction-summarizer.ts (generateCompactionSummary) 由 L3 WorkspaceHarness 与 L4 CodingAgent 共用：按 32K Token 预算分批调用 TextGeneration、遇 context_overflow 自动折半重试并限制 64 次安全上限，同时触发 ExtensionRunner 的 onBeforeCompact / onAfterCompact 钩子。"
+      "label": "生成并提交检查点",
+      "sublabel": "SessionCompactor · Summary",
+      "tag": "准入时或手动",
+      "explanation": "runtime/compaction/automatic.ts 在新请求超预算且存在可压缩历史时尝试一次压缩。compactor.ts 验证来源与模型后提交。runtime/session-runtime.ts 原位重置临时状态，保留待准入回合的引用。"
     },
     {
       "id": "before_hook_partition",
@@ -180,20 +198,20 @@
       "lane": "tools_storage",
       "col": 3,
       "type": "messagebus",
-      "label": "沙箱执行与写互斥队列",
-      "sublabel": "WorkspaceOperations · FileMutationQueue",
-      "tag": "串行化文件写",
-      "explanation": "packages/coding-agent/src/tools/operations.ts (WorkspaceOperations) 在受限工作区边界内执行读写与命令，edit/write 工具通过 tools/file-mutation-queue.ts (withFileMutationQueue) 对同一路径串行化写入，并按块推送工具输出增量。"
+      "label": "工具执行与文件写入",
+      "sublabel": "WorkspaceOperations · File queue",
+      "tag": "按配置启用沙箱",
+      "explanation": "tools/operations/bash.ts 负责本地命令，sandbox.ts 根据配置选择平台策略。tools/filesystem/ 下的 Edit 和 Write 共用路径写入队列与语法反馈。"
     },
     {
       "id": "tool_settle",
       "lane": "tools_storage",
       "col": 4,
       "type": "database",
-      "label": "后置拦截与 O(1) 账本结算",
-      "sublabel": "afterToolCall · SessionToolJournal",
-      "tag": "索引化预写结算",
-      "explanation": "执行结束后运行带超时保护的 afterToolCall 拦截器，随后由 src/main/ai/conversation/journal/tool-journal.ts (SessionToolJournal) 通过索引化 O(1)/O(K) 查询完成写前日志结算（若信号已中止则保留未结算状态供崩溃恢复识别），再回流至模型循环或前端投影。"
+      "label": "工具结果结算",
+      "sublabel": "ExecutionJournal · SessionToolJournal",
+      "tag": "先记录再展示",
+      "explanation": "工具启动前记录执行意图，结束后由宿主确认结果，再发布工具轨迹。恢复时若工具结果未知，禁止自动重放。runtime/turn/settlement.ts 管理回合终态。"
     }
   ],
   "edges": [
@@ -208,7 +226,7 @@
       "id": "prompt-to-loop",
       "from": "prompt_assembly",
       "to": "model_loop",
-      "label": "提示 + 预检",
+      "label": "预算通过并开轮",
       "variant": "emphasis"
     },
     {
@@ -264,10 +282,10 @@
       "role": "return"
     },
     {
-      "id": "loop-triggers-compaction",
-      "from": "model_loop",
+      "id": "admission-compaction",
+      "from": "prompt_assembly",
       "to": "compaction_loop",
-      "label": "预算超限 / 手动压缩",
+      "label": "超预算且可压缩",
       "variant": "dashed",
       "role": "branch"
     },
@@ -275,15 +293,16 @@
       "id": "loop-streams-ui",
       "from": "model_loop",
       "to": "ui_projection",
-      "label": "流式增量与审批事件",
+      "label": "增量与终态",
       "variant": "emphasis"
     },
     {
-      "id": "compaction-notifies-ui",
+      "id": "checkpoint-recheck",
       "from": "compaction_loop",
-      "to": "ui_projection",
-      "label": "摘要状态",
-      "variant": "dashed"
+      "to": "prompt_assembly",
+      "label": "重新估算",
+      "variant": "dashed",
+      "role": "return"
     },
     {
       "id": "settle-streams-ui",
@@ -306,19 +325,19 @@
     },
     {
       "dot": "cyan",
-      "title": "核心循环与索引化结算",
+      "title": "工具执行与回合结算",
       "items": [
-        "@mico/agent-core runModelLoop / AgentController 强制 maxSteps、length 截断防护与失败熔断",
-        "WorkspaceOperations 结合 withFileMutationQueue 串行化同文件写入，杜绝并发写覆盖",
-        "SessionToolJournal 以索引化 O(1)/O(K) 查询完成预写结算，支持中断后精确恢复"
+        "模型循环在工具执行前记录意图，完成后确认结果。",
+        "同一路径的 Edit 与 Write 串行写入。",
+        "回合完成后再发出 finish。取消立即通知，后台等待工具结算，即使取消写入失败也释放活动状态。"
       ]
     },
     {
       "dot": "violet",
-      "title": "共享压缩与类型化事件投影",
+      "title": "压缩与恢复",
       "items": [
-        "L3 WorkspaceHarness 与 L4 CodingAgent 共用 CompactionSummarizer 与 onBeforeCompact / onAfterCompact 钩子",
-        "sendIpcEvent -> ElectronChatTransport 驱动 PendingApprovalStore FIFO 队列与前端 Transcript 实时更新"
+        "新请求压缩成功后重新计算预算，再决定能否开轮。用户也可在空闲时手动压缩。",
+        "内存与 SQLite 适配器提供相同的 SessionStore 接口。未知工具结果阻止重试与压缩。"
       ]
     }
   ]

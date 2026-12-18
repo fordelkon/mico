@@ -6,7 +6,7 @@ import {
   extractPinnedConstraints,
   formatPinnedConstraintsSection,
   parsePinnedConstraintsSection
-} from '../context/cut-point'
+} from '../context/compaction/cut-point'
 import { runPairedEvalSuite } from '../eval/runner'
 import type { EvalScenario } from '../eval/types'
 import { classifyBashCommandIntent, isReadOnlyBashCommand } from '../tools/bash-tool'
@@ -24,8 +24,8 @@ import {
   createReasoningSandwichExtension,
   createSpecCriticExtension,
   createVerificationGateExtension
-} from './middleware'
-import { createTestHarness } from './test-harness'
+} from '../extensions/builtin'
+import { createTestHarness } from './test'
 
 afterEach(removeTemporaryPaths)
 

@@ -45,25 +45,54 @@ function moduleRoot(path) {
 
 const internalPackageGuards = [
   {
-    source: /^packages\/coding-agent\/src\/harness\//,
-    target: /^packages\/coding-agent\/src\/conversation(?=\/|$)/,
-    reason: 'packages/coding-agent/src/harness must not import conversation',
+    source: /^packages\/coding-agent\/src\/runtime\//,
+    target: /^packages\/coding-agent\/src\/harness(?=\/|$)/,
+    reason: 'Durable execution must not depend on the headless harness',
     remediation:
-      'Compose L1 AgentController from @mico/agent-core with sibling modules (tools, prompt, session, context, extensions) instead of depending on L4 conversation.'
+      'Share preparation through context, workspace, or extensions and preserve the durable execution journal.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/extensions\/(?!builtin\/)/,
+    target: /^packages\/coding-agent\/src\/extensions\/builtin(?=\/|$)/,
+    reason: 'Extension infrastructure must not load built-in policies',
+    remediation:
+      'Register optional policies at the composition site and pass them to the extension runner.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/(?:models|presentation)\//,
+    target: /^packages\/coding-agent\/src\/(?:runtime|harness)(?=\/|$)/,
+    reason: 'Model and presentation modules must not import runtime or harness',
+    remediation:
+      'Pass model and display inputs through shared contracts and compose them in runtime.'
+  },
+  {
+    source:
+      /^packages\/coding-agent\/src\/(?:harness|skills|prompt|session|tools|context|extensions|workspace|memory)\//,
+    target: /^packages\/coding-agent\/src\/(?:models|presentation)(?=\/|$)/,
+    reason: 'Lower-level coding-agent modules must not import models or presentation',
+    remediation:
+      'Pass resolved model settings or emit events through contracts. Compose model selection and display in runtime.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/harness\//,
+    target: /^packages\/coding-agent\/src\/runtime(?=\/|$)/,
+    reason: 'packages/coding-agent/src/harness must not import runtime',
+    remediation:
+      'Compose L1 AgentController from @mico/agent-core with sibling modules (tools, prompt, session, context, extensions) instead of depending on L4 runtime.'
   },
   {
     source: /^packages\/coding-agent\/src\/skills\//,
     target: /^packages\/coding-agent\/src\/workspace(?=\/|$)/,
     reason: 'packages/coding-agent/src/skills must not import workspace',
     remediation:
-      'Keep skills self-contained over contracts and filesystem roots; compose skills with workspace guidance in harness or conversation.'
+      'Keep skills self-contained over contracts and filesystem roots; compose skills with workspace guidance in harness or runtime.'
   },
   {
     source: /^packages\/coding-agent\/src\/skills\//,
-    target: /^packages\/coding-agent\/src\/(?:harness|conversation)(?=\/|$)/,
-    reason: 'packages/coding-agent/src/skills must not import harness or conversation',
+    target: /^packages\/coding-agent\/src\/(?:harness|runtime)(?=\/|$)/,
+    reason: 'packages/coding-agent/src/skills must not import harness or runtime',
     remediation:
-      'Keep skill discovery and snapshot loading lower-level than harness and conversation; depend only on ../contracts and compose in harness or conversation.'
+      'Keep skill discovery and snapshot loading lower-level than harness and runtime; depend only on ../contracts and compose in harness or runtime.'
   },
   {
     source: /^packages\/coding-agent\/src\/prompt\//,
@@ -74,60 +103,54 @@ const internalPackageGuards = [
   },
   {
     source: /^packages\/coding-agent\/src\/prompt\//,
-    target: /^packages\/coding-agent\/src\/(?:harness|conversation)(?=\/|$)/,
-    reason: 'packages/coding-agent/src/prompt must not import harness or conversation',
+    target: /^packages\/coding-agent\/src\/(?:harness|runtime)(?=\/|$)/,
+    reason: 'packages/coding-agent/src/prompt must not import harness or runtime',
     remediation:
-      'Keep prompt assembly pure and reusable across L2-L4; pass runtime options into buildSystemPrompt or buildAttributedContextMessages instead of importing harness or conversation.'
+      'Keep prompt assembly pure and reusable across L2-L4; pass runtime options into buildSystemPrompt or buildAttributedContextMessages instead of importing harness or runtime.'
   },
   {
     source: /^packages\/coding-agent\/src\/session\//,
-    target: /^packages\/coding-agent\/src\/harness(?=\/|$)/,
-    reason: 'packages/coding-agent/src/session must not import harness',
+    target: /^packages\/coding-agent\/src\/(?:harness|runtime|tools|memory)(?=\/|$)/,
+    reason: 'packages/coding-agent/src/session must not import harness, runtime, tools, or memory',
     remediation:
-      'Keep session trees and stores lower-level than harness; harnesses compose SessionTree via AgentHistoryPort.'
-  },
-  {
-    source:
-      /^packages\/coding-agent\/src\/session\/(?:session-tree|jsonl-session-store)\.[cm]?[jt]sx?$/,
-    target: /^packages\/coding-agent\/src\/conversation(?=\/|$)/,
-    reason: 'packages/coding-agent/src/session tree stores must not import conversation',
-    remediation:
-      'Keep SessionTree and JsonlSessionStore independent of L4 conversation; import shared types from ../contracts or ../session/types.'
+      'Keep stores independent of runtime orchestration. Use ./session-store for persistence and ../contracts for recorded data.'
   },
   {
     source: /^packages\/coding-agent\/src\/tools\//,
-    target: /^packages\/coding-agent\/src\/(?:harness|conversation)(?=\/|$)/,
-    reason: 'packages/coding-agent/src/tools must not import harness or conversation',
+    target: /^packages\/coding-agent\/src\/(?:harness|runtime)(?=\/|$)/,
+    reason: 'packages/coding-agent/src/tools must not import harness or runtime',
     remediation:
-      'Keep workspace tools decoupled from harness and conversation orchestration; depend on ../contracts, ../tools/contract, or inject capabilities through WorkspaceOperations and tool context.'
+      'Keep workspace tools decoupled from harness and runtime orchestration; depend on ../contracts, ../tools/contract, or inject capabilities through WorkspaceOperations and tool context.'
   },
   {
     source: /^packages\/coding-agent\/src\/context\//,
-    target: /^packages\/coding-agent\/src\/(?:harness|conversation)(?=\/|$)/,
-    reason: 'packages/coding-agent/src/context must not import harness or conversation',
+    target: /^packages\/coding-agent\/src\/(?:harness|runtime|tools|session|memory)(?=\/|$)/,
+    reason:
+      'packages/coding-agent/src/context must not import harness, runtime, tools, session, memory',
     remediation:
-      'Keep context preparation, budgeting, and compaction helpers lower-level than harness and conversation; import shared schemas from ../contracts or prompt templates from ../prompt/.'
+      'Keep context preparation, budgeting, and compaction helpers lower-level than harness and runtime; import shared schemas from ../contracts or prompt templates from ../prompt/.'
   },
   {
     source: /^packages\/coding-agent\/src\/extensions\//,
-    target: /^packages\/coding-agent\/src\/(?:harness|conversation)(?=\/|$)/,
-    reason: 'packages/coding-agent/src/extensions must not import harness or conversation',
+    target: /^packages\/coding-agent\/src\/(?:harness|runtime)(?=\/|$)/,
+    reason: 'packages/coding-agent/src/extensions must not import harness or runtime',
     remediation:
-      'Keep extensions decoupled from harness and conversation coordinators; define hook contracts in ../extensions/types and adapt them via ExtensionRunner.toToolInterceptors().'
+      'Keep extensions decoupled from harness and runtime coordinators; define hook contracts in ../extensions/types and adapt them via ExtensionRunner.toToolInterceptors().'
   },
   {
     source: /^packages\/coding-agent\/src\/workspace\//,
-    target: /^packages\/coding-agent\/src\/(?:harness|conversation)(?=\/|$)/,
-    reason: 'packages/coding-agent/src/workspace must not import harness or conversation',
+    target: /^packages\/coding-agent\/src\/(?:harness|runtime)(?=\/|$)/,
+    reason: 'packages/coding-agent/src/workspace must not import harness or runtime',
     remediation:
-      'Keep workspace guidance and source loaders lower-level than harness and conversation; import from ../skills or ../contracts and compose in harness or conversation.'
+      'Keep workspace guidance and source loaders lower-level than harness and runtime; import from ../skills or ../contracts and compose in harness or runtime.'
   },
   {
     source: /^packages\/coding-agent\/src\/memory\//,
-    target: /^packages\/coding-agent\/src\/(?:harness|conversation|tools)(?=\/|$)/,
-    reason: 'packages/coding-agent/src/memory must not import harness, conversation, or tools',
+    target: /^packages\/coding-agent\/src\/(?:harness|runtime|tools|context|session)(?=\/|$)/,
+    reason:
+      'packages/coding-agent/src/memory must not import harness, runtime, tools, context, session',
     remediation:
-      'Keep memory schemas and references as leaf domain modules; compose memory tools in ../tools/memory-tools and turn wiring in conversation.'
+      'Keep memory schemas and references as leaf domain modules; compose memory tools in ../tools/memory-tools and turn wiring in runtime.'
   },
   {
     source: /^packages\/ai-providers\/src\//,

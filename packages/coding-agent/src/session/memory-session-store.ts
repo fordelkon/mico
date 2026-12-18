@@ -13,7 +13,10 @@ import type {
 } from '@mico/ai-providers'
 import * as z from 'zod'
 import { estimatePreparedContextTokens } from '../context/context-estimator'
-import { extractFileOperations, type SerializedFileOperations } from '../context/cut-point'
+import {
+  extractFileOperations,
+  type SerializedFileOperations
+} from '../context/compaction/cut-point'
 import {
   type ChatMessage,
   type ExecutionProfileSnapshot,
@@ -31,12 +34,12 @@ import type {
   ProviderUserMessage,
   SessionStore,
   TurnRunHandle
-} from '../conversation/session-store'
+} from './session-store'
 import {
   RECORD_TASK_PROGRESS,
   type TaskProgress,
   TaskProgressSchema
-} from '../tools/task-progress-tool'
+} from '../contracts/task-progress'
 import { SessionTree } from './session-tree'
 import type { CompactionTreeEntry, SessionTreeEntry } from './types'
 

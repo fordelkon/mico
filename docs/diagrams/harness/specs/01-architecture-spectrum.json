@@ -383,7 +383,7 @@
       },
       "code": "createMinimalHarness",
       "sources": [
-        "packages/coding-agent/src/harness/minimal-harness.ts",
+        "packages/coding-agent/src/harness/minimal.ts",
         "packages/coding-agent/src/harness/types.ts",
         "packages/coding-agent/src/harness/index.ts"
       ],
@@ -426,8 +426,11 @@
         "packages/coding-agent/src/tools/registry.ts",
         "packages/coding-agent/src/tools/path-policy.ts",
         "packages/coding-agent/src/tools/bash-tool.ts",
-        "packages/coding-agent/src/tools/operations.ts",
-        "packages/coding-agent/src/tools/file-mutation-queue.ts"
+        "packages/coding-agent/src/tools/operations/index.ts",
+        "packages/coding-agent/src/tools/operations/bash.ts",
+        "packages/coding-agent/src/tools/operations/sandbox.ts",
+        "packages/coding-agent/src/tools/operations/process.ts",
+        "packages/coding-agent/src/tools/filesystem/file-mutation-queue.ts"
       ],
       "symbols": [
         "createWorkspaceTools",
@@ -506,9 +509,13 @@
       },
       "code": "createWorkspaceHarness / generateCompactionSummary",
       "sources": [
-        "packages/coding-agent/src/harness/workspace-harness.ts",
-        "packages/coding-agent/src/harness/middleware.ts",
-        "packages/coding-agent/src/context/compaction-summarizer.ts",
+        "packages/coding-agent/src/harness/workspace.ts",
+        "packages/coding-agent/src/workspace/sources.ts",
+        "packages/coding-agent/src/extensions/builtin/frontier.ts",
+        "packages/coding-agent/src/extensions/builtin/verification-gate.ts",
+        "packages/coding-agent/src/extensions/builtin/spec-critic.ts",
+        "packages/coding-agent/src/extensions/builtin/verification-command.ts",
+        "packages/coding-agent/src/context/compaction/summarizer.ts",
         "packages/coding-agent/src/workspace/project-guidance.ts",
         "packages/coding-agent/src/skills/snapshot.ts"
       ],
@@ -551,7 +558,7 @@
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
         "packages/coding-agent/src/session/jsonl-session-store.ts",
-        "packages/coding-agent/src/context/cut-point.ts"
+        "packages/coding-agent/src/context/compaction/cut-point.ts"
       ],
       "symbols": ["SessionTree", "JsonlSessionStore", "findSafeCutPoint", "extractFileOperations"],
       "invariants": {
@@ -621,10 +628,13 @@
       },
       "code": "CodingAgent / SessionCompactor",
       "sources": [
-        "packages/coding-agent/src/conversation/coding-agent.ts",
-        "packages/coding-agent/src/conversation/turn.ts",
-        "packages/coding-agent/src/conversation/compaction.ts",
-        "packages/coding-agent/src/context/compaction-summarizer.ts",
+        "packages/coding-agent/src/runtime/coding-agent.ts",
+        "packages/coding-agent/src/runtime/turn/executor.ts",
+        "packages/coding-agent/src/runtime/turn/settlement.ts",
+        "packages/coding-agent/src/runtime/session-runtime.ts",
+        "packages/coding-agent/src/runtime/turn/admission.ts",
+        "packages/coding-agent/src/runtime/compaction/compactor.ts",
+        "packages/coding-agent/src/context/compaction/summarizer.ts",
         "packages/coding-agent/src/tools/workspace-tools.ts",
         "packages/coding-agent/src/tools/delegate-research-tool.ts",
         "packages/coding-agent/src/tools/task-progress-tool.ts"
@@ -800,11 +810,11 @@
       "invariants": {
         "en": [
           "Blocks Electron outside main/preload, Node builtins in agent-core, and cross-domain main/ai imports (including src/main/ai/mcp).",
-          "Enforces acyclic package DAGs: harness !-> conversation, skills !-> workspace, prompt !-> extensions, session-tree !-> conversation, ai-providers !-> index."
+          "Enforces acyclic package DAGs: harness !-> runtime, skills !-> workspace, prompt !-> extensions, session !-> runtime, ai-providers !-> index."
         ],
         "zh": [
           "禁止非主进程/预加载层导入 Electron、禁止 agent-core 导入 Node 模块，并守护 main/ai（含 src/main/ai/mcp）单向编排。",
-          "强制无环包 DAG：harness !-> conversation、skills !-> workspace、prompt !-> extensions、session-tree !-> conversation、ai-providers !-> index。"
+          "强制无环包 DAG：harness !-> runtime、skills !-> workspace、prompt !-> extensions、session !-> runtime、ai-providers !-> index。"
         ]
       },
       "x": 960,
@@ -825,7 +835,10 @@
       },
       "code": "WorkspaceOperations / authorizeTool",
       "sources": [
-        "packages/coding-agent/src/tools/operations.ts",
+        "packages/coding-agent/src/tools/operations/index.ts",
+        "packages/coding-agent/src/tools/operations/bash.ts",
+        "packages/coding-agent/src/tools/operations/sandbox.ts",
+        "packages/coding-agent/src/tools/operations/process.ts",
         "packages/coding-agent/src/tools/permissions.ts"
       ],
       "symbols": [
@@ -862,7 +875,7 @@
       },
       "code": "createTestHarness / eventsOfType",
       "sources": [
-        "packages/coding-agent/src/harness/test-harness.ts",
+        "packages/coding-agent/src/harness/test.ts",
         "packages/coding-agent/src/harness/index.ts"
       ],
       "symbols": ["createTestHarness", "TestHarness", "eventsOfType", "getToolTraces"],

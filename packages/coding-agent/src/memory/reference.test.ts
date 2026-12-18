@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatProviderMessage } from '@mico/ai-providers'
-import { currentMemoryReference } from './reference'
+import { captureMemoryReference } from './reference'
 import { MemoryRememberInputSchema } from './schema'
 
 describe('Memory reference and schema contracts', () => {
-  it('user updates a recalled memory when summaries contain escaped angle brackets, then stale summary lines are retired', () => {
+  it('user updates a recalled memory when summaries contain escaped angle brackets, then stale summary lines are retired', async () => {
     const escapedLine = JSON.stringify({
       scope: 'project',
       key: 'types-guide',
@@ -41,9 +41,26 @@ describe('Memory reference and schema contracts', () => {
       }
     ]
 
-    const result = currentMemoryReference(`${escapedLine}\n${retainedLine}`, history)
-    expect(result).toBe(retainedLine)
+    const reference = await captureMemoryReference(
+      { preferences: async () => `${escapedLine}\n${retainedLine}` },
+      { role: 'user', parts: [] }
+    )
+    expect(JSON.stringify(reference.preview([]))).toContain('types-guide')
+    const pinned = reference.forAttempt()
+    expect(pinned(history)).toMatchObject([
+      { role: 'user', parts: [{ text: expect.stringContaining(retainedLine) }] }
+    ])
+    expect(JSON.stringify(pinned([]))).not.toContain('types-guide')
+    expect(JSON.stringify(reference.forAttempt()([]))).toContain('types-guide')
     expect(escapedLine).not.toContain('<')
+
+    const onlyStale = await captureMemoryReference(
+      { preferences: async () => escapedLine },
+      { role: 'user', parts: [] }
+    )
+    const attempt = onlyStale.forAttempt()
+    expect(attempt(history)).toEqual([])
+    expect(attempt([])).toEqual([])
   })
 
   it('user validates memory input when optional evidence and provenance are supplied, then valid metadata parses and malformed hashes reject', () => {

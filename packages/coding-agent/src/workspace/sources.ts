@@ -9,22 +9,45 @@ interface WorkspaceSources {
   loadInvokedSkill(skillId: string, displayName: string): Promise<string>
 }
 
-async function prepareWorkspaceSources(cwd: string): Promise<WorkspaceSources> {
+interface DiscoveryOptions {
+  discoverGuidance?: boolean
+  discoverSkills?: boolean
+  projectGuidance?: string
+  userHome?: string
+}
+
+interface WorkspaceDiscovery {
+  cwd: string | null
+  skills: SkillSnapshot | undefined
+  projectInstructions: string | null
+}
+
+function prepareWorkspaceSources(
+  cwd: string,
+  options?: DiscoveryOptions & { discoverSkills?: true }
+): Promise<WorkspaceSources>
+function prepareWorkspaceSources(
+  cwd: string | null,
+  options: DiscoveryOptions
+): Promise<WorkspaceDiscovery>
+async function prepareWorkspaceSources(
+  cwd: string | null,
+  options: DiscoveryOptions = {}
+): Promise<WorkspaceDiscovery | WorkspaceSources> {
   const [skills, projectInstructions] = await Promise.all([
-    createSkillSnapshot(cwd),
-    loadProjectInstructions(cwd)
+    cwd !== null && options.discoverSkills !== false
+      ? createSkillSnapshot(cwd, options.userHome)
+      : undefined,
+    options.projectGuidance ??
+      (cwd !== null && options.discoverGuidance !== false ? loadProjectInstructions(cwd) : null)
   ])
+  if (!skills || cwd === null) return { cwd, skills, projectInstructions }
   return {
     cwd,
     skills,
     projectInstructions,
-    async loadInvokedSkill(skillId: string, displayName: string): Promise<string> {
-      const body = await skills.loadForUser(skillId)
-      if (skills.skills.find(({ id }) => id === skillId)?.name !== displayName)
-        throw new Error(
-          'The selected skill identity changed. Refresh the catalog and select it again.'
-        )
-      return body
+    loadInvokedSkill(skillId: string, displayName: string): Promise<string> {
+      return skills.loadForUser(skillId, { displayName })
     }
   }
 }

@@ -4,6 +4,7 @@ import { readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import * as z from 'zod'
 import {
+  RECORD_TASK_PROGRESS,
   TaskDependencySchema,
   TaskProgressSchema,
   type TaskDependency,
@@ -11,7 +12,6 @@ import {
 } from '../contracts/task-progress'
 import { type AgentTool, defineAgentTool } from './contract'
 
-const RECORD_TASK_PROGRESS = 'RecordTaskProgress'
 const MAX_DEPENDENCY_HASH_BYTES = 1024 * 1024
 const MAX_AUTO_DEPENDENCIES = 16
 const MAX_LARGE_FILE_SNAPSHOTS = 256

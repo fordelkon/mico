@@ -98,32 +98,49 @@ describe('Process imports', () => {
     ['src/main/example.js', "import './ai/mcp/servers'"],
     ['src/main/ai/mcp/example.js', "import '../conversation'"],
     ['src/main/ai/models/example.js', "import '../mcp'"],
-    [
-      'packages/coding-agent/src/harness/minimal-harness.js',
-      "import '../conversation/coding-agent'"
-    ],
+    ['packages/coding-agent/src/runtime/turn/executor.ts', "import '../../harness/workspace'"],
+    ['packages/coding-agent/src/extensions/runner.ts', "import './builtin/frontier'"],
+    ['packages/coding-agent/src/models/model-profile.ts', "import '../runtime/turn/executor'"],
+    ['packages/coding-agent/src/models/model-profile.ts', "import '../harness'"],
+    ['packages/coding-agent/src/presentation/display.ts', "import '../runtime'"],
+    ['packages/coding-agent/src/presentation/display.ts', "import '../harness/minimal'"],
+    ['packages/coding-agent/src/session/session-tree.ts', "import '../models/model-profile'"],
+    ['packages/coding-agent/src/tools/bash-tool.ts', "import '../presentation/display'"],
+    ['packages/coding-agent/src/harness/minimal.ts', "import '../models'"],
+    ['packages/coding-agent/src/harness/minimal.js', "import '../runtime/coding-agent'"],
     ['packages/coding-agent/src/skills/snapshot.js', "import '../workspace/project-guidance'"],
-    ['packages/coding-agent/src/skills/snapshot.js', "import '../harness/minimal-harness'"],
-    ['packages/coding-agent/src/skills/snapshot.js', "import '../conversation/turn-context'"],
+    ['packages/coding-agent/src/skills/snapshot.js', "import '../harness/minimal'"],
+    ['packages/coding-agent/src/skills/snapshot.js', "import '../runtime/turn/context'"],
     ['packages/coding-agent/src/prompt/system-prompt.js', "import '../extensions/runner'"],
-    ['packages/coding-agent/src/prompt/system-prompt.js', "import '../harness/workspace-harness'"],
-    ['packages/coding-agent/src/prompt/system-prompt.js', "import '../conversation/coding-agent'"],
-    ['packages/coding-agent/src/session/session-tree.js', "import '../conversation/session-store'"],
-    ['packages/coding-agent/src/session/jsonl-session-store.js', "import '../conversation'"],
+    ['packages/coding-agent/src/prompt/system-prompt.js', "import '../harness/workspace'"],
+    ['packages/coding-agent/src/prompt/system-prompt.js', "import '../runtime/coding-agent'"],
     [
       'packages/coding-agent/src/session/memory-session-store.js',
-      "import '../harness/minimal-harness'"
+      "import '../runtime/session-store'"
     ],
-    ['packages/coding-agent/src/tools/read-tool.js', "import '../harness/minimal-harness'"],
-    ['packages/coding-agent/src/tools/read-tool.js', "import '../conversation/coding-agent'"],
+    [
+      'packages/coding-agent/src/session/memory-session-store.js',
+      "import '../tools/task-progress-tool'"
+    ],
+    ['packages/coding-agent/src/session/memory-session-store.js', "import '../memory/reference'"],
+    ['packages/coding-agent/src/context/provider-input.js', "import '../tools/registry'"],
+    ['packages/coding-agent/src/context/provider-input.js', "import '../session/session-store'"],
+    ['packages/coding-agent/src/context/provider-input.js', "import '../memory/reference'"],
+    ['packages/coding-agent/src/memory/reference.js', "import '../context/provider-input'"],
+    ['packages/coding-agent/src/memory/reference.js', "import '../session/session-store'"],
+    ['packages/coding-agent/src/session/session-tree.js', "import '../runtime/session-store'"],
+    ['packages/coding-agent/src/session/jsonl-session-store.js', "import '../runtime'"],
+    ['packages/coding-agent/src/session/memory-session-store.js', "import '../harness/minimal'"],
+    ['packages/coding-agent/src/tools/bash-tool.js', "import '../harness/minimal'"],
+    ['packages/coding-agent/src/tools/bash-tool.js', "import '../runtime/coding-agent'"],
     ['packages/coding-agent/src/context/provider-input.js', "import '../harness'"],
-    ['packages/coding-agent/src/context/provider-input.js', "import '../conversation/turn'"],
-    ['packages/coding-agent/src/extensions/runner.js', "import '../harness/workspace-harness'"],
-    ['packages/coding-agent/src/extensions/runner.js', "import '../conversation/coding-agent'"],
+    ['packages/coding-agent/src/context/provider-input.js', "import '../runtime/turn/executor'"],
+    ['packages/coding-agent/src/extensions/runner.js', "import '../harness/workspace'"],
+    ['packages/coding-agent/src/extensions/runner.js', "import '../runtime/coding-agent'"],
     ['packages/coding-agent/src/workspace/sources.js', "import '../harness'"],
-    ['packages/coding-agent/src/workspace/sources.js', "import '../conversation/turn-context'"],
+    ['packages/coding-agent/src/workspace/sources.js', "import '../runtime/turn/context'"],
     ['packages/coding-agent/src/memory/schema.js', "import '../harness'"],
-    ['packages/coding-agent/src/memory/schema.js', "import '../conversation/turn-context'"],
+    ['packages/coding-agent/src/memory/schema.js', "import '../runtime/turn/context'"],
     ['packages/coding-agent/src/memory/schema.js', "import '../tools/memory-tools'"],
     ['packages/ai-providers/src/adapters/openai.js', "import '../index'"],
     ['packages/ai-providers/src/adapters/openai.js', "import '..'"],
@@ -131,9 +148,9 @@ describe('Process imports', () => {
     ['packages/agent-core/src/model-loop.js', "import './index'"],
     ['packages/agent-core/src/model-loop.js', "import '.'"],
     ['packages/agent-core/src/model-loop.js', "import '@mico/agent-core'"],
-    ['packages/coding-agent/src/tools/read-tool.js', "import '../index'"],
-    ['packages/coding-agent/src/tools/read-tool.js', "import '..'"],
-    ['packages/coding-agent/src/tools/read-tool.js', "import '@mico/coding-agent'"]
+    ['packages/coding-agent/src/tools/bash-tool.js', "import '../index'"],
+    ['packages/coding-agent/src/tools/bash-tool.js', "import '..'"],
+    ['packages/coding-agent/src/tools/bash-tool.js', "import '@mico/coding-agent'"]
   ])('user checks %s when importing %s, then lint rejects it', (file, code) => {
     const messages = check(file, code)
     expect(messages).toHaveLength(1)
@@ -189,19 +206,15 @@ describe('Process imports', () => {
     ['src/main/example.js', "import './ai/mcp'"],
     ['src/main/ai/conversation/example.js', "import '../mcp'"],
     ['src/main/ai/mcp/example.js', "import './servers'"],
-    ['packages/coding-agent/src/harness/minimal-harness.js', "import '../extensions/runner'"],
-    ['packages/coding-agent/src/harness/workspace-harness.js', "import './index'"],
-    [
-      'packages/coding-agent/src/harness/minimal-harness.test.js',
-      "import '../conversation/coding-agent'"
-    ],
-    ['packages/coding-agent/src/tools/read-tool.test.js', "import '../index'"],
+    ['packages/coding-agent/src/runtime/turn/executor.ts', "import '../../models/model-profile'"],
+    ['packages/coding-agent/src/runtime/turn/executor.ts', "import '../../presentation/display'"],
+    ['packages/coding-agent/src/harness/minimal.js', "import '../extensions/runner'"],
+    ['packages/coding-agent/src/harness/workspace.js', "import './index'"],
+    ['packages/coding-agent/src/harness/minimal.test.js', "import '../runtime/coding-agent'"],
+    ['packages/coding-agent/src/tools/bash-tool.test.js', "import '../index'"],
     ['packages/coding-agent/src/skills/snapshot.js', "import './files'"],
     ['packages/coding-agent/src/prompt/system-prompt.js', "import '../skills/snapshot'"],
-    [
-      'packages/coding-agent/src/session/memory-session-store.js',
-      "import '../conversation/session-store'"
-    ],
+    ['packages/coding-agent/src/session/memory-session-store.js', "import './session-store'"],
     ['packages/coding-agent/src/session/session-tree.js', "import '../contracts'"],
     ['packages/ai-providers/src/adapters/openai.js', "import '../types'"],
     ['packages/ai-providers/src/adapters/openai.test.js', "import '../index'"],
@@ -296,14 +309,14 @@ describe('Process imports', () => {
       ['../extensions/runner', 'customSections']
     ],
     [
-      'packages/coding-agent/src/harness/minimal-harness.js',
-      "import '../conversation/coding-agent'",
-      ['../conversation/coding-agent', 'AgentController']
+      'packages/coding-agent/src/harness/minimal.js',
+      "import '../runtime/coding-agent'",
+      ['../runtime/coding-agent', 'AgentController']
     ],
     [
-      'packages/coding-agent/src/tools/read-tool.js',
-      "import '../harness/minimal-harness'",
-      ['../harness/minimal-harness', 'WorkspaceOperations']
+      'packages/coding-agent/src/tools/bash-tool.js',
+      "import '../harness/minimal'",
+      ['../harness/minimal', 'WorkspaceOperations']
     ],
     [
       'packages/agent-core/src/model-loop.js',
@@ -311,7 +324,7 @@ describe('Process imports', () => {
       ['./index', './contracts', '@mico/agent-core']
     ],
     [
-      'packages/coding-agent/src/tools/read-tool.js',
+      'packages/coding-agent/src/tools/bash-tool.js',
       "import '@mico/coding-agent'",
       ['@mico/coding-agent', '../contracts']
     ],
@@ -382,8 +395,8 @@ describe('Process imports', () => {
     ],
     [
       'packages/coding-agent/src/extensions/runner.js',
-      "import '../conversation/coding-agent'",
-      ['../conversation/coding-agent', 'ExtensionRunner.toToolInterceptors()']
+      "import '../runtime/coding-agent'",
+      ['../runtime/coding-agent', 'ExtensionRunner.toToolInterceptors()']
     ],
     [
       'packages/coding-agent/src/workspace/sources.js',

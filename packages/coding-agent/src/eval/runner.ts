@@ -12,9 +12,12 @@ import {
 } from '@mico/agent-core'
 import { ProviderError } from '@mico/ai-providers'
 import * as z from 'zod'
-import { hasMaskedExitCode, isVerificationSuiteCommand } from '../harness/middleware'
+import {
+  hasMaskedExitCode,
+  isVerificationSuiteCommand
+} from '../extensions/builtin/verification-command'
 import type { WorkspaceHarnessOptions } from '../harness/types'
-import { createWorkspaceHarness } from '../harness/workspace-harness'
+import { createWorkspaceHarness } from '../harness/workspace'
 import { createLocalBashOperations } from '../tools/operations'
 import {
   gradeScenarioWorkspace,

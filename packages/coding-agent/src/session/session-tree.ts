@@ -1,7 +1,7 @@
 import type { ChatProviderMessage, JsonValue } from '@mico/ai-providers'
 import * as z from 'zod'
 import type { ChatMessage } from '../contracts/chat'
-import { extractFileOperations } from '../context/cut-point'
+import { extractFileOperations } from '../context/compaction/cut-point'
 import { toProviderCheckpointContext } from '../context/provider-messages'
 import {
   type BranchSummaryTreeEntry,

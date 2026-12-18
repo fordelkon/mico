@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { defineAgentTool, registerTool, type ToolOperation } from './contract'
 import { authorizeTool, type ToolApprovalRequest } from './permissions'
-import { createWriteTool } from './write-tool'
+import { createWriteTool } from './filesystem/write-tool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 
 const writeCall = {

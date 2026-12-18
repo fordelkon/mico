@@ -1,5 +1,7 @@
 import * as z from 'zod'
 
+export const RECORD_TASK_PROGRESS = 'RecordTaskProgress'
+
 const note = z.string().trim().min(1).max(400)
 const TaskDependencySchema = z.strictObject({
   file_path: z.string().trim().min(1).max(400),

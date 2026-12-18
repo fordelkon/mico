@@ -1,0 +1,404 @@
+import { StepProjection } from '../../extensions/step-projection'
+import type { ChatProviderMessage } from '@mico/ai-providers'
+import {
+  TurnSteerRequestSchema,
+  type SteeringReceipt,
+  type TurnSteerRequest
+} from '../../contracts'
+import type { TurnStartRequest, TurnStreamEvent } from '../../contracts/turn'
+import type { SessionStore } from '../../session/session-store'
+import { runModelLoop, TextGeneration, type ModelLoopInput } from '@mico/agent-core'
+import {
+  createLazyExtensionRunner,
+  type Extension,
+  type ExtensionErrorEvent,
+  type ExtensionRunner
+} from '../../extensions'
+import { getMessageText } from '../../context/provider-messages'
+import { type SessionTitleUpdate, TitleGenerator } from '../title-generator'
+import { resolveTransformedBoundary } from './context'
+import { CompactionPersistenceFailed } from '../compaction/compactor'
+import { DEFAULT_MAX_ASSISTANT_TEXT_CHARS } from '../../presentation/display'
+import { createTurnAdmission, waitForSetup, type TurnAdmissionOptions } from './admission'
+import { ActiveTurn, StepBudgetExceeded } from './settlement'
+
+type TurnExecutorOptions = TurnAdmissionOptions & {
+  runtime: TurnAdmissionOptions['runtime'] & Pick<SessionStore, 'renameSessionIfCurrentTitle'>
+  maxAssistantTextChars?: number
+  maxSteps?: number
+  maxAttempts?: number
+  retryDelayMs?: number
+  extensions?: readonly Extension[]
+  onExtensionError?: (event: ExtensionErrorEvent) => void
+  extensionHookTimeoutMs?: number
+  getExtensionRunner?: () => Promise<ExtensionRunner> | undefined
+}
+
+class TurnExecutor {
+  private readonly accept: ReturnType<typeof createTurnAdmission>
+  private readonly titleGenerator: TitleGenerator
+  private readonly textGeneration = new TextGeneration()
+  private readonly activeTurns = new Map<string, ActiveTurn>()
+  private readonly executions = new Map<Promise<void>, ActiveTurn>()
+  private admissionClosed = false
+  private readonly maxSteps?: number
+  private readonly maxAttempts?: number
+  private readonly maxAssistantTextChars: number
+  private readonly retryDelayMs?: number
+
+  private readonly getExtensionRunner: () => Promise<ExtensionRunner> | undefined
+
+  constructor({
+    runtime,
+    maxSteps,
+    maxAttempts,
+    maxAssistantTextChars = DEFAULT_MAX_ASSISTANT_TEXT_CHARS,
+    retryDelayMs,
+    extensions,
+    onExtensionError,
+    extensionHookTimeoutMs,
+    getExtensionRunner,
+    ...admissionOptions
+  }: TurnExecutorOptions) {
+    if (maxSteps !== undefined && (!Number.isInteger(maxSteps) || maxSteps < 1)) {
+      throw new RangeError('maxSteps must be a positive integer.')
+    }
+    this.accept = createTurnAdmission({ ...admissionOptions, runtime })
+    this.maxSteps = maxSteps
+    this.maxAttempts = maxAttempts
+    this.maxAssistantTextChars = maxAssistantTextChars
+    this.retryDelayMs = retryDelayMs
+    const extensionOptions =
+      onExtensionError !== undefined || extensionHookTimeoutMs !== undefined
+        ? {
+            onError: onExtensionError,
+            hookTimeoutMs: extensionHookTimeoutMs
+          }
+        : undefined
+    this.getExtensionRunner =
+      getExtensionRunner ?? createLazyExtensionRunner(extensions, extensionOptions)
+    this.titleGenerator = new TitleGenerator({
+      textGeneration: this.textGeneration,
+      renameIfCurrentTitle: (sessionId, currentTitle, title) =>
+        this.admissionClosed
+          ? null
+          : runtime.renameSessionIfCurrentTitle(sessionId, currentTitle, title)
+    })
+  }
+
+  startTurn(
+    { ownerId, request }: { ownerId: string; request: TurnStartRequest },
+    emit: (event: TurnStreamEvent) => void,
+    onTitleUpdated?: (update: SessionTitleUpdate) => void
+  ): void {
+    if (this.admissionClosed)
+      throw new Error('The application is shutting down. New turns cannot start.')
+    const previous: Promise<void>[] = []
+    for (const [execution, turn] of this.executions) {
+      const sameRequest = turn.ownerId === ownerId && turn.requestId === request.requestId
+      if (
+        turn.sessionId === request.sessionId &&
+        !sameRequest &&
+        this.activeTurns.get(this.getTurnKey(turn.ownerId, turn.requestId)) === turn
+      )
+        throw new Error(
+          'Session already has an active request. Wait for it to settle before sending.'
+        )
+      if (sameRequest) previous.push(execution)
+    }
+    for (const turn of this.executions.values()) {
+      if (turn.ownerId === ownerId && turn.requestId === request.requestId) turn.cancel()
+    }
+
+    const key = this.getTurnKey(ownerId, request.requestId)
+    const turn = new ActiveTurn(
+      ownerId,
+      request.requestId,
+      request.sessionId,
+      emit,
+      this.maxAssistantTextChars
+    )
+    this.activeTurns.set(key, turn)
+    const execution = this.execute({ key, request, turn, onTitleUpdated, previous })
+    this.executions.set(execution, turn)
+    void execution.then(
+      () => this.executions.delete(execution),
+      (error) => {
+        this.executions.delete(execution)
+        console.error('Failed to settle chat turn', error)
+      }
+    )
+  }
+
+  isSessionExecuting(sessionId: string): boolean {
+    return [...this.activeTurns.values()].some((turn) => turn.sessionId === sessionId)
+  }
+
+  steerTurn(input: { ownerId: string; request: TurnSteerRequest }): SteeringReceipt {
+    const request = TurnSteerRequestSchema.parse(input.request)
+    const turn = this.activeTurns.get(this.getTurnKey(input.ownerId, request.requestId))
+    if (
+      !turn?.handle?.steering ||
+      turn.sessionId !== request.sessionId ||
+      turn.terminal ||
+      turn.controller.signal.aborted ||
+      this.admissionClosed
+    )
+      throw new Error(
+        'No matching active reply can accept this update. Check the conversation and send again.'
+      )
+    const receipt = turn.handle.steering.receive(request)
+    if (receipt.status === 'pending' && !turn.pending.has(receipt.id)) {
+      turn.pending.set(receipt.id, receipt)
+      turn.emit({ type: 'steering', requestId: request.requestId, receipt })
+    }
+    return receipt
+  }
+
+  async abortTurn({ ownerId, requestId }: { ownerId: string; requestId: string }): Promise<void> {
+    const matching = [...this.executions].filter(
+      ([, turn]) => turn.ownerId === ownerId && turn.requestId === requestId
+    )
+    for (const [, turn] of matching) turn.cancel()
+    await Promise.all(matching.map(([execution]) => execution))
+  }
+
+  abortAllTurns(ownerId: string): void {
+    for (const turn of this.activeTurns.values()) {
+      if (turn.ownerId === ownerId) {
+        turn.cancel()
+      }
+    }
+  }
+
+  async drain(timeoutMs = 5_000): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        Promise.allSettled([...this.executions.keys(), this.textGeneration.drain()]),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(() => {
+            console.warn('Chat shutdown drain timed out; unresolved tool outcomes remain unknown.')
+            resolve()
+          }, timeoutMs)
+        })
+      ])
+    } finally {
+      if (timer) clearTimeout(timer)
+      for (const turn of this.executions.values()) turn.canPersist = false
+    }
+  }
+
+  stopAdmission(): void {
+    this.admissionClosed = true
+  }
+
+  dispose(): void {
+    this.stopAdmission()
+    this.textGeneration.dispose()
+    for (const turn of this.activeTurns.values()) {
+      turn.cancel()
+    }
+  }
+
+  private async execute({
+    key,
+    request,
+    turn,
+    onTitleUpdated,
+    previous
+  }: {
+    key: string
+    request: TurnStartRequest
+    turn: ActiveTurn
+    onTitleUpdated?: (update: SessionTitleUpdate) => void
+    previous: Promise<void>[]
+  }): Promise<void> {
+    const { emit } = turn
+    let extensionRunner: ExtensionRunner | undefined
+    try {
+      await Promise.all(previous)
+      this.assertCanAccept(turn)
+      const pendingRunner = this.getExtensionRunner()
+      if (pendingRunner) {
+        extensionRunner = await waitForSetup(turn.controller.signal, pendingRunner)
+        turn.controller.signal.throwIfAborted()
+      }
+      const { handle, context, provider } = await this.accept({
+        request,
+        turn,
+        extensionRunner,
+        assertCanAccept: () => this.assertCanAccept(turn)
+      })
+      turn.controller.signal.throwIfAborted()
+      const effectiveThinkingEffort = handle.profile.thinkingEffort
+      if (extensionRunner) {
+        await waitForSetup(
+          turn.controller.signal,
+          extensionRunner.runBeforeTurn({
+            sessionId: request.sessionId,
+            promptText: getMessageText(request.userMessage),
+            cwd: handle.cwd
+          })
+        )
+        turn.beforeTurnCompleted(extensionRunner)
+        turn.controller.signal.throwIfAborted()
+      }
+      if (handle.shouldGenerateTitle)
+        this.titleGenerator.maybeGenerate({
+          sessionId: request.sessionId,
+          provider,
+          sourceText: getMessageText(request.userMessage),
+          signal: turn.controller.signal,
+          onTitleUpdated
+        })
+      const persist = (action: () => void): void => {
+        if (turn.canPersist) action()
+      }
+
+      const projection = new StepProjection(request.sessionId)
+      let transformedBoundary: number | undefined
+      const prepareExtensionStep = async (
+        stepNumber: number,
+        history: readonly ChatProviderMessage[],
+        toolsAllowed: boolean
+      ): Promise<void> => {
+        if (!extensionRunner) return
+        const messages = await projection.prepare(
+          extensionRunner,
+          stepNumber,
+          history,
+          toolsAllowed
+        )
+        transformedBoundary = resolveTransformedBoundary(history, context.boundary, messages)
+      }
+      await prepareExtensionStep(1, context.history, true)
+      turn.controller.signal.throwIfAborted()
+
+      const journal: NonNullable<ModelLoopInput['journal']> = {
+        recordModelStep: (step) => persist(() => handle.recordModelStep(step)),
+        recordToolExecutionStarted: (execution) => {
+          turn.controller.signal.throwIfAborted()
+          if (!turn.canPersist) throw new Error('Tool execution cannot start after shutdown.')
+          handle.recordToolExecutionStarted(execution)
+        },
+        recordToolExecutionSettled: (execution) =>
+          persist(() => handle.recordToolExecutionSettled(execution))
+      }
+      if (handle.recordContinuationPrompt) {
+        const recordContinuationPrompt = handle.recordContinuationPrompt
+        journal.recordContinuationPrompt = (step) => persist(() => recordContinuationPrompt(step))
+      }
+
+      const loopInput: ModelLoopInput = {
+        provider,
+        messages: context.history,
+        registry: context.registry,
+        getSteering: () => {
+          const journal = handle.steering
+          if (!journal || !turn.pending.size) return undefined
+          const batch = [...turn.pending.values()]
+          return {
+            texts: batch.map((item) => item.text),
+            apply: () => {
+              journal.apply(batch.map((item) => item.id))
+              for (const item of batch) turn.pending.delete(item.id)
+              for (const item of batch) {
+                turn.assembler.recordSteering(item.id)
+                emit({
+                  type: 'steering',
+                  requestId: request.requestId,
+                  receipt: { ...item, status: 'applied' }
+                })
+              }
+            }
+          }
+        },
+        prepareStep: (history, toolsAllowed) => {
+          const { messages, thinkingEffort } = projection.take(history)
+          const stepBoundary = transformedBoundary
+          transformedBoundary = undefined
+          const prepared = context.prepareStep(
+            messages,
+            thinkingEffort ?? effectiveThinkingEffort,
+            toolsAllowed,
+            stepBoundary
+          )
+          const { estimatedInputTokens, applicationInputBudgetTokens } = prepared.measurement
+          if (applicationInputBudgetTokens && estimatedInputTokens > applicationInputBudgetTokens)
+            throw new StepBudgetExceeded(
+              `This turn needs about ${estimatedInputTokens} input tokens, above the ${applicationInputBudgetTokens}-token application input budget. Mico stopped before sending another request. Review completed actions and use /compact before continuing.`
+            )
+          if (!turn.controller.signal.aborted && !turn.terminal)
+            emit({
+              type: 'context-measurement',
+              requestId: request.requestId,
+              measurement: prepared.measurement
+            })
+          return prepared.request
+        },
+        maxAttempts: this.maxAttempts,
+        retryDelayMs: this.retryDelayMs,
+        onRetry: (event) => emit({ type: 'retry', requestId: request.requestId, ...event }),
+        thinkingEffort: effectiveThinkingEffort,
+        signal: turn.controller.signal,
+        emit: (chunk) => {
+          if (turn.controller.signal.aborted) return
+          const visibleChunk = turn.assembler.observeChunk(chunk)
+          if (visibleChunk)
+            emit({ type: 'chunk', requestId: request.requestId, chunk: visibleChunk })
+        },
+        journal,
+        onStep: (step) => turn.recordStep(step),
+        onToolResult: (trace) => turn.assembler.recordTrace(trace)
+      }
+      if (this.maxSteps !== undefined) loopInput.maxSteps = this.maxSteps
+      if (extensionRunner) {
+        const runner = extensionRunner
+        loopInput.prepareNextStep = async ({ step, history, toolsAllowed }) => {
+          await prepareExtensionStep(step, history, toolsAllowed)
+        }
+        loopInput.onAfterStep = async (step, afterContext) => {
+          const event: Parameters<ExtensionRunner['runAfterModelStep']>[0] = {
+            sessionId: request.sessionId,
+            step,
+            history: afterContext.history,
+            cwd: handle.cwd
+          }
+          if (afterContext.usage !== undefined) event.usage = afterContext.usage
+          return runner.runAfterModelStep(event)
+        }
+      }
+
+      await runModelLoop(loopInput)
+
+      // Publish and release in the same tick so listeners can immediately start the next turn.
+      turn.emitTerminal(await turn.complete())
+    } catch (error) {
+      if (turn.terminal && !turn.controller.signal.aborted) throw error
+      turn.emitTerminal(
+        await turn.fail(error instanceof Error ? error : new Error('Unknown chat provider error'))
+      )
+      if (error instanceof CompactionPersistenceFailed) throw error
+    } finally {
+      try {
+        if (turn.controller.signal.aborted) await turn.settleCancellation()
+      } finally {
+        if (this.activeTurns.get(key) === turn) this.activeTurns.delete(key)
+      }
+    }
+  }
+
+  private assertCanAccept(turn: ActiveTurn): void {
+    turn.controller.signal.throwIfAborted()
+    if (this.admissionClosed || !turn.canPersist)
+      throw new Error('Turn setup cannot continue after shutdown.')
+  }
+
+  private getTurnKey(ownerId: string, requestId: string): string {
+    return `${ownerId.length}:${ownerId}${requestId}`
+  }
+}
+
+export { TurnExecutor }
+export type { TurnExecutorOptions }

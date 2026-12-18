@@ -1,0 +1,222 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Mico Coding Agent · Execution and state",
+    "output": "docs/diagrams/mico-coding-agent.html",
+    "quality_profile": "showcase",
+    "locale": "en",
+    "parentHref": "mico-architecture.html"
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "desktop",
+      "type": "external",
+      "label": "Desktop host",
+      "sublabel": "Conversations",
+      "tag": "src/main/ai",
+      "explanation": "Binds models, window approvals, memory and the SQLite session adapter."
+    },
+    {
+      "id": "runtime",
+      "type": "backend",
+      "label": "Durable runtime",
+      "sublabel": "CodingAgent",
+      "tag": "runtime/turn",
+      "explanation": "Admission checks the budget before opening a fresh run. The executor streams model steps. Settlement persists the outcome and releases the matching attempt."
+    },
+    {
+      "id": "store",
+      "type": "database",
+      "label": "Session journal",
+      "sublabel": "SessionStore",
+      "tag": "session",
+      "explanation": "The host supplies SQLite or InMemorySessionStore. Unknown tool outcomes prevent unsafe retries."
+    },
+    {
+      "id": "memory",
+      "type": "database",
+      "label": "Scoped recall",
+      "sublabel": "MemoryContext",
+      "tag": "memory",
+      "explanation": "Capture preferences once per turn. Filter replaced revisions against replay receipts and pin the first projection. Memory writes require approval."
+    },
+    {
+      "id": "harness",
+      "type": "backend",
+      "label": "Headless harness",
+      "sublabel": "Minimal · Workspace · Test",
+      "tag": "harness",
+      "explanation": "Workspace adds discovery, branches and rewind to the minimal runtime. The test factory supplies a temporary workspace and a fake provider."
+    },
+    {
+      "id": "controller",
+      "type": "backend",
+      "label": "History controller",
+      "sublabel": "AgentController",
+      "tag": "agent-core",
+      "explanation": "Appends completed steps and manages steering and follow-up queues for headless runs."
+    },
+    {
+      "id": "tree",
+      "type": "database",
+      "label": "Branch history",
+      "sublabel": "SessionTree",
+      "tag": "session",
+      "explanation": "The current leaf selects replay history. A workspace may persist entries through JsonlSessionStore."
+    },
+    {
+      "id": "inputs",
+      "type": "backend",
+      "label": "Workspace sources",
+      "sublabel": "Guidance · Skills",
+      "tag": "workspace",
+      "explanation": "Both workspace entry points call prepareWorkspaceSources. Explicit guidance and discovery switches control disk access."
+    },
+    {
+      "id": "context",
+      "type": "backend",
+      "label": "Request preparation",
+      "sublabel": "Projection · Budget",
+      "tag": "context",
+      "explanation": "StepProjection applies extensions once and keeps appended steering. Context prepares provider messages and budgets tool results. The compaction algorithms are shared."
+    },
+    {
+      "id": "loop",
+      "type": "backend",
+      "label": "Model loop",
+      "sublabel": "runModelLoop",
+      "tag": "agent-core",
+      "explanation": "Durable runs supply an execution journal. Headless runs use the controller. Both use the same model loop."
+    },
+    {
+      "id": "tools",
+      "type": "security",
+      "label": "Tool registry",
+      "sublabel": "Approval · Revalidation",
+      "tag": "tools",
+      "explanation": "Interceptors may restrict execution. Revalidate approved targets before dispatch. Filesystem mutations share a queue. Local commands use the configured sandbox."
+    },
+    {
+      "id": "provider",
+      "type": "external",
+      "label": "Model provider",
+      "sublabel": "ChatProvider",
+      "tag": "ai-providers",
+      "explanation": "The selected provider streams generated content and tool calls."
+    }
+  ],
+  "connections": [
+    {
+      "id": "desktop-runtime",
+      "from": "desktop",
+      "to": "runtime",
+      "label": "startTurn",
+      "variant": "emphasis"
+    },
+    {
+      "id": "runtime-store",
+      "from": "runtime",
+      "to": "store",
+      "label": "journal"
+    },
+    {
+      "id": "runtime-memory",
+      "from": "runtime",
+      "to": "memory",
+      "label": "if configured"
+    },
+    {
+      "id": "runtime-inputs",
+      "from": "runtime",
+      "to": "inputs",
+      "label": "if project"
+    },
+    {
+      "id": "runtime-context",
+      "from": "runtime",
+      "to": "context",
+      "label": "prepare"
+    },
+    {
+      "id": "runtime-loop",
+      "from": "runtime",
+      "to": "loop",
+      "label": "direct",
+      "variant": "emphasis"
+    },
+    {
+      "id": "harness-inputs",
+      "from": "harness",
+      "to": "inputs",
+      "label": "if enabled"
+    },
+    {
+      "id": "harness-context",
+      "from": "harness",
+      "to": "context",
+      "label": "prepare"
+    },
+    {
+      "id": "harness-controller",
+      "from": "harness",
+      "to": "controller",
+      "label": "prompt",
+      "variant": "emphasis"
+    },
+    {
+      "id": "controller-tree",
+      "from": "controller",
+      "to": "tree",
+      "label": "append"
+    },
+    {
+      "id": "controller-loop",
+      "from": "controller",
+      "to": "loop",
+      "label": "run",
+      "variant": "emphasis"
+    },
+    {
+      "id": "loop-provider",
+      "from": "loop",
+      "to": "provider",
+      "label": "stream"
+    },
+    {
+      "id": "loop-tools",
+      "from": "loop",
+      "to": "tools",
+      "label": "tool calls"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Durable execution",
+      "items": [
+        "The desktop runtime records intent before tool dispatch.",
+        "Cancellation releases the attempt even when storage fails."
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Headless execution",
+      "items": [
+        "Minimal uses an in-memory tree. Workspace adds optional JSONL persistence.",
+        "Workspace snapshots restore files separately from conversation history."
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Shared preparation",
+      "items": [
+        "Workspace guidance enters the prompt as user data.",
+        "Built-in extensions are opt-in. Both paths keep steering appended after a transformation."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,416 @@
+import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import {
+  type TelemetryContext,
+  type TelemetrySpanEnd,
+  type TelemetrySpanStart
+} from '@mico/agent-core'
+import {
+  isProviderFinish,
+  type ChatProvider,
+  type ProviderUsage,
+  type ThinkingSelection
+} from '@mico/ai-providers'
+import { defineExtension, type Extension } from '../types'
+import { generateWindowedDiff } from '../../tools/filesystem/edit-diff'
+import { resolveWorkspacePath } from '../../tools/path-policy'
+import {
+  BashCommandInputSchema,
+  hasMaskedExitCode,
+  isVerificationSuiteCommand
+} from './verification-command'
+import { resolveSessionKey } from './session-key'
+import { FilePathInputSchema, formatDisplayPath } from './tracked-path'
+import * as z from 'zod'
+
+const SpecCriticResponseSchema = z.object({
+  verdict: z.enum(['PASS', 'GAP']),
+  gaps: z
+    .array(
+      z.object({
+        requirement: z.string().min(1),
+        file: z.string().min(1),
+        defect: z.string().min(1)
+      })
+    )
+    .default([])
+})
+
+export interface SpecCriticOptions {
+  readonly provider: ChatProvider
+  readonly thinkingEffort?: ThinkingSelection
+  readonly preferDiff?: boolean
+  readonly budgetMs?: number
+  readonly maxSteps?: number
+  readonly minRemainingBudgetFraction?: number
+  readonly minRemainingSteps?: number
+  readonly maxPriorVerifyPasses?: number
+  readonly maxCodeChars?: number
+  readonly criticTimeoutMs?: number
+  readonly telemetry?: TelemetryContext
+}
+
+type CriticTurnState = {
+  promptText: string
+  cwd: string | null
+  startedAtMs: number
+  stepCount: number
+  baselineContents: Map<string, string | null>
+  modifiedFiles: Map<string, string>
+  dirtySinceLastVerify: boolean
+  verifyPassCount: number
+  lastVerifyCommand: string | null
+  criticRan: boolean
+}
+
+function parseSpecCriticOutput(text: string): z.infer<typeof SpecCriticResponseSchema> | null {
+  const trimmed = text.trim()
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed)
+  const candidate = fenced ? fenced[1].trim() : trimmed
+  const firstBrace = candidate.indexOf('{')
+  const lastBrace = candidate.lastIndexOf('}')
+  if (firstBrace === -1 || lastBrace <= firstBrace) return null
+  try {
+    const parsed = SpecCriticResponseSchema.safeParse(
+      JSON.parse(candidate.slice(firstBrace, lastBrace + 1))
+    )
+    return parsed.success ? parsed.data : null
+  } catch {
+    return null
+  }
+}
+
+async function readModifiedFilesForCritic(
+  modifiedFiles: ReadonlyMap<string, string>,
+  baselineContents: ReadonlyMap<string, string | null>,
+  maxCodeChars: number,
+  preferDiff: boolean
+): Promise<string> {
+  const entries = [...modifiedFiles.entries()].sort((left, right) =>
+    left[0].localeCompare(right[0])
+  )
+  const blocks: string[] = []
+  let used = 0
+
+  for (const [displayPath, fullPath] of entries) {
+    let content: string
+    try {
+      content = await readFile(fullPath, 'utf8')
+    } catch {
+      continue
+    }
+    let header = `=== ${displayPath} ===\n`
+    let renderedContent = content
+    if (preferDiff && baselineContents.has(displayPath)) {
+      const baseline = baselineContents.get(displayPath)
+      if (baseline !== undefined && baseline !== null) {
+        const windowed = generateWindowedDiff(
+          baseline.replaceAll('\r\n', '\n'),
+          content.replaceAll('\r\n', '\n'),
+          5
+        )
+        if (!windowed.diff) continue
+        if (windowed.diff.length < content.length * 0.85) {
+          header = `=== ${displayPath} (unified diff, +${windowed.addedLines}/-${windowed.removedLines}) ===\n`
+          renderedContent = windowed.diff
+        }
+      } else if (baseline === null) {
+        header = `=== ${displayPath} (new file) ===\n`
+      }
+    }
+    const remaining = maxCodeChars - used - header.length - 4
+    if (remaining <= 64) break
+    const body =
+      renderedContent.length <= remaining
+        ? renderedContent
+        : `${renderedContent.slice(0, remaining - 16)}\n[...truncated]`
+    const block = `${header}${body}`
+    blocks.push(block)
+    used += block.length + 2
+  }
+  return blocks.join('\n\n')
+}
+
+const SPEC_CRITIC_SYSTEM_PROMPT = [
+  'You are an independent, strictly factual code specification auditor. Be concise and output JSON immediately.',
+  'Compare the modified source diffs/files against EVERY numbered requirement and edge case stated in the user task.',
+  'Specifically trace concrete code bugs visible in the implementation: floating-point precision drift across repeated fractional increments, exact boundary inequalities (<= vs <), empty-input edge cases, line-ending and EOF newline preservation, missing error throws or wrong error classes, escaping/quoting bugs, cycle or missing-reference detection, prototype key hazards, and deterministic ordering.',
+  'Do NOT report style preferences, comments, or speculative concerns not grounded in the task specification.',
+  'Respond with ONLY valid JSON matching:',
+  '{"verdict":"PASS","gaps":[]}',
+  'or:',
+  '{"verdict":"GAP","gaps":[{"requirement":"short req ref","file":"path","defect":"exact code defect and minimal fix"}]}'
+].join('\n')
+
+/**
+ * Budget-gated, single-shot, tool-free L3 Diff-First Critic (`arXiv:2610.34577`).
+ * Captures pre-edit baseline snapshots on `onToolCall` so large files audit via compact
+ * windowed unified diffs rather than 14,000 chars of untouched boilerplate. Runs in an
+ * isolated prompt with zero assistant chain-of-thought (eliminating confirmation bias),
+ * records its own telemetry span/usage transparently, and fails open on error/timeout.
+ */
+export function createSpecCriticExtension(options: SpecCriticOptions): Extension {
+  const minRemainingBudgetFraction = options.minRemainingBudgetFraction ?? 0.45
+  const minRemainingSteps = options.minRemainingSteps ?? 3
+  const maxPriorVerifyPasses = options.maxPriorVerifyPasses ?? 1
+  const maxCodeChars = options.maxCodeChars ?? 14_000
+  const criticTimeoutMs = options.criticTimeoutMs ?? 25_000
+  const thinkingEffort = options.thinkingEffort ?? 'low'
+  const preferDiff = options.preferDiff ?? true
+  const stateBySession = new Map<string, CriticTurnState>()
+
+  return defineExtension({
+    name: 'l3-spec-critic',
+    setup(api) {
+      api.onBeforeTurn((event) => {
+        stateBySession.set(resolveSessionKey(event.sessionId), {
+          promptText: event.promptText,
+          cwd: event.cwd,
+          startedAtMs: performance.now(),
+          stepCount: 0,
+          baselineContents: new Map<string, string | null>(),
+          modifiedFiles: new Map<string, string>(),
+          dirtySinceLastVerify: false,
+          verifyPassCount: 0,
+          lastVerifyCommand: null,
+          criticRan: false
+        })
+      })
+
+      api.onBeforeModelStep((event) => {
+        const state = stateBySession.get(resolveSessionKey(event.sessionId))
+        if (state) state.stepCount = event.step
+      })
+
+      api.onAfterTurn((event) => {
+        stateBySession.delete(resolveSessionKey(event.sessionId))
+      })
+
+      api.onToolCall(async (event) => {
+        if (event.toolName !== 'Edit' && event.toolName !== 'Write') return { action: 'allow' }
+        const state = stateBySession.get(resolveSessionKey(event.sessionId))
+        if (!state) return { action: 'allow' }
+        const parsed = FilePathInputSchema.safeParse(event.input)
+        if (!parsed.success) return { action: 'allow' }
+        let resolvedTarget
+        try {
+          resolvedTarget = await resolveWorkspacePath(event.cwd, parsed.data.file_path, {
+            allowMissing: true
+          })
+        } catch {
+          // Reject out-of-workspace / traversal / escaping symlink targets before reading.
+          return { action: 'allow' }
+        }
+        if (resolvedTarget.isProtected) {
+          // Never pre-read protected files (e.g. .env, .git/*) prior to authorization.
+          return { action: 'allow' }
+        }
+        const displayPath = formatDisplayPath(event.cwd, resolvedTarget.path)
+        if (!state.baselineContents.has(displayPath)) {
+          try {
+            state.baselineContents.set(displayPath, await readFile(resolvedTarget.path, 'utf8'))
+          } catch {
+            state.baselineContents.set(displayPath, null)
+          }
+        }
+        return { action: 'allow' }
+      })
+
+      api.onToolResult((event) => {
+        const state = stateBySession.get(resolveSessionKey(event.sessionId))
+        if (!state || event.isError) return
+        if (event.toolName === 'Edit' || event.toolName === 'Write') {
+          const parsed = FilePathInputSchema.safeParse(event.input)
+          if (parsed.success) {
+            const fullPath = resolve(event.cwd, parsed.data.file_path)
+            const displayPath = formatDisplayPath(event.cwd, parsed.data.file_path)
+            state.modifiedFiles.set(displayPath, fullPath)
+          }
+          state.dirtySinceLastVerify = true
+        } else if (event.toolName === 'Bash') {
+          const parsed = BashCommandInputSchema.safeParse(event.input)
+          if (
+            parsed.success &&
+            isVerificationSuiteCommand(parsed.data.command) &&
+            !hasMaskedExitCode(parsed.data.command)
+          ) {
+            state.dirtySinceLastVerify = false
+            state.verifyPassCount += 1
+            state.lastVerifyCommand = parsed.data.command
+          }
+        }
+      })
+
+      api.onAfterModelStep(async (event) => {
+        if (event.step.toolResults.length > 0) return
+        if (event.signal?.aborted) return
+        const state = stateBySession.get(resolveSessionKey(event.sessionId))
+        if (!state || state.criticRan || state.modifiedFiles.size === 0) return
+        if (state.dirtySinceLastVerify || !state.promptText.trim()) return
+        // Skip critic when the agent already ran multiple passing verification iterations.
+        if (state.verifyPassCount > maxPriorVerifyPasses) return
+
+        const remainingSteps =
+          options.maxSteps !== undefined
+            ? options.maxSteps - Math.max(1, state.stepCount)
+            : event.remainingSteps
+        if (remainingSteps !== undefined && remainingSteps < minRemainingSteps) {
+          return
+        }
+
+        let effectiveTimeoutMs = criticTimeoutMs
+        if (options.budgetMs !== undefined && options.budgetMs > 0) {
+          const elapsed = event.elapsedMs ?? performance.now() - state.startedAtMs
+          const remaining = options.budgetMs - elapsed
+          if (remaining < options.budgetMs * minRemainingBudgetFraction) {
+            return
+          }
+          effectiveTimeoutMs = Math.min(
+            criticTimeoutMs,
+            Math.max(4_000, Math.floor(remaining * 0.4))
+          )
+        }
+
+        state.criticRan = true
+        const codeBundle = await readModifiedFilesForCritic(
+          state.modifiedFiles,
+          state.baselineContents,
+          maxCodeChars,
+          preferDiff
+        )
+        if (!codeBundle || event.signal?.aborted) return
+
+        const criticController = new AbortController()
+        const onParentAbort = (): void => {
+          criticController.abort(event.signal?.reason)
+        }
+        if (event.signal) {
+          if (event.signal.aborted) {
+            criticController.abort(event.signal.reason)
+          } else {
+            event.signal.addEventListener('abort', onParentAbort, { once: true })
+          }
+        }
+        const timer = setTimeout(() => criticController.abort(), effectiveTimeoutMs)
+        const spanId = `critic-${randomUUID().slice(0, 8)}`
+        const spanStartMs = performance.now()
+        const spanStart: TelemetrySpanStart | null = options.telemetry
+          ? {
+              traceId: options.telemetry.traceId,
+              spanId,
+              kind: 'model_step',
+              name: 'spec-critic',
+              startedAtMs: spanStartMs
+            }
+          : null
+        if (spanStart && options.telemetry?.parentSpanId) {
+          spanStart.parentSpanId = options.telemetry.parentSpanId
+        }
+        if (spanStart) options.telemetry?.sink.onSpanStart?.(spanStart)
+
+        try {
+          const stream = await options.provider.stream({
+            messages: [
+              { role: 'system', parts: [{ type: 'text', text: SPEC_CRITIC_SYSTEM_PROMPT }] },
+              {
+                role: 'user',
+                parts: [
+                  {
+                    type: 'text',
+                    text: [
+                      'Task Specification:',
+                      state.promptText,
+                      '',
+                      `Last Passing Test Command: ${state.lastVerifyCommand ?? '(verified)'}`,
+                      '',
+                      'Current Modified Source Files:',
+                      codeBundle
+                    ].join('\n')
+                  }
+                ]
+              }
+            ],
+            thinkingEffort,
+            // Reserve headroom for adaptive thinking tokens plus the compact JSON verdict.
+            maxTokens: 2_400,
+            cacheRetention: 'none',
+            collectPerformanceMetrics: true,
+            signal: criticController.signal
+          })
+          let responseText = ''
+          let usage: ProviderUsage | undefined
+          let finishReason: TelemetrySpanEnd['finishReason']
+          let ttftMs: number | undefined
+          for await (const part of stream) {
+            if (part.type === 'text-delta') {
+              if (ttftMs === undefined)
+                ttftMs = Math.max(0, Math.round(performance.now() - spanStartMs))
+              responseText += part.delta
+            } else if (isProviderFinish(part)) {
+              if (part.usage) usage = part.usage
+              if (part.reason === 'stop' || part.reason === 'length') {
+                finishReason = part.reason
+              }
+            }
+          }
+          if (options.telemetry) {
+            const finishedAtMs = performance.now()
+            const spanEnd: TelemetrySpanEnd = {
+              traceId: options.telemetry.traceId,
+              spanId,
+              kind: 'model_step',
+              name: 'spec-critic',
+              startedAtMs: spanStartMs,
+              finishedAtMs,
+              durationMs: Math.max(0, Math.round(finishedAtMs - spanStartMs)),
+              status: 'ok'
+            }
+            if (options.telemetry.parentSpanId)
+              spanEnd.parentSpanId = options.telemetry.parentSpanId
+            if (usage) spanEnd.usage = usage
+            if (finishReason) spanEnd.finishReason = finishReason
+            if (ttftMs !== undefined) spanEnd.timeToFirstTokenMs = ttftMs
+            options.telemetry.sink.onSpanEnd?.(spanEnd)
+          }
+
+          const parsed = parseSpecCriticOutput(responseText)
+          if (!parsed || parsed.verdict !== 'GAP' || parsed.gaps.length === 0) {
+            return undefined
+          }
+
+          const gapLines = parsed.gaps
+            .slice(0, 4)
+            .map((gap, idx) => `${idx + 1}. [${gap.file}] ${gap.requirement}: ${gap.defect}`)
+            .join('\n')
+          return {
+            action: 'continue',
+            continuationPrompt: `Independent specification audit found concrete defect(s) in your modified files:\n${gapLines}\n\nFix these exact defect(s) directly, then re-run the test suite once to confirm it passes.`
+          }
+        } catch {
+          if (options.telemetry) {
+            const finishedAtMs = performance.now()
+            const spanEnd: TelemetrySpanEnd = {
+              traceId: options.telemetry.traceId,
+              spanId,
+              kind: 'model_step',
+              name: 'spec-critic',
+              startedAtMs: spanStartMs,
+              finishedAtMs,
+              durationMs: Math.max(0, Math.round(finishedAtMs - spanStartMs)),
+              status: criticController.signal.aborted ? 'aborted' : 'error'
+            }
+            if (options.telemetry.parentSpanId)
+              spanEnd.parentSpanId = options.telemetry.parentSpanId
+            options.telemetry.sink.onSpanEnd?.(spanEnd)
+          }
+          // Fail open: critic errors or timeouts never block a passing turn.
+          return undefined
+        } finally {
+          clearTimeout(timer)
+          event.signal?.removeEventListener('abort', onParentAbort)
+        }
+      })
+    }
+  })
+}

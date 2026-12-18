@@ -24,7 +24,7 @@
 ## 持久化宿主（`CodingAgent`）不变量与陷阱
 
 - **必填依赖**：`runtime`（`SessionStore`）、`models`（`SessionModels`）与 `requestApproval`（按 owner/session/request 隔离并响应取消）。跨回合保持同一 `CodingAgent` 实例，确保 `abortTurn`、`steerTurn` 与 `compact` 命中活动任务。
-- **默认策略、Ring-1 前缀与关闭**：`turn-context.ts` 默认 `cacheRetention = 'short'`（传 `'none'` 关闭）并设置 `collectPerformanceMetrics = true`，跨回合将 Ring-1 静态前缀（`AGENTS.md`、`SkillCatalog`、MCP 提示）固定在 `System` 之后、`User1` 之前并配合会话级 `TurnObservations`。**关闭顺序**：`beginShutdown()` → 保存草稿 → `drain()` → 关闭存储。
+- **默认策略、Ring-1 前缀与关闭**：`context.ts` 默认 `cacheRetention = 'short'`（传 `'none'` 关闭）并设置 `collectPerformanceMetrics = true`，跨回合将 Ring-1 静态前缀（`AGENTS.md`、`SkillCatalog`、MCP 提示）固定在 `System` 之后、`User1` 之前并配合会话级 `TurnObservations`。**关闭顺序**：`beginShutdown()` → 保存草稿 → `drain()` → 关闭存储。
 - **预算与记忆**：`applicationInputBudgetTokens` 默认 `48,000`（设为 `false` 仅停用准入/步骤预算，工具历史配额、去重与 `maxSummaryChars` `20,000` 仍生效）。`memories.openContext({ projectId })` 绑定注册 `projectId`/用户作用域、拦截投毒写入、校验 revision 与可选 `evidencePaths` 过期状态、双权限模式均需审批，且仅在落盘后返回回执。
 - **Steering 与交接**：`steerTurn` 重试须复用客户端 `id`；`applied` 仅表示写入准备好的请求输入；未应用的 steering/follow-up 不进入重放。**陷阱**：省略 `TurnRunHandle.turnContextEnd` 会把单回合动态引用（`MemoryRef`/交接提示）放在重放步骤之后。较晚的已应用纠偏会使更早的 `checkpointTaskProgress` 退役。
 
