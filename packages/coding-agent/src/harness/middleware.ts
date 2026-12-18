@@ -73,6 +73,9 @@ const VERIFY_SUITE_CMD_PATTERN =
 const NON_VERIFY_LEADING_CMD_RE =
   /^(?:echo|printf|true|false|:|which|type|command|cat|head|tail|grep|rg|ls|wc|stat|file|#)\b/i
 const NOOP_VERIFY_FLAG_RE = /(?:^|\s)(?:--version|--help|-v|-h)(?=$|\s)/
+const NODE_INLINE_EVAL_FLAG_RE = /(?:^|\s)(?:-e|--eval|-p|--print|-c|--check)(?=$|\s|=)/
+const DIRECT_NODE_TEST_FILE_RE =
+  /^node(?:\s+(?:--[a-z0-9-]+(?:=\S+)?|-[a-df-oq-z]+))*\s+["']?[^\s"']+\.(?:test|spec)\.[cm]?[jt]sx?["']?(?=$|\s)/i
 
 const PackageScriptsSchema = z.object({
   scripts: z.record(z.string(), z.string()).optional()
@@ -228,22 +231,80 @@ function hasMaskedExitCode(command: string): boolean {
   return false
 }
 
+function splitShellSegments(command: string): string[] {
+  const segments: string[] = []
+  let current = ''
+  let quote: "'" | '"' | null = null
+  let escaped = false
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]
+    if (escaped) {
+      current += ch
+      escaped = false
+      continue
+    }
+    if (ch === '\\' && quote !== "'") {
+      current += ch
+      escaped = true
+      continue
+    }
+    if (quote !== null) {
+      current += ch
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      current += ch
+      continue
+    }
+    if (ch === ';' || ch === '\n') {
+      segments.push(current)
+      current = ''
+      continue
+    }
+    if ((ch === '&' && command[i + 1] === '&') || (ch === '|' && command[i + 1] === '|')) {
+      segments.push(current)
+      current = ''
+      i += 1
+      continue
+    }
+    if (ch === '|') {
+      segments.push(current)
+      current = ''
+      continue
+    }
+    current += ch
+  }
+  if (current) segments.push(current)
+  return segments
+}
+
 /**
  * Checks whether a shell command runs an actual verification suite rather than a no-op
  * (`--version`, `-v`, `--help`, `-h`) or quoted text (`echo "pnpm test"`, `printf "node --test"`).
  */
 function isVerificationSuiteCommand(command: string): boolean {
-  const stripped = stripQuotedStrings(command)
-  const segments = stripped.split(/(?:&&|\|\||[;|\n])/)
-  for (const rawSegment of segments) {
-    let segment = rawSegment.trim()
-    if (!segment) continue
-    // Strip leading environment variable assignments (e.g. `RUN_ID=first node --test`).
-    segment = segment.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]*\s+)+/, '').trim()
-    if (!segment) continue
-    if (NON_VERIFY_LEADING_CMD_RE.test(segment)) continue
-    if (NOOP_VERIFY_FLAG_RE.test(segment)) continue
-    if (VERIFY_SUITE_CMD_PATTERN.test(segment)) return true
+  const rawSegments = splitShellSegments(command)
+  for (const rawSegment of rawSegments) {
+    const trimmedRaw = rawSegment
+      .trim()
+      .replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s]*)\s+)+/, '')
+      .trim()
+    const strippedSegment = stripQuotedStrings(rawSegment)
+      .trim()
+      .replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]*\s+)+/, '')
+      .trim()
+    if (!strippedSegment) continue
+    if (NON_VERIFY_LEADING_CMD_RE.test(strippedSegment)) continue
+    if (NOOP_VERIFY_FLAG_RE.test(strippedSegment)) continue
+    if (VERIFY_SUITE_CMD_PATTERN.test(strippedSegment)) return true
+    if (
+      !NODE_INLINE_EVAL_FLAG_RE.test(strippedSegment) &&
+      DIRECT_NODE_TEST_FILE_RE.test(trimmedRaw)
+    ) {
+      return true
+    }
   }
   return false
 }
@@ -1569,7 +1630,9 @@ export {
   createReasoningSandwichExtension,
   createSpecCriticExtension,
   createVerificationGateExtension,
-  findBrokenFileLineCitations
+  findBrokenFileLineCitations,
+  hasMaskedExitCode,
+  isVerificationSuiteCommand
 }
 export type {
   EditFeedbackAndBreakerOptions,

@@ -12,6 +12,7 @@ import {
 } from '@mico/agent-core'
 import { ProviderError } from '@mico/ai-providers'
 import * as z from 'zod'
+import { hasMaskedExitCode, isVerificationSuiteCommand } from '../harness/middleware'
 import type { WorkspaceHarnessOptions } from '../harness/types'
 import { createWorkspaceHarness } from '../harness/workspace-harness'
 import { createLocalBashOperations } from '../tools/operations'
@@ -85,11 +86,7 @@ const REFERENCE_EVAL_PRICING_BY_PROTOCOL = {
 const DEFAULT_REFERENCE_EVAL_PRICING: EvalCostPricing =
   REFERENCE_EVAL_PRICING_BY_PROTOCOL['anthropic-5m']
 
-const VERIFY_SUITE_CMD_PATTERN =
-  /\b(?:node\s+--test|(?:pnpm|npm|yarn|bun)\b[^\n;&|]*\b(?:test|lint|typecheck|check|build)\b|vitest|jest|pytest|mocha|ava|mypy|ruff|cargo\s+(?:test|check|clippy)|go\s+(?:test|vet|build)|tsc\b|eslint|oxlint|make\s+(?:test|check))\b/i
-const NON_VERIFY_LEADING_CMD_RE =
-  /^(?:echo|printf|true|false|:|which|type|command|cat|head|tail|grep|rg|ls|wc|stat|file|#)\b/i
-const NOOP_VERIFY_FLAG_RE = /(?:^|\s)(?:--version|--help|-v|-h)(?=$|\s)/
+const isVerificationCommand = isVerificationSuiteCommand
 
 const CommandStringSchema = z.string().min(1)
 const FilePathInputSchema = z.object({
@@ -281,52 +278,6 @@ function isBlockedPair(pair: readonly [EvalTrialResult, EvalTrialResult]): boole
   return (
     pair[0].failureCategory === 'provider_error' || pair[1].failureCategory === 'provider_error'
   )
-}
-
-function stripQuotedStrings(command: string): string {
-  return command.replace(/'[^']*'/g, ' ').replace(/"(?:\\.|[^"\\])*"/g, ' ')
-}
-
-/**
- * Checks whether a shell command masks exit codes via unguarded pipes (`|` without `pipefail`),
- * `set +e` / `set +o errexit`, or explicit success swallowing (`|| true`, `; true`, `|| :`,
- * `; :`, `|| echo`, `; echo`, `; exit 0`, etc.).
- */
-function hasMaskedExitCode(command: string): boolean {
-  const stripped = stripQuotedStrings(command)
-  if (/(?:^|[;&|(\s\n])set\s+(?:\+e|\+o\s+errexit)(?=$|[\s;&|)\n])/.test(stripped)) {
-    return true
-  }
-  if (
-    /(?:\|\||;|\n)\s*(?:true\b|:(?=$|[\s;&|)\n])|(?:echo|printf)\b|exit(?:\s+0)?(?=$|[\s;&|)\n]))/.test(
-      stripped
-    )
-  ) {
-    return true
-  }
-  const hasPipe = /(?:^|[^|])\|(?:[^|]|$)/.test(stripped)
-  if (hasPipe && !/\bpipefail\b/.test(stripped)) return true
-  return false
-}
-
-/**
- * Checks whether a shell command runs a genuine verification suite rather than a no-op
- * (`--version`, `-v`, `--help`, `-h`) or quoted text (`echo "node --test"`).
- */
-function isVerificationCommand(command: string): boolean {
-  const stripped = stripQuotedStrings(command)
-  const segments = stripped.split(/(?:&&|\|\||[;|\n])/)
-  for (const rawSegment of segments) {
-    let segment = rawSegment.trim()
-    if (!segment) continue
-    // Strip leading environment variable assignments (e.g. `RUN_ID=first node --test`).
-    segment = segment.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]*\s+)+/, '').trim()
-    if (!segment) continue
-    if (NON_VERIFY_LEADING_CMD_RE.test(segment)) continue
-    if (NOOP_VERIFY_FLAG_RE.test(segment)) continue
-    if (VERIFY_SUITE_CMD_PATTERN.test(segment)) return true
-  }
-  return false
 }
 
 function normalizeTrajectoryPath(workspaceDir: string, rawPath: string): string {

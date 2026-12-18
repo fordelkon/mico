@@ -926,6 +926,38 @@ describe('frontier harness middleware and correctness fixes', () => {
     }
   })
 
+  it('user runs a direct node test file after editing when VerificationGate is active, then verification clears without nudges', async () => {
+    const testHarness = await createTestHarness({
+      files: {
+        'src/calc.mjs': 'export const add = (a, b) => a - b\n',
+        'test/calc.test.mjs':
+          'import test from "node:test"\nimport assert from "node:assert/strict"\nimport { add } from "../src/calc.mjs"\ntest("adds", () => assert.equal(add(1, 2), 3))\n'
+      },
+      extensions: [createVerificationGateExtension({ maxUnverifiedNudges: 2 })],
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/calc.mjs', old_string: 'a - b', new_string: 'a + b' },
+            'e1'
+          )
+        ]),
+        fauxResponse([
+          fauxToolCall('Bash', { command: 'node test/calc.test.mjs' }, 'direct-node-test')
+        ]),
+        fauxResponse('Verified directly with node test file.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Fix add.')
+      expect(result.text).toBe('Verified directly with node test file.')
+      expect(testHarness.eventsOfType('continuation_injected')).toHaveLength(0)
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
   it('user cites fenced code blocks ranges and trailing-newline lines when verifying citations, then only truly broken citations flag', async () => {
     const cwd = await createTemporaryWorkspace('mico-citations-')
     try {

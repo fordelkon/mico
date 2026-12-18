@@ -943,7 +943,14 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
     expect(isVerificationCommand('node --test --version')).toBe(false)
     expect(isVerificationCommand('vitest --help')).toBe(false)
     expect(isVerificationCommand('echo "node --test test/visible.test.mjs"')).toBe(false)
+    expect(isVerificationCommand('echo "node test/visible.test.mjs"')).toBe(false)
+    expect(isVerificationCommand('echo "ok; node test/visible.test.mjs"')).toBe(false)
+    expect(isVerificationCommand('node -e "console.log(\'test/visible.test.mjs\')"')).toBe(false)
+    expect(isVerificationCommand('node src/math.mjs')).toBe(false)
     expect(isVerificationCommand('node --test test/visible.test.mjs')).toBe(true)
+    expect(isVerificationCommand('node test/visible.test.mjs')).toBe(true)
+    expect(isVerificationCommand('node "test/visible.test.mjs"')).toBe(true)
+    expect(isVerificationCommand('node --experimental-strip-types ./tests/math.spec.ts')).toBe(true)
 
     // 1) Masked exit code + no-op version check must NOT clear verifiedAfterLastEdit -> luckyPass=true.
     const maskedTrial = await runSingleEvalTrial({
