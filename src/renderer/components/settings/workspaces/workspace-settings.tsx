@@ -24,7 +24,6 @@ import {
   TooltipProvider,
   TooltipTrigger
 } from '@mico/ui'
-import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import {
   Archive,
   Check,
@@ -39,100 +38,27 @@ import {
 import * as React from 'react'
 
 import { SettingsAlert, SettingsPageShell } from '../settings-shell'
+import { useWorkspaceSettings } from './use-workspace-settings'
 
 function WorkspaceSettings(): React.JSX.Element {
-  const [projects, setProjects] = React.useState<WorkspaceProject[]>([])
-  const [isLoading, setIsLoading] = React.useState(true)
-  const [error, setError] = React.useState<string | null>(null)
-  const [renamingId, setRenamingId] = React.useState<string | null>(null)
-  const [renameDraft, setRenameDraft] = React.useState('')
-  const [archiveProject, setArchiveProject] = React.useState<WorkspaceProject | null>(null)
-
-  const loadProjects = React.useCallback(async (): Promise<void> => {
-    setError(null)
-    try {
-      setProjects(await window.api.workspaces.list())
-    } catch {
-      setError('Workspaces could not be loaded. Try opening Workspace Settings again.')
-    } finally {
-      setIsLoading(false)
-    }
-  }, [])
-
-  React.useEffect(() => {
-    let active = true
-    void window.api.workspaces.list().then(
-      (loadedProjects) => {
-        if (!active) return
-        setProjects(loadedProjects)
-        setIsLoading(false)
-      },
-      () => {
-        if (!active) return
-        setError('Workspaces could not be loaded. Try opening Workspace Settings again.')
-        setIsLoading(false)
-      }
-    )
-    return () => {
-      active = false
-    }
-  }, [])
-
-  const addProject = async (): Promise<void> => {
-    setError(null)
-    try {
-      const project = await window.api.workspaces.addFromDialog()
-      if (!project) return
-      await loadProjects()
-    } catch {
-      setError('The selected folder could not be added. Choose an existing folder and try again.')
-    }
-  }
-  const setDefault = async (projectId: string): Promise<void> => {
-    setError(null)
-    try {
-      await window.api.workspaces.setDefault(projectId)
-      await loadProjects()
-    } catch {
-      setError('The default workspace could not be changed. Try again.')
-    }
-  }
-  const revealWorkspace = async (projectId: string): Promise<void> => {
-    setError(null)
-    try {
-      await window.api.workspaces.reveal(projectId)
-    } catch {
-      setError('The workspace folder could not be opened. Try again.')
-    }
-  }
-  const saveRename = async (projectId: string): Promise<void> => {
-    const name = renameDraft.trim()
-    if (!name) return
-    setError(null)
-    try {
-      await window.api.workspaces.rename({ projectId, name })
-      setRenamingId(null)
-      await loadProjects()
-    } catch {
-      setError('The workspace name could not be changed. Try again.')
-    }
-  }
-  const cancelRename = (): void => {
-    setRenamingId(null)
-    setRenameDraft('')
-  }
-  const confirmArchive = async (): Promise<void> => {
-    if (!archiveProject) return
-    setError(null)
-    try {
-      await window.api.workspaces.archive(archiveProject.id)
-      setArchiveProject(null)
-      await loadProjects()
-    } catch {
-      setArchiveProject(null)
-      setError('The workspace could not be archived. Choose another default workspace first.')
-    }
-  }
+  const {
+    projects,
+    isLoading,
+    error,
+    renamingId,
+    renameDraft,
+    archiveProject,
+    setRenameDraft,
+    beginRename,
+    cancelRename,
+    requestArchive,
+    cancelArchive,
+    addProject,
+    setDefault,
+    revealWorkspace,
+    saveRename,
+    confirmArchive
+  } = useWorkspaceSettings()
 
   const showHeaderAction = isLoading || projects.length > 0
 
@@ -304,8 +230,7 @@ function WorkspaceSettings(): React.JSX.Element {
                               ink={false}
                               label={`Rename ${project.name}`}
                               onClick={() => {
-                                setRenamingId(project.id)
-                                setRenameDraft(project.name)
+                                beginRename(project)
                               }}
                               size="icon-xs"
                               type="button"
@@ -317,7 +242,7 @@ function WorkspaceSettings(): React.JSX.Element {
                               icon={<Archive aria-hidden="true" className="size-3.5" />}
                               ink={false}
                               label={`Archive ${project.name}`}
-                              onClick={() => setArchiveProject(project)}
+                              onClick={() => requestArchive(project)}
                               size="icon-xs"
                               type="button"
                               variant="ghost"
@@ -366,7 +291,7 @@ function WorkspaceSettings(): React.JSX.Element {
       <AlertDialog
         open={archiveProject !== null}
         onOpenChange={(open) => {
-          if (!open) setArchiveProject(null)
+          if (!open) cancelArchive()
         }}
       >
         <AlertDialogContent>

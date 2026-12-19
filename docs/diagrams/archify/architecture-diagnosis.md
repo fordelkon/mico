@@ -13,6 +13,11 @@ This diagnosis covers the desktop architecture map and the shared execution seam
 - **Named SessionStore dependency views**. `TurnAdmissionStore`, `SessionProfileStore`, `SessionCompactionReadStore`, `SessionCompactionStore`, and `SessionTitleStore` now define the exact operations consumed by each runtime seam. The public `SessionStore` facade and concrete stores remain unchanged.
   - Consumers updated: turn admission and executor, model profile, automatic and manual compaction, and the package root type exports.
   - This keeps persistence ownership in the session store while reducing knowledge each caller needs about unrelated operations.
+- **Shared OpenAI request context**. OpenAI-compatible and OpenAI Responses adapters now use one internal header builder for JSON content type, bearer authentication, and session affinity. Custom authorization and affinity headers retain precedence, while protocol-specific request bodies and stream parsers remain in their adapters.
+  - Sources: `packages/ai-providers/src/transport/request-context.ts`, `packages/ai-providers/src/adapters/openai-compatible.ts`, and `packages/ai-providers/src/adapters/openai-responses.ts`.
+
+- **Workspace settings domain seam**. `useWorkspaceSettings` now owns workspace IPC, loading, rename, archive and error state, leaving the page focused on rendering.
+  - Source: `src/renderer/components/settings/workspaces/use-workspace-settings.ts`.
 
 ## Findings for the next iteration
 

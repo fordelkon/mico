@@ -28,6 +28,7 @@ import { createTaggedThinkingExtractor } from '../streaming/tagged-thinking'
 import { createToolCallAssembler } from '../streaming/tool-calls'
 import { getOptimisticThinkingCapabilities } from '../thinking-preferences'
 import { clampPromptCacheKey } from '../replay/identifiers'
+import { createOpenAIRequestHeaders } from '../transport/request-context'
 
 type OpenAICompatibleConfiguration = Extract<
   ChatProviderConfiguration,
@@ -292,18 +293,15 @@ function createOpenAICompatibleProvider(
       signal,
       onPerformanceMetrics
     }) => {
-      const headers = new Headers({
-        'content-type': 'application/json',
-        ...configuration.headers
-      })
-      if (configuration.apiKey && !headers.has('authorization'))
-        headers.set('authorization', `Bearer ${configuration.apiKey}`)
       const serializedMessages = toMessages(messages)
       const serializedTools = tools?.length ? toTools(tools) : undefined
       const promptCacheKey =
         sessionId && cacheRetention !== 'none' ? clampPromptCacheKey(sessionId) : undefined
-      if (promptCacheKey && !headers.has('x-session-id'))
-        headers.set('x-session-id', promptCacheKey)
+      const headers = createOpenAIRequestHeaders({
+        apiKey: configuration.apiKey,
+        headers: configuration.headers,
+        sessionId: promptCacheKey
+      })
       const features: OptionalRequestFeature[] = []
       if (serializedTools && toolChoice === 'none') features.push('toolChoiceNone')
       if (collectPerformanceMetrics) features.push('streamOptions')

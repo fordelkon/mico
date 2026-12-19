@@ -29,6 +29,7 @@ import { createTextChunkEmitter } from '../streaming/text-chunks'
 import { createToolCallAssembler } from '../streaming/tool-calls'
 import { getOptimisticThinkingCapabilities } from '../thinking-preferences'
 import { clampPromptCacheKey } from '../replay/identifiers'
+import { createOpenAIRequestHeaders } from '../transport/request-context'
 
 type OpenAIResponsesConfiguration = Extract<
   ChatProviderConfiguration,
@@ -330,14 +331,11 @@ function createOpenAIResponsesProvider(
           }
           if (variant.includeThinking) body.reasoning = { effort: thinkingEffort, summary: 'auto' }
 
-          const headers = new Headers({
-            'content-type': 'application/json',
-            ...configuration.headers
+          const headers = createOpenAIRequestHeaders({
+            apiKey: configuration.apiKey,
+            headers: configuration.headers,
+            sessionId: promptCacheKey
           })
-          if (configuration.apiKey && !headers.has('authorization'))
-            headers.set('authorization', `Bearer ${configuration.apiKey}`)
-          if (promptCacheKey && !headers.has('x-session-id'))
-            headers.set('x-session-id', promptCacheKey)
           return dependencies.fetch(responsesUrl, {
             method: 'POST',
             headers,
