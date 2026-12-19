@@ -139,7 +139,12 @@
         "src/main/ai/session/journal/checkpoints.ts",
         "packages/coding-agent/src/context/provider-messages.ts"
       ],
-      "symbols": ["buildReplayBindings", "getSessionReplay", "SessionCheckpoints", "toProviderCheckpointContext"],
+      "symbols": [
+        "buildReplayBindings",
+        "getSessionReplay",
+        "SessionCheckpoints",
+        "toProviderCheckpointContext"
+      ],
       "invariants": {
         "en": [
           "Retries reuse the original checkpoint. The desktop store verifies its source digest before replay and drops response IDs from other checkpoints.",

@@ -553,7 +553,13 @@
         "src/main/ai/session/runs.ts",
         "src/main/ipc/renderer-sender-gate.ts"
       ],
-      "symbols": ["FollowUpQueue", "SessionFollowUps", "TurnDisplayAssembler", "runAfterTurn", "RendererSenderGate"],
+      "symbols": [
+        "FollowUpQueue",
+        "SessionFollowUps",
+        "TurnDisplayAssembler",
+        "runAfterTurn",
+        "RendererSenderGate"
+      ],
       "invariants": {
         "en": [
           "The queue head is consumed in the same transaction as the new turn. If admission fails, the item remains queued.",
