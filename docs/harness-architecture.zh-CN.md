@@ -480,11 +480,19 @@ try {
 
 > **Harness 过期清理纪律（`HARNESS_CHECKLIST` 与 `FreeHand arXiv:2612.02442`）**：每项 Harness 中间件均需明确记录“存在原因与退出条件”。底层结构化 ACI 与安全边界永久保留（`resolveWorkspacePath`、`authorizeTool`、`ExecutionJournal`、`TelemetryContext`），而面向特定模型代际的提示词或过程门禁须随更强模型发布定期重跑配对 A/B 消融，一旦基线在更低延迟与成本下追平即及时下线，防止 Harness 腐化。
 
+### 架构视图评估
+
+当前 Archify 图集已经覆盖从系统上下文到协议细节的主要执行架构。桌面总图作为容器与组件导航视图。系统上下文图明确用户、工作区、配置中的 Provider、已审核 MCP 服务和 Electron 运行环境。持久化回合图明确准入、压缩、检查点固定、分发前写入意图日志、发布前完成结算、重启恢复和关停排空。
+
+最重要的设计取舍记录在 [ADR 索引](adr/README.md) 中，涵盖类型化 IPC 边界、持久化日志与重放、分层宿主、Provider 归一化、前缀不可变上下文以及宿主拥有的副作用治理。图集聚焦行为和归属，ADR 保存动机、拒绝方案与后果。
+
+当前视图集对执行和恢复已经足够完整。部署图和 SQLite ERD 可以等打包边界与数据库演进稳定后再增加，避免产生新的长期维护入口。
+
 ### Archify 系统图与工作流
 
-[AI Providers](diagrams/mico-ai-providers.html) · [Chat Completions stream](diagrams/mico-provider-stream.html) · [Tool execution and recovery](diagrams/mico-tool-execution.html) · [All diagram sources](diagrams/archify/)
+[System context](diagrams/mico-system-context.html) · [Durable turn and recovery](diagrams/mico-durability-recovery.html) · [AI Providers](diagrams/mico-ai-providers.html) · [Chat Completions stream](diagrams/mico-provider-stream.html) · [Tool execution and recovery](diagrams/mico-tool-execution.html) · [All diagram sources](diagrams/archify/)
 
-[系统总览](diagrams/archify/mico-architecture.json)、[Coding Agent 模块图](diagrams/archify/mico-coding-agent.json)与[回合工作流](diagrams/archify/mico-runtime-workflow.json)分别维护可编辑的 Archify 图源。每张图导出 HTML 和 SVG，HTML 文件放在同一目录，离线打开时即可在总览与下级视图之间跳转。生成命令与版本见[英文版 Archify 说明](harness-architecture.md#archify-diagrams)。
+[系统上下文](diagrams/archify/mico-system-context.json)、[系统总览](diagrams/archify/mico-architecture.json)、[Coding Agent 模块图](diagrams/archify/mico-coding-agent.json)、[持久化回合与恢复](diagrams/archify/mico-durability-recovery.json)与[回合工作流](diagrams/archify/mico-runtime-workflow.json)分别维护可编辑的 Archify 图源。每张图导出 HTML 和 SVG，HTML 文件放在同一目录，离线打开时即可在总览与下级视图之间跳转。生成命令与版本见[英文版 Archify 说明](harness-architecture.md#archify-diagrams)。
 
 ### 架构图源码与本地校验
 

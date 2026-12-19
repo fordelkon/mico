@@ -488,6 +488,14 @@ Frontier capabilities advance only behind measurable baselines, trace-grounded A
 
 > **Harness Expiry Discipline (`HARNESS_CHECKLIST` & `FreeHand arXiv:2612.02442`):** Every harness middleware component carries an explicit removal trigger. Keep structural ACI and safety boundaries permanent (`resolveWorkspacePath`, `authorizeTool`, `ExecutionJournal`, `TelemetryContext`), but periodically re-run paired A/B ablations on newer frontier models and retire scaffolding (such as prompt-level nudges or strict verification gates) whenever a baseline arm matches or beats it at lower cost/latency.
 
+### Architecture view assessment
+
+The Archify set now covers the main execution architecture from system context to protocol detail. The desktop map is a navigational container/component view. The system-context map names the user, workspace, configured provider, reviewed MCP service and Electron runtime. The durable-turn map makes admission, compaction, checkpoint pinning, journal-before-dispatch, settlement-before-publication, restart recovery and shutdown drain explicit.
+
+The most important decisions are recorded in the [ADR index](adr/README.md). The records cover the typed IPC boundary, durable journal and replay, layered host, provider normalization, prefix-immutable context and host-owned side-effect governance. The diagrams remain focused on behavior and ownership, while the ADRs preserve rationale, rejected alternatives and consequences.
+
+The current view set is strong for execution and recovery. A dedicated deployment diagram and a SQLite ERD remain optional follow-ups when packaging and schema evolution become stable enough to justify another maintained view.
+
 ### Archify diagrams
 
 Keep the HTML files together for offline navigation. Select a node to inspect its source ranges. For a node that opens another map, use Alt-click to inspect it instead. Source links on GitHub require network access.
@@ -497,13 +505,15 @@ Edit the JSON for the behavior you change. Each map pins its source references t
 | Map | Edit when changing | Outputs |
 | --- | --- | --- |
 | [Desktop architecture](diagrams/archify/mico-architecture.json) | Electron processes, IPC validation, native resources or storage ownership | [Interactive](diagrams/mico-architecture.html) · [SVG](diagrams/mico-architecture.svg) |
+| [System context](diagrams/archify/mico-system-context.json) | External user, workspace, provider, MCP and Electron trust boundaries | [Interactive](diagrams/mico-system-context.html) · [SVG](diagrams/mico-system-context.svg) |
 | [Coding agent](diagrams/archify/mico-coding-agent.json) | Headless and desktop execution paths, session storage or the shared model loop | [Interactive](diagrams/mico-coding-agent.html) · [SVG](diagrams/mico-coding-agent.svg) |
 | [AI providers](diagrams/archify/mico-ai-providers.json) | Discovery, replay, protocol selection or stream completion | [Interactive](diagrams/mico-ai-providers.html) · [SVG](diagrams/mico-ai-providers.svg) |
 | [Desktop turn](diagrams/archify/mico-runtime-workflow.json) | Admission, event delivery, settlement or cancellation | [Interactive](diagrams/mico-runtime-workflow.html) · [SVG](diagrams/mico-runtime-workflow.svg) |
+| [Durable turn and recovery](diagrams/archify/mico-durability-recovery.json) | Safe compaction, journal ordering, unknown outcomes, restart recovery and shutdown drain | [Interactive](diagrams/mico-durability-recovery.html) · [SVG](diagrams/mico-durability-recovery.svg) |
 | [Tool execution](diagrams/archify/mico-tool-execution.json) | Batch scheduling, permissions, interrupted operations or replay order | [Interactive](diagrams/mico-tool-execution.html) · [SVG](diagrams/mico-tool-execution.svg) |
 | [Chat Completions stream](diagrams/archify/mico-provider-stream.json) | SSE parsing, tool arguments or completion checks | [Interactive](diagrams/mico-provider-stream.html) · [SVG](diagrams/mico-provider-stream.svg) |
 
-Use [Archify 3.3.5](https://github.com/tt-a1i/archify/tree/9b6e48080b068dd8962a176d871bd0e0bbcc152e) with Chrome installed. Set `ARCHIFY` to the absolute path of the checkout's `archify` directory. Run the following in a POSIX shell from the Mico root. The temporary directory keeps browser checks and screenshots outside the published files.
+Use [Archify 3.4.0](https://github.com/tt-a1i/archify/tree/1330e73a2bb94e3255491f2e0320873558ba6289) with Chrome installed. Set `ARCHIFY` to the absolute path of the checkout's `archify` directory. Run the following in a POSIX shell from the Mico root. The temporary directory keeps browser checks and screenshots outside the published files.
 
 ```sh
 set -eu

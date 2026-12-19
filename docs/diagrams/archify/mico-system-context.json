@@ -1,0 +1,163 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Mico · System context and trust boundaries",
+    "locale": "en",
+    "output": "docs/diagrams/mico-system-context.html",
+    "quality_profile": "showcase",
+    "parentHref": "mico-architecture.html",
+    "repository": {
+      "url": "https://github.com/fordelkon/mico.git",
+      "revision": "97d9979a58273a0b18eb2d2e2d03af05b6e1a774"
+    },
+    "legend": {
+      "entries": {
+        "external": { "label": "External actor or service" },
+        "security": { "label": "Trust or authorization boundary" },
+        "messagebus": { "label": "Typed IPC or durable event" },
+        "database": { "label": "Local persistent state" },
+        "backend": { "label": "Desktop host or shared runtime" }
+      }
+    }
+  },
+  "layout": { "mode": "auto" },
+  "components": [
+    {
+      "id": "user",
+      "type": "external",
+      "label": "User",
+      "sublabel": "Desktop operator",
+      "explanation": "The person selects a workspace, model and permission mode, then observes streamed output and approves side effects.",
+      "sources": [{ "path": "README.md", "line": 1, "end_line": 18 }]
+    },
+    {
+      "id": "renderer",
+      "type": "frontend",
+      "label": "Renderer workspace",
+      "sublabel": "React chat and navigation",
+      "explanation": "The renderer owns product UI and browser state. It requests native operations through the named preload API.",
+      "sources": [
+        { "path": "src/renderer/main.tsx", "line": 7, "end_line": 15 },
+        { "path": "src/renderer/hooks/chat/use-chat-workspace.ts", "line": 61, "end_line": 80 }
+      ]
+    },
+    {
+      "id": "preload",
+      "type": "security",
+      "label": "Preload bridge",
+      "sublabel": "contextBridge · window.api",
+      "explanation": "Preload exposes named desktop methods and subscriptions without exposing a generic Electron transport.",
+      "sources": [
+        { "path": "src/preload/index.ts", "line": 1, "end_line": 15 },
+        { "path": "src/preload/desktop-api.ts", "line": 44, "end_line": 76 }
+      ]
+    },
+    {
+      "id": "main_host",
+      "type": "backend",
+      "label": "Electron main host",
+      "sublabel": "IPC gate · SessionHost · lifecycle",
+      "explanation": "Main owns native resources, sender checks, service composition, turn admission and shutdown draining.",
+      "sources": [
+        { "path": "src/main/main.ts", "line": 34, "end_line": 67 },
+        { "path": "src/main/ipc/define-channel.ts", "line": 45, "end_line": 78 },
+        { "path": "src/main/desktop/lifecycle.ts", "line": 24, "end_line": 94 }
+      ]
+    },
+    {
+      "id": "agent_runtime",
+      "type": "backend",
+      "label": "Shared agent runtime",
+      "sublabel": "CodingAgent · AgentCore",
+      "explanation": "The shared packages prepare context, run model steps, authorize tools and expose both durable and headless entry points.",
+      "sources": [
+        { "path": "packages/coding-agent/src/runtime/turn/admission.ts", "line": 141, "end_line": 181 },
+        { "path": "packages/agent-core/src/loop/model-loop.ts", "line": 315, "end_line": 341 }
+      ],
+      "drilldowns": [
+        { "href": "mico-coding-agent.html", "label": "Open agent layers", "diagram_type": "architecture" },
+        { "href": "mico-runtime-workflow.html", "label": "Trace a turn", "diagram_type": "workflow" }
+      ]
+    },
+    {
+      "id": "session_db",
+      "type": "database",
+      "label": "Session database",
+      "sublabel": "SQLite journal and checkpoints",
+      "explanation": "The session store records run intent, tool outcomes, checkpoints, transcript projections and recovery state.",
+      "sources": [
+        { "path": "src/main/ai/session/sqlite-session-store.ts", "line": 431, "end_line": 475 },
+        { "path": "src/main/ai/session/journal/checkpoints.ts", "line": 1, "end_line": 80 }
+      ]
+    },
+    {
+      "id": "provider_db",
+      "type": "database",
+      "label": "Provider database",
+      "sublabel": "Models and credentials metadata",
+      "explanation": "Provider configuration and enabled model catalog are persisted separately from session history.",
+      "sources": [
+        { "path": "src/main/ai/models/models.ts", "line": 75, "end_line": 133 },
+        { "path": "src/main/data/providers/database.ts", "line": 18, "end_line": 63 }
+      ]
+    },
+    {
+      "id": "workspace",
+      "type": "external",
+      "label": "Registered workspace",
+      "sublabel": "Project files and processes",
+      "explanation": "Tools operate on a registered workspace through canonical path checks, approval policy and platform sandboxing.",
+      "sources": [
+        { "path": "packages/coding-agent/src/tools/filesystem/" },
+        { "path": "packages/coding-agent/src/tools/operations/" }
+      ]
+    },
+    {
+      "id": "provider_endpoint",
+      "type": "external",
+      "label": "Configured model endpoint",
+      "sublabel": "HTTP · SSE · NDJSON",
+      "explanation": "The configured provider receives normalized requests and returns streamed model parts through one adapter contract.",
+      "sources": [
+        { "path": "packages/ai-providers/src/create-provider.ts", "line": 21, "end_line": 63 },
+        { "path": "packages/ai-providers/src/provider-registry.ts", "line": 59, "end_line": 92 }
+      ],
+      "drilldowns": [{ "href": "mico-ai-providers.html", "label": "Compare adapters", "diagram_type": "architecture" }]
+    },
+    {
+      "id": "mcp_server",
+      "type": "external",
+      "label": "Reviewed MCP service",
+      "sublabel": "Local process or HTTP service",
+      "explanation": "MCP definitions are reviewed and revision-checked before a host-owned call can reach an external service.",
+      "sources": [
+        { "path": "src/main/ai/mcp/servers.ts", "line": 1, "end_line": 120 },
+        { "path": "docs/mcp.md", "line": 1, "end_line": 27 }
+      ]
+    }
+  ],
+  "boundaries": [
+    { "kind": "security-group", "label": "Renderer trust boundary", "wraps": ["renderer"] },
+    { "kind": "security-group", "label": "Preload capability boundary", "wraps": ["preload"] },
+    { "kind": "region", "label": "Electron main process · side-effect authority", "wraps": ["main_host", "agent_runtime", "session_db", "provider_db"] },
+    { "kind": "region", "label": "External systems and workspace", "wraps": ["workspace", "provider_endpoint", "mcp_server"] }
+  ],
+  "connections": [
+    { "id": "user-renderer", "from": "user", "to": "renderer", "label": "interacts", "variant": "emphasis" },
+    { "id": "renderer-preload", "from": "renderer", "to": "preload", "label": "window.api", "variant": "security" },
+    { "id": "preload-main", "from": "preload", "to": "main_host", "label": "typed IPC invoke", "variant": "security" },
+    { "id": "main-preload-events", "from": "main_host", "to": "preload", "label": "validated turn events", "variant": "dashed" },
+    { "id": "main-runtime", "from": "main_host", "to": "agent_runtime", "label": "start admitted turn", "variant": "emphasis" },
+    { "id": "runtime-provider", "from": "agent_runtime", "to": "provider_endpoint", "label": "normalized HTTPS stream", "variant": "emphasis" },
+    { "id": "runtime-session", "from": "agent_runtime", "to": "session_db", "label": "journal and checkpoint", "variant": "dashed" },
+    { "id": "main-provider-db", "from": "main_host", "to": "provider_db", "label": "models and provider settings", "variant": "dashed" },
+    { "id": "runtime-workspace", "from": "agent_runtime", "to": "workspace", "label": "approved tool operation", "variant": "security" },
+    { "id": "main-mcp", "from": "main_host", "to": "mcp_server", "label": "reviewed MCP call", "variant": "security" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "One authority path", "items": ["The renderer can request work but cannot access Node or storage directly.", "Main owns approval, revalidation, persistence and shutdown."] },
+    { "dot": "emerald", "title": "Decision records", "items": ["ADR-001 explains the typed IPC source of truth.", "ADR-003 explains shared packages with a durable desktop host.", "ADR-006 explains host-owned side-effect governance."] },
+    { "dot": "violet", "title": "Drilldown boundary", "items": ["Follow the runtime workflow for journal ordering and recovery.", "Follow tool execution for approval, sandbox and replay details."] }
+  ]
+}

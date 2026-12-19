@@ -8,7 +8,7 @@ Mico is an early-stage, open-source project built with Electron, React, and Type
 
 ![Mico progressive coding agent harness architecture from L0 provider adapters through L5 deterministic evaluation.](docs/diagrams/harness/01-architecture-spectrum.svg)
 
-[Explore the desktop architecture](#architecture-maps) · [Trace a turn](docs/agent-harness.md) · [简体中文](docs/agent-harness.zh-CN.md)
+[Architecture view assessment](docs/harness-architecture.md#architecture-view-assessment) · [Explore the desktop architecture](#architecture-maps) · [Trace a turn](docs/agent-harness.md) · [简体中文](docs/agent-harness.zh-CN.md)
 
 ## What you can do
 
@@ -28,10 +28,14 @@ Mico is an early-stage, open-source project built with Electron, React, and Type
 
 ## Architecture maps
 
+Read the [architecture view assessment](docs/harness-architecture.md#architecture-view-assessment) for the coverage assessment, durability and trust-boundary diagrams, and links to the ADRs that explain the major trade-offs.
+
 Start with the SVG previews on GitHub. For interactive diagrams, open the HTML files from a local checkout and keep them together in [docs/diagrams](docs/diagrams/) so the links between maps work offline.
 
 | Question | Archify map | Source entry |
 | --- | --- | --- |
+| What is outside Mico and where are the trust boundaries? | [System context](docs/diagrams/mico-system-context.html) · [SVG](docs/diagrams/mico-system-context.svg) | [System context source](docs/diagrams/archify/mico-system-context.json) |
+| What is durable before display and how does recovery stop unsafe retries? | [Durable turn and recovery](docs/diagrams/mico-durability-recovery.html) · [SVG](docs/diagrams/mico-durability-recovery.svg) | [Durability source](docs/diagrams/archify/mico-durability-recovery.json) |
 | How does a chat action reach the desktop host? | [Desktop architecture](docs/diagrams/mico-architecture.html) · [SVG](docs/diagrams/mico-architecture.svg) | [Chat workspace](src/renderer/hooks/chat/use-chat-workspace.ts) → [Preload bridge](src/preload/desktop-api.ts) → [IPC registration](src/main/ipc/register.ts) |
 | Where do desktop and headless agents share execution? | [Coding agent](docs/diagrams/mico-coding-agent.html) · [SVG](docs/diagrams/mico-coding-agent.svg) | [Session host](src/main/ai/session/session-host.ts) · [Model loop](packages/agent-core/src/loop/model-loop.ts) |
 | How do four protocols produce the same stream? | [AI providers](docs/diagrams/mico-ai-providers.html) · [SVG](docs/diagrams/mico-ai-providers.svg) | [Protocol registry](packages/ai-providers/src/provider-registry.ts) · [Provider factory](packages/ai-providers/src/create-provider.ts) |
