@@ -1,6 +1,7 @@
 import type { PermissionMode, ToolPermissionData } from '../contracts'
 import { toolRequestKey, type ToolCall, type ToolErrorKind } from '@mico/agent-core'
 import type { ToolOperation } from './contract'
+import { buildApprovalReason, canAutoApprove } from './permission-policy'
 import { resolveWorkspacePath, type WorkspacePath } from './path-policy'
 
 class ToolPermissionDeniedError extends Error {
@@ -75,48 +76,8 @@ async function authorizeTool(
       `Blocked dangerous command in ${call.toolName}.${notice} The operation was not executed.`
     )
   }
-  if (hookAskReason === undefined) {
-    if (operation.kind === 'read-only') return
-    if (
-      operation.kind === 'file-read' &&
-      !(options.protectSensitiveReads && target?.isSensitiveCredential)
-    )
-      return
-    if (
-      options.permissionMode === 'acceptEdits' &&
-      operation.kind === 'file-write' &&
-      !target?.isProtected
-    )
-      return
-    if (
-      options.autoAllowSafeCommands &&
-      operation.kind === 'command' &&
-      (operation.intent === 'read_only' || operation.intent === 'workspace_verify')
-    )
-      return
-  }
-  const reason =
-    operation.kind === 'mcp'
-      ? [
-          'This sends the arguments to an external MCP server. It may access data or make changes outside the workspace.',
-          hookAskReason?.trim()
-        ]
-          .filter(Boolean)
-          .join(' ')
-      : ((hookAskReason !== undefined
-          ? hookAskReason.trim() || 'A beforeToolCall hook requires your approval.'
-          : undefined) ??
-        (operation.kind === 'command'
-          ? operation.riskNotice
-            ? `This command runs on your computer without a sandbox and may access files outside this workspace. Risk notice: ${operation.riskNotice}`
-            : 'This command runs on your computer without a sandbox and may access files outside this workspace.'
-          : operation.kind === 'file-read'
-            ? 'This operation reads a sensitive credential file and requires your approval.'
-            : operation.kind === 'memory-write'
-              ? `This operation changes persistent ${operation.scope} memory and requires your approval.`
-              : target?.isProtected
-                ? 'This operation changes a protected configuration path and requires your approval.'
-                : 'This operation changes workspace files and requires your approval.'))
+  if (canAutoApprove(operation, target, options, hookAskReason)) return
+  const reason = buildApprovalReason(operation, target, hookAskReason)
   if (!options.requestApproval)
     throw new ToolPermissionDeniedError(
       `Permission required for ${call.toolName}. No approval interface is available; the operation was not executed.`
