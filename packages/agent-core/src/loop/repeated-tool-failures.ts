@@ -67,14 +67,18 @@ function pairCallsAndResults(
   calls: readonly ToolCall[],
   results: readonly ChatProviderToolResultPart[]
 ): PairedToolResult[] {
-  const inputQueues = new Map<string, ToolCall['input'][]>()
+  // Keep a cursor per call ID instead of shifting arrays for every result. A
+  // provider can repeat an ID in one batch, and Array#shift makes that pairing
+  // quadratic for such malformed batches.
+  const inputQueues = new Map<string, { inputs: ToolCall['input'][]; next: number }>()
   for (const call of calls) {
     const queue = inputQueues.get(call.toolCallId)
-    if (queue) queue.push(call.input)
-    else inputQueues.set(call.toolCallId, [call.input])
+    if (queue) queue.inputs.push(call.input)
+    else inputQueues.set(call.toolCallId, { inputs: [call.input], next: 0 })
   }
   return results.map((result) => {
-    const input = inputQueues.get(result.toolCallId)?.shift() ?? null
+    const queue = inputQueues.get(result.toolCallId)
+    const input = queue && queue.next < queue.inputs.length ? queue.inputs[queue.next++] : null
     return {
       result,
       key: toolRequestKey(result.toolName, input),

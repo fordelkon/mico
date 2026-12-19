@@ -144,18 +144,10 @@ function tryStripTypeScript(content: string): StripResult {
     if (!hasErrorCode(error, 'ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX')) {
       return { kind: 'unsupported' }
     }
-    // Retry with transform mode for valid TS constructs like enums, namespaces, or parameter properties.
-    try {
-      return { kind: 'ok', code: stripFn(content, { mode: 'transform' }) }
-    } catch (transformError) {
-      if (
-        transformError instanceof Error &&
-        hasErrorCode(transformError, 'ERR_INVALID_TYPESCRIPT_SYNTAX')
-      ) {
-        return { kind: 'syntax_error', message: truncateDiagnostic(transformError.message) }
-      }
-      return { kind: 'unsupported' }
-    }
+    // Node's stable API only strips erasable syntax. Leave transform-only
+    // constructs to the surrounding syntax checker instead of requesting an
+    // option that newer Node type definitions no longer expose.
+    return { kind: 'unsupported' }
   }
 }
 

@@ -61,7 +61,7 @@ Follow a CI investigation from the first message through tool approval, context 
 
 ### Run from source
 
-Install **Node.js 22.12 or later** and **pnpm**, then run these commands from the repository root:
+Install **Node.js 26 or later** and a host-provided **pnpm**, then run these commands from the repository root. The repository requires Node 26 through `package.json` and `.nvmrc`.
 
 ```sh
 pnpm install
