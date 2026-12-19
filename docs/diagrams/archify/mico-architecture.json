@@ -2,37 +2,57 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "Mico 桌面架构与 Agent 执行入口",
-    "locale": "zh-CN",
+    "title": "Mico · Desktop architecture",
+    "locale": "en",
     "output": "docs/diagrams/mico-architecture.html",
     "quality_profile": "showcase",
     "views": [
       {
         "id": "ipc-seam",
-        "label": "IPC 与进程隔离",
-        "focus": ["chat_runtime", "preload_bridge", "shared_contracts", "ipc_gate"],
-        "note": "渲染端通过 window.api 请求操作，预加载脚本映射 IPC 通道。主进程检查调用窗口与请求内容，并跟踪窗口生命周期。"
+        "label": "IPC and events",
+        "focus": ["renderer_ui", "chat_runtime", "preload_bridge", "shared_contracts", "ipc_gate"],
+        "note": "The renderer subscribes before calling startTurn. Main checks the window and request, then pushes events through chat:turn-event."
       },
       {
-        "id": "main-host",
-        "label": "主进程宿主与持久化",
+        "id": "host",
+        "label": "Desktop state",
         "focus": [
-          "ipc_gate",
           "desktop_shell",
+          "ipc_gate",
           "desktop_host",
-          "session_store",
           "host_services",
+          "session_store",
           "sqlite_store"
         ],
-        "note": "main.ts 装配桌面服务和会话宿主。SessionHost 将 SqliteSessionStore 注入 CodingAgent，由会话库保存运行和工具记录。"
+        "note": "Main opens two databases. The session journal holds attempts and tool results. Models stores provider settings separately."
       },
       {
-        "id": "ai-packages",
-        "label": "运行时与无头执行",
-        "focus": ["coding_agent", "agent_core", "ai_providers", "arch_lint"],
-        "note": "无头 Harness 经 AgentController 追加完整步骤。桌面端直接向 runModelLoop 传入 ExecutionJournal，逐次记录工具执行。"
+        "id": "execution",
+        "label": "Model and tools",
+        "focus": ["desktop_host", "coding_agent", "agent_core", "ai_providers", "host_services"],
+        "note": "Desktop turns call the model loop directly. Open the coding agent for tool permissions or AI Providers for protocol details."
       }
-    ]
+    ],
+    "repository": {
+      "url": "https://github.com/fordelkon/mico.git",
+      "revision": "aca346eafad7b954f76561fcf0b237a50dbf7634"
+    },
+    "legend": {
+      "entries": {
+        "cloud": {
+          "label": "Provider package"
+        },
+        "messagebus": {
+          "label": "Contracts"
+        },
+        "security": {
+          "label": "Boundary checks"
+        },
+        "backend": {
+          "label": "Runtime"
+        }
+      }
+    }
   },
   "layout": {
     "mode": "auto"
@@ -41,129 +61,347 @@
     {
       "id": "ui_library",
       "type": "frontend",
-      "label": "@mico/ui 组件库",
-      "sublabel": "EnsureTooltipProvider · theme.css",
+      "label": "@mico/ui",
+      "sublabel": "InkProvider · Sidebar · Tooltip",
       "tag": "packages/ui",
       "pos": [50, 66],
       "size": [276, 72],
-      "explanation": "Looseleaf Ink 独立 UI 包 (packages/ui)：提供 EnsureTooltipProvider 避免嵌套 TooltipProvider 开销、自包含 packages/ui/src/styles/theme.css 样式变量，以及通过 @mico/ui/lib/ink 导出的视觉与纸张墨迹工具；严格禁止反向依赖应用代码。"
+      "explanation": "Shared React components and ink primitives serve the renderer. The UI package stays independent of the application.",
+      "sources": [
+        {
+          "path": "packages/ui/src/index.ts",
+          "line": 1,
+          "end_line": 14
+        },
+        {
+          "path": "src/renderer/App.tsx",
+          "line": 174,
+          "end_line": 184
+        },
+        {
+          "path": "scripts/lint/architecture.mjs",
+          "line": 8,
+          "end_line": 18
+        }
+      ]
     },
     {
       "id": "renderer_ui",
       "type": "frontend",
-      "label": "React 聊天与设置 UI",
-      "sublabel": "main.tsx · App.tsx · ChatMain",
+      "label": "React workspace",
+      "sublabel": "App · ChatMain · AppSidebar",
       "tag": "src/renderer",
       "pos": [446, 66],
       "size": [276, 72],
-      "explanation": "src/renderer/index.html 加载 main.tsx，由 App.tsx 组合侧栏、聊天和设置。ChatMain 负责对话与输入框，ChatApproval 订阅待审批操作。组件通过 hooks/chat/index.ts 获取聊天状态。"
+      "explanation": "App binds the sidebar and active chat to the same workspace state. Chat components receive conversation, approval and navigation controls.",
+      "sources": [
+        {
+          "path": "src/renderer/main.tsx",
+          "line": 7,
+          "end_line": 15
+        },
+        {
+          "path": "src/renderer/App.tsx",
+          "line": 17,
+          "end_line": 30
+        },
+        {
+          "path": "src/renderer/App.tsx",
+          "line": 125,
+          "end_line": 171
+        }
+      ]
     },
     {
       "id": "chat_runtime",
       "type": "frontend",
-      "label": "会话状态与消息订阅",
-      "sublabel": "useChatSessions · ElectronChatTransport",
+      "label": "Chat sessions",
+      "sublabel": "ElectronChatTransport",
       "tag": "hooks/chat",
       "pos": [842, 66],
       "size": [276, 72],
-      "explanation": "src/renderer/hooks/chat/use-chat-workspace.ts 协调导航与发送。use-chat-sessions.ts 管理每个会话的 Chat 实例与取消确认，use-chat-activity.ts 跟踪回复和压缩。conversation-transcript.ts 提供独立的消息、审批和纠正订阅。services/ai-transport/electron-chat-transport.ts 负责传输。"
+      "explanation": "The workspace coordinates navigation and sending. The transport installs a turn listener, filters incoming events by request ID and invokes startTurn through the desktop API.",
+      "sources": [
+        {
+          "path": "src/renderer/hooks/chat/use-chat-workspace.ts",
+          "line": 61,
+          "end_line": 80
+        },
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 185,
+          "end_line": 224
+        },
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 268,
+          "end_line": 296
+        }
+      ]
     },
     {
       "id": "arch_lint",
       "type": "security",
-      "label": "进程与模块导入检查",
+      "label": "Import rules",
       "sublabel": "architecture/process-imports",
       "tag": "scripts/lint",
       "pos": [50, 236],
       "size": [276, 72],
-      "explanation": "scripts/lint/architecture.mjs 检查进程和包内导入方向。L0 的 replay、streaming 和 transport 不依赖具体适配器。L1 的 loop 不导入控制器。coding-agent 的 harness 与 runtime 独立组合共享模块。"
+      "explanation": "Static lint rules check process imports and internal package dependencies. For example, shared replay and transport code cannot import protocol adapters. These checks run during development.",
+      "sources": [
+        {
+          "path": "scripts/lint/architecture.mjs",
+          "line": 8,
+          "end_line": 18
+        },
+        {
+          "path": "scripts/lint/architecture.mjs",
+          "line": 48,
+          "end_line": 59
+        },
+        {
+          "path": "scripts/lint/architecture.mjs",
+          "line": 82,
+          "end_line": 94
+        }
+      ]
     },
     {
       "id": "shared_contracts",
       "type": "messagebus",
-      "label": "共享契约与主题清单",
-      "sublabel": "ipcManifest · contracts.ts · schemas",
+      "label": "Shared IPC contracts",
+      "sublabel": "ipcManifest · Zod schemas",
       "tag": "src/shared",
       "pos": [446, 236],
       "size": [276, 72],
-      "explanation": "跨进程契约单一事实源：src/shared/IpcChannel.ts 导出纯 JS ipcManifest；src/shared/ipc/contracts.ts 提供穷举类型映射 (DesktopApi / InvokeChannel / EventChannel)；src/shared/theme/theme-registry.ts 管理主题注册表；src/shared/data/schemas 与 src/shared/ipc/schemas 定义 Provider、MCP、Session 与附件校验 Schema。"
+      "explanation": "The manifest maps API methods to channel names. Main uses shared schemas to parse requests, responses and push events. Preload needs only the manifest at runtime.",
+      "sources": [
+        {
+          "path": "src/shared/IpcChannel.ts",
+          "line": 121,
+          "end_line": 140
+        },
+        {
+          "path": "src/shared/ipc/contracts.ts",
+          "line": 114,
+          "end_line": 136
+        },
+        {
+          "path": "src/shared/ipc/contracts.ts",
+          "line": 249,
+          "end_line": 261
+        }
+      ]
     },
     {
       "id": "preload_bridge",
       "type": "security",
-      "label": "预加载脚本与桌面接口",
+      "label": "Isolated preload",
       "sublabel": "createDesktopApi · contextBridge",
       "tag": "src/preload",
       "pos": [842, 236],
       "size": [276, 72],
-      "explanation": "src/preload/index.ts 通过 contextBridge 暴露 window.api。desktop-api.ts 中的 createDesktopApi 从 ipcManifest 创建调用、事件订阅及回执方法，向渲染端隐藏 ipcRenderer。主进程负责请求校验。"
+      "explanation": "Preload maps named methods and subscriptions to Electron IPC. The isolated renderer sees window.api with specific domains such as chat, sessions and providers.",
+      "sources": [
+        {
+          "path": "src/preload/index.ts",
+          "line": 1,
+          "end_line": 15
+        },
+        {
+          "path": "src/preload/desktop-api.ts",
+          "line": 44,
+          "end_line": 76
+        },
+        {
+          "path": "src/preload/desktop-api.ts",
+          "line": 106,
+          "end_line": 129
+        }
+      ]
     },
     {
       "id": "desktop_shell",
       "type": "backend",
-      "label": "窗口与应用生命周期",
-      "sublabel": "MainWindow · SystemTray · lifecycle",
+      "label": "Window and lifecycle",
+      "sublabel": "MainWindow · SystemTray",
       "tag": "src/main/desktop",
       "pos": [50, 420],
       "size": [276, 72],
-      "explanation": "src/main/main.ts 初始化存储并恢复中断的运行，创建 MainWindow 和 SystemTray。desktop/ 下的 appearance-preferences.ts 管理外观，provider-draft-flush.ts 协调草稿保存，lifecycle.ts 拦截退出请求，由 main.ts 等待任务结束并关闭存储。"
+      "explanation": "Main initializes local storage and recovers interrupted runs before showing the workspace. During shutdown, the host drains active work before closing storage.",
+      "sources": [
+        {
+          "path": "src/main/main.ts",
+          "line": 34,
+          "end_line": 67
+        },
+        {
+          "path": "src/main/main.ts",
+          "line": 156,
+          "end_line": 179
+        },
+        {
+          "path": "src/main/ipc/register.ts",
+          "line": 154,
+          "end_line": 162
+        }
+      ]
     },
     {
       "id": "desktop_host",
       "type": "backend",
-      "label": "桌面会话宿主",
+      "label": "Session host",
       "sublabel": "SessionHost · ToolApprovals",
       "tag": "src/main/ai/session",
       "pos": [446, 420],
       "size": [276, 72],
-      "explanation": "session-host.ts 将模型、记忆和 MCP 能力与 SqliteSessionStore、ToolApprovals 一起交给 CodingAgent。IPC 通过 agent 启动回合，通过 sessions 访问历史，审批答复按窗口身份匹配。"
+      "explanation": "The host builds a SQLite session store and injects it into CodingAgent with a window-scoped approval callback. IPC routes execution to the agent and reads saved conversations through the session store.",
+      "sources": [
+        {
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 33,
+          "end_line": 60
+        },
+        {
+          "path": "src/main/main.ts",
+          "line": 47,
+          "end_line": 54
+        },
+        {
+          "path": "src/main/ipc/register.ts",
+          "line": 173,
+          "end_line": 213
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-runtime-workflow.html",
+          "label": "Trace a request",
+          "diagram_type": "workflow"
+        }
+      ]
     },
     {
       "id": "ipc_gate",
       "type": "security",
-      "label": "IPC 注册与窗口校验",
+      "label": "Trusted IPC handlers",
       "sublabel": "registerIpc · RendererSenderGate",
       "tag": "src/main/ipc",
       "emphasis": true,
       "pos": [842, 420],
       "size": [276, 72],
-      "explanation": "src/main/ipc/register.ts 注册各领域处理器并检查主框架与可信 URL。define-channel.ts 校验调用参数、返回值和推送事件。renderer-sender-gate.ts 监听窗口关闭、渲染进程退出和跨文档导航，中止该窗口的回合与压缩。"
+      "explanation": "Main verifies the frame, URL and window before parsing input. It binds each turn to the sending window and validates events before delivery. Sender loss cancels work owned by that window.",
+      "sources": [
+        {
+          "path": "src/main/ipc/register.ts",
+          "line": 112,
+          "end_line": 133
+        },
+        {
+          "path": "src/main/ipc/define-channel.ts",
+          "line": 45,
+          "end_line": 78
+        },
+        {
+          "path": "src/main/ipc/renderer-sender-gate.ts",
+          "line": 24,
+          "end_line": 56
+        }
+      ]
     },
     {
       "id": "session_store",
       "type": "backend",
-      "label": "回合与会话日志",
+      "label": "Run and tool journal",
       "sublabel": "SqliteSessionStore · SessionRuns",
       "tag": "ai/session",
       "pos": [50, 584],
       "size": [276, 72],
-      "explanation": "sqlite-session-store.ts 实现 SessionStore。runs.ts 管理运行的开始、重试、结束与中断恢复。journal/ 下的 event-log.ts 记录事件，tool-journal.ts 记录工具启动和结算，checkpoints.ts 校验检查点来源，replay.ts 重建模型输入。"
+      "explanation": "A turn handle records accepted model steps, tool starts and individual results. Recovery rejects a retry when a started operation has no known outcome.",
+      "sources": [
+        {
+          "path": "src/main/ai/session/sqlite-session-store.ts",
+          "line": 431,
+          "end_line": 475
+        },
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 81,
+          "end_line": 111
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 245,
+          "end_line": 267
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-tool-execution.html",
+          "label": "Inspect tool recovery",
+          "diagram_type": "workflow"
+        }
+      ]
     },
     {
       "id": "sqlite_store",
       "type": "database",
-      "label": "会话库与模型配置库",
+      "label": "Separate SQLite databases",
       "sublabel": "SessionDatabase · ProviderDatabase",
       "tag": "src/main/data",
       "pos": [446, 584],
       "size": [276, 72],
-      "explanation": "src/main/data/sessions/ 和 providers/ 分别维护数据库与迁移。两者共享 sqlite-database.ts 的连接与事务基础设施。会话事件和工具结果写入会话库，模型目录与提供商配置写入独立的配置库。"
+      "explanation": "Session history and the model catalog live in separate databases under the desktop data directory. Each has its own migrations.",
+      "sources": [
+        {
+          "path": "src/main/data/sessions/database.ts",
+          "line": 14,
+          "end_line": 53
+        },
+        {
+          "path": "src/main/data/providers/database.ts",
+          "line": 18,
+          "end_line": 63
+        },
+        {
+          "path": "src/main/ai/models/models.ts",
+          "line": 75,
+          "end_line": 100
+        }
+      ]
     },
     {
       "id": "host_services",
       "type": "backend",
-      "label": "模型、工作区、记忆与 MCP",
-      "sublabel": "Models · Workspaces · Memories · McpServers",
+      "label": "Desktop services",
+      "sublabel": "Models · Workspaces · Memories · MCP",
       "tag": "src/main/ai",
       "pos": [842, 584],
       "size": [276, 72],
-      "explanation": "src/main/ai/models/ 的 provider-library.ts 处理模型目录，provider-cache.ts 缓存提供商实例。workspace/ 管理项目目录与技能设置，memory/ 负责记忆保存与检索，mcp/ 管理服务器发现与调用。main.ts 将工作区直接交给 IPC 处理器。"
+      "explanation": "Main supplies Models, Memories and McpServers to SessionHost. IPC handles workspace actions separately. Models manages provider settings, model discovery and a cache of live providers.",
+      "sources": [
+        {
+          "path": "src/main/main.ts",
+          "line": 34,
+          "end_line": 54
+        },
+        {
+          "path": "src/main/ipc/register.ts",
+          "line": 217,
+          "end_line": 236
+        },
+        {
+          "path": "src/main/ai/models/models.ts",
+          "line": 75,
+          "end_line": 133
+        }
+      ]
     },
     {
       "id": "coding_agent",
       "type": "backend",
-      "label": "@mico/coding-agent (L2–L5)",
-      "sublabel": "Harness · Runtime · Tools",
+      "label": "@mico/coding-agent",
+      "sublabel": "L4 · Durable desktop turns",
       "tag": "packages/coding-agent",
       "emphasis": true,
       "pos": [50, 768],
@@ -171,52 +409,110 @@
       "drilldowns": [
         {
           "href": "mico-coding-agent.html",
-          "label": "Coding Agent 模块协作",
+          "label": "Compare agent entry points",
           "diagram_type": "architecture"
         },
         {
           "href": "mico-runtime-workflow.html",
-          "label": "Turn 执行、安全闸门与压缩工作流",
+          "label": "Follow a desktop turn",
           "diagram_type": "workflow"
         }
       ],
-      "explanation": "packages/coding-agent/src/ 下，harness/controller.ts 为无头入口组合 AgentController，active-tools.ts 管理可执行工具，compaction.ts 负责工作区压缩。runtime/turn/ 独立处理桌面回合的准入、执行和结算。两条路径复用扩展、上下文准备和 tools/execution/ 的批次调度。harness/test.ts 提供 L5 隔离测试环境。"
+      "explanation": "TurnExecutor runs an admitted turn with a journal, workspace tools and a captured context. The separate Minimal and Workspace harnesses use AgentController. Both paths reach the same model loop.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 141,
+          "end_line": 181
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 278,
+          "end_line": 299
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 355,
+          "end_line": 376
+        }
+      ]
     },
     {
       "id": "agent_core",
       "type": "backend",
-      "label": "@mico/agent-core (L1)",
-      "sublabel": "runModelLoop · AgentController",
-      "tag": "零 Node 依赖",
+      "label": "@mico/agent-core",
+      "sublabel": "L1 · Model loop and controller",
+      "tag": "packages/agent-core",
       "pos": [446, 768],
       "size": [276, 72],
-      "explanation": "packages/agent-core/src/loop/ 下，assistant-stream.ts 汇集一次响应，model-loop.ts 先通过可选日志记录模型步骤，再交给 tool-batch.ts 分发工具并逐项结算。agent-controller.ts 管理队列和历史。text-generation.ts 为标题与摘要提供有界文本生成。"
+      "explanation": "The loop collects provider events, records the accepted step when a journal is present, then delegates eligible tool calls to the injected registry. AgentController adds history and queues for headless runs.",
+      "sources": [
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 315,
+          "end_line": 341
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 176,
+          "end_line": 211
+        },
+        {
+          "path": "packages/agent-core/src/agent-controller.ts",
+          "line": 477,
+          "end_line": 540
+        }
+      ]
     },
     {
       "id": "ai_providers",
       "type": "cloud",
-      "label": "@mico/ai-providers (L0)",
-      "sublabel": "createChatProvider · ChatProvider",
+      "label": "@mico/ai-providers",
+      "sublabel": "L0 · HTTP, SSE and NDJSON",
       "tag": "HTTP · SSE · NDJSON",
       "pos": [842, 768],
       "size": [276, 72],
-      "explanation": "packages/ai-providers/src/create-provider.ts 按 provider-registry.ts 选择工具调用 ID 规则，在协议序列化前调用 replay/transform-messages.ts 规整历史。transport/ 负责 HTTP 错误与特性协商，adapters/ 和 streaming/ 解析原生响应。工厂检查完成信号，faux-provider.ts 支持离线测试。"
+      "explanation": "The factory normalizes replay before calling the selected adapter. Open this map to compare the four supported protocols and trace a Chat Completions response.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 21,
+          "end_line": 63
+        },
+        {
+          "path": "packages/ai-providers/src/provider-registry.ts",
+          "line": 59,
+          "end_line": 92
+        },
+        {
+          "path": "packages/ai-providers/src/discovery.ts",
+          "line": 26,
+          "end_line": 51
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-ai-providers.html",
+          "label": "Compare four protocols",
+          "diagram_type": "architecture"
+        }
+      ]
     }
   ],
   "boundaries": [
     {
       "kind": "region",
-      "label": "渲染进程 (src/renderer + @mico/ui)",
+      "label": "Renderer · React",
       "wraps": ["ui_library", "renderer_ui", "chat_runtime"]
     },
     {
       "kind": "security-group",
-      "label": "Preload 与共享契约边界",
+      "label": "Preload and shared contracts",
       "wraps": ["shared_contracts", "preload_bridge"]
     },
     {
       "kind": "region",
-      "label": "Electron 主进程 (src/main)",
+      "label": "Electron main process",
       "wraps": [
         "desktop_shell",
         "desktop_host",
@@ -228,7 +524,7 @@
     },
     {
       "kind": "region",
-      "label": "Mico 分层 AI 包 (packages/)",
+      "label": "Agent packages · run in main for desktop turns",
       "wraps": ["coding_agent", "agent_core", "ai_providers"]
     }
   ],
@@ -237,14 +533,14 @@
       "id": "ui-uses-kit",
       "from": "renderer_ui",
       "to": "ui_library",
-      "label": "Looseleaf 组件",
+      "label": "components",
       "variant": "dashed"
     },
     {
       "id": "ui-to-chat-runtime",
       "from": "renderer_ui",
       "to": "chat_runtime",
-      "label": "对话 / 审批状态",
+      "label": "chat state",
       "variant": "emphasis"
     },
     {
@@ -258,21 +554,21 @@
       "id": "preload-reads-manifest",
       "from": "preload_bridge",
       "to": "shared_contracts",
-      "label": "ipcManifest",
+      "label": "manifest",
       "variant": "dashed"
     },
     {
       "id": "preload-to-ipc-gate",
       "from": "preload_bridge",
       "to": "ipc_gate",
-      "label": "IPC Invoke / Event",
+      "label": "chat:start-turn",
       "variant": "security"
     },
     {
       "id": "ipc-validates-contracts",
       "from": "ipc_gate",
       "to": "shared_contracts",
-      "label": "Zod 边界校验",
+      "label": "validate",
       "variant": "dashed",
       "fromSide": "top",
       "toSide": "bottom"
@@ -281,14 +577,14 @@
       "id": "ipc-to-desktop-host",
       "from": "ipc_gate",
       "to": "desktop_host",
-      "label": "校验后分发",
+      "label": "bind owner",
       "variant": "emphasis"
     },
     {
       "id": "host-composes-services",
       "from": "desktop_host",
       "to": "host_services",
-      "label": "模型、记忆与 MCP",
+      "label": "models, memory, MCP",
       "fromSide": "bottom",
       "toSide": "top"
     },
@@ -296,7 +592,7 @@
       "id": "ipc-desktop-controls",
       "from": "ipc_gate",
       "to": "desktop_shell",
-      "label": "窗口与外观",
+      "label": "window controls",
       "fromSide": "top",
       "toSide": "top"
     },
@@ -304,31 +600,31 @@
       "id": "ipc-workspace",
       "from": "ipc_gate",
       "to": "host_services",
-      "label": "工作区与设置"
+      "label": "settings"
     },
     {
       "id": "host-persists-sessions",
       "from": "desktop_host",
       "to": "session_store",
-      "label": "注入 SessionStore"
+      "label": "inject store"
     },
     {
       "id": "session-database",
       "from": "session_store",
       "to": "sqlite_store",
-      "label": "会话事务"
+      "label": "run events"
     },
     {
       "id": "services-persists-providers",
       "from": "host_services",
       "to": "sqlite_store",
-      "label": "ProviderDatabase"
+      "label": "model catalog"
     },
     {
       "id": "host-drives-coding-agent",
       "from": "desktop_host",
       "to": "coding_agent",
-      "label": "CodingAgent 编排",
+      "label": "startTurn",
       "variant": "emphasis",
       "fromSide": "left",
       "toSide": "right"
@@ -344,67 +640,70 @@
       "id": "core-to-providers",
       "from": "agent_core",
       "to": "ai_providers",
-      "label": "ChatProvider",
+      "label": "stream",
       "variant": "emphasis"
     },
     {
       "id": "services-caches-providers",
       "from": "host_services",
       "to": "ai_providers",
-      "label": "LRU 缓存 / 发现",
+      "label": "cache or list",
       "variant": "dashed"
     },
     {
       "id": "lint-guards-processes",
       "from": "arch_lint",
       "to": "shared_contracts",
-      "label": "进程隔离校验",
+      "label": "process rules",
       "variant": "security"
     },
     {
       "id": "lint-guards-dag",
       "from": "arch_lint",
       "to": "coding_agent",
-      "label": "模块导入检查",
+      "label": "package rules",
       "variant": "security",
       "fromSide": "left",
       "toSide": "left"
+    },
+    {
+      "id": "ipc-push",
+      "from": "ipc_gate",
+      "to": "preload_bridge",
+      "label": "chat:turn-event",
+      "variant": "dashed"
+    },
+    {
+      "id": "preload-notify",
+      "from": "preload_bridge",
+      "to": "chat_runtime",
+      "label": "onTurnEvent",
+      "variant": "dashed"
     }
   ],
   "cards": [
     {
       "dot": "cyan",
-      "title": "桌面入口与进程隔离",
+      "title": "Follow a message",
       "items": [
-        "src/renderer/main.tsx 挂载 App，hooks/chat/index.ts 提供聊天接口。",
-        "src/preload/index.ts 暴露 window.api，desktop-api.ts 按通道清单创建方法。",
-        "主进程先校验窗口与输入，窗口失效时中止相关任务。"
+        "The transport subscribes before it sends. Main binds the turn to its window and sends events back through preload.",
+        "Open Session host to compare live output, committed replies and cancellation."
       ]
     },
     {
       "dot": "emerald",
-      "title": "桌面日志与中断恢复",
+      "title": "Find the state",
       "items": [
-        "SessionEventLog 追加事件，SessionToolJournal 查询每次工具调用的启动与结算记录。",
-        "replayToolResults 依照模型提交顺序重建结果。已启动但缺少结算的调用标记为结果未知。",
-        "SessionRuns 恢复中断的运行。工具已启动但结果未知时，重试和压缩都会受阻。"
+        "Desktop turns record tool intent before dispatch and save results as each operation settles.",
+        "Open Run and tool journal to see why an unmatched start blocks retry."
       ]
     },
     {
       "dot": "violet",
-      "title": "两种执行入口",
+      "title": "Trace a model step",
       "items": [
-        "无头入口经 AgentController 向 SessionTree 追加完整步骤。",
-        "桌面端向 runModelLoop 传入 ExecutionJournal，工具结算写入后再通知界面。",
-        "两条路径共用模型循环。L0 工厂在发送前统一处理跨模型重放。"
-      ]
-    },
-    {
-      "dot": "rose",
-      "title": "导入规则",
-      "items": [
-        "scripts/lint/architecture.mjs 检查跨进程导入、主进程 AI 模块的公共入口及包内依赖方向。",
-        "渲染端业务代码只在 hooks/chat 中使用 @ai-sdk/react，组件通过公开接口订阅消息。"
+        "The coding agent supplies context, permissions and tools. Agent core owns the loop. AI Providers translates between the loop and the configured endpoint.",
+        "The import rules at the left check these boundaries during linting."
       ]
     }
   ]

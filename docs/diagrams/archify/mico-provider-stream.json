@@ -1,0 +1,537 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Mico · Chat Completions stream",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "output": "docs/diagrams/mico-provider-stream.html",
+    "parentHref": "mico-ai-providers.html",
+    "repository": {
+      "url": "https://github.com/fordelkon/mico.git",
+      "revision": "aca346eafad7b954f76561fcf0b237a50dbf7634"
+    },
+    "legend": {
+      "entries": {
+        "external": {
+          "label": "Provider response"
+        },
+        "messagebus": {
+          "label": "Stream output"
+        },
+        "backend": {
+          "label": "Processing"
+        },
+        "security": {
+          "label": "Checks and exceptions"
+        }
+      }
+    },
+    "views": [
+      {
+        "id": "call",
+        "label": "Assemble a call",
+        "focus": ["events", "buffer", "reason", "identity", "parse", "available"],
+        "note": "The adapter waits for tool_calls and a complete identity before parsing each call. The agent collects valid inputs for later checks."
+      },
+      {
+        "id": "rejected",
+        "label": "Inspect invalid input",
+        "focus": ["reason", "identity", "parse", "invalid", "incomplete", "limit"],
+        "note": "Malformed arguments produce a validation result. A missing ID or name fails the stream. A length limit drops partial calls."
+      },
+      {
+        "id": "completion",
+        "label": "Verify the stream",
+        "focus": ["events", "end", "guard", "incomplete", "finish", "core"],
+        "note": "After all events, the adapter needs a nonempty finish reason and an empty call buffer. Usage events can arrive last."
+      }
+    ]
+  },
+  "lanes": [
+    {
+      "id": "output",
+      "label": "Event outcomes"
+    },
+    {
+      "id": "calls",
+      "label": "Tool assembly"
+    },
+    {
+      "id": "termination",
+      "label": "Stream end"
+    },
+    {
+      "id": "consumer",
+      "label": "Final result"
+    }
+  ],
+  "phases": [
+    {
+      "id": "receive",
+      "label": "Read the response",
+      "fromCol": 0,
+      "toCol": 1
+    },
+    {
+      "id": "resolve",
+      "label": "Check native completion",
+      "fromCol": 2,
+      "toCol": 3,
+      "variant": "emphasis"
+    },
+    {
+      "id": "emit",
+      "label": "Resolve arguments",
+      "fromCol": 4,
+      "toCol": 5
+    }
+  ],
+  "mainPath": ["events", "buffer", "reason", "identity", "parse", "available"],
+  "nodes": [
+    {
+      "id": "events",
+      "lane": "calls",
+      "col": 0,
+      "type": "external",
+      "label": "Read SSE",
+      "sublabel": "Per event",
+      "explanation": "The OpenAI-compatible adapter checks the HTTP response, reads server-sent events and validates JSON payloads. Each event can carry multiple kinds of data. The lower path runs when reading ends.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 346,
+          "end_line": 381
+        },
+        {
+          "path": "packages/ai-providers/src/transport/provider-error.ts",
+          "line": 274,
+          "end_line": 307
+        }
+      ]
+    },
+    {
+      "id": "text",
+      "lane": "output",
+      "col": 0,
+      "type": "messagebus",
+      "label": "Stream text",
+      "sublabel": "After reasoning",
+      "explanation": "The adapter reads native reasoning fields and also extracts tagged reasoning from content. The sequencer closes any open reasoning segment before emitting answer text.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 394,
+          "end_line": 401
+        },
+        {
+          "path": "packages/ai-providers/src/streaming/sequencer.ts",
+          "line": 17,
+          "end_line": 30
+        }
+      ]
+    },
+    {
+      "id": "buffer",
+      "lane": "calls",
+      "col": 1,
+      "type": "backend",
+      "label": "Buffer by index",
+      "sublabel": "Join fragments",
+      "explanation": "Each tool_calls entry has a separate buffer keyed by index, defaulting to zero. The adapter retains early fragments until it knows the call ID and function name.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 402,
+          "end_line": 426
+        }
+      ]
+    },
+    {
+      "id": "preview",
+      "lane": "output",
+      "col": 1,
+      "type": "messagebus",
+      "label": "Preview input",
+      "sublabel": "tool-input-delta",
+      "explanation": "The assembler emits tool-input-start once per call ID. It then forwards buffered and incoming argument fragments for display. A fragment cannot trigger execution.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 408,
+          "end_line": 425
+        },
+        {
+          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
+          "line": 111,
+          "end_line": 122
+        },
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 205,
+          "end_line": 222
+        }
+      ]
+    },
+    {
+      "id": "reason",
+      "lane": "calls",
+      "col": 2,
+      "type": "security",
+      "icon": "decision",
+      "label": "finish_reason",
+      "sublabel": "For buffered calls",
+      "explanation": "The adapter waits for a native finish reason. Only tool_calls completes the buffered arguments. A length limit clears partial calls. Other reasons leave pending calls unresolved at stream end.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 377,
+          "end_line": 393
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 427,
+          "end_line": 441
+        }
+      ]
+    },
+    {
+      "id": "limit",
+      "lane": "output",
+      "col": 2,
+      "type": "backend",
+      "icon": "stop",
+      "label": "Drop partial calls",
+      "sublabel": "Keep length reason",
+      "explanation": "A native output limit discards buffered calls without producing tool-input-available or tool-input-error for them. The adapter can still emit provider-finish with reason length when the stream ends.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 381,
+          "end_line": 393
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 434,
+          "end_line": 449
+        }
+      ]
+    },
+    {
+      "id": "identity",
+      "lane": "calls",
+      "col": 3,
+      "type": "security",
+      "icon": "decision",
+      "label": "ID and name?",
+      "sublabel": "Check each call",
+      "explanation": "Both the call ID and the tool name must be present to complete a call. After processing all entries the adapter clears the map.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 427,
+          "end_line": 433
+        }
+      ]
+    },
+    {
+      "id": "parse",
+      "lane": "calls",
+      "col": 4,
+      "type": "backend",
+      "label": "Parse arguments",
+      "sublabel": "JSON object?",
+      "explanation": "If JSON parsing throws, the assembler tries once more after repairing control characters and invalid escapes inside strings. A valid JSON array or scalar still fails the object check.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
+          "line": 10,
+          "end_line": 84
+        },
+        {
+          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
+          "line": 123,
+          "end_line": 129
+        }
+      ]
+    },
+    {
+      "id": "invalid",
+      "lane": "output",
+      "col": 4,
+      "type": "messagebus",
+      "label": "tool-input-error",
+      "sublabel": "Validation result",
+      "explanation": "The adapter emits a chunk with the raw input and error text. Agent core creates a failed tool result for replay. Other calls in the stream can still complete.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
+          "line": 123,
+          "end_line": 129
+        },
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 184,
+          "end_line": 204
+        }
+      ]
+    },
+    {
+      "id": "available",
+      "lane": "calls",
+      "col": 5,
+      "type": "messagebus",
+      "emphasis": true,
+      "label": "tool-input-available",
+      "sublabel": "Call candidate",
+      "explanation": "The adapter emits the parsed object, call ID and name. Agent core collects the call and records its arguments for replay. The provider never executes a tool.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
+          "line": 123,
+          "end_line": 129
+        },
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 205,
+          "end_line": 223
+        }
+      ]
+    },
+    {
+      "id": "end",
+      "lane": "termination",
+      "col": 0,
+      "type": "backend",
+      "label": "[DONE] or EOF",
+      "sublabel": "After all events",
+      "explanation": "A final usage event can follow finish_reason. The adapter keeps the most recent usage information until it reaches the end of the stream.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 363,
+          "end_line": 381
+        }
+      ]
+    },
+    {
+      "id": "guard",
+      "lane": "termination",
+      "col": 1,
+      "type": "security",
+      "icon": "decision",
+      "label": "Finish reason?",
+      "sublabel": "And no open calls?",
+      "explanation": "A nonempty finish_reason must have appeared and every call must have been completed or discarded. The [DONE] marker alone cannot satisfy this check.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 366,
+          "end_line": 383
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 427,
+          "end_line": 441
+        }
+      ]
+    },
+    {
+      "id": "incomplete",
+      "lane": "termination",
+      "col": 3,
+      "type": "security",
+      "icon": "failure",
+      "label": "incomplete_stream",
+      "sublabel": "Throw ProviderError",
+      "explanation": "An unresolved call, a missing identity at tool_calls or a missing finish reason fails the stream. The factory also rejects any adapter stream that ends without provider-finish.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 427,
+          "end_line": 441
+        },
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 50,
+          "end_line": 63
+        }
+      ]
+    },
+    {
+      "id": "finish",
+      "lane": "consumer",
+      "col": 1,
+      "type": "messagebus",
+      "label": "provider-finish",
+      "sublabel": "Reason + usage?",
+      "explanation": "The adapter flushes remaining tagged content and closes open text and reasoning chunks. It then emits the normalized reason and any reported token usage.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 442,
+          "end_line": 449
+        }
+      ]
+    },
+    {
+      "id": "core",
+      "lane": "consumer",
+      "col": 2,
+      "type": "backend",
+      "label": "Agent core",
+      "sublabel": "Check the reason",
+      "explanation": "The model loop collects calls and validation results separately. It accepts stop, length and tool-calls from this adapter. It rejects unknown and content-filter as provider errors.",
+      "sources": [
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 123,
+          "end_line": 135
+        },
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 184,
+          "end_line": 223
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-tool-execution.html",
+          "label": "Follow eligible calls",
+          "diagram_type": "workflow"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "read-text",
+      "from": "events",
+      "to": "text",
+      "label": "content",
+      "role": "branch"
+    },
+    {
+      "id": "read-tools",
+      "from": "events",
+      "to": "buffer",
+      "label": "calls",
+      "variant": "emphasis"
+    },
+    {
+      "id": "show-input",
+      "from": "buffer",
+      "to": "preview",
+      "label": "ID + name",
+      "role": "branch"
+    },
+    {
+      "id": "await-reason",
+      "from": "buffer",
+      "to": "reason",
+      "variant": "emphasis"
+    },
+    {
+      "id": "hit-limit",
+      "from": "reason",
+      "to": "limit",
+      "label": "length",
+      "role": "branch"
+    },
+    {
+      "id": "finish-tools",
+      "from": "reason",
+      "to": "identity",
+      "label": "tool_calls",
+      "variant": "emphasis"
+    },
+    {
+      "id": "identify",
+      "from": "identity",
+      "to": "parse",
+      "label": "yes",
+      "variant": "emphasis"
+    },
+    {
+      "id": "missing-id",
+      "from": "identity",
+      "to": "incomplete",
+      "label": "no",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "parsed",
+      "from": "parse",
+      "to": "available",
+      "label": "valid",
+      "variant": "emphasis"
+    },
+    {
+      "id": "malformed",
+      "from": "parse",
+      "to": "invalid",
+      "label": "invalid",
+      "variant": "security",
+      "role": "branch"
+    },
+    {
+      "id": "stream-end",
+      "from": "events",
+      "to": "end",
+      "label": "end of stream"
+    },
+    {
+      "id": "verify",
+      "from": "end",
+      "to": "guard"
+    },
+    {
+      "id": "reject",
+      "from": "guard",
+      "to": "incomplete",
+      "label": "no",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "accept",
+      "from": "guard",
+      "to": "finish",
+      "label": "yes",
+      "variant": "emphasis"
+    },
+    {
+      "id": "deliver",
+      "from": "finish",
+      "to": "core",
+      "variant": "emphasis"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "One response, many events",
+      "items": [
+        "A tool call can span several events. The index keeps simultaneous calls separate.",
+        "Usage may arrive after the final argument. The adapter keeps reading until [DONE] or EOF."
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "What can run?",
+      "items": [
+        "Only tool-input-available supplies a candidate to agent core. Preview fragments never trigger execution.",
+        "An invalid object becomes a validation result for the model. Other calls can still complete."
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "When the stream fails",
+      "items": [
+        "A missing finish reason or unresolved call causes incomplete_stream. A length limit clears partial calls.",
+        "The model loop rejects content-filter and unknown even when the adapter emits provider-finish."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,464 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Mico AI Providers · Protocol adapters",
+    "locale": "en",
+    "output": "docs/diagrams/mico-ai-providers.html",
+    "quality_profile": "showcase",
+    "parentHref": "mico-architecture.html",
+    "repository": {
+      "url": "https://github.com/fordelkon/mico.git",
+      "revision": "aca346eafad7b954f76561fcf0b237a50dbf7634"
+    },
+    "views": [
+      {
+        "id": "catalog",
+        "label": "Model discovery",
+        "focus": ["models", "discovery", "registry"],
+        "note": "The desktop can list models without starting a chat. The same registry defines the protocol used later for generation."
+      },
+      {
+        "id": "request",
+        "label": "Adapter selection",
+        "focus": [
+          "models",
+          "factory",
+          "registry",
+          "step",
+          "replay",
+          "responses",
+          "chat",
+          "messages",
+          "ollama"
+        ],
+        "note": "Each call takes one of the four routes. The highlighted example uses Chat Completions."
+      },
+      {
+        "id": "stream",
+        "label": "Stream contract",
+        "focus": ["chat", "finish", "collect"],
+        "note": "The adapter converts native events into stream parts. The wrapper checks for a finish signal before the core accepts the reply."
+      }
+    ],
+    "legend": {
+      "entries": {
+        "cloud": {
+          "label": "Protocol adapter"
+        },
+        "external": {
+          "label": "Caller"
+        },
+        "backend": {
+          "label": "Provider package"
+        }
+      }
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "models",
+      "type": "external",
+      "label": "Desktop models",
+      "sublabel": "Models · ProviderCache",
+      "tag": "src/main/ai",
+      "explanation": "The desktop host looks up a configured model and reuses its provider when the full configuration matches. Listing models is a separate action.",
+      "sources": [
+        {
+          "path": "src/main/ai/models/models.ts",
+          "line": 75,
+          "end_line": 103
+        },
+        {
+          "path": "src/main/ai/models/provider-cache.ts",
+          "line": 25,
+          "end_line": 40
+        }
+      ]
+    },
+    {
+      "id": "discovery",
+      "type": "backend",
+      "label": "Model discovery",
+      "sublabel": "discoverModels",
+      "tag": "GET models or api/tags",
+      "explanation": "The descriptor supplies the URL, headers and parser. Discovery uses safeProviderFetch, skips malformed or duplicate IDs and returns the first entry per ID. An Anthropic request with a key can retry a 401 once with bearer authentication.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/discovery.ts",
+          "line": 26,
+          "end_line": 51
+        },
+        {
+          "path": "packages/ai-providers/src/discovery.ts",
+          "line": 5,
+          "end_line": 14
+        },
+        {
+          "path": "packages/ai-providers/src/provider-registry.ts",
+          "line": 140,
+          "end_line": 174
+        }
+      ]
+    },
+    {
+      "id": "registry",
+      "type": "backend",
+      "label": "Protocol registry",
+      "sublabel": "providerDescriptors",
+      "tag": "provider-registry.ts",
+      "explanation": "Each provider ID selects a chat factory, endpoint, discovery plan, model parser and tool ID rules. The configured protocol determines the adapter.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/provider-registry.ts",
+          "line": 59,
+          "end_line": 92
+        },
+        {
+          "path": "packages/ai-providers/src/provider-registry.ts",
+          "line": 108,
+          "end_line": 177
+        }
+      ]
+    },
+    {
+      "id": "factory",
+      "type": "backend",
+      "label": "Provider factory",
+      "sublabel": "createChatProvider",
+      "tag": "create-provider.ts",
+      "explanation": "The selected descriptor constructs one adapter with a wrapped fetch function. The factory exposes provider and model identity and wraps the stream method.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 21,
+          "end_line": 47
+        }
+      ]
+    },
+    {
+      "id": "step",
+      "type": "external",
+      "label": "Model step",
+      "sublabel": "ModelStepRetry",
+      "tag": "@mico/agent-core",
+      "explanation": "The caller supplies prepared messages and tool definitions. Only eligible failures before the first observed chunk can retry within the remaining budget.",
+      "sources": [
+        {
+          "path": "packages/agent-core/src/loop/model-step-retry.ts",
+          "line": 52,
+          "end_line": 89
+        },
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 103,
+          "end_line": 128
+        }
+      ]
+    },
+    {
+      "id": "replay",
+      "type": "backend",
+      "label": "Normalize history",
+      "sublabel": "transformMessages",
+      "tag": "ChatProvider.stream",
+      "explanation": "Each stream call normalizes history once. Keep matching reasoning and continuation data, remap paired tool IDs, drop unmatched results and close unanswered calls with synthetic errors. The caller retains its original history.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 38,
+          "end_line": 45
+        },
+        {
+          "path": "packages/ai-providers/src/replay/transform-messages.ts",
+          "line": 95,
+          "end_line": 154
+        },
+        {
+          "path": "packages/ai-providers/src/replay/transform-messages.ts",
+          "line": 177,
+          "end_line": 235
+        }
+      ]
+    },
+    {
+      "id": "responses",
+      "type": "cloud",
+      "label": "OpenAI Responses",
+      "sublabel": "POST /responses",
+      "tag": "SSE",
+      "explanation": "response.completed closes the stream after pending calls resolve. response.incomplete maps an output limit to length. Abandoning partial calls suppresses the continuation ID.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-responses.ts",
+          "line": 296,
+          "end_line": 322
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-responses.ts",
+          "line": 456,
+          "end_line": 494
+        },
+        {
+          "path": "packages/ai-providers/src/transport/request-negotiator.ts",
+          "line": 250,
+          "end_line": 302
+        }
+      ]
+    },
+    {
+      "id": "chat",
+      "type": "cloud",
+      "label": "Chat Completions",
+      "sublabel": "POST /chat/completions",
+      "tag": "SSE",
+      "explanation": "Buffer argument fragments by tool index. A nonempty finish_reason is required even when the server sends [DONE]. Open the workflow to follow a fragmented call.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 312,
+          "end_line": 349
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 366,
+          "end_line": 449
+        },
+        {
+          "path": "packages/ai-providers/src/transport/request-negotiator.ts",
+          "line": 250,
+          "end_line": 302
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-provider-stream.html",
+          "label": "Trace a streamed tool call",
+          "diagram_type": "workflow"
+        }
+      ]
+    },
+    {
+      "id": "messages",
+      "type": "cloud",
+      "label": "Anthropic Messages",
+      "sublabel": "POST /messages",
+      "tag": "SSE",
+      "explanation": "The adapter reads content blocks by index and retains reasoning signatures. message_stop requires all tool blocks to have closed. Cache reads and writes remain separate usage counters.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/anthropic-compatible.ts",
+          "line": 432,
+          "end_line": 458
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/anthropic-compatible.ts",
+          "line": 589,
+          "end_line": 643
+        },
+        {
+          "path": "packages/ai-providers/src/transport/request-negotiator.ts",
+          "line": 250,
+          "end_line": 302
+        }
+      ]
+    },
+    {
+      "id": "ollama",
+      "type": "cloud",
+      "label": "Ollama",
+      "sublabel": "POST /api/chat",
+      "tag": "NDJSON",
+      "explanation": "The adapter posts directly to the native endpoint, omitting tool declarations when toolChoice is none. A record with done set to true closes the stream.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/ollama.ts",
+          "line": 179,
+          "end_line": 222
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/ollama.ts",
+          "line": 229,
+          "end_line": 266
+        }
+      ]
+    },
+    {
+      "id": "finish",
+      "type": "backend",
+      "label": "Check completion",
+      "sublabel": "withProviderFinish",
+      "tag": "ProviderStreamPart",
+      "explanation": "Forward parts as they arrive. If the adapter ends without provider-finish, raise incomplete_stream. A finish event can carry a reason, usage and continuation metadata.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 50,
+          "end_line": 63
+        },
+        {
+          "path": "packages/ai-providers/src/contracts.ts",
+          "line": 47,
+          "end_line": 54
+        }
+      ]
+    },
+    {
+      "id": "collect",
+      "type": "external",
+      "label": "Collect one reply",
+      "sublabel": "readAssistantStream",
+      "tag": "@mico/agent-core",
+      "explanation": "The core collects assistant text, reasoning and tool requests. A tool input error becomes a validation result. The loop decides what to dispatch.",
+      "sources": [
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 112,
+          "end_line": 152
+        },
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 184,
+          "end_line": 247
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 325,
+          "end_line": 340
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-tool-execution.html",
+          "label": "Follow tool authorization",
+          "diagram_type": "workflow"
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "models-discovery",
+      "from": "models",
+      "to": "discovery",
+      "label": "list"
+    },
+    {
+      "id": "models-factory",
+      "from": "models",
+      "to": "factory",
+      "label": "cache miss",
+      "variant": "emphasis"
+    },
+    {
+      "id": "discovery-registry",
+      "from": "discovery",
+      "to": "registry",
+      "label": "plan + parser",
+      "variant": "dashed"
+    },
+    {
+      "id": "factory-registry",
+      "from": "factory",
+      "to": "registry",
+      "label": "adapter",
+      "variant": "dashed"
+    },
+    {
+      "id": "factory-replay",
+      "from": "factory",
+      "to": "replay",
+      "label": "wrap stream",
+      "variant": "emphasis"
+    },
+    {
+      "id": "step-replay",
+      "from": "step",
+      "to": "replay",
+      "label": "stream(input)",
+      "variant": "emphasis"
+    },
+    {
+      "id": "replay-responses",
+      "from": "replay",
+      "to": "responses"
+    },
+    {
+      "id": "responses-finish",
+      "from": "responses",
+      "to": "finish",
+      "label": "parse SSE"
+    },
+    {
+      "id": "replay-chat",
+      "from": "replay",
+      "to": "chat",
+      "variant": "emphasis"
+    },
+    {
+      "id": "chat-finish",
+      "from": "chat",
+      "to": "finish",
+      "variant": "emphasis",
+      "label": "parse SSE"
+    },
+    {
+      "id": "replay-messages",
+      "from": "replay",
+      "to": "messages"
+    },
+    {
+      "id": "messages-finish",
+      "from": "messages",
+      "to": "finish",
+      "label": "parse SSE"
+    },
+    {
+      "id": "replay-ollama",
+      "from": "replay",
+      "to": "ollama"
+    },
+    {
+      "id": "ollama-finish",
+      "from": "ollama",
+      "to": "finish",
+      "label": "parse NDJSON"
+    },
+    {
+      "id": "finish-collect",
+      "from": "finish",
+      "to": "collect",
+      "label": "parts",
+      "variant": "emphasis"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Select one protocol",
+      "items": [
+        "The factory binds one adapter to a provider configuration. Each stream call normalizes the supplied history before serialization.",
+        "Open Chat Completions to follow one tool call across multiple SSE events."
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Negotiate a request",
+      "items": [
+        "Both OpenAI adapters and Anthropic can try alternate request options on HTTP 400 or 422. Detected context overflow stops these probes.",
+        "The negotiator remembers a fallback only after an HTTP success. Ollama sends its native request directly."
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Return a model step",
+      "items": [
+        "Adapters stream text, reasoning and tool inputs. A finish event supplies the reason and available usage.",
+        "Agent core collects the reply. The coding agent handles permissions and execution."
+      ]
+    }
+  ]
+}

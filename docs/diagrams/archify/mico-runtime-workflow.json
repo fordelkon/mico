@@ -2,367 +2,643 @@
   "schema_version": 2,
   "diagram_type": "workflow",
   "meta": {
-    "title": "Mico 桌面请求从准入到结算",
-    "locale": "zh-CN",
+    "title": "Mico · One desktop turn",
+    "locale": "en",
     "output": "docs/diagrams/mico-runtime-workflow.html",
     "quality_profile": "showcase",
     "parentHref": "mico-architecture.html",
+    "repository": {
+      "url": "https://github.com/fordelkon/mico.git",
+      "revision": "aca346eafad7b954f76561fcf0b237a50dbf7634"
+    },
+    "legend": {
+      "mode": "hidden"
+    },
     "views": [
       {
-        "id": "admission-prompt",
-        "label": "入站与信任隔离",
-        "focus": ["renderer_request", "ipc_admission", "prompt_assembly", "model_loop"],
-        "note": "渲染端通过 window.api 提交请求。主进程验证来源和参数，绑定窗口生命周期。新回合通过预算检查后才写入会话库。"
+        "id": "admission",
+        "label": "Before the first token",
+        "focus": ["send", "verify", "prepare", "begin", "stream"],
+        "note": "The renderer subscribes before sending. Main verifies the sender. The agent checks the context budget before opening a new run."
       },
       {
-        "id": "stream-replay",
-        "label": "模型流与工具回放",
-        "focus": ["model_loop", "before_hook_partition", "tool_settle", "ui_projection"],
-        "note": "readAssistantStream 汇集回复。记录模型步骤后，prepareToolBatch 筛选可执行调用。工具每完成一项就记录并展示，下一步按模型提交顺序读取结果。"
+        "id": "iteration",
+        "label": "Inside a model step",
+        "focus": ["stream", "record", "tools", "relay", "receive"],
+        "note": "Text can appear during a step. Each final tool result reaches the journal before the renderer sees it."
       },
       {
-        "id": "security-gate",
-        "label": "Fail-Closed 安全闸门",
-        "focus": [
-          "before_hook_partition",
-          "auth_revalidate",
-          "blocked_denied",
-          "sandbox_exec",
-          "tool_settle"
-        ],
-        "note": "ToolRegistry 按输入快照检查并发安全性。前置钩子改写参数后重新分组，需审批的文件操作在获批后重新校验路径。"
+        "id": "completion",
+        "label": "When the reply is saved",
+        "focus": ["record", "commit", "finish", "relay", "receive"],
+        "note": "SQLite commits the answer before the agent emits finish. The renderer flushes the last text delta before closing."
       },
       {
-        "id": "compaction-ui",
-        "label": "共享压缩与 UI 投影",
-        "focus": ["model_loop", "compaction_loop", "ui_projection"],
-        "note": "L3 和 L4 共用 generateCompactionSummary。桌面端提交检查点前核对来源和模型，通过类型化事件通知界面。"
+        "id": "cancellation",
+        "label": "When the user stops",
+        "focus": ["receive", "stop", "match", "abort", "cancelled"],
+        "note": "The renderer detaches immediately. The agent signals cancellation, then waits for ongoing work before settling the run."
       }
     ]
   },
   "lanes": [
     {
-      "id": "renderer_ipc",
-      "label": "渲染进程与 IPC 边界"
+      "id": "ui",
+      "label": "Renderer"
     },
     {
-      "id": "agent_core",
-      "label": "编排、模型循环与压缩"
+      "id": "ipc",
+      "label": "Desktop IPC"
     },
     {
-      "id": "security_gate",
-      "label": "Fail-Closed 安全闸门",
-      "variant": "exception"
+      "id": "runtime",
+      "label": "Agent runtime"
     },
     {
-      "id": "tools_storage",
-      "label": "检查点、工具与日志"
+      "id": "storage",
+      "label": "SQLite session store"
     }
   ],
   "phases": [
     {
-      "id": "admission",
-      "label": "入站与上下文装配",
+      "id": "intake",
+      "label": "Admit the request",
       "fromCol": 0,
       "toCol": 1
     },
     {
-      "id": "loop_gate",
-      "label": "模型循环与安全闸门",
+      "id": "steps",
+      "label": "Stream and repeat",
       "fromCol": 2,
       "toCol": 3,
       "variant": "emphasis"
     },
     {
-      "id": "settle_stream",
-      "label": "结算与投影",
+      "id": "terminal",
+      "label": "Finish or stop",
       "fromCol": 4,
       "toCol": 5,
       "variant": "dashed"
     }
   ],
-  "groups": [
-    {
-      "id": "core_reasoning",
-      "label": "信任隔离与 L1 循环",
-      "lane": "agent_core",
-      "fromCol": 1,
-      "toCol": 2,
-      "variant": "emphasis"
-    },
-    {
-      "id": "fail_closed_gate",
-      "label": "统一安全拦截与审批",
-      "lane": "security_gate",
-      "fromCol": 2,
-      "toCol": 4,
-      "variant": "security"
-    },
-    {
-      "id": "sandbox_journal",
-      "label": "工具执行与逐项结算",
-      "lane": "tools_storage",
-      "fromCol": 3,
-      "toCol": 4,
-      "variant": "dashed"
-    }
-  ],
   "mainPath": [
-    "renderer_request",
-    "ipc_admission",
-    "prompt_assembly",
-    "model_loop",
-    "before_hook_partition",
-    "auth_revalidate",
-    "sandbox_exec",
-    "tool_settle",
-    "ui_projection"
+    "send",
+    "verify",
+    "prepare",
+    "begin",
+    "stream",
+    "record",
+    "commit",
+    "finish",
+    "relay",
+    "receive"
   ],
   "nodes": [
     {
-      "id": "renderer_request",
-      "lane": "renderer_ipc",
+      "id": "send",
+      "lane": "ui",
       "col": 0,
       "type": "frontend",
-      "label": "发送会话请求",
-      "sublabel": "ElectronChatTransport",
-      "tag": "window.api.chat",
-      "explanation": "src/renderer/main.tsx 挂载 App。hooks/chat/use-chat-workspace.ts 协调发送，use-chat-sessions.ts 管理对应会话的 Chat 实例。ElectronChatTransport 通过 window.api.chat.startTurn 发出请求。src/preload/index.ts 暴露由 desktop-api.ts 创建的接口。"
+      "label": "Listen, then send",
+      "sublabel": "window.api.chat",
+      "explanation": "ElectronChatTransport installs onTurnEvent before invoking startTurn through preload. A new request includes a session ID, a request ID, the latest user message, thinking effort and permission mode.",
+      "sources": [
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 185,
+          "end_line": 186
+        },
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 268,
+          "end_line": 297
+        },
+        {
+          "path": "src/preload/desktop-api.ts",
+          "line": 43,
+          "end_line": 69
+        }
+      ],
+      "width": 144
     },
     {
-      "id": "ipc_admission",
-      "lane": "renderer_ipc",
-      "col": 1,
+      "id": "verify",
+      "lane": "ipc",
+      "col": 0,
       "type": "security",
-      "label": "校验窗口与请求",
-      "sublabel": "registerIpc · RendererSenderGate",
-      "tag": "SessionHost",
-      "explanation": "src/main/ipc/register.ts 检查发送方窗口与主框架 URL，define-channel.ts 校验参数。RendererSenderGate 将事件和中止操作绑定到该窗口，随后由 sessionHost.agent.startTurn 启动回合。"
+      "label": "Verify sender",
+      "sublabel": "Frame, URL and input",
+      "explanation": "Main checks that the request came from a trusted main frame and validates the payload. The IPC handler derives the owner ID from the sender, connects the event callbacks and starts the turn through SessionHost.agent.",
+      "sources": [
+        {
+          "path": "src/main/ipc/register.ts",
+          "line": 112,
+          "end_line": 134
+        },
+        {
+          "path": "src/main/ipc/define-channel.ts",
+          "line": 45,
+          "end_line": 58
+        },
+        {
+          "path": "src/main/ipc/register.ts",
+          "line": 173,
+          "end_line": 177
+        }
+      ],
+      "width": 144
     },
     {
-      "id": "ui_projection",
-      "lane": "renderer_ipc",
+      "id": "prepare",
+      "lane": "runtime",
+      "col": 1,
+      "type": "backend",
+      "label": "Check context",
+      "sublabel": "History and budget",
+      "explanation": "The agent previews history, resolves the selected model and captures context. If the estimated input exceeds the configured limit, an available compactor can summarize eligible history beyond the last checkpoint once. The estimate must then fit or the request fails before beginTurn.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 96,
+          "end_line": 114
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 150,
+          "end_line": 195
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 22,
+          "end_line": 61
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "begin",
+      "lane": "storage",
+      "col": 1,
+      "type": "database",
+      "label": "Open a run",
+      "sublabel": "beginTurn",
+      "explanation": "The session store admits the new turn in a transaction. It records the run, profile and user message and checks the replay history before commit. The returned handle ties subsequent journal writes to this run.",
+      "sources": [
+        {
+          "path": "src/main/ai/session/sqlite-session-store.ts",
+          "line": 410,
+          "end_line": 451
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 84,
+          "end_line": 112
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 162,
+          "end_line": 183
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "stream",
+      "lane": "runtime",
+      "col": 2,
+      "type": "backend",
+      "label": "Stream a reply",
+      "sublabel": "runModelLoop",
+      "emphasis": true,
+      "explanation": "TurnExecutor runs the core loop with a provider, a tool registry and a journal. Each step reads a provider stream. The executor forwards visible chunks while the core assembles a complete assistant message and usage.",
+      "drilldowns": [
+        {
+          "href": "mico-ai-providers.html",
+          "label": "Explore provider adapters",
+          "diagram_type": "architecture"
+        }
+      ],
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 342,
+          "end_line": 376
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-step-retry.ts",
+          "line": 52,
+          "end_line": 73
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 314,
+          "end_line": 337
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "record",
+      "lane": "storage",
+      "col": 2,
+      "type": "database",
+      "label": "Save model step",
+      "sublabel": "Assistant and usage",
+      "explanation": "The loop writes the model response through the journal before preparing a tool batch. If there is no batch, steering or another reason to continue, the loop returns and the agent finalizes the reply.",
+      "sources": [
+        {
+          "path": "src/main/ai/session/sqlite-session-store.ts",
+          "line": 462,
+          "end_line": 465
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 324,
+          "end_line": 350
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 360,
+          "end_line": 395
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "tools",
+      "lane": "runtime",
+      "col": 3,
+      "type": "backend",
+      "label": "Handle tool calls",
+      "sublabel": "Tool registry",
+      "explanation": "The registry runs eligible calls. The host journals the start of an operation and records each final result before publication. Output deltas can arrive earlier. The loop places results in the original call order for the next model request.",
+      "drilldowns": [
+        {
+          "href": "mico-tool-execution.html",
+          "label": "Follow a tool call",
+          "diagram_type": "workflow"
+        }
+      ],
+      "sources": [
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 155,
+          "end_line": 210
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 231,
+          "end_line": 248
+        },
+        {
+          "path": "src/main/ai/session/sqlite-session-store.ts",
+          "line": 466,
+          "end_line": 475
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "commit",
+      "lane": "storage",
+      "col": 4,
+      "type": "database",
+      "label": "Commit reply",
+      "sublabel": "run_completed",
+      "explanation": "For a completed answer, ActiveTurn calls the run handle with the assembled assistant message. SessionRuns saves the final output, tool trace summary, completion event and status together.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "line": 64,
+          "end_line": 70
+        },
+        {
+          "path": "src/main/ai/session/sqlite-session-store.ts",
+          "line": 480,
+          "end_line": 481
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 186,
+          "end_line": 220
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "finish",
+      "lane": "runtime",
+      "col": 4,
+      "type": "backend",
+      "label": "Emit finish",
+      "sublabel": "ActiveTurn",
+      "explanation": "The agent finishes extension cleanup, emits completion metadata and publishes the finish event. A late abort during cleanup cannot undo the completed run.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 373,
+          "end_line": 381
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "line": 64,
+          "end_line": 76
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "line": 111,
+          "end_line": 121
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "relay",
+      "lane": "ipc",
+      "col": 4,
+      "type": "messagebus",
+      "label": "Push turn events",
+      "sublabel": "chat:turn-event",
+      "explanation": "RendererSenderGate checks that the sender and frame still exist. Main validates each event before sending it to the requesting renderer. Preload hands the payload to the registered listener.",
+      "sources": [
+        {
+          "path": "src/main/ipc/renderer-sender-gate.ts",
+          "line": 37,
+          "end_line": 55
+        },
+        {
+          "path": "src/main/ipc/define-channel.ts",
+          "line": 66,
+          "end_line": 79
+        },
+        {
+          "path": "src/preload/desktop-api.ts",
+          "line": 54,
+          "end_line": 70
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "receive",
+      "lane": "ui",
+      "col": 4,
+      "type": "frontend",
+      "label": "Update chat",
+      "sublabel": "Flush on finish",
+      "explanation": "The transport ignores unrelated events. It queues message chunks, tracks pending approvals and exposes retry and input measurements separately. On finish, the transport flushes any buffered text, detaches the event listener and closes the stream. An error event also flushes the text before raising the error.",
+      "sources": [
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 185,
+          "end_line": 229
+        },
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 231,
+          "end_line": 245
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "stop",
+      "lane": "ui",
       "col": 5,
       "type": "frontend",
-      "label": "类型化事件流与 UI 投影",
-      "sublabel": "hooks/chat · 消息与审批",
-      "tag": "PendingApprovalStore",
-      "explanation": "主进程通过 sendIpcEvent 推送 TurnStreamEvent。ElectronChatTransport 将流式消息交给 Chat，审批事件更新 PendingApprovalStore。hooks/chat/conversation-transcript.ts 分别提供消息和审批订阅，use-chat-activity.ts 维护回复及摘要状态。"
+      "label": "Stop reply",
+      "sublabel": "Detach listener",
+      "explanation": "A local stop clears buffered text, unsubscribes and calls abortTurn with the request ID. The renderer closes its stream without waiting for the host to finish.",
+      "sources": [
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 246,
+          "end_line": 269
+        }
+      ],
+      "width": 144
     },
     {
-      "id": "prompt_assembly",
-      "lane": "agent_core",
-      "col": 1,
+      "id": "match",
+      "lane": "ipc",
+      "col": 5,
+      "type": "security",
+      "label": "Match owner",
+      "sublabel": "Window and request",
+      "explanation": "Main supplies the caller’s window identity. The executor cancels only work that matches both owner ID and request ID. The IPC promise waits for those executions to settle.",
+      "sources": [
+        {
+          "path": "src/main/ipc/register.ts",
+          "line": 188,
+          "end_line": 189
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 158,
+          "end_line": 164
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "abort",
+      "lane": "runtime",
+      "col": 5,
       "type": "backend",
-      "label": "请求准入与上下文",
-      "sublabel": "CodingAgent · SessionStore",
-      "tag": "L4 · 准入",
-      "explanation": "coding-agent/src/runtime/turn/admission.ts 预览新回合历史和预算，装配项目指令、技能与记忆。通过检查后，src/main/ai/session/sqlite-session-store.ts 通过 SessionRuns 接受本次运行。重试沿用已记录的上下文与模型配置。"
+      "icon": "stop",
+      "label": "Abort work",
+      "sublabel": "Emit cancelled",
+      "explanation": "An active turn aborts its signal and emits cancelled immediately. The original listener has already detached on a local stop. After the execution unwinds, the executor settles the cancellation.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "line": 98,
+          "end_line": 109
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 373,
+          "end_line": 388
+        }
+      ],
+      "width": 144
     },
     {
-      "id": "model_loop",
-      "lane": "agent_core",
-      "col": 2,
-      "type": "backend",
-      "label": "模型流与工具批次",
-      "sublabel": "runModelLoop · ChatProvider",
-      "tag": "L1 循环 · L0 模型",
-      "emphasis": true,
-      "explanation": "TurnExecutor 直接调用 agent-core/src/loop/model-loop.ts 的 runModelLoop。L0 提供商规范化模型事件，assistant-stream.ts 汇集文本、推理、工具调用和用量。记录模型步骤后，tool-batch.ts 筛选可执行的调用交给 ToolRegistry。"
-    },
-    {
-      "id": "compaction_loop",
-      "lane": "tools_storage",
-      "col": 1,
+      "id": "cancelled",
+      "lane": "storage",
+      "col": 5,
       "type": "database",
-      "label": "生成并提交检查点",
-      "sublabel": "SessionCompactor · Summary",
-      "tag": "准入时或手动",
-      "explanation": "新请求超预算且存在可压缩历史时，runtime/compaction/automatic.ts 尝试一次压缩。SessionCompactor 验证来源和模型，SqliteSessionStore 通过 journal/checkpoints.ts 核对历史边界与来源摘要后保存检查点。"
-    },
-    {
-      "id": "before_hook_partition",
-      "lane": "security_gate",
-      "col": 2,
-      "type": "security",
-      "label": "输入快照与并发分组",
-      "sublabel": "ToolRegistry · beforeToolCall",
-      "tag": "modify 后重新分组",
-      "explanation": "tools/registry.ts 将批次交给 tools/execution/batch.ts。interceptors.ts 的 snapshotToolCall 冻结输入副本，前置钩子默认限时 10 秒。若钩子改写并行批次中的参数，调度器对改写后的快照重新判定安全性。只有相邻且安全的调用可以并行。"
-    },
-    {
-      "id": "auth_revalidate",
-      "lane": "security_gate",
-      "col": 3,
-      "type": "security",
-      "label": "授权审批与路径重校验",
-      "sublabel": "authorizeTool · revalidate",
-      "tag": "Fail-Closed",
-      "explanation": "tools/permissions.ts 按操作、权限模式和钩子要求判断是否需要审批。桌面端通过 src/main/ai/session/approvals.ts 的 ToolApprovals 匹配窗口和答复。文件操作获批后再次校验目标路径。"
-    },
-    {
-      "id": "blocked_denied",
-      "lane": "security_gate",
-      "col": 4,
-      "type": "security",
-      "label": "阻断、超时与拒绝路径",
-      "sublabel": "block / 超时 / 用户拒绝",
-      "tag": "结构化错误",
-      "explanation": "当 beforeToolCall 返回 block、钩子超时、参数校验失败、用户拒绝审批或 target.revalidate() 检测到越界时，默认 Fail-Closed 终止副作用，生成结构化 ToolErrorKind 错误结果并交由结算层记录后反馈模型。"
-    },
-    {
-      "id": "sandbox_exec",
-      "lane": "tools_storage",
-      "col": 3,
-      "type": "messagebus",
-      "label": "工具执行与文件写入",
-      "sublabel": "WorkspaceOperations · File queue",
-      "tag": "按配置启用沙箱",
-      "explanation": "工具通过授权后，onExecutionStarted 先写入启动记录，随后才执行操作。tools/operations/bash.ts 负责本地命令，sandbox.ts 根据配置选择平台策略。tools/filesystem/ 下的 Edit 和 Write 对同一路径串行写入。"
-    },
-    {
-      "id": "tool_settle",
-      "lane": "tools_storage",
-      "col": 4,
-      "type": "database",
-      "label": "逐项结算与有序回放",
-      "sublabel": "SessionToolJournal · Replay",
-      "tag": "先记录再展示",
-      "explanation": "ExecutionJournal 通过 src/main/ai/session/journal/tool-journal.ts 记录每次工具结算，再发布工具轨迹。模型按原调用顺序读取结果。运行结束时 runs.ts 记录终态，恢复时 journal/replay.ts 重建历史。"
+      "label": "Save cancellation",
+      "sublabel": "run_cancelled",
+      "explanation": "For an admitted run that can still persist, the handle saves any stopped output and records the cancelled status. A cancellation before admission has no run to update.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "line": 104,
+          "end_line": 109
+        },
+        {
+          "path": "src/main/ai/session/sqlite-session-store.ts",
+          "line": 482,
+          "end_line": 486
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 186,
+          "end_line": 268
+        }
+      ],
+      "width": 144
     }
   ],
   "edges": [
     {
-      "id": "renderer-to-ipc",
-      "from": "renderer_request",
-      "to": "ipc_admission",
+      "id": "invoke",
+      "from": "send",
+      "to": "verify",
       "label": "startTurn",
       "variant": "emphasis"
     },
     {
-      "id": "admit-to-prompt",
-      "from": "ipc_admission",
-      "to": "prompt_assembly",
-      "label": "窗口绑定",
+      "id": "bind",
+      "from": "verify",
+      "to": "prepare",
+      "label": "owner ID",
       "variant": "emphasis"
     },
     {
-      "id": "prompt-to-loop",
-      "from": "prompt_assembly",
-      "to": "model_loop",
-      "label": "预算通过并开轮",
+      "id": "admit",
+      "from": "prepare",
+      "to": "begin",
+      "label": "budget fits",
       "variant": "emphasis"
     },
     {
-      "id": "loop-to-before-hook",
-      "from": "model_loop",
-      "to": "before_hook_partition",
-      "label": "可执行调用",
-      "variant": "security"
-    },
-    {
-      "id": "hook-to-auth",
-      "from": "before_hook_partition",
-      "to": "auth_revalidate",
-      "label": "审核后输入",
-      "variant": "security"
-    },
-    {
-      "id": "auth-to-blocked",
-      "from": "auth_revalidate",
-      "to": "blocked_denied",
-      "label": "阻断 / 拒绝",
-      "variant": "security",
-      "role": "error"
-    },
-    {
-      "id": "auth-to-sandbox",
-      "from": "auth_revalidate",
-      "to": "sandbox_exec",
-      "label": "授权通过",
+      "id": "start",
+      "from": "begin",
+      "to": "stream",
+      "label": "run handle",
       "variant": "emphasis"
     },
     {
-      "id": "blocked-to-settle",
-      "from": "blocked_denied",
-      "to": "tool_settle",
-      "label": "记录错误",
-      "variant": "dashed",
-      "role": "error"
-    },
-    {
-      "id": "sandbox-to-settle",
-      "from": "sandbox_exec",
-      "to": "tool_settle",
-      "label": "工具输出",
+      "id": "journal",
+      "from": "stream",
+      "to": "record",
+      "label": "step ready",
       "variant": "emphasis"
     },
     {
-      "id": "settle-returns-loop",
-      "from": "tool_settle",
-      "to": "model_loop",
-      "label": "按提交顺序回放",
-      "variant": "dashed",
-      "role": "return"
-    },
-    {
-      "id": "admission-compaction",
-      "from": "prompt_assembly",
-      "to": "compaction_loop",
-      "label": "超预算且可压缩",
-      "variant": "dashed",
+      "id": "request-tools",
+      "from": "record",
+      "to": "tools",
+      "label": "tool batch",
       "role": "branch"
     },
     {
-      "id": "loop-streams-ui",
-      "from": "model_loop",
-      "to": "ui_projection",
-      "label": "增量与终态",
+      "id": "replay",
+      "from": "tools",
+      "to": "stream",
+      "label": "results",
+      "role": "return",
+      "variant": "dashed"
+    },
+    {
+      "id": "model-events",
+      "from": "stream",
+      "to": "relay",
+      "label": "chunks",
+      "role": "async",
+      "variant": "dashed"
+    },
+    {
+      "id": "tool-events",
+      "from": "tools",
+      "to": "relay",
+      "label": "tool output",
+      "role": "async",
+      "variant": "dashed"
+    },
+    {
+      "id": "done",
+      "from": "record",
+      "to": "commit",
+      "label": "loop ends",
       "variant": "emphasis"
     },
     {
-      "id": "checkpoint-recheck",
-      "from": "compaction_loop",
-      "to": "prompt_assembly",
-      "label": "重新估算",
-      "variant": "dashed",
-      "role": "return"
+      "id": "saved",
+      "from": "commit",
+      "to": "finish",
+      "label": "saved",
+      "variant": "emphasis"
     },
     {
-      "id": "settle-streams-ui",
-      "from": "tool_settle",
-      "to": "ui_projection",
-      "label": "逐项展示轨迹",
-      "variant": "emphasis",
-      "role": "return"
+      "id": "publish",
+      "from": "finish",
+      "to": "relay",
+      "label": "finish",
+      "variant": "emphasis"
+    },
+    {
+      "id": "push",
+      "from": "relay",
+      "to": "receive",
+      "label": "preload",
+      "variant": "emphasis"
+    },
+    {
+      "id": "user-stop",
+      "from": "receive",
+      "to": "stop",
+      "label": "stop",
+      "role": "branch",
+      "variant": "security"
+    },
+    {
+      "id": "request-abort",
+      "from": "stop",
+      "to": "match",
+      "label": "abortTurn",
+      "variant": "security"
+    },
+    {
+      "id": "signal",
+      "from": "match",
+      "to": "abort",
+      "label": "active match",
+      "variant": "security"
+    },
+    {
+      "id": "cancel-run",
+      "from": "abort",
+      "to": "cancelled",
+      "label": "run settles",
+      "variant": "security"
     }
   ],
   "cards": [
     {
-      "dot": "rose",
-      "title": "请求准入与执行保护",
-      "items": [
-        "窗口崩溃、关闭或跨文档导航时，RendererSenderGate 中止回合和压缩。",
-        "工作区资料以用户消息传入，系统指令单独组装。",
-        "前置钩子失败或超时会阻止执行。改写后的调用不能越过原有的串行操作。"
-      ]
-    },
-    {
       "dot": "cyan",
-      "title": "完成顺序与回放顺序",
+      "title": "Two IPC channels",
       "items": [
-        "模型先请求读取 A，再请求读取 B。若 B 先完成，宿主先记录 B 并展示其结果。",
-        "两项都完成后，下一次模型请求仍按 A、B 排列结果。",
-        "取消时立即通知界面，后台等待已启动的工具结束。日志写入失败会向上传播。"
+        "The renderer subscribes before calling chat:start-turn.",
+        "The reply arrives through chat:turn-event. Each listener filters events by request ID."
       ]
     },
     {
       "dot": "violet",
-      "title": "压缩与恢复",
+      "title": "When results become visible",
       "items": [
-        "新请求压缩成功后重新计算预算，再决定能否开轮。用户也可在空闲时手动压缩。",
-        "内存和 SQLite 宿主通过 replayToolResults 区分未启动的调用与已启动却缺少结果的调用。",
-        "已启动的工具缺少结算记录时，执行结果未知。桌面端阻止重试和压缩，避免重复执行。"
+        "Text streams while a model step is still in progress.",
+        "The journal saves each final tool outcome before publication. The next request preserves the original call order."
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "What survives a restart",
+      "items": [
+        "At startup, SessionRuns.recoverInterruptedRuns marks unfinished runs as interrupted.",
+        "A tool that started without a recorded outcome blocks retry and compaction. Inspect the workspace before continuing."
       ]
     }
   ]

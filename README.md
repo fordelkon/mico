@@ -34,7 +34,10 @@ Start with the SVG previews on GitHub. For interactive diagrams, open the HTML f
 | --- | --- | --- |
 | How does a chat action reach the desktop host? | [Desktop architecture](docs/diagrams/mico-architecture.html) · [SVG](docs/diagrams/mico-architecture.svg) | [Chat workspace](src/renderer/hooks/chat/use-chat-workspace.ts) → [Preload bridge](src/preload/desktop-api.ts) → [IPC registration](src/main/ipc/register.ts) |
 | Where do desktop and headless agents share execution? | [Coding agent](docs/diagrams/mico-coding-agent.html) · [SVG](docs/diagrams/mico-coding-agent.svg) | [Session host](src/main/ai/session/session-host.ts) · [Model loop](packages/agent-core/src/loop/model-loop.ts) |
-| How does a turn survive a restart? | [Turn workflow](docs/diagrams/mico-runtime-workflow.html) · [SVG](docs/diagrams/mico-runtime-workflow.svg) | [SQLite session store](src/main/ai/session/sqlite-session-store.ts) → [Run lifecycle](src/main/ai/session/runs.ts) → [Journal](src/main/ai/session/journal/) |
+| How do four protocols produce the same stream? | [AI providers](docs/diagrams/mico-ai-providers.html) · [SVG](docs/diagrams/mico-ai-providers.svg) | [Protocol registry](packages/ai-providers/src/provider-registry.ts) · [Provider factory](packages/ai-providers/src/create-provider.ts) |
+| When does a reply become visible and when is it saved? | [Desktop turn](docs/diagrams/mico-runtime-workflow.html) · [SVG](docs/diagrams/mico-runtime-workflow.svg) | [Chat transport](src/renderer/services/ai-transport/electron-chat-transport.ts) · [Turn settlement](packages/coding-agent/src/runtime/turn/settlement.ts) |
+| Which tool calls can run or be retried? | [Tool execution and recovery](docs/diagrams/mico-tool-execution.html) · [SVG](docs/diagrams/mico-tool-execution.svg) | [Tool registry](packages/coding-agent/src/tools/registry.ts) · [Run recovery](src/main/ai/session/runs.ts) |
+| When do streamed arguments form a tool call? | [Chat Completions stream](docs/diagrams/mico-provider-stream.html) · [SVG](docs/diagrams/mico-provider-stream.svg) | [SSE adapter](packages/ai-providers/src/adapters/openai-compatible.ts) · [Tool call assembler](packages/ai-providers/src/streaming/tool-calls.ts) |
 
 ## How the coding agent works
 

@@ -6,7 +6,7 @@ Mico 的无头 Harness 和 Electron 桌面端共用一套模型循环。模型�
 
 本架构吸收了 [Pi（`@earendil-works/pi-*`）](https://pi.dev) v1.10.0 与前沿 Harness Engineering 的基础实践——极简工具基底、跨 Provider 消息重放规整、Prompt Caching、截断调用防护、可插拔工具操作层、只追加树状会话、切点压缩与文件操作追踪、类型化扩展钩子以及确定性 Faux Provider 测试——同时完整保留 Mico 的零第三方 SDK HTTP 适配器、fail-closed 工具审批策略和 SQLite 桌面持久化保证。
 
-从[系统总览](diagrams/mico-architecture.html)（[SVG](diagrams/mico-architecture.svg)）进入 [Coding Agent 模块图](diagrams/mico-coding-agent.html)（[SVG](diagrams/mico-coding-agent.svg)），可以对比两条执行路径。沿[回合工作流](diagrams/mico-runtime-workflow.html)（[SVG](diagrams/mico-runtime-workflow.svg)）查看工具审批和持久化顺序。[双语架构浏览器](diagrams/harness-explorer.html)提供五张专题图，可沿依赖追踪到源码和测试。
+从[系统总览](diagrams/mico-architecture.html)（[SVG](diagrams/mico-architecture.svg)）进入 [Coding Agent 模块图](diagrams/mico-coding-agent.html)（[SVG](diagrams/mico-coding-agent.svg)），可以对比两条执行路径。沿[回合工作流](diagrams/mico-runtime-workflow.html)（[SVG](diagrams/mico-runtime-workflow.svg)）查看持久化顺序。[双语架构浏览器](diagrams/harness-explorer.html)提供五张专题图，可沿依赖追踪到源码和测试。
 
 ## 按行为定位源码
 
@@ -482,7 +482,9 @@ try {
 
 ### Archify 系统图与工作流
 
-[系统总览](diagrams/archify/mico-architecture.json)、[Coding Agent 模块图](diagrams/archify/mico-coding-agent.json)与[回合工作流](diagrams/archify/mico-runtime-workflow.json)分别维护可编辑的 Archify 图源。每张图导出 HTML 和 SVG，三个 HTML 文件放在同一目录，离线打开时即可在总览与下级视图之间跳转。生成命令与版本见[英文版 Archify 说明](harness-architecture.md#archify-diagrams)。
+[AI Providers](diagrams/mico-ai-providers.html) · [Chat Completions stream](diagrams/mico-provider-stream.html) · [Tool execution and recovery](diagrams/mico-tool-execution.html) · [All diagram sources](diagrams/archify/)
+
+[系统总览](diagrams/archify/mico-architecture.json)、[Coding Agent 模块图](diagrams/archify/mico-coding-agent.json)与[回合工作流](diagrams/archify/mico-runtime-workflow.json)分别维护可编辑的 Archify 图源。每张图导出 HTML 和 SVG，HTML 文件放在同一目录，离线打开时即可在总览与下级视图之间跳转。生成命令与版本见[英文版 Archify 说明](harness-architecture.md#archify-diagrams)。
 
 ### 架构图源码与本地校验
 

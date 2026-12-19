@@ -26,7 +26,27 @@
         "focus": ["loop", "provider", "tools"],
         "note": "The loop assembles the provider stream and checks for incomplete calls. The registry authorizes and runs eligible calls."
       }
-    ]
+    ],
+    "repository": {
+      "url": "https://github.com/fordelkon/mico.git",
+      "revision": "aca346eafad7b954f76561fcf0b237a50dbf7634"
+    },
+    "legend": {
+      "entries": {
+        "external": {
+          "label": "Desktop or provider"
+        },
+        "database": {
+          "label": "Session state"
+        },
+        "security": {
+          "label": "Tool policy"
+        },
+        "backend": {
+          "label": "Execution"
+        }
+      }
+    }
   },
   "layout": {
     "mode": "auto"
@@ -38,7 +58,19 @@
       "label": "Desktop host",
       "sublabel": "SessionHost · ToolApprovals",
       "tag": "src/main/ai/session",
-      "explanation": "session-host.ts constructs SqliteSessionStore and injects it into CodingAgent along with a window-scoped approval callback. src/main/ipc/register.ts routes turn requests to the agent and session queries to the store."
+      "explanation": "session-host.ts constructs SqliteSessionStore and injects it into CodingAgent along with a window-scoped approval callback. src/main/ipc/register.ts routes turn requests to the agent and session queries to the store.",
+      "sources": [
+        {
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 33,
+          "end_line": 55
+        },
+        {
+          "path": "src/main/ipc/register.ts",
+          "line": 173,
+          "end_line": 189
+        }
+      ]
     },
     {
       "id": "test_harness",
@@ -46,7 +78,14 @@
       "label": "L5 · Isolated tests",
       "sublabel": "createTestHarness",
       "tag": "harness/test.ts",
-      "explanation": "Creates a temporary workspace, seeds requested files and supplies a faux chat provider to createWorkspaceHarness. Guidance and skill discovery default to off."
+      "explanation": "Creates a temporary workspace, seeds requested files and supplies a faux chat provider to createWorkspaceHarness. Guidance and skill discovery default to off.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/harness/test.ts",
+          "line": 21,
+          "end_line": 65
+        }
+      ]
     },
     {
       "id": "minimal",
@@ -54,7 +93,14 @@
       "label": "L2 · Minimal",
       "sublabel": "createMinimalHarness",
       "tag": "harness",
-      "explanation": "Starts with an in-memory SessionTree and four tools by default. Project guidance must be supplied explicitly."
+      "explanation": "Starts with an in-memory SessionTree and four tools by default. Project guidance must be supplied explicitly.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/harness/minimal.ts",
+          "line": 5,
+          "end_line": 14
+        }
+      ]
     },
     {
       "id": "workspace",
@@ -62,13 +108,25 @@
       "label": "L3 · Workspace",
       "sublabel": "createWorkspaceHarness",
       "tag": "harness",
-      "explanation": "Discovers guidance and skills, supports JSONL persistence and keeps file snapshots separate from history branches. harness/compaction.ts manages manual and automatic compaction."
+      "explanation": "Discovers guidance and skills, supports JSONL persistence and keeps file snapshots separate from history branches. harness/compaction.ts manages manual and automatic compaction.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/harness/workspace.ts",
+          "line": 28,
+          "end_line": 46
+        },
+        {
+          "path": "packages/coding-agent/src/harness/workspace.ts",
+          "line": 102,
+          "end_line": 127
+        }
+      ]
     },
     {
       "id": "runtime",
       "type": "backend",
       "label": "L4 · Durable runtime",
-      "sublabel": "CodingAgent",
+      "sublabel": "CodingAgent · TurnExecutor",
       "tag": "runtime/turn",
       "explanation": "runtime/turn/admission.ts checks the budget before accepting a new turn. executor.ts calls runModelLoop with an ExecutionJournal. settlement.ts coordinates terminal events and the run handle. Cancellation can reach the UI while tools are still settling.",
       "drilldowns": [
@@ -76,6 +134,23 @@
           "href": "mico-runtime-workflow.html",
           "label": "Follow a desktop turn",
           "diagram_type": "workflow"
+        }
+      ],
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 145,
+          "end_line": 182
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 278,
+          "end_line": 298
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 355,
+          "end_line": 376
         }
       ]
     },
@@ -85,7 +160,24 @@
       "label": "Shared harness",
       "sublabel": "createHarnessRuntime",
       "tag": "harness",
-      "explanation": "harness/controller.ts binds the tree, extensions and tools to AgentController. harness/active-tools.ts can disable execution while keeping cached tool declarations stable."
+      "explanation": "harness/controller.ts binds the tree, extensions and tools to AgentController. harness/active-tools.ts can disable execution while keeping cached tool declarations stable.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/harness/controller.ts",
+          "line": 82,
+          "end_line": 104
+        },
+        {
+          "path": "packages/coding-agent/src/harness/controller.ts",
+          "line": 170,
+          "end_line": 183
+        },
+        {
+          "path": "packages/coding-agent/src/harness/controller.ts",
+          "line": 334,
+          "end_line": 344
+        }
+      ]
     },
     {
       "id": "store",
@@ -93,7 +185,24 @@
       "label": "Session storage contract",
       "sublabel": "SessionStore · TurnRunHandle",
       "tag": "coding-agent/session",
-      "explanation": "The runtime opens a run through SessionStore and records model steps and tool outcomes on its handle. InMemorySessionStore and the desktop store share session/tool-replay.ts to restore results in model order. A started call without a known outcome blocks retry."
+      "explanation": "The runtime opens a run through SessionStore and records model steps and tool outcomes on its handle. InMemorySessionStore and the desktop store share session/tool-replay.ts to restore results in model order. A started call without a known outcome blocks retry.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/session/session-store.ts",
+          "line": 30,
+          "end_line": 48
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-store.ts",
+          "line": 69,
+          "end_line": 84
+        },
+        {
+          "path": "packages/coding-agent/src/session/tool-replay.ts",
+          "line": 7,
+          "end_line": 28
+        }
+      ]
     },
     {
       "id": "sqlite_journal",
@@ -101,7 +210,24 @@
       "label": "Desktop persistence",
       "sublabel": "SqliteSessionStore · SessionRuns",
       "tag": "ai/session",
-      "explanation": "runs.ts starts, retries, finishes and recovers attempts. journal/ records events, validates checkpoint sources and rebuilds replay history. src/main/data/sessions/ owns the database and schema migrations."
+      "explanation": "runs.ts starts, retries, finishes and recovers attempts. journal/ records events, validates checkpoint sources and rebuilds replay history. src/main/data/sessions/ owns the database and schema migrations.",
+      "sources": [
+        {
+          "path": "src/main/ai/session/sqlite-session-store.ts",
+          "line": 431,
+          "end_line": 475
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 249,
+          "end_line": 267
+        },
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 81,
+          "end_line": 111
+        }
+      ]
     },
     {
       "id": "memory",
@@ -109,7 +235,19 @@
       "label": "Scoped recall",
       "sublabel": "MemoryContext",
       "tag": "memory",
-      "explanation": "Capture preferences once per turn. Filter replaced revisions against replay receipts and pin the first projection. Memory writes require approval."
+      "explanation": "Capture preferences once per turn. Filter replaced revisions against replay receipts and pin the first projection. Memory writes require approval.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 150,
+          "end_line": 171
+        },
+        {
+          "path": "packages/coding-agent/src/memory/reference.ts",
+          "line": 46,
+          "end_line": 78
+        }
+      ]
     },
     {
       "id": "context",
@@ -117,7 +255,24 @@
       "label": "Request preparation",
       "sublabel": "Projection · Budget",
       "tag": "context",
-      "explanation": "Workspace and desktop turns share guidance and skill discovery through prepareWorkspaceSources. StepProjection preserves steering added after a transformation. Both paths reuse context/provider-input.ts for budgeting and context/compaction for summaries."
+      "explanation": "Workspace and desktop turns share guidance and skill discovery through prepareWorkspaceSources. StepProjection preserves steering added after a transformation. Both paths reuse context/provider-input.ts for budgeting and context/compaction for summaries.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/harness/controller.ts",
+          "line": 209,
+          "end_line": 254
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 309,
+          "end_line": 343
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 317,
+          "end_line": 331
+        }
+      ]
     },
     {
       "id": "controller",
@@ -125,7 +280,24 @@
       "label": "L1 · Controller",
       "sublabel": "AgentController",
       "tag": "agent-core",
-      "explanation": "AgentController manages steering, follow-ups and cancellation. It appends completed steps through the AgentHistoryPort supplied by the harness."
+      "explanation": "AgentController manages steering, follow-ups and cancellation. It appends completed steps through the AgentHistoryPort supplied by the harness.",
+      "sources": [
+        {
+          "path": "packages/agent-core/src/agent-controller.ts",
+          "line": 266,
+          "end_line": 281
+        },
+        {
+          "path": "packages/agent-core/src/agent-controller.ts",
+          "line": 474,
+          "end_line": 496
+        },
+        {
+          "path": "packages/agent-core/src/agent-controller.ts",
+          "line": 531,
+          "end_line": 540
+        }
+      ]
     },
     {
       "id": "tree",
@@ -133,7 +305,24 @@
       "label": "Branch history",
       "sublabel": "SessionTree",
       "tag": "session",
-      "explanation": "The current leaf selects replay history. A workspace may persist entries through JsonlSessionStore."
+      "explanation": "The current leaf selects replay history. A workspace may persist entries through JsonlSessionStore.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/harness/controller.ts",
+          "line": 120,
+          "end_line": 143
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 417,
+          "end_line": 435
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 554,
+          "end_line": 556
+        }
+      ]
     },
     {
       "id": "loop",
@@ -141,7 +330,25 @@
       "label": "L1 · Model loop",
       "sublabel": "runModelLoop",
       "tag": "agent-core/loop",
-      "explanation": "loop/assistant-stream.ts assembles a step from provider events. loop/tool-batch.ts settles invalid or truncated calls without dispatch and sends eligible calls through ToolExecutionPort."
+      "explanation": "loop/assistant-stream.ts assembles a step from provider events. loop/tool-batch.ts settles invalid or truncated calls without dispatch and sends eligible calls through ToolExecutionPort.",
+      "sources": [
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 315,
+          "end_line": 341
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 52,
+          "end_line": 88
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 176,
+          "end_line": 216
+        }
+      ],
+      "emphasis": true
     },
     {
       "id": "tools",
@@ -149,7 +356,31 @@
       "label": "Tool execution",
       "sublabel": "ToolRegistry",
       "tag": "tools/execution",
-      "explanation": "tools/execution/interceptors.ts limits hook duration. tools/execution/batch.ts rechecks rewritten inputs before parallel dispatch. ToolRegistry authorizes operations, and file tools revalidate approved targets before mutation."
+      "explanation": "tools/execution/interceptors.ts limits hook duration. tools/execution/batch.ts rechecks rewritten inputs before parallel dispatch. ToolRegistry authorizes operations, and file tools revalidate approved targets before mutation.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/batch.ts",
+          "line": 27,
+          "end_line": 71
+        },
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 151,
+          "end_line": 190
+        },
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 252,
+          "end_line": 267
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-tool-execution.html",
+          "label": "Trace approval and recovery",
+          "diagram_type": "workflow"
+        }
+      ]
     },
     {
       "id": "provider",
@@ -157,7 +388,26 @@
       "label": "L0 · Provider",
       "sublabel": "createChatProvider",
       "tag": "ai-providers",
-      "explanation": "The factory normalizes replay once before the adapter selects a continuation or negotiates features. ChatProvider streams normalized events and rejects streams that end before provider completion."
+      "explanation": "The factory normalizes replay once before the adapter selects a continuation or negotiates features. ChatProvider streams normalized events and rejects streams that end before provider completion.",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 21,
+          "end_line": 62
+        },
+        {
+          "path": "packages/ai-providers/src/replay/transform-messages.ts",
+          "line": 87,
+          "end_line": 136
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-ai-providers.html",
+          "label": "Compare provider adapters",
+          "diagram_type": "architecture"
+        }
+      ]
     }
   ],
   "connections": [
@@ -244,7 +494,7 @@
       "id": "controller-tree",
       "from": "controller",
       "to": "tree",
-      "label": "append"
+      "label": "history port"
     },
     {
       "id": "controller-loop",

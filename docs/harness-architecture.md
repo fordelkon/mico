@@ -6,7 +6,9 @@ Mico has two execution paths. Headless agents use `AgentController` with a sessi
 
 This architecture adapts foundational lessons from [Pi (`@earendil-works/pi-*`)](https://pi.dev) v1.10.0 and frontier harness engineering—minimal tool substrates, cross-provider message normalization, prompt caching, truncated-call guards, pluggable tool operations, append-only session trees, cut-point compaction, typed extension hooks, and deterministic faux-provider testing—while preserving Mico's zero-SDK HTTP providers, fail-closed tool approval policies, and SQLite-backed desktop durability.
 
-Open the [Coding Agent map](diagrams/mico-coding-agent.html) and select **Headless runs** or **Durable turns** to see where both paths reach `runModelLoop`. Select **Model steps** to trace a provider response into tool execution. From the [desktop overview](diagrams/mico-architecture.html), open the coding-agent node to reach this map or the [turn workflow](diagrams/mico-runtime-workflow.html). The [bilingual explorer](diagrams/harness-explorer.html) links five detailed diagrams to source files and tests.
+Start at the [desktop overview](diagrams/mico-architecture.html). Open **Session host** for the [turn workflow](diagrams/mico-runtime-workflow.html), or select **@mico/coding-agent** to compare **Headless runs** and **Durable turns** in the [Coding Agent map](diagrams/mico-coding-agent.html).
+
+For one model step, follow **@mico/ai-providers** to the [protocol adapters](diagrams/mico-ai-providers.html). Open **Chat Completions** to see [how argument fragments form a call](diagrams/mico-provider-stream.html). From **Agent core**, continue to [tool authorization and recovery](diagrams/mico-tool-execution.html). The [bilingual explorer](diagrams/harness-explorer.html) links five additional views to source files and tests.
 
 ![Headless and durable execution share input preparation and the model loop](diagrams/mico-coding-agent.svg)
 
@@ -488,13 +490,18 @@ Frontier capabilities advance only behind measurable baselines, trace-grounded A
 
 ### Archify diagrams
 
-Edit the JSON for the behavior you change. Keep all three HTML files together so the links between maps work offline.
+Keep the HTML files together for offline navigation. Select a node to inspect its source ranges. For a node that opens another map, use Alt-click to inspect it instead. Source links on GitHub require network access.
+
+Edit the JSON for the behavior you change. Each map pins its source references to a Git revision. When updating a map, check its ranges against the new commit before changing `meta.repository.revision`.
 
 | Map | Edit when changing | Outputs |
 | --- | --- | --- |
 | [Desktop architecture](diagrams/archify/mico-architecture.json) | Electron processes, IPC validation, native resources or storage ownership | [Interactive](diagrams/mico-architecture.html) · [SVG](diagrams/mico-architecture.svg) |
 | [Coding agent](diagrams/archify/mico-coding-agent.json) | Headless and desktop execution paths, session storage or the shared model loop | [Interactive](diagrams/mico-coding-agent.html) · [SVG](diagrams/mico-coding-agent.svg) |
-| [Turn workflow](diagrams/archify/mico-runtime-workflow.json) | Admission, approval, tool execution, settlement or event delivery | [Interactive](diagrams/mico-runtime-workflow.html) · [SVG](diagrams/mico-runtime-workflow.svg) |
+| [AI providers](diagrams/archify/mico-ai-providers.json) | Discovery, replay, protocol selection or stream completion | [Interactive](diagrams/mico-ai-providers.html) · [SVG](diagrams/mico-ai-providers.svg) |
+| [Desktop turn](diagrams/archify/mico-runtime-workflow.json) | Admission, event delivery, settlement or cancellation | [Interactive](diagrams/mico-runtime-workflow.html) · [SVG](diagrams/mico-runtime-workflow.svg) |
+| [Tool execution](diagrams/archify/mico-tool-execution.json) | Batch scheduling, permissions, interrupted operations or replay order | [Interactive](diagrams/mico-tool-execution.html) · [SVG](diagrams/mico-tool-execution.svg) |
+| [Chat Completions stream](diagrams/archify/mico-provider-stream.json) | SSE parsing, tool arguments or completion checks | [Interactive](diagrams/mico-provider-stream.html) · [SVG](diagrams/mico-provider-stream.svg) |
 
 Use [Archify 3.3.5](https://github.com/tt-a1i/archify/tree/9b6e48080b068dd8962a176d871bd0e0bbcc152e) with Chrome installed. Set `ARCHIFY` to the absolute path of the checkout's `archify` directory. Run the following in a POSIX shell from the Mico root. The temporary directory keeps browser checks and screenshots outside the published files.
 
@@ -503,12 +510,11 @@ set -eu
 root="$PWD"
 stage="$(mktemp -d)"
 mkdir -p "$stage/docs/diagrams"
-for name in mico-coding-agent mico-runtime-workflow mico-architecture; do
-  kind=architecture
-  if [ "$name" = mico-runtime-workflow ]; then kind=workflow; fi
-  spec="$root/docs/diagrams/archify/$name.json"
+for spec in "$root"/docs/diagrams/archify/mico-*.json; do
+  name="$(basename "$spec" .json)"
+  kind="$(node -p 'require(process.argv[1]).diagram_type' "$spec")"
   (cd "$stage" && node "$ARCHIFY/bin/archify.mjs" finalize "$kind" "$spec" \
-    "docs/diagrams/$name.html" --quality showcase --out-dir "$name-review" --json)
+    "docs/diagrams/$name.html" --repo-root "$root" --quality showcase --out-dir "$name-review" --json)
   (cd "$stage" && node "$ARCHIFY/bin/archify.mjs" visual-check "docs/diagrams/$name.html" \
     --out-dir "$name-review" --summary --require-provenance)
   node "$ARCHIFY/bin/export-svg.mjs" "$stage/docs/diagrams/$name.html" "$stage/docs/diagrams/$name.svg" auto
@@ -517,7 +523,7 @@ for name in mico-coding-agent mico-runtime-workflow mico-architecture; do
 done
 ```
 
-Review the light and dark screenshots in `$stage/*-review/` for overlapping labels and ambiguous connections. Open the desktop map locally, follow the coding-agent node to both detail maps and check that each returns to the overview.
+Review the light and dark screenshots in `$stage/*-review/` for overlapping labels and ambiguous connections. Open the desktop map locally, follow each package to its workflow and check that **Back to parent** returns to the referring map.
 
 ### Diagram Sources & Local Validation
 

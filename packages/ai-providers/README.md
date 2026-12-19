@@ -4,6 +4,10 @@
 
 `@mico/ai-providers` is the Level-0 provider substrate of Mico's [progressive harness architecture](../../docs/harness-architecture.md). It normalizes chat-provider HTTP/SSE protocols into AI SDK `UIMessageChunk` streams, preserves visible reasoning as a first-class stream part, and provides one transport contract for tool definitions, calls, and results.
 
+Open the [provider map](../../docs/diagrams/mico-ai-providers.html) to compare model discovery and chat requests. Follow the [Chat Completions stream](../../docs/diagrams/mico-provider-stream.html) ([SVG](../../docs/diagrams/mico-provider-stream.svg)) to see how fragmented arguments become a tool call.
+
+![Model discovery and chat share a registry. Each request uses one adapter and returns normalized stream parts to agent core.](../../docs/diagrams/mico-ai-providers.svg)
+
 ## Quick start
 
 ```ts

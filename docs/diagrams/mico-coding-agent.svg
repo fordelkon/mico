@@ -1200,7 +1200,7 @@ opened. The complete license is preserved in
         </g>
         <g data-graph-role="automatic-crossover" style="--step:12">
           <path data-graph-role="automatic-crossover-underlay" d="M 907 532 L 907 600" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="controller" data-edge-to="tree" data-edge-label="append" data-edge-key="12" data-edge-id="controller-tree" data-composition-points="907,532;907,600" data-composition-crossover="halo" data-composition-independent="true" d="M 907 532 L 907 600" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-edge-from="controller" data-edge-to="tree" data-edge-label="history port" data-edge-key="12" data-edge-id="controller-tree" data-composition-points="907,532;907,600" data-composition-crossover="halo" data-composition-independent="true" d="M 907 532 L 907 600" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:13">
           <path data-graph-role="automatic-crossover-underlay" d="M 827 516 L 766 516 Q 758 516 758 524 L 758 600" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
@@ -1266,15 +1266,15 @@ opened. The complete license is preserved in
         </g>
 
 <a class="archify-drilldown-link" data-archify-drilldown="1" href="mico-runtime-workflow.html" aria-label="Follow a desktop turn">
-                <g id="node-runtime" data-node-id="runtime" data-node-label="L4 · Durable runtime" tabindex="0" role="button" aria-label="Focus L4 · Durable runtime, CodingAgent, Architecture component" aria-pressed="false" data-node-kind="backend" data-node-sublabel="CodingAgent" data-node-tag="runtime/turn" data-node-context="Architecture component" data-node-drilldowns="[{&quot;href&quot;:&quot;mico-runtime-workflow.html&quot;,&quot;label&quot;:&quot;Follow a desktop turn&quot;,&quot;diagram_type&quot;:&quot;workflow&quot;}]">
-          <title>L4 · Durable runtime · CodingAgent · Architecture component · runtime/turn</title>
+                <g id="node-runtime" data-node-id="runtime" data-node-label="L4 · Durable runtime" tabindex="0" role="button" aria-label="Focus L4 · Durable runtime, CodingAgent · TurnExecutor, Architecture component" aria-pressed="false" data-node-kind="backend" data-node-sublabel="CodingAgent · TurnExecutor" data-node-tag="runtime/turn" data-node-context="Architecture component" data-node-drilldowns="[{&quot;href&quot;:&quot;mico-runtime-workflow.html&quot;,&quot;label&quot;:&quot;Follow a desktop turn&quot;,&quot;diagram_type&quot;:&quot;workflow&quot;}]">
+          <title>L4 · Durable runtime · CodingAgent · TurnExecutor · Architecture component · runtime/turn</title>
           <rect x="555.5" y="340" width="192" height="72" rx="8" class="c-mask"/>
           <rect x="555.5" y="340" width="192" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 1; --flow-node-name: archify-relay-node-3;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(561.5 346) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
           <text data-node-label="" x="651.5" y="374" class="t-primary" font-size="12" font-weight="600" text-anchor="middle">L4 · Durable runtime</text>
-        <text x="651.5" y="390" class="t-muted" font-size="10.5" text-anchor="middle">CodingAgent</text>
+        <text x="651.5" y="390" class="t-muted" font-size="10.5" text-anchor="middle">CodingAgent · TurnExecutor</text>
         <text x="651.5" y="404" class="t-backend" font-size="7" text-anchor="middle">runtime/turn</text>
           <g class="archify-drilldown-mark" transform="translate(736.5 401)" aria-hidden="true">
           <circle r="6" class="archify-drilldown-mark-disc"/>
@@ -1371,7 +1371,7 @@ opened. The complete license is preserved in
         <text x="910.5" y="664" class="t-database" font-size="7" text-anchor="middle">session</text>
         </g>
 
-        <g id="node-loop" data-node-id="loop" data-node-label="L1 · Model loop" tabindex="0" role="button" aria-label="Focus L1 · Model loop, runModelLoop, Architecture component" aria-pressed="false" data-node-kind="backend" data-node-sublabel="runModelLoop" data-node-tag="agent-core/loop" data-node-context="Architecture component">
+        <g id="node-loop" data-node-id="loop" data-node-label="L1 · Model loop" tabindex="0" role="button" aria-label="Focus L1 · Model loop, runModelLoop, Architecture component" aria-pressed="false" data-node-kind="backend" data-node-sublabel="runModelLoop" data-node-tag="agent-core/loop" data-node-context="Architecture component" data-emphasis="">
           <title>L1 · Model loop · runModelLoop · Architecture component · agent-core/loop</title>
           <rect x="614" y="600" width="160" height="72" rx="8" class="c-mask"/>
           <rect x="614" y="600" width="160" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 10; --flow-node-name: archify-relay-node-10;" stroke-width="1.5"/>
@@ -1383,7 +1383,8 @@ opened. The complete license is preserved in
         <text x="694" y="664" class="t-backend" font-size="7" text-anchor="middle">agent-core/loop</text>
         </g>
 
-        <g id="node-tools" data-node-id="tools" data-node-label="Tool execution" tabindex="0" role="button" aria-label="Focus Tool execution, ToolRegistry, Architecture component" aria-pressed="false" data-node-kind="security" data-node-sublabel="ToolRegistry" data-node-tag="tools/execution" data-node-context="Architecture component">
+<a class="archify-drilldown-link" data-archify-drilldown="1" href="mico-tool-execution.html" aria-label="Trace approval and recovery">
+                <g id="node-tools" data-node-id="tools" data-node-label="Tool execution" tabindex="0" role="button" aria-label="Focus Tool execution, ToolRegistry, Architecture component" aria-pressed="false" data-node-kind="security" data-node-sublabel="ToolRegistry" data-node-tag="tools/execution" data-node-context="Architecture component" data-node-drilldowns="[{&quot;href&quot;:&quot;mico-tool-execution.html&quot;,&quot;label&quot;:&quot;Trace approval and recovery&quot;,&quot;diagram_type&quot;:&quot;workflow&quot;}]">
           <title>Tool execution · ToolRegistry · Architecture component · tools/execution</title>
           <rect x="827" y="740" width="160" height="72" rx="8" class="c-mask"/>
           <rect x="827" y="740" width="160" height="72" rx="8" class="c-security" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-14;" stroke-width="1.5"/>
@@ -1394,9 +1395,15 @@ opened. The complete license is preserved in
           <text data-node-label="" x="907" y="774" class="t-primary" font-size="13.3" font-weight="600" text-anchor="middle">Tool execution</text>
         <text x="907" y="790" class="t-muted" font-size="10.5" text-anchor="middle">ToolRegistry</text>
         <text x="907" y="804" class="t-security" font-size="7" text-anchor="middle">tools/execution</text>
+          <g class="archify-drilldown-mark" transform="translate(976 801)" aria-hidden="true">
+          <circle r="6" class="archify-drilldown-mark-disc"/>
+          <path d="M-1.8 -1.6 L2.4 0 L-1.8 1.6" fill="none" class="archify-drilldown-mark-arrow"/>
         </g>
+        </g>
+        </a>
 
-        <g id="node-provider" data-node-id="provider" data-node-label="L0 · Provider" tabindex="0" role="button" aria-label="Focus L0 · Provider, createChatProvider, Architecture component" aria-pressed="false" data-node-kind="external" data-node-sublabel="createChatProvider" data-node-tag="ai-providers" data-node-context="Architecture component">
+<a class="archify-drilldown-link" data-archify-drilldown="1" href="mico-ai-providers.html" aria-label="Compare provider adapters">
+                <g id="node-provider" data-node-id="provider" data-node-label="L0 · Provider" tabindex="0" role="button" aria-label="Focus L0 · Provider, createChatProvider, Architecture component" aria-pressed="false" data-node-kind="external" data-node-sublabel="createChatProvider" data-node-tag="ai-providers" data-node-context="Architecture component" data-node-drilldowns="[{&quot;href&quot;:&quot;mico-ai-providers.html&quot;,&quot;label&quot;:&quot;Compare provider adapters&quot;,&quot;diagram_type&quot;:&quot;architecture&quot;}]">
           <title>L0 · Provider · createChatProvider · Architecture component · ai-providers</title>
           <rect x="1044.5" y="740" width="144" height="72" rx="8" class="c-mask"/>
           <rect x="1044.5" y="740" width="144" height="72" rx="8" class="c-external" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-13;" stroke-width="1.5"/>
@@ -1407,7 +1414,12 @@ opened. The complete license is preserved in
           <text data-node-label="" x="1116.5" y="774" class="t-primary" font-size="12.3" font-weight="600" text-anchor="middle">L0 · Provider</text>
         <text x="1116.5" y="790" class="t-muted" font-size="10.5" text-anchor="middle">createChatProvider</text>
         <text x="1116.5" y="804" class="t-external" font-size="7" text-anchor="middle">ai-providers</text>
+          <g class="archify-drilldown-mark" transform="translate(1177.5 801)" aria-hidden="true">
+          <circle r="6" class="archify-drilldown-mark-disc"/>
+          <path d="M-1.8 -1.6 L2.4 0 L-1.8 1.6" fill="none" class="archify-drilldown-mark-arrow"/>
         </g>
+        </g>
+        </a>
 
         <!-- Connection labels -->
         <g data-edge-from="desktop" data-edge-to="runtime" data-edge-label="agent.startTurn" data-edge-key="0" data-edge-id="desktop-runtime">
@@ -1458,9 +1470,9 @@ opened. The complete license is preserved in
           <rect x="862.2" y="419" width="38.8" height="14" rx="3" class="c-mask"/>
           <text x="881.6" y="429" class="t-edge-emphasis" font-size="10" font-weight="500" textLength="34.8" lengthAdjust="spacingAndGlyphs" text-anchor="middle">prompt</text>
         </g>
-        <g data-edge-from="controller" data-edge-to="tree" data-edge-label="append" data-edge-key="12" data-edge-id="controller-tree">
-          <rect x="862.2" y="559" width="38.8" height="14" rx="3" class="c-mask"/>
-          <text x="881.6" y="569" class="t-edge-default" font-size="10" font-weight="500" textLength="34.8" lengthAdjust="spacingAndGlyphs" text-anchor="middle">append</text>
+        <g data-edge-from="controller" data-edge-to="tree" data-edge-label="history port" data-edge-key="12" data-edge-id="controller-tree">
+          <rect x="833.4000000000001" y="559" width="67.6" height="14" rx="3" class="c-mask"/>
+          <text x="867.2" y="569" class="t-edge-default" font-size="10" font-weight="500" textLength="63.599999999999994" lengthAdjust="spacingAndGlyphs" text-anchor="middle">history port</text>
         </g>
         <g data-edge-from="controller" data-edge-to="loop" data-edge-label="run" data-edge-key="13" data-edge-id="controller-loop">
           <rect x="759.8461538461519" y="520" width="30" height="14" rx="3" class="c-mask"/>
@@ -1481,21 +1493,21 @@ opened. The complete license is preserved in
         <!-- Legend -->
         <g data-legend="">
           <text x="40" y="844" class="t-primary" font-size="12" font-weight="650">Legend</text>
-          <g data-legend-semantic-kind="backend" data-legend-x="40" data-legend-baseline="864" data-legend-width="87">
+          <g data-legend-semantic-kind="backend" data-legend-x="40" data-legend-baseline="864" data-legend-width="99">
             <rect x="40" y="855" width="16" height="10" rx="2.5" class="c-backend" stroke-width="1"/>
-            <text x="62" y="864" class="t-muted" font-size="10" font-weight="500">Backend</text>
+            <text x="62" y="864" class="t-muted" font-size="10" font-weight="500">Execution</text>
           </g>
-          <g data-legend-semantic-kind="database" data-legend-x="149" data-legend-baseline="864" data-legend-width="93">
-            <rect x="149" y="855" width="16" height="10" rx="2.5" class="c-database" stroke-width="1"/>
-            <text x="171" y="864" class="t-muted" font-size="10" font-weight="500">Database</text>
+          <g data-legend-semantic-kind="database" data-legend-x="161" data-legend-baseline="864" data-legend-width="124">
+            <rect x="161" y="855" width="16" height="10" rx="2.5" class="c-database" stroke-width="1"/>
+            <text x="183" y="864" class="t-muted" font-size="10" font-weight="500">Session state</text>
           </g>
-          <g data-legend-semantic-kind="security" data-legend-x="264" data-legend-baseline="864" data-legend-width="93">
-            <rect x="264" y="855" width="16" height="10" rx="2.5" class="c-security" stroke-width="1"/>
-            <text x="286" y="864" class="t-muted" font-size="10" font-weight="500">Security</text>
+          <g data-legend-semantic-kind="security" data-legend-x="307" data-legend-baseline="864" data-legend-width="112">
+            <rect x="307" y="855" width="16" height="10" rx="2.5" class="c-security" stroke-width="1"/>
+            <text x="329" y="864" class="t-muted" font-size="10" font-weight="500">Tool policy</text>
           </g>
-          <g data-legend-semantic-kind="external" data-legend-x="379" data-legend-baseline="864" data-legend-width="93">
-            <rect x="379" y="855" width="16" height="10" rx="2.5" class="c-external" stroke-width="1"/>
-            <text x="401" y="864" class="t-muted" font-size="10" font-weight="500">External</text>
+          <g data-legend-semantic-kind="external" data-legend-x="441" data-legend-baseline="864" data-legend-width="161">
+            <rect x="441" y="855" width="16" height="10" rx="2.5" class="c-external" stroke-width="1"/>
+            <text x="463" y="864" class="t-muted" font-size="10" font-weight="500">Desktop or provider</text>
           </g>
         </g>
       </svg>

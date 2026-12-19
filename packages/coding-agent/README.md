@@ -4,6 +4,8 @@
 
 Progressive Node coding agent harnesses over [`@mico/agent-core`](../agent-core/README.md) and [`@mico/ai-providers`](../ai-providers/README.md).
 
+Compare [headless and desktop execution](../../docs/diagrams/mico-coding-agent.html) ([SVG](../../docs/diagrams/mico-coding-agent.svg)). Follow [tool execution and recovery](../../docs/diagrams/mico-tool-execution.html) ([SVG](../../docs/diagrams/mico-tool-execution.svg)) to see why a denied operation and an interrupted operation have different retry rules.
+
 ## Entry points
 
 | Export | Level | Role |
