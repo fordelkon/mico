@@ -120,12 +120,7 @@ class ToolRegistry {
     const startedAt = Date.now()
     const startedPerf = performance.now()
     signal.throwIfAborted()
-    const preparation = await this.prepareToolCall(
-      call,
-      signal,
-      onOutputDelta,
-      preResolvedBefore
-    )
+    const preparation = await this.prepareToolCall(call, signal, onOutputDelta, preResolvedBefore)
     const outcome = await this.executePrepared(call, preparation, signal, callbacks)
     return this.settleExecution(
       preparation.snapshot,
@@ -157,7 +152,11 @@ class ToolRegistry {
       preResolvedBefore ?? (await resolveBeforeToolCall(snapshot, this.#cwd, signal, this.#options))
     let interceptorAskReason: string | undefined
     if (beforeDecision.kind === 'block') {
-      return { snapshot, result: this.errorResult(call, beforeDecision.reason), errorKind: 'blocked' }
+      return {
+        snapshot,
+        result: this.errorResult(call, beforeDecision.reason),
+        errorKind: 'blocked'
+      }
     }
     if (beforeDecision.kind === 'modify') {
       snapshot = { ...call, input: beforeDecision.input }
