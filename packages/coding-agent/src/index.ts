@@ -6,9 +6,14 @@ export { CodingAgent, type CodingAgentOptions } from './runtime/coding-agent'
 export { type InterruptedDisplayEntry, restoreInterruptedReply } from './presentation/display'
 export { type ModelSelection, ModelSelectionError } from './models/model-selection'
 export type {
+  SessionCompactionReadStore,
+  SessionCompactionStore,
+  SessionProfileStore,
   PendingTurnContext,
   ProviderUserMessage,
   SessionStore,
+  SessionTitleStore,
+  TurnAdmissionStore,
   TurnRunHandle
 } from './session/session-store'
 export type { SessionTitleUpdate } from './runtime/title-generator'

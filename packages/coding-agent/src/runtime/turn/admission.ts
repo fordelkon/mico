@@ -1,6 +1,6 @@
 import type { CacheRetention } from '@mico/ai-providers'
 import type { ToolPermissionData, TurnStartRequest } from '../../contracts'
-import type { SessionStore } from '../../session/session-store'
+import type { TurnAdmissionStore } from '../../session/session-store'
 import type { ExtensionRunner } from '../../extensions'
 import type { PromptPreset } from '../../prompt/system-prompt'
 import type { RegisteredAgentTool } from '../../tools/contract'
@@ -42,15 +42,7 @@ type RequestApproval = (
 type TurnAdmissionOptions = {
   requestApproval: RequestApproval
   profiles: SessionModelProfile
-  runtime: Pick<
-    SessionStore,
-    | 'beginTurn'
-    | 'getRetryProfile'
-    | 'previewTurn'
-    | 'readTaskProgress'
-    | 'getCompactionSource'
-    | 'getLatestCheckpointCoverage'
-  >
+  runtime: TurnAdmissionStore
   compactor?: Pick<SessionCompactor, 'compact'>
   applicationInputBudgetTokens?: number | false
   memories?: TurnMemory

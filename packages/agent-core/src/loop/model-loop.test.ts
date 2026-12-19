@@ -238,7 +238,7 @@ describe('runModelLoop', () => {
       signal: new AbortController().signal,
       emit: () => undefined,
       registry: {
-        executeBatch: async (calls, _signal, _onDelta, callbacks) => {
+        executeBatch: async ({ calls, callbacks }) => {
           const execution = makeExecution(calls[0].toolCallId, calls[0].toolName, 'file body')
           callbacks?.onExecutionSettled?.(execution)
           return [execution]
@@ -271,7 +271,7 @@ describe('runModelLoop', () => {
       ]
     })
     const registry: ToolExecutionPort = {
-      executeBatch: async (calls) =>
+      executeBatch: async ({ calls }) =>
         calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'ok'))
     }
 
@@ -368,7 +368,7 @@ describe('runModelLoop', () => {
     const steps: AgentStep[] = []
 
     const registry: ToolExecutionPort = {
-      executeBatch: async (calls, _signal, _onDelta, callbacks) => {
+      executeBatch: async ({ calls, callbacks }) => {
         const execA = makeExecution(calls[0].toolCallId, calls[0].toolName, 'slow-result')
         const execB = makeExecution(calls[1].toolCallId, calls[1].toolName, 'fast-result')
         const runA = firstGate.promise.then(() => {
@@ -427,7 +427,7 @@ describe('runModelLoop', () => {
     const settledJournal = vi.fn<ExecutionJournal['recordToolExecutionSettled']>()
 
     const registry: ToolExecutionPort = {
-      executeBatch: async (calls) =>
+      executeBatch: async ({ calls }) =>
         calls.map((call) => makeExecution(call.toolCallId, call.toolName, `out:${call.toolCallId}`))
     }
 
@@ -485,7 +485,7 @@ describe('runModelLoop', () => {
     })
     const steps: AgentStep[] = []
     const registry: ToolExecutionPort = {
-      executeBatch: async (calls) =>
+      executeBatch: async ({ calls }) =>
         calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'ok'))
     }
 
@@ -542,7 +542,7 @@ describe('runModelLoop', () => {
     let steerQueued = true
 
     const registry: ToolExecutionPort = {
-      executeBatch: async (calls, _signal, onOutputDelta, callbacks) => {
+      executeBatch: async ({ calls, onOutputDelta, callbacks }) => {
         callbacks?.onExecutionStarted?.(calls[0], 100)
         onOutputDelta?.({
           toolCallId: calls[0].toolCallId,
@@ -634,7 +634,7 @@ describe('runModelLoop', () => {
     })
     const seenSteps: number[] = []
     const registry: ToolExecutionPort = {
-      executeBatch: async (calls) =>
+      executeBatch: async ({ calls }) =>
         calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'verbose output'))
     }
 
@@ -686,7 +686,7 @@ describe('runModelLoop', () => {
       provider: stopProvider,
       messages: [{ role: 'user', parts: [{ type: 'text', text: 'One step only.' }] }],
       registry: {
-        executeBatch: async (calls) =>
+        executeBatch: async ({ calls }) =>
           calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'ok'))
       },
       thinkingEffort: 'none',
@@ -714,7 +714,7 @@ describe('runModelLoop', () => {
         provider: failingProvider,
         messages: [{ role: 'user', parts: [{ type: 'text', text: 'Start.' }] }],
         registry: {
-          executeBatch: async (calls) =>
+          executeBatch: async ({ calls }) =>
             calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'ok'))
         },
         thinkingEffort: 'none',
@@ -760,7 +760,7 @@ describe('runModelLoop', () => {
       provider: succeedingProvider,
       messages: [{ role: 'user', parts: [{ type: 'text', text: 'Start.' }] }],
       registry: {
-        executeBatch: async (calls) =>
+        executeBatch: async ({ calls }) =>
           calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'ok'))
       },
       thinkingEffort: 'none',
@@ -853,7 +853,7 @@ describe('runModelLoop', () => {
     await runModelLoop({
       ...input,
       registry: {
-        executeBatch: async (calls) =>
+        executeBatch: async ({ calls }) =>
           calls.map((call, index) => makeExecution(call.toolCallId, call.toolName, `out-${index}`))
       },
       onStep: (step) => steps.push(step),
@@ -904,7 +904,7 @@ describe('runModelLoop', () => {
       provider,
       messages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect.' }] }],
       registry: {
-        executeBatch: async (calls, _signal, onOutputDelta, callbacks) => {
+        executeBatch: async ({ calls, onOutputDelta, callbacks }) => {
           onOutputDelta?.({
             toolCallId: calls[0].toolCallId,
             toolName: calls[0].toolName,
@@ -971,7 +971,7 @@ describe('runModelLoop', () => {
       thinkingEffort: 'medium',
       signal: new AbortController().signal,
       registry: {
-        executeBatch: async (calls) =>
+        executeBatch: async ({ calls }) =>
           calls.map((call) => {
             if (call.toolName === 'Edit') {
               return {
@@ -1039,7 +1039,7 @@ describe('runModelLoop', () => {
       thinkingEffort: 'none',
       signal: new AbortController().signal,
       registry: {
-        executeBatch: async (calls) =>
+        executeBatch: async ({ calls }) =>
           calls.map((call) => ({
             result: {
               type: 'tool-result',
@@ -1093,7 +1093,7 @@ describe('runModelLoop', () => {
       thinkingEffort: 'none',
       signal: new AbortController().signal,
       registry: {
-        executeBatch: async (calls) =>
+        executeBatch: async ({ calls }) =>
           calls.map((call) => ({
             result: {
               type: 'tool-result' as const,
@@ -1188,7 +1188,7 @@ describe('runModelLoop', () => {
       thinkingEffort: 'none',
       signal: new AbortController().signal,
       registry: {
-        executeBatch: async (calls) =>
+        executeBatch: async ({ calls }) =>
           calls.map((call) => {
             if (call.toolName === 'Edit') {
               return {
@@ -1272,7 +1272,7 @@ describe('runModelLoop', () => {
       thinkingEffort: 'none',
       signal: new AbortController().signal,
       registry: {
-        executeBatch: async (calls) =>
+        executeBatch: async ({ calls }) =>
           calls.map((call) =>
             call.toolName === 'Bash'
               ? {
@@ -1525,7 +1525,7 @@ describe('runModelLoop', () => {
         maxSteps: 3,
         signal: new AbortController().signal,
         registry: {
-          executeBatch: async (calls) => {
+          executeBatch: async ({ calls }) => {
             vi.advanceTimersByTime(25)
             return calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'ok'))
           }

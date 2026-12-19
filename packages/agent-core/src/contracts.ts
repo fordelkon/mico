@@ -42,14 +42,16 @@ interface ToolExecutionCallbacks {
   onExecutionSettled?: (execution: ToolExecution) => void
 }
 
+interface ToolBatchRequest {
+  calls: readonly ToolCall[]
+  signal: AbortSignal
+  onOutputDelta?: (delta: ToolOutputDelta) => void
+  callbacks?: ToolExecutionCallbacks
+}
+
 /** Execution only needs dispatch; tool registration and request budgets belong to callers. */
 interface ToolExecutionPort {
-  executeBatch(
-    calls: readonly ToolCall[],
-    signal: AbortSignal,
-    onOutputDelta?: (delta: ToolOutputDelta) => void,
-    callbacks?: ToolExecutionCallbacks
-  ): Promise<ToolExecution[]>
+  executeBatch(request: ToolBatchRequest): Promise<ToolExecution[]>
 }
 
 interface AgentStep {
@@ -175,6 +177,7 @@ export type {
   ToolCall,
   ToolErrorKind,
   ToolExecution,
+  ToolBatchRequest,
   ToolExecutionCallbacks,
   ToolExecutionPort,
   ToolExecutionSettled,

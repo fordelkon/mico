@@ -72,12 +72,24 @@
       "sublabel": "CodingAgent · AgentCore",
       "explanation": "The shared packages prepare context, run model steps, authorize tools and expose both durable and headless entry points.",
       "sources": [
-        { "path": "packages/coding-agent/src/runtime/turn/admission.ts", "line": 141, "end_line": 181 },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 141,
+          "end_line": 181
+        },
         { "path": "packages/agent-core/src/loop/model-loop.ts", "line": 315, "end_line": 341 }
       ],
       "drilldowns": [
-        { "href": "mico-coding-agent.html", "label": "Open agent layers", "diagram_type": "architecture" },
-        { "href": "mico-runtime-workflow.html", "label": "Trace a turn", "diagram_type": "workflow" }
+        {
+          "href": "mico-coding-agent.html",
+          "label": "Open agent layers",
+          "diagram_type": "architecture"
+        },
+        {
+          "href": "mico-runtime-workflow.html",
+          "label": "Trace a turn",
+          "diagram_type": "workflow"
+        }
       ]
     },
     {
@@ -123,7 +135,13 @@
         { "path": "packages/ai-providers/src/create-provider.ts", "line": 21, "end_line": 63 },
         { "path": "packages/ai-providers/src/provider-registry.ts", "line": 59, "end_line": 92 }
       ],
-      "drilldowns": [{ "href": "mico-ai-providers.html", "label": "Compare adapters", "diagram_type": "architecture" }]
+      "drilldowns": [
+        {
+          "href": "mico-ai-providers.html",
+          "label": "Compare adapters",
+          "diagram_type": "architecture"
+        }
+      ]
     },
     {
       "id": "mcp_server",
@@ -140,24 +158,114 @@
   "boundaries": [
     { "kind": "security-group", "label": "Renderer trust boundary", "wraps": ["renderer"] },
     { "kind": "security-group", "label": "Preload capability boundary", "wraps": ["preload"] },
-    { "kind": "region", "label": "Electron main process · side-effect authority", "wraps": ["main_host", "agent_runtime", "session_db", "provider_db"] },
-    { "kind": "region", "label": "External systems and workspace", "wraps": ["workspace", "provider_endpoint", "mcp_server"] }
+    {
+      "kind": "region",
+      "label": "Electron main process · side-effect authority",
+      "wraps": ["main_host", "agent_runtime", "session_db", "provider_db"]
+    },
+    {
+      "kind": "region",
+      "label": "External systems and workspace",
+      "wraps": ["workspace", "provider_endpoint", "mcp_server"]
+    }
   ],
   "connections": [
-    { "id": "user-renderer", "from": "user", "to": "renderer", "label": "interacts", "variant": "emphasis" },
-    { "id": "renderer-preload", "from": "renderer", "to": "preload", "label": "window.api", "variant": "security" },
-    { "id": "preload-main", "from": "preload", "to": "main_host", "label": "typed IPC invoke", "variant": "security" },
-    { "id": "main-preload-events", "from": "main_host", "to": "preload", "label": "validated turn events", "variant": "dashed" },
-    { "id": "main-runtime", "from": "main_host", "to": "agent_runtime", "label": "start admitted turn", "variant": "emphasis" },
-    { "id": "runtime-provider", "from": "agent_runtime", "to": "provider_endpoint", "label": "normalized HTTPS stream", "variant": "emphasis" },
-    { "id": "runtime-session", "from": "agent_runtime", "to": "session_db", "label": "journal and checkpoint", "variant": "dashed" },
-    { "id": "main-provider-db", "from": "main_host", "to": "provider_db", "label": "models and provider settings", "variant": "dashed" },
-    { "id": "runtime-workspace", "from": "agent_runtime", "to": "workspace", "label": "approved tool operation", "variant": "security" },
-    { "id": "main-mcp", "from": "main_host", "to": "mcp_server", "label": "reviewed MCP call", "variant": "security" }
+    {
+      "id": "user-renderer",
+      "from": "user",
+      "to": "renderer",
+      "label": "interacts",
+      "variant": "emphasis"
+    },
+    {
+      "id": "renderer-preload",
+      "from": "renderer",
+      "to": "preload",
+      "label": "window.api",
+      "variant": "security"
+    },
+    {
+      "id": "preload-main",
+      "from": "preload",
+      "to": "main_host",
+      "label": "typed IPC invoke",
+      "variant": "security"
+    },
+    {
+      "id": "main-preload-events",
+      "from": "main_host",
+      "to": "preload",
+      "label": "validated turn events",
+      "variant": "dashed"
+    },
+    {
+      "id": "main-runtime",
+      "from": "main_host",
+      "to": "agent_runtime",
+      "label": "start admitted turn",
+      "variant": "emphasis"
+    },
+    {
+      "id": "runtime-provider",
+      "from": "agent_runtime",
+      "to": "provider_endpoint",
+      "label": "normalized HTTPS stream",
+      "variant": "emphasis"
+    },
+    {
+      "id": "runtime-session",
+      "from": "agent_runtime",
+      "to": "session_db",
+      "label": "journal and checkpoint",
+      "variant": "dashed"
+    },
+    {
+      "id": "main-provider-db",
+      "from": "main_host",
+      "to": "provider_db",
+      "label": "models and provider settings",
+      "variant": "dashed"
+    },
+    {
+      "id": "runtime-workspace",
+      "from": "agent_runtime",
+      "to": "workspace",
+      "label": "approved tool operation",
+      "variant": "security"
+    },
+    {
+      "id": "main-mcp",
+      "from": "main_host",
+      "to": "mcp_server",
+      "label": "reviewed MCP call",
+      "variant": "security"
+    }
   ],
   "cards": [
-    { "dot": "cyan", "title": "One authority path", "items": ["The renderer can request work but cannot access Node or storage directly.", "Main owns approval, revalidation, persistence and shutdown."] },
-    { "dot": "emerald", "title": "Decision records", "items": ["ADR-001 explains the typed IPC source of truth.", "ADR-003 explains shared packages with a durable desktop host.", "ADR-006 explains host-owned side-effect governance."] },
-    { "dot": "violet", "title": "Drilldown boundary", "items": ["Follow the runtime workflow for journal ordering and recovery.", "Follow tool execution for approval, sandbox and replay details."] }
+    {
+      "dot": "cyan",
+      "title": "One authority path",
+      "items": [
+        "The renderer can request work but cannot access Node or storage directly.",
+        "Main owns approval, revalidation, persistence and shutdown."
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Decision records",
+      "items": [
+        "ADR-001 explains the typed IPC source of truth.",
+        "ADR-003 explains shared packages with a durable desktop host.",
+        "ADR-006 explains host-owned side-effect governance."
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Drilldown boundary",
+      "items": [
+        "Follow the runtime workflow for journal ordering and recovery.",
+        "Follow tool execution for approval, sandbox and replay details."
+      ]
+    }
   ]
 }

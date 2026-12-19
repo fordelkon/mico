@@ -190,16 +190,16 @@ async function executeToolBatch(
   let executions: ToolExecution[] = []
   if (registry && calls.length) {
     try {
-      executions = await registry.executeBatch(
+      executions = await registry.executeBatch({
         calls,
         signal,
-        (delta) => {
+        onOutputDelta: (delta) => {
           const parsed = ToolOutputDeltaSchema.safeParse(delta)
           if (!parsed.success) return
           emit({ type: 'data-tool-output-delta', data: parsed.data })
           onEvent?.({ type: 'tool_execution_update', step, delta: parsed.data })
         },
-        {
+        callbacks: {
           onExecutionStarted: start,
           onExecutionSettled: (execution) => {
             settle(execution)
@@ -207,7 +207,7 @@ async function executeToolBatch(
             settled.set(id, (settled.get(id) ?? 0) + 1)
           }
         }
-      )
+      })
     } catch (error) {
       // Close outstanding spans without fabricating results for unknown outcomes.
       if (telemetry && started.size) {

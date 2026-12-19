@@ -2,7 +2,7 @@ import type { ChatProviderConfiguration } from '@mico/ai-providers'
 import { describe, expect, it, vi } from 'vitest'
 import type { ExecutionProfileSnapshot } from '../contracts'
 import { SessionModelProfile, type SessionModels } from './model-profile'
-import type { SessionStore } from '../session/session-store'
+import type { SessionProfileStore } from '../session/session-store'
 
 const sessionId = 'session'
 const originalProfile: ExecutionProfileSnapshot = {
@@ -21,15 +21,14 @@ const otherConfiguration: ChatProviderConfiguration = {
 function setup(initialProfile: ExecutionProfileSnapshot | null = originalProfile) {
   let storedProfile = initialProfile
   const runtime = {
-    getDefaultProfile: vi.fn<SessionStore['getDefaultProfile']>(() => storedProfile),
-    updateDefaultProfile: vi.fn<SessionStore['updateDefaultProfile']>((_sessionId, profile) => {
-      storedProfile = profile
-    }),
-    updateDefaultProfileIfCurrent: vi.fn<SessionStore['updateDefaultProfileIfCurrent']>()
-  } satisfies Pick<
-    SessionStore,
-    'getDefaultProfile' | 'updateDefaultProfile' | 'updateDefaultProfileIfCurrent'
-  >
+    getDefaultProfile: vi.fn<SessionProfileStore['getDefaultProfile']>(() => storedProfile),
+    updateDefaultProfile: vi.fn<SessionProfileStore['updateDefaultProfile']>(
+      (_sessionId, profile) => {
+        storedProfile = profile
+      }
+    ),
+    updateDefaultProfileIfCurrent: vi.fn<SessionProfileStore['updateDefaultProfileIfCurrent']>()
+  } satisfies SessionProfileStore
   const models = {
     resolveForSession: vi.fn<SessionModels['resolveForSession']>(),
     resolveForProfile: vi.fn<SessionModels['resolveForProfile']>(),

@@ -1,4 +1,4 @@
-import type { ToolExecutionPort } from '@mico/agent-core'
+import type { ToolBatchRequest, ToolExecutionPort } from '@mico/agent-core'
 import type { TurnObservations } from '../context/observations'
 import type { ExtensionRunner } from '../extensions/runner'
 import { buildSystemPrompt } from '../prompt/system-prompt'
@@ -143,8 +143,8 @@ function createHarnessTools(
   }
 
   const dynamicExecutionPort: ToolExecutionPort = {
-    executeBatch(calls, signal, onOutputDelta, callbacks) {
-      return executionRegistry.executeBatch(calls, signal, onOutputDelta, callbacks)
+    executeBatch(request: ToolBatchRequest) {
+      return executionRegistry.executeBatch(request)
     }
   }
 

@@ -6,7 +6,7 @@ import {
 } from '@mico/ai-providers'
 import type { ExecutionProfileSnapshot } from '../contracts'
 import { ModelSelectionError, type ModelSelection } from './model-selection'
-import type { SessionStore } from '../session/session-store'
+import type { SessionProfileStore } from '../session/session-store'
 
 interface SessionModels {
   resolveForSession(profile: ExecutionProfileSnapshot | null): ModelSelection
@@ -22,10 +22,7 @@ interface SessionModels {
 
 type SessionModelProfileDependencies = {
   models: SessionModels
-  runtime: Pick<
-    SessionStore,
-    'getDefaultProfile' | 'updateDefaultProfile' | 'updateDefaultProfileIfCurrent'
-  >
+  runtime: SessionProfileStore
 }
 
 /** Owns session profile persistence; model selection and configuration identity belong to Models. */

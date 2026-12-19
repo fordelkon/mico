@@ -1,6 +1,7 @@
 import type { ChatProviderTool, ChatProviderToolResultPart, JsonValue } from '@mico/ai-providers'
 import type {
   ToolCall,
+  ToolBatchRequest,
   ToolErrorKind,
   ToolExecution,
   ToolExecutionCallbacks,
@@ -249,20 +250,38 @@ class ToolRegistry {
    * fail-closed) breaks the run and executes alone, so the next call observes
    * its effects. Results always come back indexed by submission order.
    */
+  async executeBatch(request: ToolBatchRequest): Promise<ToolExecution[]>
+  /** @deprecated Use the request-object form. Kept for direct registry consumers during migration. */
   async executeBatch(
     calls: readonly ToolCall[],
     signal: AbortSignal,
     onOutputDelta?: (delta: ToolOutputDelta) => void,
     callbacks?: ToolExecutionCallbacks
+  ): Promise<ToolExecution[]>
+  async executeBatch(
+    requestOrCalls: ToolBatchRequest | readonly ToolCall[],
+    signal?: AbortSignal,
+    onOutputDelta?: (delta: ToolOutputDelta) => void,
+    callbacks?: ToolExecutionCallbacks
   ): Promise<ToolExecution[]> {
-    return executeToolBatch(calls, signal, {
+    const request: ToolBatchRequest =
+      'calls' in requestOrCalls
+        ? requestOrCalls
+        : { calls: requestOrCalls, signal: signal!, onOutputDelta, callbacks }
+    const {
+      calls,
+      signal: requestSignal,
+      onOutputDelta: requestOutputDelta,
+      callbacks: requestCallbacks
+    } = request
+    return executeToolBatch(calls, requestSignal, {
       isConcurrencySafe: (call) =>
         this.#tools.get(call.toolName)?.isConcurrencySafe(call.input) ?? false,
       resolveBefore: this.#options.interceptors?.beforeToolCall
-        ? (call) => resolveBeforeToolCall(call, this.#cwd, signal, this.#options)
+        ? (call) => resolveBeforeToolCall(call, this.#cwd, requestSignal, this.#options)
         : undefined,
       execute: (call, decision) =>
-        this.executeCall(call, signal, onOutputDelta, callbacks, decision)
+        this.executeCall(call, requestSignal, requestOutputDelta, requestCallbacks, decision)
     })
   }
 

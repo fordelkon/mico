@@ -6,7 +6,7 @@ import {
   type TurnSteerRequest
 } from '../../contracts'
 import type { TurnStartRequest, TurnStreamEvent } from '../../contracts/turn'
-import type { SessionStore } from '../../session/session-store'
+import type { SessionTitleStore } from '../../session/session-store'
 import { runModelLoop, TextGeneration, type ModelLoopInput } from '@mico/agent-core'
 import {
   createLazyExtensionRunner,
@@ -23,7 +23,7 @@ import { createTurnAdmission, waitForSetup, type TurnAdmissionOptions } from './
 import { ActiveTurn, StepBudgetExceeded } from './settlement'
 
 type TurnExecutorOptions = TurnAdmissionOptions & {
-  runtime: TurnAdmissionOptions['runtime'] & Pick<SessionStore, 'renameSessionIfCurrentTitle'>
+  runtime: TurnAdmissionOptions['runtime'] & SessionTitleStore
   maxAssistantTextChars?: number
   maxSteps?: number
   maxAttempts?: number

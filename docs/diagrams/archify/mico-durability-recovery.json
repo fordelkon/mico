@@ -13,9 +13,24 @@
     },
     "legend": { "mode": "hidden" },
     "views": [
-      { "id": "admission", "label": "Admission and pinning", "focus": ["subscribe", "gate", "admit", "budget", "compact", "pin"], "note": "The request is measured before a run opens. Compaction is bounded and failure keeps the request pending." },
-      { "id": "settlement", "label": "Intent to publication", "focus": ["intent", "dispatch", "settle", "publish", "display"], "note": "Intent and tool outcomes are durable before the display receives the corresponding event." },
-      { "id": "recovery", "label": "Restart and uncertain work", "focus": ["restart", "unknown", "block", "drain"], "note": "Recovery replays the original checkpoint. An unknown started tool blocks automatic retry." }
+      {
+        "id": "admission",
+        "label": "Admission and pinning",
+        "focus": ["subscribe", "gate", "admit", "budget", "compact", "pin"],
+        "note": "The request is measured before a run opens. Compaction is bounded and failure keeps the request pending."
+      },
+      {
+        "id": "settlement",
+        "label": "Intent to publication",
+        "focus": ["intent", "dispatch", "settle", "publish", "display"],
+        "note": "Intent and tool outcomes are durable before the display receives the corresponding event."
+      },
+      {
+        "id": "recovery",
+        "label": "Restart and uncertain work",
+        "focus": ["restart", "unknown", "block", "drain"],
+        "note": "Recovery replays the original checkpoint. An unknown started tool blocks automatic retry."
+      }
     ]
   },
   "lanes": [
@@ -26,114 +41,441 @@
   ],
   "phases": [
     { "id": "admission_phase", "label": "Admit and pin", "fromCol": 0, "toCol": 2 },
-    { "id": "execution_phase", "label": "Dispatch and settle", "fromCol": 3, "toCol": 4, "variant": "emphasis" },
-    { "id": "recovery_phase", "label": "Recover or drain", "fromCol": 5, "toCol": 5, "variant": "dashed" }
+    {
+      "id": "execution_phase",
+      "label": "Dispatch and settle",
+      "fromCol": 3,
+      "toCol": 4,
+      "variant": "emphasis"
+    },
+    {
+      "id": "recovery_phase",
+      "label": "Recover or drain",
+      "fromCol": 5,
+      "toCol": 5,
+      "variant": "dashed"
+    }
   ],
-  "mainPath": ["subscribe", "gate", "admit", "budget", "pin", "intent", "dispatch", "settle", "publish", "display"],
+  "mainPath": [
+    "subscribe",
+    "gate",
+    "admit",
+    "budget",
+    "pin",
+    "intent",
+    "dispatch",
+    "settle",
+    "publish",
+    "display"
+  ],
   "nodes": [
     {
-      "id": "subscribe", "lane": "ui", "col": 0, "type": "frontend", "label": "Subscribe", "sublabel": "events", "width": 112,
+      "id": "subscribe",
+      "lane": "ui",
+      "col": 0,
+      "type": "frontend",
+      "label": "Subscribe",
+      "sublabel": "events",
+      "width": 112,
       "explanation": "The renderer installs the turn listener before invoking startTurn, so early events have an owner and request ID.",
-      "sources": [{ "path": "src/renderer/services/ai-transport/electron-chat-transport.ts", "line": 185, "end_line": 224 }, { "path": "src/preload/desktop-api.ts", "line": 43, "end_line": 70 }]
+      "sources": [
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 185,
+          "end_line": 224
+        },
+        { "path": "src/preload/desktop-api.ts", "line": 43, "end_line": 70 }
+      ]
     },
     {
-      "id": "gate", "lane": "ipc", "col": 0, "type": "security", "label": "Verify sender", "sublabel": "sender gate", "width": 112,
+      "id": "gate",
+      "lane": "ipc",
+      "col": 0,
+      "type": "security",
+      "label": "Verify sender",
+      "sublabel": "sender gate",
+      "width": 112,
       "explanation": "Main derives the window owner, verifies the frame and parses the request before starting a turn.",
-      "sources": [{ "path": "src/main/ipc/define-channel.ts", "line": 45, "end_line": 78 }, { "path": "src/main/ipc/register.ts", "line": 112, "end_line": 134 }]
+      "sources": [
+        { "path": "src/main/ipc/define-channel.ts", "line": 45, "end_line": 78 },
+        { "path": "src/main/ipc/register.ts", "line": 112, "end_line": 134 }
+      ]
     },
     {
-      "id": "admit", "lane": "runtime", "col": 1, "type": "backend", "label": "Capture inputs", "sublabel": "turn inputs", "width": 112,
+      "id": "admit",
+      "lane": "runtime",
+      "col": 1,
+      "type": "backend",
+      "label": "Capture inputs",
+      "sublabel": "turn inputs",
+      "width": 112,
       "explanation": "Admission captures the model profile and context snapshot before persistence and measures the projected request.",
-      "sources": [{ "path": "packages/coding-agent/src/runtime/turn/admission.ts", "line": 141, "end_line": 181 }, { "path": "packages/coding-agent/src/runtime/turn/admission.ts", "line": 96, "end_line": 114 }]
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 141,
+          "end_line": 181
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 96,
+          "end_line": 114
+        }
+      ]
     },
     {
-      "id": "budget", "lane": "runtime", "col": 2, "type": "security", "label": "Budget decision", "sublabel": "budget", "width": 112,
+      "id": "budget",
+      "lane": "runtime",
+      "col": 2,
+      "type": "security",
+      "label": "Budget decision",
+      "sublabel": "budget",
+      "width": 112,
       "explanation": "If the request is oversized, admission attempts one bounded compaction of eligible history. The request is rejected while remaining pending when the estimate still does not fit.",
-      "sources": [{ "path": "packages/coding-agent/src/runtime/compaction/automatic.ts", "line": 22, "end_line": 61 }, { "path": "packages/coding-agent/src/context/compaction/cut-point.ts", "line": 1, "end_line": 80 }]
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 22,
+          "end_line": 61
+        },
+        {
+          "path": "packages/coding-agent/src/context/compaction/cut-point.ts",
+          "line": 1,
+          "end_line": 80
+        }
+      ]
     },
     {
-      "id": "compact", "lane": "runtime", "col": 3, "type": "backend", "label": "Compact once", "sublabel": "safe summary", "width": 112,
+      "id": "compact",
+      "lane": "runtime",
+      "col": 3,
+      "type": "backend",
+      "label": "Compact once",
+      "sublabel": "safe summary",
+      "width": 112,
       "explanation": "Compaction preserves tool-call/result pairs and produces a new source-verified checkpoint. A failed compaction does not open the run.",
-      "sources": [{ "path": "packages/coding-agent/src/runtime/compaction/automatic.ts", "line": 22, "end_line": 61 }, { "path": "packages/coding-agent/src/context/compaction/summarizer.ts", "line": 1, "end_line": 80 }]
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 22,
+          "end_line": 61
+        },
+        {
+          "path": "packages/coding-agent/src/context/compaction/summarizer.ts",
+          "line": 1,
+          "end_line": 80
+        }
+      ]
     },
     {
-      "id": "reject", "lane": "ipc", "col": 1, "type": "database", "label": "Keep pending", "sublabel": "pending", "width": 112,
+      "id": "reject",
+      "lane": "ipc",
+      "col": 1,
+      "type": "database",
+      "label": "Keep pending",
+      "sublabel": "pending",
+      "width": 112,
       "explanation": "Admission failure is reported before beginTurn. The draft remains available for the user to inspect or compact manually.",
-      "sources": [{ "path": "packages/coding-agent/src/runtime/turn/admission.ts", "line": 182, "end_line": 199 }]
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 87,
+          "end_line": 110
+        }
+      ]
     },
     {
-      "id": "pin", "lane": "storage", "col": 3, "type": "database", "label": "Pin run", "sublabel": "run pin", "width": 112,
+      "id": "pin",
+      "lane": "storage",
+      "col": 3,
+      "type": "database",
+      "label": "Pin run",
+      "sublabel": "run pin",
+      "width": 112,
       "explanation": "The session transaction records the run, execution profile and user message and pins the source checkpoint for later replay.",
-      "sources": [{ "path": "src/main/ai/session/sqlite-session-store.ts", "line": 410, "end_line": 451 }, { "path": "src/main/ai/session/journal/checkpoints.ts", "line": 1, "end_line": 80 }]
+      "sources": [
+        { "path": "src/main/ai/session/sqlite-session-store.ts", "line": 410, "end_line": 451 },
+        { "path": "src/main/ai/session/journal/checkpoints.ts", "line": 1, "end_line": 80 }
+      ]
     },
     {
-      "id": "intent", "lane": "storage", "col": 4, "type": "database", "label": "Journal intent", "sublabel": "intent first", "width": 112,
+      "id": "intent",
+      "lane": "storage",
+      "col": 4,
+      "type": "database",
+      "label": "Journal intent",
+      "sublabel": "intent first",
+      "width": 112,
       "explanation": "Tool intent and model-step identity are durable before an operation is dispatched, which makes recovery distinguish unstarted work from uncertain work.",
-      "sources": [{ "path": "src/main/ai/session/journal/event-log.ts", "line": 1, "end_line": 100 }, { "path": "src/main/ai/session/journal/tool-journal.ts", "line": 81, "end_line": 111 }]
+      "sources": [
+        { "path": "src/main/ai/session/journal/event-log.ts", "line": 1, "end_line": 100 },
+        { "path": "src/main/ai/session/journal/tool-journal.ts", "line": 81, "end_line": 111 }
+      ]
     },
     {
-      "id": "dispatch", "lane": "runtime", "col": 4, "type": "backend", "label": "Dispatch tools", "sublabel": "dispatch", "emphasis": true, "width": 112,
+      "id": "dispatch",
+      "lane": "runtime",
+      "col": 4,
+      "type": "backend",
+      "label": "Dispatch tools",
+      "sublabel": "dispatch",
+      "emphasis": true,
+      "width": 112,
       "explanation": "The model loop streams a provider step and delegates eligible calls to the host-owned tool registry.",
-      "sources": [{ "path": "packages/coding-agent/src/runtime/turn/executor.ts", "line": 342, "end_line": 376 }, { "path": "packages/agent-core/src/loop/tool-batch.ts", "line": 155, "end_line": 210 }],
-      "drilldowns": [{ "href": "mico-tool-execution.html", "label": "Inspect tool gates", "diagram_type": "workflow" }]
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 342,
+          "end_line": 376
+        },
+        { "path": "packages/agent-core/src/loop/tool-batch.ts", "line": 155, "end_line": 210 }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-tool-execution.html",
+          "label": "Inspect tool gates",
+          "diagram_type": "workflow"
+        }
+      ]
     },
     {
-      "id": "unknown", "lane": "runtime", "col": 5, "type": "security", "label": "Unknown outcome?", "sublabel": "unknown start", "width": 112,
+      "id": "unknown",
+      "lane": "runtime",
+      "col": 5,
+      "type": "security",
+      "label": "Unknown outcome?",
+      "sublabel": "unknown start",
+      "width": 112,
       "explanation": "Recovery checks whether every started tool has a known result. An unmatched start is unsafe to retry automatically.",
-      "sources": [{ "path": "src/main/ai/session/runs.ts", "line": 245, "end_line": 267 }, { "path": "src/main/ai/session/journal/tool-journal.ts", "line": 81, "end_line": 111 }]
+      "sources": [
+        { "path": "src/main/ai/session/runs.ts", "line": 245, "end_line": 267 },
+        { "path": "src/main/ai/session/journal/tool-journal.ts", "line": 81, "end_line": 111 }
+      ]
     },
     {
-      "id": "settle", "lane": "storage", "col": 5, "type": "database", "label": "Settle outcome", "sublabel": "settlement", "width": 112,
+      "id": "settle",
+      "lane": "storage",
+      "col": 5,
+      "type": "database",
+      "label": "Settle outcome",
+      "sublabel": "settlement",
+      "width": 112,
       "explanation": "Each complete tool result and accepted model step is recorded before the corresponding display event is published.",
-      "sources": [{ "path": "src/main/ai/session/sqlite-session-store.ts", "line": 462, "end_line": 475 }, { "path": "packages/coding-agent/src/runtime/turn/settlement.ts", "line": 64, "end_line": 76 }]
+      "sources": [
+        { "path": "src/main/ai/session/sqlite-session-store.ts", "line": 462, "end_line": 475 },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "line": 64,
+          "end_line": 76
+        }
+      ]
     },
     {
-      "id": "block", "lane": "ipc", "col": 4, "type": "security", "label": "Block retry", "sublabel": "inspect first", "width": 112,
+      "id": "block",
+      "lane": "ipc",
+      "col": 4,
+      "type": "security",
+      "label": "Block retry",
+      "sublabel": "inspect first",
+      "width": 112,
       "explanation": "An uncertain external effect stops automatic replay. The user must inspect the workspace or service before continuing.",
       "sources": [{ "path": "src/main/ai/session/runs.ts", "line": 245, "end_line": 267 }]
     },
     {
-      "id": "publish", "lane": "ipc", "col": 5, "type": "messagebus", "label": "Publish events", "sublabel": "events", "width": 112,
+      "id": "publish",
+      "lane": "ipc",
+      "col": 5,
+      "type": "messagebus",
+      "label": "Publish events",
+      "sublabel": "events",
+      "width": 112,
       "explanation": "Main validates and sends durable turn events only to the owning renderer while the sender remains valid.",
-      "sources": [{ "path": "src/main/ipc/renderer-sender-gate.ts", "line": 37, "end_line": 55 }, { "path": "src/main/ipc/define-channel.ts", "line": 66, "end_line": 79 }]
+      "sources": [
+        { "path": "src/main/ipc/renderer-sender-gate.ts", "line": 37, "end_line": 55 },
+        { "path": "src/main/ipc/define-channel.ts", "line": 66, "end_line": 79 }
+      ]
     },
     {
-      "id": "display", "lane": "ui", "col": 5, "type": "frontend", "label": "Flush reply", "sublabel": "finish or error", "width": 112,
+      "id": "display",
+      "lane": "ui",
+      "col": 5,
+      "type": "frontend",
+      "label": "Flush reply",
+      "sublabel": "finish or error",
+      "width": 112,
       "explanation": "The renderer flushes buffered text, filters by request ID and closes the stream after the host settles the turn.",
-      "sources": [{ "path": "src/renderer/services/ai-transport/electron-chat-transport.ts", "line": 185, "end_line": 245 }]
+      "sources": [
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 185,
+          "end_line": 245
+        }
+      ]
     },
     {
-      "id": "restart", "lane": "storage", "col": 1, "type": "database", "label": "Recover restart", "sublabel": "checkpoint replay", "width": 112,
+      "id": "restart",
+      "lane": "storage",
+      "col": 1,
+      "type": "database",
+      "label": "Recover restart",
+      "sublabel": "checkpoint replay",
+      "width": 112,
       "explanation": "Startup marks interrupted runs and recovery replays from the original checkpoint and execution profile.",
-      "sources": [{ "path": "src/main/ai/session/runs.ts", "line": 245, "end_line": 267 }, { "path": "src/main/ai/session/journal/replay.ts", "line": 1, "end_line": 100 }]
+      "sources": [
+        { "path": "src/main/ai/session/runs.ts", "line": 245, "end_line": 267 },
+        { "path": "src/main/ai/session/journal/replay.ts", "line": 1, "end_line": 100 }
+      ]
     },
     {
-      "id": "drain", "lane": "storage", "col": 0, "type": "backend", "label": "Drain and close", "sublabel": "shutdown", "width": 112,
+      "id": "drain",
+      "lane": "storage",
+      "col": 0,
+      "type": "backend",
+      "label": "Drain and close",
+      "sublabel": "shutdown",
+      "width": 112,
       "explanation": "Shutdown closes admission, waits for active execution and MCP shutdown, then closes storage before native exit resumes.",
       "sources": [{ "path": "src/main/desktop/lifecycle.ts", "line": 24, "end_line": 94 }]
     }
   ],
   "edges": [
-    { "id": "invoke", "from": "subscribe", "to": "gate", "label": "startTurn", "variant": "emphasis" },
-    { "id": "admission", "from": "gate", "to": "admit", "label": "owner + request", "variant": "emphasis" },
-    { "id": "measure", "from": "admit", "to": "budget", "label": "estimated input", "variant": "emphasis" },
-    { "id": "needs-compact", "from": "budget", "to": "compact", "label": "over budget", "role": "branch", "variant": "security" },
-    { "id": "compact-again", "from": "compact", "to": "budget", "label": "re-measure", "role": "return", "variant": "dashed" },
-    { "id": "reject", "from": "compact", "to": "reject", "label": "still oversized", "role": "branch", "variant": "security" },
+    {
+      "id": "invoke",
+      "from": "subscribe",
+      "to": "gate",
+      "label": "startTurn",
+      "variant": "emphasis"
+    },
+    {
+      "id": "admission",
+      "from": "gate",
+      "to": "admit",
+      "label": "owner + request",
+      "variant": "emphasis"
+    },
+    {
+      "id": "measure",
+      "from": "admit",
+      "to": "budget",
+      "label": "estimated input",
+      "variant": "emphasis"
+    },
+    {
+      "id": "needs-compact",
+      "from": "budget",
+      "to": "compact",
+      "label": "over budget",
+      "role": "branch",
+      "variant": "security"
+    },
+    {
+      "id": "compact-again",
+      "from": "compact",
+      "to": "budget",
+      "label": "re-measure",
+      "role": "return",
+      "variant": "dashed"
+    },
+    {
+      "id": "reject",
+      "from": "compact",
+      "to": "reject",
+      "label": "still oversized",
+      "role": "branch",
+      "variant": "security"
+    },
     { "id": "fits", "from": "budget", "to": "pin", "label": "fits", "variant": "emphasis" },
-    { "id": "pin-intent", "from": "pin", "to": "intent", "label": "run handle", "variant": "emphasis" },
-    { "id": "intent-dispatch", "from": "intent", "to": "dispatch", "label": "durable intent", "variant": "emphasis" },
-    { "id": "dispatch-settle", "from": "dispatch", "to": "settle", "label": "complete result", "variant": "emphasis" },
-    { "id": "check-unknown", "from": "dispatch", "to": "unknown", "label": "recovery check", "role": "branch", "variant": "security" },
-    { "id": "unknown-block", "from": "unknown", "to": "block", "label": "unmatched start", "variant": "security" },
-    { "id": "known-settle", "from": "unknown", "to": "settle", "label": "known outcome", "role": "return", "variant": "dashed" },
-    { "id": "settle-publish", "from": "settle", "to": "publish", "label": "durable settlement", "variant": "emphasis" },
-    { "id": "publish-display", "from": "publish", "to": "display", "label": "validated event", "variant": "emphasis" },
-    { "id": "restart-drain", "from": "restart", "to": "drain", "label": "shutdown drain", "role": "branch", "variant": "security" }
+    {
+      "id": "pin-intent",
+      "from": "pin",
+      "to": "intent",
+      "label": "run handle",
+      "variant": "emphasis"
+    },
+    {
+      "id": "intent-dispatch",
+      "from": "intent",
+      "to": "dispatch",
+      "label": "durable intent",
+      "variant": "emphasis"
+    },
+    {
+      "id": "dispatch-settle",
+      "from": "dispatch",
+      "to": "settle",
+      "label": "complete result",
+      "variant": "emphasis"
+    },
+    {
+      "id": "check-unknown",
+      "from": "dispatch",
+      "to": "unknown",
+      "label": "recovery check",
+      "role": "branch",
+      "variant": "security"
+    },
+    {
+      "id": "unknown-block",
+      "from": "unknown",
+      "to": "block",
+      "label": "unmatched start",
+      "variant": "security"
+    },
+    {
+      "id": "known-settle",
+      "from": "unknown",
+      "to": "settle",
+      "label": "known outcome",
+      "role": "return",
+      "variant": "dashed"
+    },
+    {
+      "id": "settle-publish",
+      "from": "settle",
+      "to": "publish",
+      "label": "durable settlement",
+      "variant": "emphasis"
+    },
+    {
+      "id": "publish-display",
+      "from": "publish",
+      "to": "display",
+      "label": "validated event",
+      "variant": "emphasis"
+    },
+    {
+      "id": "restart-drain",
+      "from": "restart",
+      "to": "drain",
+      "label": "shutdown drain",
+      "role": "branch",
+      "variant": "security"
+    }
   ],
   "cards": [
-    { "dot": "cyan", "title": "Why settlement comes first", "items": ["Tool intent is durable intent first.", "Complete tool outcomes are journaled before display publication, so replay can preserve order without guessing."] },
-    { "dot": "rose", "title": "The recovery guard", "items": ["A started tool with no known outcome blocks automatic retry.", "The original checkpoint and execution profile remain the retry pin."] },
-    { "dot": "violet", "title": "Admission is reversible", "items": ["Compaction can be attempted once before beginTurn.", "A failed or oversized admission keeps the pending request and opens no run."] }
+    {
+      "dot": "cyan",
+      "title": "Why settlement comes first",
+      "items": [
+        "Tool intent is durable intent first.",
+        "Complete tool outcomes are journaled before display publication, so replay can preserve order without guessing."
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "The recovery guard",
+      "items": [
+        "A started tool with no known outcome blocks automatic retry.",
+        "The original checkpoint and execution profile remain the retry pin."
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Admission is reversible",
+      "items": [
+        "Compaction can be attempted once before beginTurn.",
+        "A failed or oversized admission keeps the pending request and opens no run."
+      ]
+    }
   ]
 }

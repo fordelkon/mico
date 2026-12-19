@@ -114,10 +114,45 @@ interface SessionStore {
   ): void
 }
 
+/** Narrow dependency views keep each runtime seam focused on its owned operations. */
+type TurnAdmissionStore = Pick<
+  SessionStore,
+  | 'beginTurn'
+  | 'getRetryProfile'
+  | 'previewTurn'
+  | 'readTaskProgress'
+  | 'getCompactionSource'
+  | 'getLatestCheckpointCoverage'
+>
+type SessionProfileStore = Pick<
+  SessionStore,
+  'getDefaultProfile' | 'updateDefaultProfile' | 'updateDefaultProfileIfCurrent'
+>
+type SessionCompactionReadStore = Pick<
+  SessionStore,
+  'getCompactionSource' | 'getLatestCheckpointCoverage'
+>
+type SessionCompactionStore = Pick<
+  SessionStore,
+  | 'getCompactionSource'
+  | 'getLatestCheckpointCoverage'
+  | 'acceptContextCheckpoint'
+  | 'getDefaultProfile'
+  | 'beginCompaction'
+  | 'endCompaction'
+  | 'recordCompactionNotice'
+>
+type SessionTitleStore = Pick<SessionStore, 'renameSessionIfCurrentTitle'>
+
 export type {
   CompactionNoticeReason,
   PendingTurnContext,
   ProviderUserMessage,
+  SessionCompactionReadStore,
+  SessionCompactionStore,
+  SessionProfileStore,
   SessionStore,
+  SessionTitleStore,
+  TurnAdmissionStore,
   TurnRunHandle
 }

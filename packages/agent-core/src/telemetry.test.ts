@@ -94,7 +94,7 @@ describe('zero-ALS telemetry and loop guards', () => {
       ]
     })
     const registry: ToolExecutionPort = {
-      async executeBatch(calls) {
+      async executeBatch({ calls }) {
         return calls.map((call) => ({
           result: {
             type: 'tool-result' as const,
@@ -154,7 +154,7 @@ describe('zero-ALS telemetry and loop guards', () => {
       responses: [fauxResponse([fauxToolCall('Ping', {}, 'c1')])]
     })
     const registry: ToolExecutionPort = {
-      async executeBatch(calls) {
+      async executeBatch({ calls }) {
         return calls.map((call) => ({
           result: {
             type: 'tool-result' as const,
@@ -441,7 +441,7 @@ describe('zero-ALS telemetry and loop guards', () => {
       ]
     })
     const registry: ToolExecutionPort = {
-      async executeBatch(calls, _signal, _onDelta, callbacks) {
+      async executeBatch({ calls, callbacks }) {
         const call = calls[0]
         callbacks?.onExecutionStarted?.(call, 100)
         const execution = {

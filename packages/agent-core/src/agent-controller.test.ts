@@ -114,7 +114,7 @@ describe('AgentController', () => {
       ]
     })
     const registry: ToolExecutionPort = {
-      executeBatch: async (calls, _signal, _onDelta, callbacks) => {
+      executeBatch: async ({ calls, callbacks }) => {
         const execution = makeToolExecution(calls[0].toolCallId, calls[0].toolName, '# Docs')
         callbacks?.onExecutionSettled?.(execution)
         return [execution]
@@ -153,7 +153,7 @@ describe('AgentController', () => {
       tools: [READ_TOOL],
       steeringMode: 'all',
       registry: {
-        executeBatch: async (calls) => {
+        executeBatch: async ({ calls }) => {
           controller.steer('  First steer  ')
           controller.steer('   ')
           controller.steer('Second steer')
@@ -187,7 +187,7 @@ describe('AgentController', () => {
       tools: [READ_TOOL],
       steeringMode: 'one-at-a-time',
       registry: {
-        executeBatch: async (calls) => {
+        executeBatch: async ({ calls }) => {
           controller.steer('First correction')
           controller.steer('Second correction')
           return calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'ok'))
@@ -354,7 +354,7 @@ describe('AgentController', () => {
       provider,
       tools: [READ_TOOL],
       registry: {
-        executeBatch: async (_calls, signal) => {
+        executeBatch: async ({ calls: _calls, signal }) => {
           toolStarted.resolve()
           await new Promise<void>((_resolve, reject) => {
             signal.addEventListener('abort', () => reject(signal.reason), { once: true })
@@ -395,7 +395,7 @@ describe('AgentController', () => {
       }),
       tools: [READ_TOOL],
       registry: {
-        executeBatch: async (_calls, signal) => {
+        executeBatch: async ({ calls: _calls, signal }) => {
           liveStarted.resolve()
           await new Promise<void>((_resolve, reject) => {
             signal.addEventListener('abort', () => reject(signal.reason), { once: true })
@@ -426,7 +426,7 @@ describe('AgentController', () => {
       provider,
       tools: [READ_TOOL],
       registry: {
-        executeBatch: async (calls) => {
+        executeBatch: async ({ calls }) => {
           started.resolve()
           await gate.promise
           return calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'ok'))
@@ -549,7 +549,7 @@ describe('AgentController', () => {
       provider,
       tools: [READ_TOOL],
       registry: {
-        executeBatch: async (calls) =>
+        executeBatch: async ({ calls }) =>
           calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'ok'))
       },
       cacheRetention: 'long',
@@ -607,7 +607,7 @@ describe('AgentController', () => {
       provider: limitedProvider,
       maxSteps: 1,
       registry: {
-        executeBatch: async (calls) =>
+        executeBatch: async ({ calls }) =>
           calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'ok'))
       }
     })
@@ -632,7 +632,7 @@ describe('AgentController', () => {
       provider,
       tools: [READ_TOOL],
       registry: {
-        executeBatch: async (calls) => {
+        executeBatch: async ({ calls }) => {
           controller.steer('Stale steer')
           return calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'ok'))
         }
@@ -739,7 +739,7 @@ describe('AgentController', () => {
       history,
       tools: [READ_TOOL],
       registry: {
-        executeBatch: async (calls) => {
+        executeBatch: async ({ calls }) => {
           controller.steer('Focus on summary')
           return calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'file body'))
         }
@@ -1018,7 +1018,7 @@ describe('AgentController', () => {
       systemPrompt: 'Static prompt that should be overridden',
       tools: [READ_TOOL],
       registry: {
-        executeBatch: async (calls) =>
+        executeBatch: async ({ calls }) =>
           calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'dynamic ok'))
       },
       onBeforeRun: ({ text }) => {
@@ -1066,7 +1066,7 @@ describe('AgentController', () => {
 
   it('user disables tools after five failures when cacheRetention is active or none, then prefix tools follow retention', async () => {
     const failingRegistry: ToolExecutionPort = {
-      executeBatch: async (calls) =>
+      executeBatch: async ({ calls }) =>
         calls.map((call) => ({
           result: {
             type: 'tool-result' as const,

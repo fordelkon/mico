@@ -52,6 +52,7 @@ import {
 import * as React from 'react'
 
 import { SettingsAlert, SettingsPageShell, SettingsSectionCard } from '../settings-shell'
+import { useMcpServers } from './use-mcp-servers'
 
 function blankServer(): McpServer {
   return {
@@ -74,62 +75,9 @@ function countSelectedTools(servers: readonly McpSavedServer[], excludeId?: stri
 }
 
 function McpSettings(): React.JSX.Element {
-  const [servers, setServers] = React.useState<McpSavedServer[]>()
+  const { servers, busy, error, reload, accept, remove, toggleEnabled } = useMcpServers()
   const [editing, setEditing] = React.useState<McpSavedServer>()
   const [serverToRemove, setServerToRemove] = React.useState<McpSavedServer | null>(null)
-  const [busy, setBusy] = React.useState(true)
-  const [error, setError] = React.useState('')
-
-  const load = React.useCallback(() => {
-    void window.api.mcp
-      .list()
-      .then(
-        (loaded) => {
-          setServers(loaded)
-          setError('')
-        },
-        () =>
-          setError(
-            'Could not load MCP servers. Check mcp-servers.json in your application data folder, then reopen Mico.'
-          )
-      )
-      .finally(() => setBusy(false))
-  }, [])
-
-  React.useEffect(() => {
-    load()
-  }, [load])
-
-  const remove = async (id: string): Promise<void> => {
-    setBusy(true)
-    setError('')
-    try {
-      setServers(await window.api.mcp.remove(id))
-      setServerToRemove(null)
-    } catch {
-      setServerToRemove(null)
-      setError('Could not confirm removal. Reload servers before trying again.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const toggleEnabled = async (server: McpSavedServer, enabled: boolean): Promise<void> => {
-    const parsed = McpServerSchema.safeParse({ ...server, enabled })
-    if (!parsed.success) {
-      setError('Server configuration is invalid. Edit the server before changing its status.')
-      return
-    }
-    setBusy(true)
-    setError('')
-    try {
-      setServers(await window.api.mcp.save(parsed.data))
-    } catch {
-      setError('Could not update server status. Reload servers before trying again.')
-    } finally {
-      setBusy(false)
-    }
-  }
 
   const serverCount = servers?.length ?? 0
   const totalAllowedTools = servers ? countSelectedTools(servers) : 0
@@ -166,7 +114,7 @@ function McpSettings(): React.JSX.Element {
             initial={editing}
             key={editing.id}
             onClose={(updated) => {
-              if (updated) setServers(updated)
+              if (updated) accept(updated)
               setEditing(undefined)
             }}
             otherServersToolCount={servers ? countSelectedTools(servers, editing.id) : 0}
@@ -180,8 +128,7 @@ function McpSettings(): React.JSX.Element {
                     disabled={busy}
                     ink={false}
                     onClick={() => {
-                      setBusy(true)
-                      load()
+                      void reload()
                     }}
                     size="sm"
                     type="button"
@@ -397,7 +344,9 @@ function McpSettings(): React.JSX.Element {
               disabled={busy}
               ink={false}
               onClick={() => {
-                if (serverToRemove) void remove(serverToRemove.id)
+                if (serverToRemove) {
+                  void remove(serverToRemove.id).finally(() => setServerToRemove(null))
+                }
               }}
               variant="destructive"
             >

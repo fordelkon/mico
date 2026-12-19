@@ -3,7 +3,8 @@ import {
   emptyAggregatedUsage,
   runModelLoop,
   StepLimitError,
-  type AggregatedUsage
+  type AggregatedUsage,
+  type ToolBatchRequest
 } from '@mico/agent-core'
 import type {
   CacheRetention,
@@ -134,13 +135,14 @@ async function investigate(
         return request
       },
       registry: {
-        executeBatch(calls, childSignal, onDelta, callbacks) {
+        executeBatch(request: ToolBatchRequest) {
+          const { calls } = request
           if (calls.length > (canRead ? callsLeft : 0))
             throw new ResearchWorkerError(
               'The research tool call limit was reached. Narrow the assignment.'
             )
           callsLeft -= calls.length
-          return reads.executeBatch(calls, childSignal, onDelta, callbacks)
+          return reads.executeBatch(request)
         }
       },
       onEvent(event) {

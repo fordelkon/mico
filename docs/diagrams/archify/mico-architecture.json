@@ -445,12 +445,12 @@
       "tag": "packages/agent-core",
       "pos": [446, 768],
       "size": [276, 72],
-      "explanation": "The loop collects provider events, records the accepted step when a journal is present, then delegates eligible tool calls to the injected registry. AgentController adds history and queues for headless runs.",
+      "explanation": "The loop collects provider events, records the accepted step when a journal is present, then delegates eligible tool calls through the narrow ToolExecutionPort seam. AgentController adds history and queues for headless runs.",
       "sources": [
         {
-          "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 315,
-          "end_line": 341
+          "path": "packages/agent-core/src/contracts.ts",
+          "line": 46,
+          "end_line": 57
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",

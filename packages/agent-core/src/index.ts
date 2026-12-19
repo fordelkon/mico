@@ -39,6 +39,7 @@ export {
   type ModelStepAccepted,
   type RetryEvent,
   type ToolCall,
+  type ToolBatchRequest,
   type ToolErrorKind,
   type ToolExecution,
   type ToolExecutionCallbacks,

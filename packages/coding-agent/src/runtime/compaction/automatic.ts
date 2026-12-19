@@ -1,7 +1,7 @@
 import type { ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
 import { toProviderCheckpointContext } from '../../context/provider-messages'
 import type { SessionCompactor } from './compactor'
-import type { SessionStore } from '../../session/session-store'
+import type { SessionCompactionReadStore, SessionStore } from '../../session/session-store'
 import { ContextAdmissionError, ContextBudgetExceeded } from '../turn/failure'
 
 const DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS = 48_000
@@ -13,7 +13,7 @@ interface PendingContextOptions {
     estimate: (replay: ChatProviderMessage[], thinkingEffort: ThinkingSelection) => number
   }
   replay: () => ReturnType<SessionStore['previewTurn']>['replayMessages']
-  runtime: Pick<SessionStore, 'getCompactionSource' | 'getLatestCheckpointCoverage'>
+  runtime: SessionCompactionReadStore
   compactor: Pick<SessionCompactor, 'compact'> | undefined
   thinkingEffort: ThinkingSelection
   signal: AbortSignal

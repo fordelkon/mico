@@ -18,7 +18,7 @@ Mico 渐进式 Harness 架构的 L1 无策略核心运行时，基于 [`@mico/ai
 
 - **不可变性、来源归属与预算**：`runModelLoop` 绝不原地修改调用方传入的 `messages`，将 `ChatProvider` 的 `provider`/`modelId` 来源元数据标记到助手消息上，并在达到正整数 `maxSteps` 时于准备下一步前抛出 `StepLimitError`。传输重试施加 `Retry-After` 上限守卫（`maxRetryAfterMs`，默认 `max(60s, maxDelayMs * 4)`），拒绝超限或非有限等待。
 - **截断工具调用防护（`finishReason: 'length'`）**：命中长度截断的工具调用绝不派发至 `registry`，而是立即以错误结算（`errorKind: 'execution'`）让模型缩减参数重试。纯文本 `length` 最多续写一次，再次超限抛 `OutputTokenLimitError`。
-- **逐工具实时结算且无重复事件**：`registry.executeBatch` 触发 `callbacks.onExecutionSettled` 时即时结算日志、`onToolResult`、`tool_execution_end` 与 UI chunk，同时 `AgentStep.toolResults` 与历史重放保持模型提交顺序；未实现回调的自定义 `ToolExecutionPort` 在批次结束兜底结算且不重复触发。
+- **逐工具实时结算且无重复事件**：`ToolExecutionPort.executeBatch({ calls, signal, onOutputDelta, callbacks })` 接受单一请求对象。触发 `callbacks.onExecutionSettled` 时即时结算日志、`onToolResult`、`tool_execution_end` 与 UI chunk，同时 `AgentStep.toolResults` 与历史重放保持模型提交顺序；未实现回调的自定义 `ToolExecutionPort` 在批次结束兜底结算且不重复触发。
 - **推理重放保留**：携带签名、脱敏内容或元数据的推理块即使可见文本为空也会保留在助手消息上。
 - **零 ALS `TelemetryContext` 与严格 `null` / `0` 分离**：通过 `createTelemetryCollector().context` 采集无正文 `turn`/`model_step`/`tool_execution` Span、`onRetry`、TTFT、`thinkingEffort`/`toolChoice` 与 `NullableUsageSummary`（`complete` 要求每步均含输入与输出计数；`cacheHitRate` 仅按上报缓存读取步骤对齐后的总输入作分母），缺失字段严格为 `null`，绝不强转为 `0`。`AgentController` 默认透传 `collectPerformanceMetrics = true`。
 - **步骤准备与 steering 提交顺序**：
