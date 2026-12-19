@@ -62,6 +62,140 @@ type NegotiatedCandidate = {
   commitRejectedEffort: boolean
 }
 
+type NegotiatorMemory = {
+  rejectedEfforts: Set<ThinkingSelection>
+  downgradedEfforts: Map<ThinkingSelection, ThinkingSelection>
+  rejectedFeatures: Set<OptionalRequestFeature>
+  thinkingFallbackRejected: boolean
+  authRejected: boolean
+}
+
+type InitialCandidate = {
+  candidate: NegotiatedCandidate
+  optimistic: boolean
+  hasActiveFeatures: boolean
+}
+
+type NegotiatorOptions = {
+  supportsFallbackAuth: boolean
+  supportsFallbackThinking: boolean
+}
+
+function collectRemainingFeatures(
+  features: readonly OptionalRequestFeature[],
+  rejectedFeatures: ReadonlySet<OptionalRequestFeature>
+): OptionalRequestFeature[] {
+  const remaining: OptionalRequestFeature[] = []
+  for (const feature of features) {
+    if (!rejectedFeatures.has(feature) && !remaining.includes(feature)) remaining.push(feature)
+  }
+  return remaining
+}
+
+function createInitialCandidate(
+  request: NegotiatedRequest,
+  memory: NegotiatorMemory
+): InitialCandidate {
+  const { thinkingEffort } = request
+  const optimistic =
+    thinkingEffort !== null &&
+    isNegotiatedThinkingEffort(thinkingEffort) &&
+    !memory.rejectedEfforts.has(thinkingEffort)
+  const activeDowngradedEffort =
+    optimistic && !memory.thinkingFallbackRejected && thinkingEffort !== null
+      ? memory.downgradedEfforts.get(thinkingEffort)
+      : undefined
+  return {
+    optimistic,
+    hasActiveFeatures: (request.features?.length ?? 0) > 0,
+    candidate: {
+      includeThinking: optimistic,
+      useFallbackThinking: memory.thinkingFallbackRejected,
+      thinkingEffortOverride: activeDowngradedEffort,
+      disabledFeatures: new Set(memory.rejectedFeatures),
+      commitFallbackThinking: false,
+      commitRejectedEffort: false
+    }
+  }
+}
+
+async function attemptWithAuthFallback(
+  request: NegotiatedRequest,
+  options: NegotiatorOptions,
+  candidate: NegotiatedCandidate,
+  useFallbackAuth: boolean,
+  hasActiveFeatures: boolean
+): Promise<{ response: Response; useFallbackAuth: boolean }> {
+  request.signal?.throwIfAborted()
+  let response = await request.attempt(
+    toRequestVariant(candidate, useFallbackAuth, hasActiveFeatures)
+  )
+  if (response.status === 401 && options.supportsFallbackAuth && !useFallbackAuth) {
+    request.signal?.throwIfAborted()
+    void response.body?.cancel().catch(() => undefined)
+    response = await request.attempt(toRequestVariant(candidate, true, hasActiveFeatures))
+    return { response, useFallbackAuth: true }
+  }
+  return { response, useFallbackAuth }
+}
+
+async function retryParameterVariants(
+  request: NegotiatedRequest,
+  options: NegotiatorOptions,
+  memory: NegotiatorMemory,
+  initial: {
+    response: Response
+    candidate: NegotiatedCandidate
+    optimistic: boolean
+    hasActiveFeatures: boolean
+    useFallbackAuth: boolean
+  }
+): Promise<{ response: Response; candidate: NegotiatedCandidate }> {
+  let { response, candidate } = initial
+  if (response.status !== 400 && response.status !== 422) return { response, candidate }
+
+  const candidates = buildFallbackCandidates({
+    optimistic: initial.optimistic,
+    thinkingEffort: request.thinkingEffort,
+    fallbackAdaptiveEffort: request.fallbackAdaptiveEffort,
+    activeDowngradedEffort: candidate.thinkingEffortOverride,
+    supportsFallbackThinking: options.supportsFallbackThinking,
+    thinkingFallbackRejected: memory.thinkingFallbackRejected,
+    rejectedFeatures: memory.rejectedFeatures,
+    remainingFeatures: collectRemainingFeatures(request.features ?? [], memory.rejectedFeatures)
+  })
+  for (const nextCandidate of candidates) {
+    if (response.status !== 400 && response.status !== 422) break
+    if (await responseHasContextOverflow(response, request.signal)) return { response, candidate }
+    candidate = nextCandidate
+    request.signal?.throwIfAborted()
+    void response.body?.cancel().catch(() => undefined)
+    response = await request.attempt(
+      toRequestVariant(candidate, initial.useFallbackAuth, initial.hasActiveFeatures)
+    )
+  }
+  return { response, candidate }
+}
+
+function commitNegotiation(
+  memory: NegotiatorMemory,
+  request: NegotiatedRequest,
+  candidate: NegotiatedCandidate,
+  useFallbackAuth: boolean,
+  response: Response
+): void {
+  if (!response.ok) return
+  if (useFallbackAuth) memory.authRejected = true
+  for (const feature of candidate.disabledFeatures) memory.rejectedFeatures.add(feature)
+  if (candidate.commitDowngradedEffort !== undefined && request.thinkingEffort !== null) {
+    memory.downgradedEfforts.set(request.thinkingEffort, candidate.commitDowngradedEffort)
+  }
+  if (candidate.commitFallbackThinking) memory.thinkingFallbackRejected = true
+  if (candidate.commitRejectedEffort && request.thinkingEffort !== null) {
+    memory.rejectedEfforts.add(request.thinkingEffort)
+  }
+}
+
 function buildFallbackCandidates(options: {
   optimistic: boolean
   thinkingEffort: ThinkingSelection | null
@@ -212,99 +346,43 @@ function createRequestNegotiator(options: {
   supportsFallbackAuth: boolean
   supportsFallbackThinking: boolean
 }): RequestNegotiator {
-  const rejectedEfforts = new Set<ThinkingSelection>()
-  const downgradedEfforts = new Map<ThinkingSelection, ThinkingSelection>()
-  const rejectedFeatures = new Set<OptionalRequestFeature>()
-  let thinkingFallbackRejected = false
-  let authRejected = false
+  const memory: NegotiatorMemory = {
+    rejectedEfforts: new Set<ThinkingSelection>(),
+    downgradedEfforts: new Map<ThinkingSelection, ThinkingSelection>(),
+    rejectedFeatures: new Set<OptionalRequestFeature>(),
+    thinkingFallbackRejected: false,
+    authRejected: false
+  }
 
   async function send(request: NegotiatedRequest): Promise<Response> {
-    const { thinkingEffort } = request
-    const optimistic =
-      thinkingEffort !== null &&
-      isNegotiatedThinkingEffort(thinkingEffort) &&
-      !rejectedEfforts.has(thinkingEffort)
-    const activeDowngradedEffort =
-      optimistic && !thinkingFallbackRejected && thinkingEffort !== null
-        ? downgradedEfforts.get(thinkingEffort)
-        : undefined
-    const activeFeatures = request.features ?? []
-    const hasActiveFeatures = activeFeatures.length > 0
-    const remainingFeatures: OptionalRequestFeature[] = []
-    for (const feature of activeFeatures) {
-      if (!rejectedFeatures.has(feature) && !remainingFeatures.includes(feature)) {
-        remainingFeatures.push(feature)
-      }
-    }
-
-    let tentativeFallbackAuth = authRejected
-    let current: NegotiatedCandidate = {
-      includeThinking: optimistic,
-      useFallbackThinking: thinkingFallbackRejected,
-      thinkingEffortOverride: activeDowngradedEffort,
-      disabledFeatures: new Set(rejectedFeatures),
-      commitFallbackThinking: false,
-      commitRejectedEffort: false
-    }
-
-    request.signal?.throwIfAborted()
-    let response = await request.attempt(
-      toRequestVariant(current, tentativeFallbackAuth, hasActiveFeatures)
+    const initial = createInitialCandidate(request, memory)
+    const firstAttempt = await attemptWithAuthFallback(
+      request,
+      options,
+      initial.candidate,
+      memory.authRejected,
+      initial.hasActiveFeatures
     )
-    if (response.status === 401 && options.supportsFallbackAuth && !tentativeFallbackAuth) {
-      tentativeFallbackAuth = true
-      request.signal?.throwIfAborted()
-      void response.body?.cancel().catch(() => undefined)
-      response = await request.attempt(
-        toRequestVariant(current, tentativeFallbackAuth, hasActiveFeatures)
-      )
-    }
-
-    if (response.status === 400 || response.status === 422) {
-      const candidates = buildFallbackCandidates({
-        optimistic,
-        thinkingEffort,
-        fallbackAdaptiveEffort: request.fallbackAdaptiveEffort,
-        activeDowngradedEffort,
-        supportsFallbackThinking: options.supportsFallbackThinking,
-        thinkingFallbackRejected,
-        rejectedFeatures,
-        remainingFeatures
-      })
-      for (const nextCandidate of candidates) {
-        if (response.status !== 400 && response.status !== 422) break
-        try {
-          if (await responseHasContextOverflow(response, request.signal)) return response
-        } catch (cause) {
-          void response.body?.cancel().catch(() => undefined)
-          throw cause
-        }
-        current = nextCandidate
-        request.signal?.throwIfAborted()
-        void response.body?.cancel().catch(() => undefined)
-        response = await request.attempt(
-          toRequestVariant(current, tentativeFallbackAuth, hasActiveFeatures)
-        )
-      }
-    }
-
-    if (response.ok) {
-      if (tentativeFallbackAuth) authRejected = true
-      for (const feature of current.disabledFeatures) rejectedFeatures.add(feature)
-      if (current.commitDowngradedEffort !== undefined && thinkingEffort !== null) {
-        downgradedEfforts.set(thinkingEffort, current.commitDowngradedEffort)
-      }
-      if (current.commitFallbackThinking) thinkingFallbackRejected = true
-      if (current.commitRejectedEffort && thinkingEffort !== null) {
-        rejectedEfforts.add(thinkingEffort)
-      }
-    }
-    return response
+    const negotiated = await retryParameterVariants(request, options, memory, {
+      response: firstAttempt.response,
+      candidate: initial.candidate,
+      optimistic: initial.optimistic,
+      hasActiveFeatures: initial.hasActiveFeatures,
+      useFallbackAuth: firstAttempt.useFallbackAuth
+    })
+    commitNegotiation(
+      memory,
+      request,
+      negotiated.candidate,
+      firstAttempt.useFallbackAuth,
+      negotiated.response
+    )
+    return negotiated.response
   }
 
   return Object.assign(send, {
-    usesFallbackThinking: () => thinkingFallbackRejected,
-    isFeatureRejected: (feature: OptionalRequestFeature) => rejectedFeatures.has(feature)
+    usesFallbackThinking: () => memory.thinkingFallbackRejected,
+    isFeatureRejected: (feature: OptionalRequestFeature) => memory.rejectedFeatures.has(feature)
   })
 }
 
