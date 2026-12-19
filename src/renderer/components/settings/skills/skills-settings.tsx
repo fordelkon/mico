@@ -17,13 +17,13 @@ import {
   Spinner
 } from '@mico/ui'
 import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
-import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import { ChevronRight, RefreshCw, ScrollText, Search } from 'lucide-react'
 import * as React from 'react'
 
 import { SettingsAlert, SettingsPageShell } from '../settings-shell'
 import { SkillDetailDialog } from './skill-detail-dialog'
-import { loadError, sourceLabels } from './skill-presentation'
+import { sourceLabels } from './skill-presentation'
+import { useSkillsCatalog } from './use-skills-catalog'
 import './skills-settings.css'
 
 type Skill = SkillCatalog['skills'][number]
@@ -97,77 +97,24 @@ function SkillsList({ skills, onSelect }: SkillsListProps): React.JSX.Element {
 }
 
 function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): React.JSX.Element {
-  const [revision, setRevision] = React.useState(0)
-  const [workspaceResult, setWorkspaceResult] = React.useState<{
-    revision: number
-    projects?: WorkspaceProject[]
-    error?: string
-  } | null>(null)
-  React.useEffect(() => {
-    let active = true
-    void window.api.workspaces.list().then(
-      (projects) => {
-        if (active) setWorkspaceResult({ revision, projects })
-      },
-      (error) => {
-        if (active)
-          setWorkspaceResult({
-            revision,
-            error: loadError(error instanceof Error ? error.message : '', 'Workspaces')
-          })
-      }
-    )
-    return () => {
-      active = false
-    }
-  }, [revision])
-  const currentWorkspaces = workspaceResult?.revision === revision ? workspaceResult : null
-  const projects = currentWorkspaces?.projects ?? []
-  const activeProject =
-    projects.find(({ id }) => id === initialProjectId) ??
-    projects.find(({ isDefault }) => isDefault) ??
-    projects[0]
-  const projectId = activeProject?.id
+  const {
+    currentWorkspaces,
+    activeProject,
+    projectId,
+    current,
+    refresh: refreshCatalog
+  } = useSkillsCatalog(initialProjectId)
   const [query, setQuery] = React.useState('')
   const [selection, setSelection] = React.useState<{ projectId: string; skill: Skill } | null>(null)
   const selectedSkill = selection && selection.projectId === projectId ? selection.skill : null
-  const [result, setResult] = React.useState<{
-    projectId: string
-    revision: number
-    catalog?: SkillCatalog
-    error?: string
-  } | null>(null)
   const selectedButton = React.useRef<HTMLButtonElement | null>(null)
-
-  React.useEffect(() => {
-    if (!projectId) return
-    let active = true
-    void window.api.skills.list({ projectId }).then(
-      (catalog) => {
-        if (active) setResult({ projectId, revision, catalog })
-      },
-      (error) => {
-        if (active)
-          setResult({
-            projectId,
-            revision,
-            error: loadError(error instanceof Error ? error.message : '', 'Skills')
-          })
-      }
-    )
-    return () => {
-      active = false
-    }
-  }, [projectId, revision])
-  const current =
-    result && result.projectId === projectId && result.revision === revision ? result : null
   const normalizedQuery = query.trim().toLocaleLowerCase()
   const skills = (current?.catalog?.skills ?? []).filter(({ name, description }) =>
     `${name} ${description}`.toLocaleLowerCase().includes(normalizedQuery)
   )
   const refresh = (): void => {
     setSelection(null)
-    setRevision((value) => value + 1)
+    refreshCatalog()
   }
   const restoreFocus = (event: Event): void => {
     event.preventDefault()
