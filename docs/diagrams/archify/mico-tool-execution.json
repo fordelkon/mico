@@ -2,14 +2,14 @@
   "schema_version": 2,
   "diagram_type": "workflow",
   "meta": {
-    "title": "Mico · Tool execution and recovery",
+    "title": "Mico 璺?Tool execution and recovery",
     "locale": "en",
     "output": "docs/diagrams/mico-tool-execution.html",
     "quality_profile": "showcase",
     "parentHref": "mico-coding-agent.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico.git",
-      "revision": "2ce67789482c2b30c9f48872b50cb7e54224d7ac"
+      "revision": "f1e4a203910ac38db098539f9c2871bf45f77739"
     },
     "views": [
       {
@@ -229,7 +229,7 @@
       "col": 2,
       "type": "security",
       "label": "Check permission",
-      "sublabel": "prepare · authorizeTool",
+      "sublabel": "prepare 璺?authorizeTool",
       "explanation": "The tool validates the reviewed input and describes its operation. authorizeTool resolves file targets and checks the operation, permission mode and hook request. In acceptEdits mode an unprotected write can proceed directly unless a hook requires approval.",
       "sources": [
         {
@@ -240,7 +240,7 @@
         {
           "path": "packages/coding-agent/src/tools/permissions.ts",
           "line": 52,
-          "end_line": 140
+          "end_line": 100
         }
       ]
     },
@@ -307,8 +307,8 @@
         },
         {
           "path": "packages/coding-agent/src/tools/permissions.ts",
-          "line": 120,
-          "end_line": 140
+          "line": 80,
+          "end_line": 100
         },
         {
           "path": "packages/coding-agent/src/tools/permissions.ts",
