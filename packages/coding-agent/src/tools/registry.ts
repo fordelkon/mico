@@ -40,6 +40,21 @@ type MutableToolPromptDescriptor = {
 
 type ToolRegistryOptions = ToolPermissionOptions & ToolHookOptions
 
+type ToolPreparation = {
+  snapshot: ToolCall
+  prepared?: Awaited<ReturnType<RegisteredAgentTool['prepare']>>
+  result?: ChatProviderToolResultPart
+  details?: JsonValue
+  errorKind?: ToolErrorKind
+  interceptorAskReason?: string
+}
+
+type ToolExecutionOutcome = {
+  result: ChatProviderToolResultPart
+  details?: JsonValue
+  errorKind?: ToolErrorKind
+}
+
 // A UTF-16 slice may encode to up to four bytes per code unit. Keep each IPC
 // fragment safely below the shared 64 KiB payload ceiling while preserving all
 // output from tools whose previews are larger than one renderer update.
@@ -104,127 +119,171 @@ class ToolRegistry {
   ): Promise<ToolExecution> {
     const startedAt = Date.now()
     const startedPerf = performance.now()
-    let snapshot: ToolCall = { ...call }
-    const interceptors = this.#options.interceptors
-    const hookTimeoutMs = this.#options.hookTimeoutMs
     signal.throwIfAborted()
+    const preparation = await this.prepareToolCall(
+      call,
+      signal,
+      onOutputDelta,
+      preResolvedBefore
+    )
+    const outcome = await this.executePrepared(call, preparation, signal, callbacks)
+    return this.settleExecution(
+      preparation.snapshot,
+      outcome,
+      signal,
+      callbacks,
+      startedAt,
+      startedPerf
+    )
+  }
+
+  private async prepareToolCall(
+    call: ToolCall,
+    signal: AbortSignal,
+    onOutputDelta?: (delta: ToolOutputDelta) => void,
+    preResolvedBefore?: ResolvedBeforeToolCall
+  ): Promise<ToolPreparation> {
+    let snapshot: ToolCall = { ...call }
     const tool = this.#tools.get(call.toolName)
-    let prepared: Awaited<ReturnType<RegisteredAgentTool['prepare']>> | undefined
-    let result: ChatProviderToolResultPart | undefined
-    let details: JsonValue | undefined
-    let errorKind: ToolErrorKind | undefined
-    let interceptorAskReason: string | undefined
-
     if (!tool) {
-      result = this.errorResult(call, `Tool "${call.toolName}" is unavailable.`)
-      errorKind = 'not_found'
-    } else {
-      const beforeDecision =
-        preResolvedBefore ??
-        (await resolveBeforeToolCall(snapshot, this.#cwd, signal, this.#options))
-      if (beforeDecision.kind === 'block') {
-        result = this.errorResult(call, beforeDecision.reason)
-        errorKind = 'blocked'
-      } else if (beforeDecision.kind === 'modify') {
-        snapshot = { ...call, input: beforeDecision.input }
-        if (beforeDecision.askReason !== undefined) {
-          interceptorAskReason = beforeDecision.askReason
-        }
-      } else if (beforeDecision.kind === 'ask') {
-        interceptorAskReason = beforeDecision.reason
-      }
-
-      if (!result) {
-        try {
-          prepared = await tool.prepare(snapshot.input, {
-            toolCallId: snapshot.toolCallId,
-            cwd: this.#cwd,
-            signal,
-            onOutputDelta: (delta) => {
-              for (let offset = 0; offset < delta.delta.length; offset += MAX_OUTPUT_DELTA_CHARS)
-                onOutputDelta?.({
-                  toolCallId: call.toolCallId,
-                  toolName: call.toolName,
-                  stream: delta.stream,
-                  delta: delta.delta.slice(offset, offset + MAX_OUTPUT_DELTA_CHARS)
-                })
-            }
-          })
-        } catch (error) {
-          if (signal.aborted) throw error
-          result = this.errorResult(
-            call,
-            error instanceof Error ? error.message : 'Tool validation failed.'
-          )
-          errorKind = classifyError(error instanceof Error ? error : undefined, 'validation')
-        }
-      }
-
-      if (!result && prepared) {
-        try {
-          await authorizeTool(
-            snapshot,
-            this.#cwd,
-            signal,
-            prepared.operation,
-            this.#options,
-            interceptorAskReason
-          )
-          signal.throwIfAborted()
-        } catch (error) {
-          if (signal.aborted) throw error
-          result = this.errorResult(
-            call,
-            error instanceof Error ? error.message : 'Tool authorization failed.'
-          )
-          errorKind = classifyError(error instanceof Error ? error : undefined, 'execution')
-        }
+      return {
+        snapshot,
+        result: this.errorResult(call, `Tool "${call.toolName}" is unavailable.`),
+        errorKind: 'not_found'
       }
     }
 
-    if (!result && prepared) {
-      callbacks?.onExecutionStarted?.(snapshot, Date.now())
+    const beforeDecision =
+      preResolvedBefore ?? (await resolveBeforeToolCall(snapshot, this.#cwd, signal, this.#options))
+    let interceptorAskReason: string | undefined
+    if (beforeDecision.kind === 'block') {
+      return { snapshot, result: this.errorResult(call, beforeDecision.reason), errorKind: 'blocked' }
+    }
+    if (beforeDecision.kind === 'modify') {
+      snapshot = { ...call, input: beforeDecision.input }
+      interceptorAskReason = beforeDecision.askReason
+    } else if (beforeDecision.kind === 'ask') {
+      interceptorAskReason = beforeDecision.reason
+    }
+
+    try {
+      const prepared = await tool.prepare(snapshot.input, {
+        toolCallId: snapshot.toolCallId,
+        cwd: this.#cwd,
+        signal,
+        onOutputDelta: (delta) => {
+          for (let offset = 0; offset < delta.delta.length; offset += MAX_OUTPUT_DELTA_CHARS)
+            onOutputDelta?.({
+              toolCallId: call.toolCallId,
+              toolName: call.toolName,
+              stream: delta.stream,
+              delta: delta.delta.slice(offset, offset + MAX_OUTPUT_DELTA_CHARS)
+            })
+        }
+      })
       try {
-        const output = await prepared.execute()
-        result = {
+        await authorizeTool(
+          snapshot,
+          this.#cwd,
+          signal,
+          prepared.operation,
+          this.#options,
+          interceptorAskReason
+        )
+        signal.throwIfAborted()
+        return { snapshot, prepared, interceptorAskReason }
+      } catch (error) {
+        if (signal.aborted) throw error
+        return {
+          snapshot,
+          result: this.errorResult(
+            call,
+            error instanceof Error ? error.message : 'Tool authorization failed.'
+          ),
+          errorKind: classifyError(error instanceof Error ? error : undefined, 'execution'),
+          interceptorAskReason
+        }
+      }
+    } catch (error) {
+      if (signal.aborted) throw error
+      return {
+        snapshot,
+        result: this.errorResult(
+          call,
+          error instanceof Error ? error.message : 'Tool validation failed.'
+        ),
+        errorKind: classifyError(error instanceof Error ? error : undefined, 'validation'),
+        interceptorAskReason
+      }
+    }
+  }
+
+  private async executePrepared(
+    call: ToolCall,
+    preparation: ToolPreparation,
+    signal: AbortSignal,
+    callbacks?: ToolExecutionCallbacks
+  ): Promise<ToolExecutionOutcome> {
+    if (!preparation.prepared) {
+      if (!preparation.result) throw new Error('Tool preparation produced no result.')
+      return {
+        result: preparation.result,
+        details: preparation.details,
+        errorKind: preparation.errorKind
+      }
+    }
+
+    callbacks?.onExecutionStarted?.(preparation.snapshot, Date.now())
+    try {
+      const output = await preparation.prepared.execute()
+      return {
+        result: {
           type: 'tool-result',
           toolCallId: call.toolCallId,
           toolName: call.toolName,
           output: output.output,
           isError: false
-        }
-        details = output.details
-      } catch (error) {
-        // An interrupted side effect has no known result; leave its durable start unsettled.
-        if (signal.aborted) throw error
-        result = this.errorResult(
+        },
+        details: output.details
+      }
+    } catch (error) {
+      // An interrupted side effect has no known result; leave its durable start unsettled.
+      if (signal.aborted) throw error
+      return {
+        result: this.errorResult(
           call,
           error instanceof Error ? error.message : 'Tool execution failed.'
-        )
-        errorKind = classifyError(error instanceof Error ? error : undefined, 'execution')
-        if (error instanceof ToolExecutionFailureError && error.details !== undefined) {
-          details = error.details
-        }
+        ),
+        errorKind: classifyError(error instanceof Error ? error : undefined, 'execution'),
+        details: error instanceof ToolExecutionFailureError ? error.details : undefined
       }
     }
-    if (!result) throw new Error('Tool execution produced no result.')
+  }
 
+  private async settleExecution(
+    snapshot: ToolCall,
+    outcome: ToolExecutionOutcome,
+    signal: AbortSignal,
+    callbacks: ToolExecutionCallbacks | undefined,
+    startedAt: number,
+    startedPerf: number
+  ): Promise<ToolExecution> {
+    let { result, details, errorKind } = outcome
+    const interceptors = this.#options.interceptors
     if (interceptors?.afterToolCall && !signal.aborted) {
-      const outcome = await applyAfterToolCall(
+      const after = await applyAfterToolCall(
         snapshot,
         this.#cwd,
         signal,
         interceptors.afterToolCall,
-        hookTimeoutMs,
+        this.#options.hookTimeoutMs,
         { result, details, errorKind }
       )
-      result = outcome.result
-      details = outcome.details
-      errorKind = outcome.errorKind
+      result = after.result
+      details = after.details
+      errorKind = after.errorKind
     }
 
-    const finishedAt = Date.now()
-    const durationMs = Math.max(0, Math.round(performance.now() - startedPerf))
     const trace: ToolExecutionTrace = {
       toolCallId: snapshot.toolCallId,
       toolName: snapshot.toolName,
@@ -232,12 +291,11 @@ class ToolRegistry {
       output: result.output,
       isError: result.isError,
       startedAt,
-      finishedAt,
-      durationMs
+      finishedAt: Date.now(),
+      durationMs: Math.max(0, Math.round(performance.now() - startedPerf))
     }
     if (details !== undefined) trace.details = details
     if (errorKind !== undefined) trace.errorKind = errorKind
-
     const execution: ToolExecution = { result, trace }
     // Durability failures escape without becoming fabricated tool observations.
     callbacks?.onExecutionSettled?.(execution)
