@@ -29,7 +29,7 @@
     ],
     "repository": {
       "url": "https://github.com/fordelkon/mico.git",
-      "revision": "75f01427726a2941ba8a92b59baa757a482a1ed9"
+      "revision": "2ce67789482c2b30c9f48872b50cb7e54224d7ac"
     },
     "legend": {
       "entries": {
@@ -319,8 +319,8 @@
         },
         {
           "path": "packages/coding-agent/src/session/session-tree.ts",
-          "line": 554,
-          "end_line": 556
+          "line": 530,
+          "end_line": 536
         }
       ]
     },

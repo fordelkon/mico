@@ -9,7 +9,7 @@
     "parentHref": "mico-architecture.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico.git",
-      "revision": "75f01427726a2941ba8a92b59baa757a482a1ed9"
+      "revision": "2ce67789482c2b30c9f48872b50cb7e54224d7ac"
     },
     "views": [
       {
@@ -190,7 +190,7 @@
       "label": "OpenAI Responses",
       "sublabel": "POST /responses",
       "tag": "SSE",
-      "explanation": "response.completed closes the stream after pending calls resolve. response.incomplete maps an output limit to length. Abandoning partial calls suppresses the continuation ID.",
+      "explanation": "Request negotiation probes auth, thinking and optional features before the Responses stream starts. response.completed closes the stream after pending calls resolve, while response.incomplete maps an output limit to length.",
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-responses.ts",
@@ -215,7 +215,7 @@
       "label": "Chat Completions",
       "sublabel": "POST /chat/completions",
       "tag": "SSE",
-      "explanation": "Buffer argument fragments by tool index. A nonempty finish_reason is required even when the server sends [DONE]. Open the workflow to follow a fragmented call.",
+      "explanation": "Request negotiation isolates optional feature fallback before the Chat Completions stream. Buffer argument fragments by tool index, and require a nonempty finish_reason even when the server sends [DONE].",
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
