@@ -35,7 +35,7 @@
     ],
     "repository": {
       "url": "https://github.com/fordelkon/mico.git",
-      "revision": "97d9979a58273a0b18eb2d2e2d03af05b6e1a774"
+      "revision": "32cc39eb3a7a64bcea28b86dbcc35946ce9ae232"
     },
     "legend": {
       "entries": {
@@ -472,7 +472,7 @@
       "tag": "HTTP · SSE · NDJSON",
       "pos": [842, 768],
       "size": [276, 72],
-      "explanation": "The factory normalizes replay before calling the selected adapter. Open this map to compare the four supported protocols and trace a Chat Completions response.",
+      "explanation": "The factory normalizes replay before calling the selected adapter. Open this map to compare the four protocols and the shared OpenAI request-context seam.",
       "sources": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
@@ -485,9 +485,9 @@
           "end_line": 92
         },
         {
-          "path": "packages/ai-providers/src/discovery.ts",
-          "line": 26,
-          "end_line": 51
+          "path": "packages/ai-providers/src/transport/request-context.ts",
+          "line": 1,
+          "end_line": 19
         }
       ],
       "drilldowns": [
