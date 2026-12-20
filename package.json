@@ -25,7 +25,7 @@
     "test:lint": "oxlint --deny-warnings && eslint . --ext .js,.jsx,.cjs,.mjs,.ts,.tsx,.cts,.mts --cache",
     "test:e2e": "playwright test",
     "eval": "node scripts/eval/run.mjs",
-    "verify:tla": "tla packages/coding-agent/models/DelegateResearch.tla && tla packages/coding-agent/models/FileMutationQueue.tla && tla packages/agent-core/models/ModelStepRetry.tla",
+    "verify:tla": "node scripts/formal/verify-tla.mjs",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:providers": "pnpm --filter @mico/ai-providers typecheck",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
