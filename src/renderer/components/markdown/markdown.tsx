@@ -28,7 +28,11 @@ type MarkdownProps = {
   text: string
 }
 
-type MarkdownCodeProps = React.ComponentPropsWithoutRef<'code'> & ExtraProps
+type MarkdownCodeProps = React.ComponentPropsWithoutRef<'code'> &
+  ExtraProps & {
+    'data-mico-fence-end'?: number | string
+  }
+type MarkdownElement = NonNullable<ExtraProps['node']>
 
 const FencedCodeContext = React.createContext(false)
 const OpenFenceEnd = React.createContext<number | null>(null)
@@ -56,15 +60,41 @@ const plugins = {
   cjk
 }
 
+// rehype-harden 1.1.12 rebuilds AST elements without `position`. Record the
+// fenced code node's end offset after sanitization so streaming detection can
+// still tell which fence reaches the block's open tail.
+function preserveFenceEnd() {
+  function visit(parent: Pick<MarkdownElement, 'children'>, inPre: boolean): void {
+    for (const node of parent.children) {
+      if (node.type !== 'element') continue
+      if (inPre && node.tagName === 'code') {
+        const offset = node.position?.end.offset
+        if (offset !== undefined) node.properties.dataMicoFenceEnd = offset
+      }
+      visit(node, node.tagName === 'pre')
+    }
+  }
+  return (root: Pick<MarkdownElement, 'children'>): void => visit(root, false)
+}
+
+const FENCE_REHYPE_PLUGINS: NonNullable<BlockProps['rehypePlugins']> = [
+  defaultRehypePlugins.sanitize,
+  defaultRehypePlugins.undoubleClobberPrefix,
+  preserveFenceEnd,
+  defaultRehypePlugins.harden
+]
+
 function MarkdownCode({
   children,
   className,
+  'data-mico-fence-end': fenceEnd,
   node,
   ...props
 }: MarkdownCodeProps): React.JSX.Element {
   const isFencedCode = React.useContext(FencedCodeContext)
   const end = React.useContext(OpenFenceEnd)
-  const isStreaming = end !== null && (node?.position?.end.offset ?? -1) >= end
+  const endOffset = fenceEnd !== undefined ? Number(fenceEnd) : node?.position?.end.offset
+  const isStreaming = end !== null && endOffset !== undefined && endOffset >= end
 
   if (!isFencedCode) {
     return (
@@ -169,7 +199,7 @@ const Markdown = React.memo(function Markdown({
   const [startedLive] = React.useState(isStreaming)
   const scope = React.useId()
   const notePlugins = React.useMemo<NonNullable<BlockProps['rehypePlugins']>>(
-    () => [...Object.values(defaultRehypePlugins), [scopeFootnotes, scope]],
+    () => [...FENCE_REHYPE_PLUGINS, [scopeFootnotes, scope]],
     [scope]
   )
 
@@ -185,7 +215,7 @@ const Markdown = React.memo(function Markdown({
         parseIncompleteMarkdown={isStreaming}
         parseMarkdownIntoBlocksFn={splitMarkdown}
         plugins={plugins}
-        rehypePlugins={source.includes('[^') ? notePlugins : undefined}
+        rehypePlugins={source.includes('[^') ? notePlugins : FENCE_REHYPE_PLUGINS}
         remend={REMEND_OPTIONS}
       >
         {source}

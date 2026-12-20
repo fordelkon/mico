@@ -25,12 +25,7 @@ type ModelReasoningCapabilities = {
 type CacheRetention = 'none' | 'short' | 'long'
 
 type ProviderFinishReason =
-  | 'cancelled'
-  | 'content-filter'
-  | 'length'
-  | 'stop'
-  | 'tool-calls'
-  | 'unknown'
+  'cancelled' | 'content-filter' | 'length' | 'stop' | 'tool-calls' | 'unknown'
 type ProviderUsage = {
   cachedInputTokens?: number
   cacheWriteTokens?: number

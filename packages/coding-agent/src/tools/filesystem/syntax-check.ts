@@ -127,9 +127,7 @@ function checkNodeStdinSyntax(
 }
 
 type StripResult =
-  | { kind: 'ok'; code: string }
-  | { kind: 'syntax_error'; message: string }
-  | { kind: 'unsupported' }
+  { kind: 'ok'; code: string } | { kind: 'syntax_error'; message: string } | { kind: 'unsupported' }
 
 function tryStripTypeScript(content: string): StripResult {
   const stripFn: typeof stripTypeScriptTypes | undefined = stripTypeScriptTypes

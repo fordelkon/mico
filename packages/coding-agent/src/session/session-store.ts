@@ -54,11 +54,7 @@ interface CheckpointSource {
 }
 
 type CompactionNoticeReason =
-  | 'rejected'
-  | 'source_changed'
-  | 'profile_changed'
-  | 'cancelled'
-  | 'failed'
+  'rejected' | 'source_changed' | 'profile_changed' | 'cancelled' | 'failed'
 
 interface CheckpointReference {
   sessionId: string

@@ -33,12 +33,7 @@ interface TextGenerationExecution {
 
 /** The model response cannot be accepted as bounded, tool-free text. */
 type TextGenerationRejection =
-  | 'stream-limit'
-  | 'output-limit'
-  | 'tools'
-  | 'finish'
-  | 'incomplete'
-  | 'empty'
+  'stream-limit' | 'output-limit' | 'tools' | 'finish' | 'incomplete' | 'empty'
 class TextGenerationRejected extends Error {
   constructor(
     message: string,

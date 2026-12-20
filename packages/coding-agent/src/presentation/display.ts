@@ -11,9 +11,7 @@ import type { ToolExecutionTrace } from '@mico/agent-core'
 type Chain<T> = { readonly value: T; readonly previous: Chain<T> | undefined }
 type DisplayPart = { type: 'text' | 'reasoning' | 'tool' | 'steering'; key: string }
 type InterruptedDisplayEntry =
-  | ChatProviderAssistantMessage
-  | StoredToolTrace
-  | { steeringId: string }
+  ChatProviderAssistantMessage | StoredToolTrace | { steeringId: string }
 
 // The same ceiling bounds live deltas, saved text and reconstruction after an interruption.
 const DEFAULT_MAX_ASSISTANT_TEXT_CHARS = 256 * 1024

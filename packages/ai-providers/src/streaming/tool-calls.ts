@@ -85,8 +85,7 @@ function parseToolArgumentsJson(argumentsJson: string): JsonObject | undefined {
 
 /** A completed call's arguments: either the validated record or the raw value preserved for the error chunk. */
 type ValidatedToolArguments =
-  | { isValid: true; input: Record<string, JsonValue> }
-  | { isValid: false; invalidInput: JsonValue }
+  { isValid: true; input: Record<string, JsonValue> } | { isValid: false; invalidInput: JsonValue }
 
 type ToolCallAssembler = {
   /** Emits tool-input-start at most once per toolCallId. */

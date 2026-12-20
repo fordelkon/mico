@@ -25,7 +25,7 @@ test('user switches icons when motion is enabled, then both icons fade and scale
       })
       return icons.map((icon) => {
         // Seek the browser-created transitions instead of racing the animation clock.
-        void getComputedStyle(icon).scale
+        getComputedStyle(icon).getPropertyValue('scale')
         const transitions = icon
           .getAnimations()
           .filter((animation) => animation instanceof CSSTransition)

@@ -1,13 +1,5 @@
 type ToolIconKind =
-  | 'command'
-  | 'edit'
-  | 'write'
-  | 'read'
-  | 'search'
-  | 'skill'
-  | 'tool'
-  | 'research'
-  | 'handoff'
+  'command' | 'edit' | 'write' | 'read' | 'search' | 'skill' | 'tool' | 'research' | 'handoff'
 
 type ToolPresentation = {
   known: boolean

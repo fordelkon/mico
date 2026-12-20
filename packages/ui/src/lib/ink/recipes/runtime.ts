@@ -12,9 +12,7 @@ export type Box = {
 
 export type InkParamPrimitive = string | number | boolean | null | undefined
 export type InkParamValue =
-  | InkParamPrimitive
-  | readonly InkParamValue[]
-  | { readonly [key: string]: InkParamValue }
+  InkParamPrimitive | readonly InkParamValue[] | { readonly [key: string]: InkParamValue }
 export type InkParams = { readonly [key: string]: InkParamValue }
 
 export const INK_LAYER_ORDER: readonly InkLayerName[] = [

@@ -493,7 +493,7 @@
 
   /* Prevent nested papers from inheriting a parent paper's local stock, tilt, or texture. */
   :where(.ll-paper)
-  > :where(:not(svg[data-ink="sheet"], [data-slot="paper-face"], [data-slot="paper-shadow"])) {
+    > :where(:not(svg[data-ink="sheet"], [data-slot="paper-face"], [data-slot="paper-shadow"])) {
     --ll-tilt: initial;
     --ll-stock: initial;
     --ll-sheet-shadow: initial;

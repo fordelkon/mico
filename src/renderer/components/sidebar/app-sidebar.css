@@ -132,7 +132,7 @@
 
 /* Keep collapsed status indicators clear of the hover/focus new-chat trigger. */
 .project-group__bar:has(.project-group__new-chat):hover
-.project-group__main[data-has-status="true"],
+  .project-group__main[data-has-status="true"],
 .project-group__bar:has(.project-group__new-chat):focus-within
   .project-group__main[data-has-status="true"] {
   padding-right: 32px;

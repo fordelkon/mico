@@ -4,12 +4,7 @@
  * persisted by recovery; the others are written by the turn orchestration.
  */
 type TurnFailureCode =
-  | 'provider_error'
-  | 'step_limit'
-  | 'token_limit'
-  | 'aborted'
-  | 'no_model'
-  | 'process_interrupted'
+  'provider_error' | 'step_limit' | 'token_limit' | 'aborted' | 'no_model' | 'process_interrupted'
 
 type TurnFailure = {
   code: TurnFailureCode

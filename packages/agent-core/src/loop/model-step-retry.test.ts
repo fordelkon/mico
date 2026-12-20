@@ -8,7 +8,9 @@ const request = {
   signal: new AbortController().signal
 }
 async function consume(stream: AsyncIterable<ProviderStreamPart>): Promise<void> {
-  for await (const chunk of stream) void chunk
+  for await (const chunk of stream) {
+    expect(chunk).toBeDefined()
+  }
 }
 
 describe('ModelStepRetry', () => {

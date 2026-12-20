@@ -26,8 +26,7 @@ type ToolCallHookResult =
   | { action: 'modify'; input: JsonObject }
 
 type ToolCallDecision =
-  | { action: 'block'; reason: string }
-  | { action: 'allow'; input: JsonObject; askReason?: string }
+  { action: 'block'; reason: string } | { action: 'allow'; input: JsonObject; askReason?: string }
 
 type ToolResultHookEvent = {
   sessionId?: string
