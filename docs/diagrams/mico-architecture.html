@@ -2430,7 +2430,7 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
     .semantic-passport-meta [hidden] { display: none; }
     html[data-preset="blueprint"] .semantic-passport-meta span,
     html[data-preset="blueprint"] .semantic-passport-meta code { border-radius: 0.1rem; }
-    /* 跨图下钻：Passport 列出全部子图；首项即 Ctrl/双击默认目标 */
+    /* Cross-diagram drilldown: Passport lists all child diagrams; the first item is the Ctrl/double-click target. */
     .semantic-passport-drilldowns {
       display: grid;
       gap: 0.28rem;
@@ -2486,7 +2486,7 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
       font-size: 0.5625rem;
       line-height: 1.35;
     }
-    /* 返回上一级：放在页眉显眼位置，不进 Passport */
+    /* Return to the parent: keep this prominent in the header, outside Passport. */
     .parent-back-bar {
       display: flex;
       align-items: center;
@@ -2527,7 +2527,7 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
     }
     html[data-preset="blueprint"] .parent-back-bar button { border-radius: 0.15rem; }
     svg [data-node-id][data-node-drilldowns] { cursor: pointer; }
-    /* 单目标下钻：原生 SVG <a> 不画下划线；角标必须跟 SVG 一起导出 */
+    /* Single-target drilldown: native SVG <a> links stay undecorated; the badge must export with the SVG. */
     svg a.archify-drilldown-link {
       text-decoration: none;
       color: inherit;
@@ -11249,7 +11249,7 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
 
           function finish(error, blob) {
             if (settled) return;
-            // 先锁定终态：停止录制和释放流可能产生晚到的编码事件。
+            // Settle first: stopping the recorder and releasing the stream can emit late encoding events.
             settled = true;
             cancelAnimationFrame(raf);
             clearTimeout(durationTimer);
@@ -11315,7 +11315,7 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
                 raf = requestAnimationFrame(draw);
                 durationTimer = setTimeout(function () {
                   if (settled || recorder.state === 'inactive') return;
-                  // 保留最佳努力的编码器 flush；失败后仍通过 stop 收集最后的片段。
+                  // Keep a best-effort encoder flush; stop still collects the final chunks after failure.
                   try { recorder.requestData(); } catch (_) {}
                   if (settled) return;
                   flushTimer = setTimeout(function () {
@@ -13340,8 +13340,8 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
         renderSourceEvidence(Archify.sourceEvidence.node(id));
       }
       /**
-       * 仅允许同目录文件名.html（可选 ?query / #fragment）。
-       * 与 schema relativeHtmlHref / isSiblingHtmlHref 对齐：拒绝协议、/、..，防跳出产物目录。
+       * Only same-directory filename.html is allowed, with an optional ?query / #fragment.
+       * Align with schema relativeHtmlHref / isSiblingHtmlHref: reject protocols, /, and .. to stay in the output directory.
        */
       function isSafeRelativeHtmlHref(value) {
         if (typeof value !== 'string') return false;
@@ -13355,7 +13355,7 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
         return withReaderContext(filename);
       }
       /**
-       * 跳子图时带上 ?from=当前页，子图无 meta.parentHref 时仍可返回。
+       * Carry ?from=current-page when opening a child so it remains returnable without meta.parentHref.
        */
       function withReaderContext(targetHref) {
         if (!isSafeRelativeHtmlHref(targetHref)) return null;
@@ -13416,8 +13416,8 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
         }
       }
       /**
-       * 渲染时 <a href> 是裸文件名；打开页后再补 ?from=，子图无 parentHref 也能回。
-       * 只改 data-archify-drilldown，不动 Passport / 证据链接。
+       * Render <a href> with a bare filename, then add ?from= after opening the page so a child without parentHref can return.
+       * Change only data-archify-drilldown. Leave Passport and evidence links untouched.
        */
       function rewriteDrilldownAnchors() {
         Array.prototype.forEach.call(svg.querySelectorAll('a[data-archify-drilldown]'), function (anchor) {
@@ -14538,16 +14538,16 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
         if (container.getAttribute('data-just-panned') === 'true') return;
         var node = event.target.closest('[data-node-id]');
         if (node) {
-          // Ctrl/Cmd+单击：跳过 focus，直接打开 Passport 列表第一项子图
+          // Ctrl/Cmd-click skips focus and opens the first child in the Passport list.
           if ((event.ctrlKey || event.metaKey) && openPrimaryDrilldown(node)) {
             event.preventDefault();
             return;
           }
-          // Alt+单击：即使节点包了原生 <a> 也不跳，只 focus（审稿：探路仍要能选中）
+          // Alt-click never navigates, even for a native <a>; it only focuses the node for review.
           if (event.altKey) {
             event.preventDefault();
           } else if (event.target.closest('a[data-archify-drilldown]')) {
-            // 单目标：交给浏览器跟 <a>，不再 set(id) 以免抢导航
+            // Single target: let the browser follow <a> instead of calling set(id) and stealing navigation.
             return;
           }
           var id = node.getAttribute('data-node-id');
@@ -14558,7 +14558,7 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
         }
         else if (activeIds.length) clear();
       });
-      // 双击同样默认打开排在最上面的子图（与 Ctrl+单击一致）
+      // Double-click also opens the first child by default, matching Ctrl-click.
       svg.addEventListener('dblclick', function (event) {
         if (container.getAttribute('data-just-panned') === 'true') return;
         var node = event.target.closest('[data-node-id]');
