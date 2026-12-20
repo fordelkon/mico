@@ -101,6 +101,7 @@ class RepeatedToolFailures {
   private count = 0
   private oscillationDisabled = false
   private readonly recentFailures: FailedWindowEntry[] = []
+  private readonly recentFailureCounts = new Map<string, number>()
   private readonly warnedOscillationKeys = new Set<string>()
 
   get toolsAllowed(): boolean {
@@ -169,20 +170,24 @@ class RepeatedToolFailures {
       if (entry.targetKey !== null && succeededTargets.has(entry.targetKey)) continue
 
       this.recentFailures.push({ key: entry.key, targetKey: entry.targetKey })
+      this.recentFailureCounts.set(
+        entry.key,
+        (this.recentFailureCounts.get(entry.key) ?? 0) + 1
+      )
       if (this.recentFailures.length > OSCILLATION_WINDOW_SIZE) {
         const evicted = this.recentFailures.shift()
-        if (
-          evicted !== undefined &&
-          !this.recentFailures.some((recorded) => recorded.key === evicted.key)
-        ) {
-          this.warnedOscillationKeys.delete(evicted.key)
+        if (evicted !== undefined) {
+          const remaining = (this.recentFailureCounts.get(evicted.key) ?? 1) - 1
+          if (remaining > 0) {
+            this.recentFailureCounts.set(evicted.key, remaining)
+          } else {
+            this.recentFailureCounts.delete(evicted.key)
+            this.warnedOscillationKeys.delete(evicted.key)
+          }
         }
       }
 
-      let occurrences = 0
-      for (const recorded of this.recentFailures) {
-        if (recorded.key === entry.key) occurrences += 1
-      }
+      const occurrences = this.recentFailureCounts.get(entry.key) ?? 0
 
       if (occurrences >= OSCILLATION_STOP_COUNT) {
         this.oscillationDisabled = true
@@ -227,6 +232,9 @@ class RepeatedToolFailures {
       const matchesTarget = targetKey !== null && entry.targetKey === targetKey
       if (matchesExact || matchesTarget) {
         this.warnedOscillationKeys.delete(entry.key)
+        const remaining = (this.recentFailureCounts.get(entry.key) ?? 1) - 1
+        if (remaining > 0) this.recentFailureCounts.set(entry.key, remaining)
+        else this.recentFailureCounts.delete(entry.key)
       } else {
         this.recentFailures[writeIndex] = entry
         writeIndex += 1

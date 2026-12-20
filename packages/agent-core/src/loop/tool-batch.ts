@@ -245,16 +245,21 @@ function orderToolResults(
   assistant: ChatProviderAssistantMessage,
   allResults: ChatProviderToolResultPart[]
 ): ChatProviderToolResultPart[] {
-  const resultsByToolCallId = new Map<string, ChatProviderToolResultPart[]>()
+  const resultsByToolCallId = new Map<
+    string,
+    { results: ChatProviderToolResultPart[]; next: number }
+  >()
   for (const result of allResults) {
     const queue = resultsByToolCallId.get(result.toolCallId)
-    if (queue) queue.push(result)
-    else resultsByToolCallId.set(result.toolCallId, [result])
+    if (queue) queue.results.push(result)
+    else resultsByToolCallId.set(result.toolCallId, { results: [result], next: 0 })
   }
   const results: ChatProviderToolResultPart[] = []
   for (const part of assistant.parts) {
     if (part.type !== 'tool-call') continue
-    const next = resultsByToolCallId.get(part.toolCallId)?.shift()
+    const queue = resultsByToolCallId.get(part.toolCallId)
+    const next =
+      queue && queue.next < queue.results.length ? queue.results[queue.next++] : undefined
     if (next) results.push(next)
   }
   return results
