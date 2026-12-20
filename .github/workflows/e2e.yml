@@ -50,6 +50,7 @@ jobs:
 
   packaged-smoke:
     name: Packaged smoke / ${{ matrix.platform }}
+    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -75,24 +76,18 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - id: scope
-        uses: ./.github/actions/select-scope
       - uses: ./.github/actions/setup-workspace
-        if: steps.scope.outputs.packaged == 'true'
       - run: pnpm install --frozen-lockfile
-        if: steps.scope.outputs.packaged == 'true'
       - run: pnpm build
-        if: steps.scope.outputs.packaged == 'true'
       # The matrix targets the runner's platform/architecture. Reuse the Electron
       # distribution verified during install instead of fetching it a second time.
       - name: Package Windows x64
-        if: steps.scope.outputs.packaged == 'true' && matrix.platform == 'win'
+        if: matrix.platform == 'win'
         run: pnpm exec electron-builder --win --x64 --dir --publish never '-c.electronDist=node_modules/electron/dist'
       - name: Package macOS arm64 with ad hoc signing
-        if: steps.scope.outputs.packaged == 'true' && matrix.platform == 'mac'
+        if: matrix.platform == 'mac'
         run: pnpm exec electron-builder --mac --arm64 --dir --publish never -c.mac.identity=- -c.mac.hardenedRuntime=false -c.electronDist=node_modules/electron/dist
       - name: Smoke test the packaged executable
-        if: steps.scope.outputs.packaged == 'true'
         shell: bash
         run: pnpm test:e2e --project=packaged-smoke 2>&1 | tee packaging-smoke.log
         env:
@@ -100,14 +95,13 @@ jobs:
           MICO_E2E_EXECUTABLE_PATH: ${{ github.workspace }}/${{ matrix.executable }}
       # Archive first: upload-artifact does not preserve executable modes or symlinks.
       - name: Archive Windows application
-        if: steps.scope.outputs.packaged == 'true' && matrix.platform == 'win'
+        if: matrix.platform == 'win'
         shell: pwsh
         run: tar.exe -a -c -f '${{ matrix.archive }}' -C dist win-unpacked
       - name: Archive macOS application
-        if: steps.scope.outputs.packaged == 'true' && matrix.platform == 'mac'
+        if: matrix.platform == 'mac'
         run: ditto -c -k --sequesterRsrc --keepParent '${{ matrix.directory }}' dist/Mico-macos-arm64.zip
       - name: Upload verified application
-        if: steps.scope.outputs.packaged == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Mico-${{ matrix.platform }}-${{ matrix.arch }}

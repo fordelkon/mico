@@ -60,6 +60,9 @@ jobs:
       - name: Test with coverage
         if: steps.scope.outputs.code != 'false'
         run: ${{ matrix.command }}
+      - name: Verify TLA+ models
+        if: steps.scope.outputs.code != 'false' && matrix.project == 'app'
+        run: pnpm verify:tla
       - name: Install Chromium
         if: steps.scope.outputs.code != 'false' && matrix.project == 'ui'
         run: pnpm exec playwright install --with-deps chromium
@@ -75,25 +78,9 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  formal:
-    name: Formal models
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref || github.ref }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/setup-workspace
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Check TLA+ models
-        run: pnpm verify:tla
-
   tests:
     name: Tests
-    needs: [projects, formal]
+    needs: projects
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -101,5 +88,4 @@ jobs:
       - name: Require every project to pass
         env:
           PROJECTS_RESULT: ${{ needs.projects.result }}
-          FORMAL_RESULT: ${{ needs.formal.result }}
-        run: test "$PROJECTS_RESULT" = success && test "$FORMAL_RESULT" = success
+        run: test "$PROJECTS_RESULT" = success
