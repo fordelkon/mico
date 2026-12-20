@@ -54,9 +54,6 @@ jobs:
         uses: ./.github/actions/select-scope
       - uses: ./.github/actions/setup-workspace
         if: steps.scope.outputs.code != 'false'
-      - name: Install dependencies
-        if: steps.scope.outputs.code != 'false'
-        run: pnpm install --frozen-lockfile
       - name: Test with coverage
         if: steps.scope.outputs.code != 'false'
         run: ${{ matrix.command }}

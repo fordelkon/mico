@@ -8,28 +8,29 @@
 | `lint.yml` | Independent formatting and lint checks | Pull requests, main pushes, manual, reusable release validation |
 | `typecheck.yml` | Workspace type checks | Pull requests, main pushes, manual, reusable release validation |
 | `test.yml` | Parallel application, agent-core, coding-agent, UI, and provider coverage tests with TLA verification | Pull requests, main pushes, manual, reusable release validation |
-| `e2e.yml` | Source regression on Windows and macOS, with optional manual packaged smoke | Pull requests, main pushes, manual |
+| `e2e.yml` | Source regression on Windows and macOS | Pull requests, main pushes, manual |
 | `provider-checks.yml` | Tests against configured paid provider endpoints | Manual only |
 | `release.yml` | Validate a version tag, build installers, verify applications, and publish assets | Version-tag pushes; manual for an existing tag |
 
 The workflows live in [`.github/workflows`](../.github/workflows).
-Dependency installation uses the shared `setup-workspace` action. Executable
-development commands remain defined in [`package.json`](../package.json).
+Dependency installation and Electron runtime verification use the shared
+`setup-workspace` action. Executable development commands remain defined in
+[`package.json`](../package.json).
 
 ## Change selection and required checks
 
 The shared `select-scope` action examines changed paths. Documentation-only
 changes skip expensive steps while allowing required jobs to finish successfully.
 Unit-test and lint configuration changes run source checks without packaging.
-E2E source scenarios run the Electron regression matrix. Packaged smoke is
-manual-only in `e2e.yml` and remains required in the release workflow.
+E2E source scenarios run the Electron regression matrix. Packaged smoke runs in
+the release workflow and remains available for local verification.
 Release validation always checks the resolved tag commit in full.
 
 Configure branch protection to require `Formatting`, `Lint`, `Typecheck`, and
 `Tests` (the aggregate result of all five coverage jobs). When protecting
 end-to-end verification, require the job names defined by the E2E workflow
-(`E2E / <os>`). Packaged smoke runs as a release prerequisite and as an explicit
-manual check. Removing or renaming a workflow does not update repository rules
+(`E2E / <os>`). Packaged smoke is a release prerequisite rather than a regular
+PR check. Removing or renaming a workflow does not update repository rules
 automatically.
 
 Each coverage job uploads its own report. See [coverage gates and local commands](testing.md#coverage-gate) for source scopes and the relationship between package and application coverage.
@@ -38,11 +39,10 @@ Pinned Action revisions are maintained through Dependabot.
 ## Internal application verification
 
 The E2E workflow runs source regression on Windows and macOS for pull requests
-and main pushes. Its packaged smoke matrix is manual-only to avoid rebuilding
-two applications on every source change. Release validation always builds and
-smoke-tests Windows x64 and macOS arm64 applications. These internal builds are
-not releases. Windows builds are unsigned. macOS builds use ad hoc signing
-without notarization and disable hardened runtime for this verification path.
+and main pushes. Release validation builds and smoke-tests Windows x64 and macOS
+arm64 applications. These internal builds are not releases. Windows builds are
+unsigned. macOS builds use ad hoc signing without notarization and disable
+hardened runtime for this verification path.
 See [E2E procedures](../tests/e2e/README.md) for test behavior, artifacts, and
 local execution.
 
