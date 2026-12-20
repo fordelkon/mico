@@ -40,10 +40,10 @@
     "tw-animate-css": "^1.5.0"
   },
   "devDependencies": {
-    "@storybook/addon-docs": "10.2.9",
-    "@storybook/addon-themes": "10.2.9",
-    "@storybook/react": "10.2.9",
-    "@storybook/react-vite": "10.2.9",
+    "@storybook/addon-docs": "11.0.7",
+    "@storybook/addon-themes": "11.0.7",
+    "@storybook/react": "11.0.7",
+    "@storybook/react-vite": "11.0.7",
     "@tailwindcss/vite": "catalog:",
     "@testing-library/jest-dom": "catalog:",
     "@testing-library/react": "catalog:",
@@ -55,7 +55,7 @@
     "jsdom": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
-    "storybook": "10.2.9",
+    "storybook": "11.0.7",
     "typescript": "catalog:",
     "vite": "catalog:",
     "vitest": "catalog:"

@@ -255,11 +255,11 @@ describe('ConversationRow', () => {
     )
 
     const spinner = screen.getByRole('status', { name: 'Generating response' })
-    expect(spinner).not.toHaveStyle({ animationDelay: '-500ms' })
+    expect(spinner).not.toHaveStyle({ animationDelay: '-0.5s' })
 
     await act(() => vi.advanceTimersByTime(500))
 
-    expect(spinner).toHaveStyle({ animationDelay: '-500ms' })
+    expect(spinner).toHaveStyle({ animationDelay: '-0.5s' })
   })
 
   it('user views selected and unselected rows when navigating, then aria-current marks only the active chat', () => {

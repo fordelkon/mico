@@ -13,6 +13,7 @@ export default defineConfig(
       '**/dist',
       '**/out',
       '**/storybook-static',
+      '**/coverage',
       'playwright-report/**',
       'test-results/**',
       'tools/oxlint/anti-slop/**'
@@ -29,7 +30,7 @@ export default defineConfig(
   {
     settings: {
       react: {
-        version: 'detect'
+        version: '19.3'
       }
     }
   },

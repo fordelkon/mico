@@ -291,7 +291,7 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
         .load(conversationId)
         .then(async (persisted) => {
           if (activationRef.current !== activation) return
-          let loadedProjects: WorkspaceProject[] | null = null
+          let loadedProjects: WorkspaceProject[] | null
           try {
             loadedProjects = await window.api.workspaces.list()
           } catch {

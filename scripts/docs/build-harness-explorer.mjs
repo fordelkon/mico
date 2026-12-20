@@ -538,8 +538,6 @@ function wrapText(text, maxWidth, fontSize, isMono = false, isBold = false) {
     }
     if (line.length > 0) {
       lines.push(line)
-      line = ''
-      pendingSpace = false
     }
     if (measureTextWidth(token.text, fontSize, isMono, isBold) <= maxWidth) {
       line = token.text
