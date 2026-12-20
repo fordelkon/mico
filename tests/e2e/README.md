@@ -18,8 +18,8 @@ pnpm test:e2e --project=electron --debug # Debug; report: pnpm playwright show-r
 
 Config: [playwright.config.ts](../../playwright.config.ts) (sequential per
 platform). [e2e.yml](../../.github/workflows/e2e.yml) runs source regression on
-Windows/macOS and keeps packaged smoke for explicit manual runs. The release
-workflow also runs packaged smoke. Paid checks run via
+Windows/macOS. The release workflow runs packaged smoke, and local packaged
+verification remains available through the command below. Paid checks run via
 manual [provider-checks.yml](../../.github/workflows/provider-checks.yml). See
 [CI procedures](../../docs/ci.md) for lint, typecheck, coverage, scope
 selection, packaging, and ad hoc signing.
