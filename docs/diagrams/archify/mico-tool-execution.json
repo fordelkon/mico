@@ -2,7 +2,7 @@
   "schema_version": 2,
   "diagram_type": "workflow",
   "meta": {
-    "title": "Mico 璺?Tool execution and recovery",
+    "title": "Mico · Tool execution and recovery",
     "locale": "en",
     "output": "docs/diagrams/mico-tool-execution.html",
     "quality_profile": "showcase",
@@ -229,7 +229,7 @@
       "col": 2,
       "type": "security",
       "label": "Check permission",
-      "sublabel": "prepare 璺?authorizeTool",
+      "sublabel": "prepare · authorizeTool",
       "explanation": "The tool validates the reviewed input and describes its operation. authorizeTool resolves file targets and checks the operation, permission mode and hook request. In acceptEdits mode an unprotected write can proceed directly unless a hook requires approval.",
       "sources": [
         {
