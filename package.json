@@ -78,7 +78,7 @@
     "@vitejs/plugin-react": "^5.1.1",
     "@vitest/coverage-v8": "4.1.6",
     "ai": "^7.0.77",
-    "electron": "^39.2.6",
+    "electron": "^43.10.1",
     "electron-builder": "^26.0.12",
     "electron-vite": "^5.0.0",
     "eslint": "^9.39.1",

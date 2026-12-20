@@ -91,7 +91,6 @@ jobs:
           ref: ${{ needs.version.outputs.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
-      - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - name: Source regression
         run: pnpm test:e2e --project=electron

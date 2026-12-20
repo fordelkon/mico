@@ -1,5 +1,5 @@
 name: Setup workspace
-description: Install pnpm and Node 26
+description: Install pnpm, Node 26, workspace dependencies, and Electron
 runs:
   using: composite
   steps:
@@ -10,3 +10,14 @@ runs:
       with:
         node-version-file: .nvmrc
         cache: pnpm
+    - name: Install dependencies
+      shell: bash
+      run: pnpm install --frozen-lockfile
+    - name: Verify Electron runtime
+      shell: bash
+      run: |
+        # Requiring Electron downloads its platform binary when it is missing.
+        # Validate the resolved path before tests or packaging start so a
+        # broken install fails at the shared CI boundary.
+        unset ELECTRON_SKIP_BINARY_DOWNLOAD ELECTRON_OVERRIDE_DIST_PATH
+        node -e "const fs = require('node:fs'); const electronPath = require('electron'); if (!fs.existsSync(electronPath)) throw new Error('Electron binary is missing: ' + electronPath); console.log(electronPath)"

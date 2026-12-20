@@ -13,8 +13,9 @@
 | `release.yml` | Validate a version tag, build installers, verify applications, and publish assets | Version-tag pushes; manual for an existing tag |
 
 The workflows live in [`.github/workflows`](../.github/workflows).
-Dependency installation uses the shared `setup-workspace` action. Executable
-development commands remain defined in [`package.json`](../package.json).
+Dependency installation and Electron runtime verification use the shared
+`setup-workspace` action. Executable development commands remain defined in
+[`package.json`](../package.json).
 
 ## Change selection and required checks
 

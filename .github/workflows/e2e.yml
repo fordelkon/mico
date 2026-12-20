@@ -31,8 +31,6 @@ jobs:
         uses: ./.github/actions/select-scope
       - uses: ./.github/actions/setup-workspace
         if: steps.scope.outputs.code == 'true'
-      - run: pnpm install --frozen-lockfile
-        if: steps.scope.outputs.code == 'true'
       - run: pnpm build
         if: steps.scope.outputs.code == 'true'
       - run: pnpm test:e2e --project=electron
