@@ -3,6 +3,29 @@ engineStrict: true
 packages:
   - packages/*
 
+# Keep shared workspace dependency versions in one place. Package manifests use
+# `catalog:` for dependencies that must stay aligned across the app and packages.
+catalog:
+  '@ai-sdk/provider': ^4.0.7
+  '@tailwindcss/vite': ^4.3.3
+  '@testing-library/jest-dom': 6.9.1
+  '@testing-library/react': 16.3.2
+  '@testing-library/user-event': 14.6.1
+  '@types/node': 26.6.12
+  '@types/react': ^19.2.18
+  '@types/react-dom': ^19.2.4
+  '@vitest/coverage-v8': 4.1.6
+  '@vscode/ripgrep': 1.18.0
+  ai: ^7.0.77
+  jsdom: 29.1.1
+  lucide-react: ^1.33.0
+  react: ^19.2.1
+  react-dom: ^19.2.1
+  typescript: ^5.9.3
+  vite: ^7.3.6
+  vitest: 4.1.6
+  zod: ^4.4.3
+
 allowBuilds:
   better-sqlite3: true
   electron: true

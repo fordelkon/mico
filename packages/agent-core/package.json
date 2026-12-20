@@ -12,14 +12,14 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ai-sdk/provider": "^4.0.7",
+    "@ai-sdk/provider": "catalog:",
     "@mico/ai-providers": "workspace:*",
-    "zod": "^4.4.3"
+    "zod": "catalog:"
   },
   "devDependencies": {
-    "@vitest/coverage-v8": "4.1.6",
-    "ai": "^7.0.77",
-    "typescript": "^5.9.3",
-    "vitest": "4.1.6"
+    "@vitest/coverage-v8": "catalog:",
+    "ai": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   }
 }
