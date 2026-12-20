@@ -2,11 +2,13 @@ import type { ExtraProps } from 'streamdown'
 import type { MouseEvent } from 'react'
 
 type MarkdownElement = NonNullable<ExtraProps['node']>
+const SANITIZED_ID_PREFIX = 'user-content-'
 
 // The default sanitizer prefixes IDs but leaves fragment URLs and ARIA ID
 // references untouched. Work after sanitization, keeping a namespace per reply.
 function scopeFootnotes(scope: string) {
-  const targetId = (fragment: string): string => `${scope}-user-content-${fragment}`
+  const targetId = (fragment: string): string =>
+    `${scope}-${fragment.startsWith(SANITIZED_ID_PREFIX) ? fragment : `${SANITIZED_ID_PREFIX}${fragment}`}`
   function visit(parent: Pick<MarkdownElement, 'children'>, inFootnotes: boolean): void {
     for (const node of parent.children) {
       if (node.type !== 'element') continue

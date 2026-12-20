@@ -23,11 +23,15 @@ function runPaperTransition(
     flushSync(update)
   })
 
-  void transition?.finished?.finally(() => {
+  // View transitions are allowed to abort when the native window changes size
+  // while the snapshot is animating. Treat that lifecycle outcome as handled
+  // so Chromium does not report an unhandled InvalidStateError in the renderer.
+  const clearTransitionMarker = (): void => {
     if (document.documentElement.dataset.navigationTransition === kind) {
       delete document.documentElement.dataset.navigationTransition
     }
-  })
+  }
+  void transition?.finished?.then(clearTransitionMarker, clearTransitionMarker)
 }
 
 export { runPaperTransition, type PaperTransitionKind }
