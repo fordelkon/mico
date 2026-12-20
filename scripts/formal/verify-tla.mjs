@@ -12,7 +12,7 @@ function runTla(model) {
   return new Promise((resolve, reject) => {
     const child = execFile(process.execPath, [tlaCli, model], {
       cwd: root,
-      stdio: 'inherit',
+      stdio: 'inherit'
     })
     child.once('error', reject)
     child.once('exit', (code, signal) => {
@@ -21,9 +21,7 @@ function runTla(model) {
         return
       }
       reject(
-        new Error(
-          `TLA verification exited with ${signal ? `signal ${signal}` : `code ${code}`}`
-        )
+        new Error(`TLA verification exited with ${signal ? `signal ${signal}` : `code ${code}`}`)
       )
     })
   })
