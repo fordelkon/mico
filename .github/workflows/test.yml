@@ -75,14 +75,31 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  formal:
+    name: Formal models
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Check TLA+ models
+        run: pnpm verify:tla
+
   tests:
     name: Tests
-    needs: projects
+    needs: [projects, formal]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Require every project to pass
         env:
-          RESULT: ${{ needs.projects.result }}
-        run: test "$RESULT" = success
+          PROJECTS_RESULT: ${{ needs.projects.result }}
+          FORMAL_RESULT: ${{ needs.formal.result }}
+        run: test "$PROJECTS_RESULT" = success && test "$FORMAL_RESULT" = success
