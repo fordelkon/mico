@@ -170,10 +170,7 @@ class RepeatedToolFailures {
       if (entry.targetKey !== null && succeededTargets.has(entry.targetKey)) continue
 
       this.recentFailures.push({ key: entry.key, targetKey: entry.targetKey })
-      this.recentFailureCounts.set(
-        entry.key,
-        (this.recentFailureCounts.get(entry.key) ?? 0) + 1
-      )
+      this.recentFailureCounts.set(entry.key, (this.recentFailureCounts.get(entry.key) ?? 0) + 1)
       if (this.recentFailures.length > OSCILLATION_WINDOW_SIZE) {
         const evicted = this.recentFailures.shift()
         if (evicted !== undefined) {
