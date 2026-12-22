@@ -15,7 +15,11 @@ export {
   type PermissionResponse,
   type ToolPermissionData
 } from './permissions'
-export type { ContextMeasurement } from './context-measurement'
+export type {
+  ContextMeasurement,
+  ContextTokenBreakdown,
+  GuidanceDiagnostics
+} from './context-measurement'
 export * from './turn-failure'
 export {
   ChatDocumentPartSchema,

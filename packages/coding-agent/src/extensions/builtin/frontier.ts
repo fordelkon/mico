@@ -22,7 +22,11 @@ export interface FrontierHarnessExtensionOptions {
   readonly reasoningSandwich?: ReasoningSandwichOptions | false
 }
 
-/** Composes Mico's empirically grounded frontier harness extensions as one opt-in bundle. */
+/**
+ * Composes Mico's empirically grounded frontier harness extensions as one opt-in bundle.
+ * Forwards full `VerificationGateOptions` (including `redhand` incremental anti-cheat
+ * `detectAntiCheat` / `maxAntiCheatBlocks` and `BriefCheck` `verifyCitations`) unchanged.
+ */
 export function createFrontierHarnessExtensions(
   options: FrontierHarnessExtensionOptions = {}
 ): Extension[] {

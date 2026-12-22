@@ -116,6 +116,8 @@ export {
   type TransformContextHookEvent
 } from './extensions'
 export {
+  type AntiCheatRule,
+  type AntiCheatViolation,
   createEditFeedbackAndBreakerExtension,
   createFrontierHarnessExtensions,
   createLocalContextSnapshotExtension,
@@ -123,6 +125,7 @@ export {
   createSpecCriticExtension,
   createVerificationGateExtension,
   findBrokenFileLineCitations,
+  scanAddedAntiCheatViolations,
   type EditFeedbackAndBreakerOptions,
   type FrontierHarnessExtensionOptions,
   type LocalContextSnapshotOptions,

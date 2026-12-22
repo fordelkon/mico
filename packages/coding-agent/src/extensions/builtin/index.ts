@@ -7,8 +7,11 @@ export {
   createEditFeedbackAndBreakerExtension
 } from './edit-feedback'
 export {
+  type AntiCheatRule,
+  type AntiCheatViolation,
   type VerificationGateOptions,
   findBrokenFileLineCitations,
+  scanAddedAntiCheatViolations,
   createVerificationGateExtension
 } from './verification-gate'
 export { type SpecCriticOptions, createSpecCriticExtension } from './spec-critic'

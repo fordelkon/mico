@@ -1,4 +1,4 @@
-import type { ContextMeasurement } from '@mico/coding-agent/contracts'
+import type { ContextMeasurement, ContextTokenBreakdown } from '@mico/coding-agent/contracts'
 import {
   Badge,
   Button,
@@ -11,8 +11,39 @@ import {
   TooltipProvider,
   TooltipTrigger
 } from '@mico/ui'
-import { ChevronUpIcon, Minimize2Icon } from 'lucide-react'
+import { ChevronUpIcon, Minimize2Icon, TriangleAlertIcon } from 'lucide-react'
 import * as React from 'react'
+
+type BreakdownBucketDescriptor = {
+  readonly key: keyof ContextTokenBreakdown
+  readonly label: string
+  readonly swatchClass: string
+}
+
+/**
+ * Semantic Looseleaf swatch tokens for the 7-bucket `claude-devtools` context waterfall.
+ * Every fill resolves through Mico semantic tokens or light/dark-calibrated `--ll-*` accents
+ * so light, dark, and theme presets stay legible without hardcoded hex literals.
+ */
+const BREAKDOWN_BUCKETS: readonly BreakdownBucketDescriptor[] = [
+  { key: 'systemAndTools', label: 'System & tools', swatchClass: 'bg-brand' },
+  { key: 'workspaceGuidance', label: 'Workspace guidance', swatchClass: 'bg-success' },
+  {
+    key: 'skillsAndMcpCatalog',
+    label: 'Skills & MCP catalog',
+    swatchClass: 'bg-[var(--ll-teal)]'
+  },
+  { key: 'recalledMemory', label: 'Recalled memory', swatchClass: 'bg-[var(--ll-grape)]' },
+  { key: 'conversationText', label: 'Conversation', swatchClass: 'bg-[var(--ll-sky)]' },
+  { key: 'toolObservations', label: 'Tool observations', swatchClass: 'bg-warning' },
+  { key: 'reasoning', label: 'Reasoning', swatchClass: 'bg-text-tertiary' }
+]
+
+function formatSharePercent(part: number, total: number): string {
+  if (total <= 0 || part <= 0) return '0%'
+  const percent = (part / total) * 100
+  return percent < 1 ? '<1%' : `${Math.round(percent)}%`
+}
 
 function ChatContextEstimate({
   measurement,
@@ -27,7 +58,11 @@ function ChatContextEstimate({
   const {
     estimatedInputTokens: input,
     applicationInputBudgetTokens: budget,
-    shortenedToolResults: shortened
+    shortenedToolResults: shortened,
+    archivedToolInputs: archived,
+    breakdown,
+    cacheHitRate,
+    guidanceDiagnostics
   } = measurement
   const percent = budget ? (input / budget) * 100 : 0
   const share = percent > 0 && percent < 1 ? '<1' : Math.round(percent)
@@ -47,12 +82,26 @@ function ChatContextEstimate({
   const badgeVariant =
     utilization === 'critical' ? 'destructive' : utilization === 'high' ? 'warning' : 'outline'
   const fillPercent = percent > 0 ? Math.min(100, Math.max(4, percent)) : 0
+
+  const breakdownEntries = breakdown
+    ? BREAKDOWN_BUCKETS.map((bucket) => ({ ...bucket, tokens: breakdown[bucket.key] })).filter(
+        (bucket) => bucket.tokens > 0
+      )
+    : []
+  const breakdownTotal = breakdownEntries.reduce((sum, bucket) => sum + bucket.tokens, 0)
+
   const details = (
     <>
       {shortened && (
         <span>
           {shortened} tool {shortened === 1 ? 'result' : 'results'} shortened for this request. The
           original results remain in the conversation.
+        </span>
+      )}
+      {archived && (
+        <span>
+          {archived} tool {archived === 1 ? 'input' : 'inputs'} archived for this request to save
+          context space.
         </span>
       )}
       <span>
@@ -155,7 +204,78 @@ function ChatContextEstimate({
                 <dd className="text-right text-foreground">{budget.toLocaleString()} tokens</dd>
               </>
             )}
+            {cacheHitRate !== undefined && (
+              <>
+                <dt className="text-text-secondary">Prompt cache hit</dt>
+                <dd className="text-right font-medium text-foreground">
+                  {Math.round(cacheHitRate * 100)}%
+                </dd>
+              </>
+            )}
           </dl>
+          {breakdownTotal > 0 && (
+            <div className="flex flex-col gap-2">
+              <div
+                aria-label="Context token breakdown"
+                className="flex h-2 w-full gap-px overflow-hidden rounded-full bg-border-subtle/75"
+                role="img"
+              >
+                {breakdownEntries.map((bucket) => {
+                  const widthPercent = (bucket.tokens / breakdownTotal) * 100
+                  const shareLabel = formatSharePercent(bucket.tokens, breakdownTotal)
+                  return (
+                    <span
+                      key={bucket.key}
+                      className={`h-full min-w-[2px] transition-[width] duration-300 motion-reduce:transition-none ${bucket.swatchClass}`}
+                      data-bucket={bucket.key}
+                      style={{ width: `${widthPercent}%` }}
+                      title={`${bucket.label}: ${bucket.tokens.toLocaleString()} tokens (${shareLabel})`}
+                    />
+                  )
+                })}
+              </div>
+              <ul className="flex flex-col gap-1 tabular-nums">
+                {breakdownEntries.map((bucket) => {
+                  const shareLabel = formatSharePercent(bucket.tokens, breakdownTotal)
+                  return (
+                    <li
+                      key={bucket.key}
+                      className="flex items-center justify-between gap-2 text-[11px]"
+                    >
+                      <span className="flex min-w-0 items-center gap-1.5 text-text-secondary">
+                        <span
+                          aria-hidden="true"
+                          className={`size-2 shrink-0 rounded-full ${bucket.swatchClass}`}
+                        />
+                        <span className="truncate">{bucket.label}</span>
+                      </span>
+                      <span className="shrink-0 text-right text-foreground">
+                        {bucket.tokens.toLocaleString()}{' '}
+                        <span className="text-text-tertiary">({shareLabel})</span>
+                      </span>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          )}
+          {guidanceDiagnostics?.exceedsRecommendedBytes && (
+            <div
+              className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning-surface px-2.5 py-2 text-[11px] leading-snug text-warning"
+              role="note"
+            >
+              <TriangleAlertIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+              <span>
+                <span className="font-medium">AGENTS.md</span> is{' '}
+                <span className="tabular-nums">
+                  {(guidanceDiagnostics.rootBytes / 1024).toFixed(1)} KiB
+                </span>{' '}
+                (recommended &lt;= {(guidanceDiagnostics.recommendedMaxBytes / 1024).toFixed(0)}{' '}
+                KiB). Trim verbose directory listings or move reference notes into skills to keep
+                prompt context lean.
+              </span>
+            </div>
+          )}
           <div className="flex flex-col gap-1 text-text-secondary">{details}</div>
           <Separator className="bg-border-subtle/70" ink={false} variant="hairline" />
           <p className="text-text-secondary">

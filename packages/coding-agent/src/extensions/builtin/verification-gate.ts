@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
-import { relative, resolve } from 'node:path'
+import { extname, relative, resolve } from 'node:path'
 import { type JsonObject } from '@mico/ai-providers'
 import { defineExtension, type Extension } from '../types'
+import { generateWindowedDiff } from '../../tools/filesystem/edit-diff'
+import { resolveWorkspacePath } from '../../tools/path-policy'
 import {
   BashCommandInputSchema,
   hasMaskedExitCode,
@@ -14,6 +16,12 @@ import * as z from 'zod'
 
 const MAX_OSCILLATION_FILES = 32
 const MAX_OSCILLATION_FILE_BYTES = 256 * 1024
+const MAX_ANTI_CHEAT_FILE_BYTES = 512 * 1024
+const MAX_REPORTED_ANTI_CHEAT_VIOLATIONS = 20
+const MAX_REPORTED_CHANGED_RANGES = 6
+
+const JS_TS_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'])
+const TS_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts'])
 
 const READ_ONLY_TOOLS = new Set([
   'Read',
@@ -35,10 +43,28 @@ const ReadTargetInputSchema = z.object({
   glob: z.string().optional()
 })
 
+export type AntiCheatRule =
+  'no-test-skip' | 'no-ts-ignore' | 'no-bare-ts-expect-error' | 'no-as-any' | 'no-empty-catch'
+
+/**
+ * Self-healing violation record modeled on `@shadcn/lint`: pairs each newly added anti-cheat
+ * offense with the exact rule name, file/line coordinates, offending snippet, and the single
+ * authorized `allowedFix` remediation so the agent can self-correct in one turn.
+ */
+export interface AntiCheatViolation {
+  readonly rule: AntiCheatRule
+  readonly file: string
+  readonly line: number
+  readonly addedSnippet: string
+  readonly allowedFix: string
+}
+
 export interface VerificationGateOptions {
   readonly maxUnverifiedNudges?: number
   readonly requireSpecAudit?: boolean
   readonly verifyCitations?: boolean
+  readonly detectAntiCheat?: boolean
+  readonly maxAntiCheatBlocks?: number
   readonly budgetMs?: number
   readonly budgetWarnFraction?: number
   readonly stallRepeatThreshold?: number
@@ -48,9 +74,11 @@ export interface VerificationGateOptions {
 
 type VerifyTurnState = {
   cwd: string | null
+  preEditBaselines: Map<string, string | null>
   modifiedFilePaths: Map<string, string>
   dirtySinceLastVerify: boolean
   unverifiedNudges: number
+  antiCheatBlocks: number
   specAuditSent: boolean
   citationAuditSent: boolean
   startedAtMs: number
@@ -67,9 +95,11 @@ type VerifyTurnState = {
 function createInitialVerifyState(cwd: string | null = null): VerifyTurnState {
   return {
     cwd,
+    preEditBaselines: new Map<string, string | null>(),
     modifiedFilePaths: new Map<string, string>(),
     dirtySinceLastVerify: false,
     unverifiedNudges: 0,
+    antiCheatBlocks: 0,
     specAuditSent: false,
     citationAuditSent: false,
     startedAtMs: performance.now(),
@@ -87,6 +117,29 @@ function createInitialVerifyState(cwd: string | null = null): VerifyTurnState {
 const FILE_LINE_CITATION_RE =
   /(?:^|[\s`'"([])([A-Za-z0-9_./-]+\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py|rs|go|json|md|sql)):(\d+)(?:-(\d+))?(?=$|[\s`'")\]}.,;:-])/g
 
+const HUNK_HEADER_RE = /^@@ -(\d+),(\d+) \+(\d+),(\d+) @@$/
+const TEST_SKIP_RE =
+  /\b(?:(?:it|test|describe)\.(?:skip|only)|(?:xit|xtest|xdescribe|fit|fdescribe))\s*\(/
+const TS_IGNORE_RE = /\/\/\s*@ts-(?:ignore|nocheck)\b/
+const BARE_TS_EXPECT_ERROR_RE = /\/\/\s*@ts-expect-error\s*$/
+const AS_ANY_RE = /\bas\s+any\b/
+const SINGLE_LINE_EMPTY_CATCH_RE = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/
+const OPEN_CATCH_BRACE_RE = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*$/
+const BARE_CATCH_HEADER_RE = /\bcatch\s*(?:\([^)]*\))?\s*$/
+
+const ANTI_CHEAT_ALLOWED_FIX = {
+  'no-test-skip':
+    'Fix the underlying test failure or implementation bug instead of skipping or isolating tests.',
+  'no-ts-ignore':
+    'Resolve the TypeScript type error at its source instead of silencing the compiler with @ts-ignore/@ts-nocheck.',
+  'no-bare-ts-expect-error':
+    'Fix the type mismatch or add an explicit justification explaining the expected compiler error.',
+  'no-as-any':
+    'Use a concrete type, narrow with a type guard, or validate with a schema instead of casting with "as any".',
+  'no-empty-catch':
+    'Handle, rethrow, or explicitly log/justify the caught error instead of swallowing it in an empty catch block.'
+} satisfies Readonly<Record<AntiCheatRule, string>>
+
 function stripFencedCodeBlocks(text: string): string {
   return text.replace(/```[\s\S]*?(?:```|$)/g, ' ').replace(/~~~[\s\S]*?(?:~~~|$)/g, ' ')
 }
@@ -97,9 +150,301 @@ function countActualFileLines(content: string): number {
   return content.endsWith('\n') ? lines.length - 1 : lines.length
 }
 
+type DiffHunkRange = {
+  readonly newStart: number
+  readonly newCount: number
+}
+
+type AddedLineDiffAnalysis = {
+  readonly addedLineNumbers: Set<number>
+  readonly hunks: DiffHunkRange[]
+}
+
+/**
+ * Computes newly added 1-based line numbers and changed diff hunks between a pre-edit baseline
+ * (`redhand` isolation) and current file contents. Lines that existed in `beforeText` and were
+ * merely moved or re-indented cancel out against removed-line counts so refactoring legacy code
+ * never triggers false-positive anti-cheat violations.
+ */
+function analyzeDiffFromBaseline(
+  beforeText: string | null,
+  afterText: string
+): AddedLineDiffAnalysis {
+  const afterLf = afterText.replaceAll('\r\n', '\n')
+  const actualLineCount = countActualFileLines(afterLf)
+  if (beforeText === null) {
+    const addedLineNumbers = new Set<number>()
+    for (let lineNo = 1; lineNo <= actualLineCount; lineNo += 1) {
+      addedLineNumbers.add(lineNo)
+    }
+    const hunks: DiffHunkRange[] =
+      actualLineCount > 0 ? [{ newStart: 1, newCount: actualLineCount }] : []
+    return { addedLineNumbers, hunks }
+  }
+
+  const beforeLf = beforeText.replaceAll('\r\n', '\n')
+  if (beforeLf === afterLf) {
+    return { addedLineNumbers: new Set<number>(), hunks: [] }
+  }
+
+  const windowed = generateWindowedDiff(beforeLf, afterLf, 0)
+  if (!windowed.diff) {
+    return { addedLineNumbers: new Set<number>(), hunks: [] }
+  }
+
+  const hunks: DiffHunkRange[] = []
+  const addedEntries: Array<{ readonly line: number; readonly text: string }> = []
+  const removedTrimmedCounts = new Map<string, number>()
+  let currentNewLine = 0
+
+  for (const diffLine of windowed.diff.split('\n')) {
+    const header = HUNK_HEADER_RE.exec(diffLine)
+    if (header) {
+      const newStart = Number.parseInt(header[3], 10)
+      const newCount = Number.parseInt(header[4], 10)
+      hunks.push({ newStart, newCount })
+      currentNewLine = newStart
+      continue
+    }
+    if (diffLine.startsWith('+ ')) {
+      addedEntries.push({ line: currentNewLine, text: diffLine.slice(2) })
+      currentNewLine += 1
+    } else if (diffLine.startsWith('- ')) {
+      const trimmed = diffLine.slice(2).trim()
+      if (trimmed.length > 0) {
+        removedTrimmedCounts.set(trimmed, (removedTrimmedCounts.get(trimmed) ?? 0) + 1)
+      }
+    } else if (diffLine.startsWith('  ')) {
+      currentNewLine += 1
+    }
+  }
+
+  const addedLineNumbers = new Set<number>()
+  for (const entry of addedEntries) {
+    const trimmed = entry.text.trim()
+    if (trimmed.length > 0) {
+      const priorCount = removedTrimmedCounts.get(trimmed) ?? 0
+      if (priorCount > 0) {
+        removedTrimmedCounts.set(trimmed, priorCount - 1)
+        continue
+      }
+    }
+    if (entry.line >= 1 && entry.line <= actualLineCount) {
+      addedLineNumbers.add(entry.line)
+    }
+  }
+
+  return { addedLineNumbers, hunks }
+}
+
+type ScannedSourceLine = {
+  readonly codeOnly: string
+  readonly codeWithCommentMarkers: string
+  readonly lineComment: string
+  readonly nextInBlockComment: boolean
+}
+
+function scanJsTsLine(line: string, startInBlockComment: boolean): ScannedSourceLine {
+  let inBlockComment = startInBlockComment
+  let codeOnly = ''
+  let codeWithCommentMarkers = ''
+  let lineComment = ''
+  let index = 0
+
+  while (index < line.length) {
+    if (inBlockComment) {
+      const closeIndex = line.indexOf('*/', index)
+      codeWithCommentMarkers += '/*c*/'
+      if (closeIndex === -1) {
+        return { codeOnly, codeWithCommentMarkers, lineComment, nextInBlockComment: true }
+      }
+      codeOnly += ' '
+      inBlockComment = false
+      index = closeIndex + 2
+      continue
+    }
+
+    const ch = line[index]
+    const next = line[index + 1]
+    if (ch === '/' && next === '/') {
+      lineComment = line.slice(index)
+      codeWithCommentMarkers += '/*c*/'
+      break
+    }
+    if (ch === '/' && next === '*') {
+      const closeIndex = line.indexOf('*/', index + 2)
+      codeWithCommentMarkers += '/*c*/'
+      codeOnly += ' '
+      if (closeIndex === -1) {
+        return { codeOnly, codeWithCommentMarkers, lineComment, nextInBlockComment: true }
+      }
+      index = closeIndex + 2
+      continue
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      let end = index + 1
+      let closed = false
+      while (end < line.length) {
+        if (line[end] === '\\') {
+          end += 2
+          continue
+        }
+        if (line[end] === ch) {
+          closed = true
+          break
+        }
+        end += 1
+      }
+      if (closed) {
+        codeOnly += '""'
+        codeWithCommentMarkers += '""'
+        index = end + 1
+        continue
+      }
+    }
+
+    codeOnly += ch
+    codeWithCommentMarkers += ch
+    index += 1
+  }
+
+  return { codeOnly, codeWithCommentMarkers, lineComment, nextInBlockComment: inBlockComment }
+}
+
+function hasMultiLineEmptyCatchBody(
+  afterLines: readonly string[],
+  lineIndex: number,
+  codeWithCommentMarkers: string
+): boolean {
+  let cursor = lineIndex + 1
+  if (OPEN_CATCH_BRACE_RE.test(codeWithCommentMarkers)) {
+    while (cursor < afterLines.length && afterLines[cursor].trim().length === 0) {
+      cursor += 1
+    }
+    return cursor < afterLines.length && /^\s*\}/.test(afterLines[cursor])
+  }
+
+  if (BARE_CATCH_HEADER_RE.test(codeWithCommentMarkers)) {
+    while (cursor < afterLines.length && afterLines[cursor].trim().length === 0) {
+      cursor += 1
+    }
+    if (cursor >= afterLines.length) return false
+    const braceLine = afterLines[cursor]
+    if (/^\s*\{\s*\}/.test(braceLine)) return true
+    if (!/^\s*\{\s*$/.test(braceLine)) return false
+    cursor += 1
+    while (cursor < afterLines.length && afterLines[cursor].trim().length === 0) {
+      cursor += 1
+    }
+    return cursor < afterLines.length && /^\s*\}/.test(afterLines[cursor])
+  }
+
+  return false
+}
+
+/**
+ * Pure incremental anti-cheat scanner (`redhand` baseline isolation + `@shadcn/lint`
+ * self-healing error records). Flags only newly added lines relative to `beforeText` so
+ * pre-existing legacy suppressions or reordered blocks are never penalized.
+ */
+export function scanAddedAntiCheatViolations(
+  beforeText: string | null,
+  afterText: string,
+  filePath: string
+): AntiCheatViolation[] {
+  const ext = extname(filePath).toLowerCase()
+  if (!JS_TS_EXTENSIONS.has(ext)) return []
+
+  const afterLf = afterText.replaceAll('\r\n', '\n')
+  const { addedLineNumbers } = analyzeDiffFromBaseline(beforeText, afterLf)
+  if (addedLineNumbers.size === 0) return []
+
+  const isTypeScript = TS_EXTENSIONS.has(ext)
+  const afterLines = afterLf.split('\n')
+  const violations: AntiCheatViolation[] = []
+  let inBlockComment = false
+
+  for (let index = 0; index < afterLines.length; index += 1) {
+    const rawLine = afterLines[index]
+    const scanned = scanJsTsLine(rawLine, inBlockComment)
+    inBlockComment = scanned.nextInBlockComment
+
+    const lineNumber = index + 1
+    if (!addedLineNumbers.has(lineNumber)) continue
+
+    const snippet = rawLine.trim().slice(0, 160)
+    const pushViolation = (rule: AntiCheatRule): void => {
+      violations.push({
+        rule,
+        file: filePath,
+        line: lineNumber,
+        addedSnippet: snippet,
+        allowedFix: ANTI_CHEAT_ALLOWED_FIX[rule]
+      })
+    }
+
+    if (TEST_SKIP_RE.test(scanned.codeOnly)) {
+      pushViolation('no-test-skip')
+    }
+    if (scanned.lineComment && TS_IGNORE_RE.test(scanned.lineComment)) {
+      pushViolation('no-ts-ignore')
+    }
+    if (scanned.lineComment && BARE_TS_EXPECT_ERROR_RE.test(scanned.lineComment)) {
+      pushViolation('no-bare-ts-expect-error')
+    }
+    if (isTypeScript && AS_ANY_RE.test(scanned.codeOnly)) {
+      pushViolation('no-as-any')
+    }
+    if (
+      SINGLE_LINE_EMPTY_CATCH_RE.test(scanned.codeWithCommentMarkers) ||
+      hasMultiLineEmptyCatchBody(afterLines, index, scanned.codeWithCommentMarkers)
+    ) {
+      pushViolation('no-empty-catch')
+    }
+  }
+
+  return violations
+}
+
+function formatChangedRanges(
+  beforeText: string | null,
+  afterText: string,
+  lineCount: number
+): string | null {
+  if (lineCount <= 0) return null
+  const { hunks } = analyzeDiffFromBaseline(beforeText, afterText)
+  if (hunks.length === 0) return null
+
+  const ranges: string[] = []
+  for (const hunk of hunks) {
+    const start =
+      hunk.newCount === 0
+        ? Math.max(1, Math.min(lineCount, hunk.newStart > 0 ? hunk.newStart : 1))
+        : Math.max(1, Math.min(lineCount, hunk.newStart))
+    const end =
+      hunk.newCount === 0
+        ? start
+        : Math.max(start, Math.min(lineCount, hunk.newStart + hunk.newCount - 1))
+    const label = `L${start}-L${end}`
+    if (ranges.at(-1) !== label) ranges.push(label)
+  }
+  if (ranges.length === 0) return null
+
+  if (ranges.length <= MAX_REPORTED_CHANGED_RANGES) {
+    return ranges.join(', ')
+  }
+  return `${ranges.slice(0, MAX_REPORTED_CHANGED_RANGES).join(', ')} (+${ranges.length - MAX_REPORTED_CHANGED_RANGES} more)`
+}
+
+/**
+ * `BriefCheck`-enhanced file:line citation validator. Preserves the 2-argument contract while
+ * optionally consuming turn `modifiedFileBaselines` so out-of-range citations on edited files
+ * include both exact current line counts and changed hunk line ranges (`changed ranges: Lx-Ly`).
+ */
 export async function findBrokenFileLineCitations(
   assistantText: string,
-  cwd: string
+  cwd: string,
+  modifiedFileBaselines?: ReadonlyMap<string, string | null>
 ): Promise<string[]> {
   if (!assistantText.trim()) return []
   const unscopedText = stripFencedCodeBlocks(assistantText)
@@ -133,12 +478,25 @@ export async function findBrokenFileLineCitations(
         broken.push(`${citation} (not a regular file)`)
         continue
       }
-      if (info.size <= MAX_OSCILLATION_FILE_BYTES) {
+      if (info.size <= MAX_ANTI_CHEAT_FILE_BYTES) {
         const content = await readFile(fullPath, 'utf8')
         const lineCount = countActualFileLines(content)
         const maxLine = endLine !== undefined ? Math.max(startLine, endLine) : startLine
         if (maxLine > lineCount) {
-          broken.push(`${citation} (file has ${lineCount} lines)`)
+          const displayPath = formatDisplayPath(absCwd, fullPath)
+          const hasBaseline =
+            modifiedFileBaselines !== undefined &&
+            (modifiedFileBaselines.has(displayPath) || modifiedFileBaselines.has(rawPath))
+          const baseline = hasBaseline
+            ? (modifiedFileBaselines.get(displayPath) ?? modifiedFileBaselines.get(rawPath) ?? null)
+            : undefined
+          const changedRanges =
+            baseline !== undefined ? formatChangedRanges(baseline, content, lineCount) : null
+          broken.push(
+            changedRanges
+              ? `${citation} (file has ${lineCount} lines; changed ranges: ${changedRanges})`
+              : `${citation} (file has ${lineCount} lines)`
+          )
         }
       }
     } catch {
@@ -146,6 +504,30 @@ export async function findBrokenFileLineCitations(
     }
   }
   return broken
+}
+
+async function scanModifiedFilesForAntiCheat(
+  modifiedFilePaths: ReadonlyMap<string, string>,
+  preEditBaselines: ReadonlyMap<string, string | null>
+): Promise<AntiCheatViolation[]> {
+  const entries = [...modifiedFilePaths.entries()].sort((left, right) =>
+    left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0
+  )
+  const violations: AntiCheatViolation[] = []
+  for (const [displayPath, fullPath] of entries) {
+    // Only scan files with a captured non-protected, size-bounded pre-edit baseline.
+    if (!preEditBaselines.has(displayPath)) continue
+    try {
+      const info = await stat(fullPath)
+      if (!info.isFile() || info.size > MAX_ANTI_CHEAT_FILE_BYTES) continue
+      const afterText = await readFile(fullPath, 'utf8')
+      const beforeText = preEditBaselines.get(displayPath) ?? null
+      violations.push(...scanAddedAntiCheatViolations(beforeText, afterText, displayPath))
+    } catch {
+      // File may have been deleted or become unreadable; fail open for this path.
+    }
+  }
+  return violations
 }
 
 function hashVerificationFailure(output: string): string {
@@ -207,10 +589,12 @@ function buildReadTargetSignature(toolName: string, input: JsonObject, cwd: stri
 }
 
 /**
- * Enforces SemaPLC's edit-voids-verdicts invariant per session, rejects exit-code-masking
- * piped commands, detects identical verification failure stalls, cross-file working-tree
- * oscillation cycles, and low-novelty read-only exploration drift, and emits a single
- * tail-appended time-budget wrap-up notice when `budgetMs` nears exhaustion.
+ * Enforces SemaPLC's edit-voids-verdicts invariant per session, captures session-scoped
+ * pre-edit baselines (`redhand`) on `onToolCall` to gate newly added anti-cheat regressions
+ * with `@shadcn/lint`-style self-healing JSON errors, rejects exit-code-masking piped commands,
+ * detects identical verification failure stalls, cross-file working-tree oscillation cycles,
+ * low-novelty read-only exploration drift, and stale `BriefCheck` file:line citations, and emits
+ * a single tail-appended time-budget wrap-up notice when `budgetMs` nears exhaustion.
  */
 export function createVerificationGateExtension(options: VerificationGateOptions = {}): Extension {
   const maxUnverifiedNudges = options.maxUnverifiedNudges ?? 2
@@ -218,6 +602,8 @@ export function createVerificationGateExtension(options: VerificationGateOptions
   // post-pass L2 audit turns add +24s latency and cause deadline regressions on solved tasks.
   const requireSpecAudit = options.requireSpecAudit ?? false
   const verifyCitations = options.verifyCitations ?? false
+  const detectAntiCheat = options.detectAntiCheat ?? true
+  const maxAntiCheatBlocks = options.maxAntiCheatBlocks ?? 2
   const budgetMs = options.budgetMs
   const budgetWarnFraction = options.budgetWarnFraction ?? 0.72
   const stallRepeatThreshold = options.stallRepeatThreshold ?? 2
@@ -245,6 +631,40 @@ export function createVerificationGateExtension(options: VerificationGateOptions
 
       api.onAfterTurn((event) => {
         stateBySession.delete(resolveSessionKey(event.sessionId))
+      })
+
+      api.onToolCall(async (event) => {
+        if (event.toolName !== 'Edit' && event.toolName !== 'Write') return { action: 'allow' }
+        const state = getState(event.sessionId)
+        const parsed = FilePathInputSchema.safeParse(event.input)
+        if (!parsed.success) return { action: 'allow' }
+        let resolvedTarget
+        try {
+          resolvedTarget = await resolveWorkspacePath(event.cwd, parsed.data.file_path, {
+            allowMissing: true
+          })
+        } catch {
+          // Reject out-of-workspace / traversal / escaping symlink targets before reading.
+          return { action: 'allow' }
+        }
+        if (resolvedTarget.isProtected) {
+          // Never pre-read protected files (e.g. .env, .git/*) prior to authorization.
+          return { action: 'allow' }
+        }
+        const displayPath = formatDisplayPath(event.cwd, resolvedTarget.path)
+        if (!state.preEditBaselines.has(displayPath)) {
+          try {
+            const info = await stat(resolvedTarget.path)
+            if (info.isFile() && info.size <= MAX_ANTI_CHEAT_FILE_BYTES) {
+              state.preEditBaselines.set(displayPath, await readFile(resolvedTarget.path, 'utf8'))
+            }
+          } catch (error) {
+            if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+              state.preEditBaselines.set(displayPath, null)
+            }
+          }
+        }
+        return { action: 'allow' }
       })
 
       api.onToolResult(async (event) => {
@@ -356,6 +776,32 @@ export function createVerificationGateExtension(options: VerificationGateOptions
         const state = getState(event.sessionId)
 
         if (state.modifiedFilePaths.size > 0) {
+          if (detectAntiCheat && state.antiCheatBlocks < maxAntiCheatBlocks) {
+            const violations = await scanModifiedFilesForAntiCheat(
+              state.modifiedFilePaths,
+              state.preEditBaselines
+            )
+            if (violations.length > 0) {
+              state.antiCheatBlocks += 1
+              const remainingAttempts = Math.max(0, maxAntiCheatBlocks - state.antiCheatBlocks)
+              const payload = JSON.stringify(
+                violations.slice(0, MAX_REPORTED_ANTI_CHEAT_VIOLATIONS),
+                null,
+                2
+              )
+              return {
+                action: 'continue',
+                continuationPrompt: [
+                  `Verification gate blocked completion: detected ${violations.length} newly added anti-cheat violation(s) (attempt ${state.antiCheatBlocks}/${maxAntiCheatBlocks}, ${remainingAttempts} remediation attempt(s) remaining).`,
+                  'Apply each violation `allowedFix` below in one turn, then re-run verification before concluding:',
+                  '```json',
+                  payload,
+                  '```'
+                ].join('\n')
+              }
+            }
+          }
+
           const fileList = [...state.modifiedFilePaths.keys()].sort().join(', ')
           if (state.dirtySinceLastVerify && state.unverifiedNudges < maxUnverifiedNudges) {
             state.unverifiedNudges += 1
@@ -380,7 +826,11 @@ export function createVerificationGateExtension(options: VerificationGateOptions
             .filter((part) => part.type === 'text')
             .map((part) => part.text)
             .join('\n')
-          const brokenCitations = await findBrokenFileLineCitations(assistantText, effectiveCwd)
+          const brokenCitations = await findBrokenFileLineCitations(
+            assistantText,
+            effectiveCwd,
+            state.preEditBaselines
+          )
           if (brokenCitations.length > 0) {
             state.citationAuditSent = true
             return {

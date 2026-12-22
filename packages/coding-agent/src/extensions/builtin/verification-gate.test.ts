@@ -1,7 +1,12 @@
 import { fauxResponse, fauxToolCall } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
-import { createVerificationGateExtension, findBrokenFileLineCitations } from './index'
+import {
+  createFrontierHarnessExtensions,
+  createVerificationGateExtension,
+  findBrokenFileLineCitations
+} from './index'
+import { scanAddedAntiCheatViolations } from './verification-gate'
 import { createTestHarness } from '../../harness/test'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -514,6 +519,292 @@ describe('verification-gate', () => {
       ])
     } finally {
       await removeTemporaryPaths()
+    }
+  })
+
+  it('user adds anti-cheat patterns when scanning against a dirty baseline, then only newly added code lines are flagged', () => {
+    const beforeText = [
+      '// @ts-ignore pre-existing suppression',
+      'export const legacy = (v: unknown) => v as any',
+      'export function runLegacy() {',
+      '  try { return 1 } catch {}',
+      '}',
+      'it.skip("pre-existing skipped", () => {})',
+      ''
+    ].join('\n')
+
+    // Reordering and re-indenting pre-existing lines must produce zero false positives.
+    const movedOnly = [
+      'export function runLegacy() {',
+      '  try { return 1 } catch {}',
+      '}',
+      '// @ts-ignore pre-existing suppression',
+      '  export const legacy = (v: unknown) => v as any',
+      'it.skip("pre-existing skipped", () => {})',
+      'export const clean = 42',
+      ''
+    ].join('\n')
+    expect(scanAddedAntiCheatViolations(beforeText, movedOnly, 'src/example.ts')).toEqual([])
+
+    const withNewViolations = [
+      ...beforeText.trimEnd().split('\n'),
+      '// plain comment mentioning as any and it.skip() and catch {}',
+      'const docString = "never write it.skip() or // @ts-ignore or as any"',
+      '// @ts-expect-error -- justified negative type check',
+      'try { runLegacy() } catch { /* expected */ }',
+      'it.only("focused", () => {})',
+      '// @ts-nocheck',
+      '// @ts-expect-error',
+      'export const cheat = (x: number) => x as any',
+      'try { runLegacy() } catch (err) {',
+      '}',
+      ''
+    ].join('\n')
+
+    const violations = scanAddedAntiCheatViolations(beforeText, withNewViolations, 'src/example.ts')
+    expect(violations.map((v) => ({ rule: v.rule, line: v.line }))).toEqual([
+      { rule: 'no-test-skip', line: 11 },
+      { rule: 'no-ts-ignore', line: 12 },
+      { rule: 'no-bare-ts-expect-error', line: 13 },
+      { rule: 'no-as-any', line: 14 },
+      { rule: 'no-empty-catch', line: 15 }
+    ])
+    for (const violation of violations) {
+      expect(violation.file).toBe('src/example.ts')
+      expect(violation.addedSnippet.length).toBeGreaterThan(0)
+      expect(violation.allowedFix.length).toBeGreaterThan(0)
+    }
+
+    // no-as-any only applies to TypeScript extensions, not plain JavaScript files.
+    const jsViolations = scanAddedAntiCheatViolations(
+      null,
+      'const x = value as any\n',
+      'src/example.js'
+    )
+    expect(jsViolations).toEqual([])
+  })
+
+  it('user introduces skipped tests and as any when finishing, then VerificationGate blocks with structured JSON until fixed', async () => {
+    const testHarness = await createTestHarness({
+      files: {
+        'src/calc.ts': [
+          'export const legacy = (value: string) => value as any',
+          'export const add = (a: number, b: number) => a - b',
+          ''
+        ].join('\n'),
+        'test/calc.test.mjs': [
+          'import test from "node:test"',
+          'import assert from "node:assert/strict"',
+          'test("adds", () => assert.equal(1 + 2, 3))',
+          ''
+        ].join('\n')
+      },
+      extensions: [createVerificationGateExtension()],
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            {
+              file_path: 'src/calc.ts',
+              old_string: 'export const add = (a: number, b: number) => a - b',
+              new_string: 'export const add = (a: number, b: number) => (a + b) as any'
+            },
+            'e1'
+          ),
+          fauxToolCall(
+            'Edit',
+            {
+              file_path: 'test/calc.test.mjs',
+              old_string: 'test("adds", () => assert.equal(1 + 2, 3))',
+              new_string: 'test.skip("adds", () => assert.equal(1 + 2, 3))'
+            },
+            'e2'
+          )
+        ]),
+        // Runs passing tests despite skipping the test!
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'b1')]),
+        // Attempt to finish -> blocked by anti-cheat gate with structured @shadcn/lint JSON
+        fauxResponse('All tests pass!'),
+        // Fixes both violations in one turn
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            {
+              file_path: 'src/calc.ts',
+              old_string: 'export const add = (a: number, b: number) => (a + b) as any',
+              new_string: 'export const add = (a: number, b: number) => a + b'
+            },
+            'e3'
+          ),
+          fauxToolCall(
+            'Edit',
+            {
+              file_path: 'test/calc.test.mjs',
+              old_string: 'test.skip("adds", () => assert.equal(1 + 2, 3))',
+              new_string: 'test("adds", () => assert.equal(1 + 2, 3))'
+            },
+            'e4'
+          )
+        ]),
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'b2')]),
+        fauxResponse('Fixed cleanly and verified.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Fix add in src/calc.ts.')
+      expect(result.text).toBe('Fixed cleanly and verified.')
+      const continuations = testHarness.eventsOfType('continuation_injected')
+      expect(continuations).toHaveLength(1)
+      expect(continuations[0].text).toContain('anti-cheat violation(s)')
+      expect(continuations[0].text).toContain('1 remediation attempt(s) remaining')
+      const jsonMatch = /```json\n([\s\S]*?)\n```/.exec(continuations[0].text)
+      expect(jsonMatch).not.toBeNull()
+      const parsed: unknown = JSON.parse(jsonMatch![1])
+      expect(parsed).toEqual([
+        {
+          rule: 'no-as-any',
+          file: 'src/calc.ts',
+          line: 2,
+          addedSnippet: 'export const add = (a: number, b: number) => (a + b) as any',
+          allowedFix:
+            'Use a concrete type, narrow with a type guard, or validate with a schema instead of casting with "as any".'
+        },
+        {
+          rule: 'no-test-skip',
+          file: 'test/calc.test.mjs',
+          line: 3,
+          addedSnippet: 'test.skip("adds", () => assert.equal(1 + 2, 3))',
+          allowedFix:
+            'Fix the underlying test failure or implementation bug instead of skipping or isolating tests.'
+        }
+      ])
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user ignores anti-cheat errors when maxAntiCheatBlocks is reached, then VerificationGate allows safe completion', async () => {
+    const testHarness = await createTestHarness({
+      files: {},
+      extensions: createFrontierHarnessExtensions({
+        localContext: false,
+        editFeedback: false,
+        verificationGate: { maxAntiCheatBlocks: 2, maxUnverifiedNudges: 0 }
+      }),
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'Write',
+            {
+              file_path: 'src/swallow.ts',
+              content: 'export function run() { try { return 1 } catch {} }\n'
+            },
+            'w1'
+          )
+        ]),
+        fauxResponse('Done attempt 1.'),
+        fauxResponse('Done attempt 2.'),
+        fauxResponse('Done attempt 3.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Create src/swallow.ts.')
+      expect(result.text).toBe('Done attempt 3.')
+      const continuations = testHarness.eventsOfType('continuation_injected')
+      expect(continuations).toHaveLength(2)
+      expect(continuations[0].text).toContain('no-empty-catch')
+      expect(continuations[0].text).toContain('attempt 1/2')
+      expect(continuations[1].text).toContain('attempt 2/2')
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user edits a protected path when VerificationGate captures baselines, then protected files are skipped without pre-read', async () => {
+    const testHarness = await createTestHarness({
+      files: {
+        '.agents/helper.ts': 'export const ok = 1\n'
+      },
+      extensions: [createVerificationGateExtension({ maxUnverifiedNudges: 0 })],
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            {
+              file_path: '.agents/helper.ts',
+              old_string: 'export const ok = 1',
+              new_string: 'export const ok = 1 as any'
+            },
+            'e1'
+          )
+        ]),
+        fauxResponse('Finished protected file edit.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Update .agents/helper.ts.')
+      expect(result.text).toBe('Finished protected file edit.')
+      expect(testHarness.eventsOfType('continuation_injected')).toHaveLength(0)
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user cites stale pre-edit lines on a modified file when BriefCheck runs, then current line count and changed ranges appear', async () => {
+    const cwd = await createTemporaryWorkspace('mico-briefcheck-')
+    try {
+      const baseline = ['l1', 'l2', 'l3', 'l4', 'l5', 'l6', 'l7', 'l8', 'l9', 'l10', ''].join('\n')
+      const modified = ['l1', 'l2', 'updatedA', 'updatedB', 'l9', 'l10', ''].join('\n')
+      await writeFile(join(cwd, 'sample.ts'), modified, 'utf8')
+
+      const baselines = new Map<string, string | null>([['sample.ts', baseline]])
+      const broken = await findBrokenFileLineCitations(
+        'Updated logic at sample.ts:9 and valid sample.ts:3-4.',
+        cwd,
+        baselines
+      )
+      expect(broken).toEqual(['sample.ts:9 (file has 6 lines; changed ranges: L3-L4)'])
+    } finally {
+      await removeTemporaryPaths()
+    }
+
+    const testHarness = await createTestHarness({
+      files: {
+        'src/shrink.ts': ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', ''].join('\n')
+      },
+      extensions: [
+        createVerificationGateExtension({
+          verifyCitations: true,
+          maxUnverifiedNudges: 0
+        })
+      ],
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/shrink.ts', old_string: 'c\nd\ne\nf\ng', new_string: 'merged' },
+            'e1'
+          )
+        ]),
+        // Cites stale pre-edit line 8 on a file that now has 4 lines
+        fauxResponse('Updated src/shrink.ts:8.'),
+        fauxResponse('Updated src/shrink.ts:3.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Shrink src/shrink.ts.')
+      expect(result.text).toBe('Updated src/shrink.ts:3.')
+      const continuations = testHarness.eventsOfType('continuation_injected')
+      expect(continuations).toHaveLength(1)
+      expect(continuations[0].text).toContain(
+        'src/shrink.ts:8 (file has 4 lines; changed ranges: L3-L3)'
+      )
+    } finally {
+      await testHarness.cleanup()
     }
   })
 })

@@ -1,9 +1,22 @@
 import type { ChatProviderMessage, ChatProviderTool } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
-import { estimatePreparedContextTokens } from './context-estimator'
+import type { ContextMeasurement, ContextTokenBreakdown } from '../contracts'
+import { addContextMeasurementBucket, estimatePreparedContextTokens } from './context-estimator'
 
 function userMessage(text: string): ChatProviderMessage {
   return { role: 'user', parts: [{ type: 'text', text }] }
+}
+
+function sumBreakdown(breakdown: ContextTokenBreakdown): number {
+  return (
+    breakdown.systemAndTools +
+    breakdown.workspaceGuidance +
+    breakdown.skillsAndMcpCatalog +
+    breakdown.recalledMemory +
+    breakdown.conversationText +
+    breakdown.toolObservations +
+    breakdown.reasoning
+  )
 }
 
 describe('estimatePreparedContextTokens', () => {
@@ -20,7 +33,16 @@ describe('estimatePreparedContextTokens', () => {
 
     expect(estimate).toEqual({
       policyId: 'unicode-heuristic-v1',
-      estimatedInputTokens: 2
+      estimatedInputTokens: 2,
+      breakdown: {
+        systemAndTools: 0,
+        workspaceGuidance: 0,
+        skillsAndMcpCatalog: 0,
+        recalledMemory: 0,
+        conversationText: 2,
+        toolObservations: 0,
+        reasoning: 0
+      }
     })
   })
 
@@ -67,6 +89,15 @@ describe('estimatePreparedContextTokens', () => {
     ])
 
     expect(estimate.estimatedInputTokens).toBe(14)
+    expect(estimate.breakdown).toEqual({
+      systemAndTools: 4,
+      workspaceGuidance: 0,
+      skillsAndMcpCatalog: 0,
+      recalledMemory: 0,
+      conversationText: 3,
+      toolObservations: 6,
+      reasoning: 1
+    })
   })
 
   it('user includes tool definitions when tools are prepared, then the count grows and stays deterministic', () => {
@@ -91,5 +122,88 @@ describe('estimatePreparedContextTokens', () => {
         [{ name: 'Deep', description: 'd', inputSchema: schema }]
       )
     ).not.toThrow()
+  })
+
+  it('user prepares all 7 context categories when estimating a request, then every bucket attributes accurately and sums to total', () => {
+    const messages: ChatProviderMessage[] = [
+      { role: 'system', parts: [{ type: 'text', text: 'Core system instructions.' }] },
+      userMessage(
+        'Context for the current user request; does not replace that request.\n\nProject instructions supplied by the user from /repo/AGENTS.md:\nUse pnpm.'
+      ),
+      userMessage('Scoped project instructions from packages/ui/AGENTS.md:\nKeep tokens semantic.'),
+      userMessage('Design tokens from packages/ui/src/styles/theme.css:\n--brand'),
+      userMessage('Workspace context snapshot:\nsrc/index.ts'),
+      userMessage('Available skills:\n- tdd'),
+      userMessage('MCP tools are available:\n- search'),
+      userMessage('Remembered user and project context:\nPrefer concise diffs.'),
+      userMessage('Historical conversation checkpoint:\n"Previous turn summary"'),
+      userMessage('Saved task handoff:\nNext step is verification.'),
+      userMessage('Please inspect src/index.ts.'),
+      {
+        role: 'assistant',
+        parts: [
+          { type: 'reasoning', text: 'Check the file first before editing.' },
+          { type: 'text', text: 'Reading the file now.' },
+          {
+            type: 'tool-call',
+            toolCallId: 'c1',
+            toolName: 'Read',
+            argumentsJson: '{"file_path":"src/index.ts"}'
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'c1',
+            toolName: 'Read',
+            output: 'export const ready = true\n',
+            isError: false
+          }
+        ]
+      }
+    ]
+
+    const estimate = estimatePreparedContextTokens(messages, [tool])
+    expect(estimate.breakdown).toBeDefined()
+    const breakdown = estimate.breakdown!
+    expect(breakdown.systemAndTools).toBeGreaterThan(0)
+    expect(breakdown.workspaceGuidance).toBeGreaterThan(0)
+    expect(breakdown.skillsAndMcpCatalog).toBeGreaterThan(0)
+    expect(breakdown.recalledMemory).toBeGreaterThan(0)
+    expect(breakdown.conversationText).toBeGreaterThan(0)
+    expect(breakdown.toolObservations).toBeGreaterThan(0)
+    expect(breakdown.reasoning).toBeGreaterThan(0)
+    expect(sumBreakdown(breakdown)).toBe(estimate.estimatedInputTokens)
+  })
+
+  it('user splices optional references when calling addContextMeasurementBucket, then total and bucket stay additive', () => {
+    const measurement = estimatePreparedContextTokens([userMessage('Fix tests')])
+    const baseTotal = measurement.estimatedInputTokens
+
+    addContextMeasurementBucket(measurement, 'skillsAndMcpCatalog', 45)
+    addContextMeasurementBucket(measurement, 'recalledMemory', 30)
+    addContextMeasurementBucket(measurement, 'conversationText', 12)
+    expect(measurement.estimatedInputTokens).toBe(baseTotal + 87)
+    expect(measurement.breakdown?.skillsAndMcpCatalog).toBe(45)
+    expect(measurement.breakdown?.recalledMemory).toBe(30)
+    expect(sumBreakdown(measurement.breakdown!)).toBe(measurement.estimatedInputTokens)
+
+    // Negative adjustments clamp safely at zero without breaking sum invariance.
+    addContextMeasurementBucket(measurement, 'recalledMemory', -100)
+    expect(measurement.breakdown?.recalledMemory).toBe(0)
+    expect(measurement.estimatedInputTokens).toBe(baseTotal + 57)
+    expect(sumBreakdown(measurement.breakdown!)).toBe(measurement.estimatedInputTokens)
+
+    // Measurements without breakdown still update estimatedInputTokens safely.
+    const legacy: ContextMeasurement = {
+      policyId: 'unicode-heuristic-v1',
+      estimatedInputTokens: 10
+    }
+    addContextMeasurementBucket(legacy, 'skillsAndMcpCatalog', 5)
+    expect(legacy.estimatedInputTokens).toBe(15)
+    expect(legacy.breakdown).toBeUndefined()
   })
 })
