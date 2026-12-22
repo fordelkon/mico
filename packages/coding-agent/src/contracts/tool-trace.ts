@@ -5,7 +5,8 @@ import { type ChatToolTracePresentation, ChatToolTracePresentationSchema } from 
 
 const SourceInputSchema = z.object({
   query: z.string().optional(),
-  mode: z.enum(['files', 'content']).optional(),
+  // Accepts both Grep modes ('files' | 'content') and DelegateResearch modes ('isolated' | 'fork').
+  mode: z.enum(['files', 'content', 'isolated', 'fork']).optional(),
   glob: z.string().optional(),
   command: z.string().optional(),
   content: z.string().optional(),
@@ -19,8 +20,13 @@ const SourceInputSchema = z.object({
 })
 
 function normalizeInput<T extends z.infer<typeof SourceInputSchema>>(input: T) {
+  // ChatToolTraceInput.mode displays Grep modes ('files' | 'content'); DelegateResearch modes
+  // ('isolated' | 'fork') are accepted at validation and reported via trace.details.mode.
+  const mode: 'files' | 'content' | undefined =
+    input.mode === 'files' || input.mode === 'content' ? input.mode : undefined
   return {
     ...input,
+    mode,
     path:
       input.file_path ??
       input.path ??

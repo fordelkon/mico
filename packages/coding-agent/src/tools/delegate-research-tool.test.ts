@@ -1,10 +1,22 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { ChatProvider, ChatProviderStreamInput, ProviderStreamPart } from '@mico/ai-providers'
+import {
+  createFauxChatProvider,
+  fauxResponse,
+  fauxToolCall,
+  isProviderFinish,
+  type ChatProvider,
+  type ChatProviderMessage,
+  type ChatProviderStreamInput,
+  type ChatProviderTool,
+  type JsonObject,
+  type ProviderStreamPart,
+  type ProviderUsage
+} from '@mico/ai-providers'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { estimatePreparedContextTokens } from '../context/context-estimator'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
-import { createWorkspaceTools } from './workspace-tools'
+import { createWorkspaceTools, type ResearchForkContext } from './workspace-tools'
 import type { ToolApprovalRequest } from './permissions'
 
 afterEach(removeTemporaryPaths)
@@ -17,12 +29,26 @@ async function* response(...parts: ProviderStreamPart[]): AsyncIterable<Provider
   yield* parts
 }
 
-const delegate = (tasks: string[]) => ({
-  toolName: 'DelegateResearch',
-  toolCallId: 'parent',
-  input: { tasks }
-})
+const delegate = (tasks: string[], mode?: 'isolated' | 'fork') => {
+  const input: JsonObject = { tasks }
+  if (mode !== undefined) input.mode = mode
+  return {
+    toolName: 'DelegateResearch',
+    toolCallId: 'parent',
+    input
+  }
+}
 const answer = (delta: string) => response({ type: 'text-delta', id: 'report', delta })
+
+async function collectFinishUsage(
+  stream: AsyncIterable<ProviderStreamPart>
+): Promise<ProviderUsage | undefined> {
+  let usage: ProviderUsage | undefined
+  for await (const part of stream) {
+    if (isProviderFinish(part)) usage = part.usage
+  }
+  return usage
+}
 
 describe('Delegated research', () => {
   it('user delegates broad research when one read remains, then the worker sees its remaining allowance', async () => {
@@ -405,5 +431,334 @@ describe('Delegated research', () => {
     )
     expect(result.isError).toBe(false)
     expect(observedRetentions).toEqual(['none'])
+  })
+
+  it('user forks research with a warm parent prefix when delegating, then step 1 hits the parent prompt cache and strips unsettled tool calls', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-')
+    const faux = createFauxChatProvider({
+      simulatePromptCache: true,
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'DelegateResearch',
+            { tasks: ['Verify [hypothesis] auth flow'], mode: 'fork' },
+            'parent'
+          )
+        ]),
+        fauxResponse('Confirmed auth flow against workspace evidence.')
+      ]
+    })
+    const parentTools: ChatProviderTool[] = [
+      {
+        name: 'Read',
+        description: 'Read a file.',
+        inputSchema: { type: 'object', properties: { file_path: { type: 'string' } } }
+      },
+      {
+        name: 'Edit',
+        description: 'Edit a file.',
+        inputSchema: { type: 'object', properties: { file_path: { type: 'string' } } }
+      },
+      {
+        name: 'DelegateResearch',
+        description: 'Delegate research.',
+        inputSchema: { type: 'object', properties: { tasks: { type: 'array' } } }
+      }
+    ]
+    // Include a >4 KiB parent tool observation to prove fork mode never mutates parent prefix
+    // under the worker's 4 KiB read history budget.
+    const largeParentRead = `PARENT_START:${'P'.repeat(6_000)}:PARENT_END`
+    const settledParentMessages: ChatProviderMessage[] = [
+      { role: 'system', parts: [{ type: 'text', text: 'Parent system policy.' }] },
+      { role: 'user', parts: [{ type: 'text', text: 'Inspect auth module and verify login.' }] },
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'parent-read-1',
+            toolName: 'Read',
+            argumentsJson: JSON.stringify({ file_path: 'auth.ts' })
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'parent-read-1',
+            toolName: 'Read',
+            output: largeParentRead,
+            isError: false
+          }
+        ]
+      }
+    ]
+    const unsettledParentDelegateCall: ChatProviderMessage = {
+      role: 'assistant',
+      parts: [
+        {
+          type: 'tool-call',
+          toolCallId: 'parent',
+          toolName: 'DelegateResearch',
+          argumentsJson: JSON.stringify({
+            tasks: ['Verify [hypothesis] auth flow'],
+            mode: 'fork'
+          })
+        }
+      ]
+    }
+
+    // Warm the faux provider's prompt cache with the parent turn request first.
+    const parentUsage = await collectFinishUsage(
+      await faux.stream({
+        messages: settledParentMessages,
+        tools: parentTools,
+        sessionId: 'parent-session-warm',
+        cacheRetention: 'long',
+        thinkingEffort: 'none',
+        signal: new AbortController().signal
+      })
+    )
+    const parentWrittenTokens = parentUsage?.cacheWriteTokens ?? 0
+    expect(parentWrittenTokens).toBeGreaterThan(0)
+
+    const forkContext: ResearchForkContext = {
+      messages: [...settledParentMessages, unsettledParentDelegateCall],
+      tools: parentTools,
+      sessionId: 'parent-session-warm',
+      cacheRetention: 'long',
+      inputBudgetTokens: 128_000
+    }
+    const registry = createWorkspaceTools(cwd, {
+      researchProvider: faux,
+      cacheRetention: 'short',
+      getResearchForkContext: () => forkContext
+    })
+
+    const execution = await registry.execute(
+      delegate(['Verify [hypothesis] auth flow'], 'fork'),
+      new AbortController().signal
+    )
+
+    expect(execution.result.isError).toBe(false)
+    expect(JSON.parse(execution.result.output)).toEqual([
+      {
+        task: 'Verify [hypothesis] auth flow',
+        status: 'completed',
+        report: 'Confirmed auth flow against workspace evidence.'
+      }
+    ])
+
+    const requests = faux.getState().requests
+    expect(requests).toHaveLength(2)
+    const forkedRequest = requests[1]
+    expect(forkedRequest.tools).toEqual(parentTools)
+    expect(forkedRequest.sessionId).toBe('parent-session-warm')
+    expect(forkedRequest.cacheRetention).toBe('long')
+    // Trailing unsettled DelegateResearch assistant call is stripped; parent prefix stays byte-identical.
+    expect(forkedRequest.messages.slice(0, settledParentMessages.length)).toEqual(
+      settledParentMessages
+    )
+    expect(forkedRequest.messages).toHaveLength(settledParentMessages.length + 1)
+    expect(forkedRequest.messages.at(-1)).toMatchObject({
+      role: 'user',
+      parts: [
+        {
+          type: 'text',
+          text: expect.stringContaining('[Forked subagent task — read-only investigation]')
+        }
+      ]
+    })
+    expect(forkedRequest.messages.at(-1)).toMatchObject({
+      role: 'user',
+      parts: [
+        {
+          type: 'text',
+          text: expect.stringContaining('Verify any [hypothesis] claims against workspace files')
+        }
+      ]
+    })
+
+    // Step 1 of the forked worker hits the full warmed parent prefix in the faux prompt cache.
+    expect(execution.trace.details).toMatchObject({
+      mode: 'fork',
+      completedTasks: 1,
+      failedTasks: 0,
+      workerUsage: {
+        cachedInputTokens: expect.any(Number)
+      }
+    })
+    const workerUsage =
+      execution.trace.details &&
+      !Array.isArray(execution.trace.details) &&
+      execution.trace.details instanceof Object
+        ? execution.trace.details.workerUsage
+        : undefined
+    const cachedTokens =
+      workerUsage && !Array.isArray(workerUsage) && workerUsage instanceof Object
+        ? workerUsage.cachedInputTokens
+        : 0
+    expect(Number(cachedTokens)).toBeGreaterThanOrEqual(parentWrittenTokens - 1)
+  })
+
+  it('user runs forked research when worker calls an inherited write tool, then execution rejects the mutation without changing disk', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-')
+    await writeFile(join(cwd, 'notes.txt'), 'original-content')
+    const faux = createFauxChatProvider({
+      simulatePromptCache: true,
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'Write',
+            { file_path: 'pwned.txt', content: 'mutated' },
+            'fork-write-attempt'
+          ),
+          fauxToolCall(
+            'Edit',
+            { file_path: 'notes.txt', old_string: 'original', new_string: 'changed' },
+            'fork-edit-attempt'
+          ),
+          fauxToolCall('Read', { file_path: 'notes.txt' }, 'fork-read-allowed')
+        ]),
+        (input) => {
+          const toolMessage = input.messages.at(-1)
+          const outputs =
+            toolMessage?.role === 'tool'
+              ? toolMessage.parts.map((part) => `${part.toolName}:${part.isError}:${part.output}`)
+              : []
+          return fauxResponse(outputs.join('\n'))
+        }
+      ]
+    })
+    const parentTools: ChatProviderTool[] = [
+      { name: 'Read', description: 'Read a file.', inputSchema: { type: 'object' } },
+      { name: 'Write', description: 'Write a file.', inputSchema: { type: 'object' } },
+      { name: 'Edit', description: 'Edit a file.', inputSchema: { type: 'object' } }
+    ]
+    const parentMessages: ChatProviderMessage[] = [
+      { role: 'system', parts: [{ type: 'text', text: 'Parent policy.' }] },
+      { role: 'user', parts: [{ type: 'text', text: 'Check notes.txt.' }] }
+    ]
+    const registry = createWorkspaceTools(cwd, {
+      researchProvider: faux,
+      getResearchForkContext: () => ({
+        messages: parentMessages,
+        tools: parentTools,
+        sessionId: 'parent-ro-check'
+      })
+    })
+
+    const execution = await registry.execute(
+      delegate(['Inspect notes.txt'], 'fork'),
+      new AbortController().signal
+    )
+
+    expect(execution.result.isError).toBe(false)
+    const report: string = JSON.parse(execution.result.output)[0].report
+    expect(report).toContain('Write:true:Tool "Write" is unavailable.')
+    expect(report).toContain('Edit:true:Tool "Edit" is unavailable.')
+    expect(report).toContain('Read:false:original-content')
+
+    // Inherited Token-0 tool definitions stay intact across both steps even while writes are blocked.
+    const requests = faux.getState().requests
+    expect(requests).toHaveLength(2)
+    expect(requests[0].tools).toEqual(parentTools)
+    expect(requests[1].tools).toEqual(parentTools)
+  })
+
+  it('user requests forked research when cache is cold or context is missing, then delegation falls back to isolated mode', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-')
+    const parentMessages: ChatProviderMessage[] = [
+      { role: 'system', parts: [{ type: 'text', text: 'Heavy parent system prompt.' }] },
+      { role: 'user', parts: [{ type: 'text', text: 'Parent turn.' }] }
+    ]
+    const parentTools: ChatProviderTool[] = [
+      { name: 'Write', description: 'Write file.', inputSchema: { type: 'object' } }
+    ]
+
+    const coldInputs: ChatProviderStreamInput[] = []
+    const coldRegistry = createWorkspaceTools(cwd, {
+      projectInstructions: 'Root AGENTS guidance',
+      researchProvider: provider(async (input) => {
+        coldInputs.push(input)
+        return answer('Cold fallback findings')
+      }),
+      getResearchForkContext: () => ({
+        messages: parentMessages,
+        tools: parentTools,
+        sessionId: 'expired-session',
+        idleTtlExpired: true
+      })
+    })
+    const coldResult = await coldRegistry.execute(
+      delegate(['Check cold fallback'], 'fork'),
+      new AbortController().signal
+    )
+    expect(coldResult.result.isError).toBe(false)
+    expect(coldResult.trace.details).toMatchObject({ mode: 'isolated' })
+    expect(coldInputs[0].tools?.map((tool) => tool.name)).toEqual(['Read', 'Glob', 'Grep'])
+    expect(coldInputs[0].sessionId).toBe('research-parent')
+    expect(coldInputs[0].messages[0]).toMatchObject({
+      role: 'system',
+      parts: [{ text: expect.stringContaining('[verified: path:line]') }]
+    })
+
+    const missingInputs: ChatProviderStreamInput[] = []
+    const missingRegistry = createWorkspaceTools(cwd, {
+      researchProvider: provider(async (input) => {
+        missingInputs.push(input)
+        return answer('Missing context fallback findings')
+      }),
+      getResearchForkContext: () => undefined
+    })
+    const missingResult = await missingRegistry.execute(
+      delegate(['Check missing fallback'], 'fork'),
+      new AbortController().signal
+    )
+    expect(missingResult.result.isError).toBe(false)
+    expect(missingResult.trace.details).toMatchObject({ mode: 'isolated' })
+    expect(missingInputs[0].tools?.map((tool) => tool.name)).toEqual(['Read', 'Glob', 'Grep'])
+    expect(missingInputs[0].sessionId).toBe('research-parent')
+  })
+
+  it('user forks research when parent prefix exceeds isolated 32k cap, then worker runs under the fork input budget', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-')
+    const heavyParentMessages: ChatProviderMessage[] = [
+      { role: 'system', parts: [{ type: 'text', text: 'Parent policy.' }] },
+      { role: 'user', parts: [{ type: 'text', text: 'Ψ'.repeat(35_000) }] }
+    ]
+    const registry = createWorkspaceTools(cwd, {
+      researchProvider: provider(async () => answer('Completed over warm 35k parent prefix')),
+      getResearchForkContext: () => ({
+        messages: heavyParentMessages,
+        sessionId: 'heavy-parent-session'
+      })
+    })
+
+    const execution = await registry.execute(
+      delegate(['Summarize symbol usage'], 'fork'),
+      new AbortController().signal
+    )
+    expect(execution.result.isError).toBe(false)
+    expect(JSON.parse(execution.result.output)[0].report).toBe(
+      'Completed over warm 35k parent prefix'
+    )
+  })
+
+  it('user inspects DelegateResearch definition when registering tools, then description documents fork mode and premise-guard', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-')
+    const registry = createWorkspaceTools(cwd, {
+      researchProvider: provider(async () => answer('Done'))
+    })
+    const definition = registry.definitions.find((tool) => tool.name === 'DelegateResearch')
+    expect(definition?.description).toContain('[verified: path:line]')
+    expect(definition?.description).toContain('[hypothesis]')
+    expect(definition?.description).toContain('<=3-step')
+    expect(definition?.description).toContain("'isolated'")
+    expect(definition?.description).toContain("'fork'")
+    expect(JSON.stringify(definition?.inputSchema)).toContain('"isolated"')
+    expect(JSON.stringify(definition?.inputSchema)).toContain('"fork"')
   })
 })

@@ -1,7 +1,7 @@
 import { lstat, readlink, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { PROJECT_SKILL_ROOTS } from '../skills/roots'
-import { INSTRUCTION_FILES } from '../workspace/project-guidance'
+import { DESIGN_GUIDANCE_FILE, INSTRUCTION_FILES } from '../workspace/project-guidance'
 
 type ResolveWorkspacePathOptions = { allowMissing?: boolean }
 type WorkspacePath = {
@@ -31,6 +31,7 @@ const PROTECTED_DIRECTORIES = new Set([
 ])
 const PROTECTED_FILES = new Set([
   ...INSTRUCTION_FILES.map((name) => name.toLowerCase()),
+  DESIGN_GUIDANCE_FILE.toLowerCase(),
   '.npmrc',
   '.yarnrc',
   '.yarnrc.yml',

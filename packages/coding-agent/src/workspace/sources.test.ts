@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
+import { RECOMMENDED_GUIDANCE_MAX_BYTES } from './project-guidance'
 import { prepareWorkspaceSources } from './sources'
 
 describe('prepareWorkspaceSources', () => {
@@ -105,5 +106,36 @@ describe('prepareWorkspaceSources', () => {
     await expect(turn.loadInvokedSkill('project-agents:review', 'renamed')).rejects.toThrow(
       'The selected skill identity changed.'
     )
+  })
+
+  it('user prepares workspace sources when guidance exceeds 32 KiB, then root guidance byte diagnostics are reported', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'mico-sources-'))
+    directories.push(cwd)
+    const compact = 'Compact map'
+    await writeFile(join(cwd, 'AGENTS.md'), compact)
+
+    const smallSources = await prepareWorkspaceSources(cwd, { userHome: join(cwd, 'home') })
+    expect(smallSources.rootGuidanceBytes).toBe(Buffer.byteLength(compact, 'utf8'))
+    expect(smallSources.rootGuidanceExceedsRecommended).toBe(false)
+
+    const oversized = 'G'.repeat(RECOMMENDED_GUIDANCE_MAX_BYTES + 128)
+    await writeFile(join(cwd, 'AGENTS.md'), oversized)
+    const largeSources = await prepareWorkspaceSources(cwd, { userHome: join(cwd, 'home') })
+    expect(largeSources.rootGuidanceBytes).toBe(RECOMMENDED_GUIDANCE_MAX_BYTES + 128)
+    expect(largeSources.rootGuidanceExceedsRecommended).toBe(true)
+
+    const overridden = await prepareWorkspaceSources(cwd, {
+      discoverSkills: false,
+      projectGuidance: oversized
+    })
+    expect(overridden.rootGuidanceBytes).toBe(RECOMMENDED_GUIDANCE_MAX_BYTES + 128)
+    expect(overridden.rootGuidanceExceedsRecommended).toBe(true)
+
+    const disabled = await prepareWorkspaceSources(cwd, {
+      discoverSkills: false,
+      discoverGuidance: false
+    })
+    expect(disabled.rootGuidanceBytes).toBe(0)
+    expect(disabled.rootGuidanceExceedsRecommended).toBe(false)
   })
 })

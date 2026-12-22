@@ -4,7 +4,11 @@ import type { MemoryContext } from '../memory/schema'
 import type { SkillSnapshot } from '../skills/snapshot'
 import { createBashTool } from './bash-tool'
 import { registerTool, type RegisteredAgentTool } from './contract'
-import { createDelegateResearchTool } from './delegate-research-tool'
+import {
+  createDelegateResearchTool,
+  type DelegateResearchToolOptions,
+  type ResearchForkContext
+} from './delegate-research-tool'
 import { createEditTool } from './filesystem/edit-tool'
 import { createMcpTools, type McpTool } from './mcp-tools'
 import { createMemoryTools } from './memory-tools'
@@ -34,6 +38,7 @@ type WorkspaceToolOptions = ToolRegistryOptions & {
   researchProvider?: ChatProvider
   projectInstructions?: string
   cacheRetention?: CacheRetention
+  getResearchForkContext?: () => ResearchForkContext | undefined
   readTaskProgress?: () => TaskProgress | null
   toolProfile?: ToolProfile
   includeTools?: readonly string[]
@@ -116,10 +121,13 @@ function createWorkspaceTools(
       )
       if (options.observations) tools.push(registerTool(createReadToolResult(options.observations)))
       if (options.researchProvider) {
-        const researchOptions =
-          options.cacheRetention !== undefined
-            ? { cacheRetention: options.cacheRetention }
-            : undefined
+        const researchOptions: DelegateResearchToolOptions = {}
+        if (options.cacheRetention !== undefined) {
+          researchOptions.cacheRetention = options.cacheRetention
+        }
+        if (options.getResearchForkContext !== undefined) {
+          researchOptions.getForkContext = options.getResearchForkContext
+        }
         tools.push(
           registerTool(
             createDelegateResearchTool(
@@ -170,4 +178,4 @@ function createWorkspaceTools(
 }
 
 export { createWorkspaceTools }
-export type { ToolProfile, WorkspaceToolOptions }
+export type { ResearchForkContext, ToolProfile, WorkspaceToolOptions }

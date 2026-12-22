@@ -142,4 +142,31 @@ describe('resolveWorkspacePath', () => {
     expect(viaAlias.isSensitiveCredential).toBe(true)
     expect(viaAlias.canonical).toContain('.env.production')
   })
+
+  it('user resolves DESIGN.md or nested AGENTS.md when checking write policy, then both are marked protected', async () => {
+    const workspace = await createWorkspace()
+    await mkdir(join(workspace, 'packages', 'foo'), { recursive: true })
+    await writeFile(join(workspace, 'DESIGN.md'), '---\nbrand: "#000"\n---\n')
+    await writeFile(join(workspace, 'packages', 'foo', 'AGENTS.md'), 'Scoped rules')
+    await writeFile(join(workspace, 'packages', 'foo', 'notes.md'), 'Ordinary notes')
+
+    const rootDesign = await resolveWorkspacePath(workspace, 'DESIGN.md')
+    expect(rootDesign.isProtected).toBe(true)
+
+    const nestedDesign = await resolveWorkspacePath(workspace, 'packages/ui/DESIGN.md', {
+      allowMissing: true
+    })
+    expect(nestedDesign.isProtected).toBe(true)
+
+    const adsDesign = await resolveWorkspacePath(workspace, 'DESIGN.md:$DATA', {
+      allowMissing: true
+    })
+    expect(adsDesign.isProtected).toBe(true)
+
+    const nestedAgents = await resolveWorkspacePath(workspace, 'packages/foo/AGENTS.md')
+    expect(nestedAgents.isProtected).toBe(true)
+
+    const ordinaryDoc = await resolveWorkspacePath(workspace, 'packages/foo/notes.md')
+    expect(ordinaryDoc.isProtected).toBe(false)
+  })
 })

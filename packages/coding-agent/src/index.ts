@@ -255,9 +255,17 @@ export {
 } from './tools/task-progress-tool'
 export {
   createWorkspaceTools,
+  type ResearchForkContext,
   type ToolProfile,
   type WorkspaceToolOptions
 } from './tools/workspace-tools'
+export {
+  loadRootProjectGuidance,
+  loadScopedGuidanceForPath,
+  RECOMMENDED_GUIDANCE_MAX_BYTES,
+  type RootGuidanceResult,
+  type ScopedGuidanceEntry
+} from './workspace/project-guidance'
 export {
   extractExportOutline,
   extractSymbolOutline,

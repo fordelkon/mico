@@ -1,11 +1,15 @@
 import { createSkillSnapshot, type SkillSnapshot } from '../skills/snapshot'
-import { loadProjectInstructions } from './project-guidance'
+import { loadRootProjectGuidance, RECOMMENDED_GUIDANCE_MAX_BYTES } from './project-guidance'
 
 /** Workspace sources are captured once; consumers compose policy and execution separately. */
 interface WorkspaceSources {
   cwd: string
   skills: SkillSnapshot
   projectInstructions: string | null
+  /** Raw UTF-8 byte length of the root guidance source (`deusyu/harness-engineering` 32 KiB discipline). */
+  rootGuidanceBytes?: number
+  /** True when the root guidance exceeds the 32 KiB Map-not-Manual threshold. */
+  rootGuidanceExceedsRecommended?: boolean
   loadInvokedSkill(skillId: string, displayName: string): Promise<string>
 }
 
@@ -20,6 +24,8 @@ interface WorkspaceDiscovery {
   cwd: string | null
   skills: SkillSnapshot | undefined
   projectInstructions: string | null
+  rootGuidanceBytes?: number
+  rootGuidanceExceedsRecommended?: boolean
 }
 
 function prepareWorkspaceSources(
@@ -34,18 +40,41 @@ async function prepareWorkspaceSources(
   cwd: string | null,
   options: DiscoveryOptions = {}
 ): Promise<WorkspaceDiscovery | WorkspaceSources> {
-  const [skills, projectInstructions] = await Promise.all([
+  const [skills, guidance] = await Promise.all([
     cwd !== null && options.discoverSkills !== false
       ? createSkillSnapshot(cwd, options.userHome)
       : undefined,
-    options.projectGuidance ??
-      (cwd !== null && options.discoverGuidance !== false ? loadProjectInstructions(cwd) : null)
+    options.projectGuidance !== undefined
+      ? (() => {
+          const rootBytes = Buffer.byteLength(options.projectGuidance, 'utf8')
+          return {
+            content: options.projectGuidance,
+            rootBytes,
+            exceedsRecommendedBytes: rootBytes > RECOMMENDED_GUIDANCE_MAX_BYTES
+          }
+        })()
+      : cwd !== null && options.discoverGuidance !== false
+        ? loadRootProjectGuidance(cwd)
+        : { content: null, rootBytes: 0, exceedsRecommendedBytes: false }
   ])
-  if (!skills || cwd === null) return { cwd, skills, projectInstructions }
+  const projectInstructions = guidance.content
+  const rootGuidanceBytes = guidance.rootBytes
+  const rootGuidanceExceedsRecommended = guidance.exceedsRecommendedBytes
+  if (!skills || cwd === null) {
+    return {
+      cwd,
+      skills,
+      projectInstructions,
+      rootGuidanceBytes,
+      rootGuidanceExceedsRecommended
+    }
+  }
   return {
     cwd,
     skills,
     projectInstructions,
+    rootGuidanceBytes,
+    rootGuidanceExceedsRecommended,
     loadInvokedSkill(skillId: string, displayName: string): Promise<string> {
       return skills.loadForUser(skillId, { displayName })
     }
@@ -53,4 +82,4 @@ async function prepareWorkspaceSources(
 }
 
 export { prepareWorkspaceSources }
-export type { WorkspaceSources }
+export type { WorkspaceDiscovery, WorkspaceSources }
