@@ -1,6 +1,4 @@
 import {
-  Alert,
-  AlertDescription,
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -10,7 +8,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-  AlertTitle,
   Badge,
   Button,
   Field,
@@ -18,7 +15,6 @@ import {
   FieldLabel,
   IconTooltipButton,
   Input,
-  Separator,
   Textarea,
   Toggle
 } from '@mico/ui'
@@ -36,20 +32,10 @@ import {
   ProviderHeadersSchema,
   toCustomProviderConfiguration
 } from '@shared/data/schemas/provider'
-import {
-  BookOpenIcon,
-  CheckCircle2Icon,
-  CircleXIcon,
-  EyeIcon,
-  EyeOffIcon,
-  PlugIcon,
-  SlidersHorizontalIcon,
-  TagIcon,
-  Trash2Icon
-} from 'lucide-react'
+import { CheckCircle2Icon, CircleXIcon, EyeIcon, EyeOffIcon, Trash2Icon } from 'lucide-react'
 import * as React from 'react'
 
-import { SettingsAlert, SettingsSectionCard } from '../settings-shell'
+import { SettingsAlert, SettingsDetails, SettingsSectionCard } from '../settings-shell'
 import { customProviderApiFormats } from './custom-provider-dialog'
 import { GlidingRadioSelect } from './gliding-radio-select'
 import { ProviderModelsSection } from './provider-models-section'
@@ -116,7 +102,12 @@ function ProvidersSection({
     setTestState('testing')
 
     try {
-      await window.api.providers.testModel({ configuration: providerConfiguration, modelId })
+      const parameters = models.find((model) => model.modelId === modelId)?.parameters
+      await window.api.providers.testModel({
+        configuration: providerConfiguration,
+        modelId,
+        parameters
+      })
       setStatus({ kind: 'success', message: `${modelId} is ready to use.` })
       setTestState('success')
     } catch (error) {
@@ -185,8 +176,8 @@ function ProvidersSection({
 
   return (
     <section aria-label="Provider configuration" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-      <div className="mx-auto w-full max-w-2xl px-6 py-6 sm:px-8">
-        <header className="flex flex-wrap items-start justify-between gap-4 pb-5">
+      <div className="mx-auto w-full max-w-2xl px-4 py-4 lg:px-6">
+        <header className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-start gap-3.5">
             <span
               aria-hidden="true"
@@ -202,10 +193,9 @@ function ProvidersSection({
               <h2 className="truncate font-serif text-xl leading-tight font-semibold tracking-[-0.015em] text-text-primary">
                 {providerLabel}
               </h2>
-              <p className="mt-1 text-[13px] leading-relaxed text-text-tertiary">
-                {customProvider
-                  ? `Use the configured ${customProvider.apiFormat} endpoint.`
-                  : 'Run open-source LLMs locally with Ollama.'}
+              <p className="mt-1 text-xs text-text-tertiary">
+                {models.filter((model) => model.enabled).length} of {models.length}{' '}
+                {models.length === 1 ? 'model' : 'models'} enabled
               </p>
               {status ? (
                 <div className="mt-3 flex flex-wrap items-center gap-2" role="status">
@@ -281,7 +271,6 @@ function ProvidersSection({
             />
           </div>
         </header>
-        <Separator className="opacity-45" variant="pencil" />
         {saveError ? (
           <SettingsAlert
             action={
@@ -301,60 +290,13 @@ function ProvidersSection({
             {saveError}
           </SettingsAlert>
         ) : null}
-        <div className="mt-6 space-y-6">
-          {!customProvider ? (
-            <Alert
-              aria-labelledby="getting-started-heading"
-              className="rounded-xl calm:px-5 calm:py-4"
-              ink={true}
-              role="note"
-              variant="note"
-            >
-              <BookOpenIcon aria-hidden="true" />
-              <AlertTitle>
-                <h3 className="text-sm font-semibold" id="getting-started-heading">
-                  Getting Started
-                </h3>
-              </AlertTitle>
-              <AlertDescription className="mt-1 space-y-1.5 text-[13px] leading-relaxed">
-                <p>Make sure Ollama is installed and running locally.</p>
-                <div className="space-y-1.5 pt-0.5">
-                  <p>
-                    Install:{' '}
-                    <a
-                      className="font-medium text-brand underline decoration-brand/45 underline-offset-4 transition-colors hover:decoration-brand"
-                      href="https://ollama.com/download"
-                      rel="noreferrer"
-                      target="_blank"
-                    >
-                      ollama.com/download
-                    </a>
-                  </p>
-                  <p>
-                    Pull a model:{' '}
-                    <code className="rounded border border-border-subtle/80 bg-surface-primary/80 px-1.5 py-0.5 font-mono text-xs text-text-primary">
-                      ollama pull llama3.2
-                    </code>
-                  </p>
-                  <p>
-                    Run:{' '}
-                    <code className="rounded border border-border-subtle/80 bg-surface-primary/80 px-1.5 py-0.5 font-mono text-xs text-text-primary">
-                      ollama serve
-                    </code>
-                  </p>
-                </div>
-              </AlertDescription>
-            </Alert>
-          ) : null}
-          {customProvider ? (
-            <SettingsSectionCard
-              contentClassName="space-y-4"
-              description="Display name shown across Mico and model pickers."
-              headingId="provider-details-heading"
-              headingLevel="h3"
-              icon={<TagIcon />}
-              title="Provider details"
-            >
+        <div className="mt-4 space-y-5">
+          <SettingsSectionCard
+            contentClassName="space-y-3 p-4"
+            padded={false}
+            aria-label="Connection"
+          >
+            {customProvider ? (
               <Field invalid={Boolean(fieldErrors.name)}>
                 <FieldLabel htmlFor={`${providerId}-name`}>Provider name</FieldLabel>
                 <Input
@@ -370,20 +312,7 @@ function ProvidersSection({
                   {fieldErrors.name}
                 </FieldError>
               </Field>
-            </SettingsSectionCard>
-          ) : null}
-          <SettingsSectionCard
-            contentClassName="space-y-4"
-            description={
-              customProvider
-                ? 'Endpoint address and optional authentication key.'
-                : 'Local endpoint URL where Ollama is listening.'
-            }
-            headingId="connection-heading"
-            headingLevel="h3"
-            icon={<PlugIcon />}
-            title="Connection"
-          >
+            ) : null}
             <Field invalid={Boolean(fieldErrors.baseUrl)}>
               <FieldLabel htmlFor={`${providerId}-base-url`}>Base URL</FieldLabel>
               <Input
@@ -445,61 +374,82 @@ function ProvidersSection({
                 </div>
               </Field>
             ) : null}
+            {customProvider ? (
+              <>
+                <fieldset aria-label="API format" className="space-y-1.5">
+                  <legend className="text-sm font-medium text-foreground">API format</legend>
+                  <GlidingRadioSelect
+                    aria-label="API format"
+                    onValueChange={(apiFormat) => saveCustomProvider({ apiFormat })}
+                    options={customProviderApiFormats}
+                    value={customProvider.apiFormat}
+                  />
+                </fieldset>
+                <SettingsDetails
+                  title="Custom headers"
+                  summary={Object.keys(customProvider.headers).length || 'Optional'}
+                >
+                  <Field>
+                    <FieldLabel htmlFor={`${providerId}-headers`}>Custom headers (JSON)</FieldLabel>
+                    <Textarea
+                      className="min-h-24 font-mono"
+                      id={`${providerId}-headers`}
+                      ink={false}
+                      onBlur={() => {
+                        try {
+                          saveCustomProvider({
+                            headers: customProviderHeaders.trim()
+                              ? ProviderHeadersSchema.parse(JSON.parse(customProviderHeaders))
+                              : {}
+                          })
+                        } catch {
+                          setStatus({
+                            kind: 'error',
+                            message: 'Custom headers must be valid JSON.'
+                          })
+                        }
+                      }}
+                      onChange={(event) => {
+                        setCustomProviderHeadersDraft({ providerId, value: event.target.value })
+                        try {
+                          editCustomProvider({
+                            headers: event.target.value.trim()
+                              ? ProviderHeadersSchema.parse(JSON.parse(event.target.value))
+                              : {}
+                          })
+                        } catch {
+                          // Keep the invalid draft local until the user corrects it.
+                        }
+                      }}
+                      placeholder={'{\n  "User-Agent": "Mico"\n}'}
+                      spellCheck={false}
+                      value={customProviderHeaders}
+                    />
+                  </Field>
+                </SettingsDetails>
+              </>
+            ) : (
+              <SettingsDetails title="Set up Ollama">
+                <div className="space-y-2 text-xs leading-relaxed text-text-secondary">
+                  <p>
+                    <a
+                      className="font-medium text-brand underline underline-offset-4"
+                      href="https://ollama.com/download"
+                      rel="noreferrer"
+                      target="_blank"
+                    >
+                      Install Ollama
+                    </a>{' '}
+                    and start it locally with <code>ollama serve</code>.
+                  </p>
+                  <p>
+                    Download a model with <code>ollama pull llama3.2</code>, then select Fetch
+                    below.
+                  </p>
+                </div>
+              </SettingsDetails>
+            )}
           </SettingsSectionCard>
-          {customProvider ? (
-            <SettingsSectionCard
-              contentClassName="space-y-4"
-              description="Request wire format and extra HTTP headers sent with every request."
-              headingId="custom-connection-heading"
-              headingLevel="h3"
-              icon={<SlidersHorizontalIcon />}
-              title="Custom connection settings"
-            >
-              <fieldset aria-label="API format" className="space-y-1.5">
-                <legend className="text-sm font-medium text-foreground">API format</legend>
-                <GlidingRadioSelect
-                  aria-label="API format"
-                  onValueChange={(apiFormat) => saveCustomProvider({ apiFormat })}
-                  options={customProviderApiFormats}
-                  value={customProvider.apiFormat}
-                />
-              </fieldset>
-              <Field>
-                <FieldLabel htmlFor={`${providerId}-headers`}>Custom headers (JSON)</FieldLabel>
-                <Textarea
-                  className="min-h-24 font-mono"
-                  id={`${providerId}-headers`}
-                  ink={false}
-                  onBlur={() => {
-                    try {
-                      saveCustomProvider({
-                        headers: customProviderHeaders.trim()
-                          ? ProviderHeadersSchema.parse(JSON.parse(customProviderHeaders))
-                          : {}
-                      })
-                    } catch {
-                      setStatus({ kind: 'error', message: 'Custom headers must be valid JSON.' })
-                    }
-                  }}
-                  onChange={(event) => {
-                    setCustomProviderHeadersDraft({ providerId, value: event.target.value })
-                    try {
-                      editCustomProvider({
-                        headers: event.target.value.trim()
-                          ? ProviderHeadersSchema.parse(JSON.parse(event.target.value))
-                          : {}
-                      })
-                    } catch {
-                      // Keep the invalid draft local until the user corrects it.
-                    }
-                  }}
-                  placeholder={'{\n  "User-Agent": "Mico"\n}'}
-                  spellCheck={false}
-                  value={customProviderHeaders}
-                />
-              </Field>
-            </SettingsSectionCard>
-          ) : null}
           <ProviderModelsSection
             isCustomProvider={Boolean(customProvider)}
             onFetchStart={() => {

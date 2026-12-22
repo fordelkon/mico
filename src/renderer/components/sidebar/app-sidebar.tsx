@@ -26,7 +26,16 @@ import {
 import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
 import type { Conversation } from '@renderer/types/chat'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-import { ArrowLeft, Moon, PanelLeft, Search, Settings, SquarePen, X } from 'lucide-react'
+import {
+  ArrowLeft,
+  ChevronRight,
+  Moon,
+  PanelLeft,
+  Search,
+  Settings,
+  SquarePen,
+  X
+} from 'lucide-react'
 import * as React from 'react'
 import { useAppearance } from '../appearance-provider'
 import type { SettingsPage } from '../settings/settings-main'
@@ -38,7 +47,7 @@ import {
 import { writePersistedSidebarWidth } from './sidebar-width'
 import './app-sidebar.css'
 
-import { settingsItems } from '../settings/settings-catalog'
+import { moreSettings, primarySettings, settingsItems } from '../settings/settings-catalog'
 
 type AppSidebarProps = {
   awaitingApprovalIds?: ReadonlySet<string>
@@ -121,14 +130,23 @@ function AppSidebar({
     [onSelectConversation]
   )
   const [filter, setFilter] = React.useState('')
+  const [showMore, setShowMore] = React.useState(() =>
+    moreSettings.some((item) => item.page === settingsPage)
+  )
+  const selectSettings = (page: SettingsPage): void => {
+    if (moreSettings.some((item) => item.page === page)) setShowMore(true)
+    setFilter('')
+    onSelectSettingsPage?.(page)
+    if (!settingsActive) onOpenSettings()
+  }
   const filteredItems = React.useMemo(() => {
     const terms = filter.trim().toLowerCase().split(/\s+/).filter(Boolean)
-    if (terms.length === 0) return settingsItems
+    if (terms.length === 0) return showMore ? settingsItems : primarySettings
     return settingsItems.filter((item) => {
       const haystack = `${item.group} ${item.label} ${item.keywords}`.toLowerCase()
       return terms.every((term) => haystack.includes(term))
     })
-  }, [filter])
+  }, [filter, showMore])
   const settingsHighlight = useGlidingHighlight<HTMLLIElement>()
   const { groups, recent } = React.useMemo(
     () => groupSidebarConversations(conversations, projects),
@@ -288,16 +306,6 @@ function AppSidebar({
     }
   }, [handleConversationSelection, shortcutTargets])
 
-  const handleSelectSettingsFromCommand = React.useCallback(
-    (page: SettingsPage): void => {
-      setSearchOpen(false)
-      setFilter('')
-      onSelectSettingsPage?.(page)
-      if (!settingsActive) onOpenSettings()
-    },
-    [onOpenSettings, onSelectSettingsPage, settingsActive]
-  )
-
   return (
     <>
       <Sidebar
@@ -327,7 +335,7 @@ function AppSidebar({
                       filteredItems[0] &&
                       !event.nativeEvent.isComposing
                     ) {
-                      onSelectSettingsPage?.(filteredItems[0].page)
+                      selectSettings(filteredItems[0].page)
                     }
                   }}
                   placeholder="Search settings..."
@@ -375,7 +383,7 @@ function AppSidebar({
                               className={
                                 index === 0
                                   ? 'px-3.5 pt-1 pb-1 text-[10.5px] font-semibold tracking-[0.06em] text-text-tertiary/85 uppercase'
-                                  : 'mt-3 border-t border-border-subtle/50 px-3.5 pt-3 pb-1 text-[10.5px] font-semibold tracking-[0.06em] text-text-tertiary/85 uppercase'
+                                  : 'mt-2 px-3.5 pt-1.5 pb-1 text-[10.5px] font-semibold tracking-[0.06em] text-text-tertiary/85 uppercase'
                               }
                               role="presentation"
                             >
@@ -390,13 +398,32 @@ function AppSidebar({
                               aria-current={settingsPage === page ? 'page' : undefined}
                               className="h-8 gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow) motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-3.75 [&_svg]:text-text-tertiary data-[active=true]:[&_svg]:text-text-primary"
                               isActive={settingsPage === page}
-                              onClick={() => onSelectSettingsPage?.(page)}
+                              onClick={() => selectSettings(page)}
                               tooltip={label}
                             >
                               <Icon aria-hidden="true" />
                               <span className="truncate">{label}</span>
                             </SidebarMenuButton>
                           </SidebarMenuItem>
+                          {!filter.trim() && index === primarySettings.length - 1 ? (
+                            <SidebarMenuItem
+                              {...settingsHighlight.getItemProps('more')}
+                              className="relative z-10 mx-1.5 mt-2"
+                            >
+                              <SidebarMenuButton
+                                aria-expanded={showMore}
+                                aria-label="More settings"
+                                className="h-8 gap-2.5 rounded-lg px-2.5 text-[13px] text-text-tertiary hover:bg-transparent hover:text-text-primary"
+                                onClick={() => setShowMore(!showMore)}
+                              >
+                                <ChevronRight
+                                  aria-hidden="true"
+                                  className={showMore ? 'size-3.75 rotate-90' : 'size-3.75'}
+                                />
+                                More
+                              </SidebarMenuButton>
+                            </SidebarMenuItem>
+                          ) : null}
                         </React.Fragment>
                       )
                     })}
@@ -623,7 +650,10 @@ function AppSidebar({
                     <CommandItem
                       key={page}
                       keywords={[group, ...keywords.split(' ')]}
-                      onSelect={() => handleSelectSettingsFromCommand(page)}
+                      onSelect={() => {
+                        setSearchOpen(false)
+                        selectSettings(page)
+                      }}
                       value={itemLabel}
                     >
                       <Icon aria-hidden="true" />

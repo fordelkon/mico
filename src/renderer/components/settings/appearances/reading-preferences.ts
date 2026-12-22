@@ -1,3 +1,4 @@
+import { ThinkingSelectionSchema } from '@mico/coding-agent/contracts'
 import * as React from 'react'
 import * as z from 'zod'
 import './reading-preferences.css'
@@ -14,6 +15,7 @@ const readingFields = {
   wrap: z.boolean().catch(false)
 }
 const chatFields = {
+  thinkingDepth: z.union([z.literal('last'), ThinkingSelectionSchema]).catch('last'),
   readAloud: z.boolean().catch(false),
   voice: z.string().max(1024).catch(''),
   rate: z.number().min(0.5).max(2).catch(1),

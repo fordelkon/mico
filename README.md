@@ -76,6 +76,14 @@ pnpm dev
 4. Return to the conversation and choose a model in the composer.
 5. Choose a workspace folder and start a conversation.
 
+### Model settings
+
+In **Settings → Providers**, use **Add model** on a custom provider or the sliders beside an existing model to set its display name, context window, maximum output, and temperature. Clear a value to restore its default.
+
+Mico reserves the maximum output from the context window when budgeting input and summaries. If you leave maximum output blank, Mico reserves a quarter of the window up to 16,384 tokens. Ollama receives the window size directly. Remote providers enforce their own limits.
+
+In **Settings → Chat**, choose the model and thinking depth for new conversations. Changing models in an empty chat updates the same selection. **Last used** follows the last thinking depth in this app session. OpenAI and Anthropic adapters omit temperature when sending reasoning requests. Choose **Off** to use a custom temperature.
+
 Ollama uses its native API. For LM Studio, start its local server and add a Chat Completions-compatible provider. See the [provider guide](packages/ai-providers/README.md#supported-providers) for supported protocols and base URL behavior.
 
 Model availability, tool calling, and reasoning support depend on the provider and model. Mico does not include a hosted model service. Conversations are stored locally; requests and their included context are sent to the provider you configure.

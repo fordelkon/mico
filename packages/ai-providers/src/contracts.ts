@@ -128,7 +128,15 @@ function providerFinish(input: Omit<ProviderFinish, 'type'>): ProviderFinish {
   return { type: 'provider-finish', ...input }
 }
 
-type ChatProviderConfiguration =
+type ChatProviderConfiguration = ChatProviderConnection & {
+  parameters?: {
+    contextWindow?: number
+    maxTokens?: number
+    temperature?: number
+  }
+}
+
+type ChatProviderConnection =
   | {
       provider: 'openai-responses'
       baseUrl: string

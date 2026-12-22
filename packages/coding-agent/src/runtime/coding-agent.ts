@@ -13,7 +13,6 @@ import { TurnExecutor, type TurnExecutorOptions } from './turn/executor'
 import { SessionRuntime } from './session-runtime'
 import { SessionCompactor, type SessionCompactionOutcome } from './compaction/compactor'
 import type { SessionTitleUpdate } from './title-generator'
-import { DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS } from './compaction/automatic'
 
 interface CodingAgentOptions
   extends Omit<
@@ -32,13 +31,7 @@ class CodingAgent {
   private readonly compactor: SessionCompactor
   private readonly sessionStates = new SessionRuntime()
 
-  constructor({
-    runtime,
-    models,
-    maxSummaryChars,
-    applicationInputBudgetTokens = DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS,
-    ...options
-  }: CodingAgentOptions) {
+  constructor({ runtime, models, maxSummaryChars, ...options }: CodingAgentOptions) {
     const extensionOptions =
       options.onExtensionError !== undefined || options.extensionHookTimeoutMs !== undefined
         ? {
@@ -61,7 +54,6 @@ class CodingAgent {
       runtime,
       profiles: this.profiles,
       compactor: this.compactor,
-      applicationInputBudgetTokens,
       getExtensionRunner,
       getSessionState: (sessionId) => this.sessionStates.forTurn(sessionId)
     })

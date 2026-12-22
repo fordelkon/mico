@@ -4,6 +4,7 @@ import {
   AlertTriangleIcon,
   BookOpenIcon,
   CheckCircle2Icon,
+  ChevronRightIcon,
   InfoIcon
 } from 'lucide-react'
 import * as React from 'react'
@@ -51,7 +52,7 @@ function SettingsPageShell({
 }: SettingsPageShellProps): React.JSX.Element {
   return (
     <div className="paper-canvas flex min-h-0 flex-1 flex-col overflow-hidden">
-      <header className="workspace-header-safe shrink-0 px-6 py-4 sm:px-8 sm:py-5">
+      <header className="workspace-header-safe shrink-0 px-6 py-3 sm:px-8 sm:py-4">
         <div
           className={joinClasses(
             'flex flex-wrap items-start justify-between gap-x-6 gap-y-3 sm:flex-nowrap',
@@ -89,10 +90,10 @@ function SettingsPageShell({
           {children}
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6 sm:px-8">
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5 sm:px-8">
           <div
             className={joinClasses(
-              'mx-auto flex w-full max-w-3xl flex-col gap-7',
+              'mx-auto flex w-full max-w-3xl flex-col gap-6',
               contentClassName
             )}
           >
@@ -197,6 +198,32 @@ function SettingsSectionCard({
   )
 }
 
+function SettingsDetails({
+  title,
+  summary,
+  children
+}: {
+  title: string
+  summary?: React.ReactNode
+  children: React.ReactNode
+}): React.JSX.Element {
+  return (
+    <details className="group/details min-w-0">
+      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-md text-[13px] font-medium text-text-secondary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring">
+        <ChevronRightIcon
+          aria-hidden="true"
+          className="size-3.5 shrink-0 group-open/details:rotate-90"
+        />
+        {title}
+        {summary ? (
+          <span className="ml-auto truncate text-xs font-normal text-text-tertiary">{summary}</span>
+        ) : null}
+      </summary>
+      <div className="pt-2">{children}</div>
+    </details>
+  )
+}
+
 type SettingsAlertProps = {
   variant?: SettingsAlertVariant
   title?: React.ReactNode
@@ -236,6 +263,7 @@ export {
   SettingsAlert,
   type SettingsAlertProps,
   type SettingsAlertVariant,
+  SettingsDetails,
   SettingsPageShell,
   type SettingsPageShellProps,
   SettingsSectionCard,

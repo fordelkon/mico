@@ -4,6 +4,7 @@ type ProviderMigration = {
     | '0002_add_provider_library_columns'
     | '0003_remove_lm_studio_builtin_provider'
     | '0004_remove_use_max_completion_tokens'
+    | '0005_model_parameters'
   sql: string
 }
 
@@ -75,6 +76,10 @@ const providerMigrations: readonly ProviderMigration[] = [
     sql: `
       ALTER TABLE providers DROP COLUMN use_max_completion_tokens;
     `
+  },
+  {
+    id: '0005_model_parameters',
+    sql: 'ALTER TABLE provider_models ADD COLUMN parameters TEXT;'
   }
 ]
 

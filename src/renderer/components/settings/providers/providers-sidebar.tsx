@@ -94,11 +94,11 @@ function ProvidersSidebar({
   return (
     <TooltipProvider delayDuration={350}>
       <aside
-        className="flex h-full shrink-0 flex-col overflow-hidden border-r border-border-subtle/70 bg-surface-secondary/35 transition-[width] duration-200 ease-out motion-reduce:transition-none dark:bg-surface-tertiary/30"
+        className="providers-sidebar flex h-full shrink-0 flex-col overflow-hidden border-r border-border-subtle/70 bg-surface-secondary/35 transition-[width] duration-200 ease-out motion-reduce:transition-none dark:bg-surface-tertiary/30"
         onBlurCapture={collapseWhenFocusLeavesRail}
         onMouseLeave={collapseWhenPointerLeavesRail}
         ref={railRef}
-        style={{ width: isExpanded ? '13rem' : '4rem' }}
+        data-searching={isExpanded}
       >
         <nav aria-label="Providers" className="flex min-h-0 flex-1 flex-col">
           <div className="flex h-13 shrink-0 items-center border-b border-border-subtle/60 px-2.5">
@@ -126,13 +126,14 @@ function ProvidersSidebar({
                 <TooltipTrigger asChild>
                   <Button
                     aria-label="Search providers"
-                    className="mx-auto size-9 rounded-lg text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-sidebar-row-hover hover:text-text-primary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+                    className="providers-sidebar__search mx-auto size-9 rounded-lg text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-sidebar-row-hover hover:text-text-primary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
                     ink={false}
                     onClick={() => setIsExpanded(true)}
                     size="icon"
                     variant="ghost"
                   >
                     <Search aria-hidden="true" className="size-4" />
+                    <span className="providers-sidebar__label text-[13px]">Search providers</span>
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="right">Search providers</TooltipContent>
@@ -182,13 +183,13 @@ function ProvidersSidebar({
                           </span>
                         ) : null}
                       </span>
-                      {isExpanded ? (
-                        <span className="ml-2.5 truncate text-[13px]">{provider.label}</span>
-                      ) : null}
-                      {isExpanded && isEnabled ? (
+                      <span className="providers-sidebar__label ml-1 truncate text-[13px]">
+                        {provider.label}
+                      </span>
+                      {isEnabled ? (
                         <span
                           aria-hidden="true"
-                          className="ml-auto size-1.5 shrink-0 rounded-full bg-success ring-2 ring-success/20"
+                          className="providers-sidebar__label ml-auto size-1.5 shrink-0 rounded-full bg-success ring-2 ring-success/20"
                         />
                       ) : null}
                     </Button>
@@ -232,11 +233,7 @@ function ProvidersSidebar({
                   <span className="flex size-6 shrink-0 items-center justify-center">
                     <PlusIcon aria-hidden="true" className="size-4" />
                   </span>
-                  <span
-                    className={`ml-2.5 text-[13px] whitespace-nowrap transition-opacity duration-150 motion-reduce:transition-none ${
-                      isExpanded ? 'opacity-100' : 'opacity-0'
-                    }`}
-                  >
+                  <span className="providers-sidebar__label ml-2.5 text-[13px] whitespace-nowrap">
                     Custom Provider
                   </span>
                 </Button>

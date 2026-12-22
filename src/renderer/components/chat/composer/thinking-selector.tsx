@@ -146,4 +146,4 @@ function ThinkingSelector({
   )
 }
 
-export { ThinkingSelector }
+export { ThinkingSelector, labels as thinkingEffortLabels }

@@ -466,6 +466,29 @@ describe('AppSidebar', () => {
     )
   })
 
+  it('user searches when More is collapsed, then hidden settings remain reachable', async () => {
+    const user = userEvent.setup()
+    const onSelectSettingsPage = vi.fn<NonNullable<AppSidebarProps['onSelectSettingsPage']>>()
+    renderSidebar({ settingsActive: true, onSelectSettingsPage })
+
+    const more = screen.getByRole('button', { name: 'More settings' })
+    expect(more).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('button', { name: 'Network' })).not.toBeInTheDocument()
+    const search = screen.getByRole('textbox', { name: 'Search settings' })
+    await user.type(search, 'timeout{Enter}')
+    expect(onSelectSettingsPage).toHaveBeenCalledWith('network')
+    expect(search).toHaveValue('')
+    expect(screen.getByRole('button', { name: 'More settings' })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    )
+    expect(screen.getByRole('button', { name: 'Network' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'More settings' }))
+    await user.type(search, 'context window{Enter}')
+    expect(onSelectSettingsPage).toHaveBeenLastCalledWith('providers')
+    expect(screen.getByRole('button', { name: 'MCP servers' })).toBeVisible()
+  })
+
   it.each([
     { label: 'Appearance settings', page: 'appearance' },
     { label: 'Providers settings', page: 'providers' },

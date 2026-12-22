@@ -19,7 +19,7 @@ import { ProviderInputLimitExceeded } from '../../context/provider-input'
 import { toProviderCheckpointContext } from '../../context/provider-messages'
 import type { ExecutionProfileSnapshot } from '../../contracts'
 import type { ExtensionRunner } from '../../extensions/runner'
-import type { SessionModelProfile } from '../../models/model-profile'
+import { modelInputBudget, type SessionModelProfile } from '../../models/model-profile'
 import type { CompactionNoticeReason, SessionCompactionStore } from '../../session/session-store'
 
 const MAX_NOTICE_MESSAGE_CHARS = 2_000
@@ -354,6 +354,7 @@ class SessionCompactor {
         const { summary, fileOps, retainedObservationHandles } = await generateCompactionSummary({
           textGeneration: this.textGeneration,
           provider: selection.provider,
+          modelInputBudget: modelInputBudget(selection.configuration),
           messages: source.messages,
           signal,
           maxSummaryChars: this.maxSummaryChars,

@@ -1,11 +1,17 @@
-import { Button, Toggle } from '@mico/ui'
-import { KeyboardIcon, MessageCircleIcon, PanelsTopLeftIcon, Volume2Icon } from 'lucide-react'
+import { Button, RadioSelect, Toggle } from '@mico/ui'
+import { KeyboardIcon, MessageCircleIcon, Volume2Icon } from 'lucide-react'
 import type * as React from 'react'
 
 import { defaultChat, useReadingEditor } from '../appearances/reading-preferences'
 import { SettingsSegmentedControl, settingsRowListClass } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
-import { SettingsAlert, SettingsPageShell, SettingsSectionCard } from '../settings-shell'
+import {
+  SettingsAlert,
+  SettingsDetails,
+  SettingsPageShell,
+  SettingsSectionCard
+} from '../settings-shell'
+import { NewChatSettings } from './new-chat-settings'
 import { SpeechSettings } from './speech'
 
 function ChatSettings(): React.JSX.Element {
@@ -15,15 +21,22 @@ function ChatSettings(): React.JSX.Element {
   return (
     <SettingsPageShell
       actions={
-        <Button ink={false} onClick={() => save(defaultChat)} size="sm" variant="outline">
-          Reset chat defaults
+        <Button
+          ink={false}
+          onClick={() => save(defaultChat)}
+          size="sm"
+          variant="outline"
+          title="Reset chat preferences and keep the selected model"
+        >
+          Reset preferences
         </Button>
       }
-      description="Customize the composer, message display, and agent activity."
+      description="Choose how new chats start and how replies appear."
       icon={<MessageCircleIcon />}
       title="Chat"
     >
       {error ? <SettingsAlert>{error}</SettingsAlert> : null}
+      <NewChatSettings />
 
       <SettingsSectionCard
         contentClassName={settingsRowListClass}
@@ -44,7 +57,11 @@ function ChatSettings(): React.JSX.Element {
         </SettingsRow>
 
         <SettingsRow
-          help={`${shortcut} can queue a new turn or guide the current reply. Both buttons remain available when supported.`}
+          help={
+            preferences.followUp === 'queue'
+              ? `${shortcut} queues your message for the next turn.`
+              : `${shortcut} sends a correction to the current reply.`
+          }
           title="During a reply"
         >
           <SettingsSegmentedControl
@@ -63,13 +80,9 @@ function ChatSettings(): React.JSX.Element {
         contentClassName={settingsRowListClass}
         icon={<MessageCircleIcon />}
         padded={false}
-        title="Messages"
+        title="Responses"
       >
-        <SettingsRow
-          help="Turn off to read the original message text."
-          htmlFor="chat-render-markdown"
-          title="Render Markdown"
-        >
+        <SettingsRow htmlFor="chat-render-markdown" title="Render Markdown">
           <Toggle
             aria-label="Render Markdown"
             checked={preferences.markdown}
@@ -80,7 +93,7 @@ function ChatSettings(): React.JSX.Element {
         </SettingsRow>
 
         <SettingsRow
-          help="The context breakdown stays available above the composer."
+          help="See the estimated input size above the composer."
           htmlFor="chat-show-tokens"
           title="Show token estimate"
         >
@@ -92,59 +105,53 @@ function ChatSettings(): React.JSX.Element {
             onCheckedChange={(showTokens) => save({ showTokens })}
           />
         </SettingsRow>
-      </SettingsSectionCard>
+        <div className="px-5 py-2.5">
+          <SettingsDetails title="Agent activity" summary="Reasoning and tool details">
+            <div className={`${settingsRowListClass} -mx-5`}>
+              <SettingsRow title="Show reasoning">
+                <RadioSelect
+                  align="end"
+                  aria-label="Show reasoning"
+                  onValueChange={(reasoning) => save({ reasoning })}
+                  options={[
+                    { value: 'collapsed', label: 'Collapsed' },
+                    { value: 'streaming', label: 'While thinking' },
+                    { value: 'expanded', label: 'Expanded' }
+                  ]}
+                  value={preferences.reasoning}
+                />
+              </SettingsRow>
 
-      <SettingsSectionCard
-        contentClassName={settingsRowListClass}
-        icon={<PanelsTopLeftIcon />}
-        padded={false}
-        title="Agent activity"
-      >
-        <SettingsRow
-          help="Choose when to expand reasoning supplied by the model."
-          title="Reasoning"
-        >
-          <SettingsSegmentedControl
-            aria-label="Reasoning"
-            onValueChange={(reasoning) => save({ reasoning })}
-            options={[
-              { value: 'collapsed', label: 'Collapsed' },
-              { value: 'streaming', label: 'While thinking' },
-              { value: 'expanded', label: 'Expanded' }
-            ]}
-            value={preferences.reasoning}
-          />
-        </SettingsRow>
+              <SettingsRow title="Expand tool details">
+                <RadioSelect
+                  align="end"
+                  aria-label="Expand tool details"
+                  onValueChange={(tools) => save({ tools })}
+                  options={[
+                    { value: 'errors', label: 'Failures only' },
+                    { value: 'edits', label: 'Edits and failures' },
+                    { value: 'all', label: 'All tools' }
+                  ]}
+                  value={preferences.tools}
+                />
+              </SettingsRow>
 
-        <SettingsRow
-          help="You can open or close any step while reading."
-          title="Expand tool details"
-        >
-          <SettingsSegmentedControl
-            aria-label="Expand tool details"
-            onValueChange={(tools) => save({ tools })}
-            options={[
-              { value: 'errors', label: 'Failures only' },
-              { value: 'edits', label: 'Edits and failures' },
-              { value: 'all', label: 'All tools' }
-            ]}
-            value={preferences.tools}
-          />
-        </SettingsRow>
-
-        <SettingsRow
-          help="Collapse long, successful runs into one summary unless you inspected a step."
-          htmlFor="chat-fold-timeline"
-          title="Fold completed activity"
-        >
-          <Toggle
-            aria-label="Fold completed activity"
-            checked={preferences.foldTimeline}
-            id="chat-fold-timeline"
-            ink={false}
-            onCheckedChange={(foldTimeline) => save({ foldTimeline })}
-          />
-        </SettingsRow>
+              <SettingsRow
+                help="Summarize long, successful runs unless you opened a step."
+                htmlFor="chat-fold-timeline"
+                title="Fold completed activity"
+              >
+                <Toggle
+                  aria-label="Fold completed activity"
+                  checked={preferences.foldTimeline}
+                  id="chat-fold-timeline"
+                  ink={false}
+                  onCheckedChange={(foldTimeline) => save({ foldTimeline })}
+                />
+              </SettingsRow>
+            </div>
+          </SettingsDetails>
+        </div>
       </SettingsSectionCard>
 
       <SettingsSectionCard

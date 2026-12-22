@@ -1,9 +1,37 @@
+.providers-sidebar {
+  width: 13rem;
+}
+
 .providers-sidebar__badge {
+  display: none;
   pointer-events: none;
   position: absolute;
   top: -0.25rem;
   right: -0.25rem;
   will-change: transform;
+}
+
+@container providers (width < 46rem) {
+  .providers-sidebar[data-searching="false"] {
+    width: 4rem;
+  }
+
+  .providers-sidebar[data-searching="false"] .providers-sidebar__label {
+    display: none;
+  }
+
+  .providers-sidebar__badge {
+    display: block;
+  }
+}
+
+@container providers (width >= 46rem) {
+  .providers-sidebar .providers-sidebar__search {
+    width: 100%;
+    justify-content: flex-start;
+    gap: 0.625rem;
+    padding-inline: 0.625rem;
+  }
 }
 
 .providers-sidebar__badge-dot {

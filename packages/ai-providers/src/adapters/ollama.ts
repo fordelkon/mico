@@ -38,6 +38,7 @@ type OllamaMessage = {
   tool_name?: string
 }
 type OllamaRequestOptions = {
+  num_ctx?: number
   num_predict?: number
   temperature?: number
 }
@@ -185,8 +186,10 @@ function createOllamaProvider(
       // Ollama /api/chat has no native tool_choice: 'none', so omit tool declarations.
       if (tools?.length && toolChoice !== 'none') body.tools = toTools(tools)
       if (think !== undefined) body.think = think
-      if (maxTokens !== undefined || temperature !== undefined) {
+      const contextWindow = configuration.parameters?.contextWindow
+      if (contextWindow !== undefined || maxTokens !== undefined || temperature !== undefined) {
         const requestOptions: OllamaRequestOptions = {}
+        if (contextWindow !== undefined) requestOptions.num_ctx = contextWindow
         if (maxTokens !== undefined) requestOptions.num_predict = maxTokens
         if (temperature !== undefined) requestOptions.temperature = temperature
         body.options = requestOptions

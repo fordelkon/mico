@@ -29,6 +29,7 @@ const providerModels = sqliteTable(
     /** Provider-native model name, unique only within providerId. */
     modelId: text('model_id').notNull(),
     displayName: text('display_name').notNull(),
+    parameters: text(),
     enabled: integer({ mode: 'boolean' }).notNull().default(false),
     discoveryOrder: integer('discovery_order').notNull().default(0),
     enabledOrder: integer('enabled_order')

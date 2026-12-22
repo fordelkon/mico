@@ -88,7 +88,6 @@ function SpeechButton({ text }: { text: string }): React.JSX.Element | null {
 function SpeechSettings(): React.JSX.Element {
   const { preferences, save, error } = useReadingEditor()
   const [voices, setVoices] = React.useState(localVoices)
-  const speech = useSpeech()
 
   React.useEffect(() => {
     const refresh = (): void => setVoices(localVoices())
@@ -96,8 +95,6 @@ function SpeechSettings(): React.JSX.Element {
     refresh()
     return () => window.speechSynthesis?.removeEventListener('voiceschanged', refresh)
   }, [])
-
-  const selected = voices.find((voice) => voice.voiceURI === preferences.voice)
 
   return (
     <>
@@ -120,56 +117,71 @@ function SpeechSettings(): React.JSX.Element {
         />
       </SettingsRow>
 
-      {voices.length > 0 ? (
-        <>
-          <SettingsRow title="Voice">
-            <RadioSelect
-              align="end"
-              aria-label="Voice"
-              className="max-w-full"
-              contentClassName="max-h-64 overflow-y-auto"
-              onValueChange={(voice) => save({ voice })}
-              options={[
-                { label: 'First local voice', value: '' },
-                ...(!selected && preferences.voice
-                  ? [{ label: 'Unavailable', value: preferences.voice }]
-                  : []),
-                ...voices.map((voice) => ({
-                  label: `${voice.name} · ${voice.lang}`,
-                  value: voice.voiceURI
-                }))
-              ]}
-              value={preferences.voice}
-            />
-          </SettingsRow>
-
-          <SettingsRow title="Reading speed">
-            <div className="flex max-w-full flex-wrap items-center gap-3">
-              <SettingsRangeSlider
-                aria-label="Reading speed"
-                aria-valuetext={`${preferences.rate.toFixed(1)} times speed`}
-                max={2}
-                min={0.5}
-                onValueChange={(rate) => save({ rate })}
-                step={0.1}
-                value={preferences.rate}
-                valueLabel={`${preferences.rate.toFixed(1)}×`}
-              />
-              <Button
-                ink={false}
-                onClick={() => speech.play('Welcome to Mico. This is a sample reply.')}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                {speech.playing ? <SquareIcon /> : <Volume2Icon />}
-                {speech.playing ? 'Stop' : 'Test voice'}
-              </Button>
-            </div>
-          </SettingsRow>
-        </>
+      {preferences.readAloud && voices.length > 0 ? <VoiceSettings voices={voices} /> : null}
+      {error ? (
+        <p className="px-5 py-3 text-xs text-destructive" role="alert">
+          {error}
+        </p>
       ) : null}
+    </>
+  )
+}
 
+function VoiceSettings({ voices }: { voices: SpeechSynthesisVoice[] }): React.JSX.Element {
+  const { preferences, save, error } = useReadingEditor()
+  const speech = useSpeech()
+  const selected = voices.find((voice) => voice.voiceURI === preferences.voice)
+  return (
+    <>
+      <SettingsRow title="Voice" className="*:last:min-w-0 *:last:max-w-full">
+        <RadioSelect
+          align="end"
+          aria-label="Voice"
+          className="max-w-full"
+          contentClassName="max-h-64 overflow-y-auto"
+          onValueChange={(voice) => save({ voice })}
+          options={[
+            { label: 'First local voice', value: '' },
+            ...(!selected && preferences.voice
+              ? [{ label: 'Unavailable', value: preferences.voice }]
+              : []),
+            ...voices.map((voice) => ({
+              label: (
+                <span className="truncate">
+                  {voice.name} · {voice.lang}
+                </span>
+              ),
+              value: voice.voiceURI
+            }))
+          ]}
+          value={preferences.voice}
+        />
+      </SettingsRow>
+
+      <SettingsRow title="Reading speed" className="*:last:min-w-0 *:last:max-w-full">
+        <div className="flex max-w-full flex-wrap items-center gap-3">
+          <SettingsRangeSlider
+            aria-label="Reading speed"
+            aria-valuetext={`${preferences.rate.toFixed(1)} times speed`}
+            max={2}
+            min={0.5}
+            onValueChange={(rate) => save({ rate })}
+            step={0.1}
+            value={preferences.rate}
+            valueLabel={`${preferences.rate.toFixed(1)}×`}
+          />
+          <Button
+            ink={false}
+            onClick={() => speech.play('Welcome to Mico. This is a sample reply.')}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            {speech.playing ? <SquareIcon /> : <Volume2Icon />}
+            {speech.playing ? 'Stop' : 'Test voice'}
+          </Button>
+        </div>
+      </SettingsRow>
       {error || speech.error ? (
         <p className="px-5 py-3 text-xs text-destructive" role="alert">
           {error || speech.error}

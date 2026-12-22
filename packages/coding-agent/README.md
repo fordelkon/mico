@@ -29,7 +29,8 @@ L2/L3 share [controller](src/harness/controller.ts) and [active tools](src/harne
 
 - **Required options**: `runtime` (`SessionStore`), `models` (`SessionModels`), and `requestApproval` (scoped to owner/session/request; honors cancellation). Keep one `CodingAgent` instance across turns for `abortTurn`, `steerTurn`, and `compact`.
 - **Defaults, Ring-1 prefix & shutdown**: `context.ts` defaults `cacheRetention = 'short'` (`'none'` disables) and `collectPerformanceMetrics = true`, pinning Ring-1 static prefix (`AGENTS.md`, `SkillCatalog`, MCP notice) before `User1` with session-scoped `TurnObservations`. **Shutdown**: `beginShutdown()` -> save drafts -> `drain()` -> close storage.
-- **Budgets & memory**: `applicationInputBudgetTokens` defaults to `48,000` (`false` disables admission/step budgets ONLY — tool allowances, dedup, and `maxSummaryChars` `20,000` still apply). `memories.openContext({ projectId })` binds scope, blocks poisoned writes, checks revisions/`evidencePaths` staleness, requires approval in both modes, and emits receipts after persistence.
+- **Input**. `applicationInputBudgetTokens` caps the [model budget](../../README.md#model-settings) (fallback 48,000). `false` disables admission and step limits only. Tool limits, dedup and `maxSummaryChars` (20,000) still apply.
+- **Memory**. `memories.openContext({ projectId })` binds scope, blocks poisoned writes, checks revisions/`evidencePaths` staleness, requires approval in both modes, and emits receipts after persistence.
 - **Steering & handoffs**: Reuse client `id` on `steerTurn` retries; `applied` means included in prepared input only; unapplied steering/follow-ups stay out of replay. **Trap**: omitting `TurnRunHandle.turnContextEnd` places dynamic refs (`MemoryRef`/handoff) *after* replayed steps/corrections. A later applied correction retires `checkpointTaskProgress`.
 
 ## Inspect evidence under input pressure

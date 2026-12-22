@@ -39,7 +39,7 @@ function SettingsRow({
   return (
     <div
       className={joinClasses(
-        'flex flex-wrap justify-between gap-x-5 gap-y-2.5 px-5 py-3.5',
+        'flex flex-wrap justify-between gap-x-5 gap-y-2 px-4 py-3',
         align === 'start' ? 'items-start' : 'items-center',
         className
       )}
@@ -63,7 +63,7 @@ function SettingsRow({
           ) : null}
         </div>
       </div>
-      <div className="flex shrink-0 items-center gap-2">{children}</div>
+      <div className="flex min-w-0 max-w-full shrink-0 items-center gap-2">{children}</div>
     </div>
   )
 }

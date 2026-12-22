@@ -34,8 +34,14 @@ function AppContent(): React.JSX.Element {
     activePageRef.current = activePage
   }, [activePage])
 
-  const { startNewChat, selectConversation, activeConversation, refreshProjects } =
-    workspace.session
+  const {
+    startNewChat,
+    selectConversation,
+    activeConversation,
+    refreshProjects,
+    refreshCapabilities,
+    activeSession
+  } = workspace.session
   const handleOpenSettings = React.useCallback((): void => {
     if (activePageRef.current === 'settings') return
 
@@ -47,11 +53,12 @@ function AppContent(): React.JSX.Element {
     async (changePage: () => void): Promise<void> => {
       // Every settings exit observes the same draft and workspace snapshot boundary.
       await commitProviderDrafts()
+      if (!activeSession) void refreshCapabilities().catch(() => undefined)
       await refreshProjects().catch(() => undefined)
       activePageRef.current = 'chat'
       runPaperTransition('settings', changePage)
     },
-    [commitProviderDrafts, refreshProjects]
+    [activeSession, commitProviderDrafts, refreshCapabilities, refreshProjects]
   )
 
   const handleBackFromSettings = React.useCallback(

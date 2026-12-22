@@ -64,18 +64,13 @@ function ProvidersSettings(): React.JSX.Element {
   }
 
   return (
-    <SettingsPageShell
-      icon={<Bot />}
-      title="Providers"
-      description="Configure built-in and custom model endpoints."
-      layout="split"
-    >
+    <SettingsPageShell icon={<Bot />} title="Providers" layout="split">
       {loadError ? (
         <div className="shrink-0 border-b border-border-subtle/60 px-6 py-3 sm:px-8">
           <SettingsAlert variant="destructive">{loadError}</SettingsAlert>
         </div>
       ) : null}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="@container/providers flex min-h-0 flex-1 overflow-hidden">
         <ProvidersSidebar
           activeProviderId={activeProviderId}
           customProviders={library.customProviders}

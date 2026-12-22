@@ -5,6 +5,8 @@ import * as z from 'zod'
 
 const RequestSchema = z.object({
   model: z.string(),
+  max_tokens: z.number().optional(),
+  temperature: z.number().optional(),
   stream: z.literal(true),
   messages: z.array(
     z

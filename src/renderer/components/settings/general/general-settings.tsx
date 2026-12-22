@@ -7,7 +7,12 @@ import * as React from 'react'
 
 import { settingsRowListClass } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
-import { SettingsAlert, SettingsPageShell, SettingsSectionCard } from '../settings-shell'
+import {
+  SettingsAlert,
+  SettingsDetails,
+  SettingsPageShell,
+  SettingsSectionCard
+} from '../settings-shell'
 
 const MAX_TITLE_INSTRUCTIONS_LENGTH = 500
 
@@ -108,11 +113,7 @@ function GeneralSettings(): React.JSX.Element {
   }
 
   return (
-    <SettingsPageShell
-      description="Configure automatic chat titles and desktop application behavior."
-      icon={<Settings2 />}
-      title="General"
-    >
+    <SettingsPageShell icon={<Settings2 />} title="General">
       {error ? (
         <SettingsAlert
           action={
@@ -136,13 +137,12 @@ function GeneralSettings(): React.JSX.Element {
         <>
           <SettingsSectionCard
             contentClassName={settingsRowListClass}
-            description="Control how Mico summarizes and names new conversations."
             icon={<Sparkles />}
             padded={false}
-            title="Models & titles"
+            title="Chat titles"
           >
             <SettingsRow
-              help="Automatically create a short title after the first exchange in a new chat."
+              help="Name new chats after the first reply."
               htmlFor="general-generate-titles"
               title="Auto-generate chat titles"
             >
@@ -158,89 +158,95 @@ function GeneralSettings(): React.JSX.Element {
               />
             </SettingsRow>
 
-            <SettingsRow
-              help="Pick a dedicated model for titles, or follow whichever model is active in the chat."
-              title="Title generation model"
-            >
-              <RadioSelect
-                align="end"
-                aria-label="Title generation model"
-                className="max-w-72"
-                contentClassName="max-h-72 overflow-y-auto"
-                disabled={saving || !value.generateTitles}
-                onValueChange={(nextModel) => {
-                  void update({ ...value, titleModel: nextModel || null })
-                }}
-                options={titleModelOptions}
-                value={savedTitleModel}
-              />
-            </SettingsRow>
+            {value.generateTitles ? (
+              <>
+                <SettingsRow title="Title generation model">
+                  <RadioSelect
+                    align="end"
+                    aria-label="Title generation model"
+                    className="max-w-72"
+                    contentClassName="max-h-72 overflow-y-auto"
+                    disabled={saving}
+                    onValueChange={(nextModel) => {
+                      void update({ ...value, titleModel: nextModel || null })
+                    }}
+                    options={titleModelOptions}
+                    value={savedTitleModel}
+                  />
+                </SettingsRow>
 
-            <SettingsRow
-              align="start"
-              className="*:last:min-w-0 *:last:max-w-full *:last:flex-[1_1_20rem]"
-              help="Optional guidance appended when Mico generates a conversation title."
-              htmlFor="general-title-instructions"
-              title="Title instructions"
-            >
-              <div className="flex w-full min-w-0 flex-col gap-2">
-                <Textarea
-                  className="min-h-20 resize-y text-xs leading-relaxed"
-                  disabled={saving || !value.generateTitles}
-                  id="general-title-instructions"
-                  ink={false}
-                  maxLength={MAX_TITLE_INSTRUCTIONS_LENGTH}
-                  onChange={(event) => {
-                    setInstructionsDraft(event.target.value)
-                    setInstructionsSaved(false)
-                  }}
-                  placeholder="Keep titles concise, use sentence case, and preserve technical terms."
-                  rows={3}
-                  value={currentInstructions}
-                />
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <span className="font-mono text-[11px] text-text-tertiary tabular-nums">
-                      {currentInstructions.length} / {MAX_TITLE_INSTRUCTIONS_LENGTH}
-                    </span>
-                    {instructionsSaved && !isInstructionsDirty ? (
-                      <span className="text-xs text-text-tertiary" role="status">
-                        Instructions saved.
-                      </span>
-                    ) : null}
-                  </div>
-                  {isInstructionsDirty ? (
-                    <div className="flex items-center gap-1.5">
-                      <Button
-                        disabled={saving || !value.generateTitles}
+                <div className="px-5 py-2">
+                  <SettingsDetails
+                    title="Title instructions"
+                    summary={
+                      isInstructionsDirty
+                        ? 'Unsaved changes'
+                        : currentInstructions.trim()
+                          ? 'Custom'
+                          : 'Default'
+                    }
+                  >
+                    <div className="flex w-full min-w-0 flex-col gap-2">
+                      <Textarea
+                        className="min-h-20 resize-y text-xs leading-relaxed"
+                        disabled={saving}
+                        aria-label="Title instructions"
+                        id="general-title-instructions"
                         ink={false}
-                        onClick={handleDiscardInstructions}
-                        size="xs"
-                        type="button"
-                        variant="ghost"
-                      >
-                        Discard
-                      </Button>
-                      <Button
-                        disabled={saving || !value.generateTitles}
-                        ink={true}
-                        onClick={() => void handleSaveInstructions()}
-                        size="xs"
-                        type="button"
-                      >
-                        {saving ? <Spinner className="size-3" /> : null}
-                        Save instructions
-                      </Button>
+                        maxLength={MAX_TITLE_INSTRUCTIONS_LENGTH}
+                        onChange={(event) => {
+                          setInstructionsDraft(event.target.value)
+                          setInstructionsSaved(false)
+                        }}
+                        placeholder="Keep titles concise, use sentence case, and preserve technical terms."
+                        rows={3}
+                        value={currentInstructions}
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <span className="font-mono text-[11px] text-text-tertiary tabular-nums">
+                            {currentInstructions.length} / {MAX_TITLE_INSTRUCTIONS_LENGTH}
+                          </span>
+                          {instructionsSaved && !isInstructionsDirty ? (
+                            <span className="text-xs text-text-tertiary" role="status">
+                              Instructions saved.
+                            </span>
+                          ) : null}
+                        </div>
+                        {isInstructionsDirty ? (
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              disabled={saving}
+                              ink={false}
+                              onClick={handleDiscardInstructions}
+                              size="xs"
+                              type="button"
+                              variant="ghost"
+                            >
+                              Discard
+                            </Button>
+                            <Button
+                              disabled={saving}
+                              ink={true}
+                              onClick={() => void handleSaveInstructions()}
+                              size="xs"
+                              type="button"
+                            >
+                              {saving ? <Spinner className="size-3" /> : null}
+                              Save instructions
+                            </Button>
+                          </div>
+                        ) : null}
+                      </div>
                     </div>
-                  ) : null}
+                  </SettingsDetails>
                 </div>
-              </div>
-            </SettingsRow>
+              </>
+            ) : null}
           </SettingsSectionCard>
 
           <SettingsSectionCard
             contentClassName={settingsRowListClass}
-            description="Manage window lifecycle, power management, and quit confirmation."
             icon={<Monitor />}
             padded={false}
             title="Desktop behavior"
@@ -282,7 +288,7 @@ function GeneralSettings(): React.JSX.Element {
             </SettingsRow>
 
             <SettingsRow
-              help="Ask for confirmation before quitting Mico so active replies are not interrupted unexpectedly."
+              help="Ask before exiting Mico, even when no replies are running."
               htmlFor="general-confirm-quit"
               icon={<Power />}
               title="Confirm before quitting"

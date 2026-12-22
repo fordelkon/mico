@@ -10,6 +10,7 @@ import type { WorkspaceOperations } from '../../tools/operations'
 import type { ToolProfile } from '../../tools/workspace-tools'
 import type { TurnMemory } from '../../memory/reference'
 import {
+  modelInputBudget,
   resolveEffectiveThinkingEffort,
   type SessionModelProfile
 } from '../../models/model-profile'
@@ -19,6 +20,7 @@ import type { SessionTurnState } from '../session-runtime'
 import type { SessionCompactor } from '../compaction/compactor'
 import {
   compactPendingContext,
+  DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS,
   validateApplicationInputBudget,
   type PendingContextOptions
 } from '../compaction/automatic'
@@ -88,10 +90,13 @@ function createTurnAdmission({
   compactor,
   getSessionState,
   resolveTurnPolicy,
-  applicationInputBudgetTokens: budget = false,
+  applicationInputBudgetTokens: budget,
   ...contextOptions
 }: TurnAdmissionOptions) {
-  const applicationInputBudgetTokens = validateApplicationInputBudget(budget)
+  // Standalone executors without a compactor only enforce explicitly supplied budgets.
+  const defaultBudget = validateApplicationInputBudget(
+    budget ?? (compactor ? DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS : false)
+  )
   return async function accept({
     request,
     turn,
@@ -121,6 +126,14 @@ function createTurnAdmission({
       retryProfile?.thinkingEffort ?? request.thinkingEffort ?? 'default'
     let effectiveThinkingEffort = requestedThinkingEffort
     const { configuration, modelEntryId } = selection
+    // A model window replaces the fallback, but never raises a host's explicit limit.
+    const available = modelInputBudget(configuration)
+    const applicationInputBudgetTokens =
+      available === undefined || defaultBudget === false
+        ? defaultBudget
+        : budget === undefined
+          ? available
+          : Math.min(defaultBudget, available)
     if (!isRetry && !preview?.existing) {
       effectiveThinkingEffort = await waitForSetup(
         signal,

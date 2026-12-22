@@ -84,11 +84,26 @@ const ProviderConfigurationSchema = z.discriminatedUnion('provider', [
 ])
 const ProviderModelIdSchema = z.string().trim().min(1)
 const ModelDisplayNameSchema = z.string().trim().min(1)
+const ModelParametersSchema = z
+  .object({
+    contextWindow: z.number().int().min(2).optional(),
+    maxTokens: ProviderMaxTokensSchema.optional(),
+    temperature: z.number().min(0).max(2).optional()
+  })
+  .refine(
+    ({ contextWindow, maxTokens }) =>
+      contextWindow === undefined || maxTokens === undefined || maxTokens < contextWindow,
+    {
+      message: 'Set max output below the context window to leave room for input.',
+      path: ['maxTokens']
+    }
+  )
 const ModelEntrySchema = z.object({
   id: ModelEntryIdSchema,
   provider: ModelProviderSchema,
   modelId: ProviderModelIdSchema,
   displayName: ModelDisplayNameSchema,
+  parameters: ModelParametersSchema.optional(),
   enabled: z.boolean().default(false)
 })
 // Removal drafts can retain selections that main clears before persisting.
@@ -154,6 +169,7 @@ export {
   CustomProviderIdSchema,
   CustomProviderSchema,
   ModelEntrySchema,
+  ModelParametersSchema,
   ProviderBaseUrlSchema,
   ProviderApiKeySchema,
   ProviderConfigurationSchema,

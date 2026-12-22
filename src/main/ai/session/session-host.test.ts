@@ -331,6 +331,35 @@ describe('SessionHost', () => {
     await sessionHost.agent.drain()
   })
 
+  it('user sets a model window when chatting, then Mico reserves output space before dispatch', async () => {
+    const models = await createModels(() => ({
+      getModelCapabilities: async () => null,
+      stream: async () => response('Unexpected reply')
+    }))
+    const library = models.getLibrary()
+    await models.saveLibrary({
+      ...library,
+      models: library.models.map((entry) => ({
+        ...entry,
+        parameters: { contextWindow: 4096, maxTokens: 3096 }
+      }))
+    })
+    const { database } = await createSessionStore()
+    const host = new SessionHost({ database, models })
+    const session = host.sessions.createSession({ title: 'Session', defaultProfile: null })
+    const events = await runTurn(host, {
+      sessionId: session.id,
+      requestId: 'window',
+      userMessage: userMessage('x'.repeat(6000))
+    })
+    await host.agent.drain()
+    expect(events.at(-1)).toMatchObject({
+      type: 'error',
+      message: expect.stringMatching(/1000-token application input budget/i)
+    })
+    expect(host.sessions.loadSession(session.id).messages).toEqual([])
+  })
+
   it('user runs out of input space when continuing a long answer, then the next request stops before dispatch', async () => {
     let calls = 0
     const models = await createModels(() => ({

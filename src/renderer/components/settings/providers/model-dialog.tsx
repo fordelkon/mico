@@ -1,0 +1,213 @@
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  Field,
+  FieldLabel,
+  Input
+} from '@mico/ui'
+import {
+  type CatalogModel,
+  useProviderLibraryActions
+} from '@renderer/components/providers/provider-library'
+import { ModelParametersSchema, type ProviderConfiguration } from '@shared/data/schemas/provider'
+import * as React from 'react'
+
+type ModelEditor = {
+  model?: CatalogModel
+  trigger: HTMLButtonElement
+}
+
+function ModelDialog({
+  editor: { model, trigger },
+  models,
+  providerId,
+  providerLabel,
+  protocol,
+  onClose,
+  onSaved
+}: {
+  editor: ModelEditor
+  models: CatalogModel[]
+  providerId: string
+  providerLabel: string
+  protocol: ProviderConfiguration['provider']
+  onClose: () => void
+  onSaved: () => void
+}): React.JSX.Element {
+  const { addModel, updateModel } = useProviderLibraryActions()
+  const [modelId, setModelId] = React.useState(model?.modelId ?? '')
+  const [displayName, setDisplayName] = React.useState(model?.name ?? '')
+  const [error, setError] = React.useState<string | null>(null)
+  const [saving, setSaving] = React.useState(false)
+  const maxTemperature = protocol === 'anthropic-compatible' ? 1 : 2
+
+  async function save(form: HTMLFormElement): Promise<void> {
+    const id = modelId.trim()
+    if (saving || !id) return
+    if (!model && models.some((item) => item.modelId === id)) {
+      setError('This model already exists. Edit it in the model list.')
+      return
+    }
+    const data = new FormData(form)
+    const overrides = Object.fromEntries(
+      ['contextWindow', 'maxTokens', 'temperature']
+        .filter((field) => data.get(field) !== '')
+        .map((field) => [field, Number(data.get(field))])
+    )
+    const result = ModelParametersSchema.safeParse(overrides)
+    if (!result.success) {
+      setError(result.error.issues[0].message)
+      return
+    }
+    const parameters = Object.keys(result.data).length ? result.data : undefined
+    setSaving(true)
+    try {
+      if (model) await updateModel(model.id, { displayName: displayName.trim() || id, parameters })
+      else
+        await addModel({
+          modelId: id,
+          provider: providerId,
+          displayName: displayName.trim() || undefined,
+          parameters
+        })
+      onSaved()
+    } catch {
+      setError('Could not save this model. Check your provider settings and try again.')
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !saving) onClose()
+      }}
+    >
+      <DialogContent
+        className="max-h-[calc(100vh-2rem)] grid-rows-[auto_minmax(0,1fr)] p-6 font-sans sm:max-w-120"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          trigger.focus()
+        }}
+        showCloseButton={false}
+      >
+        <DialogHeader>
+          <DialogTitle className="font-serif text-xl font-semibold text-text-primary">
+            {model ? 'Edit model' : 'Add model'}
+          </DialogTitle>
+          <DialogDescription className="truncate text-[13px] text-text-secondary">
+            {providerLabel}
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="flex min-h-0 flex-col gap-4"
+          onChange={() => setError(null)}
+          onSubmit={(event) => {
+            event.preventDefault()
+            void save(event.currentTarget)
+          }}
+        >
+          <fieldset
+            disabled={saving}
+            className="min-h-0 min-w-0 space-y-4 overflow-y-auto px-1 py-1"
+          >
+            <Field>
+              <FieldLabel htmlFor="model-id">Model ID</FieldLabel>
+              <Input
+                id="model-id"
+                className="font-mono"
+                ink={false}
+                placeholder="e.g. gpt-4o"
+                readOnly={Boolean(model)}
+                value={modelId}
+                onChange={(event) => setModelId(event.target.value)}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="model-name">Display name</FieldLabel>
+              <Input
+                id="model-name"
+                ink={false}
+                name="displayName"
+                value={displayName}
+                onChange={(event) => setDisplayName(event.target.value)}
+                placeholder={modelId.trim() || 'Optional'}
+              />
+            </Field>
+            <div className="space-y-2 border-t border-border-subtle pt-4">
+              <div className="grid grid-cols-2 gap-3">
+                <Field>
+                  <FieldLabel htmlFor="model-context">Context window</FieldLabel>
+                  <Input
+                    id="model-context"
+                    ink={false}
+                    name="contextWindow"
+                    type="number"
+                    min={2}
+                    placeholder="Auto"
+                    defaultValue={model?.parameters?.contextWindow}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="model-output">Max output</FieldLabel>
+                  <Input
+                    id="model-output"
+                    ink={false}
+                    name="maxTokens"
+                    type="number"
+                    min={1}
+                    placeholder="Auto"
+                    defaultValue={model?.parameters?.maxTokens}
+                  />
+                </Field>
+              </div>
+              <p className="text-xs leading-relaxed text-text-secondary">
+                The context window includes input and output tokens. Leave limits blank to use
+                defaults.
+              </p>
+            </div>
+            <Field>
+              <FieldLabel htmlFor="model-temperature">Temperature</FieldLabel>
+              <Input
+                id="model-temperature"
+                name="temperature"
+                type="number"
+                min={0}
+                max={maxTemperature}
+                step="any"
+                ink={false}
+                placeholder={`Default (0–${maxTemperature})`}
+                defaultValue={model?.parameters?.temperature}
+              />
+              <p className="text-xs leading-relaxed text-text-secondary">
+                Lower values give more consistent answers.{' '}
+                {protocol !== 'ollama' &&
+                  'Set Thinking depth to Off in Chat to send temperature with your request.'}
+              </p>
+            </Field>
+          </fieldset>
+          {error && (
+            <p role="alert" className="text-sm text-danger">
+              {error}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" ink={false} disabled={saving} onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={saving || !modelId.trim()} ink={false}>
+              {saving ? 'Saving…' : model ? 'Save changes' : 'Add model'}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export { ModelDialog, type ModelEditor }

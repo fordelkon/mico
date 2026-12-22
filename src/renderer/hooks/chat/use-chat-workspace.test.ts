@@ -1,4 +1,5 @@
 import type { ModelReasoningCapabilities, TurnStreamEvent } from '@mico/coding-agent/contracts'
+import { useReadingEditor } from '@renderer/components/settings/appearances/reading-preferences'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import type { ChatAPI, SessionsAPI, WorkspacesAPI } from '@shared/ipc/contracts'
 import { act, renderHook, waitFor } from '@testing-library/react'
@@ -717,6 +718,35 @@ describe('useChatWorkspaceState', () => {
       await result.current.session.refreshCapabilities()
     })
     expect(result.current.session.thinkingEffort).toBe('none')
+  })
+
+  it('user changes thinking depth when a chat is open, then only new chats use the preference', async () => {
+    const { api, result } = renderWorkspaceState((api) => {
+      api.getCapabilities = async () => ({
+        selectableEfforts: ['low', 'high'],
+        defaultEffort: 'low'
+      })
+    })
+    const editor = renderHook(useReadingEditor)
+    act(() => result.current.session.selectConversation('session-1'))
+    await waitFor(() =>
+      expect(result.current.session.activeSession?.conversationId).toBe('session-1')
+    )
+    act(() => result.current.session.setThinkingEffort('low'))
+    try {
+      act(() => editor.result.current.save({ thinkingDepth: 'high' }))
+      expect(result.current.session.thinkingEffort).toBe('low')
+      act(() => result.current.session.startNewChat())
+      await waitFor(() => expect(result.current.session.thinkingEffort).toBe('high'))
+      await act(async () => {
+        await result.current.responses.sendMessage({ text: 'Explain this', documents: [] })
+      })
+      await waitFor(() => expect(api.startedRequests[0]?.thinkingEffort).toBe('high'))
+      act(() => result.current.session.selectConversation('session-1'))
+      expect(result.current.session.thinkingEffort).toBe('low')
+    } finally {
+      act(() => editor.result.current.save({ thinkingDepth: 'last' }))
+    }
   })
 
   it('user selects two conversations when loads finish in reverse, then the latest selection stays active', async () => {

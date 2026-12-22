@@ -6,6 +6,7 @@ import type {
 } from '@shared/data/schemas/provider'
 import {
   CustomProviderSchema,
+  ModelParametersSchema,
   ProviderHeadersSchema,
   toCustomProviderConfiguration
 } from '@shared/data/schemas/provider'
@@ -75,6 +76,7 @@ function replaceLibrary(database: ProviderDatabase, library: ProviderLibrary): v
             providerId: model.provider,
             modelId: model.modelId,
             displayName: model.displayName,
+            parameters: JSON.stringify(model.parameters) ?? null,
             enabled: model.enabled,
             discoveryOrder,
             enabledOrder: model.enabled ? nextEnabledOrder++ : null
@@ -120,7 +122,11 @@ function syncProviderModels(
       if (existing)
         database.db
           .update(providerModels)
-          .set({ displayName: model.displayName, discoveryOrder })
+          .set({
+            displayName:
+              existing.displayName === existing.modelId ? model.displayName : existing.displayName,
+            discoveryOrder
+          })
           .where(eq(providerModels.id, existing.id))
           .run()
       else
@@ -166,6 +172,7 @@ function addProviderModel(
       providerId: model.provider,
       modelId: model.modelId,
       displayName: model.displayName ?? model.modelId,
+      parameters: JSON.stringify(model.parameters) ?? null,
       enabled: false,
       // New manual entries lead the inactive list, making the next activation easy to find.
       discoveryOrder: getFirstDiscoveryOrder(database, model.provider),
@@ -183,6 +190,7 @@ function findEnabledModel(database: ProviderDatabase['db'], modelEntryId: string
     .select({
       modelEntryId: providerModels.id,
       modelId: providerModels.modelId,
+      parameters: providerModels.parameters,
       provider: providers
     })
     .from(providerModels)
@@ -202,6 +210,7 @@ function findEnabledModel(database: ProviderDatabase['db'], modelEntryId: string
   return {
     modelEntryId: row.modelEntryId,
     modelId: row.modelId,
+    parameters: parseParameters(row.parameters),
     configuration:
       row.provider.kind === 'builtin'
         ? toConfiguration(row.provider)
@@ -306,12 +315,17 @@ function toCustomProviderValues(provider: CustomProvider) {
   }
 }
 
+function parseParameters(value: string | null): ModelEntry['parameters'] {
+  return value === null ? undefined : ModelParametersSchema.parse(JSON.parse(value))
+}
+
 function toModelEntry(model: typeof providerModels.$inferSelect): ModelEntry {
   return {
     id: model.id,
     provider: model.providerId,
     modelId: model.modelId,
     displayName: model.displayName,
+    parameters: parseParameters(model.parameters),
     enabled: model.enabled
   }
 }

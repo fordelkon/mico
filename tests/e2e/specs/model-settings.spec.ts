@@ -1,0 +1,41 @@
+import { expect, test } from '../fixtures/local-provider.fixture'
+import { sendUserMessage } from '../utils/chat'
+
+test('user edits model limits when configuring a provider, then chat uses the saved values after restart', async ({
+  app,
+  provider
+}, testInfo) => {
+  const page = app.window
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const edit = page.getByRole('button', { name: `Edit ${provider.modelId}` })
+  await edit.hover()
+  await page.screenshot({ path: testInfo.outputPath('providers.png'), scale: 'css' })
+  await app.electronApp.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setSize(1280, 900)
+  )
+  await edit.click()
+  const dialog = page.getByRole('dialog', { name: 'Edit model' })
+  await dialog.getByLabel('Context window').fill('65536')
+  await dialog.getByLabel('Max output').fill('4096')
+  await dialog.getByLabel('Temperature').fill('0')
+  await page.screenshot({ path: testInfo.outputPath('edit.png'), scale: 'css' })
+  await dialog.getByRole('button', { name: 'Save changes' }).click()
+  await expect(dialog).toBeHidden()
+  await page.getByRole('button', { name: 'Chat', exact: true }).click()
+  await page.getByRole('button', { name: 'Thinking depth' }).click()
+  await page.getByRole('menuitemradio', { name: 'Off', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Thinking depth' })).toHaveText('Off')
+  await page.screenshot({ path: testInfo.outputPath('new-chats.png'), scale: 'css' })
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await app.relaunch()
+  await app.window.getByRole('button', { name: 'Settings', exact: true }).click()
+  await app.window.getByRole('button', { name: `Edit ${provider.modelId}` }).click()
+  await expect(app.window.getByLabel('Context window')).toHaveValue('65536')
+  await app.window.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await app.window.getByRole('button', { name: 'Back', exact: true }).click()
+  provider.enqueue({ type: 'text', text: 'Saved model settings.' })
+  await expect(app.window.getByRole('button', { name: 'Thinking effort: Off' })).toBeVisible()
+  await sendUserMessage(app.window, 'Use my model settings')
+  expect(provider.requests[0]).toMatchObject({ max_tokens: 4096, temperature: 0 })
+})

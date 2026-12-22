@@ -60,6 +60,8 @@ Pass `cacheRetention` (`'none' | 'short' | 'long'`), `sessionId`, and optional `
 
 LM Studio can be connected in the application as a custom `openai-compatible` provider using its OpenAI-compatible server endpoint.
 
+Set `parameters.maxTokens` and `parameters.temperature` on the provider configuration for per-model defaults. Explicit stream options take precedence. Ollama also accepts `parameters.contextWindow` as `options.num_ctx`.
+
 ## Base URLs
 
 For OpenAI-compatible, OpenAI Responses, and Anthropic-compatible providers, `baseUrl` is an API root. A terminal version segment such as `/v1`, `/v2`, or `/v3` is preserved and the protocol endpoint is appended beneath it. An unversioned root receives the conventional `/v1` fallback. A fully specified protocol endpoint is also accepted without duplication.

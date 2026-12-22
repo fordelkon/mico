@@ -6,13 +6,14 @@ import {
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-  Input,
+  IconTooltipButton,
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
   Spinner,
   Toggle
 } from '@mico/ui'
+import { modelSummary } from '@renderer/components/providers/model-summary'
 import {
   useProviderLibraryActions,
   useProviderLibraryState
@@ -20,11 +21,11 @@ import {
 import { useListReorderAnimation } from '@renderer/hooks/use-list-reorder-animation'
 import { sortByEnabledOrder } from '@renderer/utils/enabled-order'
 import type { ModelProvider, ProviderConfiguration } from '@shared/data/schemas/provider'
-import type { AddModelRequest } from '@shared/ipc/schemas/providers'
-import { CpuIcon, DownloadIcon, PlusIcon, SearchIcon } from 'lucide-react'
+import { CpuIcon, DownloadIcon, PlusIcon, SearchIcon, SlidersHorizontalIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { SettingsSectionCard } from '../settings-shell'
+import { ModelDialog, type ModelEditor } from './model-dialog'
 
 type ProviderStatus = { kind: 'error' | 'success'; message: string } | null
 
@@ -45,18 +46,18 @@ function ProviderModelsSection({
   providerId: ModelProvider
   providerLabel: string
 }): React.JSX.Element {
-  const { addModel, syncModels, toggleModel } = useProviderLibraryActions()
+  const { syncModels, toggleModel } = useProviderLibraryActions()
   const { library } = useProviderLibraryState()
   const [hasFetchedModels, setHasFetchedModels] = React.useState(false)
   const [isFetchingModels, setIsFetchingModels] = React.useState(false)
   const [modelsSearch, setModelsSearch] = React.useState('')
-  const [modelId, setModelId] = React.useState('')
-  const [displayName, setDisplayName] = React.useState('')
-  const [isAddingModel, setIsAddingModel] = React.useState(false)
+  const [editor, setEditor] = React.useState<ModelEditor | null>(null)
   const models = library.models.filter((model) => model.providerId === providerId)
   const hasModels = hasFetchedModels || models.length > 0
-  const filteredModels = models.filter((model) =>
-    model.name.toLowerCase().includes(modelsSearch.toLowerCase())
+  const query = modelsSearch.trim().toLowerCase()
+  const filteredModels = models.filter(
+    (model) =>
+      model.name.toLowerCase().includes(query) || model.modelId.toLowerCase().includes(query)
   )
   const sortedModels = sortByEnabledOrder(
     filteredModels,
@@ -87,60 +88,43 @@ function ProviderModelsSection({
     }
   }
 
-  const addManualModel = async (): Promise<void> => {
-    const trimmedModelId = modelId.trim()
-    if (!trimmedModelId) return
-
-    setIsAddingModel(true)
-    onFetchStart()
-    try {
-      const manualModel: AddModelRequest = {
-        provider: providerId,
-        modelId: trimmedModelId
-      }
-      if (displayName.trim()) manualModel.displayName = displayName.trim()
-      await addModel(manualModel)
-      setModelId('')
-      setDisplayName('')
-      setHasFetchedModels(true)
-      onModelsFetched()
-    } catch (error) {
-      onStatusChange({
-        kind: 'error',
-        message: error instanceof Error ? error.message : 'Unable to add the model.'
-      })
-    } finally {
-      setIsAddingModel(false)
-    }
-  }
-
   return (
     <SettingsSectionCard
       action={
-        <Button
-          aria-label={`Fetch ${providerLabel} models`}
-          className="rounded-lg border-border-subtle bg-surface-primary transition-[background-color,border-color,color,transform] duration-150 ease-out hover:border-border-default hover:bg-surface-secondary/70 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
-          disabled={isFetchingModels || isAddingModel}
-          ink={false}
-          onClick={() => void fetchModels()}
-          size="sm"
-          type="button"
-          variant="outline"
-        >
-          {isFetchingModels ? (
-            <Spinner aria-hidden="true" className="size-3.5 motion-reduce:animate-none" />
-          ) : (
-            <DownloadIcon aria-hidden="true" />
+        <>
+          {isCustomProvider && (
+            <Button
+              aria-label={`Add ${providerLabel} model`}
+              disabled={isFetchingModels}
+              ink={false}
+              onClick={(event) => setEditor({ trigger: event.currentTarget })}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              <PlusIcon aria-hidden="true" /> Add model
+            </Button>
           )}
-          {isFetchingModels ? 'Fetching' : 'Fetch'}
-        </Button>
+          <Button
+            aria-label={`Fetch ${providerLabel} models`}
+            className="rounded-lg border-border-subtle bg-surface-primary transition-[background-color,border-color,color,transform] duration-150 ease-out hover:border-border-default hover:bg-surface-secondary/70 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+            disabled={isFetchingModels}
+            ink={false}
+            onClick={() => void fetchModels()}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            {isFetchingModels ? (
+              <Spinner aria-hidden="true" className="size-3.5 motion-reduce:animate-none" />
+            ) : (
+              <DownloadIcon aria-hidden="true" />
+            )}
+            {isFetchingModels ? 'Fetching' : 'Fetch'}
+          </Button>
+        </>
       }
       contentClassName="overflow-hidden"
-      description={
-        isCustomProvider
-          ? 'Fetch available models or add model IDs manually.'
-          : 'Fetch and enable models available from this provider.'
-      }
       headingId="models-heading"
       headingLevel="h3"
       icon={<CpuIcon />}
@@ -162,46 +146,6 @@ function ProviderModelsSection({
       }
     >
       <div className="space-y-2.5 border-b border-border-subtle/60 bg-surface-secondary/35 p-3.5 dark:bg-surface-tertiary/35">
-        {isCustomProvider ? (
-          <form
-            className="flex flex-wrap items-center gap-2"
-            onSubmit={(event) => {
-              event.preventDefault()
-              void addManualModel()
-            }}
-          >
-            <Input
-              aria-label={`Model ID for ${providerLabel}`}
-              className="min-w-40 flex-1 border-border-subtle bg-surface-primary font-mono"
-              disabled={isFetchingModels || isAddingModel}
-              ink={false}
-              onChange={(event) => setModelId(event.target.value)}
-              placeholder="Model ID (e.g. gpt-4o)"
-              value={modelId}
-            />
-            <Input
-              aria-label={`Display name for ${providerLabel}`}
-              className="min-w-40 flex-1 border-border-subtle bg-surface-primary"
-              disabled={isFetchingModels || isAddingModel}
-              ink={false}
-              onChange={(event) => setDisplayName(event.target.value)}
-              placeholder="Display Name (optional)"
-              value={displayName}
-            />
-            <Button
-              aria-label={`Add ${providerLabel} model`}
-              className="rounded-lg border-border-subtle bg-surface-primary transition-[background-color,border-color,color,transform] duration-150 ease-out hover:border-border-default hover:bg-surface-secondary/70 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
-              disabled={isFetchingModels || isAddingModel || !modelId.trim()}
-              ink={false}
-              size="sm"
-              type="submit"
-              variant="outline"
-            >
-              <PlusIcon aria-hidden="true" />
-              Add
-            </Button>
-          </form>
-        ) : null}
         <InputGroup className="border-border-subtle bg-surface-primary shadow-none" ink={false}>
           <InputGroupAddon>
             <SearchIcon aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
@@ -255,15 +199,32 @@ function ProviderModelsSection({
                 key={model.id}
                 ref={modelReorderAnimation.itemRef(model.id)}
               >
-                <span
-                  className={
-                    model.enabled
-                      ? 'min-w-0 truncate font-mono text-[13px] font-medium text-text-primary'
-                      : 'min-w-0 truncate font-mono text-[13px] text-text-secondary'
-                  }
-                >
-                  {model.name}
-                </span>
+                <div className="min-w-0 flex-1">
+                  <div
+                    className={
+                      model.enabled
+                        ? 'truncate text-[13px] font-medium text-text-primary'
+                        : 'truncate text-[13px] text-text-secondary'
+                    }
+                    title={model.name}
+                  >
+                    {model.name}
+                  </div>
+                  <div
+                    className="mt-0.5 truncate text-xs text-text-tertiary tabular-nums"
+                    title={modelSummary(model)}
+                  >
+                    {modelSummary(model)}
+                  </div>
+                </div>
+                <IconTooltipButton
+                  icon={<SlidersHorizontalIcon aria-hidden="true" />}
+                  label={`Edit ${model.name}`}
+                  size="icon-sm"
+                  variant="ghost"
+                  ink={false}
+                  onClick={(event) => setEditor({ model, trigger: event.currentTarget })}
+                />
                 <Toggle
                   aria-label={`Enable ${model.name}`}
                   checked={model.enabled}
@@ -287,11 +248,31 @@ function ProviderModelsSection({
                 <DownloadIcon aria-hidden="true" />
               </EmptyMedia>
               <EmptyTitle>No models yet</EmptyTitle>
-              <EmptyDescription>Fetch models to get started.</EmptyDescription>
+              <EmptyDescription>
+                {isCustomProvider
+                  ? 'Add a model by ID or fetch the provider list.'
+                  : 'Fetch models to get started.'}
+              </EmptyDescription>
             </EmptyHeader>
           </Empty>
         )}
       </div>
+      {editor && (
+        <ModelDialog
+          editor={editor}
+          models={models}
+          providerId={providerId}
+          providerLabel={providerLabel}
+          protocol={providerConfiguration.provider}
+          onClose={() => setEditor(null)}
+          onSaved={() => {
+            setEditor(null)
+            onFetchStart()
+            onModelsFetched()
+            if (!editor.model) setModelsSearch('')
+          }}
+        />
+      )}
     </SettingsSectionCard>
   )
 }

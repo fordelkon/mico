@@ -32,7 +32,7 @@ import {
 import { BoxesIcon, ChevronDownIcon, CloudIcon, ServerIcon, TerminalIcon } from 'lucide-react'
 import * as React from 'react'
 
-import { SettingsAlert } from '../settings-shell'
+import { SettingsAlert, SettingsDetails } from '../settings-shell'
 import { GlidingRadioSelect } from './gliding-radio-select'
 
 type CustomProviderIcon = {
@@ -427,18 +427,23 @@ function CustomProviderDialog({
                 value={customProviderApiFormat}
               />
             </fieldset>
-            <Field>
-              <FieldLabel htmlFor="custom-provider-headers">Custom headers (JSON)</FieldLabel>
-              <Textarea
-                className="min-h-24 font-mono"
-                id="custom-provider-headers"
-                ink={false}
-                onChange={(event) => setCustomProviderHeaders(event.target.value)}
-                placeholder={'{\n  "User-Agent": "Mico"\n}'}
-                spellCheck={false}
-                value={customProviderHeaders}
-              />
-            </Field>
+            <SettingsDetails
+              title="Custom headers"
+              summary={customProviderHeaders.trim() ? 'Configured' : 'Optional'}
+            >
+              <Field>
+                <FieldLabel htmlFor="custom-provider-headers">Custom headers (JSON)</FieldLabel>
+                <Textarea
+                  className="min-h-24 font-mono"
+                  id="custom-provider-headers"
+                  ink={false}
+                  onChange={(event) => setCustomProviderHeaders(event.target.value)}
+                  placeholder={'{\n  "User-Agent": "Mico"\n}'}
+                  spellCheck={false}
+                  value={customProviderHeaders}
+                />
+              </Field>
+            </SettingsDetails>
             {customProviderError ? (
               <SettingsAlert variant="destructive">{customProviderError}</SettingsAlert>
             ) : null}

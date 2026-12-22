@@ -93,6 +93,35 @@ async function selectOllamaModel(models: Models, modelId: string) {
 }
 
 describe('Models', () => {
+  it('user tunes a model when adding it, then refresh keeps the settings and a later edit invalidates retries', async () => {
+    const models = await createModels()
+    await enableOllama(models)
+    const parameters = { contextWindow: 8192, maxTokens: 1024, temperature: 0 }
+    const model = await models.addModel({
+      provider: 'ollama',
+      modelId: 'local',
+      displayName: 'My model',
+      parameters
+    })
+    await setModelEnabled(models, model.id, true)
+    await models.syncModels({
+      provider: 'ollama',
+      models: [{ modelId: 'local', displayName: 'Local model' }]
+    })
+    const configuration = models.getChatConfigurationForModelEntry(model.id)
+    expect(configuration?.parameters).toEqual(parameters)
+    if (!configuration) throw new Error('Missing enabled model')
+    const profile = models.toProfile(configuration, model.id, 'none')
+    const library = models.getLibrary()
+    expect(library.models[0].displayName).toBe('My model')
+    await models.saveLibrary({
+      ...library,
+      models: library.models.map(({ parameters: _parameters, ...entry }) => entry)
+    })
+    expect(models.resolveForSession(profile).configuration.parameters).toBeUndefined()
+    expect(() => models.resolveForProfile(profile)).toThrow(/configuration changed/)
+  })
+
   it('user sends a first turn when no profile is stored, then the globally selected model answers', async () => {
     const providersByModelId = new Map<string, CreatedProvider>()
     const models = await createModels({

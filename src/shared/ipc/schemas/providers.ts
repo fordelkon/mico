@@ -8,6 +8,7 @@ import type {
 } from '../../data/schemas/provider'
 import {
   ModelDisplayNameSchema,
+  ModelParametersSchema,
   ModelProviderSchema,
   ProviderConfigurationSchema,
   ProviderModelIdSchema
@@ -19,6 +20,7 @@ const DiscoveredModelSchema = z.object({
 })
 const AddModelRequestSchema = z.object({
   provider: ModelProviderSchema,
+  parameters: ModelParametersSchema.optional(),
   modelId: ProviderModelIdSchema,
   displayName: ModelDisplayNameSchema.optional()
 })
@@ -28,6 +30,7 @@ const SyncModelsRequestSchema = z.object({
 })
 const TestModelRequestSchema = z.object({
   configuration: ProviderConfigurationSchema,
+  parameters: ModelParametersSchema.optional(),
   modelId: ProviderModelIdSchema
 })
 

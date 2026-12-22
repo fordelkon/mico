@@ -111,8 +111,8 @@ class Models {
     return addProviderModel(this.#database.db, model, this.#createId)
   }
 
-  async testModel({ configuration, modelId }: TestModelRequest): Promise<void> {
-    await this.#testModel(toChatProviderConfiguration(configuration, modelId), [
+  async testModel({ configuration, modelId, parameters }: TestModelRequest): Promise<void> {
+    await this.#testModel(toChatProviderConfiguration(configuration, modelId, parameters), [
       { role: 'user', parts: [{ type: 'text', text: 'Reply with OK.' }] }
     ])
   }
@@ -195,17 +195,22 @@ class Models {
     if (!entry) return null
     return {
       modelEntryId: entry.modelEntryId,
-      configuration: toChatProviderConfiguration(entry.configuration, entry.modelId)
+      configuration: toChatProviderConfiguration(
+        entry.configuration,
+        entry.modelId,
+        entry.parameters
+      )
     }
   }
 }
 
 function toChatProviderConfiguration(
   configuration: ProviderConfiguration,
-  modelId: string
+  modelId: string,
+  parameters: ModelEntry['parameters']
 ): ChatProviderConfiguration {
   const { enabled: _enabled, ...connection } = configuration
-  return { ...connection, modelId }
+  return { ...connection, modelId, ...(parameters && { parameters }) }
 }
 
 export type { ModelsDependencies }

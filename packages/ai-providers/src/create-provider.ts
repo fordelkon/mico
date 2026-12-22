@@ -42,7 +42,11 @@ function createChatProvider(
         targetModelId: configuration.modelId,
         normalizeToolCallId: descriptor.normalizeToolCallId
       })
-      return withProviderFinish(await adapter.stream({ ...input, messages }))
+      const request = { ...input, messages }
+      const defaults = configuration.parameters
+      if (defaults?.maxTokens !== undefined) request.maxTokens ??= defaults.maxTokens
+      if (defaults?.temperature !== undefined) request.temperature ??= defaults.temperature
+      return withProviderFinish(await adapter.stream(request))
     }
   }
 }

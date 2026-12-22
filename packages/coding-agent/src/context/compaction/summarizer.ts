@@ -67,6 +67,7 @@ interface CompactionSummaryInput {
   thinkingEffort?: ThinkingSelection
   hotCacheContext?: HotCacheCompactionContext
   hotCacheMaxInputTokens?: number
+  modelInputBudget?: number
   telemetry?: TelemetryContext
   onBeforeBatch?: (batchIndex: number) => void
 }
@@ -311,7 +312,10 @@ function buildHotCacheRequest(
   })
   const tools = hotCache.tools?.length ? hotCache.tools : undefined
   if (!fitsHotCacheByteLimit(messages, tools)) return undefined
-  const hotCacheTokenLimit = resolveHotCacheMaxInputTokens(input.hotCacheMaxInputTokens)
+  const hotCacheTokenLimit = Math.min(
+    resolveHotCacheMaxInputTokens(input.hotCacheMaxInputTokens),
+    input.modelInputBudget ?? Infinity
+  )
   if (estimatePreparedContextTokens(messages, tools).estimatedInputTokens > hotCacheTokenLimit) {
     return undefined
   }
@@ -382,7 +386,7 @@ async function generateCompactionSummary(
   if (!summary) {
     const plan = new SummaryInputPlan(input.messages, instructions, input.thinkingEffort ?? 'none')
     let cursor = { index: 0, offset: 0 }
-    let budget = SUMMARY_INPUT_BUDGET_TOKENS
+    let budget = Math.min(SUMMARY_INPUT_BUDGET_TOKENS, input.modelInputBudget ?? Infinity)
     let overflowRetries = 0
     let lastOverflow: { inputTokens: number; error: ProviderError } | undefined
 

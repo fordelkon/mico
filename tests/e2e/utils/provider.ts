@@ -54,8 +54,9 @@ export async function configureProvider(
   await expect(page.getByRole('heading', { name: endpoint.providerName })).toBeVisible()
   await page.getByRole('switch', { name: `Enable ${endpoint.providerName}` }).click()
 
-  await page.getByLabel(`Model ID for ${endpoint.providerName}`).fill(endpoint.modelId)
   await page.getByRole('button', { name: `Add ${endpoint.providerName} model` }).click()
+  await dialog.getByLabel('Model ID').fill(endpoint.modelId)
+  await dialog.getByRole('button', { name: 'Add model' }).click()
   await page.getByRole('switch', { name: `Enable ${endpoint.modelId}` }).click()
 
   await page.getByRole('button', { name: 'Back' }).click()

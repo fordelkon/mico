@@ -10,6 +10,7 @@ import {
 } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
 import { createSessionSummaryInstructions } from '../../prompt/summary-instructions'
+import { estimatePreparedContextTokens } from '../context-estimator'
 import { extractHotCacheSummary, generateCompactionSummary } from './summarizer'
 
 const SAMPLE_TOOLS: readonly ChatProviderTool[] = [
@@ -250,6 +251,28 @@ describe('compaction summarizer', () => {
       })
     ).rejects.toThrow('user cancelled')
     expect(abortProvider.getState().requests).toHaveLength(0)
+  })
+
+  it('user compacts when the model window is small, then every batch fits the available input space', async () => {
+    const provider = createFauxChatProvider({
+      responses: Array.from({ length: 8 }, () => fauxResponse('Checkpoint.'))
+    })
+    await generateCompactionSummary({
+      textGeneration: new TextGeneration(),
+      provider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'x'.repeat(60_000) }] }],
+      signal: new AbortController().signal,
+      modelInputBudget: 8192,
+      hotCacheContext: { systemPrompt: 'Main prompt.', tools: SAMPLE_TOOLS }
+    })
+    const requests = provider.getState().requests
+    expect(requests.length).toBeGreaterThan(1)
+    for (const request of requests) {
+      expect(request.tools).toBeUndefined()
+      expect(
+        estimatePreparedContextTokens(request.messages).estimatedInputTokens
+      ).toBeLessThanOrEqual(8192)
+    }
   })
 
   it('user compacts with hotCacheContext when source exceeds token budget, then hot request is skipped for cold batches', async () => {

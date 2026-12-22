@@ -1,5 +1,6 @@
 import * as React from 'react'
 
+import { useReadingPreferences } from '@renderer/components/settings/appearances/reading-preferences'
 import type { Conversation } from '@renderer/types/chat'
 import type {
   ModelReasoningCapabilities,
@@ -79,7 +80,10 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
   closeSessionIfActive: (conversationId: string) => void
 } {
   const { createSession, getSession, refreshRecoveryIfStale, setRequestConfig } = options.sessions
-  const thinkingEffortRef = React.useRef<ThinkingSelection>('default')
+  const { thinkingDepth } = useReadingPreferences()
+  const initialDepth = thinkingDepth === 'last' ? 'default' : thinkingDepth
+  const thinkingEffortRef = React.useRef<ThinkingSelection>(initialDepth)
+  const draftDepthOverridden = React.useRef(false)
   const activationRef = React.useRef<{ revision: number; conversationId: string | null }>({
     revision: 0,
     conversationId: null
@@ -92,7 +96,7 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
   const [permissionMode, setPermissionModeState] = React.useState<PermissionMode>('default')
   const [reasoningCapabilities, setReasoningCapabilities] =
     React.useState<ModelReasoningCapabilities | null>(null)
-  const [thinkingEffort, setThinkingEffortState] = React.useState<ThinkingSelection>('default')
+  const [thinkingEffort, setThinkingEffortState] = React.useState<ThinkingSelection>(initialDepth)
   const [selectedModelEntryId, setSelectedModelEntryId] = React.useState<string | null>(null)
   const [activationError, setActivationError] = React.useState<string | null>(null)
   const [selectedProjectId, setSelectedProjectId] = React.useState<string | null>(null)
@@ -158,6 +162,7 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
   )
 
   const conversationId = activeSession?.conversationId
+  const draftDepth = conversationId || thinkingDepth === 'last' ? undefined : thinkingDepth
   const loadCapabilities = React.useCallback(
     async (adjustSelection: boolean): Promise<void> => {
       const activation = activationRef.current
@@ -173,7 +178,8 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
           areCapabilitiesEqual(current, capabilities) ? current : capabilities
         )
         if (!adjustSelection) return
-        const current = thinkingEffortRef.current
+        const current =
+          draftDepth && !draftDepthOverridden.current ? draftDepth : thinkingEffortRef.current
         const next = capabilities
           ? current === 'default' || !capabilities.selectableEfforts.includes(current)
             ? capabilities.defaultEffort
@@ -192,7 +198,7 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
         throw cause
       }
     },
-    [conversationId, setRequestConfig]
+    [conversationId, draftDepth, setRequestConfig]
   )
 
   const refreshCapabilities = React.useCallback(
@@ -201,6 +207,7 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
   )
 
   React.useEffect(() => {
+    draftDepthOverridden.current = false
     void loadCapabilities(!conversationId).catch(() => undefined)
     return () => {
       capabilitiesRevisionRef.current += 1
@@ -216,6 +223,7 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
 
   const setThinkingEffort = React.useCallback(
     (next: ThinkingSelection): void => {
+      if (!activeSession) draftDepthOverridden.current = true
       thinkingEffortRef.current = next
       setThinkingEffortState(next)
       if (activeSession) {
@@ -250,7 +258,13 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
 
   const startNewChat = React.useCallback(
     (project?: WorkspaceProject): void => {
+      draftDepthOverridden.current = false
+      if (thinkingDepth !== 'last') {
+        thinkingEffortRef.current = thinkingDepth
+        setThinkingEffortState(thinkingDepth)
+      }
       activationRef.current = { revision: activationRef.current.revision + 1, conversationId: null }
+      if (!activeSession) void refreshCapabilities().catch(() => undefined)
       setPermissionModeState('default')
       setActivationError(null)
       applySelectedModel(null)
@@ -260,7 +274,7 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
       setSelectedProjectId(project ? project.id : null)
       focusComposer()
     },
-    [applySelectedModel, focusComposer]
+    [activeSession, applySelectedModel, focusComposer, refreshCapabilities, thinkingDepth]
   )
 
   const selectConversation = React.useCallback(

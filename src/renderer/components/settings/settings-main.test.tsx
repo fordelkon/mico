@@ -77,21 +77,24 @@ beforeEach(() => {
     selectedProviderId: null
   }
   providerApi.addModel.mockReset()
-  providerApi.addModel.mockImplementation(async ({ displayName, modelId, provider }) => {
-    const saved = {
-      displayName: displayName ?? modelId,
-      enabled: false,
-      id: `${provider}:${modelId}`,
-      modelId,
-      provider
-    }
-    if (!persistedLibrary.models.some((model) => model.id === saved.id))
-      persistedLibrary = {
-        ...persistedLibrary,
-        models: [saved, ...persistedLibrary.models]
+  providerApi.addModel.mockImplementation(
+    async ({ displayName, modelId, provider, parameters }) => {
+      const saved = {
+        displayName: displayName ?? modelId,
+        enabled: false,
+        id: `${provider}:${modelId}`,
+        parameters,
+        modelId,
+        provider
       }
-    return saved
-  })
+      if (!persistedLibrary.models.some((model) => model.id === saved.id))
+        persistedLibrary = {
+          ...persistedLibrary,
+          models: [saved, ...persistedLibrary.models]
+        }
+      return saved
+    }
+  )
   providerApi.getLibrary.mockReset()
   providerApi.getLibrary.mockImplementation(async () => persistedLibrary)
   providerApi.saveLibrary.mockReset()
@@ -328,7 +331,7 @@ describe('SettingsMain', () => {
     expect(screen.queryByLabelText('Model ID for Ollama')).not.toBeInTheDocument()
   })
 
-  it('user adds a manual model when submitting, then it is saved disabled and cleared', async () => {
+  it('user adjusts limits when adding a model, then only a valid window saves and the model starts disabled', async () => {
     persistedLibrary = {
       ...persistedLibrary,
       customProviders: [exampleAiCustomProvider],
@@ -338,25 +341,58 @@ describe('SettingsMain', () => {
     renderSettings()
 
     await screen.findByRole('heading', { level: 2, name: 'Example AI' })
-    const modelId = screen.getByLabelText('Model ID for Example AI')
-    const displayName = screen.getByLabelText('Display name for Example AI')
+    await user.click(screen.getByRole('button', { name: 'Add Example AI model' }))
+    const modelId = screen.getByLabelText('Model ID')
+    const displayName = screen.getByLabelText('Display name')
     await user.type(modelId, ' manual-model ')
     await user.type(displayName, ' Manual model ')
-    await user.click(screen.getByRole('button', { name: 'Add Example AI model' }))
+    await user.type(screen.getByLabelText('Context window'), '8192')
+    const maxTokens = screen.getByLabelText('Max output')
+    await user.type(maxTokens, '8192')
+    await user.click(screen.getByRole('button', { name: 'Add model' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(/below the context window/)
+    expect(providerApi.addModel).not.toHaveBeenCalled()
+    await user.clear(maxTokens)
+    await user.type(maxTokens, '512')
+    await user.type(screen.getByLabelText('Temperature'), '0')
+    await user.click(screen.getByRole('button', { name: 'Add model' }))
 
     await waitFor(() =>
       expect(providerApi.addModel).toHaveBeenCalledWith({
         displayName: 'Manual model',
+        parameters: { contextWindow: 8192, maxTokens: 512, temperature: 0 },
         modelId: 'manual-model',
         provider: 'example-ai'
       })
     )
-    expect(modelId).toHaveValue('')
-    expect(displayName).toHaveValue('')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(await screen.findByRole('switch', { name: 'Enable Manual model' })).toHaveAttribute(
       'aria-checked',
       'false'
     )
+  })
+
+  it('user clears a model override when editing, then the default returns without disabling the model', async () => {
+    persistedLibrary.models = [
+      {
+        displayName: 'Local',
+        provider: 'ollama',
+        enabled: true,
+        modelId: 'llama',
+        id: 'ollama:llama',
+        parameters: { contextWindow: 128000 }
+      }
+    ]
+    const user = userEvent.setup()
+    renderSettings()
+    await waitForOllama()
+    expect(screen.getByText(/128K context/)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Edit Local' }))
+    await user.clear(screen.getByLabelText('Context window'))
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText(/Provider defaults/)).toBeVisible()
+    expect(persistedLibrary.models[0].parameters).toBeUndefined()
+    expect(persistedLibrary.models[0].enabled).toBe(true)
   })
 
   it('user keeps enabled models in order when refreshing, then none are disabled', async () => {

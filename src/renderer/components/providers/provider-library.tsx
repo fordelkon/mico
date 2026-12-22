@@ -1,15 +1,17 @@
 import type {
   CustomProvider,
+  ModelEntry,
   ModelProvider,
   ProviderLibrary as PersistedProviderLibrary
 } from '@shared/data/schemas/provider'
-import type { DiscoveredModel } from '@shared/ipc/schemas/providers'
+import type { AddModelRequest, DiscoveredModel } from '@shared/ipc/schemas/providers'
 import * as React from 'react'
 
 import { useAutosaveQueue } from './use-autosave-queue'
 
 type ProviderEndpointDraft = { apiKey: string; baseUrl: string; enabled: boolean }
 type CatalogModel = {
+  parameters?: ModelEntry['parameters']
   enabled: boolean
   id: string
   modelId: string
@@ -27,11 +29,11 @@ type ProviderCatalog = {
 }
 type ProviderLibraryActions = {
   addCustomProvider: (provider: Omit<CustomProvider, 'id'>) => Promise<CustomProvider>
-  addModel: (model: {
-    displayName?: string
-    modelId: string
-    provider: ModelProvider
-  }) => Promise<void>
+  addModel: (model: AddModelRequest) => Promise<void>
+  updateModel: (
+    id: string,
+    updates: Pick<ModelEntry, 'displayName' | 'parameters'>
+  ) => Promise<void>
   commitProviderDrafts: () => Promise<void>
   flushLibrary: () => Promise<void>
   removeCustomProvider: (providerId: ModelProvider) => Promise<void>
@@ -90,10 +92,11 @@ function toProviderCatalog(next: PersistedProviderLibrary): ProviderCatalog {
       ...next.configurations.filter(({ enabled }) => enabled).map(({ provider }) => provider),
       ...next.customProviders.filter(({ enabled }) => enabled).map(({ id }) => id)
     ],
-    models: next.models.map(({ displayName, enabled, id, modelId, provider }) => ({
+    models: next.models.map(({ displayName, enabled, id, modelId, provider, parameters }) => ({
       enabled,
       id,
       modelId,
+      parameters,
       name: displayName || modelId,
       providerId: provider
     })),
@@ -108,6 +111,7 @@ const unavailable = async (): Promise<never> => {
 const ProviderLibraryActionsContext = React.createContext<ProviderLibraryActions>({
   addCustomProvider: unavailable,
   addModel: async () => undefined,
+  updateModel: unavailable,
   commitProviderDrafts: async () => undefined,
   flushLibrary: async () => undefined,
   removeCustomProvider: unavailable,
@@ -319,13 +323,24 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
     [mutateStructure, editLibrary]
   )
   const addModel = React.useCallback(
-    (model: { displayName?: string; modelId: string; provider: ModelProvider }) =>
+    (model: AddModelRequest) =>
       mutateStructure(() =>
         mutateModels(async () => {
           await window.api.providers.addModel(model)
         })
       ),
     [mutateStructure, mutateModels]
+  )
+  const updateModel = React.useCallback<ProviderLibraryActions['updateModel']>(
+    (id, updates) =>
+      mutateStructure(async () => {
+        editLibrary((current) => ({
+          ...current,
+          models: current.models.map((item) => (item.id === id ? { ...item, ...updates } : item))
+        }))
+        await autosave.flush()
+      }),
+    [autosave, mutateStructure, editLibrary]
   )
   const syncModels = React.useCallback(
     (providerId: ModelProvider, models: DiscoveredModel[]) =>
@@ -399,6 +414,7 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
     () => ({
       addCustomProvider,
       addModel,
+      updateModel,
       commitProviderDrafts,
       flushLibrary,
       removeCustomProvider,
@@ -412,6 +428,7 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
     [
       addCustomProvider,
       addModel,
+      updateModel,
       commitProviderDrafts,
       flushLibrary,
       removeCustomProvider,

@@ -269,6 +269,20 @@ describe('Ollama provider', () => {
     })
   })
 
+  it('user sends a chat when a local model has defaults, then Ollama gets its window, output limit and zero temperature', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(new Response('{"done":true}\n'))
+    const provider = createChatProvider(
+      providerConfig({ parameters: { contextWindow: 8192, maxTokens: 1024, temperature: 0 } }),
+      streamDependencies(fetch)
+    )
+    await collect(await provider.stream(streamInput('Hi')))
+    expect(await fetchCallRequestBody(fetch)).toMatchObject({
+      options: { num_ctx: 8192, num_predict: 1024, temperature: 0 }
+    })
+  })
+
   it('user gets maxTokens and temperature mapped to Ollama options when provided, then num_predict and temperature are sent', async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
