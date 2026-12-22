@@ -53,13 +53,6 @@ function SearchPopover({
   const [query, setQuery] = React.useState('')
   const searchRef = React.useRef<HTMLInputElement>(null)
 
-  React.useEffect(() => {
-    const animationFrame = isOpen ? requestAnimationFrame(() => searchRef.current?.focus()) : null
-    return () => {
-      if (animationFrame !== null) cancelAnimationFrame(animationFrame)
-    }
-  }, [isOpen])
-
   function handleOpenChange(next: boolean): void {
     if (open === undefined) setIsOpenState(next)
     onOpenChange?.(next)
@@ -72,6 +65,10 @@ function SearchPopover({
       <PopoverContent
         align={align}
         className={cn('gap-0 overflow-hidden p-0', contentClassName)}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          searchRef.current?.focus()
+        }}
         side={side}
       >
         <div className="border-b border-border/70 px-3 transition-colors hover:bg-accent/40">

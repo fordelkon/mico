@@ -77,4 +77,29 @@ describe('SearchPopover', () => {
     expect(onOpenChange).toHaveBeenLastCalledWith(false)
     expect(screen.getByRole('status')).toHaveTextContent('Closed')
   })
+
+  it('user moves focus to an option when the popover opens, then focus stays on the option', async () => {
+    const user = userEvent.setup()
+    render(
+      <SearchPopover
+        contentClassName="w-64"
+        searchLabel="Search options"
+        searchPlaceholder="Search options"
+        trigger={<Button>Choose option</Button>}
+      >
+        {() => (
+          <div aria-label="Options" role="listbox">
+            <Button role="option">First option</Button>
+          </div>
+        )}
+      </SearchPopover>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Choose option' }))
+    const option = screen.getByRole('option', { name: 'First option' })
+    option.focus()
+    await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
+
+    expect(option).toHaveFocus()
+  })
 })
