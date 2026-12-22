@@ -1,0 +1,283 @@
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Field,
+  FieldDescription,
+  FieldLabel,
+  Input,
+  RadioSelect,
+  Textarea
+} from '@mico/ui'
+import type { MemoryItem, MemoryRequest } from '@shared/ipc/schemas/memory'
+import { FileCode2, Link2 } from 'lucide-react'
+import * as React from 'react'
+
+import { SettingsAlert } from '../settings-shell'
+
+const MAX_CONTENT_BYTES = 4096
+
+const categories = [
+  { value: 'user', label: 'Preference' },
+  { value: 'feedback', label: 'Feedback' },
+  { value: 'project', label: 'Project' },
+  { value: 'reference', label: 'Reference' }
+] as const
+
+interface MemoryEditorProps {
+  item?: MemoryItem
+  workspaceName?: string
+  busy: boolean
+  error?: string
+  onCancel: () => void
+  onSave: (request: Extract<MemoryRequest, { action: 'save' }>) => void
+}
+
+function MemoryEditor({
+  item,
+  workspaceName,
+  busy,
+  error,
+  onCancel,
+  onSave
+}: MemoryEditorProps): React.JSX.Element {
+  const [scope, setScope] = React.useState<MemoryItem['scope']>(item?.scope ?? 'user')
+  const [category, setCategory] = React.useState<MemoryItem['category']>(item?.category ?? 'user')
+  const [key, setKey] = React.useState(item?.key ?? '')
+  const [summary, setSummary] = React.useState(item?.summary ?? '')
+  const [content, setContent] = React.useState(item?.content ?? '')
+
+  const contentBytes = React.useMemo(() => new TextEncoder().encode(content).length, [content])
+  const overLimit = contentBytes > MAX_CONTENT_BYTES
+  const byteRatio = Math.min(100, (contentBytes / MAX_CONTENT_BYTES) * 100)
+  const nearLimit = !overLimit && byteRatio >= 85
+  const hasMetadata = Boolean(item?.evidence?.length || item?.provenance?.sourceSessionId)
+  const canSubmit =
+    !busy && Boolean(key.trim()) && Boolean(summary.trim()) && Boolean(content.trim()) && !overLimit
+
+  const handleSubmit = (event: React.FormEvent<HTMLFormElement>): void => {
+    event.preventDefault()
+    if (!canSubmit) return
+    onSave({
+      action: 'save',
+      scope,
+      key,
+      category,
+      summary: summary.trim(),
+      content,
+      expectedRevision: item?.revision ?? 0
+    })
+  }
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) onCancel()
+      }}
+    >
+      <DialogContent className="max-h-[calc(100dvh-3rem)] overflow-y-auto sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{item ? 'Edit memory' : 'Add memory'}</DialogTitle>
+          <DialogDescription>
+            {item
+              ? 'Saving replaces this revision and marks the memory as unverified.'
+              : 'User memories apply across workspaces. Project memories stay in the selected workspace.'}
+          </DialogDescription>
+        </DialogHeader>
+        <form className="flex min-w-0 flex-col gap-4" onSubmit={handleSubmit}>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field disabled={busy || Boolean(item) || !workspaceName}>
+              <span className="inline-flex w-fit items-center text-sm leading-snug font-medium text-foreground select-none">
+                Scope
+              </span>
+              <RadioSelect<MemoryItem['scope']>
+                aria-label="Scope"
+                className="w-full max-w-full justify-between [&_span]:truncate"
+                disabled={busy || Boolean(item) || !workspaceName}
+                onValueChange={(next) => {
+                  setScope(next)
+                  setCategory(next)
+                }}
+                options={[
+                  { value: 'user', label: 'User' },
+                  {
+                    value: 'project',
+                    label: (
+                      <span className="block max-w-44 truncate">
+                        {workspaceName ?? 'No workspace'}
+                      </span>
+                    )
+                  }
+                ]}
+                value={scope}
+              />
+            </Field>
+            <Field disabled={busy}>
+              <span className="inline-flex w-fit items-center text-sm leading-snug font-medium text-foreground select-none">
+                Category
+              </span>
+              <RadioSelect
+                aria-label="Category"
+                className="w-full max-w-full justify-between [&_span]:truncate"
+                disabled={busy}
+                onValueChange={setCategory}
+                options={categories}
+                value={category}
+              />
+            </Field>
+          </div>
+
+          <Field>
+            <FieldLabel htmlFor="memory-key">Key</FieldLabel>
+            <Input
+              className={
+                item
+                  ? 'bg-surface-secondary/60 font-mono text-xs text-text-secondary'
+                  : 'font-mono text-xs'
+              }
+              disabled={busy}
+              id="memory-key"
+              ink={false}
+              maxLength={64}
+              onChange={(event) => setKey(event.target.value)}
+              pattern="[a-z0-9][a-z0-9._-]*"
+              placeholder="package-manager"
+              readOnly={Boolean(item)}
+              required
+              title="Start with a lowercase letter or number. Use lowercase letters, numbers, periods, underscores, or hyphens."
+              value={key}
+            />
+            {!item ? (
+              <FieldDescription>
+                Choose a unique lowercase name. A project key overrides the same user key during
+                recall.
+              </FieldDescription>
+            ) : null}
+          </Field>
+
+          <Field>
+            <FieldLabel htmlFor="memory-summary">Summary</FieldLabel>
+            <Input
+              disabled={busy}
+              id="memory-summary"
+              ink={false}
+              maxLength={160}
+              onChange={(event) => setSummary(event.target.value)}
+              placeholder="Use pnpm for dependencies."
+              required
+              value={summary}
+            />
+          </Field>
+
+          <Field invalid={overLimit}>
+            <FieldLabel htmlFor="memory-content">Content</FieldLabel>
+            <Textarea
+              aria-describedby="memory-size"
+              aria-invalid={overLimit}
+              className="min-h-28 leading-relaxed"
+              disabled={busy}
+              id="memory-content"
+              ink={false}
+              onChange={(event) => setContent(event.target.value)}
+              placeholder="Write durable context, preferences, or project conventions..."
+              required
+              value={content}
+            />
+            <div className="space-y-1.5 pt-0.5">
+              <div
+                aria-hidden="true"
+                className="h-1 w-full overflow-hidden rounded-full bg-surface-secondary"
+              >
+                <div
+                  className={
+                    overLimit
+                      ? 'h-full rounded-full bg-danger transition-[width,background-color] duration-150 ease-out motion-reduce:transition-none'
+                      : nearLimit
+                        ? 'h-full rounded-full bg-warning transition-[width,background-color] duration-150 ease-out motion-reduce:transition-none'
+                        : 'h-full rounded-full bg-brand/75 transition-[width,background-color] duration-150 ease-out motion-reduce:transition-none'
+                  }
+                  style={{ width: `${byteRatio}%` }}
+                />
+              </div>
+              <FieldDescription
+                className="flex flex-wrap items-center justify-between gap-2"
+                id="memory-size"
+              >
+                <span>Keep passwords and API keys out of memory.</span>
+                <span
+                  className={
+                    overLimit
+                      ? 'font-mono text-[11px] font-medium text-danger tabular-nums'
+                      : 'font-mono text-[11px] text-text-tertiary tabular-nums'
+                  }
+                >
+                  {contentBytes.toLocaleString()} / {MAX_CONTENT_BYTES.toLocaleString()} bytes
+                </span>
+              </FieldDescription>
+            </div>
+          </Field>
+
+          {hasMetadata ? (
+            <div className="space-y-2 rounded-lg border border-border-subtle/75 bg-surface-secondary/45 px-3.5 py-2.5 text-xs text-text-secondary">
+              {item?.evidence?.length ? (
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1.5 font-medium text-text-secondary">
+                    <FileCode2
+                      aria-hidden="true"
+                      className="size-3.5 shrink-0 text-text-tertiary"
+                    />
+                    <span>Linked files</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {item.evidence.map((source, index) => {
+                      const reference = source.symbol
+                        ? `${source.filePath}#${source.symbol}`
+                        : source.filePath
+                      return (
+                        <span
+                          className="rounded border border-border-subtle/75 bg-surface-primary/80 px-1.5 py-0.5 font-mono text-[11px] text-text-secondary wrap-anywhere"
+                          key={`${reference}:${index}`}
+                        >
+                          {reference}
+                        </span>
+                      )
+                    })}
+                  </div>
+                </div>
+              ) : null}
+              {item?.provenance?.sourceSessionId ? (
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-text-secondary">
+                    <Link2 aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
+                    <span>Source session</span>
+                  </span>
+                  <span className="font-mono text-[11px] text-text-tertiary wrap-anywhere">
+                    {item.provenance.sourceSessionId}
+                  </span>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {error ? <SettingsAlert>{error}</SettingsAlert> : null}
+
+          <DialogFooter>
+            <Button disabled={busy} ink={false} onClick={onCancel} type="button" variant="ghost">
+              Cancel
+            </Button>
+            <Button disabled={!canSubmit} ink={true} type="submit">
+              Save memory
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export { MemoryEditor, type MemoryEditorProps }
