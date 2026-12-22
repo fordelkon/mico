@@ -1,0 +1,105 @@
+/* Shared settings range slider and segmented controls derived purely from semantic tokens. */
+
+.settings-range {
+  --settings-range-fill: 0%;
+
+  -webkit-appearance: none;
+  appearance: none;
+  width: 9rem;
+  height: 1.5rem;
+  background: transparent;
+  cursor: pointer;
+}
+
+.settings-range:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.settings-range:focus-visible {
+  outline: none;
+}
+
+.settings-range::-webkit-slider-runnable-track {
+  height: 0.3125rem;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(
+    to right,
+    var(--brand) 0%,
+    var(--brand) var(--settings-range-fill),
+    var(--border-default) var(--settings-range-fill),
+    var(--border-default) 100%
+  );
+  transition: background-color 150ms ease-out;
+}
+
+.settings-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 0.9375rem;
+  height: 0.9375rem;
+  margin-top: -0.3125rem;
+  border: 1.5px solid var(--brand);
+  border-radius: var(--radius-pill);
+  background: var(--surface-primary);
+  box-shadow: var(--ll-shadow-hair);
+  transition:
+    transform 150ms ease-out,
+    box-shadow 150ms ease-out,
+    border-color 150ms ease-out;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .settings-range:not(:disabled):hover::-webkit-slider-thumb {
+    transform: scale(1.08);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 16%, transparent);
+  }
+}
+
+.settings-range:not(:disabled):active::-webkit-slider-thumb {
+  transform: scale(0.96);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 22%, transparent);
+}
+
+.settings-range:focus-visible::-webkit-slider-thumb {
+  box-shadow:
+    0 0 0 2px var(--surface-primary),
+    0 0 0 4px var(--ring);
+}
+
+.settings-range::-moz-range-track {
+  height: 0.3125rem;
+  border-radius: var(--radius-pill);
+  background: var(--border-default);
+}
+
+.settings-range::-moz-range-progress {
+  height: 0.3125rem;
+  border-radius: var(--radius-pill);
+  background: var(--brand);
+}
+
+.settings-range::-moz-range-thumb {
+  width: 0.9375rem;
+  height: 0.9375rem;
+  border: 1.5px solid var(--brand);
+  border-radius: var(--radius-pill);
+  background: var(--surface-primary);
+  box-shadow: var(--ll-shadow-hair);
+  transition:
+    transform 150ms ease-out,
+    box-shadow 150ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-range::-webkit-slider-runnable-track,
+  .settings-range::-webkit-slider-thumb,
+  .settings-range::-moz-range-thumb {
+    transition: none;
+  }
+
+  .settings-range:not(:disabled):hover::-webkit-slider-thumb,
+  .settings-range:not(:disabled):active::-webkit-slider-thumb {
+    transform: none;
+  }
+}

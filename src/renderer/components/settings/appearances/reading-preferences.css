@@ -1,0 +1,5 @@
+.chat-reply-type {
+  font-family: var(--chat-reply-font, var(--font-serif));
+  font-size: var(--chat-reply-size, 15.5px);
+  line-height: var(--chat-reply-leading, 1.75);
+}
