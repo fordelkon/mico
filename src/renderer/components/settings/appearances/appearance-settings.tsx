@@ -11,6 +11,7 @@ import * as React from 'react'
 
 import { useAppearance } from '../../appearance-provider'
 import { SettingsAlert, SettingsPageShell, SettingsSectionCard } from '../settings-shell'
+import { ReadingSettings } from './reading-settings'
 import { CodeThemeMenu } from './code-theme-menu'
 import './appearance-settings.css'
 
@@ -317,7 +318,7 @@ function AppearanceSettings(): React.JSX.Element {
   return (
     <SettingsPageShell
       contentClassName="gap-8"
-      description="Choose your lighting mode, palette, and code syntax theme."
+      description="Choose your theme, typography and conversation layout."
       icon={<Palette />}
       title="Appearance"
     >
@@ -325,6 +326,8 @@ function AppearanceSettings(): React.JSX.Element {
       <ThemePreferenceSection />
       <Separator className="opacity-45" variant="pencil" />
       <AppearanceSection appearance={selectedAppearance} />
+      <Separator className="opacity-45" variant="pencil" />
+      <ReadingSettings />
     </SettingsPageShell>
   )
 }
