@@ -1,0 +1,293 @@
+import { randomUUID } from 'node:crypto'
+import { isAbsolute, relative, resolve } from 'node:path'
+import {
+  type AgentEvent,
+  createTelemetryCollector,
+  type TelemetryCollector,
+  type TelemetryContext,
+  type ToolExecutionTrace
+} from '@mico/agent-core'
+import type { ChatProvider } from '@mico/ai-providers'
+import * as z from 'zod'
+import {
+  parseEvictionLandmarksSection,
+  parsePinnedConstraintsSection
+} from '../context/compaction/cut-point'
+import { isVerificationInput } from '../extensions/builtin/verification-command'
+import type { HarnessCompactionResult, WorkspaceHarnessOptions } from '../harness/types'
+import { createWorkspaceHarness } from '../harness/workspace'
+import { createLocalBashOperations } from '../tools/operations'
+import type { EvalArm, EvalScenario, EvalTrajectoryStep } from './types'
+
+interface TrialExecutionOptions {
+  scenario: EvalScenario
+  arm: EvalArm
+  repeatIndex: number
+  provider: ChatProvider
+  trialTimeoutMs: number
+  defaultMaxSteps: number
+}
+
+const FilePathInputSchema = z.object({
+  file_path: z.string().min(1)
+})
+const ToolTargetPathSchema = z.object({
+  file_path: z.string().min(1).optional(),
+  path: z.string().min(1).optional()
+})
+const ReadToolInputSchema = z.object({
+  file_path: z.string().min(1),
+  offset: z.number().optional(),
+  limit: z.number().optional()
+})
+
+function normalizeTrajectoryPath(workspaceDir: string, rawPath: string): string {
+  const abs = resolve(workspaceDir, rawPath)
+  const rel = relative(workspaceDir, abs).replaceAll('\\', '/')
+  return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : rawPath.replaceAll('\\', '/')
+}
+
+function trajectoryStep(
+  workspaceDir: string,
+  trace: ToolExecutionTrace,
+  turn: number,
+  step: number
+): EvalTrajectoryStep {
+  const target = ToolTargetPathSchema.safeParse(trace.input).data
+  const path = target?.file_path ?? target?.path
+  return {
+    turn,
+    step: Math.max(1, step),
+    toolName: trace.toolName,
+    isError: trace.isError,
+    ...(path !== undefined && { targetPath: normalizeTrajectoryPath(workspaceDir, path) }),
+    ...(trace.errorKind !== undefined && { errorKind: trace.errorKind })
+  }
+}
+
+function createTrialRecorder(workspaceDir: string, collector: TelemetryCollector) {
+  let readCalls = 0
+  let redundantReadCalls = 0
+  const readKeysByPath = new Map<string, Set<string>>()
+  let editCalls = 0
+  let editFailures = 0
+  let bashCalls = 0
+  let verificationRuns = 0
+  let nonVerificationToolFailures = 0
+  let hasEdited = false
+  let verifiedAfterLastEdit = false
+  let currentTurn = 1
+  let currentStep = 0
+  const trajectory: EvalTrajectoryStep[] = []
+
+  function recordRead(trace: ToolExecutionTrace): void {
+    readCalls += 1
+    if (trace.isError) return
+    const read = ReadToolInputSchema.safeParse(trace.input).data
+    if (!read) return
+    const path = resolve(workspaceDir, read.file_path)
+    const key = `${read.offset ?? 1}:${read.limit ?? 'all'}`
+    const windows = readKeysByPath.get(path) ?? new Set<string>()
+    if (windows.has(key)) redundantReadCalls += 1
+    windows.add(key)
+    readKeysByPath.set(path, windows)
+  }
+
+  function recordEdit(trace: ToolExecutionTrace): void {
+    editCalls += 1
+    if (trace.isError) {
+      editFailures += 1
+      return
+    }
+    // A successful edit invalidates the previous verdict and this file's read windows.
+    hasEdited = true
+    verifiedAfterLastEdit = false
+    const target = FilePathInputSchema.safeParse(trace.input).data
+    if (target) readKeysByPath.delete(resolve(workspaceDir, target.file_path))
+  }
+
+  function record(event: AgentEvent): void {
+    if (event.type === 'retry') collector.recordRetry()
+    if (event.type === 'step_start') currentStep = event.step
+    if (event.type !== 'tool_execution_end') return
+    const { trace } = event.execution
+    trajectory.push(trajectoryStep(workspaceDir, trace, currentTurn, currentStep))
+
+    if (trace.toolName === 'Read') recordRead(trace)
+    if (trace.toolName === 'Edit' || trace.toolName === 'Write') recordEdit(trace)
+    if (trace.toolName === 'Bash') bashCalls += 1
+    if (trace.toolName === 'Bash' && isVerificationInput(trace.input)) {
+      verificationRuns += 1
+      if (!trace.isError) verifiedAfterLastEdit = true
+    } else if (trace.isError) {
+      nonVerificationToolFailures += 1
+    }
+  }
+
+  return {
+    record,
+    startTurn(turn: number) {
+      currentTurn = turn
+      currentStep = 0
+    },
+    snapshot() {
+      return {
+        trajectory,
+        readCalls,
+        redundantReadCalls,
+        editCalls,
+        editFailures,
+        bashCalls,
+        verificationRuns,
+        nonVerificationToolFailures,
+        verifiedAfterLastEdit: hasEdited ? verifiedAfterLastEdit : verificationRuns > 0
+      }
+    }
+  }
+}
+
+function trialHarnessOptions(
+  input: TrialExecutionOptions,
+  workspaceDir: string,
+  sessionId: string,
+  telemetry: TelemetryContext
+) {
+  const { scenario, arm, provider, trialTimeoutMs, defaultMaxSteps } = input
+  const effectiveMaxSteps = arm.maxSteps ?? defaultMaxSteps
+  const extensions = arm.createExtensions
+    ? arm.createExtensions({
+        provider,
+        maxSteps: effectiveMaxSteps,
+        timeoutMs: trialTimeoutMs,
+        telemetry
+      })
+    : arm.extensions
+      ? [...arm.extensions]
+      : undefined
+
+  const discoverGuidance = arm.discoverGuidance ?? scenario.discoverGuidance ?? false
+  const discoverSkills = arm.discoverSkills ?? scenario.discoverSkills ?? false
+  const approval = arm.approval ?? scenario.approval ?? 'auto-approve'
+  const sandbox = arm.sandbox ?? scenario.sandbox
+
+  const harnessOptions: WorkspaceHarnessOptions = {
+    provider,
+    cwd: workspaceDir,
+    sessionId,
+    toolProfile: arm.toolProfile ?? 'standard',
+    promptPreset: arm.promptPreset ?? 'standard',
+    thinkingEffort: arm.thinkingEffort ?? 'none',
+    approval,
+    discoverGuidance,
+    discoverSkills,
+    maxSteps: effectiveMaxSteps,
+    cacheRetention: arm.cacheRetention,
+    enableObservations: arm.enableObservations,
+    applicationInputBudgetTokens: arm.applicationInputBudgetTokens,
+    autoCompaction: arm.autoCompaction,
+    appendSystemPrompt: arm.appendSystemPrompt,
+    extensionHookTimeoutMs: arm.extensionHookTimeoutMs,
+    extensions,
+    telemetry
+  }
+  if (sandbox !== undefined && sandbox !== 'none') {
+    harnessOptions.operations = {
+      bash: createLocalBashOperations({ sandbox })
+    }
+  }
+
+  return { harnessOptions, effectiveMaxSteps }
+}
+
+function checkpointMetrics(
+  checkpoint: Pick<HarnessCompactionResult, 'summary' | 'pinnedConstraints'>
+) {
+  const { summary, pinnedConstraints } = checkpoint
+  return {
+    compactionPinnedConstraints:
+      pinnedConstraints?.length ??
+      (summary === undefined ? 0 : parsePinnedConstraintsSection(summary).length),
+    compactionEvictionLandmarks:
+      summary === undefined ? 0 : parseEvictionLandmarksSection(summary).length
+  }
+}
+
+/** Keep partial observations on execution errors. Harness setup and disposal errors still propagate. */
+async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) {
+  const { scenario, arm, repeatIndex, trialTimeoutMs } = input
+  const sessionId = `eval-${scenario.id}-${arm.id}-r${repeatIndex}-${randomUUID().slice(0, 8)}`
+  const collector = createTelemetryCollector({ traceId: sessionId })
+
+  const recorder = createTrialRecorder(workspaceDir, collector)
+  const { harnessOptions, effectiveMaxSteps } = trialHarnessOptions(
+    input,
+    workspaceDir,
+    sessionId,
+    collector.context
+  )
+  let runError: Error | null = null
+  let timedOut = false
+  let finalAssistantText = ''
+  let maxStepsInTurn = 0
+  let checkpoint: ReturnType<typeof checkpointMetrics> | undefined
+  let manualCompactionCount = 0
+
+  // Duration includes harness startup and disposal. Only prompts and compactions share the timeout.
+  const startedAt = performance.now()
+  const harness = await createWorkspaceHarness(harnessOptions)
+  const unsubscribe = harness.subscribe(recorder.record)
+  const controller = new AbortController()
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort(new Error(`Eval trial timed out after ${trialTimeoutMs} ms.`))
+  }, trialTimeoutMs)
+
+  try {
+    const turns = scenario.turns?.length ? scenario.turns : [scenario.prompt]
+    const compactTurns = new Set(scenario.compactAfterTurns)
+    for (const [index, prompt] of turns.entries()) {
+      const turn = index + 1
+      recorder.startTurn(turn)
+      const result = await harness.prompt(prompt, { signal: controller.signal })
+      finalAssistantText = result.text
+      maxStepsInTurn = Math.max(maxStepsInTurn, result.steps.length)
+      if (!compactTurns.has(turn)) continue
+      const compacted = await harness.compact({ signal: controller.signal })
+      if (compacted.compacted) {
+        manualCompactionCount += 1
+        checkpoint = checkpointMetrics(compacted)
+      }
+    }
+
+    // Automatic compaction can add checkpoints between scheduled cuts.
+    const entries = harness
+      .getTree()
+      .getBranch()
+      .filter((entry) => entry.type === 'compaction')
+    const latest = entries.at(-1)
+    if (latest && entries.length > manualCompactionCount) checkpoint = checkpointMetrics(latest)
+  } catch (caught) {
+    runError = caught instanceof Error ? caught : new Error(String(caught))
+  } finally {
+    clearTimeout(timer)
+    unsubscribe()
+    await harness.dispose()
+  }
+
+  return {
+    durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
+    telemetry: collector.snapshot(),
+    sessionId,
+    error: runError,
+    timedOut,
+    finalAssistantText,
+    effectiveMaxSteps,
+    maxStepsInTurn,
+    checkpoint,
+    ...recorder.snapshot()
+  }
+}
+
+type TrialExecution = Awaited<ReturnType<typeof executeTrial>>
+
+export { executeTrial, type TrialExecution, type TrialExecutionOptions }

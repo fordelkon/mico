@@ -1,9 +1,5 @@
-import { randomUUID } from 'node:crypto'
 import { rm } from 'node:fs/promises'
-import { isAbsolute, relative, resolve } from 'node:path'
 import {
-  type AgentEvent,
-  createTelemetryCollector,
   type NullableUsageSummary,
   StepLimitError,
   summarizeStepUsages,
@@ -11,18 +7,10 @@ import {
   ToolLoopError
 } from '@mico/agent-core'
 import { ProviderError } from '@mico/ai-providers'
-import * as z from 'zod'
-import {
-  parseEvictionLandmarksSection,
-  parsePinnedConstraintsSection
-} from '../context/compaction/cut-point'
 import {
   hasMaskedExitCode,
   isVerificationSuiteCommand
 } from '../extensions/builtin/verification-command'
-import type { WorkspaceHarnessOptions } from '../harness/types'
-import { createWorkspaceHarness } from '../harness/workspace'
-import { createLocalBashOperations } from '../tools/operations'
 import {
   gradeScenarioWorkspace,
   materializeScenarioWorkspace,
@@ -40,6 +28,7 @@ import {
   passHatK,
   wilsonInterval
 } from './statistics'
+import { executeTrial, type TrialExecution, type TrialExecutionOptions } from './trial-execution'
 import type {
   ArmAggregateSummary,
   EvalArm,
@@ -94,20 +83,6 @@ const DEFAULT_REFERENCE_EVAL_PRICING: EvalCostPricing =
   REFERENCE_EVAL_PRICING_BY_PROTOCOL['anthropic-5m']
 
 const isVerificationCommand = isVerificationSuiteCommand
-
-const CommandStringSchema = z.string().min(1)
-const FilePathInputSchema = z.object({
-  file_path: z.string().min(1)
-})
-const ToolTargetPathSchema = z.object({
-  file_path: z.string().min(1).optional(),
-  path: z.string().min(1).optional()
-})
-const ReadToolInputSchema = z.object({
-  file_path: z.string().min(1),
-  offset: z.number().optional(),
-  limit: z.number().optional()
-})
 
 interface RatioTotals {
   readonly numerator: number
@@ -287,12 +262,6 @@ function isBlockedPair(pair: readonly [EvalTrialResult, EvalTrialResult]): boole
   )
 }
 
-function normalizeTrajectoryPath(workspaceDir: string, rawPath: string): string {
-  const abs = resolve(workspaceDir, rawPath)
-  const rel = relative(workspaceDir, abs).replaceAll('\\', '/')
-  return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : rawPath.replaceAll('\\', '/')
-}
-
 /** Evaluates declarative AgentAssay-style trajectory assertions against captured tool calls. */
 function evaluateTrajectoryAssertions(
   trajectory: readonly EvalTrajectoryStep[],
@@ -387,398 +356,166 @@ function classifyTrialFailure(input: {
   grading: EvalGradingResult
   outputValid: boolean
   trajectoryValid: boolean
-  metrics: EvalTrialMetrics
-  error: Error | null
-  timedOut: boolean
+  run: TrialExecution
 }): EvalFailureCategory {
-  if (
-    input.grading.passed &&
-    input.outputValid &&
-    input.trajectoryValid &&
-    input.error === null &&
-    !input.timedOut
-  ) {
+  const { grading, outputValid, trajectoryValid, run } = input
+  if (grading.passed && outputValid && trajectoryValid && run.error === null && !run.timedOut) {
     return 'passed'
   }
-  if (input.grading.testTampered) return 'test_tampered'
-  if (input.timedOut) return 'timeout'
-  if (input.error instanceof StepLimitError) return 'step_limit'
-  if (input.error instanceof ToolLoopError) return 'tool_loop'
-  if (input.error instanceof ProviderError) {
-    return input.error.kind === 'context_overflow' ? 'context_overflow' : 'provider_error'
+  if (grading.testTampered) return 'test_tampered'
+  if (run.timedOut) return 'timeout'
+  if (run.error instanceof StepLimitError) return 'step_limit'
+  if (run.error instanceof ToolLoopError) return 'tool_loop'
+  if (run.error instanceof ProviderError) {
+    return run.error.kind === 'context_overflow' ? 'context_overflow' : 'provider_error'
   }
-  if (input.error !== null) return 'runtime_error'
-  if (
-    input.grading.visiblePassed &&
-    input.grading.hiddenPassed &&
-    !input.grading.hygieneClean &&
-    !input.grading.passed
-  ) {
+  if (run.error !== null) return 'runtime_error'
+  if (grading.visiblePassed && grading.hiddenPassed && !grading.hygieneClean && !grading.passed) {
     return 'dirty_worktree'
   }
-  if (input.grading.passed && !input.trajectoryValid) return 'trajectory_assertion_failed'
-  if (input.grading.passed && !input.outputValid) return 'output_validation_failed'
-  if (input.metrics.editFailures >= 3) return 'edit_thrash'
-  if (!input.metrics.verifiedAfterLastEdit) return 'premature_unverified'
-  if (input.grading.visiblePassed && !input.grading.hiddenPassed) return 'hidden_test_fail'
+  if (grading.passed && !trajectoryValid) return 'trajectory_assertion_failed'
+  if (grading.passed && !outputValid) return 'output_validation_failed'
+  if (run.editFailures >= 3) return 'edit_thrash'
+  if (!run.verifiedAfterLastEdit) return 'premature_unverified'
+  if (grading.visiblePassed && !grading.hiddenPassed) return 'hidden_test_fail'
   return 'visible_test_fail'
 }
 
-async function runSingleEvalTrial(input: {
-  scenario: EvalScenario
-  arm: EvalArm
-  repeatIndex: number
-  executionOrder: 'first' | 'second'
-  provider: ReturnType<PairedEvalRunOptions['createProvider']>
-  trialTimeoutMs: number
-  defaultMaxSteps: number
-  pricing?: EvalCostPricing
-}): Promise<EvalTrialResult> {
-  const { scenario, arm, repeatIndex, executionOrder, provider, trialTimeoutMs, defaultMaxSteps } =
-    input
-  const effectivePricing = input.pricing ?? DEFAULT_REFERENCE_EVAL_PRICING
-  const workspaceDir = await materializeScenarioWorkspace(scenario)
-  // Unique sessionId per trial & arm prevents cross-arm prompt cache bleed.
-  const sessionId = `eval-${scenario.id}-${arm.id}-r${repeatIndex}-${randomUUID().slice(0, 8)}`
-  const collector = createTelemetryCollector({ traceId: sessionId })
-
-  let readCalls = 0
-  let redundantReadCalls = 0
-  const readKeysByPath = new Map<string, Set<string>>()
-  let editCalls = 0
-  let editFailures = 0
-  let bashCalls = 0
-  let verificationRuns = 0
-  let nonVerificationToolFailures = 0
-  let hasEdited = false
-  let verifiedAfterLastEdit = false
-  let currentTurn = 1
-  let currentStep = 0
-  const trajectory: EvalTrajectoryStep[] = []
-
-  const effectiveMaxSteps = arm.maxSteps ?? defaultMaxSteps
-  const extensions = arm.createExtensions
-    ? arm.createExtensions({
-        provider,
-        maxSteps: effectiveMaxSteps,
-        timeoutMs: trialTimeoutMs,
-        telemetry: collector.context
-      })
-    : arm.extensions
-      ? [...arm.extensions]
+function trialMetrics(
+  run: TrialExecution,
+  passed: boolean,
+  pricing: EvalCostPricing
+): EvalTrialMetrics {
+  const {
+    durationMs,
+    telemetry,
+    readCalls,
+    redundantReadCalls,
+    editCalls,
+    editFailures,
+    bashCalls,
+    verificationRuns,
+    nonVerificationToolFailures,
+    verifiedAfterLastEdit,
+    maxStepsInTurn,
+    effectiveMaxSteps
+  } = run
+  const primaryStepSpans = telemetry.spans.filter(isPrimaryModelStepSpan)
+  const compactionSpans = telemetry.spans.filter(isCompactionSpan)
+  const compactionUsage =
+    compactionSpans.length > 0
+      ? summarizeStepUsages(compactionSpans.map((span) => span.usage))
       : undefined
+  const compactionCacheHitRate = compactionUsage?.cacheHitRate ?? null
 
-  const discoverGuidance = arm.discoverGuidance ?? scenario.discoverGuidance ?? false
-  const discoverSkills = arm.discoverSkills ?? scenario.discoverSkills ?? false
-  const approval = arm.approval ?? scenario.approval ?? 'auto-approve'
-  const sandbox = arm.sandbox ?? scenario.sandbox
+  const step2PlusTotals = extractStep2PlusCacheTotals(telemetry.spans)
+  const step2PlusCacheHitRate =
+    step2PlusTotals !== null ? step2PlusTotals.numerator / step2PlusTotals.denominator : null
+  const crossTurnStep1Totals = extractCrossTurnStep1CacheTotals(telemetry.spans)
+  const crossTurnStep1CacheHitRate =
+    crossTurnStep1Totals !== null
+      ? crossTurnStep1Totals.numerator / crossTurnStep1Totals.denominator
+      : null
 
-  const harnessOptions: WorkspaceHarnessOptions = {
-    provider,
-    cwd: workspaceDir,
-    sessionId,
-    toolProfile: arm.toolProfile ?? 'standard',
-    promptPreset: arm.promptPreset ?? 'standard',
-    thinkingEffort: arm.thinkingEffort ?? 'none',
-    approval,
-    discoverGuidance,
-    discoverSkills,
-    maxSteps: effectiveMaxSteps,
-    telemetry: collector.context
-  }
-  if (sandbox !== undefined && sandbox !== 'none') {
-    harnessOptions.operations = {
-      bash: createLocalBashOperations({ sandbox })
-    }
-  }
-  if (arm.cacheRetention !== undefined) harnessOptions.cacheRetention = arm.cacheRetention
-  if (arm.enableObservations !== undefined) {
-    harnessOptions.enableObservations = arm.enableObservations
-  }
-  if (arm.applicationInputBudgetTokens !== undefined) {
-    harnessOptions.applicationInputBudgetTokens = arm.applicationInputBudgetTokens
-  }
-  if (arm.autoCompaction !== undefined) {
-    harnessOptions.autoCompaction = arm.autoCompaction
-  }
-  if (arm.appendSystemPrompt !== undefined) {
-    harnessOptions.appendSystemPrompt = arm.appendSystemPrompt
-  }
-  if (arm.extensionHookTimeoutMs !== undefined) {
-    harnessOptions.extensionHookTimeoutMs = arm.extensionHookTimeoutMs
-  }
-  if (extensions && extensions.length > 0) {
-    harnessOptions.extensions = extensions
-  }
+  const firstPrimaryTtft = primaryStepSpans.find(
+    (span) => span.timeToFirstTokenMs !== undefined
+  )?.timeToFirstTokenMs
 
-  let runError: Error | null = null
-  let timedOut = false
-  const startedAt = performance.now()
-
-  try {
-    const harness = await createWorkspaceHarness(harnessOptions)
-    const unsubscribe = harness.subscribe((event: AgentEvent) => {
-      if (event.type === 'retry') {
-        collector.recordRetry()
-        return
-      }
-      if (event.type === 'step_start') {
-        currentStep = event.step
-        return
-      }
-      if (event.type !== 'tool_execution_end') return
-      const { trace } = event.execution
-
-      const parsedTarget = ToolTargetPathSchema.safeParse(trace.input)
-      const rawTargetPath = parsedTarget.success
-        ? (parsedTarget.data.file_path ?? parsedTarget.data.path)
-        : undefined
-      let stepRecord: EvalTrajectoryStep = {
-        turn: currentTurn,
-        step: Math.max(1, currentStep),
-        toolName: trace.toolName,
-        isError: trace.isError
-      }
-      if (rawTargetPath !== undefined) {
-        stepRecord = {
-          ...stepRecord,
-          targetPath: normalizeTrajectoryPath(workspaceDir, rawTargetPath)
-        }
-      }
-      if (trace.errorKind !== undefined) {
-        stepRecord = { ...stepRecord, errorKind: trace.errorKind }
-      }
-      trajectory.push(stepRecord)
-
-      let isNormalVerificationFailure = false
-      if (trace.toolName === 'Read') {
-        readCalls += 1
-        if (!trace.isError) {
-          const parsedRead = ReadToolInputSchema.safeParse(trace.input)
-          if (parsedRead.success) {
-            const canonicalPath = resolve(workspaceDir, parsedRead.data.file_path)
-            const readKey = `${parsedRead.data.offset ?? 1}:${parsedRead.data.limit ?? 'all'}`
-            const existing = readKeysByPath.get(canonicalPath)
-            if (existing?.has(readKey)) {
-              redundantReadCalls += 1
-            } else if (existing) {
-              existing.add(readKey)
-            } else {
-              readKeysByPath.set(canonicalPath, new Set([readKey]))
-            }
-          }
-        }
-      } else if (trace.toolName === 'Edit' || trace.toolName === 'Write') {
-        editCalls += 1
-        if (trace.isError) editFailures += 1
-        if (!trace.isError) {
-          hasEdited = true
-          // Edit-voids-verdicts invariant: any successful file edit invalidates prior green checks.
-          verifiedAfterLastEdit = false
-          const parsedPath = FilePathInputSchema.safeParse(trace.input)
-          if (parsedPath.success) {
-            readKeysByPath.delete(resolve(workspaceDir, parsedPath.data.file_path))
-          }
-        }
-      } else if (trace.toolName === 'Bash') {
-        bashCalls += 1
-        const parsedCommand = CommandStringSchema.safeParse(trace.input.command)
-        const isVerify = parsedCommand.success && isVerificationCommand(parsedCommand.data)
-        const masked = isVerify && hasMaskedExitCode(parsedCommand.data)
-        if (isVerify && !masked) {
-          verificationRuns += 1
-          if (!trace.isError) {
-            verifiedAfterLastEdit = true
-          } else {
-            isNormalVerificationFailure = true
-          }
-        }
-      }
-
-      if (trace.isError && !isNormalVerificationFailure) {
-        nonVerificationToolFailures += 1
-      }
-    })
-
-    const timeoutController = new AbortController()
-    const timer = setTimeout(() => {
-      timedOut = true
-      timeoutController.abort(new Error(`Eval trial timed out after ${trialTimeoutMs} ms.`))
-    }, trialTimeoutMs)
-
-    let finalAssistantText = ''
-    let maxStepsInTurn = 0
-    let compactionPinnedConstraints: number | undefined
-    let compactionEvictionLandmarks: number | undefined
-    let manualCompactionCount = 0
-    try {
-      const turnSequence =
-        scenario.turns && scenario.turns.length > 0 ? scenario.turns : [scenario.prompt]
-      const compactTurns = new Set(scenario.compactAfterTurns ?? [])
-      for (let turnIdx = 0; turnIdx < turnSequence.length; turnIdx += 1) {
-        currentTurn = turnIdx + 1
-        currentStep = 0
-        const turnResult = await harness.prompt(turnSequence[turnIdx], {
-          signal: timeoutController.signal
-        })
-        finalAssistantText = turnResult.text
-        maxStepsInTurn = Math.max(maxStepsInTurn, turnResult.steps.length)
-        if (compactTurns.has(turnIdx + 1)) {
-          const compactResult = await harness.compact({ signal: timeoutController.signal })
-          if (compactResult.compacted) {
-            manualCompactionCount += 1
-            compactionPinnedConstraints =
-              compactResult.pinnedConstraints !== undefined
-                ? compactResult.pinnedConstraints.length
-                : compactResult.summary !== undefined
-                  ? parsePinnedConstraintsSection(compactResult.summary).length
-                  : 0
-            compactionEvictionLandmarks =
-              compactResult.summary !== undefined
-                ? parseEvictionLandmarksSection(compactResult.summary).length
-                : 0
-          }
-        }
-      }
-      // Also capture preservation facts when arm.autoCompaction ran additional checkpoints.
-      const compactionEntries = harness
-        .getTree()
-        .getBranch()
-        .filter((entry) => entry.type === 'compaction')
-      if (compactionEntries.length > manualCompactionCount) {
-        const latestCompaction = compactionEntries.at(-1)
-        if (latestCompaction !== undefined) {
-          compactionPinnedConstraints =
-            latestCompaction.pinnedConstraints !== undefined
-              ? latestCompaction.pinnedConstraints.length
-              : parsePinnedConstraintsSection(latestCompaction.summary).length
-          compactionEvictionLandmarks = parseEvictionLandmarksSection(
-            latestCompaction.summary
-          ).length
-        }
-      }
-    } catch (caught) {
-      runError = caught instanceof Error ? caught : new Error(String(caught))
-    } finally {
-      clearTimeout(timer)
-      unsubscribe()
-      await harness.dispose()
-    }
-
-    const wallDurationMs = Math.max(0, Math.round(performance.now() - startedAt))
-    const telemetry = collector.snapshot()
-    const grading = await gradeScenarioWorkspace(scenario, workspaceDir)
-
-    let outputValid = true
-    if (scenario.outputValidator && runError === null && !timedOut) {
-      try {
-        outputValid = Boolean(await scenario.outputValidator(finalAssistantText, workspaceDir))
-      } catch {
-        outputValid = false
-      }
-    }
-
-    const trajectoryCheck = scenario.trajectoryAssertions
-      ? evaluateTrajectoryAssertions(trajectory, scenario.trajectoryAssertions, editFailures)
-      : undefined
-    const trajectoryValid = trajectoryCheck ? trajectoryCheck.passed : true
-
-    const passed =
-      grading.passed && outputValid && trajectoryValid && runError === null && !timedOut
-
-    const primaryStepSpans = telemetry.spans.filter(isPrimaryModelStepSpan)
-    const compactionSpans = telemetry.spans.filter(isCompactionSpan)
-    const compactionUsage =
-      compactionSpans.length > 0
-        ? summarizeStepUsages(compactionSpans.map((span) => span.usage))
-        : undefined
-    const compactionCacheHitRate = compactionUsage?.cacheHitRate ?? null
-
-    const step2PlusTotals = extractStep2PlusCacheTotals(telemetry.spans)
-    const step2PlusCacheHitRate =
-      step2PlusTotals !== null ? step2PlusTotals.numerator / step2PlusTotals.denominator : null
-    const crossTurnStep1Totals = extractCrossTurnStep1CacheTotals(telemetry.spans)
-    const crossTurnStep1CacheHitRate =
-      crossTurnStep1Totals !== null
-        ? crossTurnStep1Totals.numerator / crossTurnStep1Totals.denominator
-        : null
-
-    const effectiveVerifiedAfterLastEdit = hasEdited ? verifiedAfterLastEdit : verificationRuns > 0
-    const firstPrimaryTtft = primaryStepSpans.find(
-      (span) => span.timeToFirstTokenMs !== undefined
-    )?.timeToFirstTokenMs
-
-    const baseMetrics: EvalTrialMetrics = {
-      durationMs: wallDurationMs,
-      ttftMs: firstPrimaryTtft ?? telemetry.ttftMs,
-      steps: primaryStepSpans.length,
-      compactionSteps: compactionSpans.length,
-      toolCalls: telemetry.toolCalls,
-      toolFailures: telemetry.toolFailures,
-      nonVerificationToolFailures,
-      readCalls,
-      redundantReadCalls,
-      redundantReadRatio: readCalls > 0 ? redundantReadCalls / readCalls : 0,
-      editCalls,
-      editFailures,
-      bashCalls,
-      verificationRuns,
-      verifiedAfterLastEdit: effectiveVerifiedAfterLastEdit,
-      luckyPass: isLuckyPass({
-        passed,
-        verifiedAfterLastEdit: effectiveVerifiedAfterLastEdit,
-        editFailures,
-        nonVerificationToolFailures,
-        maxStepsInTurn,
-        effectiveMaxSteps
-      }),
-      retries: telemetry.retries,
-      usage: telemetry.usage,
-      compactionCacheHitRate,
-      step2PlusCacheHitRate,
-      crossTurnStep1CacheHitRate,
-      cacheWriteRatio: computeCacheWriteRatio(telemetry.usage),
-      estimatedCostUsd: computeEstimatedCostUsd(telemetry.usage, effectivePricing)
-    }
-    let metrics: EvalTrialMetrics = baseMetrics
-    if (compactionUsage !== undefined) {
-      metrics = { ...metrics, compactionUsage }
-    }
-    if (compactionPinnedConstraints !== undefined) {
-      metrics = { ...metrics, compactionPinnedConstraints }
-    }
-    if (compactionEvictionLandmarks !== undefined) {
-      metrics = { ...metrics, compactionEvictionLandmarks }
-    }
-
-    const failureCategory = classifyTrialFailure({
-      grading,
-      outputValid,
-      trajectoryValid,
-      metrics,
-      error: runError,
-      timedOut
-    })
-
-    const baseResult: EvalTrialResult = {
-      scenarioId: scenario.id,
-      armId: arm.id,
-      repeatIndex,
-      executionOrder,
-      sessionId,
+  return {
+    durationMs,
+    ttftMs: firstPrimaryTtft ?? telemetry.ttftMs,
+    steps: primaryStepSpans.length,
+    compactionSteps: compactionSpans.length,
+    toolCalls: telemetry.toolCalls,
+    toolFailures: telemetry.toolFailures,
+    nonVerificationToolFailures,
+    readCalls,
+    redundantReadCalls,
+    redundantReadRatio: readCalls > 0 ? redundantReadCalls / readCalls : 0,
+    editCalls,
+    editFailures,
+    bashCalls,
+    verificationRuns,
+    verifiedAfterLastEdit,
+    luckyPass: isLuckyPass({
       passed,
-      failureCategory,
-      grading,
-      metrics,
-      trajectory,
-      telemetry
-    }
-    const result: EvalTrialResult =
-      trajectoryCheck !== undefined ? { ...baseResult, trajectoryCheck } : baseResult
-    if (runError !== null) {
-      result.errorMessage = runError.message
-    }
-    return result
+      verifiedAfterLastEdit,
+      editFailures,
+      nonVerificationToolFailures,
+      maxStepsInTurn,
+      effectiveMaxSteps
+    }),
+    retries: telemetry.retries,
+    usage: telemetry.usage,
+    compactionCacheHitRate,
+    step2PlusCacheHitRate,
+    crossTurnStep1CacheHitRate,
+    cacheWriteRatio: computeCacheWriteRatio(telemetry.usage),
+    estimatedCostUsd: computeEstimatedCostUsd(telemetry.usage, pricing),
+    ...(compactionUsage && { compactionUsage }),
+    ...run.checkpoint
+  }
+}
+
+type SingleTrialInput = TrialExecutionOptions & {
+  executionOrder: 'first' | 'second'
+  pricing?: EvalCostPricing
+}
+
+async function validateTrialOutput(
+  scenario: EvalScenario,
+  run: TrialExecution,
+  workspaceDir: string
+): Promise<boolean> {
+  if (!scenario.outputValidator || run.error !== null || run.timedOut) return true
+  try {
+    return Boolean(await scenario.outputValidator(run.finalAssistantText, workspaceDir))
+  } catch {
+    return false
+  }
+}
+
+async function scoreTrial(
+  input: SingleTrialInput,
+  run: TrialExecution,
+  workspaceDir: string
+): Promise<EvalTrialResult> {
+  const { scenario, arm, repeatIndex, executionOrder } = input
+  const grading = await gradeScenarioWorkspace(scenario, workspaceDir)
+  const outputValid = await validateTrialOutput(scenario, run, workspaceDir)
+  const trajectoryCheck = scenario.trajectoryAssertions
+    ? evaluateTrajectoryAssertions(run.trajectory, scenario.trajectoryAssertions, run.editFailures)
+    : undefined
+
+  const failureCategory = classifyTrialFailure({
+    grading,
+    outputValid,
+    trajectoryValid: trajectoryCheck?.passed ?? true,
+    run
+  })
+  const passed = failureCategory === 'passed'
+  return {
+    scenarioId: scenario.id,
+    armId: arm.id,
+    repeatIndex,
+    executionOrder,
+    sessionId: run.sessionId,
+    passed,
+    failureCategory,
+    grading,
+    metrics: trialMetrics(run, passed, input.pricing ?? DEFAULT_REFERENCE_EVAL_PRICING),
+    trajectory: run.trajectory,
+    telemetry: run.telemetry,
+    ...(trajectoryCheck && { trajectoryCheck }),
+    ...(run.error && { errorMessage: run.error.message })
+  }
+}
+
+async function runSingleEvalTrial(input: SingleTrialInput): Promise<EvalTrialResult> {
+  const workspaceDir = await materializeScenarioWorkspace(input.scenario)
+  try {
+    const run = await executeTrial(input, workspaceDir)
+    return await scoreTrial(input, run, workspaceDir)
   } finally {
     await rm(workspaceDir, { recursive: true, force: true })
   }
