@@ -11,8 +11,8 @@ import * as React from 'react'
 
 import { useAppearance } from '../../appearance-provider'
 import { SettingsAlert, SettingsPageShell, SettingsSectionCard } from '../settings-shell'
-import { ReadingSettings } from './reading-settings'
 import { CodeThemeMenu } from './code-theme-menu'
+import { ReadingSettings } from './reading-settings'
 import './appearance-settings.css'
 
 const modeLabels = { dark: 'Dark Mode Theme', light: 'Light Mode Theme' } as const
@@ -198,9 +198,17 @@ function ThemePreferenceSection(): React.JSX.Element {
             value={value}
           >
             <AppearanceModePreview mode={value} />
-            <span className="appearance-settings__theme-label">
-              <Icon aria-hidden="true" className="size-3.5 text-text-secondary" />
-              <span>{label}</span>
+            <span className="flex w-full min-w-0 items-center justify-between gap-2 px-0.5">
+              <span className="appearance-settings__theme-label min-w-0">
+                <Icon
+                  aria-hidden="true"
+                  className="size-3.5 shrink-0 text-text-secondary transition-colors duration-150 motion-reduce:transition-none"
+                />
+                <span className="truncate">{label}</span>
+              </span>
+              {preference === value ? (
+                <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-brand" />
+              ) : null}
             </span>
           </RadioCardItem>
         ))}
@@ -301,8 +309,13 @@ function AppearanceSection({ appearance }: { appearance: Appearance }): React.JS
             value={preset.id}
           >
             <PresetSheetPreview appearance={appearance} preset={preset} />
-            <span className="truncate text-[13px] font-medium text-text-primary">
-              {preset.label}
+            <span className="flex w-full min-w-0 items-center justify-between gap-2 px-0.5">
+              <span className="appearance-settings__preset-label truncate text-[13px] font-medium text-text-primary">
+                {preset.label}
+              </span>
+              {selectedPreset === preset.id ? (
+                <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-brand" />
+              ) : null}
             </span>
           </RadioCardItem>
         ))}
@@ -317,7 +330,7 @@ function AppearanceSettings(): React.JSX.Element {
 
   return (
     <SettingsPageShell
-      contentClassName="gap-8"
+      contentClassName="min-w-0 gap-8"
       description="Choose your theme, typography and conversation layout."
       icon={<Palette />}
       title="Appearance"

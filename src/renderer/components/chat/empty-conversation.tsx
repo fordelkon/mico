@@ -1,6 +1,6 @@
 import { Empty, EmptyHeader } from '@mico/ui'
 import { FilePenLineIcon, FileSearchIcon, TerminalIcon } from 'lucide-react'
-import * as React from 'react'
+import type * as React from 'react'
 
 const WORKSPACE_CUES = [
   { label: 'Inspect & trace code', Icon: FileSearchIcon },
@@ -12,11 +12,13 @@ function StationeryVignette(): React.JSX.Element {
   return (
     <svg
       aria-hidden="true"
-      className="mb-2 h-15 w-26 select-none overflow-visible"
+      className="mb-2.5 h-[4.25rem] w-[6.625rem] select-none overflow-visible"
       fill="none"
       focusable="false"
       viewBox="0 0 112 72"
     >
+      {/* Grounded desk shadow derived from Looseleaf umber shade for light and dark themes */}
+      <ellipse cx="48" cy="66.8" fill="var(--ll-umber)" fillOpacity="0.09" rx="34" ry="2.2" />
       {/* Back looseleaf sheet peeking behind for subtle notebook depth */}
       <path
         d="M15 15.5 C34 14 58 14.4 73.5 15.5 C74.8 32 74.4 51 73 64.5 C54 65.8 33 65.2 16 64 C14.6 48 14.5 30 15 15.5 Z"
@@ -141,34 +143,30 @@ function StationeryVignette(): React.JSX.Element {
 
 function EmptyConversation(): React.JSX.Element {
   return (
-    <Empty aria-label="Empty conversation" className="flex-none gap-0 p-0 pb-6" ink={false}>
-      <EmptyHeader className="w-full max-w-[44rem] gap-2.5">
+    <Empty aria-label="Empty conversation" className="flex-none gap-0 p-0 pb-7 sm:pb-8" ink={false}>
+      <EmptyHeader className="w-full max-w-[42rem] gap-3">
         <StationeryVignette />
-        <h1 className="font-serif text-[1.875rem] leading-[1.15] font-normal tracking-[-0.025em] text-text-primary sm:text-[2.25rem]">
+        <h1 className="font-serif text-[1.875rem] leading-[1.14] font-normal tracking-[-0.025em] text-text-primary sm:text-[2.375rem]">
           How can I help you today?
         </h1>
-        <p className="max-w-[36rem] font-sans text-sm leading-relaxed text-text-tertiary">
+        <p className="max-w-[34rem] font-sans text-sm leading-[1.6] text-text-tertiary dark:text-text-secondary/80">
           A quiet desk for inspecting code, drafting live diffs, and verifying checks together.
         </p>
         <ul
           aria-label="Workspace capabilities"
-          className="mt-1 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 text-xs text-text-tertiary"
+          className="mt-2 flex flex-wrap items-center justify-center gap-2 text-xs text-text-secondary/85 dark:text-text-secondary/90"
         >
-          {WORKSPACE_CUES.map(({ label, Icon }, index) => (
-            <React.Fragment key={label}>
-              {index > 0 && (
-                <li
-                  aria-hidden="true"
-                  className="hidden select-none text-text-tertiary/45 sm:inline"
-                >
-                  ·
-                </li>
-              )}
-              <li className="inline-flex items-center gap-1.5">
-                <Icon aria-hidden="true" className="size-3.5 text-brand/75" />
-                <span>{label}</span>
-              </li>
-            </React.Fragment>
+          {WORKSPACE_CUES.map(({ label, Icon }) => (
+            <li
+              className="inline-flex items-center gap-1.5 rounded-full border border-border-subtle/75 bg-surface-secondary/60 px-3 py-1 shadow-2xs dark:border-border-subtle/85 dark:bg-surface-primary/55"
+              key={label}
+            >
+              <Icon
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-brand/85 dark:text-brand"
+              />
+              <span className="tracking-[-0.005em]">{label}</span>
+            </li>
           ))}
         </ul>
       </EmptyHeader>

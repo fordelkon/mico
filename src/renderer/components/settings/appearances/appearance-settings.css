@@ -1,6 +1,7 @@
 .appearance-settings__panel {
   container-name: appearance-panel;
   container-type: inline-size;
+  min-width: 0;
 }
 
 .appearance-settings__theme-cards {
@@ -34,6 +35,38 @@
   .appearance-settings__preset-card:not([data-ink-ready]):hover {
     box-shadow: var(--shadow-sm);
   }
+}
+
+.appearance-settings__theme-card:active,
+.appearance-settings__preset-card:active {
+  transform: scale(0.985);
+}
+
+.appearance-settings__theme-card[data-state="checked"]:not(:focus-visible),
+.appearance-settings__preset-card[data-state="checked"]:not(:focus-visible) {
+  border-color: var(--brand);
+  background-color: color-mix(in srgb, var(--brand) 8%, transparent);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--brand) 26%, transparent),
+    var(--shadow-hairline);
+}
+
+.dark .appearance-settings__theme-card[data-state="checked"]:not(:focus-visible),
+.dark .appearance-settings__preset-card[data-state="checked"]:not(:focus-visible) {
+  border-color: color-mix(in srgb, var(--brand) 88%, var(--text-primary));
+  background-color: color-mix(in srgb, var(--brand) 14%, transparent);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--brand) 38%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--brand) 20%, transparent);
+}
+
+.appearance-settings__theme-card[data-state="checked"] .appearance-settings__theme-label,
+.appearance-settings__preset-card[data-state="checked"] .appearance-settings__preset-label {
+  font-weight: 600;
+}
+
+.appearance-settings__theme-card[data-state="checked"] .appearance-settings__theme-label svg {
+  color: var(--brand);
 }
 
 .appearance-settings__theme-card {
@@ -306,20 +339,30 @@
   }
 
   .appearance-settings__theme-card:hover,
-  .appearance-settings__preset-card:hover {
+  .appearance-settings__preset-card:hover,
+  .appearance-settings__theme-card:active,
+  .appearance-settings__preset-card:active {
     transform: none;
   }
 }
 
 @container appearance-panel (max-width: 44rem) {
-  .appearance-settings__theme-cards,
   .appearance-settings__cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
+@container appearance-panel (max-width: 30rem) {
+  .appearance-settings__theme-cards {
+    grid-template-columns: 1fr;
+  }
+
+  .appearance-settings__theme-preview {
+    aspect-ratio: 21 / 9;
+  }
+}
+
 @container appearance-panel (max-width: 28rem) {
-  .appearance-settings__theme-cards,
   .appearance-settings__cards {
     grid-template-columns: 1fr;
   }

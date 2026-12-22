@@ -21,7 +21,7 @@ import { useListReorderAnimation } from '@renderer/hooks/use-list-reorder-animat
 import { sortByEnabledOrder } from '@renderer/utils/enabled-order'
 import type { ModelProvider, ProviderConfiguration } from '@shared/data/schemas/provider'
 import type { AddModelRequest } from '@shared/ipc/schemas/providers'
-import { DownloadIcon, PlusIcon, SearchIcon } from 'lucide-react'
+import { CpuIcon, DownloadIcon, PlusIcon, SearchIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { SettingsSectionCard } from '../settings-shell'
@@ -119,7 +119,7 @@ function ProviderModelsSection({
       action={
         <Button
           aria-label={`Fetch ${providerLabel} models`}
-          className="rounded-lg border-border-subtle bg-surface-primary hover:bg-surface-secondary/70"
+          className="rounded-lg border-border-subtle bg-surface-primary transition-[background-color,border-color,color,transform] duration-150 ease-out hover:border-border-default hover:bg-surface-secondary/70 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
           disabled={isFetchingModels || isAddingModel}
           ink={false}
           onClick={() => void fetchModels()}
@@ -127,20 +127,30 @@ function ProviderModelsSection({
           type="button"
           variant="outline"
         >
-          <DownloadIcon aria-hidden="true" />
+          {isFetchingModels ? (
+            <Spinner aria-hidden="true" className="size-3.5 motion-reduce:animate-none" />
+          ) : (
+            <DownloadIcon aria-hidden="true" />
+          )}
           {isFetchingModels ? 'Fetching' : 'Fetch'}
         </Button>
       }
       contentClassName="overflow-hidden"
+      description={
+        isCustomProvider
+          ? 'Fetch available models or add model IDs manually.'
+          : 'Fetch and enable models available from this provider.'
+      }
       headingId="models-heading"
       headingLevel="h3"
+      icon={<CpuIcon />}
       padded={false}
       title={
         <span className="inline-flex items-center gap-2">
           <span>Models</span>
           {models.length > 0 ? (
             <Badge
-              className="border-border-subtle bg-surface-secondary/60 font-mono text-[11px] text-text-secondary"
+              className="border-border-subtle bg-surface-secondary/60 font-mono text-[11px] text-text-secondary tabular-nums"
               ink={false}
               size="sm"
               variant="outline"
@@ -151,7 +161,7 @@ function ProviderModelsSection({
         </span>
       }
     >
-      <div className="space-y-2.5 border-b border-border-subtle/60 bg-surface-secondary/35 p-3.5">
+      <div className="space-y-2.5 border-b border-border-subtle/60 bg-surface-secondary/35 p-3.5 dark:bg-surface-tertiary/35">
         {isCustomProvider ? (
           <form
             className="flex flex-wrap items-center gap-2"
@@ -162,7 +172,7 @@ function ProviderModelsSection({
           >
             <Input
               aria-label={`Model ID for ${providerLabel}`}
-              className="min-w-44 flex-1 border-border-subtle bg-surface-primary font-mono"
+              className="min-w-40 flex-1 border-border-subtle bg-surface-primary font-mono"
               disabled={isFetchingModels || isAddingModel}
               ink={false}
               onChange={(event) => setModelId(event.target.value)}
@@ -171,7 +181,7 @@ function ProviderModelsSection({
             />
             <Input
               aria-label={`Display name for ${providerLabel}`}
-              className="min-w-44 flex-1 border-border-subtle bg-surface-primary"
+              className="min-w-40 flex-1 border-border-subtle bg-surface-primary"
               disabled={isFetchingModels || isAddingModel}
               ink={false}
               onChange={(event) => setDisplayName(event.target.value)}
@@ -180,7 +190,7 @@ function ProviderModelsSection({
             />
             <Button
               aria-label={`Add ${providerLabel} model`}
-              className="rounded-lg border-border-subtle bg-surface-primary hover:bg-surface-secondary/70"
+              className="rounded-lg border-border-subtle bg-surface-primary transition-[background-color,border-color,color,transform] duration-150 ease-out hover:border-border-default hover:bg-surface-secondary/70 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
               disabled={isFetchingModels || isAddingModel || !modelId.trim()}
               ink={false}
               size="sm"
@@ -216,7 +226,7 @@ function ProviderModelsSection({
         }
       >
         {isFetchingModels ? (
-          <div className="flex items-center justify-center gap-2 px-3 py-8">
+          <div className="flex items-center justify-center gap-2 px-3 py-9">
             <Spinner
               aria-hidden="true"
               className="size-4 text-text-secondary motion-reduce:animate-none"
@@ -225,10 +235,10 @@ function ProviderModelsSection({
           </div>
         ) : hasModels ? (
           filteredModels.length === 0 ? (
-            <Empty className="rounded-none border-0 bg-transparent py-8" ink={false}>
+            <Empty className="rounded-none border-0 bg-transparent py-9" ink={false}>
               <EmptyHeader>
                 <EmptyMedia
-                  className="size-9 rounded-lg bg-surface-secondary text-text-tertiary"
+                  className="size-9 rounded-lg border border-border-subtle/70 bg-surface-secondary/70 text-text-tertiary"
                   ink={false}
                   variant="icon"
                 >
@@ -241,11 +251,17 @@ function ProviderModelsSection({
           ) : (
             sortedModels.map((model) => (
               <div
-                className="flex items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-surface-secondary/50"
+                className="flex items-center justify-between gap-3 px-4 py-3 transition-[background-color] duration-150 ease-out hover:bg-surface-secondary/55 motion-reduce:transition-none"
                 key={model.id}
                 ref={modelReorderAnimation.itemRef(model.id)}
               >
-                <span className="min-w-0 truncate font-mono text-[13px] text-text-primary">
+                <span
+                  className={
+                    model.enabled
+                      ? 'min-w-0 truncate font-mono text-[13px] font-medium text-text-primary'
+                      : 'min-w-0 truncate font-mono text-[13px] text-text-secondary'
+                  }
+                >
                   {model.name}
                 </span>
                 <Toggle
@@ -261,10 +277,10 @@ function ProviderModelsSection({
             ))
           )
         ) : (
-          <Empty className="rounded-none border-0 bg-transparent py-8" ink={false}>
+          <Empty className="rounded-none border-0 bg-transparent py-9" ink={false}>
             <EmptyHeader>
               <EmptyMedia
-                className="size-9 rounded-lg bg-surface-secondary text-text-tertiary"
+                className="size-9 rounded-lg border border-border-subtle/70 bg-surface-secondary/70 text-text-tertiary"
                 ink={false}
                 variant="icon"
               >

@@ -22,6 +22,7 @@ import {
   Textarea,
   Toggle
 } from '@mico/ui'
+import { ProviderIcon } from '@renderer/components/providers/provider-icon'
 import {
   useProviderLibraryActions,
   useProviderLibraryState
@@ -41,6 +42,9 @@ import {
   CircleXIcon,
   EyeIcon,
   EyeOffIcon,
+  PlugIcon,
+  SlidersHorizontalIcon,
+  TagIcon,
   Trash2Icon
 } from 'lucide-react'
 import * as React from 'react'
@@ -182,39 +186,51 @@ function ProvidersSection({
   return (
     <section aria-label="Provider configuration" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-2xl px-6 py-6 sm:px-8">
-        <header className="flex flex-wrap items-start justify-between gap-4 pb-4">
-          <div className="min-w-0 flex-1">
-            <h2 className="font-serif text-xl font-semibold tracking-[-0.015em] text-text-primary">
-              {providerLabel}
-            </h2>
-            <p className="mt-1 text-[13px] text-text-tertiary">
-              {customProvider
-                ? `Use the configured ${customProvider.apiFormat} endpoint.`
-                : 'Run open-source LLMs locally with Ollama.'}
-            </p>
-            {status ? (
-              <div className="mt-3 flex flex-wrap items-center gap-2" role="status">
-                {status.kind === 'success' ? (
-                  <Badge ink={false} size="default" variant="success">
-                    <CheckCircle2Icon aria-hidden="true" />
-                    {status.message}
-                  </Badge>
-                ) : (
-                  <Badge ink={false} size="default" variant="destructive">
-                    <CircleXIcon aria-hidden="true" />
-                    {status.message}
-                  </Badge>
-                )}
-              </div>
-            ) : null}
+        <header className="flex flex-wrap items-start justify-between gap-4 pb-5">
+          <div className="flex min-w-0 flex-1 items-start gap-3.5">
+            <span
+              aria-hidden="true"
+              className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border border-border-subtle/75 bg-surface-secondary/55 text-text-secondary dark:bg-surface-primary/65"
+            >
+              <ProviderIcon
+                className="size-5 rounded-sm"
+                customIcon={customProvider?.icon}
+                providerId={providerId}
+              />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h2 className="truncate font-serif text-xl leading-tight font-semibold tracking-[-0.015em] text-text-primary">
+                {providerLabel}
+              </h2>
+              <p className="mt-1 text-[13px] leading-relaxed text-text-tertiary">
+                {customProvider
+                  ? `Use the configured ${customProvider.apiFormat} endpoint.`
+                  : 'Run open-source LLMs locally with Ollama.'}
+              </p>
+              {status ? (
+                <div className="mt-3 flex flex-wrap items-center gap-2" role="status">
+                  {status.kind === 'success' ? (
+                    <Badge ink={false} size="default" variant="success">
+                      <CheckCircle2Icon aria-hidden="true" />
+                      {status.message}
+                    </Badge>
+                  ) : (
+                    <Badge ink={false} size="default" variant="destructive">
+                      <CircleXIcon aria-hidden="true" />
+                      {status.message}
+                    </Badge>
+                  )}
+                </div>
+              ) : null}
+            </div>
           </div>
-          <div className="flex h-8 shrink-0 items-center gap-2.5">
+          <div className="flex h-9 shrink-0 items-center gap-2.5">
             {customProvider ? (
               <AlertDialog>
                 <AlertDialogTrigger asChild>
                   <Button
                     aria-label={`Delete ${providerLabel}`}
-                    className="rounded-lg text-text-tertiary hover:bg-danger-surface hover:text-danger"
+                    className="rounded-lg text-text-tertiary transition-[background-color,color,transform] duration-150 ease-out hover:bg-danger-surface hover:text-danger active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
                     ink={false}
                     size="icon-sm"
                     title={`Delete ${providerLabel}`}
@@ -333,8 +349,10 @@ function ProvidersSection({
           {customProvider ? (
             <SettingsSectionCard
               contentClassName="space-y-4"
+              description="Display name shown across Mico and model pickers."
               headingId="provider-details-heading"
               headingLevel="h3"
+              icon={<TagIcon />}
               title="Provider details"
             >
               <Field invalid={Boolean(fieldErrors.name)}>
@@ -356,8 +374,14 @@ function ProvidersSection({
           ) : null}
           <SettingsSectionCard
             contentClassName="space-y-4"
+            description={
+              customProvider
+                ? 'Endpoint address and optional authentication key.'
+                : 'Local endpoint URL where Ollama is listening.'
+            }
             headingId="connection-heading"
             headingLevel="h3"
+            icon={<PlugIcon />}
             title="Connection"
           >
             <Field invalid={Boolean(fieldErrors.baseUrl)}>
@@ -405,7 +429,7 @@ function ProvidersSection({
                     value={fieldText.apiKey ?? customProvider.apiKey ?? ''}
                   />
                   <IconTooltipButton
-                    className="rounded-lg border-border-subtle bg-surface-primary hover:bg-surface-secondary/70"
+                    className="rounded-lg border-border-subtle bg-surface-primary transition-[background-color,border-color,color,transform] duration-150 ease-out hover:border-border-default hover:bg-surface-secondary/70 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
                     icon={
                       isApiKeyVisible ? (
                         <EyeOffIcon aria-hidden="true" />
@@ -425,8 +449,10 @@ function ProvidersSection({
           {customProvider ? (
             <SettingsSectionCard
               contentClassName="space-y-4"
+              description="Request wire format and extra HTTP headers sent with every request."
               headingId="custom-connection-heading"
               headingLevel="h3"
+              icon={<SlidersHorizontalIcon />}
               title="Custom connection settings"
             >
               <fieldset aria-label="API format" className="space-y-1.5">
