@@ -6,12 +6,14 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import {
+  extractSymbolSourceBlock,
   MAX_MEMORY_SEARCH_BYTES,
   type MemoryContext,
   type MemoryRememberInput
 } from '@mico/coding-agent'
 import { Memories } from './index'
-import { MAX_MEMORY_PREFERENCES_BYTES } from './schema'
+import { stemEnglishWord } from './recall'
+import { MAX_MEMORY_PREFERENCES_BYTES, MemoryDocumentSchema } from './schema'
 
 const preference: MemoryRememberInput = {
   scope: 'user',
@@ -206,7 +208,12 @@ describe('Memories', () => {
     await expect(
       context.forget({ scope: 'user', key: preference.key, expectedRevision: 2 })
     ).rejects.toThrow(/was deleted/)
-    await expect(context.remember({ ...preference, expectedRevision: 2 })).resolves.toMatchObject({
+    await expect(context.remember({ ...preference, expectedRevision: 2 })).rejects.toThrow(
+      /previously forgotten/i
+    )
+    await expect(
+      context.remember({ ...preference, expectedRevision: 2, verificationState: 'verified' })
+    ).resolves.toMatchObject({
       revision: 3
     })
   })
@@ -256,7 +263,16 @@ describe('Memories', () => {
     )
     expect(await restored.preferences()).toBe('')
     expect((await restored.search({ query: 'Chinese' })).records).toEqual([])
-    expect(await restored.remember({ ...preference, expectedRevision: 2 })).toMatchObject({
+    await expect(restored.remember({ ...preference, expectedRevision: 2 })).rejects.toThrow(
+      /previously forgotten/i
+    )
+    expect(
+      await restored.remember({
+        ...preference,
+        expectedRevision: 2,
+        verificationState: 'verified'
+      })
+    ).toMatchObject({
       revision: 3,
       deleted: false
     })
@@ -330,7 +346,7 @@ describe('Memories', () => {
     )
   })
 
-  it('user adds a new key when tombstones fill storage, then old deletion revisions remain protected', async () => {
+  it('user adds a new key when legacy tombstones exist, then active capacity is free and old deletion revisions stay protected', async () => {
     const { context, directory } = await createOwner()
     await writeFile(
       join(directory, 'user.json'),
@@ -344,7 +360,7 @@ describe('Memories', () => {
         }))
       })
     )
-    await expect(context.remember(preference)).rejects.toThrow('200-key limit')
+    expect(await context.remember(preference)).toMatchObject({ revision: 1, deleted: false })
     await expect(
       context.remember({ ...preference, key: 'deleted-0', expectedRevision: 1 })
     ).rejects.toThrow('current revision 2')
@@ -617,5 +633,387 @@ describe('Memories', () => {
     expect((await context.search({ query: 'policy-ttl' })).records[0]?.summary).toContain(
       '[Stale memory: underlying files changed: policy.ts]'
     )
+  })
+
+  it('user searches with inflected words or 1-edit typos when memories exist, then exact hits rank ahead of stemmed and fuzzy hits', async () => {
+    expect(stemEnglishWord('caches')).toBe('cache')
+    expect(stemEnglishWord('boxes')).toBe('box')
+    expect(stemEnglishWord('policies')).toBe('policy')
+    expect(stemEnglishWord('retries')).toBe('retry')
+    expect(stemEnglishWord('deploying')).toBe('deploy')
+    expect(stemEnglishWord('status')).toBe('status')
+    expect(stemEnglishWord('redis')).toBe('redis')
+    expect(stemEnglishWord('class')).toBe('class')
+
+    const { context } = await createOwner()
+    await context.remember({
+      scope: 'project',
+      category: 'reference',
+      key: 'cache-policy',
+      summary: 'HTTP cache box policy and retry rules.',
+      content: 'Configure cache TTL and bounding box validation on deploy.'
+    })
+    await context.remember({
+      scope: 'project',
+      category: 'reference',
+      key: 'exact-typo-control',
+      summary: 'HTTP cache box polciy and retry rules.',
+      content: 'Literal token polciy appears verbatim here.'
+    })
+    await context.remember({
+      scope: 'project',
+      category: 'reference',
+      key: 'fuzzy-summary-only',
+      summary: 'HTTP cache box policy and retry rules.',
+      content: 'Policy details live in summary only.'
+    })
+
+    // Stemmed inflections match exact base forms cleanly.
+    expect((await context.search({ query: 'caches boxes' })).records[0]?.key).toBe('cache-policy')
+    expect((await context.search({ query: 'caching policies' })).records[0]?.key).toBe(
+      'cache-policy'
+    )
+    expect((await context.search({ query: 'deploying retries' })).records[0]?.key).toBe(
+      'cache-policy'
+    )
+    expect(await context.preferences('Review caching policies')).toContain('cache-policy')
+
+    // 1-edit typo matches `policy` (discount 0.85x), while exact match on equivalent fields ranks higher.
+    const typoSearch = await context.search({ query: 'polciy' })
+    const exactIndex = typoSearch.records.findIndex(({ key }) => key === 'exact-typo-control')
+    const fuzzyIndex = typoSearch.records.findIndex(({ key }) => key === 'fuzzy-summary-only')
+    expect(exactIndex).toBeGreaterThanOrEqual(0)
+    expect(fuzzyIndex).toBeGreaterThan(exactIndex)
+    expect(typoSearch.records.map(({ key }) => key)).toContain('cache-policy')
+    expect(typoSearch.abstained).toBeUndefined()
+
+    // 1-edit typo on a single distinctive term passes cleanly; 2-edit typo abstains.
+    expect((await context.search({ query: 'validaton' })).records[0]?.key).toBe('cache-policy')
+    expect((await context.search({ query: 'configuer' })).records[0]?.key).toBe('cache-policy')
+    expect(await context.search({ query: 'vxlidaton' })).toEqual({
+      records: [],
+      truncated: false,
+      abstained: true,
+      unmatchedTerms: ['vxlidaton']
+    })
+  })
+
+  it('user searches multi-term phrases when terms co-occur nearby, then 40-character proximity boosts closer matches first', async () => {
+    const { context } = await createOwner()
+    const padding = 'alpha beta gamma delta epsilon zeta eta theta iota kappa lambda '
+    await context.remember({
+      scope: 'project',
+      category: 'reference',
+      key: 'note-far',
+      summary: 'General rotation schedule.',
+      content: `Keep token active across ${padding}before rotation happens.`
+    })
+    await context.remember({
+      scope: 'project',
+      category: 'reference',
+      key: 'note-close',
+      summary: 'General rotation schedule.',
+      content: `Keep token rotation active across ${padding}before expiry happens.`
+    })
+
+    const ranked = await context.search({ query: 'token rotation' })
+    expect(ranked.records.map(({ key }) => key)).toEqual(['note-close', 'note-far'])
+  })
+
+  it('user searches unrelated or low-signal terms when no strong match exists, then search abstains with unmatched terms', async () => {
+    const { context } = await createOwner()
+    await context.remember({
+      scope: 'project',
+      category: 'reference',
+      key: 'auth-middleware',
+      summary: 'OAuth authentication configuration.',
+      content: 'Validate tokens during request authorization.'
+    })
+    await context.remember({
+      scope: 'project',
+      category: 'reference',
+      key: 'cache-invalidation',
+      summary: 'Cache invalidation migration.',
+      content: 'Flush stale entries after schema migration.'
+    })
+    await context.remember({
+      scope: 'project',
+      category: 'reference',
+      key: 'token-rotation',
+      summary: 'Signing key rotation.',
+      content: 'Rotate keys with zero downtime verification.'
+    })
+
+    const unrelated = await context.search({ query: 'kubernetes ingress' })
+    expect(unrelated).toEqual({
+      records: [],
+      truncated: false,
+      abstained: true,
+      unmatchedTerms: ['kubernetes', 'ingress']
+    })
+
+    const partialMissing = await context.search({ query: 'cache kubernetes' })
+    expect(partialMissing).toEqual({
+      records: [],
+      truncated: false,
+      abstained: true,
+      unmatchedTerms: ['kubernetes']
+    })
+
+    const stopwordOnly = await context.search({ query: 'the and for' })
+    expect(stopwordOnly).toEqual({
+      records: [],
+      truncated: false,
+      abstained: true,
+      unmatchedTerms: ['the', 'and', 'for']
+    })
+
+    // Mid-word suffix noise across multiple records abstains cleanly with unmatched term reported.
+    const weakNoise = await context.search({ query: 'tion' })
+    expect(weakNoise).toEqual({
+      records: [],
+      truncated: false,
+      abstained: true,
+      unmatchedTerms: ['tion']
+    })
+  })
+
+  it('user edits unrelated lines when symbol evidence is bound, then memory stays fresh until target symbol drifts or vanishes', async () => {
+    const { owner } = await createOwner()
+    const workspace = await mkdtemp(join(tmpdir(), 'mico-memory-sym-ws-'))
+    directories.push(workspace)
+    await mkdir(join(workspace, 'src'), { recursive: true })
+
+    const authFile = join(workspace, 'src', 'auth.ts')
+    const initialSource = [
+      'export function validateToken(token: string): boolean {',
+      '  return token.startsWith("tok_")',
+      '}',
+      '',
+      'export function formatHeader(value: string): string {',
+      '  return `X-Val: ${value}`',
+      '}',
+      ''
+    ].join('\n')
+    await writeFile(authFile, initialSource, 'utf8')
+    const fileSha = createHash('sha256').update(initialSource, 'utf8').digest('hex')
+    const block = extractSymbolSourceBlock(initialSource, '.ts', 'validateToken')
+    expect(block).not.toBeNull()
+    const snippetSha = createHash('sha256')
+      .update(block?.text ?? '', 'utf8')
+      .digest('hex')
+
+    const context = owner.openContext({ projectId: 'project-a', cwd: workspace })
+    await context.remember({
+      scope: 'project',
+      key: 'token-prefix',
+      category: 'reference',
+      summary: 'Tokens must start with tok_.',
+      content: 'validateToken checks tok_ prefix.',
+      evidence: [
+        {
+          filePath: 'src/auth.ts',
+          sha256: fileSha,
+          symbol: 'validateToken',
+          snippetSha256: snippetSha,
+          gitBranch: 'main'
+        }
+      ]
+    })
+
+    // Modify unrelated lines and helper: whole-file SHA changes, symbol snippet stays identical -> FRESH.
+    const unrelatedEdit = [
+      '// Updated file header comment',
+      'export function validateToken(token: string): boolean {',
+      '  return token.startsWith("tok_")',
+      '}',
+      '',
+      'export function formatHeader(value: string): string {',
+      '  return `X-Custom: ${value.trim()}`',
+      '}',
+      ''
+    ].join('\n')
+    await writeFile(authFile, unrelatedEdit, 'utf8')
+    expect(await context.preferences('token-prefix')).not.toContain('Stale memory')
+    expect((await context.search({ query: 'token-prefix' })).records[0]?.summary).toBe(
+      'Tokens must start with tok_.'
+    )
+
+    // Modify target symbol body -> symbol-specific stale banner appears.
+    const symbolEdit = unrelatedEdit.replace('tok_', 'v2_')
+    await writeFile(authFile, symbolEdit, 'utf8')
+    expect(await context.preferences('token-prefix')).toContain(
+      '[Stale memory: symbol changed: src/auth.ts#validateToken]'
+    )
+    expect((await context.search({ query: 'token-prefix' })).records[0]?.summary).toContain(
+      '[Stale memory: symbol changed: src/auth.ts#validateToken]'
+    )
+
+    // Remove target symbol completely -> still marked stale as symbol changed.
+    await writeFile(
+      authFile,
+      'export function formatHeader(v: string): string { return v }\n',
+      'utf8'
+    )
+    expect((await context.search({ query: 'token-prefix' })).records[0]?.summary).toContain(
+      '[Stale memory: symbol changed: src/auth.ts#validateToken]'
+    )
+  })
+
+  it('user fills the 200 active limit when forgetting a key, then active slot frees while anti-relearn blocks identical writes', async () => {
+    const { context, directory } = await createOwner()
+    await writeFile(
+      join(directory, 'user.json'),
+      JSON.stringify({
+        version: 1,
+        records: Array.from({ length: 200 }, (_, index) => ({
+          key: `active-${index}`,
+          category: 'reference',
+          summary: `Summary ${index}.`,
+          content: `Content for active-${index}.`,
+          revision: 1,
+          updatedAt: index,
+          deleted: false
+        }))
+      })
+    )
+
+    await expect(context.remember({ ...preference, key: 'overflow-key' })).rejects.toThrow(
+      /200-record active limit/i
+    )
+
+    // Deleting an active record frees an active slot and stores a tombstone with rejectedFingerprint.
+    expect(await context.forget({ scope: 'user', key: 'active-0', expectedRevision: 1 })).toEqual({
+      scope: 'user',
+      key: 'active-0',
+      revision: 2,
+      deleted: true
+    })
+    expect(await context.remember({ ...preference, key: 'new-slot-key' })).toMatchObject({
+      revision: 1,
+      deleted: false
+    })
+
+    const persisted = MemoryDocumentSchema.parse(
+      JSON.parse(await readFile(join(directory, 'user.json'), 'utf8'))
+    )
+    expect(persisted.records).toHaveLength(200)
+    expect(persisted.tombstones).toHaveLength(1)
+    expect(persisted.tombstones?.[0]?.rejectedFingerprint).toMatch(/^[a-f0-9]{64}$/)
+
+    // Free one slot so we can test anti-relearn on recreating `active-0`.
+    await context.forget({ scope: 'user', key: 'active-1', expectedRevision: 1 })
+    await expect(
+      context.remember({
+        scope: 'user',
+        key: 'active-0',
+        category: 'reference',
+        summary: 'Summary 0.',
+        content: 'Content for active-0.',
+        expectedRevision: 2
+      })
+    ).rejects.toThrow(/previously forgotten/i)
+
+    // Updating the conclusion bypasses anti-relearn cleanly.
+    expect(
+      await context.remember({
+        scope: 'user',
+        key: 'active-0',
+        category: 'reference',
+        summary: 'Updated summary 0.',
+        content: 'Updated verified conclusion.',
+        expectedRevision: 2
+      })
+    ).toMatchObject({ revision: 3, deleted: false })
+  })
+
+  it('user queries pre-edit memories for a file path when project lessons exist, then feedback and project notes return capped and verified', async () => {
+    const { owner } = await createOwner()
+    const workspace = await mkdtemp(join(tmpdir(), 'mico-memory-file-lookup-'))
+    directories.push(workspace)
+    await mkdir(join(workspace, 'src'), { recursive: true })
+    const routerFile = join(workspace, 'src', 'router.ts')
+    const initialRouter = 'export const routes = []\n'
+    await writeFile(routerFile, initialRouter, 'utf8')
+    const routerSha = createHash('sha256').update(initialRouter, 'utf8').digest('hex')
+
+    const context = owner.openContext({ projectId: 'project-a', cwd: workspace })
+    await context.remember({
+      scope: 'user',
+      key: 'user-pref',
+      category: 'user',
+      summary: 'User preference.',
+      content: 'Should not show in project file lookup.',
+      evidence: [{ filePath: 'src/router.ts', sha256: routerSha }]
+    })
+    await context.remember({
+      scope: 'project',
+      key: 'router-ref',
+      category: 'reference',
+      summary: 'Reference note for router.',
+      content: 'Lower priority than feedback and project.',
+      evidence: [{ filePath: 'src/router.ts', sha256: routerSha }]
+    })
+    await context.remember({
+      scope: 'project',
+      key: 'router-project',
+      category: 'project',
+      summary: 'Project architecture note.',
+      content: 'Keep middleware order intact.',
+      evidence: [{ filePath: 'src/router.ts', sha256: routerSha }]
+    })
+    await context.remember({
+      scope: 'project',
+      key: 'router-feedback-a',
+      category: 'feedback',
+      summary: 'Feedback A on router.',
+      content: 'Never mutate routes array in place.',
+      verificationState: 'verified',
+      evidence: [{ filePath: 'src/router.ts', sha256: routerSha }]
+    })
+    await context.remember({
+      scope: 'project',
+      key: 'router-feedback-b',
+      category: 'feedback',
+      summary: 'Feedback B dead-end on router.',
+      content: 'Regex path matcher caused backtracking regression.',
+      verificationState: 'rejected',
+      evidence: [{ filePath: 'src/router.ts', sha256: routerSha }]
+    })
+    await context.remember({
+      scope: 'project',
+      key: 'other-file',
+      category: 'feedback',
+      summary: 'Unrelated file note.',
+      content: 'Applies to src/other.ts only.',
+      evidence: [{ filePath: 'src/other.ts', sha256: routerSha }]
+    })
+
+    const lookup = await context.forFilePath?.('src/router.ts')
+    expect(lookup).toHaveLength(3)
+    expect(lookup?.map(({ category }) => category)).toEqual(['feedback', 'feedback', 'project'])
+    expect(lookup?.every((record) => !record.summary.includes('Stale memory'))).toBe(true)
+
+    // Relative `./`, Windows separators, and absolute paths normalize to the same records.
+    expect((await context.forFilePath?.('./src/router.ts'))?.map(({ key }) => key)).toEqual(
+      lookup?.map(({ key }) => key)
+    )
+    expect((await context.forFilePath?.('src\\router.ts'))?.map(({ key }) => key)).toEqual(
+      lookup?.map(({ key }) => key)
+    )
+    expect((await context.forFilePath?.(routerFile))?.map(({ key }) => key)).toEqual(
+      lookup?.map(({ key }) => key)
+    )
+
+    // Modifying the file triggers staleness banners in forFilePath results.
+    await writeFile(routerFile, 'export const routes = ["/health"]\n', 'utf8')
+    const staleLookup = await context.forFilePath?.('src/router.ts')
+    expect(staleLookup?.[0]?.summary).toContain(
+      '[Stale memory: underlying files changed: src/router.ts]'
+    )
+
+    // Outside-workspace path or unbound project returns empty array.
+    expect(await context.forFilePath?.('../outside.ts')).toEqual([])
+    expect(await owner.openContext({ projectId: null }).forFilePath?.('src/router.ts')).toEqual([])
   })
 })

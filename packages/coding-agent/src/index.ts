@@ -161,7 +161,9 @@ export {
   type MemoryScope,
   type MemorySearchInput,
   MemorySearchInputSchema,
-  type MemorySearchResult
+  type MemorySearchResult,
+  type MemoryVerificationState,
+  MemoryVerificationStateSchema
 } from './memory/schema'
 // Dynamic system prompt assembly & attributed context framing
 export {

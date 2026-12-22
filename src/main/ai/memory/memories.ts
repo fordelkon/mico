@@ -1,6 +1,23 @@
+/**
+ * Persistent main-process memory store (`Memories`).
+ *
+ * Architectural rationale:
+ * - Independent tombstone storage (`QuoteMem` + `evolving-profile`): deleting a
+ *   key frees its slot in the 200-record active cap while moving a revisioned
+ *   tombstone with `rejectedFingerprint` into `tombstones` (cap 1,000), blocking
+ *   silent re-learning of identical forgotten conclusions unless updated or
+ *   explicitly re-verified (`verificationState: 'verified'`).
+ * - Structured search abstention (`Brain4Agent`): `search()` returns
+ *   `{ records: [], truncated: false, abstained: true, unmatchedTerms }` when no
+ *   record satisfies quality/term coverage.
+ * - Pre-edit file lookup (`mex-memory/mex`): `forFilePath()` resolves a path to
+ *   a workspace-relative POSIX path, finds project memories bound via `evidence`
+ *   with staleness checked, prioritizes `feedback` then `project` records, and
+ *   returns up to 3 concise annotated records.
+ */
 import { createHash } from 'node:crypto'
-import { readFile, stat } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { readFile, realpath, stat } from 'node:fs/promises'
+import { isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 
 import { JsonDocument } from '@main/data/atomic-json'
 
@@ -19,15 +36,38 @@ import {
   type MemorySearchResult
 } from '@mico/coding-agent'
 import { applyStaleAnnotation, findStaleMemoryAnnotations } from './evidence'
-import { formatRecallSummaries, rankSearchRecords, selectRecallRecords } from './recall'
+import { formatRecallSummaries, rankSearchRecordsDetailed, selectRecallRecords } from './recall'
 import { assertSafeMemoryWrite } from './safety'
 import {
   MAX_MEMORY_DOCUMENT_BYTES,
   MAX_MEMORY_RECORDS,
+  MAX_MEMORY_TOMBSTONES,
   MemoryDocumentSchema,
+  type ActiveRecord,
   type MemoryDocument,
-  type StoredRecord
+  type MemoryTombstone
 } from './schema'
+
+const NO_PROJECT_WORKSPACE = '(no project workspace)'
+const MAX_FILE_PATH_MEMORIES = 3
+
+const FILE_LOOKUP_CATEGORY_PRIORITY = {
+  feedback: 0,
+  project: 1,
+  reference: 2,
+  user: 3
+} satisfies Record<MemoryRecord['category'], number>
+
+interface PartitionedMemoryDocument {
+  active: ActiveRecord[]
+  tombstones: MemoryTombstone[]
+}
+
+interface NextMemoryDocument {
+  version: 1
+  records: ActiveRecord[]
+  tombstones?: MemoryTombstone[]
+}
 
 interface MemoriesOptions {
   directory: string
@@ -42,6 +82,81 @@ interface BoundScope {
   scope: MemoryScope
   filename: string
   projectId?: string
+}
+
+function computeRejectedFingerprint(summary: string, content: string): string {
+  const normalized = `${summary}\n${content}`
+    .normalize('NFKC')
+    .replace(/\r\n/g, '\n')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase()
+  return createHash('sha256').update(normalized, 'utf8').digest('hex')
+}
+
+function partitionDocument(document: MemoryDocument): PartitionedMemoryDocument {
+  const active: ActiveRecord[] = []
+  const tombstones: MemoryTombstone[] = [...(document.tombstones ?? [])]
+  for (const entry of document.records) {
+    if (entry.deleted) tombstones.push(entry)
+    else active.push(entry)
+  }
+  return { active, tombstones }
+}
+
+function normalizePosixEvidencePath(rawPath: string): string | null {
+  const normalizedSlashes = rawPath.trim().replaceAll('\\', '/')
+  if (!normalizedSlashes) return null
+  const normalized = posix.normalize(normalizedSlashes).replace(/^\.\//, '')
+  if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../')) {
+    return null
+  }
+  return normalized
+}
+
+async function normalizeLookupFilePath(
+  rawPath: string,
+  cwd: string | null | undefined
+): Promise<string | null> {
+  const trimmed = rawPath.trim()
+  if (!trimmed) return null
+  const normalizedSlashes = trimmed.replaceAll('\\', '/')
+  if (!isAbsolute(trimmed) && !normalizedSlashes.startsWith('/')) {
+    return normalizePosixEvidencePath(trimmed)
+  }
+  if (!cwd || cwd === NO_PROJECT_WORKSPACE) return null
+  const lexicalRoot = resolve(cwd)
+  const lexicalCandidate = resolve(trimmed)
+  const lexicalRel = relative(lexicalRoot, lexicalCandidate)
+  if (
+    lexicalRel &&
+    !lexicalRel.startsWith(`..${sep}`) &&
+    !lexicalRel.startsWith('../') &&
+    !lexicalRel.startsWith('..\\') &&
+    lexicalRel !== '..' &&
+    !isAbsolute(lexicalRel)
+  ) {
+    return normalizePosixEvidencePath(lexicalRel.split(sep).join('/'))
+  }
+  // Handle macOS /var -> /private/var symlink prefixes via canonical realpath comparison.
+  try {
+    const canonicalRoot = await realpath(lexicalRoot)
+    const canonicalCandidate = await realpath(lexicalCandidate)
+    const canonicalRel = relative(canonicalRoot, canonicalCandidate)
+    if (
+      canonicalRel &&
+      !canonicalRel.startsWith(`..${sep}`) &&
+      !canonicalRel.startsWith('../') &&
+      !canonicalRel.startsWith('..\\') &&
+      canonicalRel !== '..' &&
+      !isAbsolute(canonicalRel)
+    ) {
+      return normalizePosixEvidencePath(canonicalRel.split(sep).join('/'))
+    }
+  } catch {
+    return null
+  }
+  return null
 }
 
 /** One main-process owner per directory; each scope shares one serialized document. */
@@ -100,6 +215,30 @@ class Memories {
       forget: async (input, signal) => {
         const parsed = MemoryForgetInputSchema.parse(input)
         return this.#mutate(select(parsed.scope), parsed, true, signal)
+      },
+      forFilePath: async (filePath, options) => {
+        if (!project) return []
+        const activeCwd = options?.cwd ?? cwd
+        const normalizedTarget = await normalizeLookupFilePath(filePath, activeCwd)
+        if (!normalizedTarget) return []
+        const projectRecords = await this.#records([project])
+        const matching = projectRecords
+          .filter((record) =>
+            record.evidence?.some(
+              (entry) => normalizePosixEvidencePath(entry.filePath) === normalizedTarget
+            )
+          )
+          .sort(
+            (left, right) =>
+              FILE_LOOKUP_CATEGORY_PRIORITY[left.category] -
+                FILE_LOOKUP_CATEGORY_PRIORITY[right.category] ||
+              right.updatedAt - left.updatedAt ||
+              left.key.localeCompare(right.key, 'en')
+          )
+          .slice(0, MAX_FILE_PATH_MEMORIES)
+        if (!matching.length) return []
+        const staleAnnotations = await findStaleMemoryAnnotations(matching, activeCwd)
+        return matching.map((record) => applyStaleAnnotation(record, staleAnnotations))
       }
     }
   }
@@ -111,12 +250,23 @@ class Memories {
     cwd?: string | null
   ): Promise<MemorySearchResult> {
     const { query, scope, limit = 10 } = MemorySearchInputSchema.parse(input)
-    const matches = rankSearchRecords(await this.#records(scope ? [select(scope)] : scopes), query)
-    const staleAnnotations = await findStaleMemoryAnnotations(matches, cwd)
+    const ranked = rankSearchRecordsDetailed(
+      await this.#records(scope ? [select(scope)] : scopes),
+      query
+    )
+    if (ranked.abstained || ranked.records.length === 0) {
+      return {
+        records: [],
+        truncated: false,
+        abstained: true,
+        unmatchedTerms: ranked.unmatchedTerms
+      }
+    }
+    const staleAnnotations = await findStaleMemoryAnnotations(ranked.records, cwd)
     const result: MemorySearchResult = { records: [], truncated: false }
     // Reserve the longer 'false' flag. An untruncated response must fit too.
     let bytes = Buffer.byteLength(JSON.stringify(result))
-    for (const rawRecord of matches) {
+    for (const rawRecord of ranked.records) {
       if (result.records.length >= limit) {
         result.truncated = true
         break
@@ -137,7 +287,7 @@ class Memories {
     const documents = await Promise.all(scopes.map((scope) => this.#document(scope)))
     return scopes.flatMap((scope, index) =>
       documents[index].value.records
-        .filter((record): record is Extract<StoredRecord, { deleted: false }> => !record.deleted)
+        .filter((record): record is ActiveRecord => !record.deleted)
         .sort(
           (left, right) =>
             right.updatedAt - left.updatedAt || left.key.localeCompare(right.key, 'en')
@@ -163,14 +313,17 @@ class Memories {
     const committed = await document.update((current) => {
       // Check inside the shared queue: an earlier write may have changed this key.
       signal?.throwIfAborted()
-      const existing = current.records.find(({ key }) => key === input.key)
-      if (!existing && !deleted && current.records.length >= MAX_MEMORY_RECORDS)
+      const { active, tombstones } = partitionDocument(current)
+      const existingActive = active.find(({ key }) => key === input.key)
+      const existingTombstone = tombstones.find(({ key }) => key === input.key)
+      const existing = existingActive ?? existingTombstone
+      if (!existingActive && !deleted && active.length >= MAX_MEMORY_RECORDS)
         throw new Error(
-          'This memory scope has reached its 200-key limit, including deleted keys. Update an existing key instead.'
+          `This memory scope has reached its ${MAX_MEMORY_RECORDS}-record active limit. Update or forget an existing key instead.`
         )
       const revision = existing?.revision ?? 0
-      if ((input.expectedRevision ?? 0) !== revision || (deleted && existing?.deleted)) {
-        if (existing?.deleted)
+      if ((input.expectedRevision ?? 0) !== revision || (deleted && Boolean(existingTombstone))) {
+        if (existingTombstone)
           throw new Error(
             `Memory "${input.key}" was deleted (current revision ${revision}). Only recreate it when explicitly requested by the user, using expectedRevision ${revision}.`
           )
@@ -178,23 +331,60 @@ class Memories {
           `Memory "${input.key}" changed (current revision ${revision}). Search again and retry with its revision.`
         )
       }
-      if (deleted && !existing)
+      if (deleted && !existingActive)
         throw new Error(
           `Memory "${input.key}" was not found in ${scope.scope} memory. Check the key and scope with SearchMemory.`
         )
       if (revision === Number.MAX_SAFE_INTEGER)
         throw new Error('This memory reached its revision limit. Use a new memory key.')
+      if (!deleted && remembered && existingTombstone?.rejectedFingerprint) {
+        const incomingFingerprint = computeRejectedFingerprint(
+          remembered.summary,
+          remembered.content
+        )
+        if (
+          existingTombstone.rejectedFingerprint === incomingFingerprint &&
+          remembered.verificationState !== 'verified'
+        ) {
+          throw new Error(
+            `Memory "${input.key}" matches a previously forgotten conclusion. Update the summary or content, or pass verificationState: "verified" after verifying it is still valid.`
+          )
+        }
+      }
+
       const updatedAt = Date.now()
-      const metadata = { key: input.key, revision: revision + 1, updatedAt }
-      let record: StoredRecord
+      const nextRevision = revision + 1
+      let nextActive = active.filter(({ key }) => key !== input.key)
+      let nextTombstones = tombstones.filter(({ key }) => key !== input.key)
+
       if (deleted || !remembered) {
-        record = { ...metadata, deleted: true }
+        const tombstone: MemoryTombstone = {
+          key: input.key,
+          revision: nextRevision,
+          updatedAt,
+          deleted: true
+        }
+        if (existingActive) {
+          tombstone.rejectedFingerprint = computeRejectedFingerprint(
+            existingActive.summary,
+            existingActive.content
+          )
+        }
+        nextTombstones.push(tombstone)
+        if (nextTombstones.length > MAX_MEMORY_TOMBSTONES) {
+          nextTombstones.sort(
+            (left, right) =>
+              left.updatedAt - right.updatedAt || left.key.localeCompare(right.key, 'en')
+          )
+          nextTombstones = nextTombstones.slice(nextTombstones.length - MAX_MEMORY_TOMBSTONES)
+        }
       } else {
         const nowIso = new Date(updatedAt).toISOString()
-        const createdAt =
-          existing && !existing.deleted && existing.createdAt ? existing.createdAt : nowIso
-        const liveRecord: Extract<StoredRecord, { deleted: false }> = {
-          ...metadata,
+        const createdAt = existingActive?.createdAt ? existingActive.createdAt : nowIso
+        const liveRecord: ActiveRecord = {
+          key: input.key,
+          revision: nextRevision,
+          updatedAt,
           deleted: false,
           category: remembered.category,
           summary: remembered.summary,
@@ -204,26 +394,35 @@ class Memories {
         }
         if (remembered.evidence?.length) liveRecord.evidence = remembered.evidence
         if (remembered.provenance) liveRecord.provenance = remembered.provenance
-        record = liveRecord
+        if (remembered.verificationState)
+          liveRecord.verificationState = remembered.verificationState
+        nextActive = [...nextActive, liveRecord]
       }
-      const next = MemoryDocumentSchema.parse({
+
+      const rawNext: NextMemoryDocument = {
         version: 1,
-        records: [...current.records.filter(({ key }) => key !== input.key), record]
-      })
+        records: nextActive
+      }
+      if (nextTombstones.length > 0) {
+        rawNext.tombstones = nextTombstones
+      }
+      const next = MemoryDocumentSchema.parse(rawNext)
       if (Buffer.byteLength(JSON.stringify(next), 'utf8') > MAX_MEMORY_DOCUMENT_BYTES)
         throw new Error(
           'Memory storage exceeds its 2 MiB limit. Shorten existing memories before retrying.'
         )
       return next
     })
-    const record = committed.records.find(({ key }) => key === input.key)
-    if (!record)
+    const committedEntry = deleted
+      ? committed.tombstones?.find(({ key }) => key === input.key)
+      : committed.records.find(({ key }) => key === input.key)
+    if (!committedEntry)
       throw new Error('The memory write did not produce a receipt. Search before retrying.')
     return {
       scope: scope.scope,
-      key: record.key,
-      revision: record.revision,
-      deleted: record.deleted
+      key: committedEntry.key,
+      revision: committedEntry.revision,
+      deleted: committedEntry.deleted
     }
   }
 

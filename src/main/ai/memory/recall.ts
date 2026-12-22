@@ -1,3 +1,22 @@
+/**
+ * Zero-model BM25 memory recall and search ranking.
+ *
+ * Architectural rationale:
+ * - Inspired by `Brain4Agent` zero-model BM25 retrieval:
+ *   1. Asymmetric normalization with lightweight deterministic English suffix
+ *      stemming (`stemEnglishWord`) applied across index and query tokens while
+ *      preserving exact-surface matches at higher weight.
+ *   2. 1-edit Damerau-Levenshtein typo tolerance for query words of length >= 5
+ *      (`MIN_FUZZY_TERM_LENGTH`) against document tokens of length >= 4, scored
+ *      with a `0.85x` discount so exact and stem matches always rank higher.
+ *   3. 40-character proximity boost (`1.25x`) applied to each field's (`key`,
+ *      `summary`, `content`) BM25 contribution when >= 2 distinct query terms
+ *      co-occur within 40 characters inside that field.
+ *   4. Structured abstention (`rankSearchRecordsDetailed`) reporting
+ *      `abstained: true` and `unmatchedTerms` whenever no candidate satisfies
+ *      term coverage or a weak/fuzzy-only match falls below the minimum
+ *      information-gain threshold.
+ */
 import type { MemoryRecord } from '@mico/coding-agent'
 import { applyStaleAnnotation } from './evidence'
 import { MAX_MEMORY_PREFERENCES_BYTES } from './schema'
@@ -5,6 +24,15 @@ import { MAX_MEMORY_PREFERENCES_BYTES } from './schema'
 const BM25_K1 = 1.2
 const BM25_B = 0.75
 const MAX_RECALLED_TOPICS = 3
+const MIN_FUZZY_TERM_LENGTH = 5
+const MIN_FUZZY_CANDIDATE_LENGTH = 4
+const STEM_MATCH_WEIGHT = 0.95
+const PREFIX_MATCH_WEIGHT = 0.88
+const FUZZY_MATCH_DISCOUNT = 0.85
+const SUBSTRING_MATCH_WEIGHT = 0.4
+const PROXIMITY_WINDOW_CHARS = 40
+const PROXIMITY_BOOST = 1.25
+const MIN_WEAK_QUALITY_SCORE = 0.15
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' })
 const commonWords = new Set([
@@ -59,6 +87,9 @@ const commonWords = new Set([
 ])
 
 const HAN_BIGRAM = /^\p{Script=Han}{2}$/u
+const ASCII_ALPHA = /^[a-z]+$/
+const ASCII_ALNUM = /^[a-z0-9]+$/
+const HAS_VOWEL = /[aeiouy]/
 
 interface SelectedRecallRecords {
   exactTopics: MemoryRecord[]
@@ -66,11 +97,53 @@ interface SelectedRecallRecords {
   relatedTopics: MemoryRecord[]
 }
 
-interface FieldTokens {
+interface DetailedSearchRanking {
+  records: MemoryRecord[]
+  abstained: boolean
+  unmatchedTerms: string[]
+}
+
+interface TokenOccurrence {
+  word: string
+  stem: string
+  altStem?: string
+  offset: number
+}
+
+interface HanRunOccurrence {
+  text: string
+  offset: number
+}
+
+interface FieldIndex {
   normalized: string
-  wordFreqs: Map<string, number>
-  matchedTerms: Map<string, number>
   docLength: number
+  wordFreqs: Map<string, number>
+  wordOffsets: Map<string, number[]>
+  stemFreqs: Map<string, number>
+  stemOffsets: Map<string, number[]>
+  tokens: TokenOccurrence[]
+  hanRuns: HanRunOccurrence[]
+}
+
+type WordMatchKind = 'exact' | 'stem' | 'prefix' | 'fuzzy' | 'substring'
+
+interface FieldTermMatch {
+  count: number
+  weight: number
+  kind: WordMatchKind
+  offsets: readonly number[]
+}
+
+interface HanFieldMatches {
+  freqs: Map<string, number>
+  offsets: Map<string, number[]>
+}
+
+interface QueryWordSpec {
+  word: string
+  stem: string
+  altStem?: string
 }
 
 /**
@@ -85,6 +158,122 @@ function normalizeMemoryText(text: string): string {
     .toLowerCase()
 }
 
+function normalizeVerbStem(stem: string): string {
+  // Collapse doubled trailing consonants (running -> run, logged -> log, committed -> commit)
+  // while keeping natural double letters (call, pass, buzz, buff).
+  if (
+    stem.length >= 4 &&
+    stem[stem.length - 1] === stem[stem.length - 2] &&
+    !/[lszf]$/.test(stem)
+  ) {
+    return stem.slice(0, -1)
+  }
+  // Restore silent 'e' on standard English verb stems (Porter Step 1b: -at/-bl/-iz).
+  if (/(?:at|bl|iz)$/.test(stem)) {
+    return `${stem}e`
+  }
+  return stem
+}
+
+/**
+ * Deterministic lightweight English suffix stemmer for zero-model BM25 recall.
+ * Collapses `-ies`, `-ied`, `-ing`, `-ed`, `-es`, and `-s` without mangling
+ * short tokens, acronyms, or non-inflected `-ss`/`-us`/`-is` words.
+ */
+function stemEnglishWord(word: string): string {
+  if (word.length < 4 || !ASCII_ALPHA.test(word)) return word
+  if (word.length >= 5 && word.endsWith('ies')) {
+    return `${word.slice(0, -3)}y`
+  }
+  if (word.length >= 5 && word.endsWith('ied')) {
+    return `${word.slice(0, -3)}y`
+  }
+  if (word.length >= 6 && word.endsWith('ing')) {
+    const base = word.slice(0, -3)
+    if (HAS_VOWEL.test(base)) {
+      return normalizeVerbStem(base)
+    }
+    return word
+  }
+  if (word.length >= 5 && word.endsWith('ed') && !word.endsWith('eed')) {
+    const base = word.slice(0, -2)
+    if (HAS_VOWEL.test(base)) {
+      return normalizeVerbStem(base)
+    }
+    return word
+  }
+  if (word.length >= 5 && word.endsWith('es')) {
+    if (/(?:[tnrl]ch|sh|ss|x|z)es$/.test(word)) {
+      return word.slice(0, -2)
+    }
+    return word.slice(0, -1)
+  }
+  if (word.endsWith('s') && !word.endsWith('ss') && !word.endsWith('us') && !word.endsWith('is')) {
+    return word.slice(0, -1)
+  }
+  return word
+}
+
+/**
+ * Bridges silent-'e' verb stems (`caching` / `cached` -> `cach` + `cache`,
+ * `configuring` -> `configur` + `configure`) without affecting noun stems.
+ */
+function silentEStemVariant(word: string, stem: string): string | undefined {
+  if (
+    (word.endsWith('ing') || word.endsWith('ed')) &&
+    stem !== word &&
+    !stem.endsWith('e') &&
+    stem.length >= 3
+  ) {
+    return `${stem}e`
+  }
+  return undefined
+}
+
+/**
+ * Checks Optimal String Alignment (Damerau-Levenshtein) edit distance <= 1 in
+ * O(L) time with zero allocations: 1 substitution, 1 insertion, 1 deletion, or
+ * 1 adjacent character transposition.
+ */
+function isWithinEditDistanceOne(left: string, right: string): boolean {
+  if (left === right) return true
+  const lenDiff = Math.abs(left.length - right.length)
+  if (lenDiff > 1) return false
+
+  if (lenDiff === 0) {
+    let mismatch = 0
+    while (mismatch < left.length && left[mismatch] === right[mismatch]) {
+      mismatch += 1
+    }
+    // Single substitution
+    if (left.slice(mismatch + 1) === right.slice(mismatch + 1)) return true
+    // Single adjacent transposition
+    return (
+      mismatch + 1 < left.length &&
+      left[mismatch] === right[mismatch + 1] &&
+      left[mismatch + 1] === right[mismatch] &&
+      left.slice(mismatch + 2) === right.slice(mismatch + 2)
+    )
+  }
+
+  const shorter = left.length < right.length ? left : right
+  const longer = left.length < right.length ? right : left
+  let mismatch = 0
+  while (mismatch < shorter.length && shorter[mismatch] === longer[mismatch]) {
+    mismatch += 1
+  }
+  return shorter.slice(mismatch) === longer.slice(mismatch + 1)
+}
+
+function appendOffset(map: Map<string, number[]>, key: string, offset: number): void {
+  const existing = map.get(key)
+  if (existing) {
+    existing.push(offset)
+  } else {
+    map.set(key, [offset])
+  }
+}
+
 function extractHanRuns(normalized: string): string[] {
   return [...normalized.matchAll(/\p{Script=Han}+/gu)].map((match) => match[0])
 }
@@ -96,7 +285,7 @@ function extractWordFrequencies(
 ): Map<string, number> {
   const freqs = new Map<string, number>()
   // Match ordinary language to technical identifiers such as cache_policy, cache-policy or cachePolicy.
-  const prose = normalized.replace(/[._\-\p{Script=Han}]+/gu, ' ')
+  const prose = normalized.replace(/[._\-\p{Script=Han}]/gu, ' ')
   for (const { segment, isWordLike } of segmenter.segment(prose)) {
     if (!isWordLike || segment.length < minLength) continue
     if (filterCommon && commonWords.has(segment)) continue
@@ -105,35 +294,174 @@ function extractWordFrequencies(
   return freqs
 }
 
-function extractFieldTokens(
-  text: string,
-  queryTerms: ReadonlySet<string>,
-  minWordLength: number,
-  filterCommon: boolean
-): FieldTokens {
+function buildFieldIndex(text: string, minWordLength: number, filterCommon: boolean): FieldIndex {
   const normalized = normalizeMemoryText(text)
-  const wordFreqs = extractWordFrequencies(normalized, minWordLength, filterCommon)
-  const matchedTerms = new Map<string, number>()
+  // 1-for-1 replacement keeps character offsets aligned with `normalized` for proximity windows.
+  const prose = normalized.replace(/[._\-\p{Script=Han}]/gu, ' ')
+  const wordFreqs = new Map<string, number>()
+  const wordOffsets = new Map<string, number[]>()
+  const stemFreqs = new Map<string, number>()
+  const stemOffsets = new Map<string, number[]>()
+  const tokens: TokenOccurrence[] = []
   let docLength = 0
 
-  for (const [word, count] of wordFreqs) {
-    docLength += count
-    if (queryTerms.has(word)) matchedTerms.set(word, count)
+  for (const { segment, index, isWordLike } of segmenter.segment(prose)) {
+    if (!isWordLike || segment.length < minWordLength) continue
+    if (filterCommon && commonWords.has(segment)) continue
+    docLength += 1
+    wordFreqs.set(segment, (wordFreqs.get(segment) ?? 0) + 1)
+    appendOffset(wordOffsets, segment, index)
+
+    const stem = stemEnglishWord(segment)
+    const altStem = silentEStemVariant(segment, stem)
+    stemFreqs.set(stem, (stemFreqs.get(stem) ?? 0) + 1)
+    appendOffset(stemOffsets, stem, index)
+    if (altStem) {
+      stemFreqs.set(altStem, (stemFreqs.get(altStem) ?? 0) + 1)
+      appendOffset(stemOffsets, altStem, index)
+    }
+
+    const occurrence: TokenOccurrence = { word: segment, stem, offset: index }
+    if (altStem) occurrence.altStem = altStem
+    tokens.push(occurrence)
   }
 
-  // Count only non-overlapping Han matches in each document so a single
-  // phrase like 数据库 contributes one hit instead of inflating overlap.
-  for (const run of extractHanRuns(normalized)) {
+  const hanRuns: HanRunOccurrence[] = []
+  for (const match of normalized.matchAll(/\p{Script=Han}+/gu)) {
+    const run = match[0]
     docLength += Math.max(1, Math.floor(run.length / 2))
-    if (run.length === 1) {
-      if (queryTerms.has(run)) matchedTerms.set(run, (matchedTerms.get(run) ?? 0) + 1)
+    hanRuns.push({ text: run, offset: match.index ?? 0 })
+  }
+
+  return {
+    normalized,
+    docLength: Math.max(1, docLength),
+    wordFreqs,
+    wordOffsets,
+    stemFreqs,
+    stemOffsets,
+    tokens,
+    hanRuns
+  }
+}
+
+function matchWordInField(
+  field: FieldIndex,
+  word: string,
+  stem: string,
+  altStem: string | undefined,
+  allowPrefixAndSubstring: boolean
+): FieldTermMatch | null {
+  const exactCount = field.wordFreqs.get(word)
+  if (exactCount !== undefined && exactCount > 0) {
+    return {
+      count: exactCount,
+      weight: 1,
+      kind: 'exact',
+      offsets: field.wordOffsets.get(word) ?? []
+    }
+  }
+
+  // Stem match (query stem or silent-e variant against indexed stems).
+  const stemCount = field.stemFreqs.get(stem) ?? 0
+  const altCount = altStem ? (field.stemFreqs.get(altStem) ?? 0) : 0
+  if (stemCount > 0 || altCount > 0) {
+    const useAlt = altCount > stemCount && altStem !== undefined
+    const matchedKey = useAlt ? altStem : stem
+    const count = useAlt ? altCount : stemCount
+    return {
+      count,
+      weight: STEM_MATCH_WEIGHT,
+      kind: 'stem',
+      offsets: field.stemOffsets.get(matchedKey) ?? []
+    }
+  }
+
+  // Prefix match before fuzzy edit-distance fallback.
+  if (allowPrefixAndSubstring && word.length >= 3) {
+    const prefixOffsets: number[] = []
+    for (const token of field.tokens) {
+      if (token.word.startsWith(word)) prefixOffsets.push(token.offset)
+    }
+    if (prefixOffsets.length > 0) {
+      return {
+        count: prefixOffsets.length,
+        weight: PREFIX_MATCH_WEIGHT,
+        kind: 'prefix',
+        offsets: prefixOffsets
+      }
+    }
+  }
+
+  // 1-edit Damerau-Levenshtein tolerance for query words of length >= 5 against tokens >= 4.
+  if (word.length >= MIN_FUZZY_TERM_LENGTH && ASCII_ALNUM.test(word)) {
+    const fuzzyOffsets: number[] = []
+    for (const token of field.tokens) {
+      if (token.word.length < MIN_FUZZY_CANDIDATE_LENGTH || !ASCII_ALNUM.test(token.word)) {
+        continue
+      }
+      const wordClose = isWithinEditDistanceOne(word, token.word)
+      const stemClose =
+        !wordClose &&
+        stem.length >= MIN_FUZZY_CANDIDATE_LENGTH &&
+        token.stem.length >= MIN_FUZZY_CANDIDATE_LENGTH &&
+        isWithinEditDistanceOne(stem, token.stem)
+      if (wordClose || stemClose) {
+        fuzzyOffsets.push(token.offset)
+      }
+    }
+    if (fuzzyOffsets.length > 0) {
+      return {
+        count: fuzzyOffsets.length,
+        weight: FUZZY_MATCH_DISCOUNT,
+        kind: 'fuzzy',
+        offsets: fuzzyOffsets
+      }
+    }
+  }
+
+  // Bounded mid-word substring fallback only for longer compound identifiers (len >= 5).
+  if (allowPrefixAndSubstring && word.length >= 5) {
+    const pos = field.normalized.indexOf(word)
+    if (pos !== -1) {
+      return {
+        count: 1,
+        weight: SUBSTRING_MATCH_WEIGHT,
+        kind: 'substring',
+        offsets: [pos]
+      }
+    }
+  }
+
+  return null
+}
+
+/**
+ * Counts non-overlapping occurrences of query Han terms inside a field and
+ * returns their exact offsets in `field.normalized` for proximity scoring.
+ */
+function matchHanTermsInField(
+  field: FieldIndex,
+  hanQueryTerms: ReadonlySet<string>
+): HanFieldMatches {
+  const freqs = new Map<string, number>()
+  const offsets = new Map<string, number[]>()
+  if (!hanQueryTerms.size) return { freqs, offsets }
+
+  for (const run of field.hanRuns) {
+    if (run.text.length === 1) {
+      if (hanQueryTerms.has(run.text)) {
+        freqs.set(run.text, (freqs.get(run.text) ?? 0) + 1)
+        appendOffset(offsets, run.text, run.offset)
+      }
       continue
     }
     let index = 0
-    while (index <= run.length - 2) {
-      const pair = run.slice(index, index + 2)
-      if (queryTerms.has(pair)) {
-        matchedTerms.set(pair, (matchedTerms.get(pair) ?? 0) + 1)
+    while (index <= run.text.length - 2) {
+      const pair = run.text.slice(index, index + 2)
+      if (hanQueryTerms.has(pair)) {
+        freqs.set(pair, (freqs.get(pair) ?? 0) + 1)
+        appendOffset(offsets, pair, run.offset + index)
         index += 2
       } else {
         index += 1
@@ -141,11 +469,48 @@ function extractFieldTokens(
     }
   }
 
-  return { normalized, wordFreqs, matchedTerms, docLength: Math.max(1, docLength) }
+  return { freqs, offsets }
+}
+
+/**
+ * Returns true when at least two distinct matched query terms co-occur within
+ * `windowChars` (default 40) inside the same field.
+ */
+function hasFieldProximityCooccurrence(
+  termOffsets: ReadonlyMap<string, readonly number[]>,
+  windowChars = PROXIMITY_WINDOW_CHARS
+): boolean {
+  if (termOffsets.size < 2) return false
+  const events: Array<{ offset: number; termId: number }> = []
+  let termId = 0
+  for (const offsets of termOffsets.values()) {
+    for (const offset of offsets) {
+      events.push({ offset, termId })
+    }
+    termId += 1
+  }
+  if (events.length < 2) return false
+  events.sort((left, right) => left.offset - right.offset)
+  for (let index = 1; index < events.length; index++) {
+    const prev = events[index - 1]
+    const curr = events[index]
+    if (curr.termId !== prev.termId && curr.offset - prev.offset <= windowChars) {
+      return true
+    }
+  }
+  return false
+}
+
+function bm25TfNorm(tf: number, fieldLength: number, avgFieldLength: number): number {
+  return (
+    (tf * (BM25_K1 + 1)) /
+    (tf + BM25_K1 * (1 - BM25_B + BM25_B * (fieldLength / Math.max(1, avgFieldLength))))
+  )
 }
 
 interface RecallQueryAnalysis {
-  queryTerms: Set<string>
+  queryWords: QueryWordSpec[]
+  hanQueryTerms: Set<string>
   conceptCount: number
   mentionedKeys: Set<string>
 }
@@ -153,14 +518,22 @@ interface RecallQueryAnalysis {
 function analyzeRecallQuery(query: string): RecallQueryAnalysis {
   const normalized = normalizeMemoryText(query)
   const wordFreqs = extractWordFrequencies(normalized, 2, true)
-  const queryTerms = new Set<string>(wordFreqs.keys())
+  const queryWords: QueryWordSpec[] = []
+  for (const word of wordFreqs.keys()) {
+    const stem = stemEnglishWord(word)
+    const altStem = silentEStemVariant(word, stem)
+    const entry: QueryWordSpec = { word, stem }
+    if (altStem) entry.altStem = altStem
+    queryWords.push(entry)
+  }
+  const hanQueryTerms = new Set<string>()
   let conceptCount = wordFreqs.size
 
   for (const run of extractHanRuns(normalized)) {
     if (run.length < 2) continue
     for (let index = 0; index <= run.length - 2; index++) {
       const pair = run.slice(index, index + 2)
-      if (!commonWords.has(pair)) queryTerms.add(pair)
+      if (!commonWords.has(pair)) hanQueryTerms.add(pair)
     }
     let cursor = 0
     while (cursor <= run.length - 2) {
@@ -182,7 +555,7 @@ function analyzeRecallQuery(query: string): RecallQueryAnalysis {
       ?.map((key) => key.replace(/\.+$/u, ''))
   )
 
-  return { queryTerms, conceptCount, mentionedKeys }
+  return { queryWords, hanQueryTerms, conceptCount, mentionedKeys }
 }
 
 /** Selects preferences and up to three relevant topic records before serialization or staleness I/O. */
@@ -192,7 +565,7 @@ function selectRecallRecords(records: MemoryRecord[], requestText: string): Sele
     requestText.length <= 4096
       ? requestText
       : requestText.slice(0, 2048) + '\n' + requestText.slice(-2047)
-  const { queryTerms, conceptCount, mentionedKeys } = analyzeRecallQuery(query)
+  const { queryWords, hanQueryTerms, conceptCount, mentionedKeys } = analyzeRecallQuery(query)
 
   const preferences: MemoryRecord[] = []
   const topicRecords: MemoryRecord[] = []
@@ -209,7 +582,8 @@ function selectRecallRecords(records: MemoryRecord[], requestText: string): Sele
     }
   }
 
-  if (!topicRecords.length || (!queryTerms.size && !mentionedKeys.size)) {
+  const totalQueryTerms = queryWords.length + hanQueryTerms.size
+  if (!topicRecords.length || (!totalQueryTerms && !mentionedKeys.size)) {
     return { exactTopics: [], preferences, relatedTopics: [] }
   }
 
@@ -217,38 +591,71 @@ function selectRecallRecords(records: MemoryRecord[], requestText: string): Sele
   let totalDocLength = 0
   const analyzed = topicRecords.map((record) => {
     const exactKey = mentionedKeys.has(record.key)
-    const keyTokens = extractFieldTokens(record.key, queryTerms, 2, true)
-    const docTokens = extractFieldTokens(`${record.key} ${record.summary}`, queryTerms, 2, true)
-    totalDocLength += docTokens.docLength
-    for (const term of docTokens.matchedTerms.keys()) {
+    const keyField = buildFieldIndex(record.key, 2, true)
+    const docField = buildFieldIndex(`${record.key} ${record.summary}`, 2, true)
+    totalDocLength += docField.docLength
+
+    const docMatchedTerms = new Map<string, { count: number; weight: number }>()
+    const docOffsets = new Map<string, readonly number[]>()
+    const keyMatchedTerms = new Set<string>()
+
+    for (const q of queryWords) {
+      const keyHit = matchWordInField(keyField, q.word, q.stem, q.altStem, false)
+      if (keyHit) keyMatchedTerms.add(q.word)
+      const docHit = matchWordInField(docField, q.word, q.stem, q.altStem, false)
+      if (docHit) {
+        docMatchedTerms.set(q.word, { count: docHit.count, weight: docHit.weight })
+        docOffsets.set(q.word, docHit.offsets)
+      }
+    }
+
+    const keyHan = matchHanTermsInField(keyField, hanQueryTerms)
+    for (const term of keyHan.freqs.keys()) keyMatchedTerms.add(term)
+    const docHan = matchHanTermsInField(docField, hanQueryTerms)
+    for (const [term, count] of docHan.freqs) {
+      docMatchedTerms.set(term, { count, weight: 1 })
+      docOffsets.set(term, docHan.offsets.get(term) ?? [])
+    }
+
+    for (const term of docMatchedTerms.keys()) {
       documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1)
     }
-    return { record, exactKey, keyTokens, docTokens }
+    return {
+      record,
+      exactKey,
+      docLength: docField.docLength,
+      docMatchedTerms,
+      docOffsets,
+      keyMatchedTerms
+    }
   })
 
   const topicCount = topicRecords.length
   const avgDocLength = Math.max(1, totalDocLength / topicCount)
 
-  const scored = analyzed.map(({ record, exactKey, keyTokens, docTokens }) => {
-    let score = 0
-    for (const [term, tf] of docTokens.matchedTerms) {
-      const df = documentFrequency.get(term) ?? 1
-      const idf = Math.log(1 + (topicCount - df + 0.5) / (df + 0.5))
-      const tfNorm =
-        (tf * (BM25_K1 + 1)) /
-        (tf + BM25_K1 * (1 - BM25_B + BM25_B * (docTokens.docLength / avgDocLength)))
-      const keyBoost = keyTokens.matchedTerms.has(term) ? 1.5 : 1
-      score += idf * tfNorm * keyBoost
+  const scored = analyzed.map(
+    ({ record, exactKey, docLength, docMatchedTerms, docOffsets, keyMatchedTerms }) => {
+      let score = 0
+      for (const [term, hit] of docMatchedTerms) {
+        const df = documentFrequency.get(term) ?? 1
+        const idf = Math.log(1 + (topicCount - df + 0.5) / (df + 0.5))
+        const tfNorm = bm25TfNorm(hit.count, docLength, avgDocLength)
+        const keyBoost = keyMatchedTerms.has(term) ? 1.5 : 1
+        score += idf * tfNorm * hit.weight * keyBoost
+      }
+      if (totalQueryTerms >= 2 && hasFieldProximityCooccurrence(docOffsets)) {
+        score *= PROXIMITY_BOOST
+      }
+      return {
+        record,
+        exactKey,
+        score,
+        matchedCount: docMatchedTerms.size,
+        matchedTerms: docMatchedTerms,
+        keyMatchedTerms
+      }
     }
-    return {
-      record,
-      exactKey,
-      score,
-      matchedCount: docTokens.matchedTerms.size,
-      matchedTerms: docTokens.matchedTerms,
-      keyMatchedTerms: keyTokens.matchedTerms
-    }
-  })
+  )
 
   const hasMultiTermMatch = scored.some((item) => item.matchedCount >= 2)
   const related = scored.filter((item) => {
@@ -364,42 +771,35 @@ function matchesHanRun(normalizedFull: string, run: string): boolean {
   return countNonOverlappingHanHits(normalizedFull, bigrams) >= Math.floor(run.length / 2)
 }
 
-function matchesQueryWord(
-  word: string,
-  allWords: ReadonlySet<string>,
-  normalizedFull: string
-): number {
-  if (allWords.has(word)) return 1
-  if (word.length < 3) return 0
-  for (const candidate of allWords) {
-    if (candidate.startsWith(word)) return 0.5
-  }
-  return normalizedFull.includes(word) ? 0.5 : 0
+function isStrongWordKind(kind: WordMatchKind): boolean {
+  return kind === 'exact' || kind === 'stem'
 }
 
 /**
- * Filters and ranks records for `SearchMemory` using the unified acronym/camelCase
- * and asymmetric CJK tokenizer with exact-key priority and field-weighted BM25.
+ * Ranks records for `SearchMemory` with stemming, 1-edit typo tolerance,
+ * 40-character field proximity boost (`1.25x`), and structured abstention
+ * (`abstained`, `unmatchedTerms`) inspired by `Brain4Agent`.
  */
-function rankSearchRecords(records: readonly MemoryRecord[], query: string): MemoryRecord[] {
+function rankSearchRecordsDetailed(
+  records: readonly MemoryRecord[],
+  query: string
+): DetailedSearchRanking {
   const normalizedKey = query.normalize('NFKC').trim().toLowerCase()
   const normalizedQuery = normalizeMemoryText(query)
-  const queryWords = [...extractWordFrequencies(normalizedQuery, 1, false).keys()]
+  const allQueryWords = [...extractWordFrequencies(normalizedQuery, 1, false).keys()]
   const queryHanRuns = extractHanRuns(normalizedQuery)
-  const queryTerms = new Set<string>(queryWords)
+  const substantiveWords = allQueryWords.filter((word) => !commonWords.has(word))
 
-  for (const run of queryHanRuns) {
-    if (run.length === 1) {
-      queryTerms.add(run)
-    } else {
-      for (let index = 0; index <= run.length - 2; index++) {
-        queryTerms.add(run.slice(index, index + 2))
+  // Stopword-only queries have zero information gain unless they name an exact key.
+  if (substantiveWords.length === 0 && queryHanRuns.length === 0) {
+    if (allQueryWords.length > 0) {
+      const exactMatches = records.filter((record) => record.key === normalizedKey)
+      if (exactMatches.length > 0) {
+        return { records: exactMatches, abstained: false, unmatchedTerms: [] }
       }
+      return { records: [], abstained: true, unmatchedTerms: allQueryWords }
     }
-  }
-
-  if (!queryTerms.size) {
-    return records
+    const fallback = records
       .filter((record) =>
         `${record.key}\n${record.summary}\n${record.content}`
           .normalize('NFKC')
@@ -407,29 +807,135 @@ function rankSearchRecords(records: readonly MemoryRecord[], query: string): Mem
           .includes(normalizedKey)
       )
       .sort((a, b) => Number(b.key === normalizedKey) - Number(a.key === normalizedKey))
+    if (fallback.length === 0) {
+      return {
+        records: [],
+        abstained: true,
+        unmatchedTerms: normalizedKey ? [normalizedKey] : []
+      }
+    }
+    return { records: fallback, abstained: false, unmatchedTerms: [] }
+  }
+
+  const queryWordSpecs: QueryWordSpec[] = substantiveWords.map((word) => {
+    const stem = stemEnglishWord(word)
+    const altStem = silentEStemVariant(word, stem)
+    const spec: QueryWordSpec = { word, stem }
+    if (altStem) spec.altStem = altStem
+    return spec
+  })
+  const hanQueryTerms = new Set<string>()
+  for (const run of queryHanRuns) {
+    if (run.length === 1) {
+      hanQueryTerms.add(run)
+    } else {
+      for (let index = 0; index <= run.length - 2; index++) {
+        hanQueryTerms.add(run.slice(index, index + 2))
+      }
+    }
+  }
+
+  if (records.length === 0) {
+    return {
+      records: [],
+      abstained: true,
+      unmatchedTerms: [...substantiveWords, ...queryHanRuns]
+    }
   }
 
   const documentFrequency = new Map<string, number>()
-  let totalDocLength = 0
+  const matchedWordsAcrossCorpus = new Set<string>()
+  const matchedHanRunsAcrossCorpus = new Set<string>()
+  let totalKeyLength = 0
+  let totalSummaryLength = 0
+  let totalContentLength = 0
 
   const analyzed = records.map((record, order) => {
-    const keyField = extractFieldTokens(record.key, queryTerms, 1, false)
-    const summaryField = extractFieldTokens(record.summary, queryTerms, 1, false)
-    const contentField = extractFieldTokens(record.content, queryTerms, 1, false)
-    const docLength = keyField.docLength + summaryField.docLength + contentField.docLength
-    totalDocLength += docLength
+    const keyField = buildFieldIndex(record.key, 1, false)
+    const summaryField = buildFieldIndex(record.summary, 1, false)
+    const contentField = buildFieldIndex(record.content, 1, false)
+    totalKeyLength += keyField.docLength
+    totalSummaryLength += summaryField.docLength
+    totalContentLength += contentField.docLength
 
     const normalizedFull = `${keyField.normalized}\n${summaryField.normalized}\n${contentField.normalized}`
-    const allWords = new Set<string>([
-      ...keyField.wordFreqs.keys(),
-      ...summaryField.wordFreqs.keys(),
-      ...contentField.wordFreqs.keys()
-    ])
-    const presentTerms = new Set<string>([
-      ...keyField.matchedTerms.keys(),
-      ...summaryField.matchedTerms.keys(),
-      ...contentField.matchedTerms.keys()
-    ])
+    const keyHits = new Map<string, { count: number; weight: number }>()
+    const summaryHits = new Map<string, { count: number; weight: number }>()
+    const contentHits = new Map<string, { count: number; weight: number }>()
+    const keyOffsets = new Map<string, readonly number[]>()
+    const summaryOffsets = new Map<string, readonly number[]>()
+    const contentOffsets = new Map<string, readonly number[]>()
+    const presentTerms = new Set<string>()
+
+    let allWordsMatched = true
+    let hasStrongWordHit = false
+    let hasNonSubstringHit = false
+    for (const spec of queryWordSpecs) {
+      const keyHit = matchWordInField(keyField, spec.word, spec.stem, spec.altStem, true)
+      const summaryHit = matchWordInField(summaryField, spec.word, spec.stem, spec.altStem, true)
+      const contentHit = matchWordInField(contentField, spec.word, spec.stem, spec.altStem, true)
+      if (keyHit) {
+        keyHits.set(spec.word, { count: keyHit.count, weight: keyHit.weight })
+        keyOffsets.set(spec.word, keyHit.offsets)
+      }
+      if (summaryHit) {
+        summaryHits.set(spec.word, { count: summaryHit.count, weight: summaryHit.weight })
+        summaryOffsets.set(spec.word, summaryHit.offsets)
+      }
+      if (contentHit) {
+        contentHits.set(spec.word, { count: contentHit.count, weight: contentHit.weight })
+        contentOffsets.set(spec.word, contentHit.offsets)
+      }
+      if (keyHit || summaryHit || contentHit) {
+        matchedWordsAcrossCorpus.add(spec.word)
+        presentTerms.add(spec.word)
+        if (
+          (keyHit && isStrongWordKind(keyHit.kind)) ||
+          (summaryHit && isStrongWordKind(summaryHit.kind)) ||
+          (contentHit && isStrongWordKind(contentHit.kind))
+        ) {
+          hasStrongWordHit = true
+        }
+        if (
+          (keyHit && keyHit.kind !== 'substring') ||
+          (summaryHit && summaryHit.kind !== 'substring') ||
+          (contentHit && contentHit.kind !== 'substring')
+        ) {
+          hasNonSubstringHit = true
+        }
+      } else {
+        allWordsMatched = false
+      }
+    }
+
+    let allHanRunsMatched = true
+    for (const run of queryHanRuns) {
+      if (matchesHanRun(normalizedFull, run)) {
+        matchedHanRunsAcrossCorpus.add(run)
+      } else {
+        allHanRunsMatched = false
+      }
+    }
+
+    const keyHan = matchHanTermsInField(keyField, hanQueryTerms)
+    const summaryHan = matchHanTermsInField(summaryField, hanQueryTerms)
+    const contentHan = matchHanTermsInField(contentField, hanQueryTerms)
+    for (const [term, count] of keyHan.freqs) {
+      keyHits.set(term, { count, weight: 1 })
+      keyOffsets.set(term, keyHan.offsets.get(term) ?? [])
+      presentTerms.add(term)
+    }
+    for (const [term, count] of summaryHan.freqs) {
+      summaryHits.set(term, { count, weight: 1 })
+      summaryOffsets.set(term, summaryHan.offsets.get(term) ?? [])
+      presentTerms.add(term)
+    }
+    for (const [term, count] of contentHan.freqs) {
+      contentHits.set(term, { count, weight: 1 })
+      contentOffsets.set(term, contentHan.offsets.get(term) ?? [])
+      presentTerms.add(term)
+    }
+
     for (const term of presentTerms) {
       documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1)
     }
@@ -441,45 +947,85 @@ function rankSearchRecords(records: readonly MemoryRecord[], query: string): Mem
       keyField,
       summaryField,
       contentField,
-      docLength,
-      normalizedFull,
-      allWords
+      keyHits,
+      summaryHits,
+      contentHits,
+      keyOffsets,
+      summaryOffsets,
+      contentOffsets,
+      presentTerms,
+      allWordsMatched,
+      allHanRunsMatched,
+      hasStrongHit: hasStrongWordHit || (queryHanRuns.length > 0 && allHanRunsMatched),
+      hasNonSubstringHit: hasNonSubstringHit || (queryHanRuns.length > 0 && allHanRunsMatched)
     }
   })
 
+  const unmatchedTerms: string[] = []
+  for (const word of substantiveWords) {
+    if (!matchedWordsAcrossCorpus.has(word)) unmatchedTerms.push(word)
+  }
+  for (const run of queryHanRuns) {
+    if (!matchedHanRunsAcrossCorpus.has(run)) unmatchedTerms.push(run)
+  }
+
   const corpusSize = Math.max(1, records.length)
-  const avgDocLength = Math.max(1, totalDocLength / corpusSize)
+  const avgKeyLength = Math.max(1, totalKeyLength / corpusSize)
+  const avgSummaryLength = Math.max(1, totalSummaryLength / corpusSize)
+  const avgContentLength = Math.max(1, totalContentLength / corpusSize)
+  const totalQueryTerms = queryWordSpecs.length + hanQueryTerms.size
 
   const matched: Array<{ record: MemoryRecord; order: number; exactKey: boolean; score: number }> =
     []
 
   for (const entry of analyzed) {
-    let prefixBonus = 0
-    let wordsMatched = true
-    for (const word of queryWords) {
-      const weight = matchesQueryWord(word, entry.allWords, entry.normalizedFull)
-      if (weight === 0) {
-        wordsMatched = false
-        break
-      }
-      if (weight < 1) prefixBonus += weight
+    if (!entry.exactKey && (!entry.allWordsMatched || !entry.allHanRunsMatched)) {
+      continue
     }
-    if (!wordsMatched) continue
-    if (!queryHanRuns.every((run) => matchesHanRun(entry.normalizedFull, run))) continue
 
-    let score = prefixBonus * 0.25
-    for (const term of queryTerms) {
-      const weightedTf =
-        (entry.keyField.matchedTerms.get(term) ?? 0) * 3 +
-        (entry.summaryField.matchedTerms.get(term) ?? 0) * 2 +
-        (entry.contentField.matchedTerms.get(term) ?? 0)
-      if (weightedTf <= 0) continue
+    let keyScore = 0
+    let summaryScore = 0
+    let contentScore = 0
+    for (const term of entry.presentTerms) {
       const df = documentFrequency.get(term) ?? 1
       const idf = Math.log(1 + (corpusSize - df + 0.5) / (df + 0.5))
-      const tfNorm =
-        (weightedTf * (BM25_K1 + 1)) /
-        (weightedTf + BM25_K1 * (1 - BM25_B + BM25_B * (entry.docLength / avgDocLength)))
-      score += idf * tfNorm
+      const keyHit = entry.keyHits.get(term)
+      const summaryHit = entry.summaryHits.get(term)
+      const contentHit = entry.contentHits.get(term)
+      if (keyHit) {
+        keyScore +=
+          idf * 3 * bm25TfNorm(keyHit.count, entry.keyField.docLength, avgKeyLength) * keyHit.weight
+      }
+      if (summaryHit) {
+        summaryScore +=
+          idf *
+          2 *
+          bm25TfNorm(summaryHit.count, entry.summaryField.docLength, avgSummaryLength) *
+          summaryHit.weight
+      }
+      if (contentHit) {
+        contentScore +=
+          idf *
+          bm25TfNorm(contentHit.count, entry.contentField.docLength, avgContentLength) *
+          contentHit.weight
+      }
+    }
+
+    const enableProximity = totalQueryTerms >= 2
+    const keyProx =
+      enableProximity && hasFieldProximityCooccurrence(entry.keyOffsets) ? PROXIMITY_BOOST : 1
+    const summaryProx =
+      enableProximity && hasFieldProximityCooccurrence(entry.summaryOffsets) ? PROXIMITY_BOOST : 1
+    const contentProx =
+      enableProximity && hasFieldProximityCooccurrence(entry.contentOffsets) ? PROXIMITY_BOOST : 1
+    const score = keyScore * keyProx + summaryScore * summaryProx + contentScore * contentProx
+
+    // Minimum information-gain quality gate for weak/fuzzy-only or substring-only matches.
+    if (!entry.exactKey && !entry.hasStrongHit) {
+      const minThreshold = entry.hasNonSubstringHit
+        ? MIN_WEAK_QUALITY_SCORE
+        : MIN_WEAK_QUALITY_SCORE * 2
+      if (score < minThreshold) continue
     }
 
     matched.push({
@@ -488,6 +1034,10 @@ function rankSearchRecords(records: readonly MemoryRecord[], query: string): Mem
       exactKey: entry.exactKey,
       score
     })
+  }
+
+  if (matched.length === 0) {
+    return { records: [], abstained: true, unmatchedTerms }
   }
 
   matched.sort((left, right) => {
@@ -499,14 +1049,32 @@ function rankSearchRecords(records: readonly MemoryRecord[], query: string): Mem
     return left.order - right.order
   })
 
-  return matched.map((entry) => entry.record)
+  return {
+    records: matched.map((entry) => entry.record),
+    abstained: false,
+    unmatchedTerms
+  }
+}
+
+/**
+ * Filters and ranks records for `SearchMemory` using the unified acronym/camelCase,
+ * stemming, 1-edit tolerance, proximity boost, and asymmetric CJK BM25 ranker.
+ */
+function rankSearchRecords(records: readonly MemoryRecord[], query: string): MemoryRecord[] {
+  return rankSearchRecordsDetailed(records, query).records
 }
 
 export {
+  MIN_FUZZY_TERM_LENGTH,
+  PROXIMITY_BOOST,
+  PROXIMITY_WINDOW_CHARS,
   formatRecallSummaries,
+  isWithinEditDistanceOne,
   normalizeMemoryText,
   rankSearchRecords,
+  rankSearchRecordsDetailed,
   recallSummaries,
-  selectRecallRecords
+  selectRecallRecords,
+  stemEnglishWord
 }
-export type { SelectedRecallRecords }
+export type { DetailedSearchRanking, SelectedRecallRecords }

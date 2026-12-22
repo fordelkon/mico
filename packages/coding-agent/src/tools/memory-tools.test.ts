@@ -10,6 +10,7 @@ import type {
   MemoryRememberInput,
   MemorySearchInput
 } from '../memory/schema'
+import { extractSymbolSourceBlock } from '../workspace/symbol-outline'
 import { createWorkspaceTools } from './workspace-tools'
 
 describe('Memory workspace tools', () => {
@@ -185,5 +186,154 @@ describe('Memory workspace tools', () => {
       isError: true,
       output: expect.stringMatching(/workspace/i)
     })
+  })
+
+  it('user binds symbol evidence and verificationState when git branch exists, then RememberMemory stamps snippet hash and branch', async () => {
+    const workspace = await createTempDir('mico-mem-sym-ws-')
+    await mkdir(join(workspace, 'src'), { recursive: true })
+    await mkdir(join(workspace, '.git'), { recursive: true })
+    await writeFile(
+      join(workspace, '.git', 'HEAD'),
+      'ref: refs/heads/feat/memory-upgrade\n',
+      'utf8'
+    )
+    const source = [
+      'export function computeTtl(seconds: number): number {',
+      '  return seconds * 1000',
+      '}',
+      '',
+      'export function evictOld(limit: number): number {',
+      '  return Math.max(0, limit)',
+      '}',
+      ''
+    ].join('\n')
+    await writeFile(join(workspace, 'src', 'cache.ts'), source, 'utf8')
+    const fileSha = createHash('sha256').update(source, 'utf8').digest('hex')
+    const computeBlock = extractSymbolSourceBlock(source, '.ts', 'computeTtl')
+    const evictBlock = extractSymbolSourceBlock(source, '.ts', 'evictOld')
+    expect(computeBlock).not.toBeNull()
+    expect(evictBlock).not.toBeNull()
+    const computeSnippetSha = createHash('sha256')
+      .update(computeBlock?.text ?? '', 'utf8')
+      .digest('hex')
+    const evictSnippetSha = createHash('sha256')
+      .update(evictBlock?.text ?? '', 'utf8')
+      .digest('hex')
+
+    const { memory, rememberSpy } = createSpyMemory()
+    const tools = createWorkspaceTools(workspace, {
+      memory,
+      requestApproval: async () => true
+    })
+
+    const saved = await tools.execute(
+      {
+        toolCallId: 'sym-1',
+        toolName: 'RememberMemory',
+        input: {
+          scope: 'project',
+          key: 'cache-helpers',
+          category: 'reference',
+          summary: 'computeTtl converts seconds to ms.',
+          content: 'src/cache.ts exports computeTtl and evictOld.',
+          verificationState: 'verified',
+          evidencePaths: [
+            'src/cache.ts#computeTtl',
+            './src/cache.ts#computeTtl',
+            'src/cache.ts#evictOld'
+          ]
+        }
+      },
+      new AbortController().signal
+    )
+
+    expect(saved.result.isError).toBe(false)
+    expect(rememberSpy).toHaveBeenCalledTimes(1)
+    expect(rememberSpy.mock.calls[0]?.[0]).toMatchObject({
+      scope: 'project',
+      key: 'cache-helpers',
+      verificationState: 'verified',
+      evidence: [
+        {
+          filePath: 'src/cache.ts',
+          sha256: fileSha,
+          symbol: 'computeTtl',
+          snippetSha256: computeSnippetSha,
+          gitBranch: 'feat/memory-upgrade'
+        },
+        {
+          filePath: 'src/cache.ts',
+          sha256: fileSha,
+          symbol: 'evictOld',
+          snippetSha256: evictSnippetSha,
+          gitBranch: 'feat/memory-upgrade'
+        }
+      ]
+    })
+  })
+
+  it('user passes missing or unsupported symbol evidence when calling RememberMemory, then validation rejects before approval', async () => {
+    const workspace = await createTempDir('mico-mem-sym-err-ws-')
+    await mkdir(join(workspace, 'src'), { recursive: true })
+    await writeFile(
+      join(workspace, 'src', 'cache.ts'),
+      'export function computeTtl(): number { return 30 }\n',
+      'utf8'
+    )
+    await writeFile(join(workspace, 'README.md'), '# Notes\n', 'utf8')
+
+    const { memory, rememberSpy } = createSpyMemory()
+    const approvals = vi.fn<() => Promise<boolean>>(async () => true)
+    const tools = createWorkspaceTools(workspace, {
+      memory,
+      requestApproval: approvals
+    })
+    const baseInput = {
+      scope: 'project',
+      key: 'sym-invalid',
+      category: 'reference',
+      summary: 'Invalid symbol check.',
+      content: 'Should reject missing symbols.'
+    }
+
+    const missingSymbol = await tools.execute(
+      {
+        toolCallId: 'sym-err-1',
+        toolName: 'RememberMemory',
+        input: { ...baseInput, evidencePaths: ['src/cache.ts#missingFn'] }
+      },
+      new AbortController().signal
+    )
+    const unsupportedExt = await tools.execute(
+      {
+        toolCallId: 'sym-err-2',
+        toolName: 'RememberMemory',
+        input: { ...baseInput, evidencePaths: ['README.md#Notes'] }
+      },
+      new AbortController().signal
+    )
+    const emptySymbol = await tools.execute(
+      {
+        toolCallId: 'sym-err-3',
+        toolName: 'RememberMemory',
+        input: { ...baseInput, evidencePaths: ['src/cache.ts#'] }
+      },
+      new AbortController().signal
+    )
+
+    expect(missingSymbol.result).toMatchObject({
+      isError: true,
+      output: expect.stringMatching(/missingFn.*computeTtl/i)
+    })
+    expect(unsupportedExt.result).toMatchObject({
+      isError: true,
+      output: expect.stringMatching(/omit "#Notes"/i)
+    })
+    expect(emptySymbol.result).toMatchObject({
+      isError: true,
+      output: expect.stringMatching(/empty symbol/i)
+    })
+    expect(approvals).not.toHaveBeenCalled()
+    expect(rememberSpy).not.toHaveBeenCalled()
   })
 })

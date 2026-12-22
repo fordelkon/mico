@@ -1,3 +1,18 @@
+/**
+ * Shared memory contracts and Zod schemas.
+ *
+ * Architectural rationale:
+ * - Symbol-level evidence fields (`symbol`, `snippetSha256`, `gitBranch`) follow
+ *   `ClickHouse/loom` and `mex-memory/mex` so staleness checks verify the exact
+ *   bound symbol block instead of false-firing on unrelated file edits.
+ * - `verificationState` (`verified` / `unverified` / `rejected`) follows
+ *   `evolving-profile` process-memory verification and explicit dead-end marking.
+ * - `MemorySearchResult` structured abstention (`abstained`, `unmatchedTerms`)
+ *   follows `Brain4Agent` so low-signal or mismatched queries signal abstention
+ *   explicitly rather than forcing guesses.
+ * - `MemoryContext.forFilePath` enables `mex-memory/mex`-style pre-edit lookup
+ *   of project lessons bound to a workspace-relative path.
+ */
 import * as z from 'zod'
 
 const MAX_MEMORY_CONTENT_BYTES = 4 * 1024
@@ -7,6 +22,7 @@ const MAX_MEMORY_EVIDENCE_FILE_BYTES = 1024 * 1024
 
 const MemoryScopeSchema = z.enum(['user', 'project'])
 const MemoryCategorySchema = z.enum(['user', 'feedback', 'project', 'reference'])
+const MemoryVerificationStateSchema = z.enum(['verified', 'unverified', 'rejected'])
 const MemoryKeySchema = z
   .string()
   .min(1)
@@ -23,10 +39,16 @@ const MemoryVersionSchema = z.object({
 })
 const MemoryEvidenceSchema = z.strictObject({
   filePath: z.string().trim().min(1).max(512),
-  sha256: z.string().regex(/^[a-f0-9]{64}$/)
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  symbol: z.string().trim().min(1).max(128).optional(),
+  snippetSha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  gitBranch: z.string().trim().min(1).max(128).optional()
 })
 const MemoryEvidencePathsSchema = z
-  .array(z.string().trim().min(1).max(512))
+  .array(z.string().trim().min(1).max(641))
   .max(MAX_MEMORY_EVIDENCE_ITEMS)
 const MemoryProvenanceSchema = z.strictObject({
   sourceSessionId: z.string().trim().min(1).max(128).optional(),
@@ -53,7 +75,8 @@ const MemoryRememberInputSchema = z.strictObject({
   content: MemoryContentSchema,
   expectedRevision: MemoryRevisionSchema.optional(),
   evidence: z.array(MemoryEvidenceSchema).max(MAX_MEMORY_EVIDENCE_ITEMS).optional(),
-  provenance: MemoryProvenanceSchema.optional()
+  provenance: MemoryProvenanceSchema.optional(),
+  verificationState: MemoryVerificationStateSchema.optional()
 })
 const MemoryForgetInputSchema = z.strictObject({
   scope: MemoryScopeSchema,
@@ -62,6 +85,7 @@ const MemoryForgetInputSchema = z.strictObject({
 })
 type MemoryScope = z.infer<typeof MemoryScopeSchema>
 type MemoryCategory = z.infer<typeof MemoryCategorySchema>
+type MemoryVerificationState = z.infer<typeof MemoryVerificationStateSchema>
 type MemoryEvidence = z.infer<typeof MemoryEvidenceSchema>
 type MemoryProvenance = z.infer<typeof MemoryProvenanceSchema>
 type MemorySearchInput = z.infer<typeof MemorySearchInputSchema>
@@ -81,11 +105,14 @@ interface MemoryRecord {
   createdAt?: string
   lastVerifiedAt?: string
   provenance?: MemoryProvenance
+  verificationState?: MemoryVerificationState
 }
 
 interface MemorySearchResult {
   records: MemoryRecord[]
   truncated: boolean
+  abstained?: boolean
+  unmatchedTerms?: string[]
 }
 
 interface MemoryReceipt {
@@ -105,6 +132,8 @@ interface MemoryContext {
   search(input: MemorySearchInput, options?: MemoryQueryOptions): Promise<MemorySearchResult>
   remember(input: MemoryRememberInput, signal?: AbortSignal): Promise<MemoryReceipt>
   forget(input: MemoryForgetInput, signal?: AbortSignal): Promise<MemoryReceipt>
+  /** Returns project memories bound via evidence to `filePath`, with staleness verified. */
+  forFilePath?(filePath: string, options?: MemoryQueryOptions): Promise<readonly MemoryRecord[]>
 }
 
 export {
@@ -114,6 +143,7 @@ export {
   MemoryEvidencePathsSchema,
   MemoryEvidenceSchema,
   MemoryProvenanceSchema,
+  MemoryVerificationStateSchema,
   MemoryVersionSchema,
   MemorySearchInputSchema,
   MemoryRememberInputSchema,
@@ -122,6 +152,7 @@ export {
 export type {
   MemoryScope,
   MemoryCategory,
+  MemoryVerificationState,
   MemoryEvidence,
   MemoryProvenance,
   MemoryQueryOptions,

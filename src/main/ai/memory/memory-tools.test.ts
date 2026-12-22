@@ -111,7 +111,12 @@ describe('Memory tools', () => {
       revision: 3,
       deleted: true
     })
-    expect(outputOf(results[5])).toEqual({ records: [], truncated: false })
+    expect(outputOf(results[5])).toEqual({
+      records: [],
+      truncated: false,
+      abstained: true,
+      unmatchedTerms: ['chinese']
+    })
     expect(approvals.map(({ toolName }) => toolName)).toEqual([
       'RememberMemory',
       'RememberMemory',
@@ -207,7 +212,12 @@ describe('Memory tools', () => {
       new AbortController().signal
     )
 
-    expect(outputOf(results[0])).toEqual({ records: [], truncated: false })
+    expect(outputOf(results[0])).toEqual({
+      records: [],
+      truncated: false,
+      abstained: true,
+      unmatchedTerms: ['confidential']
+    })
     expect(results[1].result).toMatchObject({
       isError: true,
       output: expect.stringContaining('Invalid tool input')
@@ -301,6 +311,116 @@ describe('Memory tools', () => {
           key: 'retry-policy',
           summary:
             'Default retry budget is 1. [Stale memory: underlying files changed: src/policy.ts]'
+        }
+      ]
+    })
+  })
+
+  it('user binds file#symbol via RememberMemory when unrelated or target code changes, then SearchMemory flags only symbol drift', async () => {
+    const { memory } = await createMemory()
+    const workspace = await mkdtemp(join(tmpdir(), 'mico-memory-tool-sym-ws-'))
+    directories.push(workspace)
+    await mkdir(join(workspace, 'src'), { recursive: true })
+    const policyFile = join(workspace, 'src', 'policy.ts')
+    await writeFile(
+      policyFile,
+      [
+        'export function computeRetries(): number {',
+        '  return 2',
+        '}',
+        '',
+        'export function logBanner(): string {',
+        '  return "v1"',
+        '}',
+        ''
+      ].join('\n'),
+      'utf8'
+    )
+
+    const tools = createWorkspaceTools(workspace, {
+      memory,
+      requestApproval: async () => true
+    })
+    const saved = await tools.execute(
+      {
+        toolCallId: 'save-symbol-evidence',
+        toolName: 'RememberMemory',
+        input: {
+          scope: 'project',
+          key: 'retry-symbol-policy',
+          category: 'reference',
+          summary: 'computeRetries returns 2.',
+          content: 'src/policy.ts#computeRetries returns 2.',
+          verificationState: 'verified',
+          evidencePaths: ['src/policy.ts#computeRetries']
+        }
+      },
+      new AbortController().signal
+    )
+    expect(saved.result.isError).toBe(false)
+
+    // Unrelated change elsewhere in the same file keeps the symbol-bound memory fresh.
+    await writeFile(
+      policyFile,
+      [
+        'export function computeRetries(): number {',
+        '  return 2',
+        '}',
+        '',
+        'export function logBanner(): string {',
+        '  return "v2"',
+        '}',
+        ''
+      ].join('\n'),
+      'utf8'
+    )
+    const afterUnrelated = await tools.execute(
+      {
+        toolCallId: 'search-unrelated',
+        toolName: 'SearchMemory',
+        input: { query: 'retry-symbol-policy' }
+      },
+      new AbortController().signal
+    )
+    expect(outputOf(afterUnrelated)).toMatchObject({
+      records: [
+        {
+          key: 'retry-symbol-policy',
+          summary: 'computeRetries returns 2.',
+          verificationState: 'verified'
+        }
+      ]
+    })
+
+    // Editing the bound symbol triggers symbol-specific staleness annotation.
+    await writeFile(
+      policyFile,
+      [
+        'export function computeRetries(): number {',
+        '  return 5',
+        '}',
+        '',
+        'export function logBanner(): string {',
+        '  return "v2"',
+        '}',
+        ''
+      ].join('\n'),
+      'utf8'
+    )
+    const afterSymbolEdit = await tools.execute(
+      {
+        toolCallId: 'search-symbol-edit',
+        toolName: 'SearchMemory',
+        input: { query: 'retry-symbol-policy' }
+      },
+      new AbortController().signal
+    )
+    expect(outputOf(afterSymbolEdit)).toMatchObject({
+      records: [
+        {
+          key: 'retry-symbol-policy',
+          summary:
+            'computeRetries returns 2. [Stale memory: symbol changed: src/policy.ts#computeRetries]'
         }
       ]
     })

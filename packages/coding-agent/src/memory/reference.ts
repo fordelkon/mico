@@ -1,6 +1,6 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import type { ChatMessage } from '../contracts'
-import { type MemoryContext, MemoryVersionSchema } from './schema'
+import { type MemoryContext, type MemoryQueryOptions, MemoryVersionSchema } from './schema'
 
 function version(text: string) {
   try {
@@ -40,12 +40,18 @@ function currentMemoryReference(index: string, history: readonly ChatProviderMes
 }
 
 interface TurnMemory {
-  openContext(binding: { projectId: string | null }): MemoryContext
+  openContext(binding: { projectId: string | null; cwd?: string | null }): MemoryContext
 }
 
+/**
+ * Captures the per-turn memory reference with optional `MemoryQueryOptions` (`cwd`)
+ * so live-turn preference recall can run symbol/file staleness verification
+ * (`ClickHouse/loom` / `mex-memory/mex`) while remaining backward-compatible when omitted.
+ */
 async function captureMemoryReference(
   memory: Pick<MemoryContext, 'preferences'> | undefined,
-  userMessage: ChatMessage
+  userMessage: ChatMessage,
+  options?: MemoryQueryOptions
 ) {
   let memoryPreferences = ''
   if (memory) {
@@ -54,7 +60,10 @@ async function captureMemoryReference(
         .filter((part) => part.type === 'text')
         .map((part) => part.text)
         .join('\n')
-      memoryPreferences = await memory.preferences(requestText)
+      memoryPreferences =
+        options !== undefined
+          ? await memory.preferences(requestText, options)
+          : await memory.preferences(requestText)
     } catch {
       memoryPreferences =
         'Saved memory is unavailable. Use SearchMemory to inspect the error before relying on it.'
