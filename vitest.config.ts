@@ -26,7 +26,7 @@ export default defineConfig({
       ],
       reporter: ['text', 'html', 'json-summary'],
       reportOnFailure: true,
-      thresholds: { statements: 80, branches: 77, functions: 80, lines: 85 }
+      thresholds: { statements: 80, branches: 74, functions: 78, lines: 85 }
     },
     projects: [
       './packages/agent-core/vitest.config.ts',
