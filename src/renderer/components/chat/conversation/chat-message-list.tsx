@@ -172,20 +172,29 @@ function ChatMessageList({
           >
             {/* Preserve the mounted transcript when a response completes so the browser retains scroll position. */}
             <>
-              {messages.map((message) => (
-                <MessageScrollerItem key={message.id} messageId={message.id}>
-                  <ChatMessage
-                    message={message}
-                    showActions={message === latestAssistant}
-                    feedback={message === latestAssistant ? feedback : null}
-                    pendingLabel={pendingLabel}
-                    isStreaming={isResponding && message === latestAssistant}
-                  />
-                  {corrections.get(message.id)?.map((receipt) => (
-                    <SteeringReceiptRow key={receipt.id} receipt={receipt} />
-                  ))}
-                </MessageScrollerItem>
-              ))}
+              {messages.map((message, index) => {
+                const isLatestAssistant = message === latestAssistant
+                const isMessageStreaming = isResponding && isLatestAssistant
+                const isSettled = !isMessageStreaming && index < messages.length - 1
+                return (
+                  <MessageScrollerItem
+                    key={message.id}
+                    messageId={message.id}
+                    className={isSettled ? 'chat-message-item--settled' : undefined}
+                  >
+                    <ChatMessage
+                      message={message}
+                      showActions={isLatestAssistant}
+                      feedback={isLatestAssistant ? feedback : null}
+                      pendingLabel={pendingLabel}
+                      isStreaming={isMessageStreaming}
+                    />
+                    {corrections.get(message.id)?.map((receipt) => (
+                      <SteeringReceiptRow key={receipt.id} receipt={receipt} />
+                    ))}
+                  </MessageScrollerItem>
+                )
+              })}
               {showPendingActivity && (
                 <MessageScrollerItem messageId="pending-assistant">
                   <ChatMessage

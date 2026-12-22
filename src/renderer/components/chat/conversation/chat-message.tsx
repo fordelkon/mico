@@ -445,15 +445,15 @@ function ChatMessageComponent({
           ) : null)}
         {canCopy && (
           <MessageFooter
-            className={`min-h-6 text-text-tertiary motion-safe:transition-opacity ${showActions ? '' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100'}`}
+            className={`min-h-6 gap-0.5 text-text-tertiary transition-opacity duration-150 ease-out motion-reduce:transition-none ${showActions ? '' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100'}`}
           >
             <IconTooltipButton
-              className="rounded-lg text-text-tertiary hover:text-text-primary"
+              className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-out hover:bg-surface-secondary/80 hover:text-text-primary active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
               icon={
                 <IconSwap
                   from={<CopyIcon aria-hidden="true" />}
                   state={copyState === 'copied' ? 'to' : 'from'}
-                  to={<CheckIcon aria-hidden="true" />}
+                  to={<CheckIcon aria-hidden="true" className="text-success" />}
                 />
               }
               ink={false}

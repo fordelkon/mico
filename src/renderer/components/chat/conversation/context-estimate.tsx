@@ -119,7 +119,7 @@ function ChatContextEstimate({
             <PopoverTrigger asChild>
               <TooltipTrigger asChild>
                 <Button
-                  className={`-ml-2 h-6 max-w-full gap-1.5 rounded-full px-2 text-[11px] font-normal tabular-nums transition-colors duration-150 hover:bg-muted/60 ${toneTextClass}`}
+                  className={`-ml-2 h-6 max-w-full gap-1.5 rounded-full border border-transparent px-2 text-[11px] font-normal tabular-nums transition-[transform,scale,background-color,border-color,color] duration-150 ease-out hover:border-border-subtle hover:bg-surface-secondary/75 active:scale-[0.98] aria-expanded:border-border-subtle aria-expanded:bg-surface-secondary/85 motion-reduce:transition-none motion-reduce:active:scale-100 ${toneTextClass}`}
                   data-utilization={utilization}
                   ink={false}
                   size="sm"
@@ -129,10 +129,10 @@ function ChatContextEstimate({
                   {budget && (
                     <span
                       aria-hidden="true"
-                      className="h-1 w-10 shrink-0 overflow-hidden rounded-full bg-border-subtle/80"
+                      className="h-1 w-10 shrink-0 overflow-hidden rounded-full bg-border-default/55"
                     >
                       <span
-                        className={`block h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none ${toneFillClass}`}
+                        className={`block h-full rounded-full transition-[width] duration-250 ease-out motion-reduce:transition-none ${toneFillClass}`}
                         style={{ width: `${fillPercent}%` }}
                       />
                     </span>
@@ -142,8 +142,8 @@ function ChatContextEstimate({
                     aria-hidden="true"
                     className={
                       open
-                        ? 'size-3 rotate-180 transition-transform duration-150 motion-reduce:transition-none'
-                        : 'size-3 transition-transform duration-150 motion-reduce:transition-none'
+                        ? 'size-3 shrink-0 rotate-180 opacity-85 transition-transform duration-150 ease-out motion-reduce:transition-none'
+                        : 'size-3 shrink-0 opacity-75 transition-transform duration-150 ease-out group-hover/button:opacity-100 motion-reduce:transition-none'
                     }
                   />
                 </Button>
@@ -171,30 +171,32 @@ function ChatContextEstimate({
           className="max-h-[var(--radix-popover-content-available-height)] w-[min(22rem,90vw)] gap-3 overflow-y-auto rounded-xl p-4 text-xs leading-relaxed motion-reduce:data-open:animate-none motion-reduce:data-closed:animate-none"
           side="top"
         >
-          <div className="flex items-center justify-between gap-3 text-sm font-medium">
-            Conversation context
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-3 text-[13px] font-semibold tracking-[-0.01em] text-text-primary">
+              <span>Conversation context</span>
+              {budget && (
+                <Badge
+                  className={`tabular-nums ${utilization === 'normal' ? 'text-text-secondary' : ''}`}
+                  ink={false}
+                  size="sm"
+                  variant={badgeVariant}
+                >
+                  {share}% used
+                </Badge>
+              )}
+            </div>
             {budget && (
-              <Badge
-                className={`tabular-nums ${utilization === 'normal' ? 'text-text-secondary' : ''}`}
-                ink={false}
-                size="sm"
-                variant={badgeVariant}
+              <div
+                aria-hidden="true"
+                className="h-1.5 w-full shrink-0 overflow-hidden rounded-full bg-border-default/55"
               >
-                {share}% used
-              </Badge>
+                <div
+                  className={`h-full rounded-full transition-[width] duration-250 ease-out motion-reduce:transition-none ${toneFillClass}`}
+                  style={{ width: `${fillPercent}%` }}
+                />
+              </div>
             )}
           </div>
-          {budget && (
-            <div
-              aria-hidden="true"
-              className="h-1.5 w-full shrink-0 overflow-hidden rounded-full bg-border-subtle/85"
-            >
-              <div
-                className={`h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none ${toneFillClass}`}
-                style={{ width: `${fillPercent}%` }}
-              />
-            </div>
-          )}
           <dl className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 tabular-nums">
             <dt className="text-text-secondary">Last request</dt>
             <dd className={`text-right font-medium ${toneTextClass}`}>
@@ -286,7 +288,7 @@ function ChatContextEstimate({
             {!canCompact && ' Wait for the current operation to finish.'}
           </p>
           <Button
-            className="self-end rounded-lg text-xs"
+            className="self-end rounded-lg text-xs transition-[transform,scale,background-color,border-color,color] duration-150 ease-out active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100"
             disabled={!canCompact}
             ink={false}
             size="sm"

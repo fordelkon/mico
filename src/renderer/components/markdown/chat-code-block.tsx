@@ -17,6 +17,16 @@ type ChatCodeBlockProps = {
   showLineNumbers?: boolean
 }
 
+function tokensMatchLine(tokens: ThemedToken[] | undefined, code: string): boolean {
+  if (!tokens) return false
+  let offset = 0
+  for (const token of tokens) {
+    if (!code.startsWith(token.content, offset)) return false
+    offset += token.content.length
+  }
+  return offset === code.length
+}
+
 const CodeLine = React.memo(function CodeLine({
   code,
   tokens,
@@ -26,8 +36,7 @@ const CodeLine = React.memo(function CodeLine({
   tokens?: ThemedToken[]
   wrapLines: boolean
 }): React.JSX.Element {
-  const completeTokens =
-    tokens?.map((token) => token.content).join('') === code ? tokens : undefined
+  const completeTokens = tokensMatchLine(tokens, code) ? tokens : undefined
 
   return (
     <span
@@ -48,6 +57,33 @@ const CodeLine = React.memo(function CodeLine({
             </span>
           ))
         : code || ' '}
+    </span>
+  )
+})
+
+const CodeRow = React.memo(function CodeRow({
+  code,
+  lineNumber,
+  rowClassName,
+  showLineNumbers,
+  tokens,
+  wrapLines
+}: {
+  code: string
+  lineNumber: number
+  rowClassName: string
+  showLineNumbers: boolean
+  tokens?: ThemedToken[]
+  wrapLines: boolean
+}): React.JSX.Element {
+  return (
+    <span className={rowClassName}>
+      {showLineNumbers ? (
+        <span className="select-none pr-3 text-right tabular-nums text-text-tertiary/45">
+          {lineNumber}
+        </span>
+      ) : null}
+      <CodeLine code={code} tokens={tokens} wrapLines={wrapLines} />
     </span>
   )
 })
@@ -79,6 +115,14 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
     [code, isFallback, normalizedLanguage, source.code, source.language, tokenLines]
   )
   const lines = React.useMemo(() => code.split('\n'), [code])
+  const codeRef = React.useRef(code)
+  const rowClassName = showLineNumbers
+    ? 'grid min-h-5 grid-cols-[2.75rem_minmax(0,1fr)]'
+    : 'grid min-h-5 grid-cols-[minmax(0,1fr)] pl-2'
+
+  React.useLayoutEffect(() => {
+    codeRef.current = code
+  }, [code])
 
   React.useEffect(
     () => () => {
@@ -88,13 +132,16 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
   )
 
   const copy = React.useCallback(async () => {
-    await navigator.clipboard?.writeText(code)
+    await navigator.clipboard?.writeText(codeRef.current)
     setCopied(true)
     if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
     copyTimerRef.current = window.setTimeout(() => setCopied(false), 1600)
-  }, [code])
+  }, [])
 
-  const toggleWrapLines = (): void => setWrapOverride(!wrapLines)
+  const toggleWrapLines = React.useCallback(
+    (): void => setWrapOverride((current) => !(current ?? wrap)),
+    [wrap]
+  )
 
   return (
     <div
@@ -144,7 +191,7 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
             title={wrapLines ? 'Disable line wrap' : 'Wrap lines'}
             onClick={toggleWrapLines}
             className={cn(
-              'rounded-lg text-text-tertiary transition-colors duration-150 hover:bg-surface-primary/80 hover:text-text-primary active:translate-y-0 active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100',
+              'rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-out hover:bg-surface-primary/80 hover:text-text-primary active:translate-y-0 active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100',
               wrapLines && 'bg-surface-primary/80 text-text-primary'
             )}
           >
@@ -158,7 +205,7 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
             aria-label={copied ? 'Copied' : 'Copy code'}
             title={copied ? 'Copied' : 'Copy code'}
             onClick={copy}
-            className="rounded-lg text-text-tertiary transition-colors duration-150 hover:bg-surface-primary/80 hover:text-text-primary active:translate-y-0 active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
+            className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-out hover:bg-surface-primary/80 hover:text-text-primary active:translate-y-0 active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
           >
             {copied ? (
               <CheckIcon aria-hidden="true" className="size-3.5 text-success" />
@@ -181,22 +228,15 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
         >
           <code>
             {lines.map((line, index) => (
-              <span
+              <CodeRow
                 key={index}
-                className={cn(
-                  'grid min-h-5',
-                  showLineNumbers
-                    ? 'grid-cols-[2.75rem_minmax(0,1fr)]'
-                    : 'grid-cols-[minmax(0,1fr)] pl-2'
-                )}
-              >
-                {showLineNumbers ? (
-                  <span className="select-none pr-3 text-right tabular-nums text-text-tertiary/45">
-                    {index + 1}
-                  </span>
-                ) : null}
-                <CodeLine code={line} tokens={activeTokenLines?.[index]} wrapLines={wrapLines} />
-              </span>
+                code={line}
+                lineNumber={index + 1}
+                rowClassName={rowClassName}
+                showLineNumbers={showLineNumbers}
+                tokens={activeTokenLines?.[index]}
+                wrapLines={wrapLines}
+              />
             ))}
           </code>
         </pre>

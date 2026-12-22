@@ -16,11 +16,18 @@
   max-width: min(100%, calc(var(--chat-column-max-width, 48rem) - 2rem));
 }
 
-/* Soft alpha edge-fade only along overflowing edges while keeping the rightmost
-   scrollbar gutter unmasked so scroll thumbs stay crisp across all themes. */
+/* Soft alpha edge-fade only when the viewport actually overflows so non-scrolling
+   conversations skip compositor mask passes, while keeping the rightmost scrollbar
+   gutter unmasked across all themes. */
 .chat-message-scroller [data-slot="message-scroller-viewport"] {
   --scroll-mask-top: 0px;
   --scroll-mask-bottom: 0px;
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+
+.chat-message-scroller
+  [data-slot="message-scroller-viewport"]:is([data-scrollable~="start"], [data-scrollable~="end"]) {
   mask-image:
     linear-gradient(
       to bottom,
@@ -49,6 +56,12 @@
 
 .chat-message-scroller [data-slot="message-scroller-viewport"][data-scrollable~="end"] {
   --scroll-mask-bottom: 22px;
+}
+
+/* Isolate style invalidation for settled transcript turns during streaming without
+   paint containment that would clip tooltips, popovers, or Looseleaf ink bleeds. */
+.chat-message-item--settled {
+  contain: style;
 }
 
 .chat-message-scroller[data-streaming]

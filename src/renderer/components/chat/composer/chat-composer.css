@@ -89,27 +89,51 @@
    avoiding a harsh high-saturation accent ring around the composer. */
 .chat-composer__surface:is([data-input-focused="true"], :focus-within) {
   border-color: var(--border-strong);
-  box-shadow: var(--chat-composer-shadow-focus, var(--chat-composer-shadow));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--ll-ink) 7%, transparent),
+    var(--chat-composer-shadow-focus, var(--chat-composer-shadow));
+}
+
+.dark .chat-composer__surface:is([data-input-focused="true"], :focus-within) {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--text-primary) 9%, transparent),
+    var(--chat-composer-shadow-focus, var(--chat-composer-shadow));
 }
 
 .chat-composer__surface[data-ink-ready]:is([data-input-focused="true"], :focus-within) {
   border-color: transparent;
+  box-shadow: var(--chat-composer-shadow-focus, var(--chat-composer-shadow));
 }
 
 .chat-composer__surface[data-ink-ready]:is([data-input-focused="true"], :focus-within)
   > svg[data-ink="card"] {
-  --ll-pencil: color-mix(in srgb, var(--ll-ink) 74%, var(--surface-primary));
+  --ll-pencil: color-mix(in srgb, var(--ll-ink) 78%, var(--surface-primary));
 }
 
 .dark
   .chat-composer__surface[data-ink-ready]:is([data-input-focused="true"], :focus-within)
   > svg[data-ink="card"] {
-  --ll-pencil: color-mix(in srgb, var(--text-primary) 54%, var(--surface-primary));
+  --ll-pencil: color-mix(in srgb, var(--text-primary) 58%, var(--surface-primary));
+}
+
+.chat-composer-footer [data-slot="button"] {
+  transition-property: scale, transform, translate, background-color, color, opacity;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+.chat-composer-footer [data-slot="button"]:not(:disabled):active {
+  scale: 0.97;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-composer__surface {
+  .chat-composer__surface,
+  .chat-composer-footer [data-slot="button"] {
     transition: none;
+  }
+
+  .chat-composer-footer [data-slot="button"]:not(:disabled):active {
+    scale: 1;
   }
 }
 
@@ -139,14 +163,29 @@
   min-width: 0;
 }
 
+.chat-composer-footer__generation > .chat-model-selector {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.chat-composer-footer__generation .chat-model-selector__trigger {
+  max-width: min(42cqw, 18rem);
+}
+
 .chat-composer-footer__follow-up {
   width: auto;
   padding-inline: 0.5rem;
 }
 
 @container (max-width: 34rem) {
+  .chat-composer-footer,
+  .chat-composer-footer__generation {
+    gap: 0.25rem;
+  }
+
   .chat-composer-footer__follow-up {
-    width: 1.875rem;
+    width: 1.75rem;
+    height: 1.75rem;
     padding-inline: 0;
   }
 
@@ -157,7 +196,7 @@
 
 /* Keep the selected model readable in cramped panes. Reasoning keeps its
    current value available through the trigger's hover and focus tooltip. */
-@container (max-width: 28rem) {
+@container (max-width: 30rem) {
   .chat-thinking-selector__trigger .chat-composer-footer__label,
   .chat-composer-footer__chevron {
     display: none;
@@ -169,7 +208,7 @@
     padding-inline: 0;
   }
 
-  .chat-model-selector__trigger {
+  .chat-composer-footer__generation .chat-model-selector__trigger {
     max-width: 100%;
   }
 }

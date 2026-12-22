@@ -98,6 +98,25 @@ const interactiveTargetSelector = [
   '[role^="menu"]'
 ].join(', ')
 
+type TextareaMetrics = {
+  textarea: HTMLTextAreaElement | null
+  height: number | null
+  textLength: number
+  newlineCount: number
+  draftKey: string
+  clientWidth: number
+}
+
+function countNewlines(text: string): number {
+  let count = 0
+  let index = text.indexOf('\n')
+  while (index !== -1) {
+    count += 1
+    index = text.indexOf('\n', index + 1)
+  }
+  return count
+}
+
 function ChatComposer({
   approval,
   permissionMode = 'default',
@@ -192,6 +211,14 @@ function ChatComposer({
   const previousFocusKeyRef = React.useRef(focusKey)
   const previousModeRef = React.useRef(mode)
   const followUpFocus = React.useRef<string | null>(null)
+  const textareaMetricsRef = React.useRef<TextareaMetrics>({
+    textarea: null,
+    height: null,
+    textLength: 0,
+    newlineCount: 0,
+    draftKey,
+    clientWidth: 0
+  })
   const isDisabled = mode === 'disabled' || draft.isSending
   const configurationDisabled = mode !== 'send' || draft.isSending
   const showCompletions = skills.isOpen && !configurationDisabled
@@ -266,12 +293,74 @@ function ChatComposer({
   }, [draftKey, draft.isSending])
 
   React.useLayoutEffect(() => {
-    const textarea = textareaRef.current
-    if (!textarea) return
+    const node = textareaRef.current
+    if (!node) return
 
-    textarea.style.height = 'auto'
-    textarea.style.height = `${textarea.scrollHeight}px`
+    const metrics = textareaMetricsRef.current
+    const textLength = draft.text.length
+    const newlineCount = countNewlines(draft.text)
+    const clientWidth = node.clientWidth
+    const previousHeight = metrics.height
+
+    if (
+      metrics.textarea === node &&
+      previousHeight !== null &&
+      textLength === 0 &&
+      metrics.textLength === 0 &&
+      clientWidth === metrics.clientWidth
+    ) {
+      metrics.draftKey = draftKey
+      return
+    }
+
+    if (
+      metrics.textarea !== node ||
+      previousHeight === null ||
+      textLength === 0 ||
+      draftKey !== metrics.draftKey ||
+      textLength <= metrics.textLength ||
+      newlineCount < metrics.newlineCount ||
+      clientWidth !== metrics.clientWidth
+    ) {
+      node.style.height = 'auto'
+      const nextHeight = node.scrollHeight
+      node.style.height = `${nextHeight}px`
+      metrics.textarea = node
+      metrics.height = nextHeight
+      metrics.textLength = textLength
+      metrics.newlineCount = newlineCount
+      metrics.draftKey = draftKey
+      metrics.clientWidth = clientWidth
+      return
+    }
+
+    const nextScrollHeight = node.scrollHeight
+    if (nextScrollHeight > previousHeight) {
+      node.style.height = `${nextScrollHeight}px`
+      metrics.height = nextScrollHeight
+    }
+    metrics.textLength = textLength
+    metrics.newlineCount = newlineCount
   }, [draft.text, draftKey])
+
+  React.useLayoutEffect(() => {
+    const node = textareaRef.current
+    if (!node) return
+
+    const observer = new ResizeObserver(() => {
+      const currentWidth = node.clientWidth
+      const metrics = textareaMetricsRef.current
+      if (metrics.textarea !== node || currentWidth === metrics.clientWidth) return
+
+      metrics.clientWidth = currentWidth
+      node.style.height = 'auto'
+      const nextHeight = node.scrollHeight
+      node.style.height = `${nextHeight}px`
+      metrics.height = nextHeight
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
 
   const submit = (): void => {
     void draftActions.submit({
@@ -463,7 +552,7 @@ function ChatComposer({
             />
             {hasSkills && !draft.text && (
               <Button
-                className="h-7 gap-1.5 rounded-full px-2.5 text-xs font-normal text-text-secondary transition-colors duration-150 hover:bg-muted/75 hover:text-text-primary"
+                className="h-7 gap-1.5 rounded-full px-2.5 text-xs font-normal text-text-secondary transition-[transform,scale,background-color,color,opacity] duration-150 ease-out hover:bg-muted/75 hover:text-text-primary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
                 disabled={configurationDisabled}
                 ink={false}
                 onClick={() => {
@@ -543,7 +632,7 @@ function ChatComposer({
                 size="xs"
                 variant="outline"
                 ink={false}
-                className="shrink-0"
+                className="shrink-0 transition-[transform,scale,background-color,color,opacity] duration-150 ease-out active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
                 onClick={() => draftActions.repair(textareaRef.current)}
               >
                 Restore pasted text
