@@ -125,10 +125,10 @@ function TabsTrigger({
         'relative isolate inline-flex h-9 flex-1 cursor-pointer items-center justify-center gap-1.5 px-3.5 font-sans text-sm font-medium whitespace-nowrap text-muted-foreground outline-none transition-[translate,color,background-color,border-color] duration-(--ll-dur-hover) ease-ll-settle hover:text-foreground data-[state=active]:font-semibold data-[state=active]:text-foreground disabled:pointer-events-none disabled:text-ll-pencil-text disabled:opacity-60 compact:h-8 calm:h-7',
         'data-[orientation=horizontal]:pt-1 data-[orientation=vertical]:w-full data-[orientation=vertical]:justify-start data-[orientation=vertical]:pt-0.5',
         variant === 'default' &&
-          'rounded-t-md border border-transparent border-b-border data-[state=active]:border-border data-[state=active]:border-b-transparent data-[state=active]:bg-surface-primary data-[ink-ready]:border-transparent data-[ink-ready]:bg-transparent data-[ink-ready]:data-[state=active]:border-transparent data-[ink-ready]:data-[state=active]:bg-transparent data-[orientation=horizontal]:data-[state=active]:-translate-y-0.5 data-[orientation=vertical]:data-[state=active]:translate-x-0.5 data-[orientation=vertical]:rtl:data-[state=active]:-translate-x-0.5',
+          'rounded-t-md border border-transparent border-b-border data-[state=active]:border-border data-[state=active]:border-b-transparent data-[state=active]:bg-surface-primary data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:data-[state=active]:border-transparent data-ink-ready:data-[state=active]:bg-transparent data-[orientation=horizontal]:data-[state=active]:-translate-y-0.5 data-[orientation=vertical]:data-[state=active]:translate-x-0.5 data-[orientation=vertical]:rtl:data-[state=active]:-translate-x-0.5',
         variant === 'line' &&
-          'border-b-2 border-transparent data-[orientation=vertical]:border-r-2 data-[orientation=vertical]:border-b-0 data-[state=active]:border-brand data-[ink-ready]:border-transparent data-[ink-ready]:data-[state=active]:border-transparent',
-        'focus-visible:ring-2 focus-visible:ring-ring/50 data-[ink-ready]:focus-visible:ring-0',
+          'border-b-2 border-transparent data-[orientation=vertical]:border-r-2 data-[orientation=vertical]:border-b-0 data-[state=active]:border-brand data-ink-ready:border-transparent data-ink-ready:data-[state=active]:border-transparent',
+        'focus-visible:ring-2 focus-visible:ring-ring/50 data-ink-ready:focus-visible:ring-0',
         "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([data-ink]):not([class*='size-'])]:size-4",
         WIPE_WHEN_ACTIVE,
         className

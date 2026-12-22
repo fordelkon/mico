@@ -65,7 +65,7 @@ function IconTooltipButton({
         {tooltipDisabled ? null : (
           <TooltipContent
             align={tooltipAlign}
-            className="[--tw-enter-scale:.98] [--tw-exit-scale:.98] data-[state=delayed-open]:[animation-duration:150ms] data-[state=delayed-open]:[animation-timing-function:ease-out] data-[state=instant-open]:[animation-duration:150ms] data-[state=instant-open]:[animation-timing-function:ease-out] data-[state=closed]:[animation-duration:50ms] data-[state=closed]:[animation-timing-function:ease-out] motion-reduce:animate-none"
+            className="zoom-in-[.98] zoom-out-[.98] data-[state=delayed-open]:animation-duration-150 data-[state=delayed-open]:[animation-timing-function:ease-out] data-[state=instant-open]:animation-duration-150 data-[state=instant-open]:[animation-timing-function:ease-out] data-[state=closed]:animation-duration-50 data-[state=closed]:[animation-timing-function:ease-out] motion-reduce:animate-none"
             side={tooltipSide}
             sideOffset={tooltipSideOffset}
           >

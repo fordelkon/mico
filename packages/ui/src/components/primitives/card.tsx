@@ -73,7 +73,7 @@ function CardHeader({
       {...hostProps}
       className={cn(
         '@container/card-header relative isolate grid auto-rows-min grid-rows-[auto_auto] items-start gap-1.5 px-6 has-data-[slot=card-action]:grid-cols-[1fr_auto]',
-        showRule && 'border-b border-border-subtle pb-6 data-[ink-ready]:border-transparent',
+        showRule && 'border-b border-border-subtle pb-6 data-ink-ready:border-transparent',
         className
       )}
       {...props}
@@ -150,7 +150,7 @@ function CardFooter({
       {...hostProps}
       className={cn(
         'relative isolate flex items-center px-6',
-        showRule && 'border-t border-border-subtle pt-6 data-[ink-ready]:border-transparent',
+        showRule && 'border-t border-border-subtle pt-6 data-ink-ready:border-transparent',
         className
       )}
       {...props}

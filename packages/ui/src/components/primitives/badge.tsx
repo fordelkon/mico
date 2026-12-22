@@ -16,16 +16,16 @@ const badgeVariants = cva(
   {
     variants: {
       variant: {
-        default: 'bg-primary text-primary-foreground data-[ink-ready]:bg-transparent',
-        secondary: 'bg-secondary text-secondary-foreground data-[ink-ready]:bg-transparent',
-        destructive: 'bg-destructive text-destructive-foreground data-[ink-ready]:bg-transparent',
-        outline: 'border-border text-foreground data-[ink-ready]:border-transparent',
+        default: 'bg-primary text-primary-foreground data-ink-ready:bg-transparent',
+        secondary: 'bg-secondary text-secondary-foreground data-ink-ready:bg-transparent',
+        destructive: 'bg-destructive text-destructive-foreground data-ink-ready:bg-transparent',
+        outline: 'border-border text-foreground data-ink-ready:border-transparent',
         ghost:
-          'text-foreground hover:bg-accent hover:text-accent-foreground data-[ink-ready]:hover:bg-transparent',
+          'text-foreground hover:bg-accent hover:text-accent-foreground data-ink-ready:hover:bg-transparent',
         success:
-          'border-success/40 bg-success-surface text-success data-[ink-ready]:border-transparent',
+          'border-success/40 bg-success-surface text-success data-ink-ready:border-transparent',
         warning:
-          'border-warning/40 bg-warning-surface text-warning data-[ink-ready]:border-transparent'
+          'border-warning/40 bg-warning-surface text-warning data-ink-ready:border-transparent'
       },
       size: {
         sm: "h-5 px-2 text-xs leading-none has-[>svg:not([data-ink])]:ps-1.5 [&_svg:not([data-ink]):not([class*='size-'])]:size-3",

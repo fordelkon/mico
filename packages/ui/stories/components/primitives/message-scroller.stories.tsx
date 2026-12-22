@@ -55,7 +55,7 @@ function StreamingConversation(): React.JSX.Element {
       >
         Append response
       </Button>
-      <div className="h-[32rem] overflow-hidden rounded-xl border bg-background">
+      <div className="h-128 overflow-hidden rounded-xl border bg-background">
         <MessageScrollerProvider autoScroll defaultScrollPosition="end">
           <MessageScroller>
             <MessageScrollerViewport>
@@ -90,7 +90,7 @@ export const Streaming: Story = {
 
 export const Conversation: Story = {
   render: () => (
-    <div className="h-[32rem] w-[min(42rem,80vw)] overflow-hidden rounded-xl border bg-background">
+    <div className="h-128 w-[min(42rem,80vw)] overflow-hidden rounded-xl border bg-background">
       <MessageScrollerProvider autoScroll defaultScrollPosition="end">
         <MessageScroller>
           <MessageScrollerViewport>

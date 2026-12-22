@@ -53,7 +53,7 @@ function Toggle({ checked, className, disabled, onCheckedChange, ...props }: Tog
     >
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute left-0.5 size-4 translate-x-0 rounded-full bg-surface-primary shadow-hairline transition-transform duration-[88ms] ease-out will-change-transform dark:bg-background group-data-[state=checked]/toggle:translate-x-[14.66px] group-data-[overshoot=true]/toggle:duration-[193ms] group-data-[overshoot=true]/toggle:ease-[cubic-bezier(0.34,1.35,0.64,1)] group-data-[overshoot=true]/toggle:group-data-[state=checked]/toggle:translate-x-[15.66px] group-data-[overshoot=true]/toggle:group-data-[state=unchecked]/toggle:-translate-x-px motion-reduce:transition-none"
+        className="pointer-events-none absolute left-0.5 size-4 translate-x-0 rounded-full bg-surface-primary shadow-hairline transition-transform duration-88 ease-out will-change-transform dark:bg-background group-data-[state=checked]/toggle:translate-x-[14.66px] group-data-[overshoot=true]/toggle:duration-193 group-data-[overshoot=true]/toggle:ease-[cubic-bezier(0.34,1.35,0.64,1)] group-data-[overshoot=true]/toggle:group-data-[state=checked]/toggle:translate-x-[15.66px] group-data-[overshoot=true]/toggle:group-data-[state=unchecked]/toggle:-translate-x-px motion-reduce:transition-none"
         data-slot="toggle-thumb"
       />
     </Button>

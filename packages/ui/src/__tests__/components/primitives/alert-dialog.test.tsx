@@ -148,7 +148,7 @@ describe('AlertDialog', () => {
     const closeButton = screen.getByRole('button', { name: 'Close' })
 
     expect(dialog.className).toContain('[-webkit-app-region:no-drag]')
-    expect(dialog.className).toContain('data-[ink-ready]:shadow-ll-paper')
+    expect(dialog.className).toContain('data-ink-ready:shadow-ll-paper')
     expect(dialog).toHaveAttribute('data-density', 'compact')
     expect(dialog).toHaveAttribute('data-motion', 'reduced')
     expect(dialog).toHaveAttribute('data-ink-ready', '')

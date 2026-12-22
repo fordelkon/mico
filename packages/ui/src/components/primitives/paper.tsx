@@ -30,11 +30,11 @@ const STOCK_TONE = {
 } satisfies Record<PaperStock, CardTone>
 
 const STOCK_SURFACE = {
-  paper: 'bg-surface-primary [--ll-stock:var(--ll-paper)] data-[ink-ready]:bg-transparent',
-  card: 'bg-card [--ll-stock:var(--ll-card)] data-[ink-ready]:bg-transparent',
-  slip: 'bg-surface-primary [--ll-stock:var(--ll-slip)] data-[ink-ready]:bg-transparent',
-  pad: 'bg-surface-secondary [--ll-stock:var(--ll-pad)] data-[ink-ready]:bg-transparent',
-  note: 'bg-[var(--ll-sticky-yellow)] [--ll-stock:var(--ll-sticky-yellow)] data-[ink-ready]:bg-transparent [&>svg[data-ink=card]]:[--ll-paper:var(--ll-sticky-yellow)]'
+  paper: 'bg-surface-primary [--ll-stock:var(--ll-paper)] data-ink-ready:bg-transparent',
+  card: 'bg-card [--ll-stock:var(--ll-card)] data-ink-ready:bg-transparent',
+  slip: 'bg-surface-primary [--ll-stock:var(--ll-slip)] data-ink-ready:bg-transparent',
+  pad: 'bg-surface-secondary [--ll-stock:var(--ll-pad)] data-ink-ready:bg-transparent',
+  note: 'bg-(--ll-sticky-yellow) [--ll-stock:var(--ll-sticky-yellow)] data-ink-ready:bg-transparent [&>svg[data-ink=card]]:[--ll-paper:var(--ll-sticky-yellow)]'
 } satisfies Record<PaperStock, string>
 
 const DEFAULT_SHADOW = {
@@ -111,7 +111,7 @@ function Paper({
       {...props}
       style={sheetStyle}
       className={cn(
-        'll-paper rounded-md calm:rounded-xl border border-border-subtle text-card-foreground data-[ink-ready]:border-transparent',
+        'll-paper rounded-md calm:rounded-xl border border-border-subtle text-card-foreground data-ink-ready:border-transparent',
         STOCK_SURFACE[stock],
         SHADOW_CLASS[resolvedShadow],
         className

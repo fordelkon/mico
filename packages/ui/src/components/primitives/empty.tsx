@@ -30,7 +30,7 @@ function Empty({
       ref={mergedRef}
       {...hostProps}
       className={cn(
-        'relative isolate flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border-dashed p-6 text-center text-balance data-[ink-ready]:border-transparent',
+        'relative isolate flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border-dashed p-6 text-center text-balance data-ink-ready:border-transparent',
         className
       )}
       {...props}
@@ -57,7 +57,7 @@ const emptyMediaVariants = cva(
     variants: {
       variant: {
         default: 'bg-transparent',
-        icon: "relative isolate flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground data-[ink-ready]:bg-transparent [&_svg:not([data-ink]):not([class*='size-'])]:size-4"
+        icon: "relative isolate flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground data-ink-ready:bg-transparent [&_svg:not([data-ink]):not([class*='size-'])]:size-4"
       }
     },
     defaultVariants: {

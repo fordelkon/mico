@@ -49,11 +49,11 @@ function Checkbox({
         onClickCapture?.(e)
       }}
       className={cn(
-        'group/checkbox peer relative isolate inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] border border-border-default bg-surface-primary text-primary-foreground outline-none transition-colors after:absolute after:-inset-1.5',
+        'group/checkbox peer relative isolate inline-flex size-4 shrink-0 items-center justify-center rounded-xs border border-border-default bg-surface-primary text-primary-foreground outline-none transition-colors after:absolute after:-inset-1.5',
         'data-[state=checked]:border-brand data-[state=checked]:bg-brand data-[state=indeterminate]:border-brand data-[state=indeterminate]:bg-brand',
         'focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-1',
         'aria-invalid:border-destructive disabled:cursor-not-allowed disabled:opacity-50',
-        'data-[ink-ready]:border-transparent data-[ink-ready]:bg-transparent data-[ink-ready]:focus-visible:ring-0 data-[ink-ready]:data-[state=checked]:border-transparent data-[ink-ready]:data-[state=checked]:bg-transparent data-[ink-ready]:data-[state=indeterminate]:border-transparent data-[ink-ready]:data-[state=indeterminate]:bg-transparent',
+        'data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:focus-visible:ring-0 data-ink-ready:data-[state=checked]:border-transparent data-ink-ready:data-[state=checked]:bg-transparent data-ink-ready:data-[state=indeterminate]:border-transparent data-ink-ready:data-[state=indeterminate]:bg-transparent',
         REVEAL_DASH,
         REVEAL_WHEN_CHECKED,
         REVEAL_WHEN_INDETERMINATE,
@@ -67,7 +67,7 @@ function Checkbox({
       {node}
       <CheckboxPrimitive.Indicator
         data-slot="checkbox-indicator"
-        className="pointer-events-none flex items-center justify-center text-current group-data-[ink-ready]/checkbox:hidden forced-colors:group-data-[ink-ready]/checkbox:flex"
+        className="pointer-events-none flex items-center justify-center text-current group-data-ink-ready/checkbox:hidden forced-colors:group-data-ink-ready/checkbox:flex"
       >
         <CheckIcon
           aria-hidden="true"

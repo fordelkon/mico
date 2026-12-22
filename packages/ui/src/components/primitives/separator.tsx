@@ -40,7 +40,7 @@ function Separator({
       ref={mergedRef}
       {...hostProps}
       className={cn(
-        'relative isolate shrink-0 bg-border data-[ink-ready]:bg-transparent data-horizontal:h-px data-horizontal:w-full data-vertical:w-px data-vertical:self-stretch',
+        'relative isolate shrink-0 bg-border data-ink-ready:bg-transparent data-horizontal:h-px data-horizontal:w-full data-vertical:w-px data-vertical:self-stretch',
         className
       )}
       {...props}

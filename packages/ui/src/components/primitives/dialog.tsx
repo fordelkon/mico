@@ -74,9 +74,9 @@ function DialogContent({
         {...scope}
         {...hostProps}
         className={cn(
-          'fixed data-[slot=dialog-content]:fixed top-1/2 left-1/2 z-50 isolate [-webkit-app-region:no-drag] grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-2xl bg-popover p-4 text-sm text-popover-foreground shadow-xl ring-1 ring-border-subtle dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.07),0_20px_48px_rgb(0_0_0/0.65)] duration-100 outline-none sm:max-w-sm data-[ink-ready]:border-transparent data-[ink-ready]:bg-transparent data-[ink-ready]:ring-0 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+          'fixed data-[slot=dialog-content]:fixed top-1/2 left-1/2 z-50 isolate [-webkit-app-region:no-drag] grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-2xl bg-popover p-4 text-sm text-popover-foreground shadow-xl ring-1 ring-border-subtle dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.07),0_20px_48px_rgb(0_0_0/0.65)] duration-100 outline-none sm:max-w-sm data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:ring-0 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
           useInkSurface &&
-            'll-paper [--ll-sheet-radius:0.875rem] [--ll-sheet-shadow:none] data-[ink-ready]:shadow-ll-paper dark:data-[ink-ready]:shadow-ll-paper',
+            'll-paper [--ll-sheet-radius:0.875rem] [--ll-sheet-shadow:none] data-ink-ready:shadow-ll-paper dark:data-ink-ready:shadow-ll-paper',
           className
         )}
         {...props}

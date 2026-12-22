@@ -61,11 +61,11 @@ function MarginRule({
       ref={hostRef}
       {...hostProps}
       className={cn(
-        'pointer-events-none absolute inset-y-0.5 start-1 block w-1.5',
+        'pointer-events-none absolute inset-y-0.5 inset-s-1 block w-1.5',
         kind === 'accent' && 'border-s-2 border-brand/70',
-        kind === 'pencil' && 'border-s border-border-subtle data-[ink-ready]:border-transparent',
+        kind === 'pencil' && 'border-s border-border-subtle data-ink-ready:border-transparent',
         kind === 'dashed' &&
-          'border-s border-dashed border-border-default data-[ink-ready]:border-transparent'
+          'border-s border-dashed border-border-default data-ink-ready:border-transparent'
       )}
     >
       {node}

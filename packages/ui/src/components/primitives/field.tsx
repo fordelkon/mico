@@ -153,7 +153,7 @@ function FieldError({
         aria-hidden="true"
         ref={hostRef}
         {...hostProps}
-        className="pointer-events-none absolute inset-x-0 bottom-0 block h-1 border-b border-dashed border-destructive/50 [--ll-ink:var(--ll-red)] data-[ink-ready]:border-transparent forced-colors:hidden"
+        className="pointer-events-none absolute inset-x-0 bottom-0 block h-1 border-b border-dashed border-destructive/50 [--ll-ink:var(--ll-red)] data-ink-ready:border-transparent forced-colors:hidden"
       >
         {node}
       </span>

@@ -102,7 +102,7 @@ function Stamp({
       height={displayH}
       style={style}
       className={cn(
-        'pointer-events-none shrink-0 overflow-visible font-stamp [&_text]:[font-family:var(--font-stamp)]',
+        'pointer-events-none shrink-0 overflow-visible font-stamp [&_text]:font-stamp',
         className
       )}
       dangerouslySetInnerHTML={{ __html: result.svg }}

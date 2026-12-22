@@ -5,19 +5,19 @@ import { cva, type VariantProps } from 'class-variance-authority'
 import * as React from 'react'
 
 const alertVariants = cva(
-  'relative isolate grid w-full grid-cols-[0_1fr] items-start gap-y-0.5 rounded-xl border px-4 py-3 text-sm compact:py-2.5 calm:px-3 calm:py-2 has-[>svg:not([data-ink])]:grid-cols-[calc(var(--spacing)*4)_1fr] has-[>svg:not([data-ink])]:gap-x-3 [&>svg:not([data-ink])]:size-4 [&>svg:not([data-ink])]:translate-y-0.5 [&>svg:not([data-ink])]:text-current [&:not(:has(>svg:not([data-ink])))>svg_[data-part=icon-mark]]:hidden data-[ink-ready]:border-transparent',
+  'relative isolate grid w-full grid-cols-[0_1fr] items-start gap-y-0.5 rounded-xl border px-4 py-3 text-sm compact:py-2.5 calm:px-3 calm:py-2 has-[>svg:not([data-ink])]:grid-cols-[--spacing(4)_1fr] has-[>svg:not([data-ink])]:gap-x-3 [&>svg:not([data-ink])]:size-4 [&>svg:not([data-ink])]:translate-y-0.5 [&>svg:not([data-ink])]:text-current [&:not(:has(>svg:not([data-ink])))>svg_[data-part=icon-mark]]:hidden data-ink-ready:border-transparent',
   {
     variants: {
       variant: {
         default:
-          'border-border bg-surface-primary text-card-foreground data-[ink-ready]:bg-transparent',
+          'border-border bg-surface-primary text-card-foreground data-ink-ready:bg-transparent',
         destructive:
-          'border-danger-border bg-danger-surface text-destructive *:data-[slot=alert-description]:text-destructive/90 data-[ink-ready]:bg-transparent',
-        info: 'border-ll-ink-you/40 bg-surface-primary text-card-foreground [&>svg:not([data-ink])]:text-ll-ink-you data-[ink-ready]:bg-transparent',
+          'border-danger-border bg-danger-surface text-destructive *:data-[slot=alert-description]:text-destructive/90 data-ink-ready:bg-transparent',
+        info: 'border-ll-ink-you/40 bg-surface-primary text-card-foreground [&>svg:not([data-ink])]:text-ll-ink-you data-ink-ready:bg-transparent',
         success:
-          'border-success/40 bg-success-surface text-card-foreground [&>svg:not([data-ink])]:text-success data-[ink-ready]:bg-transparent',
+          'border-success/40 bg-success-surface text-card-foreground [&>svg:not([data-ink])]:text-success data-ink-ready:bg-transparent',
         warning:
-          'border-warning/40 bg-warning-surface text-card-foreground [&>svg:not([data-ink])]:text-warning data-[ink-ready]:bg-transparent',
+          'border-warning/40 bg-warning-surface text-card-foreground [&>svg:not([data-ink])]:text-warning data-ink-ready:bg-transparent',
         note: 'border-border-subtle bg-surface-secondary/75 text-foreground *:data-[slot=alert-description]:text-text-secondary'
       }
     },
@@ -70,7 +70,7 @@ function Alert({
         ref={ref}
         className={cn(
           alertVariants({ variant: tone }),
-          'bg-[var(--ll-sticky-yellow)] px-5 py-4 text-ll-ink *:data-[slot=alert-description]:text-ll-ink-soft',
+          'bg-(--ll-sticky-yellow) px-5 py-4 text-ll-ink *:data-[slot=alert-description]:text-ll-ink-soft',
           className
         )}
         {...props}

@@ -39,19 +39,19 @@ const BOOKMARK_FILL_VAR = {
 } satisfies Record<BookmarkTone, string>
 
 const BOOKMARK_FILL_CLASS = {
-  marker: 'group-data-[state=on]/bookmark:bg-[var(--ll-marker)]',
-  red: 'group-data-[state=on]/bookmark:bg-[var(--ll-red)]',
-  green: 'group-data-[state=on]/bookmark:bg-[var(--ll-green)]',
-  blue: 'group-data-[state=on]/bookmark:bg-[var(--ll-sky)]',
-  hi: 'group-data-[state=on]/bookmark:bg-[var(--ll-hi)]',
-  tomato: 'group-data-[state=on]/bookmark:bg-[var(--ll-tomato)]',
-  tangerine: 'group-data-[state=on]/bookmark:bg-[var(--ll-tangerine)]',
-  lemon: 'group-data-[state=on]/bookmark:bg-[var(--ll-lemon)]',
-  grass: 'group-data-[state=on]/bookmark:bg-[var(--ll-grass)]',
-  teal: 'group-data-[state=on]/bookmark:bg-[var(--ll-teal)]',
-  sky: 'group-data-[state=on]/bookmark:bg-[var(--ll-sky)]',
-  grape: 'group-data-[state=on]/bookmark:bg-[var(--ll-grape)]',
-  bubblegum: 'group-data-[state=on]/bookmark:bg-[var(--ll-bubblegum)]'
+  marker: 'group-data-[state=on]/bookmark:bg-(--ll-marker)',
+  red: 'group-data-[state=on]/bookmark:bg-(--ll-red)',
+  green: 'group-data-[state=on]/bookmark:bg-(--ll-green)',
+  blue: 'group-data-[state=on]/bookmark:bg-(--ll-sky)',
+  hi: 'group-data-[state=on]/bookmark:bg-(--ll-hi)',
+  tomato: 'group-data-[state=on]/bookmark:bg-(--ll-tomato)',
+  tangerine: 'group-data-[state=on]/bookmark:bg-(--ll-tangerine)',
+  lemon: 'group-data-[state=on]/bookmark:bg-(--ll-lemon)',
+  grass: 'group-data-[state=on]/bookmark:bg-(--ll-grass)',
+  teal: 'group-data-[state=on]/bookmark:bg-(--ll-teal)',
+  sky: 'group-data-[state=on]/bookmark:bg-(--ll-sky)',
+  grape: 'group-data-[state=on]/bookmark:bg-(--ll-grape)',
+  bubblegum: 'group-data-[state=on]/bookmark:bg-(--ll-bubblegum)'
 } satisfies Record<BookmarkTone, string>
 
 const BOOKMARK_SIZE_CLASS = {
@@ -70,7 +70,7 @@ const RIBBON_CLIP_STYLE: React.CSSProperties = {
   clipPath: 'polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%)'
 }
 
-const RIBBON_SHADOW = 'data-[state=on]:[&>svg]:[filter:var(--ll-drop-sticker)]'
+const RIBBON_SHADOW = 'data-[state=on]:[&>svg]:ll-drop-sticker'
 const FORCED_ON = 'forced-colors:data-[state=on]:bg-[Highlight]'
 
 export type BookmarkProps = React.ComponentProps<typeof TogglePrimitive.Root> & {
@@ -139,7 +139,7 @@ function Bookmark({
         data-slot="bookmark-fallback"
         aria-hidden="true"
         className={cn(
-          'pointer-events-none absolute inset-0 block border border-dashed border-border-default bg-surface-secondary/70 transition-colors group-data-[ink-ready]/bookmark:hidden group-data-[state=on]/bookmark:border-transparent',
+          'pointer-events-none absolute inset-0 block border border-dashed border-border-default bg-surface-secondary/70 transition-colors group-data-ink-ready/bookmark:hidden group-data-[state=on]/bookmark:border-transparent',
           BOOKMARK_FILL_CLASS[tone]
         )}
         style={RIBBON_CLIP_STYLE}
@@ -199,7 +199,7 @@ function BookmarkRibbon({
       {...hostProps}
       {...props}
       className={cn(
-        'group/bookmark-ribbon pointer-events-none relative isolate inline-block shrink-0 [&>svg]:[filter:var(--ll-drop-sticker)]',
+        'group/bookmark-ribbon pointer-events-none relative isolate inline-block shrink-0 [&>svg]:ll-drop-sticker',
         isPresetSize && RIBBON_SIZE_CLASS[size],
         className
       )}
@@ -209,7 +209,7 @@ function BookmarkRibbon({
       <span
         data-slot="bookmark-fallback"
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 block group-data-[ink-ready]/bookmark-ribbon:hidden"
+        className="pointer-events-none absolute inset-0 block group-data-ink-ready/bookmark-ribbon:hidden"
         style={{
           ...RIBBON_CLIP_STYLE,
           backgroundColor: BOOKMARK_FILL_VAR[tone]

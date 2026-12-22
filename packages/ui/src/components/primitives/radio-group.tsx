@@ -89,7 +89,7 @@ function RadioGroupItem({
         'group/radio peer relative isolate inline-flex aspect-square size-4 shrink-0 items-center justify-center rounded-full border border-border-default bg-surface-primary outline-none transition-colors after:absolute after:-inset-2',
         'data-[state=checked]:border-brand focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-1',
         'aria-invalid:border-destructive disabled:cursor-not-allowed disabled:opacity-50',
-        'data-[ink-ready]:border-transparent data-[ink-ready]:bg-transparent data-[ink-ready]:focus-visible:ring-0 data-[ink-ready]:data-[state=checked]:border-transparent',
+        'data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:focus-visible:ring-0 data-ink-ready:data-[state=checked]:border-transparent',
         REVEAL_DASH,
         REVEAL_WHEN_CHECKED,
         'group-hover/field:[&>svg_[data-layer=hover]]:visible group-hover/field:[&>svg_[data-layer=hover]]:opacity-100',
@@ -102,7 +102,7 @@ function RadioGroupItem({
       {node}
       <RadioGroupPrimitive.Indicator
         data-slot="radio-group-indicator"
-        className="pointer-events-none flex items-center justify-center group-data-[ink-ready]/radio:hidden forced-colors:group-data-[ink-ready]/radio:flex"
+        className="pointer-events-none flex items-center justify-center group-data-ink-ready/radio:hidden forced-colors:group-data-ink-ready/radio:flex"
       >
         <span
           aria-hidden="true"
@@ -159,8 +159,8 @@ function RadioCardItem({
       className={cn(
         "group/radio-card relative isolate flex w-full cursor-pointer flex-col gap-1 rounded-xl border border-border-subtle bg-card p-3.5 text-left text-card-foreground outline-none transition-[border-color,background-color,box-shadow,transform] duration-150 ease-out [&_svg:not([data-ink]):not([class*='size-'])]:size-4",
         'hover:border-border-strong hover:bg-surface-primary',
-        'data-[state=checked]:border-brand data-[state=checked]:bg-brand/[0.05] data-[state=checked]:ring-2 data-[state=checked]:ring-brand/25',
-        'data-[ink-ready]:border-transparent data-[ink-ready]:bg-transparent data-[ink-ready]:data-[state=checked]:border-brand data-[ink-ready]:data-[state=checked]:bg-brand/10 data-[ink-ready]:data-[state=checked]:ring-2 data-[ink-ready]:data-[state=checked]:ring-brand/35',
+        'data-[state=checked]:border-brand data-[state=checked]:bg-brand/5 data-[state=checked]:ring-2 data-[state=checked]:ring-brand/25',
+        'data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:data-[state=checked]:border-brand data-ink-ready:data-[state=checked]:bg-brand/10 data-ink-ready:data-[state=checked]:ring-2 data-ink-ready:data-[state=checked]:ring-brand/35',
         'focus-visible:ring-2 focus-visible:ring-ll-focus focus-visible:ring-offset-2 focus-visible:ring-offset-background',
         'aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/30',
         'disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50',
