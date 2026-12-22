@@ -18,7 +18,9 @@ type TitleGenerationRequest = {
   onTitleUpdated?: (update: SessionTitleUpdate) => void
 }
 
+type TitleOptions = { enabled: boolean; instructions: string; resolveProvider?: () => ChatProvider }
 interface TitleGeneratorDependencies {
+  getTitleOptions?: () => TitleOptions
   textGeneration: TextGeneration
   renameIfCurrentTitle: (
     sessionId: string,
@@ -34,11 +36,13 @@ interface TitleGeneratorDependencies {
  * response.
  */
 class TitleGenerator {
+  readonly #getTitleOptions?: () => TitleOptions
   readonly #renameIfCurrentTitle: TitleGeneratorDependencies['renameIfCurrentTitle']
   readonly #textGeneration: TextGeneration
   readonly #generatingSessions = new Set<string>()
 
   constructor(dependencies: TitleGeneratorDependencies) {
+    this.#getTitleOptions = dependencies.getTitleOptions
     this.#renameIfCurrentTitle = dependencies.renameIfCurrentTitle
     this.#textGeneration = dependencies.textGeneration
   }
@@ -60,14 +64,18 @@ class TitleGenerator {
     onTitleUpdated
   }: TitleGenerationRequest): Promise<void> {
     try {
+      const options = this.#getTitleOptions?.()
+      if (options && !options.enabled) return
       const request = prepareTextInput({
         purpose: 'text',
-        instructions: SESSION_TITLE_INSTRUCTIONS,
+        instructions: options?.instructions.trim()
+          ? SESSION_TITLE_INSTRUCTIONS + '\n' + options.instructions
+          : SESSION_TITLE_INSTRUCTIONS,
         text: sourceText,
         signal
       })
       const generated = await this.#textGeneration.generate({
-        provider,
+        provider: options?.resolveProvider?.() ?? provider,
         request,
         maxOutputChars: MAX_GENERATED_TITLE_CHARS
       })
@@ -96,4 +104,4 @@ function normalizeGeneratedTitle(value: string): string | null {
 }
 
 export { TitleGenerator }
-export type { SessionTitleUpdate }
+export type { SessionTitleUpdate, TitleOptions }

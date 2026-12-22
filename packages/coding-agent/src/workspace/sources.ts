@@ -1,4 +1,4 @@
-import { createSkillSnapshot, type SkillSnapshot } from '../skills/snapshot'
+import { createSkillSnapshot, type SkillPreferences, type SkillSnapshot } from '../skills/snapshot'
 import { loadRootProjectGuidance, RECOMMENDED_GUIDANCE_MAX_BYTES } from './project-guidance'
 
 /** Workspace sources are captured once; consumers compose policy and execution separately. */
@@ -14,6 +14,7 @@ interface WorkspaceSources {
 }
 
 interface DiscoveryOptions {
+  skillPreferences?: SkillPreferences
   discoverGuidance?: boolean
   discoverSkills?: boolean
   projectGuidance?: string
@@ -42,7 +43,7 @@ async function prepareWorkspaceSources(
 ): Promise<WorkspaceDiscovery | WorkspaceSources> {
   const [skills, guidance] = await Promise.all([
     cwd !== null && options.discoverSkills !== false
-      ? createSkillSnapshot(cwd, options.userHome)
+      ? createSkillSnapshot(cwd, options.userHome, options.skillPreferences)
       : undefined,
     options.projectGuidance !== undefined
       ? (() => {

@@ -53,6 +53,26 @@ async function skill(
 const validMetadata = 'name: review\ndescription: Review code'
 
 describe('skill snapshots', () => {
+  it('user disables skills when starting a new turn, then hidden copies cannot be invoked either', async () => {
+    const { cwd, home } = await workspace()
+    await skill(join(cwd, '.agents/skills'), 'review', validMetadata)
+    await skill(join(home, '.agents/skills'), 'review', validMetadata, 'User copy')
+    await skill(join(home, '.claude/skills'), 'build', 'name: build\ndescription: Build code')
+    const previous = await createSkillSnapshot(cwd, home)
+    const current = await createSkillSnapshot(cwd, home, {
+      disabledSources: ['user-claude'],
+      disabledSkills: ['project-agents:review']
+    })
+
+    expect(skillCatalog(current).skills).toEqual([])
+    await expect(current.load('review')).rejects.toThrow('Unknown skill')
+    await expect(current.loadForUser('user-claude:build')).rejects.toThrow('Unknown skill')
+    await expect(current.readResource('project-agents:review', 'SKILL.md')).rejects.toThrow(
+      'Unknown skill'
+    )
+    await expect(previous.load('review')).resolves.toContain('Original instructions')
+  })
+
   it('user has overlapping skills when discovering, then project canonical skills win', async () => {
     const { cwd, home } = await workspace()
     await skill(join(home, '.agents/skills'), 'review', validMetadata, 'User canonical')

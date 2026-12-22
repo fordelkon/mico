@@ -36,6 +36,7 @@ type WorkspaceToolOptions = ToolRegistryOptions & {
   memory?: MemoryContext
   mcpTools?: readonly McpTool[]
   researchProvider?: ChatProvider
+  researchLimits?: DelegateResearchToolOptions['limits']
   projectInstructions?: string
   cacheRetention?: CacheRetention
   getResearchForkContext?: () => ResearchForkContext | undefined
@@ -121,7 +122,7 @@ function createWorkspaceTools(
       )
       if (options.observations) tools.push(registerTool(createReadToolResult(options.observations)))
       if (options.researchProvider) {
-        const researchOptions: DelegateResearchToolOptions = {}
+        const researchOptions: DelegateResearchToolOptions = { limits: options.researchLimits }
         if (options.cacheRetention !== undefined) {
           researchOptions.cacheRetention = options.cacheRetention
         }

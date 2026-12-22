@@ -38,6 +38,11 @@ interface SkillSnapshot {
   readDocument(id: string): SkillDocument
 }
 
+interface SkillPreferences {
+  readonly disabledSources: readonly SkillSource[]
+  readonly disabledSkills: readonly string[]
+}
+
 interface DiscoveryDiagnostic extends SkillDiagnostic {
   readonly rejectedCanonicalDocument?: string
 }
@@ -264,7 +269,8 @@ async function readResource(skill: RegisteredSkill, relativePath: string): Promi
 /** Captures catalog and skill documents once for a turn; resource text is read on demand. */
 async function createSkillSnapshot(
   cwd: string,
-  userHome: string = homedir()
+  userHome: string = homedir(),
+  preferences?: SkillPreferences
 ): Promise<SkillSnapshot> {
   // Root order defines shadow precedence: project roots outrank user roots, and
   // within a tier the Agent Skills default leads, then compatibility catalogs.
@@ -320,14 +326,14 @@ async function createSkillSnapshot(
       ({ rejectedCanonicalDocument }) =>
         !rejectedCanonicalDocument || !validatedDocuments.has(rejectedCanonicalDocument)
     )
-  const registered = allSkills.filter(
+  const winners = allSkills.filter(
     (skill, index) =>
       allSkills.findIndex(({ metadata }) => metadata.name === skill.metadata.name) === index
   )
   const shadowed = allSkills
     .filter((skill) => {
-      if (registered.includes(skill)) return false
-      const winner = resolveSkill(registered, skill.metadata.name)
+      if (winners.includes(skill)) return false
+      const winner = resolveSkill(winners, skill.metadata.name)
       // Compatibility copies stay quiet only within the same scope tier and
       // only while the documents remain byte-identical; cross-tier overrides
       // and divergent documents keep their shadowing notice.
@@ -341,6 +347,12 @@ async function createSkillSnapshot(
       path: join(lexicalDirectory, 'SKILL.md'),
       message: `Skill "${metadata.name}" is shadowed by a higher-priority skill with the same name.`
     }))
+  // Resolve collisions first so disabling a skill never activates an unreviewed copy.
+  const disabledIds = new Set(preferences?.disabledSkills)
+  const registered = winners.filter(
+    ({ metadata }) =>
+      !preferences?.disabledSources.includes(metadata.source) && !disabledIds.has(metadata.id)
+  )
   return Object.freeze({
     skills: Object.freeze(registered.map(({ metadata }) => metadata)),
     diagnostics: Object.freeze(
@@ -378,7 +390,7 @@ async function createSkillSnapshot(
   })
 }
 
-export type { SkillDiagnostic, SkillMetadata, SkillSnapshot, SkillSource }
+export type { SkillDiagnostic, SkillMetadata, SkillPreferences, SkillSnapshot, SkillSource }
 
 /** Renderer catalog deliberately omits native base directories and hidden skills. */
 function skillCatalog(snapshot: SkillSnapshot): SkillCatalog {

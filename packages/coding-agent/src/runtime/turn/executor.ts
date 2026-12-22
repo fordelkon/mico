@@ -7,7 +7,7 @@ import {
 } from '../../contracts'
 import type { TurnStartRequest, TurnStreamEvent } from '../../contracts/turn'
 import type { SessionTitleStore } from '../../session/session-store'
-import { runModelLoop, TextGeneration, type ModelLoopInput } from '@mico/agent-core'
+import { runModelLoop, StepLimitError, TextGeneration, type ModelLoopInput } from '@mico/agent-core'
 import {
   createLazyExtensionRunner,
   type Extension,
@@ -15,7 +15,7 @@ import {
   type ExtensionRunner
 } from '../../extensions'
 import { getMessageText } from '../../context/provider-messages'
-import { type SessionTitleUpdate, TitleGenerator } from '../title-generator'
+import { type SessionTitleUpdate, TitleGenerator, type TitleOptions } from '../title-generator'
 import { resolveTransformedBoundary } from './context'
 import { CompactionPersistenceFailed } from '../compaction/compactor'
 import { DEFAULT_MAX_ASSISTANT_TEXT_CHARS } from '../../presentation/display'
@@ -23,6 +23,7 @@ import { createTurnAdmission, waitForSetup, type TurnAdmissionOptions } from './
 import { ActiveTurn, StepBudgetExceeded } from './settlement'
 
 type TurnExecutorOptions = TurnAdmissionOptions & {
+  getTitleOptions?: () => TitleOptions
   runtime: TurnAdmissionOptions['runtime'] & SessionTitleStore
   maxAssistantTextChars?: number
   maxSteps?: number
@@ -49,6 +50,7 @@ class TurnExecutor {
   private readonly getExtensionRunner: () => Promise<ExtensionRunner> | undefined
 
   constructor({
+    getTitleOptions,
     runtime,
     maxSteps,
     maxAttempts,
@@ -78,6 +80,7 @@ class TurnExecutor {
     this.getExtensionRunner =
       getExtensionRunner ?? createLazyExtensionRunner(extensions, extensionOptions)
     this.titleGenerator = new TitleGenerator({
+      getTitleOptions,
       textGeneration: this.textGeneration,
       renameIfCurrentTitle: (sessionId, currentTitle, title) =>
         this.admissionClosed
@@ -224,7 +227,7 @@ class TurnExecutor {
         extensionRunner = await waitForSetup(turn.controller.signal, pendingRunner)
         turn.controller.signal.throwIfAborted()
       }
-      const { handle, context, provider } = await this.accept({
+      const { handle, context, provider, policy } = await this.accept({
         request,
         turn,
         extensionRunner,
@@ -315,6 +318,11 @@ class TurnExecutor {
           }
         },
         prepareStep: (history, toolsAllowed, stepContext) => {
+          if (policy?.maxDurationMs && (stepContext?.elapsedMs ?? 0) >= policy.maxDurationMs) {
+            throw new StepLimitError(
+              'The turn reached its time limit. Review progress before continuing, or adjust the limit in Agents.'
+            )
+          }
           const { messages, thinkingEffort } = projection.take(history)
           const stepBoundary = transformedBoundary
           transformedBoundary = undefined
@@ -354,6 +362,8 @@ class TurnExecutor {
         onToolResult: (trace) => turn.assembler.recordTrace(trace)
       }
       if (this.maxSteps !== undefined) loopInput.maxSteps = this.maxSteps
+      if (policy?.maxSteps !== undefined)
+        loopInput.maxSteps = Math.min(this.maxSteps ?? policy.maxSteps, policy.maxSteps)
       if (extensionRunner) {
         loopInput.prepareNextStep = async ({ step, history, toolsAllowed }) => {
           await prepareExtensionStep(step, history, toolsAllowed)

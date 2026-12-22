@@ -70,5 +70,7 @@ export {
   SkillCatalogRequestSchema,
   SkillCatalogSchema,
   SkillDocumentRequestSchema,
-  SkillDocumentSchema
+  SkillDocumentSchema,
+  SkillIdSchema,
+  SkillSourceSchema
 }

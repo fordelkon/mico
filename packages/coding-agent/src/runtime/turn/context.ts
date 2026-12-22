@@ -16,6 +16,7 @@ import {
   RECOMMENDED_GUIDANCE_MAX_BYTES
 } from '../../workspace/project-guidance'
 import { prepareWorkspaceSources } from '../../workspace/sources'
+import type { SkillPreferences } from '../../skills/snapshot'
 import { captureMemoryReference, type TurnMemory } from '../../memory/reference'
 import type { ExtensionRunner } from '../../extensions/runner'
 import {
@@ -97,6 +98,8 @@ type TurnContextOptions = Omit<
   memories?: TurnMemory
   applicationInputBudgetTokens?: number | false
   discoverGuidance?: boolean
+  getProjectReferences?: (projectId: string) => string | undefined
+  skillPreferences?: () => SkillPreferences
   /** Inject a transient tail runtime meter when step usage >= 60% or budget >= 70% (default true). */
   runtimeMeter?: boolean
   extensions?: ExtensionRunner
@@ -356,6 +359,8 @@ async function captureTurnContext(
     mcp,
     applicationInputBudgetTokens,
     discoverGuidance,
+    getProjectReferences,
+    skillPreferences,
     runtimeMeter,
     extensions,
     promptPreset,
@@ -365,10 +370,10 @@ async function captureTurnContext(
     ...toolOptions
   } = options
   const workspace = cwd
-    ? await prepareWorkspaceSources(
-        cwd,
-        discoverGuidance !== undefined ? { discoverGuidance } : undefined
-      )
+    ? await prepareWorkspaceSources(cwd, {
+        discoverGuidance,
+        skillPreferences: skillPreferences?.()
+      })
     : undefined
   signal.throwIfAborted()
   const observations = cwd
@@ -566,6 +571,8 @@ async function captureTurnContext(
   staticWorkspaceContext.push(
     ...buildAttributedContextMessages({ projectGuidance: workspace?.projectInstructions })
   )
+  const references = cwd && projectId && getProjectReferences?.(projectId)
+  if (references) staticWorkspaceContext.push(textMessage('user', references))
   const prepareMessages = (
     history: readonly ChatProviderMessage[],
     boundary = history.length,

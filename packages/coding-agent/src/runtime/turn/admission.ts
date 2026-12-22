@@ -43,7 +43,20 @@ type RequestApproval = (
   emit: (data: ToolPermissionData) => void
 ) => Promise<boolean>
 
+/** Resolved once for each turn attempt, including retries and nested read workers. */
+type TurnPolicy = Pick<
+  TurnContextOptions,
+  'interceptors' | 'protectSensitiveReads' | 'blockDangerousCommands' | 'researchLimits'
+> & {
+  disableResearch?: boolean
+  maxSteps?: number
+  maxDurationMs?: number
+}
+
 type TurnAdmissionOptions = {
+  resolveTurnPolicy?: (projectId: string | null) => TurnPolicy
+  getProjectReferences?: TurnContextOptions['getProjectReferences']
+  skillPreferences?: TurnContextOptions['skillPreferences']
   requestApproval: RequestApproval
   profiles: SessionModelProfile
   runtime: TurnAdmissionStore
@@ -74,6 +87,7 @@ function createTurnAdmission({
   requestApproval,
   compactor,
   getSessionState,
+  resolveTurnPolicy,
   applicationInputBudgetTokens: budget = false,
   ...contextOptions
 }: TurnAdmissionOptions) {
@@ -141,11 +155,21 @@ function createTurnAdmission({
             })
         )
     }
-    const capture = (source: Parameters<typeof captureTurnContext>[1]) =>
-      waitForSetup(
+    let policy: TurnPolicy | undefined
+    const capture = (source: Parameters<typeof captureTurnContext>[1]) => {
+      policy = resolveTurnPolicy?.(source.projectId)
+      if (policy) {
+        preparationOptions.interceptors = policy.interceptors
+        preparationOptions.protectSensitiveReads = policy.protectSensitiveReads
+        preparationOptions.blockDangerousCommands = policy.blockDangerousCommands
+        preparationOptions.researchLimits = policy.researchLimits
+        if (policy.disableResearch) delete preparationOptions.researchProvider
+      }
+      return waitForSetup(
         signal,
         captureTurnContext(request.userMessage, source, preparationOptions, signal)
       )
+    }
     let captured: CapturedTurnContext | undefined
     if (preview && !preview.existing) {
       captured = await capture(preview)
@@ -201,7 +225,7 @@ function createTurnAdmission({
     signal.throwIfAborted()
     const context = captured.accept(handle)
 
-    return { handle, context, provider }
+    return { handle, context, provider, policy }
   }
 }
 
