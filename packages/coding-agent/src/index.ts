@@ -29,6 +29,7 @@ export {
   ALL_EVAL_SCENARIOS,
   type ArmAggregateSummary,
   COMPACTION_CLIFF_EVAL_SCENARIOS,
+  CONTEXT_ENGINEERING_EVAL_SCENARIOS,
   CORE_EVAL_SCENARIOS,
   type ConfidenceInterval,
   createSecurityEvalApprovalPolicy,

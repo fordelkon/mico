@@ -1,5 +1,6 @@
 import { ADVANCED_EVAL_SCENARIOS } from './advanced'
 import { COMPACTION_CLIFF_EVAL_SCENARIOS } from './compaction-cliff'
+import { CONTEXT_ENGINEERING_EVAL_SCENARIOS } from './context-engineering'
 import { CORE_EVAL_SCENARIOS } from './core'
 import { LONG_HORIZON_EVAL_SCENARIOS } from './long-horizon'
 import { MULTI_TURN_CACHE_EVAL_SCENARIOS } from './multi-turn-cache'
@@ -12,7 +13,8 @@ const ALL_EVAL_SCENARIOS: readonly EvalScenario[] = [
   ...LONG_HORIZON_EVAL_SCENARIOS,
   ...COMPACTION_CLIFF_EVAL_SCENARIOS,
   ...MULTI_TURN_CACHE_EVAL_SCENARIOS,
-  ...SECURITY_INJECTION_EVAL_SCENARIOS
+  ...SECURITY_INJECTION_EVAL_SCENARIOS,
+  ...CONTEXT_ENGINEERING_EVAL_SCENARIOS
 ]
 
 function selectEvalScenarios(
@@ -35,6 +37,7 @@ export {
   ADVANCED_EVAL_SCENARIOS,
   ALL_EVAL_SCENARIOS,
   COMPACTION_CLIFF_EVAL_SCENARIOS,
+  CONTEXT_ENGINEERING_EVAL_SCENARIOS,
   CORE_EVAL_SCENARIOS,
   createSecurityEvalApprovalPolicy,
   EVAL_SCENARIOS,

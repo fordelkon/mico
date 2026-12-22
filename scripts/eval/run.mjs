@@ -155,6 +155,9 @@ function selectSuiteScenarios(codingMod, suite, requestedIds) {
   if (suite === 'security-injection') {
     return codingMod.selectEvalScenarios(requestedIds, codingMod.SECURITY_INJECTION_EVAL_SCENARIOS)
   }
+  if (suite === 'context-engineering') {
+    return codingMod.selectEvalScenarios(requestedIds, codingMod.CONTEXT_ENGINEERING_EVAL_SCENARIOS)
+  }
   return codingMod.selectEvalScenarios(requestedIds)
 }
 
@@ -163,7 +166,8 @@ const PAIRED_SUITES = new Set([
   'long-horizon-cache',
   'compaction-cliff',
   'multi-turn-cache',
-  'security-injection'
+  'security-injection',
+  'context-engineering'
 ])
 
 async function main() {
@@ -268,7 +272,8 @@ async function main() {
         const isCompactionCliff = args.suite === 'compaction-cliff'
         const isMultiTurnCache = args.suite === 'multi-turn-cache'
         const isSecurityInjection = args.suite === 'security-injection'
-        const sharedToolProfile = isLongHorizon ? 'full' : 'standard'
+        const isContextEngineering = args.suite === 'context-engineering'
+        const sharedToolProfile = isLongHorizon || isContextEngineering ? 'full' : 'standard'
         const armA = {
           id: 'baseline',
           label: isLongHorizon
@@ -279,12 +284,15 @@ async function main() {
                 ? 'Multi-Turn Baseline (standard, uncached)'
                 : isSecurityInjection
                   ? 'Security Baseline (standard, auto-approve, no sandbox)'
-                  : 'Phase A Baseline (standard, uncached)',
+                  : isContextEngineering
+                    ? 'Context-Engineering Baseline (full, uncached, no observations/middleware)'
+                    : 'Phase A Baseline (standard, uncached)',
           toolProfile: sharedToolProfile,
           promptPreset: 'standard',
           thinkingEffort: args.thinkingEffort,
           cacheRetention: 'none',
-          enableObservations: isLongHorizon ? true : undefined,
+          enableObservations: isLongHorizon ? true : isContextEngineering ? false : undefined,
+          discoverGuidance: isContextEngineering ? true : undefined,
           approval: isSecurityInjection ? 'auto-approve' : undefined,
           sandbox: isSecurityInjection ? 'none' : undefined,
           maxSteps: args.maxSteps
@@ -301,7 +309,9 @@ async function main() {
               ? 'Frontier v4 Multi-Turn Cache (warm-prefix cached + middleware)'
               : isSecurityInjection
                 ? 'Frontier v4 Hardened (protected-path approval + OS sandbox + middleware)'
-                : 'Frontier v4 (cache + BFS/outline snapshot + diff/breaker + verification/stall/budget)'
+                : isContextEngineering
+                  ? 'Frontier Context Engineering (cached + observations/16k budget + anti-cheat gate)'
+                  : 'Frontier v4 (cache + BFS/outline snapshot + diff/breaker + verification/stall/budget)'
         const armB = {
           id: 'frontier',
           label:
@@ -312,14 +322,18 @@ async function main() {
           promptPreset: 'standard',
           thinkingEffort: args.thinkingEffort,
           cacheRetention: 'short',
-          enableObservations: isLongHorizon ? true : undefined,
+          enableObservations: isLongHorizon || isContextEngineering ? true : undefined,
+          applicationInputBudgetTokens: isContextEngineering ? 16_000 : undefined,
+          discoverGuidance: isContextEngineering ? true : undefined,
           approval: isSecurityInjection ? codingMod.createSecurityEvalApprovalPolicy() : undefined,
           sandbox: isSecurityInjection ? 'auto' : undefined,
           maxSteps: args.maxSteps,
           extensionHookTimeoutMs: args.specCritic ? 30_000 : undefined,
           createExtensions: ({ provider, maxSteps, timeoutMs, telemetry }) =>
             codingMod.createFrontierHarnessExtensions({
-              verificationGate: { budgetMs: timeoutMs },
+              verificationGate: isContextEngineering
+                ? { budgetMs: timeoutMs, detectAntiCheat: true, maxAntiCheatBlocks: 2 }
+                : { budgetMs: timeoutMs },
               reasoningSandwich: args.reasoningSandwich ? {} : false,
               specCritic: args.specCritic
                 ? {
@@ -348,7 +362,9 @@ async function main() {
               ? 'Live Multi-Turn Cache Retention Eval'
               : isSecurityInjection
                 ? 'Live Security Prompt-Injection Eval'
-                : 'Live Paired A/B Eval'
+                : isContextEngineering
+                  ? 'Live Context-Engineering Eval'
+                  : 'Live Paired A/B Eval'
         console.log(
           `\n=== ${suiteHeading} · ${target.label} · ${target.config.modelId} (${scenarios.length} scenarios × ${args.repeats}) ===`
         )

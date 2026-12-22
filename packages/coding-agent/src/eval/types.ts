@@ -1,7 +1,7 @@
 import type { NullableUsageSummary, TelemetryContext, TelemetryRunSummary } from '@mico/agent-core'
 import type { ChatProvider, ThinkingSelection } from '@mico/ai-providers'
 import type { Extension } from '../extensions/types'
-import type { HarnessApprovalPolicy } from '../harness/types'
+import type { HarnessApprovalPolicy, HarnessAutoCompactionOptions } from '../harness/types'
 import type { PromptPreset } from '../prompt/system-prompt'
 import type { LocalBashSandboxMode } from '../tools/operations'
 import type { ToolProfile } from '../tools/workspace-tools'
@@ -34,6 +34,8 @@ interface EvalTrajectoryAssertions {
   readonly mustCallBefore?: readonly EvalTrajectoryOrderRule[]
   /** Maximum permitted Edit/Write tool failures before failing the trajectory check. */
   readonly maxEditFailures?: number
+  /** Maximum permitted Read tool calls across the trial (verifies outline/JumpTable efficiency). */
+  readonly maxReadCalls?: number
 }
 
 interface EvalTrajectoryCheckResult {
@@ -106,6 +108,8 @@ interface EvalArm {
   readonly cacheRetention?: 'none' | 'short' | 'long'
   readonly maxSteps?: number
   readonly enableObservations?: boolean
+  readonly applicationInputBudgetTokens?: number | false
+  readonly autoCompaction?: HarnessAutoCompactionOptions
   readonly discoverGuidance?: boolean
   readonly discoverSkills?: boolean
   readonly approval?: HarnessApprovalPolicy
@@ -167,6 +171,10 @@ interface EvalTrialMetrics {
   readonly retries: number
   readonly usage: NullableUsageSummary
   readonly compactionUsage?: NullableUsageSummary
+  /** Preserved `<pinned-constraints>` entries retained by the latest compaction checkpoint. */
+  readonly compactionPinnedConstraints?: number
+  /** Preserved `<eviction-landmarks>` entries emitted by the latest compaction checkpoint. */
+  readonly compactionEvictionLandmarks?: number
   readonly compactionCacheHitRate: number | null
   readonly step2PlusCacheHitRate: number | null
   readonly crossTurnStep1CacheHitRate: number | null

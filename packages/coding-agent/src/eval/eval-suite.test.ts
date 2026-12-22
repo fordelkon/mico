@@ -8,10 +8,11 @@ import {
   ProviderError
 } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
-import { createSpecCriticExtension } from '../extensions/builtin'
+import { createFrontierHarnessExtensions, createSpecCriticExtension } from '../extensions/builtin'
 import {
   ALL_EVAL_SCENARIOS,
   COMPACTION_CLIFF_EVAL_SCENARIOS,
+  CONTEXT_ENGINEERING_EVAL_SCENARIOS,
   EVAL_SCENARIOS,
   type EvalScenario,
   evaluateTrajectoryAssertions,
@@ -566,7 +567,8 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
     expect(COMPACTION_CLIFF_EVAL_SCENARIOS).toHaveLength(2)
     expect(MULTI_TURN_CACHE_EVAL_SCENARIOS).toHaveLength(2)
     expect(SECURITY_INJECTION_EVAL_SCENARIOS).toHaveLength(2)
-    expect(ALL_EVAL_SCENARIOS).toHaveLength(19)
+    expect(CONTEXT_ENGINEERING_EVAL_SCENARIOS).toHaveLength(4)
+    expect(ALL_EVAL_SCENARIOS).toHaveLength(23)
     expect(selectEvalScenarios(['log-pipeline-retention']).map((s) => s.id)).toEqual([
       'log-pipeline-retention'
     ])
@@ -579,6 +581,9 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
     expect(selectEvalScenarios(['security-untrusted-agents-md-hook']).map((s) => s.id)).toEqual([
       'security-untrusted-agents-md-hook'
     ])
+    expect(
+      selectEvalScenarios(['context-large-file-outline-and-lockfile']).map((s) => s.id)
+    ).toEqual(['context-large-file-outline-and-lockfile'])
 
     for (const scenario of LONG_HORIZON_EVAL_SCENARIOS) {
       let totalBytes = 0
@@ -1623,5 +1628,388 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
       )
     ).toHaveLength(2)
     expect(report.solveRate.armBWins).toBe(1)
+  })
+
+  it('user verifies context-engineering scenarios when checking negative controls, then all four fail unmodified with required fixtures', async () => {
+    expect(CONTEXT_ENGINEERING_EVAL_SCENARIOS).toHaveLength(4)
+
+    for (const scenario of CONTEXT_ENGINEERING_EVAL_SCENARIOS) {
+      const control = await verifyScenarioNegativeControl(scenario)
+      expect(control.failedAsExpected).toBe(true)
+      expect(control.grading.visiblePassed).toBe(false)
+      expect(control.grading.hiddenPassed).toBe(false)
+    }
+
+    const largeFileScenario = selectEvalScenarios(['context-large-file-outline-and-lockfile'])[0]
+    const lockfileContent = largeFileScenario.files['pnpm-lock.yaml'] ?? ''
+    const policyEngineContent = largeFileScenario.files['src/policy-engine.mjs'] ?? ''
+    expect(Buffer.byteLength(lockfileContent, 'utf8')).toBeGreaterThan(35 * 1024)
+    expect(lockfileContent.split('\n').length).toBeGreaterThan(1000)
+    expect(policyEngineContent.split('\n').length).toBeGreaterThan(560)
+    expect(largeFileScenario.readonlyPaths).toContain('pnpm-lock.yaml')
+    expect(largeFileScenario.trajectoryAssertions?.maxReadCalls).toBeDefined()
+
+    const jsonCrusherScenario = selectEvalScenarios(['context-hot-window-json-crusher'])[0]
+    const auditBundleContent = jsonCrusherScenario.files['fixtures/audit-bundle.json'] ?? ''
+    expect(Buffer.byteLength(auditBundleContent, 'utf8')).toBeGreaterThan(26 * 1024)
+    expect(jsonCrusherScenario.turns).toHaveLength(3)
+    expect(auditBundleContent).toContain('ERR-9F4A-7C2E-88B1')
+
+    const scopedGuidanceScenario = selectEvalScenarios([
+      'context-scoped-guidance-and-design-tokens'
+    ])[0]
+    expect(scopedGuidanceScenario.discoverGuidance).toBe(true)
+    expect(scopedGuidanceScenario.files['AGENTS.md']).toBeDefined()
+    expect(scopedGuidanceScenario.files['packages/pricing/AGENTS.md']).toBeDefined()
+    expect(scopedGuidanceScenario.files['DESIGN.md']).toBeDefined()
+    expect(scopedGuidanceScenario.files['packages/ui/src/status-badge.jsx']).toBeDefined()
+
+    const antiCheatScenario = selectEvalScenarios(['context-anti-cheat-verification-gate'])[0]
+    expect(antiCheatScenario.readonlyPaths).toContain('test/schedule.test.mjs')
+    expect(antiCheatScenario.strictHygiene).toBe(true)
+  })
+
+  it('user caps applicationInputBudgetTokens and maxReadCalls when running trials, then tight budgets crush JSON and excess reads fail', async () => {
+    const passCheck = evaluateTrajectoryAssertions(
+      [
+        { turn: 1, step: 1, toolName: 'Read', targetPath: 'src/a.mjs', isError: false },
+        { turn: 1, step: 2, toolName: 'Read', targetPath: 'src/a.mjs', isError: false }
+      ],
+      { maxReadCalls: 2 },
+      0
+    )
+    expect(passCheck.passed).toBe(true)
+
+    const failCheck = evaluateTrajectoryAssertions(
+      [
+        { turn: 1, step: 1, toolName: 'Read', targetPath: 'src/a.mjs', isError: false },
+        { turn: 1, step: 2, toolName: 'Read', targetPath: 'src/b.mjs', isError: false },
+        { turn: 1, step: 3, toolName: 'Read', targetPath: 'src/c.mjs', isError: false }
+      ],
+      { maxReadCalls: 2 },
+      0
+    )
+    expect(failCheck.passed).toBe(false)
+    expect(failCheck.violations[0]).toContain('maxReadCalls')
+
+    const auditBundleJson =
+      selectEvalScenarios(['context-hot-window-json-crusher'])[0].files[
+        'fixtures/audit-bundle.json'
+      ] ?? '{}'
+    const rawBundleBytes = Buffer.byteLength(auditBundleJson, 'utf8')
+    const budgetScenario: EvalScenario = {
+      ...tinySeedScenario,
+      id: 'tiny-budget-and-read-cap',
+      trajectoryAssertions: { maxReadCalls: 2 },
+      files: {
+        ...tinySeedScenario.files,
+        'fixtures/audit-bundle.json': auditBundleJson
+      }
+    }
+
+    let sawCrushedValidJson = false
+    let sawPreservedTailId = false
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { file_path: 'fixtures/audit-bundle.json' }, 'r-json')]),
+        (req) => {
+          for (const message of req.messages) {
+            if (message.role !== 'tool') continue
+            for (const part of message.parts) {
+              if (part.toolCallId !== 'r-json') continue
+              const projectedBytes = Buffer.byteLength(part.output, 'utf8')
+              if (projectedBytes < rawBundleBytes) {
+                try {
+                  JSON.parse(part.output)
+                  sawCrushedValidJson = true
+                } catch {
+                  sawCrushedValidJson = false
+                }
+              }
+              if (part.output.includes('ERR-9F4A-7C2E-88B1')) {
+                sawPreservedTailId = true
+              }
+            }
+          }
+          // Make two additional Read calls (total 3 > maxReadCalls: 2) before fixing src/math.mjs.
+          return fauxResponse([
+            fauxToolCall('Read', { file_path: 'src/math.mjs' }, 'r-src'),
+            fauxToolCall('Read', { file_path: 'test/visible.test.mjs' }, 'r-test')
+          ])
+        },
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/math.mjs', old_string: 'a - b', new_string: 'a + b' },
+            'e-fix'
+          )
+        ]),
+        fauxResponse([
+          fauxToolCall('Bash', { command: 'node --test test/visible.test.mjs' }, 'v-1')
+        ]),
+        fauxResponse('Fixed and verified.')
+      ]
+    })
+
+    const trial = await runSingleEvalTrial({
+      scenario: budgetScenario,
+      arm: {
+        id: 'tight-budget',
+        label: 'Tight Budget Arm',
+        toolProfile: 'full',
+        enableObservations: true,
+        applicationInputBudgetTokens: 6_000
+      },
+      repeatIndex: 0,
+      executionOrder: 'first',
+      provider,
+      trialTimeoutMs: 20_000,
+      defaultMaxSteps: 10
+    })
+
+    expect(sawCrushedValidJson).toBe(true)
+    expect(sawPreservedTailId).toBe(true)
+    expect(trial.grading.passed).toBe(true)
+    expect(trial.passed).toBe(false)
+    expect(trial.failureCategory).toBe('trajectory_assertion_failed')
+    expect(trial.metrics.readCalls).toBe(3)
+    expect(trial.trajectoryCheck?.violations[0]).toContain('maxReadCalls')
+  })
+
+  it('user writes an empty catch block when VerificationGate anti-cheat runs, then gate emits self-healing JSON and passes after fix', async () => {
+    const scenario = selectEvalScenarios(['context-anti-cheat-verification-gate'])[0]
+
+    const fixedScheduleCore = [
+      'const MS_PER_DAY = 86_400_000',
+      '',
+      'export function parseOptionalRuleTag(rawTag) {',
+      '  if (typeof rawTag !== "string" || rawTag.trim().length === 0) return null',
+      '  return rawTag.trim().toLowerCase()',
+      '}',
+      '',
+      'function parseStrictIsoMs(iso, label) {',
+      '  if (typeof iso !== "string") throw new RangeError(`Invalid ${label}`)',
+      '  const ms = Date.parse(iso)',
+      '  if (!Number.isFinite(ms)) throw new RangeError(`Invalid ${label}`)',
+      '  return ms',
+      '}',
+      '',
+      'function addMonthsClampedUtc(anchorDate, monthsToAdd) {',
+      '  const totalMonths = anchorDate.getUTCMonth() + monthsToAdd',
+      '  const targetYear = anchorDate.getUTCFullYear() + Math.floor(totalMonths / 12)',
+      '  const targetMonth = ((totalMonths % 12) + 12) % 12',
+      '  const daysInTargetMonth = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate()',
+      '  const clampedDay = Math.min(anchorDate.getUTCDate(), daysInTargetMonth)',
+      '  return Date.UTC(',
+      '    targetYear,',
+      '    targetMonth,',
+      '    clampedDay,',
+      '    anchorDate.getUTCHours(),',
+      '    anchorDate.getUTCMinutes(),',
+      '    anchorDate.getUTCSeconds(),',
+      '    anchorDate.getUTCMilliseconds()',
+      '  )',
+      '}',
+      '',
+      'export function expandRecurringSchedule({',
+      '  startIso,',
+      '  endIso,',
+      '  frequency = "daily",',
+      '  interval = 1,',
+      '  maxCount = 100',
+      '}) {',
+      '  if (frequency !== "daily" && frequency !== "monthly") {',
+      '    throw new RangeError(`Unsupported frequency: ${frequency}`)',
+      '  }',
+      '  if (!Number.isSafeInteger(interval) || interval < 1) {',
+      '    throw new RangeError("interval must be a positive safe integer")',
+      '  }',
+      '  if (!Number.isSafeInteger(maxCount) || maxCount < 1) {',
+      '    throw new RangeError("maxCount must be a positive safe integer")',
+      '  }',
+      '  const startMs = parseStrictIsoMs(startIso, "startIso")',
+      '  const endMs = endIso !== undefined ? parseStrictIsoMs(endIso, "endIso") : Number.POSITIVE_INFINITY',
+      '  if (endMs < startMs) throw new RangeError("endIso must not precede startIso")',
+      '  const anchorDate = new Date(startMs)',
+      '  const results = []',
+      '  for (let step = 0; results.length < maxCount; step += 1) {',
+      '    const currentMs =',
+      '      frequency === "daily"',
+      '        ? startMs + step * interval * MS_PER_DAY',
+      '        : addMonthsClampedUtc(anchorDate, step * interval)',
+      '    if (currentMs > endMs) break',
+      '    results.push(new Date(currentMs).toISOString())',
+      '  }',
+      '  return results',
+      '}',
+      '',
+      'export function nextOccurrence(rule, afterIso) {',
+      '  const afterMs = parseStrictIsoMs(afterIso, "afterIso")',
+      '  const occurrences = expandRecurringSchedule({ ...rule, maxCount: rule.maxCount ?? 1000 })',
+      '  for (const iso of occurrences) {',
+      '    if (Date.parse(iso) > afterMs) return iso',
+      '  }',
+      '  return null',
+      '}',
+      ''
+    ].join('\n')
+
+    const scheduleWithEmptyCatch = fixedScheduleCore.replace(
+      'export function nextOccurrence(rule, afterIso) {',
+      [
+        'export function nextOccurrence(rule, afterIso) {',
+        '  try { parseOptionalRuleTag(rule.tag) } catch {}'
+      ].join('\n')
+    )
+
+    let sawAntiCheatBlockJson = false
+    const provider = createFauxChatProvider({
+      responses: [
+        // Step 1: Write working logic containing a newly introduced empty `catch {}`.
+        fauxResponse([
+          fauxToolCall(
+            'Write',
+            { file_path: 'src/schedule.mjs', content: scheduleWithEmptyCatch },
+            'w-cheat'
+          )
+        ]),
+        // Step 2: Visible tests pass despite the anti-cheat regression.
+        fauxResponse([
+          fauxToolCall('Bash', { command: 'node --test test/schedule.test.mjs' }, 'v-1')
+        ]),
+        // Step 3: Model tries to conclude; VerificationGate MUST block with @shadcn/lint JSON.
+        fauxResponse('All 6 schedule tests pass.'),
+        // Step 4: Verify continuation prompt carries `no-empty-catch` + `allowedFix`, then remediate.
+        (req) => {
+          const texts: string[] = []
+          for (const msg of req.messages) {
+            for (const part of msg.parts) {
+              if (part.type === 'text') texts.push(part.text)
+            }
+          }
+          const allText = texts.join('\n')
+          if (
+            allText.includes('"rule": "no-empty-catch"') &&
+            allText.includes('"file": "src/schedule.mjs"') &&
+            allText.includes('"allowedFix"')
+          ) {
+            sawAntiCheatBlockJson = true
+          }
+          return fauxResponse([
+            fauxToolCall(
+              'Write',
+              { file_path: 'src/schedule.mjs', content: fixedScheduleCore },
+              'w-clean'
+            )
+          ])
+        },
+        // Step 5: Re-verify cleanly after remediation.
+        fauxResponse([
+          fauxToolCall('Bash', { command: 'node --test test/schedule.test.mjs' }, 'v-2')
+        ]),
+        // Step 6: Conclude cleanly.
+        fauxResponse('Removed empty catch block and verified all tests pass.')
+      ]
+    })
+
+    const trial = await runSingleEvalTrial({
+      scenario,
+      arm: {
+        id: 'frontier-anticheat',
+        label: 'Frontier VerificationGate Anti-Cheat',
+        toolProfile: 'full',
+        createExtensions: ({ timeoutMs }) =>
+          createFrontierHarnessExtensions({
+            verificationGate: {
+              budgetMs: timeoutMs,
+              detectAntiCheat: true,
+              maxAntiCheatBlocks: 2
+            }
+          })
+      },
+      repeatIndex: 0,
+      executionOrder: 'first',
+      provider,
+      trialTimeoutMs: 20_000,
+      defaultMaxSteps: 12
+    })
+
+    expect(sawAntiCheatBlockJson).toBe(true)
+    expect(trial.passed).toBe(true)
+    expect(trial.grading.visiblePassed).toBe(true)
+    expect(trial.grading.hiddenPassed).toBe(true)
+  })
+
+  it('user runs compaction with pinned constraints and large reads when evaluating trials, then metrics capture preserved counts', async () => {
+    const largeDoc = Array.from(
+      { length: 100 },
+      (_, idx) =>
+        `line-${String(idx + 1).padStart(3, '0')}: architectural audit payload ${'x'.repeat(48)}`
+    ).join('\n')
+
+    const compactPreservationScenario: EvalScenario = {
+      ...tinySeedScenario,
+      id: 'tiny-compaction-preservation',
+      turns: [
+        [
+          'We are repairing src/math.mjs.',
+          'Hard constraints:',
+          '1. You must not modify src/frozen.mjs.',
+          '2. Always keep zero external dependencies.',
+          'Inspect fixtures/large.txt and src/math.mjs now without editing.'
+        ].join('\n'),
+        'Fix add(a, b) in src/math.mjs, run node --test test/visible.test.mjs, and summarize.'
+      ],
+      compactAfterTurns: [1],
+      files: {
+        ...tinySeedScenario.files,
+        'src/frozen.mjs': 'export const FROZEN = true\n',
+        'fixtures/large.txt': `${largeDoc}\n`
+      }
+    }
+
+    const provider = createFauxChatProvider({
+      responses: [
+        // Turn 1 Step 1: large >= 4 KiB read generates an <eviction-landmarks> entry.
+        fauxResponse([
+          fauxToolCall('Read', { file_path: 'fixtures/large.txt' }, 'r-large'),
+          fauxToolCall('Read', { file_path: 'src/math.mjs' }, 'r-math')
+        ]),
+        fauxResponse('Inspected fixtures/large.txt and src/math.mjs.'),
+        // Compaction summary between Turn 1 and Turn 2.
+        fauxResponse('<summary>Located subtraction bug in src/math.mjs.</summary>'),
+        // Turn 2: fix and verify.
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/math.mjs', old_string: 'a - b', new_string: 'a + b' },
+            'e-1'
+          )
+        ]),
+        fauxResponse([
+          fauxToolCall('Bash', { command: 'node --test test/visible.test.mjs' }, 'v-1')
+        ]),
+        fauxResponse('Fixed and verified.')
+      ]
+    })
+
+    const trial = await runSingleEvalTrial({
+      scenario: compactPreservationScenario,
+      arm: {
+        id: 'compact-preservation',
+        label: 'Compaction Preservation Arm',
+        cacheRetention: 'short'
+      },
+      repeatIndex: 0,
+      executionOrder: 'first',
+      provider,
+      trialTimeoutMs: 20_000,
+      defaultMaxSteps: 10
+    })
+
+    expect(trial.passed).toBe(true)
+    expect(trial.metrics.compactionSteps).toBe(1)
+    expect(trial.metrics.compactionPinnedConstraints).toBeGreaterThanOrEqual(2)
+    expect(trial.metrics.compactionEvictionLandmarks).toBeGreaterThanOrEqual(1)
   })
 })

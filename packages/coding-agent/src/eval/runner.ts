@@ -13,6 +13,10 @@ import {
 import { ProviderError } from '@mico/ai-providers'
 import * as z from 'zod'
 import {
+  parseEvictionLandmarksSection,
+  parsePinnedConstraintsSection
+} from '../context/compaction/cut-point'
+import {
   hasMaskedExitCode,
   isVerificationSuiteCommand
 } from '../extensions/builtin/verification-command'
@@ -347,6 +351,15 @@ function evaluateTrajectoryAssertions(
     )
   }
 
+  if (assertions.maxReadCalls !== undefined) {
+    const readCallCount = trajectory.filter((entry) => entry.toolName === 'Read').length
+    if (readCallCount > assertions.maxReadCalls) {
+      violations.push(
+        `Read calls (${readCallCount}) exceeded maxReadCalls (${assertions.maxReadCalls})`
+      )
+    }
+  }
+
   return {
     passed: violations.length === 0,
     violations
@@ -482,6 +495,12 @@ async function runSingleEvalTrial(input: {
   if (arm.enableObservations !== undefined) {
     harnessOptions.enableObservations = arm.enableObservations
   }
+  if (arm.applicationInputBudgetTokens !== undefined) {
+    harnessOptions.applicationInputBudgetTokens = arm.applicationInputBudgetTokens
+  }
+  if (arm.autoCompaction !== undefined) {
+    harnessOptions.autoCompaction = arm.autoCompaction
+  }
   if (arm.appendSystemPrompt !== undefined) {
     harnessOptions.appendSystemPrompt = arm.appendSystemPrompt
   }
@@ -589,6 +608,9 @@ async function runSingleEvalTrial(input: {
 
     let finalAssistantText = ''
     let maxStepsInTurn = 0
+    let compactionPinnedConstraints: number | undefined
+    let compactionEvictionLandmarks: number | undefined
+    let manualCompactionCount = 0
     try {
       const turnSequence =
         scenario.turns && scenario.turns.length > 0 ? scenario.turns : [scenario.prompt]
@@ -602,7 +624,37 @@ async function runSingleEvalTrial(input: {
         finalAssistantText = turnResult.text
         maxStepsInTurn = Math.max(maxStepsInTurn, turnResult.steps.length)
         if (compactTurns.has(turnIdx + 1)) {
-          await harness.compact({ signal: timeoutController.signal })
+          const compactResult = await harness.compact({ signal: timeoutController.signal })
+          if (compactResult.compacted) {
+            manualCompactionCount += 1
+            compactionPinnedConstraints =
+              compactResult.pinnedConstraints !== undefined
+                ? compactResult.pinnedConstraints.length
+                : compactResult.summary !== undefined
+                  ? parsePinnedConstraintsSection(compactResult.summary).length
+                  : 0
+            compactionEvictionLandmarks =
+              compactResult.summary !== undefined
+                ? parseEvictionLandmarksSection(compactResult.summary).length
+                : 0
+          }
+        }
+      }
+      // Also capture preservation facts when arm.autoCompaction ran additional checkpoints.
+      const compactionEntries = harness
+        .getTree()
+        .getBranch()
+        .filter((entry) => entry.type === 'compaction')
+      if (compactionEntries.length > manualCompactionCount) {
+        const latestCompaction = compactionEntries.at(-1)
+        if (latestCompaction !== undefined) {
+          compactionPinnedConstraints =
+            latestCompaction.pinnedConstraints !== undefined
+              ? latestCompaction.pinnedConstraints.length
+              : parsePinnedConstraintsSection(latestCompaction.summary).length
+          compactionEvictionLandmarks = parseEvictionLandmarksSection(
+            latestCompaction.summary
+          ).length
         }
       }
     } catch (caught) {
@@ -688,8 +740,16 @@ async function runSingleEvalTrial(input: {
       cacheWriteRatio: computeCacheWriteRatio(telemetry.usage),
       estimatedCostUsd: computeEstimatedCostUsd(telemetry.usage, effectivePricing)
     }
-    const metrics: EvalTrialMetrics =
-      compactionUsage !== undefined ? { ...baseMetrics, compactionUsage } : baseMetrics
+    let metrics: EvalTrialMetrics = baseMetrics
+    if (compactionUsage !== undefined) {
+      metrics = { ...metrics, compactionUsage }
+    }
+    if (compactionPinnedConstraints !== undefined) {
+      metrics = { ...metrics, compactionPinnedConstraints }
+    }
+    if (compactionEvictionLandmarks !== undefined) {
+      metrics = { ...metrics, compactionEvictionLandmarks }
+    }
 
     const failureCategory = classifyTrialFailure({
       grading,
