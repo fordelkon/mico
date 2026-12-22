@@ -7,6 +7,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
@@ -132,7 +133,7 @@ function SkillsList({
 
   return (
     <TooltipProvider delayDuration={350}>
-      <div className="relative flex flex-col gap-0.5 p-2" {...containerProps}>
+      <div className="relative flex flex-col gap-0.5 px-2 pb-2" {...containerProps}>
         <span
           {...highlightProps}
           className={`${highlightProps.className} inset-x-2 rounded-lg bg-surface-secondary/75`}
@@ -148,66 +149,34 @@ function SkillsList({
               <button
                 {...getItemProps(skill.id)}
                 aria-label={`View ${skill.name}`}
-                className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 rounded-lg p-3 text-left transition-colors duration-150 ease-out hover:text-text-primary focus-visible:bg-transparent focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none"
+                className="flex min-w-0 flex-1 cursor-pointer items-center rounded-lg py-2 pr-2 pl-8 text-left focus-visible:outline-2 focus-visible:outline-ring"
                 onClick={(event) => onSelect(skill, event.currentTarget)}
                 type="button"
               >
-                <span
-                  className={
-                    isSkillDisabled
-                      ? 'flex size-9 shrink-0 items-center justify-center rounded-lg bg-surface-secondary text-text-tertiary'
-                      : 'flex size-9 shrink-0 items-center justify-center rounded-lg bg-brand/10 text-brand'
-                  }
-                >
-                  <ScrollText aria-hidden="true" className="size-4" />
-                </span>
-                <span
-                  className={
-                    isSkillDisabled
-                      ? 'flex min-w-0 flex-1 flex-col gap-1 opacity-75'
-                      : 'flex min-w-0 flex-1 flex-col gap-1'
-                  }
-                >
-                  <span className="text-sm font-medium text-text-primary wrap-anywhere">
-                    {skill.name}
-                  </span>
-                  <span className="line-clamp-2 text-[13px] leading-relaxed text-text-secondary wrap-anywhere">
-                    {skill.description}
-                  </span>
-                  <span className="mt-1 flex flex-wrap items-center gap-1.5">
-                    <Badge
-                      className="border-border-subtle/80 bg-surface-secondary/50 text-text-secondary"
-                      ink={false}
-                      size="sm"
-                      variant="outline"
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={
+                        isSkillDisabled
+                          ? 'text-sm font-medium text-text-secondary wrap-anywhere'
+                          : 'text-sm font-medium text-text-primary wrap-anywhere'
+                      }
                     >
-                      {sourceLabels[skill.source]}
-                    </Badge>
-                    {disabledSource ? (
-                      <Badge ink={false} size="sm" variant="secondary">
-                        Source off
-                      </Badge>
-                    ) : null}
+                      {skill.name}
+                    </span>
                     {!skill.userInvocable ? (
-                      <Badge
-                        className="border-border-subtle/80 bg-surface-secondary/50 text-text-secondary"
-                        ink={false}
-                        size="sm"
-                        variant="outline"
-                      >
+                      <Badge ink={false} size="sm" variant="secondary">
                         Model only
                       </Badge>
                     ) : null}
                     {skill.disableModelInvocation ? (
-                      <Badge
-                        className="border-border-subtle/80 bg-surface-secondary/50 text-text-secondary"
-                        ink={false}
-                        size="sm"
-                        variant="outline"
-                      >
+                      <Badge ink={false} size="sm" variant="secondary">
                         Model-disabled
                       </Badge>
                     ) : null}
+                  </span>
+                  <span className="line-clamp-2 text-xs leading-relaxed text-text-secondary wrap-anywhere">
+                    {skill.description}
                   </span>
                 </span>
               </button>
@@ -274,6 +243,7 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
   const [query, setQuery] = React.useState('')
   const [source, setSource] = React.useState<SkillSource | 'all'>('all')
   const [favoritesOnly, setFavoritesOnly] = React.useState(false)
+  const [collapsedSources, setCollapsedSources] = React.useState<SkillSource[]>([])
   const [selection, setSelection] = React.useState<{ projectId: string; skill: Skill } | null>(null)
   const selectedSkill = selection && selection.projectId === projectId ? selection.skill : null
   const selectedButton = React.useRef<HTMLButtonElement | null>(null)
@@ -287,7 +257,14 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
         .toLocaleLowerCase()
         .includes(normalizedQuery)
   )
-  const editable = skills.filter((skill) => !value?.disabledSources.includes(skill.source))
+  const groups = sources
+    .map((item) => ({
+      source: item,
+      skills: skills.filter((skill) => skill.source === item)
+    }))
+    .filter((group) => group.skills.length > 0)
+  const visible = skills.filter((skill) => !collapsedSources.includes(skill.source))
+  const editable = visible.filter((skill) => !value?.disabledSources.includes(skill.source))
   const enabledVisibleCount = value
     ? editable.filter((skill) => !value.disabledSkills.includes(skill.id)).length
     : 0
@@ -337,6 +314,7 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
             Refresh
           </Button>
         }
+        contentClassName="gap-4"
         description={
           activeProject ? (
             <>
@@ -384,11 +362,11 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
                   </Badge>
                 </button>
               </CollapsibleTrigger>
-              <p className="mt-1 pl-6 text-xs leading-relaxed text-text-tertiary">
-                Changes apply to matching skills in all workspaces on new turns. Files stay on disk.
-              </p>
               <CollapsibleContent className="pt-3.5" ink={false}>
                 <div className="space-y-4 border-t border-border-subtle/70 pt-3.5">
+                  <p className="text-xs leading-relaxed text-text-secondary">
+                    Source changes apply to new turns in all workspaces. Files stay on disk.
+                  </p>
                   <SourceGroup
                     disabledSources={value.disabledSources}
                     icon={<Folder />}
@@ -435,17 +413,29 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
                 </InputGroupAddon>
                 <InputGroupInput
                   aria-label="Search skills"
-                  onChange={(event) => setQuery(event.target.value)}
+                  onChange={(event) => {
+                    setQuery(event.target.value)
+                    setCollapsedSources([])
+                  }}
                   placeholder="Search skills..."
                   value={query}
                 />
               </InputGroup>
               <RadioSelect<SkillSource | 'all'>
                 aria-label="Filter by skill source"
-                onValueChange={setSource}
+                onValueChange={(item) => {
+                  setSource(item)
+                  setCollapsedSources([])
+                }}
                 options={[
                   { label: 'All sources', value: 'all' },
-                  ...sources.map((item) => ({ label: sourceLabels[item], value: item }))
+                  ...sources
+                    .filter(
+                      (item) =>
+                        item === source ||
+                        current?.catalog?.skills.some((skill) => skill.source === item)
+                    )
+                    .map((item) => ({ label: sourceLabels[item], value: item }))
                 ]}
                 value={source}
               />
@@ -460,7 +450,10 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
                 }
                 ink={false}
                 label="Show favorites"
-                onClick={() => setFavoritesOnly(!favoritesOnly)}
+                onClick={() => {
+                  setFavoritesOnly(!favoritesOnly)
+                  setCollapsedSources([])
+                }}
                 size="icon-sm"
                 tooltip={favoritesOnly ? 'Showing favorites only' : 'Filter by favorites'}
                 type="button"
@@ -480,7 +473,7 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
             {value && editable.length > 1 ? (
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle/50 bg-surface-secondary/20 px-4 py-1.5">
                 <span className="text-xs text-text-tertiary tabular-nums">
-                  {enabledVisibleCount} of {skills.length} enabled
+                  {enabledVisibleCount} of {visible.length} visible skills enabled
                 </span>
                 <div className="flex items-center gap-1">
                   <Button
@@ -561,16 +554,53 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
                 </SettingsAlert>
               </div>
             ) : skills.length ? (
-              <SkillsList
-                onSelect={(skill, button) => {
-                  selectedButton.current = button
-                  setSelection({ projectId, skill })
-                }}
-                preferences={value}
-                saving={saving}
-                skills={skills}
-                update={update}
-              />
+              <div className="divide-y divide-border-subtle/70">
+                {groups.map(({ source: item, skills: groupSkills }) => {
+                  const sourceOff = value?.disabledSources.includes(item)
+                  const SourceIcon = workspaceSources.includes(item) ? Folder : User
+                  return (
+                    <Collapsible
+                      key={item}
+                      onOpenChange={(open) =>
+                        setCollapsedSources(changeMembership(collapsedSources, item, !open))
+                      }
+                      open={!collapsedSources.includes(item)}
+                    >
+                      <CollapsibleTrigger
+                        className="flex w-full cursor-pointer items-center gap-2 px-4 py-2.5 text-left text-xs font-medium text-text-secondary hover:bg-surface-secondary/60 hover:text-text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                        type="button"
+                      >
+                        <ChevronRight
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 transition-transform group-data-[state=open]/collapsible-trigger:rotate-90 motion-reduce:transition-none"
+                        />
+                        <SourceIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                        <span>{sourceLabels[item]}</span>
+                        {sourceOff ? (
+                          <Badge ink={false} size="sm" variant="secondary">
+                            Source off
+                          </Badge>
+                        ) : null}
+                        <span className="ml-auto font-mono text-text-tertiary tabular-nums">
+                          {groupSkills.length}
+                        </span>
+                      </CollapsibleTrigger>
+                      <CollapsibleContent ink={false}>
+                        <SkillsList
+                          onSelect={(skill, button) => {
+                            selectedButton.current = button
+                            setSelection({ projectId, skill })
+                          }}
+                          preferences={value}
+                          saving={saving}
+                          skills={groupSkills}
+                          update={update}
+                        />
+                      </CollapsibleContent>
+                    </Collapsible>
+                  )
+                })}
+              </div>
             ) : (
               <Empty className="rounded-none border-0 bg-transparent py-12" ink={false}>
                 <EmptyHeader>
@@ -582,14 +612,32 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
                     <ScrollText aria-hidden="true" />
                   </EmptyMedia>
                   <EmptyTitle>
-                    {current.catalog?.skills.length ? 'No matching skills' : 'No skills found'}
+                    {current.catalog?.skills.length ? 'No results' : 'Add your first skill'}
                   </EmptyTitle>
                   <EmptyDescription>
                     {current.catalog?.skills.length
                       ? 'No matching skills.'
-                      : 'No skills found in this workspace.'}
+                      : 'Open Skill sources to find an enabled folder. Add a skill there, then select Refresh.'}
                   </EmptyDescription>
                 </EmptyHeader>
+                {normalizedQuery || source !== 'all' || favoritesOnly ? (
+                  <EmptyContent>
+                    <Button
+                      ink={false}
+                      onClick={() => {
+                        setSource('all')
+                        setQuery('')
+                        setFavoritesOnly(false)
+                        setCollapsedSources([])
+                      }}
+                      size="xs"
+                      type="button"
+                      variant="outline"
+                    >
+                      Reset filters
+                    </Button>
+                  </EmptyContent>
+                ) : null}
               </Empty>
             )}
           </div>

@@ -55,6 +55,28 @@ beforeEach(() => {
 })
 
 describe('SkillsSettings', () => {
+  it('user disables visible skills when a source is collapsed, then finds its skills still enabled', async () => {
+    const user = userEvent.setup()
+    skillsApi.list.mockResolvedValue({
+      ...catalog,
+      skills: [
+        ...catalog.skills,
+        { ...catalog.skills[0], id: 'project-agents:check', name: 'check' },
+        { ...catalog.skills[0], source: 'user-codex', id: 'user-codex:plan', name: 'plan' }
+      ]
+    })
+    render(<SkillsSettings initialProjectId="active" />)
+    await user.click(await screen.findByRole('button', { name: /User · .codex/ }))
+    expect(screen.queryByRole('switch', { name: 'Enable plan' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Disable visible' }))
+    expect(screen.getByRole('switch', { name: 'Enable review' })).not.toBeChecked()
+    expect(screen.getByRole('switch', { name: 'Enable check' })).not.toBeChecked()
+
+    await user.type(screen.getByRole('textbox', { name: 'Search skills' }), 'plan')
+    expect(screen.getByRole('switch', { name: 'Enable plan' })).toBeChecked()
+    expect(screen.queryByRole('button', { name: 'View review' })).not.toBeInTheDocument()
+  })
+
   it('user disables a source when a skill is off, then reopening the source preserves the skill choice', async () => {
     const user = userEvent.setup()
     render(<SkillsSettings initialProjectId="active" />)
@@ -84,12 +106,12 @@ describe('SkillsSettings', () => {
     render(<SkillsSettings initialProjectId="active" />)
     await screen.findByRole('button', { name: 'View review' })
     await user.click(screen.getByRole('button', { name: 'Refresh' }))
-    expect(await screen.findByText('No skills found in this workspace.')).toBeVisible()
+    expect(await screen.findByText('Add your first skill')).toBeVisible()
   })
 
   it('user opens settings when the active workspace is pending, then it becomes the initial selection', async () => {
     const { rerender } = render(<SkillsSettings />)
-    await screen.findByText('No skills found in this workspace.')
+    await screen.findByText('Add your first skill')
     rerender(<SkillsSettings initialProjectId="active" />)
     expect(await screen.findByRole('button', { name: 'View review' })).toBeVisible()
     expect(screen.queryByRole('combobox', { name: 'Workspace' })).not.toBeInTheDocument()
@@ -113,7 +135,7 @@ describe('SkillsSettings', () => {
     expect(screen.getByText('No matching skills.')).toBeVisible()
     await user.clear(screen.getByRole('textbox', { name: 'Search skills' }))
     rerender(<SkillsSettings initialProjectId="default" />)
-    expect(await screen.findByText('No skills found in this workspace.')).toBeVisible()
+    expect(await screen.findByText('Add your first skill')).toBeVisible()
   })
 
   it.each(['Escape', 'Close'])(
@@ -151,7 +173,7 @@ describe('SkillsSettings', () => {
     const { rerender } = render(<SkillsSettings initialProjectId="active" />)
     await screen.findByLabelText('Loading skills')
     rerender(<SkillsSettings initialProjectId="default" />)
-    expect(await screen.findByText('No skills found in this workspace.')).toBeVisible()
+    expect(await screen.findByText('Add your first skill')).toBeVisible()
     await act(async () => resolveOld(catalog))
     expect(screen.queryByRole('button', { name: 'View review' })).not.toBeInTheDocument()
   })
