@@ -2,12 +2,12 @@ import { execFile } from 'node:child_process'
 import { access, readdir, readFile, stat } from 'node:fs/promises'
 import { extname, join, relative } from 'node:path'
 import { defineExtension, type Extension } from '../types'
+import { extractExportOutline, OUTLINE_EXTENSIONS } from '../../workspace/symbol-outline'
 import { resolveSessionKey } from './session-key'
 import * as z from 'zod'
 
 const MAX_SNAPSHOT_SESSIONS = 64
 const MAX_OUTLINE_FILE_BYTES = 64 * 1024
-const MAX_OUTLINE_SYMBOLS_PER_FILE = 8
 const OUTLINE_TRUNCATION_SUFFIX = ', …'
 
 const IGNORED_SNAPSHOT_DIRS = new Set([
@@ -27,20 +27,6 @@ const IGNORED_SNAPSHOT_DIRS = new Set([
   'vendor'
 ])
 
-const OUTLINE_EXTENSIONS = new Set([
-  '.js',
-  '.jsx',
-  '.mjs',
-  '.cjs',
-  '.ts',
-  '.tsx',
-  '.mts',
-  '.cts',
-  '.py',
-  '.go',
-  '.rs'
-])
-
 const PackageScriptsSchema = z.object({
   scripts: z.record(z.string(), z.string()).optional()
 })
@@ -51,147 +37,6 @@ export interface LocalContextSnapshotOptions {
   readonly maxEntries?: number
   readonly includeGitStatus?: boolean
   readonly includeSymbolOutlines?: boolean
-}
-
-function extractExportOutline(content: string, ext: string): string[] {
-  const symbols: string[] = []
-  const seenLabels = new Set<string>()
-  const seenNames = new Set<string>()
-  const add = (label: string, symbolName = label) => {
-    if (
-      symbols.length >= MAX_OUTLINE_SYMBOLS_PER_FILE ||
-      seenLabels.has(label) ||
-      seenNames.has(symbolName)
-    ) {
-      return
-    }
-    seenLabels.add(label)
-    seenNames.add(symbolName)
-    symbols.push(label)
-  }
-
-  if (ext === '.py') {
-    for (const match of content.matchAll(
-      /^(?:async\s+)?(?:def|class)\s+([A-Za-z_][A-Za-z0-9_]*)/gm
-    )) {
-      if (!match[1].startsWith('_')) add(match[1])
-    }
-    return symbols
-  }
-
-  if (ext === '.go') {
-    for (const match of content.matchAll(/^func\s+(?:\([^)]+\)\s*)?([A-Z][A-Za-z0-9_]*)/gm)) {
-      add(match[1])
-    }
-    return symbols
-  }
-
-  if (ext === '.rs') {
-    for (const match of content.matchAll(
-      /^pub\s+(?:async\s+)?(?:fn|struct|enum|trait)\s+([A-Za-z_][A-Za-z0-9_]*)/gm
-    )) {
-      add(match[1])
-    }
-    return symbols
-  }
-
-  for (const match of content.matchAll(
-    /^export\s+(?:default\s+)?(?:declare\s+)?(?:async\s+)?function\*?\s+([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*<[^>\n]{0,40}>)?\s*\((?:([^)\n]{0,40})\))?/gm
-  )) {
-    const params = match[2] !== undefined ? match[2].trim() : '…'
-    add(`fn ${match[1]}(${params})`, match[1])
-  }
-  for (const match of content.matchAll(
-    /^export\s+(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm
-  )) {
-    add(`class ${match[1]}`, match[1])
-  }
-  for (const match of content.matchAll(
-    /^export\s+(?:declare\s+)?(const|let|var)\s+(?!enum\b)([A-Za-z_$][A-Za-z0-9_$]*)\b/gm
-  )) {
-    add(`${match[1]} ${match[2]}`, match[2])
-  }
-  for (const match of content.matchAll(
-    /^export\s+(?:declare\s+)?(?:const\s+)?enum\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm
-  )) {
-    add(`enum ${match[1]}`, match[1])
-  }
-  for (const match of content.matchAll(
-    /^export\s+(?:declare\s+)?interface\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm
-  )) {
-    add(`interface ${match[1]}`, match[1])
-  }
-  for (const match of content.matchAll(
-    /^export\s+(?:declare\s+)?type\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:[=<])/gm
-  )) {
-    add(`type ${match[1]}`, match[1])
-  }
-  for (const match of content.matchAll(
-    /^export\s+declare\s+namespace\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm
-  )) {
-    add(`namespace ${match[1]}`, match[1])
-  }
-  for (const match of content.matchAll(/^[ \t]*export\s+(type\s+)?\{([\s\S]*?)\}/gm)) {
-    const isBlockType = Boolean(match[1])
-    const cleaned = match[2].replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
-    for (const rawEntry of cleaned.split(',')) {
-      let spec = rawEntry.trim()
-      if (!spec) continue
-      const isTypeSpec = isBlockType || /^type\s+/.test(spec)
-      spec = spec.replace(/^type\s+/, '').trim()
-      if (!spec) continue
-      const asMatch = /^([A-Za-z_$][A-Za-z0-9_$]*)\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)$/.exec(spec)
-      let name: string | null = null
-      if (asMatch) {
-        const orig = asMatch[1]
-        const alias = asMatch[2]
-        name = alias === 'default' ? orig : alias
-      } else if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(spec)) {
-        name = spec
-      }
-      if (!name) continue
-      add(isTypeSpec ? `type ${name}` : name, name)
-    }
-  }
-  for (const match of content.matchAll(
-    /^[ \t]*export\s+\*(?:\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*))?\s+from\s+['"]([^'"\n]+)['"]/gm
-  )) {
-    if (match[1]) {
-      add(`* as ${match[1]}`, match[1])
-    } else {
-      add(`* from '${match[2]}'`)
-    }
-  }
-  for (const match of content.matchAll(/^[ \t]*module\.exports\s*=\s*\{([\s\S]*?)\}/gm)) {
-    const cleaned = match[1].replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
-    for (const rawEntry of cleaned.split(',')) {
-      const trimmed = rawEntry.trim()
-      if (!trimmed) continue
-      const keyMatch = /^(?:async\s+)?([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*[:(]|$)/.exec(trimmed)
-      if (keyMatch) add(keyMatch[1])
-    }
-  }
-  for (const match of content.matchAll(
-    /^[ \t]*module\.exports\s*=\s*(?:async\s+)?function\*?\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm
-  )) {
-    add(`fn ${match[1]}()`, match[1])
-  }
-  for (const match of content.matchAll(
-    /^[ \t]*module\.exports\s*=\s*class\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm
-  )) {
-    add(`class ${match[1]}`, match[1])
-  }
-  for (const match of content.matchAll(
-    /^[ \t]*module\.exports\s*=\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:;|$)/gm
-  )) {
-    add(match[1])
-  }
-  for (const match of content.matchAll(
-    /^[ \t]*(?:module\.)?exports\.([A-Za-z_$][A-Za-z0-9_$]*)\s*=/gm
-  )) {
-    add(match[1])
-  }
-  return symbols
 }
 
 type WorkspaceTreeEntry = {

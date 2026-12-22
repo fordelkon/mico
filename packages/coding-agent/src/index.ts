@@ -245,3 +245,13 @@ export {
   type ToolProfile,
   type WorkspaceToolOptions
 } from './tools/workspace-tools'
+export {
+  extractExportOutline,
+  extractSymbolOutline,
+  extractSymbolSourceBlock,
+  isOutlineSourceExtension,
+  OUTLINE_EXTENSIONS,
+  type ExtractSymbolOutlineOptions,
+  type SymbolOutlineEntry,
+  type SymbolSourceBlock
+} from './workspace/symbol-outline'

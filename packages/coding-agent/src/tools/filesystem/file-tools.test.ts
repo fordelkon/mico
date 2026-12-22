@@ -265,4 +265,220 @@ describe('workspace file tools', () => {
     expect(order).toEqual(['start:first', 'end:first', 'start:second', 'end:second'])
     expect(stored).toBe('second')
   })
+
+  it('user reads a lockfile when no narrow limit is set, then Read returns lockfile guard guidance without loading raw content', async () => {
+    const context = await createStreamingContext()
+    const sentinel = 'SECRET_LOCKFILE_PAYLOAD_SHOULD_NOT_LOAD'
+    await writeFile(
+      join(context.cwd, 'pnpm-lock.yaml'),
+      `lockfileVersion: '9.0'\n# ${sentinel}\npackages:\n  foo@1.0.0: {}\n`
+    )
+    await writeFile(join(context.cwd, 'Cargo.lock'), `version = 3\n# ${sentinel}\n`)
+
+    let readWindowCalls = 0
+    const guardedTool = createReadTool({
+      operations: {
+        async readWindow() {
+          readWindowCalls += 1
+          return { text: sentinel, linesReturned: 1, hasMore: false }
+        }
+      }
+    })
+
+    const unbounded = await guardedTool.execute({ file_path: 'pnpm-lock.yaml' }, context)
+    expect(readWindowCalls).toBe(0)
+    expect(unbounded.output).not.toContain(sentinel)
+    expect(unbounded.output).toContain('package.json')
+    expect(unbounded.output).toContain('Grep')
+    expect(unbounded.output).toContain('limit <= 200')
+    expect(unbounded.details).toMatchObject({
+      path: 'pnpm-lock.yaml',
+      linesReturned: 0,
+      hasMore: true,
+      mode: 'lockfile-guard',
+      lockfile: 'pnpm-lock.yaml'
+    })
+    expect(context.deltas).toEqual([{ stream: 'preview', delta: unbounded.output }])
+
+    const tooWide = await guardedTool.execute(
+      { file_path: 'pnpm-lock.yaml', offset: 1, limit: 500 },
+      context
+    )
+    expect(readWindowCalls).toBe(0)
+    expect(tooWide.output).not.toContain(sentinel)
+    expect(tooWide.details).toMatchObject({ mode: 'lockfile-guard', lockfile: 'pnpm-lock.yaml' })
+
+    const cargoBlocked = await createReadTool().execute({ file_path: 'Cargo.lock' }, context)
+    expect(cargoBlocked.output).not.toContain(sentinel)
+    expect(cargoBlocked.output).toContain('Cargo.toml')
+    expect(cargoBlocked.details).toMatchObject({ mode: 'lockfile-guard', lockfile: 'Cargo.lock' })
+  })
+
+  it('user reads a lockfile when an explicit narrow limit is set, then Read returns exact requested lines', async () => {
+    const context = await createContext()
+    const lockLines = Array.from({ length: 50 }, (_, i) => `pkg-${i + 1}: 1.0.${i}`)
+    await writeFile(join(context.cwd, 'pnpm-lock.yaml'), `${lockLines.join('\n')}\n`)
+
+    const result = await createReadTool().execute(
+      { file_path: 'pnpm-lock.yaml', offset: 1, limit: 20 },
+      context
+    )
+
+    expect(result.output).toBe(
+      `${lockLines.slice(0, 20).join('\n')}\n\n[More content available. Use offset=21.]`
+    )
+    expect(result.details).toEqual({
+      path: 'pnpm-lock.yaml',
+      offset: 1,
+      limit: 20,
+      linesReturned: 20,
+      hasMore: true,
+      nextOffset: 21
+    })
+  })
+
+  function buildLargeTypeScriptSource() {
+    const lines: string[] = [
+      "import { EventEmitter } from 'node:events'",
+      "import { join } from 'node:path'",
+      ''
+    ]
+    for (let i = 4; i <= 36; i += 1) {
+      lines.push(`// Module dependency and protocol note line ${i}`)
+    }
+    lines.push('export interface BatchItem { id: string; payload: string }')
+    lines.push('export type BatchStatus = "pending" | "done"')
+    lines.push('export const DEFAULT_BATCH_SIZE = 32')
+    lines.push('')
+
+    const firstHandlerStart = lines.length + 1
+    for (let fnIndex = 0; fnIndex < 19; fnIndex += 1) {
+      lines.push(
+        `export async function processBatch${fnIndex}(items: BatchItem[], dir: string): Promise<number> {`
+      )
+      for (let bodyLine = 0; bodyLine < 44; bodyLine += 1) {
+        lines.push(
+          `  const step${bodyLine} = join(dir, items[${bodyLine % 4}]?.id ?? 'item-${fnIndex}-${bodyLine}')`
+        )
+      }
+      lines.push('  return items.length + step0.length')
+      lines.push('}')
+      lines.push('')
+    }
+    const firstHandlerEnd = firstHandlerStart + 46
+
+    const serviceClassStart = lines.length + 1
+    lines.push('export class BatchCoordinator extends EventEmitter {')
+    for (let m = 0; lines.length < 999; m += 1) {
+      lines.push(`  readonly slot${m} = DEFAULT_BATCH_SIZE + ${m}`)
+    }
+    lines.push('}')
+    const serviceClassEnd = lines.length
+
+    return {
+      content: lines.join('\n'),
+      firstHandlerStart,
+      firstHandlerEnd,
+      serviceClassStart,
+      serviceClassEnd
+    }
+  }
+
+  it('user reads a large source file when offset and limit are omitted, then Read returns an outline with header lines and JumpTable', async () => {
+    const context = await createStreamingContext()
+    const fixture = buildLargeTypeScriptSource()
+    await writeFile(join(context.cwd, 'big-service.ts'), fixture.content)
+
+    const result = await createReadTool().execute({ file_path: 'big-service.ts' }, context)
+
+    expect(result.details).toEqual({
+      path: 'big-service.ts',
+      offset: 1,
+      limit: 2_000,
+      linesReturned: 40,
+      hasMore: true,
+      mode: 'outline',
+      totalLines: 1_000,
+      symbolCount: 23
+    })
+    expect(result.output).toContain(
+      'Use Read(file_path, offset, limit) to read a specific symbol or section.'
+    )
+    expect(result.output).toContain('[Lines 1-40 (imports & declarations)]')
+    expect(result.output).toContain("import { EventEmitter } from 'node:events'")
+    expect(result.output).toContain('export interface BatchItem { id: string; payload: string }')
+    expect(result.output).toContain('export const DEFAULT_BATCH_SIZE = 32')
+    expect(result.output).toContain('[Symbol outline (JumpTable)]')
+    expect(result.output).toContain(
+      `L${fixture.firstHandlerStart}-L${fixture.firstHandlerEnd}  export async function processBatch0(items: BatchItem[], dir: string): Promise<number>`
+    )
+    expect(result.output).toContain(
+      `L${fixture.serviceClassStart}-L${fixture.serviceClassEnd}  export class BatchCoordinator extends EventEmitter`
+    )
+    expect(result.output.length).toBeLessThan(fixture.content.length * 0.25)
+    expect(context.deltas).toEqual([{ stream: 'preview', delta: result.output }])
+  })
+
+  it('user reads a large source file when explicit offset or limit is set, then Read returns verbatim paginated lines', async () => {
+    const context = await createContext()
+    const fixture = buildLargeTypeScriptSource()
+    await writeFile(join(context.cwd, 'big-service.ts'), fixture.content)
+    const tool = createReadTool()
+    const allLines = fixture.content.split('\n')
+
+    const symbolLen = fixture.firstHandlerEnd - fixture.firstHandlerStart + 1
+    const slice = await tool.execute(
+      { file_path: 'big-service.ts', offset: fixture.firstHandlerStart, limit: symbolLen },
+      context
+    )
+    const expectedSlice = allLines
+      .slice(fixture.firstHandlerStart - 1, fixture.firstHandlerEnd)
+      .join('\n')
+    expect(slice.output).toBe(
+      `${expectedSlice}\n\n[More content available. Use offset=${fixture.firstHandlerEnd + 1}.]`
+    )
+    expect(slice.details).toEqual({
+      path: 'big-service.ts',
+      offset: fixture.firstHandlerStart,
+      limit: symbolLen,
+      linesReturned: symbolLen,
+      hasMore: true,
+      nextOffset: fixture.firstHandlerEnd + 1
+    })
+
+    const explicitOffsetOnly = await tool.execute(
+      { file_path: 'big-service.ts', offset: 1 },
+      context
+    )
+    expect(explicitOffsetOnly.output).toBe(fixture.content)
+    expect(explicitOffsetOnly.details).toEqual({
+      path: 'big-service.ts',
+      offset: 1,
+      limit: 2_000,
+      linesReturned: 1_000,
+      hasMore: false
+    })
+  })
+
+  it('user reads a small source file when below outline thresholds, then Read returns full verbatim content', async () => {
+    const context = await createContext()
+    const smallSource = [
+      'export interface Small { ok: boolean }',
+      'export function check(value: Small): boolean {',
+      '  return value.ok',
+      '}'
+    ].join('\n')
+    await writeFile(join(context.cwd, 'small.ts'), smallSource)
+
+    const result = await createReadTool().execute({ file_path: 'small.ts' }, context)
+
+    expect(result.output).toBe(smallSource)
+    expect(result.details).toEqual({
+      path: 'small.ts',
+      offset: 1,
+      limit: 2_000,
+      linesReturned: 4,
+      hasMore: false
+    })
+  })
 })
