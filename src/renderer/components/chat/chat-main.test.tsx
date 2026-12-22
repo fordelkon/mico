@@ -568,7 +568,7 @@ describe('ChatMain', () => {
       </ProviderLibraryProvider>
     )
     const approval = screen.getByRole('group', { name: 'Pending tool approval' })
-    expect(within(approval).getByRole('button', { name: 'Allow once' })).toBeVisible()
+    expect(await within(approval).findByRole('button', { name: 'Allow once' })).toBeVisible()
     const transcript = await screen.findByLabelText('Messages')
     expect(within(transcript).queryByRole('button', { name: 'Allow once' })).not.toBeInTheDocument()
     expect(within(transcript).queryByRole('button', { name: 'Deny' })).not.toBeInTheDocument()
@@ -600,7 +600,9 @@ describe('ChatMain', () => {
     expect(approvalCounter).toBeVisible()
     expect(approvalCounter).toHaveAttribute('data-slot', 'badge')
     expect(approvalCounter).toHaveAttribute('data-variant', 'warning')
-    expect(within(approvalGroup).getByLabelText('Command')).toHaveTextContent('echo approval-demo')
+    expect(await within(approvalGroup).findByLabelText('Command')).toHaveTextContent(
+      'echo approval-demo'
+    )
     await act(async () => {
       chat.publish([
         approvalMessage([

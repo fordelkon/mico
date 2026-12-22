@@ -1,38 +1,104 @@
 import type { ContextMeasurement } from '@mico/coding-agent/contracts'
-import type * as React from 'react'
+import { Spinner } from '@mico/ui'
+import * as React from 'react'
 
-import { AboutSettings } from './about/about-settings'
-import { AgentsSettings } from './agents/agents-settings'
-import { AppearanceSettings } from './appearances/appearance-settings'
-import { ChatSettings } from './chat/chat-settings'
-import { DataSettings } from './data/data-settings'
-import { GeneralSettings } from './general/general-settings'
-import { GitSettings } from './git/git-settings'
-import { HooksSettings } from './hooks/hooks-settings'
-import { KeybindingsSettings } from './keybindings/keybindings-settings'
-import { McpSettings } from './mcp/mcp-settings'
-import { MemorySettings } from './memory/memory-settings'
-import { NetworkSettings } from './network/network-settings'
-import { NotificationsSettings } from './notifications/notifications-settings'
-import { PermissionsSettings } from './permissions/permissions-settings'
-import { PromptsSettings } from './prompts/prompts-settings'
 import { ProvidersSettings } from './providers/providers-settings'
-import { SecretsSettings } from './secrets/secrets-settings'
 import type { SettingsPage } from './settings-catalog'
-import { SkillsSettings } from './skills/skills-settings'
-import { TasksSettings } from './tasks/tasks-settings'
-import { UsageSettings } from './usage/usage-settings'
-import { WorkspaceSettings } from './workspaces/workspace-settings'
 
-function SettingsMain({
-  page = 'providers',
-  initialProjectId,
-  contextMeasurement
-}: {
-  page?: SettingsPage
-  initialProjectId?: string
+const AboutSettings = React.lazy(async () => {
+  const module = await import('./about/about-settings')
+  return { default: module.AboutSettings }
+})
+const AgentsSettings = React.lazy(async () => {
+  const module = await import('./agents/agents-settings')
+  return { default: module.AgentsSettings }
+})
+const AppearanceSettings = React.lazy(async () => {
+  const module = await import('./appearances/appearance-settings')
+  return { default: module.AppearanceSettings }
+})
+const ChatSettings = React.lazy(async () => {
+  const module = await import('./chat/chat-settings')
+  return { default: module.ChatSettings }
+})
+const DataSettings = React.lazy(async () => {
+  const module = await import('./data/data-settings')
+  return { default: module.DataSettings }
+})
+const GeneralSettings = React.lazy(async () => {
+  const module = await import('./general/general-settings')
+  return { default: module.GeneralSettings }
+})
+const GitSettings = React.lazy(async () => {
+  const module = await import('./git/git-settings')
+  return { default: module.GitSettings }
+})
+const HooksSettings = React.lazy(async () => {
+  const module = await import('./hooks/hooks-settings')
+  return { default: module.HooksSettings }
+})
+const KeybindingsSettings = React.lazy(async () => {
+  const module = await import('./keybindings/keybindings-settings')
+  return { default: module.KeybindingsSettings }
+})
+const McpSettings = React.lazy(async () => {
+  const module = await import('./mcp/mcp-settings')
+  return { default: module.McpSettings }
+})
+const MemorySettings = React.lazy(async () => {
+  const module = await import('./memory/memory-settings')
+  return { default: module.MemorySettings }
+})
+const NetworkSettings = React.lazy(async () => {
+  const module = await import('./network/network-settings')
+  return { default: module.NetworkSettings }
+})
+const NotificationsSettings = React.lazy(async () => {
+  const module = await import('./notifications/notifications-settings')
+  return { default: module.NotificationsSettings }
+})
+const PermissionsSettings = React.lazy(async () => {
+  const module = await import('./permissions/permissions-settings')
+  return { default: module.PermissionsSettings }
+})
+const PromptsSettings = React.lazy(async () => {
+  const module = await import('./prompts/prompts-settings')
+  return { default: module.PromptsSettings }
+})
+const SecretsSettings = React.lazy(async () => {
+  const module = await import('./secrets/secrets-settings')
+  return { default: module.SecretsSettings }
+})
+const SkillsSettings = React.lazy(async () => {
+  const module = await import('./skills/skills-settings')
+  return { default: module.SkillsSettings }
+})
+const TasksSettings = React.lazy(async () => {
+  const module = await import('./tasks/tasks-settings')
+  return { default: module.TasksSettings }
+})
+const UsageSettings = React.lazy(async () => {
+  const module = await import('./usage/usage-settings')
+  return { default: module.UsageSettings }
+})
+const WorkspaceSettings = React.lazy(async () => {
+  const module = await import('./workspaces/workspace-settings')
+  return { default: module.WorkspaceSettings }
+})
+
+function SettingsPageFallback(): React.JSX.Element {
+  return (
+    <div className="flex min-h-0 flex-1 items-center justify-center">
+      <Spinner className="size-5 text-text-tertiary" />
+    </div>
+  )
+}
+
+function renderSettingsPage(
+  page: SettingsPage,
+  initialProjectId?: string,
   contextMeasurement?: ContextMeasurement
-}): React.JSX.Element {
+): React.JSX.Element {
   switch (page) {
     case 'general':
       return <GeneralSettings />
@@ -77,6 +143,22 @@ function SettingsMain({
     case 'about':
       return <AboutSettings />
   }
+}
+
+function SettingsMain({
+  page = 'providers',
+  initialProjectId,
+  contextMeasurement
+}: {
+  page?: SettingsPage
+  initialProjectId?: string
+  contextMeasurement?: ContextMeasurement
+}): React.JSX.Element {
+  return (
+    <React.Suspense fallback={<SettingsPageFallback />}>
+      {renderSettingsPage(page, initialProjectId, contextMeasurement)}
+    </React.Suspense>
+  )
 }
 
 export { SettingsMain, type SettingsPage }

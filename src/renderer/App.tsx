@@ -86,7 +86,13 @@ function AppContent(): React.JSX.Element {
 
   const handleSelectSettingsPage = React.useCallback(
     (page: SettingsPage): void => {
-      if (activePageRef.current === 'settings' && page === settingsPage) return
+      if (activePageRef.current === 'settings') {
+        if (page === settingsPage) return
+        React.startTransition(() => {
+          setSettingsPage(page)
+        })
+        return
+      }
 
       activePageRef.current = 'settings'
       runPaperTransition('settings', () => {

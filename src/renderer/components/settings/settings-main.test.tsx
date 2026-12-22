@@ -204,10 +204,10 @@ describe('SettingsMain', () => {
     expect(persistedLibrary.customProviders[0].name).toBe('Latest name')
   })
 
-  it('user lands on the Appearance page when opening it, then the heading is visible', () => {
+  it('user lands on the Appearance page when opening it, then the heading is visible', async () => {
     render(<SettingsMain page="appearance" />)
 
-    expect(screen.getByRole('heading', { level: 1, name: 'Appearance' })).toBeVisible()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Appearance' })).toBeVisible()
   })
 
   it('user keeps the library intact when Strict Mode hydrates, then saves never run', async () => {
@@ -703,7 +703,7 @@ describe('SettingsMain', () => {
 
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
 
-    await user.hover(screen.getByRole('menuitemradio', { name: 'OpenAI' }))
+    await user.hover(await screen.findByRole('menuitemradio', { name: 'OpenAI' }))
 
     expect(await screen.findByRole('tooltip')).toHaveTextContent('OpenAI')
   })
@@ -808,10 +808,14 @@ describe('SettingsMain', () => {
 
     const openAiButton = await screen.findByRole('button', { name: 'OpenAI Provider' })
     const claudeButton = screen.getByRole('button', { name: 'Claude Provider' })
-    const openAiImg = openAiButton.querySelector('img')
-    const claudeImg = claudeButton.querySelector('img')
 
-    expect(openAiImg).toHaveClass('dark:invert')
-    expect(claudeImg).not.toHaveClass('dark:invert')
+    await waitFor(() => {
+      const openAiImg = openAiButton.querySelector('img')
+      const claudeImg = claudeButton.querySelector('img')
+
+      expect(openAiImg).toHaveClass('dark:invert')
+      expect(claudeImg).not.toBeNull()
+      expect(claudeImg).not.toHaveClass('dark:invert')
+    })
   })
 })

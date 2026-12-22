@@ -1,17 +1,17 @@
 import * as React from 'react'
 import type { ThemedToken } from 'shiki/core'
-import { bundledLanguages } from 'shiki/langs'
 
 import { useAppearance } from '../appearance-provider'
 
-import {
-  createStreamingCodeHighlighter,
-  highlightCodeStatic,
-  highlightCodeSync,
-  splitStableCode,
-  type StreamingCodeHighlight,
-  type StreamingCodeHighlighter
-} from './streaming-code-highlighter'
+import type { StreamingCodeHighlight, StreamingCodeHighlighter } from './streaming-code-highlighter'
+
+type StreamingCodeHighlighterModule = typeof import('./streaming-code-highlighter')
+type ShikiLangsModule = typeof import('shiki/langs')
+
+type LoadedHighlightRuntime = {
+  bundledLanguages: ShikiLangsModule['bundledLanguages']
+  highlighter: StreamingCodeHighlighterModule
+}
 
 type StreamingCodeHighlightOptions = {
   code: string
@@ -38,6 +38,38 @@ type StreamingCodeHighlightSession = {
   themesKey: string
 }
 
+const PLAIN_TEXT_LANGUAGES = new Set(['plaintext', 'text', 'txt'])
+
+let loadedHighlightRuntime: LoadedHighlightRuntime | null = null
+let highlightRuntimePromise: Promise<LoadedHighlightRuntime> | null = null
+
+function getLoadedHighlightRuntime(): LoadedHighlightRuntime | null {
+  return loadedHighlightRuntime
+}
+
+function loadHighlightRuntime(): Promise<LoadedHighlightRuntime> {
+  if (loadedHighlightRuntime) return Promise.resolve(loadedHighlightRuntime)
+  if (!highlightRuntimePromise) {
+    highlightRuntimePromise = Promise.all([
+      import('./streaming-code-highlighter'),
+      import('shiki/langs')
+    ])
+      .then(([highlighter, langs]) => {
+        const runtime: LoadedHighlightRuntime = {
+          bundledLanguages: langs.bundledLanguages,
+          highlighter
+        }
+        loadedHighlightRuntime = runtime
+        return runtime
+      })
+      .catch((error) => {
+        highlightRuntimePromise = null
+        throw error
+      })
+  }
+  return highlightRuntimePromise
+}
+
 const rawCodeState = (
   code: string,
   themesKey: string,
@@ -49,7 +81,10 @@ const rawCodeState = (
   tokenLines: null
 })
 
-function isSupportedLanguage(language: string): boolean {
+function isSupportedLanguage(
+  bundledLanguages: ShikiLangsModule['bundledLanguages'],
+  language: string
+): boolean {
   return Object.hasOwn(bundledLanguages, language)
 }
 
@@ -66,7 +101,8 @@ function useStreamingCodeHighlight({
   )
   const generationRef = React.useRef(0)
   const sessionRef = React.useRef<StreamingCodeHighlightSession | null>(null)
-  const supported = Boolean(language && isSupportedLanguage(language))
+  const highlightableLanguage =
+    language && !PLAIN_TEXT_LANGUAGES.has(language) ? language : undefined
   const hasExactState =
     !state.isFallback &&
     state.source.code === code &&
@@ -75,9 +111,17 @@ function useStreamingCodeHighlight({
     state.tokenLines !== null
 
   const syncTokenLines = React.useMemo(() => {
-    if (isStreaming || hasExactState || !supported || !language) return null
-    return highlightCodeSync({ code, language, themes })
-  }, [code, hasExactState, isStreaming, language, supported, themes])
+    if (isStreaming || hasExactState || !highlightableLanguage) return null
+    const runtime = getLoadedHighlightRuntime()
+    if (!runtime || !isSupportedLanguage(runtime.bundledLanguages, highlightableLanguage)) {
+      return null
+    }
+    return runtime.highlighter.highlightCodeSync({
+      code,
+      language: highlightableLanguage,
+      themes
+    })
+  }, [code, hasExactState, highlightableLanguage, isStreaming, themes])
 
   const publishHighlight = React.useEffectEvent((highlight: StreamingCodeHighlight) => {
     setState({
@@ -89,45 +133,23 @@ function useStreamingCodeHighlight({
   })
 
   React.useEffect(() => {
-    if (!language || !supported) {
-      generationRef.current += 1
+    const clearSession = (): void => {
       const previousSession = sessionRef.current
       sessionRef.current = null
       void previousSession?.highlighter.dispose()
+    }
+
+    if (!highlightableLanguage) {
+      generationRef.current += 1
+      clearSession()
       return
     }
 
-    // Settled blocks use the direct codeToTokens fast-path instead of spinning up TransformStreams.
-    if (!isStreaming) {
-      const previousSession = sessionRef.current
-      if (previousSession) {
-        sessionRef.current = null
-        void previousSession.highlighter.dispose()
-      }
-
-      if (hasExactState || syncTokenLines !== null) {
-        generationRef.current += 1
-        return
-      }
-
-      const generation = ++generationRef.current
-      void highlightCodeStatic({ code, language, themes }).then((highlight) => {
-        if (generation !== generationRef.current) return
-        publishHighlight(highlight)
-      })
-      return
-    }
-
-    const stableCode = splitStableCode(code, isStreaming).stable
-    const currentSession = sessionRef.current
-    const needsNewSession =
-      !currentSession ||
-      currentSession.language !== language ||
-      !code.startsWith(currentSession.code) ||
-      currentSession.themesKey !== themesKey
-
-    if (needsNewSession) {
-      const generation = ++generationRef.current
+    const startStreamingSession = (
+      runtime: LoadedHighlightRuntime,
+      generation: number,
+      stableCode: string
+    ): void => {
       const previousSession = sessionRef.current
       if (!stableCode) {
         sessionRef.current = null
@@ -135,7 +157,7 @@ function useStreamingCodeHighlight({
         return
       }
 
-      const highlighter = createStreamingCodeHighlighter({
+      const highlighter = runtime.highlighter.createStreamingCodeHighlighter({
         onTokens: (highlight) => {
           if (generation !== generationRef.current) return
 
@@ -143,26 +165,102 @@ function useStreamingCodeHighlight({
         },
         themes
       })
-      const session = { code, highlighter, isStreaming, language, stableCode, themesKey }
+      const session: StreamingCodeHighlightSession = {
+        code,
+        highlighter,
+        isStreaming,
+        language: highlightableLanguage,
+        stableCode,
+        themesKey
+      }
       sessionRef.current = session
       void previousSession?.highlighter.dispose()
 
-      void highlighter.update({ code, isStreaming, language })
-      return
+      void highlighter.update({ code, isStreaming, language: highlightableLanguage })
     }
 
-    if (currentSession.stableCode === stableCode && currentSession.isStreaming === isStreaming) {
-      // The raw tail renders from current props; publishing it would add a React update per token.
+    const runtime = getLoadedHighlightRuntime()
+    if (runtime) {
+      if (!isSupportedLanguage(runtime.bundledLanguages, highlightableLanguage)) {
+        generationRef.current += 1
+        clearSession()
+        return
+      }
+
+      // Settled blocks use the direct codeToTokens fast-path instead of spinning up TransformStreams.
+      if (!isStreaming) {
+        clearSession()
+
+        if (hasExactState || syncTokenLines !== null) {
+          generationRef.current += 1
+          return
+        }
+
+        const generation = ++generationRef.current
+        void runtime.highlighter
+          .highlightCodeStatic({ code, language: highlightableLanguage, themes })
+          .then((highlight) => {
+            if (generation !== generationRef.current) return
+            publishHighlight(highlight)
+          })
+        return
+      }
+
+      const stableCode = runtime.highlighter.splitStableCode(code, isStreaming).stable
+      const currentSession = sessionRef.current
+      const needsNewSession =
+        !currentSession ||
+        currentSession.language !== highlightableLanguage ||
+        !code.startsWith(currentSession.code) ||
+        currentSession.themesKey !== themesKey
+
+      if (needsNewSession) {
+        startStreamingSession(runtime, ++generationRef.current, stableCode)
+        return
+      }
+
+      if (currentSession.stableCode === stableCode && currentSession.isStreaming === isStreaming) {
+        // The raw tail renders from current props; publishing it would add a React update per token.
+        currentSession.code = code
+        return
+      }
+
       currentSession.code = code
+      currentSession.isStreaming = isStreaming
+      currentSession.stableCode = stableCode
+
+      void currentSession.highlighter.update({ code, isStreaming, language: highlightableLanguage })
       return
     }
 
-    currentSession.code = code
-    currentSession.isStreaming = isStreaming
-    currentSession.stableCode = stableCode
+    const generation = ++generationRef.current
+    void loadHighlightRuntime()
+      .then((loaded) => {
+        if (generation !== generationRef.current) return
 
-    void currentSession.highlighter.update({ code, isStreaming, language })
-  }, [code, hasExactState, isStreaming, language, supported, syncTokenLines, themes, themesKey])
+        if (!isSupportedLanguage(loaded.bundledLanguages, highlightableLanguage)) {
+          clearSession()
+          return
+        }
+
+        if (!isStreaming) {
+          clearSession()
+          if (hasExactState) return
+
+          void loaded.highlighter
+            .highlightCodeStatic({ code, language: highlightableLanguage, themes })
+            .then((highlight) => {
+              if (generation !== generationRef.current) return
+              publishHighlight(highlight)
+            })
+          return
+        }
+
+        const stableCode = loaded.highlighter.splitStableCode(code, isStreaming).stable
+        startStreamingSession(loaded, generation, stableCode)
+      })
+      .catch(() => undefined)
+  }, [code, hasExactState, highlightableLanguage, isStreaming, syncTokenLines, themes, themesKey])
 
   React.useEffect(
     () => () => {

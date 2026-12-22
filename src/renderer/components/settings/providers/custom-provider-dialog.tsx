@@ -16,9 +16,13 @@ import {
   Input,
   Textarea
 } from '@mico/ui'
-import { customProviderLogoSources } from '@renderer/assets/provider-logo-catalog'
 import lmStudioIcon from '@renderer/assets/providers/lmstudio.svg'
-import { isMonochromeProviderLogoSource } from '@renderer/components/providers/provider-icon'
+import {
+  getCachedProviderLogoSources,
+  isMonochromeProviderLogoSource,
+  loadProviderLogoSources,
+  type ProviderLogoSource
+} from '@renderer/components/providers/provider-icon'
 import { useProviderLibraryActions } from '@renderer/components/providers/provider-library'
 import {
   CustomProviderSchema,
@@ -80,26 +84,31 @@ function formatLogoLabel(id: string): string {
   )
 }
 
-const customProviderLogoIcons = customProviderLogoSources
-  .map(({ id, source }) => ({
-    id,
-    label: formatLogoLabel(id),
-    preview: (
-      <img
-        alt=""
-        aria-hidden="true"
-        className={isMonochromeProviderLogoSource(source) ? 'size-5 dark:invert' : 'size-5'}
-        loading="lazy"
-        src={source}
-      />
-    )
-  }))
-  .sort((left, right) => left.label.localeCompare(right.label)) satisfies CustomProviderIcon[]
+let cachedLogoIcons: readonly CustomProviderIcon[] | null = null
 
-const allCustomProviderIcons: readonly CustomProviderIcon[] = [
-  ...customProviderIcons,
-  ...customProviderLogoIcons
-]
+function buildCustomProviderLogoIcons(
+  logoSources: readonly ProviderLogoSource[]
+): readonly CustomProviderIcon[] {
+  if (cachedLogoIcons) return cachedLogoIcons
+
+  cachedLogoIcons = logoSources
+    .map(({ id, source }) => ({
+      id,
+      label: formatLogoLabel(id),
+      preview: (
+        <img
+          alt=""
+          aria-hidden="true"
+          className={isMonochromeProviderLogoSource(source) ? 'size-5 dark:invert' : 'size-5'}
+          loading="lazy"
+          src={source}
+        />
+      )
+    }))
+    .sort((left, right) => left.label.localeCompare(right.label))
+
+  return cachedLogoIcons
+}
 
 function CustomProviderDialog({
   children,
@@ -125,8 +134,18 @@ function CustomProviderDialog({
   const [previewedIcon, setPreviewedIcon] = React.useState<{ id: string; label: string } | null>(
     null
   )
+  const [vendorProviderIcons, setVendorProviderIcons] = React.useState<
+    readonly CustomProviderIcon[]
+  >(() => {
+    const cachedSources = getCachedProviderLogoSources()
+    return cachedSources ? buildCustomProviderLogoIcons(cachedSources) : []
+  })
   const iconPreviewId = React.useId()
   const customProviderIconSearchRef = React.useRef<HTMLInputElement>(null)
+  const allCustomProviderIcons = React.useMemo<readonly CustomProviderIcon[]>(
+    () => [...customProviderIcons, ...vendorProviderIcons],
+    [vendorProviderIcons]
+  )
   const selectedCustomProviderIcon =
     allCustomProviderIcons.find((icon) => icon.id === customProviderIcon) ?? customProviderIcons[0]
   const selectedCustomProviderApiFormat =
@@ -141,8 +160,25 @@ function CustomProviderDialog({
           label.toLocaleLowerCase().includes(normalizedIconSearch) ||
           id.includes(normalizedIconSearch)
       ),
-    [normalizedIconSearch]
+    [allCustomProviderIcons, normalizedIconSearch]
   )
+
+  React.useEffect(() => {
+    if (!open || vendorProviderIcons.length > 0) return
+
+    let active = true
+    void loadProviderLogoSources()
+      .then((sources) => {
+        if (active) {
+          setVendorProviderIcons(buildCustomProviderLogoIcons(sources))
+        }
+      })
+      .catch(() => undefined)
+
+    return () => {
+      active = false
+    }
+  }, [open, vendorProviderIcons.length])
 
   React.useEffect(() => {
     const animationFrame = isCustomProviderIconMenuOpen

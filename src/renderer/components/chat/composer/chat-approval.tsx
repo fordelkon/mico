@@ -1,7 +1,11 @@
 import { Badge } from '@mico/ui'
 import { type ConversationTranscriptSource, usePendingApprovals } from '@renderer/hooks/chat'
 import * as React from 'react'
-import { ToolPermissionCard } from '../conversation/tools/tool-permission-card'
+
+const ToolPermissionCard = React.lazy(async () => {
+  const module = await import('../conversation/tools/tool-permission-card')
+  return { default: module.ToolPermissionCard }
+})
 
 /** Pending decisions belong to the active turn's composer, outside the transcript scroll area. */
 function ChatApproval({
@@ -25,12 +29,14 @@ function ChatApproval({
           </Badge>
         </div>
       ) : null}
-      <ToolPermissionCard
-        key={current.approvalId}
-        permission={current}
-        isActive
-        onRespond={respond}
-      />
+      <React.Suspense fallback={null}>
+        <ToolPermissionCard
+          key={current.approvalId}
+          permission={current}
+          isActive
+          onRespond={respond}
+        />
+      </React.Suspense>
     </section>
   )
 }
