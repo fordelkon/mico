@@ -337,7 +337,7 @@ function AppSidebar({
                 {filter ? (
                   <button
                     aria-label="Clear settings search"
-                    className="absolute top-1/2 right-1.5 flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-text-tertiary transition-colors hover:bg-surface-secondary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring"
+                    className="absolute top-1/2 right-1.5 flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-text-tertiary transition-[background-color,color,transform] duration-150 ease-out hover:bg-surface-secondary hover:text-text-primary active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none motion-reduce:active:scale-100"
                     onClick={() => setFilter('')}
                     type="button"
                   >
@@ -388,7 +388,7 @@ function AppSidebar({
                           >
                             <SidebarMenuButton
                               aria-current={settingsPage === page ? 'page' : undefined}
-                              className="h-[32px] gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color] duration-150 ease-out hover:bg-transparent hover:text-text-primary data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow) [&_svg]:size-[15px] [&_svg]:text-text-tertiary data-[active=true]:[&_svg]:text-text-primary"
+                              className="h-[32px] gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow) motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-[15px] [&_svg]:text-text-tertiary data-[active=true]:[&_svg]:text-text-primary"
                               isActive={settingsPage === page}
                               onClick={() => onSelectSettingsPage?.(page)}
                               tooltip={label}
@@ -435,8 +435,9 @@ function AppSidebar({
         <SidebarFooter>
           {!settingsActive && (
             <SidebarMenu>
-              <SidebarMenuItem>
+              <SidebarMenuItem className="mx-1.5">
                 <SidebarMenuButton
+                  className="h-[34px] gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-sidebar-row-hover hover:text-text-primary active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-[15px] [&_svg]:text-text-tertiary hover:[&_svg]:text-text-primary"
                   onClick={onOpenSettings}
                   tooltip={`Settings (${shortcutModifier},)`}
                 >
@@ -516,113 +517,157 @@ function AppSidebar({
         open={searchOpen}
         title="Search"
       >
-        <CommandInput placeholder="Search threads and actions..." />
-        <CommandList>
-          <CommandEmpty>No results found.</CommandEmpty>
-          {searchOpen && conversations.length > 0 && (
-            <>
-              <CommandGroup heading="Conversations">
-                {conversations.map((conversation) => {
-                  const project = conversation.projectId
-                    ? projectsById.get(conversation.projectId)
-                    : undefined
-                  const projectLabel =
-                    project?.name ?? (conversation.projectId ? 'Unavailable workspace' : 'Chats')
+        {searchOpen ? (
+          <>
+            <CommandInput placeholder="Search threads and actions..." />
+            <CommandList>
+              <CommandEmpty>No results found.</CommandEmpty>
+              {conversations.length > 0 && (
+                <>
+                  <CommandGroup heading="Conversations">
+                    {conversations.map((conversation) => {
+                      const project = conversation.projectId
+                        ? projectsById.get(conversation.projectId)
+                        : undefined
+                      const projectLabel =
+                        project?.name ??
+                        (conversation.projectId ? 'Unavailable workspace' : 'Chats')
+                      return (
+                        <CommandItem
+                          key={conversation.id}
+                          value={conversation.id}
+                          keywords={[
+                            conversation.title,
+                            projectLabel,
+                            project?.rootPath ?? conversation.cwd ?? ''
+                          ]}
+                          onSelect={() => {
+                            setSearchOpen(false)
+                            handleConversationSelection(conversation.id)
+                          }}
+                        >
+                          <span className="min-w-0 truncate">{conversation.title}</span>
+                          <span
+                            data-slot="command-shortcut"
+                            className="app-sidebar__search-command-meta ml-auto max-w-32 shrink-0 truncate text-[11px] font-normal tracking-normal text-text-tertiary"
+                          >
+                            {projectLabel}
+                          </span>
+                        </CommandItem>
+                      )
+                    })}
+                  </CommandGroup>
+                  <CommandSeparator />
+                </>
+              )}
+              <CommandGroup heading="Quick Actions">
+                <CommandItem
+                  keywords={['new', 'chat', 'conversation', 'compose']}
+                  onSelect={() => {
+                    setSearchOpen(false)
+                    onNewChat()
+                  }}
+                  value="New chat"
+                >
+                  <SquarePen aria-hidden="true" />
+                  <span className="min-w-0 truncate">New chat</span>
+                  <CommandShortcut>
+                    <Kbd
+                      className="app-sidebar__search-command-kbd"
+                      ink={false}
+                      seed="cmd-new-chat"
+                    >
+                      {shortcutModifier} N
+                    </Kbd>
+                  </CommandShortcut>
+                </CommandItem>
+                <CommandItem
+                  keywords={['appearance', 'mode', 'color', 'theme', 'system', 'light', 'dark']}
+                  onSelect={() => {
+                    void setPreference(nextAppearancePreference(preference))
+                  }}
+                  value="theme system light dark"
+                >
+                  <Moon aria-hidden="true" />
+                  <span className="min-w-0 truncate">Theme</span>
+                  <CommandShortcut className="app-sidebar__search-command-badge">
+                    {appearancePreferenceLabels[preference]}
+                  </CommandShortcut>
+                </CommandItem>
+                <CommandItem
+                  keywords={['settings', 'preferences', 'config', 'options']}
+                  onSelect={() => {
+                    setSearchOpen(false)
+                    onOpenSettings()
+                  }}
+                  value="Open Settings"
+                >
+                  <Settings aria-hidden="true" />
+                  <span className="min-w-0 truncate">Open Settings</span>
+                  <CommandShortcut>
+                    <Kbd
+                      className="app-sidebar__search-command-kbd"
+                      ink={false}
+                      seed="cmd-open-settings"
+                    >
+                      {shortcutModifier} ,
+                    </Kbd>
+                  </CommandShortcut>
+                </CommandItem>
+              </CommandGroup>
+              <CommandSeparator />
+              <CommandGroup heading="Settings">
+                {settingsItems.map(({ page, label, keywords, Icon, group }) => {
+                  const itemLabel = page === 'mcp' ? 'MCP settings' : `${label} settings`
                   return (
                     <CommandItem
-                      key={conversation.id}
-                      value={conversation.id}
-                      keywords={[
-                        conversation.title,
-                        projectLabel,
-                        project?.rootPath ?? conversation.cwd ?? ''
-                      ]}
-                      onSelect={() => {
-                        setSearchOpen(false)
-                        handleConversationSelection(conversation.id)
-                      }}
+                      key={page}
+                      keywords={[group, ...keywords.split(' ')]}
+                      onSelect={() => handleSelectSettingsFromCommand(page)}
+                      value={itemLabel}
                     >
-                      <span className="min-w-0 truncate">{conversation.title}</span>
-                      <span className="ml-auto max-w-32 truncate text-xs text-muted-foreground">
-                        {projectLabel}
+                      <Icon aria-hidden="true" />
+                      <span className="min-w-0 truncate">{itemLabel}</span>
+                      <span
+                        aria-hidden="true"
+                        data-slot="command-shortcut"
+                        className="app-sidebar__search-command-meta ml-auto shrink-0 text-[11px] font-normal tracking-normal text-text-tertiary"
+                      >
+                        {group}
                       </span>
                     </CommandItem>
                   )
                 })}
               </CommandGroup>
-              <CommandSeparator />
-            </>
-          )}
-          <CommandGroup heading="Quick Actions">
-            <CommandItem
-              keywords={['new', 'chat', 'conversation', 'compose']}
-              onSelect={() => {
-                setSearchOpen(false)
-                onNewChat()
-              }}
-              value="New chat"
-            >
-              <SquarePen aria-hidden="true" />
-              New chat
-              <CommandShortcut>
-                <Kbd
-                  className="h-5 px-1.5 text-[10px] tracking-normal"
-                  ink={false}
-                  seed="cmd-new-chat"
-                >
-                  {shortcutModifier} N
+            </CommandList>
+            <Separator className="bg-border-subtle/70" ink={false} variant="hairline" />
+            <div aria-hidden="true" className="app-sidebar__search-command-footer">
+              <span className="app-sidebar__search-command-hint">
+                <span className="app-sidebar__search-command-key-pair">
+                  <Kbd ink={false} seed="cmd-up">
+                    ↑
+                  </Kbd>
+                  <Kbd ink={false} seed="cmd-down">
+                    ↓
+                  </Kbd>
+                </span>
+                navigate
+              </span>
+              <span className="app-sidebar__search-command-hint">
+                <Kbd ink={false} seed="cmd-enter">
+                  ↵
                 </Kbd>
-              </CommandShortcut>
-            </CommandItem>
-            <CommandItem
-              onSelect={() => {
-                void setPreference(nextAppearancePreference(preference))
-              }}
-              value="theme system light dark"
-            >
-              <Moon aria-hidden="true" />
-              Theme
-              <CommandShortcut>{appearancePreferenceLabels[preference]}</CommandShortcut>
-            </CommandItem>
-            {settingsItems.map(({ page, label, keywords, Icon }) => (
-              <CommandItem
-                key={page}
-                keywords={keywords.split(' ')}
-                onSelect={() => handleSelectSettingsFromCommand(page)}
-                value={page === 'mcp' ? 'MCP settings' : label + ' settings'}
-              >
-                <Icon aria-hidden="true" />
-                {page === 'mcp' ? 'MCP' : label} settings
-              </CommandItem>
-            ))}
-          </CommandGroup>
-        </CommandList>
-        <Separator className="bg-border-subtle/70" ink={false} variant="hairline" />
-        <div aria-hidden="true" className="app-sidebar__search-command-footer">
-          <span className="app-sidebar__search-command-hint">
-            <span className="app-sidebar__search-command-key-pair">
-              <Kbd ink={false} seed="cmd-up">
-                ↑
-              </Kbd>
-              <Kbd ink={false} seed="cmd-down">
-                ↓
-              </Kbd>
-            </span>
-            navigate
-          </span>
-          <span className="app-sidebar__search-command-hint">
-            <Kbd ink={false} seed="cmd-enter">
-              ↵
-            </Kbd>
-            select
-          </span>
-          <span className="app-sidebar__search-command-hint">
-            <Kbd ink={false} seed="cmd-esc">
-              esc
-            </Kbd>
-            close
-          </span>
-        </div>
+                select
+              </span>
+              <span className="app-sidebar__search-command-hint">
+                <Kbd ink={false} seed="cmd-esc">
+                  esc
+                </Kbd>
+                close
+              </span>
+            </div>
+          </>
+        ) : null}
       </CommandDialog>
     </>
   )

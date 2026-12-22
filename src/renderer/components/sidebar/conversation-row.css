@@ -15,17 +15,19 @@
   white-space: nowrap;
 }
 
+/* Fade overflowing titles smoothly before trailing actions or status spinners, including active rows. */
 [data-slot="sidebar-menu-button"][data-title-overflowing="true"] .conversation-row__title-viewport {
-  mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
 }
 
+/* Keep a softer right-edge fade during hover/focus marquee scroll so text never clips abruptly into actions. */
 [data-slot="sidebar-menu-button"][data-title-overflowing="true"]:hover
   .conversation-row__title-viewport,
 .conversation-row:has(
     [data-slot="sidebar-menu-button"][data-title-overflowing="true"]:focus-visible
   )
   .conversation-row__title-viewport {
-  mask-image: none;
+  mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent);
 }
 
 .conversation-row:has(
@@ -93,8 +95,8 @@
 .conversation-row__actions {
   position: absolute;
   z-index: 20;
-  top: 4px;
-  right: 10px;
+  top: 5px;
+  right: 6px;
   opacity: 0;
   pointer-events: none;
   transition: opacity 150ms ease-out;
@@ -104,7 +106,7 @@
   position: absolute;
   z-index: 15;
   top: 10px;
-  right: 15px;
+  right: 11px;
   pointer-events: none;
   opacity: 0;
   transition: opacity 150ms ease-out;
@@ -118,7 +120,7 @@
 .conversation-row__shortcut {
   position: absolute;
   top: 7px;
-  right: 10px;
+  right: 6px;
   height: 20px;
   padding-inline: 5px;
   border: 1px solid var(--sidebar-search-kbd-border);
@@ -203,5 +205,15 @@
 
   .conversation-row[data-deleting="true"] [data-slot="sidebar-menu-button"] {
     mask-image: none;
+  }
+
+  /* Keep the resting right-edge fade when reduced motion suppresses marquee scrolling. */
+  [data-slot="sidebar-menu-button"][data-title-overflowing="true"]:hover
+    .conversation-row__title-viewport,
+  .conversation-row:has(
+      [data-slot="sidebar-menu-button"][data-title-overflowing="true"]:focus-visible
+    )
+    .conversation-row__title-viewport {
+    mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
   }
 }

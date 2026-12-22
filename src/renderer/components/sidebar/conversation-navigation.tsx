@@ -210,7 +210,7 @@ function ProjectConversations({
               <CollapsibleTrigger asChild>
                 <SidebarMenuButton
                   aria-label={`Toggle ${group.name} conversations`}
-                  className="h-[34px] w-7 shrink-0 justify-center rounded-l-lg rounded-r-none px-1.5 text-[13px] font-normal text-text-secondary hover:bg-sidebar-row-hover"
+                  className="h-[34px] w-7 shrink-0 justify-center rounded-l-lg rounded-r-none px-1.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-sidebar-row-hover hover:text-text-primary active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
                 >
                   <ChevronRight
                     aria-hidden="true"
@@ -224,7 +224,7 @@ function ProjectConversations({
               </CollapsibleTrigger>
               <SidebarMenuButton
                 aria-label={group.name}
-                className="project-group__main h-[34px] min-w-0 flex-1 rounded-l-none rounded-r-lg px-2 text-[13px] font-medium text-text-primary hover:bg-sidebar-row-hover"
+                className="project-group__main h-[34px] min-w-0 flex-1 rounded-l-none rounded-r-lg px-2 text-[13px] font-medium text-text-primary transition-[background-color,color,transform] duration-150 ease-out hover:bg-sidebar-row-hover active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
                 data-has-status={hasCollapsedStatus || undefined}
                 onClick={() => {
                   if (project) onSelectProject(project)
@@ -255,7 +255,7 @@ function ProjectConversations({
               {project && (
                 <div className="project-group__new-chat">
                   <IconTooltipButton
-                    className="text-text-tertiary hover:bg-sidebar-row-action hover:text-text-primary"
+                    className="text-text-tertiary transition-[background-color,color,transform] duration-150 ease-out hover:bg-sidebar-row-action hover:text-text-primary active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
                     icon={<Plus aria-hidden="true" />}
                     ink={false}
                     label={`New chat in ${group.name}`}
@@ -310,7 +310,7 @@ function ConversationNavigation({
   return (
     <>
       {groups.length > 0 && (
-        <SidebarGroupLabel className="px-3 text-[11px] font-medium tracking-wide text-text-tertiary">
+        <SidebarGroupLabel className="px-3 text-[10.5px] font-semibold tracking-[0.06em] text-text-tertiary/85 uppercase">
           Projects
         </SidebarGroupLabel>
       )}
@@ -332,7 +332,7 @@ function ConversationNavigation({
               <Separator className="bg-border-subtle/70" ink={false} variant="hairline" />
             </div>
           )}
-          <SidebarGroupLabel className="px-3 text-[11px] font-medium tracking-wide text-text-tertiary">
+          <SidebarGroupLabel className="px-3 text-[10.5px] font-semibold tracking-[0.06em] text-text-tertiary/85 uppercase">
             Recent chats
           </SidebarGroupLabel>
           <ConversationList
