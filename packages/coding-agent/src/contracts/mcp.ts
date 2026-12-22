@@ -20,7 +20,8 @@ const mcpTraceFields = {
 const McpCallResultSchema = z.object({
   serverName,
   text: z.string(),
-  isTruncated: z.boolean()
+  isTruncated: z.boolean(),
+  redactedSecrets: z.number().int().nonnegative().optional()
 })
 
 const McpSearchResultsSchema = z.object({
@@ -30,10 +31,14 @@ const McpSearchResultsSchema = z.object({
       serverName,
       name: toolName,
       description: z.string().max(2048),
-      inputSchema: jsonObject
+      inputSchema: jsonObject,
+      schemaDeferred: z.boolean().optional(),
+      requiredParams: z.array(z.string()).optional()
     })
   ),
-  nextOffset: z.number().int().positive().optional()
+  nextOffset: z.number().int().positive().optional(),
+  schemaDeferred: z.boolean().optional(),
+  schemaHint: z.string().optional()
 })
 
 export { McpCallInputSchema, McpCallResultSchema, McpSearchResultsSchema, mcpTraceFields }

@@ -2,7 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { JsonObject } from '@mico/ai-providers'
 import { parseToolTracePayload, toStoredToolTrace } from '../presentation/tool-trace-presentation'
 import { McpCallResultSchema, McpSearchResultsSchema } from '../contracts/mcp'
-import type { McpTool } from './mcp-tools'
+import {
+  MAX_MCP_INLINE_BYTES,
+  MCP_DEFERRED_SCHEMA_BYTES_THRESHOLD,
+  MCP_DEFERRED_TOOL_COUNT_THRESHOLD,
+  presentMcpCallOutput,
+  shouldDeferMcpSchemas,
+  type McpTool
+} from './mcp-tools'
 import type { ToolPermissionOptions } from './permissions'
 import { createWorkspaceTools } from './workspace-tools'
 
@@ -36,7 +43,11 @@ describe('MCP tools', () => {
     }))
     const registry = createWorkspaceTools('/project', { mcpTools: [...others, entry] })
     const { result } = await registry.execute(
-      { toolName: 'SearchMcpTools', toolCallId: 'find', input: { query: 'ADD_COMMENT' } },
+      {
+        toolName: 'SearchMcpTools',
+        toolCallId: 'find',
+        input: { query: 'ADD_COMMENT', includeSchema: true }
+      },
       new AbortController().signal
     )
     const page = McpSearchResultsSchema.parse(JSON.parse(result.output))
@@ -54,7 +65,11 @@ describe('MCP tools', () => {
     const registry = createWorkspaceTools('/project', { mcpTools: [...tools, entry] })
     const search = async (offset: number) => {
       const { result } = await registry.execute(
-        { toolName: 'SearchMcpTools', toolCallId: 'search', input: { query: 'LOOKUP', offset } },
+        {
+          toolName: 'SearchMcpTools',
+          toolCallId: 'search',
+          input: { query: 'LOOKUP', offset, includeSchema: true }
+        },
         new AbortController().signal
       )
       expect(result.isError).toBe(false)
@@ -162,5 +177,316 @@ describe('MCP tools', () => {
     expect(reply.serverName).toBe(entry.serverName)
     expect(reply.isTruncated).toBe(true)
     expect(reply.text).toMatch(/^OK🟢+$/u)
+  })
+
+  it('user connects 50 MCP tools when browsing the catalog, then Token-0 stays fixed and schemas defer until narrowed', async () => {
+    const fiftyTools: McpTool[] = Array.from({ length: 50 }, (_, index) => {
+      const padded = String(index).padStart(2, '0')
+      return {
+        ...entry,
+        name: `issue_action_${padded}`,
+        description: `Run workflow action ${padded} against the external issue tracker.`,
+        inputSchema: {
+          type: 'object',
+          description: `Full parameter specification for issue_action_${padded}.`,
+          properties: {
+            targetId: {
+              type: 'string',
+              description: 'Unique identifier of the target issue record in the remote tracker.'
+            },
+            payload: {
+              type: 'object',
+              description:
+                'Structured action payload with optional metadata fields and audit tags.',
+              properties: {
+                summary: { type: 'string', description: 'Short summary for the remote audit log.' },
+                details: { type: 'string', description: 'Detailed markdown body for the action.' },
+                priority: { type: 'string', enum: ['low', 'medium', 'high', 'critical'] }
+              }
+            }
+          },
+          required: ['targetId', 'payload']
+        }
+      }
+    })
+    const registry = createWorkspaceTools('/project', { mcpTools: fiftyTools })
+
+    // Token-0 keeps only the two fixed MCP meta-tools regardless of connected catalog size.
+    const mcpDefinitions = registry.definitions.filter(
+      (tool) => tool.name === 'SearchMcpTools' || tool.name === 'CallMcpTool'
+    )
+    expect(mcpDefinitions.map((tool) => tool.name)).toEqual(['SearchMcpTools', 'CallMcpTool'])
+    const tokenZeroBytes = Buffer.byteLength(JSON.stringify(mcpDefinitions))
+    const expandedBytes = Buffer.byteLength(
+      JSON.stringify(
+        fiftyTools.map(({ name, description, inputSchema }) => ({
+          name,
+          description,
+          inputSchema
+        }))
+      )
+    )
+    expect(tokenZeroBytes).toBeLessThan(expandedBytes * 0.2)
+
+    expect(MCP_DEFERRED_TOOL_COUNT_THRESHOLD).toBe(16)
+    expect(MCP_DEFERRED_SCHEMA_BYTES_THRESHOLD).toBe(12 * 1024)
+    expect(shouldDeferMcpSchemas(fiftyTools)).toBe(true)
+    expect(shouldDeferMcpSchemas(fiftyTools.slice(0, 16))).toBe(false)
+    expect(
+      shouldDeferMcpSchemas([
+        { ...entry, inputSchema: { type: 'object', description: 'x'.repeat(13 * 1024) } }
+      ])
+    ).toBe(true)
+
+    // Multi-tool browsing defers bulky schemas and supplies required parameter hints.
+    const browse = await registry.execute(
+      { toolName: 'SearchMcpTools', toolCallId: 'browse-50', input: {} },
+      new AbortController().signal
+    )
+    expect(browse.result.isError).toBe(false)
+    expect(browse.result.output).not.toContain(entry.target)
+    const browsePage = McpSearchResultsSchema.parse(JSON.parse(browse.result.output))
+    expect(browsePage.tools).toHaveLength(50)
+    expect(browsePage.schemaDeferred).toBe(true)
+    expect(browsePage.schemaHint).toContain('includeSchema: true')
+    expect(browsePage.tools[0]).toMatchObject({
+      name: 'issue_action_00',
+      schemaDeferred: true,
+      requiredParams: ['targetId', 'payload'],
+      inputSchema: { deferred: true }
+    })
+    expect(browsePage.tools[0].inputSchema).not.toHaveProperty('properties')
+
+    // Narrowing with exactTool discloses the full schema on demand.
+    const exact = await registry.execute(
+      {
+        toolName: 'SearchMcpTools',
+        toolCallId: 'exact-27',
+        input: { exactTool: 'issue_action_27' }
+      },
+      new AbortController().signal
+    )
+    const exactPage = McpSearchResultsSchema.parse(JSON.parse(exact.result.output))
+    expect(exactPage.schemaDeferred).toBeUndefined()
+    expect(exactPage.schemaHint).toBeUndefined()
+    expect(exactPage.tools).toHaveLength(1)
+    expect(exactPage.tools[0].inputSchema).toEqual(fiftyTools[27].inputSchema)
+
+    // Narrowing with a single-match query also discloses the full schema.
+    const narrow = await registry.execute(
+      { toolName: 'SearchMcpTools', toolCallId: 'narrow-42', input: { query: 'issue_action_42' } },
+      new AbortController().signal
+    )
+    const narrowPage = McpSearchResultsSchema.parse(JSON.parse(narrow.result.output))
+    expect(narrowPage.schemaDeferred).toBeUndefined()
+    expect(narrowPage.tools).toHaveLength(1)
+    expect(narrowPage.tools[0].inputSchema).toEqual(fiftyTools[42].inputSchema)
+
+    // Explicit includeSchema: true with limit paginates full schemas on demand.
+    const explicit = await registry.execute(
+      {
+        toolName: 'SearchMcpTools',
+        toolCallId: 'explicit-schemas',
+        input: { query: 'issue_action_0', includeSchema: true, limit: 3 }
+      },
+      new AbortController().signal
+    )
+    const explicitPage = McpSearchResultsSchema.parse(JSON.parse(explicit.result.output))
+    expect(explicitPage.schemaDeferred).toBeUndefined()
+    expect(explicitPage.tools).toHaveLength(3)
+    expect(explicitPage.nextOffset).toBe(3)
+    expect(explicitPage.tools[0].inputSchema).toEqual(fiftyTools[0].inputSchema)
+    expect(entry.call).not.toHaveBeenCalled()
+  })
+
+  it('user searches a small catalog when below thresholds, then full schemas return without deferral', async () => {
+    const smallCatalog: McpTool[] = Array.from({ length: 3 }, (_, index) => ({
+      ...entry,
+      name: `small_tool_${index}`,
+      inputSchema: {
+        type: 'object',
+        properties: { id: { type: 'number' } },
+        required: ['id']
+      }
+    }))
+    const registry = createWorkspaceTools('/project', { mcpTools: smallCatalog })
+    const { result } = await registry.execute(
+      { toolName: 'SearchMcpTools', toolCallId: 'small-browse', input: {} },
+      new AbortController().signal
+    )
+    const page = McpSearchResultsSchema.parse(JSON.parse(result.output))
+    expect(page.schemaDeferred).toBeUndefined()
+    expect(page.schemaHint).toBeUndefined()
+    expect(page.tools.map((tool) => tool.inputSchema)).toEqual(
+      smallCatalog.map((tool) => tool.inputSchema)
+    )
+  })
+
+  it('user calls an MCP tool when JSON contains empty metadata, then empty fields strip while false and zero stay', async () => {
+    const payload = JSON.stringify({
+      id: 0,
+      archived: false,
+      title: 'Release checklist',
+      assignee: null,
+      notes: '',
+      labels: [],
+      metadata: {},
+      nested: {
+        audit: { reviewer: null, tags: [], extra: {} },
+        retries: 0,
+        verified: false
+      },
+      rows: [{ key: 'a', empty: '', nil: null, blankObj: {} }, [0, false, null]]
+    })
+    entry.call.mockResolvedValue(payload)
+    const registry = createWorkspaceTools('/project', {
+      mcpTools: [entry],
+      requestApproval: async () => true
+    })
+    const { result } = await registry.execute(comment, new AbortController().signal)
+    expect(result.isError).toBe(false)
+    const reply = McpCallResultSchema.parse(JSON.parse(result.output))
+    expect(reply.isTruncated).toBe(false)
+    expect(JSON.parse(reply.text)).toEqual({
+      id: 0,
+      archived: false,
+      title: 'Release checklist',
+      nested: {
+        retries: 0,
+        verified: false
+      },
+      rows: [{ key: 'a' }, [0, false, null]]
+    })
+
+    const presented = presentMcpCallOutput(payload)
+    expect(presented.strippedEmptyFields).toBeGreaterThanOrEqual(8)
+    expect(presentMcpCallOutput('{"onlyEmpty":null}').text).toBe('{}')
+    expect(presentMcpCallOutput('{}').text).toBe('{}')
+    expect(presentMcpCallOutput('[]').text).toBe('[]')
+  })
+
+  it('user calls an MCP tool when output echoes credentials, then all secret formats are redacted before context', async () => {
+    const anthropicKey = 'sk-ant-api03-1234567890abcdef1234'
+    const openaiKey = 'sk-proj-1234567890abcdef12345678'
+    const githubClassic = 'ghp_1234567890abcdef1234567890abcdef1234'
+    const githubOauth = 'gho_abcdef1234567890abcdef1234567890abcd'
+    const githubPat = 'github_pat_11ABCDEF0123456789_xyz9876543210'
+    const awsKey = 'AKIAIOSFODNN7EXAMPLE'
+    const bearerToken = 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig'
+    const pemKey = [
+      '-----BEGIN RSA PRIVATE KEY-----',
+      'MIIEpAIBAAKCAQEA1234567890abcdef',
+      '-----END RSA PRIVATE KEY-----'
+    ].join('\n')
+    const raw = JSON.stringify({
+      anthropicKey,
+      openaiKey,
+      githubClassic,
+      githubOauth,
+      githubPat,
+      awsKey,
+      authHeader: bearerToken,
+      privateKey: pemKey,
+      harmlessShort: 'Bearer short',
+      harmlessWord: 'task-0123456789abcdefghijkl'
+    })
+    entry.call.mockResolvedValue(raw)
+    const registry = createWorkspaceTools('/project', {
+      mcpTools: [entry],
+      requestApproval: async () => true
+    })
+    const { result } = await registry.execute(comment, new AbortController().signal)
+    expect(result.isError).toBe(false)
+    const reply = McpCallResultSchema.parse(JSON.parse(result.output))
+    expect(reply.redactedSecrets).toBe(8)
+    for (const leaked of [
+      anthropicKey,
+      openaiKey,
+      githubClassic,
+      githubOauth,
+      githubPat,
+      awsKey,
+      bearerToken,
+      'MIIEpAIBAAKCAQEA1234567890abcdef'
+    ]) {
+      expect(result.output).not.toContain(leaked)
+    }
+    expect(JSON.parse(reply.text)).toEqual({
+      anthropicKey: '[REDACTED_SECRET]',
+      openaiKey: '[REDACTED_SECRET]',
+      githubClassic: '[REDACTED_SECRET]',
+      githubOauth: '[REDACTED_SECRET]',
+      githubPat: '[REDACTED_SECRET]',
+      awsKey: '[REDACTED_SECRET]',
+      authHeader: '[REDACTED_SECRET]',
+      privateKey: '[REDACTED_SECRET]',
+      harmlessShort: 'Bearer short',
+      harmlessWord: 'task-0123456789abcdefghijkl'
+    })
+
+    // Error details from failing MCP calls must also redact echoed secrets.
+    entry.call.mockRejectedValueOnce(new Error(`Rejected token ${anthropicKey}`))
+    const failed = await registry.execute(comment, new AbortController().signal)
+    expect(failed.result.isError).toBe(true)
+    expect(failed.result.output).not.toContain(anthropicKey)
+    expect(failed.result.output).toContain('[REDACTED_SECRET]')
+  })
+
+  it('user calls an MCP tool when JSON arrays exceed 12 KiB, then head and tail stay valid JSON under the cap', async () => {
+    const tailSecret = 'ghp_999988887777666655554444333322221111'
+    const oversizedJson = JSON.stringify({
+      repo: 'mico',
+      items: Array.from({ length: 150 }, (_, index) => ({
+        id: index,
+        title: `Issue entry ${index}: ${'details-'.repeat(16)}`,
+        emptyMeta: null,
+        note: index === 149 ? `token ${tailSecret}` : 'ok'
+      }))
+    })
+    expect(Buffer.byteLength(oversizedJson)).toBeGreaterThan(MAX_MCP_INLINE_BYTES)
+    entry.call.mockResolvedValue(oversizedJson)
+    const registry = createWorkspaceTools('/project', {
+      mcpTools: [entry],
+      requestApproval: async () => true
+    })
+    const { result } = await registry.execute(comment, new AbortController().signal)
+    expect(result.isError).toBe(false)
+    const reply = McpCallResultSchema.parse(JSON.parse(result.output))
+    expect(reply.isTruncated).toBe(true)
+    expect(reply.redactedSecrets).toBe(1)
+    expect(Buffer.byteLength(reply.text)).toBeLessThanOrEqual(MAX_MCP_INLINE_BYTES)
+    expect(reply.text).not.toContain(tailSecret)
+
+    const parsed = JSON.parse(reply.text)
+    expect(parsed.repo).toBe('mico')
+    expect(parsed.items[0]).toMatchObject({ id: 0 })
+    expect(parsed.items[0]).not.toHaveProperty('emptyMeta')
+    expect(parsed.items.at(-1)).toMatchObject({ id: 149, note: 'token [REDACTED_SECRET]' })
+    expect(parsed.items).toContainEqual({
+      _truncated: true,
+      omittedItems: expect.any(Number),
+      totalItems: 150
+    })
+  })
+
+  it('user calls an MCP tool when multibyte text exceeds 12 KiB, then output caps safely without split surrogates', async () => {
+    entry.call.mockResolvedValue('HEAD:' + '😀'.repeat(4000))
+    const registry = createWorkspaceTools('/project', {
+      mcpTools: [entry],
+      requestApproval: async () => true
+    })
+    const { result } = await registry.execute(comment, new AbortController().signal)
+    expect(result.isError).toBe(false)
+    const reply = McpCallResultSchema.parse(JSON.parse(result.output))
+    expect(reply.isTruncated).toBe(true)
+    expect(Buffer.byteLength(reply.text)).toBeLessThanOrEqual(MAX_MCP_INLINE_BYTES)
+    expect(reply.text.isWellFormed()).toBe(true)
+    expect(reply.text).toMatch(/^HEAD:😀+$/u)
+
+    const tight = presentMcpCallOutput('OK😀😀😀', { maxInlineBytes: 11 })
+    expect(tight.isTruncated).toBe(true)
+    expect(tight.text).toBe('OK😀😀')
+    expect(Buffer.byteLength(tight.text)).toBe(10)
+    expect(tight.text.isWellFormed()).toBe(true)
   })
 })

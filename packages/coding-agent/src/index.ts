@@ -209,7 +209,18 @@ export {
   ToolValidationError
 } from './tools/contract'
 export { crushStructuredJsonObservation } from './context/smart-crusher'
-export type { McpTool, McpToolSource } from './tools/mcp-tools'
+export {
+  MAX_MCP_INLINE_BYTES,
+  MCP_DEFERRED_SCHEMA_BYTES_THRESHOLD,
+  MCP_DEFERRED_TOOL_COUNT_THRESHOLD,
+  presentMcpCallOutput,
+  shouldDeferMcpSchemas,
+  type McpPresentedOutput,
+  type McpPresenterOptions,
+  type McpTool,
+  type McpToolSource,
+  type McpToolsOptions
+} from './tools/mcp-tools'
 export type {
   BashExecOptions,
   BashExecResult,
