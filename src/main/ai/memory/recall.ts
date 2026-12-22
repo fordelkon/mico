@@ -17,13 +17,13 @@
  *      term coverage or a weak/fuzzy-only match falls below the minimum
  *      information-gain threshold.
  */
+import { MAX_RECALLED_TOPICS } from '@shared/ipc/schemas/memory'
 import type { MemoryRecord } from '@mico/coding-agent'
 import { applyStaleAnnotation } from './evidence'
 import { MAX_MEMORY_PREFERENCES_BYTES } from './schema'
 
 const BM25_K1 = 1.2
 const BM25_B = 0.75
-const MAX_RECALLED_TOPICS = 3
 const MIN_FUZZY_TERM_LENGTH = 5
 const MIN_FUZZY_CANDIDATE_LENGTH = 4
 const STEM_MATCH_WEIGHT = 0.95
@@ -698,7 +698,8 @@ function selectRecallRecords(records: MemoryRecord[], requestText: string): Sele
  */
 function formatRecallSummaries(
   selected: SelectedRecallRecords,
-  staleAnnotations?: ReadonlyMap<string, string>
+  staleAnnotations?: ReadonlyMap<string, string>,
+  topicLimit = MAX_RECALLED_TOPICS
 ): string {
   const lines: string[] = []
   let bytes = 0
@@ -715,12 +716,12 @@ function formatRecallSummaries(
 
   let topics = 0
   for (const record of selected.exactTopics) {
-    if (topics === MAX_RECALLED_TOPICS) break
+    if (topics === topicLimit) break
     if (append(record)) topics++
   }
   for (const record of selected.preferences) append(record)
   for (const record of selected.relatedTopics) {
-    if (topics === MAX_RECALLED_TOPICS) break
+    if (topics === topicLimit) break
     if (append(record)) topics++
   }
   return lines.join('\n')

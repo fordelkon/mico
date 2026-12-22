@@ -19,6 +19,14 @@ import { createHash } from 'node:crypto'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 
+import {
+  MAX_RECALLED_TOPICS,
+  MemoryPreviewItemSchema,
+  MemoryPreviewSchema,
+  MemorySettingsSchema,
+  type MemoryRequest,
+  type MemoryView
+} from '@shared/ipc/schemas/memory'
 import { JsonDocument } from '@main/data/atomic-json'
 
 import {
@@ -71,6 +79,27 @@ interface NextMemoryDocument {
 
 interface MemoriesOptions {
   directory: string
+}
+
+type RecallSettings = MemoryView['settings']
+
+async function loadRecallSettings(directory: string): Promise<JsonDocument<RecallSettings>> {
+  const filePath = join(directory, 'preferences.json')
+  try {
+    const value: unknown = JSON.parse(await readFile(filePath, 'utf8'))
+    return new JsonDocument(filePath, MemorySettingsSchema.parse(value))
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+      return new JsonDocument(filePath, {
+        automatic: true,
+        project: true,
+        topics: MAX_RECALLED_TOPICS
+      })
+    throw new Error(
+      'Cannot read memory preferences. Check preferences.json in the memory folder and retry.',
+      { cause: error }
+    )
+  }
 }
 
 interface MemoryBinding {
@@ -162,13 +191,66 @@ async function normalizeLookupFilePath(
 /** One main-process owner per directory; each scope shares one serialized document. */
 class Memories {
   readonly #directory: string
+  #settingsDocument?: Promise<JsonDocument<RecallSettings>>
   readonly #documents = new Map<string, Promise<JsonDocument<MemoryDocument>>>()
 
   constructor({ directory }: MemoriesOptions) {
     this.#directory = resolve(directory)
   }
 
-  openContext({ projectId, cwd }: MemoryBinding = {}): MemoryContext {
+  async #settings(): Promise<JsonDocument<RecallSettings>> {
+    this.#settingsDocument ??= loadRecallSettings(this.#directory)
+    try {
+      return await this.#settingsDocument
+    } catch (error) {
+      this.#settingsDocument = undefined
+      throw error
+    }
+  }
+
+  async manage(request: MemoryRequest, cwd?: string): Promise<MemoryView> {
+    const { projectId } = request
+    const { scopes } = this.#bind(projectId)
+    const settings = await this.#settings()
+    const context = this.openContext({ projectId, cwd })
+    let preview: MemoryView['preview']
+    if (request.action === 'configure') {
+      await settings.update(() => MemorySettingsSchema.parse(request.settings))
+    } else if (request.action === 'preview') {
+      const lines = await context.preferences(request.query)
+      preview = MemoryPreviewSchema.parse(
+        lines
+          ? lines.split('\n').map((line) => MemoryPreviewItemSchema.parse(JSON.parse(line)))
+          : []
+      )
+    } else if (request.action === 'save') {
+      const { key, scope, summary, content, category, expectedRevision } = request
+      if (!content.trim() || Buffer.byteLength(content) > 4096)
+        throw new Error('Enter memory content between 1 byte and 4 KiB.')
+      const previous = expectedRevision
+        ? (await this.#records(scopes)).find((item) => item.scope === scope && item.key === key)
+        : undefined
+      if (expectedRevision && !previous)
+        throw new Error('This memory was removed. Refresh the list and choose another memory.')
+      await context.remember({
+        key,
+        scope,
+        summary,
+        content,
+        category,
+        expectedRevision,
+        provenance: { sourceKind: 'user' },
+        verificationState: 'unverified',
+        evidence: previous?.evidence
+      })
+    } else if (request.action === 'forget') {
+      const { key, scope, expectedRevision } = request
+      await context.forget({ key, scope, expectedRevision })
+    }
+    return { records: await this.#records(scopes), settings: settings.value, preview }
+  }
+
+  #bind(projectId?: string | null) {
     if (
       projectId !== undefined &&
       projectId !== null &&
@@ -194,9 +276,16 @@ class Memories {
         )
       return project
     }
+    return { user, project, scopes, select }
+  }
+
+  openContext({ projectId, cwd }: MemoryBinding = {}): MemoryContext {
+    const { user, project, scopes, select } = this.#bind(projectId)
     return {
       preferences: async (requestText = '', options) => {
-        const records = await this.#records(scopes)
+        const settings = (await this.#settings()).value
+        if (!settings.automatic) return ''
+        const records = await this.#records(settings.project ? scopes : [user])
         const selected = selectRecallRecords(records, requestText)
         const activeCwd = options?.cwd ?? cwd
         const candidates = [
@@ -205,7 +294,7 @@ class Memories {
           ...selected.relatedTopics
         ]
         const staleAnnotations = await findStaleMemoryAnnotations(candidates, activeCwd)
-        return formatRecallSummaries(selected, staleAnnotations)
+        return formatRecallSummaries(selected, staleAnnotations, settings.topics)
       },
       search: async (input, options) => this.#search(input, scopes, select, options?.cwd ?? cwd),
       remember: async (input, signal) => {
@@ -218,6 +307,8 @@ class Memories {
       },
       forFilePath: async (filePath, options) => {
         if (!project) return []
+        const settings = (await this.#settings()).value
+        if (!settings.automatic || !settings.project) return []
         const activeCwd = options?.cwd ?? cwd
         const normalizedTarget = await normalizeLookupFilePath(filePath, activeCwd)
         if (!normalizedTarget) return []

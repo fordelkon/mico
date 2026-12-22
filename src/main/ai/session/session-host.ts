@@ -1,10 +1,20 @@
 import type { SessionDatabase } from '@main/data/sessions/database'
 import { CodingAgent, type CodingAgentOptions } from '@mico/coding-agent'
 import type { PermissionResponse } from '@mico/coding-agent/contracts'
+import type { WorkspacePreferences } from '@shared/ipc/schemas/workspace-settings'
+import type { AgentSettings } from '@shared/ipc/schemas/agent-settings'
+import { createAgentPolicy } from './agent-policy'
+import { projectReferences } from './project-references'
 import { SqliteSessionStore } from './sqlite-session-store'
 import { ToolApprovals } from './approvals'
 
-interface SessionHostOptions extends Omit<CodingAgentOptions, 'runtime' | 'requestApproval'> {
+interface SessionHostOptions
+  extends Omit<
+    CodingAgentOptions,
+    'runtime' | 'requestApproval' | 'getProjectReferences' | 'resolveTurnPolicy'
+  > {
+  agentSettings?: () => AgentSettings
+  workspaceSettings?: () => WorkspacePreferences
   database: SessionDatabase
   createId?: () => string
   now?: () => number
@@ -30,7 +40,14 @@ class SessionHost {
   readonly sessions: DesktopSessions
   private readonly permissions: ToolApprovals
 
-  constructor({ database, createId, now, ...options }: SessionHostOptions) {
+  constructor({
+    database,
+    createId,
+    now,
+    workspaceSettings,
+    agentSettings,
+    ...options
+  }: SessionHostOptions) {
     let agent: CodingAgent | undefined
     const runtime = new SqliteSessionStore({
       database,
@@ -47,6 +64,12 @@ class SessionHost {
     const permissions = new ToolApprovals()
     agent = new CodingAgent({
       ...options,
+      resolveTurnPolicy: agentSettings
+        ? (projectId) => createAgentPolicy(agentSettings(), projectId)
+        : undefined,
+      getProjectReferences: workspaceSettings
+        ? (projectId) => projectReferences(workspaceSettings(), projectId)
+        : undefined,
       runtime,
       requestApproval: permissions.request
     })

@@ -6,10 +6,12 @@ interface AppWithQuitEvents {
 /** Keeps native Quit behind the renderer drain while allowing the resumed Quit through. */
 function registerAppQuitHandler({
   app,
+  confirm,
   dispose,
   prepareToQuit
 }: {
   app: AppWithQuitEvents
+  confirm?: () => boolean
   dispose: () => void
   prepareToQuit: () => Promise<void>
 }): void {
@@ -18,7 +20,7 @@ function registerAppQuitHandler({
   app.on('before-quit', (event) => {
     if (isReadyToQuit) return
     event.preventDefault()
-    if (isDraining) return
+    if (isDraining || (confirm && !confirm())) return
     isDraining = true
     void (async () => {
       try {

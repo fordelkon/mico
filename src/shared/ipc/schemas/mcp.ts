@@ -88,11 +88,12 @@ const stdio = z.object({
     .refine((args) => JSON.stringify(args).length <= 3000, 'Use shorter MCP arguments.')
 })
 const McpServerSchema = z.discriminatedUnion('transport', [http, stdio])
-const discovery = McpDiscoverySchema.optional()
+const summary = {
+  discovery: McpDiscoverySchema.optional(),
+  connectionStatus: z.enum(['idle', 'opening', 'active', 'changed']).optional()
+}
 const McpServersSchema = z
-  .array(
-    z.discriminatedUnion('transport', [http.extend({ discovery }), stdio.extend({ discovery })])
-  )
+  .array(z.discriminatedUnion('transport', [http.extend(summary), stdio.extend(summary)]))
   .max(MAX_MCP_SERVERS)
 
 type McpServer = z.output<typeof McpServerSchema>

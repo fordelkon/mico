@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
+import { MemoryViewSchema } from '@shared/ipc/schemas/memory'
 
 import {
   extractSymbolSourceBlock,
@@ -42,6 +43,74 @@ describe('Memories', () => {
     const owner = new Memories({ directory })
     return { owner, directory, context: owner.openContext({ projectId: 'project-a' }) }
   }
+
+  it('user edits a project memory when a chat has changed it, then the newer text survives', async () => {
+    const { owner, context } = await createOwner()
+    const projectId = 'project-a'
+    const note = { ...preference, scope: 'project' as const }
+    await context.remember(preference)
+    await context.remember(note)
+    const listed = MemoryViewSchema.parse(await owner.manage({ action: 'list', projectId }))
+    expect(listed.records.map((record) => record.scope)).toEqual(['project', 'user'])
+    await context.remember({ ...note, expectedRevision: 1, content: 'Revised by chat.' })
+    const { key, summary, content, category } = preference
+    await expect(
+      owner.manage({
+        action: 'save',
+        projectId,
+        scope: 'project',
+        key,
+        summary,
+        content,
+        category,
+        expectedRevision: 1
+      })
+    ).rejects.toThrow('changed')
+    const view = await owner.manage({ action: 'list', projectId })
+    expect(view.records[0]?.content).toBe('Revised by chat.')
+    const remaining = await owner.manage({
+      action: 'forget',
+      projectId,
+      scope: 'project',
+      key,
+      expectedRevision: 2
+    })
+    expect(remaining.records).toMatchObject([{ scope: 'user', key }])
+  })
+
+  it('user previews project recall when a setting changes, then the next chat follows the preview', async () => {
+    const { owner, directory, context } = await createOwner()
+    await context.remember(preference)
+    const projectId = 'project-a'
+    const query = 'build-command'
+    await owner.manage({
+      action: 'save',
+      projectId,
+      scope: 'project',
+      key: query,
+      summary: 'Use pnpm.',
+      content: 'Install with pnpm.',
+      category: 'project',
+      expectedRevision: 0
+    })
+    const preview = await owner.manage({ action: 'preview', projectId, query })
+    expect(preview.preview?.map((item) => item.summary)).toEqual(['Use pnpm.', preference.summary])
+    await owner.manage({
+      action: 'configure',
+      projectId,
+      settings: { ...preview.settings, project: false }
+    })
+    const reopened = new Memories({ directory })
+    const userOnly = await reopened.manage({ action: 'preview', projectId, query })
+    expect(userOnly.preview?.map((item) => item.summary)).toEqual([preference.summary])
+    await reopened.manage({
+      action: 'configure',
+      settings: { ...preview.settings, automatic: false }
+    })
+    const next = reopened.openContext({ projectId })
+    expect(await next.preferences(query)).toBe('')
+    expect((await next.search({ query })).records[0]?.key).toBe(query)
+  })
 
   it('user starts a new session when preferences were saved, then summaries survive reopening', async () => {
     const { owner, directory, context } = await createOwner()

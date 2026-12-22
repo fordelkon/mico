@@ -7,6 +7,7 @@ import type { SkillCatalog, SkillDocument } from '@mico/coding-agent/contracts'
 import * as z from 'zod'
 
 import { WorkspaceProjectSchema } from '@shared/data/schemas/workspace'
+import type { SkillSettings } from '@shared/ipc/schemas/skill-settings'
 
 import { JsonDocument } from '@main/data/atomic-json'
 
@@ -24,6 +25,7 @@ type StoredWorkspaceCatalog = {
   version: 1
 }
 type WorkspacesDependencies = {
+  skillPreferences?: () => SkillSettings
   createId?: () => string
   getUserDataPath?: () => string
   now?: () => number
@@ -37,6 +39,7 @@ const StoredWorkspaceCatalogSchema = z.object({
   version: z.literal(1)
 })
 const defaults: Required<WorkspacesDependencies> = {
+  skillPreferences: () => ({ disabledSources: [], disabledSkills: [], favorites: [] }),
   createId: randomUUID,
   getUserDataPath: () => app.getPath('userData'),
   now: Date.now
@@ -134,7 +137,9 @@ class Workspaces {
   }
   async skillCatalog(projectId: string): Promise<SkillCatalog> {
     const { rootPath } = this.getProjectContext(projectId)
-    return skillCatalog(await createSkillSnapshot(rootPath))
+    return skillCatalog(
+      await createSkillSnapshot(rootPath, undefined, this.dependencies.skillPreferences())
+    )
   }
 
   async skillSettingsCatalog(projectId: string): Promise<SkillCatalog> {

@@ -235,7 +235,9 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
     const { catalogId } = await servers.discover(server)
     await servers.save({ ...server, catalogId, enabled: true, allowedTools: ['lookup'] })
     const tool = servers.snapshot()[0]
+    expect(servers.list()[0].connectionStatus).toBe('idle')
     const firstOut = await tool.call({ key: 'one' }, signal)
+    expect(servers.list()[0].connectionStatus).toBe('active')
     const secondOut = await tool.call({ key: 'two' }, signal)
     const [pid1, count1] = firstOut.split(':')
     const [pid2, count2] = secondOut.split(':')
@@ -244,6 +246,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
     expect(pid2).toBe(pid1)
 
     await servers.save({ ...server, catalogId, enabled: true, allowedTools: ['lookup'] })
+    expect(servers.list()[0].connectionStatus).toBe('idle')
     const refreshedTool = servers.snapshot()[0]
     const thirdOut = await refreshedTool.call({ key: 'three' }, signal)
     const [pid3, count3] = thirdOut.split(':')

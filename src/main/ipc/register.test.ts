@@ -16,6 +16,10 @@ import type { AppearancePreferences } from '@main/desktop/appearance-preferences
 import type { MainWindow } from '@main/desktop/main-window'
 import { registerIpc } from './register'
 
+import type { Memories } from '@main/ai/memory'
+import type { PreferencesStore } from '@main/desktop/preferences'
+import type { SystemSettings } from './system-settings'
+import type { DesktopActivity } from '@main/desktop/activity'
 type Handler = Parameters<IpcMain['handle']>[1]
 // SAFETY: structural subset of the fs FileHandle that the IPC attachment handlers consume;
 // the offset union mirrors both fs read overloads so the double stays assignable to the real handle.
@@ -124,6 +128,18 @@ function createHarness() {
   const discover = vi.fn<McpServers['discover']>()
   registerIpc(
     {
+      activity: {
+        begin: vi.fn<DesktopActivity['begin']>(),
+        end: vi.fn<DesktopActivity['end']>(),
+        observe: vi.fn<DesktopActivity['observe']>(),
+        sync: vi.fn<DesktopActivity['sync']>()
+      },
+      memories: { manage: vi.fn<Memories['manage']>() },
+      systemSettings: { manage: vi.fn<SystemSettings['manage']>() },
+      preferences: {
+        get: vi.fn<PreferencesStore['get']>(),
+        update: vi.fn<PreferencesStore['update']>()
+      },
       mcp: {
         list: vi.fn<McpServers['list']>(),
         discover,

@@ -295,7 +295,19 @@ class McpServers implements McpToolSource {
 
   list(): McpSavedServer[] {
     return McpServersSchema.parse(
-      this.#store.value.entries.map(({ server, catalog }) => ({ ...server, discovery: catalog }))
+      this.#store.value.entries.map(({ server, catalog, revision }) => {
+        const pooled = this.#pool.get(server.id)
+        const connection = pooled?.revision === revision ? pooled.connection : undefined
+        const connectionStatus =
+          !connection || connection.isClosed
+            ? 'idle'
+            : !connection.isOpened
+              ? 'opening'
+              : connection.catalogDirty
+                ? 'changed'
+                : 'active'
+        return { ...server, discovery: catalog, connectionStatus }
+      })
     )
   }
 

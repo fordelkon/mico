@@ -1,0 +1,151 @@
+import { chmod, copyFile, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { join } from 'node:path'
+import { app, type BrowserWindow, dialog, shell } from 'electron'
+import { networkProviders } from '@main/ai/models'
+import { readUsage } from '@main/ai/session'
+import { JsonDocument } from '@main/data/atomic-json'
+import type { SessionDatabase } from '@main/data/sessions/database'
+import {
+  DEFAULT_TIMEOUTS,
+  NetworkSettingsSchema,
+  type NetworkPreferences,
+  type SystemSettingsRequest,
+  type SystemSettingsResult
+} from '@shared/ipc/schemas/system-settings'
+
+async function fileSize(path: string): Promise<number> {
+  try {
+    return (await stat(path)).size
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return 0
+    throw error
+  }
+}
+
+async function databaseSize(path: string): Promise<number> {
+  const sizes = await Promise.all(['', '-wal', '-shm'].map((suffix) => fileSize(path + suffix)))
+  return sizes.reduce((sum, size) => sum + size, 0)
+}
+
+async function memorySize(directory: string): Promise<number> {
+  let entries
+  try {
+    entries = await readdir(directory, { withFileTypes: true })
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return 0
+    throw error
+  }
+  const sizes = await Promise.all(
+    entries
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
+      .map((entry) => fileSize(join(directory, entry.name)))
+  )
+  return sizes.reduce((sum, size) => sum + size, 0)
+}
+
+class SystemSettings {
+  private network?: JsonDocument<NetworkPreferences>
+  readonly providerDependencies = networkProviders(() => this.network?.value ?? DEFAULT_TIMEOUTS)
+
+  constructor(private readonly database: SessionDatabase) {}
+
+  async initialize(): Promise<void> {
+    const path = join(app.getPath('userData'), 'network.json')
+    let settings = DEFAULT_TIMEOUTS
+    try {
+      settings = NetworkSettingsSchema.parse(JSON.parse(await readFile(path, 'utf8')))
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+        console.warn('Could not read network timeouts. Using the default timeouts.')
+      }
+    }
+    this.network = new JsonDocument(path, settings)
+  }
+
+  async manage(
+    request: SystemSettingsRequest,
+    window: BrowserWindow
+  ): Promise<SystemSettingsResult> {
+    const directory = app.getPath('userData')
+    switch (request.action) {
+      case 'network':
+        return { kind: 'network', settings: this.network?.value ?? DEFAULT_TIMEOUTS }
+      case 'save-network':
+        if (!this.network)
+          throw new Error('Network settings are unavailable. Restart Mico and try again.')
+        return { kind: 'network', settings: await this.network.update(() => request.settings) }
+      case 'about':
+        return {
+          kind: 'about',
+          version: app.getVersion(),
+          platform: process.platform + ' · ' + process.arch,
+          electron: process.versions.electron,
+          chrome: process.versions.chrome,
+          node: process.versions.node
+        }
+      case 'usage':
+        return {
+          kind: 'usage',
+          rows: readUsage(this.database, request.period),
+          period: request.period
+        }
+      case 'open-folder':
+        return { kind: 'action', completed: !(await shell.openPath(directory)) }
+      case 'clear-cache':
+        await window.webContents.session.clearCache()
+        return { kind: 'action', completed: true }
+      case 'storage': {
+        const [sessionBytes, providerBytes, memoryBytes, cacheBytes] = await Promise.all([
+          databaseSize(join(directory, 'sessions.db')),
+          databaseSize(join(directory, 'providers.db')),
+          memorySize(join(directory, 'memory')),
+          window.webContents.session.getCacheSize()
+        ])
+        const { sessions } = this.database.connection
+          .prepare<[], { sessions: number }>('SELECT count(*) AS sessions FROM sessions')
+          .get() ?? { sessions: 0 }
+        return { kind: 'storage', sessions, sessionBytes, providerBytes, memoryBytes, cacheBytes }
+      }
+      case 'export-sessions':
+      case 'export-usage': {
+        const sessions = request.action === 'export-sessions'
+        const extension = sessions ? 'sqlite' : 'json'
+        const { canceled, filePath } = await dialog.showSaveDialog(window, {
+          title: sessions ? 'Back up conversations and tool history' : 'Export usage report',
+          defaultPath:
+            'mico-' +
+            (sessions ? 'sessions' : 'usage') +
+            '-' +
+            new Date().toISOString().slice(0, 10) +
+            '.' +
+            extension,
+          filters: [{ name: sessions ? 'SQLite database' : 'JSON report', extensions: [extension] }]
+        })
+        if (canceled || !filePath) return { kind: 'action', completed: false }
+        if (request.action === 'export-usage') {
+          const report = {
+            generatedAt: new Date().toISOString(),
+            period: request.period,
+            rows: readUsage(this.database, request.period)
+          }
+          await writeFile(filePath, JSON.stringify(report, null, 2), { flag: 'wx', mode: 0o600 })
+        } else {
+          // A snapshot includes committed WAL pages, unlike copying the live database file.
+          const temporary = await mkdtemp(join(app.getPath('temp'), 'mico-sessions-'))
+          const snapshot = join(temporary, 'sessions.sqlite')
+          try {
+            await this.database.connection.backup(snapshot)
+            await chmod(snapshot, 0o600)
+            await copyFile(snapshot, filePath, constants.COPYFILE_EXCL)
+          } finally {
+            await rm(temporary, { recursive: true, force: true })
+          }
+        }
+        return { kind: 'action', completed: true }
+      }
+    }
+  }
+}
+
+export { SystemSettings }

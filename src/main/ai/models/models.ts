@@ -117,6 +117,12 @@ class Models {
     ])
   }
 
+  resolveTitleProvider(entryId: string) {
+    const entry = this.#lookupModelEntry(entryId)
+    if (!entry) throw new ModelSelectionError()
+    return this.#providers.get(entry.configuration)
+  }
+
   getChatConfigurationForModelEntry(modelEntryId: string): ChatProviderConfiguration | null {
     return this.#lookupModelEntry(modelEntryId)?.configuration ?? null
   }

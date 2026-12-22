@@ -36,7 +36,6 @@ class SystemTray {
       {
         label: 'Quit Mico',
         click: () => {
-          this.beginQuit()
           app.quit()
         }
       }

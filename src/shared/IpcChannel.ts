@@ -1,4 +1,9 @@
 export enum IpcChannel {
+  Secrets_Manage = 'secrets:manage',
+  Memory_Manage = 'memory:manage',
+  SystemSettings_Manage = 'system-settings:manage',
+  Preferences_Get = 'preferences:get',
+  Preferences_Update = 'preferences:update',
   Sessions_Diagnostics = 'sessions:diagnostics',
   Mcp_List = 'mcp:list',
   Mcp_Discover = 'mcp:discover',
@@ -120,6 +125,10 @@ export enum IpcChannel {
  */
 export const ipcManifest = {
   invoke: {
+    preferences: { get: IpcChannel.Preferences_Get, update: IpcChannel.Preferences_Update },
+    secrets: { manage: IpcChannel.Secrets_Manage },
+    memory: { manage: IpcChannel.Memory_Manage },
+    systemSettings: { manage: IpcChannel.SystemSettings_Manage },
     appearance: {
       setPreference: IpcChannel.Appearance_SetPreference,
       getThemeState: IpcChannel.Appearance_GetThemeState,

@@ -30,7 +30,18 @@ type IpcDependencies = CodeDocumentPickerDependencies & {
   pickDirectory: (window: BrowserWindow) => Promise<string | undefined>
 }
 
+import type { Memories } from '@main/ai/memory'
+import type { PreferencesStore } from '@main/desktop/preferences'
+import type { SystemSettings } from './system-settings'
+import { manageMemory } from './memory'
+
+import { manageSecrets } from './secrets'
+import type { DesktopActivity } from '@main/desktop/activity'
 interface IpcServices {
+  activity: Pick<DesktopActivity, 'begin' | 'end' | 'observe' | 'sync'>
+  preferences: Pick<PreferencesStore, 'get' | 'update'>
+  systemSettings: Pick<SystemSettings, 'manage'>
+  memories: Pick<Memories, 'manage'>
   mcp: Pick<McpServers, 'list' | 'save' | 'discover' | 'remove'>
   sessionHost: {
     agent: Pick<
@@ -83,7 +94,18 @@ interface IpcServices {
 }
 
 function registerIpc(
-  { sessionHost, mainWindow, appearancePreferences, models, workspace, mcp }: IpcServices,
+  {
+    activity,
+    preferences,
+    systemSettings,
+    memories,
+    sessionHost,
+    mainWindow,
+    appearancePreferences,
+    models,
+    workspace,
+    mcp
+  }: IpcServices,
   dependencies: IpcDependencies = {
     getWindow: (webContents) => BrowserWindow.fromWebContents(webContents),
     ipcMain,
@@ -127,11 +149,24 @@ function registerIpc(
   }
 
   const senderGate = new RendererSenderGate({
-    abortAllTurns: (ownerId) => sessionHost.agent.abortAllTurns(ownerId),
+    abortAllTurns: (ownerId) => {
+      activity.end(Number(ownerId))
+      sessionHost.agent.abortAllTurns(ownerId)
+    },
     cancelCompaction: (sessionId) => sessionHost.agent.cancelCompaction(sessionId)
   })
 
   registerInvokeChannels(dependencies.ipcMain, getCallingWindow, {
+    [IpcChannel.Preferences_Get]: () => preferences.get(),
+    [IpcChannel.Preferences_Update]: async (patch) => {
+      const saved = await preferences.update(patch)
+      activity.sync()
+      return saved
+    },
+    [IpcChannel.Secrets_Manage]: (request) => manageSecrets(request),
+    [IpcChannel.Memory_Manage]: (request) => manageMemory(memories, workspace, request),
+    [IpcChannel.SystemSettings_Manage]: (request, { window }) =>
+      systemSettings.manage(request, window),
     [IpcChannel.Mcp_List]: () => mcp.list(),
     [IpcChannel.Mcp_Discover]: async (server, { window }) => {
       if (
@@ -170,10 +205,24 @@ function registerIpc(
     [IpcChannel.Attachments_PickCodeDocuments]: (_input, { window }) =>
       pickCodeDocuments(window, dependencies),
 
-    [IpcChannel.Chat_StartTurn]: (request, { event }) => {
+    [IpcChannel.Chat_StartTurn]: (request, { event, window }) => {
       const ownerId = String(event.sender.id)
       const { emitTurnEvent, emitTitleUpdate } = senderGate.connectTurn(event)
-      sessionHost.agent.startTurn({ ownerId, request }, emitTurnEvent, emitTitleUpdate)
+      const senderId = event.sender.id
+      activity.begin(window, request.requestId)
+      try {
+        sessionHost.agent.startTurn(
+          { ownerId, request },
+          (item) => {
+            emitTurnEvent(item)
+            activity.observe(window, senderId, item)
+          },
+          emitTitleUpdate
+        )
+      } catch (error) {
+        activity.end(senderId, request.requestId)
+        throw error
+      }
     },
     [IpcChannel.Chat_GetSkillCatalog]: async ({ projectId }) => {
       if (!projectId) return { skills: [], diagnostics: [] }

@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
-import { app } from 'electron'
+import { app, dialog } from 'electron'
 import { McpServers } from './ai/mcp'
 import { Memories } from './ai/memory'
 import { Models } from './ai/models'
@@ -14,7 +14,13 @@ import { registerProviderDraftFlush } from './desktop/provider-draft-flush'
 import { SystemTray } from './desktop/tray'
 import { registerIpc } from './ipc/register'
 
+import { PreferencesStore } from './desktop/preferences'
+import { SystemSettings } from './ipc/system-settings'
+import { DesktopActivity } from './desktop/activity'
 type MainServices = {
+  preferences: PreferencesStore
+  systemSettings: SystemSettings
+  memories: Memories
   mainWindow: MainWindow
   sessionHost: SessionHost
   appearancePreferences: AppearancePreferences
@@ -33,9 +39,13 @@ type MainServices = {
 async function createMainServices(): Promise<MainServices> {
   const flushProviderDraft = registerProviderDraftFlush()
   const appearancePreferences = new AppearancePreferences()
-  const models = new Models()
+  const preferences = await PreferencesStore.open(app.getPath('userData'))
   const sessionDatabase = new SessionDatabase()
-  const workspace = new Workspaces()
+  const systemSettings = new SystemSettings(sessionDatabase)
+  await systemSettings.initialize()
+  const models = new Models(systemSettings.providerDependencies)
+  const skillPreferences = () => preferences.get().skills
+  const workspace = new Workspaces({ skillPreferences })
   const mcp = new McpServers(app.getPath('userData'))
 
   await appearancePreferences.initialize()
@@ -46,6 +56,17 @@ async function createMainServices(): Promise<MainServices> {
 
   const memories = new Memories({ directory: join(app.getPath('userData'), 'memory') })
   const sessionHost = new SessionHost({
+    getTitleOptions: () => {
+      const { generateTitles, titleInstructions, titleModel } = preferences.get().desktop
+      return {
+        enabled: generateTitles,
+        instructions: titleInstructions,
+        resolveProvider: titleModel ? () => models.resolveTitleProvider(titleModel) : undefined
+      }
+    },
+    skillPreferences,
+    agentSettings: () => preferences.get().agents,
+    workspaceSettings: () => preferences.get().workspace,
     database: sessionDatabase,
     mcp,
     models,
@@ -57,7 +78,8 @@ async function createMainServices(): Promise<MainServices> {
   // reference so the quit behavior reads the final tray instance.
   let tray: SystemTray
   const mainWindow = new MainWindow({
-    shouldKeepWindowOpen: () => tray.shouldKeepWindowOpen(),
+    shouldKeepWindowOpen: () =>
+      preferences.get().desktop.closeToTray && tray.shouldKeepWindowOpen(),
     flushProviderDraft,
     getInitialBackgroundColor: () => appearancePreferences.getWindowBackgroundColor()
   })
@@ -67,6 +89,9 @@ async function createMainServices(): Promise<MainServices> {
   tray.initialize()
 
   return {
+    preferences,
+    systemSettings,
+    memories,
     mainWindow,
     sessionHost,
     mcp,
@@ -80,6 +105,10 @@ async function createMainServices(): Promise<MainServices> {
 
 function startApp(services: MainServices): void {
   registerIpc({
+    activity: new DesktopActivity(() => services.preferences.get().desktop),
+    preferences: services.preferences,
+    systemSettings: services.systemSettings,
+    memories: services.memories,
     mcp: services.mcp,
     sessionHost: services.sessionHost,
     mainWindow: services.mainWindow,
@@ -153,6 +182,16 @@ if (gotTheLock) {
 
   registerAppQuitHandler({
     app,
+    confirm: () =>
+      !services?.preferences.get().desktop.confirmQuit ||
+      dialog.showMessageBoxSync({
+        type: 'question',
+        message: 'Quit Mico?',
+        detail: 'Running replies will stop.',
+        buttons: ['Cancel', 'Quit'],
+        defaultId: 0,
+        cancelId: 0
+      }) === 1,
     prepareToQuit: async () => {
       await startup
       services?.tray.beginQuit()

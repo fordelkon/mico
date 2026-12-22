@@ -112,6 +112,10 @@ function createDesktopApi(transport: PreloadTransport, platform: NodeJS.Platform
       ...mapInvoke(ipcManifest.invoke.chat),
       ...mapEvents(ipcManifest.events.chat)
     },
+    preferences: mapInvoke(ipcManifest.invoke.preferences),
+    secrets: mapInvoke(ipcManifest.invoke.secrets),
+    memory: mapInvoke(ipcManifest.invoke.memory),
+    systemSettings: mapInvoke(ipcManifest.invoke.systemSettings),
     mcp: mapInvoke(ipcManifest.invoke.mcp),
     providers: mapInvoke(ipcManifest.invoke.providers),
     sessions: {

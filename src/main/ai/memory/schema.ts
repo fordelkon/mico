@@ -14,7 +14,7 @@
 import * as z from 'zod'
 import { MemoryRememberInputSchema } from '@mico/coding-agent'
 
-const MAX_MEMORY_RECORDS = 200
+import { MAX_MEMORY_RECORDS } from '@shared/ipc/schemas/memory'
 const MAX_MEMORY_TOMBSTONES = 1_000
 const MAX_MEMORY_DOCUMENT_BYTES = 2 * 1024 * 1024
 const MAX_MEMORY_PREFERENCES_BYTES = 8 * 1024

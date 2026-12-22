@@ -50,6 +50,11 @@ import {
   CreateSessionRequestSchema
 } from './schemas/sessions'
 
+import { SecretRequestSchema, SecretViewSchema } from './schemas/secrets'
+import { MemoryRequestSchema, MemoryViewSchema } from './schemas/memory'
+import { SystemSettingsRequestSchema, SystemSettingsResultSchema } from './schemas/system-settings'
+import { PreferencesSchema, PreferencePatchSchema } from './schemas/preferences'
+
 const empty = z.undefined()
 const completion = z.void()
 
@@ -76,6 +81,14 @@ type InvokeContractEntry = {
 
 /** One canonical request, result, and error-copy contract for every renderer invoke channel. */
 const invokeContracts = {
+  [IpcChannel.Preferences_Get]: { input: empty, output: PreferencesSchema },
+  [IpcChannel.Preferences_Update]: { input: PreferencePatchSchema, output: PreferencesSchema },
+  [IpcChannel.Secrets_Manage]: { input: SecretRequestSchema, output: SecretViewSchema },
+  [IpcChannel.Memory_Manage]: { input: MemoryRequestSchema, output: MemoryViewSchema },
+  [IpcChannel.SystemSettings_Manage]: {
+    input: SystemSettingsRequestSchema,
+    output: SystemSettingsResultSchema
+  },
   [IpcChannel.Sessions_Diagnostics]: { input: SessionIdSchema, output: SessionDiagnosticsSchema },
   [IpcChannel.Mcp_List]: { input: empty, output: McpServersSchema },
   [IpcChannel.Mcp_Discover]: { input: McpServerSchema, output: McpDiscoverySchema.nullable() },
@@ -304,6 +317,10 @@ type WindowControlsAPI = {
 type WorkspacesAPI = InvokeDomainApi<'workspaces'>
 
 type DesktopApi = {
+  secrets: InvokeDomainApi<'secrets'>
+  memory: InvokeDomainApi<'memory'>
+  systemSettings: InvokeDomainApi<'systemSettings'>
+  preferences: InvokeDomainApi<'preferences'>
   appearance: AppearanceAPI
   attachments: AttachmentsAPI
   chat: ChatAPI
