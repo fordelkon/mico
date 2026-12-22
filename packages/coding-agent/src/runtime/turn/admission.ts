@@ -17,7 +17,11 @@ import { captureTurnContext, type CapturedTurnContext, type TurnContextOptions }
 import type { ActiveTurn } from './settlement'
 import type { SessionTurnState } from '../session-runtime'
 import type { SessionCompactor } from '../compaction/compactor'
-import { compactPendingContext, validateApplicationInputBudget } from '../compaction/automatic'
+import {
+  compactPendingContext,
+  validateApplicationInputBudget,
+  type PendingContextOptions
+} from '../compaction/automatic'
 
 /** Read-only setup may use a host lookup without cancellation support.
  * Never detach journal writes, tool executions or compaction this way. */
@@ -43,7 +47,8 @@ type TurnAdmissionOptions = {
   requestApproval: RequestApproval
   profiles: SessionModelProfile
   runtime: TurnAdmissionStore
-  compactor?: Pick<SessionCompactor, 'compact'>
+  compactor?: Pick<SessionCompactor, 'compact'> &
+    Partial<Pick<SessionCompactor, 'isAutoCompactionCircuitOpen'>>
   applicationInputBudgetTokens?: number | false
   memories?: TurnMemory
   mcp?: McpToolSource
@@ -109,11 +114,12 @@ function createTurnAdmission({
       )
       assertCanAccept()
     }
+    const sessionState = getSessionState?.(request.sessionId)
     const preparationOptions: TurnContextOptions = {
       ...contextOptions,
       applicationInputBudgetTokens,
       extensions: extensionRunner,
-      sessionState: getSessionState?.(request.sessionId),
+      sessionState,
       researchProvider: provider,
       readTaskProgress: runtime.readTaskProgress?.bind(runtime, request.sessionId),
       permissionMode: request.permissionMode ?? 'default',
@@ -144,7 +150,7 @@ function createTurnAdmission({
     if (preview && !preview.existing) {
       captured = await capture(preview)
       assertCanAccept()
-      await compactPendingContext({
+      const pendingOptions: PendingContextOptions = {
         sessionId: request.sessionId,
         budget: applicationInputBudgetTokens,
         captured,
@@ -154,8 +160,19 @@ function createTurnAdmission({
         runtime,
         compactor,
         thinkingEffort: effectiveThinkingEffort,
-        signal
-      })
+        signal,
+        providerId: selection.configuration.provider
+      }
+      if (contextOptions.cacheRetention !== undefined) {
+        pendingOptions.cacheRetention = contextOptions.cacheRetention
+      }
+      if (sessionState?.lastReportedInputTokens !== undefined) {
+        pendingOptions.lastReportedInputTokens = sessionState.lastReportedInputTokens
+      }
+      if (sessionState?.lastReclaimedObservationTokens !== undefined) {
+        pendingOptions.reclaimedObservationTokens = sessionState.lastReclaimedObservationTokens
+      }
+      await compactPendingContext(pendingOptions)
       assertCanAccept()
       profiles.resolveForProfile(
         profiles.toProfile(configuration, modelEntryId, effectiveThinkingEffort)

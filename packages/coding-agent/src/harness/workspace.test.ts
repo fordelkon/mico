@@ -987,4 +987,219 @@ describe('createWorkspaceHarness', () => {
     expect(rawJsonl).toContain('"type":"branch_summary"')
     expect(rawJsonl).toContain('Do not create temp-attempt.ts; edit src.ts directly.')
   })
+
+  it('user compacts then branches with observations when landmarks exist, then compact retains handles and branch clears them', async () => {
+    const cwd = await createTemporaryWorkspace('mico-ws-scroll-branch-')
+    const largeLine = 'Q'.repeat(200)
+    const keepFile = Array.from({ length: 400 }, (_, idx) => `keep-${idx}:${largeLine}`).join('\n')
+    const dropFile = Array.from({ length: 400 }, (_, idx) => `drop-${idx}:${largeLine}`).join('\n')
+    await writeFile(join(cwd, 'keep.log'), keepFile, 'utf8')
+    await writeFile(join(cwd, 'drop.log'), dropFile, 'utf8')
+
+    let keepHandle = ''
+    let dropHandle = ''
+    const noteHandleTool = registerTool(
+      defineAgentTool({
+        name: 'BookmarkLandmark',
+        description: 'Records an observation handle reference into tool output.',
+        inputSchema: z.strictObject({ handle: z.string().min(1) }),
+        isConcurrencySafe: () => true,
+        operation: () => ({ kind: 'read-only' }),
+        execute: async ({ handle }) => ({
+          output: `Bookmarked landmark. ReadToolResult handle=${handle}`
+        })
+      })
+    )
+
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([
+          fauxToolCall('Read', { file_path: 'keep.log' }, 'c-read-keep'),
+          fauxToolCall('Read', { file_path: 'drop.log' }, 'c-read-drop')
+        ]),
+        (input) => {
+          const toolMessage = input.messages.find((message) => message.role === 'tool')
+          const parts = toolMessage?.role === 'tool' ? toolMessage.parts : []
+          keepHandle = /ReadToolResult handle=([a-f0-9]+)/.exec(parts[0]?.output ?? '')?.[1] ?? ''
+          dropHandle = /ReadToolResult handle=([a-f0-9]+)/.exec(parts[1]?.output ?? '')?.[1] ?? ''
+          return fauxResponse([
+            fauxToolCall('BookmarkLandmark', { handle: keepHandle }, 'c-bookmark')
+          ])
+        },
+        fauxResponse('Indexed keep.log landmark.'),
+        // Compaction summary response
+        fauxResponse('<summary>Compacted log inspection.</summary>'),
+        // Post-compaction turn checks BOTH retained handle (succeeds) and non-retained handle (pruned)
+        () =>
+          fauxResponse([
+            fauxToolCall(
+              'ReadToolResult',
+              { handle: keepHandle, offset: 0, limit: 40 },
+              'c-keep-ok'
+            ),
+            fauxToolCall(
+              'ReadToolResult',
+              { handle: dropHandle, offset: 0, limit: 40 },
+              'c-drop-gone'
+            )
+          ]),
+        fauxResponse('Checked handles after compaction.'),
+        // Post-branch turn checks retained handle again; branch() must have cleared observations
+        () =>
+          fauxResponse([
+            fauxToolCall(
+              'ReadToolResult',
+              { handle: keepHandle, offset: 0, limit: 40 },
+              'c-branch-gone'
+            )
+          ]),
+        fauxResponse('Stale handle unavailable after branch.')
+      ]
+    })
+
+    const harness = await createWorkspaceHarness({
+      provider,
+      cwd,
+      discoverGuidance: false,
+      discoverSkills: false,
+      toolProfile: 'minimal',
+      enableObservations: true,
+      customTools: [noteHandleTool]
+    })
+
+    try {
+      await harness.prompt('Read keep.log and drop.log')
+      expect(keepHandle).toMatch(/^[a-f0-9]{24}$/)
+      expect(dropHandle).toMatch(/^[a-f0-9]{24}$/)
+      expect(dropHandle).not.toBe(keepHandle)
+
+      const compacted = await harness.compact()
+      expect(compacted.compacted).toBe(true)
+      expect(compacted.summary).toContain('<eviction-landmarks>')
+      expect(compacted.summary).toContain(keepHandle)
+
+      const postCompact = await harness.prompt('Verify retained vs pruned handles')
+      expect(postCompact.toolTraces[0]?.toolName).toBe('ReadToolResult')
+      expect(postCompact.toolTraces[0]?.isError).toBe(false)
+      expect(postCompact.toolTraces[0]?.output).toContain('keep-0:')
+      expect(postCompact.toolTraces[1]?.toolName).toBe('ReadToolResult')
+      expect(postCompact.toolTraces[1]?.isError).toBe(true)
+
+      harness.branch(null)
+      const postBranch = await harness.prompt('Try stale handle on new branch')
+      expect(postBranch.toolTraces[0]?.toolName).toBe('ReadToolResult')
+      expect(postBranch.toolTraces[0]?.isError).toBe(true)
+    } finally {
+      await harness.dispose()
+    }
+  })
+
+  it('user touches sub-package files under step cap when running workspace harness, then scoped guidance and meter keep tree clean', async () => {
+    const cwd = await createTemporaryWorkspace('mico-ws-scoped-meter-')
+    await writeFile(join(cwd, 'AGENTS.md'), 'Root workspace policy.', 'utf8')
+    await writeFile(
+      join(cwd, 'DESIGN.md'),
+      '---\ntheme: slate\n---\n--brand-color: #112233\n',
+      'utf8'
+    )
+    await mkdir(join(cwd, 'packages', 'web'), { recursive: true })
+    await writeFile(join(cwd, 'packages', 'web', 'AGENTS.md'), 'Web package rule.', 'utf8')
+    await writeFile(join(cwd, 'packages', 'web', 'App.tsx'), 'export const App = () => 1\n', 'utf8')
+    await writeFile(join(cwd, 'packages', 'web', 'Nav.tsx'), 'export const Nav = () => 2\n', 'utf8')
+
+    const provider = createFauxChatProvider({
+      simulatePromptCache: true,
+      responses: [
+        // Step 1/4: Read App.tsx -> loads packages/web/AGENTS.md + DESIGN.md
+        fauxResponse([fauxToolCall('Read', { file_path: 'packages/web/App.tsx' }, 'r-app')]),
+        // Step 2/4: Edit App.tsx -> triggers unverifiedModifiedFiles = 1; scoped guidance NOT duplicated
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'packages/web/App.tsx', old_string: '() => 1', new_string: '() => 3' },
+            'e-app'
+          )
+        ]),
+        // Step 3/4 (75% >= 60%): transient runtime meter appears at tail with 1 unverified file
+        fauxResponse([fauxToolCall('Read', { file_path: 'packages/web/Nav.tsx' }, 'r-nav')]),
+        // Step 4/4 (100% >= 60%): transient runtime meter appears once at tail (no stacking)
+        fauxResponse('Finished web update.')
+      ]
+    })
+
+    const harness = await createWorkspaceHarness({
+      provider,
+      cwd,
+      discoverGuidance: true,
+      discoverSkills: false,
+      maxSteps: 4,
+      cacheRetention: 'short'
+    })
+
+    try {
+      const result = await harness.prompt('Inspect and update App.tsx')
+      expect(result.text).toBe('Finished web update.')
+
+      const requests = provider.getState().requests
+      expect(requests).toHaveLength(4)
+
+      // Step 1: only root AGENTS.md, no scoped guidance, no runtime meter.
+      expect(JSON.stringify(requests[0]?.messages)).toContain('Root workspace policy.')
+      expect(JSON.stringify(requests[0]?.messages)).not.toContain('Web package rule.')
+      expect(JSON.stringify(requests[0]?.messages)).not.toContain('[Runtime meter:')
+
+      // Step 2: Step 1 prefix is byte-identical; scoped AGENTS.md + DESIGN.md injected at tail.
+      expect(requests[1]?.messages.slice(0, requests[0]?.messages.length)).toEqual(
+        requests[0]?.messages
+      )
+      expect(JSON.stringify(requests[1]?.messages)).toContain('Web package rule.')
+      expect(JSON.stringify(requests[1]?.messages)).toContain('--brand-color: #112233')
+      expect(JSON.stringify(requests[1]?.messages)).not.toContain('[Runtime meter:')
+
+      // Step 3 (step 3/4 = 75%): Step 2 prefix stays byte-identical (scoped guidance latched at Step 2 tail);
+      // transient runtime meter appears at the very end with unverified modified file count.
+      expect(requests[2]?.messages.slice(0, requests[1]?.messages.length)).toEqual(
+        requests[1]?.messages
+      )
+      const step3Tail = requests[2]?.messages.at(-1)
+      const step3TailText = step3Tail?.parts[0]?.type === 'text' ? step3Tail.parts[0].text : ''
+      expect(step3TailText).toContain('[Runtime meter: step 3/4')
+      expect(step3TailText).toContain('1 modified file unverified')
+
+      // Step 4 (step 4/4 = 100%): Step 3's transient meter did NOT stack; Step 3 prefix (excluding its transient meter) stays byte-identical!
+      const step3DurableLen = (requests[2]?.messages.length ?? 0) - 1
+      expect(requests[3]?.messages.slice(0, step3DurableLen)).toEqual(
+        requests[2]?.messages.slice(0, step3DurableLen)
+      )
+      const step4Meters = (requests[3]?.messages ?? []).filter(
+        (message) =>
+          message.role === 'user' &&
+          message.parts.some(
+            (part) => part.type === 'text' && part.text.startsWith('[Runtime meter:')
+          )
+      )
+      expect(step4Meters).toHaveLength(1)
+
+      // Scoped guidance injected at most once across all steps.
+      const step4Scoped = (requests[3]?.messages ?? []).filter(
+        (message) =>
+          message.role === 'user' &&
+          message.parts.some(
+            (part) => part.type === 'text' && part.text.includes('Web package rule.')
+          )
+      )
+      expect(step4Scoped).toHaveLength(1)
+
+      // Neither scoped guidance nor transient runtime meters ever mutate SessionTree!
+      const persistedSerialized = JSON.stringify(harness.getMessages())
+      expect(persistedSerialized).not.toContain('Web package rule.')
+      expect(persistedSerialized).not.toContain('--brand-color: #112233')
+      expect(persistedSerialized).not.toContain('[Runtime meter:')
+
+      // KV cache hits stayed active across steps.
+      expect(result.usage.cachedInputTokens).toBeGreaterThan(0)
+    } finally {
+      await harness.dispose()
+    }
+  })
 })

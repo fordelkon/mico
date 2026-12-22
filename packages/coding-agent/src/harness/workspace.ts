@@ -86,7 +86,9 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
     assertNotDisposed,
     flushStore,
     getTree: () => tree,
-    getPrefix: () => runtime.getPrefix()
+    getPrefix: () => runtime.getPrefix(),
+    pruneObservations: (retainedHandles) => runtime.pruneObservations(retainedHandles),
+    onCompacted: () => runtime.clearScopedGuidance()
   })
 
   const applicationInputBudgetTokens = resolveApplicationInputBudgetTokens(
@@ -107,6 +109,7 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
     skillsSummary,
     projectGuidance,
     enableObservations,
+    enableScopedGuidance: Boolean(cwd && options.discoverGuidance !== false),
     useTurnInputProjection,
     applicationInputBudgetTokens,
     appendMessage: jsonlStore
@@ -115,6 +118,7 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
     flushStore,
     onBeforePrompt: compaction.onBeforePrompt,
     onPrepareNextStep: compaction.onPrepareNextStep,
+    onObservationTokensReclaimed: compaction.onObservationTokensReclaimed,
     onStepUsage: compaction.onStepUsage,
     onReset: () => {
       compaction.reset()
@@ -137,6 +141,10 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
 
   const branch = (entryId: string | null, input?: HarnessBranchOptions) => {
     compaction.reset()
+    // Clear observations and scoped guidance on branch/rewind so abandoned-branch handles
+    // and subdirectory instructions cannot leak into the target branch.
+    runtime.clearObservations()
+    runtime.clearScopedGuidance()
     if (!jsonlStore) {
       tree.branch(entryId, input)
     } else if (input?.lesson?.trim() || input?.summarizeAbandonedBranch) {

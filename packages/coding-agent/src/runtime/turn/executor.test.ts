@@ -296,7 +296,19 @@ describe('TurnExecutor event delivery', () => {
     expect(recorded.events[0]).toEqual({
       type: 'context-measurement',
       requestId: 'request-1',
-      measurement: { policyId: 'unicode-heuristic-v1', estimatedInputTokens: 3 }
+      measurement: {
+        policyId: 'unicode-heuristic-v1',
+        estimatedInputTokens: 3,
+        breakdown: {
+          systemAndTools: 0,
+          workspaceGuidance: 0,
+          skillsAndMcpCatalog: 0,
+          recalledMemory: 0,
+          conversationText: 3,
+          toolObservations: 0,
+          reasoning: 0
+        }
+      }
     })
     expect(recorded.events.filter((event) => event.type !== 'context-measurement')).toEqual([
       { type: 'chunk', requestId: 'request-1', chunk: textChunk },
@@ -1064,5 +1076,79 @@ describe('TurnExecutor event delivery', () => {
     expect(continuationRecords).toEqual([
       { index: 1, text: 'Verify your conclusion before ending.' }
     ])
+  })
+
+  it('user runs CodingAgent without extensions when prompt cache hits across steps, then unconditional onAfterStep reports cacheHitRate', async () => {
+    const cwd = await createTemporaryWorkspace('mico-turn-cache-rate-')
+    await writeFile(join(cwd, 'a.txt'), 'alpha line\n', 'utf8')
+    const store = new InMemorySessionStore()
+    const session = store.createSession({ cwd, title: 'Cache Hit Rate Test' })
+    const provider = createFauxChatProvider({
+      simulatePromptCache: true,
+      responses: [
+        fauxResponse([fauxToolCall('Read', { file_path: 'a.txt' }, 'r-1')]),
+        fauxResponse('Read complete.')
+      ]
+    })
+    const configuration = {
+      provider: 'ollama' as const,
+      baseUrl: 'http://localhost:11434',
+      modelId: 'qwen3'
+    }
+    const models: SessionModels = {
+      resolveForSession: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
+      resolveForProfile: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
+      getCapabilities: provider.getModelCapabilities,
+      getChatConfigurationForModelEntry: () => configuration,
+      toProfile: (_cfg, _entryId, thinkingEffort) => ({ ...profile, thinkingEffort })
+    }
+    const agent = new CodingAgent({
+      runtime: store,
+      models,
+      requestApproval: async () => true,
+      toolProfile: 'minimal',
+      cacheRetention: 'short'
+    })
+    agents.push(agent)
+
+    const turn1 = collectEvents()
+    agent.startTurn(
+      {
+        ownerId: 'window-1',
+        request: {
+          sessionId: session.id,
+          requestId: 'req-cache-rate-1',
+          userMessage: { role: 'user', parts: [{ type: 'text', text: 'Inspect a.txt' }] }
+        }
+      },
+      turn1.emit
+    )
+    await turn1.terminal
+
+    expect(turn1.events.at(-1)).toEqual({ type: 'finish', requestId: 'req-cache-rate-1' })
+    const measurements = turn1.events.filter((event) => event.type === 'context-measurement')
+    expect(measurements).toHaveLength(2)
+    expect(measurements[0]?.measurement.cacheHitRate).toBeUndefined()
+    // Step 1 reports 0% cache hit (cold write), so Step 2 measurement carries cacheHitRate = 0.
+    expect(measurements[1]?.measurement.cacheHitRate).toBe(0)
+
+    provider.appendResponses([fauxResponse('Turn 2 cached reply.')])
+    const turn2 = collectEvents()
+    agent.startTurn(
+      {
+        ownerId: 'window-1',
+        request: {
+          sessionId: session.id,
+          requestId: 'req-cache-rate-2',
+          userMessage: { role: 'user', parts: [{ type: 'text', text: 'Follow up' }] }
+        }
+      },
+      turn2.emit
+    )
+    await turn2.terminal
+    const turn2Measurements = turn2.events.filter((event) => event.type === 'context-measurement')
+    expect(turn2Measurements).toHaveLength(1)
+    // Turn 1 Step 2 hit the warm prompt cache, so Turn 2 Step 1 reports cacheHitRate > 0.
+    expect(turn2Measurements[0]?.measurement.cacheHitRate).toBeGreaterThan(0)
   })
 })

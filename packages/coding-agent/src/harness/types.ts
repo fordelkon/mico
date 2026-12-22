@@ -94,6 +94,8 @@ interface MinimalHarnessOptions {
   followUpMode?: QueueMode
   maxAttempts?: number
   retryDelayMs?: number
+  /** Inject a transient tail runtime meter when step usage >= 60% or budget >= 70% (default true). */
+  runtimeMeter?: boolean
   telemetry?: TelemetryContext
 }
 

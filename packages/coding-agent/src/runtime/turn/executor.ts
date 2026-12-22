@@ -314,7 +314,7 @@ class TurnExecutor {
             }
           }
         },
-        prepareStep: (history, toolsAllowed) => {
+        prepareStep: (history, toolsAllowed, stepContext) => {
           const { messages, thinkingEffort } = projection.take(history)
           const stepBoundary = transformedBoundary
           transformedBoundary = undefined
@@ -322,7 +322,8 @@ class TurnExecutor {
             messages,
             thinkingEffort ?? effectiveThinkingEffort,
             toolsAllowed,
-            stepBoundary
+            stepBoundary,
+            stepContext
           )
           const { estimatedInputTokens, applicationInputBudgetTokens } = prepared.measurement
           if (applicationInputBudgetTokens && estimatedInputTokens > applicationInputBudgetTokens)
@@ -354,20 +355,29 @@ class TurnExecutor {
       }
       if (this.maxSteps !== undefined) loopInput.maxSteps = this.maxSteps
       if (extensionRunner) {
-        const runner = extensionRunner
         loopInput.prepareNextStep = async ({ step, history, toolsAllowed }) => {
           await prepareExtensionStep(step, history, toolsAllowed)
         }
-        loopInput.onAfterStep = async (step, afterContext) => {
-          const event: Parameters<ExtensionRunner['runAfterModelStep']>[0] = {
-            sessionId: request.sessionId,
-            step,
-            history: afterContext.history,
-            cwd: handle.cwd
-          }
-          if (afterContext.usage !== undefined) event.usage = afterContext.usage
-          return runner.runAfterModelStep(event)
+      }
+      // Register onAfterStep unconditionally so cache hit rate and reported input watermarks
+      // always update SessionTurnState even when no extensions are attached.
+      loopInput.onAfterStep = async (step, afterContext) => {
+        context.recordStepUsage(afterContext.usage)
+        if (!extensionRunner) return undefined
+        const event: Parameters<ExtensionRunner['runAfterModelStep']>[0] = {
+          sessionId: request.sessionId,
+          step,
+          history: afterContext.history,
+          cwd: handle.cwd,
+          signal: turn.controller.signal
         }
+        if (afterContext.usage !== undefined) event.usage = afterContext.usage
+        if (afterContext.maxSteps !== undefined) event.maxSteps = afterContext.maxSteps
+        if (afterContext.remainingSteps !== undefined) {
+          event.remainingSteps = afterContext.remainingSteps
+        }
+        if (afterContext.elapsedMs !== undefined) event.elapsedMs = afterContext.elapsedMs
+        return extensionRunner.runAfterModelStep(event)
       }
 
       await runModelLoop(loopInput)

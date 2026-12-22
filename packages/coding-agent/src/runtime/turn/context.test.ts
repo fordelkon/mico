@@ -1,13 +1,21 @@
-import type { ChatProviderMessage, JsonObject } from '@mico/ai-providers'
+import {
+  createFauxChatProvider,
+  fauxResponse,
+  type ChatProviderMessage,
+  type JsonObject
+} from '@mico/ai-providers'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
+import { ToolTraceInputSchema, ToolTraceSourceInputSchema } from '../../contracts/tool-trace'
+import type { ContextTokenBreakdown } from '../../contracts/context-measurement'
 import { createExtensionRunner, defineExtension } from '../../extensions'
+import type { MemoryContext, MemoryQueryOptions, MemoryRecord } from '../../memory/schema'
 import { defineAgentTool, registerTool } from '../../tools/contract'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
 import type { TurnRunHandle } from '../../session/session-store'
-import { createSessionTurnState } from '../session-runtime'
+import { createSessionTurnState, SessionRuntime } from '../session-runtime'
 import { captureTurnContext, resolveTransformedBoundary } from './context'
 import { SkillInvocationError } from './failure'
 
@@ -508,5 +516,565 @@ describe('Turn context skill admission', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('user hits step or budget pressure when preparing steps, then transient runtime meter appears at tail without stacking or mutating prefix', async () => {
+    const cwd = await createTemporaryWorkspace('mico-turn-meter-')
+    await writeFile(join(cwd, 'app.ts'), 'export const value = 1\n', 'utf8')
+    const signal = new AbortController().signal
+    const sessionState = createSessionTurnState()
+
+    const captured = await captureTurnContext(
+      { role: 'user', parts: [{ type: 'text', text: 'Update app.ts' }] },
+      { cwd, projectId: 'project', contextMessages: undefined },
+      {
+        sessionId: 'sess-meter',
+        sessionState,
+        toolProfile: 'minimal',
+        applicationInputBudgetTokens: 10_000,
+        requestApproval: async () => true
+      },
+      signal
+    )
+    const prepared = captured.accept(createMockHandle(cwd))
+
+    // Below 60% step cap and below 70% budget: no runtime meter.
+    const step1 = prepared.prepareStep(prepared.history, 'none', true, undefined, {
+      step: 1,
+      toolsAllowed: true,
+      maxSteps: 10
+    })
+    expect(JSON.stringify(step1.request.messages)).not.toContain('[Runtime meter:')
+
+    // Record cache usage and perform an Edit so unverifiedModifiedFiles increments.
+    prepared.recordStepUsage({
+      inputTokens: 120,
+      cachedInputTokens: 880,
+      cacheWriteTokens: 0,
+      outputTokens: 50
+    })
+    const editRes = await prepared.registry?.execute(
+      {
+        toolCallId: 'edit-1',
+        toolName: 'Edit',
+        input: { file_path: 'app.ts', old_string: 'value = 1', new_string: 'value = 2' }
+      },
+      signal
+    )
+    expect(editRes?.result.isError).toBe(false)
+
+    const historyStep6: ChatProviderMessage[] = [
+      ...prepared.history,
+      {
+        role: 'assistant',
+        replay: { provider: 'openai-responses', responseId: 'resp-edit' },
+        parts: [{ type: 'tool-call', toolCallId: 'edit-1', toolName: 'Edit', argumentsJson: '{}' }]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'edit-1',
+            toolName: 'Edit',
+            output: 'Replaced app.ts',
+            isError: false
+          }
+        ]
+      }
+    ]
+    const historySnapshotBefore = structuredClone(historyStep6)
+
+    // Step 6/10 (60%): transient runtime meter appears at tail with cache % and unverified edit count.
+    const step6 = prepared.prepareStep(historyStep6, 'none', true, undefined, {
+      step: 6,
+      toolsAllowed: true,
+      maxSteps: 10
+    })
+    expect(historyStep6).toEqual(historySnapshotBefore)
+    const step6Tail = step6.request.messages.at(-1)
+    const step6TailText = step6Tail?.parts[0]?.type === 'text' ? step6Tail.parts[0].text : ''
+    expect(step6TailText).toContain('[Runtime meter: step 6/10')
+    expect(step6TailText).toContain('88% cached')
+    expect(step6TailText).toContain('1 modified file unverified')
+    expect(step6.measurement.cacheHitRate).toBeCloseTo(0.88, 5)
+    // Prefix prior to the new step stays byte-identical to Step 1.
+    expect(step6.request.messages.slice(0, step1.request.messages.length)).toEqual(
+      step1.request.messages
+    )
+
+    // Verification Bash clears unverifiedModifiedFiles; next step has at most ONE runtime meter (no stacking).
+    const bashRes = await prepared.registry?.execute(
+      {
+        toolCallId: 'bash-verify',
+        toolName: 'Bash',
+        input: { command: 'node --test -e "0" && node --test --help' }
+      },
+      signal
+    )
+    expect(bashRes?.result.isError).toBeDefined()
+    await writeFile(
+      join(cwd, 'ok.test.mjs'),
+      "import test from 'node:test'\ntest('ok', () => {})\n"
+    )
+    const verifyRes = await prepared.registry?.execute(
+      {
+        toolCallId: 'bash-verify-real',
+        toolName: 'Bash',
+        input: { command: 'node --test ok.test.mjs' }
+      },
+      signal
+    )
+    expect(verifyRes?.result.isError).toBe(false)
+
+    const historyStep7: ChatProviderMessage[] = [
+      ...historyStep6,
+      {
+        role: 'assistant',
+        replay: { provider: 'openai-responses', responseId: 'resp-verify' },
+        parts: [{ type: 'text', text: 'Verified.' }]
+      }
+    ]
+    const step7 = prepared.prepareStep(historyStep7, 'none', true, undefined, {
+      step: 7,
+      toolsAllowed: true,
+      maxSteps: 10
+    })
+    const meterMessages = step7.request.messages.filter(
+      (message) =>
+        message.role === 'user' &&
+        message.parts.some(
+          (part) => part.type === 'text' && part.text.startsWith('[Runtime meter:')
+        )
+    )
+    expect(meterMessages).toHaveLength(1)
+    const step7MeterText =
+      meterMessages[0]?.parts[0]?.type === 'text' ? meterMessages[0].parts[0].text : ''
+    expect(step7MeterText).toContain('[Runtime meter: step 7/10')
+    expect(step7MeterText).not.toContain('unverified')
+    // Prefix before Step 6's transient meter matches Step 6's durable prefix verbatim and keeps responseId.
+    expect(step7.request.messages.slice(0, step6.request.messages.length - 1)).toEqual(
+      step6.request.messages.slice(0, step6.request.messages.length - 1)
+    )
+    expect(
+      step7.request.messages.find(
+        (m) =>
+          m.role === 'assistant' &&
+          m.replay?.provider === 'openai-responses' &&
+          m.replay.responseId === 'resp-verify'
+      )
+    ).toBeDefined()
+  })
+
+  it('user touches subdirectory and frontend files when running a session, then scoped AGENTS.md and DESIGN.md inject once at latched tail', async () => {
+    const cwd = await createTemporaryWorkspace('mico-turn-scoped-guidance-')
+    await writeFile(join(cwd, 'AGENTS.md'), 'Root repo rule.', 'utf8')
+    await writeFile(join(cwd, 'DESIGN.md'), '---\ntheme: warm\n---\n--accent: #ff5500\n', 'utf8')
+    await mkdir(join(cwd, 'packages', 'ui'), { recursive: true })
+    await writeFile(join(cwd, 'packages', 'ui', 'AGENTS.md'), 'UI package strict rule.', 'utf8')
+    await writeFile(join(cwd, 'packages', 'ui', 'Button.tsx'), 'export const Button = () => null\n')
+    await writeFile(join(cwd, 'packages', 'ui', 'Card.tsx'), 'export const Card = () => null\n')
+
+    const signal = new AbortController().signal
+    const sessionRuntime = new SessionRuntime()
+    const sessionState = sessionRuntime.forTurn('sess-scoped')
+
+    const captured = await captureTurnContext(
+      { role: 'user', parts: [{ type: 'text', text: 'Inspect UI components' }] },
+      { cwd, projectId: 'project', contextMessages: undefined },
+      { sessionId: 'sess-scoped', sessionState, toolProfile: 'minimal' },
+      signal
+    )
+    const prepared = captured.accept(createMockHandle(cwd))
+    const step1 = prepared.prepareStep(prepared.history, 'none', true)
+    expect(JSON.stringify(step1.request.messages)).toContain('Root repo rule.')
+    expect(JSON.stringify(step1.request.messages)).not.toContain('UI package strict rule.')
+    expect(JSON.stringify(step1.request.messages)).not.toContain('--accent: #ff5500')
+
+    // Read Button.tsx -> triggers both packages/ui/AGENTS.md and DESIGN.md lazily.
+    const read1 = await prepared.registry?.execute(
+      { toolCallId: 'r-btn', toolName: 'Read', input: { file_path: 'packages/ui/Button.tsx' } },
+      signal
+    )
+    expect(read1?.result.isError).toBe(false)
+
+    const history2: ChatProviderMessage[] = [
+      ...prepared.history,
+      {
+        role: 'assistant',
+        parts: [{ type: 'tool-call', toolCallId: 'r-btn', toolName: 'Read', argumentsJson: '{}' }]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'r-btn',
+            toolName: 'Read',
+            output: 'export const Button = () => null',
+            isError: false
+          }
+        ]
+      }
+    ]
+    const step2 = prepared.prepareStep(history2, 'none', true)
+    // Prefix 0..step1.length-1 is completely immutable!
+    expect(step2.request.messages.slice(0, step1.request.messages.length)).toEqual(
+      step1.request.messages
+    )
+    const tailText2 = JSON.stringify(step2.request.messages.slice(step1.request.messages.length))
+    expect(tailText2).toContain('Scoped project instructions from packages/ui/AGENTS.md:')
+    expect(tailText2).toContain('UI package strict rule.')
+    expect(tailText2).toContain('Design tokens from DESIGN.md:')
+    expect(tailText2).toContain('--accent: #ff5500')
+
+    // Reading another file in packages/ui must NOT inject duplicates, and Step 2's full prefix stays byte-identical!
+    const read2 = await prepared.registry?.execute(
+      { toolCallId: 'r-card', toolName: 'Read', input: { file_path: 'packages/ui/Card.tsx' } },
+      signal
+    )
+    expect(read2?.result.isError).toBe(false)
+
+    const history3: ChatProviderMessage[] = [
+      ...history2,
+      {
+        role: 'assistant',
+        parts: [{ type: 'tool-call', toolCallId: 'r-card', toolName: 'Read', argumentsJson: '{}' }]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'r-card',
+            toolName: 'Read',
+            output: 'export const Card = () => null',
+            isError: false
+          }
+        ]
+      }
+    ]
+    const step3 = prepared.prepareStep(history3, 'none', true)
+    expect(step3.request.messages.slice(0, step2.request.messages.length)).toEqual(
+      step2.request.messages
+    )
+    const scopedMatches = step3.request.messages.filter(
+      (message) =>
+        message.role === 'user' &&
+        message.parts.some(
+          (part) => part.type === 'text' && part.text.includes('UI package strict rule.')
+        )
+    )
+    expect(scopedMatches).toHaveLength(1)
+
+    // Session reset clears scoped guidance keys so post-compaction sessions can re-load if touched again.
+    sessionRuntime.reset('sess-scoped')
+    expect(sessionState.loadedScopedGuidanceKeys.size).toBe(0)
+    expect(sessionState.latchedScopedGuidance).toHaveLength(0)
+  })
+
+  it('user edits a file with bound project memories when memory context is wired, then cwd passes to recall and Edit surfaces hints once', async () => {
+    const cwd = await createTemporaryWorkspace('mico-turn-memory-hints-')
+    await mkdir(join(cwd, 'src'), { recursive: true })
+    await writeFile(join(cwd, 'src', 'router.ts'), 'export const port = 3000\n', 'utf8')
+
+    const openBindings: Array<{ projectId: string | null; cwd?: string | null }> = []
+    const preferenceCalls: Array<{ text?: string; options?: MemoryQueryOptions }> = []
+    const lookupCalls: Array<{ filePath: string; options?: MemoryQueryOptions }> = []
+    const matchingRecords: MemoryRecord[] = [
+      {
+        scope: 'project',
+        projectId: 'project',
+        key: 'router-port',
+        category: 'feedback',
+        summary: 'Keep port configurable via PORT env var.',
+        content: 'Do not hardcode port 3000.',
+        revision: 1,
+        updatedAt: 100
+      },
+      {
+        scope: 'project',
+        projectId: 'project',
+        key: 'router-auth',
+        category: 'project',
+        summary: 'Preserve auth middleware order.',
+        content: 'Auth runs before route handlers.',
+        revision: 1,
+        updatedAt: 90
+      },
+      {
+        scope: 'project',
+        projectId: 'project',
+        key: 'router-third',
+        category: 'reference',
+        summary: 'Third entry must be capped at two lines.',
+        content: 'Ignored third.',
+        revision: 1,
+        updatedAt: 80
+      }
+    ]
+
+    const memoryContext: MemoryContext = {
+      preferences: async (requestText, options) => {
+        preferenceCalls.push({ text: requestText, options })
+        return ''
+      },
+      search: async () => ({ records: [], truncated: false }),
+      remember: async () => ({ scope: 'project', key: 'k', revision: 1, deleted: false }),
+      forget: async () => ({ scope: 'project', key: 'k', revision: 1, deleted: true }),
+      forFilePath: async (filePath, options) => {
+        lookupCalls.push({ filePath, options })
+        return matchingRecords
+      }
+    }
+
+    const signal = new AbortController().signal
+    const sessionState = createSessionTurnState()
+    const captured = await captureTurnContext(
+      { role: 'user', parts: [{ type: 'text', text: 'Edit src/router.ts' }] },
+      { cwd, projectId: 'project', contextMessages: undefined },
+      {
+        sessionId: 'sess-mem',
+        sessionState,
+        toolProfile: 'minimal',
+        requestApproval: async () => true,
+        memories: {
+          openContext: (binding) => {
+            openBindings.push(binding)
+            return memoryContext
+          }
+        }
+      },
+      signal
+    )
+
+    expect(openBindings).toEqual([{ projectId: 'project', cwd }])
+    expect(preferenceCalls).toEqual([{ text: 'Edit src/router.ts', options: { cwd } }])
+
+    const prepared = captured.accept(createMockHandle(cwd))
+    const edit1 = await prepared.registry?.execute(
+      {
+        toolCallId: 'e-1',
+        toolName: 'Edit',
+        input: { file_path: 'src/router.ts', old_string: 'port = 3000', new_string: 'port = 4000' }
+      },
+      signal
+    )
+    expect(edit1?.result.isError).toBe(false)
+    expect(edit1?.result.output).toContain(
+      '[Project memory for src/router.ts: (feedback) Keep port configurable via PORT env var.]'
+    )
+    expect(edit1?.result.output).toContain(
+      '[Project memory for src/router.ts: (project) Preserve auth middleware order.]'
+    )
+    expect(edit1?.result.output).not.toContain('Third entry must be capped at two lines.')
+    expect(lookupCalls).toEqual([{ filePath: 'src/router.ts', options: { cwd } }])
+
+    // Second Edit to the same file in the same session does not repeat the surfaced hints.
+    const edit2 = await prepared.registry?.execute(
+      {
+        toolCallId: 'e-2',
+        toolName: 'Edit',
+        input: {
+          file_path: './src/router.ts',
+          old_string: 'port = 4000',
+          new_string: 'port = 5000'
+        }
+      },
+      signal
+    )
+    expect(edit2?.result.isError).toBe(false)
+    expect(edit2?.result.output).not.toContain('[Project memory for src/router.ts:')
+    expect(lookupCalls).toHaveLength(1)
+  })
+
+  it('user prepares a step with catalog handoff and oversized AGENTS.md when measuring context, then breakdown sums and diagnostics flag size', async () => {
+    const cwd = await createTemporaryWorkspace('mico-turn-measurement-')
+    const oversizedGuidance = `${'Rule line for root guidance.\n'.repeat(1_250)}`
+    expect(Buffer.byteLength(oversizedGuidance, 'utf8')).toBeGreaterThan(32 * 1024)
+    await writeFile(join(cwd, 'AGENTS.md'), oversizedGuidance, 'utf8')
+    const skillDir = join(cwd, '.agents', 'skills', 'check')
+    await mkdir(skillDir, { recursive: true })
+    await writeFile(
+      join(skillDir, 'SKILL.md'),
+      '---\nname: check\ndescription: Run repo checks\n---\nCheck body',
+      'utf8'
+    )
+
+    const signal = new AbortController().signal
+    const captured = await captureTurnContext(
+      { role: 'user', parts: [{ type: 'text', text: 'Continue work' }] },
+      { cwd, projectId: 'project', contextMessages: undefined },
+      { sessionId: 'sess-measure', toolProfile: 'minimal', runtimeMeter: false },
+      signal
+    )
+    const editHistory: ChatProviderMessage[] = [
+      { role: 'user', parts: [{ type: 'text', text: 'Continue work' }] }
+    ]
+    for (let idx = 1; idx <= 3; idx += 1) {
+      editHistory.push(
+        {
+          role: 'assistant',
+          parts: [
+            {
+              type: 'tool-call',
+              toolCallId: `e-${idx}`,
+              toolName: 'Edit',
+              argumentsJson: JSON.stringify({ file_path: 'src/a.ts' })
+            }
+          ]
+        },
+        {
+          role: 'tool',
+          parts: [
+            {
+              type: 'tool-result',
+              toolCallId: `e-${idx}`,
+              toolName: 'Edit',
+              output: 'Replaced src/a.ts',
+              isError: false
+            }
+          ]
+        }
+      )
+    }
+
+    const handle: TurnRunHandle = {
+      ...createMockHandle(cwd),
+      replayMessages: editHistory,
+      turnContextEnd: 1,
+      checkpointTaskProgress: {
+        goal: 'Finish task',
+        completed: ['Step 1'],
+        next: ['Verify'],
+        blockers: []
+      }
+    }
+    const prepared = captured.accept(handle)
+    const step = prepared.prepareStep(prepared.history, 'none', true)
+
+    const sumBreakdown = (b: ContextTokenBreakdown): number =>
+      b.systemAndTools +
+      b.workspaceGuidance +
+      b.skillsAndMcpCatalog +
+      b.recalledMemory +
+      b.conversationText +
+      b.toolObservations +
+      b.reasoning
+
+    expect(step.measurement.breakdown).toBeDefined()
+    if (!step.measurement.breakdown) throw new Error('Expected 7-bucket breakdown.')
+    expect(sumBreakdown(step.measurement.breakdown)).toBe(step.measurement.estimatedInputTokens)
+    expect(step.measurement.breakdown.skillsAndMcpCatalog).toBeGreaterThan(0)
+    expect(step.measurement.breakdown.recalledMemory).toBeGreaterThan(0)
+    expect(step.measurement.breakdown.workspaceGuidance).toBeGreaterThan(0)
+    expect(step.measurement.guidanceDiagnostics).toEqual({
+      rootBytes: Buffer.byteLength(oversizedGuidance, 'utf8'),
+      recommendedMaxBytes: 32 * 1024,
+      exceedsRecommendedBytes: true
+    })
+  })
+
+  it('user delegates research in fork mode when parent cache is warm, then fork inherits prefix tools cacheRetention and trace schema', async () => {
+    const cwd = await createTemporaryWorkspace('mico-turn-fork-')
+    await writeFile(join(cwd, 'AGENTS.md'), 'Fork rule alpha.', 'utf8')
+    await writeFile(join(cwd, 'target.ts'), 'export const answer = 42\n', 'utf8')
+
+    const researchProvider = createFauxChatProvider({
+      responses: [fauxResponse('Found answer = 42 in target.ts.')]
+    })
+    const signal = new AbortController().signal
+    const sessionState = createSessionTurnState()
+    const captured = await captureTurnContext(
+      { role: 'user', parts: [{ type: 'text', text: 'Investigate target.ts deeply' }] },
+      { cwd, projectId: 'project', contextMessages: undefined },
+      {
+        sessionId: 'sess-fork-1',
+        sessionState,
+        toolProfile: 'full',
+        cacheRetention: 'long',
+        researchProvider,
+        requestApproval: async () => true
+      },
+      signal
+    )
+    const prepared = captured.accept(createMockHandle(cwd))
+    // Trigger runtime meter on parent step to prove fork context excludes transient meter noise.
+    const parentStep = prepared.prepareStep(prepared.history, 'none', true, undefined, {
+      step: 8,
+      toolsAllowed: true,
+      maxSteps: 10
+    })
+    expect(JSON.stringify(parentStep.request.messages.at(-1))).toContain('[Runtime meter:')
+
+    const exec = await prepared.registry?.execute(
+      {
+        toolCallId: 'dr-fork',
+        toolName: 'DelegateResearch',
+        input: { tasks: ['Check target.ts'], mode: 'fork' }
+      },
+      signal
+    )
+    expect(exec?.result.isError).toBe(false)
+    expect(exec?.trace.details).toMatchObject({ mode: 'fork', completedTasks: 1 })
+
+    const forkReq = researchProvider.getState().requests[0]
+    expect(forkReq).toBeDefined()
+    expect(forkReq?.cacheRetention).toBe('long')
+    expect(forkReq?.sessionId).toBe('sess-fork-1')
+    expect(forkReq?.tools).toEqual(parentStep.request.tools)
+    // Fork prefix matches parent's settled messages verbatim (excluding parent's transient runtime meter).
+    const settledParentMessages = parentStep.request.messages.slice(0, -1)
+    expect(forkReq?.messages.slice(0, settledParentMessages.length)).toEqual(settledParentMessages)
+    expect(JSON.stringify(forkReq?.messages)).not.toContain('[Runtime meter:')
+
+    // Trace schemas accept DelegateResearch modes 'fork' and 'isolated' while keeping Grep modes intact.
+    expect(ToolTraceSourceInputSchema.safeParse({ mode: 'fork' }).success).toBe(true)
+    expect(ToolTraceSourceInputSchema.safeParse({ mode: 'isolated' }).success).toBe(true)
+    expect(ToolTraceInputSchema.safeParse({ mode: 'fork' }).success).toBe(true)
+    expect(ToolTraceSourceInputSchema.parse({ mode: 'content' }).mode).toBe('content')
+    expect(ToolTraceSourceInputSchema.parse({ mode: 'fork' }).mode).toBeUndefined()
+  })
+
+  it('user resets session state with retained compaction handles when compacting, then retained handles survive while others clear', async () => {
+    const cwd = await createTemporaryWorkspace('mico-session-scroll-')
+    const signal = new AbortController().signal
+    const runtime = new SessionRuntime()
+    const state = runtime.forTurn('sess-scroll')
+    const captured = await captureTurnContext(
+      { role: 'user', parts: [{ type: 'text', text: 'Inspect' }] },
+      { cwd, projectId: 'project', contextMessages: undefined },
+      { sessionId: 'sess-scroll', sessionState: state, toolProfile: 'minimal' },
+      signal
+    )
+    captured.accept(createMockHandle(cwd))
+    if (!state.observations) throw new Error('Expected observations store.')
+
+    const keepHandle = state.observations.index({
+      type: 'tool-result',
+      toolCallId: 'c1',
+      toolName: 'Read',
+      output: 'retained landmark content '.repeat(50),
+      isError: false
+    })
+    const dropHandle = state.observations.index({
+      type: 'tool-result',
+      toolCallId: 'c2',
+      toolName: 'Read',
+      output: 'ephemeral content to drop '.repeat(50),
+      isError: false
+    })
+    if (!keepHandle || !dropHandle) throw new Error('Expected observation handles.')
+    state.lastReportedInputTokens = 25_000
+    state.lastReclaimedObservationTokens = 4_000
+    state.loadedScopedGuidanceKeys.add('agents:pkg/AGENTS.md')
+
+    runtime.reset('sess-scroll', { retainedHandles: [keepHandle] })
+
+    expect(state.observations.get(keepHandle)).toContain('retained landmark content')
+    expect(state.observations.get(dropHandle)).toBeUndefined()
+    expect(state.lastReportedInputTokens).toBeUndefined()
+    expect(state.lastReclaimedObservationTokens).toBeUndefined()
+    expect(state.loadedScopedGuidanceKeys.size).toBe(0)
   })
 })

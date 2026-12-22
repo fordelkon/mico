@@ -54,7 +54,7 @@ class CodingAgent {
       maxSummaryChars,
       getExtensionRunner,
       getHotCacheContext: (sessionId) => this.sessionStates.getHotCacheContext(sessionId),
-      onCompacted: (sessionId) => this.sessionStates.reset(sessionId)
+      onCompacted: (sessionId, details) => this.sessionStates.reset(sessionId, details)
     })
     this.executor = new TurnExecutor({
       ...options,
