@@ -24,6 +24,7 @@ import './skills-settings.css'
 interface SkillDetailDialogProps {
   projectId: string
   skill: SkillCatalog['skills'][number]
+  disabled?: boolean
   onClose: () => void
   onCloseAutoFocus: (event: Event) => void
 }
@@ -31,6 +32,7 @@ interface SkillDetailDialogProps {
 function SkillDetailDialog({
   projectId,
   skill,
+  disabled = false,
   onClose,
   onCloseAutoFocus
 }: SkillDetailDialogProps): React.JSX.Element {
@@ -120,6 +122,11 @@ function SkillDetailDialog({
                 >
                   {sourceLabels[skill.source]}
                 </Badge>
+                {disabled ? (
+                  <Badge ink={false} size="sm" variant="secondary">
+                    Disabled
+                  </Badge>
+                ) : null}
                 {!skill.userInvocable ? (
                   <Badge
                     className="border-border-subtle/80 bg-surface-secondary/50 text-text-secondary"

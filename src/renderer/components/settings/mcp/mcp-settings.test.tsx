@@ -47,6 +47,54 @@ describe('McpSettings', () => {
     })
   })
 
+  it('user imports JSON when adding a server, then previews a disabled draft before discovery', async () => {
+    const user = userEvent.setup()
+    render(<McpSettings />)
+    await user.click(await screen.findByRole('button', { name: 'Import JSON' }))
+    const json = screen.getByLabelText('Server configuration JSON')
+    await user.click(json)
+    await user.paste(
+      JSON.stringify({ mcpServers: { Local: { command: 'node', env: { KEY: 'value' } } } })
+    )
+    await user.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Remove headers')
+    await user.clear(json)
+    await user.paste(
+      JSON.stringify({
+        mcpServers: {
+          Local: { command: 'node', args: ['my server.js'] },
+          Remote: { url: 'https://example.com/mcp' }
+        }
+      })
+    )
+    await user.click(screen.getByRole('button', { name: 'Preview' }))
+    await user.click(screen.getByRole('button', { name: 'Review Local' }))
+    expect(screen.getByLabelText('Executable')).toHaveValue('node')
+    expect(screen.getByLabelText('Arguments, one per line')).toHaveValue('my server.js')
+    expect(mcpApi.discover).not.toHaveBeenCalled()
+    expect(mcpApi.save).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Discover tools' }))
+    expect(mcpApi.discover).toHaveBeenCalledWith(
+      expect.objectContaining({ enabled: false, allowedTools: [] })
+    )
+  })
+
+  it('user refreshes a catalog when a selected tool disappeared, then sees revocations before saving', async () => {
+    mcpApi.list.mockResolvedValue([savedServer])
+    mcpApi.discover.mockResolvedValue({
+      ...discovery,
+      catalogId: crypto.randomUUID(),
+      tools: discovery.tools.slice(1)
+    })
+    const user = userEvent.setup()
+    render(<McpSettings />)
+    await user.click(await screen.findByRole('button', { name: 'Edit Build service' }))
+    await user.click(screen.getByRole('button', { name: 'Discover tools' }))
+    expect(await screen.findByText('Removed tools: lookup')).toBeVisible()
+    expect(screen.getByRole('switch', { name: 'Enable server' })).toBeDisabled()
+    expect(mcpApi.save).not.toHaveBeenCalled()
+  })
+
   it('user configures a server with Select all and Toggle when adding one, then it saves enabled', async () => {
     const user = userEvent.setup()
     render(<McpSettings />)

@@ -24,6 +24,7 @@ import {
   TooltipProvider,
   TooltipTrigger
 } from '@mico/ui'
+import { usePreferences } from '@renderer/hooks/use-preferences'
 import {
   Archive,
   Check,
@@ -31,6 +32,7 @@ import {
   FolderOpen,
   FolderOutput,
   Pencil,
+  Pin,
   PlusIcon,
   StarIcon,
   X
@@ -38,6 +40,7 @@ import {
 import * as React from 'react'
 
 import { SettingsAlert, SettingsPageShell } from '../settings-shell'
+import { PinnedReferences } from './pinned-references'
 import { useWorkspaceSettings } from './use-workspace-settings'
 
 function WorkspaceSettings(): React.JSX.Element {
@@ -60,7 +63,11 @@ function WorkspaceSettings(): React.JSX.Element {
     confirmArchive
   } = useWorkspaceSettings()
 
+  // Read pinned reference counts opportunistically; omit preference errors when unavailable.
+  const { value: workspacePreferences } = usePreferences('workspace')
+
   const showHeaderAction = isLoading || projects.length > 0
+  const [pinProject, setPinProject] = React.useState<(typeof projects)[number]>()
 
   return (
     <>
@@ -105,10 +112,13 @@ function WorkspaceSettings(): React.JSX.Element {
                     : `Set ${project.name} as default`
                   const showDefaultBadge =
                     project.isDefault && project.name.trim().toLowerCase() !== 'default'
+                  const refCount =
+                    workspacePreferences?.projects.find((item) => item.id === project.id)
+                      ?.references.length ?? 0
 
                   return (
                     <section
-                      className="px-4 py-3.5 transition-colors hover:bg-surface-secondary/40"
+                      className="px-4 py-3.5 transition-colors duration-150 ease-out hover:bg-surface-secondary/40 motion-reduce:transition-none"
                       key={project.id}
                     >
                       {renamingId === project.id ? (
@@ -199,6 +209,16 @@ function WorkspaceSettings(): React.JSX.Element {
                                     Default
                                   </Badge>
                                 ) : null}
+                                {refCount > 0 ? (
+                                  <Badge
+                                    className="border-border-subtle/80 bg-surface-secondary/50 font-mono text-[11px] text-text-secondary tabular-nums"
+                                    ink={false}
+                                    size="sm"
+                                    variant="outline"
+                                  >
+                                    {refCount} pinned
+                                  </Badge>
+                                ) : null}
                                 {!project.rootPath ? (
                                   <Badge ink={false} size="sm" variant="warning">
                                     Unavailable
@@ -214,6 +234,25 @@ function WorkspaceSettings(): React.JSX.Element {
                             </div>
                           </div>
                           <div className="flex shrink-0 items-center gap-1 self-end sm:self-center">
+                            <IconTooltipButton
+                              className={
+                                refCount > 0
+                                  ? 'size-7 rounded-lg text-brand hover:bg-brand/10 hover:text-brand'
+                                  : 'size-7 rounded-lg text-text-tertiary hover:bg-muted/70 hover:text-text-primary'
+                              }
+                              icon={<Pin aria-hidden="true" className="size-3.5" />}
+                              ink={false}
+                              label={`Pinned references for ${project.name}`}
+                              onClick={() => setPinProject(project)}
+                              size="icon-xs"
+                              tooltip={
+                                refCount > 0
+                                  ? `Pinned references for ${project.name} (${refCount})`
+                                  : `Pinned references for ${project.name}`
+                              }
+                              type="button"
+                              variant="ghost"
+                            />
                             <IconTooltipButton
                               className="size-7 rounded-lg text-text-tertiary hover:bg-muted/70 hover:text-text-primary"
                               icon={<FolderOutput aria-hidden="true" className="size-3.5" />}
@@ -275,7 +314,7 @@ function WorkspaceSettings(): React.JSX.Element {
               <EmptyContent>
                 <Button
                   className="rounded-lg"
-                  ink={false}
+                  ink={true}
                   onClick={() => void addProject()}
                   size="sm"
                   type="button"
@@ -288,11 +327,14 @@ function WorkspaceSettings(): React.JSX.Element {
           </Card>
         )}
       </SettingsPageShell>
+      {pinProject ? (
+        <PinnedReferences onClose={() => setPinProject(undefined)} project={pinProject} />
+      ) : null}
       <AlertDialog
-        open={archiveProject !== null}
         onOpenChange={(open) => {
           if (!open) cancelArchive()
         }}
+        open={archiveProject !== null}
       >
         <AlertDialogContent>
           <AlertDialogHeader>

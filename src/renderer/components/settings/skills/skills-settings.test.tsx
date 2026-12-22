@@ -1,5 +1,6 @@
 import type { SkillCatalog } from '@mico/coding-agent/contracts'
 import type { SkillsAPI, WorkspacesAPI } from '@shared/ipc/contracts'
+import { PreferencesSchema } from '@shared/ipc/schemas/preferences'
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -28,8 +29,15 @@ const skillsApi = {
 }
 
 const listProjects = vi.fn<WorkspacesAPI['list']>()
+const preferences = {
+  get: vi.fn<typeof window.api.preferences.get>(),
+  update: vi.fn<typeof window.api.preferences.update>()
+}
 
 beforeEach(() => {
+  const initial = PreferencesSchema.parse({ skills: {}, desktop: {}, agents: {}, workspace: {} })
+  preferences.get.mockReset().mockResolvedValue(initial)
+  preferences.update.mockReset().mockImplementation(async (patch) => ({ ...initial, ...patch }))
   listProjects.mockReset().mockResolvedValue(projects)
   skillsApi.list
     .mockReset()
@@ -42,11 +50,32 @@ beforeEach(() => {
   })
   Object.defineProperty(window, 'api', {
     configurable: true,
-    value: { skills: skillsApi, workspaces: { list: listProjects } }
+    value: { skills: skillsApi, workspaces: { list: listProjects }, preferences }
   })
 })
 
 describe('SkillsSettings', () => {
+  it('user disables a source when a skill is off, then reopening the source preserves the skill choice', async () => {
+    const user = userEvent.setup()
+    render(<SkillsSettings initialProjectId="active" />)
+    const toggle = await screen.findByRole('switch', { name: 'Enable review' })
+    await user.click(toggle)
+    await user.click(screen.getByRole('button', { name: /Skill sources/ }))
+    const source = screen.getByRole('switch', { name: 'Enable Workspace · .agents' })
+    await user.click(source)
+    expect(toggle).toBeDisabled()
+    expect(preferences.update).toHaveBeenLastCalledWith({
+      skills: {
+        disabledSources: ['project-agents'],
+        disabledSkills: ['project-agents:review'],
+        favorites: []
+      }
+    })
+    await user.click(source)
+    expect(toggle).toBeEnabled()
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+  })
+
   it('user refreshes when the active workspace was removed, then the default catalog appears', async () => {
     const user = userEvent.setup()
     listProjects
