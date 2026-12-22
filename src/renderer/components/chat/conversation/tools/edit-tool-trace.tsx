@@ -25,7 +25,7 @@ const DiffLine = React.memo(function DiffLine({
         {completeTokens?.length
           ? completeTokens.map((token, index) => (
               <span
-                className="text-[var(--shiki-light)] dark:text-[var(--shiki-dark)]"
+                className="text-(--shiki-light) dark:text-(--shiki-dark)"
                 data-code-token
                 key={`${index}-${token.content}`}
                 style={token.htmlStyle}
@@ -67,7 +67,7 @@ const DiffPreview = React.memo(function DiffPreview({
           {isDraft ? 'Proposed change' : 'Applied change'} {index + 1}
         </span>
         <span className="flex items-center gap-1.5 font-mono tabular-nums">
-          <span className="text-[var(--chat-diff-added)]">+{edit.addedCount}</span>
+          <span className="text-(--chat-diff-added)">+{edit.addedCount}</span>
           <span className="text-destructive">-{edit.removedCount}</span>
         </span>
       </div>

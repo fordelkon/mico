@@ -427,7 +427,7 @@ function ChatMessageComponent({
             ink={true}
             seed={message.id}
             variant="muted"
-            className="[--ll-paper-shade:var(--chat-user)] *:data-[slot=bubble-content]:bg-chat-user *:data-[slot=bubble-content]:text-chat-user-foreground *:data-[slot=bubble-content]:data-[ink-ready]:bg-transparent"
+            className="[--ll-paper-shade:var(--chat-user)] *:data-[slot=bubble-content]:bg-chat-user *:data-[slot=bubble-content]:text-chat-user-foreground *:data-[slot=bubble-content]:data-ink-ready:bg-transparent"
           >
             <BubbleContent className="rounded-(--radius-message) border-0 px-4 py-2.5 text-[15px] leading-[1.6]">
               <div data-testid="answer-content">

@@ -236,7 +236,7 @@ function ComposerCompletionPopover({
                     </summary>
                     <ul
                       aria-label="Skill discovery warnings"
-                      className="mt-2 max-h-32 space-y-3 overflow-y-auto overscroll-contain break-words pr-2 [overflow-wrap:anywhere]"
+                      className="mt-2 max-h-32 space-y-3 overflow-y-auto overscroll-contain pr-2 wrap-anywhere"
                     >
                       {diagnostics.map(({ path, message, source }, index) => (
                         <li key={`${source}:${path}:${index}`}>

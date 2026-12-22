@@ -183,7 +183,7 @@ function ThemePreferenceSection(): React.JSX.Element {
       >
         {appearanceOptions.map(({ icon: Icon, label, value }) => (
           <RadioCardItem
-            className="appearance-settings__theme-card rounded-xl data-[ink-ready]:data-[state=unchecked]:hover:border-transparent data-[ink-ready]:data-[state=unchecked]:hover:bg-transparent"
+            className="appearance-settings__theme-card rounded-xl data-ink-ready:data-[state=unchecked]:hover:border-transparent data-ink-ready:data-[state=unchecked]:hover:bg-transparent"
             ink={true}
             key={value}
             onFocus={() => {
@@ -294,7 +294,7 @@ function AppearanceSection({ appearance }: { appearance: Appearance }): React.JS
       >
         {presets.map((preset) => (
           <RadioCardItem
-            className="appearance-settings__preset-card rounded-xl data-[ink-ready]:data-[state=unchecked]:hover:border-transparent data-[ink-ready]:data-[state=unchecked]:hover:bg-transparent"
+            className="appearance-settings__preset-card rounded-xl data-ink-ready:data-[state=unchecked]:hover:border-transparent data-ink-ready:data-[state=unchecked]:hover:bg-transparent"
             ink={true}
             key={preset.id}
             onFocus={() => {

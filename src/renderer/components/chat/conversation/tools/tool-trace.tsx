@@ -412,7 +412,7 @@ function ToolSummaryLine({ summary }: { summary: ToolSummary }): React.JSX.Eleme
   if (summary.kind === 'diff') {
     return (
       <div className="agent-activity__result flex items-center gap-2 font-mono text-xs tabular-nums">
-        <span className="font-medium text-[var(--chat-diff-added)]">+{summary.added}</span>
+        <span className="font-medium text-(--chat-diff-added)">+{summary.added}</span>
         <span className="font-medium text-danger">-{summary.removed}</span>
         <span className="sr-only">{summary.text}</span>
       </div>

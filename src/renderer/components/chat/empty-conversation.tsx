@@ -12,7 +12,7 @@ function StationeryVignette(): React.JSX.Element {
   return (
     <svg
       aria-hidden="true"
-      className="mb-2.5 h-[4.25rem] w-[6.625rem] select-none overflow-visible"
+      className="mb-2.5 h-17 w-26.5 select-none overflow-visible"
       fill="none"
       focusable="false"
       viewBox="0 0 112 72"
@@ -144,12 +144,12 @@ function StationeryVignette(): React.JSX.Element {
 function EmptyConversation(): React.JSX.Element {
   return (
     <Empty aria-label="Empty conversation" className="flex-none gap-0 p-0 pb-7 sm:pb-8" ink={false}>
-      <EmptyHeader className="w-full max-w-[42rem] gap-3">
+      <EmptyHeader className="w-full max-w-2xl gap-3">
         <StationeryVignette />
-        <h1 className="font-serif text-[1.875rem] leading-[1.14] font-normal tracking-[-0.025em] text-text-primary sm:text-[2.375rem]">
+        <h1 className="font-serif text-[1.875rem] leading-[1.14] font-normal tracking-tight text-text-primary sm:text-[2.375rem]">
           How can I help you today?
         </h1>
-        <p className="max-w-[34rem] font-sans text-sm leading-[1.6] text-text-tertiary dark:text-text-secondary/80">
+        <p className="max-w-136 font-sans text-sm leading-[1.6] text-text-tertiary dark:text-text-secondary/80">
           A quiet desk for inspecting code, drafting live diffs, and verifying checks together.
         </p>
         <ul

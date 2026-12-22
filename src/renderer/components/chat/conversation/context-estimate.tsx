@@ -32,10 +32,10 @@ const BREAKDOWN_BUCKETS: readonly BreakdownBucketDescriptor[] = [
   {
     key: 'skillsAndMcpCatalog',
     label: 'Skills & MCP catalog',
-    swatchClass: 'bg-[var(--ll-teal)]'
+    swatchClass: 'bg-(--ll-teal)'
   },
-  { key: 'recalledMemory', label: 'Recalled memory', swatchClass: 'bg-[var(--ll-grape)]' },
-  { key: 'conversationText', label: 'Conversation', swatchClass: 'bg-[var(--ll-sky)]' },
+  { key: 'recalledMemory', label: 'Recalled memory', swatchClass: 'bg-(--ll-grape)' },
+  { key: 'conversationText', label: 'Conversation', swatchClass: 'bg-(--ll-sky)' },
   { key: 'toolObservations', label: 'Tool observations', swatchClass: 'bg-warning' },
   { key: 'reasoning', label: 'Reasoning', swatchClass: 'bg-text-tertiary' }
 ]
@@ -168,7 +168,7 @@ function ChatContextEstimate({
         <PopoverContent
           align="start"
           aria-label="Conversation context"
-          className="max-h-[var(--radix-popover-content-available-height)] w-[min(22rem,90vw)] gap-3 overflow-y-auto rounded-xl p-4 text-xs leading-relaxed motion-reduce:data-open:animate-none motion-reduce:data-closed:animate-none"
+          className="max-h-(--radix-popover-content-available-height) w-[min(22rem,90vw)] gap-3 overflow-y-auto rounded-xl p-4 text-xs leading-relaxed motion-reduce:data-open:animate-none motion-reduce:data-closed:animate-none"
           side="top"
         >
           <div className="flex flex-col gap-2">
@@ -230,7 +230,7 @@ function ChatContextEstimate({
                   return (
                     <span
                       key={bucket.key}
-                      className={`h-full min-w-[2px] transition-[width] duration-300 motion-reduce:transition-none ${bucket.swatchClass}`}
+                      className={`h-full min-w-0.5 transition-[width] duration-300 motion-reduce:transition-none ${bucket.swatchClass}`}
                       data-bucket={bucket.key}
                       style={{ width: `${widthPercent}%` }}
                       title={`${bucket.label}: ${bucket.tokens.toLocaleString()} tokens (${shareLabel})`}

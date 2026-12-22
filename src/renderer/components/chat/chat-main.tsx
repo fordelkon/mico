@@ -252,7 +252,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
               {session.activeProject && (
                 <>
-                  <div className="min-w-0 max-w-[14rem] shrink-0">
+                  <div className="min-w-0 max-w-56 shrink-0">
                     <ProjectSelector
                       canAddProject={false}
                       projectId={session.activeProject.id}

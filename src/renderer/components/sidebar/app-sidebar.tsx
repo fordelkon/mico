@@ -307,7 +307,7 @@ function AppSidebar({
         inert={!isMobile && collapsed ? true : undefined}
         variant="floating"
       >
-        <SidebarHeader className="shrink-0 gap-0 p-0 pt-[56px]">
+        <SidebarHeader className="shrink-0 gap-0 p-0 pt-14">
           {settingsActive ? (
             <div className="px-3.5 pt-1 pb-2">
               <div className="relative">
@@ -388,7 +388,7 @@ function AppSidebar({
                           >
                             <SidebarMenuButton
                               aria-current={settingsPage === page ? 'page' : undefined}
-                              className="h-[32px] gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow) motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-[15px] [&_svg]:text-text-tertiary data-[active=true]:[&_svg]:text-text-primary"
+                              className="h-8 gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow) motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-3.75 [&_svg]:text-text-tertiary data-[active=true]:[&_svg]:text-text-primary"
                               isActive={settingsPage === page}
                               onClick={() => onSelectSettingsPage?.(page)}
                               tooltip={label}
@@ -437,7 +437,7 @@ function AppSidebar({
             <SidebarMenu>
               <SidebarMenuItem className="mx-1.5">
                 <SidebarMenuButton
-                  className="h-[34px] gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-sidebar-row-hover hover:text-text-primary active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-[15px] [&_svg]:text-text-tertiary hover:[&_svg]:text-text-primary"
+                  className="h-8.5 gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-sidebar-row-hover hover:text-text-primary active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-3.75 [&_svg]:text-text-tertiary hover:[&_svg]:text-text-primary"
                   onClick={onOpenSettings}
                   tooltip={`Settings (${shortcutModifier},)`}
                 >
@@ -481,7 +481,7 @@ function AppSidebar({
           icon={
             <IconSwap
               from={<SquarePen />}
-              className="size-[13px]"
+              className="size-3.25"
               state={settingsActive ? 'to' : 'from'}
               to={<ArrowLeft />}
             />

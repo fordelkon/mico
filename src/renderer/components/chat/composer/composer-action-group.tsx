@@ -161,8 +161,8 @@ function ComposerActionGroup({
             : undefined
 
   const primaryToneClass = primaryDisabled
-    ? 'not-data-[ink-ready]:bg-muted not-data-[ink-ready]:text-text-tertiary/60 not-data-[ink-ready]:disabled:opacity-100'
-    : 'text-white not-data-[ink-ready]:bg-brand not-data-[ink-ready]:shadow-xs not-data-[ink-ready]:hover:bg-brand/90'
+    ? 'not-data-ink-ready:bg-muted not-data-ink-ready:text-text-tertiary/60 not-data-ink-ready:disabled:opacity-100'
+    : 'text-white not-data-ink-ready:bg-brand not-data-ink-ready:shadow-xs not-data-ink-ready:hover:bg-brand/90'
 
   return (
     <EnsureComposerTooltipProvider>

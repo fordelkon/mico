@@ -51,7 +51,7 @@ const CodeLine = React.memo(function CodeLine({
               data-code-token
               key={`${index}-${token.content}`}
               style={token.htmlStyle}
-              className="text-[var(--shiki-light)] dark:text-[var(--shiki-dark)]"
+              className="text-(--shiki-light) dark:text-(--shiki-dark)"
             >
               {token.content}
             </span>

@@ -541,7 +541,7 @@ function ProfileRow({
     <div
       className={
         active
-          ? 'flex items-start justify-between gap-4 bg-brand/[0.045] px-5 py-3.5 transition-[background-color] duration-150 ease-out motion-reduce:transition-none'
+          ? 'flex items-start justify-between gap-4 bg-brand/4.5 px-5 py-3.5 transition-[background-color] duration-150 ease-out motion-reduce:transition-none'
           : 'flex items-start justify-between gap-4 px-5 py-3.5 transition-[background-color] duration-150 ease-out hover:bg-surface-secondary/50 motion-reduce:transition-none'
       }
     >

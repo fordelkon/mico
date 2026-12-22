@@ -110,7 +110,7 @@ function SkillDetailDialog({
               <ScrollText className="size-4" />
             </span>
             <div className="min-w-0 flex-1">
-              <DialogTitle className="break-words font-serif text-xl font-semibold tracking-[-0.015em] text-text-primary">
+              <DialogTitle className="wrap-break-word font-serif text-xl font-semibold tracking-[-0.015em] text-text-primary">
                 {skill.name}
               </DialogTitle>
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -149,7 +149,7 @@ function SkillDetailDialog({
                 ) : null}
               </div>
               <DialogDescription
-                className="mt-3 max-h-[min(20dvh,8rem)] overflow-y-auto break-words whitespace-pre-line text-sm text-text-secondary focus-visible:outline-2 focus-visible:outline-ring"
+                className="mt-3 max-h-[min(20dvh,8rem)] overflow-y-auto wrap-break-word whitespace-pre-line text-sm text-text-secondary focus-visible:outline-2 focus-visible:outline-ring"
                 tabIndex={0}
               >
                 {skill.description}

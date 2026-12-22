@@ -111,7 +111,7 @@ function ChatFailure({
     <div className="chat-response-failure" role="alert">
       <CircleAlertIcon aria-hidden="true" className="mt-1 size-4 text-destructive" />
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <div className="min-w-0 leading-6 text-text-secondary [overflow-wrap:anywhere]">
+        <div className="min-w-0 leading-6 text-text-secondary wrap-anywhere">
           {heading && <p className="font-medium text-text-primary">{heading}</p>}
           <p>{message}</p>
         </div>
@@ -211,7 +211,7 @@ function ChatMessageList({
         </MessageScrollerViewport>
         <MessageScrollerButton
           aria-label="Scroll to end"
-          className="bottom-5 h-8 w-auto gap-1.5 rounded-full border-border-subtle bg-surface-primary/95 px-3 text-xs font-medium text-text-secondary shadow-ll-slip hover:bg-surface-primary hover:text-text-primary data-[ink-ready]:border-transparent data-[ink-ready]:bg-transparent data-[ink-ready]:shadow-ll-slip data-[ink-ready]:hover:bg-transparent"
+          className="bottom-5 h-8 w-auto gap-1.5 rounded-full border-border-subtle bg-surface-primary/95 px-3 text-xs font-medium text-text-secondary shadow-ll-slip hover:bg-surface-primary hover:text-text-primary data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:shadow-ll-slip data-ink-ready:hover:bg-transparent"
           data-streaming={isResponding ? 'true' : undefined}
           render={
             <Button

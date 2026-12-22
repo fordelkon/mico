@@ -266,7 +266,7 @@ function ReadingSettings(): React.JSX.Element {
               </div>
             </div>
 
-            <div className="chat-reply-type text-text-primary [&_[data-slot=code-block]]:mb-0">
+            <div className="chat-reply-type text-text-primary **:data-[slot=code-block]:mb-0">
               <p>
                 This small helper keeps each project name on one line and collapses extra spaces.
               </p>

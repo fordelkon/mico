@@ -141,7 +141,7 @@ function ComposerAttachments({
               >
                 <PlusIcon
                   aria-hidden="true"
-                  className={`transition-transform duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none${open ? ' rotate-45' : ''}`}
+                  className={`transition-transform duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none${open ? ' rotate-45' : ''}`}
                 />
               </Button>
             </TooltipTrigger>
@@ -156,7 +156,7 @@ function ComposerAttachments({
           align="start"
           seed="composer-attachments"
           sideOffset={8}
-          className="w-fit min-w-36 p-1.5 duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:animate-none"
+          className="w-fit min-w-36 p-1.5 duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:animate-none"
           side="top"
         >
           <DropdownMenuItem onSelect={() => void pickDocuments()}>

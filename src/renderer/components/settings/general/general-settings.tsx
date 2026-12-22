@@ -178,7 +178,7 @@ function GeneralSettings(): React.JSX.Element {
 
             <SettingsRow
               align="start"
-              className="[&>:last-child]:min-w-0 [&>:last-child]:max-w-full [&>:last-child]:flex-[1_1_20rem]"
+              className="*:last:min-w-0 *:last:max-w-full *:last:flex-[1_1_20rem]"
               help="Optional guidance appended when Mico generates a conversation title."
               htmlFor="general-title-instructions"
               title="Title instructions"

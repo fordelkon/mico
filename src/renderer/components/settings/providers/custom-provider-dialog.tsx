@@ -279,7 +279,7 @@ function CustomProviderDialog({
     <Dialog onOpenChange={handleOpenChange} open={open}>
       <DialogTrigger asChild>{children}</DialogTrigger>
       <DialogContent
-        className="max-h-[calc(100vh-2rem)] w-[34rem] grid-rows-[auto_minmax(0,1fr)_auto] p-6 font-sans sm:max-w-[34rem]"
+        className="max-h-[calc(100vh-2rem)] w-136 grid-rows-[auto_minmax(0,1fr)_auto] p-6 font-sans sm:max-w-136"
         showCloseButton={false}
       >
         <DialogHeader>

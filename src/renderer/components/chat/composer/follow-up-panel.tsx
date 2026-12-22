@@ -294,7 +294,7 @@ function QueueRow({
             <p
               id={contentId}
               hidden={!expanded}
-              className="px-1 pt-1 pb-2 text-sm leading-relaxed whitespace-pre-wrap text-text-secondary [overflow-wrap:anywhere]"
+              className="px-1 pt-1 pb-2 text-sm leading-relaxed whitespace-pre-wrap text-text-secondary wrap-anywhere"
             >
               {expanded && item.text}
             </p>
