@@ -141,42 +141,62 @@ function McpSettings(): React.JSX.Element {
 
   const normalizedQuery = query.trim().toLowerCase()
   const visibleServers =
-    servers?.filter((server) => {
-      if (status !== 'all' && (status === 'enabled') !== server.enabled) return false
+    servers?.flatMap((server) => {
+      if (status !== 'all' && (status === 'enabled') !== server.enabled) return []
+      const destination = server.transport === 'http' ? server.url : server.command
+      const matchesServer = [server.name, destination].some((value) =>
+        value.toLowerCase().includes(normalizedQuery)
+      )
+      const tools = server.discovery?.tools ?? []
+      const matches = normalizedQuery
+        ? tools.filter((tool) => tool.name.toLowerCase().includes(normalizedQuery))
+        : []
+      if (!matchesServer && !matches.length) return []
       return [
-        server.name,
-        server.transport === 'http' ? server.url : server.command,
-        ...(server.discovery?.tools.map((tool) => tool.name) ?? [])
-      ].some((value) => value.toLowerCase().includes(normalizedQuery))
+        {
+          server,
+          destination,
+          tools: matches.length ? matches : tools,
+          matching: matches.length > 0
+        }
+      ]
     }) ?? []
 
   const serverCount = servers?.length ?? 0
   const totalAllowedTools = servers ? countSelectedTools(servers) : 0
-  const showHeaderAdd = Boolean(!editing && servers && servers.length > 0)
+  const addServer = (
+    <Button
+      className="shrink-0 whitespace-nowrap"
+      disabled={busy || serverCount >= MAX_MCP_SERVERS}
+      ink={true}
+      onClick={() => setEditing(blankServer())}
+      size="sm"
+      type="button"
+    >
+      <PlusIcon aria-hidden="true" />
+      Add server
+    </Button>
+  )
+  const importServers = (
+    <ImportServers disabled={busy || serverCount >= MAX_MCP_SERVERS} onSelect={setEditing} />
+  )
+  const quota = (
+    <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-text-tertiary tabular-nums">
+      <span>
+        {serverCount} / {MAX_MCP_SERVERS} servers
+      </span>
+      <span aria-hidden="true">·</span>
+      <span>
+        {totalAllowedTools} / {MAX_MCP_ALLOWED_TOOLS} tools
+      </span>
+    </div>
+  )
 
   return (
     <>
       <SettingsPageShell
-        actions={
-          showHeaderAdd ? (
-            <Button
-              className="shrink-0 whitespace-nowrap"
-              disabled={busy || serverCount >= MAX_MCP_SERVERS}
-              ink={true}
-              onClick={() => {
-                setServerToRemove(null)
-                setEditing(blankServer())
-              }}
-              size="sm"
-              type="button"
-              variant="default"
-            >
-              <PlusIcon aria-hidden="true" />
-              Add server
-            </Button>
-          ) : undefined
-        }
-        description="Select tools for project conversations. Mico shows the destination and arguments for approval before each call. Changes apply to new turns."
+        actions={!editing && serverCount > 0 ? addServer : undefined}
+        description="Choose tools for new project turns. Review the destination and arguments before approving each call."
         icon={<PlugIcon />}
         title="MCP servers"
       >
@@ -224,66 +244,48 @@ function McpSettings(): React.JSX.Element {
             ) : null}
             {servers ? (
               <div className="flex flex-col gap-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <ImportServers
-                      disabled={busy || serverCount >= MAX_MCP_SERVERS}
-                      onSelect={setEditing}
-                    />
-                    <IconTooltipButton
-                      className="rounded-lg border-border-subtle bg-surface-primary text-text-secondary hover:bg-surface-secondary/70 hover:text-text-primary"
-                      disabled={busy}
-                      icon={<RefreshCwIcon aria-hidden="true" className="size-3.5" />}
-                      ink={false}
-                      label="Refresh server status"
-                      onClick={() => void reload()}
-                      size="icon-sm"
-                      type="button"
-                      variant="outline"
-                    />
-                  </div>
-                  <div className="flex shrink-0 flex-nowrap items-center gap-2">
-                    <Badge
-                      className="border-border-subtle bg-surface-primary/80 font-mono text-[11px] text-text-secondary tabular-nums"
-                      ink={false}
-                      size="sm"
-                      variant="outline"
-                    >
-                      {serverCount} / {MAX_MCP_SERVERS} servers
-                    </Badge>
-                    <Badge
-                      className="border-border-subtle bg-surface-primary/80 font-mono text-[11px] text-text-secondary tabular-nums"
-                      ink={false}
-                      size="sm"
-                      variant="outline"
-                    >
-                      {totalAllowedTools} / {MAX_MCP_ALLOWED_TOOLS} tools
-                    </Badge>
-                  </div>
-                </div>
                 {serverCount > 0 ? (
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <InputGroup
-                      className="min-w-0 flex-1 basis-52 border-border-subtle bg-surface-primary shadow-none"
-                      ink={false}
-                    >
-                      <InputGroupAddon>
-                        <SearchIcon aria-hidden="true" className="size-3.5 text-text-tertiary" />
-                      </InputGroupAddon>
-                      <InputGroupInput
-                        aria-label="Search servers and tools"
-                        onChange={(event) => setQuery(event.target.value)}
-                        placeholder="Search servers and tools..."
-                        value={query}
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {importServers}
+                        <IconTooltipButton
+                          className="rounded-lg border-border-subtle bg-surface-primary text-text-secondary hover:bg-surface-secondary/70 hover:text-text-primary"
+                          disabled={busy}
+                          icon={<RefreshCwIcon aria-hidden="true" className="size-3.5" />}
+                          ink={false}
+                          label="Refresh server status"
+                          onClick={() => void reload()}
+                          size="icon-sm"
+                          type="button"
+                          variant="outline"
+                        />
+                      </div>
+                      {quota}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <InputGroup
+                        className="min-w-0 flex-1 basis-52 border-border-subtle bg-surface-primary shadow-none"
+                        ink={false}
+                      >
+                        <InputGroupAddon>
+                          <SearchIcon aria-hidden="true" className="size-3.5 text-text-tertiary" />
+                        </InputGroupAddon>
+                        <InputGroupInput
+                          aria-label="Search servers and tools"
+                          onChange={(event) => setQuery(event.target.value)}
+                          placeholder="Search servers and tools..."
+                          value={query}
+                        />
+                      </InputGroup>
+                      <RadioSelect
+                        aria-label="Filter by server status"
+                        onValueChange={setStatus}
+                        options={statusFilterOptions}
+                        value={status}
                       />
-                    </InputGroup>
-                    <RadioSelect
-                      aria-label="Filter by server status"
-                      onValueChange={setStatus}
-                      options={statusFilterOptions}
-                      value={status}
-                    />
-                  </div>
+                    </div>
+                  </>
                 ) : null}
                 {servers.length === 0 ? (
                   <Card
@@ -308,23 +310,11 @@ function McpSettings(): React.JSX.Element {
                           its tools.
                         </EmptyDescription>
                       </EmptyHeader>
-                      <EmptyContent>
-                        <Button
-                          className="shrink-0 whitespace-nowrap"
-                          disabled={busy}
-                          ink={true}
-                          onClick={() => {
-                            setServerToRemove(null)
-                            setEditing(blankServer())
-                          }}
-                          size="sm"
-                          type="button"
-                          variant="default"
-                        >
-                          <PlusIcon aria-hidden="true" />
-                          Add server
-                        </Button>
+                      <EmptyContent className="flex-row flex-wrap justify-center">
+                        {addServer}
+                        {importServers}
                       </EmptyContent>
+                      {quota}
                     </Empty>
                   </Card>
                 ) : visibleServers.length === 0 ? (
@@ -374,166 +364,19 @@ function McpSettings(): React.JSX.Element {
                     stock="card"
                   >
                     <div className="divide-y divide-border-subtle/70 overflow-hidden rounded-xl">
-                      {visibleServers.map((server) => {
-                        const canEnable =
-                          server.allowedTools.length > 0 && Boolean(server.catalogId)
-                        const connectionMeta =
-                          server.enabled && server.connectionStatus
-                            ? connectionStatusMeta[server.connectionStatus]
-                            : null
-
-                        return (
-                          <section
-                            aria-label={server.name}
-                            className="px-4 py-3.5 transition-colors duration-150 ease-out hover:bg-surface-secondary/40 motion-reduce:transition-none"
-                            key={server.id}
-                          >
-                            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
-                              <div className="flex min-w-0 flex-1 items-start gap-3">
-                                <span
-                                  aria-hidden="true"
-                                  className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand/10 text-brand"
-                                >
-                                  {server.transport === 'http' ? (
-                                    <GlobeIcon className="size-4" />
-                                  ) : (
-                                    <TerminalIcon className="size-4" />
-                                  )}
-                                </span>
-                                <div className="min-w-0 flex-1 space-y-1">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <h3 className="text-sm font-medium text-text-primary wrap-anywhere">
-                                      {server.name}
-                                    </h3>
-                                    <Badge
-                                      ink={false}
-                                      size="sm"
-                                      variant={server.enabled ? 'success' : 'secondary'}
-                                    >
-                                      {server.enabled ? 'Enabled' : 'Disabled'}
-                                    </Badge>
-                                    {connectionMeta ? (
-                                      <Badge
-                                        className={connectionMeta.badgeClassName}
-                                        ink={false}
-                                        size="sm"
-                                        variant={connectionMeta.variant}
-                                      >
-                                        <span
-                                          aria-hidden="true"
-                                          className={`size-1.5 shrink-0 rounded-full ${connectionMeta.dotClassName}`}
-                                        />
-                                        {connectionMeta.label}
-                                      </Badge>
-                                    ) : null}
-                                    <Badge
-                                      className="border-border-subtle/80 bg-surface-secondary/50 font-mono text-[11px] text-text-secondary tabular-nums"
-                                      ink={false}
-                                      size="sm"
-                                      variant="outline"
-                                    >
-                                      {server.allowedTools.length} /{' '}
-                                      {server.discovery?.tools.length ?? 0} tools
-                                    </Badge>
-                                  </div>
-                                  <p
-                                    className="font-mono text-xs text-text-tertiary wrap-anywhere"
-                                    dir="ltr"
-                                  >
-                                    {server.transport === 'http' ? server.url : server.command}
-                                  </p>
-                                  {server.allowedTools.length ? (
-                                    <Collapsible className="pt-1">
-                                      <CollapsibleTrigger asChild>
-                                        <button
-                                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-xs font-medium text-text-secondary transition-colors duration-150 ease-out hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
-                                          type="button"
-                                        >
-                                          <ChevronRightIcon
-                                            aria-hidden="true"
-                                            className="size-3.5 shrink-0 text-text-tertiary transition-transform duration-150 ease-out group-data-[state=open]/collapsible-trigger:rotate-90 motion-reduce:transition-none"
-                                          />
-                                          <span>Selected tools</span>
-                                        </button>
-                                      </CollapsibleTrigger>
-                                      <CollapsibleContent className="pt-2" ink={false}>
-                                        <div className="space-y-2.5 rounded-lg border border-border-subtle/75 bg-surface-secondary/35 p-3">
-                                          <ul className="divide-y divide-border-subtle/60">
-                                            {server.allowedTools.map((name) => {
-                                              const description = server.discovery?.tools.find(
-                                                (tool) => tool.name === name
-                                              )?.description
-                                              return (
-                                                <li
-                                                  className="py-1.5 wrap-anywhere first:pt-0 last:pb-0"
-                                                  key={name}
-                                                >
-                                                  <span className="font-mono text-xs font-medium text-text-primary">
-                                                    {name}
-                                                  </span>
-                                                  {description ? (
-                                                    <p className="mt-0.5 text-xs leading-relaxed text-text-tertiary">
-                                                      {description}
-                                                    </p>
-                                                  ) : null}
-                                                </li>
-                                              )
-                                            })}
-                                          </ul>
-                                          <div className="border-t border-border-subtle/60 pt-2">
-                                            <Button
-                                              disabled={busy}
-                                              ink={false}
-                                              onClick={() => setEditing(server)}
-                                              size="xs"
-                                              type="button"
-                                              variant="outline"
-                                            >
-                                              Manage tools
-                                            </Button>
-                                          </div>
-                                        </div>
-                                      </CollapsibleContent>
-                                    </Collapsible>
-                                  ) : null}
-                                </div>
-                              </div>
-                              <div className="flex shrink-0 items-center gap-1.5 self-end sm:self-start sm:pt-0.5">
-                                <Toggle
-                                  aria-label={`Enable ${server.name}`}
-                                  checked={server.enabled}
-                                  disabled={busy || (!server.enabled && !canEnable)}
-                                  ink={false}
-                                  onCheckedChange={(enabled) => void toggleEnabled(server, enabled)}
-                                />
-                                <IconTooltipButton
-                                  className="size-7 rounded-lg text-text-tertiary hover:bg-muted/70 hover:text-text-primary"
-                                  disabled={busy}
-                                  icon={<PencilIcon aria-hidden="true" className="size-3.5" />}
-                                  ink={false}
-                                  label={`Edit ${server.name}`}
-                                  onClick={() => {
-                                    setServerToRemove(null)
-                                    setEditing(server)
-                                  }}
-                                  size="icon-xs"
-                                  type="button"
-                                />
-                                <IconTooltipButton
-                                  className="size-7 rounded-lg text-text-tertiary hover:bg-danger-surface hover:text-danger"
-                                  disabled={busy}
-                                  icon={<Trash2Icon aria-hidden="true" className="size-3.5" />}
-                                  ink={false}
-                                  label={`Remove ${server.name}`}
-                                  onClick={() => setServerToRemove(server)}
-                                  size="icon-xs"
-                                  type="button"
-                                />
-                              </div>
-                            </div>
-                          </section>
-                        )
-                      })}
+                      {visibleServers.map(({ server, destination, tools, matching }) => (
+                        <ServerRow
+                          busy={busy}
+                          destination={destination}
+                          key={server.id}
+                          matching={matching}
+                          onEdit={() => setEditing(server)}
+                          onRemove={() => setServerToRemove(server)}
+                          onToggle={(enabled) => void toggleEnabled(server, enabled)}
+                          server={server}
+                          tools={tools}
+                        />
+                      ))}
                     </div>
                   </Card>
                 )}
@@ -581,6 +424,165 @@ function McpSettings(): React.JSX.Element {
         </AlertDialogContent>
       </AlertDialog>
     </>
+  )
+}
+
+function ServerRow({
+  server,
+  destination,
+  tools,
+  matching,
+  busy,
+  onEdit,
+  onRemove,
+  onToggle
+}: {
+  server: McpSavedServer
+  destination: string
+  tools: McpDiscovery['tools']
+  matching: boolean
+  busy: boolean
+  onEdit: () => void
+  onRemove: () => void
+  onToggle: (enabled: boolean) => void
+}): React.JSX.Element {
+  const canEnable = server.allowedTools.length > 0 && Boolean(server.catalogId)
+  const connection =
+    server.enabled && server.connectionStatus ? connectionStatusMeta[server.connectionStatus] : null
+
+  return (
+    <section aria-label={server.name} className="px-4 py-3">
+      <Collapsible defaultOpen={matching} key={matching ? 'results' : 'catalog'}>
+        <div className="flex items-center gap-3">
+          <span
+            aria-hidden="true"
+            className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-secondary text-text-secondary"
+          >
+            {server.transport === 'http' ? (
+              <GlobeIcon className="size-4" />
+            ) : (
+              <TerminalIcon className="size-4" />
+            )}
+          </span>
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <h3 className="text-sm font-medium text-text-primary wrap-anywhere">{server.name}</h3>
+              <span
+                className={server.enabled ? 'text-xs text-success' : 'text-xs text-text-tertiary'}
+              >
+                {server.enabled ? 'Enabled' : 'Disabled'}
+              </span>
+              {connection ? (
+                <Badge
+                  className={connection.badgeClassName}
+                  ink={false}
+                  size="sm"
+                  variant={connection.variant}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`size-1.5 rounded-full ${connection.dotClassName}`}
+                  />
+                  {connection.label}
+                </Badge>
+              ) : null}
+              {tools.length ? (
+                <CollapsibleTrigger
+                  aria-label={`Tools for ${server.name}, ${server.allowedTools.length} of ${server.discovery?.tools.length} selected`}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-xs text-text-secondary tabular-nums hover:bg-surface-secondary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring"
+                  type="button"
+                >
+                  <ChevronRightIcon
+                    aria-hidden="true"
+                    className="size-3.5 transition-transform group-data-[state=open]/collapsible-trigger:rotate-90 motion-reduce:transition-none"
+                  />
+                  {matching
+                    ? `${tools.length} matching ${tools.length === 1 ? 'tool' : 'tools'}`
+                    : `${server.allowedTools.length} / ${tools.length} tools`}
+                </CollapsibleTrigger>
+              ) : (
+                <span className="text-xs text-text-tertiary">No tools</span>
+              )}
+            </div>
+            <p className="font-mono text-xs text-text-tertiary wrap-anywhere" dir="ltr">
+              {destination}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <IconTooltipButton
+              className="size-7 rounded-lg text-text-tertiary hover:bg-muted/70 hover:text-text-primary"
+              disabled={busy}
+              icon={<PencilIcon aria-hidden="true" className="size-3.5" />}
+              ink={false}
+              label={`Edit ${server.name}`}
+              onClick={onEdit}
+              size="icon-xs"
+              type="button"
+            />
+            <IconTooltipButton
+              className="size-7 rounded-lg text-text-tertiary hover:bg-danger-surface hover:text-danger"
+              disabled={busy}
+              icon={<Trash2Icon aria-hidden="true" className="size-3.5" />}
+              ink={false}
+              label={`Remove ${server.name}`}
+              onClick={onRemove}
+              size="icon-xs"
+              type="button"
+            />
+            <Toggle
+              aria-label={`Enable ${server.name}`}
+              checked={server.enabled}
+              disabled={busy || (!server.enabled && !canEnable)}
+              ink={false}
+              onCheckedChange={onToggle}
+            />
+          </div>
+        </div>
+        <CollapsibleContent ink={false}>
+          <div className="mt-3 border-t border-border-subtle/70 pt-2 sm:ml-11">
+            <ul className="max-h-[36vh] divide-y divide-border-subtle/60 overflow-y-auto">
+              {tools.map(({ name, description }) => {
+                const selected = server.allowedTools.includes(name)
+                return (
+                  <li className="py-2 pr-2 wrap-anywhere" key={name}>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="font-mono text-xs font-medium text-text-primary">
+                        {name}
+                      </span>
+                      <span
+                        className={
+                          selected
+                            ? 'shrink-0 text-xs text-text-secondary'
+                            : 'shrink-0 text-xs text-text-tertiary'
+                        }
+                      >
+                        {selected ? 'Selected' : 'Not selected'}
+                      </span>
+                    </div>
+                    {description ? (
+                      <p className="mt-1 text-xs leading-relaxed whitespace-pre-wrap text-text-secondary">
+                        {description}
+                      </p>
+                    ) : null}
+                  </li>
+                )
+              })}
+            </ul>
+            <Button
+              className="mt-2"
+              disabled={busy}
+              ink={false}
+              onClick={onEdit}
+              size="xs"
+              type="button"
+              variant="outline"
+            >
+              Manage tools
+            </Button>
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
+    </section>
   )
 }
 

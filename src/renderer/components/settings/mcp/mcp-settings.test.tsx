@@ -79,6 +79,28 @@ describe('McpSettings', () => {
     )
   })
 
+  it('user searches when a tool is unselected, then sees its permission without changing access', async () => {
+    const user = userEvent.setup()
+    mcpApi.list.mockResolvedValue([savedServer])
+    render(<McpSettings />)
+    const search = await screen.findByRole('textbox', { name: 'Search servers and tools' })
+    expect(screen.queryByText('deploy')).not.toBeInTheDocument()
+
+    await user.type(search, 'DEPLOY')
+    expect(screen.getByText('deploy')).toBeVisible()
+    expect(screen.getByText('Not selected')).toBeVisible()
+    expect(screen.queryByText('lookup')).not.toBeInTheDocument()
+    await user.clear(search)
+    expect(screen.queryByText('deploy')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Tools for Build service/ }))
+    expect(screen.getByText('lookup')).toBeVisible()
+    expect(screen.getByText('Selected')).toBeVisible()
+    expect(screen.getByText('deploy')).toBeVisible()
+    expect(mcpApi.discover).not.toHaveBeenCalled()
+    expect(mcpApi.save).not.toHaveBeenCalled()
+  })
+
   it('user refreshes a catalog when a selected tool disappeared, then sees revocations before saving', async () => {
     mcpApi.list.mockResolvedValue([savedServer])
     mcpApi.discover.mockResolvedValue({
