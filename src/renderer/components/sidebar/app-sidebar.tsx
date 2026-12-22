@@ -9,12 +9,14 @@ import {
   CommandShortcut,
   IconSwap,
   IconTooltipButton,
+  Input,
   Kbd,
   Separator,
   Sidebar,
   SidebarContent,
   SidebarFooter,
   SidebarGroup,
+  SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
@@ -24,19 +26,7 @@ import {
 import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
 import type { Conversation } from '@renderer/types/chat'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-import {
-  ArrowLeft,
-  Bot,
-  FolderOpen,
-  Moon,
-  Palette,
-  PanelLeft,
-  Plug,
-  ScrollText,
-  Search,
-  Settings,
-  SquarePen
-} from 'lucide-react'
+import { ArrowLeft, Moon, PanelLeft, Search, Settings, SquarePen, X } from 'lucide-react'
 import * as React from 'react'
 import { useAppearance } from '../appearance-provider'
 import type { SettingsPage } from '../settings/settings-main'
@@ -48,56 +38,7 @@ import {
 import { writePersistedSidebarWidth } from './sidebar-width'
 import './app-sidebar.css'
 
-const settingsItems = [
-  {
-    page: 'providers',
-    label: 'Providers',
-    commandLabel: 'Providers settings',
-    keywords: ['providers', 'models', 'api', 'settings'],
-    Icon: Bot
-  },
-  {
-    page: 'workspaces',
-    label: 'Workspaces',
-    commandLabel: 'Workspaces settings',
-    keywords: ['workspaces', 'projects', 'folders', 'settings'],
-    Icon: FolderOpen
-  },
-  {
-    page: 'appearance',
-    label: 'Appearance',
-    commandLabel: 'Appearance settings',
-    keywords: ['appearance', 'theme', 'preset', 'colors', 'settings'],
-    Icon: Palette
-  },
-  {
-    page: 'skills',
-    label: 'Skills',
-    commandLabel: 'Skills settings',
-    keywords: ['skills', 'instructions', 'settings'],
-    Icon: ScrollText
-  },
-  {
-    page: 'mcp',
-    label: 'MCP servers',
-    commandLabel: 'MCP settings',
-    keywords: ['mcp', 'servers', 'tools', 'settings'],
-    Icon: Plug
-  }
-] as const
-
-const commandSettingsOrder: readonly SettingsPage[] = [
-  'appearance',
-  'providers',
-  'workspaces',
-  'skills',
-  'mcp'
-]
-
-const commandSettingsItems = commandSettingsOrder.flatMap((page) => {
-  const match = settingsItems.find((item) => item.page === page)
-  return match ? [match] : []
-})
+import { settingsItems } from '../settings/settings-catalog'
 
 type AppSidebarProps = {
   awaitingApprovalIds?: ReadonlySet<string>
@@ -179,6 +120,15 @@ function AppSidebar({
     },
     [onSelectConversation]
   )
+  const [filter, setFilter] = React.useState('')
+  const filteredItems = React.useMemo(() => {
+    const terms = filter.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    if (terms.length === 0) return settingsItems
+    return settingsItems.filter((item) => {
+      const haystack = `${item.group} ${item.label} ${item.keywords}`.toLowerCase()
+      return terms.every((term) => haystack.includes(term))
+    })
+  }, [filter])
   const settingsHighlight = useGlidingHighlight<HTMLLIElement>()
   const { groups, recent } = React.useMemo(
     () => groupSidebarConversations(conversations, projects),
@@ -286,16 +236,17 @@ function AppSidebar({
         return
 
       const key = event.key.toLowerCase()
-      if (key !== 'n' && key !== 'k') return
+      if (key !== 'n' && key !== 'k' && key !== ',') return
 
       event.preventDefault()
       if (key === 'k') setSearchOpen(true)
+      else if (key === ',') onOpenSettings()
       else onNewChat()
     }
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [onNewChat])
+  }, [onNewChat, onOpenSettings])
 
   // Windows and Linux shells reserve Win/Super+digit for the taskbar/dock, so they use Alt.
   React.useEffect(() => {
@@ -340,6 +291,7 @@ function AppSidebar({
   const handleSelectSettingsFromCommand = React.useCallback(
     (page: SettingsPage): void => {
       setSearchOpen(false)
+      setFilter('')
       onSelectSettingsPage?.(page)
       if (!settingsActive) onOpenSettings()
     },
@@ -355,37 +307,102 @@ function AppSidebar({
         inert={!isMobile && collapsed ? true : undefined}
         variant="floating"
       >
-        <SidebarContent className="pt-[56px]">
-          <SidebarGroup>
-            {settingsActive ? (
-              <SidebarMenu
-                aria-label="Settings"
-                className="relative"
-                {...settingsHighlight.containerProps}
-              >
-                <span
-                  {...settingsHighlight.highlightProps}
-                  className={`${settingsHighlight.highlightProps.className} app-sidebar__gliding-highlight inset-x-1.5 rounded-lg bg-sidebar-row-hover`}
+        <SidebarHeader className="shrink-0 gap-0 p-0 pt-[56px]">
+          {settingsActive ? (
+            <div className="px-3.5 pt-1 pb-2">
+              <div className="relative">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-text-tertiary"
                 />
-                {settingsItems.map(({ page, label, Icon }) => (
-                  <SidebarMenuItem
-                    key={page}
-                    {...settingsHighlight.getItemProps(page)}
-                    className="relative z-10 mx-1.5 my-px"
+                <Input
+                  aria-label="Search settings"
+                  className="h-8 rounded-lg border-border-subtle bg-surface-primary/80 pr-7 pl-8 text-xs shadow-none placeholder:text-text-tertiary/80"
+                  ink={false}
+                  onChange={(event) => setFilter(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') setFilter('')
+                    if (
+                      event.key === 'Enter' &&
+                      filteredItems[0] &&
+                      !event.nativeEvent.isComposing
+                    ) {
+                      onSelectSettingsPage?.(filteredItems[0].page)
+                    }
+                  }}
+                  placeholder="Search settings..."
+                  type="text"
+                  value={filter}
+                />
+                {filter ? (
+                  <button
+                    aria-label="Clear settings search"
+                    className="absolute top-1/2 right-1.5 flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-text-tertiary transition-colors hover:bg-surface-secondary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring"
+                    onClick={() => setFilter('')}
+                    type="button"
                   >
-                    <SidebarMenuButton
-                      aria-current={settingsPage === page ? 'page' : undefined}
-                      className="h-[34px] rounded-lg px-[10px] text-[13px] font-normal text-text-secondary transition-colors hover:bg-transparent hover:text-text-primary data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow)"
-                      isActive={settingsPage === page}
-                      onClick={() => onSelectSettingsPage?.(page)}
-                      tooltip={label}
-                    >
-                      <Icon aria-hidden="true" />
-                      <span>{label}</span>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                ))}
-              </SidebarMenu>
+                    <X aria-hidden="true" className="size-3" />
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+        </SidebarHeader>
+        <SidebarContent className="pt-0">
+          <SidebarGroup className={settingsActive ? 'pt-0' : undefined}>
+            {settingsActive ? (
+              <>
+                {filteredItems.length === 0 ? (
+                  <p className="px-3 py-6 text-center text-xs text-text-tertiary" role="status">
+                    No matching settings.
+                  </p>
+                ) : (
+                  <SidebarMenu
+                    aria-label="Settings"
+                    className="relative pb-4"
+                    {...settingsHighlight.containerProps}
+                  >
+                    <span
+                      {...settingsHighlight.highlightProps}
+                      className={`${settingsHighlight.highlightProps.className} app-sidebar__gliding-highlight inset-x-1.5 rounded-lg bg-sidebar-row-hover`}
+                    />
+                    {filteredItems.map(({ page, label, Icon, group }, index) => {
+                      const isGroupStart = filteredItems[index - 1]?.group !== group
+                      return (
+                        <React.Fragment key={page}>
+                          {isGroupStart ? (
+                            <li
+                              className={
+                                index === 0
+                                  ? 'px-3.5 pt-1 pb-1 text-[10.5px] font-semibold tracking-[0.06em] text-text-tertiary/85 uppercase'
+                                  : 'mt-3 border-t border-border-subtle/50 px-3.5 pt-3 pb-1 text-[10.5px] font-semibold tracking-[0.06em] text-text-tertiary/85 uppercase'
+                              }
+                              role="presentation"
+                            >
+                              {group}
+                            </li>
+                          ) : null}
+                          <SidebarMenuItem
+                            {...settingsHighlight.getItemProps(page)}
+                            className="relative z-10 mx-1.5 my-px"
+                          >
+                            <SidebarMenuButton
+                              aria-current={settingsPage === page ? 'page' : undefined}
+                              className="h-[32px] gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color] duration-150 ease-out hover:bg-transparent hover:text-text-primary data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow) [&_svg]:size-[15px] [&_svg]:text-text-tertiary data-[active=true]:[&_svg]:text-text-primary"
+                              isActive={settingsPage === page}
+                              onClick={() => onSelectSettingsPage?.(page)}
+                              tooltip={label}
+                            >
+                              <Icon aria-hidden="true" />
+                              <span className="truncate">{label}</span>
+                            </SidebarMenuButton>
+                          </SidebarMenuItem>
+                        </React.Fragment>
+                      )
+                    })}
+                  </SidebarMenu>
+                )}
+              </>
             ) : (
               <ConversationNavigation
                 awaitingApprovalIds={awaitingApprovalIds}
@@ -419,7 +436,10 @@ function AppSidebar({
           {!settingsActive && (
             <SidebarMenu>
               <SidebarMenuItem>
-                <SidebarMenuButton onClick={onOpenSettings} tooltip="Settings">
+                <SidebarMenuButton
+                  onClick={onOpenSettings}
+                  tooltip={`Settings (${shortcutModifier},)`}
+                >
                   <Settings aria-hidden="true" />
                   <span>Settings</span>
                 </SidebarMenuButton>
@@ -467,7 +487,14 @@ function AppSidebar({
           }
           ink={false}
           label={settingsActive ? 'Back' : 'New chat'}
-          onClick={settingsActive ? onBackFromSettings : onNewChat}
+          onClick={
+            settingsActive
+              ? () => {
+                  setFilter('')
+                  onBackFromSettings()
+                }
+              : onNewChat
+          }
           tooltip={
             settingsActive ? (
               'Back'
@@ -557,15 +584,15 @@ function AppSidebar({
               Theme
               <CommandShortcut>{appearancePreferenceLabels[preference]}</CommandShortcut>
             </CommandItem>
-            {commandSettingsItems.map(({ page, commandLabel, keywords, Icon }) => (
+            {settingsItems.map(({ page, label, keywords, Icon }) => (
               <CommandItem
                 key={page}
-                keywords={[...keywords]}
+                keywords={keywords.split(' ')}
                 onSelect={() => handleSelectSettingsFromCommand(page)}
-                value={commandLabel}
+                value={page === 'mcp' ? 'MCP settings' : label + ' settings'}
               >
                 <Icon aria-hidden="true" />
-                {commandLabel}
+                {page === 'mcp' ? 'MCP' : label} settings
               </CommandItem>
             ))}
           </CommandGroup>

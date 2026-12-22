@@ -1,3 +1,4 @@
+import { useReadingLayout } from './components/settings/appearances/reading-preferences'
 import { InkProvider, SidebarInset, SidebarProvider, Spinner, TooltipProvider } from '@mico/ui'
 import { runPaperTransition } from '@renderer/utils/paper-transition'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
@@ -155,6 +156,7 @@ function AppContent(): React.JSX.Element {
           >
             <SettingsMain
               page={settingsPage}
+              contextMeasurement={workspace.responses.contextMeasurement}
               initialProjectId={workspace.session.activeProject?.id}
             />
           </React.Suspense>
@@ -172,8 +174,9 @@ function AppContent(): React.JSX.Element {
 }
 
 function App(): React.JSX.Element {
+  const density = useReadingLayout()
   return (
-    <InkProvider tier="lo" density="calm">
+    <InkProvider tier="lo" density={density}>
       <ProviderLibraryProvider>
         <TooltipProvider delayDuration={500} skipDelayDuration={300}>
           <AppContent />
