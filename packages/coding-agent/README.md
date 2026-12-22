@@ -1,46 +1,63 @@
 # @mico/coding-agent
 
-[简体中文](README.zh-CN.md) · [Architecture & walkthroughs](../../docs/harness-architecture.md) · [Execution guide](../../docs/agent-harness.md) · [Evaluation](../../docs/harness-evaluation.md)
+[简体中文](README.zh-CN.md) · [Architecture](../../docs/harness-architecture.md) · [Execution guide](../../docs/agent-harness.md) · [Evaluation](../../docs/harness-evaluation.md)
 
-Progressive Node coding agent harnesses over [`@mico/agent-core`](../agent-core/README.md) and [`@mico/ai-providers`](../ai-providers/README.md).
-
-Diagrams: [headless & desktop execution](../../docs/diagrams/mico-coding-agent.html) ([SVG](../../docs/diagrams/mico-coding-agent.svg)) · [tool execution & recovery](../../docs/diagrams/mico-tool-execution.html) ([SVG](../../docs/diagrams/mico-tool-execution.svg)).
+Node harnesses over [agent-core](../agent-core/README.md) and [ai-providers](../ai-providers/README.md). Renderer and preload must import only `@mico/coding-agent/contracts`. See the [execution map](../../docs/diagrams/mico-coding-agent.html) and [tool recovery map](../../docs/diagrams/mico-tool-execution.html).
 
 ## Entry points
 
-| Export | Level | Role |
+| Level | Export | Capabilities |
 | --- | --- | --- |
-| `createMinimalHarness` | L2 | 4-tool loop (`Read`, `Write`, `Edit`, `Bash`), lean prompt, in-memory `SessionTree`, zero ambient disk discovery |
-| `createWorkspaceHarness` | L3 | Persistent `SessionTree`/`JsonlSessionStore`, `defineExtension`, LCA `branch()`/`branchWithSummary()`, `label()`, shadow-git `WorkspaceRewind`, `AGENTS.md`/skills discovery, `compact()` & mid-turn `autoCompaction` |
-| `CodingAgent` | L4 | Durable multi-session host over `SessionStore` (`InMemorySessionStore` or desktop SQLite), approvals, memory, steering, research workers, MCP, shutdown drain |
-| `createTestHarness` | L5 | Isolated temp workspace + `createFauxChatProvider` with event, trace, and cache-usage capture for zero-network tests |
+| L2 | `createMinimalHarness` | In-memory `SessionTree`, no automatic disk discovery. |
+| L3 | `createWorkspaceHarness` | Project guidance and skill discovery, branching, workspace rewind and compaction. Supply `sessionFile` or `jsonlStore` for JSONL persistence. |
+| L4 | `CodingAgent` | Host-supplied storage, models and approvals across sessions. |
+| L5 | `createTestHarness` | Temporary workspace, scripted `createFauxChatProvider`, events, tool traces and usage for offline tests. |
+
+**L2 and L3 default to `toolProfile: 'minimal'`, `promptPreset: 'minimal'` and `approval: 'auto-approve'`.** With a workspace the default tools are `Read`, `Write`, `Edit` and `Bash`. Built-in skill tools need `full`. With an existing provider and workspace path, limit inspection to read tools.
+
+```ts
+import { createWorkspaceHarness } from '@mico/coding-agent'
+
+const session = await createWorkspaceHarness({
+  provider, cwd, toolProfile: 'read-only', approval: 'deny-all'
+})
+try {
+  await session.prompt('Locate the CI configuration and cite the relevant lines.')
+} finally {
+  await session.dispose()
+}
+```
+
+`deny-all` declines requests that reach the approval callback. Ordinary reads can still run. For interactive review supply an `approval` function. L3 `branch()` changes history. `checkpointWorkspace()` and `rewindWorkspace()` also track files via shadow Git or memory. Run these while idle.
 
 ## Harness, tool, and extension contracts
 
-L2/L3 share [controller](src/harness/controller.ts) and [active tools](src/harness/active-tools.ts); L3 adds [workspace compaction](src/harness/compaction.ts). The [durable runtime](src/runtime/) and headless harnesses share [tool execution](src/tools/execution/) and [replayToolResults](src/session/tool-replay.ts).
-
-- **L2/L3 composition & trust**: Compose L1 `createAgentController` via `AgentHistoryPort`, `toolProfile` (`'minimal' | 'read-only' | 'standard' | 'full'`), cache-safe `setActiveTools()` (soft-gating unless `rebuildPrefix: true`), `WorkspaceOperations`, and `buildSystemPrompt`. **Trust gate**: untrusted `AGENTS.md`, snapshots, and skill summaries MUST stay `role: 'user'` via `buildAttributedContextMessages`.
-- **Tools & mutations**: `Read` guards lockfiles without `limit <= 200` and auto-outlines unbounded files (`> 24 KiB` or `> 500` lines) via `workspace/symbol-outline.ts`. `withFileMutationQueue` serializes same-path writes; `Edit`/`Write` support atomic `additional_edits`, mismatch snippets, and syntax checks (JSON/JS/TS). `Bash` uses `scrubbedParentEnv`, 25/75 tail truncation, ANSI stripping, process-group kill, Seatbelt/`bwrap`/`auto` sandbox, and `classifyBashCommandIntent`; `Grep` enforces `--max-columns 500`. Protected paths (`package.json`, `Makefile`, `pyproject.toml`, `Cargo.toml`, `.git`, `.husky`, `.github`, `.cursor`, `.npmrc`, `.env*`, `AGENTS.md`, `DESIGN.md`, skill roots; NFKC/ADS-normalized) require write approval even in `acceptEdits`, with post-approval `target.revalidate()`.
-- **Extensions (`ExtensionRunner`)**: 9 hooks (`onBeforeTurn`, `onAfterTurn`, `onBeforeModelStep` incl. per-step `thinkingEffort`, `onAfterModelStep`, `onTransformContext`, `onToolCall`, `onToolResult`, `onBeforeCompact`, `onAfterCompact`) via `toToolInterceptors()`. **Fail-closed**: `onToolCall` errors/timeouts (`hookTimeoutMs`) block execution; hooks only narrow (`block`, `ask`, `modify`), never bypass permissions, `rememberDenials`, or approvals.
-- **Frontier middleware & evals**: `createFrontierHarnessExtensions()` bundles `LocalContextSnapshot`, `EditFeedbackAndBreaker`, `VerificationGate` (Edit-Voids-Verdicts, `hasMaskedExitCode`, added-hunk anti-cheat, stall/oscillation/read-drift, `BriefCheck`, `TimeBudget`), `createReasoningSandwichExtension`, and L3 `SpecCritic`. `@mico/coding-agent/eval` (`pnpm eval`) runs 23 scenarios; see [harness-evaluation.md](../../docs/harness-evaluation.md).
-- **Compaction, context shaping & handoffs**: L3/L4 `SessionCompactor` share `generateCompactionSummary` (hot-cache prefix reuse, `reclaimedObservationTokens` correction, ROI gating, 3-failure breaker, priority preservation of `<pinned-constraints>`, `<read-files>`/`<modified-files>`, `<verified-dead-ends>`, `<eviction-landmarks>`, `findSafeCutPoint`). `TurnObservations` tracks a 2-turn hot window, crushes oversized JSON (`crushStructuredJsonObservation`), latches previews by `${toolCallId}:${contentHash}`, retains up to 16 landmarks across compaction, and lazily injects subdir `AGENTS.md`/`DESIGN.md`. `DelegateResearch` supports `'isolated'`/`'fork'`; `RecordTaskProgress`/`ReadTaskProgress` enforce SHA-256 PlanFence checks. See [harness-architecture.md](../../docs/harness-architecture.md).
+- The [L2/L3 controller](src/harness/controller.ts) connects `AgentHistoryPort` to `createAgentController`. [Profiles](src/tools/workspace-tools.ts) include `read-only` (Read, Glob, Grep), `standard` (minimal plus Glob and Grep) and `full` (additional tools depend on supplied capabilities). `includeTools` filters built-ins before custom tools merge. `excludeTools` runs last. Audit custom tools and `WorkspaceOperations`.
+- [`setActiveTools()`](src/harness/active-tools.ts) can disable execution while keeping cached declarations. Adding unseen tools, disabling caching or requesting `rebuildPrefix: true` rebuilds the prefix.
+- Keep project files, snapshots and skill descriptions out of the system prompt. Use `buildAttributedContextMessages` for user-role context. [Tool execution](src/tools/registry.ts) validates rewritten inputs and checks permissions. `onToolCall` errors and timeouts block the call. `acceptEdits` still requests approval for protected paths including project guidance, skill roots, hooks and build configs. Revalidate targets after approval. Same-path mutations serialize. `Bash` filters environment variables. OS isolation is opt-in.
+- `defineExtension` hooks cover turns, steps, context, tools and compaction. Opt into [`createFrontierHarnessExtensions()`](src/extensions/builtin/frontier.ts) for local context, edit feedback and verification. Reasoning scheduling and `SpecCritic` need explicit options. Desktop startup does not install the bundle.
 
 ## Durable host (`CodingAgent`) invariants and traps
 
-- **Required options**: `runtime` (`SessionStore`), `models` (`SessionModels`), and `requestApproval` (scoped to owner/session/request; honors cancellation). Keep one `CodingAgent` instance across turns for `abortTurn`, `steerTurn`, and `compact`.
-- **Defaults, Ring-1 prefix & shutdown**: `context.ts` defaults `cacheRetention = 'short'` (`'none'` disables) and `collectPerformanceMetrics = true`, pinning Ring-1 static prefix (`AGENTS.md`, `SkillCatalog`, MCP notice) before `User1` with session-scoped `TurnObservations`. **Shutdown**: `beginShutdown()` -> save drafts -> `drain()` -> close storage.
-- **Input**. `applicationInputBudgetTokens` caps the [model budget](../../README.md#model-settings) (fallback 48,000). `false` disables admission and step limits only. Tool limits, dedup and `maxSummaryChars` (20,000) still apply.
-- **Memory**. `memories.openContext({ projectId })` binds scope, blocks poisoned writes, checks revisions/`evidencePaths` staleness, requires approval in both modes, and emits receipts after persistence.
-- **Steering & handoffs**: Reuse client `id` on `steerTurn` retries; `applied` means included in prepared input only; unapplied steering/follow-ups stay out of replay. **Trap**: omitting `TurnRunHandle.turnContextEnd` places dynamic refs (`MemoryRef`/handoff) *after* replayed steps/corrections. A later applied correction retires `checkpointTaskProgress`.
+[Desktop startup](../../src/main/main.ts) passes models, memory, MCP and settings to [SessionHost](../../src/main/ai/session/session-host.ts). It supplies `runtime` (SQLite `SessionStore`), `models` and `requestApproval` scoped to window, session and request. L4 defaults to the standard prompt and full profile. Reuse one agent. Defaults include `cacheRetention: 'short'` and `collectPerformanceMetrics: true`. On shutdown call `beginShutdown()`, save drafts, await `drain()` and close storage.
+
+- Record intent before dispatch, start before side effects and settlement before publication. An unmatched start blocks unsafe retry. Remember denials for the same tool and input within an attempt. Reuse the client ID on `steerTurn` retries. `applied` confirms inclusion in prepared input only.
+- [Turn context](src/runtime/turn/context.ts) puts static workspace data before history. Set `TurnRunHandle.turnContextEnd` after the current request and accepted instructions, before replayed tools and corrections. Dynamic skill matches, handoff and memory go there. A later applied correction retires `checkpointTaskProgress`.
+- Discovery tries 4 KiB of catalog rows, then project rows if needed. Up to three additional matches can fit the current request. `SearchSkills` finds metadata. `LoadSkill` loads instructions. `ReadSkillResource` reads contained text. Manual-only access requires the exact invoked ID. With extraction enabled, an edit followed by a recognized passing check can prompt [`SaveSkill`](src/tools/save-skill.ts). Approval creates a new manual-only project skill. It cannot replace an existing file.
+- `memories.openContext({ projectId })` binds user and project scopes. Automatic recall suppresses duplicates and rejected entries. The first step freezes the reference. Newer receipts take precedence. Check evidence and revisions with `SearchMemory`. Memory changes and skill saving require approval in both desktop modes.
 
 ## Inspect evidence under input pressure
 
-`SearchSkills`/`LoadSkill` keep skill bodies out of the initial prompt. `ReadToolResult` reads bounded UTF-16 slices (`offset`, `find`) from historical tool outputs without re-executing tools or reflecting later disk edits (handles expire once their source leaves replay, except up to 16 landmarks retained across compaction). Context measurements report 7-bucket `breakdown`, optional `cacheHitRate`, `guidanceDiagnostics` (`AGENTS.md > 32 KiB`), `shortenedToolResults`, and `archivedToolInputs`.
+L4 uses the [model input allowance](../../README.md#model-settings), falling back to 48,000 estimated tokens. `applicationInputBudgetTokens` can lower it. `false` disables admission and step input caps while tool and summary limits remain. L3 supports optional mid-turn `autoCompaction`. L4 checks new turns before admission. Three consecutive failures suspend automatic compaction.
+
+Both use the [summarizer](src/context/compaction/summarizer.ts). Model limits also bound cached requests (default 128,000 tokens) and ordered fallback batches (32,000). Within `maxSummaryChars` (default 20,000), reserve constraints, file activity, verified dead ends and handles before prose. A constraint block that cannot fit stops generation.
+
+`ReadToolResult` pages historical observations by UTF-16 offset without repeating the tool. Up to 16 handles can survive compaction in memory. Inspect `breakdown`, `shortenedToolResults` and `archivedToolInputs`. Research workers stay read-only even when `fork` inherits parent declarations.
 
 ## Connect MCP tools
 
-`McpToolSource.snapshot()` reads cached project metadata without launching servers. Only `SearchMcpTools` and `CallMcpTool` are declared. [Search](../../docs/mcp.md) defers schemas above 16 tools or 12 KiB. Keyword queries then default to five ranked matches. Use `nextOffset`, exact lookup or `includeSchema: true`. Pages and results cap at 32 KiB. Calls accept 16 KiB of arguments. Local `assertCallable` may reject before **separate approval per call in both modes**. Host `call` must recheck enablement, identity and schema. Treat redacted, pruned inline output (12 KiB) as untrusted. Inspect partial effects before retrying.
+`McpToolSource.snapshot()` reads cached metadata without launching servers. [`SearchMcpTools`](../../docs/agent-harness.md#mcp) defers schemas on broad matches above 16 tools or 12 KiB. Keyword searches then default to five summaries. Follow `nextOffset` or request `includeSchema: true`. `CallMcpTool` accepts 16 KiB of arguments. Validate before **separate approval per call in both modes**. Recheck server identity, enablement and schema after approval. Pages and results cap at 32 KiB. Treat inline text (12 KiB) as untrusted. Check external effects before retrying.
 
 ## Contracts and verification
 
-`@mico/coding-agent` targets Node; renderer and preload MUST import only `@mico/coding-agent/contracts`. Verify: `pnpm --filter @mico/coding-agent test`, `typecheck`, `test:coverage`.
+Run `pnpm --filter @mico/coding-agent` with `test`, `typecheck` or `test:coverage`. `pnpm eval --suite context-offline` checks scripted behavior. `context-live` and paired tasks contact providers. Bare `pnpm eval` defaults to a billable diagnostic.

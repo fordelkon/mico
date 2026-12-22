@@ -35,7 +35,7 @@
     ],
     "repository": {
       "url": "https://github.com/fordelkon/mico.git",
-      "revision": "f1e4a203910ac38db098539f9c2871bf45f77739"
+      "revision": "33ee83c1eb5a16fbbfce68a629746e9c16d858aa"
     },
     "legend": {
       "entries": {
@@ -68,21 +68,9 @@
       "size": [276, 72],
       "explanation": "Shared React components and ink primitives serve the renderer. The UI package stays independent of the application.",
       "sources": [
-        {
-          "path": "packages/ui/src/index.ts",
-          "line": 1,
-          "end_line": 14
-        },
-        {
-          "path": "src/renderer/App.tsx",
-          "line": 174,
-          "end_line": 184
-        },
-        {
-          "path": "scripts/lint/architecture.mjs",
-          "line": 8,
-          "end_line": 18
-        }
+        { "path": "packages/ui/src/index.ts", "line": 1, "end_line": 14 },
+        { "path": "src/renderer/App.tsx", "line": 189, "end_line": 200 },
+        { "path": "scripts/lint/architecture.mjs", "line": 8, "end_line": 18 }
       ]
     },
     {
@@ -95,21 +83,9 @@
       "size": [276, 72],
       "explanation": "App binds the sidebar and active chat to the same workspace state. Chat components receive conversation, approval and navigation controls.",
       "sources": [
-        {
-          "path": "src/renderer/main.tsx",
-          "line": 7,
-          "end_line": 15
-        },
-        {
-          "path": "src/renderer/App.tsx",
-          "line": 17,
-          "end_line": 30
-        },
-        {
-          "path": "src/renderer/App.tsx",
-          "line": 125,
-          "end_line": 171
-        }
+        { "path": "src/renderer/main.tsx", "line": 7, "end_line": 15 },
+        { "path": "src/renderer/App.tsx", "line": 18, "end_line": 31 },
+        { "path": "src/renderer/App.tsx", "line": 139, "end_line": 186 }
       ]
     },
     {
@@ -122,11 +98,7 @@
       "size": [276, 72],
       "explanation": "The workspace coordinates navigation and sending. The transport installs a turn listener, filters incoming events by request ID and invokes startTurn through the desktop API.",
       "sources": [
-        {
-          "path": "src/renderer/hooks/chat/use-chat-workspace.ts",
-          "line": 61,
-          "end_line": 80
-        },
+        { "path": "src/renderer/hooks/chat/use-chat-workspace.ts", "line": 61, "end_line": 80 },
         {
           "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
           "line": 185,
@@ -149,21 +121,9 @@
       "size": [276, 72],
       "explanation": "Static lint rules check process imports and internal package dependencies. For example, shared replay and transport code cannot import protocol adapters. These checks run during development.",
       "sources": [
-        {
-          "path": "scripts/lint/architecture.mjs",
-          "line": 8,
-          "end_line": 18
-        },
-        {
-          "path": "scripts/lint/architecture.mjs",
-          "line": 48,
-          "end_line": 59
-        },
-        {
-          "path": "scripts/lint/architecture.mjs",
-          "line": 82,
-          "end_line": 94
-        }
+        { "path": "scripts/lint/architecture.mjs", "line": 8, "end_line": 18 },
+        { "path": "scripts/lint/architecture.mjs", "line": 48, "end_line": 59 },
+        { "path": "scripts/lint/architecture.mjs", "line": 82, "end_line": 94 }
       ]
     },
     {
@@ -176,21 +136,9 @@
       "size": [276, 72],
       "explanation": "The manifest maps API methods to channel names. Main uses shared schemas to parse requests, responses and push events. Preload needs only the manifest at runtime.",
       "sources": [
-        {
-          "path": "src/shared/IpcChannel.ts",
-          "line": 121,
-          "end_line": 140
-        },
-        {
-          "path": "src/shared/ipc/contracts.ts",
-          "line": 114,
-          "end_line": 136
-        },
-        {
-          "path": "src/shared/ipc/contracts.ts",
-          "line": 249,
-          "end_line": 261
-        }
+        { "path": "src/shared/IpcChannel.ts", "line": 126, "end_line": 149 },
+        { "path": "src/shared/ipc/contracts.ts", "line": 127, "end_line": 149 },
+        { "path": "src/shared/ipc/contracts.ts", "line": 262, "end_line": 274 }
       ]
     },
     {
@@ -203,21 +151,9 @@
       "size": [276, 72],
       "explanation": "Preload maps named methods and subscriptions to Electron IPC. The isolated renderer sees window.api with specific domains such as chat, sessions and providers.",
       "sources": [
-        {
-          "path": "src/preload/index.ts",
-          "line": 1,
-          "end_line": 15
-        },
-        {
-          "path": "src/preload/desktop-api.ts",
-          "line": 44,
-          "end_line": 76
-        },
-        {
-          "path": "src/preload/desktop-api.ts",
-          "line": 106,
-          "end_line": 129
-        }
+        { "path": "src/preload/index.ts", "line": 1, "end_line": 15 },
+        { "path": "src/preload/desktop-api.ts", "line": 44, "end_line": 76 },
+        { "path": "src/preload/desktop-api.ts", "line": 106, "end_line": 133 }
       ]
     },
     {
@@ -228,23 +164,11 @@
       "tag": "src/main/desktop",
       "pos": [50, 420],
       "size": [276, 72],
-      "explanation": "Main initializes local storage and recovers interrupted runs before showing the workspace. During shutdown, the host drains active work before closing storage.",
+      "explanation": "Main opens local stores and marks interrupted runs before creating the window. Quit closes admission, starts MCP shutdown, flushes provider drafts and drains the agent before closing storage.",
       "sources": [
-        {
-          "path": "src/main/main.ts",
-          "line": 34,
-          "end_line": 67
-        },
-        {
-          "path": "src/main/main.ts",
-          "line": 156,
-          "end_line": 179
-        },
-        {
-          "path": "src/main/ipc/register.ts",
-          "line": 154,
-          "end_line": 162
-        }
+        { "path": "src/main/main.ts", "line": 38, "end_line": 90 },
+        { "path": "src/main/main.ts", "line": 195, "end_line": 222 },
+        { "path": "src/main/ai/mcp/servers.ts", "line": 437, "end_line": 454 }
       ]
     },
     {
@@ -257,21 +181,9 @@
       "size": [276, 72],
       "explanation": "The host builds a SQLite session store and injects it into CodingAgent with a window-scoped approval callback. IPC routes execution to the agent and reads saved conversations through the session store.",
       "sources": [
-        {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 33,
-          "end_line": 60
-        },
-        {
-          "path": "src/main/main.ts",
-          "line": 47,
-          "end_line": 54
-        },
-        {
-          "path": "src/main/ipc/register.ts",
-          "line": 173,
-          "end_line": 213
-        }
+        { "path": "src/main/ai/session/session-host.ts", "line": 43, "end_line": 83 },
+        { "path": "src/main/main.ts", "line": 57, "end_line": 75 },
+        { "path": "src/main/ipc/register.ts", "line": 208, "end_line": 262 }
       ],
       "drilldowns": [
         {
@@ -292,21 +204,9 @@
       "size": [276, 72],
       "explanation": "Main verifies the frame, URL and window before parsing input. It binds each turn to the sending window and validates events before delivery. Sender loss cancels work owned by that window.",
       "sources": [
-        {
-          "path": "src/main/ipc/register.ts",
-          "line": 112,
-          "end_line": 133
-        },
-        {
-          "path": "src/main/ipc/define-channel.ts",
-          "line": 45,
-          "end_line": 78
-        },
-        {
-          "path": "src/main/ipc/renderer-sender-gate.ts",
-          "line": 24,
-          "end_line": 56
-        }
+        { "path": "src/main/ipc/register.ts", "line": 134, "end_line": 158 },
+        { "path": "src/main/ipc/define-channel.ts", "line": 45, "end_line": 78 },
+        { "path": "src/main/ipc/renderer-sender-gate.ts", "line": 24, "end_line": 56 }
       ]
     },
     {
@@ -319,21 +219,9 @@
       "size": [276, 72],
       "explanation": "A turn handle records accepted model steps, tool starts and individual results. Recovery rejects a retry when a started operation has no known outcome.",
       "sources": [
-        {
-          "path": "src/main/ai/session/sqlite-session-store.ts",
-          "line": 431,
-          "end_line": 475
-        },
-        {
-          "path": "src/main/ai/session/journal/tool-journal.ts",
-          "line": 81,
-          "end_line": 111
-        },
-        {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 245,
-          "end_line": 267
-        }
+        { "path": "src/main/ai/session/sqlite-session-store.ts", "line": 431, "end_line": 475 },
+        { "path": "src/main/ai/session/journal/tool-journal.ts", "line": 81, "end_line": 111 },
+        { "path": "src/main/ai/session/runs.ts", "line": 245, "end_line": 267 }
       ],
       "drilldowns": [
         {
@@ -353,21 +241,9 @@
       "size": [276, 72],
       "explanation": "Session history and the model catalog live in separate databases under the desktop data directory. Each has its own migrations.",
       "sources": [
-        {
-          "path": "src/main/data/sessions/database.ts",
-          "line": 14,
-          "end_line": 53
-        },
-        {
-          "path": "src/main/data/providers/database.ts",
-          "line": 18,
-          "end_line": 63
-        },
-        {
-          "path": "src/main/ai/models/models.ts",
-          "line": 75,
-          "end_line": 100
-        }
+        { "path": "src/main/data/sessions/database.ts", "line": 14, "end_line": 53 },
+        { "path": "src/main/data/providers/database.ts", "line": 18, "end_line": 63 },
+        { "path": "src/main/ai/models/models.ts", "line": 75, "end_line": 100 }
       ]
     },
     {
@@ -380,21 +256,9 @@
       "size": [276, 72],
       "explanation": "Main supplies Models, Memories and McpServers to SessionHost. IPC handles workspace actions separately. Models manages provider settings, model discovery and a cache of live providers.",
       "sources": [
-        {
-          "path": "src/main/main.ts",
-          "line": 34,
-          "end_line": 54
-        },
-        {
-          "path": "src/main/ipc/register.ts",
-          "line": 217,
-          "end_line": 236
-        },
-        {
-          "path": "src/main/ai/models/models.ts",
-          "line": 75,
-          "end_line": 133
-        }
+        { "path": "src/main/main.ts", "line": 40, "end_line": 75 },
+        { "path": "src/main/ipc/register.ts", "line": 266, "end_line": 285 },
+        { "path": "src/main/ai/models/models.ts", "line": 75, "end_line": 139 }
       ]
     },
     {
@@ -416,24 +280,29 @@
           "href": "mico-runtime-workflow.html",
           "label": "Follow a desktop turn",
           "diagram_type": "workflow"
+        },
+        {
+          "href": "mico-context-assembly.html",
+          "label": "Trace context and MCP approval",
+          "diagram_type": "workflow"
         }
       ],
       "explanation": "TurnExecutor runs an admitted turn with a journal, workspace tools and a captured context. The separate Minimal and Workspace harnesses use AgentController. Both paths reach the same model loop.",
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 141,
-          "end_line": 181
+          "line": 183,
+          "end_line": 235
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 278,
-          "end_line": 299
+          "line": 281,
+          "end_line": 302
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 355,
-          "end_line": 376
+          "line": 364,
+          "end_line": 396
         }
       ]
     },
@@ -447,21 +316,9 @@
       "size": [276, 72],
       "explanation": "The loop collects provider events, records the accepted step when a journal is present, then delegates eligible tool calls through the narrow ToolExecutionPort seam. AgentController adds history and queues for headless runs.",
       "sources": [
-        {
-          "path": "packages/agent-core/src/contracts.ts",
-          "line": 46,
-          "end_line": 57
-        },
-        {
-          "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 176,
-          "end_line": 211
-        },
-        {
-          "path": "packages/agent-core/src/agent-controller.ts",
-          "line": 477,
-          "end_line": 540
-        }
+        { "path": "packages/agent-core/src/contracts.ts", "line": 46, "end_line": 57 },
+        { "path": "packages/agent-core/src/loop/tool-batch.ts", "line": 176, "end_line": 211 },
+        { "path": "packages/agent-core/src/agent-controller.ts", "line": 477, "end_line": 540 }
       ]
     },
     {
@@ -474,16 +331,8 @@
       "size": [276, 72],
       "explanation": "The factory normalizes replay before calling the selected adapter. Open this map to compare the four protocols and the shared OpenAI request-context seam.",
       "sources": [
-        {
-          "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 21,
-          "end_line": 63
-        },
-        {
-          "path": "packages/ai-providers/src/provider-registry.ts",
-          "line": 59,
-          "end_line": 92
-        },
+        { "path": "packages/ai-providers/src/create-provider.ts", "line": 21, "end_line": 67 },
+        { "path": "packages/ai-providers/src/provider-registry.ts", "line": 59, "end_line": 92 },
         {
           "path": "packages/ai-providers/src/transport/request-context.ts",
           "line": 1,

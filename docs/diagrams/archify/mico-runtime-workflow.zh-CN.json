@@ -1,0 +1,652 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Mico · 桌面端的一轮对话",
+    "locale": "zh-CN",
+    "output": "docs/diagrams/mico-runtime-workflow.zh-CN.html",
+    "quality_profile": "showcase",
+    "parentHref": "mico-architecture.zh-CN.html",
+    "repository": {
+      "url": "https://github.com/fordelkon/mico.git",
+      "revision": "7fe934da414928cefabdb131c775653358641d79"
+    },
+    "legend": {
+      "mode": "hidden"
+    },
+    "views": [
+      {
+        "id": "admission",
+        "label": "首个 token 返回前",
+        "focus": ["send", "verify", "prepare", "begin", "stream"],
+        "note": "渲染进程先订阅再发送。主进程核实发送方，代理在创建新运行记录前检查上下文预算。"
+      },
+      {
+        "id": "iteration",
+        "label": "模型步骤中",
+        "focus": ["stream", "record", "tools", "relay", "receive"],
+        "note": "模型步骤尚未结束时即可显示文本。每项工具的最终结果都先写入日志，再交给渲染进程。"
+      },
+      {
+        "id": "completion",
+        "label": "回复保存时",
+        "focus": ["record", "commit", "finish", "relay", "receive"],
+        "note": "SQLite 提交回复后，代理才发出 finish 事件。渲染进程关闭流之前，先显示缓冲区中最后一段文字。"
+      },
+      {
+        "id": "cancellation",
+        "label": "用户停止时",
+        "focus": ["receive", "stop", "match", "abort", "cancelled"],
+        "note": "渲染进程立即取消订阅。代理发出取消信号，等待在途工作结束后再结算本次运行。"
+      }
+    ]
+  },
+  "lanes": [
+    {
+      "id": "ui",
+      "label": "渲染进程"
+    },
+    {
+      "id": "ipc",
+      "label": "桌面 IPC"
+    },
+    {
+      "id": "runtime",
+      "label": "代理运行时"
+    },
+    {
+      "id": "storage",
+      "label": "SQLite 会话存储"
+    }
+  ],
+  "phases": [
+    {
+      "id": "intake",
+      "label": "请求准入",
+      "fromCol": 0,
+      "toCol": 1
+    },
+    {
+      "id": "steps",
+      "label": "流式响应与循环",
+      "fromCol": 2,
+      "toCol": 3,
+      "variant": "emphasis"
+    },
+    {
+      "id": "terminal",
+      "label": "完成或停止",
+      "fromCol": 4,
+      "toCol": 5,
+      "variant": "dashed"
+    }
+  ],
+  "mainPath": [
+    "send",
+    "verify",
+    "prepare",
+    "begin",
+    "stream",
+    "record",
+    "commit",
+    "finish",
+    "relay",
+    "receive"
+  ],
+  "nodes": [
+    {
+      "id": "send",
+      "lane": "ui",
+      "col": 0,
+      "type": "frontend",
+      "label": "先监听再发送",
+      "sublabel": "window.api.chat",
+      "explanation": "ElectronChatTransport 先注册 onTurnEvent，再通过预加载接口调用 startTurn。新请求包含会话 ID、请求 ID、最新用户消息、思考强度和权限模式。",
+      "sources": [
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 185,
+          "end_line": 186
+        },
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 268,
+          "end_line": 297
+        },
+        {
+          "path": "src/preload/desktop-api.ts",
+          "line": 43,
+          "end_line": 69
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "verify",
+      "lane": "ipc",
+      "col": 0,
+      "type": "security",
+      "label": "核实发送方",
+      "sublabel": "主框架、URL 与输入",
+      "explanation": "主进程检查请求是否来自可信的主框架，并校验请求内容。IPC 处理器从发送方取得所属窗口 ID，绑定事件回调，再通过 SessionHost.agent 启动本轮对话。",
+      "sources": [
+        {
+          "path": "src/main/ipc/register.ts",
+          "line": 134,
+          "end_line": 159
+        },
+        {
+          "path": "src/main/ipc/define-channel.ts",
+          "line": 45,
+          "end_line": 58
+        },
+        {
+          "path": "src/main/ipc/register.ts",
+          "line": 208,
+          "end_line": 226
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "prepare",
+      "lane": "runtime",
+      "col": 1,
+      "type": "backend",
+      "label": "检查上下文",
+      "sublabel": "历史与预算",
+      "explanation": "新请求先从配置的窗口中预留输出空间，再估算必要输入。若超出硬性上限且有可压缩的历史，尝试压缩一次并重新检查。重试沿用原执行配置和检查点。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 120,
+          "end_line": 147
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 193,
+          "end_line": 242
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 64,
+          "end_line": 153
+        }
+      ],
+      "width": 144,
+      "drilldowns": [
+        {
+          "href": "mico-context-assembly.zh-CN.html",
+          "label": "追踪上下文与 MCP 审批",
+          "diagram_type": "workflow"
+        }
+      ]
+    },
+    {
+      "id": "begin",
+      "lane": "storage",
+      "col": 1,
+      "type": "database",
+      "label": "创建运行记录",
+      "sublabel": "beginTurn",
+      "explanation": "同一事务记录用户消息、本次运行和执行配置，固定检查点。若消息来自队列，还会移除匹配的队首项。存储层在提交前检查历史重放。",
+      "sources": [
+        {
+          "path": "src/main/ai/session/sqlite-session-store.ts",
+          "line": 410,
+          "end_line": 451
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 84,
+          "end_line": 112
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 162,
+          "end_line": 183
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "stream",
+      "lane": "runtime",
+      "col": 2,
+      "type": "backend",
+      "label": "流式回复",
+      "sublabel": "runModelLoop",
+      "emphasis": true,
+      "explanation": "每一步都组合历史、固定的记忆引用和已纳入的可选上下文。向模型服务发送请求前，最后检查一次预算。模型步骤仍在组装时，可见文本已开始流式返回。",
+      "drilldowns": [
+        {
+          "href": "mico-ai-providers.zh-CN.html",
+          "label": "查看模型服务适配器",
+          "diagram_type": "architecture"
+        }
+      ],
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 639,
+          "end_line": 668
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 326,
+          "end_line": 366
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 293,
+          "end_line": 338
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "record",
+      "lane": "storage",
+      "col": 2,
+      "type": "database",
+      "label": "保存模型步骤",
+      "sublabel": "助手消息与用量",
+      "explanation": "模型循环先把响应写入日志，再准备批量工具调用。若没有工具调用、用户纠正或其他继续执行的理由，循环返回，代理完成本次回复。",
+      "sources": [
+        {
+          "path": "src/main/ai/session/sqlite-session-store.ts",
+          "line": 462,
+          "end_line": 465
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 324,
+          "end_line": 350
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 360,
+          "end_line": 395
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "tools",
+      "lane": "runtime",
+      "col": 3,
+      "type": "backend",
+      "label": "处理工具调用",
+      "sublabel": "工具注册表",
+      "explanation": "注册表执行符合条件的调用。宿主记录操作启动事件，并在发布前保存各项最终结果。增量输出可以提前到达。下一次模型请求按原调用顺序接收结果。",
+      "drilldowns": [
+        {
+          "href": "mico-tool-execution.zh-CN.html",
+          "label": "追踪一次工具调用",
+          "diagram_type": "workflow"
+        }
+      ],
+      "sources": [
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 155,
+          "end_line": 210
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 231,
+          "end_line": 251
+        },
+        {
+          "path": "src/main/ai/session/sqlite-session-store.ts",
+          "line": 466,
+          "end_line": 475
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "commit",
+      "lane": "storage",
+      "col": 4,
+      "type": "database",
+      "label": "提交回复",
+      "sublabel": "run_completed",
+      "explanation": "回复完成后，ActiveTurn 把组装好的助手消息交给运行句柄。SessionRuns 一并保存最终输出、工具轨迹摘要、完成事件和状态。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "line": 64,
+          "end_line": 70
+        },
+        {
+          "path": "src/main/ai/session/sqlite-session-store.ts",
+          "line": 480,
+          "end_line": 481
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 186,
+          "end_line": 220
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "finish",
+      "lane": "runtime",
+      "col": 4,
+      "type": "backend",
+      "label": "发出完成事件",
+      "sublabel": "ActiveTurn",
+      "explanation": "代理完成扩展清理，发送完成元数据并发布 finish 事件。清理期间迟到的取消信号无法撤销已完成的运行。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 393,
+          "end_line": 401
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "line": 64,
+          "end_line": 76
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "line": 111,
+          "end_line": 121
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "relay",
+      "lane": "ipc",
+      "col": 4,
+      "type": "messagebus",
+      "label": "推送回合事件",
+      "sublabel": "chat:turn-event",
+      "explanation": "RendererSenderGate 检查发送方和框架是否仍然存在。主进程逐条校验事件，再发给请求方所在的渲染进程。预加载脚本将事件内容交给已注册的监听器。",
+      "sources": [
+        {
+          "path": "src/main/ipc/renderer-sender-gate.ts",
+          "line": 37,
+          "end_line": 55
+        },
+        {
+          "path": "src/main/ipc/define-channel.ts",
+          "line": 66,
+          "end_line": 79
+        },
+        {
+          "path": "src/preload/desktop-api.ts",
+          "line": 54,
+          "end_line": 70
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "receive",
+      "lane": "ui",
+      "col": 4,
+      "type": "frontend",
+      "label": "更新对话",
+      "sublabel": "结束前输出缓冲文本",
+      "explanation": "传输层忽略无关事件，将消息片段排队，跟踪待审批请求，并单独提供重试和输入测量信息。结束时先输出缓冲文本，再移除监听器并关闭流。发生错误时，也会先输出缓冲文本再报告错误。",
+      "sources": [
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 185,
+          "end_line": 229
+        },
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 231,
+          "end_line": 245
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "stop",
+      "lane": "ui",
+      "col": 5,
+      "type": "frontend",
+      "label": "停止回复",
+      "sublabel": "移除监听器",
+      "explanation": "本地停止会清空文本缓冲区、取消订阅，并用请求 ID 调用 abortTurn。渲染进程直接关闭流，无需等待宿主完成。",
+      "sources": [
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 246,
+          "end_line": 269
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "match",
+      "lane": "ipc",
+      "col": 5,
+      "type": "security",
+      "label": "匹配请求方",
+      "sublabel": "窗口与请求",
+      "explanation": "主进程提供调用方的窗口标识。执行器仅取消所属窗口 ID 和请求 ID 同时匹配的工作。IPC 请求会等待这些执行任务结算。",
+      "sources": [
+        {
+          "path": "src/main/ipc/register.ts",
+          "line": 237,
+          "end_line": 238
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 161,
+          "end_line": 167
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "abort",
+      "lane": "runtime",
+      "col": 5,
+      "type": "backend",
+      "icon": "stop",
+      "label": "取消执行",
+      "sublabel": "发出 cancelled",
+      "explanation": "活动回合触发取消信号并立即发出 cancelled 事件。如果用户在本地停止，原监听器此时已移除。执行流程退出后，执行器完成取消结算。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "line": 98,
+          "end_line": 109
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 393,
+          "end_line": 408
+        }
+      ],
+      "width": 144
+    },
+    {
+      "id": "cancelled",
+      "lane": "storage",
+      "col": 5,
+      "type": "database",
+      "label": "保存取消状态",
+      "sublabel": "run_cancelled",
+      "explanation": "对于已准入且仍可持久化的运行，句柄保存停止前的已有输出并记录取消状态。准入前取消时还没有需要更新的运行记录。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "line": 104,
+          "end_line": 109
+        },
+        {
+          "path": "src/main/ai/session/sqlite-session-store.ts",
+          "line": 482,
+          "end_line": 486
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 186,
+          "end_line": 268
+        }
+      ],
+      "width": 144
+    }
+  ],
+  "edges": [
+    {
+      "id": "invoke",
+      "from": "send",
+      "to": "verify",
+      "label": "startTurn",
+      "variant": "emphasis"
+    },
+    {
+      "id": "bind",
+      "from": "verify",
+      "to": "prepare",
+      "label": "窗口 ID",
+      "variant": "emphasis"
+    },
+    {
+      "id": "admit",
+      "from": "prepare",
+      "to": "begin",
+      "label": "预算内",
+      "variant": "emphasis"
+    },
+    {
+      "id": "start",
+      "from": "begin",
+      "to": "stream",
+      "label": "运行句柄",
+      "variant": "emphasis"
+    },
+    {
+      "id": "journal",
+      "from": "stream",
+      "to": "record",
+      "label": "步骤完成",
+      "variant": "emphasis"
+    },
+    {
+      "id": "request-tools",
+      "from": "record",
+      "to": "tools",
+      "label": "工具批次",
+      "role": "branch"
+    },
+    {
+      "id": "replay",
+      "from": "tools",
+      "to": "stream",
+      "label": "结果",
+      "role": "return",
+      "variant": "dashed"
+    },
+    {
+      "id": "model-events",
+      "from": "stream",
+      "to": "relay",
+      "label": "片段",
+      "role": "async",
+      "variant": "dashed"
+    },
+    {
+      "id": "tool-events",
+      "from": "tools",
+      "to": "relay",
+      "label": "工具输出",
+      "role": "async",
+      "variant": "dashed"
+    },
+    {
+      "id": "done",
+      "from": "record",
+      "to": "commit",
+      "label": "循环结束",
+      "variant": "emphasis"
+    },
+    {
+      "id": "saved",
+      "from": "commit",
+      "to": "finish",
+      "label": "已保存",
+      "variant": "emphasis"
+    },
+    {
+      "id": "publish",
+      "from": "finish",
+      "to": "relay",
+      "label": "finish",
+      "variant": "emphasis"
+    },
+    {
+      "id": "push",
+      "from": "relay",
+      "to": "receive",
+      "label": "预加载",
+      "variant": "emphasis"
+    },
+    {
+      "id": "user-stop",
+      "from": "receive",
+      "to": "stop",
+      "label": "停止",
+      "role": "branch",
+      "variant": "security"
+    },
+    {
+      "id": "request-abort",
+      "from": "stop",
+      "to": "match",
+      "label": "abortTurn",
+      "variant": "security"
+    },
+    {
+      "id": "signal",
+      "from": "match",
+      "to": "abort",
+      "label": "匹配成功",
+      "variant": "security"
+    },
+    {
+      "id": "cancel-run",
+      "from": "abort",
+      "to": "cancelled",
+      "label": "结算",
+      "variant": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "两条 IPC 通道",
+      "items": [
+        "渲染进程先订阅，再调用 chat:start-turn。",
+        "回复经 chat:turn-event 到达。每个监听器都按请求 ID 筛选事件。"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "何时看到结果",
+      "items": [
+        "模型步骤尚未结束，文字就可以流式显示。",
+        "工具的最终结果先写入日志再发布。下一次请求保留原调用顺序。"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "重启后能恢复什么",
+      "items": [
+        "启动时，SessionRuns.recoverInterruptedRuns 将未完成的运行标为中断。",
+        "已启动但结果未知的工具会阻止重试和压缩。继续前先检查工作区。"
+      ]
+    }
+  ]
+}

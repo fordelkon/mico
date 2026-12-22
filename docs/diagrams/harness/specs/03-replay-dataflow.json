@@ -19,29 +19,47 @@
     {
       "role": "storage",
       "tone": "slate",
-      "label": { "en": "Stage 1 · Durable Replay", "zh": "阶段 1 · 持久重放" }
+      "label": {
+        "en": "Stage 1 · Durable Replay",
+        "zh": "阶段 1 · 持久重放"
+      }
     },
     {
       "role": "loop",
       "tone": "teal",
-      "label": { "en": "Stage 2 · Budget & Negotiation", "zh": "阶段 2 · 预算与协商" }
+      "label": {
+        "en": "Stage 2 · Budget & Negotiation",
+        "zh": "阶段 2 · 预算与协商"
+      }
     },
     {
       "role": "substrate",
       "tone": "indigo",
-      "label": { "en": "Stage 3 · Wire Adapters", "zh": "阶段 3 · 协议适配" }
+      "label": {
+        "en": "Stage 3 · Wire Adapters",
+        "zh": "阶段 3 · 协议适配"
+      }
     },
     {
       "role": "harness",
       "tone": "emerald",
-      "label": { "en": "Stage 4 · Normalized Output", "zh": "阶段 4 · 归一化输出" }
+      "label": {
+        "en": "Stage 4 · Normalized Output",
+        "zh": "阶段 4 · 归一化输出"
+      }
     }
   ],
   "groups": [
     {
       "id": "grp-col-1",
-      "label": { "en": "Sources & Hygiene", "zh": "源日志与跨协议清洗" },
-      "badge": { "en": "1", "zh": "1" },
+      "label": {
+        "en": "Sources & Hygiene",
+        "zh": "源日志与跨协议清洗"
+      },
+      "badge": {
+        "en": "1",
+        "zh": "1"
+      },
       "tone": "slate",
       "x": 36,
       "y": 124,
@@ -51,8 +69,14 @@
     },
     {
       "id": "grp-col-2",
-      "label": { "en": "Budget & Negotiation", "zh": "预算裁剪与试探协商" },
-      "badge": { "en": "2", "zh": "2" },
+      "label": {
+        "en": "Budget & Negotiation",
+        "zh": "预算裁剪与试探协商"
+      },
+      "badge": {
+        "en": "2",
+        "zh": "2"
+      },
       "tone": "teal",
       "x": 334,
       "y": 124,
@@ -62,8 +86,14 @@
     },
     {
       "id": "grp-col-3",
-      "label": { "en": "Four Wire Adapters", "zh": "四大协议适配器" },
-      "badge": { "en": "3", "zh": "3" },
+      "label": {
+        "en": "Four Wire Adapters",
+        "zh": "四大协议适配器"
+      },
+      "badge": {
+        "en": "3",
+        "zh": "3"
+      },
       "tone": "indigo",
       "x": 632,
       "y": 124,
@@ -73,8 +103,14 @@
     },
     {
       "id": "grp-col-4",
-      "label": { "en": "Stream & Usage", "zh": "归一化流与缓存指标" },
-      "badge": { "en": "4", "zh": "4" },
+      "label": {
+        "en": "Stream & Usage",
+        "zh": "归一化流与缓存指标"
+      },
+      "badge": {
+        "en": "4",
+        "zh": "4"
+      },
       "tone": "emerald",
       "x": 936,
       "y": 124,
@@ -89,8 +125,14 @@
       "group": "grp-col-1",
       "role": "storage",
       "tone": "slate",
-      "badge": { "en": "Source · Immutable", "zh": "持久源 · 不可变" },
-      "title": { "en": "SessionTree & SQLite Events", "zh": "会话树与 SQLite 事件表" },
+      "badge": {
+        "en": "Source · Immutable",
+        "zh": "持久源 · 不可变"
+      },
+      "title": {
+        "en": "SessionTree & SQLite Events",
+        "zh": "会话树与 SQLite 事件表"
+      },
       "subtitle": {
         "en": "Headless sessions append tree entries. Desktop sessions append SQLite events.",
         "zh": "无头会话追加会话树条目，桌面端按顺序追加 SQLite 事件。"
@@ -126,8 +168,14 @@
       "group": "grp-col-1",
       "role": "storage",
       "tone": "slate",
-      "badge": { "en": "Replay · Pin", "zh": "重放 · 锚点" },
-      "title": { "en": "buildReplayBindings", "zh": "检查点重放投影" },
+      "badge": {
+        "en": "Replay · Pin",
+        "zh": "重放 · 锚点"
+      },
+      "title": {
+        "en": "buildReplayBindings",
+        "zh": "检查点重放投影"
+      },
       "subtitle": {
         "en": "Strips pre-checkpoint OpenAI responseId while preserving signed reasoning & edits.",
         "zh": "剥离检查点之前的 OpenAI responseId，保留带签名推理与非破坏编辑。"
@@ -165,8 +213,14 @@
       "group": "grp-col-1",
       "role": "gate",
       "tone": "rose",
-      "badge": { "en": "Hygiene · Cross-Model", "zh": "清洗 · 跨模型" },
-      "title": { "en": "transformMessages", "zh": "跨协议消息清洗" },
+      "badge": {
+        "en": "Hygiene · Cross-Model",
+        "zh": "清洗 · 跨模型"
+      },
+      "title": {
+        "en": "transformMessages",
+        "zh": "跨协议消息清洗"
+      },
       "subtitle": {
         "en": "Strips foreign reasoning, closes orphaned tool-calls & sanitizes protocol tool IDs.",
         "zh": "跨模型剥离异源推理、为孤立 tool-call 补齐错误结果并规范化工具 ID。"
@@ -198,27 +252,48 @@
       "group": "grp-col-2",
       "role": "loop",
       "tone": "teal",
-      "badge": { "en": "Budget · Handles", "zh": "预算 · 句柄去重" },
-      "title": { "en": "provider-input Budgeting", "zh": "请求预算与观测归档" },
+      "badge": {
+        "en": "Budget · Handles",
+        "zh": "预算 · 句柄去重"
+      },
+      "title": {
+        "en": "provider-input Budgeting",
+        "zh": "请求预算与观测归档"
+      },
       "subtitle": {
-        "en": "TurnObservations 32 KiB ingest, sawtooth ~75% trim & monotonic latchBudget.",
-        "zh": "TurnObservations 32 KiB 摄取、锯齿 ~75% 驱逐与单调 latchBudget 锁存。"
+        "en": "Budget tool observations and add optional context.",
+        "zh": "限制工具观察的大小，按余量加入可选上下文。"
       },
       "code": "prepareTurnInput / TurnObservations",
       "sources": [
         "packages/coding-agent/src/context/provider-input.ts",
         "packages/coding-agent/src/context/observations.ts",
-        "packages/coding-agent/src/context/context-estimator.ts"
+        "packages/coding-agent/src/context/context-estimator.ts",
+        "packages/coding-agent/src/runtime/turn/context.ts",
+        "packages/coding-agent/src/memory/reference.ts",
+        "packages/coding-agent/src/context/optional-input.ts"
       ],
-      "symbols": ["prepareTurnInput", "TurnObservations", "estimatePreparedContextTokens"],
+      "symbols": [
+        "prepareTurnInput",
+        "TurnObservations",
+        "estimatePreparedContextTokens",
+        "captureTurnContext",
+        "captureMemoryReference",
+        "appendRuntimeMeter",
+        "insertOptionalReference"
+      ],
       "invariants": {
         "en": [
           "32 KiB ingest cap, forward-only 128 B duplicate handles, and sawtooth ~75% batch eviction protect prompt cache prefixes.",
-          "Monotonic TurnObservations.latchBudget prevents idleTtlExpired or trimmed handles from ever re-expanding and breaking the cache prefix."
+          "Monotonic TurnObservations.latchBudget prevents idleTtlExpired or trimmed handles from ever re-expanding and breaking the cache prefix.",
+          "First-step memory stays fixed for this attempt. Optional skill matches use spare space and never enter durable history.",
+          "The desktop and headless runtime add a transient usage notice only when its estimated cost fits the remaining budget."
         ],
         "zh": [
           "32 KiB 摄取上限、仅向前 128 B 重复折叠与锯齿 ~75% 批量驱逐稳定保护前缀缓存。",
-          "TurnObservations.latchBudget 单调锁存已收缩预算，防止 idleTtlExpired 恢复后旧观测反向膨胀击穿缓存。"
+          "TurnObservations.latchBudget 单调锁存已收缩预算，防止 idleTtlExpired 恢复后旧观测反向膨胀击穿缓存。",
+          "首次投影固定本次尝试的记忆。候选技能按剩余空间加入，不写入持久历史。",
+          "桌面端和无界面端只在剩余预算足够时才会加入临时用量提示。"
         ]
       },
       "x": 348,
@@ -231,8 +306,14 @@
       "group": "grp-col-2",
       "role": "loop",
       "tone": "teal",
-      "badge": { "en": "Recovery · Paged", "zh": "按需恢复 · 分页" },
-      "title": { "en": "ReadToolResult Handles", "zh": "ReadToolResult 句柄分页" },
+      "badge": {
+        "en": "Recovery · Paged",
+        "zh": "按需恢复 · 分页"
+      },
+      "title": {
+        "en": "ReadToolResult Handles",
+        "zh": "ReadToolResult 句柄分页"
+      },
       "subtitle": {
         "en": "Recovers shortened outputs & archived edits by 24-hex handle + literal find.",
         "zh": "按 24 位十六进制句柄与字面量查找分页取回被缩短输出，免重复执行。"
@@ -263,8 +344,14 @@
       "group": "grp-col-2",
       "role": "gate",
       "tone": "amber",
-      "badge": { "en": "Negotiate · 2xx Commit", "zh": "协商 · 成功提交" },
-      "title": { "en": "request-negotiator", "zh": "无污染特性试探协商" },
+      "badge": {
+        "en": "Negotiate · 2xx Commit",
+        "zh": "协商 · 成功提交"
+      },
+      "title": {
+        "en": "request-negotiator",
+        "zh": "无污染特性试探协商"
+      },
       "subtitle": {
         "en": "Probe-reject-remember on 400/422; commits disables only on 2xx—no cache poisoning.",
         "zh": "遇 400/422 试探降级，仅在 2xx 成功时固化，绝不误禁用缓存特性。"
@@ -300,8 +387,14 @@
       "group": "grp-col-3",
       "role": "substrate",
       "tone": "indigo",
-      "badge": { "en": "Adapter · Anthropic", "zh": "适配器 · Anthropic" },
-      "title": { "en": "Anthropic Compatible", "zh": "Anthropic 协议适配" },
+      "badge": {
+        "en": "Adapter · Anthropic",
+        "zh": "适配器 · Anthropic"
+      },
+      "title": {
+        "en": "Anthropic Compatible",
+        "zh": "Anthropic 协议适配"
+      },
       "subtitle": {
         "en": "Up to 4-point cache_control, tool_choice none, x-session-id & redacted_thinking.",
         "zh": "至多 4 断点 cache_control、tool_choice none、x-session-id 与 redacted_thinking。"
@@ -336,8 +429,14 @@
       "group": "grp-col-3",
       "role": "substrate",
       "tone": "indigo",
-      "badge": { "en": "Adapter · Responses", "zh": "适配器 · Responses" },
-      "title": { "en": "OpenAI Responses", "zh": "OpenAI Responses 适配" },
+      "badge": {
+        "en": "Adapter · Responses",
+        "zh": "适配器 · Responses"
+      },
+      "title": {
+        "en": "OpenAI Responses",
+        "zh": "OpenAI Responses 适配"
+      },
       "subtitle": {
         "en": "output_text, multi-item encrypted_content, previous_response_id & prompt_cache_key.",
         "zh": "output_text、多段 encrypted_content、增量续传与 prompt_cache_key。"
@@ -370,8 +469,14 @@
       "group": "grp-col-3",
       "role": "substrate",
       "tone": "indigo",
-      "badge": { "en": "Adapter · Chat", "zh": "适配器 · OpenAI 兼容" },
-      "title": { "en": "OpenAI Compatible", "zh": "OpenAI 兼容协议适配" },
+      "badge": {
+        "en": "Adapter · Chat",
+        "zh": "适配器 · OpenAI 兼容"
+      },
+      "title": {
+        "en": "OpenAI Compatible",
+        "zh": "OpenAI 兼容协议适配"
+      },
       "subtitle": {
         "en": "reasoning_content + tagged thinking, length guard & stream_options usage.",
         "zh": "reasoning_content 与标签思考提取、截断保护及 stream_options 用量。"
@@ -402,8 +507,14 @@
       "group": "grp-col-3",
       "role": "substrate",
       "tone": "indigo",
-      "badge": { "en": "Adapter · Local", "zh": "适配器 · Ollama" },
-      "title": { "en": "Ollama Native NDJSON", "zh": "Ollama 原生 NDJSON" },
+      "badge": {
+        "en": "Adapter · Local",
+        "zh": "适配器 · Ollama"
+      },
+      "title": {
+        "en": "Ollama Native NDJSON",
+        "zh": "Ollama 原生 NDJSON"
+      },
       "subtitle": {
         "en": "Custom headers, think level mapping & prompt_eval_count / eval_count usage.",
         "zh": "自定义请求头、think 强度映射及原生 prompt_eval_count 统计。"
@@ -434,8 +545,14 @@
       "group": "grp-col-4",
       "role": "harness",
       "tone": "emerald",
-      "badge": { "en": "Output · Stream", "zh": "输出 · 流式守卫" },
-      "title": { "en": "withProviderFinish & Repair", "zh": "完结守卫与流组装" },
+      "badge": {
+        "en": "Output · Stream",
+        "zh": "输出 · 流式守卫"
+      },
+      "title": {
+        "en": "withProviderFinish & Repair",
+        "zh": "完结守卫与流组装"
+      },
       "subtitle": {
         "en": "Acyclic create-provider factory, repairJsonString & terminal finish guard.",
         "zh": "无环 create-provider 工厂、工具参数 JSON 修复与终端 finish 守卫。"
@@ -473,8 +590,14 @@
       "group": "grp-col-4",
       "role": "harness",
       "tone": "emerald",
-      "badge": { "en": "Output · Telemetry", "zh": "输出 · 缓存统计" },
-      "title": { "en": "Normalized ProviderUsage", "zh": "统一用量与缓存指标" },
+      "badge": {
+        "en": "Output · Telemetry",
+        "zh": "输出 · 缓存统计"
+      },
+      "title": {
+        "en": "Normalized ProviderUsage",
+        "zh": "统一用量与缓存指标"
+      },
       "subtitle": {
         "en": "Maps Anthropic/OpenAI/Ollama counters to cachedInputTokens & cacheWriteTokens.",
         "zh": "统一映射各协议缓存读写计数至 cachedInputTokens 与 cacheWriteTokens。"
@@ -502,8 +625,14 @@
       "group": "grp-col-4",
       "role": "gate",
       "tone": "rose",
-      "badge": { "en": "Output · Safety", "zh": "输出 · 隐私安全" },
-      "title": { "en": "Privacy-Safe ProviderError", "zh": "隐私安全错误边界" },
+      "badge": {
+        "en": "Output · Safety",
+        "zh": "输出 · 隐私安全"
+      },
+      "title": {
+        "en": "Privacy-Safe ProviderError",
+        "zh": "隐私安全错误边界"
+      },
       "subtitle": {
         "en": "Typed ProviderErrorKind (auth, rate_limit, context_overflow) with zero raw body.",
         "zh": "结构化错误分类（鉴权、限流、溢出），绝不留存上游原始报文。"
@@ -569,7 +698,10 @@
       "toSide": "top",
       "style": "dashed",
       "tone": "teal",
-      "label": { "en": "24-hex Handle", "zh": "24位观测句柄" },
+      "label": {
+        "en": "24-hex Handle",
+        "zh": "24位观测句柄"
+      },
       "labelPos": [469, 386]
     },
     {
@@ -695,7 +827,10 @@
       "toSide": "top",
       "style": "dashed",
       "tone": "rose",
-      "label": { "en": "Failure Path", "zh": "异常归一化通道" },
+      "label": {
+        "en": "Failure Path",
+        "zh": "异常归一化通道"
+      },
       "labelPos": [1070, 618]
     }
   ]

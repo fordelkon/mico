@@ -2,12 +2,12 @@
   "id": "05-mini-harness-roadmap",
   "diagramType": "roadmap",
   "title": {
-    "en": "Progressive Mini Harness Evolution Roadmap (Phase A -> B -> C)",
-    "zh": "渐进式 Mini Harness 演进路线图（阶段 A → B → C）"
+    "en": "Mico · Implemented features and roadmap",
+    "zh": "Mico · 当前能力与演进路线"
   },
   "subtitle": {
-    "en": "From landed L0–L5 foundation in the Mico workspace through near-term isolation & observability upgrades to autonomous multi-worker eval horizons.",
-    "zh": "从 Mico 源码基座已落地的 L0–L5 架构出发，经由近期沙箱隔离与显式可观测性升级，迈向自治多 Worker 与 A/B 评测前沿。"
+    "en": "Read the status on each node. Working features and proposals share a phase when they address the same design problem.",
+    "zh": "每个节点标明实现状态。处理同一设计问题的现有能力和后续提案可能位于同一阶段。"
   },
   "direction": "LR",
   "canvas": {
@@ -27,12 +27,18 @@
     {
       "role": "roadmap",
       "tone": "amber",
-      "label": { "en": "NEXT · Near-Term Evolution", "zh": "近期演进 · 隔离与可观测" }
+      "label": {
+        "en": "NEXT · Near-Term Evolution",
+        "zh": "近期演进 · 隔离与可观测"
+      }
     },
     {
       "role": "extension",
       "tone": "violet",
-      "label": { "en": "HORIZON · Autonomous Frontier", "zh": "远期前沿 · 自治与评测" }
+      "label": {
+        "en": "HORIZON · Autonomous Frontier",
+        "zh": "远期前沿 · 自治与评测"
+      }
     }
   ],
   "groups": [
@@ -42,7 +48,10 @@
         "en": "Phase A · Foundation Complete",
         "zh": "阶段 A · 基座已落地"
       },
-      "badge": { "en": "LANDED", "zh": "已落地" },
+      "badge": {
+        "en": "LANDED",
+        "zh": "已落地"
+      },
       "tone": "emerald",
       "x": 36,
       "y": 124,
@@ -56,7 +65,10 @@
         "en": "Phase B · Near-Term Evolution",
         "zh": "阶段 B · 近期演进"
       },
-      "badge": { "en": "NEXT", "zh": "下一阶段" },
+      "badge": {
+        "en": "NEXT",
+        "zh": "下一阶段"
+      },
       "tone": "amber",
       "x": 436,
       "y": 124,
@@ -70,7 +82,10 @@
         "en": "Phase C · Autonomous Horizon",
         "zh": "阶段 C · 前沿探索"
       },
-      "badge": { "en": "HORIZON", "zh": "前沿地平线" },
+      "badge": {
+        "en": "HORIZON",
+        "zh": "前沿地平线"
+      },
       "tone": "violet",
       "x": 836,
       "y": 124,
@@ -85,7 +100,10 @@
       "group": "grp-phase-a",
       "role": "harness",
       "tone": "emerald",
-      "badge": { "en": "LANDED · L0 + L1", "zh": "已落地 · L0 + L1" },
+      "badge": {
+        "en": "LANDED · L0 + L1",
+        "zh": "已落地 · L0 + L1"
+      },
       "title": {
         "en": "Provider Substrate & Policy-Free Core",
         "zh": "零 SDK 协议基座与无策略核心"
@@ -128,7 +146,10 @@
       "group": "grp-phase-a",
       "role": "harness",
       "tone": "emerald",
-      "badge": { "en": "LANDED · L2", "zh": "已落地 · L2" },
+      "badge": {
+        "en": "LANDED · L2",
+        "zh": "已落地 · L2"
+      },
       "title": {
         "en": "createMinimalHarness (4-Tool)",
         "zh": "createMinimalHarness（四工具极简）"
@@ -180,8 +201,14 @@
       "group": "grp-phase-a",
       "role": "harness",
       "tone": "emerald",
-      "badge": { "en": "LANDED · L3", "zh": "已落地 · L3" },
-      "title": { "en": "createWorkspaceHarness", "zh": "createWorkspaceHarness（可扩展）" },
+      "badge": {
+        "en": "LANDED · L3",
+        "zh": "已落地 · L3"
+      },
+      "title": {
+        "en": "createWorkspaceHarness",
+        "zh": "createWorkspaceHarness（可扩展）"
+      },
       "subtitle": {
         "en": "SessionTree, JsonlSessionStore, toToolInterceptors & shared compaction.",
         "zh": "SessionTree、JSONL、toToolInterceptors 扩展与共享切点摘要器。"
@@ -211,11 +238,11 @@
       ],
       "invariants": {
         "en": [
-          "Hot-cache compaction (toolChoice: 'none' + bounded thinking) carries file ops & user-only <pinned-constraints> across 5+ rounds.",
+          "L3 and L4 share bounded summary generation. Safe cuts keep tool pairs intact. Only extracted constraints and selected evidence carry forward.",
           "Adds checkpointWorkspace/rewindWorkspace rollback alignment plus diff-first SpecCritic, ReasoningSandwich, and file:line VerificationGate middleware."
         ],
         "zh": [
-          "热缓存压缩（toolChoice: 'none' + 有界思考）跨 5 轮以上无损传承文件清单与纯用户 <pinned-constraints>。",
+          "L3 与 L4 共用有界摘要生成器。安全切点保留完整工具调用与结果，按预算结转提取的约束和选定证据。",
           "新增 checkpointWorkspace/rewindWorkspace 磁盘对齐回滚，以及 Diff 级 SpecCritic、ReasoningSandwich 与 file:line 校验中间件。"
         ]
       },
@@ -229,11 +256,17 @@
       "group": "grp-phase-a",
       "role": "harness",
       "tone": "emerald",
-      "badge": { "en": "LANDED · L4", "zh": "已落地 · L4" },
-      "title": { "en": "Desktop CodingAgent & Diagnostics", "zh": "桌面 CodingAgent 与诊断对齐" },
+      "badge": {
+        "en": "LANDED · L4",
+        "zh": "已落地 · L4"
+      },
+      "title": {
+        "en": "Desktop CodingAgent & Diagnostics",
+        "zh": "桌面 CodingAgent 与诊断对齐"
+      },
       "subtitle": {
-        "en": "Session storage, model selection and live approval updates.",
-        "zh": "会话存储、模型选择与实时审批队列。"
+        "en": "SQLite journal, local memory and per-call approval.",
+        "zh": "SQLite 日志、本地记忆与逐次审批。"
       },
       "code": "CodingAgent / SessionHost / RendererSenderGate",
       "sources": [
@@ -249,7 +282,9 @@
         "src/main/ipc/register.ts",
         "src/main/ai/mcp/servers.ts",
         "src/main/ipc/renderer-sender-gate.ts",
-        "src/renderer/hooks/chat/pending-approvals.ts"
+        "src/renderer/hooks/chat/pending-approvals.ts",
+        "src/main/ai/memory/recall.ts",
+        "packages/coding-agent/src/tools/save-skill.ts"
       ],
       "symbols": [
         "CodingAgent",
@@ -260,16 +295,20 @@
         "SqliteSessionStore",
         "RendererSenderGate",
         "PendingApprovalStore",
-        "getSessionDiagnostics"
+        "getSessionDiagnostics",
+        "selectRecallRecords",
+        "createSaveSkillTool"
       ],
       "invariants": {
         "en": [
           "McpServers pools revision-pinned stateful sessions (5m idle TTL, per-server mutex, per-call TOCTOU check); RecordTaskProgress adds PlanFence SHA-256 dependencies.",
-          "The host checks model availability before retry. Preload exposes typed methods, main validates IPC, and the renderer tracks approvals by session."
+          "The host checks model availability before retry. Preload exposes typed methods, main validates IPC, and the renderer tracks approvals by session.",
+          "Memory recall resolves project precedence before deduplication. Approved skill proposals create manual-only project files."
         ],
         "zh": [
           "McpServers 实现版本绑定有状态热连接池（5 分钟回收、单服互斥、每次调用 TOCTOU 复验）；RecordTaskProgress 增加 PlanFence SHA-256 过期预警。",
-          "宿主在重试前检查原模型是否可用。预加载层暴露类型化方法，主进程校验 IPC，渲染端按会话维护审批队列。"
+          "宿主在重试前检查原模型是否可用。预加载层暴露类型化方法，主进程校验 IPC，渲染端按会话维护审批队列。",
+          "记忆召回先处理项目优先级，再去重。获批的技能提案生成为只能手动调用的项目文件。"
         ]
       },
       "x": 52,
@@ -282,26 +321,39 @@
       "group": "grp-phase-a",
       "role": "harness",
       "tone": "emerald",
-      "badge": { "en": "LANDED · L5", "zh": "已落地 · L5" },
-      "title": { "en": "createTestHarness & Coverage", "zh": "createTestHarness 与高覆盖基线" },
+      "badge": {
+        "en": "LANDED · L5",
+        "zh": "已落地 · L5"
+      },
+      "title": {
+        "en": "createTestHarness & Coverage",
+        "zh": "createTestHarness 与高覆盖基线"
+      },
       "subtitle": {
-        "en": "Isolated tmpdir eval harness; 98.3% / 97.3% / 89.8% package line coverage.",
-        "zh": "临时目录确定性测试基座；三大核心包行覆盖率达 98.3% / 97.3% / 89.8%。"
+        "en": "Scripted steps, isolated fixtures and offline context checks.",
+        "zh": "脚本化步骤、隔离的测试数据与离线上下文检查。"
       },
       "code": "createTestHarness (zero live network)",
       "sources": [
         "packages/coding-agent/src/harness/test.ts",
-        "packages/coding-agent/src/harness/test.test.ts"
+        "packages/coding-agent/src/harness/test.test.ts",
+        "scripts/eval/context-offline.mjs"
       ],
-      "symbols": ["createTestHarness", "TestHarness", "eventsOfType", "getToolTraces"],
+      "symbols": [
+        "createTestHarness",
+        "TestHarness",
+        "eventsOfType",
+        "getToolTraces",
+        "runContextOffline"
+      ],
       "invariants": {
         "en": [
           "Verifies L0–L3 behavior deterministically with seeded files and FauxChatProvider.",
-          "Captures full AgentEvent streams, tool traces and aggregated token usage."
+          "The offline suite measures projected bytes and estimated budgets. Model decisions require separate live trials."
         ],
         "zh": [
           "通过预置文件与仿真 Provider 实现 L0–L3 零网络确定性回归验证。",
-          "全量录制 AgentEvent、工具执行轨迹与汇总用量数据。"
+          "离线套件检查投影字节数和估算预算，模型决策需要单独运行真实 API 评测。"
         ]
       },
       "x": 52,
@@ -314,14 +366,17 @@
       "group": "grp-phase-b",
       "role": "roadmap",
       "tone": "amber",
-      "badge": { "en": "NEXT · Isolation", "zh": "近期 · 沙箱解耦" },
+      "badge": {
+        "en": "NEXT · Isolation",
+        "zh": "近期 · 沙箱解耦"
+      },
       "title": {
         "en": "Virtual / Sandboxed WorkspaceOps",
         "zh": "虚拟化与沙箱 WorkspaceOperations"
       },
       "subtitle": {
-        "en": "Opt-in macOS Seatbelt landed; next decouple resolveWorkspacePath realpath for VFS/containers.",
-        "zh": "可选 macOS Seatbelt 已落地；下一步解耦 resolveWorkspacePath 以支持 VFS 与容器沙箱。"
+        "en": "Optional Seatbelt and bwrap today. Virtual paths remain planned.",
+        "zh": "已支持可选 Seatbelt 与 bwrap。虚拟路径仍在规划中。"
       },
       "code": "Seam: path-policy.ts + operations/",
       "sources": [
@@ -330,7 +385,8 @@
         "packages/coding-agent/src/tools/operations/bash.ts",
         "packages/coding-agent/src/tools/operations/sandbox.ts",
         "packages/coding-agent/src/tools/operations/process.ts",
-        "packages/coding-agent/src/tools/filesystem/file-mutation-queue.ts"
+        "packages/coding-agent/src/tools/filesystem/file-mutation-queue.ts",
+        "packages/coding-agent/src/tools/operations/types.ts"
       ],
       "symbols": [
         "resolveWorkspacePath",
@@ -340,12 +396,12 @@
       ],
       "invariants": {
         "en": [
-          "Landed: opt-in macOS Seatbelt write containment (sandbox: 'seatbelt') in tools/operations/seatbelt.ts; next inject canonical path resolution into PathPolicy.",
-          "Preserves TOCTOU revalidation semantics identically inside in-memory VFS and container sandboxes."
+          "Shell sandboxing is opt-in. The auto selector can fall back to no sandbox on unsupported hosts.",
+          "Virtual paths must preserve post-approval identity checks before they can replace local path resolution."
         ],
         "zh": [
-          "已落地：operations/ 可选 macOS Seatbelt 写隔离（sandbox: 'seatbelt'）；下一步将路径规范化纳入可注入策略，解耦宿主机 realpath。",
-          "在内存 VFS 与容器沙箱中同等保持审批后 TOCTOU 复验不变量。"
+          "Shell 沙箱需主动启用。宿主不支持时，自动选择可能退回无沙箱模式。",
+          "虚拟路径必须保留审批后的身份复验，才能取代本地路径解析。"
         ]
       },
       "x": 452,
@@ -358,8 +414,14 @@
       "group": "grp-phase-b",
       "role": "roadmap",
       "tone": "amber",
-      "badge": { "en": "NEXT · Desktop UX", "zh": "近期 · 桌面交互" },
-      "title": { "en": "Opt-In Mid-Turn Compact & Tree UI", "zh": "桌面步间压缩与会话树分支 UI" },
+      "badge": {
+        "en": "NEXT · Desktop UX",
+        "zh": "近期 · 桌面交互"
+      },
+      "title": {
+        "en": "Opt-In Mid-Turn Compact & Tree UI",
+        "zh": "桌面步间压缩与会话树分支 UI"
+      },
       "subtitle": {
         "en": "Expose L3 mid-turn cut-point compaction & interactive SessionTree branching in desktop chat.",
         "zh": "在桌面端按需开放 L3 步间安全压缩，并提供可视化 SessionTree 分支切换与回溯体验。"
@@ -393,8 +455,14 @@
       "group": "grp-phase-b",
       "role": "harness",
       "tone": "emerald",
-      "badge": { "en": "LANDED · Observability", "zh": "已落地 · 显式观测" },
-      "title": { "en": "Explicit TelemetryContext", "zh": "显式 TelemetryContext（零 ALS）" },
+      "badge": {
+        "en": "LANDED · Observability",
+        "zh": "已落地 · 显式观测"
+      },
+      "title": {
+        "en": "Explicit TelemetryContext",
+        "zh": "显式 TelemetryContext（零 ALS）"
+      },
       "subtitle": {
         "en": "Zero-ALS callback spans, TTFT/step/tool latency & null-safe usage accounting.",
         "zh": "零 AsyncLocalStorage 回调 Span、TTFT/步耗统计与 null ≠ 0 严格脱敏指标。"
@@ -431,8 +499,14 @@
       "group": "grp-phase-b",
       "role": "roadmap",
       "tone": "amber",
-      "badge": { "en": "NEXT · Delegation", "zh": "近期 · 通用子代理" },
-      "title": { "en": "Programmable Subagent Runner", "zh": "通用可编程 Subagent Runner" },
+      "badge": {
+        "en": "NEXT · Delegation",
+        "zh": "近期 · 通用子代理"
+      },
+      "title": {
+        "en": "Programmable Subagent Runner",
+        "zh": "通用可编程 Subagent Runner"
+      },
       "subtitle": {
         "en": "Generalize bounded worker runner with custom prompt, tool profile & model beyond DelegateResearch.",
         "zh": "超越只读 DelegateResearch，抽象支持自定义提示词、工具子集、模型与预算上限的通用子代理。"
@@ -463,8 +537,14 @@
       "group": "grp-phase-c",
       "role": "extension",
       "tone": "violet",
-      "badge": { "en": "NEXT · Multi-Agent", "zh": "下一阶段 · 隔离写 Worker" },
-      "title": { "en": "Worktree-Isolated Writable Workers", "zh": "Worktree 隔离可写子代理" },
+      "badge": {
+        "en": "NEXT · Multi-Agent",
+        "zh": "下一阶段 · 隔离写 Worker"
+      },
+      "title": {
+        "en": "Worktree-Isolated Writable Workers",
+        "zh": "Worktree 隔离可写子代理"
+      },
       "subtitle": {
         "en": "Per-worker git worktrees + git merge-tree --write-tree conflict probing & patch gates.",
         "zh": "独立 git worktree、git merge-tree 内存冲突探测与可审阅 Patch 审批门禁。"
@@ -499,27 +579,34 @@
       "group": "grp-phase-c",
       "role": "storage",
       "tone": "violet",
-      "badge": { "en": "NEXT · Memory", "zh": "下一阶段 · 语义记忆" },
-      "title": { "en": "Semantic Memory Consolidation", "zh": "语义记忆整合与防投毒门禁" },
+      "badge": {
+        "en": "NEXT · Memory",
+        "zh": "下一阶段 · 语义记忆"
+      },
+      "title": {
+        "en": "Semantic Memory Consolidation",
+        "zh": "语义记忆整合与防投毒门禁"
+      },
       "subtitle": {
-        "en": "Bi-temporal tombstones, file-hash staleness & hybrid recall gated on lexical baseline.",
-        "zh": "双时态墓碑、文件哈希标脏与混合检索，严格对照词法基线验证净召回增益。"
+        "en": "Compare future hybrid retrieval with scoped lexical recall.",
+        "zh": "以按作用域检索的词法召回为基准，评估混合检索。"
       },
       "code": "Builds on: memory/schema.ts + SessionTree",
       "sources": [
         "packages/coding-agent/src/memory/schema.ts",
         "packages/coding-agent/src/tools/memory-tools.ts",
-        "packages/coding-agent/src/session/session-tree.ts"
+        "packages/coding-agent/src/session/session-tree.ts",
+        "src/main/ai/memory/recall.ts"
       ],
       "symbols": ["MemorySearchInputSchema", "MemoryRememberInputSchema", "MemoryRecord"],
       "invariants": {
         "en": [
-          "Never replaces live rg/glob for code; benchmarks paraphrase recall vs BM25/lexical baseline.",
-          "Enforces provenance + user approval on memory writes to block cross-session poisoning."
+          "Current recall filters rejected records and redundant summaries. Hybrid retrieval and background consolidation are proposals.",
+          "Evaluate paraphrases, deletion, stale evidence and project isolation. Keep writes under approval."
         ],
         "zh": [
-          "源码仍坚持确定性 rg/glob；仅在超越词法基线时启用语义检索。",
-          "写路径强制溯源与用户审批，防御跨会话记忆投毒并保持跨项目隔离。"
+          "现有自动召回过滤已否决的记录与重复摘要。混合检索和后台整合仍是提案。",
+          "评估同义改写、删除、证据过期与项目隔离。写入仍须审批。"
         ]
       },
       "x": 852,
@@ -532,11 +619,17 @@
       "group": "grp-phase-c",
       "role": "harness",
       "tone": "emerald",
-      "badge": { "en": "LANDED · Grading", "zh": "已落地 · A/B 评测" },
-      "title": { "en": "Paired A/B Harness Eval Suite", "zh": "配对 A/B Harness 评测套件" },
+      "badge": {
+        "en": "LANDED · Grading",
+        "zh": "已落地 · A/B 评测"
+      },
+      "title": {
+        "en": "Paired A/B Harness Eval Suite",
+        "zh": "配对 A/B Harness 评测套件"
+      },
       "subtitle": {
-        "en": "15 seeded repos (core, long-horizon, 5-turn compaction-cliff), luckyPass & exact stats.",
-        "zh": "15 个种子仓库（核心、长程缓存、5 轮压缩悬崖）、luckyPass 归因与精确统计检验。"
+        "en": "23 coding scenarios plus five live context probes.",
+        "zh": "23 个编码场景，另有 5 个真实上下文探针。"
       },
       "code": "@mico/coding-agent/eval + pnpm eval",
       "sources": [
@@ -548,23 +641,31 @@
         "packages/coding-agent/src/extensions/builtin/frontier.ts",
         "packages/coding-agent/src/extensions/builtin/verification-gate.ts",
         "packages/coding-agent/src/extensions/builtin/spec-critic.ts",
-        "packages/coding-agent/src/extensions/builtin/verification-command.ts"
+        "packages/coding-agent/src/extensions/builtin/verification-command.ts",
+        "scripts/eval/run.mjs",
+        "scripts/eval/context-live.mjs",
+        "packages/coding-agent/src/eval/trial-execution.ts"
       ],
       "symbols": [
         "runPairedEvalSuite",
         "gradeScenarioWorkspace",
         "exactMcNemarTest",
         "createFrontierHarnessExtensions",
-        "createReasoningSandwichExtension"
+        "createReasoningSandwichExtension",
+        "runContextLive",
+        "executeTrial",
+        "runSingleEvalTrial"
       ],
       "invariants": {
         "en": [
-          "Landed: 15 seeded repos (15/15 negative-control), tamper-proof hidden graders, Change Hygiene, luckyPass & 5-turn compaction-cliff (8/8 dual-protocol pass).",
-          "Live 36-trial long-horizon-cache: OpenAI Step-2+ PCHR 71.2%->88.3% (+17.1 pp, p=0.0039), Uncached -38.4%; Anthropic 8/9->9/9 (pass^3 100%), Ref USD/Solved -30.6%."
+          "Coding scenarios compare paired trials with hidden checks, change hygiene and trajectory assertions.",
+          "context-live covers recall, skill and MCP discovery, compaction, workflow extraction and routine edits. It consumes provider quota.",
+          "Execution records tool events and usage. Grading runs on the settled workspace before cleanup."
         ],
         "zh": [
-          "已落地：15 个种子仓库（15/15 负对照）、防篡改隐藏评分器、Change Hygiene、luckyPass 与 5 轮压缩悬崖（双协议 8/8 全通）。",
-          "36 次 long-horizon-cache 实测：OpenAI Step-2+ 命中率 71.2%→88.3%（+17.1 pp，p=0.0039）、未缓存输入 -38.4%；Anthropic 8/9→9/9（pass^3 100%）、单题成本 -30.6%。"
+          "编码任务通过隐藏测试、改动范围与执行轨迹对照两组结果。",
+          "context-live 检查记忆、技能与 MCP 发现、压缩、流程提取和常规编辑。会消耗模型服务额度。",
+          "执行阶段记录工具事件和用量。执行结束后先对工作区评分，再清理临时文件。"
         ]
       },
       "x": 852,
@@ -577,8 +678,14 @@
       "group": "grp-phase-c",
       "role": "extension",
       "tone": "violet",
-      "badge": { "en": "NEXT · Autonomy", "zh": "下一阶段 · 长程任务" },
-      "title": { "en": "Durable Parked Tasks & Schedulers", "zh": "持久化挂起任务与可恢复调度" },
+      "badge": {
+        "en": "NEXT · Autonomy",
+        "zh": "下一阶段 · 长程任务"
+      },
+      "title": {
+        "en": "Durable Parked Tasks & Schedulers",
+        "zh": "持久化挂起任务与可恢复调度"
+      },
       "subtitle": {
         "en": "Effect Sandwich + WAL ledger + target reconciliation + restart-safe hard budgets.",
         "zh": "Effect Sandwich + WAL 账本 + 目标态对账 + 跨重启硬预算与安全恢复门禁。"

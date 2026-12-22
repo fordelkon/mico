@@ -6,8 +6,8 @@
     "zh": "只追加 SessionTree、JsonlSessionStore 与安全切点压缩"
   },
   "subtitle": {
-    "en": "Non-destructive tree branching with rollback-safe JSONL persistence (top), paired with tool-pair-safe cut-point compaction & cumulative file carry-forward (bottom).",
-    "zh": "支持无损分支与回滚安全的只追加 JSONL 会话树（上），以及严格保护工具调用配对的安全切点压缩与文件操作跨轮传承（下）。"
+    "en": "Branch history without erasing it. At a safe cut, summarize completed work, preserve bounded evidence and replay the retained tail.",
+    "zh": "分支保留历史。压缩从安全切点生成已完成工作的摘要，按预算保留证据，并回放后续消息。"
   },
   "direction": "LR",
   "canvas": {
@@ -19,27 +19,42 @@
     {
       "role": "substrate",
       "tone": "indigo",
-      "label": { "en": "Append-Only Tree Nodes", "zh": "只追加树节点" }
+      "label": {
+        "en": "Append-Only Tree Nodes",
+        "zh": "只追加树节点"
+      }
     },
     {
       "role": "extension",
       "tone": "teal",
-      "label": { "en": "Branch / Non-Destructive Overlay", "zh": "分支与无损覆盖" }
+      "label": {
+        "en": "Branch / Non-Destructive Overlay",
+        "zh": "分支与无损覆盖"
+      }
     },
     {
       "role": "storage",
       "tone": "emerald",
-      "label": { "en": "JSONL Persistence & Rollback", "zh": "JSONL 持久化与回滚" }
+      "label": {
+        "en": "JSONL Persistence & Rollback",
+        "zh": "JSONL 持久化与回滚"
+      }
     },
     {
       "role": "gate",
       "tone": "rose",
-      "label": { "en": "Tool-Pair Safety Invariant", "zh": "工具配对安全不变量" }
+      "label": {
+        "en": "Tool-Pair Safety Invariant",
+        "zh": "工具配对安全不变量"
+      }
     },
     {
       "role": "harness",
       "tone": "violet",
-      "label": { "en": "Compaction & File Carry-Forward", "zh": "切点压缩与文件传承" }
+      "label": {
+        "en": "Compaction & File Carry-Forward",
+        "zh": "切点压缩与文件传承"
+      }
     }
   ],
   "groups": [
@@ -49,7 +64,10 @@
         "en": "Append-Only SessionTree — Branching, Labels, Context Edits & Compaction Nodes",
         "zh": "只追加 SessionTree — 无损分支、标签、非破坏编辑与压缩节点"
       },
-      "badge": { "en": "TREE", "zh": "会话树" },
+      "badge": {
+        "en": "TREE",
+        "zh": "会话树"
+      },
       "tone": "indigo",
       "x": 36,
       "y": 124,
@@ -63,7 +81,10 @@
         "en": "JsonlSessionStore",
         "zh": "JsonlSessionStore 持久化"
       },
-      "badge": { "en": "DISK", "zh": "落盘" },
+      "badge": {
+        "en": "DISK",
+        "zh": "落盘"
+      },
       "tone": "emerald",
       "x": 916,
       "y": 124,
@@ -77,7 +98,10 @@
         "en": "Cut-Point Compaction Pipeline — Zero Split Tool Pairs, File Ops & Pinned Constraints",
         "zh": "安全切点压缩流水线 — 永不拆散工具配对、文件清单与硬约束传承"
       },
-      "badge": { "en": "COMPACT", "zh": "切点压缩" },
+      "badge": {
+        "en": "COMPACT",
+        "zh": "切点压缩"
+      },
       "tone": "violet",
       "x": 36,
       "y": 620,
@@ -92,8 +116,14 @@
       "group": "grp-session-tree",
       "role": "substrate",
       "tone": "indigo",
-      "badge": { "en": "Root · Line 1", "zh": "根头 · 首行" },
-      "title": { "en": "SessionHeader", "zh": "SessionHeader" },
+      "badge": {
+        "en": "Root · Line 1",
+        "zh": "根头 · 首行"
+      },
+      "title": {
+        "en": "SessionHeader",
+        "zh": "SessionHeader"
+      },
       "subtitle": {
         "en": "v1 header: id, cwd, title & createdAt.",
         "zh": "v1 会话头：id、cwd、title 与创建时间。"
@@ -124,8 +154,14 @@
       "group": "grp-session-tree",
       "role": "substrate",
       "tone": "indigo",
-      "badge": { "en": "Entry · m1", "zh": "节点 · m1" },
-      "title": { "en": "m1 · user", "zh": "m1 · 用户消息" },
+      "badge": {
+        "en": "Entry · m1",
+        "zh": "节点 · m1"
+      },
+      "title": {
+        "en": "m1 · user",
+        "zh": "m1 · 用户消息"
+      },
       "subtitle": {
         "en": "parentId: null; fork point for branches.",
         "zh": "parentId 为 null，可作为分支分叉锚点。"
@@ -153,8 +189,14 @@
       "group": "grp-session-tree",
       "role": "substrate",
       "tone": "indigo",
-      "badge": { "en": "Branch A · m2", "zh": "分支 A · m2" },
-      "title": { "en": "m2 · assistant + toolCall", "zh": "m2 · 助手与工具调用" },
+      "badge": {
+        "en": "Branch A · m2",
+        "zh": "分支 A · m2"
+      },
+      "title": {
+        "en": "m2 · assistant + toolCall",
+        "zh": "m2 · 助手与工具调用"
+      },
       "subtitle": {
         "en": "Active Branch A step emitting tool calls & replay metadata.",
         "zh": "分支 A 主路径助手回复，携带 tool-call 与重放元信息。"
@@ -185,8 +227,14 @@
       "group": "grp-session-tree",
       "role": "harness",
       "tone": "violet",
-      "badge": { "en": "Branch A · m3 + c1", "zh": "分支 A · 结果与压缩" },
-      "title": { "en": "m3 · toolResult -> compaction", "zh": "m3 · 结果 -> 压缩与标签" },
+      "badge": {
+        "en": "Branch A · m3 + c1",
+        "zh": "分支 A · 结果与压缩"
+      },
+      "title": {
+        "en": "m3 · toolResult -> compaction",
+        "zh": "m3 · 结果 -> 压缩与标签"
+      },
       "subtitle": {
         "en": "Appends compaction (firstKeptEntryId) & bookmark label.",
         "zh": "追加 compaction（指向 firstKeptEntryId）与 label 书签。"
@@ -214,8 +262,14 @@
       "group": "grp-session-tree",
       "role": "extension",
       "tone": "teal",
-      "badge": { "en": "Branch B · Fork", "zh": "分支 B · 分叉" },
-      "title": { "en": "b1 · Option B Fork", "zh": "b1 · 备选探索分支" },
+      "badge": {
+        "en": "Branch B · Fork",
+        "zh": "分支 B · 分叉"
+      },
+      "title": {
+        "en": "b1 · Option B Fork",
+        "zh": "b1 · 备选探索分支"
+      },
       "subtitle": {
         "en": "Created by tree.branch(m1.id); explores alternative path safely.",
         "zh": "通过 tree.branch(m1.id) 切回分叉点，无损尝试备选方案。"
@@ -243,8 +297,14 @@
       "group": "grp-session-tree",
       "role": "extension",
       "tone": "teal",
-      "badge": { "en": "Overlay · Edit", "zh": "覆盖 · 无损编辑" },
-      "title": { "en": "context_edit / branch_summary", "zh": "无损上下文编辑与分支摘要" },
+      "badge": {
+        "en": "Overlay · Edit",
+        "zh": "覆盖 · 无损编辑"
+      },
+      "title": {
+        "en": "context_edit / branch_summary",
+        "zh": "无损上下文编辑与分支摘要"
+      },
       "subtitle": {
         "en": "Replaces or omits targetId in replay without mutating original node.",
         "zh": "在重放投影中替换或屏蔽 targetId，同时保留原始节点不可变。"
@@ -277,8 +337,14 @@
       "group": "grp-jsonl-store",
       "role": "storage",
       "tone": "emerald",
-      "badge": { "en": "Persist · Queue", "zh": "落盘 · 串行队列" },
-      "title": { "en": "Sync Tree + Queued Append", "zh": "同步树更新 + 串行追加写盘" },
+      "badge": {
+        "en": "Persist · Queue",
+        "zh": "落盘 · 串行队列"
+      },
+      "title": {
+        "en": "Sync Tree + Queued Append",
+        "zh": "同步树更新 + 串行追加写盘"
+      },
       "subtitle": {
         "en": "Mutates SessionTree synchronously, then serializes lazy creation & appendFile.",
         "zh": "先同步更新内存树，再经 writeQueue 串行执行懒创建与增量 appendFile。"
@@ -306,8 +372,14 @@
       "group": "grp-jsonl-store",
       "role": "gate",
       "tone": "rose",
-      "badge": { "en": "Atomicity · Safe", "zh": "原子性 · 回滚" },
-      "title": { "en": "Cascading ROLLBACK_ENTRY", "zh": "写失败级联回滚保护" },
+      "badge": {
+        "en": "Atomicity · Safe",
+        "zh": "原子性 · 回滚"
+      },
+      "title": {
+        "en": "Cascading ROLLBACK_ENTRY",
+        "zh": "写失败级联回滚保护"
+      },
       "subtitle": {
         "en": "On disk write error, removes failed entry + dependent descendants & restores leafId.",
         "zh": "磁盘写入异常时自动移除失败节点及其依赖子树，并恢复 previousLeafId。"
@@ -338,27 +410,39 @@
       "group": "grp-cut-point",
       "role": "harness",
       "tone": "violet",
-      "badge": { "en": "1 · Trigger", "zh": "1 · 触发判断" },
-      "title": { "en": "shouldTriggerCompaction", "zh": "双源水位触发器" },
+      "badge": {
+        "en": "1 · Trigger",
+        "zh": "1 · 触发判断"
+      },
+      "title": {
+        "en": "shouldTriggerCompaction",
+        "zh": "双源水位触发器"
+      },
       "subtitle": {
-        "en": "Compares max(estimated, reported) against min(contextWindow - reserve, budget).",
-        "zh": "取估算与上报 Token 最大值，对比窗口预留上限与预算阈值。"
+        "en": "Compare input with the model limit and host budget.",
+        "zh": "比较输入用量、模型上限与宿主预算。"
       },
       "code": "shouldTriggerCompaction",
       "sources": [
         "packages/coding-agent/src/context/compaction/cut-point.ts",
         "packages/coding-agent/src/harness/compaction.ts",
-        "packages/coding-agent/src/workspace/sources.ts"
+        "packages/coding-agent/src/workspace/sources.ts",
+        "packages/coding-agent/src/contracts/context-budget.ts"
       ],
-      "symbols": ["shouldTriggerCompaction", "DEFAULT_COMPACTION_RESERVE_TOKENS"],
+      "symbols": [
+        "shouldTriggerCompaction",
+        "DEFAULT_COMPACTION_RESERVE_TOKENS",
+        "resolveCompactionLimits",
+        "resolveModelInputLimit"
+      ],
       "invariants": {
         "en": [
-          "Default reserveTokens is 16,384 so answer generation always retains headroom.",
-          "Uses provider-reported inputTokens whenever higher than local heuristic."
+          "Reserve the specified output or min(ceil(window / 4), 16,384). A window of 8,192 leaves 6,144 input tokens by default.",
+          "Compare the estimate with reported input after subtracting reclaimed observations. Cache economics can defer a soft trigger only."
         ],
         "zh": [
-          "默认预留 16,384 reserveTokens，为模型输出保留安全余量。",
-          "当厂商真实上报输入 Token 高于本地估算时优先采信上报值。"
+          "优先预留指定的输出量，否则取窗口四分之一向上取整与 16,384 的较小值。8,192 的窗口默认可用 6,144 个输入 token。",
+          "从上报用量扣除已回收的观察量，再与估算值比较。缓存成本只能推迟软阈值触发的压缩。"
         ]
       },
       "x": 52,
@@ -371,8 +455,14 @@
       "group": "grp-cut-point",
       "role": "gate",
       "tone": "rose",
-      "badge": { "en": "2 · Safety Cut", "zh": "2 · 安全切点" },
-      "title": { "en": "findSafeCutPoint", "zh": "永不拆散工具配对切点" },
+      "badge": {
+        "en": "2 · Safety Cut",
+        "zh": "2 · 安全切点"
+      },
+      "title": {
+        "en": "findSafeCutPoint",
+        "zh": "永不拆散工具配对切点"
+      },
       "subtitle": {
         "en": "Walks backwards for keepRecentTokens; isValidCutPoint strictly skips role: 'tool'.",
         "zh": "按 keepRecentTokens 反向累加；isValidCutPoint 严格跳过 role: 'tool'。"
@@ -400,11 +490,17 @@
       "group": "grp-cut-point",
       "role": "harness",
       "tone": "violet",
-      "badge": { "en": "3 · Split Turn", "zh": "3 · 跨轮切分" },
-      "title": { "en": "Shared Summarizer & Split-Turn", "zh": "共享摘要器与轮内切分" },
+      "badge": {
+        "en": "3 · Split Turn",
+        "zh": "3 · 跨轮切分"
+      },
+      "title": {
+        "en": "Shared Summarizer & Split-Turn",
+        "zh": "共享摘要器与轮内切分"
+      },
       "subtitle": {
-        "en": "Hot-cache prefix reuse (toolChoice none + bounded thinking) & 32k cold fallback.",
-        "zh": "热缓存前缀复用（toolChoice none + 有界思考）与 32k 冷 JSONL 回退。"
+        "en": "Reuse a fitting prefix or split into bounded JSONL batches.",
+        "zh": "能容纳则复用前缀，否则分批发送 JSONL。"
       },
       "code": "generateCompactionSummary / turnPrefix",
       "sources": [
@@ -412,7 +508,8 @@
         "packages/coding-agent/src/context/compaction/cut-point.ts",
         "packages/coding-agent/src/harness/compaction.ts",
         "packages/coding-agent/src/workspace/sources.ts",
-        "packages/coding-agent/src/runtime/compaction/compactor.ts"
+        "packages/coding-agent/src/runtime/compaction/compactor.ts",
+        "packages/coding-agent/src/context/compaction/summary-input.ts"
       ],
       "symbols": [
         "generateCompactionSummary",
@@ -422,11 +519,11 @@
       ],
       "invariants": {
         "en": [
-          "buildHotCacheRequest reuses the live cached prefix with toolChoice: 'none' and bounded thinkingEffort, falling back to 32k-token cold JSONL batches (4 halving retries, 64-call cap).",
+          "The cached path disables tool use. Cold batches use at most 32,000 estimated tokens. Both honor a known model input limit.",
           "Preserves the active turn's initiating user goal in turnPrefix when splitting mid-turn."
         ],
         "zh": [
-          "buildHotCacheRequest 复用在线热缓存前缀并注入 toolChoice: 'none' 与有界 thinkingEffort；超限时回退至 32k 冷 JSONL 分批（4 次减半重试、64 次上限）。",
+          "复用缓存时禁用工具。冷路径每批最多 32,000 个估算 token。两条路径都遵守已知的模型输入上限。",
           "在多步工具轮中间切分时，通过 turnPrefix 保留本轮原始用户目标。"
         ]
       },
@@ -440,8 +537,14 @@
       "group": "grp-cut-point",
       "role": "storage",
       "tone": "violet",
-      "badge": { "en": "4 · Commit", "zh": "4 · 写压缩节点" },
-      "title": { "en": "Compaction Commit & Ext Hooks", "zh": "压缩提交与扩展钩子" },
+      "badge": {
+        "en": "4 · Commit",
+        "zh": "4 · 写压缩节点"
+      },
+      "title": {
+        "en": "Compaction Commit & Ext Hooks",
+        "zh": "压缩提交与扩展钩子"
+      },
       "subtitle": {
         "en": "Commits L3 tree / L4 checkpoint with onBeforeCompact & onAfterCompact.",
         "zh": "提交 L3 树节点与 L4 检查点，均贯通 onBeforeCompact 与 onAfterCompact。"
@@ -482,11 +585,17 @@
       "group": "grp-cut-point",
       "role": "harness",
       "tone": "amber",
-      "badge": { "en": "Extract · Ops & Rules", "zh": "提取 · 文件与硬约束" },
-      "title": { "en": "extractFileOps & Constraints", "zh": "文件操作与用户硬约束提取" },
+      "badge": {
+        "en": "Extract · Ops & Rules",
+        "zh": "提取 · 文件与硬约束"
+      },
+      "title": {
+        "en": "extractFileOps & Constraints",
+        "zh": "文件操作与用户硬约束提取"
+      },
       "subtitle": {
-        "en": "Scans Read/Write/Edit calls & genuine user-only hard constraints (injection-safe).",
-        "zh": "扫描 Read/Write/Edit 调用，并仅从真实用户消息提取抗注入硬约束。"
+        "en": "Collect file activity and explicit user constraints.",
+        "zh": "提取文件操作、明确的用户约束及更正。"
       },
       "code": "extractFileOperations / extractPinnedConstraints",
       "sources": ["packages/coding-agent/src/context/compaction/cut-point.ts"],
@@ -494,11 +603,11 @@
       "invariants": {
         "en": [
           "Modified files never duplicate in readFiles; both arrays stay deterministically sorted and merge prior compaction inventories.",
-          "extractPinnedConstraints scans only genuine role === 'user' turns (skipping tool outputs & attributed AGENTS/snapshot blocks) to defeat compaction-eviction injection."
+          "Recognize bounded user rules and marked corrections. Skip attributed guidance, tool output and fenced code. The extractor can miss implicit instructions."
         ],
         "zh": [
           "已修改文件不会重复出现在 readFiles 中，两个列表均按字典序稳定排列并直接合并前序清单。",
-          "extractPinnedConstraints 仅扫描真实 role === 'user' 消息（跳过工具结果与归因上下文块），免疫压缩驱逐型提示词注入。"
+          "按预算保留用户规则和显式更正，跳过已标明来源的指引、工具输出与代码块。隐含要求仍可能被遗漏。"
         ]
       },
       "x": 52,
@@ -511,14 +620,23 @@
       "group": "grp-cut-point",
       "role": "harness",
       "tone": "amber",
-      "badge": { "en": "Tag · Deterministic", "zh": "注入 · 确定性区块" },
-      "title": { "en": "Format & Strip XML Sections", "zh": "格式化与剥离确定性标签块" },
+      "badge": {
+        "en": "Tag · Deterministic",
+        "zh": "注入 · 确定性区块"
+      },
+      "title": {
+        "en": "Format & Strip XML Sections",
+        "zh": "格式化与剥离确定性标签块"
+      },
       "subtitle": {
-        "en": "Appends <read/modified-files> & <pinned-constraints>; strips prior blocks first.",
-        "zh": "追加 <read/modified-files> 与 <pinned-constraints>，重压缩前先剥离旧块。"
+        "en": "Rebuild structured sections from recorded evidence.",
+        "zh": "根据已记录的证据重建结构化段落。"
       },
       "code": "format/strip FileOperations & PinnedConstraints",
-      "sources": ["packages/coding-agent/src/context/compaction/cut-point.ts"],
+      "sources": [
+        "packages/coding-agent/src/context/compaction/cut-point.ts",
+        "packages/coding-agent/src/context/compaction/summarizer.ts"
+      ],
       "symbols": [
         "formatFileOperationsSection",
         "stripFileOperationsSection",
@@ -527,12 +645,12 @@
       ],
       "invariants": {
         "en": [
-          "Strips old XML blocks before re-summarizing so sections never duplicate across rounds.",
-          "Re-attaches exact machine-extracted file paths and <pinned-constraints> verbatim after LLM summary generation."
+          "Strip model-generated structural sections before attaching extracted evidence. An empty result is rejected.",
+          "The extracted constraint section must fit before dispatch. File activity, verified dead ends, observation references and prose use the remaining space."
         ],
         "zh": [
-          "再次压缩前剥离旧标签块，防止摘要中出现多层嵌套清单。",
-          "在模型生成自然语言摘要后原样追加机器提取的文件路径与 <pinned-constraints>。"
+          "先剥离模型生成的结构化段落，再附上提取的证据。拒绝空结果。",
+          "发送前必须确认能容纳提取出的约束。其余空间用于文件记录、经核实的失败路径、观察引用和摘要正文。"
         ]
       },
       "x": 444,
@@ -545,11 +663,17 @@
       "group": "grp-cut-point",
       "role": "harness",
       "tone": "emerald",
-      "badge": { "en": "1st -> 2nd+ Rounds", "zh": "首轮 -> 多轮传承" },
-      "title": { "en": "Multi-Round Carry-Forward", "zh": "跨多轮压缩无缝传承" },
+      "badge": {
+        "en": "1st -> 2nd+ Rounds",
+        "zh": "首轮 -> 多轮传承"
+      },
+      "title": {
+        "en": "Multi-Round Carry-Forward",
+        "zh": "跨多轮压缩无缝传承"
+      },
       "subtitle": {
-        "en": "Preserves file inventories & pinned constraints across 5+ rounds without decay.",
-        "zh": "跨 5 轮以上压缩无损传承文件读写记忆与用户硬约束，抵御治理漂移。"
+        "en": "Merge prior evidence within the next checkpoint budget.",
+        "zh": "在下一次检查点的预算内合并历史证据。"
       },
       "code": "parseFileOperations / parsePinnedConstraints",
       "sources": [
@@ -569,11 +693,11 @@
       "invariants": {
         "en": [
           "Reads structured readFiles/modifiedFiles/pinnedConstraints first; falls back to parsing XML sections in legacy summaries.",
-          "Defeats governance decay across 5+ sequential compactions while preserving full workspace touch history."
+          "A checkpoint has bounded coverage. Review recent user changes and recheck current files and permissions before acting."
         ],
         "zh": [
           "优先读取结构化 readFiles/modifiedFiles/pinnedConstraints 字段，并兼容解析旧摘要内嵌标签。",
-          "确保连续 5 轮及以上压缩均完整延续工作区读写轨迹与不可违背的用户禁令。"
+          "检查点覆盖范围有限。行动前应查看用户最近的更正，并重新核实文件状态与权限。"
         ]
       },
       "x": 836,
@@ -649,7 +773,10 @@
       "toSide": "top",
       "style": "gate",
       "tone": "rose",
-      "label": { "en": "On Write Failure", "zh": "磁盘写失败触发" },
+      "label": {
+        "en": "On Write Failure",
+        "zh": "磁盘写失败触发"
+      },
       "labelPos": [1060, 375]
     },
     {
@@ -688,7 +815,10 @@
       "style": "solid",
       "tone": "amber",
       "waypoints": [[481, 832], [229, 832]],
-      "label": { "en": "Summarized Slice", "zh": "待压缩消息切片" },
+      "label": {
+        "en": "Summarized Slice",
+        "zh": "待压缩消息切片"
+      },
       "labelPos": [355, 832]
     },
     {
@@ -718,7 +848,10 @@
       "fromOffset": 0.65,
       "style": "dashed",
       "tone": "emerald",
-      "label": { "en": "<files> + <pinned-constraints>", "zh": "注入文件清单与钉住约束" },
+      "label": {
+        "en": "<files> + <pinned-constraints>",
+        "zh": "注入文件清单与钉住约束"
+      },
       "labelPos": [1066, 832]
     }
   ]

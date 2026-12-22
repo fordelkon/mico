@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1054" width="1240" height="1054" role="img" aria-labelledby="title-05-mini-harness-roadmap desc-05-mini-harness-roadmap">
-  <title id="title-05-mini-harness-roadmap">渐进式 Mini Harness 演进路线图（阶段 A → B → C）</title>
-  <desc id="desc-05-mini-harness-roadmap">从 Mico 源码基座已落地的 L0–L5 架构出发，经由近期沙箱隔离与显式可观测性升级，迈向自治多 Worker 与 A/B 评测前沿。</desc>
+  <title id="title-05-mini-harness-roadmap">Mico · 当前能力与演进路线</title>
+  <desc id="desc-05-mini-harness-roadmap">每个节点标明实现状态。处理同一设计问题的现有能力和后续提案可能位于同一阶段。</desc>
   <defs>
     <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
       <circle cx="1.5" cy="1.5" r="1" fill="var(--bg-dot)"/>
@@ -159,8 +159,8 @@
   <g id="diagram-header">
     <rect x="36" y="18" width="94" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
     <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">演进路线 · 05</text>
-    <text x="142" y="34" class="title">渐进式 Mini Harness 演进路线图（阶段 A → B → C）</text>
-    <text x="36" y="58" class="subtitle">从 Mico 源码基座已落地的 L0–L5 架构出发，经由近期沙箱隔离与显式可观测性升级，迈向自治多 Worker 与 A/B 评测前沿。</text>
+    <text x="142" y="34" class="title">Mico · 当前能力与演进路线</text>
+    <text x="36" y="58" class="subtitle">每个节点标明实现状态。处理同一设计问题的现有能力和后续提案可能位于同一阶段。</text>
     <rect x="36" y="74" width="109" height="20" rx="10" fill="var(--tone-emerald-group)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
     <circle cx="46" cy="84" r="3.5" fill="var(--tone-emerald-stroke)"/>
     <text x="54" y="87.5" class="legend-label">阶段 A · 已落地</text>
@@ -218,7 +218,7 @@
       <rect x="66" y="680" width="78" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="692.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">已落地 · L4</text>
       <text x="66" y="716.5" class="node-title">桌面 CodingAgent 与诊断对齐</text>
-      <text x="66" y="735.5" class="node-subtitle">会话存储、模型选择与实时审批队列。</text>
+      <text x="66" y="735.5" class="node-subtitle">SQLite 日志、本地记忆与逐次审批。</text>
       <rect x="66" y="745.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="72" y="757.2" class="node-code">CodingAgent / SessionHost / RendererSenderGate</text>
     </g>
@@ -228,10 +228,9 @@
       <rect x="66" y="846" width="78" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="858.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">已落地 · L5</text>
       <text x="66" y="882.5" class="node-title">createTestHarness 与高覆盖基线</text>
-      <text x="66" y="901.5" class="node-subtitle">临时目录确定性测试基座；三大核心包行覆盖率达 98.3% /</text>
-      <text x="66" y="916.0" class="node-subtitle">97.3% / 89.8%。</text>
-      <rect x="66" y="925.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="937.7" class="node-code">createTestHarness (zero live network)</text>
+      <text x="66" y="901.5" class="node-subtitle">脚本化步骤、隔离的测试数据与离线上下文检查。</text>
+      <rect x="66" y="911.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="923.2" class="node-code">createTestHarness (zero live network)</text>
     </g>
     <g id="n-b-vfs">
       <rect x="452" y="172" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -239,10 +238,9 @@
       <rect x="466" y="182" width="99" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="474" y="194.2" class="node-badge" fill="var(--tone-amber-badge-fg)">近期 · 沙箱解耦</text>
       <text x="466" y="218.5" class="node-title">虚拟化与沙箱 WorkspaceOperations</text>
-      <text x="466" y="237.5" class="node-subtitle">可选 macOS Seatbelt 已落地；下一步解耦</text>
-      <text x="466" y="252.0" class="node-subtitle">resolveWorkspacePath 以支持 VFS 与容器沙箱。</text>
-      <rect x="466" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="472" y="273.7" class="node-code">Seam: path-policy.ts + operations/</text>
+      <text x="466" y="237.5" class="node-subtitle">已支持可选 Seatbelt 与 bwrap。虚拟路径仍在规划中。</text>
+      <rect x="466" y="247.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="472" y="259.2" class="node-code">Seam: path-policy.ts + operations/</text>
     </g>
     <g id="n-b-desktop-tree">
       <rect x="452" y="382" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -294,10 +292,9 @@
       <rect x="866" y="392" width="122" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="874" y="404.2" class="node-badge" fill="var(--tone-violet-badge-fg)">下一阶段 · 语义记忆</text>
       <text x="866" y="428.5" class="node-title">语义记忆整合与防投毒门禁</text>
-      <text x="866" y="447.5" class="node-subtitle">双时态墓碑、文件哈希标脏与混合检索，严格对照词法基线</text>
-      <text x="866" y="462.0" class="node-subtitle">验证净召回增益。</text>
-      <rect x="866" y="471.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="872" y="483.7" class="node-code">Builds on: memory/schema.ts + SessionTree</text>
+      <text x="866" y="447.5" class="node-subtitle">以按作用域检索的词法召回为基准，评估混合检索。</text>
+      <rect x="866" y="457.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="872" y="469.2" class="node-code">Builds on: memory/schema.ts + SessionTree</text>
     </g>
     <g id="n-c-evals">
       <rect x="852" y="592" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -305,10 +302,9 @@
       <rect x="866" y="602" width="111" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="874" y="614.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">已落地 · A/B 评测</text>
       <text x="866" y="638.5" class="node-title">配对 A/B Harness 评测套件</text>
-      <text x="866" y="657.5" class="node-subtitle">15 个种子仓库（核心、长程缓存、5 轮压缩悬崖）、</text>
-      <text x="866" y="672.0" class="node-subtitle">luckyPass 归因与精确统计检验。</text>
-      <rect x="866" y="681.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="872" y="693.7" class="node-code">@mico/coding-agent/eval + pnpm eval</text>
+      <text x="866" y="657.5" class="node-subtitle">23 个编码场景，另有 5 个真实上下文探针。</text>
+      <rect x="866" y="667.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="872" y="679.2" class="node-code">@mico/coding-agent/eval + pnpm eval</text>
     </g>
     <g id="n-c-parked">
       <rect x="852" y="802" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -355,6 +351,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1020" x2="1204" y2="1020" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1041" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 个组件 · 56 处已校验源码路径</text>
+    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 个组件 · 63 处已校验源码路径</text>
   </g>
 </svg>

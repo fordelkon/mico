@@ -9,19 +9,31 @@
     "parentHref": "mico-architecture.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico.git",
-      "revision": "f1e4a203910ac38db098539f9c2871bf45f77739"
+      "revision": "33ee83c1eb5a16fbbfce68a629746e9c16d858aa"
     },
     "legend": {
       "entries": {
-        "external": { "label": "External actor or service" },
-        "security": { "label": "Trust or authorization boundary" },
-        "messagebus": { "label": "Typed IPC or durable event" },
-        "database": { "label": "Local persistent state" },
-        "backend": { "label": "Desktop host or shared runtime" }
+        "external": {
+          "label": "External actor or service"
+        },
+        "security": {
+          "label": "Trust or authorization boundary"
+        },
+        "messagebus": {
+          "label": "Typed IPC or durable event"
+        },
+        "database": {
+          "label": "Local persistent state"
+        },
+        "backend": {
+          "label": "Desktop host or shared runtime"
+        }
       }
     }
   },
-  "layout": { "mode": "auto" },
+  "layout": {
+    "mode": "auto"
+  },
   "components": [
     {
       "id": "user",
@@ -58,11 +70,11 @@
       "type": "backend",
       "label": "Electron main host",
       "sublabel": "IPC gate · SessionHost · lifecycle",
-      "explanation": "Main owns native resources, sender checks, service composition, turn admission and shutdown draining.",
+      "explanation": "Electron main checks the caller, opens the session and provider stores, and binds project settings, local memory and the reviewed MCP catalog to SessionHost.",
       "sources": [
-        { "path": "src/main/main.ts", "line": 34, "end_line": 67 },
-        { "path": "src/main/ipc/define-channel.ts", "line": 45, "end_line": 78 },
-        { "path": "src/main/desktop/lifecycle.ts", "line": 24, "end_line": 94 }
+        { "path": "src/main/main.ts", "line": 38, "end_line": 76 },
+        { "path": "src/main/ai/session/session-host.ts", "line": 36, "end_line": 79 },
+        { "path": "src/main/ipc/define-channel.ts", "line": 45, "end_line": 78 }
       ]
     },
     {
@@ -74,8 +86,8 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 141,
-          "end_line": 181
+          "line": 183,
+          "end_line": 235
         },
         { "path": "packages/agent-core/src/loop/model-loop.ts", "line": 315, "end_line": 341 }
       ],
@@ -107,11 +119,12 @@
       "id": "provider_db",
       "type": "database",
       "label": "Provider database",
-      "sublabel": "Models and credentials metadata",
-      "explanation": "Provider configuration and enabled model catalog are persisted separately from session history.",
+      "sublabel": "Models and provider keys",
+      "explanation": "The provider database includes API keys and model settings. The session journal stores a separate execution profile without the key.",
       "sources": [
-        { "path": "src/main/ai/models/models.ts", "line": 75, "end_line": 133 },
-        { "path": "src/main/data/providers/database.ts", "line": 18, "end_line": 63 }
+        { "path": "src/main/data/providers/schema.ts", "line": 1, "end_line": 26 },
+        { "path": "src/main/ai/models/models.ts", "line": 75, "end_line": 126 },
+        { "path": "packages/coding-agent/src/models/model-profile.ts", "line": 35, "end_line": 86 }
       ]
     },
     {
@@ -119,10 +132,14 @@
       "type": "external",
       "label": "Registered workspace",
       "sublabel": "Project files and processes",
-      "explanation": "Tools operate on a registered workspace through canonical path checks, approval policy and platform sandboxing.",
+      "explanation": "File tools check canonical workspace paths and apply approval policy. Shell processes have separate controls. OS sandboxing is opt-in and depends on platform support.",
       "sources": [
-        { "path": "packages/coding-agent/src/tools/filesystem/" },
-        { "path": "packages/coding-agent/src/tools/operations/" }
+        {
+          "path": "packages/coding-agent/src/tools/operations/types.ts",
+          "line": 62,
+          "end_line": 91
+        },
+        { "path": "packages/coding-agent/src/tools/permissions.ts", "line": 54, "end_line": 101 }
       ]
     },
     {
@@ -132,7 +149,7 @@
       "sublabel": "HTTP · SSE · NDJSON",
       "explanation": "The configured provider receives normalized requests and returns streamed model parts through one adapter contract.",
       "sources": [
-        { "path": "packages/ai-providers/src/create-provider.ts", "line": 21, "end_line": 63 },
+        { "path": "packages/ai-providers/src/create-provider.ts", "line": 21, "end_line": 67 },
         { "path": "packages/ai-providers/src/provider-registry.ts", "line": 59, "end_line": 92 }
       ],
       "drilldowns": [
@@ -148,16 +165,25 @@
       "type": "external",
       "label": "Reviewed MCP service",
       "sublabel": "Local process or HTTP service",
-      "explanation": "MCP definitions are reviewed and revision-checked before a host-owned call can reach an external service.",
+      "explanation": "A local search uses cached definitions. A proposed call requires approval, a current configuration revision and a matching live tool definition.",
       "sources": [
-        { "path": "src/main/ai/mcp/servers.ts", "line": 1, "end_line": 120 },
-        { "path": "docs/mcp.md", "line": 1, "end_line": 27 }
+        { "path": "src/main/ai/mcp/servers.ts", "line": 378, "end_line": 434 },
+        { "path": "packages/coding-agent/src/tools/mcp-tools.ts", "line": 544, "end_line": 590 },
+        { "path": "packages/coding-agent/src/tools/permissions.ts", "line": 78, "end_line": 101 }
       ]
     }
   ],
   "boundaries": [
-    { "kind": "security-group", "label": "Renderer trust boundary", "wraps": ["renderer"] },
-    { "kind": "security-group", "label": "Preload capability boundary", "wraps": ["preload"] },
+    {
+      "kind": "security-group",
+      "label": "Renderer trust boundary",
+      "wraps": ["renderer"]
+    },
+    {
+      "kind": "security-group",
+      "label": "Preload capability boundary",
+      "wraps": ["preload"]
+    },
     {
       "kind": "region",
       "label": "Electron main process · side-effect authority",
@@ -209,7 +235,7 @@
       "id": "runtime-provider",
       "from": "agent_runtime",
       "to": "provider_endpoint",
-      "label": "normalized HTTPS stream",
+      "label": "Provider HTTP(S) stream",
       "variant": "emphasis"
     },
     {

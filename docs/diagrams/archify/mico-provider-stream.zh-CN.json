@@ -1,0 +1,537 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Mico · Chat Completions 响应流",
+    "locale": "zh-CN",
+    "quality_profile": "showcase",
+    "output": "docs/diagrams/mico-provider-stream.zh-CN.html",
+    "parentHref": "mico-ai-providers.zh-CN.html",
+    "repository": {
+      "url": "https://github.com/fordelkon/mico.git",
+      "revision": "33ee83c1eb5a16fbbfce68a629746e9c16d858aa"
+    },
+    "legend": {
+      "entries": {
+        "external": {
+          "label": "服务端响应"
+        },
+        "messagebus": {
+          "label": "流式输出"
+        },
+        "backend": {
+          "label": "处理流程"
+        },
+        "security": {
+          "label": "检查与异常"
+        }
+      }
+    },
+    "views": [
+      {
+        "id": "call",
+        "label": "组装调用",
+        "focus": ["events", "buffer", "reason", "identity", "parse", "available"],
+        "note": "适配器等待 tool_calls 和完整的调用标识，再逐个解析参数。代理收集有效输入，供后续检查。"
+      },
+      {
+        "id": "rejected",
+        "label": "检查无效输入",
+        "focus": ["reason", "identity", "parse", "invalid", "incomplete", "limit"],
+        "note": "参数格式错误会生成校验结果。缺少 ID 或名称会使响应流失败。达到长度上限时丢弃未完成的调用。"
+      },
+      {
+        "id": "completion",
+        "label": "校验响应流",
+        "focus": ["events", "end", "guard", "incomplete", "finish", "core"],
+        "note": "全部事件处理完成后，必须有非空结束原因，调用缓冲区也必须为空。用量事件可能最后到达。"
+      }
+    ]
+  },
+  "lanes": [
+    {
+      "id": "output",
+      "label": "事件结果"
+    },
+    {
+      "id": "calls",
+      "label": "组装工具调用"
+    },
+    {
+      "id": "termination",
+      "label": "流结束"
+    },
+    {
+      "id": "consumer",
+      "label": "最终结果"
+    }
+  ],
+  "phases": [
+    {
+      "id": "receive",
+      "label": "读取响应",
+      "fromCol": 0,
+      "toCol": 1
+    },
+    {
+      "id": "resolve",
+      "label": "检查原生结束信号",
+      "fromCol": 2,
+      "toCol": 3,
+      "variant": "emphasis"
+    },
+    {
+      "id": "emit",
+      "label": "解析参数",
+      "fromCol": 4,
+      "toCol": 5
+    }
+  ],
+  "mainPath": ["events", "buffer", "reason", "identity", "parse", "available"],
+  "nodes": [
+    {
+      "id": "events",
+      "lane": "calls",
+      "col": 0,
+      "type": "external",
+      "label": "读取 SSE",
+      "sublabel": "逐个事件",
+      "explanation": "OpenAI 兼容适配器检查 HTTP 响应，读取服务端推送事件并校验 JSON 内容。每个事件可以同时携带多类数据。读取结束后转入下方路径。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 346,
+          "end_line": 381
+        },
+        {
+          "path": "packages/ai-providers/src/transport/provider-error.ts",
+          "line": 274,
+          "end_line": 307
+        }
+      ]
+    },
+    {
+      "id": "text",
+      "lane": "output",
+      "col": 0,
+      "type": "messagebus",
+      "label": "输出文本",
+      "sublabel": "推理结束后",
+      "explanation": "适配器读取原生推理字段，也会从正文提取带标签的推理内容。事件排序器在输出回答文本前关闭尚未结束的推理片段。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 394,
+          "end_line": 401
+        },
+        {
+          "path": "packages/ai-providers/src/streaming/sequencer.ts",
+          "line": 17,
+          "end_line": 30
+        }
+      ]
+    },
+    {
+      "id": "buffer",
+      "lane": "calls",
+      "col": 1,
+      "type": "backend",
+      "label": "按索引缓冲",
+      "sublabel": "拼接片段",
+      "explanation": "每个 tool_calls 条目按索引独立缓冲，索引默认值为 0。适配器先保留早到的片段，直到取得调用 ID 和函数名。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 402,
+          "end_line": 426
+        }
+      ]
+    },
+    {
+      "id": "preview",
+      "lane": "output",
+      "col": 1,
+      "type": "messagebus",
+      "label": "预览输入",
+      "sublabel": "tool-input-delta",
+      "explanation": "组装器为每个调用 ID 发出一次 tool-input-start，然后转发已缓冲和新到达的参数片段用于展示。单个片段无法触发执行。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 408,
+          "end_line": 425
+        },
+        {
+          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
+          "line": 110,
+          "end_line": 121
+        },
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 205,
+          "end_line": 222
+        }
+      ]
+    },
+    {
+      "id": "reason",
+      "lane": "calls",
+      "col": 2,
+      "type": "security",
+      "icon": "decision",
+      "label": "finish_reason",
+      "sublabel": "针对缓冲调用",
+      "explanation": "适配器等待原生结束原因。只有 tool_calls 会完成缓冲中的参数。达到长度上限时清除未完成的调用。其他结束原因会使待处理的调用在流结束时仍未解决。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 377,
+          "end_line": 393
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 427,
+          "end_line": 441
+        }
+      ]
+    },
+    {
+      "id": "limit",
+      "lane": "output",
+      "col": 2,
+      "type": "backend",
+      "icon": "stop",
+      "label": "丢弃残缺调用",
+      "sublabel": "保留 length",
+      "explanation": "达到原生输出上限时，丢弃缓冲中的调用，不为其发送 tool-input-available 或 tool-input-error。流结束时仍可发出原因为 length 的 provider-finish。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 381,
+          "end_line": 393
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 434,
+          "end_line": 449
+        }
+      ]
+    },
+    {
+      "id": "identity",
+      "lane": "calls",
+      "col": 3,
+      "type": "security",
+      "icon": "decision",
+      "label": "ID 和名称？",
+      "sublabel": "逐个检查",
+      "explanation": "调用 ID 和工具名必须同时存在才能完成调用。处理完全部条目后，适配器清空映射表。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 427,
+          "end_line": 433
+        }
+      ]
+    },
+    {
+      "id": "parse",
+      "lane": "calls",
+      "col": 4,
+      "type": "backend",
+      "label": "解析参数",
+      "sublabel": "是 JSON 对象？",
+      "explanation": "若 JSON 解析抛出异常，组装器会修复字符串内的控制字符和无效转义，再尝试一次。合法的 JSON 数组或标量仍无法通过对象校验。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
+          "line": 10,
+          "end_line": 84
+        },
+        {
+          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
+          "line": 122,
+          "end_line": 128
+        }
+      ]
+    },
+    {
+      "id": "invalid",
+      "lane": "output",
+      "col": 4,
+      "type": "messagebus",
+      "label": "tool-input-error",
+      "sublabel": "校验结果",
+      "explanation": "适配器发出包含原始输入和错误说明的片段。代理核心创建失败的工具结果供回放，流中的其他调用仍可完成。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
+          "line": 122,
+          "end_line": 128
+        },
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 184,
+          "end_line": 204
+        }
+      ]
+    },
+    {
+      "id": "available",
+      "lane": "calls",
+      "col": 5,
+      "type": "messagebus",
+      "emphasis": true,
+      "label": "tool-input-available",
+      "sublabel": "候选调用",
+      "explanation": "适配器发出已解析的对象、调用 ID 和名称。代理核心收集调用并记录参数以供回放。模型服务不会执行工具。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
+          "line": 122,
+          "end_line": 128
+        },
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 205,
+          "end_line": 223
+        }
+      ]
+    },
+    {
+      "id": "end",
+      "lane": "termination",
+      "col": 0,
+      "type": "backend",
+      "label": "[DONE] 或 EOF",
+      "sublabel": "全部事件处理后",
+      "explanation": "最后一条用量事件可能在 finish_reason 之后到达。适配器保留最新用量信息，直到响应流结束。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 363,
+          "end_line": 381
+        }
+      ]
+    },
+    {
+      "id": "guard",
+      "lane": "termination",
+      "col": 1,
+      "type": "security",
+      "icon": "decision",
+      "label": "有结束原因？",
+      "sublabel": "无待处理调用？",
+      "explanation": "必须出现非空的 finish_reason，且所有调用均已完成或丢弃。仅有 [DONE] 标记无法通过检查。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 366,
+          "end_line": 383
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 427,
+          "end_line": 441
+        }
+      ]
+    },
+    {
+      "id": "incomplete",
+      "lane": "termination",
+      "col": 3,
+      "type": "security",
+      "icon": "failure",
+      "label": "incomplete_stream",
+      "sublabel": "抛出 ProviderError",
+      "explanation": "存在未解决的调用、收到 tool_calls 时缺少调用标识或没有结束原因，都会使流失败。适配器若未发出 provider-finish 就结束，工厂也会拒绝该响应流。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 427,
+          "end_line": 441
+        },
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 54,
+          "end_line": 67
+        }
+      ]
+    },
+    {
+      "id": "finish",
+      "lane": "consumer",
+      "col": 1,
+      "type": "messagebus",
+      "label": "provider-finish",
+      "sublabel": "原因与可选用量",
+      "explanation": "适配器输出剩余带标签的内容，关闭尚未结束的文本与推理片段，再发出规范化的结束原因和已上报的 token 用量。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 442,
+          "end_line": 449
+        }
+      ]
+    },
+    {
+      "id": "core",
+      "lane": "consumer",
+      "col": 2,
+      "type": "backend",
+      "label": "代理核心",
+      "sublabel": "检查结束原因",
+      "explanation": "代理核心拒绝 unknown 和 content-filter 两种结束原因。即便适配器已组装完整调用，达到 length 上限或禁用工具也会阻止派发。",
+      "sources": [
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 119,
+          "end_line": 144
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 52,
+          "end_line": 89
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-tool-execution.zh-CN.html",
+          "label": "查看可派发的调用",
+          "diagram_type": "workflow"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "read-text",
+      "from": "events",
+      "to": "text",
+      "label": "content",
+      "role": "branch"
+    },
+    {
+      "id": "read-tools",
+      "from": "events",
+      "to": "buffer",
+      "label": "调用",
+      "variant": "emphasis"
+    },
+    {
+      "id": "show-input",
+      "from": "buffer",
+      "to": "preview",
+      "label": "ID 与名称",
+      "role": "branch"
+    },
+    {
+      "id": "await-reason",
+      "from": "buffer",
+      "to": "reason",
+      "variant": "emphasis"
+    },
+    {
+      "id": "hit-limit",
+      "from": "reason",
+      "to": "limit",
+      "label": "length",
+      "role": "branch"
+    },
+    {
+      "id": "finish-tools",
+      "from": "reason",
+      "to": "identity",
+      "label": "tool_calls",
+      "variant": "emphasis"
+    },
+    {
+      "id": "identify",
+      "from": "identity",
+      "to": "parse",
+      "label": "是",
+      "variant": "emphasis"
+    },
+    {
+      "id": "missing-id",
+      "from": "identity",
+      "to": "incomplete",
+      "label": "否",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "parsed",
+      "from": "parse",
+      "to": "available",
+      "label": "有效",
+      "variant": "emphasis"
+    },
+    {
+      "id": "malformed",
+      "from": "parse",
+      "to": "invalid",
+      "label": "无效",
+      "variant": "security",
+      "role": "branch"
+    },
+    {
+      "id": "stream-end",
+      "from": "events",
+      "to": "end",
+      "label": "流结束"
+    },
+    {
+      "id": "verify",
+      "from": "end",
+      "to": "guard"
+    },
+    {
+      "id": "reject",
+      "from": "guard",
+      "to": "incomplete",
+      "label": "否",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "accept",
+      "from": "guard",
+      "to": "finish",
+      "label": "是",
+      "variant": "emphasis"
+    },
+    {
+      "id": "deliver",
+      "from": "finish",
+      "to": "core",
+      "variant": "emphasis"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "一次响应，多个事件",
+      "items": [
+        "一个工具调用可以跨多个事件。索引用于区分同时进行的调用。",
+        "用量数据可能在最后一段参数之后到达。适配器持续读取，直到 [DONE] 或 EOF。"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "哪些调用可以执行？",
+      "items": [
+        "只有 tool-input-available 会向代理核心提供候选调用。预览片段无法触发执行。",
+        "无效对象会转为供模型读取的校验结果。其他调用仍可完成。"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "响应流何时失败",
+      "items": [
+        "缺少结束原因或仍有未解决的调用会触发 incomplete_stream。达到长度上限时清除未完成的调用。",
+        "即使适配器发出 provider-finish，模型循环仍会拒绝 content-filter 和 unknown。"
+      ]
+    }
+  ]
+}

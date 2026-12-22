@@ -2,12 +2,12 @@
   "id": "01-architecture-spectrum",
   "diagramType": "architecture",
   "title": {
-    "en": "L0–L5 Progressive Harness Spectrum & Enforced Package Seams",
-    "zh": "L0–L5 渐进式 Harness 光谱与强制包边界"
+    "en": "Mico · Coding agent architecture (L0–L5)",
+    "zh": "Mico · 编程智能体架构（L0–L5）"
   },
   "subtitle": {
-    "en": "Six composable layers from zero-SDK protocol adapters to desktop runtime and deterministic verification, enforced by architecture/process-imports.",
-    "zh": "从零第三方 SDK 协议适配器到桌面运行时与确定性验证的六层可组合架构，由 architecture/process-imports 规则强制约束。"
+    "en": "Desktop and headless sessions share the model loop. Each host chooses its own storage, permissions and recovery policy.",
+    "zh": "桌面端与无界面会话共用模型循环。各宿主分别决定如何存储、授权和恢复。"
   },
   "direction": "TB",
   "canvas": {
@@ -19,32 +19,50 @@
     {
       "role": "substrate",
       "tone": "indigo",
-      "label": { "en": "L0 Provider Substrate", "zh": "L0 协议基座" }
+      "label": {
+        "en": "L0 Provider Substrate",
+        "zh": "L0 协议基座"
+      }
     },
     {
       "role": "loop",
       "tone": "teal",
-      "label": { "en": "L1 Policy-Free Core", "zh": "L1 无策略核心" }
+      "label": {
+        "en": "L1 Policy-Free Core",
+        "zh": "L1 无策略核心"
+      }
     },
     {
       "role": "harness",
       "tone": "emerald",
-      "label": { "en": "L2 Minimal Harness", "zh": "L2 最小 Harness" }
+      "label": {
+        "en": "L2 Minimal Harness",
+        "zh": "L2 最小 Harness"
+      }
     },
     {
       "role": "extension",
       "tone": "violet",
-      "label": { "en": "L3 Workspace Harness", "zh": "L3 工作区 Harness" }
+      "label": {
+        "en": "L3 Workspace Harness",
+        "zh": "L3 工作区 Harness"
+      }
     },
     {
       "role": "storage",
       "tone": "amber",
-      "label": { "en": "L4 Desktop Runtime", "zh": "L4 桌面运行时" }
+      "label": {
+        "en": "L4 Desktop Runtime",
+        "zh": "L4 桌面运行时"
+      }
     },
     {
       "role": "eval",
       "tone": "rose",
-      "label": { "en": "L5 Verification & Seams", "zh": "L5 验证与边界守护" }
+      "label": {
+        "en": "L5 Verification & Seams",
+        "zh": "L5 验证与边界守护"
+      }
     }
   ],
   "groups": [
@@ -54,7 +72,10 @@
         "en": "@mico/ai-providers — Zero-SDK Multi-Protocol Provider Substrate",
         "zh": "@mico/ai-providers — 零第三方 SDK 多协议 Provider 基座"
       },
-      "badge": { "en": "L0", "zh": "L0" },
+      "badge": {
+        "en": "L0",
+        "zh": "L0"
+      },
       "tone": "indigo",
       "x": 36,
       "y": 124,
@@ -68,7 +89,10 @@
         "en": "@mico/agent-core — Policy-Free Agent Loop (Zero Node Builtins)",
         "zh": "@mico/agent-core — 无策略代理循环（禁止 Node 内置模块）"
       },
-      "badge": { "en": "L1", "zh": "L1" },
+      "badge": {
+        "en": "L1",
+        "zh": "L1"
+      },
       "tone": "teal",
       "x": 36,
       "y": 354,
@@ -82,7 +106,10 @@
         "en": "@mico/coding-agent — L2 Minimal Harness, Tool SDK & Prompt Engine",
         "zh": "@mico/coding-agent — L2 最小 Harness、工具 SDK 与提示词引擎"
       },
-      "badge": { "en": "L2", "zh": "L2" },
+      "badge": {
+        "en": "L2",
+        "zh": "L2"
+      },
       "tone": "emerald",
       "x": 36,
       "y": 584,
@@ -96,7 +123,10 @@
         "en": "@mico/coding-agent — L3 Extensible Workspace Harness",
         "zh": "@mico/coding-agent — L3 可扩展工作区 Harness"
       },
-      "badge": { "en": "L3", "zh": "L3" },
+      "badge": {
+        "en": "L3",
+        "zh": "L3"
+      },
       "tone": "violet",
       "x": 36,
       "y": 814,
@@ -110,7 +140,10 @@
         "en": "Desktop Product Runtime — CodingAgent + Electron Main / Preload / Renderer",
         "zh": "桌面产品运行时 — CodingAgent 与 Electron 主进程 / 预加载 / 渲染进程"
       },
-      "badge": { "en": "L4", "zh": "L4" },
+      "badge": {
+        "en": "L4",
+        "zh": "L4"
+      },
       "tone": "amber",
       "x": 36,
       "y": 1044,
@@ -124,7 +157,10 @@
         "en": "Verification & Seam Rail",
         "zh": "正交验证与边界守护轨"
       },
-      "badge": { "en": "L5", "zh": "L5" },
+      "badge": {
+        "en": "L5",
+        "zh": "L5"
+      },
       "tone": "rose",
       "x": 944,
       "y": 124,
@@ -139,8 +175,14 @@
       "group": "grp-l0",
       "role": "substrate",
       "tone": "indigo",
-      "badge": { "en": "L0 · Adapters", "zh": "L0 · 协议适配" },
-      "title": { "en": "Four Wire Adapters", "zh": "四大协议适配器" },
+      "badge": {
+        "en": "L0 · Adapters",
+        "zh": "L0 · 协议适配"
+      },
+      "title": {
+        "en": "Four Wire Adapters",
+        "zh": "四大协议适配器"
+      },
       "subtitle": {
         "en": "Anthropic, OpenAI Responses, OpenAI Compatible & Ollama over fetch.",
         "zh": "基于原生 fetch 实现 Anthropic、OpenAI Responses/兼容与 Ollama。"
@@ -181,8 +223,14 @@
       "group": "grp-l0",
       "role": "substrate",
       "tone": "indigo",
-      "badge": { "en": "L0 · Hygiene", "zh": "L0 · 协议清洗" },
-      "title": { "en": "Hygiene & Negotiation", "zh": "跨模型清洗与协商" },
+      "badge": {
+        "en": "L0 · Hygiene",
+        "zh": "L0 · 协议清洗"
+      },
+      "title": {
+        "en": "Hygiene & Negotiation",
+        "zh": "跨模型清洗与协商"
+      },
       "subtitle": {
         "en": "Cross-model reasoning scrub, orphan closure, tentative 400/422 fallback.",
         "zh": "跨模型推理剥离、孤立工具补齐与 400/422 试探协商。"
@@ -221,8 +269,14 @@
       "group": "grp-l0",
       "role": "substrate",
       "tone": "indigo",
-      "badge": { "en": "L0 · Streaming", "zh": "L0 · 流式解析" },
-      "title": { "en": "Stream & Usage Contracts", "zh": "归一化流与用量契约" },
+      "badge": {
+        "en": "L0 · Streaming",
+        "zh": "L0 · 流式解析"
+      },
+      "title": {
+        "en": "Stream & Usage Contracts",
+        "zh": "归一化流与用量契约"
+      },
       "subtitle": {
         "en": "SSE/NDJSON parsers, JSON repair, thinking resolution & cache usage.",
         "zh": "SSE/NDJSON 解析、工具 JSON 修复、思考强度映射与缓存用量。"
@@ -260,8 +314,14 @@
       "group": "grp-l1",
       "role": "loop",
       "tone": "teal",
-      "badge": { "en": "L1 · Loop", "zh": "L1 · 执行循环" },
-      "title": { "en": "runModelLoop Engine", "zh": "runModelLoop 循环引擎" },
+      "badge": {
+        "en": "L1 · Loop",
+        "zh": "L1 · 执行循环"
+      },
+      "title": {
+        "en": "runModelLoop Engine",
+        "zh": "runModelLoop 循环引擎"
+      },
       "subtitle": {
         "en": "Multi-step tool loop, transient retry, repeated-failure & length guards.",
         "zh": "多步工具循环、瞬态重试、重复失败熔断与输出截断恢复。"
@@ -302,8 +362,14 @@
       "group": "grp-l1",
       "role": "loop",
       "tone": "teal",
-      "badge": { "en": "L1 · Stateful", "zh": "L1 · 状态控制" },
-      "title": { "en": "Policy-Free AgentController", "zh": "无策略 AgentController" },
+      "badge": {
+        "en": "L1 · Stateful",
+        "zh": "L1 · 状态控制"
+      },
+      "title": {
+        "en": "Policy-Free AgentController",
+        "zh": "无策略 AgentController"
+      },
       "subtitle": {
         "en": "AgentHistoryPort, steering & follow-up queues, abort & AgentEvent bus.",
         "zh": "AgentHistoryPort、转向与追问队列、取消控制及 AgentEvent 订阅。"
@@ -340,8 +406,14 @@
       "group": "grp-l1",
       "role": "loop",
       "tone": "teal",
-      "badge": { "en": "L1 · Ports", "zh": "L1 · 抽象端口" },
-      "title": { "en": "Runtime Ports & TextGen", "zh": "核心端口与单步生成" },
+      "badge": {
+        "en": "L1 · Ports",
+        "zh": "L1 · 抽象端口"
+      },
+      "title": {
+        "en": "Runtime Ports & TextGen",
+        "zh": "核心端口与单步生成"
+      },
       "subtitle": {
         "en": "ToolExecutionPort, ExecutionJournal durability & TextGeneration helper.",
         "zh": "ToolExecutionPort、ExecutionJournal 日志契约与单步 TextGeneration。"
@@ -378,11 +450,17 @@
       "group": "grp-l2",
       "role": "harness",
       "tone": "emerald",
-      "badge": { "en": "L2 · Minimal", "zh": "L2 · 最小闭环" },
-      "title": { "en": "createMinimalHarness", "zh": "createMinimalHarness" },
+      "badge": {
+        "en": "L2 · Minimal",
+        "zh": "L2 · 最小闭环"
+      },
+      "title": {
+        "en": "createMinimalHarness",
+        "zh": "createMinimalHarness"
+      },
       "subtitle": {
-        "en": "4-tool minimal profile, <600t prompt, approval policy & steering.",
-        "zh": "默认 4 工具极简配置、<600t 提示词、审批策略与转向队列。"
+        "en": "Four tools, in-memory history and host-defined approval.",
+        "zh": "四种工具、内存历史和宿主审批策略。"
       },
       "code": "createMinimalHarness",
       "sources": [
@@ -401,11 +479,13 @@
       "invariants": {
         "en": [
           "Defaults to 4 core tools (Read, Write, Edit, Bash) and minimal prompt preset.",
-          "Shares createHarnessRuntime (composed on L1 AgentController via AgentHistoryPort) with L3 WorkspaceHarness."
+          "Shares createHarnessRuntime (composed on L1 AgentController via AgentHistoryPort) with L3 WorkspaceHarness.",
+          "Headless approval defaults to auto-approve. Supply an approval callback or deny-all to restrict operations that require review."
         ],
         "zh": [
           "默认采用 Read/Write/Edit/Bash 四工具与 minimal 精简提示词预设。",
-          "与 L3 WorkspaceHarness 共用基于 L1 AgentController + AgentHistoryPort 组合的 createHarnessRuntime。"
+          "与 L3 WorkspaceHarness 共用基于 L1 AgentController + AgentHistoryPort 组合的 createHarnessRuntime。",
+          "无界面模式默认自动批准。需要限制待审操作时，提供审批回调或设置 deny-all。"
         ]
       },
       "x": 52,
@@ -418,8 +498,14 @@
       "group": "grp-l2",
       "role": "harness",
       "tone": "emerald",
-      "badge": { "en": "L2 · Tools", "zh": "L2 · 工具引擎" },
-      "title": { "en": "Tool SDK, Registry & Policy", "zh": "工具 SDK、注册表与权限" },
+      "badge": {
+        "en": "L2 · Tools",
+        "zh": "L2 · 工具引擎"
+      },
+      "title": {
+        "en": "Tool SDK, Registry & Policy",
+        "zh": "工具 SDK、注册表与权限"
+      },
       "subtitle": {
         "en": "ToolProfile sets, executeBatch, ToolInterceptors, path policy & file queues.",
         "zh": "ToolProfile 工具集、并发批处理、ToolInterceptors、路径边界与写队列。"
@@ -468,8 +554,14 @@
       "group": "grp-l2",
       "role": "harness",
       "tone": "emerald",
-      "badge": { "en": "L2 · Prompt", "zh": "L2 · 提示词装配" },
-      "title": { "en": "Dynamic System Prompt", "zh": "动态系统提示词引擎" },
+      "badge": {
+        "en": "L2 · Prompt",
+        "zh": "L2 · 提示词装配"
+      },
+      "title": {
+        "en": "Dynamic System Prompt",
+        "zh": "动态系统提示词引擎"
+      },
       "subtitle": {
         "en": "Trust-safe buildSystemPrompt + user-role buildAttributedContextMessages.",
         "zh": "信任分层 buildSystemPrompt 与 user 角色 buildAttributedContextMessages。"
@@ -506,11 +598,17 @@
       "group": "grp-l3",
       "role": "extension",
       "tone": "violet",
-      "badge": { "en": "L3 · Workspace", "zh": "L3 · 工作区" },
-      "title": { "en": "createWorkspaceHarness", "zh": "createWorkspaceHarness" },
+      "badge": {
+        "en": "L3 · Workspace",
+        "zh": "L3 · 工作区"
+      },
+      "title": {
+        "en": "createWorkspaceHarness",
+        "zh": "createWorkspaceHarness"
+      },
       "subtitle": {
-        "en": "AGENTS.md & skills discovery, shared compaction & overflow recovery.",
-        "zh": "自动发现项目规范与技能、共享摘要压缩及溢出恢复。"
+        "en": "Project guidance, skill discovery and optional JSONL sessions.",
+        "zh": "项目指引、技能发现和可选 JSONL 持久化。"
       },
       "code": "createWorkspaceHarness / generateCompactionSummary",
       "sources": [
@@ -523,7 +621,8 @@
         "packages/coding-agent/src/extensions/builtin/verification-command.ts",
         "packages/coding-agent/src/context/compaction/summarizer.ts",
         "packages/coding-agent/src/workspace/project-guidance.ts",
-        "packages/coding-agent/src/skills/snapshot.ts"
+        "packages/coding-agent/src/skills/snapshot.ts",
+        "packages/coding-agent/src/prompt/agent-instructions.ts"
       ],
       "symbols": [
         "createWorkspaceHarness",
@@ -532,16 +631,19 @@
         "createFrontierHarnessExtensions",
         "createReasoningSandwichExtension",
         "loadProjectInstructions",
-        "createSkillSnapshot"
+        "createSkillSnapshot",
+        "skillDiscovery"
       ],
       "invariants": {
         "en": [
           "Shares generateCompactionSummary (bounded thinkingEffort, hot-cache toolChoice: 'none') with L4 and carries file inventories plus user-only <pinned-constraints>.",
-          "Provides checkpointWorkspace/rewindWorkspace rollback alignment and composable middleware (diff-first SpecCritic, ReasoningSandwich, file:line VerificationGate)."
+          "Provides checkpointWorkspace/rewindWorkspace rollback alignment and composable middleware (diff-first SpecCritic, ReasoningSandwich, file:line VerificationGate).",
+          "Discovery runs at creation. The full tool profile exposes skill lookup. Deferred matches are selected from the current prompt."
         ],
         "zh": [
           "与 L4 共用 generateCompactionSummary（有界 thinkingEffort、热缓存 toolChoice: 'none'），多轮压缩间继承文件清单与纯用户 <pinned-constraints>。",
-          "提供 checkpointWorkspace/rewindWorkspace 磁盘对齐回滚及可组合中间件（Diff 级 SpecCritic、ReasoningSandwich、file:line 引用校验）。"
+          "提供 checkpointWorkspace/rewindWorkspace 磁盘对齐回滚及可组合中间件（Diff 级 SpecCritic、ReasoningSandwich、file:line 引用校验）。",
+          "创建时发现工作区资源。完整工具配置提供技能检索，按当前请求筛选延迟加载的候选项。"
         ]
       },
       "x": 52,
@@ -554,8 +656,14 @@
       "group": "grp-l3",
       "role": "storage",
       "tone": "violet",
-      "badge": { "en": "L3 · Session", "zh": "L3 · 会话树" },
-      "title": { "en": "SessionTree & Cut-Point", "zh": "会话树、JSONL 与安全切点" },
+      "badge": {
+        "en": "L3 · Session",
+        "zh": "L3 · 会话树"
+      },
+      "title": {
+        "en": "SessionTree & Cut-Point",
+        "zh": "会话树、JSONL 与安全切点"
+      },
       "subtitle": {
         "en": "Append-only tree branching, rollback-safe JSONL & safe compaction cuts.",
         "zh": "只追加分支会话树、回滚安全 JSONL 持久化与工具配对安全切点。"
@@ -587,8 +695,14 @@
       "group": "grp-l3",
       "role": "extension",
       "tone": "violet",
-      "badge": { "en": "L3 · Extensions", "zh": "L3 · 扩展运行时" },
-      "title": { "en": "Typed ExtensionRunner", "zh": "类型化扩展运行时" },
+      "badge": {
+        "en": "L3 · Extensions",
+        "zh": "L3 · 扩展运行时"
+      },
+      "title": {
+        "en": "Typed ExtensionRunner",
+        "zh": "类型化扩展运行时"
+      },
       "subtitle": {
         "en": "9 hooks, fail-closed ToolInterceptors, custom tools & prompt slices.",
         "zh": "9 个生命周期钩子、失败关闭 ToolInterceptors、自定义工具与提示词。"
@@ -626,11 +740,17 @@
       "group": "grp-l4",
       "role": "harness",
       "tone": "amber",
-      "badge": { "en": "L4 · Orchestrator", "zh": "L4 · 会话编排" },
-      "title": { "en": "CodingAgent & TurnExecutor", "zh": "CodingAgent 与 TurnExecutor" },
+      "badge": {
+        "en": "L4 · Orchestrator",
+        "zh": "L4 · 会话编排"
+      },
+      "title": {
+        "en": "CodingAgent & TurnExecutor",
+        "zh": "CodingAgent 与 TurnExecutor"
+      },
       "subtitle": {
-        "en": "Admission gate, shared SessionCompactor + ext hooks, MCP, Memory & Research.",
-        "zh": "准入控制、共享压缩器与扩展钩子、MCP、持久记忆与只读调研子代理。"
+        "en": "Context, approvals, MCP, memory and read-only research.",
+        "zh": "上下文、审批、MCP、记忆与只读调研。"
       },
       "code": "CodingAgent / SessionCompactor",
       "sources": [
@@ -643,7 +763,10 @@
         "packages/coding-agent/src/context/compaction/summarizer.ts",
         "packages/coding-agent/src/tools/workspace-tools.ts",
         "packages/coding-agent/src/tools/delegate-research-tool.ts",
-        "packages/coding-agent/src/tools/task-progress-tool.ts"
+        "packages/coding-agent/src/tools/task-progress-tool.ts",
+        "packages/coding-agent/src/runtime/turn/context.ts",
+        "packages/coding-agent/src/tools/save-skill.ts",
+        "src/main/ai/memory/recall.ts"
       ],
       "symbols": [
         "CodingAgent",
@@ -651,16 +774,21 @@
         "SessionCompactor",
         "generateCompactionSummary",
         "findStaleTaskDependencies",
-        "createWorkspaceTools"
+        "createWorkspaceTools",
+        "captureTurnContext",
+        "createSaveSkillTool",
+        "selectRecallRecords"
       ],
       "invariants": {
         "en": [
           "Wires ExtensionRunner onBeforeCompact/onAfterCompact into SessionCompactor; RecordTaskProgress pins SHA-256 file dependencies for PlanFence staleness alerts.",
-          "DelegateResearch uses isolated sessionId short-cache and keeps tools + toolChoice: 'none' on synthesis while bounding steps, calls, tokens and bytes."
+          "DelegateResearch uses isolated sessionId short-cache and keeps tools + toolChoice: 'none' on synthesis while bounding steps, calls, tokens and bytes.",
+          "Optional skill suggestions are selected per turn. SaveSkill requires opt-in, a successful verification and a separate approval."
         ],
         "zh": [
           "将 ExtensionRunner 压缩钩子接入共享 SessionCompactor；RecordTaskProgress 记录依赖文件 SHA-256 指纹并在外部改动时触发 PlanFence 过期预警。",
-          "DelegateResearch 启用独立 sessionId 短缓存并在综合步保持 tools + toolChoice: 'none'，同时严控步数、调用量、Token 与字节上限。"
+          "DelegateResearch 启用独立 sessionId 短缓存并在综合步保持 tools + toolChoice: 'none'，同时严控步数、调用量、Token 与字节上限。",
+          "每轮按需筛选技能建议。SaveSkill 要求开启提取、验证通过并单独审批。"
         ]
       },
       "x": 52,
@@ -673,8 +801,14 @@
       "group": "grp-l4",
       "role": "storage",
       "tone": "amber",
-      "badge": { "en": "L4 · Electron Main", "zh": "L4 · 主进程" },
-      "title": { "en": "SessionHost, Models & SQLite", "zh": "桌面宿主、模型与 SQLite" },
+      "badge": {
+        "en": "L4 · Electron Main",
+        "zh": "L4 · 主进程"
+      },
+      "title": {
+        "en": "SessionHost, Models & SQLite",
+        "zh": "桌面宿主、模型与 SQLite"
+      },
       "subtitle": {
         "en": "Binds the agent to SQLite, model selection and window approvals.",
         "zh": "连接 Agent、SQLite 会话、模型选择与窗口审批。"
@@ -735,8 +869,14 @@
       "group": "grp-l4",
       "role": "storage",
       "tone": "amber",
-      "badge": { "en": "L4 · IPC / UI", "zh": "L4 · 预加载/渲染" },
-      "title": { "en": "Preload & Renderer Chat", "zh": "Preload 与渲染进程 UI" },
+      "badge": {
+        "en": "L4 · IPC / UI",
+        "zh": "L4 · 预加载/渲染"
+      },
+      "title": {
+        "en": "Preload & Renderer Chat",
+        "zh": "Preload 与渲染进程 UI"
+      },
       "subtitle": {
         "en": "Preload exposes window.api. Chat hooks read messages and approvals.",
         "zh": "预加载层暴露 window.api，聊天界面分别订阅消息和审批。"
@@ -791,8 +931,14 @@
       "group": "grp-l5",
       "role": "eval",
       "tone": "rose",
-      "badge": { "en": "L5 · Fake L0", "zh": "L5 · 仿真基座" },
-      "title": { "en": "FauxChatProvider", "zh": "确定性仿真 Provider" },
+      "badge": {
+        "en": "L5 · Fake L0",
+        "zh": "L5 · 仿真基座"
+      },
+      "title": {
+        "en": "FauxChatProvider",
+        "zh": "确定性仿真 Provider"
+      },
       "subtitle": {
         "en": "Scripted turns, invalid calls, errors & simulated cache hits.",
         "zh": "可编排响应、异常调用、错误注入与提示词缓存模拟。"
@@ -829,8 +975,14 @@
       "group": "grp-l5",
       "role": "gate",
       "tone": "rose",
-      "badge": { "en": "Guard · ESLint", "zh": "门禁 · 架构规则" },
-      "title": { "en": "architecture/process-imports", "zh": "进程与包边界 ESLint" },
+      "badge": {
+        "en": "Guard · ESLint",
+        "zh": "门禁 · 架构规则"
+      },
+      "title": {
+        "en": "architecture/process-imports",
+        "zh": "进程与包边界 ESLint"
+      },
       "subtitle": {
         "en": "Enforces process, main/ai/mcp & acyclic internal package DAG guards.",
         "zh": "强制进程边界、main/ai/mcp 方向与无环内部包依赖图规则。"
@@ -858,8 +1010,14 @@
       "group": "grp-l5",
       "role": "gate",
       "tone": "rose",
-      "badge": { "en": "Seam · L2 Ops", "zh": "接缝 · 注入操作" },
-      "title": { "en": "WorkspaceOperations", "zh": "可注入工具操作接缝" },
+      "badge": {
+        "en": "Seam · L2 Ops",
+        "zh": "接缝 · 注入操作"
+      },
+      "title": {
+        "en": "WorkspaceOperations",
+        "zh": "可注入工具操作接缝"
+      },
       "subtitle": {
         "en": "Injectable FS, Ripgrep & Bash process-group ops + permissions.",
         "zh": "可替换读写、搜索、进程组 Bash 操作接口与权限校验。"
@@ -898,26 +1056,41 @@
       "group": "grp-l5",
       "role": "eval",
       "tone": "rose",
-      "badge": { "en": "L5 · Eval Rail", "zh": "L5 · 测试基座" },
-      "title": { "en": "createTestHarness", "zh": "createTestHarness" },
+      "badge": {
+        "en": "L5 · Eval Rail",
+        "zh": "L5 · 测试基座"
+      },
+      "title": {
+        "en": "createTestHarness",
+        "zh": "createTestHarness"
+      },
       "subtitle": {
-        "en": "Temp-dir workspace, seeded files, event & trace recorder.",
-        "zh": "隔离临时工作区、预置文件、事件与工具轨迹全量录制。"
+        "en": "Isolated workspace, scripted model and event traces.",
+        "zh": "隔离工作区、脚本化模型与事件轨迹。"
       },
       "code": "createTestHarness / eventsOfType",
       "sources": [
         "packages/coding-agent/src/harness/test.ts",
-        "packages/coding-agent/src/harness/index.ts"
+        "packages/coding-agent/src/harness/index.ts",
+        "scripts/eval/context-live.mjs"
       ],
-      "symbols": ["createTestHarness", "TestHarness", "eventsOfType", "getToolTraces"],
+      "symbols": [
+        "createTestHarness",
+        "TestHarness",
+        "eventsOfType",
+        "getToolTraces",
+        "runContextLive"
+      ],
       "invariants": {
         "en": [
           "Combines createWorkspaceHarness + createFauxChatProvider in isolated tmpdir.",
-          "cleanup() disposes harness handles and removes temporary directories."
+          "cleanup() disposes harness handles and removes temporary directories.",
+          "The context-live suite separately uses the configured provider and records usage and tool outcomes."
         ],
         "zh": [
           "在隔离临时目录内组合 WorkspaceHarness 与 FauxChatProvider。",
-          "cleanup() 负责释放订阅句柄并安全清理临时目录。"
+          "cleanup() 负责释放订阅句柄并安全清理临时目录。",
+          "独立的 context-live 套件调用配置的模型服务，记录用量与工具结果。"
         ]
       },
       "x": 960,
@@ -930,8 +1103,14 @@
       "group": "grp-l5",
       "role": "gate",
       "tone": "rose",
-      "badge": { "en": "Seam · Pure", "zh": "接缝 · 纯契约" },
-      "title": { "en": "Contracts & Diagnostics", "zh": "纯契约边界与诊断" },
+      "badge": {
+        "en": "Seam · Pure",
+        "zh": "接缝 · 纯契约"
+      },
+      "title": {
+        "en": "Contracts & Diagnostics",
+        "zh": "纯契约边界与诊断"
+      },
       "subtitle": {
         "en": "Zod-only shared schemas + SQLite lazy-metadata diagnostics.",
         "zh": "仅依赖 Zod 的跨进程契约，以及零大载荷扫描的诊断查询。"
@@ -967,7 +1146,10 @@
       "toSide": "top",
       "style": "solid",
       "tone": "indigo",
-      "label": { "en": "ProviderStreamPart", "zh": "归一化流分片" },
+      "label": {
+        "en": "ProviderStreamPart",
+        "zh": "归一化流分片"
+      },
       "labelPos": [184, 339]
     },
     {
@@ -978,7 +1160,10 @@
       "toSide": "top",
       "style": "solid",
       "tone": "indigo",
-      "label": { "en": "ChatProvider", "zh": "ChatProvider 接口" },
+      "label": {
+        "en": "ChatProvider",
+        "zh": "ChatProvider 接口"
+      },
       "labelPos": [464, 339]
     },
     {
@@ -989,7 +1174,10 @@
       "toSide": "top",
       "style": "solid",
       "tone": "teal",
-      "label": { "en": "runModelLoop / AgentEvent", "zh": "循环事件与步进" },
+      "label": {
+        "en": "runModelLoop / AgentEvent",
+        "zh": "循环事件与步进"
+      },
       "labelPos": [184, 569]
     },
     {
@@ -1001,7 +1189,10 @@
       "style": "solid",
       "tone": "teal",
       "waypoints": [[744, 569], [464, 569]],
-      "label": { "en": "ToolExecutionPort", "zh": "工具执行端口" },
+      "label": {
+        "en": "ToolExecutionPort",
+        "zh": "工具执行端口"
+      },
       "labelPos": [604, 569]
     },
     {
@@ -1012,7 +1203,10 @@
       "toSide": "top",
       "style": "solid",
       "tone": "emerald",
-      "label": { "en": "createHarnessRuntime", "zh": "复用基础运行时" },
+      "label": {
+        "en": "createHarnessRuntime",
+        "zh": "复用基础运行时"
+      },
       "labelPos": [184, 799]
     },
     {
@@ -1024,7 +1218,10 @@
       "style": "solid",
       "tone": "emerald",
       "waypoints": [[464, 799], [744, 799]],
-      "label": { "en": "ToolInterceptors", "zh": "工具拦截器桥接" },
+      "label": {
+        "en": "ToolInterceptors",
+        "zh": "工具拦截器桥接"
+      },
       "labelPos": [604, 799]
     },
     {
@@ -1035,7 +1232,10 @@
       "toSide": "top",
       "style": "solid",
       "tone": "violet",
-      "label": { "en": "Extensions / CutPoint", "zh": "扩展与切点能力" },
+      "label": {
+        "en": "Extensions / CutPoint",
+        "zh": "扩展与切点能力"
+      },
       "labelPos": [184, 1029]
     },
     {
@@ -1046,7 +1246,10 @@
       "toSide": "top",
       "style": "dashed",
       "tone": "violet",
-      "label": { "en": "Replay Parity", "zh": "重放语义对齐" },
+      "label": {
+        "en": "Replay Parity",
+        "zh": "重放语义对齐"
+      },
       "labelPos": [464, 1029]
     },
     {

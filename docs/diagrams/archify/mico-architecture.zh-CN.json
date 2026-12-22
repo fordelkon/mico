@@ -1,0 +1,715 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Mico · 桌面架构",
+    "locale": "zh-CN",
+    "output": "docs/diagrams/mico-architecture.zh-CN.html",
+    "quality_profile": "showcase",
+    "views": [
+      {
+        "id": "ipc-seam",
+        "label": "IPC 与事件",
+        "focus": ["renderer_ui", "chat_runtime", "preload_bridge", "shared_contracts", "ipc_gate"],
+        "note": "渲染进程先订阅事件，再调用 startTurn。主进程校验窗口和请求，通过 chat:turn-event 推送事件。"
+      },
+      {
+        "id": "host",
+        "label": "桌面状态",
+        "focus": [
+          "desktop_shell",
+          "ipc_gate",
+          "desktop_host",
+          "host_services",
+          "session_store",
+          "sqlite_store"
+        ],
+        "note": "主进程打开两个数据库。会话日志记录每次尝试和工具结果，Models 单独保存服务商设置。"
+      },
+      {
+        "id": "execution",
+        "label": "模型与工具",
+        "focus": ["desktop_host", "coding_agent", "agent_core", "ai_providers", "host_services"],
+        "note": "桌面回合直接调用模型循环。打开编程代理图查看工具权限，或打开模型服务图了解协议。"
+      }
+    ],
+    "repository": {
+      "url": "https://github.com/fordelkon/mico.git",
+      "revision": "33ee83c1eb5a16fbbfce68a629746e9c16d858aa"
+    },
+    "legend": {
+      "entries": {
+        "cloud": {
+          "label": "模型服务包"
+        },
+        "messagebus": {
+          "label": "共享契约"
+        },
+        "security": {
+          "label": "边界检查"
+        },
+        "backend": {
+          "label": "运行时"
+        }
+      }
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "ui_library",
+      "type": "frontend",
+      "label": "@mico/ui",
+      "sublabel": "InkProvider · Sidebar · Tooltip",
+      "tag": "packages/ui",
+      "pos": [50, 66],
+      "size": [276, 72],
+      "explanation": "渲染进程使用共享的 React 组件和 Ink 基础组件。UI 包独立于应用代码。",
+      "sources": [
+        {
+          "path": "packages/ui/src/index.ts",
+          "line": 1,
+          "end_line": 14
+        },
+        {
+          "path": "src/renderer/App.tsx",
+          "line": 189,
+          "end_line": 200
+        },
+        {
+          "path": "scripts/lint/architecture.mjs",
+          "line": 8,
+          "end_line": 18
+        }
+      ]
+    },
+    {
+      "id": "renderer_ui",
+      "type": "frontend",
+      "label": "React 工作区",
+      "sublabel": "App · ChatMain · AppSidebar",
+      "tag": "src/renderer",
+      "pos": [446, 66],
+      "size": [276, 72],
+      "explanation": "App 让侧栏与当前聊天共用工作区状态，并向聊天组件提供会话、审批和导航操作。",
+      "sources": [
+        {
+          "path": "src/renderer/main.tsx",
+          "line": 7,
+          "end_line": 15
+        },
+        {
+          "path": "src/renderer/App.tsx",
+          "line": 18,
+          "end_line": 31
+        },
+        {
+          "path": "src/renderer/App.tsx",
+          "line": 139,
+          "end_line": 186
+        }
+      ]
+    },
+    {
+      "id": "chat_runtime",
+      "type": "frontend",
+      "label": "聊天会话",
+      "sublabel": "ElectronChatTransport",
+      "tag": "hooks/chat",
+      "pos": [842, 66],
+      "size": [276, 72],
+      "explanation": "工作区协调导航和发送。传输层先注册回合监听器，按请求 ID 过滤事件，再通过桌面 API 调用 startTurn。",
+      "sources": [
+        {
+          "path": "src/renderer/hooks/chat/use-chat-workspace.ts",
+          "line": 61,
+          "end_line": 80
+        },
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 185,
+          "end_line": 224
+        },
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 268,
+          "end_line": 296
+        }
+      ]
+    },
+    {
+      "id": "arch_lint",
+      "type": "security",
+      "label": "导入规则",
+      "sublabel": "architecture/process-imports",
+      "tag": "scripts/lint",
+      "pos": [50, 236],
+      "size": [276, 72],
+      "explanation": "开发时，静态检查会核对进程间导入和包内依赖。例如，共享的重放和传输代码不能导入协议适配器。",
+      "sources": [
+        {
+          "path": "scripts/lint/architecture.mjs",
+          "line": 8,
+          "end_line": 18
+        },
+        {
+          "path": "scripts/lint/architecture.mjs",
+          "line": 48,
+          "end_line": 59
+        },
+        {
+          "path": "scripts/lint/architecture.mjs",
+          "line": 82,
+          "end_line": 94
+        }
+      ]
+    },
+    {
+      "id": "shared_contracts",
+      "type": "messagebus",
+      "label": "共享 IPC 契约",
+      "sublabel": "ipcManifest · Zod 校验",
+      "tag": "src/shared",
+      "pos": [446, 236],
+      "size": [276, 72],
+      "explanation": "清单将 API 方法映射到通道。主进程用共享结构解析请求、响应和推送事件。预加载脚本运行时只需要清单。",
+      "sources": [
+        {
+          "path": "src/shared/IpcChannel.ts",
+          "line": 126,
+          "end_line": 149
+        },
+        {
+          "path": "src/shared/ipc/contracts.ts",
+          "line": 127,
+          "end_line": 149
+        },
+        {
+          "path": "src/shared/ipc/contracts.ts",
+          "line": 262,
+          "end_line": 274
+        }
+      ]
+    },
+    {
+      "id": "preload_bridge",
+      "type": "security",
+      "label": "隔离预加载",
+      "sublabel": "createDesktopApi · contextBridge",
+      "tag": "src/preload",
+      "pos": [842, 236],
+      "size": [276, 72],
+      "explanation": "预加载脚本将指定的方法和订阅映射到 Electron IPC。隔离的渲染进程通过 window.api 访问 chat、sessions、providers 等接口。",
+      "sources": [
+        {
+          "path": "src/preload/index.ts",
+          "line": 1,
+          "end_line": 15
+        },
+        {
+          "path": "src/preload/desktop-api.ts",
+          "line": 44,
+          "end_line": 76
+        },
+        {
+          "path": "src/preload/desktop-api.ts",
+          "line": 106,
+          "end_line": 133
+        }
+      ]
+    },
+    {
+      "id": "desktop_shell",
+      "type": "backend",
+      "label": "窗口与生命周期",
+      "sublabel": "MainWindow · SystemTray",
+      "tag": "src/main/desktop",
+      "pos": [50, 420],
+      "size": [276, 72],
+      "explanation": "主进程先打开本地存储并标记中断的运行，再创建窗口。退出时停止接收新请求，启动 MCP 关闭流程，保存服务商草稿，等待代理收尾后关闭存储。",
+      "sources": [
+        {
+          "path": "src/main/main.ts",
+          "line": 38,
+          "end_line": 90
+        },
+        {
+          "path": "src/main/main.ts",
+          "line": 195,
+          "end_line": 222
+        },
+        {
+          "path": "src/main/ai/mcp/servers.ts",
+          "line": 437,
+          "end_line": 454
+        }
+      ]
+    },
+    {
+      "id": "desktop_host",
+      "type": "backend",
+      "label": "会话宿主",
+      "sublabel": "SessionHost · ToolApprovals",
+      "tag": "src/main/ai/session",
+      "pos": [446, 420],
+      "size": [276, 72],
+      "explanation": "宿主创建 SQLite 会话存储，连同按窗口区分的审批回调注入 CodingAgent。IPC 将执行请求交给代理，通过会话存储读取历史。",
+      "sources": [
+        {
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 43,
+          "end_line": 83
+        },
+        {
+          "path": "src/main/main.ts",
+          "line": 57,
+          "end_line": 75
+        },
+        {
+          "path": "src/main/ipc/register.ts",
+          "line": 208,
+          "end_line": 262
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-runtime-workflow.zh-CN.html",
+          "label": "追踪请求",
+          "diagram_type": "workflow"
+        }
+      ]
+    },
+    {
+      "id": "ipc_gate",
+      "type": "security",
+      "label": "IPC 入口校验",
+      "sublabel": "registerIpc · RendererSenderGate",
+      "tag": "src/main/ipc",
+      "emphasis": true,
+      "pos": [842, 420],
+      "size": [276, 72],
+      "explanation": "主进程解析输入前会核对页面框架、网址和窗口，将回合绑定到发送窗口，并在投递前校验事件。发送方失效时，取消该窗口的任务。",
+      "sources": [
+        {
+          "path": "src/main/ipc/register.ts",
+          "line": 134,
+          "end_line": 158
+        },
+        {
+          "path": "src/main/ipc/define-channel.ts",
+          "line": 45,
+          "end_line": 78
+        },
+        {
+          "path": "src/main/ipc/renderer-sender-gate.ts",
+          "line": 24,
+          "end_line": 56
+        }
+      ]
+    },
+    {
+      "id": "session_store",
+      "type": "backend",
+      "label": "运行与工具日志",
+      "sublabel": "SqliteSessionStore · SessionRuns",
+      "tag": "ai/session",
+      "pos": [50, 584],
+      "size": [276, 72],
+      "explanation": "回合句柄记录已接收的模型步骤、工具启动及每项结果。已启动的操作若结果未知，恢复流程会拒绝重试。",
+      "sources": [
+        {
+          "path": "src/main/ai/session/sqlite-session-store.ts",
+          "line": 431,
+          "end_line": 475
+        },
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 81,
+          "end_line": 111
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 245,
+          "end_line": 267
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-tool-execution.zh-CN.html",
+          "label": "查看工具恢复",
+          "diagram_type": "workflow"
+        }
+      ]
+    },
+    {
+      "id": "sqlite_store",
+      "type": "database",
+      "label": "独立 SQLite 数据库",
+      "sublabel": "SessionDatabase · ProviderDatabase",
+      "tag": "src/main/data",
+      "pos": [446, 584],
+      "size": [276, 72],
+      "explanation": "会话历史和模型目录分别存放在桌面数据目录下的两个数据库，各自维护迁移记录。",
+      "sources": [
+        {
+          "path": "src/main/data/sessions/database.ts",
+          "line": 14,
+          "end_line": 53
+        },
+        {
+          "path": "src/main/data/providers/database.ts",
+          "line": 18,
+          "end_line": 63
+        },
+        {
+          "path": "src/main/ai/models/models.ts",
+          "line": 75,
+          "end_line": 100
+        }
+      ]
+    },
+    {
+      "id": "host_services",
+      "type": "backend",
+      "label": "桌面服务",
+      "sublabel": "Models · Workspaces · Memories · MCP",
+      "tag": "src/main/ai",
+      "pos": [842, 584],
+      "size": [276, 72],
+      "explanation": "主进程将 Models、Memories 和 McpServers 传给 SessionHost。IPC 单独处理工作区操作。Models 管理服务商设置、模型发现和服务实例缓存。",
+      "sources": [
+        {
+          "path": "src/main/main.ts",
+          "line": 40,
+          "end_line": 75
+        },
+        {
+          "path": "src/main/ipc/register.ts",
+          "line": 266,
+          "end_line": 285
+        },
+        {
+          "path": "src/main/ai/models/models.ts",
+          "line": 75,
+          "end_line": 139
+        }
+      ]
+    },
+    {
+      "id": "coding_agent",
+      "type": "backend",
+      "label": "@mico/coding-agent",
+      "sublabel": "L4 · 桌面回合持久化",
+      "tag": "packages/coding-agent",
+      "emphasis": true,
+      "pos": [50, 768],
+      "size": [276, 72],
+      "drilldowns": [
+        {
+          "href": "mico-coding-agent.zh-CN.html",
+          "label": "对比代理入口",
+          "diagram_type": "architecture"
+        },
+        {
+          "href": "mico-runtime-workflow.zh-CN.html",
+          "label": "追踪桌面回合",
+          "diagram_type": "workflow"
+        },
+        {
+          "href": "mico-context-assembly.zh-CN.html",
+          "label": "查看上下文与 MCP 审批",
+          "diagram_type": "workflow"
+        }
+      ],
+      "explanation": "TurnExecutor 使用日志、工作区工具和上下文快照执行已获准的回合。无头的最小入口和工作区入口则使用 AgentController。两条路径共用模型循环。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 183,
+          "end_line": 235
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 281,
+          "end_line": 302
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 364,
+          "end_line": 396
+        }
+      ]
+    },
+    {
+      "id": "agent_core",
+      "type": "backend",
+      "label": "@mico/agent-core",
+      "sublabel": "L1 · 模型循环与控制器",
+      "tag": "packages/agent-core",
+      "pos": [446, 768],
+      "size": [276, 72],
+      "explanation": "循环收集服务商返回的事件。接入日志时先记录已接收的步骤，再通过 ToolExecutionPort 分发符合条件的调用。AgentController 为无头运行提供历史和队列。",
+      "sources": [
+        {
+          "path": "packages/agent-core/src/contracts.ts",
+          "line": 46,
+          "end_line": 57
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 176,
+          "end_line": 211
+        },
+        {
+          "path": "packages/agent-core/src/agent-controller.ts",
+          "line": 477,
+          "end_line": 540
+        }
+      ]
+    },
+    {
+      "id": "ai_providers",
+      "type": "cloud",
+      "label": "@mico/ai-providers",
+      "sublabel": "L0 · HTTP、SSE 与 NDJSON",
+      "tag": "HTTP · SSE · NDJSON",
+      "pos": [842, 768],
+      "size": [276, 72],
+      "explanation": "工厂先规整重放历史，再调用选定的适配器。打开子图可对比四种协议，并查看两种 OpenAI 接口共用的请求上下文。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 21,
+          "end_line": 67
+        },
+        {
+          "path": "packages/ai-providers/src/provider-registry.ts",
+          "line": 59,
+          "end_line": 92
+        },
+        {
+          "path": "packages/ai-providers/src/transport/request-context.ts",
+          "line": 1,
+          "end_line": 19
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-ai-providers.zh-CN.html",
+          "label": "对比四种协议",
+          "diagram_type": "architecture"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "渲染进程 · React",
+      "wraps": ["ui_library", "renderer_ui", "chat_runtime"]
+    },
+    {
+      "kind": "security-group",
+      "label": "预加载与共享契约",
+      "wraps": ["shared_contracts", "preload_bridge"]
+    },
+    {
+      "kind": "region",
+      "label": "Electron 主进程",
+      "wraps": [
+        "desktop_shell",
+        "desktop_host",
+        "ipc_gate",
+        "session_store",
+        "sqlite_store",
+        "host_services"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "代理包 · 桌面回合在主进程执行",
+      "wraps": ["coding_agent", "agent_core", "ai_providers"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "ui-uses-kit",
+      "from": "renderer_ui",
+      "to": "ui_library",
+      "label": "组件",
+      "variant": "dashed"
+    },
+    {
+      "id": "ui-to-chat-runtime",
+      "from": "renderer_ui",
+      "to": "chat_runtime",
+      "label": "会话状态",
+      "variant": "emphasis"
+    },
+    {
+      "id": "runtime-to-preload",
+      "from": "chat_runtime",
+      "to": "preload_bridge",
+      "label": "window.api",
+      "variant": "emphasis"
+    },
+    {
+      "id": "preload-reads-manifest",
+      "from": "preload_bridge",
+      "to": "shared_contracts",
+      "label": "通道清单",
+      "variant": "dashed"
+    },
+    {
+      "id": "preload-to-ipc-gate",
+      "from": "preload_bridge",
+      "to": "ipc_gate",
+      "label": "chat:start-turn",
+      "variant": "security"
+    },
+    {
+      "id": "ipc-validates-contracts",
+      "from": "ipc_gate",
+      "to": "shared_contracts",
+      "label": "校验",
+      "variant": "dashed",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "ipc-to-desktop-host",
+      "from": "ipc_gate",
+      "to": "desktop_host",
+      "label": "绑定窗口",
+      "variant": "emphasis"
+    },
+    {
+      "id": "host-composes-services",
+      "from": "desktop_host",
+      "to": "host_services",
+      "label": "模型、记忆、MCP",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "ipc-desktop-controls",
+      "from": "ipc_gate",
+      "to": "desktop_shell",
+      "label": "窗口控制",
+      "fromSide": "top",
+      "toSide": "top"
+    },
+    {
+      "id": "ipc-workspace",
+      "from": "ipc_gate",
+      "to": "host_services",
+      "label": "设置"
+    },
+    {
+      "id": "host-persists-sessions",
+      "from": "desktop_host",
+      "to": "session_store",
+      "label": "注入存储"
+    },
+    {
+      "id": "session-database",
+      "from": "session_store",
+      "to": "sqlite_store",
+      "label": "运行事件"
+    },
+    {
+      "id": "services-persists-providers",
+      "from": "host_services",
+      "to": "sqlite_store",
+      "label": "模型目录"
+    },
+    {
+      "id": "host-drives-coding-agent",
+      "from": "desktop_host",
+      "to": "coding_agent",
+      "label": "startTurn",
+      "variant": "emphasis",
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "coding-agent-to-core",
+      "from": "coding_agent",
+      "to": "agent_core",
+      "label": "runModelLoop",
+      "variant": "emphasis"
+    },
+    {
+      "id": "core-to-providers",
+      "from": "agent_core",
+      "to": "ai_providers",
+      "label": "响应流",
+      "variant": "emphasis"
+    },
+    {
+      "id": "services-caches-providers",
+      "from": "host_services",
+      "to": "ai_providers",
+      "label": "缓存或列举",
+      "variant": "dashed"
+    },
+    {
+      "id": "lint-guards-processes",
+      "from": "arch_lint",
+      "to": "shared_contracts",
+      "label": "进程规则",
+      "variant": "security"
+    },
+    {
+      "id": "lint-guards-dag",
+      "from": "arch_lint",
+      "to": "coding_agent",
+      "label": "包依赖规则",
+      "variant": "security",
+      "fromSide": "left",
+      "toSide": "left"
+    },
+    {
+      "id": "ipc-push",
+      "from": "ipc_gate",
+      "to": "preload_bridge",
+      "label": "chat:turn-event",
+      "variant": "dashed"
+    },
+    {
+      "id": "preload-notify",
+      "from": "preload_bridge",
+      "to": "chat_runtime",
+      "label": "onTurnEvent",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "追踪一条消息",
+      "items": [
+        "传输层先订阅再发送。主进程绑定回合与窗口，经预加载脚本回传事件。",
+        "打开“会话宿主”，对比实时输出、已保存的回复和取消流程。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "定位状态",
+      "items": [
+        "桌面回合在分发前记录工具调用意图，逐项保存已结算的结果。",
+        "打开“运行与工具日志”，了解为何缺少结果的启动记录会阻止重试。"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "追踪模型步骤",
+      "items": [
+        "编程代理提供上下文、权限和工具。核心包运行循环，模型服务包负责与配置的端点通信。",
+        "左侧的导入规则会在静态检查时验证这些边界。"
+      ]
+    }
+  ]
+}

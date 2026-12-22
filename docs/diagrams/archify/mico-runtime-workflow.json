@@ -9,7 +9,7 @@
     "parentHref": "mico-architecture.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico.git",
-      "revision": "f1e4a203910ac38db098539f9c2871bf45f77739"
+      "revision": "7fe934da414928cefabdb131c775653358641d79"
     },
     "legend": {
       "mode": "hidden"
@@ -132,8 +132,8 @@
       "sources": [
         {
           "path": "src/main/ipc/register.ts",
-          "line": 112,
-          "end_line": 134
+          "line": 134,
+          "end_line": 159
         },
         {
           "path": "src/main/ipc/define-channel.ts",
@@ -142,8 +142,8 @@
         },
         {
           "path": "src/main/ipc/register.ts",
-          "line": 173,
-          "end_line": 177
+          "line": 208,
+          "end_line": 226
         }
       ],
       "width": 144
@@ -155,25 +155,32 @@
       "type": "backend",
       "label": "Check context",
       "sublabel": "History and budget",
-      "explanation": "The agent previews history, resolves the selected model and captures context. If the estimated input exceeds the configured limit, an available compactor can summarize eligible history beyond the last checkpoint once. The estimate must then fit or the request fails before beginTurn.",
+      "explanation": "For a new request, reserve output from the configured window and measure required context. An eligible hard overflow gets one compaction attempt and a recheck. Retries reuse their original profile and checkpoint.",
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 96,
-          "end_line": 114
+          "line": 120,
+          "end_line": 147
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 150,
-          "end_line": 188
+          "line": 193,
+          "end_line": 242
         },
         {
           "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 22,
-          "end_line": 61
+          "line": 64,
+          "end_line": 153
         }
       ],
-      "width": 144
+      "width": 144,
+      "drilldowns": [
+        {
+          "href": "mico-context-assembly.html",
+          "label": "Trace context and MCP approval",
+          "diagram_type": "workflow"
+        }
+      ]
     },
     {
       "id": "begin",
@@ -182,7 +189,7 @@
       "type": "database",
       "label": "Open a run",
       "sublabel": "beginTurn",
-      "explanation": "The session store admits the new turn in a transaction. It records the run, profile and user message and checks the replay history before commit. The returned handle ties subsequent journal writes to this run.",
+      "explanation": "The transaction records the user message, run and profile, pins the checkpoint and consumes a matching queued item when applicable. The store checks replay before committing.",
       "sources": [
         {
           "path": "src/main/ai/session/sqlite-session-store.ts",
@@ -210,7 +217,7 @@
       "label": "Stream a reply",
       "sublabel": "runModelLoop",
       "emphasis": true,
-      "explanation": "TurnExecutor runs the core loop with a provider, a tool registry and a journal. Each step reads a provider stream. The executor forwards visible chunks while the core assembles a complete assistant message and usage.",
+      "explanation": "Each step projects history, the pinned memory reference and any admitted optional context. A final budget check precedes the provider request. Visible text streams while the model step is still being assembled.",
       "drilldowns": [
         {
           "href": "mico-ai-providers.html",
@@ -220,19 +227,19 @@
       ],
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 342,
-          "end_line": 376
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 639,
+          "end_line": 668
         },
         {
-          "path": "packages/agent-core/src/loop/model-step-retry.ts",
-          "line": 52,
-          "end_line": 73
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 326,
+          "end_line": 366
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 314,
-          "end_line": 337
+          "line": 293,
+          "end_line": 338
         }
       ],
       "width": 144
@@ -288,7 +295,7 @@
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
           "line": 231,
-          "end_line": 248
+          "end_line": 251
         },
         {
           "path": "src/main/ai/session/sqlite-session-store.ts",
@@ -336,8 +343,8 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 373,
-          "end_line": 381
+          "line": 393,
+          "end_line": 401
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
@@ -429,13 +436,13 @@
       "sources": [
         {
           "path": "src/main/ipc/register.ts",
-          "line": 188,
-          "end_line": 189
+          "line": 237,
+          "end_line": 238
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 158,
-          "end_line": 164
+          "line": 161,
+          "end_line": 167
         }
       ],
       "width": 144
@@ -457,8 +464,8 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 373,
-          "end_line": 388
+          "line": 393,
+          "end_line": 408
         }
       ],
       "width": 144

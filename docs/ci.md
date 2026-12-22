@@ -7,7 +7,7 @@
 | `workflows.yml` | Validate GitHub Actions with actionlint | Pull requests and main pushes affecting `.github/`; manual |
 | `lint.yml` | Independent formatting and lint checks | Pull requests, main pushes, manual, reusable release validation |
 | `typecheck.yml` | Workspace type checks | Pull requests, main pushes, manual, reusable release validation |
-| `test.yml` | Parallel application, agent-core, coding-agent, UI, and provider coverage tests with TLA verification | Pull requests, main pushes, manual, reusable release validation |
+| `test.yml` | Parallel coverage checks for the app and four packages, [TLA+ model checks](harness-evaluation.md#tla-state-models) and UI browser tests | Pull requests, main pushes, manual, reusable release validation |
 | `e2e.yml` | Source regression on Windows and macOS | Pull requests, main pushes, manual |
 | `provider-checks.yml` | Tests against configured paid provider endpoints | Manual only |
 | `release.yml` | Validate a version tag, build installers, verify applications, and publish assets | Version-tag pushes; manual for an existing tag |

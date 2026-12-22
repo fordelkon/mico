@@ -1,0 +1,572 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Mico 编程代理 · 执行与状态",
+    "output": "docs/diagrams/mico-coding-agent.zh-CN.html",
+    "quality_profile": "showcase",
+    "locale": "zh-CN",
+    "parentHref": "mico-architecture.zh-CN.html",
+    "views": [
+      {
+        "id": "headless",
+        "label": "无头运行",
+        "focus": ["test_harness", "minimal", "workspace", "harness", "controller", "tree", "loop"],
+        "note": "最小入口与工作区入口共用控制器。测试入口在临时目录中运行工作区入口，并使用脚本化响应。"
+      },
+      {
+        "id": "durable",
+        "label": "持久化回合",
+        "focus": ["desktop", "runtime", "store", "sqlite_journal", "memory", "context", "loop"],
+        "note": "SessionHost 提供 SQLite 存储。CodingAgent 直接调用模型循环，通过存储接口记录工具结果。"
+      },
+      {
+        "id": "step",
+        "label": "模型步骤",
+        "focus": ["loop", "provider", "tools"],
+        "note": "循环收集响应流并检查调用是否完整。注册表负责授权并执行符合条件的调用。"
+      }
+    ],
+    "repository": {
+      "url": "https://github.com/fordelkon/mico.git",
+      "revision": "7fe934da414928cefabdb131c775653358641d79"
+    },
+    "legend": {
+      "entries": {
+        "external": {
+          "label": "桌面或模型服务"
+        },
+        "database": {
+          "label": "会话状态"
+        },
+        "security": {
+          "label": "工具策略"
+        },
+        "backend": {
+          "label": "执行"
+        }
+      }
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "desktop",
+      "type": "external",
+      "label": "桌面宿主",
+      "sublabel": "SessionHost · ToolApprovals",
+      "tag": "src/main/ai/session",
+      "explanation": "session-host.ts 创建 SqliteSessionStore，将其与按窗口区分的审批回调一起注入 CodingAgent。src/main/ipc/register.ts 将回合请求交给代理，将会话查询交给存储层。",
+      "sources": [
+        {
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 43,
+          "end_line": 78
+        },
+        {
+          "path": "src/main/ipc/register.ts",
+          "line": 208,
+          "end_line": 238
+        }
+      ]
+    },
+    {
+      "id": "test_harness",
+      "type": "backend",
+      "label": "L5 · 隔离测试",
+      "sublabel": "createTestHarness",
+      "tag": "harness/test.ts",
+      "explanation": "创建临时工作区，写入指定文件，并向 createWorkspaceHarness 提供模拟模型服务。默认关闭项目说明和技能的自动发现。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/harness/test.ts",
+          "line": 21,
+          "end_line": 65
+        }
+      ]
+    },
+    {
+      "id": "minimal",
+      "type": "backend",
+      "label": "L2 · 最小入口",
+      "sublabel": "createMinimalHarness",
+      "tag": "harness",
+      "explanation": "工作区默认提供 Read、Write、Edit 和 Bash。无头审批默认使用 auto-approve。处理不可信来源前，应限制工具并配置审批。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/harness/minimal.ts",
+          "line": 5,
+          "end_line": 15
+        },
+        {
+          "path": "packages/coding-agent/src/harness/active-tools.ts",
+          "line": 13,
+          "end_line": 42
+        },
+        {
+          "path": "packages/coding-agent/src/tools/workspace-tools.ts",
+          "line": 93,
+          "end_line": 111
+        }
+      ]
+    },
+    {
+      "id": "workspace",
+      "type": "backend",
+      "label": "L3 · 工作区",
+      "sublabel": "createWorkspaceHarness",
+      "tag": "harness",
+      "explanation": "创建时发现项目资料。可选用 JSONL 持久化和自动压缩。最小工具集不提供技能工具，选择 full 可启用技能发现工具。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/harness/workspace.ts",
+          "line": 28,
+          "end_line": 52
+        },
+        {
+          "path": "packages/coding-agent/src/harness/workspace.ts",
+          "line": 93,
+          "end_line": 126
+        },
+        {
+          "path": "packages/coding-agent/src/tools/workspace-tools.ts",
+          "line": 149,
+          "end_line": 164
+        }
+      ]
+    },
+    {
+      "id": "runtime",
+      "type": "backend",
+      "label": "L4 · 持久化运行时",
+      "sublabel": "CodingAgent · TurnExecutor",
+      "tag": "runtime/turn",
+      "explanation": "runtime/turn/admission.ts 接收新回合前检查预算。executor.ts 将 ExecutionJournal 传给 runModelLoop。settlement.ts 协调终止事件和运行句柄。取消通知可在工具结算前送达界面。",
+      "drilldowns": [
+        {
+          "href": "mico-runtime-workflow.zh-CN.html",
+          "label": "追踪桌面回合",
+          "diagram_type": "workflow"
+        }
+      ],
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 188,
+          "end_line": 236
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 281,
+          "end_line": 301
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 364,
+          "end_line": 396
+        }
+      ]
+    },
+    {
+      "id": "harness",
+      "type": "backend",
+      "label": "共享运行环境",
+      "sublabel": "createHarnessRuntime",
+      "tag": "harness",
+      "explanation": "harness/controller.ts 将会话树、扩展和工具接入 AgentController。harness/active-tools.ts 可在保持缓存工具声明不变的同时禁止执行。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/harness/controller.ts",
+          "line": 163,
+          "end_line": 191
+        },
+        {
+          "path": "packages/coding-agent/src/harness/controller.ts",
+          "line": 291,
+          "end_line": 314
+        },
+        {
+          "path": "packages/coding-agent/src/harness/controller.ts",
+          "line": 512,
+          "end_line": 528
+        }
+      ]
+    },
+    {
+      "id": "store",
+      "type": "database",
+      "label": "会话存储契约",
+      "sublabel": "SessionStore · TurnRunHandle",
+      "tag": "coding-agent/session",
+      "explanation": "运行时通过 SessionStore 创建运行记录，用句柄记录模型步骤和工具结果。InMemorySessionStore 与桌面存储共用 session/tool-replay.ts，按模型请求顺序还原结果。已启动但结果未知的调用会阻止重试。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/session/session-store.ts",
+          "line": 30,
+          "end_line": 48
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-store.ts",
+          "line": 65,
+          "end_line": 80
+        },
+        {
+          "path": "packages/coding-agent/src/session/tool-replay.ts",
+          "line": 7,
+          "end_line": 28
+        }
+      ]
+    },
+    {
+      "id": "sqlite_journal",
+      "type": "database",
+      "label": "桌面持久化",
+      "sublabel": "SqliteSessionStore · SessionRuns",
+      "tag": "ai/session",
+      "explanation": "runs.ts 处理开始、重试、结束和恢复。journal/ 记录事件、核验检查点来源并重建重放历史。src/main/data/sessions/ 负责数据库和表结构迁移。",
+      "sources": [
+        {
+          "path": "src/main/ai/session/sqlite-session-store.ts",
+          "line": 431,
+          "end_line": 475
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 249,
+          "end_line": 267
+        },
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 81,
+          "end_line": 111
+        }
+      ]
+    },
+    {
+      "id": "memory",
+      "type": "database",
+      "label": "按范围召回",
+      "sublabel": "MemoryContext",
+      "tag": "memory",
+      "explanation": "同名键优先采用项目记录。自动召回排除已拒绝记录和重复副本。本次尝试沿用首次组装的记忆参考资料，后续写入和删除由工具回执报告。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 426,
+          "end_line": 442
+        },
+        {
+          "path": "packages/coding-agent/src/memory/reference.ts",
+          "line": 51,
+          "end_line": 87
+        },
+        {
+          "path": "src/main/ai/memory/recall.ts",
+          "line": 560,
+          "end_line": 613
+        }
+      ]
+    },
+    {
+      "id": "context",
+      "type": "backend",
+      "label": "请求准备",
+      "sublabel": "上下文组装与预算",
+      "tag": "context",
+      "explanation": "桌面端逐次准备模型请求并检查预算。工作区入口启用工具结果缓存、配置 autoCompaction 或显式设置输入预算时，也使用共享的请求组装逻辑。两条路径都可提供相关技能建议。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/harness/workspace.ts",
+          "line": 93,
+          "end_line": 119
+        },
+        {
+          "path": "packages/coding-agent/src/harness/controller.ts",
+          "line": 370,
+          "end_line": 442
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 632,
+          "end_line": 668
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-context-assembly.zh-CN.html",
+          "label": "查看上下文与 MCP 审批",
+          "diagram_type": "workflow"
+        }
+      ]
+    },
+    {
+      "id": "controller",
+      "type": "backend",
+      "label": "L1 · 控制器",
+      "sublabel": "AgentController",
+      "tag": "agent-core",
+      "explanation": "AgentController 管理途中纠正、后续请求和取消，并通过运行环境提供的 AgentHistoryPort 追加已完成的步骤。",
+      "sources": [
+        {
+          "path": "packages/agent-core/src/agent-controller.ts",
+          "line": 266,
+          "end_line": 281
+        },
+        {
+          "path": "packages/agent-core/src/agent-controller.ts",
+          "line": 474,
+          "end_line": 496
+        },
+        {
+          "path": "packages/agent-core/src/agent-controller.ts",
+          "line": 531,
+          "end_line": 540
+        }
+      ]
+    },
+    {
+      "id": "tree",
+      "type": "database",
+      "label": "分支历史",
+      "sublabel": "SessionTree",
+      "tag": "session",
+      "explanation": "当前叶节点决定重放哪些历史。工作区可用 JsonlSessionStore 持久化会话条目。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/harness/controller.ts",
+          "line": 237,
+          "end_line": 257
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 417,
+          "end_line": 435
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 530,
+          "end_line": 536
+        }
+      ]
+    },
+    {
+      "id": "loop",
+      "type": "backend",
+      "label": "L1 · 模型循环",
+      "sublabel": "runModelLoop",
+      "tag": "agent-core/loop",
+      "explanation": "loop/assistant-stream.ts 将服务商事件汇集为一个步骤。loop/tool-batch.ts 直接结算无效或截断的调用，其余符合条件的调用通过 ToolExecutionPort 分发。",
+      "sources": [
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 315,
+          "end_line": 341
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 52,
+          "end_line": 88
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 176,
+          "end_line": 216
+        }
+      ],
+      "emphasis": true
+    },
+    {
+      "id": "tools",
+      "type": "security",
+      "label": "工具执行",
+      "sublabel": "ToolRegistry",
+      "tag": "tools/execution",
+      "explanation": "tools/execution/interceptors.ts 限制钩子运行时间。tools/execution/batch.ts 在并行分发前复核改写的输入。ToolRegistry 负责授权，文件工具在修改前复核已批准的目标。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/batch.ts",
+          "line": 27,
+          "end_line": 71
+        },
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 146,
+          "end_line": 189
+        },
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 251,
+          "end_line": 266
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-tool-execution.zh-CN.html",
+          "label": "追踪审批与恢复",
+          "diagram_type": "workflow"
+        }
+      ]
+    },
+    {
+      "id": "provider",
+      "type": "external",
+      "label": "L0 · 模型服务",
+      "sublabel": "createChatProvider",
+      "tag": "ai-providers",
+      "explanation": "工厂统一规整重放历史，随后由适配器选择续接方式或协商功能。ChatProvider 输出统一格式的事件，响应流提前结束且缺少完成标记时会报错。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 21,
+          "end_line": 66
+        },
+        {
+          "path": "packages/ai-providers/src/replay/transform-messages.ts",
+          "line": 87,
+          "end_line": 136
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-ai-providers.zh-CN.html",
+          "label": "对比服务适配器",
+          "diagram_type": "architecture"
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "desktop-runtime",
+      "from": "desktop",
+      "to": "runtime",
+      "label": "agent.startTurn",
+      "variant": "emphasis"
+    },
+    {
+      "id": "test-workspace",
+      "from": "test_harness",
+      "to": "workspace",
+      "label": "隔离运行",
+      "variant": "dashed"
+    },
+    {
+      "id": "desktop-sqlite",
+      "from": "desktop",
+      "to": "sqlite_journal",
+      "label": "创建"
+    },
+    {
+      "id": "store-sqlite",
+      "from": "store",
+      "to": "sqlite_journal",
+      "label": "桌面实现",
+      "variant": "dashed"
+    },
+    {
+      "id": "minimal-harness",
+      "from": "minimal",
+      "to": "harness",
+      "label": "组装",
+      "variant": "emphasis"
+    },
+    {
+      "id": "workspace-harness",
+      "from": "workspace",
+      "to": "harness",
+      "label": "组装",
+      "variant": "emphasis"
+    },
+    {
+      "id": "runtime-store",
+      "from": "runtime",
+      "to": "store",
+      "label": "持久化"
+    },
+    {
+      "id": "runtime-memory",
+      "from": "runtime",
+      "to": "memory",
+      "label": "按配置"
+    },
+    {
+      "id": "runtime-context",
+      "from": "runtime",
+      "to": "context",
+      "label": "准备"
+    },
+    {
+      "id": "runtime-loop",
+      "from": "runtime",
+      "to": "loop",
+      "label": "携带日志",
+      "variant": "emphasis"
+    },
+    {
+      "id": "harness-context",
+      "from": "harness",
+      "to": "context",
+      "label": "准备"
+    },
+    {
+      "id": "harness-controller",
+      "from": "harness",
+      "to": "controller",
+      "label": "提交请求",
+      "variant": "emphasis"
+    },
+    {
+      "id": "controller-tree",
+      "from": "controller",
+      "to": "tree",
+      "label": "历史接口"
+    },
+    {
+      "id": "controller-loop",
+      "from": "controller",
+      "to": "loop",
+      "label": "运行",
+      "variant": "emphasis"
+    },
+    {
+      "id": "loop-provider",
+      "from": "loop",
+      "to": "provider",
+      "label": "响应流"
+    },
+    {
+      "id": "loop-tools",
+      "from": "loop",
+      "to": "tools",
+      "label": "executeBatch"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "持久化执行",
+      "items": [
+        "桌面存储在分发工具前记录调用意图，在展示完整结果前逐项保存。",
+        "重放时按模型请求工具的顺序还原结果。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "无头执行",
+      "items": [
+        "最小入口和工作区入口共用工具选择与步骤准备逻辑。",
+        "测试入口使用模拟模型服务，在临时目录中运行工作区入口。"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "工具执行",
+      "items": [
+        "模型循环报告截断的调用，跳过实际执行。",
+        "注册表在并行执行前再次检查改写后的输入。"
+      ]
+    }
+  ]
+}

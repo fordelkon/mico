@@ -1,0 +1,450 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Mico · 上下文组装与 MCP 审批",
+    "locale": "zh-CN",
+    "output": "docs/diagrams/mico-context-assembly.zh-CN.html",
+    "quality_profile": "showcase",
+    "parentHref": "mico-architecture.zh-CN.html",
+    "repository": {
+      "url": "https://github.com/fordelkon/mico.git",
+      "revision": "7fe934da414928cefabdb131c775653358641d79"
+    },
+    "legend": {
+      "mode": "hidden"
+    },
+    "views": [
+      {
+        "id": "limits",
+        "label": "输入预算",
+        "focus": ["snapshot", "memory", "budget", "compact", "project", "oversize"],
+        "note": "回合准入与每次模型请求分别检查预算。"
+      },
+      {
+        "id": "consent",
+        "label": "远程操作",
+        "focus": ["model", "lookup", "precheck", "approve", "send", "denied"],
+        "note": "搜索在本地完成。只有通过校验与审批的调用才能发往服务器。"
+      }
+    ]
+  },
+  "lanes": [
+    {
+      "id": "turn",
+      "label": "新回合"
+    },
+    {
+      "id": "step",
+      "label": "模型输入"
+    },
+    {
+      "id": "call",
+      "label": "MCP 调用"
+    },
+    {
+      "id": "stop",
+      "label": "拦截",
+      "variant": "exception"
+    }
+  ],
+  "mainPath": [
+    "snapshot",
+    "memory",
+    "budget",
+    "project",
+    "model",
+    "lookup",
+    "precheck",
+    "approve",
+    "send"
+  ],
+  "nodes": [
+    {
+      "id": "snapshot",
+      "lane": "turn",
+      "type": "backend",
+      "label": "捕获本轮输入",
+      "sublabel": "本地来源",
+      "explanation": "桌面新请求绑定工作区、技能快照和已启用的 MCP 目录。读取缓存目录不会启动服务器。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 304,
+          "end_line": 350
+        },
+        {
+          "path": "src/main/ai/mcp/servers.ts",
+          "line": 378,
+          "end_line": 395
+        }
+      ]
+    },
+    {
+      "id": "memory",
+      "lane": "turn",
+      "type": "database",
+      "label": "召回记忆",
+      "sublabel": "作用域与修订号",
+      "explanation": "先处理项目覆盖关系，再排除已否决的记录并去重。首次投影固定本次尝试的记忆引用，后续变更通过回执传达。",
+      "sources": [
+        {
+          "path": "src/main/ai/memory/recall.ts",
+          "line": 585,
+          "end_line": 613
+        },
+        {
+          "path": "packages/coding-agent/src/memory/reference.ts",
+          "line": 51,
+          "end_line": 88
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 437,
+          "end_line": 442
+        }
+      ]
+    },
+    {
+      "id": "budget",
+      "lane": "turn",
+      "type": "security",
+      "label": "检查输入预算",
+      "sublabel": "预留输出空间",
+      "explanation": "按配置预留输出。未指定时取已知窗口的四分之一，向上取整，最多预留 16,384 token。宿主显式上限可以进一步收紧预算。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 125,
+          "end_line": 135
+        },
+        {
+          "path": "packages/coding-agent/src/contracts/context-budget.ts",
+          "line": 8,
+          "end_line": 20
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 185,
+          "end_line": 211
+        }
+      ]
+    },
+    {
+      "id": "compact",
+      "lane": "turn",
+      "type": "backend",
+      "label": "尝试一次压缩",
+      "sublabel": "可压缩的历史",
+      "explanation": "必要输入超限时，最多压缩一次符合条件的已完成历史，然后重新估算。无法安全压缩且仍超限时拒绝准入。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 124,
+          "end_line": 152
+        }
+      ]
+    },
+    {
+      "id": "project",
+      "lane": "step",
+      "type": "backend",
+      "label": "组装模型输入",
+      "sublabel": "按余量加入候选",
+      "explanation": "项目指引和元数据以用户上下文提供。大目录最多补充三条技能建议。显式调用时加载完整技能并跳过建议。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/prompt/agent-instructions.ts",
+          "line": 41,
+          "end_line": 94
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 442,
+          "end_line": 469
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 565,
+          "end_line": 595
+        }
+      ]
+    },
+    {
+      "id": "model",
+      "lane": "step",
+      "type": "external",
+      "label": "模型步骤",
+      "sublabel": "服务商流式响应",
+      "explanation": "发送前再次计量，临时用量提示只在剩余预算足够时加入。模型步骤完成后先写日志，再分派工具。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 325,
+          "end_line": 347
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 293,
+          "end_line": 336
+        },
+        {
+          "path": "packages/coding-agent/src/context/optional-input.ts",
+          "line": 8,
+          "end_line": 31
+        }
+      ]
+    },
+    {
+      "id": "lookup",
+      "lane": "step",
+      "type": "backend",
+      "label": "检索 MCP",
+      "sublabel": "本地参数结构",
+      "explanation": "SearchMcpTools 在本地排序。大目录关键词命中多项时默认返回五条摘要。可精确查阅参数结构，在后续步骤提出调用。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 195,
+          "end_line": 238
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 541,
+          "end_line": 554
+        }
+      ]
+    },
+    {
+      "id": "precheck",
+      "lane": "call",
+      "type": "security",
+      "label": "校验调用",
+      "sublabel": "版本与参数",
+      "explanation": "CallMcpTool 必须指向唯一的已启用工具。宿主在弹出审批前本地核对版本和参数。校验通过不会授予权限。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 160,
+          "end_line": 196
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 555,
+          "end_line": 582
+        },
+        {
+          "path": "src/main/ai/mcp/servers.ts",
+          "line": 380,
+          "end_line": 414
+        }
+      ]
+    },
+    {
+      "id": "approve",
+      "lane": "call",
+      "type": "frontend",
+      "label": "逐次审批",
+      "sublabel": "目标与参数",
+      "explanation": "所属窗口收到已解析的目标与拟发送的参数。两种文件编辑模式下的 MCP 调用都需要单独审批。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/permissions.ts",
+          "line": 78,
+          "end_line": 101
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 147,
+          "end_line": 170
+        }
+      ]
+    },
+    {
+      "id": "send",
+      "lane": "call",
+      "type": "external",
+      "label": "发送 MCP 请求",
+      "sublabel": "先复验",
+      "explanation": "获批后，宿主重新检查本地版本、参数以及实时服务器身份、版本与工具定义。请求一经发出，系统不会自动重发。",
+      "sources": [
+        {
+          "path": "src/main/ai/mcp/servers.ts",
+          "line": 393,
+          "end_line": 432
+        },
+        {
+          "path": "src/main/ai/mcp/servers.ts",
+          "line": 214,
+          "end_line": 253
+        }
+      ]
+    },
+    {
+      "id": "oversize",
+      "lane": "stop",
+      "type": "security",
+      "label": "停止模型请求",
+      "sublabel": "不发送该步",
+      "explanation": "必要输入仍超限时拒绝准入。步骤超限时不再向模型发送请求，已有历史仍可查阅。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 141,
+          "end_line": 152
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 336,
+          "end_line": 340
+        }
+      ]
+    },
+    {
+      "id": "denied",
+      "lane": "stop",
+      "type": "security",
+      "label": "不调用外部工具",
+      "sublabel": "返回失败结果",
+      "explanation": "参数错误、用户拒绝或工具定义变化都会阻止发送。智能体可报告失败，不应声称远端操作已经执行。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 559,
+          "end_line": 579
+        },
+        {
+          "path": "packages/coding-agent/src/tools/permissions.ts",
+          "line": 94,
+          "end_line": 101
+        },
+        {
+          "path": "src/main/ai/mcp/servers.ts",
+          "line": 414,
+          "end_line": 431
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "snapshot-memory",
+      "from": "snapshot",
+      "to": "memory",
+      "label": "限定范围",
+      "variant": "emphasis"
+    },
+    {
+      "id": "memory-budget",
+      "from": "memory",
+      "to": "budget",
+      "label": "估算",
+      "variant": "emphasis"
+    },
+    {
+      "id": "budget-project",
+      "from": "budget",
+      "to": "project",
+      "label": "可容纳",
+      "variant": "emphasis"
+    },
+    {
+      "id": "budget-compact",
+      "from": "budget",
+      "to": "compact",
+      "label": "超限",
+      "role": "branch",
+      "variant": "dashed"
+    },
+    {
+      "id": "compact-budget",
+      "from": "compact",
+      "to": "budget",
+      "label": "重测",
+      "role": "return",
+      "variant": "dashed"
+    },
+    {
+      "id": "budget-oversize",
+      "from": "budget",
+      "to": "oversize",
+      "label": "仍超限",
+      "role": "error",
+      "variant": "security"
+    },
+    {
+      "id": "project-model",
+      "from": "project",
+      "to": "model",
+      "label": "步骤未超限",
+      "variant": "emphasis"
+    },
+    {
+      "id": "project-oversize",
+      "from": "project",
+      "to": "oversize",
+      "label": "步骤超限",
+      "role": "error",
+      "variant": "security"
+    },
+    {
+      "id": "model-lookup",
+      "from": "model",
+      "to": "lookup",
+      "label": "查找工具",
+      "variant": "emphasis"
+    },
+    {
+      "id": "lookup-precheck",
+      "from": "lookup",
+      "to": "precheck",
+      "label": "后续提议",
+      "variant": "emphasis"
+    },
+    {
+      "id": "precheck-approve",
+      "from": "precheck",
+      "to": "approve",
+      "label": "有效",
+      "variant": "emphasis"
+    },
+    {
+      "id": "precheck-denied",
+      "from": "precheck",
+      "to": "denied",
+      "label": "无效",
+      "role": "error",
+      "variant": "security"
+    },
+    {
+      "id": "approve-send",
+      "from": "approve",
+      "to": "send",
+      "label": "批准并复验",
+      "variant": "emphasis"
+    },
+    {
+      "id": "approve-denied",
+      "from": "approve",
+      "to": "denied",
+      "label": "拒绝或变更",
+      "role": "error",
+      "variant": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "留在本地的内容",
+      "items": ["本地读取技能文档，模型按需获取正文。", "摘要仍可能包含项目数据。"]
+    },
+    {
+      "dot": "amber",
+      "title": "本图范围",
+      "items": ["示例展示一次本地检索和后续外部调用。", "模型也可以不调用工具直接作答。"]
+    }
+  ],
+  "layout": {
+    "mode": "auto"
+  }
+}

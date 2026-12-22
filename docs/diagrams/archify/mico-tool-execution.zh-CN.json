@@ -1,0 +1,512 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Mico · 工具执行与恢复",
+    "locale": "zh-CN",
+    "output": "docs/diagrams/mico-tool-execution.zh-CN.html",
+    "quality_profile": "showcase",
+    "parentHref": "mico-coding-agent.zh-CN.html",
+    "repository": {
+      "url": "https://github.com/fordelkon/mico.git",
+      "revision": "33ee83c1eb5a16fbbfce68a629746e9c16d858aa"
+    },
+    "views": [
+      {
+        "id": "eligibility",
+        "label": "哪些调用可执行",
+        "focus": ["filter", "batch", "review", "policy", "approval", "skipped", "start"],
+        "note": "注册表检查经过审核的输入。文件操作需要用户同意时，批准后还要再次核对路径才能执行。"
+      },
+      {
+        "id": "ordering",
+        "label": "两种结果顺序",
+        "focus": ["batch", "start", "execute", "skipped", "settle", "replay"],
+        "note": "每项结果一经结算即可展示给用户。模型按原调用顺序接收整批结果。"
+      },
+      {
+        "id": "recovery",
+        "label": "调用中断后",
+        "focus": ["start", "execute", "settle", "unknown", "stop"],
+        "note": "有启动记录却没有结算记录时，操作结果未知。恢复流程会阻止相关尝试重试或被纳入检查点。"
+      }
+    ]
+  },
+  "lanes": [
+    {
+      "id": "loop",
+      "label": "模型循环与日志"
+    },
+    {
+      "id": "registry",
+      "label": "工具派发"
+    },
+    {
+      "id": "host",
+      "label": "审批与恢复",
+      "variant": "exception"
+    }
+  ],
+  "phases": [
+    {
+      "id": "selection",
+      "label": "筛选与分组",
+      "fromCol": 0,
+      "toCol": 1
+    },
+    {
+      "id": "permission",
+      "label": "执行前授权",
+      "fromCol": 2,
+      "toCol": 3,
+      "variant": "security"
+    },
+    {
+      "id": "outcomes",
+      "label": "执行与核对结果",
+      "fromCol": 4,
+      "toCol": 5,
+      "variant": "emphasis"
+    }
+  ],
+  "mainPath": ["filter", "batch", "review", "policy", "start", "execute", "settle", "replay"],
+  "nodes": [
+    {
+      "id": "filter",
+      "lane": "loop",
+      "col": 0,
+      "type": "backend",
+      "label": "记录并筛选调用",
+      "sublabel": "prepareToolBatch",
+      "explanation": "runModelLoop 在派发前记录已接受的助手响应。无效调用收到错误结果。如果工具已禁用或模型达到输出上限，整批调用都不会交给注册表。",
+      "sources": [
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 315,
+          "end_line": 337
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 51,
+          "end_line": 86
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 281,
+          "end_line": 290
+        }
+      ]
+    },
+    {
+      "id": "skipped",
+      "lane": "loop",
+      "col": 2,
+      "type": "security",
+      "label": "跳过执行",
+      "sublabel": "未启动即报错",
+      "explanation": "循环会结算被筛除的调用。对于已到达 ToolRegistry 的请求，若钩子阻止、输入无效、工具不可用或授权失败，则直接返回结果，不触发 onExecutionStarted。",
+      "sources": [
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 176,
+          "end_line": 193
+        },
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 116,
+          "end_line": 186
+        }
+      ]
+    },
+    {
+      "id": "settle",
+      "lane": "loop",
+      "col": 4,
+      "type": "database",
+      "label": "逐项保存结果",
+      "sublabel": "再发布执行轨迹",
+      "emphasis": true,
+      "explanation": "SqliteSessionStore 在同一事务中写入结算记录和轨迹，循环随后发布结果。日志错误会传给调用方，写入失败不能充当工具结果。",
+      "sources": [
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 176,
+          "end_line": 210
+        },
+        {
+          "path": "src/main/ai/session/sqlite-session-store.ts",
+          "line": 470,
+          "end_line": 475
+        },
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 81,
+          "end_line": 99
+        }
+      ]
+    },
+    {
+      "id": "replay",
+      "lane": "loop",
+      "col": 5,
+      "type": "backend",
+      "label": "恢复调用顺序",
+      "sublabel": "orderToolResults",
+      "explanation": "循环按助手最初的工具调用顺序组装下一次模型输入。重新加载会话时，replayToolResults 从日志中恢复同一顺序。",
+      "sources": [
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 231,
+          "end_line": 266
+        },
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 209,
+          "end_line": 227
+        },
+        {
+          "path": "packages/coding-agent/src/session/tool-replay.ts",
+          "line": 7,
+          "end_line": 28
+        }
+      ]
+    },
+    {
+      "id": "batch",
+      "lane": "registry",
+      "col": 0,
+      "type": "backend",
+      "label": "冻结输入并分组",
+      "sublabel": "ToolRegistry.executeBatch",
+      "explanation": "调度器为每项输入保存不可变副本。相邻调用只有在各自工具都将本次输入标为可安全并发时，才可重叠执行。串行调用会隔开前后两组。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 245,
+          "end_line": 266
+        },
+        {
+          "path": "packages/coding-agent/src/tools/execution/batch.ts",
+          "line": 16,
+          "end_line": 40
+        },
+        {
+          "path": "packages/coding-agent/src/tools/execution/interceptors.ts",
+          "line": 93,
+          "end_line": 101
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "lane": "registry",
+      "col": 1,
+      "type": "security",
+      "label": "审核输入",
+      "sublabel": "beforeToolCall",
+      "explanation": "钩子可以阻止调用、要求审批或改写参数。钩子超时或失败会阻止调用。在并发组内，调度器按顺序审核每项输入，改写后重新检查并发条件。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/interceptors.ts",
+          "line": 103,
+          "end_line": 151
+        },
+        {
+          "path": "packages/coding-agent/src/tools/execution/batch.ts",
+          "line": 38,
+          "end_line": 73
+        },
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 121,
+          "end_line": 133
+        }
+      ]
+    },
+    {
+      "id": "policy",
+      "lane": "registry",
+      "col": 2,
+      "type": "security",
+      "label": "检查权限",
+      "sublabel": "prepare · authorizeTool",
+      "explanation": "注册表先校验输入，再申请审批。即使在 acceptEdits 模式下，受保护写入（含 SaveSkill）、记忆变更和 MCP 调用也需要审批。策略可以直接阻止危险命令。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/permission-policy.ts",
+          "line": 11,
+          "end_line": 33
+        },
+        {
+          "path": "packages/coding-agent/src/tools/permissions.ts",
+          "line": 54,
+          "end_line": 100
+        },
+        {
+          "path": "packages/coding-agent/src/tools/save-skill.ts",
+          "line": 25,
+          "end_line": 66
+        }
+      ]
+    },
+    {
+      "id": "start",
+      "lane": "registry",
+      "col": 3,
+      "type": "database",
+      "label": "记录启动",
+      "sublabel": "ExecutionJournal",
+      "explanation": "ToolRegistry 触发 onExecutionStarted。循环通过运行句柄提交步骤序号、调用 ID 和时间戳。桌面存储必须先提交启动记录，注册表才能执行操作。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 183,
+          "end_line": 186
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 155,
+          "end_line": 174
+        },
+        {
+          "path": "src/main/ai/session/sqlite-session-store.ts",
+          "line": 462,
+          "end_line": 469
+        }
+      ]
+    },
+    {
+      "id": "execute",
+      "lane": "registry",
+      "col": 4,
+      "type": "backend",
+      "label": "执行操作",
+      "sublabel": "prepared.execute",
+      "explanation": "执行前先将启动事件写入日志。MCP 在审批后复核配置、参数和实时工具定义。已发送的外部调用不会自动重发。执行中断可能留下尚未结算的启动记录。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 226,
+          "end_line": 264
+        },
+        {
+          "path": "src/main/ai/mcp/servers.ts",
+          "line": 390,
+          "end_line": 432
+        },
+        {
+          "path": "src/main/ai/mcp/servers.ts",
+          "line": 179,
+          "end_line": 253
+        }
+      ]
+    },
+    {
+      "id": "approval",
+      "lane": "host",
+      "col": 2,
+      "type": "security",
+      "label": "请求审批",
+      "sublabel": "获批后复核文件路径",
+      "explanation": "ToolApprovals 接收所属窗口的决定。批准后，authorizeTool 返回前会重新核对文件目标。用户拒绝或路径检查失败都会阻止执行。本次尝试中，工作区工具会记住已拒绝的工具和对应输入。",
+      "sources": [
+        {
+          "path": "src/main/ai/session/approvals.ts",
+          "line": 11,
+          "end_line": 68
+        },
+        {
+          "path": "packages/coding-agent/src/tools/permissions.ts",
+          "line": 80,
+          "end_line": 100
+        },
+        {
+          "path": "packages/coding-agent/src/tools/permissions.ts",
+          "line": 37,
+          "end_line": 50
+        }
+      ]
+    },
+    {
+      "id": "unknown",
+      "lane": "host",
+      "col": 4,
+      "type": "database",
+      "label": "结果未知",
+      "sublabel": "只有启动记录",
+      "explanation": "有启动记录却没有对应结果，工作区或外部服务可能已经发生变化。没有启动记录的调用可以报告为未执行。考虑重试前，先通过日志还原结果。",
+      "sources": [
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 100,
+          "end_line": 130
+        },
+        {
+          "path": "packages/coding-agent/src/session/tool-replay.ts",
+          "line": 12,
+          "end_line": 24
+        }
+      ]
+    },
+    {
+      "id": "stop",
+      "lane": "host",
+      "col": 5,
+      "type": "security",
+      "label": "阻止重试",
+      "sublabel": "检查工作区",
+      "explanation": "对于最近一次失败或中断的尝试，SessionRuns 会检查本轮是否有工具结果未知。未结算的启动记录会阻止重试，也会阻止桌面存储接受压缩检查点。",
+      "sources": [
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 249,
+          "end_line": 269
+        },
+        {
+          "path": "src/main/ai/session/sqlite-session-store.ts",
+          "line": 291,
+          "end_line": 297
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "dispatch",
+      "from": "filter",
+      "to": "batch",
+      "label": "符合条件",
+      "variant": "emphasis"
+    },
+    {
+      "id": "withhold",
+      "from": "filter",
+      "to": "skipped",
+      "label": "无效、禁用或截断",
+      "role": "error",
+      "variant": "security"
+    },
+    {
+      "id": "inspect",
+      "from": "batch",
+      "to": "review",
+      "variant": "emphasis"
+    },
+    {
+      "id": "blocked",
+      "from": "review",
+      "to": "skipped",
+      "label": "钩子阻止",
+      "role": "error",
+      "variant": "security"
+    },
+    {
+      "id": "prepare",
+      "from": "review",
+      "to": "policy",
+      "variant": "emphasis"
+    },
+    {
+      "id": "reject",
+      "from": "policy",
+      "to": "skipped",
+      "label": "无效或拒绝",
+      "role": "error",
+      "variant": "security"
+    },
+    {
+      "id": "allow",
+      "from": "policy",
+      "to": "start",
+      "label": "允许",
+      "variant": "emphasis"
+    },
+    {
+      "id": "ask",
+      "from": "policy",
+      "to": "approval",
+      "label": "请求",
+      "role": "branch",
+      "variant": "security"
+    },
+    {
+      "id": "decision",
+      "from": "approval",
+      "to": "policy",
+      "label": "决定",
+      "role": "return",
+      "variant": "dashed"
+    },
+    {
+      "id": "invoke",
+      "from": "start",
+      "to": "execute",
+      "label": "已保存",
+      "variant": "emphasis"
+    },
+    {
+      "id": "complete",
+      "from": "execute",
+      "to": "settle",
+      "label": "成功或失败",
+      "variant": "emphasis"
+    },
+    {
+      "id": "skipped-result",
+      "from": "skipped",
+      "to": "settle",
+      "label": "错误结果",
+      "role": "error",
+      "variant": "security"
+    },
+    {
+      "id": "ordered",
+      "from": "settle",
+      "to": "replay",
+      "label": "全部完成",
+      "variant": "emphasis"
+    },
+    {
+      "id": "unresolved",
+      "from": "execute",
+      "to": "unknown",
+      "label": "恢复时缺少结果",
+      "role": "error",
+      "variant": "dashed"
+    },
+    {
+      "id": "prevent-retry",
+      "from": "unknown",
+      "to": "stop",
+      "label": "有风险",
+      "role": "error",
+      "variant": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "并行读取",
+      "items": [
+        "相邻的两次读取可以并发。中间若有写入，第二次读取就需要等待。",
+        "钩子改写输入时可以拆分并发组，但不能让读取越过前面的写入操作。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "完成与重放",
+      "items": [
+        "模型先请求 A 再请求 B。如果 B 先完成，桌面端就先记录并显示 B。",
+        "两次读取都结算后，循环再按 A、B 的顺序追加到模型历史。"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "写入中断",
+      "items": [
+        "被拒绝的写入只有错误结果，没有启动记录。",
+        "如果应用在写入启动后、结果保存前关闭，发起新请求前请先检查文件。"
+      ]
+    }
+  ]
+}

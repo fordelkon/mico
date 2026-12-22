@@ -191,11 +191,10 @@
       <rect x="96" y="196" width="86" height="18" rx="5" fill="var(--tone-indigo-badge-bg)"/>
       <text x="104" y="208.2" class="node-badge" fill="var(--tone-indigo-badge-fg)">1 · Admission</text>
       <text x="96" y="232.5" class="node-title">Turn Admission &amp; Auto-Compact</text>
-      <text x="96" y="251.5" class="node-subtitle">Admission checks the budget, compacts if needed and</text>
-      <text x="96" y="266.0" class="node-subtitle">calls beginTurn.</text>
-      <rect x="96" y="275.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="102" y="287.7" class="node-code">previewTurn -&gt; compactPendingContext -&gt;</text>
-      <text x="102" y="300.7" class="node-code">beginTurn</text>
+      <text x="96" y="251.5" class="node-subtitle">Reserve output, check input and pin the admitted turn.</text>
+      <rect x="96" y="261.0" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="102" y="273.2" class="node-code">previewTurn -&gt; compactPendingContext -&gt;</text>
+      <text x="102" y="286.2" class="node-code">beginTurn</text>
     </g>
     <g id="n-model-loop">
       <rect x="468" y="186" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-teal-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -250,11 +249,10 @@
       <rect x="868" y="434" width="106" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
       <text x="876" y="446.2" class="node-badge" fill="var(--tone-rose-badge-fg)">6 · TOCTOU Gate</text>
       <text x="868" y="470.5" class="node-title">Path Policy &amp; authorizeTool</text>
-      <text x="868" y="489.5" class="node-subtitle">Canonical path check, PendingApprovalStore UI</text>
-      <text x="868" y="504.0" class="node-subtitle">decision &amp; target.revalidate().</text>
-      <rect x="868" y="513.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="874" y="525.7" class="node-code">resolveWorkspacePath / authorizeTool /</text>
-      <text x="874" y="538.7" class="node-code">PendingApprovalStore</text>
+      <text x="868" y="489.5" class="node-subtitle">Validate arguments, ask the owner and recheck the target.</text>
+      <rect x="868" y="499.0" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="874" y="511.2" class="node-code">resolveWorkspacePath / authorizeTool /</text>
+      <text x="874" y="524.2" class="node-code">PendingApprovalStore</text>
     </g>
     <g id="n-mutation-exec">
       <rect x="82" y="662" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -306,11 +304,10 @@
       <rect x="482" y="910" width="88" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="490" y="922.2" class="node-badge" fill="var(--tone-violet-badge-fg)">11 · Next Step</text>
       <text x="482" y="946.5" class="node-title">prepareNextStep &amp; Mid-Compact</text>
-      <text x="482" y="965.5" class="node-subtitle">Runs onAfterModelStep, beforeModelStep (thinking),</text>
-      <text x="482" y="980.0" class="node-subtitle">transformContext &amp; compact.</text>
-      <rect x="482" y="989.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="488" y="1001.7" class="node-code">prepareNextStep / runAfterModelStep /</text>
-      <text x="488" y="1014.7" class="node-code">runBeforeModelStep</text>
+      <text x="482" y="965.5" class="node-subtitle">Apply extensions. L3 can compact between steps.</text>
+      <rect x="482" y="975.0" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="488" y="987.2" class="node-code">prepareNextStep / runAfterModelStep /</text>
+      <text x="488" y="1000.2" class="node-code">runBeforeModelStep</text>
     </g>
     <g id="n-followup">
       <rect x="854" y="900" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -381,6 +378,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1106" x2="1204" y2="1106" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1127" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="1127" text-anchor="end" class="footer-text">12 components · 48 verified source files</text>
+    <text x="1204" y="1127" text-anchor="end" class="footer-text">12 components · 52 verified source files</text>
   </g>
 </svg>

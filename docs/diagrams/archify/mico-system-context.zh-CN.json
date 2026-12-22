@@ -1,0 +1,379 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Mico · 系统环境与信任边界",
+    "locale": "zh-CN",
+    "output": "docs/diagrams/mico-system-context.zh-CN.html",
+    "quality_profile": "showcase",
+    "parentHref": "mico-architecture.zh-CN.html",
+    "repository": {
+      "url": "https://github.com/fordelkon/mico.git",
+      "revision": "33ee83c1eb5a16fbbfce68a629746e9c16d858aa"
+    },
+    "legend": {
+      "entries": {
+        "external": {
+          "label": "外部用户或服务"
+        },
+        "security": {
+          "label": "信任或授权边界"
+        },
+        "messagebus": {
+          "label": "类型化 IPC 或持久事件"
+        },
+        "database": {
+          "label": "本地持久状态"
+        },
+        "backend": {
+          "label": "桌面宿主或共享运行时"
+        }
+      }
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "user",
+      "type": "external",
+      "label": "用户",
+      "sublabel": "桌面端操作者",
+      "explanation": "用户选择工作区、模型和权限模式，查看流式输出，并审批会产生外部影响的操作。",
+      "sources": [
+        {
+          "path": "README.md",
+          "line": 1,
+          "end_line": 18
+        }
+      ]
+    },
+    {
+      "id": "renderer",
+      "type": "frontend",
+      "label": "渲染进程工作区",
+      "sublabel": "React 对话与导航",
+      "explanation": "渲染进程负责产品界面和浏览器状态，通过预加载层提供的具名 API 请求原生操作。",
+      "sources": [
+        {
+          "path": "src/renderer/main.tsx",
+          "line": 7,
+          "end_line": 15
+        },
+        {
+          "path": "src/renderer/hooks/chat/use-chat-workspace.ts",
+          "line": 61,
+          "end_line": 80
+        }
+      ]
+    },
+    {
+      "id": "preload",
+      "type": "security",
+      "label": "预加载桥接层",
+      "sublabel": "contextBridge · window.api",
+      "explanation": "预加载层公开具名的桌面方法与订阅接口，不暴露通用 Electron 通信通道。",
+      "sources": [
+        {
+          "path": "src/preload/index.ts",
+          "line": 1,
+          "end_line": 15
+        },
+        {
+          "path": "src/preload/desktop-api.ts",
+          "line": 44,
+          "end_line": 76
+        }
+      ]
+    },
+    {
+      "id": "main_host",
+      "type": "backend",
+      "label": "Electron 主进程",
+      "sublabel": "IPC · SessionHost · 生命周期",
+      "explanation": "Electron 主进程检查调用方，打开会话与服务商存储，并将项目设置、本地记忆和已审核的 MCP 目录绑定到 SessionHost。",
+      "sources": [
+        {
+          "path": "src/main/main.ts",
+          "line": 38,
+          "end_line": 76
+        },
+        {
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 36,
+          "end_line": 79
+        },
+        {
+          "path": "src/main/ipc/define-channel.ts",
+          "line": 45,
+          "end_line": 78
+        }
+      ]
+    },
+    {
+      "id": "agent_runtime",
+      "type": "backend",
+      "label": "共享代理运行时",
+      "sublabel": "CodingAgent · AgentCore",
+      "explanation": "共享包准备上下文、执行模型步骤并检查工具权限，提供持久会话和无界面运行两种入口。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 183,
+          "end_line": 235
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 315,
+          "end_line": 341
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-coding-agent.zh-CN.html",
+          "label": "查看代理分层",
+          "diagram_type": "architecture"
+        },
+        {
+          "href": "mico-runtime-workflow.zh-CN.html",
+          "label": "追踪一个回合",
+          "diagram_type": "workflow"
+        }
+      ]
+    },
+    {
+      "id": "session_db",
+      "type": "database",
+      "label": "会话数据库",
+      "sublabel": "SQLite 日志与检查点",
+      "explanation": "会话存储记录执行意图、工具结果、检查点、对话记录投影及恢复状态。",
+      "sources": [
+        {
+          "path": "src/main/ai/session/sqlite-session-store.ts",
+          "line": 431,
+          "end_line": 475
+        },
+        {
+          "path": "src/main/ai/session/journal/checkpoints.ts",
+          "line": 1,
+          "end_line": 80
+        }
+      ]
+    },
+    {
+      "id": "provider_db",
+      "type": "database",
+      "label": "服务商数据库",
+      "sublabel": "模型与服务商密钥",
+      "explanation": "服务商数据库保存 API 密钥和模型设置。会话日志单独保存不含密钥的执行配置。",
+      "sources": [
+        {
+          "path": "src/main/data/providers/schema.ts",
+          "line": 1,
+          "end_line": 26
+        },
+        {
+          "path": "src/main/ai/models/models.ts",
+          "line": 75,
+          "end_line": 126
+        },
+        {
+          "path": "packages/coding-agent/src/models/model-profile.ts",
+          "line": 35,
+          "end_line": 86
+        }
+      ]
+    },
+    {
+      "id": "workspace",
+      "type": "external",
+      "label": "已注册工作区",
+      "sublabel": "项目文件与进程",
+      "explanation": "文件工具检查工作区内的规范路径并执行审批策略。终端进程有独立的控制机制。系统沙箱需要显式启用，并取决于平台支持。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/operations/types.ts",
+          "line": 62,
+          "end_line": 91
+        },
+        {
+          "path": "packages/coding-agent/src/tools/permissions.ts",
+          "line": 54,
+          "end_line": 101
+        }
+      ]
+    },
+    {
+      "id": "provider_endpoint",
+      "type": "external",
+      "label": "已配置的模型端点",
+      "sublabel": "HTTP · SSE · NDJSON",
+      "explanation": "已配置的模型服务接收规范化请求，经过统一的适配器接口返回流式响应片段。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 21,
+          "end_line": 67
+        },
+        {
+          "path": "packages/ai-providers/src/provider-registry.ts",
+          "line": 59,
+          "end_line": 92
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-ai-providers.zh-CN.html",
+          "label": "比较协议适配器",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "mcp_server",
+      "type": "external",
+      "label": "已审核的 MCP 服务",
+      "sublabel": "本地进程或 HTTP 服务",
+      "explanation": "本地搜索读取缓存的工具定义。发起调用需要用户批准、配置版本仍有效，且服务端当前的工具定义与审核结果一致。",
+      "sources": [
+        {
+          "path": "src/main/ai/mcp/servers.ts",
+          "line": 378,
+          "end_line": 434
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 544,
+          "end_line": 590
+        },
+        {
+          "path": "packages/coding-agent/src/tools/permissions.ts",
+          "line": 78,
+          "end_line": 101
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "security-group",
+      "label": "渲染进程信任边界",
+      "wraps": ["renderer"]
+    },
+    {
+      "kind": "security-group",
+      "label": "预加载层能力边界",
+      "wraps": ["preload"]
+    },
+    {
+      "kind": "region",
+      "label": "Electron 主进程 · 外部操作授权",
+      "wraps": ["main_host", "agent_runtime", "session_db", "provider_db"]
+    },
+    {
+      "kind": "region",
+      "label": "外部系统与工作区",
+      "wraps": ["workspace", "provider_endpoint", "mcp_server"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "user-renderer",
+      "from": "user",
+      "to": "renderer",
+      "label": "交互",
+      "variant": "emphasis"
+    },
+    {
+      "id": "renderer-preload",
+      "from": "renderer",
+      "to": "preload",
+      "label": "window.api",
+      "variant": "security"
+    },
+    {
+      "id": "preload-main",
+      "from": "preload",
+      "to": "main_host",
+      "label": "类型化 IPC 调用",
+      "variant": "security"
+    },
+    {
+      "id": "main-preload-events",
+      "from": "main_host",
+      "to": "preload",
+      "label": "已校验的回合事件",
+      "variant": "dashed"
+    },
+    {
+      "id": "main-runtime",
+      "from": "main_host",
+      "to": "agent_runtime",
+      "label": "启动已准入回合",
+      "variant": "emphasis"
+    },
+    {
+      "id": "runtime-provider",
+      "from": "agent_runtime",
+      "to": "provider_endpoint",
+      "label": "HTTP(S) 响应流",
+      "variant": "emphasis"
+    },
+    {
+      "id": "runtime-session",
+      "from": "agent_runtime",
+      "to": "session_db",
+      "label": "日志与检查点",
+      "variant": "dashed"
+    },
+    {
+      "id": "main-provider-db",
+      "from": "main_host",
+      "to": "provider_db",
+      "label": "模型与服务商设置",
+      "variant": "dashed"
+    },
+    {
+      "id": "runtime-workspace",
+      "from": "agent_runtime",
+      "to": "workspace",
+      "label": "已授权的工具操作",
+      "variant": "security"
+    },
+    {
+      "id": "main-mcp",
+      "from": "main_host",
+      "to": "mcp_server",
+      "label": "已审核的 MCP 调用",
+      "variant": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "统一授权路径",
+      "items": [
+        "渲染进程可以发起请求，无法直接访问 Node 或存储。",
+        "主进程负责审批、复验、持久化和关闭流程。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "架构决策记录",
+      "items": [
+        "ADR-001 说明类型化 IPC 契约的定义来源。",
+        "ADR-003 说明共享包与支持持久会话的桌面宿主如何协作。",
+        "ADR-006 说明宿主如何管控会产生外部影响的操作。"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "查看详细流程",
+      "items": [
+        "在运行时流程图中查看日志顺序与恢复机制。",
+        "在工具执行图中查看审批、沙箱和回放细节。"
+      ]
+    }
+  ]
+}

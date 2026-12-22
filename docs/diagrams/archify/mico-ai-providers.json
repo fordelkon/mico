@@ -9,7 +9,7 @@
     "parentHref": "mico-architecture.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico.git",
-      "revision": "f1e4a203910ac38db098539f9c2871bf45f77739"
+      "revision": "33ee83c1eb5a16fbbfce68a629746e9c16d858aa"
     },
     "views": [
       {
@@ -67,16 +67,8 @@
       "tag": "src/main/ai",
       "explanation": "The desktop host looks up a configured model and reuses its provider when the full configuration matches. Listing models is a separate action.",
       "sources": [
-        {
-          "path": "src/main/ai/models/models.ts",
-          "line": 75,
-          "end_line": 103
-        },
-        {
-          "path": "src/main/ai/models/provider-cache.ts",
-          "line": 25,
-          "end_line": 40
-        }
+        { "path": "src/main/ai/models/models.ts", "line": 75, "end_line": 103 },
+        { "path": "src/main/ai/models/provider-cache.ts", "line": 25, "end_line": 40 }
       ]
     },
     {
@@ -87,21 +79,9 @@
       "tag": "GET models or api/tags",
       "explanation": "The descriptor supplies the URL, headers and parser. Discovery uses safeProviderFetch, skips malformed or duplicate IDs and returns the first entry per ID. An Anthropic request with a key can retry a 401 once with bearer authentication.",
       "sources": [
-        {
-          "path": "packages/ai-providers/src/discovery.ts",
-          "line": 26,
-          "end_line": 51
-        },
-        {
-          "path": "packages/ai-providers/src/discovery.ts",
-          "line": 5,
-          "end_line": 14
-        },
-        {
-          "path": "packages/ai-providers/src/provider-registry.ts",
-          "line": 140,
-          "end_line": 174
-        }
+        { "path": "packages/ai-providers/src/discovery.ts", "line": 26, "end_line": 51 },
+        { "path": "packages/ai-providers/src/discovery.ts", "line": 5, "end_line": 14 },
+        { "path": "packages/ai-providers/src/provider-registry.ts", "line": 140, "end_line": 174 }
       ]
     },
     {
@@ -112,16 +92,8 @@
       "tag": "provider-registry.ts",
       "explanation": "Each provider ID selects a chat factory, endpoint, discovery plan, model parser and tool ID rules. The configured protocol determines the adapter.",
       "sources": [
-        {
-          "path": "packages/ai-providers/src/provider-registry.ts",
-          "line": 59,
-          "end_line": 92
-        },
-        {
-          "path": "packages/ai-providers/src/provider-registry.ts",
-          "line": 108,
-          "end_line": 177
-        }
+        { "path": "packages/ai-providers/src/provider-registry.ts", "line": 59, "end_line": 92 },
+        { "path": "packages/ai-providers/src/provider-registry.ts", "line": 108, "end_line": 177 }
       ]
     },
     {
@@ -132,11 +104,7 @@
       "tag": "create-provider.ts",
       "explanation": "The selected descriptor constructs one adapter with a wrapped fetch function. The factory exposes provider and model identity and wraps the stream method.",
       "sources": [
-        {
-          "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 21,
-          "end_line": 47
-        }
+        { "path": "packages/ai-providers/src/create-provider.ts", "line": 21, "end_line": 51 }
       ]
     },
     {
@@ -147,16 +115,8 @@
       "tag": "@mico/agent-core",
       "explanation": "The caller supplies prepared messages and tool definitions. Only eligible failures before the first observed chunk can retry within the remaining budget.",
       "sources": [
-        {
-          "path": "packages/agent-core/src/loop/model-step-retry.ts",
-          "line": 52,
-          "end_line": 89
-        },
-        {
-          "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 103,
-          "end_line": 128
-        }
+        { "path": "packages/agent-core/src/loop/model-step-retry.ts", "line": 52, "end_line": 89 },
+        { "path": "packages/agent-core/src/loop/assistant-stream.ts", "line": 103, "end_line": 128 }
       ]
     },
     {
@@ -167,11 +127,7 @@
       "tag": "ChatProvider.stream",
       "explanation": "Each stream call normalizes history once. Keep matching reasoning and continuation data, remap paired tool IDs, drop unmatched results and close unanswered calls with synthetic errors. The caller retains its original history.",
       "sources": [
-        {
-          "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 38,
-          "end_line": 45
-        },
+        { "path": "packages/ai-providers/src/create-provider.ts", "line": 38, "end_line": 49 },
         {
           "path": "packages/ai-providers/src/replay/transform-messages.ts",
           "line": 95,
@@ -190,22 +146,17 @@
       "label": "OpenAI Responses",
       "sublabel": "POST /responses",
       "tag": "SSE",
-      "explanation": "Request negotiation probes auth, thinking and optional features before the Responses stream starts. response.completed closes the stream after pending calls resolve, while response.incomplete maps an output limit to length.",
+      "explanation": "Responses negotiates optional cache, reasoning and tool-choice fields without changing authentication. An incomplete call at the output limit prevents reuse of the response ID.",
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-responses.ts",
-          "line": 296,
-          "end_line": 322
+          "line": 243,
+          "end_line": 299
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-responses.ts",
-          "line": 456,
+          "line": 455,
           "end_line": 494
-        },
-        {
-          "path": "packages/ai-providers/src/transport/request-negotiator.ts",
-          "line": 250,
-          "end_line": 302
         }
       ]
     },
@@ -215,22 +166,17 @@
       "label": "Chat Completions",
       "sublabel": "POST /chat/completions",
       "tag": "SSE",
-      "explanation": "Request negotiation isolates optional feature fallback before the Chat Completions stream. Buffer argument fragments by tool index, and require a nonempty finish_reason even when the server sends [DONE].",
+      "explanation": "The adapter assembles arguments by tool index and requires a finish reason even after [DONE]. Negotiating away stream_options can leave usage unreported.",
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 312,
+          "line": 303,
           "end_line": 349
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 366,
-          "end_line": 449
-        },
-        {
-          "path": "packages/ai-providers/src/transport/request-negotiator.ts",
-          "line": 250,
-          "end_line": 302
+          "line": 361,
+          "end_line": 447
         }
       ],
       "drilldowns": [
@@ -274,16 +220,8 @@
       "tag": "NDJSON",
       "explanation": "The adapter posts directly to the native endpoint, omitting tool declarations when toolChoice is none. A record with done set to true closes the stream.",
       "sources": [
-        {
-          "path": "packages/ai-providers/src/adapters/ollama.ts",
-          "line": 179,
-          "end_line": 222
-        },
-        {
-          "path": "packages/ai-providers/src/adapters/ollama.ts",
-          "line": 229,
-          "end_line": 266
-        }
+        { "path": "packages/ai-providers/src/adapters/ollama.ts", "line": 180, "end_line": 225 },
+        { "path": "packages/ai-providers/src/adapters/ollama.ts", "line": 232, "end_line": 269 }
       ]
     },
     {
@@ -294,16 +232,8 @@
       "tag": "ProviderStreamPart",
       "explanation": "Forward parts as they arrive. If the adapter ends without provider-finish, raise incomplete_stream. A finish event can carry a reason, usage and continuation metadata.",
       "sources": [
-        {
-          "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 50,
-          "end_line": 63
-        },
-        {
-          "path": "packages/ai-providers/src/contracts.ts",
-          "line": 47,
-          "end_line": 54
-        }
+        { "path": "packages/ai-providers/src/create-provider.ts", "line": 54, "end_line": 67 },
+        { "path": "packages/ai-providers/src/contracts.ts", "line": 42, "end_line": 49 }
       ]
     },
     {
@@ -324,11 +254,7 @@
           "line": 184,
           "end_line": 247
         },
-        {
-          "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 325,
-          "end_line": 340
-        }
+        { "path": "packages/agent-core/src/loop/model-loop.ts", "line": 325, "end_line": 340 }
       ],
       "drilldowns": [
         {

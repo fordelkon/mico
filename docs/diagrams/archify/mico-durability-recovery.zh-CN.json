@@ -1,0 +1,605 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Mico · 回合持久化与恢复",
+    "locale": "zh-CN",
+    "output": "docs/diagrams/mico-durability-recovery.zh-CN.html",
+    "quality_profile": "showcase",
+    "parentHref": "mico-architecture.zh-CN.html",
+    "repository": {
+      "url": "https://github.com/fordelkon/mico.git",
+      "revision": "33ee83c1eb5a16fbbfce68a629746e9c16d858aa"
+    },
+    "legend": {
+      "mode": "hidden"
+    },
+    "views": [
+      {
+        "id": "admission",
+        "label": "准入与固定",
+        "focus": ["subscribe", "gate", "admit", "budget", "compact", "pin"],
+        "note": "创建运行记录前先估算请求大小。压缩次数有限，若未获准入，请求仍待处理。"
+      },
+      {
+        "id": "settlement",
+        "label": "从意图到发布",
+        "focus": ["intent", "dispatch", "settle", "publish", "display"],
+        "note": "先记录模型步骤，再分发工具。完整工具结果先保存再发布。流式预览可以先出现。"
+      },
+      {
+        "id": "recovery",
+        "label": "重启与未知结果",
+        "focus": ["restart", "unknown", "block", "drain"],
+        "note": "启动时标记中断的运行。工具启动后若没有对应结果，该回合不可重试。"
+      }
+    ]
+  },
+  "lanes": [
+    {
+      "id": "ui",
+      "label": "渲染进程"
+    },
+    {
+      "id": "ipc",
+      "label": "桌面 IPC"
+    },
+    {
+      "id": "runtime",
+      "label": "代理运行时"
+    },
+    {
+      "id": "storage",
+      "label": "SQLite 会话存储"
+    }
+  ],
+  "phases": [
+    {
+      "id": "admission_phase",
+      "label": "准入与固定",
+      "fromCol": 0,
+      "toCol": 2
+    },
+    {
+      "id": "execution_phase",
+      "label": "分发与结算",
+      "fromCol": 3,
+      "toCol": 4,
+      "variant": "emphasis"
+    },
+    {
+      "id": "recovery_phase",
+      "label": "恢复或关闭",
+      "fromCol": 5,
+      "toCol": 5,
+      "variant": "dashed"
+    }
+  ],
+  "mainPath": [
+    "subscribe",
+    "gate",
+    "admit",
+    "budget",
+    "pin",
+    "intent",
+    "dispatch",
+    "settle",
+    "publish",
+    "display"
+  ],
+  "nodes": [
+    {
+      "id": "subscribe",
+      "lane": "ui",
+      "col": 0,
+      "type": "frontend",
+      "label": "订阅事件",
+      "sublabel": "监听回合",
+      "width": 112,
+      "explanation": "渲染进程先注册回合监听器，再调用 startTurn，确保最早到达的事件也能关联到所属窗口和请求 ID。",
+      "sources": [
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 185,
+          "end_line": 224
+        },
+        {
+          "path": "src/preload/desktop-api.ts",
+          "line": 43,
+          "end_line": 70
+        }
+      ]
+    },
+    {
+      "id": "gate",
+      "lane": "ipc",
+      "col": 0,
+      "type": "security",
+      "label": "校验来源",
+      "sublabel": "核实窗口",
+      "width": 112,
+      "explanation": "主进程确定所属窗口，核验页面框架并解析请求，再启动回合。",
+      "sources": [
+        {
+          "path": "src/main/ipc/define-channel.ts",
+          "line": 45,
+          "end_line": 78
+        },
+        {
+          "path": "src/main/ipc/register.ts",
+          "line": 134,
+          "end_line": 159
+        }
+      ]
+    },
+    {
+      "id": "admit",
+      "lane": "runtime",
+      "col": 1,
+      "type": "backend",
+      "label": "收集输入",
+      "sublabel": "回合快照",
+      "width": 112,
+      "explanation": "准入时先捕获模型配置和上下文快照，估算将要发送的请求，再进行持久化。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 183,
+          "end_line": 235
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 120,
+          "end_line": 147
+        }
+      ]
+    },
+    {
+      "id": "budget",
+      "lane": "runtime",
+      "col": 2,
+      "type": "security",
+      "label": "检查预算",
+      "sublabel": "输入额度",
+      "width": 112,
+      "explanation": "模型窗口已知时，新请求会预留输出空间。宿主显式设置的更低上限仍然有效。若必需输入超限，需要生成安全检查点，并在再次估算合格后才可准入。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 125,
+          "end_line": 139
+        },
+        {
+          "path": "packages/coding-agent/src/contracts/context-budget.ts",
+          "line": 8,
+          "end_line": 20
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 72,
+          "end_line": 153
+        }
+      ]
+    },
+    {
+      "id": "compact",
+      "lane": "runtime",
+      "col": 3,
+      "type": "backend",
+      "label": "压缩一次",
+      "sublabel": "安全摘要",
+      "width": 112,
+      "explanation": "准入时最多压缩一次符合条件的已完成历史。必需输入超限时，压缩失败将阻止准入。若只是历史用量偏高，即使当前输入合格，也可尝试提前压缩。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 77,
+          "end_line": 152
+        },
+        {
+          "path": "packages/coding-agent/src/context/compaction/summarizer.ts",
+          "line": 341,
+          "end_line": 400
+        }
+      ]
+    },
+    {
+      "id": "reject",
+      "lane": "ipc",
+      "col": 1,
+      "type": "database",
+      "label": "保留请求",
+      "sublabel": "等待处理",
+      "width": 112,
+      "explanation": "若仍超出硬上限，准入流程会在创建新运行记录前停止。调用方可缩短待处理输入，或手动压缩符合条件的历史。",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 125,
+          "end_line": 152
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 182,
+          "end_line": 239
+        }
+      ]
+    },
+    {
+      "id": "pin",
+      "lane": "storage",
+      "col": 3,
+      "type": "database",
+      "label": "固定回合",
+      "sublabel": "绑定检查点",
+      "width": 112,
+      "explanation": "会话事务保存运行记录、执行配置和用户消息，固定重放时使用的来源检查点。",
+      "sources": [
+        {
+          "path": "src/main/ai/session/sqlite-session-store.ts",
+          "line": 410,
+          "end_line": 451
+        },
+        {
+          "path": "src/main/ai/session/journal/checkpoints.ts",
+          "line": 1,
+          "end_line": 80
+        }
+      ]
+    },
+    {
+      "id": "intent",
+      "lane": "storage",
+      "col": 4,
+      "type": "database",
+      "label": "记录意图",
+      "sublabel": "先写日志",
+      "width": 112,
+      "explanation": "操作分发前持久化工具调用意图和模型步骤标识，恢复时即可区分尚未启动的操作和结果未知的操作。",
+      "sources": [
+        {
+          "path": "src/main/ai/session/journal/event-log.ts",
+          "line": 1,
+          "end_line": 100
+        },
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 81,
+          "end_line": 111
+        }
+      ]
+    },
+    {
+      "id": "dispatch",
+      "lane": "runtime",
+      "col": 4,
+      "type": "backend",
+      "label": "分发工具",
+      "sublabel": "校验与授权",
+      "emphasis": true,
+      "width": 112,
+      "explanation": "模型步骤写入日志后，符合条件的调用进入工具注册表。注册表先校验并授权，再发出执行开始事件。",
+      "sources": [
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 316,
+          "end_line": 336
+        },
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 161,
+          "end_line": 200
+        },
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 228,
+          "end_line": 244
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-tool-execution.zh-CN.html",
+          "label": "查看工具检查",
+          "diagram_type": "workflow"
+        }
+      ]
+    },
+    {
+      "id": "unknown",
+      "lane": "runtime",
+      "col": 5,
+      "type": "security",
+      "label": "结果未知？",
+      "sublabel": "核对启动记录",
+      "width": 112,
+      "explanation": "恢复时逐一查找工具启动记录对应的结果。如果缺失，外部操作可能已经生效，因此阻止重试该回合。",
+      "sources": [
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 245,
+          "end_line": 267
+        },
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 81,
+          "end_line": 111
+        }
+      ]
+    },
+    {
+      "id": "settle",
+      "lane": "storage",
+      "col": 5,
+      "type": "database",
+      "label": "结算结果",
+      "sublabel": "保存记录",
+      "width": 112,
+      "explanation": "最终工具结果先写入日志，再发布完整执行记录。文本增量、工具输出预览和取消通知可以更早出现。",
+      "sources": [
+        {
+          "path": "src/main/ai/session/sqlite-session-store.ts",
+          "line": 452,
+          "end_line": 481
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 144,
+          "end_line": 216
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 350,
+          "end_line": 370
+        }
+      ]
+    },
+    {
+      "id": "block",
+      "lane": "ipc",
+      "col": 4,
+      "type": "security",
+      "label": "阻止重试",
+      "sublabel": "先行检查",
+      "width": 112,
+      "explanation": "只要有已启动的操作结果未知，宿主就会拒绝重试该回合。先检查工作区或外部服务，再决定下一步。",
+      "sources": [
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 245,
+          "end_line": 267
+        }
+      ]
+    },
+    {
+      "id": "publish",
+      "lane": "ipc",
+      "col": 5,
+      "type": "messagebus",
+      "label": "发布事件",
+      "sublabel": "按窗口发送",
+      "width": 112,
+      "explanation": "主进程校验已持久化的回合事件，仅在发送方仍有效时将事件发给所属渲染进程。",
+      "sources": [
+        {
+          "path": "src/main/ipc/renderer-sender-gate.ts",
+          "line": 37,
+          "end_line": 55
+        },
+        {
+          "path": "src/main/ipc/define-channel.ts",
+          "line": 66,
+          "end_line": 79
+        }
+      ]
+    },
+    {
+      "id": "display",
+      "lane": "ui",
+      "col": 5,
+      "type": "frontend",
+      "label": "显示回复",
+      "sublabel": "完成或报错",
+      "width": 112,
+      "explanation": "渲染进程按请求 ID 过滤事件，输出缓冲文本。宿主结算回合后关闭响应流。",
+      "sources": [
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 185,
+          "end_line": 245
+        }
+      ]
+    },
+    {
+      "id": "restart",
+      "lane": "storage",
+      "col": 1,
+      "type": "database",
+      "label": "重启恢复",
+      "sublabel": "标记中断",
+      "width": 112,
+      "explanation": "启动时将未完成的运行标为已中断。后续获准重试时再恢复固定的检查点和配置。启动本身不会重新执行工具。",
+      "sources": [
+        {
+          "path": "src/main/main.ts",
+          "line": 56,
+          "end_line": 81
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 221,
+          "end_line": 270
+        },
+        {
+          "path": "src/main/ai/session/journal/replay.ts",
+          "line": 1,
+          "end_line": 88
+        }
+      ]
+    },
+    {
+      "id": "drain",
+      "lane": "storage",
+      "col": 0,
+      "type": "backend",
+      "label": "收尾关闭",
+      "sublabel": "退出应用",
+      "width": 112,
+      "explanation": "退出时主进程停止接收新请求，在限定时间内关闭 MCP，保存草稿并等待代理收尾，最后关闭存储。",
+      "sources": [
+        {
+          "path": "src/main/main.ts",
+          "line": 195,
+          "end_line": 222
+        },
+        {
+          "path": "src/main/ai/mcp/servers.ts",
+          "line": 436,
+          "end_line": 453
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "invoke",
+      "from": "subscribe",
+      "to": "gate",
+      "label": "startTurn",
+      "variant": "emphasis"
+    },
+    {
+      "id": "admission",
+      "from": "gate",
+      "to": "admit",
+      "label": "窗口与请求",
+      "variant": "emphasis"
+    },
+    {
+      "id": "measure",
+      "from": "admit",
+      "to": "budget",
+      "label": "估算输入",
+      "variant": "emphasis"
+    },
+    {
+      "id": "needs-compact",
+      "from": "budget",
+      "to": "compact",
+      "label": "超限",
+      "role": "branch",
+      "variant": "security"
+    },
+    {
+      "id": "compact-again",
+      "from": "compact",
+      "to": "budget",
+      "label": "重新估算",
+      "role": "return",
+      "variant": "dashed"
+    },
+    {
+      "id": "reject",
+      "from": "compact",
+      "to": "reject",
+      "label": "仍超限",
+      "role": "branch",
+      "variant": "security"
+    },
+    {
+      "id": "fits",
+      "from": "budget",
+      "to": "pin",
+      "label": "符合预算",
+      "variant": "emphasis"
+    },
+    {
+      "id": "pin-intent",
+      "from": "pin",
+      "to": "intent",
+      "label": "运行句柄",
+      "variant": "emphasis"
+    },
+    {
+      "id": "intent-dispatch",
+      "from": "intent",
+      "to": "dispatch",
+      "label": "意图已记录",
+      "variant": "emphasis"
+    },
+    {
+      "id": "dispatch-settle",
+      "from": "dispatch",
+      "to": "settle",
+      "label": "完整结果",
+      "variant": "emphasis"
+    },
+    {
+      "id": "check-unknown",
+      "from": "dispatch",
+      "to": "unknown",
+      "label": "恢复检查",
+      "role": "branch",
+      "variant": "security"
+    },
+    {
+      "id": "unknown-block",
+      "from": "unknown",
+      "to": "block",
+      "label": "缺少结果",
+      "variant": "security"
+    },
+    {
+      "id": "known-settle",
+      "from": "unknown",
+      "to": "settle",
+      "label": "结果已知",
+      "role": "return",
+      "variant": "dashed"
+    },
+    {
+      "id": "settle-publish",
+      "from": "settle",
+      "to": "publish",
+      "label": "结算已记录",
+      "variant": "emphasis"
+    },
+    {
+      "id": "publish-display",
+      "from": "publish",
+      "to": "display",
+      "label": "事件已校验",
+      "variant": "emphasis"
+    },
+    {
+      "id": "restart-drain",
+      "from": "restart",
+      "to": "drain",
+      "label": "退出收尾",
+      "role": "branch",
+      "variant": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "为何先结算",
+      "items": [
+        "工具分发前先持久化调用意图。",
+        "完整工具结果先写入日志再展示，重放可据此恢复顺序。"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "恢复限制",
+      "items": ["工具已启动但结果未知时，原回合不可重试。", "获准重试仍沿用原检查点和执行配置。"]
+    },
+    {
+      "dot": "violet",
+      "title": "准入前检查",
+      "items": [
+        "调用 beginTurn 前最多尝试一次压缩。",
+        "准入失败或仍然超限时，请求留待处理，不创建运行记录。"
+      ]
+    }
+  ]
+}

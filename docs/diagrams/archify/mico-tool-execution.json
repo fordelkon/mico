@@ -9,7 +9,7 @@
     "parentHref": "mico-coding-agent.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico.git",
-      "revision": "f1e4a203910ac38db098539f9c2871bf45f77739"
+      "revision": "33ee83c1eb5a16fbbfce68a629746e9c16d858aa"
     },
     "views": [
       {
@@ -80,20 +80,12 @@
       "sublabel": "prepareToolBatch",
       "explanation": "runModelLoop records the accepted assistant response before dispatch. Invalid calls get error results. If tools are disabled or the model reaches its output limit, the loop withholds the entire batch from the registry.",
       "sources": [
-        {
-          "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 315,
-          "end_line": 337
-        },
-        {
-          "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 51,
-          "end_line": 86
-        },
+        { "path": "packages/agent-core/src/loop/model-loop.ts", "line": 315, "end_line": 337 },
+        { "path": "packages/agent-core/src/loop/tool-batch.ts", "line": 51, "end_line": 86 },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 278,
-          "end_line": 287
+          "line": 281,
+          "end_line": 290
         }
       ]
     },
@@ -106,16 +98,8 @@
       "sublabel": "Error without a start",
       "explanation": "The loop settles calls it filters out. For requests that reach ToolRegistry, a blocked hook, invalid input, unavailable tool or permission failure yields a result without invoking onExecutionStarted.",
       "sources": [
-        {
-          "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 176,
-          "end_line": 193
-        },
-        {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 116,
-          "end_line": 187
-        }
+        { "path": "packages/agent-core/src/loop/tool-batch.ts", "line": 176, "end_line": 193 },
+        { "path": "packages/coding-agent/src/tools/registry.ts", "line": 116, "end_line": 186 }
       ]
     },
     {
@@ -128,21 +112,9 @@
       "emphasis": true,
       "explanation": "SqliteSessionStore writes the settlement and trace in one transaction. The loop then publishes the result. Journal errors propagate to the caller. A failed write cannot stand in for a tool result.",
       "sources": [
-        {
-          "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 176,
-          "end_line": 210
-        },
-        {
-          "path": "src/main/ai/session/sqlite-session-store.ts",
-          "line": 470,
-          "end_line": 475
-        },
-        {
-          "path": "src/main/ai/session/journal/tool-journal.ts",
-          "line": 81,
-          "end_line": 99
-        }
+        { "path": "packages/agent-core/src/loop/tool-batch.ts", "line": 176, "end_line": 210 },
+        { "path": "src/main/ai/session/sqlite-session-store.ts", "line": 470, "end_line": 475 },
+        { "path": "src/main/ai/session/journal/tool-journal.ts", "line": 81, "end_line": 99 }
       ]
     },
     {
@@ -154,21 +126,9 @@
       "sublabel": "orderToolResults",
       "explanation": "The loop walks the assistant's original tool calls to assemble the next model input. When a session reloads, replayToolResults reconstructs that same order from the journal.",
       "sources": [
-        {
-          "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 231,
-          "end_line": 261
-        },
-        {
-          "path": "src/main/ai/session/journal/tool-journal.ts",
-          "line": 209,
-          "end_line": 227
-        },
-        {
-          "path": "packages/coding-agent/src/session/tool-replay.ts",
-          "line": 7,
-          "end_line": 28
-        }
+        { "path": "packages/agent-core/src/loop/tool-batch.ts", "line": 231, "end_line": 266 },
+        { "path": "src/main/ai/session/journal/tool-journal.ts", "line": 209, "end_line": 227 },
+        { "path": "packages/coding-agent/src/session/tool-replay.ts", "line": 7, "end_line": 28 }
       ]
     },
     {
@@ -180,11 +140,7 @@
       "sublabel": "ToolRegistry.executeBatch",
       "explanation": "The scheduler takes a frozen copy of each input. Adjacent calls can overlap only if each tool marks its own input safe. A serial call separates the groups on either side.",
       "sources": [
-        {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 246,
-          "end_line": 267
-        },
+        { "path": "packages/coding-agent/src/tools/registry.ts", "line": 245, "end_line": 266 },
         {
           "path": "packages/coding-agent/src/tools/execution/batch.ts",
           "line": 16,
@@ -216,11 +172,7 @@
           "line": 38,
           "end_line": 73
         },
-        {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 121,
-          "end_line": 138
-        }
+        { "path": "packages/coding-agent/src/tools/registry.ts", "line": 121, "end_line": 133 }
       ]
     },
     {
@@ -230,18 +182,15 @@
       "type": "security",
       "label": "Check permission",
       "sublabel": "prepare · authorizeTool",
-      "explanation": "The tool validates the reviewed input and describes its operation. authorizeTool resolves file targets and checks the operation, permission mode and hook request. In acceptEdits mode an unprotected write can proceed directly unless a hook requires approval.",
+      "explanation": "The registry validates input before asking. Protected writes, including SaveSkill, memory changes and MCP calls require approval even in acceptEdits mode. Policy can block dangerous commands outright.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 136,
-          "end_line": 182
+          "path": "packages/coding-agent/src/tools/permission-policy.ts",
+          "line": 11,
+          "end_line": 33
         },
-        {
-          "path": "packages/coding-agent/src/tools/permissions.ts",
-          "line": 52,
-          "end_line": 100
-        }
+        { "path": "packages/coding-agent/src/tools/permissions.ts", "line": 54, "end_line": 100 },
+        { "path": "packages/coding-agent/src/tools/save-skill.ts", "line": 25, "end_line": 66 }
       ]
     },
     {
@@ -253,21 +202,9 @@
       "sublabel": "ExecutionJournal",
       "explanation": "ToolRegistry invokes onExecutionStarted. The loop sends the step index, call ID and timestamp through the run handle. The desktop store must commit the start before the registry invokes the operation.",
       "sources": [
-        {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 184,
-          "end_line": 187
-        },
-        {
-          "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 155,
-          "end_line": 174
-        },
-        {
-          "path": "src/main/ai/session/sqlite-session-store.ts",
-          "line": 462,
-          "end_line": 469
-        }
+        { "path": "packages/coding-agent/src/tools/registry.ts", "line": 183, "end_line": 186 },
+        { "path": "packages/agent-core/src/loop/tool-batch.ts", "line": 155, "end_line": 174 },
+        { "path": "src/main/ai/session/sqlite-session-store.ts", "line": 462, "end_line": 469 }
       ]
     },
     {
@@ -277,18 +214,11 @@
       "type": "backend",
       "label": "Run operation",
       "sublabel": "prepared.execute",
-      "explanation": "The registry turns a return value or a known execution failure into a result and trace. An optional afterToolCall hook may adjust the result. If the operation throws during cancellation, the registry propagates the interruption and leaves the start unsettled.",
+      "explanation": "The start is journaled before execution. MCP rechecks the configuration, arguments and live tool definition after approval. A dispatched external call is never automatically resent. Interrupted work may leave an unsettled start.",
       "sources": [
-        {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 184,
-          "end_line": 244
-        },
-        {
-          "path": "packages/coding-agent/src/tools/execution/interceptors.ts",
-          "line": 159,
-          "end_line": 202
-        }
+        { "path": "packages/coding-agent/src/tools/registry.ts", "line": 226, "end_line": 264 },
+        { "path": "src/main/ai/mcp/servers.ts", "line": 390, "end_line": 432 },
+        { "path": "src/main/ai/mcp/servers.ts", "line": 179, "end_line": 253 }
       ]
     },
     {
@@ -300,21 +230,9 @@
       "sublabel": "Recheck approved file paths",
       "explanation": "ToolApprovals accepts a decision from the owning window. On approval authorizeTool revalidates any file target before it returns. A denial or a failed path check prevents execution. The workspace tool set remembers denials for the same tool and input during the attempt.",
       "sources": [
-        {
-          "path": "src/main/ai/session/approvals.ts",
-          "line": 11,
-          "end_line": 68
-        },
-        {
-          "path": "packages/coding-agent/src/tools/permissions.ts",
-          "line": 80,
-          "end_line": 100
-        },
-        {
-          "path": "packages/coding-agent/src/tools/permissions.ts",
-          "line": 37,
-          "end_line": 50
-        }
+        { "path": "src/main/ai/session/approvals.ts", "line": 11, "end_line": 68 },
+        { "path": "packages/coding-agent/src/tools/permissions.ts", "line": 80, "end_line": 100 },
+        { "path": "packages/coding-agent/src/tools/permissions.ts", "line": 37, "end_line": 50 }
       ]
     },
     {
@@ -324,18 +242,10 @@
       "type": "database",
       "label": "Unknown outcome",
       "sublabel": "Unmatched start",
-      "explanation": "Recovery checks for an unmatched start by run, step and call ID. Without a start, replay can report that a call never ran. An unmatched start leaves open the possibility that the tool changed the workspace.",
+      "explanation": "An unmatched start can mean a workspace or external service changed. Calls with no start can be reported as unexecuted. Reconstruct the outcome from the journal before considering retry.",
       "sources": [
-        {
-          "path": "src/main/ai/session/journal/tool-journal.ts",
-          "line": 100,
-          "end_line": 130
-        },
-        {
-          "path": "packages/coding-agent/src/session/tool-replay.ts",
-          "line": 12,
-          "end_line": 24
-        }
+        { "path": "src/main/ai/session/journal/tool-journal.ts", "line": 100, "end_line": 130 },
+        { "path": "packages/coding-agent/src/session/tool-replay.ts", "line": 12, "end_line": 24 }
       ]
     },
     {
@@ -347,16 +257,8 @@
       "sublabel": "Inspect the workspace",
       "explanation": "For the latest failed or interrupted attempt, SessionRuns checks the turn for unknown outcomes. An unresolved start prevents retry and prevents the desktop store from accepting a compaction checkpoint.",
       "sources": [
-        {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 249,
-          "end_line": 269
-        },
-        {
-          "path": "src/main/ai/session/sqlite-session-store.ts",
-          "line": 291,
-          "end_line": 297
-        }
+        { "path": "src/main/ai/session/runs.ts", "line": 249, "end_line": 269 },
+        { "path": "src/main/ai/session/sqlite-session-store.ts", "line": 291, "end_line": 297 }
       ]
     }
   ],

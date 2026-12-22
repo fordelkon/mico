@@ -224,8 +224,8 @@
       <rect x="362" y="182" width="99" height="18" rx="5" fill="var(--tone-teal-badge-bg)"/>
       <text x="370" y="194.2" class="node-badge" fill="var(--tone-teal-badge-fg)">预算 · 句柄去重</text>
       <text x="362" y="218.5" class="node-title">请求预算与观测归档</text>
-      <text x="362" y="237.5" class="node-subtitle">TurnObservations 32 KiB 摄取、锯齿</text>
-      <text x="362" y="252.0" class="node-subtitle">~75% 驱逐与单调 latchBudget 锁存。</text>
+      <text x="362" y="237.5" class="node-subtitle">限制工具观察的大小，按余量加入可选上</text>
+      <text x="362" y="252.0" class="node-subtitle">下文。</text>
       <rect x="362" y="261.5" width="216" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="368" y="273.7" class="node-code">prepareTurnInput /</text>
       <text x="368" y="286.7" class="node-code">TurnObservations</text>
@@ -389,6 +389,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="870" x2="1204" y2="870" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="891" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="891" text-anchor="end" class="footer-text">13 个组件 · 30 处已校验源码路径</text>
+    <text x="1204" y="891" text-anchor="end" class="footer-text">13 个组件 · 33 处已校验源码路径</text>
   </g>
 </svg>

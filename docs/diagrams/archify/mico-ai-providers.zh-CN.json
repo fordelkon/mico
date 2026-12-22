@@ -1,0 +1,454 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Mico 模型服务 · 协议适配器",
+    "locale": "zh-CN",
+    "output": "docs/diagrams/mico-ai-providers.zh-CN.html",
+    "quality_profile": "showcase",
+    "parentHref": "mico-architecture.zh-CN.html",
+    "repository": {
+      "url": "https://github.com/fordelkon/mico.git",
+      "revision": "33ee83c1eb5a16fbbfce68a629746e9c16d858aa"
+    },
+    "views": [
+      {
+        "id": "catalog",
+        "label": "模型发现",
+        "focus": ["models", "discovery", "registry"],
+        "note": "桌面端可在对话前列出模型。后续生成请求也通过同一注册表选择协议。"
+      },
+      {
+        "id": "request",
+        "label": "选择适配器",
+        "focus": [
+          "models",
+          "factory",
+          "registry",
+          "step",
+          "replay",
+          "responses",
+          "chat",
+          "messages",
+          "ollama"
+        ],
+        "note": "每次调用选择四条路径之一。高亮示例使用 Chat Completions。"
+      },
+      {
+        "id": "stream",
+        "label": "流式契约",
+        "focus": ["chat", "finish", "collect"],
+        "note": "适配器把原生事件转换为流式片段。核心接收回复前，包装层会检查结束信号。"
+      }
+    ],
+    "legend": {
+      "entries": {
+        "cloud": {
+          "label": "协议适配器"
+        },
+        "external": {
+          "label": "调用方"
+        },
+        "backend": {
+          "label": "模型服务包"
+        }
+      }
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "models",
+      "type": "external",
+      "label": "桌面模型管理",
+      "sublabel": "Models · ProviderCache",
+      "tag": "src/main/ai",
+      "explanation": "桌面宿主查找已配置的模型，全部配置匹配时复用服务实例。列出模型是独立操作。",
+      "sources": [
+        {
+          "path": "src/main/ai/models/models.ts",
+          "line": 75,
+          "end_line": 103
+        },
+        {
+          "path": "src/main/ai/models/provider-cache.ts",
+          "line": 25,
+          "end_line": 40
+        }
+      ]
+    },
+    {
+      "id": "discovery",
+      "type": "backend",
+      "label": "模型发现",
+      "sublabel": "discoverModels",
+      "tag": "GET models 或 api/tags",
+      "explanation": "描述符提供地址、请求头和解析器。发现流程通过 safeProviderFetch 发起请求，跳过无效或重复的 ID，仅保留每个 ID 的首条记录。带密钥的 Anthropic 请求收到 401 时，可改用 Bearer 认证重试一次。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/discovery.ts",
+          "line": 26,
+          "end_line": 51
+        },
+        {
+          "path": "packages/ai-providers/src/discovery.ts",
+          "line": 5,
+          "end_line": 14
+        },
+        {
+          "path": "packages/ai-providers/src/provider-registry.ts",
+          "line": 140,
+          "end_line": 174
+        }
+      ]
+    },
+    {
+      "id": "registry",
+      "type": "backend",
+      "label": "协议注册表",
+      "sublabel": "providerDescriptors",
+      "tag": "provider-registry.ts",
+      "explanation": "每个服务商 ID 对应对话工厂、端点、发现方案、模型解析器和工具 ID 规则。配置的协议决定使用哪个适配器。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/provider-registry.ts",
+          "line": 59,
+          "end_line": 92
+        },
+        {
+          "path": "packages/ai-providers/src/provider-registry.ts",
+          "line": 108,
+          "end_line": 177
+        }
+      ]
+    },
+    {
+      "id": "factory",
+      "type": "backend",
+      "label": "服务实例工厂",
+      "sublabel": "createChatProvider",
+      "tag": "create-provider.ts",
+      "explanation": "选中的描述符使用包装后的 fetch 创建适配器。工厂公开服务商和模型标识，并包装 stream 方法。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 21,
+          "end_line": 51
+        }
+      ]
+    },
+    {
+      "id": "step",
+      "type": "external",
+      "label": "模型步骤",
+      "sublabel": "ModelStepRetry",
+      "tag": "@mico/agent-core",
+      "explanation": "调用方提供准备好的消息与工具定义。只有首个片段到达前发生且符合条件的错误，才可在剩余预算内重试。",
+      "sources": [
+        {
+          "path": "packages/agent-core/src/loop/model-step-retry.ts",
+          "line": 52,
+          "end_line": 89
+        },
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 103,
+          "end_line": 128
+        }
+      ]
+    },
+    {
+      "id": "replay",
+      "type": "backend",
+      "label": "规范化历史",
+      "sublabel": "transformMessages",
+      "tag": "ChatProvider.stream",
+      "explanation": "每次流式调用只规范化一次历史。保留匹配的推理与续传信息，重映射成对的工具 ID，丢弃未配对的结果，并为缺失结果的调用补上错误记录。调用方保留原始历史。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 38,
+          "end_line": 49
+        },
+        {
+          "path": "packages/ai-providers/src/replay/transform-messages.ts",
+          "line": 95,
+          "end_line": 154
+        },
+        {
+          "path": "packages/ai-providers/src/replay/transform-messages.ts",
+          "line": 177,
+          "end_line": 235
+        }
+      ]
+    },
+    {
+      "id": "responses",
+      "type": "cloud",
+      "label": "OpenAI Responses",
+      "sublabel": "POST /responses",
+      "tag": "SSE",
+      "explanation": "Responses 在保持认证方式不变的前提下，协商缓存、推理和工具选择等可选字段。达到输出上限时若仍有未完成的工具调用，后续请求不会复用该响应 ID。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-responses.ts",
+          "line": 243,
+          "end_line": 299
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-responses.ts",
+          "line": 455,
+          "end_line": 494
+        }
+      ]
+    },
+    {
+      "id": "chat",
+      "type": "cloud",
+      "label": "Chat Completions",
+      "sublabel": "POST /chat/completions",
+      "tag": "SSE",
+      "explanation": "适配器按工具索引组装参数。即使收到 [DONE]，仍需有效的结束原因。协商时若移除 stream_options，服务端可能不上报用量。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 303,
+          "end_line": 349
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 361,
+          "end_line": 447
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-provider-stream.zh-CN.html",
+          "label": "追踪流式工具调用",
+          "diagram_type": "workflow"
+        }
+      ]
+    },
+    {
+      "id": "messages",
+      "type": "cloud",
+      "label": "Anthropic Messages",
+      "sublabel": "POST /messages",
+      "tag": "SSE",
+      "explanation": "适配器按索引读取内容块，保留推理签名。收到 message_stop 时，所有工具块都应已关闭。缓存读取和写入分别计量。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/anthropic-compatible.ts",
+          "line": 432,
+          "end_line": 458
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/anthropic-compatible.ts",
+          "line": 589,
+          "end_line": 643
+        },
+        {
+          "path": "packages/ai-providers/src/transport/request-negotiator.ts",
+          "line": 250,
+          "end_line": 302
+        }
+      ]
+    },
+    {
+      "id": "ollama",
+      "type": "cloud",
+      "label": "Ollama",
+      "sublabel": "POST /api/chat",
+      "tag": "NDJSON",
+      "explanation": "适配器直接向原生端点发起请求。toolChoice 为 none 时省略工具声明，读取到 done 为 true 的记录时结束响应流。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/adapters/ollama.ts",
+          "line": 180,
+          "end_line": 225
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/ollama.ts",
+          "line": 232,
+          "end_line": 269
+        }
+      ]
+    },
+    {
+      "id": "finish",
+      "type": "backend",
+      "label": "检查结束信号",
+      "sublabel": "withProviderFinish",
+      "tag": "ProviderStreamPart",
+      "explanation": "逐个转发收到的片段。适配器结束时若未发出 provider-finish，则抛出 incomplete_stream。结束事件可携带结束原因、用量和续传信息。",
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 54,
+          "end_line": 67
+        },
+        {
+          "path": "packages/ai-providers/src/contracts.ts",
+          "line": 42,
+          "end_line": 49
+        }
+      ]
+    },
+    {
+      "id": "collect",
+      "type": "external",
+      "label": "汇总单次回复",
+      "sublabel": "readAssistantStream",
+      "tag": "@mico/agent-core",
+      "explanation": "核心收集回复文本、推理内容和工具请求。工具输入错误会转为校验结果。执行循环决定派发哪些调用。",
+      "sources": [
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 112,
+          "end_line": 152
+        },
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 184,
+          "end_line": 247
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 325,
+          "end_line": 340
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-tool-execution.zh-CN.html",
+          "label": "查看工具授权流程",
+          "diagram_type": "workflow"
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "models-discovery",
+      "from": "models",
+      "to": "discovery",
+      "label": "列出"
+    },
+    {
+      "id": "models-factory",
+      "from": "models",
+      "to": "factory",
+      "label": "缓存未命中",
+      "variant": "emphasis"
+    },
+    {
+      "id": "discovery-registry",
+      "from": "discovery",
+      "to": "registry",
+      "label": "方案与解析器",
+      "variant": "dashed"
+    },
+    {
+      "id": "factory-registry",
+      "from": "factory",
+      "to": "registry",
+      "label": "适配器",
+      "variant": "dashed"
+    },
+    {
+      "id": "factory-replay",
+      "from": "factory",
+      "to": "replay",
+      "label": "包装流",
+      "variant": "emphasis"
+    },
+    {
+      "id": "step-replay",
+      "from": "step",
+      "to": "replay",
+      "label": "stream(input)",
+      "variant": "emphasis"
+    },
+    {
+      "id": "replay-responses",
+      "from": "replay",
+      "to": "responses"
+    },
+    {
+      "id": "responses-finish",
+      "from": "responses",
+      "to": "finish",
+      "label": "解析 SSE"
+    },
+    {
+      "id": "replay-chat",
+      "from": "replay",
+      "to": "chat",
+      "variant": "emphasis"
+    },
+    {
+      "id": "chat-finish",
+      "from": "chat",
+      "to": "finish",
+      "variant": "emphasis",
+      "label": "解析 SSE"
+    },
+    {
+      "id": "replay-messages",
+      "from": "replay",
+      "to": "messages"
+    },
+    {
+      "id": "messages-finish",
+      "from": "messages",
+      "to": "finish",
+      "label": "解析 SSE"
+    },
+    {
+      "id": "replay-ollama",
+      "from": "replay",
+      "to": "ollama"
+    },
+    {
+      "id": "ollama-finish",
+      "from": "ollama",
+      "to": "finish",
+      "label": "解析 NDJSON"
+    },
+    {
+      "id": "finish-collect",
+      "from": "finish",
+      "to": "collect",
+      "label": "片段",
+      "variant": "emphasis"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "选择协议",
+      "items": [
+        "工厂为每份服务配置绑定一个适配器。每次流式调用在序列化前先规范化输入历史。",
+        "打开 Chat Completions，追踪一次工具调用如何跨多个 SSE 事件完成。"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "协商请求参数",
+      "items": [
+        "两种 OpenAI 适配器和 Anthropic 适配器遇到 HTTP 400 或 422 时，可尝试其他请求选项。检测到上下文溢出后停止探测。",
+        "协商器仅在 HTTP 请求成功后记住降级方案。Ollama 直接发送原生请求。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "返回模型步骤结果",
+      "items": [
+        "适配器逐步输出文本、推理内容和工具输入。结束事件提供结束原因及可用的用量数据。",
+        "代理核心汇总回复，编程代理负责权限检查与执行。"
+      ]
+    }
+  ]
+}

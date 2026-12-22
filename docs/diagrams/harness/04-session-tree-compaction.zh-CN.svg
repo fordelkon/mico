@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1060" width="1240" height="1060" role="img" aria-labelledby="title-04-session-tree-compaction desc-04-session-tree-compaction">
   <title id="title-04-session-tree-compaction">只追加 SessionTree、JsonlSessionStore 与安全切点压缩</title>
-  <desc id="desc-04-session-tree-compaction">支持无损分支与回滚安全的只追加 JSONL 会话树（上），以及严格保护工具调用配对的安全切点压缩与文件操作跨轮传承（下）。</desc>
+  <desc id="desc-04-session-tree-compaction">分支保留历史。压缩从安全切点生成已完成工作的摘要，按预算保留证据，并回放后续消息。</desc>
   <defs>
     <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
       <circle cx="1.5" cy="1.5" r="1" fill="var(--bg-dot)"/>
@@ -160,7 +160,7 @@
     <rect x="36" y="18" width="117" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
     <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">会话树与压缩 · 04</text>
     <text x="165" y="34" class="title">只追加 SessionTree、JsonlSessionStore 与安全切点压缩</text>
-    <text x="36" y="58" class="subtitle">支持无损分支与回滚安全的只追加 JSONL 会话树（上），以及严格保护工具调用配对的安全切点压缩与文件操作跨轮传承（下）。</text>
+    <text x="36" y="58" class="subtitle">分支保留历史。压缩从安全切点生成已完成工作的摘要，按预算保留证据，并回放后续消息。</text>
     <rect x="36" y="74" width="97" height="20" rx="10" fill="var(--tone-indigo-group)" stroke="var(--tone-indigo-border)" stroke-width="1"/>
     <circle cx="46" cy="84" r="3.5" fill="var(--tone-indigo-stroke)"/>
     <text x="54" y="87.5" class="legend-label">只追加树节点</text>
@@ -282,10 +282,9 @@
       <rect x="66" y="678" width="80" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="74" y="690.2" class="node-badge" fill="var(--tone-violet-badge-fg)">1 · 触发判断</text>
       <text x="66" y="714.5" class="node-title">双源水位触发器</text>
-      <text x="66" y="733.5" class="node-subtitle">取估算与上报 Token 最大值，对比窗口预留</text>
-      <text x="66" y="748.0" class="node-subtitle">上限与预算阈值。</text>
-      <rect x="66" y="757.5" width="232" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="769.7" class="node-code">shouldTriggerCompaction</text>
+      <text x="66" y="733.5" class="node-subtitle">比较输入用量、模型上限与宿主预算。</text>
+      <rect x="66" y="743.0" width="232" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="755.2" class="node-code">shouldTriggerCompaction</text>
     </g>
     <g id="n-cut-point">
       <rect x="344" y="668" width="274" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -304,11 +303,10 @@
       <rect x="666" y="678" width="82" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="674" y="690.2" class="node-badge" fill="var(--tone-violet-badge-fg)">3 · 跨轮切分</text>
       <text x="666" y="714.5" class="node-title">共享摘要器与轮内切分</text>
-      <text x="666" y="733.5" class="node-subtitle">热缓存前缀复用（toolChoice none + 有界思</text>
-      <text x="666" y="748.0" class="node-subtitle">考）与 32k 冷 JSONL 回退。</text>
-      <rect x="666" y="757.5" width="232" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="672" y="769.7" class="node-code">generateCompactionSummary /</text>
-      <text x="672" y="782.7" class="node-code">turnPrefix</text>
+      <text x="666" y="733.5" class="node-subtitle">能容纳则复用前缀，否则分批发送 JSONL。</text>
+      <rect x="666" y="743.0" width="232" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="672" y="755.2" class="node-code">generateCompactionSummary /</text>
+      <text x="672" y="768.2" class="node-code">turnPrefix</text>
     </g>
     <g id="n-compaction-node">
       <rect x="944" y="668" width="244" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -328,10 +326,9 @@
       <rect x="66" y="862" width="122" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="74" y="874.2" class="node-badge" fill="var(--tone-amber-badge-fg)">提取 · 文件与硬约束</text>
       <text x="66" y="898.5" class="node-title">文件操作与用户硬约束提取</text>
-      <text x="66" y="917.5" class="node-subtitle">扫描 Read/Write/Edit 调用，并仅从真实用户消息提取抗注入</text>
-      <text x="66" y="932.0" class="node-subtitle">硬约束。</text>
-      <rect x="66" y="941.5" width="328" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="953.7" class="node-code">extractFileOperations / extractPinnedConstraints</text>
+      <text x="66" y="917.5" class="node-subtitle">提取文件操作、明确的用户约束及更正。</text>
+      <rect x="66" y="927.0" width="328" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="939.2" class="node-code">extractFileOperations / extractPinnedConstraints</text>
     </g>
     <g id="n-format-ops">
       <rect x="444" y="852" width="354" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -339,10 +336,9 @@
       <rect x="458" y="862" width="110" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="466" y="874.2" class="node-badge" fill="var(--tone-amber-badge-fg)">注入 · 确定性区块</text>
       <text x="458" y="898.5" class="node-title">格式化与剥离确定性标签块</text>
-      <text x="458" y="917.5" class="node-subtitle">追加 &lt;read/modified-files&gt; 与 &lt;pinned-constraints&gt;，重压缩</text>
-      <text x="458" y="932.0" class="node-subtitle">前先剥离旧块。</text>
-      <rect x="458" y="941.5" width="328" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="464" y="953.7" class="node-code">format/strip FileOperations &amp; PinnedConstraints</text>
+      <text x="458" y="917.5" class="node-subtitle">根据已记录的证据重建结构化段落。</text>
+      <rect x="458" y="927.0" width="328" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="464" y="939.2" class="node-code">format/strip FileOperations &amp; PinnedConstraints</text>
     </g>
     <g id="n-carry-forward">
       <rect x="836" y="852" width="352" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -350,10 +346,9 @@
       <rect x="850" y="862" width="105" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="858" y="874.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">首轮 -&gt; 多轮传承</text>
       <text x="850" y="898.5" class="node-title">跨多轮压缩无缝传承</text>
-      <text x="850" y="917.5" class="node-subtitle">跨 5 轮以上压缩无损传承文件读写记忆与用户硬约束，抵御治</text>
-      <text x="850" y="932.0" class="node-subtitle">理漂移。</text>
-      <rect x="850" y="941.5" width="326" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="856" y="953.7" class="node-code">parseFileOperations / parsePinnedConstraints</text>
+      <text x="850" y="917.5" class="node-subtitle">在下一次检查点的预算内合并历史证据。</text>
+      <rect x="850" y="927.0" width="326" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="856" y="939.2" class="node-code">parseFileOperations / parsePinnedConstraints</text>
     </g>
   </g>
   <g id="diagram-edges">
@@ -406,6 +401,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1026" x2="1204" y2="1026" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1047" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="1047" text-anchor="end" class="footer-text">15 个组件 · 9 处已校验源码路径</text>
+    <text x="1204" y="1047" text-anchor="end" class="footer-text">15 个组件 · 11 处已校验源码路径</text>
   </g>
 </svg>

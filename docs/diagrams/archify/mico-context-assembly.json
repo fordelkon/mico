@@ -1,0 +1,456 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Mico · Context and MCP approval",
+    "locale": "en",
+    "output": "docs/diagrams/mico-context-assembly.html",
+    "quality_profile": "showcase",
+    "parentHref": "mico-architecture.html",
+    "repository": {
+      "url": "https://github.com/fordelkon/mico.git",
+      "revision": "7fe934da414928cefabdb131c775653358641d79"
+    },
+    "legend": {
+      "mode": "hidden"
+    },
+    "views": [
+      {
+        "id": "limits",
+        "label": "Input budget",
+        "focus": ["snapshot", "memory", "budget", "compact", "project", "oversize"],
+        "note": "Admission and each model step have distinct checks."
+      },
+      {
+        "id": "consent",
+        "label": "Remote action",
+        "focus": ["model", "lookup", "precheck", "approve", "send", "denied"],
+        "note": "Search is local. Only a verified, approved call can reach the server."
+      }
+    ]
+  },
+  "lanes": [
+    {
+      "id": "turn",
+      "label": "New turn"
+    },
+    {
+      "id": "step",
+      "label": "Model input"
+    },
+    {
+      "id": "call",
+      "label": "MCP call"
+    },
+    {
+      "id": "stop",
+      "label": "Blocked",
+      "variant": "exception"
+    }
+  ],
+  "mainPath": [
+    "snapshot",
+    "memory",
+    "budget",
+    "project",
+    "model",
+    "lookup",
+    "precheck",
+    "approve",
+    "send"
+  ],
+  "nodes": [
+    {
+      "id": "snapshot",
+      "lane": "turn",
+      "type": "backend",
+      "label": "Capture turn",
+      "sublabel": "Local sources",
+      "explanation": "A new desktop request binds the workspace, skill snapshot and enabled MCP catalog. Reading the saved catalog starts no server.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 304,
+          "end_line": 350
+        },
+        {
+          "path": "src/main/ai/mcp/servers.ts",
+          "line": 378,
+          "end_line": 395
+        }
+      ]
+    },
+    {
+      "id": "memory",
+      "lane": "turn",
+      "type": "database",
+      "label": "Recall facts",
+      "sublabel": "Scope + revision",
+      "explanation": "Project overrides are resolved before rejecting records and suppressing duplicates. The first projection fixes the reference for this attempt. Later writes arrive as receipts.",
+      "sources": [
+        {
+          "path": "src/main/ai/memory/recall.ts",
+          "line": 585,
+          "end_line": 613
+        },
+        {
+          "path": "packages/coding-agent/src/memory/reference.ts",
+          "line": 51,
+          "end_line": 88
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 437,
+          "end_line": 442
+        }
+      ]
+    },
+    {
+      "id": "budget",
+      "lane": "turn",
+      "type": "security",
+      "label": "Check budget",
+      "sublabel": "Output reserved",
+      "explanation": "Reserve the configured output or one quarter of the known window, rounded up and capped at 16,384 tokens. An explicit host limit can lower the allowance.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 125,
+          "end_line": 135
+        },
+        {
+          "path": "packages/coding-agent/src/contracts/context-budget.ts",
+          "line": 8,
+          "end_line": 20
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 185,
+          "end_line": 211
+        }
+      ]
+    },
+    {
+      "id": "compact",
+      "lane": "turn",
+      "type": "backend",
+      "label": "Compact once",
+      "sublabel": "Eligible history",
+      "explanation": "If required input is too large, summarize eligible completed history at most once and measure again. Without safe coverage, fail admission.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 124,
+          "end_line": 152
+        }
+      ]
+    },
+    {
+      "id": "project",
+      "lane": "step",
+      "type": "backend",
+      "label": "Assemble input",
+      "sublabel": "Optional matches",
+      "explanation": "Project guidance and metadata are user context. Large skill catalogs can contribute up to three matches. Explicit invocation carries the full skill instead.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/prompt/agent-instructions.ts",
+          "line": 41,
+          "end_line": 94
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 442,
+          "end_line": 469
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 565,
+          "end_line": 595
+        }
+      ]
+    },
+    {
+      "id": "model",
+      "lane": "step",
+      "type": "external",
+      "label": "Model step",
+      "sublabel": "Provider stream",
+      "explanation": "The executor rechecks the estimate before sending. A transient usage notice is included only if it fits. Completed model steps are journaled before tool dispatch.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 325,
+          "end_line": 347
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 293,
+          "end_line": 336
+        },
+        {
+          "path": "packages/coding-agent/src/context/optional-input.ts",
+          "line": 8,
+          "end_line": 31
+        }
+      ]
+    },
+    {
+      "id": "lookup",
+      "lane": "step",
+      "type": "backend",
+      "label": "Search MCP",
+      "sublabel": "Local schemas",
+      "explanation": "SearchMcpTools ranks local candidates. Multi-match keyword searches in large catalogs default to five summaries. Request an exact schema before preparing a call on a later step.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 195,
+          "end_line": 238
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 541,
+          "end_line": 554
+        }
+      ]
+    },
+    {
+      "id": "precheck",
+      "lane": "call",
+      "type": "security",
+      "label": "Validate call",
+      "sublabel": "Revision + input",
+      "explanation": "A proposed CallMcpTool must identify one enabled tool. The host checks the saved revision and arguments locally before prompting. A successful check grants no permission.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 160,
+          "end_line": 196
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 555,
+          "end_line": 582
+        },
+        {
+          "path": "src/main/ai/mcp/servers.ts",
+          "line": 380,
+          "end_line": 414
+        }
+      ]
+    },
+    {
+      "id": "approve",
+      "lane": "call",
+      "type": "frontend",
+      "label": "Review once",
+      "sublabel": "Target + arguments",
+      "explanation": "The owner window receives the resolved destination and proposed arguments. Both file-edit modes require an explicit decision for an MCP call.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/permissions.ts",
+          "line": 78,
+          "end_line": 101
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 147,
+          "end_line": 170
+        }
+      ]
+    },
+    {
+      "id": "send",
+      "lane": "call",
+      "type": "external",
+      "label": "Dispatch MCP",
+      "sublabel": "Recheck first",
+      "explanation": "After approval the host rechecks the local revision, arguments and live server identity, version and tool definition before sending. An already dispatched call is never automatically replayed.",
+      "sources": [
+        {
+          "path": "src/main/ai/mcp/servers.ts",
+          "line": 393,
+          "end_line": 432
+        },
+        {
+          "path": "src/main/ai/mcp/servers.ts",
+          "line": 214,
+          "end_line": 253
+        }
+      ]
+    },
+    {
+      "id": "oversize",
+      "lane": "stop",
+      "type": "security",
+      "label": "Stop request",
+      "sublabel": "No model step",
+      "explanation": "A remaining hard overflow blocks admission or the next model step. Existing history is available for inspection.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 141,
+          "end_line": 152
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 336,
+          "end_line": 340
+        }
+      ]
+    },
+    {
+      "id": "denied",
+      "lane": "stop",
+      "type": "security",
+      "label": "No tool call",
+      "sublabel": "Return a failure",
+      "explanation": "Invalid arguments, refusal or a changed tool prevent dispatch. The agent can report the failure without claiming a remote effect.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 559,
+          "end_line": 579
+        },
+        {
+          "path": "packages/coding-agent/src/tools/permissions.ts",
+          "line": 94,
+          "end_line": 101
+        },
+        {
+          "path": "src/main/ai/mcp/servers.ts",
+          "line": 414,
+          "end_line": 431
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "snapshot-memory",
+      "from": "snapshot",
+      "to": "memory",
+      "label": "Scope",
+      "variant": "emphasis"
+    },
+    {
+      "id": "memory-budget",
+      "from": "memory",
+      "to": "budget",
+      "label": "Estimate",
+      "variant": "emphasis"
+    },
+    {
+      "id": "budget-project",
+      "from": "budget",
+      "to": "project",
+      "label": "Fits",
+      "variant": "emphasis"
+    },
+    {
+      "id": "budget-compact",
+      "from": "budget",
+      "to": "compact",
+      "label": "Over limit",
+      "role": "branch",
+      "variant": "dashed"
+    },
+    {
+      "id": "compact-budget",
+      "from": "compact",
+      "to": "budget",
+      "label": "Remeasure",
+      "role": "return",
+      "variant": "dashed"
+    },
+    {
+      "id": "budget-oversize",
+      "from": "budget",
+      "to": "oversize",
+      "label": "Still too large",
+      "role": "error",
+      "variant": "security"
+    },
+    {
+      "id": "project-model",
+      "from": "project",
+      "to": "model",
+      "label": "Fits step",
+      "variant": "emphasis"
+    },
+    {
+      "id": "project-oversize",
+      "from": "project",
+      "to": "oversize",
+      "label": "Step too large",
+      "role": "error",
+      "variant": "security"
+    },
+    {
+      "id": "model-lookup",
+      "from": "model",
+      "to": "lookup",
+      "label": "Find tool",
+      "variant": "emphasis"
+    },
+    {
+      "id": "lookup-precheck",
+      "from": "lookup",
+      "to": "precheck",
+      "label": "Later proposal",
+      "variant": "emphasis"
+    },
+    {
+      "id": "precheck-approve",
+      "from": "precheck",
+      "to": "approve",
+      "label": "Valid",
+      "variant": "emphasis"
+    },
+    {
+      "id": "precheck-denied",
+      "from": "precheck",
+      "to": "denied",
+      "label": "Invalid",
+      "role": "error",
+      "variant": "security"
+    },
+    {
+      "id": "approve-send",
+      "from": "approve",
+      "to": "send",
+      "label": "Allow + verify",
+      "variant": "emphasis"
+    },
+    {
+      "id": "approve-denied",
+      "from": "approve",
+      "to": "denied",
+      "label": "Deny or drift",
+      "role": "error",
+      "variant": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "What stays local",
+      "items": [
+        "Mico reads skills locally. The model loads bodies on demand.",
+        "A summary can still contain project data."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Scope of this path",
+      "items": [
+        "This example follows one search and a later external call.",
+        "The model can also answer without tools."
+      ]
+    }
+  ],
+  "layout": {
+    "mode": "auto"
+  }
+}

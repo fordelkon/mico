@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1294" width="1240" height="1294" role="img" aria-labelledby="title-01-architecture-spectrum desc-01-architecture-spectrum">
-  <title id="title-01-architecture-spectrum">L0–L5 渐进式 Harness 光谱与强制包边界</title>
-  <desc id="desc-01-architecture-spectrum">从零第三方 SDK 协议适配器到桌面运行时与确定性验证的六层可组合架构，由 architecture/process-imports 规则强制约束。</desc>
+  <title id="title-01-architecture-spectrum">Mico · 编程智能体架构（L0–L5）</title>
+  <desc id="desc-01-architecture-spectrum">桌面端与无界面会话共用模型循环。各宿主分别决定如何存储、授权和恢复。</desc>
   <defs>
     <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
       <circle cx="1.5" cy="1.5" r="1" fill="var(--bg-dot)"/>
@@ -159,8 +159,8 @@
   <g id="diagram-header">
     <rect x="36" y="18" width="91" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
     <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">架构全景 · 01</text>
-    <text x="139" y="34" class="title">L0–L5 渐进式 Harness 光谱与强制包边界</text>
-    <text x="36" y="58" class="subtitle">从零第三方 SDK 协议适配器到桌面运行时与确定性验证的六层可组合架构，由 architecture/process-imports 规则强制约束。</text>
+    <text x="139" y="34" class="title">Mico · 编程智能体架构（L0–L5）</text>
+    <text x="36" y="58" class="subtitle">桌面端与无界面会话共用模型循环。各宿主分别决定如何存储、授权和恢复。</text>
     <rect x="36" y="74" width="91" height="20" rx="10" fill="var(--tone-indigo-group)" stroke="var(--tone-indigo-border)" stroke-width="1"/>
     <circle cx="46" cy="84" r="3.5" fill="var(--tone-indigo-stroke)"/>
     <text x="54" y="87.5" class="legend-label">L0 协议基座</text>
@@ -265,10 +265,9 @@
       <rect x="66" y="638" width="89" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="650.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L2 · 最小闭环</text>
       <text x="66" y="674.5" class="node-title">createMinimalHarness</text>
-      <text x="66" y="693.5" class="node-subtitle">默认 4 工具极简配置、&lt;600t 提示词、审批策</text>
-      <text x="66" y="708.0" class="node-subtitle">略与转向队列。</text>
-      <rect x="66" y="717.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="729.7" class="node-code">createMinimalHarness</text>
+      <text x="66" y="693.5" class="node-subtitle">四种工具、内存历史和宿主审批策略。</text>
+      <rect x="66" y="703.0" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="715.2" class="node-code">createMinimalHarness</text>
     </g>
     <g id="n-tool-sdk">
       <rect x="332" y="628" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -299,11 +298,10 @@
       <rect x="66" y="868" width="78" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="74" y="880.2" class="node-badge" fill="var(--tone-violet-badge-fg)">L3 · 工作区</text>
       <text x="66" y="904.5" class="node-title">createWorkspaceHarness</text>
-      <text x="66" y="923.5" class="node-subtitle">自动发现项目规范与技能、共享摘要压缩及溢</text>
-      <text x="66" y="938.0" class="node-subtitle">出恢复。</text>
-      <rect x="66" y="947.5" width="238" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="959.7" class="node-code">createWorkspaceHarness /</text>
-      <text x="72" y="972.7" class="node-code">generateCompactionSummary</text>
+      <text x="66" y="923.5" class="node-subtitle">项目指引、技能发现和可选 JSONL 持久化。</text>
+      <rect x="66" y="933.0" width="238" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="945.2" class="node-code">createWorkspaceHarness /</text>
+      <text x="72" y="958.2" class="node-code">generateCompactionSummary</text>
     </g>
     <g id="n-session-tree">
       <rect x="332" y="858" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -334,10 +332,9 @@
       <rect x="66" y="1098" width="89" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="74" y="1110.2" class="node-badge" fill="var(--tone-amber-badge-fg)">L4 · 会话编排</text>
       <text x="66" y="1134.5" class="node-title">CodingAgent 与 TurnExecutor</text>
-      <text x="66" y="1153.5" class="node-subtitle">准入控制、共享压缩器与扩展钩子、MCP、持</text>
-      <text x="66" y="1168.0" class="node-subtitle">久记忆与只读调研子代理。</text>
-      <rect x="66" y="1177.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="1189.7" class="node-code">CodingAgent / SessionCompactor</text>
+      <text x="66" y="1153.5" class="node-subtitle">上下文、审批、MCP、记忆与只读调研。</text>
+      <rect x="66" y="1163.0" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="1175.2" class="node-code">CodingAgent / SessionCompactor</text>
     </g>
     <g id="n-main-runtime">
       <rect x="332" y="1088" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -403,11 +400,10 @@
       <rect x="974" y="868" width="89" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
       <text x="982" y="880.2" class="node-badge" fill="var(--tone-rose-badge-fg)">L5 · 测试基座</text>
       <text x="974" y="904.5" class="node-title">createTestHarness</text>
-      <text x="974" y="923.5" class="node-subtitle">隔离临时工作区、预置文件、事件与工</text>
-      <text x="974" y="938.0" class="node-subtitle">具轨迹全量录制。</text>
-      <rect x="974" y="947.5" width="202" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="980" y="959.7" class="node-code">createTestHarness /</text>
-      <text x="980" y="972.7" class="node-code">eventsOfType</text>
+      <text x="974" y="923.5" class="node-subtitle">隔离工作区、脚本化模型与事件轨迹。</text>
+      <rect x="974" y="933.0" width="202" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="980" y="945.2" class="node-code">createTestHarness /</text>
+      <text x="980" y="958.2" class="node-code">eventsOfType</text>
     </g>
     <g id="n-contract-boundary">
       <rect x="960" y="1088" width="228" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -508,6 +504,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1260" x2="1204" y2="1260" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1281" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 个组件 · 105 处已校验源码路径</text>
+    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 个组件 · 109 处已校验源码路径</text>
   </g>
 </svg>

@@ -29,7 +29,7 @@
     ],
     "repository": {
       "url": "https://github.com/fordelkon/mico.git",
-      "revision": "f1e4a203910ac38db098539f9c2871bf45f77739"
+      "revision": "7fe934da414928cefabdb131c775653358641d79"
     },
     "legend": {
       "entries": {
@@ -62,13 +62,13 @@
       "sources": [
         {
           "path": "src/main/ai/session/session-host.ts",
-          "line": 33,
-          "end_line": 55
+          "line": 43,
+          "end_line": 78
         },
         {
           "path": "src/main/ipc/register.ts",
-          "line": 173,
-          "end_line": 189
+          "line": 208,
+          "end_line": 238
         }
       ]
     },
@@ -93,12 +93,22 @@
       "label": "L2 · Minimal",
       "sublabel": "createMinimalHarness",
       "tag": "harness",
-      "explanation": "Starts with an in-memory SessionTree and four tools by default. Project guidance must be supplied explicitly.",
+      "explanation": "The default workspace profile exposes Read, Write, Edit and Bash. Headless approval defaults to auto-approve. Restrict tools and configure approval before using untrusted sources.",
       "sources": [
         {
           "path": "packages/coding-agent/src/harness/minimal.ts",
           "line": 5,
-          "end_line": 14
+          "end_line": 15
+        },
+        {
+          "path": "packages/coding-agent/src/harness/active-tools.ts",
+          "line": 13,
+          "end_line": 42
+        },
+        {
+          "path": "packages/coding-agent/src/tools/workspace-tools.ts",
+          "line": 93,
+          "end_line": 111
         }
       ]
     },
@@ -108,17 +118,22 @@
       "label": "L3 · Workspace",
       "sublabel": "createWorkspaceHarness",
       "tag": "harness",
-      "explanation": "Discovers guidance and skills, supports JSONL persistence and keeps file snapshots separate from history branches. harness/compaction.ts manages manual and automatic compaction.",
+      "explanation": "Discovery runs at harness creation. JSONL persistence and automatic compaction are optional. The minimal profile does not expose skill tools. Use the full profile to enable discovery tools.",
       "sources": [
         {
           "path": "packages/coding-agent/src/harness/workspace.ts",
           "line": 28,
-          "end_line": 46
+          "end_line": 52
         },
         {
           "path": "packages/coding-agent/src/harness/workspace.ts",
-          "line": 102,
-          "end_line": 127
+          "line": 93,
+          "end_line": 126
+        },
+        {
+          "path": "packages/coding-agent/src/tools/workspace-tools.ts",
+          "line": 149,
+          "end_line": 164
         }
       ]
     },
@@ -139,18 +154,18 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 145,
-          "end_line": 182
+          "line": 188,
+          "end_line": 236
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 278,
-          "end_line": 298
+          "line": 281,
+          "end_line": 301
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 355,
-          "end_line": 376
+          "line": 364,
+          "end_line": 396
         }
       ]
     },
@@ -164,18 +179,18 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/harness/controller.ts",
-          "line": 82,
-          "end_line": 104
+          "line": 163,
+          "end_line": 191
         },
         {
           "path": "packages/coding-agent/src/harness/controller.ts",
-          "line": 170,
-          "end_line": 183
+          "line": 291,
+          "end_line": 314
         },
         {
           "path": "packages/coding-agent/src/harness/controller.ts",
-          "line": 334,
-          "end_line": 344
+          "line": 512,
+          "end_line": 528
         }
       ]
     },
@@ -194,8 +209,8 @@
         },
         {
           "path": "packages/coding-agent/src/session/session-store.ts",
-          "line": 69,
-          "end_line": 84
+          "line": 65,
+          "end_line": 80
         },
         {
           "path": "packages/coding-agent/src/session/tool-replay.ts",
@@ -235,17 +250,22 @@
       "label": "Scoped recall",
       "sublabel": "MemoryContext",
       "tag": "memory",
-      "explanation": "Capture preferences once per turn. Filter replaced revisions against replay receipts and pin the first projection. Memory writes require approval.",
+      "explanation": "Project records take precedence over shared keys. Automatic recall drops rejected entries and redundant copies. The first projection stays fixed for this attempt. Later tool receipts report writes and deletions.",
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/turn/context.ts",
-          "line": 150,
-          "end_line": 171
+          "line": 426,
+          "end_line": 442
         },
         {
           "path": "packages/coding-agent/src/memory/reference.ts",
-          "line": 46,
-          "end_line": 78
+          "line": 51,
+          "end_line": 87
+        },
+        {
+          "path": "src/main/ai/memory/recall.ts",
+          "line": 560,
+          "end_line": 613
         }
       ]
     },
@@ -255,22 +275,29 @@
       "label": "Request preparation",
       "sublabel": "Projection · Budget",
       "tag": "context",
-      "explanation": "Workspace and desktop turns share guidance and skill discovery through prepareWorkspaceSources. StepProjection preserves steering added after a transformation. Both paths reuse context/provider-input.ts for budgeting and context/compaction for summaries.",
+      "explanation": "Desktop turns prepare each model request and check its budget. The workspace harness uses the shared projection when observations, autoCompaction or an explicit input budget are configured. Both can suggest relevant skills.",
       "sources": [
         {
+          "path": "packages/coding-agent/src/harness/workspace.ts",
+          "line": 93,
+          "end_line": 119
+        },
+        {
           "path": "packages/coding-agent/src/harness/controller.ts",
-          "line": 209,
-          "end_line": 254
+          "line": 370,
+          "end_line": 442
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/context.ts",
-          "line": 309,
-          "end_line": 343
-        },
+          "line": 632,
+          "end_line": 668
+        }
+      ],
+      "drilldowns": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 317,
-          "end_line": 331
+          "href": "mico-context-assembly.html",
+          "label": "Trace context and MCP approval",
+          "diagram_type": "workflow"
         }
       ]
     },
@@ -309,8 +336,8 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/harness/controller.ts",
-          "line": 120,
-          "end_line": 143
+          "line": 237,
+          "end_line": 257
         },
         {
           "path": "packages/coding-agent/src/session/session-tree.ts",
@@ -365,13 +392,13 @@
         },
         {
           "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 151,
-          "end_line": 190
+          "line": 146,
+          "end_line": 189
         },
         {
           "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 252,
-          "end_line": 267
+          "line": 251,
+          "end_line": 266
         }
       ],
       "drilldowns": [
@@ -393,7 +420,7 @@
         {
           "path": "packages/ai-providers/src/create-provider.ts",
           "line": 21,
-          "end_line": 62
+          "end_line": 66
         },
         {
           "path": "packages/ai-providers/src/replay/transform-messages.ts",

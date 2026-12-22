@@ -9,7 +9,7 @@
     "parentHref": "mico-ai-providers.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico.git",
-      "revision": "f1e4a203910ac38db098539f9c2871bf45f77739"
+      "revision": "33ee83c1eb5a16fbbfce68a629746e9c16d858aa"
     },
     "legend": {
       "entries": {
@@ -124,11 +124,7 @@
           "line": 394,
           "end_line": 401
         },
-        {
-          "path": "packages/ai-providers/src/streaming/sequencer.ts",
-          "line": 17,
-          "end_line": 30
-        }
+        { "path": "packages/ai-providers/src/streaming/sequencer.ts", "line": 17, "end_line": 30 }
       ]
     },
     {
@@ -163,14 +159,10 @@
         },
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 111,
-          "end_line": 122
+          "line": 110,
+          "end_line": 121
         },
-        {
-          "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 205,
-          "end_line": 222
-        }
+        { "path": "packages/agent-core/src/loop/assistant-stream.ts", "line": 205, "end_line": 222 }
       ]
     },
     {
@@ -243,15 +235,11 @@
       "sublabel": "JSON object?",
       "explanation": "If JSON parsing throws, the assembler tries once more after repairing control characters and invalid escapes inside strings. A valid JSON array or scalar still fails the object check.",
       "sources": [
+        { "path": "packages/ai-providers/src/streaming/tool-calls.ts", "line": 10, "end_line": 84 },
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 10,
-          "end_line": 84
-        },
-        {
-          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 123,
-          "end_line": 129
+          "line": 122,
+          "end_line": 128
         }
       ]
     },
@@ -266,14 +254,10 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 123,
-          "end_line": 129
+          "line": 122,
+          "end_line": 128
         },
-        {
-          "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 184,
-          "end_line": 204
-        }
+        { "path": "packages/agent-core/src/loop/assistant-stream.ts", "line": 184, "end_line": 204 }
       ]
     },
     {
@@ -288,14 +272,10 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 123,
-          "end_line": 129
+          "line": 122,
+          "end_line": 128
         },
-        {
-          "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 205,
-          "end_line": 223
-        }
+        { "path": "packages/agent-core/src/loop/assistant-stream.ts", "line": 205, "end_line": 223 }
       ]
     },
     {
@@ -351,11 +331,7 @@
           "line": 427,
           "end_line": 441
         },
-        {
-          "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 50,
-          "end_line": 63
-        }
+        { "path": "packages/ai-providers/src/create-provider.ts", "line": 54, "end_line": 67 }
       ]
     },
     {
@@ -381,18 +357,14 @@
       "type": "backend",
       "label": "Agent core",
       "sublabel": "Check the reason",
-      "explanation": "The model loop collects calls and validation results separately. It accepts stop, length and tool-calls from this adapter. It rejects unknown and content-filter as provider errors.",
+      "explanation": "Agent core rejects unknown and content-filter finishes. A length stop or disabled tools prevent dispatch even when the adapter assembled a complete call.",
       "sources": [
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 123,
-          "end_line": 135
+          "line": 119,
+          "end_line": 144
         },
-        {
-          "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 184,
-          "end_line": 223
-        }
+        { "path": "packages/agent-core/src/loop/tool-batch.ts", "line": 52, "end_line": 89 }
       ],
       "drilldowns": [
         {

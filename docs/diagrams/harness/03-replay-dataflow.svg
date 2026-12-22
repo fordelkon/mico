@@ -227,12 +227,11 @@
       <rect x="362" y="182" width="107" height="18" rx="5" fill="var(--tone-teal-badge-bg)"/>
       <text x="370" y="194.2" class="node-badge" fill="var(--tone-teal-badge-fg)">Budget · Handles</text>
       <text x="362" y="218.5" class="node-title">provider-input Budgeting</text>
-      <text x="362" y="237.5" class="node-subtitle">TurnObservations 32 KiB ingest,</text>
-      <text x="362" y="252.0" class="node-subtitle">sawtooth ~75% trim &amp; monotonic</text>
-      <text x="362" y="266.5" class="node-subtitle">latchBudget.</text>
-      <rect x="362" y="276.0" width="216" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="368" y="288.2" class="node-code">prepareTurnInput /</text>
-      <text x="368" y="301.2" class="node-code">TurnObservations</text>
+      <text x="362" y="237.5" class="node-subtitle">Budget tool observations and add</text>
+      <text x="362" y="252.0" class="node-subtitle">optional context.</text>
+      <rect x="362" y="261.5" width="216" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="368" y="273.7" class="node-code">prepareTurnInput /</text>
+      <text x="368" y="286.7" class="node-code">TurnObservations</text>
     </g>
     <g id="n-read-tool-result">
       <rect x="348" y="404" width="242" height="196" rx="10" fill="var(--bg-card)" stroke="var(--tone-teal-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -396,6 +395,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="870" x2="1204" y2="870" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="891" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="891" text-anchor="end" class="footer-text">13 components · 30 verified source files</text>
+    <text x="1204" y="891" text-anchor="end" class="footer-text">13 components · 33 verified source files</text>
   </g>
 </svg>

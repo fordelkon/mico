@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1060" width="1240" height="1060" role="img" aria-labelledby="title-04-session-tree-compaction desc-04-session-tree-compaction">
   <title id="title-04-session-tree-compaction">Append-Only SessionTree, JsonlSessionStore &amp; Cut-Point Compaction</title>
-  <desc id="desc-04-session-tree-compaction">Non-destructive tree branching with rollback-safe JSONL persistence (top), paired with tool-pair-safe cut-point compaction &amp; cumulative file carry-forward (bottom).</desc>
+  <desc id="desc-04-session-tree-compaction">Branch history without erasing it. At a safe cut, summarize completed work, preserve bounded evidence and replay the retained tail.</desc>
   <defs>
     <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
       <circle cx="1.5" cy="1.5" r="1" fill="var(--bg-dot)"/>
@@ -160,7 +160,7 @@
     <rect x="36" y="18" width="159" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
     <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">TREE &amp; LIFECYCLE · 04</text>
     <text x="207" y="34" class="title">Append-Only SessionTree, JsonlSessionStore &amp; Cut-Point Compaction</text>
-    <text x="36" y="58" class="subtitle">Non-destructive tree branching with rollback-safe JSONL persistence (top), paired with tool-pair-safe cut-point compaction &amp; cumulative file carry-forward (bottom).</text>
+    <text x="36" y="58" class="subtitle">Branch history without erasing it. At a safe cut, summarize completed work, preserve bounded evidence and replay the retained tail.</text>
     <rect x="36" y="74" width="158" height="20" rx="10" fill="var(--tone-indigo-group)" stroke="var(--tone-indigo-border)" stroke-width="1"/>
     <circle cx="46" cy="84" r="3.5" fill="var(--tone-indigo-stroke)"/>
     <text x="54" y="87.5" class="legend-label">Append-Only Tree Nodes</text>
@@ -286,8 +286,8 @@
       <rect x="66" y="678" width="71" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="74" y="690.2" class="node-badge" fill="var(--tone-violet-badge-fg)">1 · Trigger</text>
       <text x="66" y="714.5" class="node-title">shouldTriggerCompaction</text>
-      <text x="66" y="733.5" class="node-subtitle">Compares max(estimated, reported) against</text>
-      <text x="66" y="748.0" class="node-subtitle">min(contextWindow - reserve, budget).</text>
+      <text x="66" y="733.5" class="node-subtitle">Compare input with the model limit and host</text>
+      <text x="66" y="748.0" class="node-subtitle">budget.</text>
       <rect x="66" y="757.5" width="232" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="72" y="769.7" class="node-code">shouldTriggerCompaction</text>
     </g>
@@ -308,8 +308,8 @@
       <rect x="666" y="678" width="88" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="674" y="690.2" class="node-badge" fill="var(--tone-violet-badge-fg)">3 · Split Turn</text>
       <text x="666" y="714.5" class="node-title">Shared Summarizer &amp; Split-Turn</text>
-      <text x="666" y="733.5" class="node-subtitle">Hot-cache prefix reuse (toolChoice none +</text>
-      <text x="666" y="748.0" class="node-subtitle">bounded thinking) &amp; 32k cold fallback.</text>
+      <text x="666" y="733.5" class="node-subtitle">Reuse a fitting prefix or split into bounded</text>
+      <text x="666" y="748.0" class="node-subtitle">JSONL batches.</text>
       <rect x="666" y="757.5" width="232" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="672" y="769.7" class="node-code">generateCompactionSummary /</text>
       <text x="672" y="782.7" class="node-code">turnPrefix</text>
@@ -332,10 +332,9 @@
       <rect x="66" y="862" width="132" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="74" y="874.2" class="node-badge" fill="var(--tone-amber-badge-fg)">Extract · Ops &amp; Rules</text>
       <text x="66" y="898.5" class="node-title">extractFileOps &amp; Constraints</text>
-      <text x="66" y="917.5" class="node-subtitle">Scans Read/Write/Edit calls &amp; genuine user-only hard</text>
-      <text x="66" y="932.0" class="node-subtitle">constraints (injection-safe).</text>
-      <rect x="66" y="941.5" width="328" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="953.7" class="node-code">extractFileOperations / extractPinnedConstraints</text>
+      <text x="66" y="917.5" class="node-subtitle">Collect file activity and explicit user constraints.</text>
+      <rect x="66" y="927.0" width="328" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="939.2" class="node-code">extractFileOperations / extractPinnedConstraints</text>
     </g>
     <g id="n-format-ops">
       <rect x="444" y="852" width="354" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -343,10 +342,9 @@
       <rect x="458" y="862" width="117" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="466" y="874.2" class="node-badge" fill="var(--tone-amber-badge-fg)">Tag · Deterministic</text>
       <text x="458" y="898.5" class="node-title">Format &amp; Strip XML Sections</text>
-      <text x="458" y="917.5" class="node-subtitle">Appends &lt;read/modified-files&gt; &amp; &lt;pinned-constraints&gt;;</text>
-      <text x="458" y="932.0" class="node-subtitle">strips prior blocks first.</text>
-      <rect x="458" y="941.5" width="328" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="464" y="953.7" class="node-code">format/strip FileOperations &amp; PinnedConstraints</text>
+      <text x="458" y="917.5" class="node-subtitle">Rebuild structured sections from recorded evidence.</text>
+      <rect x="458" y="927.0" width="328" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="464" y="939.2" class="node-code">format/strip FileOperations &amp; PinnedConstraints</text>
     </g>
     <g id="n-carry-forward">
       <rect x="836" y="852" width="352" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -354,10 +352,9 @@
       <rect x="850" y="862" width="116" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="858" y="874.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">1st -&gt; 2nd+ Rounds</text>
       <text x="850" y="898.5" class="node-title">Multi-Round Carry-Forward</text>
-      <text x="850" y="917.5" class="node-subtitle">Preserves file inventories &amp; pinned constraints across 5+</text>
-      <text x="850" y="932.0" class="node-subtitle">rounds without decay.</text>
-      <rect x="850" y="941.5" width="326" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="856" y="953.7" class="node-code">parseFileOperations / parsePinnedConstraints</text>
+      <text x="850" y="917.5" class="node-subtitle">Merge prior evidence within the next checkpoint budget.</text>
+      <rect x="850" y="927.0" width="326" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="856" y="939.2" class="node-code">parseFileOperations / parsePinnedConstraints</text>
     </g>
   </g>
   <g id="diagram-edges">
@@ -410,6 +407,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1026" x2="1204" y2="1026" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1047" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="1047" text-anchor="end" class="footer-text">15 components · 9 verified source files</text>
+    <text x="1204" y="1047" text-anchor="end" class="footer-text">15 components · 11 verified source files</text>
   </g>
 </svg>

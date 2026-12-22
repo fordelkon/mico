@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1054" width="1240" height="1054" role="img" aria-labelledby="title-05-mini-harness-roadmap desc-05-mini-harness-roadmap">
-  <title id="title-05-mini-harness-roadmap">Progressive Mini Harness Evolution Roadmap (Phase A -&gt; B -&gt; C)</title>
-  <desc id="desc-05-mini-harness-roadmap">From landed L0–L5 foundation in the Mico workspace through near-term isolation &amp; observability upgrades to autonomous multi-worker eval horizons.</desc>
+  <title id="title-05-mini-harness-roadmap">Mico · Implemented features and roadmap</title>
+  <desc id="desc-05-mini-harness-roadmap">Read the status on each node. Working features and proposals share a phase when they address the same design problem.</desc>
   <defs>
     <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
       <circle cx="1.5" cy="1.5" r="1" fill="var(--bg-dot)"/>
@@ -159,8 +159,8 @@
   <g id="diagram-header">
     <rect x="36" y="18" width="100" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
     <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">ROADMAP · 05</text>
-    <text x="148" y="34" class="title">Progressive Mini Harness Evolution Roadmap (Phase A -&gt; B -&gt; C)</text>
-    <text x="36" y="58" class="subtitle">From landed L0–L5 foundation in the Mico workspace through near-term isolation &amp; observability upgrades to autonomous multi-worker eval horizons.</text>
+    <text x="148" y="34" class="title">Mico · Implemented features and roadmap</text>
+    <text x="36" y="58" class="subtitle">Read the status on each node. Working features and proposals share a phase when they address the same design problem.</text>
     <rect x="36" y="74" width="121" height="20" rx="10" fill="var(--tone-emerald-group)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
     <circle cx="46" cy="84" r="3.5" fill="var(--tone-emerald-stroke)"/>
     <text x="54" y="87.5" class="legend-label">Phase A · Landed</text>
@@ -218,10 +218,9 @@
       <rect x="66" y="680" width="87" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="692.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · L4</text>
       <text x="66" y="716.5" class="node-title">Desktop CodingAgent &amp; Diagnostics</text>
-      <text x="66" y="735.5" class="node-subtitle">Session storage, model selection and live approval</text>
-      <text x="66" y="750.0" class="node-subtitle">updates.</text>
-      <rect x="66" y="759.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="771.7" class="node-code">CodingAgent / SessionHost / RendererSenderGate</text>
+      <text x="66" y="735.5" class="node-subtitle">SQLite journal, local memory and per-call approval.</text>
+      <rect x="66" y="745.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="757.2" class="node-code">CodingAgent / SessionHost / RendererSenderGate</text>
     </g>
     <g id="n-a-l5">
       <rect x="52" y="836" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -229,8 +228,8 @@
       <rect x="66" y="846" width="87" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="858.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · L5</text>
       <text x="66" y="882.5" class="node-title">createTestHarness &amp; Coverage</text>
-      <text x="66" y="901.5" class="node-subtitle">Isolated tmpdir eval harness; 98.3% / 97.3% / 89.8%</text>
-      <text x="66" y="916.0" class="node-subtitle">package line coverage.</text>
+      <text x="66" y="901.5" class="node-subtitle">Scripted steps, isolated fixtures and offline context</text>
+      <text x="66" y="916.0" class="node-subtitle">checks.</text>
       <rect x="66" y="925.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="72" y="937.7" class="node-code">createTestHarness (zero live network)</text>
     </g>
@@ -240,8 +239,8 @@
       <rect x="466" y="182" width="109" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="474" y="194.2" class="node-badge" fill="var(--tone-amber-badge-fg)">NEXT · Isolation</text>
       <text x="466" y="218.5" class="node-title">Virtual / Sandboxed WorkspaceOps</text>
-      <text x="466" y="237.5" class="node-subtitle">Opt-in macOS Seatbelt landed; next decouple</text>
-      <text x="466" y="252.0" class="node-subtitle">resolveWorkspacePath realpath for VFS/containers.</text>
+      <text x="466" y="237.5" class="node-subtitle">Optional Seatbelt and bwrap today. Virtual paths remain</text>
+      <text x="466" y="252.0" class="node-subtitle">planned.</text>
       <rect x="466" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="472" y="273.7" class="node-code">Seam: path-policy.ts + operations/</text>
     </g>
@@ -295,10 +294,9 @@
       <rect x="866" y="392" width="96" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="874" y="404.2" class="node-badge" fill="var(--tone-violet-badge-fg)">NEXT · Memory</text>
       <text x="866" y="428.5" class="node-title">Semantic Memory Consolidation</text>
-      <text x="866" y="447.5" class="node-subtitle">Bi-temporal tombstones, file-hash staleness &amp; hybrid</text>
-      <text x="866" y="462.0" class="node-subtitle">recall gated on lexical baseline.</text>
-      <rect x="866" y="471.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="872" y="483.7" class="node-code">Builds on: memory/schema.ts + SessionTree</text>
+      <text x="866" y="447.5" class="node-subtitle">Compare future hybrid retrieval with scoped lexical recall.</text>
+      <rect x="866" y="457.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="872" y="469.2" class="node-code">Builds on: memory/schema.ts + SessionTree</text>
     </g>
     <g id="n-c-evals">
       <rect x="852" y="592" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -306,10 +304,9 @@
       <rect x="866" y="602" width="113" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="874" y="614.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · Grading</text>
       <text x="866" y="638.5" class="node-title">Paired A/B Harness Eval Suite</text>
-      <text x="866" y="657.5" class="node-subtitle">15 seeded repos (core, long-horizon, 5-turn</text>
-      <text x="866" y="672.0" class="node-subtitle">compaction-cliff), luckyPass &amp; exact stats.</text>
-      <rect x="866" y="681.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="872" y="693.7" class="node-code">@mico/coding-agent/eval + pnpm eval</text>
+      <text x="866" y="657.5" class="node-subtitle">23 coding scenarios plus five live context probes.</text>
+      <rect x="866" y="667.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="872" y="679.2" class="node-code">@mico/coding-agent/eval + pnpm eval</text>
     </g>
     <g id="n-c-parked">
       <rect x="852" y="802" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -356,6 +353,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1020" x2="1204" y2="1020" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1041" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 components · 56 verified source files</text>
+    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 components · 63 verified source files</text>
   </g>
 </svg>
