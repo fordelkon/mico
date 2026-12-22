@@ -12,6 +12,12 @@ type ToolPresentation = {
 // These identities are shared by invocation labels and activity summaries.
 // Execution state, running messages, and detail projections retain their own owners.
 const TOOL_PRESENTATIONS = {
+  SaveSkill: {
+    label: 'Save project skill',
+    iconKind: 'skill',
+    activityLabel: 'Saving project skill',
+    completedSummary: { group: 'skill-write', unit: 'skill', verb: 'Saved' }
+  },
   ReadToolResult: {
     label: 'Read saved result',
     iconKind: 'read',

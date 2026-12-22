@@ -21,6 +21,7 @@ import {
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
+import { estimatePreparedContextTokens } from '../context/context-estimator'
 import { defineExtension, type ExtensionErrorEvent } from '../extensions'
 import { defineAgentTool, registerTool } from '../tools/contract'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
@@ -745,6 +746,39 @@ describe('createWorkspaceHarness', () => {
       expect(olderToolOutput).toContain('ReadToolResult handle=')
       expect(olderToolOutput.length).toBeLessThan(fileA.length)
       expect(newestToolOutput).toContain('beta-line-39:')
+    } finally {
+      await harness.dispose()
+    }
+  })
+
+  it('user compacts when an 8K window cannot fit the cached history, then each batch leaves room for output and preserves the rule', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse('界'.repeat(8_000)),
+        ...Array.from({ length: 4 }, () => fauxResponse('Checkpoint.'))
+      ]
+    })
+    const harness = await createWorkspaceHarness({
+      provider,
+      cwd: await createTemporaryWorkspace('mico-ws-small-window-'),
+      discoverGuidance: false,
+      discoverSkills: false,
+      cacheRetention: 'short',
+      autoCompaction: { enabled: true, contextWindow: 8192 }
+    })
+    try {
+      await harness.prompt('Do not change src/api.ts.')
+      const result = await harness.compact()
+      const batches = provider.getState().requests.slice(1)
+      expect(result.summary).toContain('Do not change src/api.ts.')
+      // Two batches suffice if the first also carries the start of the large reply.
+      expect(batches).toHaveLength(2)
+      expect(JSON.stringify(batches).match(/界/g)).toHaveLength(8_000)
+      for (const batch of batches) {
+        expect(
+          estimatePreparedContextTokens(batch.messages, batch.tools).estimatedInputTokens
+        ).toBeLessThanOrEqual(6144)
+      }
     } finally {
       await harness.dispose()
     }

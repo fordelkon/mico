@@ -207,7 +207,6 @@ function fitNewestSectionItems(
 
 function assembleBoundedCompactionSummary({
   prose,
-  fallbackRaw,
   pinnedSection,
   fileOps,
   verifiedDeadEnds,
@@ -216,7 +215,6 @@ function assembleBoundedCompactionSummary({
   sourceChars
 }: {
   prose: string
-  fallbackRaw: string
   pinnedSection: string
   fileOps: SerializedFileOperations
   verifiedDeadEnds: readonly string[]
@@ -273,17 +271,16 @@ function assembleBoundedCompactionSummary({
   )
   appendReserved(fittedLandmarks)
 
-  const baseProse = prose || (reserved.length === 0 ? fallbackRaw : '')
   let proseBudget =
     reservedChars > 0 ? Math.max(0, maxSummaryChars - reservedChars - 2) : maxSummaryChars
 
   // Convergence guard: if the model bloated a summary beyond substantial source evidence,
   // clamp prose strictly below source size so compaction always makes forward progress.
-  if (sourceChars >= MIN_CONVERGENCE_SOURCE_CHARS && baseProse.length > sourceChars) {
+  if (sourceChars >= MIN_CONVERGENCE_SOURCE_CHARS && prose.length > sourceChars) {
     proseBudget = Math.min(proseBudget, Math.max(1, Math.floor(sourceChars * 0.9)))
   }
 
-  const boundedProse = truncateSummaryProse(baseProse, proseBudget)
+  const boundedProse = truncateSummaryProse(prose, proseBudget)
   const parts: string[] = []
   if (boundedProse) parts.push(boundedProse)
   parts.push(...reserved)
@@ -343,6 +340,16 @@ async function generateCompactionSummary(
   input: CompactionSummaryInput
 ): Promise<CompactionSummaryResult> {
   const maxSummaryChars = input.maxSummaryChars ?? DEFAULT_MAX_SUMMARY_CHARS
+  input.signal.throwIfAborted()
+  // Constraint pinning (https://arxiv.org/abs/2606.22528) only helps if the
+  // complete extracted section survives replay. Refuse before spending a call.
+  const pinnedConstraints = extractPinnedConstraints(input.messages, input.priorPinnedConstraints)
+  const pinnedSection = formatPinnedConstraintsSection(pinnedConstraints)
+  if (pinnedSection.length > maxSummaryChars) {
+    throw new ProviderInputLimitExceeded(
+      'The pinned constraints exceed the summary size limit. The history is unchanged. Increase the summary limit or start a new conversation with the required constraints.'
+    )
+  }
   const instructions = buildSummaryInstructions(
     maxSummaryChars,
     input.customInstructions,
@@ -431,7 +438,6 @@ async function generateCompactionSummary(
   }
 
   const fileOps = extractFileOperations(input.messages, input.priorFileOps)
-  const pinnedConstraints = extractPinnedConstraints(input.messages, input.priorPinnedConstraints)
   const { landmarks: evictionLandmarks, retainedHandles: retainedObservationHandles } =
     extractEvictionLandmarks(input.messages, undefined, input.priorEvictionLandmarks)
   const verifiedDeadEnds = extractVerifiedDeadEnds(
@@ -439,13 +445,11 @@ async function generateCompactionSummary(
     undefined,
     input.priorVerifiedDeadEnds
   )
-  const pinnedSection = formatPinnedConstraintsSection(pinnedConstraints)
   const cleanedSummary = stripEvictionLandmarksSection(
     stripVerifiedDeadEndsSection(stripPinnedConstraintsSection(stripFileOperationsSection(summary)))
   )
   const finalSummary = assembleBoundedCompactionSummary({
     prose: cleanedSummary,
-    fallbackRaw: summary,
     pinnedSection,
     fileOps,
     verifiedDeadEnds,
@@ -453,6 +457,10 @@ async function generateCompactionSummary(
     maxSummaryChars,
     sourceChars: measureSourceEvidenceChars(input.messages)
   })
+  // Restoring raw model text here would turn invented sections into replay data.
+  if (!finalSummary.trim()) {
+    throw new TextGenerationRejected('The model returned an empty summary.', 'empty')
+  }
 
   return {
     summary: finalSummary,

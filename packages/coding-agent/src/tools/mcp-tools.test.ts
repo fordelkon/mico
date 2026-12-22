@@ -34,6 +34,91 @@ afterEach(() => {
 })
 
 describe('MCP tools', () => {
+  it('user sees ranked MCP tools when searching by parameter, then can page through all matches', async () => {
+    const others = Array.from({ length: 17 }, (_, index) => ({
+      ...entry,
+      name: 'lookup_' + index,
+      description: 'See also invoiceId.',
+      inputSchema: { type: 'object', description: 'Hidden schema text' }
+    }))
+    const primary = {
+      ...entry,
+      name: 'refund',
+      inputSchema: { type: 'object', properties: { invoiceId: { type: 'string' } } }
+    }
+    const registry = createWorkspaceTools('/project', { mcpTools: [...others, primary] })
+    const search = async (input: JsonObject) => {
+      const { result } = await registry.execute(
+        { toolName: 'SearchMcpTools', toolCallId: 'find', input },
+        new AbortController().signal
+      )
+      expect(result.isError).toBe(false)
+      return McpSearchResultsSchema.parse(JSON.parse(result.output))
+    }
+
+    const first = await search({ query: 'invoiceId' })
+    expect(first.tools[0].name).toBe('refund')
+    expect(first.tools).toHaveLength(5)
+    expect(first.nextOffset).toBe(5)
+    expect(first.schemaDeferred).toBe(true)
+    const next = await search({ query: 'invoiceId', offset: first.nextOffset!, limit: 13 })
+    expect(next.nextOffset).toBeUndefined()
+    expect([...first.tools, ...next.tools].map((tool) => tool.name)).toEqual([
+      primary.name,
+      ...others.map((tool) => tool.name)
+    ])
+    const summary = await search({ exactTool: 'refund', includeSchema: false })
+    expect(summary.tools[0].inputSchema).toEqual({ deferred: true })
+    const narrowed = await search({ query: 'refund invoiceId' })
+    expect(narrowed.tools[0].inputSchema).toEqual(primary.inputSchema)
+    expect((await search({ query: 'Hidden schema text' })).tools).toEqual([])
+    expect(entry.call).not.toHaveBeenCalled()
+  })
+
+  it('user submits a call when MCP arguments are invalid, then no prompt or dispatch follows', async () => {
+    entry.call.mockResolvedValue('Unexpected dispatch')
+    const assertCallable = (args: JsonObject) => {
+      if (!Number.isInteger(args.issue)) throw new Error('Invalid MCP arguments.')
+    }
+    const requestApproval = vi
+      .fn<NonNullable<ToolPermissionOptions['requestApproval']>>()
+      .mockResolvedValue(true)
+    const registry = createWorkspaceTools('/project', {
+      mcpTools: [{ ...entry, assertCallable }],
+      requestApproval
+    })
+    const { result } = await registry.execute(
+      { ...comment, input: { ...comment.input, arguments: { issue: 'wrong type' } } },
+      new AbortController().signal
+    )
+    expect(result.isError).toBe(true)
+    expect(result.output).toContain('Invalid MCP arguments')
+    expect(requestApproval).not.toHaveBeenCalled()
+    expect(entry.call).not.toHaveBeenCalled()
+  })
+
+  it('user approves an MCP call when validation changes its copy, then original arguments arrive', async () => {
+    entry.call.mockResolvedValue('Done')
+    const registry = createWorkspaceTools('/project', {
+      mcpTools: [
+        {
+          ...entry,
+          assertCallable(args) {
+            args.issue = 99
+          }
+        }
+      ],
+      requestApproval: async (request) => {
+        expect(request.input).toEqual(comment.input)
+        return true
+      }
+    })
+    const signal = new AbortController().signal
+    const { result } = await registry.execute(comment, signal)
+    expect(result.isError).toBe(false)
+    expect(entry.call).toHaveBeenCalledWith({ issue: 31, text: 'Ready' }, signal)
+  })
+
   it('user searches by tool name when descriptions also match, then the exact tool appears first', async () => {
     const others = Array.from({ length: 3 }, (_, index) => ({
       ...entry,

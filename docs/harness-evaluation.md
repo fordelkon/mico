@@ -4,6 +4,25 @@
 
 Mico's [session lifecycle](design.md#main-ai-modules) separates deterministic contract checks from live model quality. Scripted `createFauxChatProvider` tests verify delivery, recovery, isolation, and UI contracts offline. Measuring actual coding quality, latency, cache hit rate, and harness lift requires **live API runs** via `pnpm eval` against real provider endpoints.
 
+## Live context evaluation
+
+Run `pnpm eval --suite context-live --protocol both --max-steps 8 --timeout-ms 150000 --out-dir coverage/context-live/current` with the provider settings in `.env`. This consumes API quota. The [live runner](../scripts/eval/context-live.mjs) records checks, tool names, timing and usage for each protocol. Use `--scenarios memory,discovery,compaction,extraction,routine` to select individual paired probes.
+
+## Offline context evaluation
+
+Run `pnpm eval --suite context-offline` from the repository root. Add `--out-dir test-results/context` to write JSON. The [runner](../scripts/eval/context-offline.mjs) fails on broken invariants before reporting results. It uses generated files, a temporary home for discovery, scripted responses, synthetic memories and an in-process MCP catalog. No model endpoint or external server is contacted.
+
+| Probe | Observed on Windows with Node 26.15.1 | Failure caught |
+| --- | --- | --- |
+| [Skill selection](../packages/coding-agent/src/prompt/agent-instructions.ts) | 257 eligible documents and one manual-only decoy. The former first-fit projection used 24,667 UTF-8 bytes and missed the target. The static notice and current matches used 317 bytes together and contained the target. | Early alphabetical entries crowd out a relevant skill. A body or manual skill leaks into discovery. A shortlist changes between steps or survives into an unrelated turn. |
+| [MCP and approval](mcp.md) | 32 summaries used 6,301 bytes. The first five used 1,111 bytes. The chosen schema used another 541 bytes. Returning every schema took 16,868 bytes. One invalid and one denied request led to one prompt and zero calls. | A description outranks a parameter match, a schema cannot be recovered, or discovery grants a permission. |
+| [Memory](../src/main/ai/memory/recall.ts) | 67 records yielded 312 bytes, one preference, both relevant topics and no rejected preference. A separate 69-record desktop fixture includes provenance and duplicate facts. | Copies fill the budget or a rejected preference returns. |
+| [Compaction](../packages/coding-agent/src/harness/compaction.ts) | An 8,192-token model reserved 2,048 for output. Summary requests measured 6,144 and 4,790 estimated input tokens. All 8,000 Han characters reached the summarizer and the extracted user constraint survived in the checkpoint. | A cached or split request exceeds the model allowance, fragments disappear or a user constraint is lost. |
+
+Skill bytes count discovery text only, including attribution and the former omission notice. MCP bytes count serialized tool results in different supported retrieval modes. Memory bytes count JSON lines. Token estimates include request messages and declared tools. The scripted model already knows which skill to open. These checks cannot establish autonomous selection accuracy, summary fidelity, realized cache hits, cost or task success with a live model. For extraction, the [Electron workflow](../tests/e2e/specs/tools.spec.ts) observes a real edit, verification, review and approved manual skill. [Turn tests](../packages/coding-agent/src/runtime/turn/context.test.ts) cover refusal and unsafe proposals.
+
+Use the [live context evaluation](#live-context-evaluation) to observe model decisions and follow-up answers.
+
 ## Local contract checks
 
 | Question | Evidence |

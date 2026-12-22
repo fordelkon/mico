@@ -8,7 +8,7 @@ import {
 } from '../context/compaction/summarizer'
 import { estimatePreparedContextTokens } from '../context/context-estimator'
 import {
-  DEFAULT_COMPACTION_RESERVE_TOKENS,
+  resolveCompactionLimits,
   MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
   findSafeCutPoint,
   parseEvictionLandmarksSection,
@@ -34,7 +34,6 @@ import type {
 
 const DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS = 48_000
 const DEFAULT_AUTO_KEEP_RECENT_TOKENS = 8_000
-const MIN_HOT_CACHE_MAX_INPUT_TOKENS = 32_000
 
 function priorFileOperations(entry?: CompactionTreeEntry): SerializedFileOperations | undefined {
   if (!entry) return undefined
@@ -81,31 +80,6 @@ function resolveCompactionThinkingEffort(
   return sessionEffort === 'minimal' ? 'minimal' : 'low'
 }
 
-function resolveCompactionThreshold(config: HarnessAutoCompactionOptions): number | undefined {
-  const reserveTokens =
-    config.reserveTokens !== undefined &&
-    Number.isFinite(config.reserveTokens) &&
-    config.reserveTokens >= 0
-      ? config.reserveTokens
-      : DEFAULT_COMPACTION_RESERVE_TOKENS
-  const windowLimit =
-    config.contextWindow !== undefined &&
-    Number.isSafeInteger(config.contextWindow) &&
-    config.contextWindow > 0
-      ? Math.max(1, config.contextWindow - reserveTokens)
-      : undefined
-  const budgetLimit =
-    config.budgetTokens !== undefined &&
-    Number.isFinite(config.budgetTokens) &&
-    config.budgetTokens > 0
-      ? config.budgetTokens
-      : undefined
-  if (windowLimit !== undefined && budgetLimit !== undefined) {
-    return Math.min(windowLimit, budgetLimit)
-  }
-  return windowLimit ?? budgetLimit
-}
-
 function resolveAutoKeepRecentTokens(config: HarnessAutoCompactionOptions): number {
   if (
     config.keepRecentTokens !== undefined &&
@@ -114,28 +88,9 @@ function resolveAutoKeepRecentTokens(config: HarnessAutoCompactionOptions): numb
   ) {
     return config.keepRecentTokens
   }
-  const threshold = resolveCompactionThreshold(config)
+  const { threshold } = resolveCompactionLimits(config)
   if (threshold === undefined) return DEFAULT_AUTO_KEEP_RECENT_TOKENS
   return Math.min(DEFAULT_AUTO_KEEP_RECENT_TOKENS, Math.floor(threshold * 0.25))
-}
-
-function resolveHotCacheMaxInputTokens(
-  autoConfig: HarnessAutoCompactionOptions | undefined
-): number | undefined {
-  if (
-    autoConfig?.contextWindow === undefined ||
-    !Number.isSafeInteger(autoConfig.contextWindow) ||
-    autoConfig.contextWindow <= 0
-  ) {
-    return undefined
-  }
-  const reserveTokens =
-    autoConfig.reserveTokens !== undefined &&
-    Number.isFinite(autoConfig.reserveTokens) &&
-    autoConfig.reserveTokens >= 0
-      ? autoConfig.reserveTokens
-      : DEFAULT_COMPACTION_RESERVE_TOKENS
-  return Math.max(MIN_HOT_CACHE_MAX_INPUT_TOKENS, autoConfig.contextWindow - reserveTokens)
 }
 
 function resolveApplicationInputBudgetTokens(
@@ -146,7 +101,7 @@ function resolveApplicationInputBudgetTokens(
     return options.applicationInputBudgetTokens
   }
   if (options.autoCompaction) {
-    const threshold = resolveCompactionThreshold(options.autoCompaction)
+    const { threshold } = resolveCompactionLimits(options.autoCompaction)
     if (threshold !== undefined) return threshold
   }
   if (enableObservations) {
@@ -258,7 +213,9 @@ function createHarnessCompaction(options: WorkspaceHarnessOptions, session: Comp
     const hotCacheContext =
       !combinedCustomInstructions && prefix.cacheRetention !== 'none' ? prefix : undefined
 
-    const hotCacheMaxInputTokens = resolveHotCacheMaxInputTokens(options.autoCompaction)
+    // A soft history budget may trigger compaction early. Only the model limit
+    // bounds the summary request, whether reusing the prefix or sending JSONL.
+    const { windowLimit } = resolveCompactionLimits(autoConfig ?? {})
     const summaryInput: CompactionSummaryInput = {
       textGeneration,
       provider: options.provider,
@@ -272,10 +229,9 @@ function createHarnessCompaction(options: WorkspaceHarnessOptions, session: Comp
       customInstructions: combinedCustomInstructions || undefined,
       isSplitTurn: cut.isSplitTurn,
       thinkingEffort: resolveCompactionThinkingEffort(options.thinkingEffort),
-      hotCacheContext
-    }
-    if (hotCacheMaxInputTokens !== undefined) {
-      summaryInput.hotCacheMaxInputTokens = hotCacheMaxInputTokens
+      hotCacheContext,
+      hotCacheMaxInputTokens: windowLimit,
+      modelInputBudget: windowLimit
     }
     if (options.telemetry !== undefined) {
       summaryInput.telemetry = options.telemetry

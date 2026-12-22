@@ -215,6 +215,7 @@ interface HarnessRuntimeConfig {
   initialExtensionRunner?: ExtensionRunner
   skills?: SkillSnapshot
   skillsSummary?: string
+  suggestSkills?: (request: string) => string
   projectGuidance?: string
   enableObservations?: boolean
   enableScopedGuidance?: boolean
@@ -389,6 +390,7 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
 
   let currentRunSignal: AbortSignal | undefined
   let currentPromptText = ''
+  let skillHint: LatchedScopedGuidance | null | undefined
   let beforeTurnCompleted = false
 
   const prepareExtensionStep = async (
@@ -420,6 +422,7 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
     onBeforeRun: async ({ text, signal }) => {
       currentRunSignal = signal
       currentPromptText = text ?? ''
+      skillHint = undefined
       beforeTurnCompleted = false
       unverifiedModifiedFiles.clear()
       projection.reset()
@@ -457,6 +460,7 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
         }
       }
       let effectiveHistory = spliceLatchedScopedGuidance(messages, latchedScopedGuidance)
+      if (skillHint) effectiveHistory = spliceLatchedScopedGuidance(effectiveHistory, [skillHint])
       if (active.notice !== null) {
         effectiveHistory = [
           ...effectiveHistory,
@@ -538,6 +542,24 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
         }
       }
 
+      if (skillHint === undefined) {
+        skillHint = null
+        const text =
+          !active.disabled &&
+          toolsAllowed &&
+          tools.getActiveTools().includes('LoadSkill') &&
+          config.suggestSkills?.(currentPromptText)
+        if (text) {
+          const message: ChatProviderMessage = { role: 'user', parts: [{ type: 'text', text }] }
+          const cost = estimatePreparedContextTokens([message]).estimatedInputTokens
+          const budget = config.applicationInputBudgetTokens
+          if (!budget || (estimatedInputTokens ?? 0) + cost <= budget) {
+            skillHint = { message, insertAt: effectiveHistory.length }
+            prepared.messages = [...prepared.messages, message]
+            if (estimatedInputTokens !== undefined) estimatedInputTokens += cost
+          }
+        }
+      }
       if (options.runtimeMeter !== false) {
         const meterStep = stepContext?.step
         const meterMaxSteps = stepContext?.maxSteps ?? options.maxSteps
@@ -754,6 +776,7 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
       unverifiedModifiedFiles.clear()
     },
     clearScopedGuidance: () => {
+      skillHint = undefined
       loadedScopedGuidanceKeys.clear()
       pendingScopedGuidance.length = 0
       latchedScopedGuidance.length = 0

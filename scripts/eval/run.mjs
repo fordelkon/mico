@@ -2,6 +2,8 @@ import 'dotenv/config'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { createServer } from 'vite'
+import { runContextOffline } from './context-offline.mjs'
+import { runContextLive } from './context-live.mjs'
 
 function parseCliArgs(argv) {
   const args = {
@@ -173,6 +175,7 @@ const PAIRED_SUITES = new Set([
 async function main() {
   const args = parseCliArgs(process.argv.slice(2))
   const server = await createServer({
+    resolve: { alias: { '@shared': resolve('src/shared') } },
     server: { middlewareMode: true, hmr: false, ws: false },
     appType: 'custom',
     logLevel: 'error'
@@ -181,6 +184,53 @@ async function main() {
   try {
     const providersMod = await server.ssrLoadModule('/packages/ai-providers/src/index.ts')
     const codingMod = await server.ssrLoadModule('/packages/coding-agent/src/index.ts')
+    if (args.suite === 'context-live') {
+      const memory = await server.ssrLoadModule('/src/main/ai/memory/recall.ts')
+      const core = await server.ssrLoadModule('/packages/agent-core/src/index.ts')
+      const mcp = await server.ssrLoadModule('/packages/coding-agent/src/tools/mcp-tools.ts')
+      const skills = await server.ssrLoadModule('/packages/coding-agent/src/tools/save-skill.ts')
+      for (const target of resolveTargets(args.protocol)) {
+        const report = await runContextLive({
+          args,
+          coding: codingMod,
+          core,
+          memory,
+          mcp,
+          skills,
+          protocol: target.label,
+          model: target.config.modelId,
+          provider: () => providersMod.createChatProvider(target.config)
+        })
+        if (args.outDir) {
+          await mkdir(resolve(args.outDir), { recursive: true })
+          await writeFile(
+            resolve(args.outDir, `context-live-${target.label}.json`),
+            redactSecret(JSON.stringify(report, null, 2)) + '\n'
+          )
+        }
+        if (
+          report.trials.some((trial) => trial.error || (trial.arm === 'candidate' && !trial.passed))
+        )
+          process.exitCode = 1
+      }
+      return
+    }
+    if (args.suite === 'context-offline') {
+      const memory = await server.ssrLoadModule('/src/main/ai/memory/recall.ts')
+      const estimator = await server.ssrLoadModule(
+        '/packages/coding-agent/src/context/context-estimator.ts'
+      )
+      const report = await runContextOffline(codingMod, providersMod, memory, estimator)
+      console.log(JSON.stringify(report, null, 2))
+      if (args.outDir) {
+        await mkdir(resolve(args.outDir), { recursive: true })
+        await writeFile(
+          resolve(args.outDir, 'context-offline.json'),
+          JSON.stringify(report, null, 2) + '\n'
+        )
+      }
+      return
+    }
     const scenarios = selectSuiteScenarios(codingMod, args.suite, args.scenarios)
 
     if (args.suite === 'negative-control') {

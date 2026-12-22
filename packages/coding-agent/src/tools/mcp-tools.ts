@@ -14,8 +14,11 @@ const MAX_OUTPUT_BYTES = 32 * 1024
  */
 const MCP_DEFERRED_TOOL_COUNT_THRESHOLD = 16
 const MCP_DEFERRED_SCHEMA_BYTES_THRESHOLD = 12 * 1024
+// Bound the first retrieval like Codex's ToolSearchHandler. Keep browsing and explicit
+// limits independent so the caller can still enumerate the entire reviewed catalog.
+const MCP_SEARCH_PAGE_SIZE = 5
 const MCP_DEFERRED_SCHEMA_HINT =
-  'Schemas deferred to save context. Re-query with a narrower query/exact tool name or includeSchema: true before calling CallMcpTool.'
+  'Search again with serverId, exactTool and includeSchema: true before calling CallMcpTool.'
 
 /**
  * Outbound MCP Presenter firewall inline ceiling modeled on `vinkius-labs/mcpfusion`
@@ -51,6 +54,8 @@ interface McpTool {
   readonly name: string
   readonly description: string
   readonly inputSchema: JsonObject
+  /** Optional local check before prompting. Must not contact a server or grant approval. */
+  readonly assertCallable?: (args: JsonObject) => void | Promise<void>
   /** Recheck identity, current permissions and schema before sending the approved input. */
   readonly call: (args: JsonObject, signal: AbortSignal) => Promise<string>
 }
@@ -177,6 +182,20 @@ function serializeSearchPage(
   return JSON.stringify(page)
 }
 
+function searchRank(tool: McpTool, query: string, terms: readonly string[]): number | undefined {
+  const name = tool.name.toLowerCase()
+  if (name === query) return 0
+  if (terms.every((term) => name.includes(term))) return 1
+  // Search top-level argument names without indexing schema prose or example values.
+  const properties = tool.inputSchema.properties
+  const params = isJsonObject(properties) ? Object.keys(properties).join(' ') : ''
+  const identifiers = [name, tool.serverName, params].join(' ').toLowerCase()
+  if (terms.every((term) => identifiers.includes(term))) return 2
+  const description = tool.description.toLowerCase()
+  if (terms.every((term) => identifiers.includes(term) || description.includes(term))) return 3
+  return undefined
+}
+
 function catalogPage(
   tools: readonly McpTool[],
   { query, serverId, offset = 0, limit, exactTool, includeSchema }: z.infer<typeof SearchInput>
@@ -184,35 +203,31 @@ function catalogPage(
   const normalized = query?.toLowerCase()
   const exactKey = exactTool?.toLowerCase()
   const terms = normalized?.split(/\s+/) ?? []
-  const matches = tools.filter((entry) => {
-    if (serverId && serverId !== entry.serverId) return false
-    if (exactKey && entry.name.toLowerCase() !== exactKey) return false
-    const searchable = [entry.serverName, entry.name, entry.description].join(' ').toLowerCase()
-    return terms.every((term) => searchable.includes(term))
-  })
-  if (normalized) {
-    // Prefer exact tools before spending the page on incidental description matches.
-    const rank = ({ name }: McpTool): number => {
-      const key = name.toLowerCase()
-      if (key === normalized) return 0
-      return terms.every((term) => key.includes(term)) ? 1 : 2
-    }
-    matches.sort((a, b) => rank(a) - rank(b))
+  const matches: { tool: McpTool; rank: number }[] = []
+  for (const tool of tools) {
+    if (serverId && serverId !== tool.serverId) continue
+    if (exactKey && tool.name.toLowerCase() !== exactKey) continue
+    const rank = normalized ? searchRank(tool, normalized, terms) : 0
+    if (rank !== undefined) matches.push({ tool, rank })
   }
+  if (normalized) matches.sort((a, b) => a.rank - b.rank)
   const deferSchemas =
-    shouldDeferMcpSchemas(tools) &&
-    includeSchema !== true &&
-    exactKey === undefined &&
-    matches.length > 1
+    matches.length > 0 &&
+    (includeSchema === false ||
+      (includeSchema === undefined &&
+        !exactKey &&
+        matches.length > 1 &&
+        shouldDeferMcpSchemas(tools)))
+  const pageSize = limit ?? (normalized && deferSchemas ? MCP_SEARCH_PAGE_SIZE : undefined)
   const page: McpSearchResultEntry[] = []
   // Reserve space for the serialized envelope, optional schemaHint, and ,"nextOffset":<digits>.
   let bytes = Buffer.byteLength(serializeSearchPage([], deferSchemas)) + 32
   const remaining = matches.slice(offset)
-  for (const entry of remaining) {
-    if (limit !== undefined && page.length >= limit) {
+  for (const { tool } of remaining) {
+    if (pageSize !== undefined && page.length >= pageSize) {
       return serializeSearchPage(page, deferSchemas, offset + page.length)
     }
-    const item = toSearchResultEntry(entry, deferSchemas)
+    const item = toSearchResultEntry(tool, deferSchemas)
     const itemBytes = Buffer.byteLength(JSON.stringify(item)) + (page.length > 0 ? 1 : 0)
     if (bytes + itemBytes > MAX_OUTPUT_BYTES) {
       if (!page.length)
@@ -527,7 +542,7 @@ function createMcpTools(
   const search = defineAgentTool({
     name: 'SearchMcpTools',
     description:
-      'Search the local catalog of enabled external MCP tools by optional query, serverId, or exactTool while keeping external schemas out of Token-0 so prompt cache stays stable. Omit filters to browse. Large catalogs (>16 tools or >12 KiB of schemas) defer full input schemas during multi-tool discovery; re-query with exactTool, a narrower single-match query, or includeSchema: true to disclose full schemas on demand before calling CallMcpTool. Use nextOffset as offset for subsequent pages.',
+      'Search enabled MCP tools by keywords in tool, server or parameter names and descriptions. Omit filters to browse. Large catalogs return up to 5 ranked summaries per query by default. Use nextOffset as offset for more. Set includeSchema: false for summaries only. Inspect the full schema with serverId, exactTool and includeSchema: true before calling CallMcpTool.',
     inputSchema: SearchInput,
     maxHistoryOutputBytes: MAX_OUTPUT_BYTES,
     isConcurrencySafe: () => true,
@@ -543,7 +558,17 @@ function createMcpTools(
     inputSchema: McpCallInputSchema,
     maxHistoryOutputBytes: MAX_OUTPUT_BYTES,
     async validateInput(input) {
-      resolve(input)
+      const tool = resolve(input)
+      try {
+        // A host check cannot rewrite the arguments between validation and consent.
+        await tool.assertCallable?.(structuredClone(input.arguments))
+      } catch (error) {
+        const detail = error instanceof Error ? redactMcpSecrets(error.message).text : ''
+        throw new Error(
+          detail.slice(0, 2048).toWellFormed() ||
+            'MCP validation failed. Check the tool and arguments.'
+        )
+      }
       return null
     },
     operation(input) {

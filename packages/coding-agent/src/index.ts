@@ -169,6 +169,7 @@ export {
   type MemoryVerificationState,
   MemoryVerificationStateSchema
 } from './memory/schema'
+export { unsafeKnowledgeReason } from './contracts/knowledge-safety'
 // Dynamic system prompt assembly & attributed context framing
 export {
   type AttributedContextInput,

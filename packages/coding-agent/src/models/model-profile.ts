@@ -4,8 +4,7 @@ import {
   type ModelReasoningCapabilities,
   resolveThinkingSelection
 } from '@mico/ai-providers'
-import type { ExecutionProfileSnapshot } from '../contracts'
-import { DEFAULT_COMPACTION_RESERVE_TOKENS } from '../context/compaction/cut-point'
+import { resolveModelInputLimit, type ExecutionProfileSnapshot } from '../contracts'
 import { ModelSelectionError, type ModelSelection } from './model-selection'
 import type { SessionProfileStore } from '../session/session-store'
 
@@ -114,10 +113,7 @@ async function resolveEffectiveThinkingEffort(
 /** Reserve a quarter of smaller windows when a model has no explicit output limit. */
 function modelInputBudget(configuration: ChatProviderConfiguration): number | undefined {
   const { contextWindow, maxTokens } = configuration.parameters ?? {}
-  if (contextWindow === undefined) return undefined
-  const reserve =
-    maxTokens ?? Math.min(DEFAULT_COMPACTION_RESERVE_TOKENS, Math.ceil(contextWindow / 4))
-  return Math.max(1, contextWindow - reserve)
+  return resolveModelInputLimit(contextWindow, maxTokens)
 }
 
 export { modelInputBudget, resolveEffectiveThinkingEffort, SessionModelProfile }

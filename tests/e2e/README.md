@@ -48,7 +48,7 @@ binaries fail launch, and the spec asserts `app.isPackaged`.
 | --- | --- |
 | `app-launch` | Window opens, editable composer, Shift+Enter multiline draft |
 | `appearance` | Dark theme persists across restart |
-| `model-settings` | Context window and thinking depth survive restart, output limit and zero temperature reach the local provider |
+| `model-settings` | Window presets and output reservation, skill suggestions in dark mode, persisted model limits, thinking depth and zero temperature |
 | `chat` | Context estimate (stream/nav/dark), multi-turn, auto-follow, modified Enter ignored, partial vs complete, fenced-code geometry/scroll, stop/send, 401 retry across restart, Retry-After stop |
 | `composer-editing` | `$` skill completion, mirror, native undo/redo, atomic word delete, IME handoff |
 | `composer-paste` | Long paste collapse, undo/redo, expanded copy/send, mirror (theme/resize), label guard/restore |
@@ -63,7 +63,7 @@ binaries fail launch, and the spec asserts `app.isPackaged`.
 | `architecture-owners` | Pending provider URL edit survives Native Quit before debounce |
 | `workspaces` | Add real temp folder via settings |
 | `conversation-navigation` | Shortcut chat switch/drafts, settings search after rename, project draft/history sync |
-| `tools` | Diffs/command output, dark min-size, edit kept on transient error, file/transcript restart, failed read, `$` skill warnings & resource read |
+| `tools` | Diffs/command output, dark min-size, edit kept on transient error, file/transcript restart, failed read, `$` skill warnings, resource read and reviewed extraction |
 | `compaction` | Pending/cancel, empty-summary keeps history, confirmation across theme switch |
 | `packaged-smoke` | Bundled Grep and SQLite persistence in packaged binary |
 | `real-provider` | Opt-in OpenAI-compatible and Anthropic-compatible replies |

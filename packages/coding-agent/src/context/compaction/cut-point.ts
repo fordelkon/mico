@@ -4,9 +4,10 @@ import {
   safeParseJsonObject
 } from '@mico/ai-providers'
 import * as z from 'zod'
+import { resolveModelInputLimit } from '../../contracts/context-budget'
+import { unsafeKnowledgeReason } from '../../contracts/knowledge-safety'
 import { estimatePreparedContextTokens } from '../context-estimator'
 
-const DEFAULT_COMPACTION_RESERVE_TOKENS = 16_384
 /**
  * Claude Code 5-Tier circuit breaker: after 3 consecutive failed automatic
  * compaction attempts in one session, stop retrying LLM summary generation and
@@ -315,6 +316,10 @@ const VERIFICATION_GATE_UNVERIFIED_RE =
 
 const FENCED_CODE_BLOCK_RE = /```[\s\S]*?```|~~~[\s\S]*?~~~/g
 
+// A superseding value can be a factual statement with no imperative verb.
+// Preserve explicitly marked corrections under the same source and size limits.
+const USER_CORRECTION_RE = /^(?:correction|更正|纠正|修正)\s*[:：]\s*\S/iu
+
 const CHECKPOINT_REPLAY_PREFIX = 'Historical conversation checkpoint:'
 const CHECKPOINT_REPLAY_JSON_RE = /\n("[\s\S]*")$/
 
@@ -462,7 +467,11 @@ function extractPinnedConstraints(
         for (const clause of clauses) {
           const candidate = clause.trim()
           if (!candidate) continue
-          if (EN_HARD_CONSTRAINT_RE.test(candidate) || CJK_HARD_CONSTRAINT_RE.test(candidate)) {
+          if (
+            (USER_CORRECTION_RE.test(candidate) && !unsafeKnowledgeReason([candidate])) ||
+            EN_HARD_CONSTRAINT_RE.test(candidate) ||
+            CJK_HARD_CONSTRAINT_RE.test(candidate)
+          ) {
             addConstraint(candidate)
           }
         }
@@ -890,6 +899,20 @@ function evaluateCompactionEconomics(input: CompactionEconomicsInput): Compactio
   }
 }
 
+function resolveCompactionLimits(input: {
+  contextWindow?: number
+  reserveTokens?: number
+  budgetTokens?: number | false
+}) {
+  const windowLimit = resolveModelInputLimit(input.contextWindow, input.reserveTokens)
+  const budget = input.budgetTokens
+  const threshold =
+    budget !== false && budget !== undefined && Number.isFinite(budget) && budget > 0
+      ? Math.min(windowLimit ?? Infinity, budget)
+      : windowLimit
+  return { windowLimit, threshold }
+}
+
 function shouldTriggerCompaction(input: ShouldTriggerCompactionInput): boolean {
   const estimated = Number.isFinite(input.estimatedTokens) ? Math.max(0, input.estimatedTokens) : 0
   const rawReported =
@@ -907,33 +930,7 @@ function shouldTriggerCompaction(input: ShouldTriggerCompactionInput): boolean {
   const adjustedReported = Math.max(0, rawReported - reclaimed)
   const effectiveTokens = Math.max(estimated, adjustedReported)
 
-  const reserveTokens =
-    input.reserveTokens !== undefined &&
-    Number.isFinite(input.reserveTokens) &&
-    input.reserveTokens >= 0
-      ? input.reserveTokens
-      : DEFAULT_COMPACTION_RESERVE_TOKENS
-
-  const windowLimit =
-    input.contextWindow !== undefined &&
-    Number.isSafeInteger(input.contextWindow) &&
-    input.contextWindow > 0
-      ? Math.max(1, input.contextWindow - reserveTokens)
-      : undefined
-
-  const budgetLimit =
-    input.budgetTokens !== false && Number.isFinite(input.budgetTokens) && input.budgetTokens > 0
-      ? input.budgetTokens
-      : undefined
-
-  let threshold: number | undefined
-  if (windowLimit !== undefined && budgetLimit !== undefined) {
-    threshold = Math.min(windowLimit, budgetLimit)
-  } else if (windowLimit !== undefined) {
-    threshold = windowLimit
-  } else if (budgetLimit !== undefined) {
-    threshold = budgetLimit
-  }
+  const { threshold, windowLimit } = resolveCompactionLimits(input)
 
   if (threshold === undefined || effectiveTokens <= threshold) {
     return false
@@ -957,7 +954,6 @@ export type {
   ShouldTriggerCompactionInput
 }
 export {
-  DEFAULT_COMPACTION_RESERVE_TOKENS,
   MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
   MAX_EVICTION_LANDMARKS,
   MAX_PINNED_CONSTRAINT_CHARS,
@@ -981,6 +977,7 @@ export {
   parsePinnedConstraintsSection,
   parseVerifiedDeadEndsSection,
   resolveCacheWriteReadRatio,
+  resolveCompactionLimits,
   shouldTriggerCompaction,
   stripEvictionLandmarksSection,
   stripFileOperationsSection,

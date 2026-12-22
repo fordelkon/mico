@@ -15,6 +15,64 @@ async function prepareGreetingWorkspace(app: TestApp): Promise<void> {
   await writeFile(join(app.workspaceDir, 'greeting.ts'), originalGreeting)
 }
 
+test('user reviews an extracted skill when a check passes, then only approval creates the manual workflow', async ({
+  app,
+  provider
+}) => {
+  const page = app.window
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Skills', exact: true }).click()
+  const toggle = page.getByRole('switch', { name: 'Suggest reusable skills' })
+  await toggle.click()
+  await expect(toggle).toBeChecked()
+  await expect(toggle).toBeEnabled()
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await prepareGreetingWorkspace(app)
+  await writeFile(
+    join(app.workspaceDir, 'greeting.test.cjs'),
+    `require('node:assert').match(require('node:fs').readFileSync('greeting.ts','utf8'),/Welcome/)`
+  )
+  provider.enqueue({
+    type: 'tool',
+    name: 'Edit',
+    id: 'change',
+    input: { file_path: 'greeting.ts', old_string: originalGreeting, new_string: updatedGreeting }
+  })
+  provider.enqueue({
+    type: 'tool',
+    name: 'Bash',
+    id: 'verify',
+    input: { command: 'node --test greeting.test.cjs' }
+  })
+  const proposal = provider.enqueue({
+    type: 'tool',
+    name: 'SaveSkill',
+    id: 'extract',
+    input: {
+      name: 'greeting',
+      description: 'Review greeting changes',
+      steps: 'Run the greeting test after changing the message.'
+    }
+  })
+  provider.enqueue({ type: 'text', text: 'Saved the reviewed workflow.' })
+  await composer(page).fill('Update the greeting and verify it.')
+  await page.getByRole('button', { name: 'Send message' }).click()
+  for (const tool of ['Edit', 'Bash']) {
+    await page
+      .getByRole('group', { name: 'Approval for ' + tool, exact: true })
+      .getByRole('button', { name: 'Allow once' })
+      .click()
+  }
+  expect((await proposal.received).messages.at(-1)?.content).toContain('[Skill extraction]')
+  const review = page.getByRole('group', { name: 'Approval for SaveSkill' })
+  await expect(review.getByLabel('Tool arguments')).toContainText('Run the greeting test')
+  const file = join(app.workspaceDir, '.agents/skills/learned-greeting/SKILL.md')
+  await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
+  await review.getByRole('button', { name: 'Allow once' }).click()
+  await waitForReply(page, assistantMessages(page).last())
+  expect(await readFile(file, 'utf8')).toContain('disable-model-invocation: true')
+})
+
 test('user inspects file changes and a running command when tools execute, then details stay readable through completion', async ({
   app,
   provider

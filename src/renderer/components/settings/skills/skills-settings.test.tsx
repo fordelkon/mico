@@ -55,6 +55,18 @@ beforeEach(() => {
 })
 
 describe('SkillsSettings', () => {
+  it('user enables skill extraction when editing preferences, then the opt-in is saved', async () => {
+    const user = userEvent.setup()
+    render(<SkillsSettings initialProjectId="active" />)
+    const toggle = await screen.findByRole('switch', { name: 'Suggest reusable skills' })
+    expect(toggle).not.toBeChecked()
+    await user.click(toggle)
+    expect(preferences.update).toHaveBeenCalledWith({
+      skills: expect.objectContaining({ suggestExtraction: true })
+    })
+    expect(toggle).toBeChecked()
+  })
+
   it('user disables visible skills when a source is collapsed, then finds its skills still enabled', async () => {
     const user = userEvent.setup()
     skillsApi.list.mockResolvedValue({

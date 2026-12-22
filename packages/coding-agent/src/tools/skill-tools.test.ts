@@ -4,12 +4,39 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { createSkillSnapshot } from '../skills/snapshot'
+import { skillDiscovery } from '../prompt/agent-instructions'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 import type { ToolCall } from '@mico/agent-core'
 
 afterEach(removeTemporaryPaths)
 
 describe('skill tools', () => {
+  it('user asks in Chinese when a relevant skill sorts last, then only eligible matches are suggested', async () => {
+    const cwd = await createTemporaryWorkspace('mico-shortlist-')
+    const home = await createTemporaryWorkspace('mico-home-')
+    for (const name of [
+      'private',
+      'z-audit',
+      ...Array.from({ length: 8 }, (_, i) => 'other' + i)
+    ]) {
+      const base = join(cwd, '.agents/skills', name)
+      await mkdir(base, { recursive: true })
+      const description = name.startsWith('other') ? 'unrelated '.repeat(95) : '检查数据库迁移'
+      await writeFile(
+        join(base, 'SKILL.md'),
+        `---\nname: ${name}\ndescription: ${description}\ndisable-model-invocation: ${name === 'private'}\n---\nPrivate body`
+      )
+    }
+    const discovery = skillDiscovery(await createSkillSnapshot(cwd, home))
+    expect(discovery.summary).toContain('SearchSkills')
+    expect(discovery.summary).not.toContain('unrelated')
+    const suggestion = discovery.suggest('请检查数据库迁移是否安全')
+    expect(suggestion).toContain('project-agents:z-audit')
+    expect(suggestion).not.toMatch(/private|Private body|unrelated/)
+    expect(discovery.suggest('Explain how the app works')).toBe('')
+    expect(discovery.suggest('Use $z-audit')).toContain('project-agents:z-audit')
+  })
+
   it('user searches when the catalog spans pages, then exact matches lead and manual skills stay hidden', async () => {
     const cwd = await createTemporaryWorkspace('mico-catalog-')
     const home = await createTemporaryWorkspace('mico-home-')

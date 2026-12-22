@@ -1,6 +1,26 @@
 import { expect, test } from '../fixtures/local-provider.fixture'
 import { sendUserMessage } from '../utils/chat'
 
+test('user enables workflow suggestions when reviewing skills, then the choice persists in dark mode', async ({
+  app
+}, testInfo) => {
+  const page = app.window
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Skills', exact: true }).click()
+  const toggle = page.getByRole('switch', { name: 'Suggest reusable skills' })
+  await expect(toggle).not.toBeChecked()
+  await toggle.focus()
+  await toggle.press('Space')
+  await expect(toggle).toBeChecked()
+  await expect(toggle).toBeEnabled()
+  await page.getByRole('button', { name: 'Appearance', exact: true }).click()
+  await page.getByRole('radio', { name: 'Dark' }).click()
+  await page.getByRole('button', { name: 'Skills', exact: true }).click()
+  await expect(toggle).toBeChecked()
+  await page.screenshot({ path: testInfo.outputPath('skills-dark.png'), scale: 'css' })
+})
+
 test('user edits model limits when configuring a provider, then chat uses the saved values after restart', async ({
   app,
   provider
@@ -18,7 +38,9 @@ test('user edits model limits when configuring a provider, then chat uses the sa
   await expect(page.getByRole('tooltip')).toHaveText(`Edit ${provider.modelId}`)
   await edit.click()
   const dialog = page.getByRole('dialog', { name: 'Edit model' })
-  await dialog.getByLabel('Context window').fill('65536')
+  await dialog.getByRole('button', { name: 'Context window 8K' }).click()
+  await expect(dialog.getByText(/6,144 input tokens/)).toBeVisible()
+  await dialog.getByLabel('Context window', { exact: true }).fill('65536')
   await dialog.getByLabel('Max output').fill('4096')
   await dialog.getByLabel('Temperature').fill('0')
   await page.screenshot({ path: testInfo.outputPath('edit.png'), scale: 'css' })
@@ -37,7 +59,7 @@ test('user edits model limits when configuring a provider, then chat uses the sa
   await app.relaunch()
   await app.window.getByRole('button', { name: 'Settings', exact: true }).click()
   await app.window.getByRole('button', { name: `Edit ${provider.modelId}` }).click()
-  await expect(app.window.getByLabel('Context window')).toHaveValue('65536')
+  await expect(app.window.getByLabel('Context window', { exact: true })).toHaveValue('65536')
   await app.window.getByRole('button', { name: 'Cancel', exact: true }).click()
   await app.window.getByRole('button', { name: 'Back', exact: true }).click()
   provider.enqueue({ type: 'text', text: 'Saved model settings.' })

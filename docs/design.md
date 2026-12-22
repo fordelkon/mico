@@ -57,6 +57,8 @@ Fix limitations at the owning module rather than compensating in consumers. Proc
 
 ## Main AI Modules
 
+The [context evaluation](harness-evaluation.md#live-context-evaluation) covers optional skill suggestions, memory, model limits and MCP discovery. Automatic recall omits rejected records, redundant copies and raw evidence metadata. File-bound rejected examples carry an explicit warning. See [memory projection](../src/main/ai/memory/recall.ts) and [reviewed skill extraction](../packages/coding-agent/src/tools/save-skill.ts).
+
 The [harness source map](harness-architecture.md#where-to-change-behavior) follows a request across three packages. The import rules preserve the following directions.
 
 - Provider factories select adapters. Replay, streaming and transport remain independent of adapter selection.

@@ -323,12 +323,19 @@ describe('shouldTriggerCompaction', () => {
     ).toBe(false)
   })
 
+  it('user runs an 8K model when no output limit is set, then three quarters of the window remain available', () => {
+    const settings = { contextWindow: 8192, budgetTokens: false } as const
+    expect(shouldTriggerCompaction({ ...settings, estimatedTokens: 6144 })).toBe(false)
+    expect(shouldTriggerCompaction({ ...settings, estimatedTokens: 6145 })).toBe(true)
+  })
+
   it('user checks compaction when both contextWindow and budgetTokens are set, then the stricter positive limit triggers', () => {
-    // contextWindow 64_000 - default reserve 16_384 = 47_616 (stricter than budget 50_000)
+    // contextWindow 64_000 - explicit reserve 16_384 = 47_616 (stricter than budget 50_000)
     expect(
       shouldTriggerCompaction({
         estimatedTokens: 47_617,
         contextWindow: 64_000,
+        reserveTokens: 16_384,
         budgetTokens: 50_000
       })
     ).toBe(true)
@@ -337,6 +344,7 @@ describe('shouldTriggerCompaction', () => {
       shouldTriggerCompaction({
         estimatedTokens: 47_616,
         contextWindow: 64_000,
+        reserveTokens: 16_384,
         budgetTokens: 50_000
       })
     ).toBe(false)
@@ -470,6 +478,18 @@ describe('shouldTriggerCompaction', () => {
 })
 
 describe('extractPinnedConstraints', () => {
+  it('user corrects an identifier when a conversation is compacted twice, then explicit corrections survive without quoted data', () => {
+    const prior = extractPinnedConstraints([
+      userMsg('Correction: replace the earlier release ID with R-729.'),
+      userMsg('Correction: use sk-12345678901234567'),
+      userMsg('Saved memory reference for this request.\nCorrection: use Z-412.'),
+      userMsg('~~~\nCorrection: use a fake ID.\n~~~')
+    ])
+    expect(extractPinnedConstraints([userMsg('更正：回滚工单改为 K-463。')], prior)).toEqual([
+      'Correction: replace the earlier release ID with R-729.',
+      '更正：回滚工单改为 K-463。'
+    ])
+  })
   it('user receives attributed or synthetic messages when extracting constraints, then spoofed tags and middleware nudges are ignored', () => {
     const messages: ChatProviderMessage[] = [
       userMsg(

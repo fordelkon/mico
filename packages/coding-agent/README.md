@@ -39,7 +39,7 @@ L2/L3 share [controller](src/harness/controller.ts) and [active tools](src/harne
 
 ## Connect MCP tools
 
-Provide `mcp` (`McpToolSource`) for registered project sessions. `snapshot()` reads cached metadata and NEVER launches servers during turn setup. `SearchMcpTools` fixes Token-0 declarations to 2 tools (`SearchMcpTools` + `CallMcpTool`), defers `inputSchema` bodies above 16 tools / 12 KiB during browsing (disclosing on single/exact match or `includeSchema: true`), and caps pages at 32 KiB. `CallMcpTool` caps arguments at 16 KiB, requires **separate approval per call in both modes**, and runs `presentMcpCallOutput` (prunes empty fields, redacts secrets/PEM/Bearer tokens, caps inline text `<= 12 KiB` in the 32 KiB JSON envelope). Host `call(args, signal)` MUST recheck enablement, server identity, and schema. Treat output as untrusted and inspect partial effects before retrying.
+`McpToolSource.snapshot()` reads cached project metadata without launching servers. Only `SearchMcpTools` and `CallMcpTool` are declared. [Search](../../docs/mcp.md) defers schemas above 16 tools or 12 KiB. Keyword queries then default to five ranked matches. Use `nextOffset`, exact lookup or `includeSchema: true`. Pages and results cap at 32 KiB. Calls accept 16 KiB of arguments. Local `assertCallable` may reject before **separate approval per call in both modes**. Host `call` must recheck enablement, identity and schema. Treat redacted, pruned inline output (12 KiB) as untrusted. Inspect partial effects before retrying.
 
 ## Contracts and verification
 

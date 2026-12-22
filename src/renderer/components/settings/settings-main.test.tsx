@@ -346,7 +346,9 @@ describe('SettingsMain', () => {
     const displayName = screen.getByLabelText('Display name')
     await user.type(modelId, ' manual-model ')
     await user.type(displayName, ' Manual model ')
-    await user.type(screen.getByLabelText('Context window'), '8192')
+    await user.click(screen.getByRole('button', { name: 'Context window 8K' }))
+    expect(screen.getByLabelText('Context window')).toHaveValue(8192)
+    expect(screen.getByText(/6,144 input/)).toBeVisible()
     const maxTokens = screen.getByLabelText('Max output')
     await user.type(maxTokens, '8192')
     await user.click(screen.getByRole('button', { name: 'Add model' }))
@@ -354,6 +356,7 @@ describe('SettingsMain', () => {
     expect(providerApi.addModel).not.toHaveBeenCalled()
     await user.clear(maxTokens)
     await user.type(maxTokens, '512')
+    expect(screen.getByText(/7,680 input/)).toBeVisible()
     await user.type(screen.getByLabelText('Temperature'), '0')
     await user.click(screen.getByRole('button', { name: 'Add model' }))
 

@@ -149,7 +149,9 @@ function McpSettings(): React.JSX.Element {
       )
       const tools = server.discovery?.tools ?? []
       const matches = normalizedQuery
-        ? tools.filter((tool) => tool.name.toLowerCase().includes(normalizedQuery))
+        ? tools.filter((tool) =>
+            `${tool.name} ${tool.description ?? ''}`.toLowerCase().includes(normalizedQuery)
+          )
         : []
       if (!matchesServer && !matches.length) return []
       return [
@@ -196,7 +198,7 @@ function McpSettings(): React.JSX.Element {
     <>
       <SettingsPageShell
         actions={!editing && serverCount > 0 ? addServer : undefined}
-        description="Choose tools for new project turns. Review the destination and arguments before approving each call."
+        description="Search by server, tool or description. Mico loads tool details on demand and asks before each call."
         icon={<PlugIcon />}
         title="MCP servers"
       >

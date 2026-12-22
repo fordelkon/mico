@@ -388,6 +388,27 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
                 </div>
               </CollapsibleContent>
             </Collapsible>
+            <div className="flex items-center justify-between gap-4 border-t border-border-subtle px-4 py-3.5">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-text-primary">Suggest reusable skills</p>
+                <p
+                  id="extraction-help"
+                  className="mt-1 text-xs leading-relaxed text-text-secondary"
+                >
+                  {value.disabledSources.includes('project-agents')
+                    ? 'Enable Workspace · .agents in Skill sources to use this feature.'
+                    : 'After checks pass, Mico can propose a workflow for review. Approved skills stay in that project and run only when you select them.'}
+                </p>
+              </div>
+              <Toggle
+                aria-label="Suggest reusable skills"
+                aria-describedby="extraction-help"
+                checked={value.suggestExtraction ?? false}
+                disabled={saving || value.disabledSources.includes('project-agents')}
+                ink={false}
+                onCheckedChange={(checked) => void update({ ...value, suggestExtraction: checked })}
+              />
+            </div>
           </Card>
         ) : null}
         <Card

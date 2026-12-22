@@ -198,8 +198,14 @@ class SummaryInputPlan {
     const index = cursor.index + prefix.length
     const evidence = this.evidence[index]
     const exchange = evidence?.exchange
-    if (full) {
-      if (!exchange || exchange.start >= index || exchange.start < cursor.index)
+    if (full && !exchange) {
+      // A standalone record that cannot fit even on its own must be split.
+      // Start it here instead of spending a request on a short prefix alone.
+      if (!evidence || prepareRange(index, index + 1)) {
+        return { request: full.request, next: { index, offset: 0 } }
+      }
+    } else if (full && exchange) {
+      if (exchange.start >= index || exchange.start < cursor.index)
         return { request: full.request, next: { index, offset: 0 } }
       // Avoid asking a provisional summary to carry the only copy of a call
       // until the result arrives. Defer a whole exchange if it can fit alone.
@@ -209,8 +215,7 @@ class SummaryInputPlan {
       }
     }
 
-    // If the exchange itself is oversized, use any remaining space to
-    // include the beginning of its first uncovered record alongside the calls.
+    // Use any remaining space for the first uncovered record.
     const offset = index === cursor.index ? cursor.offset : 0
     const text = content(evidence.part)
     let low = offset + 1

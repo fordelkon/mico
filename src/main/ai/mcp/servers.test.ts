@@ -154,6 +154,8 @@ describe('MCP servers', () => {
     await servers.initialize()
     const tools = servers.snapshot()
     expect(tools.map((tool) => tool.name)).toEqual(['lookup'])
+    expect(() => tools[0].assertCallable?.({ key: 1 })).toThrow(/arguments/i)
+    await tools[0].assertCallable?.({ key: 'test' })
     expect(requests).toEqual(['server/discover', 'tools/list', 'tools/list'])
     await expect(tools[0].call({ key: 1 }, signal)).rejects.toThrow(/arguments/i)
     expect(calls).toHaveLength(0)
@@ -168,6 +170,7 @@ describe('MCP servers', () => {
     expect(disabled.discovery).toEqual(discovery)
     await servers.remove(server.id)
     const before = requests.length
+    expect(() => tools[0].assertCallable?.({ key: 'test' })).toThrow(/changed/i)
     await expect(tools[0].call({ key: 'test' }, signal)).rejects.toThrow(/changed/i)
     expect(requests).toHaveLength(before)
   })

@@ -558,6 +558,30 @@ function analyzeRecallQuery(query: string): RecallQueryAnalysis {
   return { queryWords, hanQueryTerms, conceptCount, mentionedKeys }
 }
 
+/**
+ * Apply exact duplicate suppression at recall time, leaving every key searchable and editable.
+ * Compare after ranking so a more relevant alias wins. Preserve explicitly requested keys
+ * and distinguish different scopes, evidence and confidence even for identical text.
+ * Compare write-time deduplication in https://github.com/mem0ai/mem0 and https://github.com/Gentleman-Programming/engram.
+ */
+function distinctSummaries(records: MemoryRecord[], mentionedKeys: Set<string>): MemoryRecord[] {
+  const seen = new Set<string>()
+  return records.filter((record) => {
+    const identity = JSON.stringify([
+      record.scope,
+      record.category,
+      record.summary,
+      record.content,
+      record.verificationState,
+      record.provenance?.sourceKind,
+      record.evidence
+    ])
+    if (seen.has(identity) && !mentionedKeys.has(record.key)) return false
+    seen.add(identity)
+    return true
+  })
+}
+
 /** Selects preferences and up to three relevant topic records before serialization or staleness I/O. */
 function selectRecallRecords(records: MemoryRecord[], requestText: string): SelectedRecallRecords {
   // Long pastes often precede the actual question. Keep both ends in the same budget.
@@ -567,7 +591,7 @@ function selectRecallRecords(records: MemoryRecord[], requestText: string): Sele
       : requestText.slice(0, 2048) + '\n' + requestText.slice(-2047)
   const { queryWords, hanQueryTerms, conceptCount, mentionedKeys } = analyzeRecallQuery(query)
 
-  const preferences: MemoryRecord[] = []
+  const preferenceRecords: MemoryRecord[] = []
   const topicRecords: MemoryRecord[] = []
   // Resolve project overrides before scoring. A shared record cannot displace
   // the project version by matching more words or by using another category.
@@ -575,13 +599,19 @@ function selectRecallRecords(records: MemoryRecord[], requestText: string): Sele
   for (const record of records) {
     if (seen.has(record.key)) continue
     seen.add(record.key)
+    // A rejected project override must not resurrect its shared counterpart.
+    if (record.verificationState === 'rejected') continue
     if (record.category === 'user' || record.category === 'feedback') {
-      preferences.push(record)
+      preferenceRecords.push(record)
     } else {
       topicRecords.push(record)
     }
   }
 
+  preferenceRecords.sort(
+    (left, right) => Number(mentionedKeys.has(right.key)) - Number(mentionedKeys.has(left.key))
+  )
+  const preferences = distinctSummaries(preferenceRecords, mentionedKeys)
   const totalQueryTerms = queryWords.length + hanQueryTerms.size
   if (!topicRecords.length || (!totalQueryTerms && !mentionedKeys.size)) {
     return { exactTopics: [], preferences, relatedTopics: [] }
@@ -679,16 +709,18 @@ function selectRecallRecords(records: MemoryRecord[], requestText: string): Sele
     (left, right) => Number(right.exactKey) - Number(left.exactKey) || right.score - left.score
   )
 
+  const topics = distinctSummaries(
+    related.map((item) => item.record),
+    mentionedKeys
+  )
   return {
-    exactTopics: related
-      .filter((item) => item.exactKey)
-      .slice(0, MAX_RECALLED_TOPICS)
-      .map((item) => item.record),
+    exactTopics: topics
+      .filter((record) => mentionedKeys.has(record.key))
+      .slice(0, MAX_RECALLED_TOPICS),
     preferences,
-    relatedTopics: related
-      .filter((item) => !item.exactKey)
+    relatedTopics: topics
+      .filter((record) => !mentionedKeys.has(record.key))
       .slice(0, MAX_RECALLED_TOPICS)
-      .map((item) => item.record)
   }
 }
 
@@ -705,8 +737,19 @@ function formatRecallSummaries(
   let bytes = 0
   function append(record: MemoryRecord): boolean {
     const annotated = staleAnnotations ? applyStaleAnnotation(record, staleAnnotations) : record
-    const { content: _content, ...summary } = annotated
-    const line = JSON.stringify(summary).replaceAll('<', '\\u003c')
+    // Keep receipt identity and trust signals. SearchMemory owns the full audit trail.
+    const { scope, projectId, key, revision, category, summary, verificationState, provenance } =
+      annotated
+    const line = JSON.stringify({
+      scope,
+      projectId,
+      key,
+      revision,
+      category,
+      summary,
+      verificationState,
+      sourceKind: provenance?.sourceKind
+    }).replaceAll('<', '\\u003c')
     const nextBytes = Buffer.byteLength(line) + (lines.length ? 1 : 0)
     if (bytes + nextBytes > MAX_MEMORY_PREFERENCES_BYTES) return false
     lines.push(line)

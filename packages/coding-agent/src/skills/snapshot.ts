@@ -39,6 +39,7 @@ interface SkillSnapshot {
 }
 
 interface SkillPreferences {
+  readonly suggestExtraction?: boolean
   readonly disabledSources: readonly SkillSource[]
   readonly disabledSkills: readonly string[]
 }
@@ -313,27 +314,27 @@ async function createSkillSnapshot(
   ]
   const discoveries = await Promise.all(roots.map(discoverRoot))
   const discoveredSkills = discoveries.flatMap(({ skills }) => skills)
-  const allSkills = discoveredSkills.filter(
-    (skill, index) =>
-      discoveredSkills.findIndex(
-        ({ canonicalDocument }) => canonicalDocument === skill.canonicalDocument
-      ) === index
-  )
-  const validatedDocuments = new Set(allSkills.map(({ canonicalDocument }) => canonicalDocument))
+  const validatedDocuments = new Set<string>()
+  const allSkills = discoveredSkills.filter(({ canonicalDocument }) => {
+    if (validatedDocuments.has(canonicalDocument)) return false
+    validatedDocuments.add(canonicalDocument)
+    return true
+  })
   const diagnostics = discoveries
     .flatMap(({ diagnostics }) => diagnostics)
     .filter(
       ({ rejectedCanonicalDocument }) =>
         !rejectedCanonicalDocument || !validatedDocuments.has(rejectedCanonicalDocument)
     )
-  const winners = allSkills.filter(
-    (skill, index) =>
-      allSkills.findIndex(({ metadata }) => metadata.name === skill.metadata.name) === index
-  )
+  const byName = new Map<string, RegisteredSkill>()
+  for (const skill of allSkills) {
+    if (!byName.has(skill.metadata.name)) byName.set(skill.metadata.name, skill)
+  }
+  const winners = [...byName.values()]
   const shadowed = allSkills
     .filter((skill) => {
-      if (winners.includes(skill)) return false
-      const winner = resolveSkill(winners, skill.metadata.name)
+      const winner = byName.get(skill.metadata.name)!
+      if (winner === skill) return false
       // Compatibility copies stay quiet only within the same scope tier and
       // only while the documents remain byte-identical; cross-tier overrides
       // and divergent documents keep their shadowing notice.

@@ -20,6 +20,7 @@ export type {
   ContextTokenBreakdown,
   GuidanceDiagnostics
 } from './context-measurement'
+export { resolveModelInputLimit } from './context-budget'
 export * from './turn-failure'
 export {
   ChatDocumentPartSchema,

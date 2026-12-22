@@ -92,6 +92,10 @@ describe('McpSettings', () => {
     expect(screen.queryByText('lookup')).not.toBeInTheDocument()
     await user.clear(search)
     expect(screen.queryByText('deploy')).not.toBeInTheDocument()
+    await user.type(search, 'artifact')
+    expect(screen.getByText('deploy')).toBeVisible()
+    expect(screen.queryByText('lookup')).not.toBeInTheDocument()
+    await user.clear(search)
 
     await user.click(screen.getByRole('button', { name: /Tools for Build service/ }))
     expect(screen.getByText('lookup')).toBeVisible()

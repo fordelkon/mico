@@ -31,6 +31,7 @@ import {
   type WorkspaceToolOptions
 } from '../../tools/workspace-tools'
 import type { RegisteredAgentTool } from '../../tools/contract'
+import { createSaveSkillTool, SKILL_EXTRACTION_REMINDER } from '../../tools/save-skill'
 import type { WorkspaceOperations } from '../../tools/operations'
 import type {
   AfterToolCallContext,
@@ -369,10 +370,11 @@ async function captureTurnContext(
     sessionState,
     ...toolOptions
   } = options
+  const preferences = cwd ? skillPreferences?.() : undefined
   const workspace = cwd
     ? await prepareWorkspaceSources(cwd, {
         discoverGuidance,
-        skillPreferences: skillPreferences?.()
+        skillPreferences: preferences
       })
     : undefined
   signal.throwIfAborted()
@@ -393,7 +395,21 @@ async function captureTurnContext(
     }
     signal.throwIfAborted()
   }
-  const extensionCustomTools = extensions?.getCustomTools() ?? []
+  const extensionCustomTools = [...(extensions?.getCustomTools() ?? [])]
+  let extraction: 'waiting' | 'ready' | 'done' =
+    cwd &&
+    preferences?.suggestExtraction &&
+    !preferences.disabledSources.includes('project-agents') &&
+    (toolOptions.toolProfile ?? 'full') === 'full' &&
+    !toolOptions.operations?.write &&
+    !toolOptions.excludeTools?.includes('SaveSkill') &&
+    !toolOptions.excludeTools?.includes('Write') &&
+    !toolOptions.includeTools
+      ? 'waiting'
+      : 'done'
+  if (extraction === 'waiting') {
+    extensionCustomTools.push(createSaveSkillTool(() => extraction === 'ready'))
+  }
   const combinedCustomTools =
     extensionCustomTools.length > 0 || toolOptions.customTools?.length
       ? [...extensionCustomTools, ...(toolOptions.customTools ?? [])]
@@ -414,9 +430,11 @@ async function captureTurnContext(
   const unverifiedModifiedFiles = new Set<string>()
 
   const runtimeAfterToolCall: NonNullable<ToolInterceptors['afterToolCall']> = async (context) => {
+    if (context.toolName === 'SaveSkill' && extraction === 'ready') extraction = 'done'
     if (!cwd || context.isError) return undefined
 
     if (context.toolName === 'Edit' || context.toolName === 'Write') {
+      if (extraction === 'ready') extraction = 'done'
       const parsed = FilePathInputSchema.safeParse(context.input)
       if (parsed.success) {
         const relPath = await normalizeWorkspaceRelativePath(cwd, parsed.data.file_path)
@@ -429,7 +447,12 @@ async function captureTurnContext(
         isVerificationSuiteCommand(parsed.data.command) &&
         !hasMaskedExitCode(parsed.data.command)
       ) {
+        const suggest = extraction === 'waiting' && unverifiedModifiedFiles.size > 0
         unverifiedModifiedFiles.clear()
+        if (suggest) {
+          extraction = 'ready'
+          return { output: `${context.output}\n${SKILL_EXTRACTION_REMINDER}` }
+        }
       }
     }
 
@@ -472,7 +495,7 @@ async function captureTurnContext(
                 .slice(0, MAX_MEMORY_HINT_LINES_PER_EDIT)
                 .map(
                   (record) =>
-                    `[Project memory for ${relPath}: (${record.category}) ${record.summary}]`
+                    `[Project memory for ${relPath}: (${record.category}) ${record.verificationState === 'rejected' ? 'Rejected example, do not follow: ' : ''}${record.summary}]`
                 )
               return { output: `${context.output}\n${hintLines.join('\n')}` }
             }
@@ -555,8 +578,18 @@ async function captureTurnContext(
     tools: registry?.toolPromptDescriptors ?? [],
     customSections: extensionPromptSections
   })
-  const discovery = workspace ? skillDiscovery(workspace.skills) : ''
-  const catalog = discovery ? optionalReference(discovery) : null
+  const discovery = workspace ? skillDiscovery(workspace.skills) : undefined
+  const catalog = discovery?.summary ? optionalReference(discovery.summary) : null
+  const suggestions =
+    !invocation && registry?.definitions.some(({ name }) => name === 'LoadSkill')
+      ? discovery?.suggest(
+          userMessage.parts
+            .filter((part) => part.type === 'text')
+            .map((part) => part.text)
+            .join('\n')
+        )
+      : ''
+  const matches = suggestions ? optionalReference(suggestions) : null
   const prefix = system ? [textMessage('system', system)] : []
   // Ring-1 static workspace context stays anchored right after System (before history[0])
   // so Turn 1's entire prefix remains byte-identical across Turn 2+.
@@ -647,6 +680,7 @@ async function captureTurnContext(
       const replayState = sessionState ?? { anchors: new ReplayAnchors() }
       let catalogState: 'pending' | 'included' | 'omitted' = catalog ? 'pending' : 'omitted'
       let handoffState: 'pending' | 'included' | 'omitted' = handoff ? 'pending' : 'omitted'
+      let matchesState: 'pending' | 'included' | 'omitted' = matches ? 'pending' : 'omitted'
       const pinnedMemory = memoryReference.forAttempt()
       return {
         registry,
@@ -697,6 +731,7 @@ async function captureTurnContext(
           const staticExtras: ChatProviderMessage[] =
             catalogState === 'included' && catalog ? [catalog.message] : []
           const dynamicExtras: ChatProviderMessage[] = []
+          if (matchesState === 'included' && matches) dynamicExtras.push(matches.message)
           if (handoffState === 'included' && handoff) dynamicExtras.push(handoff.message)
           dynamicExtras.push(...pinnedMemory(history))
 
@@ -731,6 +766,13 @@ async function captureTurnContext(
               catalogState = 'omitted'
             }
           }
+          const turnStart = () =>
+            prefix.length +
+            staticWorkspaceContext.length +
+            insertedStaticCount +
+            effectiveBoundary +
+            latchedScopedGuidance.filter((entry) => Math.max(0, entry.insertAt) < effectiveBoundary)
+              .length
           if (handoffState === 'pending' && handoff) {
             const handoffEligible =
               !history.slice(effectiveBoundary).some((message) => message.role === 'user') &&
@@ -745,25 +787,21 @@ async function captureTurnContext(
                   )
               )
             if (handoffEligible && fitsReference(prepared, handoff)) {
-              let latchedBeforeBoundary = 0
-              for (const entry of latchedScopedGuidance) {
-                if (Math.max(0, Math.min(entry.insertAt, history.length)) < effectiveBoundary) {
-                  latchedBeforeBoundary += 1
-                }
-              }
-              messages.splice(
-                prefix.length +
-                  staticWorkspaceContext.length +
-                  insertedStaticCount +
-                  effectiveBoundary +
-                  latchedBeforeBoundary,
-                0,
-                handoff.message
-              )
+              messages.splice(turnStart(), 0, handoff.message)
               addContextMeasurementBucket(prepared.measurement, 'recalledMemory', handoff.cost)
               handoffState = 'included'
             } else {
               handoffState = 'omitted'
+            }
+          }
+
+          if (matchesState === 'pending' && matches) {
+            if (toolsAllowed && fitsReference(prepared, matches)) {
+              messages.splice(turnStart(), 0, matches.message)
+              addContextMeasurementBucket(prepared.measurement, 'skillsAndMcpCatalog', matches.cost)
+              matchesState = 'included'
+            } else {
+              matchesState = 'omitted'
             }
           }
 

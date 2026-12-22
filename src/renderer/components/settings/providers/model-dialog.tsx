@@ -1,3 +1,4 @@
+import { resolveModelInputLimit } from '@mico/coding-agent/contracts'
 import {
   Button,
   Dialog,
@@ -43,6 +44,17 @@ function ModelDialog({
   const [displayName, setDisplayName] = React.useState(model?.name ?? '')
   const [error, setError] = React.useState<string | null>(null)
   const [saving, setSaving] = React.useState(false)
+  const [context, setContext] = React.useState(String(model?.parameters?.contextWindow ?? ''))
+  const [output, setOutput] = React.useState(String(model?.parameters?.maxTokens ?? ''))
+  const windowTokens = Number(context)
+  const outputTokens = output ? Number(output) : undefined
+  const validLimits = ModelParametersSchema.safeParse({
+    contextWindow: windowTokens,
+    maxTokens: outputTokens
+  })
+  const inputTokens = validLimits.success
+    ? resolveModelInputLimit(windowTokens, outputTokens)
+    : undefined
   const maxTemperature = protocol === 'anthropic-compatible' ? 1 : 2
 
   async function save(form: HTMLFormElement): Promise<void> {
@@ -150,7 +162,8 @@ function ModelDialog({
                     type="number"
                     min={2}
                     placeholder="Auto"
-                    defaultValue={model?.parameters?.contextWindow}
+                    value={context}
+                    onChange={(event) => setContext(event.target.value)}
                   />
                 </Field>
                 <Field>
@@ -162,13 +175,58 @@ function ModelDialog({
                     type="number"
                     min={1}
                     placeholder="Auto"
-                    defaultValue={model?.parameters?.maxTokens}
+                    value={output}
+                    onChange={(event) => setOutput(event.target.value)}
                   />
                 </Field>
               </div>
-              <p className="text-xs leading-relaxed text-text-secondary">
-                The context window includes input and output tokens. Leave limits blank to use
-                defaults.
+              <div
+                role="group"
+                aria-label="Context window presets"
+                className="flex flex-wrap gap-1.5"
+              >
+                {[8, 32, 128, 256].map((size) => (
+                  <Button
+                    key={size}
+                    type="button"
+                    aria-label={`Context window ${size}K`}
+                    aria-pressed={windowTokens === size * 1024}
+                    size="sm"
+                    ink={false}
+                    variant={windowTokens === size * 1024 ? 'secondary' : 'outline'}
+                    className="h-6 rounded-full px-2.5 text-xs tabular-nums"
+                    onClick={() => {
+                      setContext(String(size * 1024))
+                      setError(null)
+                    }}
+                  >
+                    {size}K
+                  </Button>
+                ))}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  ink={false}
+                  className="h-6 text-xs"
+                  onClick={() => {
+                    setContext('')
+                    setOutput('')
+                    setError(null)
+                  }}
+                >
+                  Reset limits
+                </Button>
+              </div>
+              <p
+                aria-live="polite"
+                className="text-xs leading-relaxed text-text-secondary tabular-nums"
+              >
+                {inputTokens !== undefined
+                  ? `${inputTokens.toLocaleString('en-US')} input tokens · ${(windowTokens - inputTokens).toLocaleString('en-US')} reserved for output`
+                  : context
+                    ? 'Enter a valid context window larger than the output limit.'
+                    : 'Leave limits blank to use model defaults.'}
               </p>
             </div>
             <Field>

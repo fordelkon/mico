@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import type { JsonObject } from '@mico/ai-providers'
 import type { McpTool, McpToolSource } from '@mico/coding-agent'
 import * as z from 'zod'
 import { JsonDocument } from '@main/data/atomic-json'
@@ -389,21 +390,27 @@ class McpServers implements McpToolSource {
       }
       return catalog.tools
         .filter((tool) => server.allowedTools.includes(tool.name))
-        .map(
-          (tool): McpTool => ({
+        .map((tool): McpTool => {
+          // Reject stale settings or malformed arguments locally before prompting.
+          // Recheck at dispatch because the user can revoke access while reviewing.
+          const assertCallable = (args: JsonObject): void => {
+            assertCurrent()
+            try {
+              if (!validArguments(tool.inputSchema, args))
+                throw new McpFailure('Invalid MCP arguments. Check the tool input schema.')
+            } catch (error) {
+              if (error instanceof McpFailure) throw error
+              throw new McpFailure('Unsupported MCP input schema. Check the server definition.')
+            }
+          }
+          return {
             ...structuredClone(tool),
             serverId: server.id,
             serverName: server.name,
             target: target(server),
+            assertCallable,
             call: async (args, signal) => {
-              assertCurrent()
-              try {
-                if (!validArguments(tool.inputSchema, args))
-                  throw new McpFailure('Invalid MCP arguments. Check the tool input schema.')
-              } catch (error) {
-                if (error instanceof McpFailure) throw error
-                throw new McpFailure('Unsupported MCP input schema. Check the server definition.')
-              }
+              assertCallable(args)
               return this.#withPooledConnection(server, revision, signal, assertCurrent, {
                 prepare: async (connection, operationSignal) => {
                   const fresh = await readCatalog(connection, operationSignal)
@@ -423,8 +430,8 @@ class McpServers implements McpToolSource {
                   connection.call(tool.name, args, tool.inputSchema, operationSignal)
               })
             }
-          })
-        )
+          }
+        })
     })
   }
 

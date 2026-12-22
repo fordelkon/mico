@@ -44,7 +44,7 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
 
   const { skills, projectInstructions } = await prepareWorkspaceSources(cwd || null, options)
   const projectGuidance = projectInstructions ?? undefined
-  const skillsSummary = skills ? skillDiscovery(skills) || undefined : undefined
+  const discovery = skills ? skillDiscovery(skills) : undefined
 
   let disposed = false
   let persistenceQueue: Promise<void> = Promise.resolve()
@@ -106,7 +106,8 @@ async function createWorkspaceHarness(options: WorkspaceHarnessOptions): Promise
     tree,
     initialExtensionRunner: extensionRunner,
     skills,
-    skillsSummary,
+    skillsSummary: discovery?.summary,
+    suggestSkills: discovery?.suggest,
     projectGuidance,
     enableObservations,
     enableScopedGuidance: Boolean(cwd && options.discoverGuidance !== false),

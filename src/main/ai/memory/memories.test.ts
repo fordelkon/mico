@@ -245,6 +245,66 @@ describe('Memories', () => {
     expect(index).not.toContain('数据库备份策略')
   })
 
+  it('user asks about cache expiry when copies crowd recall, then both distinct lessons fit in 512 bytes', async () => {
+    const { context, directory } = await createOwner()
+    const stored = {
+      revision: 1,
+      updatedAt: 0,
+      deleted: false,
+      provenance: { sourceKind: 'user', sourceSessionId: 'private-chat-id' }
+    }
+    const records = [
+      ...Array.from({ length: 64 }, (_, index) => ({
+        ...stored,
+        category: 'user',
+        key: `tone-${index}`,
+        summary: 'Avoid jargon.',
+        content: 'Prefer plain language.'
+      })),
+      ...Array.from({ length: 4 }, (_, index) => ({
+        ...stored,
+        category: 'reference',
+        key: `ttl-${index}`,
+        summary: 'Cache expiry is one hour.',
+        content: 'Default TTL.'
+      })),
+      {
+        ...stored,
+        category: 'reference',
+        key: 'invalidate',
+        summary: 'Force cache expiry after a new release.',
+        content: 'Invalidate every edge.'
+      }
+    ]
+    await writeFile(join(directory, 'user.json'), JSON.stringify({ version: 1, records }))
+
+    const index = await context.preferences('cache expiry')
+    const keys = index.split('\n').map((line) => JSON.parse(line).key)
+    expect.soft(Buffer.byteLength(index)).toBeLessThanOrEqual(512)
+    expect(keys).toHaveLength(3)
+    expect(keys).toEqual(expect.arrayContaining(['invalidate', 'tone-0', 'ttl-0']))
+    expect(index).not.toContain('private-chat-id')
+    expect((await context.search({ query: 'ttl-3' })).records[0]?.key).toBe('ttl-3')
+    expect(await context.preferences('ttl-3')).toContain('ttl-3')
+  })
+
+  it('user marks a project rule rejected when a shared rule exists, then neither is suggested and both remain searchable', async () => {
+    const { context } = await createOwner()
+    await context.remember(preference)
+    await context.remember({
+      ...preference,
+      scope: 'project',
+      summary: 'Always reply in English.',
+      verificationState: 'rejected'
+    })
+
+    expect(await context.preferences(preference.key)).toBe('')
+    expect((await context.search({ query: preference.key })).records).toMatchObject([
+      { scope: 'project', verificationState: 'rejected' },
+      { scope: 'user', summary: preference.summary }
+    ])
+  })
+
   it('user names an identifier after a long paste when asking for guidance, then its topic is recalled', async () => {
     const { context } = await createOwner()
     await context.remember({
@@ -394,7 +454,7 @@ describe('Memories', () => {
         context.remember({
           ...preference,
           key: `preference-${index}`,
-          summary: '偏'.repeat(160),
+          summary: String(index).padStart(160, '偏'),
           content: `memory ${'x'.repeat(4089)}`
         })
       )
@@ -679,6 +739,7 @@ describe('Memories', () => {
     // Fresh file produces no stale banner; outside symlink is never read and marked stale.
     const freshRecall = await context.preferences('policy-ttl')
     expect(freshRecall).toContain('Policy TTL is 60s.')
+    expect(freshRecall).not.toContain(digest)
     expect(freshRecall).not.toContain('Stale memory')
     const freshSearch = await context.search({ query: 'policy-ttl' })
     expect(freshSearch.records[0]?.summary).toBe('Policy TTL is 60s.')
