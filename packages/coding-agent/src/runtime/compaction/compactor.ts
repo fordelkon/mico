@@ -8,8 +8,11 @@ import {
 } from '../../context/compaction/summarizer'
 import { estimatePreparedContextTokens } from '../../context/context-estimator'
 import {
+  MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
+  parseEvictionLandmarksSection,
   parseFileOperationsSection,
   parsePinnedConstraintsSection,
+  parseVerifiedDeadEndsSection,
   type SerializedFileOperations
 } from '../../context/compaction/cut-point'
 import { ProviderInputLimitExceeded } from '../../context/provider-input'
@@ -22,6 +25,7 @@ import type { CompactionNoticeReason, SessionCompactionStore } from '../../sessi
 const MAX_NOTICE_MESSAGE_CHARS = 2_000
 const MAX_PERSISTENCE_FAILURE_SAMPLES = 10
 const MAX_RETAINED_TURN_TOKENS = 8_000
+const MAX_TRACKED_CIRCUIT_SESSIONS = 1_024
 const CheckpointSummarySchema = z.string()
 const CHECKPOINT_CONTEXT_PREFIX = (() => {
   const sample = toProviderCheckpointContext('')
@@ -71,11 +75,12 @@ function extractPriorFileOperations(
   return { readFiles, modifiedFiles }
 }
 
-function extractPriorPinnedConstraints(
-  messages: readonly ChatProviderMessage[]
+function extractPriorSectionItems(
+  messages: readonly ChatProviderMessage[],
+  parser: (checkpointSummary: string) => string[]
 ): string[] | undefined {
   if (!CHECKPOINT_CONTEXT_PREFIX) return undefined
-  const constraints: string[] = []
+  const items: string[] = []
   const seen = new Set<string>()
 
   for (const message of messages) {
@@ -86,10 +91,10 @@ function extractPriorPinnedConstraints(
       try {
         const parsed = CheckpointSummarySchema.safeParse(JSON.parse(encoded))
         if (!parsed.success) continue
-        for (const item of parsePinnedConstraintsSection(parsed.data)) {
+        for (const item of parser(parsed.data)) {
           if (!seen.has(item)) {
             seen.add(item)
-            constraints.push(item)
+            items.push(item)
           }
         }
       } catch {
@@ -98,7 +103,25 @@ function extractPriorPinnedConstraints(
     }
   }
 
-  return constraints.length > 0 ? constraints : undefined
+  return items.length > 0 ? items : undefined
+}
+
+function extractPriorPinnedConstraints(
+  messages: readonly ChatProviderMessage[]
+): string[] | undefined {
+  return extractPriorSectionItems(messages, parsePinnedConstraintsSection)
+}
+
+function extractPriorEvictionLandmarks(
+  messages: readonly ChatProviderMessage[]
+): string[] | undefined {
+  return extractPriorSectionItems(messages, parseEvictionLandmarksSection)
+}
+
+function extractPriorVerifiedDeadEnds(
+  messages: readonly ChatProviderMessage[]
+): string[] | undefined {
+  return extractPriorSectionItems(messages, parseVerifiedDeadEndsSection)
 }
 
 /**
@@ -121,13 +144,18 @@ class CompactionProfileChanged extends Error {}
 
 type CompactionSource = NonNullable<ReturnType<SessionCompactionStore['getCompactionSource']>>
 
+export interface CompactionRetentionDetails {
+  readonly retainedHandles: readonly string[]
+}
+
 type SessionCompactorDependencies = {
   runtime: SessionCompactionStore
   modelProfile: Pick<SessionModelProfile, 'resolveForSession' | 'toProfile'>
   maxSummaryChars?: number
   getExtensionRunner?: () => Promise<ExtensionRunner> | undefined
   getHotCacheContext?: (sessionId: string) => HotCacheCompactionContext | undefined
-  onCompacted?: (sessionId: string) => void
+  /** Backward-compatible callback; optional `details` carries retained scroll handles. */
+  onCompacted?: (sessionId: string, details?: CompactionRetentionDetails) => void
 }
 
 interface CompactionOptions {
@@ -149,6 +177,8 @@ type CompactionOperation = {
 class SessionCompactor {
   private readonly dependencies: SessionCompactorDependencies
   private readonly operations = new Map<string, CompactionOperation>()
+  /** Per-session Claude Code 5-Tier circuit breaker for automatic compaction failures. */
+  private readonly consecutiveAutoFailures = new Map<string, number>()
   private readonly textGeneration = new TextGeneration()
   private pendingPersistenceFailures: Error[] = []
   private pendingPersistenceFailureCount = 0
@@ -160,12 +190,34 @@ class SessionCompactor {
     this.maxSummaryChars = dependencies.maxSummaryChars ?? DEFAULT_MAX_SUMMARY_CHARS
   }
 
+  /** Whether automatic compaction has tripped the 3-failure circuit breaker for this session. */
+  isAutoCompactionCircuitOpen(sessionId: string): boolean {
+    return (
+      (this.consecutiveAutoFailures.get(sessionId) ?? 0) >= MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES
+    )
+  }
+
+  getConsecutiveAutoFailures(sessionId: string): number {
+    return this.consecutiveAutoFailures.get(sessionId) ?? 0
+  }
+
+  resetAutoCompactionCircuit(sessionId: string): void {
+    this.consecutiveAutoFailures.delete(sessionId)
+  }
+
   compact(sessionId: string, options: CompactionOptions = {}): Promise<SessionCompactionOutcome> {
     if (this.isDisposed)
       return Promise.reject(new Error('The application is shutting down. Summaries cannot start.'))
     if (this.operations.has(sessionId))
       return Promise.reject(new Error('A summary is already running for this session.'))
     if (options.signal?.aborted) return Promise.reject(options.signal.reason)
+    if (options.trigger === 'auto' && this.isAutoCompactionCircuitOpen(sessionId)) {
+      return Promise.resolve({
+        status: 'failed',
+        message:
+          'Automatic compaction is paused after consecutive failures. Use /compact to retry manually.'
+      })
+    }
     const controller = new AbortController()
     const abort = (): void => controller.abort(options.signal?.reason)
     options.signal?.addEventListener('abort', abort, { once: true })
@@ -299,7 +351,7 @@ class SessionCompactor {
         const hotCacheContext = customInstructions
           ? undefined
           : this.dependencies.getHotCacheContext?.(sessionId)
-        const { summary, fileOps } = await generateCompactionSummary({
+        const { summary, fileOps, retainedObservationHandles } = await generateCompactionSummary({
           textGeneration: this.textGeneration,
           provider: selection.provider,
           messages: source.messages,
@@ -307,6 +359,8 @@ class SessionCompactor {
           maxSummaryChars: this.maxSummaryChars,
           priorFileOps: extractPriorFileOperations(source.messages),
           priorPinnedConstraints: extractPriorPinnedConstraints(source.messages),
+          priorEvictionLandmarks: extractPriorEvictionLandmarks(source.messages),
+          priorVerifiedDeadEnds: extractPriorVerifiedDeadEnds(source.messages),
           customInstructions,
           hotCacheContext,
           onBeforeBatch: (batchIndex) => {
@@ -326,7 +380,11 @@ class SessionCompactor {
           coverage: { throughSequence: source.throughSequence },
           sourceDigest: source.sourceDigest
         })
-        this.dependencies.onCompacted?.(sessionId)
+        // Any accepted compaction (auto or manual /compact) resets the auto-compaction breaker.
+        this.consecutiveAutoFailures.delete(sessionId)
+        this.dependencies.onCompacted?.(sessionId, {
+          retainedHandles: retainedObservationHandles ?? []
+        })
         if (extensionRunner) {
           await extensionRunner.runAfterCompact({
             sessionId,
@@ -344,7 +402,8 @@ class SessionCompactor {
           signal,
           error instanceof Error
             ? error
-            : new Error('The summary could not be generated. Try summarizing again.')
+            : new Error('The summary could not be generated. Try summarizing again.'),
+          options.trigger ?? 'manual'
         )
       }
     } finally {
@@ -418,7 +477,8 @@ class SessionCompactor {
     sessionId: string,
     source: CompactionSource,
     signal: AbortSignal,
-    error: Error
+    error: Error,
+    trigger: 'manual' | 'auto'
   ): SessionCompactionOutcome {
     // Cancel wins even after an awaited failure: an aborted signal always
     // settles as a durable cancellation, whatever the underlying error was.
@@ -428,7 +488,21 @@ class SessionCompactor {
     }
     const failure = toCompactionFailure(error)
     this.recordNotice(sessionId, source, failure.reason, failure.message)
+    if (trigger === 'auto') {
+      this.recordAutoCompactionFailure(sessionId)
+    }
     return { status: 'failed', message: failure.message }
+  }
+
+  private recordAutoCompactionFailure(sessionId: string): void {
+    const next = (this.consecutiveAutoFailures.get(sessionId) ?? 0) + 1
+    if (this.consecutiveAutoFailures.has(sessionId)) {
+      this.consecutiveAutoFailures.delete(sessionId)
+    } else if (this.consecutiveAutoFailures.size >= MAX_TRACKED_CIRCUIT_SESSIONS) {
+      const oldest = this.consecutiveAutoFailures.keys().next().value
+      if (oldest !== undefined) this.consecutiveAutoFailures.delete(oldest)
+    }
+    this.consecutiveAutoFailures.set(sessionId, next)
   }
 
   private recordNotice(
@@ -481,4 +555,4 @@ function toCompactionFailure(error: Error): CompactionFailure {
   }
 }
 
-export { CompactionPersistenceFailed, SessionCompactor }
+export { CompactionPersistenceFailed, MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES, SessionCompactor }

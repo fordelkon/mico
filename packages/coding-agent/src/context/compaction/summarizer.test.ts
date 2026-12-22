@@ -477,4 +477,125 @@ describe('compaction summarizer', () => {
     expect(result.summary).toContain('<pinned-constraints>')
     expect(result.summary).toContain('Must not modify src/core.ts.')
   })
+
+  it('user compacts history with handles and failures when model echoes tags, then summarizer deduplicates and returns landmarks and dead ends', async () => {
+    const handle = '1234567890abcdef12345678'
+    const echoed = [
+      '## Progress',
+      'Investigated test failure.',
+      '',
+      '<verified-dead-ends>',
+      '- Hallucinated dead end',
+      '</verified-dead-ends>',
+      '',
+      '<eviction-landmarks>',
+      '- Hallucinated landmark',
+      '</eviction-landmarks>'
+    ].join('\n')
+    const provider = createFauxChatProvider({ responses: [fauxResponse(echoed)] })
+    const textGeneration = new TextGeneration()
+    const messages: ChatProviderMessage[] = [
+      { role: 'user', parts: [{ type: 'text', text: 'Run tests and must use pnpm.' }] },
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'b1',
+            toolName: 'Bash',
+            argumentsJson: JSON.stringify({ command: 'pnpm test' })
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'b1',
+            toolName: 'Bash',
+            output: `AssertionError: expected 5 got 4\n[Tool output shortened. ReadToolResult handle=${handle}]`,
+            isError: true
+          }
+        ]
+      }
+    ]
+
+    const result = await generateCompactionSummary({
+      textGeneration,
+      provider,
+      messages,
+      signal: new AbortController().signal
+    })
+
+    expect(result.summary).not.toContain('Hallucinated dead end')
+    expect(result.summary).not.toContain('Hallucinated landmark')
+    expect(result.summary).toContain('<pinned-constraints>')
+    expect(result.summary).toContain('<verified-dead-ends>')
+    expect(result.summary).toContain('<eviction-landmarks>')
+    expect(result.retainedObservationHandles).toEqual([handle])
+    expect(result.evictionLandmarks).toHaveLength(1)
+    expect(result.verifiedDeadEnds).toHaveLength(1)
+  })
+
+  it('user compacts under tight maxSummaryChars when all sections exist, then priority keeps constraints files dead-ends landmarks', async () => {
+    const handle = 'abcdef0123456789abcdef01'
+    const tightLimit = 260
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse('P'.repeat(tightLimit - 10))]
+    })
+    const textGeneration = new TextGeneration()
+    const messages: ChatProviderMessage[] = [
+      { role: 'user', parts: [{ type: 'text', text: 'Must never touch src/public.ts.' }] },
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'e1',
+            toolName: 'Edit',
+            argumentsJson: JSON.stringify({ file_path: 'src/impl.ts' })
+          },
+          {
+            type: 'tool-call',
+            toolCallId: 'b1',
+            toolName: 'Bash',
+            argumentsJson: JSON.stringify({ command: 'pnpm vitest' })
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'e1',
+            toolName: 'Edit',
+            output: 'ok',
+            isError: false
+          },
+          {
+            type: 'tool-result',
+            toolCallId: 'b1',
+            toolName: 'Bash',
+            output: `Error: suite failed\n[Tool output shortened. ReadToolResult handle=${handle}]`,
+            isError: true
+          }
+        ]
+      }
+    ]
+
+    const result = await generateCompactionSummary({
+      textGeneration,
+      provider,
+      messages,
+      maxSummaryChars: tightLimit,
+      signal: new AbortController().signal
+    })
+
+    expect(result.summary.length).toBeLessThanOrEqual(tightLimit)
+    expect(result.summary).toContain('<pinned-constraints>')
+    expect(result.summary).toContain('<modified-files>\nsrc/impl.ts\n</modified-files>')
+    expect(result.summary).toContain('<verified-dead-ends>')
+  })
 })

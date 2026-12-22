@@ -16,7 +16,13 @@ import { defineExtension, type AfterCompactHookEvent } from '../../extensions'
 import { InMemorySessionStore } from '../../session'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
 import { CodingAgent } from '../coding-agent'
-import { SessionCompactor } from './compactor'
+import { ContextBudgetExceeded } from '../turn/failure'
+import { compactPendingContext } from './automatic'
+import {
+  MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
+  SessionCompactor,
+  type CompactionRetentionDetails
+} from './compactor'
 import type { SessionModels } from '../../models/model-profile'
 
 type Dependencies = ConstructorParameters<typeof SessionCompactor>[0]
@@ -38,7 +44,13 @@ async function* rejectedStream(): AsyncIterable<ProviderStreamPart> {
   yield providerFinish({ reason: 'length' })
 }
 
-function setup(options: { stream?: ChatProvider['stream']; maxSummaryChars?: number } = {}) {
+function setup(
+  options: {
+    stream?: ChatProvider['stream']
+    maxSummaryChars?: number
+    onCompacted?: (sessionId: string, details?: CompactionRetentionDetails) => void
+  } = {}
+) {
   // The host supplies source snapshots and synchronous persistence acknowledgements.
   // Storage, digest generation and checkpoint replay are verified by the desktop suite.
   const runtime = {
@@ -73,7 +85,8 @@ function setup(options: { stream?: ChatProvider['stream']; maxSummaryChars?: num
   const compactor = new SessionCompactor({
     runtime,
     modelProfile,
-    maxSummaryChars: options.maxSummaryChars
+    maxSummaryChars: options.maxSummaryChars,
+    onCompacted: options.onCompacted
   })
   return { compactor, runtime, stream }
 }
@@ -533,6 +546,149 @@ describe('SessionCompactor', () => {
         ].join('\n')
       })
     )
+  })
+
+  it('user hits three consecutive auto-compaction failures when compacting, then breaker skips auto calls until manual compact succeeds', async () => {
+    let shouldSucceed = false
+    const { compactor, runtime, stream } = setup({
+      stream: async () => (shouldSucceed ? summaryStream('Manual recovery.') : rejectedStream())
+    })
+    runtime.acceptContextCheckpoint.mockReturnValue({ checkpointEventId: 'recovered' })
+
+    expect(MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES).toBe(3)
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      await expect(compactor.compact(sessionId, { trigger: 'auto' })).resolves.toMatchObject({
+        status: 'failed'
+      })
+      expect(compactor.getConsecutiveAutoFailures(sessionId)).toBe(attempt)
+    }
+    expect(compactor.isAutoCompactionCircuitOpen(sessionId)).toBe(true)
+    expect(stream).toHaveBeenCalledTimes(3)
+
+    // 4th automatic attempt is short-circuited without spending another provider request.
+    await expect(compactor.compact(sessionId, { trigger: 'auto' })).resolves.toMatchObject({
+      status: 'failed',
+      message: expect.stringContaining('paused after consecutive failures')
+    })
+    expect(stream).toHaveBeenCalledTimes(3)
+
+    // Manual /compact still runs and resets the circuit breaker on success.
+    shouldSucceed = true
+    await expect(compactor.compact(sessionId, { trigger: 'manual' })).resolves.toEqual({
+      status: 'accepted',
+      checkpointEventId: 'recovered'
+    })
+    expect(stream).toHaveBeenCalledTimes(4)
+    expect(compactor.isAutoCompactionCircuitOpen(sessionId)).toBe(false)
+    expect(compactor.getConsecutiveAutoFailures(sessionId)).toBe(0)
+  })
+
+  it('user compacts history with observation handles when accepted, then onCompacted receives retainedHandles cleanly', async () => {
+    const handle = 'abcdef012345678901234567'
+    const retainedCalls: Array<{ sessionId: string; details?: CompactionRetentionDetails }> = []
+    const { compactor, runtime } = setup({
+      stream: async () => summaryStream('Checkpoint with landmark.'),
+      onCompacted: (sid, details) => retainedCalls.push({ sessionId: sid, details })
+    })
+    runtime.getCompactionSource.mockReturnValue({
+      throughSequence: 6,
+      sourceDigest: 'source-handles',
+      messages: [
+        { role: 'user', parts: [{ type: 'text', text: 'Run tests' }] },
+        {
+          role: 'assistant',
+          parts: [
+            {
+              type: 'tool-call',
+              toolCallId: 'b1',
+              toolName: 'Bash',
+              argumentsJson: JSON.stringify({ command: 'pnpm test' })
+            }
+          ]
+        },
+        {
+          role: 'tool',
+          parts: [
+            {
+              type: 'tool-result',
+              toolCallId: 'b1',
+              toolName: 'Bash',
+              output: `FAIL\n[Tool output shortened. ReadToolResult handle=${handle}]`,
+              isError: true
+            }
+          ]
+        }
+      ]
+    })
+    runtime.acceptContextCheckpoint.mockReturnValue({ checkpointEventId: 'ckpt-handles' })
+
+    const outcome = await compactor.compact(sessionId)
+    expect(outcome).toEqual({ status: 'accepted', checkpointEventId: 'ckpt-handles' })
+    expect(retainedCalls).toEqual([{ sessionId, details: { retainedHandles: [handle] } }])
+  })
+
+  it('user checks pending context with reclaimed tokens ROI gate and open breaker when admitting a turn, then soft skips and hard guards', async () => {
+    const { compactor, runtime, stream } = setup({
+      stream: async () => rejectedStream()
+    })
+    const signal = new AbortController().signal
+
+    // Soft-trigger suppressed by reclaimedObservationTokens watermark correction.
+    await expect(
+      compactPendingContext({
+        sessionId,
+        budget: 48_000,
+        captured: { estimate: () => 38_000 },
+        replay: () => [],
+        runtime,
+        compactor,
+        thinkingEffort: 'none',
+        signal,
+        lastReportedInputTokens: 50_000,
+        reclaimedObservationTokens: 12_000
+      })
+    ).resolves.toBeUndefined()
+    expect(stream).not.toHaveBeenCalled()
+
+    // Soft-trigger suppressed by SoL-Pi tail-of-run ROI gate (remainingSteps <= 2).
+    await expect(
+      compactPendingContext({
+        sessionId,
+        budget: 48_000,
+        captured: { estimate: () => 40_000 },
+        replay: () => [],
+        runtime,
+        compactor,
+        thinkingEffort: 'none',
+        signal,
+        lastReportedInputTokens: 50_000,
+        providerId: 'anthropic-compatible',
+        cacheRetention: 'short',
+        remainingSteps: 2
+      })
+    ).resolves.toBeUndefined()
+    expect(stream).not.toHaveBeenCalled()
+
+    // Trip the 3-failure breaker on this session.
+    for (let i = 0; i < 3; i += 1) {
+      await compactor.compact(sessionId, { trigger: 'auto' })
+    }
+    expect(stream).toHaveBeenCalledTimes(3)
+
+    // Hard admission budget exceeded while breaker is open: skips LLM call and still rejects admission.
+    await expect(
+      compactPendingContext({
+        sessionId,
+        budget: 48_000,
+        captured: { estimate: () => 52_000 },
+        replay: () => [],
+        runtime,
+        compactor,
+        thinkingEffort: 'none',
+        signal
+      })
+    ).rejects.toBeInstanceOf(ContextBudgetExceeded)
+    expect(stream).toHaveBeenCalledTimes(3)
   })
 })
 

@@ -1,4 +1,12 @@
-import type { ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
+import type { CacheRetention, ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
+import {
+  MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
+  resolveCacheWriteReadRatio,
+  shouldTriggerCompaction,
+  type CompactionEconomicsInput,
+  type ShouldTriggerCompactionInput
+} from '../../context/compaction/cut-point'
+import { estimatePreparedContextTokens } from '../../context/context-estimator'
 import { toProviderCheckpointContext } from '../../context/provider-messages'
 import type { SessionCompactor } from './compactor'
 import type { SessionCompactionReadStore, SessionStore } from '../../session/session-store'
@@ -14,9 +22,43 @@ interface PendingContextOptions {
   }
   replay: () => ReturnType<SessionStore['previewTurn']>['replayMessages']
   runtime: SessionCompactionReadStore
-  compactor: Pick<SessionCompactor, 'compact'> | undefined
+  compactor:
+    | (Pick<SessionCompactor, 'compact'> &
+        Partial<Pick<SessionCompactor, 'isAutoCompactionCircuitOpen'>>)
+    | undefined
   thinkingEffort: ThinkingSelection
   signal: AbortSignal
+  /** Claude Code `snipTokensFreed` correction subtracted from stale reported watermarks. */
+  reclaimedObservationTokens?: number
+  lastReportedInputTokens?: number
+  contextWindow?: number
+  reserveTokens?: number
+  providerId?: string
+  cacheRetention?: CacheRetention
+  remainingSteps?: number
+}
+
+function buildPendingEconomics(
+  options: PendingContextOptions,
+  estimated: number,
+  sourceMessages: readonly ChatProviderMessage[]
+): CompactionEconomicsInput | undefined {
+  if (options.remainingSteps === undefined) return undefined
+  const cacheWriteReadRatio = resolveCacheWriteReadRatio(options.providerId, options.cacheRetention)
+  const sourceTokens =
+    sourceMessages.length > 0
+      ? estimatePreparedContextTokens(sourceMessages).estimatedInputTokens
+      : 0
+  const estimatedSummaryTokens =
+    sourceTokens > 0 ? Math.max(256, Math.floor(sourceTokens * 0.25)) : 0
+  const estimatedEvictedTokens = Math.max(0, sourceTokens - estimatedSummaryTokens)
+  const estimatedPostCompactPrefixTokens = Math.max(0, estimated - estimatedEvictedTokens)
+  return {
+    cacheWriteReadRatio,
+    remainingSteps: options.remainingSteps,
+    estimatedPostCompactPrefixTokens,
+    estimatedEvictedTokens
+  }
 }
 
 /** At most one bounded compaction; acceptance and pinning happen only after this returns. */
@@ -26,13 +68,63 @@ async function compactPendingContext(options: PendingContextOptions): Promise<vo
   if (budget === false) return
   const estimate = (): number => captured.estimate(replay(), thinkingEffort)
   let estimated = estimate()
-  if (estimated <= budget) return
   const source = runtime.getCompactionSource(sessionId)
-  if (
-    compactor &&
-    source &&
-    source.throughSequence > runtime.getLatestCheckpointCoverage(sessionId)
-  ) {
+  const hasNewSource =
+    source !== null && source.throughSequence > runtime.getLatestCheckpointCoverage(sessionId)
+
+  // Soft-trigger path (reported watermark or model context window exceeded while still
+  // under hard application input budget): respects reclaimedObservationTokens, SoL-Pi
+  // break-even ROI economics, and the 3-failure auto-compaction circuit breaker.
+  if (estimated <= budget) {
+    if (options.lastReportedInputTokens === undefined && options.contextWindow === undefined) {
+      return
+    }
+    const triggerInput: ShouldTriggerCompactionInput = {
+      estimatedTokens: estimated,
+      budgetTokens: budget
+    }
+    if (options.lastReportedInputTokens !== undefined) {
+      triggerInput.lastReportedInputTokens = options.lastReportedInputTokens
+    }
+    if (
+      options.reclaimedObservationTokens !== undefined &&
+      options.reclaimedObservationTokens > 0
+    ) {
+      triggerInput.reclaimedObservationTokens = options.reclaimedObservationTokens
+    }
+    if (options.contextWindow !== undefined) {
+      triggerInput.contextWindow = options.contextWindow
+    }
+    if (options.reserveTokens !== undefined) {
+      triggerInput.reserveTokens = options.reserveTokens
+    }
+    if (options.remainingSteps !== undefined) {
+      triggerInput.economics = buildPendingEconomics(options, estimated, source?.messages ?? [])
+    }
+    if (!shouldTriggerCompaction(triggerInput)) return
+    if (!compactor || compactor.isAutoCompactionCircuitOpen?.(sessionId) || !hasNewSource) {
+      return
+    }
+    await compactor.compact(sessionId, {
+      trigger: 'auto',
+      signal,
+      canRetainTail: (tail, maxSummaryChars) => {
+        const projected = [
+          toProviderCheckpointContext(''),
+          ...tail,
+          ...replay().slice(source.messages.length)
+        ]
+        const summaryReserve = Math.ceil((maxSummaryChars * 6) / 4)
+        return captured.estimate(projected, thinkingEffort) + summaryReserve <= budget
+      }
+    })
+    signal.throwIfAborted()
+    return
+  }
+
+  // Hard application input budget exceeded: never bypass admission rejection,
+  // but avoid burning extra LLM summary calls once the 3-failure breaker trips.
+  if (compactor && hasNewSource && !compactor.isAutoCompactionCircuitOpen?.(sessionId)) {
     const outcome = await compactor.compact(sessionId, {
       trigger: 'auto',
       signal,
@@ -68,7 +160,9 @@ function validateApplicationInputBudget(value: number | false): number | false {
 }
 
 export {
-  compactPendingContext,
   DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS,
+  MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
+  compactPendingContext,
   validateApplicationInputBudget
 }
+export type { PendingContextOptions }

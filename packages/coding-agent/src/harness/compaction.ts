@@ -9,10 +9,15 @@ import {
 import { estimatePreparedContextTokens } from '../context/context-estimator'
 import {
   DEFAULT_COMPACTION_RESERVE_TOKENS,
+  MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
   findSafeCutPoint,
+  parseEvictionLandmarksSection,
   parseFileOperationsSection,
   parsePinnedConstraintsSection,
+  parseVerifiedDeadEndsSection,
+  resolveCacheWriteReadRatio,
   shouldTriggerCompaction,
+  type CompactionEconomicsInput,
   type SerializedFileOperations,
   type ShouldTriggerCompactionInput
 } from '../context/compaction/cut-point'
@@ -47,6 +52,18 @@ function priorConstraints(entry?: CompactionTreeEntry): string[] | undefined {
   if (!entry) return undefined
   if (entry.pinnedConstraints?.length) return [...entry.pinnedConstraints]
   const parsed = parsePinnedConstraintsSection(entry.summary)
+  return parsed.length ? parsed : undefined
+}
+
+function priorEvictionLandmarks(entry?: CompactionTreeEntry): string[] | undefined {
+  if (!entry) return undefined
+  const parsed = parseEvictionLandmarksSection(entry.summary)
+  return parsed.length ? parsed : undefined
+}
+
+function priorVerifiedDeadEnds(entry?: CompactionTreeEntry): string[] | undefined {
+  if (!entry) return undefined
+  const parsed = parseVerifiedDeadEndsSection(entry.summary)
   return parsed.length ? parsed : undefined
 }
 
@@ -138,6 +155,15 @@ function resolveApplicationInputBudgetTokens(
   return undefined
 }
 
+interface CompactionRetentionDetails {
+  readonly retainedHandles: readonly string[]
+}
+
+interface HarnessCompactionStepContext {
+  remainingSteps?: number
+  reclaimedObservationTokens?: number
+}
+
 interface CompactionSession {
   extensionRunner: ExtensionRunner
   jsonlStore?: JsonlSessionStore
@@ -145,6 +171,9 @@ interface CompactionSession {
   getTree: () => SessionTree
   getPrefix: () => Required<HotCacheCompactionContext>
   assertNotDisposed: () => void
+  /** Optional QwenPaw Scroll hook to retain landmark observation handles across compaction. */
+  pruneObservations?: (retainedHandles: ReadonlySet<string>) => void
+  onCompacted?: (sessionId: string, details?: CompactionRetentionDetails) => void
 }
 
 function createHarnessCompaction(options: WorkspaceHarnessOptions, session: CompactionSession) {
@@ -154,11 +183,17 @@ function createHarnessCompaction(options: WorkspaceHarnessOptions, session: Comp
 
   const textGeneration = new TextGeneration()
   let lastReportedInputTokens: number | undefined
+  let lastReclaimedObservationTokens = 0
   let lastAutoCompactedLeafId: string | null | undefined
+  let consecutiveAutoFailures = 0
+  let turnStepsCompleted = 0
 
   const reset = () => {
     lastReportedInputTokens = undefined
+    lastReclaimedObservationTokens = 0
     lastAutoCompactedLeafId = undefined
+    consecutiveAutoFailures = 0
+    turnStepsCompleted = 0
   }
 
   const compactInternal = async (
@@ -232,6 +267,8 @@ function createHarnessCompaction(options: WorkspaceHarnessOptions, session: Comp
       maxSummaryChars,
       priorFileOps: priorFileOperations(prior),
       priorPinnedConstraints: priorConstraints(prior),
+      priorEvictionLandmarks: priorEvictionLandmarks(prior),
+      priorVerifiedDeadEnds: priorVerifiedDeadEnds(prior),
       customInstructions: combinedCustomInstructions || undefined,
       isSplitTurn: cut.isSplitTurn,
       thinkingEffort: resolveCompactionThinkingEffort(options.thinkingEffort),
@@ -247,7 +284,8 @@ function createHarnessCompaction(options: WorkspaceHarnessOptions, session: Comp
     const {
       summary: finalSummary,
       fileOps,
-      pinnedConstraints
+      pinnedConstraints,
+      retainedObservationHandles
     } = await generateCompactionSummary(summaryInput)
     signal.throwIfAborted()
 
@@ -268,7 +306,13 @@ function createHarnessCompaction(options: WorkspaceHarnessOptions, session: Comp
     }
 
     lastReportedInputTokens = undefined
+    lastReclaimedObservationTokens = 0
     lastAutoCompactedLeafId = currentTree.leafId
+    consecutiveAutoFailures = 0
+
+    const retainedHandles = retainedObservationHandles ?? []
+    session.pruneObservations?.(new Set(retainedHandles))
+    session.onCompacted?.(sessionId, { retainedHandles })
 
     await extensionRunner.runAfterCompact({
       sessionId,
@@ -304,13 +348,53 @@ function createHarnessCompaction(options: WorkspaceHarnessOptions, session: Comp
     return estimatePreparedContextTokens(allMessages, tools).estimatedInputTokens
   }
 
+  const estimateCompactionEconomics = (
+    messages: readonly ChatProviderMessage[],
+    extraMessages: readonly ChatProviderMessage[],
+    autoConfig: HarnessAutoCompactionOptions,
+    remainingSteps: number
+  ): CompactionEconomicsInput => {
+    const keepRecentTokens = resolveAutoKeepRecentTokens(autoConfig)
+    let cut = findSafeCutPoint(messages, { keepRecentTokens })
+    if (cut.cutIndex === 0 && keepRecentTokens > 0) {
+      cut = findSafeCutPoint(messages, { keepRecentTokens: 0 })
+    }
+    const summarized = [...cut.toSummarize, ...cut.turnPrefix]
+    const summarizedTokens =
+      summarized.length > 0 ? estimatePreparedContextTokens(summarized).estimatedInputTokens : 0
+    // Conservative post-compact summary footprint: bounded by maxSummaryChars/4 and <=25% of source.
+    const estimatedSummaryTokens =
+      summarizedTokens > 0
+        ? Math.min(
+            Math.ceil(maxSummaryChars / 4),
+            Math.max(256, Math.floor(summarizedTokens * 0.25))
+          )
+        : 0
+    const estimatedEvictedTokens = Math.max(0, summarizedTokens - estimatedSummaryTokens)
+    const estimatedPostCompactPrefixTokens =
+      estimateCurrentRequestTokens(cut.toKeep, extraMessages) + estimatedSummaryTokens
+    const cacheWriteReadRatio = resolveCacheWriteReadRatio(
+      options.provider.provider,
+      getPrefix().cacheRetention
+    )
+    return {
+      cacheWriteReadRatio,
+      remainingSteps,
+      estimatedPostCompactPrefixTokens,
+      estimatedEvictedTokens
+    }
+  }
+
   const maybeAutoCompact = async (
     signal: AbortSignal,
     extraMessages: readonly ChatProviderMessage[],
-    replay?: readonly ChatProviderMessage[]
+    replay?: readonly ChatProviderMessage[],
+    stepContext?: HarnessCompactionStepContext
   ): Promise<boolean> => {
     const autoConfig = options.autoCompaction
     if (!autoConfig?.enabled) return false
+    // 3-failure circuit breaker: stop issuing doomed LLM summary calls and rely on observation pruning.
+    if (consecutiveAutoFailures >= MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES) return false
     const currentTree = getTree()
     if (currentTree.leafId !== null && currentTree.leafId === lastAutoCompactedLeafId) return false
 
@@ -324,16 +408,37 @@ function createHarnessCompaction(options: WorkspaceHarnessOptions, session: Comp
     if (lastReportedInputTokens !== undefined) {
       triggerInput.lastReportedInputTokens = lastReportedInputTokens
     }
+    const reclaimedObservationTokens =
+      stepContext?.reclaimedObservationTokens ??
+      (lastReclaimedObservationTokens > 0 ? lastReclaimedObservationTokens : undefined)
+    if (reclaimedObservationTokens !== undefined && reclaimedObservationTokens > 0) {
+      triggerInput.reclaimedObservationTokens = reclaimedObservationTokens
+    }
     if (autoConfig.contextWindow !== undefined) {
       triggerInput.contextWindow = autoConfig.contextWindow
     }
     if (autoConfig.reserveTokens !== undefined) {
       triggerInput.reserveTokens = autoConfig.reserveTokens
     }
+    if (stepContext?.remainingSteps !== undefined) {
+      triggerInput.economics = estimateCompactionEconomics(
+        messages,
+        extraMessages,
+        autoConfig,
+        stepContext.remainingSteps
+      )
+    }
 
     if (!shouldTriggerCompaction(triggerInput)) return false
-    const result = await compactInternal('auto', { signal })
-    return result.compacted
+    try {
+      const result = await compactInternal('auto', { signal })
+      return result.compacted
+    } catch (error) {
+      if (signal.aborted) throw error
+      // Degrade cleanly to observation sawtooth pruning while tracking consecutive failures.
+      consecutiveAutoFailures += 1
+      return false
+    }
   }
 
   return {
@@ -341,19 +446,48 @@ function createHarnessCompaction(options: WorkspaceHarnessOptions, session: Comp
     compact: (input?: HarnessCompactOptions) => compactInternal('manual', input),
     dispose: () => textGeneration.dispose(),
     drain: () => textGeneration.drain(),
+    isAutoCompactionCircuitOpen: () =>
+      consecutiveAutoFailures >= MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
+    getConsecutiveAutoFailures: () => consecutiveAutoFailures,
+    onObservationTokensReclaimed: (tokens: number) => {
+      lastReclaimedObservationTokens = Number.isFinite(tokens) && tokens > 0 ? tokens : 0
+    },
     onBeforePrompt: async (promptText: string, signal: AbortSignal) => {
+      turnStepsCompleted = 0
       await maybeAutoCompact(signal, [
         { role: 'user', parts: [{ type: 'text', text: promptText }] }
       ])
     },
     onPrepareNextStep:
       options.autoCompaction?.enabled && options.autoCompaction.midTurn !== false
-        ? async (history: readonly ChatProviderMessage[], signal: AbortSignal) => {
+        ? async (
+            history: readonly ChatProviderMessage[],
+            signal: AbortSignal,
+            stepContext?: HarnessCompactionStepContext
+          ) => {
             const treeReplayBefore = getTree().buildReplayMessages()
             // Preserve uncommitted trailing messages (such as snapshotted steering) across compaction.
             const uncommittedTrailing =
               history.length > treeReplayBefore.length ? history.slice(treeReplayBefore.length) : []
-            const compacted = await maybeAutoCompact(signal, uncommittedTrailing, treeReplayBefore)
+            const derivedRemainingSteps =
+              stepContext?.remainingSteps ??
+              (options.maxSteps !== undefined
+                ? Math.max(0, options.maxSteps - turnStepsCompleted)
+                : undefined)
+            const effectiveStepContext: HarnessCompactionStepContext = {}
+            if (derivedRemainingSteps !== undefined) {
+              effectiveStepContext.remainingSteps = derivedRemainingSteps
+            }
+            if (stepContext?.reclaimedObservationTokens !== undefined) {
+              effectiveStepContext.reclaimedObservationTokens =
+                stepContext.reclaimedObservationTokens
+            }
+            const compacted = await maybeAutoCompact(
+              signal,
+              uncommittedTrailing,
+              treeReplayBefore,
+              effectiveStepContext
+            )
             if (compacted) {
               const compactedReplay = getTree().buildReplayMessages()
               return uncommittedTrailing.length > 0
@@ -364,6 +498,8 @@ function createHarnessCompaction(options: WorkspaceHarnessOptions, session: Comp
           }
         : undefined,
     onStepUsage: (usage: ProviderUsage | undefined) => {
+      turnStepsCompleted += 1
+      lastReclaimedObservationTokens = 0
       if (!usage) return
       const hasInputUsage =
         usage.inputTokens !== undefined ||
@@ -378,4 +514,9 @@ function createHarnessCompaction(options: WorkspaceHarnessOptions, session: Comp
   }
 }
 
-export { createHarnessCompaction, resolveApplicationInputBudgetTokens }
+export {
+  MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
+  createHarnessCompaction,
+  resolveApplicationInputBudgetTokens
+}
+export type { CompactionRetentionDetails, CompactionSession, HarnessCompactionStepContext }

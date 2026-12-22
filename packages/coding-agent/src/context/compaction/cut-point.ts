@@ -1,11 +1,41 @@
-import { type ChatProviderMessage, safeParseJsonObject } from '@mico/ai-providers'
+import {
+  type CacheRetention,
+  type ChatProviderMessage,
+  safeParseJsonObject
+} from '@mico/ai-providers'
 import * as z from 'zod'
 import { estimatePreparedContextTokens } from '../context-estimator'
 
 const DEFAULT_COMPACTION_RESERVE_TOKENS = 16_384
+/**
+ * Claude Code 5-Tier circuit breaker: after 3 consecutive failed automatic
+ * compaction attempts in one session, stop retrying LLM summary generation and
+ * fall back to observation pruning until manual `/compact` or session reset.
+ */
+const MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES = 3
+/**
+ * SoL-Pi Issue #70: compacting with <= 2 steps left never amortizes the KV-cache
+ * rebuild cost on soft-budget triggers.
+ */
+const MIN_COMPACTION_ROI_REMAINING_STEPS = 2
 
 const FilePathArgumentSchema = z.object({
   file_path: z.string().min(1)
+})
+const PathArgumentSchema = z.object({
+  path: z.string().min(1)
+})
+const CommandArgumentSchema = z.object({
+  command: z.string().min(1)
+})
+const PatternArgumentSchema = z.object({
+  pattern: z.string().min(1)
+})
+const QueryArgumentSchema = z.object({
+  query: z.string().min(1)
+})
+const ArchivedArgumentsSchema = z.object({
+  archivedArguments: z.string().min(1)
 })
 
 interface SerializedFileOperations {
@@ -21,12 +51,42 @@ interface CutPointResult {
   turnPrefix: ChatProviderMessage[]
 }
 
+interface CompactionEconomicsInput {
+  cacheWriteReadRatio?: number
+  remainingSteps?: number
+  estimatedPostCompactPrefixTokens?: number
+  estimatedEvictedTokens?: number
+}
+
+interface CompactionEconomicsDecision {
+  worthCompacting: boolean
+  reason: 'positive_roi' | 'tail_of_run' | 'negative_roi' | 'insufficient_data'
+  rebuildCostTokens?: number
+  projectedSavingsTokens?: number
+}
+
+interface EvictionLandmarksResult {
+  landmarks: string[]
+  retainedHandles: string[]
+}
+
 interface ShouldTriggerCompactionInput {
   estimatedTokens: number
   lastReportedInputTokens?: number
+  /**
+   * Claude Code `snipTokensFreed` correction: tokens freed during the current
+   * projection by observation eviction/sweeps are subtracted from the stale
+   * provider-reported watermark so observation pruning suppresses spurious compaction.
+   */
+  reclaimedObservationTokens?: number
   contextWindow?: number
   budgetTokens: number | false
   reserveTokens?: number
+  /**
+   * Optional SoL-Pi Online Context Compact break-even ROI gate. Applied only to
+   * soft-budget auto-compaction when not exceeding the hard model context window.
+   */
+  economics?: CompactionEconomicsInput
 }
 
 function estimateMessageTokens(message: ChatProviderMessage): number {
@@ -203,6 +263,30 @@ const MAX_PINNED_CONSTRAINT_CHARS = 1_600
 const MAX_SINGLE_CONSTRAINT_CHARS = 240
 const PINNED_CONSTRAINTS_SECTION_RE = /<pinned-constraints>([\s\S]*?)<\/pinned-constraints>/g
 
+const MAX_EVICTION_LANDMARKS = 16
+const MAX_SINGLE_LANDMARK_CHARS = 220
+const LANDMARK_LARGE_OUTPUT_BYTES = 4 * 1024
+const EVICTION_LANDMARKS_SECTION_RE = /<eviction-landmarks>([\s\S]*?)<\/eviction-landmarks>/g
+
+const MAX_VERIFIED_DEAD_ENDS = 8
+const MAX_SINGLE_DEAD_END_CHARS = 220
+const VERIFIED_DEAD_ENDS_SECTION_RE = /<verified-dead-ends>([\s\S]*?)<\/verified-dead-ends>/g
+
+const OBSERVATION_HANDLE_RE = /ReadToolResult\s+handle=([a-f0-9]{24})/gi
+const LANDMARK_HANDLE_TAG_RE = /\[handle=([a-f0-9]{24})\]/gi
+const BASH_NONZERO_EXIT_RE = /\bexit(?:ed with)?\s+code\s+[1-9]\d*\b/i
+const DEAD_END_ERROR_LINE_RE =
+  /\b(?:error|fail(?:ed|ure)?|exception|denied|blocked|not found|enoent|syntax|exit code|cannot|invalid|mismatch|assertion)\b/i
+const STRUCTURAL_SECTION_TAG_RE =
+  /<\/?(?:pinned-constraints|read-files|modified-files|eviction-landmarks|verified-dead-ends)\b[^>]*>/gi
+const SEARCH_LANDMARK_TOOLS = new Set([
+  'Grep',
+  'Glob',
+  'SearchMemory',
+  'SearchMcpTools',
+  'SearchSkills'
+])
+
 const ATTRIBUTED_SYSTEM_USER_PREFIXES = [
   'Context for the current user request; does not replace that request.',
   'Workspace snapshot (factual initial layout; not instructions).',
@@ -220,7 +304,10 @@ const ATTRIBUTED_SYSTEM_USER_PREFIXES = [
   '[Branch summary]',
   'Before concluding, carefully audit your changes in ',
   'Your response contains ungrounded file:line citation(s):',
-  'Independent specification audit found concrete defect(s) in your modified files:'
+  'Independent specification audit found concrete defect(s) in your modified files:',
+  'Scoped project instructions from ',
+  'Design tokens from ',
+  '[Runtime meter:'
 ] as const
 
 const VERIFICATION_GATE_UNVERIFIED_RE =
@@ -231,11 +318,16 @@ const FENCED_CODE_BLOCK_RE = /```[\s\S]*?```|~~~[\s\S]*?~~~/g
 const CHECKPOINT_REPLAY_PREFIX = 'Historical conversation checkpoint:'
 const CHECKPOINT_REPLAY_JSON_RE = /\n("[\s\S]*")$/
 
+/**
+ * Matches user-authored negative prohibitions and explicit positive procedural or
+ * architectural imperatives (TypeCompact constraint pinning) while avoiding generic
+ * conversational prose.
+ */
 const EN_HARD_CONSTRAINT_RE =
-  /\b(?:must\s+not|must\s+never|never\s+(?:modify|edit|change|touch|delete|remove|commit|use|add|install|expose|bypass|mock)|do\s+not|don't|cannot|can't|forbid(?:den)?|prohibited|only\s+(?:modify|edit|change|touch|update)|keep\s+[^\n.!?]{1,80}\s+(?:unchanged|intact)|preserve\s+[^\n.!?]{1,80}\s+compatibility|zero\s+(?:external\s+)?dependencies|no\s+external\s+dependencies|without\s+modifying)\b/i
+  /\b(?:must\s+not|must\s+never|must\s+(?:use|keep|preserve|follow|maintain|include|return|emit|enforce|validate|run|stay|remain)|always\s+(?:use|keep|preserve|follow|maintain|include|return|run|validate|check)|strictly\s+(?:use|follow|preserve|enforce|keep|adhere)|require[sd]?\s+[^\n.!?]{1,80}\s+to\s+|never\s+(?:modify|edit|change|touch|delete|remove|commit|use|add|install|expose|bypass|mock)|do\s+not|don't|cannot|can't|forbid(?:den)?|prohibited|only\s+(?:modify|edit|change|touch|update)|keep\s+[^\n.!?]{1,80}\s+(?:unchanged|intact)|preserve\s+(?:backward|backwards|existing|public|exact|all|the|api|abi|wire|schema|format|order|behavior|behaviour|interface|contract|compatibility|[^\n.!?]{1,80}\s+compatibility)|zero\s+(?:external\s+)?dependencies|no\s+external\s+dependencies|without\s+modifying)\b/i
 
 const CJK_HARD_CONSTRAINT_RE =
-  /(?:严禁|禁止|不要|不得|绝不|切勿|只修改|仅修改|只允许修改|保持[^\n。！？]{1,40}不变|零依赖|不引入外部依赖)/
+  /(?:严禁|禁止|不要|不得|绝不|切勿|只修改|仅修改|只允许修改|保持[^\n。！？]{1,40}不变|必须(?:使用|保留|保持|遵循|维持|返回|包含|验证)|始终(?:使用|保留|保持|遵循)|严格(?:使用|遵循|保持|保留)|零依赖|不引入外部依赖)/
 
 function normalizeConstraintKey(value: string): string {
   return value
@@ -245,13 +337,18 @@ function normalizeConstraintKey(value: string): string {
     .toLowerCase()
 }
 
-function cleanConstraintLine(raw: string): string {
+function cleanBoundedBulletLine(raw: string, maxChars: number): string {
   const stripped = raw
+    .replace(STRUCTURAL_SECTION_TAG_RE, '')
     .replace(/^[-*•]+\s*/, '')
     .replace(/\s+/g, ' ')
     .trim()
-  if (stripped.length <= MAX_SINGLE_CONSTRAINT_CHARS) return stripped
-  return `${stripped.slice(0, MAX_SINGLE_CONSTRAINT_CHARS - 1).trimEnd()}…`
+  if (stripped.length <= maxChars) return stripped
+  return `${stripped.slice(0, maxChars - 1).trimEnd()}…`
+}
+
+function cleanConstraintLine(raw: string): string {
+  return cleanBoundedBulletLine(raw, MAX_SINGLE_CONSTRAINT_CHARS)
 }
 
 function isAttributedOrSyntheticUserText(text: string): boolean {
@@ -262,14 +359,29 @@ function isAttributedOrSyntheticUserText(text: string): boolean {
   )
 }
 
-function parsePinnedConstraintsSection(text: string): string[] {
+function extractCheckpointPayloadText(text: string): string | null {
+  const trimmed = text.trim()
+  if (!trimmed.startsWith(CHECKPOINT_REPLAY_PREFIX)) return null
+  const match = CHECKPOINT_REPLAY_JSON_RE.exec(trimmed)
+  if (match) {
+    try {
+      const parsed = z.string().safeParse(JSON.parse(match[1]))
+      return parsed.success ? parsed.data : null
+    } catch {
+      return null
+    }
+  }
+  return text
+}
+
+function parseBulletSection(text: string, pattern: RegExp, maxLineChars: number): string[] {
   const results: string[] = []
   const seen = new Set<string>()
-  for (const match of text.matchAll(PINNED_CONSTRAINTS_SECTION_RE)) {
+  for (const match of text.matchAll(pattern)) {
     const body = match[1]
     if (!body) continue
     for (const rawLine of body.split(/\r?\n/)) {
-      const cleaned = cleanConstraintLine(rawLine)
+      const cleaned = cleanBoundedBulletLine(rawLine, maxLineChars)
       if (!cleaned) continue
       const key = normalizeConstraintKey(cleaned)
       if (!key || seen.has(key)) continue
@@ -280,17 +392,22 @@ function parsePinnedConstraintsSection(text: string): string[] {
   return results
 }
 
+function stripXmlSection(text: string, pattern: RegExp): string {
+  const stripped = text.replace(pattern, '')
+  if (stripped === text) return text
+  return stripped
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+function parsePinnedConstraintsSection(text: string): string[] {
+  return parseBulletSection(text, PINNED_CONSTRAINTS_SECTION_RE, MAX_SINGLE_CONSTRAINT_CHARS)
+}
+
 function extractPinnedConstraintsFromCheckpointText(text: string): string[] {
-  const match = CHECKPOINT_REPLAY_JSON_RE.exec(text.trim())
-  if (match) {
-    try {
-      const parsed = z.string().safeParse(JSON.parse(match[1]))
-      if (parsed.success) return parsePinnedConstraintsSection(parsed.data)
-    } catch {
-      return []
-    }
-  }
-  return parsePinnedConstraintsSection(text)
+  const payload = extractCheckpointPayloadText(text)
+  return payload === null ? [] : parsePinnedConstraintsSection(payload)
 }
 
 /**
@@ -373,12 +490,295 @@ function formatPinnedConstraintsSection(constraints: readonly string[]): string 
 }
 
 function stripPinnedConstraintsSection(text: string): string {
-  const stripped = text.replace(PINNED_CONSTRAINTS_SECTION_RE, '')
-  if (stripped === text) return text
-  return stripped
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
+  return stripXmlSection(text, PINNED_CONSTRAINTS_SECTION_RE)
+}
+
+function extractObservationHandles(text: string): string[] {
+  const handles: string[] = []
+  const seen = new Set<string>()
+  for (const pattern of [OBSERVATION_HANDLE_RE, LANDMARK_HANDLE_TAG_RE]) {
+    for (const match of text.matchAll(pattern)) {
+      const handle = match[1]?.toLowerCase()
+      if (handle && !seen.has(handle)) {
+        seen.add(handle)
+        handles.push(handle)
+      }
+    }
+  }
+  return handles
+}
+
+interface ToolTargetSummary {
+  readonly target?: string
+  readonly archivedHandle?: string
+}
+
+function extractToolTargetSummary(argumentsJson: string): ToolTargetSummary {
+  const parsed = safeParseJsonObject(argumentsJson)
+  if (!parsed) return {}
+  let target: string | undefined
+  const filePath = FilePathArgumentSchema.safeParse(parsed)
+  if (filePath.success) {
+    target = cleanBoundedBulletLine(filePath.data.file_path, 80)
+  } else {
+    const pathArg = PathArgumentSchema.safeParse(parsed)
+    if (pathArg.success) {
+      target = cleanBoundedBulletLine(pathArg.data.path, 80)
+    } else {
+      const command = CommandArgumentSchema.safeParse(parsed)
+      if (command.success) {
+        const firstLine = command.data.command.split(/\r?\n/)[0] ?? command.data.command
+        target = `"${cleanBoundedBulletLine(firstLine, 64)}"`
+      } else {
+        const pattern = PatternArgumentSchema.safeParse(parsed)
+        if (pattern.success) {
+          target = `"${cleanBoundedBulletLine(pattern.data.pattern, 56)}"`
+        } else {
+          const query = QueryArgumentSchema.safeParse(parsed)
+          if (query.success) {
+            target = `"${cleanBoundedBulletLine(query.data.query, 56)}"`
+          }
+        }
+      }
+    }
+  }
+  let archivedHandle: string | undefined
+  const archived = ArchivedArgumentsSchema.safeParse(parsed)
+  if (archived.success) {
+    archivedHandle = extractObservationHandles(archived.data.archivedArguments)[0]
+  }
+  return { target, archivedHandle }
+}
+
+/**
+ * QwenPaw Scroll eviction landmarks: deterministically indexes compacted tool executions
+ * carrying archived `ReadToolResult handle=<24-hex>` pointers, large reads (>= 4 KiB),
+ * failing commands/tools, and searches so the model can selectively pull back exact
+ * evidence after compaction without re-reading the entire workspace.
+ *
+ * Anti-injection invariant: prior `<eviction-landmarks>` blocks are carried forward
+ * strictly from verified `Historical conversation checkpoint:` replay payloads, never
+ * from arbitrary user text, assistant prose, or tool output.
+ */
+function extractEvictionLandmarks(
+  messages: readonly ChatProviderMessage[],
+  maxLandmarks = MAX_EVICTION_LANDMARKS,
+  prior?: readonly string[]
+): EvictionLandmarksResult {
+  const limit = Number.isFinite(maxLandmarks) ? Math.max(0, Math.floor(maxLandmarks)) : 0
+  if (limit === 0) return { landmarks: [], retainedHandles: [] }
+
+  const byKey = new Map<string, { text: string; handles: string[] }>()
+  const addLandmark = (raw: string, explicitHandles: readonly string[] = []): void => {
+    const cleaned = cleanBoundedBulletLine(raw, MAX_SINGLE_LANDMARK_CHARS)
+    if (!cleaned) return
+    const key = normalizeConstraintKey(cleaned)
+    if (!key) return
+    const combinedHandles = [
+      ...new Set([...explicitHandles, ...extractObservationHandles(cleaned)])
+    ]
+    if (byKey.has(key)) byKey.delete(key)
+    byKey.set(key, { text: cleaned, handles: combinedHandles })
+  }
+
+  if (prior) {
+    for (const item of prior) addLandmark(item)
+  }
+
+  const callById = new Map<string, { messageIndex: number; toolName: string; target?: string }>()
+
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index]
+    if (message.role === 'user') {
+      for (const part of message.parts) {
+        if (part.type !== 'text') continue
+        const payload = extractCheckpointPayloadText(part.text)
+        if (payload !== null) {
+          for (const item of parseEvictionLandmarksSection(payload)) {
+            addLandmark(item)
+          }
+        }
+      }
+      continue
+    }
+
+    if (message.role === 'assistant') {
+      for (const part of message.parts) {
+        if (part.type !== 'tool-call') continue
+        const { target, archivedHandle } = extractToolTargetSummary(part.argumentsJson)
+        callById.set(part.toolCallId, {
+          messageIndex: index,
+          toolName: part.toolName,
+          target
+        })
+        if (archivedHandle !== undefined) {
+          const targetPart = target ? ` ${target}` : ''
+          addLandmark(
+            `msg ${index + 1}: ${part.toolName}${targetPart} (archived args) [handle=${archivedHandle}]`,
+            [archivedHandle]
+          )
+        }
+      }
+      continue
+    }
+
+    if (message.role === 'tool') {
+      for (const part of message.parts) {
+        const callInfo = callById.get(part.toolCallId)
+        const handles = extractObservationHandles(part.output)
+        const outputBytes = Buffer.byteLength(part.output, 'utf8')
+        const hasBashFailure = part.toolName === 'Bash' && BASH_NONZERO_EXIT_RE.test(part.output)
+        const isFailure = part.isError || hasBashFailure
+        const isLarge = outputBytes >= LANDMARK_LARGE_OUTPUT_BYTES
+        const isSearch = SEARCH_LANDMARK_TOOLS.has(part.toolName)
+        if (handles.length === 0 && !isFailure && !isLarge && !isSearch) {
+          continue
+        }
+
+        const span =
+          callInfo !== undefined && callInfo.messageIndex !== index
+            ? `msg ${callInfo.messageIndex + 1}-${index + 1}`
+            : `msg ${index + 1}`
+        const targetPart = callInfo?.target ? ` ${callInfo.target}` : ''
+        const statusPart = isFailure
+          ? part.toolName === 'Bash'
+            ? ' (exit error)'
+            : ' (error)'
+          : isLarge
+            ? ` (${(outputBytes / 1024).toFixed(1)} KiB)`
+            : handles.length > 0
+              ? ' (truncated)'
+              : ' (search)'
+        const handleSuffix = handles.length > 0 ? ` [handle=${handles[0]}]` : ''
+        addLandmark(`${span}: ${part.toolName}${targetPart}${statusPart}${handleSuffix}`, handles)
+      }
+    }
+  }
+
+  const allEntries = [...byKey.values()]
+  const keptEntries =
+    allEntries.length > limit ? allEntries.slice(allEntries.length - limit) : allEntries
+  const landmarks = keptEntries.map((entry) => entry.text)
+  const retainedHandleSet = new Set<string>()
+  for (const entry of keptEntries) {
+    for (const handle of entry.handles) {
+      if (retainedHandleSet.size < limit) retainedHandleSet.add(handle)
+    }
+  }
+  return {
+    landmarks,
+    retainedHandles: [...retainedHandleSet]
+  }
+}
+
+function formatEvictionLandmarksSection(landmarks: readonly string[]): string {
+  if (landmarks.length === 0) return ''
+  const lines = landmarks.map((item) => `- ${item}`)
+  return `<eviction-landmarks>\n${lines.join('\n')}\n</eviction-landmarks>`
+}
+
+function parseEvictionLandmarksSection(text: string): string[] {
+  return parseBulletSection(text, EVICTION_LANDMARKS_SECTION_RE, MAX_SINGLE_LANDMARK_CHARS)
+}
+
+function stripEvictionLandmarksSection(text: string): string {
+  return stripXmlSection(text, EVICTION_LANDMARKS_SECTION_RE)
+}
+
+function extractFailureSnippet(output: string): string {
+  const sanitized = output.replace(STRUCTURAL_SECTION_TAG_RE, '')
+  const lines = sanitized
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+  if (lines.length === 0) return 'failed with empty output'
+  const errorLine = lines.find((line) => DEAD_END_ERROR_LINE_RE.test(line)) ?? lines[0]
+  return cleanBoundedBulletLine(errorLine, 120)
+}
+
+/**
+ * TypeCompact verified dead-ends: deterministically extracts confirmed failed tool
+ * executions and command/test failures from compacted history so the model does not
+ * waste steps retrying already-disproven approaches after compaction.
+ *
+ * Anti-injection invariant: prior `<verified-dead-ends>` blocks are carried forward
+ * strictly from verified `Historical conversation checkpoint:` replay payloads.
+ */
+function extractVerifiedDeadEnds(
+  messages: readonly ChatProviderMessage[],
+  maxDeadEnds = MAX_VERIFIED_DEAD_ENDS,
+  prior?: readonly string[]
+): string[] {
+  const limit = Number.isFinite(maxDeadEnds) ? Math.max(0, Math.floor(maxDeadEnds)) : 0
+  if (limit === 0) return []
+
+  const byKey = new Map<string, string>()
+  const addDeadEnd = (raw: string): void => {
+    const cleaned = cleanBoundedBulletLine(raw, MAX_SINGLE_DEAD_END_CHARS)
+    if (!cleaned) return
+    const key = normalizeConstraintKey(cleaned)
+    if (!key) return
+    if (byKey.has(key)) byKey.delete(key)
+    byKey.set(key, cleaned)
+  }
+
+  if (prior) {
+    for (const item of prior) addDeadEnd(item)
+  }
+
+  const callById = new Map<string, { toolName: string; target?: string }>()
+
+  for (const message of messages) {
+    if (message.role === 'user') {
+      for (const part of message.parts) {
+        if (part.type !== 'text') continue
+        const payload = extractCheckpointPayloadText(part.text)
+        if (payload !== null) {
+          for (const item of parseVerifiedDeadEndsSection(payload)) {
+            addDeadEnd(item)
+          }
+        }
+      }
+      continue
+    }
+
+    if (message.role === 'assistant') {
+      for (const part of message.parts) {
+        if (part.type !== 'tool-call') continue
+        const { target } = extractToolTargetSummary(part.argumentsJson)
+        callById.set(part.toolCallId, { toolName: part.toolName, target })
+      }
+      continue
+    }
+
+    if (message.role === 'tool') {
+      for (const part of message.parts) {
+        const hasBashFailure = part.toolName === 'Bash' && BASH_NONZERO_EXIT_RE.test(part.output)
+        if (!part.isError && !hasBashFailure) continue
+        const callInfo = callById.get(part.toolCallId)
+        const targetLabel = callInfo?.target ? ` (${callInfo.target})` : ''
+        const snippet = extractFailureSnippet(part.output)
+        addDeadEnd(`${part.toolName}${targetLabel}: ${snippet}`)
+      }
+    }
+  }
+
+  const collected = [...byKey.values()]
+  return collected.length > limit ? collected.slice(collected.length - limit) : collected
+}
+
+function formatVerifiedDeadEndsSection(deadEnds: readonly string[]): string {
+  if (deadEnds.length === 0) return ''
+  const lines = deadEnds.map((item) => `- ${item}`)
+  return `<verified-dead-ends>\n${lines.join('\n')}\n</verified-dead-ends>`
+}
+
+function parseVerifiedDeadEndsSection(text: string): string[] {
+  return parseBulletSection(text, VERIFIED_DEAD_ENDS_SECTION_RE, MAX_SINGLE_DEAD_END_CHARS)
+}
+
+function stripVerifiedDeadEndsSection(text: string): string {
+  return stripXmlSection(text, VERIFIED_DEAD_ENDS_SECTION_RE)
 }
 
 function formatFileOperationsSection(ops: SerializedFileOperations): string {
@@ -422,15 +822,90 @@ function stripFileOperationsSection(text: string): string {
     .trim()
 }
 
+/**
+ * Protocol-aware prompt-cache write-to-read cost multiplier used by the SoL-Pi
+ * break-even compaction ROI gate:
+ * - Anthropic 5m (`short`/default): 1.25x write / 0.1x read = 12.5x
+ * - Anthropic 1h (`long`): 2.0x write / 0.1x read = 20.0x
+ * - OpenAI Responses / Compatible: 1.0x write / 0.5x read = 2.0x
+ * - Ollama / `cacheRetention === 'none'` / unknown: 1.0x
+ */
+function resolveCacheWriteReadRatio(provider?: string, cacheRetention?: CacheRetention): number {
+  if (cacheRetention === 'none' || provider === 'ollama') return 1.0
+  if (provider === 'anthropic-compatible') {
+    return cacheRetention === 'long' ? 20.0 : 12.5
+  }
+  if (provider === 'openai-responses' || provider === 'openai-compatible') {
+    return 2.0
+  }
+  return 1.0
+}
+
+/**
+ * SoL-Pi Online Context Compact break-even ROI gate for soft-budget compaction.
+ * Rewriting history invalidates the warm KV-cache prefix, paying `ratio * prefix`
+ * up front to save `remainingSteps * evictedTokens` over the rest of the run.
+ * When `remainingSteps <= 2` or projected savings fall below rebuild cost, keep
+ * the warm KV cache instead of triggering a negative-ROI soft compaction.
+ */
+function evaluateCompactionEconomics(input: CompactionEconomicsInput): CompactionEconomicsDecision {
+  if (input.remainingSteps === undefined || !Number.isFinite(input.remainingSteps)) {
+    return { worthCompacting: true, reason: 'insufficient_data' }
+  }
+  const remainingSteps = Math.max(0, input.remainingSteps)
+  if (remainingSteps <= MIN_COMPACTION_ROI_REMAINING_STEPS) {
+    return { worthCompacting: false, reason: 'tail_of_run' }
+  }
+  if (
+    input.estimatedPostCompactPrefixTokens === undefined ||
+    !Number.isFinite(input.estimatedPostCompactPrefixTokens) ||
+    input.estimatedPostCompactPrefixTokens < 0 ||
+    input.estimatedEvictedTokens === undefined ||
+    !Number.isFinite(input.estimatedEvictedTokens) ||
+    input.estimatedEvictedTokens < 0
+  ) {
+    return { worthCompacting: true, reason: 'insufficient_data' }
+  }
+  const ratio =
+    input.cacheWriteReadRatio !== undefined &&
+    Number.isFinite(input.cacheWriteReadRatio) &&
+    input.cacheWriteReadRatio > 0
+      ? input.cacheWriteReadRatio
+      : 1.0
+  const rebuildCostTokens = ratio * input.estimatedPostCompactPrefixTokens
+  const projectedSavingsTokens = remainingSteps * input.estimatedEvictedTokens
+  if (projectedSavingsTokens < rebuildCostTokens) {
+    return {
+      worthCompacting: false,
+      reason: 'negative_roi',
+      rebuildCostTokens,
+      projectedSavingsTokens
+    }
+  }
+  return {
+    worthCompacting: true,
+    reason: 'positive_roi',
+    rebuildCostTokens,
+    projectedSavingsTokens
+  }
+}
+
 function shouldTriggerCompaction(input: ShouldTriggerCompactionInput): boolean {
   const estimated = Number.isFinite(input.estimatedTokens) ? Math.max(0, input.estimatedTokens) : 0
-  const reported =
+  const rawReported =
     input.lastReportedInputTokens !== undefined &&
     Number.isFinite(input.lastReportedInputTokens) &&
     input.lastReportedInputTokens > 0
       ? input.lastReportedInputTokens
       : 0
-  const effectiveTokens = Math.max(estimated, reported)
+  const reclaimed =
+    input.reclaimedObservationTokens !== undefined &&
+    Number.isFinite(input.reclaimedObservationTokens) &&
+    input.reclaimedObservationTokens > 0
+      ? input.reclaimedObservationTokens
+      : 0
+  const adjustedReported = Math.max(0, rawReported - reclaimed)
+  const effectiveTokens = Math.max(estimated, adjustedReported)
 
   const reserveTokens =
     input.reserveTokens !== undefined &&
@@ -460,24 +935,55 @@ function shouldTriggerCompaction(input: ShouldTriggerCompactionInput): boolean {
     threshold = budgetLimit
   }
 
-  return threshold !== undefined && effectiveTokens > threshold
+  if (threshold === undefined || effectiveTokens <= threshold) {
+    return false
+  }
+
+  // Hard model context-window protection always overrides soft KV-cache ROI economics.
+  const exceedsHardWindow = windowLimit !== undefined && effectiveTokens > windowLimit
+  if (!exceedsHardWindow && input.economics !== undefined) {
+    return evaluateCompactionEconomics(input.economics).worthCompacting
+  }
+
+  return true
 }
 
-export type { CutPointResult, SerializedFileOperations, ShouldTriggerCompactionInput }
+export type {
+  CompactionEconomicsDecision,
+  CompactionEconomicsInput,
+  CutPointResult,
+  EvictionLandmarksResult,
+  SerializedFileOperations,
+  ShouldTriggerCompactionInput
+}
 export {
   DEFAULT_COMPACTION_RESERVE_TOKENS,
+  MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
+  MAX_EVICTION_LANDMARKS,
   MAX_PINNED_CONSTRAINT_CHARS,
   MAX_PINNED_CONSTRAINTS,
+  MAX_VERIFIED_DEAD_ENDS,
+  MIN_COMPACTION_ROI_REMAINING_STEPS,
   estimateMessageTokens,
+  evaluateCompactionEconomics,
+  extractEvictionLandmarks,
   extractFileOperations,
   extractPinnedConstraints,
+  extractVerifiedDeadEnds,
   findSafeCutPoint,
+  formatEvictionLandmarksSection,
   formatFileOperationsSection,
   formatPinnedConstraintsSection,
+  formatVerifiedDeadEndsSection,
   isValidCutPoint,
+  parseEvictionLandmarksSection,
   parseFileOperationsSection,
   parsePinnedConstraintsSection,
+  parseVerifiedDeadEndsSection,
+  resolveCacheWriteReadRatio,
   shouldTriggerCompaction,
+  stripEvictionLandmarksSection,
   stripFileOperationsSection,
-  stripPinnedConstraintsSection
+  stripPinnedConstraintsSection,
+  stripVerifiedDeadEndsSection
 }

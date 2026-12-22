@@ -16,12 +16,18 @@ import {
 import { createSessionSummaryInstructions } from '../../prompt/summary-instructions'
 import { estimatePreparedContextTokens } from '../context-estimator'
 import {
+  extractEvictionLandmarks,
   extractFileOperations,
   extractPinnedConstraints,
+  extractVerifiedDeadEnds,
+  formatEvictionLandmarksSection,
   formatFileOperationsSection,
   formatPinnedConstraintsSection,
+  formatVerifiedDeadEndsSection,
+  stripEvictionLandmarksSection,
   stripFileOperationsSection,
   stripPinnedConstraintsSection,
+  stripVerifiedDeadEndsSection,
   type SerializedFileOperations
 } from './cut-point'
 import { splitsPair } from '../observations'
@@ -54,6 +60,8 @@ interface CompactionSummaryInput {
   maxSummaryChars?: number
   priorFileOps?: SerializedFileOperations
   priorPinnedConstraints?: readonly string[]
+  priorEvictionLandmarks?: readonly string[]
+  priorVerifiedDeadEnds?: readonly string[]
   customInstructions?: string
   isSplitTurn?: boolean
   thinkingEffort?: ThinkingSelection
@@ -67,6 +75,9 @@ interface CompactionSummaryResult {
   summary: string
   fileOps: SerializedFileOperations
   pinnedConstraints: string[]
+  evictionLandmarks?: string[]
+  retainedObservationHandles?: string[]
+  verifiedDeadEnds?: string[]
 }
 
 function buildSummaryInstructions(
@@ -177,11 +188,29 @@ function truncateSummaryProse(text: string, limit: number): string {
   return cut(limit)
 }
 
+function fitNewestSectionItems(
+  items: readonly string[],
+  formatter: (subset: readonly string[]) => string,
+  remainingChars: number
+): string {
+  if (items.length === 0 || remainingChars <= 0) return ''
+  const full = formatter(items)
+  if (full.length <= remainingChars) return full
+  // Keep the newest entries that fit when budget is tight.
+  for (let start = 1; start < items.length; start += 1) {
+    const candidate = formatter(items.slice(start))
+    if (candidate.length <= remainingChars) return candidate
+  }
+  return ''
+}
+
 function assembleBoundedCompactionSummary({
   prose,
   fallbackRaw,
   pinnedSection,
   fileOps,
+  verifiedDeadEnds,
+  evictionLandmarks,
   maxSummaryChars,
   sourceChars
 }: {
@@ -189,36 +218,59 @@ function assembleBoundedCompactionSummary({
   fallbackRaw: string
   pinnedSection: string
   fileOps: SerializedFileOperations
+  verifiedDeadEnds: readonly string[]
+  evictionLandmarks: readonly string[]
   maxSummaryChars: number
   sourceChars: number
 }): string {
-  // Reserve exact character budget for pinned constraints first, then file operations,
-  // so prose truncation can never silently drop critical metadata.
+  // Deterministic priority reservation order:
+  // 1. <pinned-constraints>
+  // 2. <read-files> / <modified-files>
+  // 3. <verified-dead-ends>
+  // 4. <eviction-landmarks>
+  // 5. Model-generated summary prose (bounded to remaining characters)
   const reserved: string[] = []
   let reservedChars = 0
 
-  if (pinnedSection && pinnedSection.length <= maxSummaryChars) {
-    reserved.push(pinnedSection)
-    reservedChars = pinnedSection.length
+  const appendReserved = (section: string): boolean => {
+    if (!section) return false
+    const separator = reservedChars > 0 ? 2 : 0
+    if (reservedChars + separator + section.length > maxSummaryChars) return false
+    reserved.push(section)
+    reservedChars += separator + section.length
+    return true
   }
 
+  appendReserved(pinnedSection)
+
   const fullFileOpsSection = formatFileOperationsSection(fileOps)
-  if (fullFileOpsSection) {
-    const separator = reservedChars > 0 ? 2 : 0
-    if (reservedChars + separator + fullFileOpsSection.length <= maxSummaryChars) {
-      reserved.push(fullFileOpsSection)
-      reservedChars += separator + fullFileOpsSection.length
-    } else if (fileOps.modifiedFiles.length > 0 && fileOps.readFiles.length > 0) {
+  if (fullFileOpsSection && !appendReserved(fullFileOpsSection)) {
+    if (fileOps.modifiedFiles.length > 0 && fileOps.readFiles.length > 0) {
       const modifiedOnly = formatFileOperationsSection({
         readFiles: [],
         modifiedFiles: fileOps.modifiedFiles
       })
-      if (modifiedOnly && reservedChars + separator + modifiedOnly.length <= maxSummaryChars) {
-        reserved.push(modifiedOnly)
-        reservedChars += separator + modifiedOnly.length
-      }
+      appendReserved(modifiedOnly)
     }
   }
+
+  const remainingForDeadEnds =
+    reservedChars > 0 ? Math.max(0, maxSummaryChars - reservedChars - 2) : maxSummaryChars
+  const fittedDeadEnds = fitNewestSectionItems(
+    verifiedDeadEnds,
+    formatVerifiedDeadEndsSection,
+    remainingForDeadEnds
+  )
+  appendReserved(fittedDeadEnds)
+
+  const remainingForLandmarks =
+    reservedChars > 0 ? Math.max(0, maxSummaryChars - reservedChars - 2) : maxSummaryChars
+  const fittedLandmarks = fitNewestSectionItems(
+    evictionLandmarks,
+    formatEvictionLandmarksSection,
+    remainingForLandmarks
+  )
+  appendReserved(fittedLandmarks)
 
   const baseProse = prose || (reserved.length === 0 ? fallbackRaw : '')
   let proseBudget =
@@ -376,18 +428,36 @@ async function generateCompactionSummary(
 
   const fileOps = extractFileOperations(input.messages, input.priorFileOps)
   const pinnedConstraints = extractPinnedConstraints(input.messages, input.priorPinnedConstraints)
+  const { landmarks: evictionLandmarks, retainedHandles: retainedObservationHandles } =
+    extractEvictionLandmarks(input.messages, undefined, input.priorEvictionLandmarks)
+  const verifiedDeadEnds = extractVerifiedDeadEnds(
+    input.messages,
+    undefined,
+    input.priorVerifiedDeadEnds
+  )
   const pinnedSection = formatPinnedConstraintsSection(pinnedConstraints)
-  const cleanedSummary = stripPinnedConstraintsSection(stripFileOperationsSection(summary))
+  const cleanedSummary = stripEvictionLandmarksSection(
+    stripVerifiedDeadEndsSection(stripPinnedConstraintsSection(stripFileOperationsSection(summary)))
+  )
   const finalSummary = assembleBoundedCompactionSummary({
     prose: cleanedSummary,
     fallbackRaw: summary,
     pinnedSection,
     fileOps,
+    verifiedDeadEnds,
+    evictionLandmarks,
     maxSummaryChars,
     sourceChars: measureSourceEvidenceChars(input.messages)
   })
 
-  return { summary: finalSummary, fileOps, pinnedConstraints }
+  return {
+    summary: finalSummary,
+    fileOps,
+    pinnedConstraints,
+    evictionLandmarks,
+    retainedObservationHandles,
+    verifiedDeadEnds
+  }
 }
 
 export {

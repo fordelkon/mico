@@ -289,7 +289,9 @@ describe('Desktop compaction integration', () => {
     expect(received.join('')).toBe(output)
     expect(checkpoints(database, session.id)).toEqual([
       expect.objectContaining({
-        summary: 'The test output still needs review.',
+        summary: expect.stringMatching(
+          /^The test output still needs review\.\n\n<eviction-landmarks>\n- msg 4-5: Read \(.+\)\n<\/eviction-landmarks>$/
+        ),
         coverage: { throughSequence: original?.throughSequence },
         sourceDigest: original?.sourceDigest
       })
@@ -311,7 +313,11 @@ describe('Desktop compaction integration', () => {
     await expect(compactor.compact(session.id)).resolves.toMatchObject({ status: 'accepted' })
     expect(streamCalls.length).toBeGreaterThan(2)
     expect(checkpoints(database, session.id)).toEqual([
-      expect.objectContaining({ summary: 'Completed using the smaller window.' })
+      expect.objectContaining({
+        summary: expect.stringMatching(
+          /^Completed using the smaller window\.\n\n<eviction-landmarks>\n- msg 2-3: Read \(.+\)\n<\/eviction-landmarks>$/
+        )
+      })
     ])
   })
 
