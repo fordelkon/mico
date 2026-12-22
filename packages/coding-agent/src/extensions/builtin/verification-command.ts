@@ -1,3 +1,4 @@
+import type { JsonObject } from '@mico/ai-providers'
 import * as z from 'zod'
 
 // Strict real verification commands — intentionally excludes bare `node -e` probes so ad-hoc
@@ -15,6 +16,16 @@ const DIRECT_NODE_TEST_FILE_RE =
 export const BashCommandInputSchema = z.object({
   command: z.string().min(1)
 })
+
+/** A successful command can clear pending edits only if its exit status is meaningful. */
+export function isVerificationInput(input: JsonObject): boolean {
+  const parsed = BashCommandInputSchema.safeParse(input)
+  return (
+    parsed.success &&
+    isVerificationSuiteCommand(parsed.data.command) &&
+    !hasMaskedExitCode(parsed.data.command)
+  )
+}
 
 function stripQuotedStrings(command: string): string {
   return command.replace(/'[^']*'/g, ' ').replace(/"(?:\\.|[^"\\])*"/g, ' ')
