@@ -9,11 +9,14 @@ import type { ContextMeasurement } from '../contracts'
 import { ResearchResultsSchema } from '../contracts/research'
 import { estimatePreparedContextTokens, estimateTextTokens } from './context-estimator'
 import {
+  HOT_OBSERVATION_MIN_BYTES,
+  HOT_WINDOW_STEPS,
   LOCAL_OBSERVATIONS,
   pagePreview,
   searchPreview,
   type TurnObservations
 } from './observations'
+import { crushStructuredJsonObservation } from './smart-crusher'
 
 const DEFAULT_TOOL_RESULT_HISTORY_BYTES = 64 * 1024
 const INGEST_OBSERVATION_BYTES = 32 * 1024
@@ -44,6 +47,8 @@ interface TurnInput {
   toolsAllowed?: boolean
   applicationInputBudgetTokens?: number | false
   idleTtlExpired?: boolean
+  /** Monotonic model-request step index used for 2-turn hot-window observation aging. */
+  stepIndex?: number
   thinkingEffort: ThinkingSelection
   signal: AbortSignal
 }
@@ -74,6 +79,12 @@ interface SummaryInput {
 interface PreparedProviderInput {
   request: ChatProviderStreamInput
   measurement: ContextMeasurement
+  /**
+   * Estimated tokens freed during this projection by `idleTtlExpired` sweeps,
+   * `fitObservations` eviction, or `archiveWrites` relative to pre-eviction projection.
+   * Compaction triggers subtract this from stale `lastReportedInputTokens` watermarks.
+   */
+  reclaimedObservationTokens: number
 }
 
 class ProviderInputLimitExceeded extends Error {}
@@ -100,20 +111,88 @@ function computeToolPartOccurrences(
   return occurrences
 }
 
+interface ToolBatchDistances {
+  readonly distances: ReadonlyMap<number, number>
+  readonly totalToolBatches: number
+  readonly lastToolMessageIndex: number
+}
+
+function computeToolBatchDistances(history: readonly ChatProviderMessage[]): ToolBatchDistances {
+  const toolIndices: number[] = []
+  for (let index = 0; index < history.length; index += 1) {
+    if (history[index].role === 'tool') {
+      toolIndices.push(index)
+    }
+  }
+  const distances = new Map<number, number>()
+  const totalToolBatches = toolIndices.length
+  for (let pos = 0; pos < totalToolBatches; pos += 1) {
+    distances.set(toolIndices[pos], totalToolBatches - 1 - pos)
+  }
+  return {
+    distances,
+    totalToolBatches,
+    lastToolMessageIndex: totalToolBatches > 0 ? toolIndices[totalToolBatches - 1] : -1
+  }
+}
+
+function resolveObservationAgeSteps(
+  result: ChatProviderToolResultPart,
+  occurrence: number,
+  batchDistance: number,
+  observations?: TurnObservations,
+  stepIndex?: number
+): number {
+  if (
+    observations !== undefined &&
+    stepIndex !== undefined &&
+    Number.isFinite(stepIndex) &&
+    stepIndex >= 0
+  ) {
+    const firstSeen = observations.recordFirstSeenStep(result, stepIndex, occurrence)
+    return Math.max(Math.max(0, stepIndex - firstSeen), batchDistance)
+  }
+  return batchDistance
+}
+
+function renderToolResultAtBudget(
+  result: ChatProviderToolResultPart,
+  budget: number,
+  handle?: string
+): ChatProviderToolResultPart {
+  const size = Buffer.byteLength(result.output)
+  if (size <= budget) return result
+  if (!result.isError) {
+    const preview =
+      result.toolName === 'ReadToolResult' ? pagePreview(result) : searchPreview(result)
+    if (preview) return preview(budget)
+  }
+  if (result.toolName === 'DelegateResearch' && !result.isError) {
+    const preview = researchPreview(result)?.(Math.floor(budget / 8))
+    if (preview && Buffer.byteLength(preview.output) <= budget) return preview
+  }
+  return shortenToolResult(result, budget, handle)
+}
+
 /** Projects accepted values into one request; source lifetimes belong to the caller. */
 function prepareTurnInput(input: TurnInput): PreparedProviderInput {
   input.signal.throwIfAborted()
   const history = input.prepareMessages(input.history)
   const observations = input.toolContext?.observations
   const occurrences = computeToolPartOccurrences(history, observations)
+  const batchInfo = computeToolBatchDistances(history)
   const retroactivelyMutatedIndices = new Set<number>()
+  const idleReclaimed = { tokens: 0 }
   const request: ChatProviderStreamInput = {
     messages: projectToolHistory(
       history,
       input.toolContext,
       input.idleTtlExpired,
       occurrences,
-      retroactivelyMutatedIndices
+      retroactivelyMutatedIndices,
+      batchInfo,
+      input.stepIndex,
+      idleReclaimed
     ),
     thinkingEffort: input.thinkingEffort,
     signal: input.signal
@@ -121,6 +200,7 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
   if (input.toolContext && input.toolsAllowed !== false)
     request.tools = input.toolContext.definitions
   let measurement = estimatePreparedContextTokens(request.messages, request.tools)
+  const tokensAfterInitialProject = measurement.estimatedInputTokens
   const budget = input.applicationInputBudgetTokens
   if (budget) {
     if (measurement.estimatedInputTokens > budget)
@@ -131,7 +211,9 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
         history,
         observations,
         occurrences,
-        retroactivelyMutatedIndices
+        retroactivelyMutatedIndices,
+        batchInfo,
+        input.stepIndex
       )
     if (measurement.estimatedInputTokens > budget && observations) {
       const archived = observations.archiveWrites(
@@ -145,7 +227,9 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
           input.toolContext,
           input.idleTtlExpired,
           occurrences,
-          retroactivelyMutatedIndices
+          retroactivelyMutatedIndices,
+          batchInfo,
+          input.stepIndex
         )
         measurement = estimatePreparedContextTokens(request.messages, request.tools)
         measurement.archivedToolInputs = archived
@@ -157,7 +241,9 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
             history,
             observations,
             occurrences,
-            retroactivelyMutatedIndices
+            retroactivelyMutatedIndices,
+            batchInfo,
+            input.stepIndex
           )
       }
     }
@@ -170,7 +256,9 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
     observations
   )
   if (shortened) measurement.shortenedToolResults = shortened
-  return { request, measurement }
+  const reclaimedObservationTokens =
+    idleReclaimed.tokens + Math.max(0, tokensAfterInitialProject - measurement.estimatedInputTokens)
+  return { request, measurement, reclaimedObservationTokens }
 }
 
 function prepareTextInput(input: TextInput | SummaryInput): ChatProviderStreamInput {
@@ -190,31 +278,35 @@ function prepareTextInput(input: TextInput | SummaryInput): ChatProviderStreamIn
 }
 
 /**
- * Prefix-immutable tool history projection: observations are capped once at ingest
- * and duplicates collapse forward-only so already-sent prefix messages stay unchanged
- * across subsequent steps. When `idleTtlExpired` is set, the provider prompt cache has
- * already expired, so older batches can be swept to bounded handles at zero cache cost.
+ * Prefix-immutable tool history projection (NVlabs/SoL-Pi ObservationPack + KV-cache invariant):
+ * - Observations are capped once at ingest (`INGEST_OBSERVATION_BYTES` = 32 KiB) and duplicates
+ *   collapse forward-only so warm prompt-cache prefixes stay byte-identical across steps.
+ * - On normal warm steps (`!idleTtlExpired`), older observations are NEVER rewritten in place,
+ *   even after aging past `HOT_WINDOW_STEPS` (2), because rewriting an earlier prefix message
+ *   would invalidate the provider KV cache unnecessarily.
+ * - When `idleTtlExpired` fires, the cache is already cold: collapse observations with
+ *   `ageSteps >= HOT_WINDOW_STEPS` down to `OLDER_OBSERVATION_PREVIEW_BYTES` (512 B) while
+ *   keeping the 2-turn hot window (`ageSteps < 2`) intact (falling back to `!isNewestBatch`
+ *   only for legacy 2-batch histories when `stepIndex` is omitted).
  */
 function projectToolHistory(
   history: readonly ChatProviderMessage[],
   toolContext?: ToolContext,
   idleTtlExpired = false,
   occurrences: ReadonlyMap<number, readonly number[]> = new Map(),
-  retroactivelyMutatedIndices?: Set<number>
+  retroactivelyMutatedIndices?: Set<number>,
+  batchInfo = computeToolBatchDistances(history),
+  stepIndex?: number,
+  idleReclaimed?: { tokens: number }
 ): ChatProviderMessage[] {
   const projected = [...history]
   const seen = new Set<string>()
-  let lastToolMessageIndex = -1
-  for (let index = history.length - 1; index >= 0; index -= 1) {
-    if (history[index].role === 'tool') {
-      lastToolMessageIndex = index
-      break
-    }
-  }
+  const { distances, totalToolBatches, lastToolMessageIndex } = batchInfo
   for (let index = 0; index < history.length; index += 1) {
     const message = history[index]
     if (message.role !== 'tool') continue
     const isNewestBatch = index === lastToolMessageIndex
+    const batchDistance = distances.get(index) ?? 0
     const partOccurrences = occurrences.get(index)
     const parts = message.parts.map((result, partIndex) => {
       const occurrence = partOccurrences?.[partIndex] ?? 0
@@ -229,10 +321,18 @@ function projectToolHistory(
       if (!result.isError && OBSERVATION_TOOLS.has(result.toolName)) {
         const ingestCap = Math.min(limit, INGEST_OBSERVATION_BYTES)
         budget = ingestCap
+        const ageSteps = resolveObservationAgeSteps(
+          result,
+          occurrence,
+          batchDistance,
+          toolContext?.observations,
+          stepIndex
+        )
         const latched = toolContext?.observations?.getLatchedBudget(result, occurrence)
         if (latched !== undefined) {
           budget = Math.min(budget, latched)
         }
+        const allowLegacyTwoBatchSweep = stepIndex === undefined && totalToolBatches === 2
         if (handle && seen.has(handle)) {
           budget = Math.min(budget, MIN_OBSERVATION_PREVIEW_BYTES)
           // Latch collapsed duplicates so later TTL/sawtooth compaction of copy 1
@@ -241,11 +341,22 @@ function projectToolHistory(
         } else if (
           idleTtlExpired &&
           !isNewestBatch &&
+          (ageSteps >= HOT_WINDOW_STEPS || allowLegacyTwoBatchSweep) &&
           Math.min(size, budget) > OLDER_OBSERVATION_PREVIEW_BYTES
         ) {
+          const preSweepBudget = budget
           budget = Math.min(budget, OLDER_OBSERVATION_PREVIEW_BYTES)
           toolContext?.observations?.latchBudget(result, budget, occurrence, 'eviction')
           retroactivelyMutatedIndices?.add(index)
+          if (handle) seen.add(handle)
+          const sweptPart = renderToolResultAtBudget(result, budget, handle)
+          if (idleReclaimed !== undefined) {
+            const preSweepPart = renderToolResultAtBudget(result, preSweepBudget, handle)
+            const saved =
+              estimateTextTokens(preSweepPart.output) - estimateTextTokens(sweptPart.output)
+            if (saved > 0) idleReclaimed.tokens += saved
+          }
+          return sweptPart
         }
         if (handle) seen.add(handle)
       }
@@ -256,17 +367,7 @@ function projectToolHistory(
           if (preview && Buffer.byteLength(preview.output) <= budget) return preview
         }
       }
-      if (size <= budget) return result
-      if (!result.isError) {
-        const preview =
-          result.toolName === 'ReadToolResult' ? pagePreview(result) : searchPreview(result)
-        if (preview) return preview(budget)
-      }
-      if (result.toolName === 'DelegateResearch' && !result.isError) {
-        const preview = researchPreview(result)?.(Math.floor(budget / 8))
-        if (preview && Buffer.byteLength(preview.output) <= budget) return preview
-      }
-      return shortenToolResult(result, budget, handle)
+      return renderToolResultAtBudget(result, budget, handle)
     })
     projected[index] = { ...message, parts }
   }
@@ -298,7 +399,10 @@ function researchPreview(result: ChatProviderToolResultPart) {
  * Only the projected tool arrays are editable.
  * Phase 1 performs a sawtooth high-water batch sweep across older non-newest-batch
  * observations down to 75% of budget so one prefix rewrite buys headroom for many
- * subsequent cache-stable steps. Phase 2 runs an exact chronological binary-search
+ * subsequent cache-stable steps. To honor the 2-turn hot window (`HOT_WINDOW_STEPS = 2`),
+ * Phase 1 sweeps cold (`ageSteps >= 2`) observations first and falls back to newer
+ * non-newest batches (protecting 10–32 KiB hot-window observations last) only if the
+ * request still exceeds the 75% target. Phase 2 runs an exact chronological binary-search
  * shrink across remaining observations if the request still exceeds budget.
  */
 function fitObservations(
@@ -308,56 +412,73 @@ function fitObservations(
   history: readonly ChatProviderMessage[],
   observations?: TurnObservations,
   occurrences: ReadonlyMap<number, readonly number[]> = new Map(),
-  retroactivelyMutatedIndices?: Set<number>
+  retroactivelyMutatedIndices?: Set<number>,
+  batchInfo = computeToolBatchDistances(projected),
+  stepIndex?: number
 ): void {
-  let lastToolMessageIndex = -1
-  for (let index = projected.length - 1; index >= 0; index -= 1) {
-    if (projected[index].role === 'tool') {
-      lastToolMessageIndex = index
-      break
-    }
-  }
+  const { distances, lastToolMessageIndex } = batchInfo
 
-  // Phase 1: sawtooth batch sweep over non-newest-batch observations.
+  // Phase 1: prioritized sawtooth batch sweep over non-newest-batch observations.
   if (measurement.estimatedInputTokens > budget && lastToolMessageIndex > 0) {
     const sawtoothTarget = Math.floor(budget * SAWTOOTH_EVICTION_TARGET_RATIO)
-    for (let messageIndex = 0; messageIndex < lastToolMessageIndex; messageIndex += 1) {
-      if (measurement.estimatedInputTokens <= sawtoothTarget) break
-      const message = projected[messageIndex]
-      if (message.role !== 'tool') continue
-      const partOccurrences = occurrences.get(messageIndex)
-      for (const [index, result] of message.parts.entries()) {
+    const sweepPass = (mode: 'cold' | 'hot_small' | 'hot_large'): void => {
+      for (let messageIndex = 0; messageIndex < lastToolMessageIndex; messageIndex += 1) {
         if (measurement.estimatedInputTokens <= sawtoothTarget) break
-        if (result.isError || !OBSERVATION_TOOLS.has(result.toolName)) continue
-        if (Buffer.byteLength(result.output) <= OLDER_OBSERVATION_PREVIEW_BYTES) continue
-        const occurrence = partOccurrences?.[index] ?? 0
-        const original = history[messageIndex].parts[index]
-        const handle = original.type === 'tool-result' ? observations?.index(original) : undefined
-        const page =
-          result.toolName === 'ReadToolResult' ? pagePreview(result) : searchPreview(result)
-        const preview = page
-          ? page(OLDER_OBSERVATION_PREVIEW_BYTES)
-          : shortenToolResult(
-              original.type === 'tool-result' ? original : result,
-              OLDER_OBSERVATION_PREVIEW_BYTES,
-              handle
-            )
-        const current = estimateTextTokens(result.output)
-        const cost = estimateTextTokens(preview.output)
-        if (cost >= current) continue
-        if (original.type === 'tool-result') {
-          observations?.latchBudget(
-            original,
-            OLDER_OBSERVATION_PREVIEW_BYTES,
+        const message = projected[messageIndex]
+        if (message.role !== 'tool') continue
+        const batchDistance = distances.get(messageIndex) ?? 0
+        const partOccurrences = occurrences.get(messageIndex)
+        for (const [index, result] of message.parts.entries()) {
+          if (measurement.estimatedInputTokens <= sawtoothTarget) break
+          if (result.isError || !OBSERVATION_TOOLS.has(result.toolName)) continue
+          if (Buffer.byteLength(result.output) <= OLDER_OBSERVATION_PREVIEW_BYTES) continue
+          const occurrence = partOccurrences?.[index] ?? 0
+          const original = history[messageIndex].parts[index]
+          const sourcePart = original.type === 'tool-result' ? original : result
+          const ageSteps = resolveObservationAgeSteps(
+            sourcePart,
             occurrence,
-            'eviction'
+            batchDistance,
+            observations,
+            stepIndex
           )
+          const projectedBytes = Buffer.byteLength(result.output)
+          const isHotWindow = ageSteps < HOT_WINDOW_STEPS
+          const isLargeHotObservation =
+            isHotWindow &&
+            projectedBytes > HOT_OBSERVATION_MIN_BYTES &&
+            projectedBytes <= INGEST_OBSERVATION_BYTES
+          if (mode === 'cold' && isHotWindow) continue
+          if (mode === 'hot_small' && (!isHotWindow || isLargeHotObservation)) continue
+          if (mode === 'hot_large' && !isLargeHotObservation) continue
+
+          const handle = original.type === 'tool-result' ? observations?.index(original) : undefined
+          const page =
+            result.toolName === 'ReadToolResult' ? pagePreview(result) : searchPreview(result)
+          const preview = page
+            ? page(OLDER_OBSERVATION_PREVIEW_BYTES)
+            : shortenToolResult(sourcePart, OLDER_OBSERVATION_PREVIEW_BYTES, handle)
+          const current = estimateTextTokens(result.output)
+          const cost = estimateTextTokens(preview.output)
+          if (cost >= current) continue
+          if (original.type === 'tool-result') {
+            observations?.latchBudget(
+              original,
+              OLDER_OBSERVATION_PREVIEW_BYTES,
+              occurrence,
+              'eviction'
+            )
+          }
+          retroactivelyMutatedIndices?.add(messageIndex)
+          message.parts[index] = preview
+          measurement.estimatedInputTokens -= current - cost
         }
-        retroactivelyMutatedIndices?.add(messageIndex)
-        message.parts[index] = preview
-        measurement.estimatedInputTokens -= current - cost
       }
     }
+
+    sweepPass('cold')
+    if (measurement.estimatedInputTokens > sawtoothTarget) sweepPass('hot_small')
+    if (measurement.estimatedInputTokens > sawtoothTarget) sweepPass('hot_large')
   }
 
   if (measurement.estimatedInputTokens <= budget) return
@@ -458,6 +579,14 @@ function shortenToolResult(
   budget: number,
   handle?: string
 ): ChatProviderToolResultPart {
+  // Structured JSON observation outputs use SmartCrusher so object keys, high-entropy
+  // identifiers, and array boundary samples survive without producing broken JSON.
+  if (!result.isError && OBSERVATION_TOOLS.has(result.toolName)) {
+    const crushed = crushStructuredJsonObservation(result.output, budget, handle)
+    if (crushed !== null) {
+      return { ...result, output: crushed }
+    }
+  }
   const marker = handle
     ? `\n\n[Tool output shortened. ReadToolResult handle=${handle}]\n\n`
     : TOOL_RESULT_TRUNCATION_MARKER
@@ -520,5 +649,11 @@ function renderSummarySource(
   return fragments.join('')
 }
 
-export { prepareTurnInput, prepareTextInput, ProviderInputLimitExceeded }
-export type { PreparedProviderInput, SummarySourceMessage }
+export {
+  HOT_OBSERVATION_MIN_BYTES,
+  HOT_WINDOW_STEPS,
+  prepareTextInput,
+  prepareTurnInput,
+  ProviderInputLimitExceeded
+}
+export type { PreparedProviderInput, SummarySourceMessage, TurnInput }

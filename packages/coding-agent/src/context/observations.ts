@@ -6,6 +6,7 @@ import type {
 } from '@mico/ai-providers'
 import * as z from 'zod'
 import { estimateTextTokens } from './context-estimator'
+import { crushStructuredJsonObservation } from './smart-crusher'
 
 // Only local observations already available to this attempt can be addressed.
 // Never restore deleted memories, external responses, or a different session's history.
@@ -127,6 +128,15 @@ function splitsPair(text: string, index: number): boolean {
 
 const MAX_LATCHED_BUDGETS = 2_048
 const MAX_INVALIDATED_RESPONSE_IDS = 2_048
+const DEFAULT_MAX_RETAINED_HANDLES = 16
+/**
+ * 2-turn hot window (NVlabs/SoL-Pi ObservationPack): medium-to-large read-only
+ * observations (10 KiB < size <= 32 KiB) stay at full ingest size for the latest
+ * 2 model requests / tool batches before becoming first-priority eviction candidates
+ * during idle-TTL sweeps or sawtooth pressure.
+ */
+const HOT_WINDOW_STEPS = 2
+const HOT_OBSERVATION_MIN_BYTES = 10 * 1024
 
 type BudgetLatchKind = 'eviction' | 'duplicate'
 
@@ -140,6 +150,7 @@ class TurnObservations {
   readonly #hashes = new WeakMap<Observation, string>()
   readonly #outputs = new Map<string, string>()
   readonly #latchedBudgets = new Map<string, BudgetLatch>()
+  readonly #firstSeenSteps = new Map<string, number>()
   readonly #invalidatedResponseIds = new Set<string>()
 
   /** Stable deterministic identity surviving structuredClone and cross-turn replay. */
@@ -150,6 +161,40 @@ class TurnObservations {
   index(result: ChatProviderToolResultPart): string | undefined {
     if (result.isError || !LOCAL_OBSERVATIONS.has(result.toolName)) return
     return this.#store(result, result.output)
+  }
+
+  /** Returns the stored handle for an already-indexed observation without mutating storage. */
+  getHandle(result: ChatProviderToolResultPart): string | undefined {
+    const handle = this.#hash(result, result.output)
+    return this.#outputs.has(handle) ? handle : undefined
+  }
+
+  has(handle: string): boolean {
+    return this.#outputs.has(handle)
+  }
+
+  /**
+   * Records the earliest model step index at which an observation appeared so
+   * hot-window age (`currentStep - firstSeenStep`) remains monotonic across clones.
+   */
+  recordFirstSeenStep(
+    result: ChatProviderToolResultPart,
+    stepIndex: number,
+    occurrence = 0
+  ): number {
+    const key = this.#latchKey(result, occurrence)
+    const existing = this.#firstSeenSteps.get(key)
+    if (existing !== undefined) return existing
+    if (this.#firstSeenSteps.size >= MAX_LATCHED_BUDGETS) {
+      const oldest = this.#firstSeenSteps.keys().next().value
+      if (oldest !== undefined) this.#firstSeenSteps.delete(oldest)
+    }
+    this.#firstSeenSteps.set(key, stepIndex)
+    return stepIndex
+  }
+
+  getFirstSeenStep(result: ChatProviderToolResultPart, occurrence = 0): number | undefined {
+    return this.#firstSeenSteps.get(this.#latchKey(result, occurrence))
   }
 
   /** Monotonic byte ceiling keyed by deterministic identity so clones and replays never re-inflate. */
@@ -199,7 +244,37 @@ class TurnObservations {
   clear(): void {
     this.#outputs.clear()
     this.#latchedBudgets.clear()
+    this.#firstSeenSteps.clear()
     this.#invalidatedResponseIds.clear()
+  }
+
+  /**
+   * QwenPaw Scroll retention across compaction: resets transient step latches and
+   * invalidated response IDs while keeping up to `maxRetained` critical archived
+   * handles resolvable via `ReadToolResult` after a checkpoint replaces old turns.
+   */
+  pruneRetaining(handles: ReadonlySet<string>, maxRetained = DEFAULT_MAX_RETAINED_HANDLES): number {
+    this.#latchedBudgets.clear()
+    this.#firstSeenSteps.clear()
+    this.#invalidatedResponseIds.clear()
+    const limit = Number.isFinite(maxRetained) ? Math.max(0, Math.floor(maxRetained)) : 0
+    if (limit === 0 || handles.size === 0 || this.#outputs.size === 0) {
+      this.#outputs.clear()
+      return 0
+    }
+    const retained: Array<readonly [string, string]> = []
+    for (const handle of handles) {
+      if (retained.length >= limit) break
+      const stored = this.#outputs.get(handle)
+      if (stored !== undefined) {
+        retained.push([handle, stored])
+      }
+    }
+    this.#outputs.clear()
+    for (const [handle, stored] of retained) {
+      this.#outputs.set(handle, stored)
+    }
+    return retained.length
   }
 
   #latchKey(result: ChatProviderToolResultPart, occurrence: number): string {
@@ -263,10 +338,13 @@ class TurnObservations {
 }
 
 export {
-  TurnObservations,
+  HOT_OBSERVATION_MIN_BYTES,
+  HOT_WINDOW_STEPS,
   LOCAL_OBSERVATIONS,
+  TurnObservations,
+  crushStructuredJsonObservation,
   pagePreview,
+  repeatedFileChanges,
   searchPreview,
-  splitsPair,
-  repeatedFileChanges
+  splitsPair
 }

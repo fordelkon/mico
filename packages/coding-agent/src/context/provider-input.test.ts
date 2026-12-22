@@ -1,8 +1,13 @@
 import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
 import { estimatePreparedContextTokens } from './context-estimator'
-import { TurnObservations } from './observations'
+import { HOT_OBSERVATION_MIN_BYTES, HOT_WINDOW_STEPS, TurnObservations } from './observations'
 import { prepareTextInput, prepareTurnInput, ProviderInputLimitExceeded } from './provider-input'
+import {
+  crushStructuredJsonObservation,
+  isHighEntropyIdentifier,
+  shannonEntropyBitsPerChar
+} from './smart-crusher'
 
 describe('tool history projection', () => {
   it.each([
@@ -762,6 +767,307 @@ describe('tool history projection', () => {
       'replay.responseId',
       'resp-post-eviction'
     )
+  })
+
+  it('user keeps reading 15 KiB files across warm steps when under budget, then older steps stay byte-identical and reclaimed is zero', () => {
+    const observations = new TurnObservations()
+    const toolContext = { definitions: [], historyBudgets: new Map<string, number>(), observations }
+    const makeHotRead = (id: string, ch: string): ChatProviderMessage => ({
+      role: 'tool',
+      parts: [
+        {
+          type: 'tool-result',
+          toolCallId: id,
+          toolName: 'Read',
+          isError: false,
+          output: `${id}-${ch.repeat(15 * 1024)}-end`
+        }
+      ]
+    })
+
+    const history: ChatProviderMessage[] = []
+    const snapshots: ChatProviderMessage[][] = []
+    for (let step = 0; step < 4; step += 1) {
+      history.push(makeHotRead(`hot-${step}`, String.fromCharCode(97 + step)))
+      const prepared = prepareTurnInput({
+        history,
+        prepareMessages: (messages) => [...messages],
+        toolContext,
+        stepIndex: step,
+        idleTtlExpired: false,
+        thinkingEffort: 'none',
+        signal: new AbortController().signal
+      })
+      expect(prepared.reclaimedObservationTokens).toBe(0)
+      snapshots.push(prepared.request.messages)
+    }
+
+    expect(HOT_WINDOW_STEPS).toBe(2)
+    expect(HOT_OBSERVATION_MIN_BYTES).toBe(10 * 1024)
+    for (let step = 1; step < snapshots.length; step += 1) {
+      expect(snapshots[step].slice(0, snapshots[step - 1].length)).toEqual(snapshots[step - 1])
+    }
+  })
+
+  it('user hits idleTtlExpired with three 15 KiB batches when step age advances, then age >= 2 collapses while hot window stays intact', () => {
+    const observations = new TurnObservations()
+    const toolContext = { definitions: [], historyBudgets: new Map<string, number>(), observations }
+    const makeHotRead = (id: string, ch: string): ChatProviderMessage => ({
+      role: 'tool',
+      parts: [
+        {
+          type: 'tool-result',
+          toolCallId: id,
+          toolName: 'Read',
+          isError: false,
+          output: `${id}-start-${ch.repeat(15 * 1024)}-end`
+        }
+      ]
+    })
+
+    const b0 = makeHotRead('b0', 'a')
+    const b1 = makeHotRead('b1', 'b')
+    const b2 = makeHotRead('b2', 'c')
+
+    // Warm steps record firstSeenStep = 0 for b0 and 1 for b1.
+    prepareTurnInput({
+      history: [b0],
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      stepIndex: 0,
+      idleTtlExpired: false,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+    prepareTurnInput({
+      history: [b0, b1],
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      stepIndex: 1,
+      idleTtlExpired: false,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+
+    // Step 2 with idleTtlExpired: b0 (age 2) collapses to <= 512 B; b1 (age 1) and b2 (age 0) stay hot.
+    const expired = prepareTurnInput({
+      history: [b0, b1, b2],
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      stepIndex: 2,
+      idleTtlExpired: true,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+
+    const msg0 = expired.request.messages[0]
+    if (msg0.role !== 'tool') throw new Error('Expected tool message at index 0.')
+    expect(Buffer.byteLength(msg0.parts[0].output)).toBeLessThanOrEqual(512)
+    expect(msg0.parts[0].output).toContain('ReadToolResult handle=')
+    expect(expired.request.messages[1]).toEqual(b1)
+    expect(expired.request.messages[2]).toEqual(b2)
+    expect(expired.reclaimedObservationTokens).toBeGreaterThan(3_000)
+
+    // Subsequent warm step must preserve the latched eviction and report zero newly reclaimed tokens.
+    const nextWarm = prepareTurnInput({
+      history: [structuredClone(b0), structuredClone(b1), structuredClone(b2)],
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      stepIndex: 3,
+      idleTtlExpired: false,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+    expect(nextWarm.request.messages).toEqual(expired.request.messages)
+    expect(nextWarm.reclaimedObservationTokens).toBe(0)
+  })
+
+  it('user crosses budget with cold and hot-window reads when sawtooth runs, then age >= 2 sweeps first and hot window stays intact', () => {
+    const observations = new TurnObservations()
+    const toolContext = { definitions: [], historyBudgets: new Map<string, number>(), observations }
+    const makeRead = (id: string, ch: string, bytes: number): ChatProviderMessage => ({
+      role: 'tool',
+      parts: [
+        {
+          type: 'tool-result',
+          toolCallId: id,
+          toolName: 'Read',
+          isError: false,
+          output: `${id}-${ch.repeat(bytes)}-end`
+        }
+      ]
+    })
+
+    // b0 (age 2, 16 KiB cold), b1 (age 1, 14 KiB hot window), b2 (age 0, 14 KiB newest) -> ~11,000 tokens total.
+    // With budget = 10_000 (75% sawtooth target = 7_500), sweeping b0 alone (~4,000 tokens) brings total to ~7,100 <= 7_500.
+    const history = [
+      makeRead('cold-0', 'a', 16 * 1024),
+      makeRead('hot-1', 'b', 14 * 1024),
+      makeRead('newest-2', 'c', 14 * 1024)
+    ]
+
+    const prepared = prepareTurnInput({
+      history,
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      applicationInputBudgetTokens: 10_000,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+
+    const m0 = prepared.request.messages[0]
+    if (m0.role !== 'tool') throw new Error('Expected cold batch 0.')
+    expect(Buffer.byteLength(m0.parts[0].output)).toBeLessThanOrEqual(512)
+    expect(prepared.request.messages[1]).toEqual(history[1])
+    expect(prepared.request.messages[2]).toEqual(history[2])
+    expect(prepared.reclaimedObservationTokens).toBeGreaterThan(3_000)
+    expect(prepared.measurement.estimatedInputTokens).toBeLessThanOrEqual(7_500)
+  })
+
+  it('user crushes structured JSON observations when exceeding budget, then SmartCrusher keeps keys IDs boundary items and valid JSON', () => {
+    const uuid = '550e8400-e29b-41d4-a716-446655440000'
+    const commitSha = 'a1b2c3d4e5f67890abcdef1234567890abcdef12'
+    const filePath = 'packages/coding-agent/src/context/smart-crusher.ts'
+    const payload = JSON.stringify({
+      ok: true,
+      count: 42,
+      empty: null,
+      requestId: uuid,
+      commit: commitSha,
+      sourceFile: filePath,
+      errorCode: 'ERR_CONNECTION_REFUSED',
+      lowEntropyNotes: 'a'.repeat(1_200),
+      items: Array.from({ length: 25 }, (_, idx) => ({
+        id: idx,
+        label: `entry-${idx}`,
+        detail: 'z'.repeat(120)
+      }))
+    })
+    const handle = '0123456789abcdef01234567'
+
+    const crushed = crushStructuredJsonObservation(payload, 1_400, handle)
+    expect(crushed).not.toBeNull()
+    const text = crushed ?? ''
+    expect(Buffer.byteLength(text, 'utf8')).toBeLessThanOrEqual(1_400)
+    expect(text).toContain(`ReadToolResult handle=${handle}`)
+
+    const parsed = JSON.parse(text)
+    expect(parsed.ok).toBe(true)
+    expect(parsed.count).toBe(42)
+    expect(parsed.empty).toBeNull()
+    expect(parsed.requestId).toBe(uuid)
+    expect(parsed.commit).toBe(commitSha)
+    expect(parsed.sourceFile).toBe(filePath)
+    expect(parsed.errorCode).toBe('ERR_CONNECTION_REFUSED')
+    expect(parsed.lowEntropyNotes.length).toBeLessThan(300)
+    expect(Array.isArray(parsed.items)).toBe(true)
+    expect(parsed.items).toHaveLength(5)
+    expect(parsed.items[0].id).toBe(0)
+    expect(parsed.items[1].id).toBe(1)
+    expect(parsed.items[2].id).toBe(2)
+    expect(parsed.items[3]).toContain('21 items omitted')
+    expect(parsed.items[3]).toContain(`ReadToolResult handle=${handle}`)
+    expect(parsed.items[4].id).toBe(24)
+
+    expect(shannonEntropyBitsPerChar('aaaaaaaaaa')).toBe(0)
+    expect(isHighEntropyIdentifier(uuid)).toBe(true)
+    expect(isHighEntropyIdentifier('a'.repeat(40))).toBe(false)
+  })
+
+  it('user crushes wide JSON under tight budget or passes non-JSON when calling SmartCrusher, then envelope stays valid and non-JSON returns null', () => {
+    const wideObject: Record<string, string> = {}
+    for (let index = 0; index < 120; index += 1) {
+      wideObject[`field_${index}`] = `value-${'界'.repeat(20)}-${index}`
+    }
+    const handle = 'fedcba9876543210fedcba98'
+    const fallback = crushStructuredJsonObservation(JSON.stringify(wideObject), 200, handle)
+    expect(fallback).not.toBeNull()
+    const fallbackText = fallback ?? ''
+    expect(Buffer.byteLength(fallbackText, 'utf8')).toBeLessThanOrEqual(200)
+    expect(fallbackText).toContain(`ReadToolResult handle=${handle}`)
+    expect(JSON.parse(fallbackText)).toMatchObject({
+      truncated: true,
+      handle: `ReadToolResult handle=${handle}`,
+      originalBytes: Buffer.byteLength(JSON.stringify(wideObject), 'utf8')
+    })
+
+    expect(crushStructuredJsonObservation('plain log line\nnot json', 512, handle)).toBeNull()
+    expect(crushStructuredJsonObservation('"just a string"', 512, handle)).toBeNull()
+    expect(crushStructuredJsonObservation('{"a":1}', 32, handle)).toBeNull()
+  })
+
+  it('user reads large JSON via Read tool when exceeding budget, then provider input produces valid JSON with ReadToolResult handle', () => {
+    const observations = new TurnObservations()
+    const toolContext = { definitions: [], historyBudgets: new Map<string, number>(), observations }
+    const largeJson = JSON.stringify({
+      status: 'ok',
+      records: Array.from({ length: 400 }, (_, i) => ({
+        id: `rec-${i}`,
+        payload: 'x'.repeat(120)
+      }))
+    })
+    const { request } = prepareTurnInput({
+      history: [
+        {
+          role: 'tool',
+          parts: [
+            {
+              type: 'tool-result',
+              toolCallId: 'json-read',
+              toolName: 'Read',
+              output: largeJson,
+              isError: false
+            }
+          ]
+        }
+      ],
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      applicationInputBudgetTokens: 500,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+
+    const msg = request.messages[0]
+    if (msg.role !== 'tool') throw new Error('Expected tool message.')
+    const parsed = JSON.parse(msg.parts[0].output)
+    expect(parsed).toBeDefined()
+    const handleMatch = /ReadToolResult handle=([a-f0-9]{24})/.exec(msg.parts[0].output)
+    expect(handleMatch).not.toBeNull()
+    expect(observations.get(handleMatch?.[1] ?? '')).toBe(largeJson)
+  })
+
+  it('user prunes TurnObservations retaining critical handles when compacting, then retained handles resolve while latches and others clear', () => {
+    const observations = new TurnObservations()
+    const makeResult = (id: string, body: string): ChatProviderToolResultPart => ({
+      type: 'tool-result',
+      toolCallId: id,
+      toolName: 'Read',
+      output: body,
+      isError: false
+    })
+    const r1 = makeResult('c1', 'alpha-'.repeat(200))
+    const r2 = makeResult('c2', 'beta-'.repeat(200))
+    const r3 = makeResult('c3', 'gamma-'.repeat(200))
+
+    const h1 = observations.index(r1) ?? ''
+    const h2 = observations.index(r2) ?? ''
+    const h3 = observations.index(r3) ?? ''
+    expect(observations.getHandle(r1)).toBe(h1)
+    observations.latchBudget(r1, 512)
+    observations.recordFirstSeenStep(r1, 0)
+    observations.invalidateResponseId('resp-1')
+
+    const retainedCount = observations.pruneRetaining(new Set([h1, h3, 'missing-handle']), 2)
+    expect(retainedCount).toBe(2)
+    expect(observations.has(h1)).toBe(true)
+    expect(observations.has(h3)).toBe(true)
+    expect(observations.has(h2)).toBe(false)
+    expect(observations.get(h1)).toBe(r1.output)
+    expect(observations.get(h3)).toBe(r3.output)
+    expect(observations.getLatchedBudget(r1)).toBeUndefined()
+    expect(observations.getFirstSeenStep(r1)).toBeUndefined()
+    expect(observations.isResponseIdInvalidated('resp-1')).toBe(false)
   })
 })
 

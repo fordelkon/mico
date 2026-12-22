@@ -208,6 +208,7 @@ export {
   type ToolExecutionResult,
   ToolValidationError
 } from './tools/contract'
+export { crushStructuredJsonObservation } from './context/smart-crusher'
 export type { McpTool, McpToolSource } from './tools/mcp-tools'
 export type {
   BashExecOptions,
