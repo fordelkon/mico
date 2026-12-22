@@ -4,6 +4,7 @@ import { cn } from '@mico/ui/lib/utils'
 import { XIcon } from 'lucide-react'
 import { Dialog as SheetPrimitive } from 'radix-ui'
 import * as React from 'react'
+import { onOverlayCloseAutoFocus } from './tooltip-focus'
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
   return <SheetPrimitive.Root data-slot="sheet" {...props} />
@@ -40,6 +41,7 @@ function SheetOverlay({
 }
 
 function SheetContent({
+  onCloseAutoFocus,
   className,
   children,
   side = 'right',
@@ -69,6 +71,7 @@ function SheetContent({
     <SheetPortal>
       <SheetOverlay />
       <SheetPrimitive.Content
+        onCloseAutoFocus={onOverlayCloseAutoFocus(onCloseAutoFocus)}
         data-slot="sheet-content"
         data-side={side}
         ref={mergedRef}

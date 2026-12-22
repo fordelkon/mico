@@ -73,6 +73,7 @@ test('user pauses while editing when a reply finishes, then only the saved revis
   await editor.fill('Discard this')
   await editor.press('Escape')
   await expect(edit).toBeFocused()
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
   await edit.press('Enter')
   await expect(editor).toHaveValue(original)
   held.finish()

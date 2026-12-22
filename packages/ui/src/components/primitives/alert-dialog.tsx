@@ -3,6 +3,7 @@ import { dialogRecipe, useInk, useInkContext, useInkScope, useMergedRef } from '
 import { cn } from '@mico/ui/lib/utils'
 import { AlertDialog as AlertDialogPrimitive } from 'radix-ui'
 import * as React from 'react'
+import { onOverlayCloseAutoFocus } from './tooltip-focus'
 
 function AlertDialog({ ...props }: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
   return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />
@@ -37,6 +38,7 @@ function AlertDialogOverlay({
 }
 
 function AlertDialogContent({
+  onCloseAutoFocus,
   className,
   size = 'default',
   ink = true,
@@ -66,6 +68,7 @@ function AlertDialogContent({
     <AlertDialogPortal>
       <AlertDialogOverlay />
       <AlertDialogPrimitive.Content
+        onCloseAutoFocus={onOverlayCloseAutoFocus(onCloseAutoFocus)}
         data-slot="alert-dialog-content"
         data-size={size}
         ref={mergedRef}

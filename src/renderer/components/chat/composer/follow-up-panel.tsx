@@ -273,6 +273,9 @@ function QueueRow({
               )}
               <IconTooltipButton
                 ref={editButton}
+                onFocus={(event) => {
+                  if (wasEditing.current) event.preventDefault()
+                }}
                 label={`Edit message ${position}`}
                 icon={<PencilIcon aria-hidden="true" />}
                 size="icon-sm"

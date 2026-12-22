@@ -2,6 +2,7 @@ import { tooltipRecipe, useInk, useInkScope, useMergedRef } from '@mico/ui/lib/i
 import { cn } from '@mico/ui/lib/utils'
 import { Tooltip as TooltipPrimitive } from 'radix-ui'
 import * as React from 'react'
+import { isRestoringFocus } from './tooltip-focus'
 
 const TooltipProviderContext = React.createContext(false)
 
@@ -46,8 +47,20 @@ function Tooltip({ ...props }: React.ComponentProps<typeof TooltipPrimitive.Root
   return <TooltipPrimitive.Root data-slot="tooltip" {...props} />
 }
 
-function TooltipTrigger({ ...props }: React.ComponentProps<typeof TooltipPrimitive.Trigger>) {
-  return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />
+function TooltipTrigger({
+  onFocus,
+  ...props
+}: React.ComponentProps<typeof TooltipPrimitive.Trigger>) {
+  return (
+    <TooltipPrimitive.Trigger
+      data-slot="tooltip-trigger"
+      {...props}
+      onFocus={(event) => {
+        onFocus?.(event)
+        if (isRestoringFocus(event.currentTarget)) event.preventDefault()
+      }}
+    />
+  )
 }
 
 function TooltipContent({

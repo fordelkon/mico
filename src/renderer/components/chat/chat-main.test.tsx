@@ -488,6 +488,12 @@ describe('ChatMain', () => {
     const tooltip = await screen.findByRole('tooltip')
     expect(tooltip).toHaveTextContent('12% of the 10,000-token application budget')
     expect(tooltip).toHaveTextContent('2 tool results shortened')
+    const user = userEvent.setup()
+    await user.keyboard('{Enter}')
+    expect(screen.getByRole('dialog', { name: 'Conversation context' })).toBeVisible()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(estimate).toHaveFocus())
+    expect(screen.queryByRole('tooltip')).toBeNull()
     rerender(
       <ProviderLibraryProvider>
         <ChatMain

@@ -1,12 +1,14 @@
 import '@testing-library/jest-dom/vitest'
 
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { IconTooltipButton } from '../../../components/composites/icon-tooltip-button'
 import {
   AlertDialog,
+  AlertDialogTrigger,
   AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
@@ -23,6 +25,7 @@ import {
 } from '../../../components/primitives/dialog'
 import {
   Sheet,
+  SheetTrigger,
   SheetContent,
   SheetDescription,
   SheetTitle
@@ -48,6 +51,50 @@ afterEach(() => {
 })
 
 describe('AlertDialog', () => {
+  it.each([
+    {
+      name: 'alert dialog',
+      Root: AlertDialog,
+      Trigger: AlertDialogTrigger,
+      Content: AlertDialogContent,
+      Title: AlertDialogTitle,
+      Description: AlertDialogDescription
+    },
+    {
+      name: 'sheet',
+      Root: Sheet,
+      Trigger: SheetTrigger,
+      Content: SheetContent,
+      Title: SheetTitle,
+      Description: SheetDescription
+    }
+  ])(
+    'user presses Escape when a $name is open, then the trigger regains focus without its tooltip',
+    async ({ Root, Trigger, Content, Title, Description }) => {
+      const user = userEvent.setup()
+      render(
+        <Root>
+          <Trigger asChild>
+            <IconTooltipButton label="Review changes" icon={<svg />} />
+          </Trigger>
+          <Content>
+            <Title>Changes</Title>
+            <Description>Review your changes.</Description>
+            <button type="button">More information</button>
+          </Content>
+        </Root>
+      )
+      const button = screen.getByRole('button', { name: 'Review changes' })
+      await user.tab()
+      expect(screen.getByRole('tooltip')).toHaveTextContent('Review changes')
+      await user.keyboard('{Enter}')
+      expect(screen.getByText('Review your changes.')).toBeVisible()
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(button).toHaveFocus())
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    }
+  )
+
   it('user cancels the dialog when it is open, then nothing is deleted', async () => {
     const user = userEvent.setup()
     function DeleteAction() {

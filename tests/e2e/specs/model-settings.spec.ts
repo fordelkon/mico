@@ -14,6 +14,8 @@ test('user edits model limits when configuring a provider, then chat uses the sa
   await app.electronApp.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0].setSize(1280, 900)
   )
+  await edit.hover()
+  await expect(page.getByRole('tooltip')).toHaveText(`Edit ${provider.modelId}`)
   await edit.click()
   const dialog = page.getByRole('dialog', { name: 'Edit model' })
   await dialog.getByLabel('Context window').fill('65536')
@@ -22,6 +24,10 @@ test('user edits model limits when configuring a provider, then chat uses the sa
   await page.screenshot({ path: testInfo.outputPath('edit.png'), scale: 'css' })
   await dialog.getByRole('button', { name: 'Save changes' }).click()
   await expect(dialog).toBeHidden()
+  await expect(edit).toBeFocused()
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+  await edit.hover()
+  await expect(page.getByRole('tooltip')).toHaveText(`Edit ${provider.modelId}`)
   await page.getByRole('button', { name: 'Chat', exact: true }).click()
   await page.getByRole('button', { name: 'Thinking depth' }).click()
   await page.getByRole('menuitemradio', { name: 'Off', exact: true }).click()
@@ -38,4 +44,20 @@ test('user edits model limits when configuring a provider, then chat uses the sa
   await expect(app.window.getByRole('button', { name: 'Thinking effort: Off' })).toBeVisible()
   await sendUserMessage(app.window, 'Use my model settings')
   expect(provider.requests[0]).toMatchObject({ max_tokens: 4096, temperature: 0 })
+})
+
+test('user chooses a thinking effort when hovering the selector, then focus returns without a tooltip', async ({
+  app
+}) => {
+  const page = app.window
+  const trigger = page.getByRole('button', { name: /^Thinking effort:/ })
+  const tooltip = page.getByRole('tooltip')
+  await trigger.hover()
+  await expect(tooltip).toBeVisible()
+  await trigger.click()
+  await page.getByRole('menuitemradio', { name: /^High/ }).click()
+  await expect(trigger).toBeFocused()
+  await expect(tooltip).toHaveCount(0)
+  await trigger.hover()
+  await expect(tooltip).toHaveText('Thinking effort: High')
 })

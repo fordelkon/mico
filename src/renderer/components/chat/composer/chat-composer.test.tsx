@@ -1205,6 +1205,9 @@ describe('ChatComposer', () => {
 
     expect(screen.getByRole('textbox', { name: 'Search workspaces' })).toBeVisible()
     expect(screen.queryByRole('tooltip')).toBeNull()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(trigger).toHaveFocus())
+    expect(screen.queryByRole('tooltip')).toBeNull()
   })
 
   it('user selects the remembered workspace when opening the menu, then the parent receives it', async () => {
@@ -1515,6 +1518,12 @@ describe('ChatComposer', () => {
     await user.keyboard('{Enter}')
     expect(screen.getByRole('menu')).toBeVisible()
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(trigger).toHaveFocus())
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    await user.tab({ shift: true })
+    await user.tab()
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Thinking effort: Medium')
   })
 
   it('user sees only advertised efforts when opening the thinking menu, then the rest are missing', async () => {

@@ -2,6 +2,7 @@ import { popoverRecipe, useInk, useInkScope, useMergedRef } from '@mico/ui/lib/i
 import { cn } from '@mico/ui/lib/utils'
 import { Popover as PopoverPrimitive } from 'radix-ui'
 import * as React from 'react'
+import { onOverlayCloseAutoFocus } from './tooltip-focus'
 
 function Popover({ ...props }: React.ComponentProps<typeof PopoverPrimitive.Root>) {
   return <PopoverPrimitive.Root data-slot="popover" {...props} />
@@ -12,6 +13,7 @@ function PopoverTrigger({ ...props }: React.ComponentProps<typeof PopoverPrimiti
 }
 
 function PopoverContent({
+  onCloseAutoFocus,
   className,
   align = 'center',
   sideOffset = 4,
@@ -38,6 +40,7 @@ function PopoverContent({
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Content
+        onCloseAutoFocus={onOverlayCloseAutoFocus(onCloseAutoFocus)}
         data-slot="popover-content"
         align={align}
         sideOffset={sideOffset}

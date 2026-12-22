@@ -5,6 +5,7 @@ import { cn } from '@mico/ui/lib/utils'
 import { CheckIcon, ChevronRightIcon } from 'lucide-react'
 import { DropdownMenu as DropdownMenuPrimitive } from 'radix-ui'
 import * as React from 'react'
+import { onOverlayCloseAutoFocus } from './tooltip-focus'
 
 function DropdownMenu({ ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
   return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />
@@ -23,6 +24,7 @@ function DropdownMenuTrigger({
 }
 
 function DropdownMenuContent({
+  onCloseAutoFocus,
   className,
   align = 'start',
   sideOffset = 4,
@@ -49,6 +51,7 @@ function DropdownMenuContent({
   return (
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
+        onCloseAutoFocus={onOverlayCloseAutoFocus(onCloseAutoFocus)}
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
         align={align}

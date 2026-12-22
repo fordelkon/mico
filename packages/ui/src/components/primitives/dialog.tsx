@@ -4,6 +4,7 @@ import { cn } from '@mico/ui/lib/utils'
 import { XIcon } from 'lucide-react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import * as React from 'react'
+import { onOverlayCloseAutoFocus } from './tooltip-focus'
 
 function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />
@@ -40,6 +41,7 @@ function DialogOverlay({
 }
 
 function DialogContent({
+  onCloseAutoFocus,
   className,
   children,
   showCloseButton = true,
@@ -69,6 +71,7 @@ function DialogContent({
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Content
+        onCloseAutoFocus={onOverlayCloseAutoFocus(onCloseAutoFocus)}
         data-slot="dialog-content"
         ref={mergedRef}
         {...scope}
