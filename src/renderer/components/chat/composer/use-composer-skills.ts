@@ -5,6 +5,9 @@ import {
   type SkillSource
 } from '@mico/coding-agent/contracts'
 import * as React from 'react'
+import { usePreferences } from '@renderer/hooks/use-preferences'
+import type { PromptTemplate } from '@shared/ipc/schemas/workspace-settings'
+import { visiblePrompts } from './prompt-template'
 import { COMPACT_COMMAND } from './composer-commands'
 
 type CatalogState = {
@@ -17,6 +20,7 @@ type CatalogState = {
 
 type ComposerCommandItem = {
   kind: 'command'
+  prompt?: PromptTemplate
   id: string
   name: string
   token: string
@@ -64,6 +68,11 @@ function useComposerSkills(
   { offerCompactCommand, caret }: { offerCompactCommand: boolean; caret: number }
 ) {
   const requestedProjectId = projectId ?? undefined
+  const { value: workspace } = usePreferences('workspace')
+  const prompts = React.useMemo(
+    () => visiblePrompts(workspace?.prompts ?? [], requestedProjectId),
+    [workspace, requestedProjectId]
+  )
   const [state, setState] = React.useState<CatalogState>({
     projectId: requestedProjectId,
     revision: 0,
@@ -147,9 +156,21 @@ function useComposerSkills(
     const matchesQuery = (name: string): boolean =>
       name.toLocaleLowerCase().includes(normalizedQuery)
     if (queryMode === 'slash') {
-      return offerCompactCommand && matchesQuery(COMPACT_COMMAND.name)
-        ? [COMPACT_COMMAND]
-        : EMPTY_MATCHES
+      const commands: ComposerCommandItem[] = []
+      if (offerCompactCommand && matchesQuery(COMPACT_COMMAND.name)) commands.push(COMPACT_COMMAND)
+      for (const prompt of prompts) {
+        if (!matchesQuery(prompt.name)) continue
+        commands.push({
+          kind: 'command',
+          id: prompt.id,
+          name: prompt.name,
+          token: `/${prompt.name}`,
+          label: prompt.projectId ? 'Workspace prompt' : 'Prompt',
+          description: prompt.description || prompt.content,
+          prompt
+        })
+      }
+      return commands
     }
     const skillMatches = invocableSkills.filter((skill) => matchesQuery(skill.name))
     skillMatches.sort((left, right) => {
@@ -158,7 +179,7 @@ function useComposerSkills(
       return leftPrefix - rightPrefix
     })
     return skillMatches.map((skill): ComposerSkillItem => ({ ...skill, kind: 'skill' }))
-  }, [invocableSkills, offerCompactCommand, query, queryMode])
+  }, [invocableSkills, offerCompactCommand, prompts, query, queryMode])
 
   const selectedIndex =
     selection.draft === draft ? Math.min(selection.index, Math.max(0, matches.length - 1)) : 0
@@ -169,10 +190,19 @@ function useComposerSkills(
   // it stay untouched. The trailing space separates the token from its
   // arguments, and the caret lands right after it.
   const applyCompletion = React.useCallback(
-    (item: ComposerMenuItem): ComposerCompletion => {
+    (item: ComposerMenuItem, expanded?: string): ComposerCompletion => {
       // Skill entries always complete to `$name`; the slash menu offers commands
       // only, so no slash skill token exists.
-      const token = item.kind === 'command' ? COMPACT_COMMAND.token : `$${item.name}`
+      if (item.kind === 'command' && item.prompt) {
+        const text = expanded ?? item.prompt.content
+        return {
+          text,
+          caret: tokenStart + text.length,
+          replacedStart: tokenStart,
+          replacedEnd: tokenEnd
+        }
+      }
+      const token = item.kind === 'command' ? item.token : `$${item.name}`
       const existingSuffix = draft.slice(tokenEnd)
       return {
         text: `${token}${existingSuffix[0] || ' '}`,
@@ -243,6 +273,7 @@ function useComposerSkills(
 
   return {
     isOpen,
+    hasPrompts: prompts.length > 0,
     // The composer styles each open menu by its query mode; the catalog-driven
     // fields below stay invisible to the slash menu, which offers commands
     // alone and never depends on the skill catalog.

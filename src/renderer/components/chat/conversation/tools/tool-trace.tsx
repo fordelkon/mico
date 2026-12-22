@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import * as React from 'react'
 import * as z from 'zod'
+import { useReadingPreferences } from '../../../settings/appearances/reading-preferences'
 import { editPreview } from './edit-preview'
 import {
   formatGenericToolPayload,
@@ -582,7 +583,12 @@ const ToolTrace = React.memo(function ToolTrace({
   ]
     .filter(Boolean)
     .join(' ')
-  const isExpanded = userExpanded ?? (isFailed && hasPanel)
+  const { tools } = useReadingPreferences()
+  const autoOpen =
+    isFailed ||
+    tools === 'all' ||
+    (tools === 'edits' && (part.toolName === 'Edit' || part.toolName === 'Write'))
+  const isExpanded = userExpanded ?? (autoOpen && hasPanel)
   const genericDetails = React.useMemo(
     () => (hasGenericPanel && (hasOpened || isExpanded) ? genericToolDetails(part) : null),
     [hasGenericPanel, hasOpened, isExpanded, part]

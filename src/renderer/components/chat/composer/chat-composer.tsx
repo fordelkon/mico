@@ -11,6 +11,7 @@ import { Alert, Button, Paper, Textarea } from '@mico/ui'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import { CircleAlertIcon, TriangleAlertIcon } from 'lucide-react'
 import * as React from 'react'
+import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
 import { ChatModelSelector } from './chat-model-selector'
 import { ComposerActionGroup } from './composer-action-group'
 import { ComposerAttachmentList, ComposerAttachments } from './composer-attachments'
@@ -182,6 +183,7 @@ function ChatComposer({
     textareaRef.current = node
     setTextarea(node)
   }, [])
+  const { followUp, sendKey } = useReadingPreferences()
   const compositionRef = React.useRef(false)
   // IME composition hides the highlight mirror so the native glyphs and
   // underline stay visible; the keydown guard keeps awaiting confirmation.
@@ -396,24 +398,18 @@ function ChatComposer({
         return
       }
     }
-    if (
-      showFollowUps &&
-      onQueue &&
-      event.key === 'Enter' &&
-      (event.ctrlKey || event.metaKey) &&
-      !event.altKey &&
-      !event.shiftKey
-    ) {
+    const modifiedEnter =
+      event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey
+    if (showFollowUps && modifiedEnter && (followUp === 'queue' ? onQueue : onSteer)) {
       event.preventDefault()
-      submitFollowUp('queue')
+      submitFollowUp(followUp)
       return
     }
-    // Enter submits only when submission is actually possible; otherwise the
-    // browser's default newline applies. Stop-mode drafts stay editable, and
-    // modified Enter keystrokes keep their platform behavior.
+    // Never send an incomplete command or skill from the completion menu.
     if (
-      event.key === 'Enter' &&
-      isPlainKey &&
+      (sendKey === 'enter'
+        ? event.key === 'Enter' && isPlainKey
+        : modifiedEnter && !skills.isOpen) &&
       mode === 'send' &&
       !draft.isSending &&
       canSubmitDraft

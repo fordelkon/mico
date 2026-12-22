@@ -19,6 +19,8 @@ import { formatExactBytes, utf8ByteLength } from '@renderer/utils/format-bytes'
 import { CheckIcon, CircleMinusIcon, CopyIcon, FileTextIcon } from 'lucide-react'
 import * as React from 'react'
 
+import { SpeechButton } from '../../settings/chat/speech'
+import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
 import { Markdown } from '../../markdown/markdown'
 import {
   type AgentActivityPart,
@@ -27,6 +29,21 @@ import {
   type ToolActivityPart
 } from './agent-activity'
 import { SteeringReceiptRow } from './steering-receipts'
+
+function MessageText({
+  text,
+  isStreaming
+}: {
+  text: string
+  isStreaming: boolean
+}): React.JSX.Element {
+  const { markdown } = useReadingPreferences()
+  return markdown ? (
+    <Markdown text={text} isStreaming={isStreaming} />
+  ) : (
+    <div className="whitespace-pre-wrap wrap-anywhere">{text}</div>
+  )
+}
 
 type ChatMessageProps = {
   message: MicoUIMessage
@@ -384,11 +401,11 @@ function ChatMessageComponent({
                   />
                 ) : (
                   <Bubble align="start" ink={false} variant="ghost" className="w-full">
-                    <BubbleContent className="chat-assistant-prose w-full px-0 py-0 font-serif text-[15.5px] leading-[1.75] text-text-primary">
+                    <BubbleContent className="chat-assistant-prose w-full px-0 py-0 chat-reply-type text-text-primary">
                       <div data-testid="answer-content">
                         {/* Only the tail block still streams; settled interim
                             text must not carry the live caret. */}
-                        <Markdown
+                        <MessageText
                           isStreaming={
                             isStreaming && !feedback && index === assistantBlocks.length - 1
                           }
@@ -414,7 +431,7 @@ function ChatMessageComponent({
           >
             <BubbleContent className="rounded-(--radius-message) border-0 px-4 py-2.5 text-[15px] leading-[1.6]">
               <div data-testid="answer-content">
-                <Markdown isStreaming={isStreaming} text={text} />
+                <MessageText isStreaming={isStreaming} text={text} />
               </div>
             </BubbleContent>
           </Bubble>
@@ -445,6 +462,7 @@ function ChatMessageComponent({
               tooltip={copyState === 'copied' ? 'Copied' : 'Copy message'}
               onClick={handleCopy}
             />
+            {!isUser && text && <SpeechButton text={text} />}
           </MessageFooter>
         )}
       </MessageContent>

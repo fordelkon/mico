@@ -2,6 +2,7 @@ import { Button } from '@mico/ui'
 import { ChevronDownIcon } from 'lucide-react'
 import * as React from 'react'
 
+import { useReadingPreferences } from '../../../settings/appearances/reading-preferences'
 import {
   firstErrorLine,
   getToolActivityState,
@@ -36,10 +37,11 @@ const ToolTraceGroup = React.memo(function ToolTraceGroup({
   isLive = true,
   parts
 }: ToolTraceGroupProps): React.JSX.Element {
-  const [userExpanded, setExpanded] = React.useState(false)
+  const { tools } = useReadingPreferences()
+  const [userExpanded, setExpanded] = React.useState<boolean>()
   const [animateDisclosure, setAnimateDisclosure] = React.useState(false)
   const isSingle = parts.length === 1
-  const isExpanded = isSingle || userExpanded
+  const isExpanded = isSingle || (userExpanded ?? tools === 'all')
   const preserveReading = (): void => {
     if (isSingle) setExpanded(true)
   }
@@ -96,7 +98,7 @@ const ToolTraceGroup = React.memo(function ToolTraceGroup({
           variant="ghost"
           onClick={(event) => {
             setAnimateDisclosure(event.detail > 0)
-            setExpanded((current) => !current)
+            setExpanded(!isExpanded)
           }}
         >
           <ToolNode state={nodeState} toolName="Read" />

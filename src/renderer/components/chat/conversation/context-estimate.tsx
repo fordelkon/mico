@@ -14,6 +14,7 @@ import {
 import { ChevronUpIcon, Minimize2Icon, TriangleAlertIcon } from 'lucide-react'
 import * as React from 'react'
 
+import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
 type BreakdownBucketDescriptor = {
   readonly key: keyof ContextTokenBreakdown
   readonly label: string
@@ -54,6 +55,7 @@ function ChatContextEstimate({
   canCompact: boolean
   onCompact: () => void
 }): React.JSX.Element {
+  const { showTokens } = useReadingPreferences()
   const [open, setOpen] = React.useState(false)
   const {
     estimatedInputTokens: input,
@@ -135,7 +137,7 @@ function ChatContextEstimate({
                       />
                     </span>
                   )}
-                  Approximate input: {input.toLocaleString()} tokens
+                  {showTokens ? `Approximate input: ${input.toLocaleString()} tokens` : 'Context'}
                   <ChevronUpIcon
                     aria-hidden="true"
                     className={

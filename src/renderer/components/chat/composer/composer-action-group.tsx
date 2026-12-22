@@ -2,6 +2,7 @@ import { Button, IconSwap, Kbd, Spinner, Tooltip, TooltipContent, TooltipTrigger
 import { ArrowUpIcon, ListPlusIcon, SignpostIcon, SquareIcon } from 'lucide-react'
 import * as React from 'react'
 
+import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
 import { EnsureComposerTooltipProvider } from './composer-tooltip-context'
 
 type ComposerActionGroupProps = {
@@ -114,6 +115,15 @@ function ComposerActionGroup({
   onStop
 }: ComposerActionGroupProps): React.JSX.Element {
   const isMac = window.api.windowControls.platform === 'darwin'
+  const { followUp, sendKey } = useReadingPreferences()
+  const modifiedShortcut = 'Control+Enter Meta+Enter'
+  const modifier = <Kbd ink={false}>{isMac ? '⌘' : 'Ctrl'}</Kbd>
+  const followUpKeys = (
+    <span className="inline-flex items-center gap-0.5">
+      {modifier}
+      <Kbd ink={false}>↵</Kbd>
+    </span>
+  )
   const followUpDisabled = isSending || isComposing || Boolean(followUpDisabledReason)
   const queueDisabledGuidance =
     followUpDisabledReason ??
@@ -165,14 +175,11 @@ function ComposerActionGroup({
               size="sm"
               buttonClassName="chat-composer-footer__follow-up h-7.5 gap-1.5 rounded-lg border-0 bg-surface-secondary text-xs font-medium text-text-primary transition-[background-color,color,transform] duration-150 ease-out hover:bg-muted active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
               label="Queue message"
-              ariaKeyshortcuts="Control+Enter Meta+Enter"
+              ariaKeyshortcuts={followUp === 'queue' ? modifiedShortcut : undefined}
               tooltip={
                 <span className="inline-flex items-center gap-1.5">
                   <span>Send after a successful reply</span>
-                  <span className="inline-flex items-center gap-0.5">
-                    <Kbd ink={false}>{isMac ? '⌘' : 'Ctrl'}</Kbd>
-                    <Kbd ink={false}>↵</Kbd>
-                  </span>
+                  {followUp === 'queue' && followUpKeys}
                 </span>
               }
               disabled={followUpDisabled}
@@ -190,7 +197,16 @@ function ComposerActionGroup({
               size="sm"
               buttonClassName="chat-composer-footer__follow-up h-7.5 gap-1.5 rounded-lg border-0 bg-surface-secondary text-xs font-medium text-text-primary transition-[background-color,color,transform] duration-150 ease-out hover:bg-muted active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
               label="Steer current reply"
-              tooltip="Guide the next model step. Running tools and pending approvals continue unchanged."
+              ariaKeyshortcuts={followUp === 'steer' ? modifiedShortcut : undefined}
+              tooltip={
+                <span className="inline-flex items-center gap-1.5">
+                  <span>
+                    Guide the next model step. Running tools and pending approvals continue
+                    unchanged.
+                  </span>
+                  {followUp === 'steer' && followUpKeys}
+                </span>
+              }
               disabled={followUpDisabled}
               disabledGuidance={steerDisabledGuidance}
               onClick={onSteer}
@@ -208,6 +224,9 @@ function ComposerActionGroup({
         disabledGuidance={primaryDisabledGuidance}
         ink={true}
         label={primaryLabel}
+        ariaKeyshortcuts={
+          mode === 'send' ? (sendKey === 'modified' ? modifiedShortcut : 'Enter') : undefined
+        }
         seed="composer-primary-action"
         tooltip={
           mode === 'stop' ? (
@@ -215,6 +234,7 @@ function ComposerActionGroup({
           ) : (
             <span className="inline-flex items-center gap-1.5">
               <span>{primaryLabel}</span>
+              {sendKey === 'modified' && modifier}
               <Kbd ink={false}>↵</Kbd>
             </span>
           )

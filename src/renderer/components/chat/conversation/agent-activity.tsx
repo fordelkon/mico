@@ -4,6 +4,7 @@ import type { ReasoningUIPart } from 'ai'
 import { ChevronDownIcon, ListChecksIcon } from 'lucide-react'
 import * as React from 'react'
 
+import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
 import { ThinkingTrace } from './tools/thinking-trace'
 import {
   getToolActivityLabel,
@@ -126,7 +127,9 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
   // A long, successful run can yield the reading column to the answer. If the
   // user inspected a row while it ran, keep that row and its viewport mounted.
   // Successful delegations and handoffs can still report failures or blockers.
+  const { foldTimeline } = useReadingPreferences()
   const canFold =
+    foldTimeline &&
     (!isStreaming || isSettled) &&
     segments.length >= 4 &&
     tools.length > 0 &&

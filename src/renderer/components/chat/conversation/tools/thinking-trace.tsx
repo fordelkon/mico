@@ -1,6 +1,7 @@
 import { Button } from '@mico/ui'
 import { ChevronDownIcon, LightbulbIcon } from 'lucide-react'
 import * as React from 'react'
+import { useReadingPreferences } from '../../../settings/appearances/reading-preferences'
 import { useTraceScroll } from './use-trace-scroll'
 
 type ThinkingTraceProps = {
@@ -22,7 +23,10 @@ const ThinkingTrace = React.memo(function ThinkingTrace({
   // The reasoning part's own lifecycle state gates isStreaming upstream, so the
   // label follows the reasoning-end chunk instead of list position.
   const isThinking = isStreaming
-  const [expanded, setExpanded] = React.useState(false)
+  const { reasoning } = useReadingPreferences()
+  const [manualOpen, setExpanded] = React.useState<boolean>()
+  const expanded =
+    manualOpen ?? (reasoning === 'expanded' || (reasoning === 'streaming' && isThinking))
   const [hasOpened, setHasOpened] = React.useState(false)
   const followActive = expanded && isThinking
   const { contentRef, viewportRef, onScroll } = useTraceScroll(
@@ -74,7 +78,7 @@ const ThinkingTrace = React.memo(function ThinkingTrace({
           onClick={(event) => {
             setAnimateDisclosure(event.detail > 0)
             setHasOpened(true)
-            setExpanded((current) => !current)
+            setExpanded(!expanded)
           }}
         >
           {triggerContent}

@@ -13,7 +13,7 @@
 .chat-assistant-prose
   .mico-markdown
   :is(p:not(:has(.mico-math--display)), ul, ol, blockquote, h1, h2, h3, h4, h5, h6, hr) {
-  max-width: 46rem;
+  max-width: min(100%, calc(var(--chat-column-max-width, 48rem) - 2rem));
 }
 
 /* Soft alpha edge-fade only along overflowing edges while keeping the rightmost

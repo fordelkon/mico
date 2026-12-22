@@ -5,6 +5,7 @@ import type { ThemedToken } from 'shiki/core'
 import { Button, Spinner } from '@mico/ui'
 import { cn } from '@mico/ui/lib/utils'
 
+import { useReadingPreferences } from '../settings/appearances/reading-preferences'
 import { useStreamingCodeHighlight } from './use-streaming-code-highlight'
 
 type ChatCodeBlockProps = {
@@ -56,11 +57,14 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
   isStreaming,
   language,
   outputLabel,
-  showLineNumbers = true
+  showLineNumbers: allowLineNumbers = true
 }: ChatCodeBlockProps): React.JSX.Element {
   const copyTimerRef = React.useRef<number | undefined>(undefined)
   const [copied, setCopied] = React.useState(false)
-  const [wrapLines, setWrapLines] = React.useState(false)
+  const { lineNumbers, wrap } = useReadingPreferences()
+  const showLineNumbers = allowLineNumbers && lineNumbers
+  const [wrapOverride, setWrapOverride] = React.useState<boolean>()
+  const wrapLines = wrapOverride ?? wrap
   const normalizedLanguage = language ?? 'text'
   const { isFallback, source, tokenLines } = useStreamingCodeHighlight({
     code,
@@ -90,9 +94,7 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
     copyTimerRef.current = window.setTimeout(() => setCopied(false), 1600)
   }, [code])
 
-  const toggleWrapLines = React.useCallback(() => {
-    setWrapLines((current) => !current)
-  }, [])
+  const toggleWrapLines = (): void => setWrapOverride(!wrapLines)
 
   return (
     <div
