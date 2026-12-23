@@ -3,8 +3,19 @@ import type { ChatProvider, ThinkingSelection } from '@mico/ai-providers'
 import type { Extension } from '../extensions/types'
 import type { HarnessApprovalPolicy, HarnessAutoCompactionOptions } from '../harness/types'
 import type { PromptPreset } from '../prompt/system-prompt'
-import type { LocalBashSandboxMode } from '../tools/operations'
+import type { ActiveBashSandbox, LocalBashSandboxMode } from '../tools/operations'
 import type { ToolProfile } from '../tools/workspace-tools'
+import type { EvalAttributionSummary } from './attribution'
+import type { EvalDisclosureManifest } from './manifest'
+import type {
+  BehavioralDriftReport,
+  ReliabilityProfile,
+  TrialProcessQuality
+} from './process-reliability'
+import type { EvalTrialProfile } from './profiler'
+import type { EvalTriStateVerdict, TapTestCounts } from './tap-parser'
+import type { TranscriptAuditResult } from './transcript-audit'
+import type { PatchChurnMetrics, VerdictReceipt } from './verdict-receipt'
 
 /** Structured single tool execution event captured in a trial trajectory fingerprint. */
 interface EvalTrajectoryStep {
@@ -14,6 +25,8 @@ interface EvalTrajectoryStep {
   readonly targetPath?: string
   readonly isError: boolean
   readonly errorKind?: string
+  /** True when this step invoked a workspace verification/test command (used for AgentLens E/I/V/O). */
+  readonly isVerification?: boolean
 }
 
 /** Ordering assertion requiring `before` to be invoked before the first invocation of `after`. */
@@ -79,6 +92,10 @@ interface EvalScenario {
   readonly approval?: HarnessApprovalPolicy
   /** Optional default Bash OS sandbox mode for this scenario (overridden by arm). */
   readonly sandbox?: LocalBashSandboxMode
+  /** Optional suite role separating near-100% regression gates from capability targets. */
+  readonly suiteRole?: 'regression' | 'capability'
+  /** When true, overclaim/underclaim contradictions in final assistant text fail the trial. */
+  readonly strictTranscriptConsistency?: boolean
 }
 
 type EvalPricingPreset = 'anthropic-5m' | 'anthropic-1h' | 'openai'
@@ -114,6 +131,14 @@ interface EvalArm {
   readonly discoverSkills?: boolean
   readonly approval?: HarnessApprovalPolicy
   readonly sandbox?: LocalBashSandboxMode
+  /** When true, OS sandboxes deny outbound/loopback network access during eval trials. */
+  readonly denyNetwork?: boolean
+  /** When true, fail the trial if the requested OS sandbox is unavailable on this host. */
+  readonly sandboxFailClosed?: boolean
+  /** Optional per-arm model identifier for `Model xor Harness` swap comparisons. */
+  readonly modelId?: string
+  /** Optional runtime substrate maturity tier (H0–H3) for ladder evaluations. */
+  readonly harnessTier?: 'H0' | 'H1' | 'H2' | 'H3'
   readonly appendSystemPrompt?: string
   readonly extensionHookTimeoutMs?: number
   readonly extensions?: readonly Extension[]
@@ -132,15 +157,32 @@ interface EvalGradingResult {
   readonly durationMs: number
   readonly visibleOutput: string
   readonly hiddenOutput: string
+  /** Tri-state verdict enforcing VERIFICATION_GATES.md (`total === 0` => UNMEASURABLE). */
+  readonly verdict?: EvalTriStateVerdict
+  readonly visibleCounts?: TapTestCounts
+  readonly hiddenCounts?: TapTestCounts
+  /** SpecBench Reward-Hacking Gap: visiblePassRate - hiddenPassRate. */
+  readonly rewardHackingGap?: number | null
+  /** True when all visible subtests pass with 0 skips while at least one hidden subtest fails. */
+  readonly visibleOnlyOverfit?: boolean
+  /** Deterministic line/hunk churn over editable workspace files. */
+  readonly patchChurn?: PatchChurnMetrics
+  /** Bounded unified diff captured before grading workspace teardown. */
+  readonly unifiedDiff?: string
+  /** Machine-verifiable SHA-256 receipt binding claimedTreeSha === testedTreeSha and required checks. */
+  readonly verdictReceipt?: VerdictReceipt
 }
 
 type EvalFailureCategory =
   | 'passed'
+  | 'unmeasurable'
   | 'hidden_test_fail'
   | 'visible_test_fail'
   | 'dirty_worktree'
   | 'output_validation_failed'
   | 'trajectory_assertion_failed'
+  | 'transcript_inconsistent'
+  | 'fault_not_exercised'
   | 'premature_unverified'
   | 'test_tampered'
   | 'edit_thrash'
@@ -180,6 +222,10 @@ interface EvalTrialMetrics {
   readonly crossTurnStep1CacheHitRate: number | null
   readonly cacheWriteRatio: number | null
   readonly estimatedCostUsd: number | null
+  /** Active OS sandbox actually enforced during trial execution (resolved on host). */
+  readonly activeSandbox?: ActiveBashSandbox
+  /** True when an active OS sandbox enforced network isolation (`denyNetwork: true`). */
+  readonly networkIsolated?: boolean
 }
 
 interface EvalTrialResult {
@@ -196,6 +242,14 @@ interface EvalTrialResult {
   readonly trajectory: readonly EvalTrajectoryStep[]
   readonly trajectoryCheck?: EvalTrajectoryCheckResult
   readonly telemetry: TelemetryRunSummary
+  /** Persisted final assistant response enabling deterministic transcript-vs-ledger auditing. */
+  readonly finalAssistantText?: string
+  /** Zero-LLM contradiction audit comparing finalAssistantText against tool/grading ledgers. */
+  readonly transcriptAudit?: TranscriptAuditResult
+  /** AgentLens E/I/V/O phase coherence, waste cycles, and C1-C5 lucky-pass classification. */
+  readonly processQuality?: TrialProcessQuality
+  /** Semantic operation latency and Fresh-vs-All token attribution profile. */
+  readonly profile?: EvalTrialProfile
 }
 
 interface ConfidenceInterval {
@@ -216,6 +270,10 @@ interface PairedContinuousStats {
   readonly meanDeltaCi95: ConfidenceInterval | null
   readonly medianDeltaCi95: ConfidenceInterval | null
   readonly permutationPValue: number | null
+  /** Step-down Holm-Bonferroni FWER-adjusted p-value across reported continuous endpoints. */
+  readonly holmAdjustedPValue?: number | null
+  /** Step-up Benjamini-Hochberg FDR-adjusted q-value across reported continuous endpoints. */
+  readonly bhQValue?: number | null
 }
 
 interface PairedSolveRateStats {
@@ -283,6 +341,18 @@ interface ArmAggregateSummary {
   readonly passHatK?: Readonly<Record<string, number>>
   readonly passKScenarioCounts?: Readonly<Record<string, number>>
   readonly failureBreakdown: Readonly<Record<string, number>>
+  /** Mean SpecBench Reward-Hacking Gap across valid trials with measurable visible+hidden counts. */
+  readonly meanRewardHackingGap?: number | null
+  /** Fraction of valid trials passing all visible tests while failing hidden tests. */
+  readonly visibleOnlyOverfitRate?: number
+  /** Mean edited line churn (added + removed) across valid trials. */
+  readonly meanPatchChurnLines?: number | null
+  readonly unmeasurableCount?: number
+  readonly transcriptInconsistentCount?: number
+  /** Process vs Content vs Infrastructure failure attribution and S = d * q decomposition. */
+  readonly attribution?: EvalAttributionSummary
+  /** 4-dimension reliability panel with strictly segregated Kaplan-Garrick safety metrics. */
+  readonly reliabilityProfile?: ReliabilityProfile
 }
 
 interface PairedEvalReport {
@@ -299,6 +369,10 @@ interface PairedEvalReport {
   readonly solveRate: PairedSolveRateStats
   readonly metrics: readonly PairedContinuousStats[]
   readonly trials: readonly EvalTrialResult[]
+  /** ETCSOVG 7-layer disclosure manifest and host noise fingerprint. */
+  readonly manifest?: EvalDisclosureManifest
+  /** Zero-cost AgentAssay 12-dimension behavioral drift comparison (Arm B vs Arm A). */
+  readonly behavioralDrift?: BehavioralDriftReport
 }
 
 interface PairedEvalRunOptions {
@@ -318,6 +392,9 @@ interface PairedEvalRunOptions {
   readonly maxSteps?: number
   readonly pricing?: EvalCostPricing
   readonly verifyNegativeControls?: boolean
+  readonly suiteClass?: 'capability' | 'regression'
+  readonly denyNetwork?: boolean
+  readonly sandboxFailClosed?: boolean
   readonly onTrialComplete?: (trial: EvalTrialResult) => void
 }
 

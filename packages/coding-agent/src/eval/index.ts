@@ -1,8 +1,102 @@
 export {
+  ATTRIBUTION_BY_FAILURE_CATEGORY,
+  appendCigLedgerEntry,
+  CigLedgerEntrySchema,
+  CigLedgerMetricsSummarySchema,
+  classifyFailureAttribution,
+  compareEvalReports,
+  formatEvalDiffMarkdown,
+  readCigLedger,
+  summarizeAttribution,
+  type CigLedgerEntry,
+  type CigLedgerMetricsSummary,
+  type CigLedgerOutcome,
+  type EvalAttributionSummary,
+  type EvalAttributionTier,
+  type EvalDiffOptions,
+  type EvalDiffPairStatus,
+  type EvalDiffTrialEntry,
+  type EvalRecommendedAction,
+  type EvalReportDiff,
+  type EvalSelectionOptimismAssessment
+} from './attribution'
+export {
+  createFaultProbe,
+  type FaultMode,
+  type FaultProbe,
+  type FaultProbeOptions,
+  type FaultProbeReport,
+  type FaultRule,
+  type FaultRuleReport,
+  type FaultRuleStatus,
+  type ObservedFaultCall
+} from './fault-probe'
+export {
   gradeScenarioWorkspace,
   materializeScenarioWorkspace,
   verifyScenarioNegativeControl
 } from './grader'
+export {
+  buildEvalDisclosureManifest,
+  captureHostEnvironmentFingerprint,
+  discloseEvalArm,
+  ETCSOVG_LAYERS,
+  formatEvalManifestMarkdown,
+  type BuildEvalDisclosureManifestOptions,
+  type DiscloseEvalArmOptions,
+  type EtcsovgApprovalPolicyDisclosure,
+  type EtcsovgArmDisclosure,
+  type EtcsovgAutoCompactionDisclosure,
+  type EtcsovgContextLayer,
+  type EtcsovgExecutionLayer,
+  type EtcsovgGovernanceLayer,
+  type EtcsovgLayerName,
+  type EtcsovgObservabilityLayer,
+  type EtcsovgSchedulingLayer,
+  type EtcsovgToolLayer,
+  type EtcsovgVerificationLayer,
+  type EvalDisclosureManifest,
+  type EvalHostEnvironmentFingerprint
+} from './manifest'
+export {
+  analyzeTrialProcessQuality,
+  BEHAVIORAL_FINGERPRINT_DIMENSIONS,
+  classifyTrajectoryPhases,
+  compareBehavioralFingerprints,
+  computeReliabilityProfile,
+  extractBehavioralFingerprint,
+  type BehavioralDimensionDrift,
+  type BehavioralDriftOptions,
+  type BehavioralDriftReport,
+  type BehavioralFingerprint,
+  type BehavioralFingerprintDimension,
+  type LuckyPassCategory,
+  type ProcessQualityOptions,
+  type ReliabilityConsistencyMetrics,
+  type ReliabilityPredictabilityMetrics,
+  type ReliabilityProfile,
+  type ReliabilityProfileOptions,
+  type ReliabilityRobustnessMetrics,
+  type ReliabilitySafetyMetrics,
+  type TrajectoryPhase,
+  type TrajectoryPhaseStep,
+  type TrialProcessQuality
+} from './process-reliability'
+export {
+  exportFoldedFlamegraph,
+  profileTrialTelemetry,
+  writeEvalDossier,
+  type EvalDossierIndex,
+  type EvalDossierIndexEntry,
+  type EvalDossierResult,
+  type EvalDossierTrialFiles,
+  type EvalSemanticOpBucket,
+  type EvalSemanticOpCategory,
+  type EvalTokenAccounting,
+  type EvalTrialProfile,
+  type FoldedFlamegraphOptions,
+  type WriteEvalDossierOptions
+} from './profiler'
 export {
   DEFAULT_REFERENCE_EVAL_PRICING,
   evaluateTrajectoryAssertions,
@@ -28,8 +122,15 @@ export {
   selectEvalScenarios
 } from './scenarios'
 export {
+  benjaminiHochbergAdjust,
+  classifyStochasticVerdict,
+  cohensH,
+  computeVarianceDecomposition,
+  computeYoungDalyOptimalInterval,
+  evaluateSprt,
   exactMcNemarTest,
   hodgesLehmannMedian,
+  holmBonferroniAdjust,
   mean,
   median,
   pairedBootstrapCI,
@@ -37,8 +138,31 @@ export {
   pairedPermutationTest,
   passAtK,
   passHatK,
-  wilsonInterval
+  wilsonInterval,
+  type SprtOptions,
+  type SprtResult,
+  type StochasticVerdict,
+  type StochasticVerdictInput,
+  type StochasticVerdictResult,
+  type VarianceDecompositionResult
 } from './statistics'
+export {
+  computeRewardHackingGap,
+  evaluateSuiteVerdict,
+  parseNodeTapOutput,
+  type EvalTriStateVerdict,
+  type ParseNodeTapOptions,
+  type RewardHackingGapResult,
+  type SuiteVerdictResult,
+  type TapTestCounts
+} from './tap-parser'
+export {
+  auditTranscriptAgainstLedger,
+  type TranscriptAuditInput,
+  type TranscriptAuditResult,
+  type TranscriptDiscrepancy,
+  type TranscriptDiscrepancyKind
+} from './transcript-audit'
 export type {
   ArmAggregateSummary,
   ConfidenceInterval,
@@ -60,3 +184,23 @@ export type {
   PairedEvalRunOptions,
   PairedSolveRateStats
 } from './types'
+export {
+  buildVerdictReceipt,
+  computeFileMapTreeSha,
+  computePatchChurn,
+  generateSafeMutations,
+  runMutationSanityCheck,
+  verifyVerdictReceipt,
+  type BuildVerdictReceiptInput,
+  type MutationSanityResult,
+  type MutationTrialOutcome,
+  type PatchChurnMetrics,
+  type PatchChurnResult,
+  type RunMutationSanityCheckOptions,
+  type SafeMutationCandidate,
+  type SafeMutationOperator,
+  type VerdictCheckStatus,
+  type VerdictReceipt,
+  type VerdictReceiptCheck,
+  type VerdictReceiptVerification
+} from './verdict-receipt'

@@ -16,7 +16,11 @@ import {
 import { isVerificationInput } from '../extensions/builtin/verification-command'
 import type { HarnessCompactionResult, WorkspaceHarnessOptions } from '../harness/types'
 import { createWorkspaceHarness } from '../harness/workspace'
-import { createLocalBashOperations } from '../tools/operations'
+import {
+  createLocalBashOperations,
+  resolveActiveBashSandbox,
+  type ActiveBashSandbox
+} from '../tools/operations'
 import type { EvalArm, EvalScenario, EvalTrajectoryStep } from './types'
 
 interface TrialExecutionOptions {
@@ -26,6 +30,8 @@ interface TrialExecutionOptions {
   provider: ChatProvider
   trialTimeoutMs: number
   defaultMaxSteps: number
+  denyNetwork?: boolean
+  sandboxFailClosed?: boolean
 }
 
 const FilePathInputSchema = z.object({
@@ -51,7 +57,8 @@ function trajectoryStep(
   workspaceDir: string,
   trace: ToolExecutionTrace,
   turn: number,
-  step: number
+  step: number,
+  isVerification: boolean
 ): EvalTrajectoryStep {
   const target = ToolTargetPathSchema.safeParse(trace.input).data
   const path = target?.file_path ?? target?.path
@@ -61,7 +68,8 @@ function trajectoryStep(
     toolName: trace.toolName,
     isError: trace.isError,
     ...(path !== undefined && { targetPath: normalizeTrajectoryPath(workspaceDir, path) }),
-    ...(trace.errorKind !== undefined && { errorKind: trace.errorKind })
+    ...(trace.errorKind !== undefined && { errorKind: trace.errorKind }),
+    ...(isVerification && { isVerification: true })
   }
 }
 
@@ -111,12 +119,13 @@ function createTrialRecorder(workspaceDir: string, collector: TelemetryCollector
     if (event.type === 'step_start') currentStep = event.step
     if (event.type !== 'tool_execution_end') return
     const { trace } = event.execution
-    trajectory.push(trajectoryStep(workspaceDir, trace, currentTurn, currentStep))
+    const isVerification = trace.toolName === 'Bash' && isVerificationInput(trace.input)
+    trajectory.push(trajectoryStep(workspaceDir, trace, currentTurn, currentStep, isVerification))
 
     if (trace.toolName === 'Read') recordRead(trace)
     if (trace.toolName === 'Edit' || trace.toolName === 'Write') recordEdit(trace)
     if (trace.toolName === 'Bash') bashCalls += 1
-    if (trace.toolName === 'Bash' && isVerificationInput(trace.input)) {
+    if (isVerification) {
       verificationRuns += 1
       if (!trace.isError) verifiedAfterLastEdit = true
     } else if (trace.isError) {
@@ -168,7 +177,11 @@ function trialHarnessOptions(
   const discoverGuidance = arm.discoverGuidance ?? scenario.discoverGuidance ?? false
   const discoverSkills = arm.discoverSkills ?? scenario.discoverSkills ?? false
   const approval = arm.approval ?? scenario.approval ?? 'auto-approve'
-  const sandbox = arm.sandbox ?? scenario.sandbox
+  const sandbox = arm.sandbox ?? scenario.sandbox ?? 'none'
+  const denyNetwork = arm.denyNetwork ?? input.denyNetwork ?? false
+  const failClosed = arm.sandboxFailClosed ?? input.sandboxFailClosed ?? false
+  const activeSandbox: ActiveBashSandbox = resolveActiveBashSandbox(sandbox)
+  const networkIsolated = activeSandbox !== 'none' && denyNetwork
 
   const harnessOptions: WorkspaceHarnessOptions = {
     provider,
@@ -190,13 +203,13 @@ function trialHarnessOptions(
     extensions,
     telemetry
   }
-  if (sandbox !== undefined && sandbox !== 'none') {
+  if (sandbox !== 'none') {
     harnessOptions.operations = {
-      bash: createLocalBashOperations({ sandbox })
+      bash: createLocalBashOperations({ sandbox, denyNetwork, failClosed })
     }
   }
 
-  return { harnessOptions, effectiveMaxSteps }
+  return { harnessOptions, effectiveMaxSteps, activeSandbox, networkIsolated }
 }
 
 function checkpointMetrics(
@@ -219,7 +232,7 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
   const collector = createTelemetryCollector({ traceId: sessionId })
 
   const recorder = createTrialRecorder(workspaceDir, collector)
-  const { harnessOptions, effectiveMaxSteps } = trialHarnessOptions(
+  const { harnessOptions, effectiveMaxSteps, activeSandbox, networkIsolated } = trialHarnessOptions(
     input,
     workspaceDir,
     sessionId,
@@ -284,6 +297,8 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
     effectiveMaxSteps,
     maxStepsInTurn,
     checkpoint,
+    activeSandbox,
+    networkIsolated,
     ...recorder.snapshot()
   }
 }

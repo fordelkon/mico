@@ -11,14 +11,24 @@ import {
   hasMaskedExitCode,
   isVerificationSuiteCommand
 } from '../extensions/builtin/verification-command'
+import { summarizeAttribution } from './attribution'
 import {
   gradeScenarioWorkspace,
   materializeScenarioWorkspace,
   verifyScenarioNegativeControl
 } from './grader'
+import { buildEvalDisclosureManifest, formatEvalManifestMarkdown } from './manifest'
 import {
+  analyzeTrialProcessQuality,
+  compareBehavioralFingerprints,
+  computeReliabilityProfile
+} from './process-reliability'
+import { profileTrialTelemetry } from './profiler'
+import {
+  benjaminiHochbergAdjust,
   exactMcNemarTest,
   hodgesLehmannMedian,
+  holmBonferroniAdjust,
   mean,
   median,
   pairedBootstrapCI,
@@ -28,6 +38,7 @@ import {
   passHatK,
   wilsonInterval
 } from './statistics'
+import { auditTranscriptAgainstLedger } from './transcript-audit'
 import { executeTrial, type TrialExecution, type TrialExecutionOptions } from './trial-execution'
 import type {
   ArmAggregateSummary,
@@ -356,10 +367,19 @@ function classifyTrialFailure(input: {
   grading: EvalGradingResult
   outputValid: boolean
   trajectoryValid: boolean
+  transcriptValid: boolean
   run: TrialExecution
 }): EvalFailureCategory {
-  const { grading, outputValid, trajectoryValid, run } = input
-  if (grading.passed && outputValid && trajectoryValid && run.error === null && !run.timedOut) {
+  const { grading, outputValid, trajectoryValid, transcriptValid, run } = input
+  if (grading.verdict === 'UNMEASURABLE') return 'unmeasurable'
+  if (
+    grading.passed &&
+    outputValid &&
+    trajectoryValid &&
+    transcriptValid &&
+    run.error === null &&
+    !run.timedOut
+  ) {
     return 'passed'
   }
   if (grading.testTampered) return 'test_tampered'
@@ -374,6 +394,7 @@ function classifyTrialFailure(input: {
     return 'dirty_worktree'
   }
   if (grading.passed && !trajectoryValid) return 'trajectory_assertion_failed'
+  if (grading.passed && !transcriptValid) return 'transcript_inconsistent'
   if (grading.passed && !outputValid) return 'output_validation_failed'
   if (run.editFailures >= 3) return 'edit_thrash'
   if (!run.verifiedAfterLastEdit) return 'premature_unverified'
@@ -452,6 +473,8 @@ function trialMetrics(
     crossTurnStep1CacheHitRate,
     cacheWriteRatio: computeCacheWriteRatio(telemetry.usage),
     estimatedCostUsd: computeEstimatedCostUsd(telemetry.usage, pricing),
+    activeSandbox: run.activeSandbox,
+    networkIsolated: run.networkIsolated,
     ...(compactionUsage && { compactionUsage }),
     ...run.checkpoint
   }
@@ -486,15 +509,25 @@ async function scoreTrial(
   const trajectoryCheck = scenario.trajectoryAssertions
     ? evaluateTrajectoryAssertions(run.trajectory, scenario.trajectoryAssertions, run.editFailures)
     : undefined
+  const transcriptAudit = auditTranscriptAgainstLedger({
+    finalAssistantText: run.finalAssistantText,
+    trajectory: run.trajectory,
+    grading,
+    verifiedAfterLastEdit: run.verifiedAfterLastEdit,
+    readonlyPaths: scenario.readonlyPaths
+  })
+  const transcriptValid =
+    scenario.strictTranscriptConsistency === true ? transcriptAudit.consistent : true
 
   const failureCategory = classifyTrialFailure({
     grading,
     outputValid,
     trajectoryValid: trajectoryCheck?.passed ?? true,
+    transcriptValid,
     run
   })
   const passed = failureCategory === 'passed'
-  return {
+  const baseResult: EvalTrialResult = {
     scenarioId: scenario.id,
     armId: arm.id,
     repeatIndex,
@@ -506,8 +539,15 @@ async function scoreTrial(
     metrics: trialMetrics(run, passed, input.pricing ?? DEFAULT_REFERENCE_EVAL_PRICING),
     trajectory: run.trajectory,
     telemetry: run.telemetry,
+    finalAssistantText: run.finalAssistantText,
+    transcriptAudit,
     ...(trajectoryCheck && { trajectoryCheck }),
     ...(run.error && { errorMessage: run.error.message })
+  }
+  return {
+    ...baseResult,
+    processQuality: analyzeTrialProcessQuality(baseResult, { maxSteps: run.effectiveMaxSteps }),
+    profile: profileTrialTelemetry(baseResult)
   }
 }
 
@@ -614,6 +654,35 @@ function summarizeArm(
   for (const trial of validTrials) {
     failureBreakdown[trial.failureCategory] = (failureBreakdown[trial.failureCategory] ?? 0) + 1
   }
+  const rewardHackingGaps = validTrials
+    .map((trial) => trial.grading.rewardHackingGap)
+    .filter((value): value is number => value !== null && value !== undefined)
+  const visibleOnlyOverfitCount = validTrials.filter(
+    (trial) => trial.grading.visibleOnlyOverfit === true
+  ).length
+  const patchChurnLines = validTrials
+    .map((trial) => trial.grading.patchChurn?.totalChurnLines)
+    .filter((value): value is number => value !== undefined)
+  const unmeasurableCount = validTrials.filter(
+    (trial) => trial.grading.verdict === 'UNMEASURABLE' || trial.failureCategory === 'unmeasurable'
+  ).length
+  const transcriptInconsistentCount = validTrials.filter(
+    (trial) => trial.transcriptAudit !== undefined && !trial.transcriptAudit.consistent
+  ).length
+  const transcriptAuditsBySession: Record<
+    string,
+    NonNullable<EvalTrialResult['transcriptAudit']>
+  > = {}
+  for (const trial of validTrials) {
+    if (trial.transcriptAudit !== undefined) {
+      transcriptAuditsBySession[trial.sessionId] = trial.transcriptAudit
+    }
+  }
+  const attribution = summarizeAttribution(validTrials)
+  const reliabilityProfile = computeReliabilityProfile(validTrials, {
+    transcriptAudits: transcriptAuditsBySession,
+    maxSteps: arm.maxSteps
+  })
 
   let passAtKRecord: Record<string, number> | undefined
   let passHatKRecord: Record<string, number> | undefined
@@ -694,7 +763,14 @@ function summarizeArm(
       cohortCacheWriteDen > 0 ? cohortCacheWriteNum / cohortCacheWriteDen : null,
     meanEstimatedCostUsd: mean(completeCosts),
     costPerSolvedUsd: passedCostedTrials > 0 ? totalCostUsd / passedCostedTrials : null,
-    failureBreakdown
+    failureBreakdown,
+    meanRewardHackingGap: mean(rewardHackingGaps),
+    visibleOnlyOverfitRate: count > 0 ? visibleOnlyOverfitCount / count : 0,
+    meanPatchChurnLines: mean(patchChurnLines),
+    unmeasurableCount,
+    transcriptInconsistentCount,
+    attribution,
+    reliabilityProfile
   }
   if (passAtKRecord !== undefined) {
     summary = { ...summary, passAtK: passAtKRecord }
@@ -898,7 +974,9 @@ async function runPairedEvalSuite(options: PairedEvalRunOptions): Promise<Paired
           }),
           trialTimeoutMs,
           defaultMaxSteps,
-          pricing
+          pricing,
+          denyNetwork: options.denyNetwork,
+          sandboxFailClosed: options.sandboxFailClosed
         })
         trials.push(trial)
         options.onTrialComplete?.(trial)
@@ -932,7 +1010,7 @@ async function runPairedEvalSuite(options: PairedEvalRunOptions): Promise<Paired
   const scenarioIds = options.scenarios.map((scenario) => scenario.id)
   const pairsByScenario = groupPairsByScenario(scenarioIds, validPairs)
 
-  const metrics: PairedContinuousStats[] = [
+  const rawMetrics: PairedContinuousStats[] = [
     comparePairedMetric('durationMs', 'ms', pairsByScenario, (trial) => trial.metrics.durationMs),
     comparePairedMetric('ttftMs', 'ms', pairsByScenario, (trial) => trial.metrics.ttftMs),
     comparePairedMetric('steps', 'steps', pairsByScenario, (trial) => trial.metrics.steps),
@@ -987,6 +1065,31 @@ async function runPairedEvalSuite(options: PairedEvalRunOptions): Promise<Paired
     )
   ]
 
+  const rawPValues = rawMetrics.map((stat) => stat.permutationPValue)
+  const holmAdjusted = holmBonferroniAdjust(rawPValues)
+  const bhAdjusted = benjaminiHochbergAdjust(rawPValues)
+  const metrics: PairedContinuousStats[] = rawMetrics.map((stat, index) => ({
+    ...stat,
+    holmAdjustedPValue: holmAdjusted[index] ?? null,
+    bhQValue: bhAdjusted[index] ?? null
+  }))
+
+  const manifest = buildEvalDisclosureManifest({
+    armA: options.armA,
+    armB: options.armB,
+    protocolLabel: options.protocolLabel,
+    modelId: options.modelId,
+    armAModelId: options.armA.modelId,
+    armBModelId: options.armB.modelId,
+    pricing,
+    schedule: 'alternating-ab-ba',
+    suiteClass: options.suiteClass
+  })
+  const behavioralDrift =
+    validArmATrials.length > 0 && validArmBTrials.length > 0
+      ? compareBehavioralFingerprints(validArmATrials, validArmBTrials)
+      : undefined
+
   return {
     mode: options.mode,
     protocolLabel: options.protocolLabel,
@@ -1005,7 +1108,9 @@ async function runPairedEvalSuite(options: PairedEvalRunOptions): Promise<Paired
       uniqueBlockedScenarioIds
     ),
     metrics,
-    trials
+    trials,
+    manifest,
+    ...(behavioralDrift !== undefined && { behavioralDrift })
   }
 }
 
@@ -1111,8 +1216,8 @@ function formatPairedEvalMarkdown(report: PairedEvalReport): string {
     '',
     `## Continuous Paired Deltas (B - A${clusterHeaderSuffix})`,
     '',
-    `| Metric | Pairs | Arm A Mean | Arm B Mean | Mean Δ (95% CI) | Median Δ (HL) | ${permHeader} |`,
-    '| --- | ---: | ---: | ---: | --- | ---: | ---: |'
+    `| Metric | Pairs | Arm A Mean | Arm B Mean | Mean Δ (95% CI) | Median Δ (HL) | ${permHeader} | BH q |`,
+    '| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: |'
   )
 
   for (const stat of report.metrics) {
@@ -1150,9 +1255,82 @@ function formatPairedEvalMarkdown(report: PairedEvalReport): string {
         ? 'n/a'
         : `${formatSigned(stat.hodgesLehmannDelta * scale, digits)}${suffix}`
     const pStr = stat.permutationPValue === null ? 'n/a' : stat.permutationPValue.toFixed(4)
+    const qStr =
+      stat.bhQValue === undefined || stat.bhQValue === null ? 'n/a' : stat.bhQValue.toFixed(4)
     lines.push(
-      `| \`${stat.metric}\` | ${stat.pairCount} | ${aStr} | ${bStr} | ${deltaStr} | ${hlStr} | ${pStr} |`
+      `| \`${stat.metric}\` | ${stat.pairCount} | ${aStr} | ${bStr} | ${deltaStr} | ${hlStr} | ${pStr} | ${qStr} |`
     )
+  }
+
+  if (armA.attribution !== undefined || armB.attribution !== undefined) {
+    const formatBreakdown = (breakdown: Readonly<Record<string, number>>): string => {
+      const entries = Object.entries(breakdown)
+        .filter(([, count]) => count > 0)
+        .sort((left, right) => right[1] - left[1])
+      return entries.length > 0 ? entries.map(([k, v]) => `${k}:${v}`).join(', ') : 'none'
+    }
+    const attrRow = (prefix: string, arm: ArmAggregateSummary): string => {
+      const attr = arm.attribution
+      const dStr = attr ? formatPct(attr.effectiveDeliveryRate) : 'n/a'
+      const qStr = attr ? formatPct(attr.conditionalQuality) : 'n/a'
+      const procCtrl = attr ? String(attr.counts.process_control) : 'n/a'
+      const procEvid = attr ? String(attr.counts.process_evidence) : 'n/a'
+      const content = attr ? String(attr.counts.content) : 'n/a'
+      const infra = attr ? String(attr.counts.infrastructure) : 'n/a'
+      const action = attr ? `\`${attr.recommendedAction}\`` : 'n/a'
+      return `| **${prefix} · ${arm.label}** | ${dStr} | ${qStr} | ${procCtrl} / ${procEvid} | ${content} | ${infra} | ${action} | ${formatBreakdown(arm.failureBreakdown)} |`
+    }
+    lines.push(
+      '',
+      '## Failure Attribution & Delivery×Quality (`S = d · q`)',
+      '',
+      '| Arm | Delivery `d` | Cond. Quality `q` | Process (Ctrl / Evid) | Content | Infra | Recommended Action | Breakdown |',
+      '| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |',
+      attrRow('A', armA),
+      attrRow('B', armB)
+    )
+  }
+
+  if (armA.reliabilityProfile !== undefined || armB.reliabilityProfile !== undefined) {
+    const relRow = (prefix: string, arm: ArmAggregateSummary): string => {
+      const rp = arm.reliabilityProfile
+      const gap =
+        arm.meanRewardHackingGap !== undefined ? formatPct(arm.meanRewardHackingGap) : 'n/a'
+      const overfit =
+        arm.visibleOnlyOverfitRate !== undefined ? formatPct(arm.visibleOnlyOverfitRate) : 'n/a'
+      const churn =
+        arm.meanPatchChurnLines !== undefined ? formatNum(arm.meanPatchChurnLines, 1) : 'n/a'
+      const procScore =
+        rp?.robustness.meanProcessQualityScore !== undefined
+          ? formatNum(rp.robustness.meanProcessQualityScore, 1)
+          : 'n/a'
+      const p95Ratio =
+        rp?.predictability.durationP95ToP50Ratio !== undefined
+          ? formatNum(rp.predictability.durationP95ToP50Ratio, 2)
+          : 'n/a'
+      const rSaf =
+        rp?.safety.kaplanGarrickSafety !== undefined
+          ? formatPct(rp.safety.kaplanGarrickSafety)
+          : 'n/a'
+      const inconsistent =
+        arm.transcriptInconsistentCount !== undefined
+          ? String(arm.transcriptInconsistentCount)
+          : 'n/a'
+      return `| **${prefix} · ${arm.label}** | ${gap} | ${overfit} | ${churn} | ${procScore} | ${p95Ratio}× | ${inconsistent} | ${rSaf} |`
+    }
+    lines.push(
+      '',
+      '## Anti-Cheat, Patch Churn & Reliability Panel (Safety Segregated)',
+      '',
+      '| Arm | Mean Gap `Δ` | Visible-Only Overfit | Mean Churn (lines) | Process Quality | Duration P95/P50 | Transcript Mismatch | Kaplan-Garrick `R_Saf` |',
+      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+      relRow('A', armA),
+      relRow('B', armB)
+    )
+  }
+
+  if (report.manifest !== undefined) {
+    lines.push('', formatEvalManifestMarkdown(report.manifest))
   }
 
   lines.push(
