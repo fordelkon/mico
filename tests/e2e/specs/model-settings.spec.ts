@@ -15,12 +15,12 @@ test('user configures model limits, chat settings, and dark theme when restartin
   await page.getByRole('button', { name: 'General', exact: true }).click()
   await page.getByRole('button', { name: 'Title generation model', exact: true }).click()
   await page.getByRole('menuitemradio', { name: /E2E Local/ }).click()
-  await page.getByRole('button', { name: 'Tool model thinking' }).click()
+  await page.getByRole('button', { name: 'Title thinking depth' }).click()
   await page.getByRole('menuitemradio', { name: 'Low' }).click()
-  await expect(page.getByRole('button', { name: 'Tool model thinking' })).toHaveText('Low')
+  await expect(page.getByRole('button', { name: 'Title thinking depth' })).toHaveText('Low')
   provider.enqueue({ type: 'text', text: 'OK' })
   await page.getByRole('button', { name: 'Test title generation model' }).click()
-  await expect(page.getByText('Model responded.')).toBeVisible()
+  await expect(page.getByText(/Model responded/)).toBeVisible()
 
   await page.getByRole('button', { name: 'Chat', exact: true }).click()
   await page.getByRole('button', { name: 'Edit limits' }).click()
@@ -87,7 +87,7 @@ test('user configures model limits, chat settings, and dark theme when restartin
   await expect(
     app.window.getByRole('button', { name: 'Title generation model', exact: true })
   ).toContainText(provider.modelId)
-  await expect(app.window.getByRole('button', { name: 'Tool model thinking' })).toHaveText('Low')
+  await expect(app.window.getByRole('button', { name: 'Title thinking depth' })).toHaveText('Low')
 
   await app.window.getByRole('button', { name: 'Chat', exact: true }).click()
   await expect(app.window.getByRole('button', { name: 'Auto-compaction' })).toHaveText('80%')

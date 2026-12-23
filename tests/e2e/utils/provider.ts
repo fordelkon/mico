@@ -66,6 +66,26 @@ export async function seedLocalProvider(page: Page, endpoint: ProviderEndpoint):
 }
 
 /**
+ * Disables the default VerificationGate extension via the real preferences IPC API
+ * for scripted E2E scenarios that test file-edit approvals, diffs, or crash recovery
+ * without scripting a follow-up test command.
+ */
+export async function disableVerificationGate(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    if (!('api' in window)) throw new Error('The renderer preload API is unavailable.')
+    // SAFETY: The real renderer preload exposes the public DesktopApi at the checked window property.
+    const api = window.api as DesktopApi
+    await api.preferences.update({
+      agents: {
+        harness: {
+          verificationGate: { enabled: false }
+        }
+      }
+    })
+  })
+}
+
+/**
  * Create, enable, and give a model to a real provider entry — everything the
  * settings UI owns — then return to the chat page.
  */

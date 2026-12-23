@@ -1,14 +1,16 @@
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { expect, test } from '../fixtures/local-provider.fixture'
 import { assistantMessages, composer, waitForReply } from '../utils/chat'
+import { disableVerificationGate } from '../utils/provider'
 import { selectWorkspace } from '../utils/workspace'
 
 test('user denies then approves a write when reviewing operations, then only the approved file is created', async ({
   app,
   provider
 }) => {
+  await disableVerificationGate(app.window)
   await selectWorkspace(app)
   provider.enqueue({
     type: 'tool',
@@ -81,4 +83,60 @@ test('user stops a pending command when approval is required, then the command n
   await expect(marker).toHaveCount(0)
   await expect(app.window.getByRole('button', { name: 'Allow once', exact: true })).toBeHidden()
   await expect(readFile(join(app.workspaceDir, 'cancelled.txt'), 'utf8')).rejects.toThrow('ENOENT')
+})
+
+test('user allows a session rule and edits a command when approving tools, then matching calls auto-approve and only edited command runs', async ({
+  app,
+  provider
+}) => {
+  await disableVerificationGate(app.window)
+  await selectWorkspace(app)
+  await mkdir(join(app.workspaceDir, 'scoped'), { recursive: true })
+
+  provider.enqueue({
+    type: 'tool',
+    name: 'Write',
+    id: 'scoped-write-1',
+    input: { file_path: 'scoped/one.txt', content: 'first-file' }
+  })
+  provider.enqueue({
+    type: 'tool',
+    name: 'Write',
+    id: 'scoped-write-2',
+    input: { file_path: 'scoped/two.txt', content: 'second-file' }
+  })
+  provider.enqueue({
+    type: 'tool',
+    name: 'Bash',
+    id: 'editable-bash',
+    input: {
+      command: `node -e "require('node:fs').writeFileSync('original.txt','original-marker')"`
+    }
+  })
+  provider.enqueue({ type: 'text', text: 'Session rule and edited command succeeded.' })
+
+  await composer(app.window).fill('Create scoped files and run the command.')
+  await app.window.getByRole('button', { name: 'Send message' }).click()
+
+  // Approve first Write with a session rule scoped to scoped/.
+  const writeApproval = app.window.getByRole('group', { name: 'Approval for Write', exact: true })
+  await expect(writeApproval).toBeVisible()
+  await expect(writeApproval.getByText('Allow file edits in scoped/')).toBeVisible()
+  await writeApproval.getByRole('button', { name: 'Allow in session', exact: true }).click()
+
+  // Second Write in scoped/ auto-approves; next prompt is immediately the Bash call.
+  const bashApproval = app.window.getByRole('group', { name: 'Approval for Bash', exact: true })
+  await expect(bashApproval).toBeVisible()
+  await bashApproval.getByRole('button', { name: 'Edit & allow', exact: true }).click()
+  const editor = bashApproval.getByLabel('Edit command')
+  await expect(editor).toBeVisible()
+  await editor.fill(`node -e "require('node:fs').writeFileSync('edited.txt','edited-marker')"`)
+  await bashApproval.getByRole('button', { name: 'Apply & allow', exact: true }).click()
+
+  await waitForReply(app.window, assistantMessages(app.window).last())
+
+  expect(await readFile(join(app.workspaceDir, 'scoped/one.txt'), 'utf8')).toBe('first-file')
+  expect(await readFile(join(app.workspaceDir, 'scoped/two.txt'), 'utf8')).toBe('second-file')
+  expect(await readFile(join(app.workspaceDir, 'edited.txt'), 'utf8')).toBe('edited-marker')
+  await expect(readFile(join(app.workspaceDir, 'original.txt'), 'utf8')).rejects.toThrow('ENOENT')
 })

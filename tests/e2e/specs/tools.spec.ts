@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { TestApp } from '../fixtures/electron.fixture'
 import { expect, test } from '../fixtures/local-provider.fixture'
 import { assistantMessages, composer, sendUserMessage, waitForReply } from '../utils/chat'
+import { disableVerificationGate } from '../utils/provider'
 import { selectWorkspace } from '../utils/workspace'
 
 const originalGreeting = 'export function greeting() {\n  return "Hello"\n}\n'
@@ -21,6 +22,7 @@ test('user reviews an extracted skill when a check passes, then only approval cr
   const page = app.window
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('button', { name: 'Skills', exact: true }).click()
+  await page.getByRole('button', { name: /^Trust & extraction policy/ }).click()
   const toggle = page.getByRole('switch', { name: 'Suggest reusable skills' })
   await toggle.click()
   await expect(toggle).toBeChecked()
@@ -77,6 +79,7 @@ test('user inspects file changes and a running command when tools execute, then 
   provider
 }) => {
   await app.window.emulateMedia({ reducedMotion: 'reduce' })
+  await disableVerificationGate(app.window)
   await prepareGreetingWorkspace(app)
   // The command waits on a real file event, so UI assertions control when output completes.
   await writeFile(
@@ -220,6 +223,7 @@ test('user edits a file when the provider temporarily fails, then recovery prese
   provider
 }) => {
   await writeFile(join(app.workspaceDir, 'recovery.txt'), 'TOKEN')
+  await disableVerificationGate(app.window)
   await selectWorkspace(app)
   await app.window.getByRole('button', { name: /^Tool permissions:/ }).click()
   await app.window.getByRole('menuitemradio', { name: 'Accept edits' }).click()
@@ -244,7 +248,7 @@ test('user edits a file when the provider temporarily fails, then recovery prese
     expect.objectContaining({
       role: 'tool',
       tool_call_id: 'committed-edit',
-      content: 'Successfully replaced 1 occurrence(s) in recovery.txt.'
+      content: expect.stringContaining('Successfully replaced 1 occurrence(s) in recovery.txt.')
     })
   )
   expect(await readFile(join(app.workspaceDir, 'recovery.txt'), 'utf8')).toBe('TOKEN_UPDATED')
@@ -255,7 +259,9 @@ test('user edits a file when the provider temporarily fails, then recovery prese
       ({ role, tool_call_id }) => role === 'tool' && tool_call_id === 'committed-edit'
     )
   ).toEqual([
-    expect.objectContaining({ content: 'Successfully replaced 1 occurrence(s) in recovery.txt.' })
+    expect.objectContaining({
+      content: expect.stringContaining('Successfully replaced 1 occurrence(s) in recovery.txt.')
+    })
   ])
   await waitForReply(app.window, assistantMessages(app.window).last())
   await expect(assistantMessages(app.window).last()).toContainText(
@@ -277,6 +283,7 @@ test('user asks for a file when a workspace is selected, then the file and tool 
   app,
   provider
 }) => {
+  await disableVerificationGate(app.window)
   await selectWorkspace(app)
   await expect(app.window.getByRole('button', { name: /^Workspace: project/ })).toBeVisible()
   await expect(app.window.getByRole('textbox', { name: 'Search workspaces' })).toBeHidden()
@@ -328,7 +335,7 @@ test('user asks for a file when a workspace is selected, then the file and tool 
     expect.objectContaining({
       role: 'tool',
       tool_call_id: 'edit-artifact',
-      content: 'Successfully replaced 1 occurrence(s) in result.txt.'
+      content: expect.stringContaining('Successfully replaced 1 occurrence(s) in result.txt.')
     })
   )
   followup.finish()
