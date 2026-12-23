@@ -108,6 +108,9 @@ describe('estimatePreparedContextTokens', () => {
     const repeat = estimatePreparedContextTokens(messages, [tool])
 
     expect(withTools.estimatedInputTokens).toBeGreaterThan(withoutTools.estimatedInputTokens)
+    expect(withTools.toolDefinitions).toEqual([
+      { name: 'Bash', tokens: withTools.estimatedInputTokens - withoutTools.estimatedInputTokens }
+    ])
     expect(repeat).toEqual(withTools)
   })
 

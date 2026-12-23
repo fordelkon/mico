@@ -250,7 +250,16 @@ function createTurnAdmission({
     signal.throwIfAborted()
     const context = captured.accept(handle)
 
-    return { handle, context, provider, policy }
+    return {
+      handle,
+      context,
+      provider,
+      policy,
+      contextWindow: configuration.parameters?.contextWindow,
+      maxTokens:
+        configuration.parameters?.maxTokens ??
+        (configuration.provider === 'anthropic-compatible' ? configuration.maxTokens : undefined)
+    }
   }
 }
 

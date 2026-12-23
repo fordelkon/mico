@@ -1,11 +1,11 @@
-import { readCompactCommand } from '../composer-commands'
+import { type LocalCommandDraft, readLocalCommand } from '../composer-commands'
 import { pasteTokenIssue } from '../composer-paste-tokens'
 import { tokenizeComposerDraft } from '../composer-tokens'
 import type { ChatComposerDraft, ComposerToken } from './composer-draft-types'
 
 type ComposerDraftProjection = {
   tokens: ComposerToken[]
-  isCompactCommand: boolean
+  localCommand?: LocalCommandDraft['token']
   hasContent: boolean
   pasteIssue: string | null
   canRepairPaste: boolean
@@ -41,7 +41,7 @@ function projectComposerDraft(
   }
   return {
     tokens,
-    isCompactCommand: readCompactCommand(draft.text) !== null,
+    localCommand: readLocalCommand(draft.text)?.token,
     hasContent: Boolean(draft.text.trim() || draft.documents.length),
     pasteIssue: pasteTokenIssue(draft.text, draft.pasteTokens),
     canRepairPaste: draft.pasteTokens.some((token) => token.state === 'damaged')

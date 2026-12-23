@@ -8,7 +8,7 @@ import * as React from 'react'
 import { usePreferences } from '@renderer/hooks/use-preferences'
 import type { PromptTemplate } from '@shared/ipc/schemas/workspace-settings'
 import { visiblePrompts } from './prompt-template'
-import { COMPACT_COMMAND } from './composer-commands'
+import { localCommands } from './composer-commands'
 
 type CatalogState = {
   projectId: string | undefined
@@ -65,7 +65,15 @@ type ComposerQueryMode = 'slash' | 'dollar' | null
 function useComposerSkills(
   projectId: string | null | undefined,
   draft: string,
-  { offerCompactCommand, caret }: { offerCompactCommand: boolean; caret: number }
+  {
+    offerCompactCommand,
+    contextOnly,
+    caret
+  }: {
+    offerCompactCommand: boolean
+    contextOnly: boolean
+    caret: number
+  }
 ) {
   const requestedProjectId = projectId ?? undefined
   const { value: workspace } = usePreferences('workspace')
@@ -117,7 +125,7 @@ function useComposerSkills(
       : 'loading'
   const catalog = requestedProjectId && status === 'ready' ? state.catalog : undefined
   // Only the leading token can be an invocation. Slash commands allow leading
-  // whitespace (matching readCompactCommand); `$` skills must start at offset
+  // whitespace (matching readLocalCommand); `$` skills must start at offset
   // zero. A leading `/skill:` prefix is plain text and never opens a menu.
   const slashMatch = /^(\s*)(\/[^\s]*)/.exec(draft)
   const slashQuery =
@@ -156,8 +164,11 @@ function useComposerSkills(
     const matchesQuery = (name: string): boolean =>
       name.toLocaleLowerCase().includes(normalizedQuery)
     if (queryMode === 'slash') {
-      const commands: ComposerCommandItem[] = []
-      if (offerCompactCommand && matchesQuery(COMPACT_COMMAND.name)) commands.push(COMPACT_COMMAND)
+      const commands: ComposerCommandItem[] = localCommands.filter(
+        ({ name }) =>
+          (name === 'context' || (!contextOnly && offerCompactCommand)) && matchesQuery(name)
+      )
+      if (contextOnly) return commands
       for (const prompt of prompts) {
         if (!matchesQuery(prompt.name)) continue
         commands.push({
@@ -179,7 +190,7 @@ function useComposerSkills(
       return leftPrefix - rightPrefix
     })
     return skillMatches.map((skill): ComposerSkillItem => ({ ...skill, kind: 'skill' }))
-  }, [invocableSkills, offerCompactCommand, prompts, query, queryMode])
+  }, [contextOnly, invocableSkills, offerCompactCommand, prompts, query, queryMode])
 
   const selectedIndex =
     selection.draft === draft ? Math.min(selection.index, Math.max(0, matches.length - 1)) : 0

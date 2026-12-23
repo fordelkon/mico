@@ -1,6 +1,6 @@
 import type { ChatSkillInvocationPart, ChatDocumentPart } from '@mico/coding-agent/contracts'
 import * as React from 'react'
-import { readCompactCommand } from '../composer-commands'
+import { readLocalCommand } from '../composer-commands'
 import { expandPasteTokens, pasteTokenIssue } from '../composer-paste-tokens'
 import { createComposerDraftEditor } from './composer-draft-editor'
 import type { ChatComposerDraft } from './composer-draft-types'
@@ -60,39 +60,46 @@ type SubmitOptions = {
     skillInvocation?: ChatSkillInvocationPart['data']
   }) => Promise<boolean>
   onCompact?: () => void
+  onContext?: () => void
   resolveInvocation: (text: string) => ChatSkillInvocationPart['data'] | undefined
 }
 
 async function submitDraft(key: string, options: SubmitOptions): Promise<void> {
   const submitted = getDraft(key)
-  if (!options.canSend || submitted.isSending) return
+  if (submitted.isSending) return
+  const command = readLocalCommand(submitted.text)
+  if (!options.canSend && !(command?.token === '/context' && options.onContext)) return
   // Capture the key, content identities, and dispatch callbacks before any await.
-  const { onSend, onCompact, resolveInvocation, hasSelectedModel } = options
+  const { onSend, onCompact, onContext, resolveInvocation, hasSelectedModel } = options
   const text = expandPasteTokens(submitted.text, submitted.pasteTokens)
   const documents = submitted.documents
   const setError = (sendError: string | null): void =>
     updateDraft(key, (current) => ({ ...current, sendError }))
-  const command = readCompactCommand(submitted.text)
   if (command) {
-    if (!onCompact) {
-      setError('Choose an existing conversation before using /compact. Your draft is kept.')
+    const run = command.token === '/context' ? onContext : onCompact
+    if (!run) {
+      setError(
+        command.token === '/compact'
+          ? 'Choose an existing conversation before using /compact. Your draft is kept.'
+          : 'Open /context from the message box. Your draft is kept.'
+      )
       return
     }
     if (command.arguments) {
       setError(
-        'The /compact command takes no arguments. Send it on its own, or send your text as a normal message.'
+        `The ${command.token} command takes no arguments. Send it on its own, or send your text as a normal message.`
       )
       return
     }
     if (documents.length) {
       setError(
-        'The /compact command does not support attachments. Remove them or send them as a normal message.'
+        `The ${command.token} command does not support attachments. Remove them or send them as a normal message.`
       )
       return
     }
     setError(null)
     clearDraft(key)
-    onCompact()
+    run()
     return
   }
   const issue = pasteTokenIssue(submitted.text, submitted.pasteTokens)

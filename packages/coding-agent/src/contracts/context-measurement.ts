@@ -1,4 +1,5 @@
 import * as z from 'zod'
+import { ModelEntryIdSchema } from './session'
 
 /**
  * Content-free 7-bucket context token attribution (`claude-devtools` waterfall taxonomy).
@@ -29,11 +30,19 @@ const GuidanceDiagnosticsSchema = z.object({
 const ContextMeasurementSchema = z.object({
   policyId: z.literal('unicode-heuristic-v1'),
   estimatedInputTokens: z.number().int().nonnegative().finite(),
+  modelEntryId: ModelEntryIdSchema.optional(),
+  contextWindow: z.number().int().min(2).optional(),
+  maxTokens: z.number().int().positive().optional(),
   applicationInputBudgetTokens: z.number().int().positive().optional(),
   shortenedToolResults: z.number().int().positive().optional(),
   archivedToolInputs: z.number().int().positive().optional(),
   schemaTruncated: z.boolean().optional(),
   breakdown: ContextTokenBreakdownSchema.optional(),
+  /** Included in systemAndTools. Only identifiers and estimated counts cross the bridge. */
+  toolDefinitions: z
+    .array(z.object({ name: z.string().max(128), tokens: z.number().int().nonnegative() }))
+    .max(128)
+    .optional(),
   cacheHitRate: z.number().min(0).max(1).finite().optional(),
   guidanceDiagnostics: GuidanceDiagnosticsSchema.optional()
 })

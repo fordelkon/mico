@@ -5,11 +5,10 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import { ChatContextEstimate } from './context-estimate'
+import { ContextReport } from './context-report'
 
-describe('ChatContextEstimate', () => {
+describe('ContextReport', () => {
   it('user opens context diagnostics when a 7-bucket breakdown is present, then all buckets render and sum to total', async () => {
-    const user = userEvent.setup()
     const breakdown = {
       systemAndTools: 1_000,
       workspaceGuidance: 600,
@@ -24,45 +23,55 @@ describe('ChatContextEstimate', () => {
       policyId: 'unicode-heuristic-v1',
       estimatedInputTokens: total,
       applicationInputBudgetTokens: 10_000,
+      contextWindow: 12_000,
+      toolDefinitions: [
+        { name: 'Read', tokens: 320 },
+        { name: 'Bash', tokens: 180 }
+      ],
       shortenedToolResults: 2,
       archivedToolInputs: 3,
       breakdown
     }
 
-    render(
-      <ChatContextEstimate canCompact measurement={measurement} onCompact={vi.fn<() => void>()} />
-    )
+    render(<ContextReport measurement={measurement} onClose={vi.fn<() => void>()} />)
 
-    await user.click(screen.getByRole('button', { name: /Approximate input: 4,200 tokens/i }))
-    const dialog = screen.getByRole('dialog', { name: 'Conversation context' })
-    const waterfall = within(dialog).getByRole('img', { name: 'Context token breakdown' })
+    const report = screen.getByRole('region', { name: 'Context usage' })
+    const waterfall = within(report).getByRole('img', { name: 'Context token breakdown' })
 
     const segments = waterfall.querySelectorAll('[data-bucket]')
     expect(segments).toHaveLength(7)
 
-    const items = within(dialog).getAllByRole('listitem')
+    const items = within(report).getAllByRole('listitem')
     expect(items).toHaveLength(7)
 
     let renderedSum = 0
     for (const item of items) {
-      const match = /([\d,]+)\s*\(\d+%\)/.exec(item.textContent ?? '')
-      expect(match).not.toBeNull()
-      renderedSum += Number.parseInt(match![1].replaceAll(',', ''), 10)
+      const count = within(item).getByText(/^[\d,]+$/, { selector: 'span' })
+      renderedSum += Number(count.textContent?.replaceAll(',', ''))
     }
     expect(renderedSum).toBe(total)
-    expect(dialog).toHaveTextContent('System & tools')
-    expect(dialog).toHaveTextContent('Workspace guidance')
-    expect(dialog).toHaveTextContent('Skills & MCP catalog')
-    expect(dialog).toHaveTextContent('Recalled memory')
-    expect(dialog).toHaveTextContent('Conversation')
-    expect(dialog).toHaveTextContent('Tool observations')
-    expect(dialog).toHaveTextContent('Reasoning')
-    expect(dialog).toHaveTextContent('2 tool results shortened')
-    expect(dialog).toHaveTextContent('3 tool inputs archived')
+    expect(report).toHaveTextContent('System & tools')
+    expect(report).toHaveTextContent('Workspace guidance')
+    expect(report).toHaveTextContent('Skills & MCP catalog')
+    expect(report).toHaveTextContent('Recalled memory')
+    expect(report).toHaveTextContent('Conversation')
+    expect(report).toHaveTextContent('Tool observations')
+    expect(report).toHaveTextContent('Reasoning')
+    expect(report).toHaveTextContent('2 tool results shortened')
+    expect(report).toHaveTextContent('3 tool inputs archived')
+    expect(report).toHaveTextContent('4,200 / 12,000 (35%)')
+    expect(report).toHaveTextContent('Reserved for output2,00016.7%')
+    expect(report).toHaveTextContent('Free input space5,80048.3%')
+    const user = userEvent.setup()
+    await user.click(within(report).getByText('System & tools'))
+    expect(within(report).getByText('Read')).toBeVisible()
+    expect(within(report).getByText('500')).toBeVisible()
+    await user.click(within(report).getByRole('button', { name: /Context window/ }))
+    expect(waterfall).not.toBeInTheDocument()
+    expect(report).toHaveTextContent('4,200 / 12,000 (35%)')
   })
 
   it('user opens context diagnostics when prompt cache hit rate is measured, then the rounded percentage is shown', async () => {
-    const user = userEvent.setup()
     const measurement: ContextMeasurement = {
       policyId: 'unicode-heuristic-v1',
       estimatedInputTokens: 2_500,
@@ -70,18 +79,14 @@ describe('ChatContextEstimate', () => {
       cacheHitRate: 0.846
     }
 
-    render(
-      <ChatContextEstimate canCompact measurement={measurement} onCompact={vi.fn<() => void>()} />
-    )
+    render(<ContextReport measurement={measurement} onClose={vi.fn<() => void>()} />)
 
-    await user.click(screen.getByRole('button', { name: /Approximate input: 2,500 tokens/i }))
-    const dialog = screen.getByRole('dialog', { name: 'Conversation context' })
-    expect(dialog).toHaveTextContent('Prompt cache hit')
-    expect(dialog).toHaveTextContent('85%')
+    const report = screen.getByRole('region', { name: 'Context usage' })
+    expect(report).toHaveTextContent('Prompt cache hit')
+    expect(report).toHaveTextContent('85%')
   })
 
   it('user opens context diagnostics when AGENTS.md exceeds 32 KiB, then an inline warning recommends trimming it', async () => {
-    const user = userEvent.setup()
     const measurement: ContextMeasurement = {
       policyId: 'unicode-heuristic-v1',
       estimatedInputTokens: 3_100,
@@ -93,18 +98,16 @@ describe('ChatContextEstimate', () => {
     }
 
     const { rerender } = render(
-      <ChatContextEstimate canCompact measurement={measurement} onCompact={vi.fn<() => void>()} />
+      <ContextReport measurement={measurement} onClose={vi.fn<() => void>()} />
     )
 
-    await user.click(screen.getByRole('button', { name: /Approximate input: 3,100 tokens/i }))
-    const dialog = screen.getByRole('dialog', { name: 'Conversation context' })
-    const alertNote = within(dialog).getByRole('note')
+    const report = screen.getByRole('region', { name: 'Context usage' })
+    const alertNote = within(report).getByRole('note')
     expect(alertNote).toHaveTextContent('AGENTS.md is 38.0 KiB (recommended <= 32 KiB)')
     expect(alertNote).toHaveTextContent('Trim verbose directory listings')
 
     rerender(
-      <ChatContextEstimate
-        canCompact
+      <ContextReport
         measurement={{
           ...measurement,
           guidanceDiagnostics: {
@@ -113,9 +116,9 @@ describe('ChatContextEstimate', () => {
             exceedsRecommendedBytes: false
           }
         }}
-        onCompact={vi.fn<() => void>()}
+        onClose={vi.fn<() => void>()}
       />
     )
-    expect(within(dialog).queryByRole('note')).not.toBeInTheDocument()
+    expect(within(report).queryByRole('note')).not.toBeInTheDocument()
   })
 })

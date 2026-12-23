@@ -1,9 +1,9 @@
-import { readCompactCommand } from './composer-commands'
+import { readLocalCommand } from './composer-commands'
 import type { ComposerToken } from './draft/composer-draft-types'
 
 function tokenizeComposerDraft(draft: string, skillNames: ReadonlySet<string>): ComposerToken[] {
   const tokens: ComposerToken[] = []
-  const command = readCompactCommand(draft)
+  const command = readLocalCommand(draft)
   if (command) tokens.push({ start: command.start, end: command.end, kind: 'command' })
 
   // Skill highlighting accepts exactly one `$name` invocation at offset zero;

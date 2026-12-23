@@ -227,7 +227,7 @@ class TurnExecutor {
         extensionRunner = await waitForSetup(turn.controller.signal, pendingRunner)
         turn.controller.signal.throwIfAborted()
       }
-      const { handle, context, provider, policy } = await this.accept({
+      const { handle, context, provider, policy, contextWindow, maxTokens } = await this.accept({
         request,
         turn,
         extensionRunner,
@@ -338,12 +338,20 @@ class TurnExecutor {
             throw new StepBudgetExceeded(
               `This turn needs about ${estimatedInputTokens} input tokens, above the ${applicationInputBudgetTokens}-token application input budget. Mico stopped before sending another request. Review completed actions and use /compact before continuing.`
             )
-          if (!turn.controller.signal.aborted && !turn.terminal)
+          if (!turn.controller.signal.aborted && !turn.terminal) {
+            const measurement = {
+              ...prepared.measurement,
+              modelEntryId: handle.profile.modelEntryId
+            }
+            if (contextWindow !== undefined) measurement.contextWindow = contextWindow
+            const outputLimit = prepared.request.maxTokens ?? maxTokens
+            if (outputLimit !== undefined) measurement.maxTokens = outputLimit
             emit({
               type: 'context-measurement',
               requestId: request.requestId,
-              measurement: prepared.measurement
+              measurement
             })
+          }
           return prepared.request
         },
         maxAttempts: this.maxAttempts,

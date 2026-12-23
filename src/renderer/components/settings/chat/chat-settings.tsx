@@ -96,19 +96,6 @@ function ChatSettings(): React.JSX.Element {
           />
         </SettingsRow>
 
-        <SettingsRow
-          help="See the estimated input size above the composer."
-          htmlFor="chat-show-tokens"
-          title="Show token estimate"
-        >
-          <Toggle
-            aria-label="Show token estimate"
-            checked={preferences.showTokens}
-            id="chat-show-tokens"
-            ink={false}
-            onCheckedChange={(showTokens) => save({ showTokens })}
-          />
-        </SettingsRow>
         <div className="px-5 py-2.5">
           <SettingsDetails title="Agent activity" summary="Reasoning and tool details">
             <div className={`${settingsRowListClass} -mx-5`}>

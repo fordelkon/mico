@@ -9,6 +9,7 @@ import {
 } from '@mico/ai-providers'
 import {
   ToolPermissionDataSchema,
+  TurnStreamEventSchema,
   type TurnStartRequest,
   type TurnStreamEvent
 } from '@mico/coding-agent/contracts'
@@ -975,15 +976,17 @@ describe('SessionHost', () => {
         return response('Recovered')
       }
     }))
+    const library = models.getLibrary()
     await models.saveLibrary({
-      ...models.getLibrary(),
+      ...library,
       models: [
-        ...models.getLibrary().models,
+        { ...library.models[0], parameters: { contextWindow: 8192, maxTokens: 1024 } },
         {
           id: 'other',
           provider: 'ollama',
           modelId: 'other-model',
           displayName: 'Other',
+          parameters: { contextWindow: 32768, maxTokens: 4096 },
           enabled: true
         }
       ]
@@ -1000,6 +1003,7 @@ describe('SessionHost', () => {
     const failed = sessionHost.sessions.loadSession(session.id).recovery
     expect(failed?.canRetry).toBe(true)
     sessionHost.agent.setSessionModelEntry(session.id, 'other')
+    await models.saveLibrary({ ...models.getLibrary(), selectedModelId: 'other' })
     const events = await runTurn(sessionHost, {
       ...request,
       requestId: 'retry',
@@ -1007,6 +1011,17 @@ describe('SessionHost', () => {
     })
     expect(events.at(-1)?.type).toBe('finish')
     expect(calledModels).toEqual(['qwen3:8b', 'qwen3:8b'])
+    expect(
+      TurnStreamEventSchema.parse(events.find((event) => event.type === 'context-measurement'))
+    ).toMatchObject({
+      requestId: 'retry',
+      measurement: {
+        modelEntryId: 'ollama:qwen3',
+        contextWindow: 8192,
+        maxTokens: 1024,
+        applicationInputBudgetTokens: 7168
+      }
+    })
     expect(sessionHost.sessions.loadSession(session.id)).toMatchObject({
       defaultProfile: { modelEntryId: 'other' },
       recovery: null,

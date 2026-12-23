@@ -11,7 +11,7 @@ import { ChatApproval } from './composer/chat-approval'
 import { ChatComposer } from './composer/chat-composer'
 import { FollowUpPanel } from './composer/follow-up-panel'
 import { ProjectSelector } from './composer/project-selector'
-import { ChatContextEstimate } from './conversation/context-estimate'
+import { ContextReport } from './conversation/context-report'
 import { LatestHandoff } from './conversation/latest-handoff'
 import { RunHistory } from './conversation/run-history'
 import { EmptyConversation } from './empty-conversation'
@@ -152,6 +152,29 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
     ReadonlyMap<string, ChatCompactionState>
   >(() => new Map())
   const conversationId = session.activeConversation?.id
+  const [contextRequest, setContextRequest] = React.useState<{
+    conversationId?: string
+    revision: number
+  } | null>(null)
+  const [focusAfterClose, setFocusAfterClose] = React.useState(0)
+  if (contextRequest && contextRequest.conversationId !== conversationId) setContextRequest(null)
+  React.useLayoutEffect(() => {
+    if (contextRequest) scrollToEndRef.current?.()
+  }, [contextRequest])
+  const closeContext = (): void => {
+    setContextRequest(null)
+    setFocusAfterClose((key) => key + 1)
+  }
+  const contextReport = contextRequest && (
+    <ContextReport
+      key={contextRequest.revision}
+      conversationId={conversationId}
+      selectedModelEntryId={session.selectedModelEntryId}
+      measurement={responses.contextMeasurement}
+      isResponding={isActiveResponse}
+      onClose={closeContext}
+    />
+  )
   const compactionState = conversationId ? compactions.states.get(conversationId) : undefined
   const compactionStatus =
     compactionState &&
@@ -174,15 +197,20 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
       // Keep the jump scoped to the conversation that submitted the draft.
       const scrollToEnd = scrollToEndRef.current
       const sent = await sendMessage(content)
-      if (sent) scrollToEnd?.()
+      if (sent) {
+        setContextRequest((current) => (current === contextRequest ? null : current))
+        scrollToEnd?.()
+      }
       return sent
     },
-    [sendMessage]
+    [sendMessage, contextRequest]
   )
-  const handleCompact = React.useMemo(
-    () => (conversationId ? () => void startCompaction(conversationId) : undefined),
-    [conversationId, startCompaction]
-  )
+  const handleCompact = conversationId
+    ? () => {
+        setContextRequest(null)
+        void startCompaction(conversationId)
+      }
+    : undefined
   const composer = (
     <ChatComposer
       approval={
@@ -198,7 +226,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
       onPermissionModeChange={session.setPermissionMode}
       canAddProject={!session.activeConversation}
       draftConversationId={conversationId}
-      focusKey={session.composerFocusKey}
+      focusKey={session.composerFocusKey + focusAfterClose}
       mode={composerMode}
       onAddProject={session.addProjectToNewChat}
       onProjectSelected={session.selectProjectForNewChat}
@@ -209,6 +237,9 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
       selectSessionModel={session.activeConversation ? session.setSessionModelEntry : undefined}
       onSend={handleSend}
       onCompact={handleCompact}
+      onContext={() =>
+        setContextRequest((current) => ({ conversationId, revision: (current?.revision ?? 0) + 1 }))
+      }
       onStop={responses.stopResponse}
       onQueue={responses.followUps?.add}
       onSteer={responses.steering?.submit}
@@ -226,6 +257,17 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
   return (
     <div
       className={`chat-paper paper-canvas flex min-h-0 flex-1 flex-col overflow-hidden${isConversationOpen ? '' : ' pb-20'}`}
+      onKeyDown={(event) => {
+        if (
+          contextRequest &&
+          event.key === 'Escape' &&
+          !event.defaultPrevented &&
+          !event.nativeEvent.isComposing
+        ) {
+          event.preventDefault()
+          closeContext()
+        }
+      }}
     >
       {session.activationError && (
         <div className="mx-auto w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] px-4 pt-3 sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6">
@@ -307,7 +349,12 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
                   isThinkingEnabled={session.thinkingEffort !== 'none'}
                   onRetry={responses.canRetry ? responses.retryResponse : undefined}
                   retry={retry}
-                  status={compactionStatus}
+                  status={
+                    <>
+                      {contextReport}
+                      {compactionStatus}
+                    </>
+                  }
                 />
               </React.Suspense>
             )}
@@ -316,8 +363,8 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
       ) : (
         <>
           <div aria-hidden="true" className="workspace-header-safe h-12 shrink-0" />
-          <div className="flex flex-auto flex-col items-center justify-end px-4">
-            <EmptyConversation />
+          <div className="flex min-h-0 flex-auto flex-col items-center overflow-y-auto px-4">
+            <div className="mt-auto w-full">{contextReport ?? <EmptyConversation />}</div>
           </div>
         </>
       )}
@@ -331,14 +378,6 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
       >
         {isConversationOpen ? (
           <div className="chat-bottom-dock__stack flex w-full flex-col gap-2">
-            {responses.contextMeasurement && conversationId && (
-              <ChatContextEstimate
-                key={`context-${conversationId}`}
-                measurement={responses.contextMeasurement}
-                canCompact={composerMode === 'send'}
-                onCompact={() => void compactions.startCompaction(conversationId)}
-              />
-            )}
             {responses.steering && <SteeringFeedback steering={responses.steering} />}
             {responses.followUps && (
               <FollowUpPanel

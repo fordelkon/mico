@@ -100,8 +100,9 @@ function validatePromptName(
 ): string | undefined {
   const trimmed = rawName.trim()
   if (!trimmed) return undefined
-  if (trimmed === 'compact') {
-    return 'The name "compact" is reserved for the built-in command.'
+  const existingName = existingPrompts.find((prompt) => prompt.id === editingId)?.name
+  if (trimmed === 'compact' || (trimmed === 'context' && existingName !== trimmed)) {
+    return `The name "${trimmed}" is reserved for the built-in command.`
   }
   if (!PROMPT_NAME_PATTERN.test(trimmed)) {
     return 'Start with a lowercase letter. Use only lowercase letters, numbers, hyphens, or underscores.'

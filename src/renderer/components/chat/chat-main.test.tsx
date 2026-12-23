@@ -462,11 +462,13 @@ describe('ChatMain', () => {
   })
 
   it('user checks a measured request when it completes, then the budget and shortened results are explained', async () => {
-    const { rerender } = render(
+    const session = createSessionSlice()
+    session.transcript = await createTranscript({ id: 'conversation-1', messages: [] })
+    render(
       <ProviderLibraryProvider>
         <ChatMain
           compactions={createCompactions()}
-          session={createSessionSlice()}
+          session={session}
           responses={{
             ...createResponseSlice(),
             response: { status: 'idle' },
@@ -482,28 +484,24 @@ describe('ChatMain', () => {
         />
       </ProviderLibraryProvider>
     )
-    const estimate = screen.getByText('Approximate input: 1,234 tokens')
-    expect(estimate).toBeVisible()
-    act(() => estimate.focus())
-    const tooltip = await screen.findByRole('tooltip')
-    expect(tooltip).toHaveTextContent('12% of the 10,000-token application budget')
-    expect(tooltip).toHaveTextContent('2 tool results shortened')
     const user = userEvent.setup()
-    await user.keyboard('{Enter}')
-    expect(screen.getByRole('dialog', { name: 'Conversation context' })).toBeVisible()
-    await user.keyboard('{Escape}')
-    await waitFor(() => expect(estimate).toHaveFocus())
-    expect(screen.queryByRole('tooltip')).toBeNull()
-    rerender(
-      <ProviderLibraryProvider>
-        <ChatMain
-          compactions={createCompactions()}
-          session={createSessionSlice()}
-          responses={createResponseSlice()}
-        />
-      </ProviderLibraryProvider>
-    )
+    const input = screen.getByRole('textbox')
     expect(screen.queryByText(/Approximate input:/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Context usage' })).toBeNull()
+    await user.type(input, '/context{Enter}')
+    const report = await screen.findByRole('region', { name: 'Context usage' })
+    expect(report).toHaveTextContent('1,234 / 10,000 (12.3%)')
+    expect(report).toHaveTextContent('2 tool results shortened')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await user.click(within(report).getByRole('button', { name: /Context usage/ }))
+    expect(report).not.toHaveTextContent('2 tool results shortened')
+    await user.type(input, '/context{Enter}')
+    expect(screen.getByRole('region', { name: 'Context usage' })).toHaveTextContent(
+      '2 tool results shortened'
+    )
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('region', { name: 'Context usage' })).toBeNull()
+    expect(input).toHaveFocus()
   })
   beforeEach(async () => {
     // These scenarios verify layout and approvals after the lazy transcript is available.

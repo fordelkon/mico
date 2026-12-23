@@ -47,6 +47,7 @@ const props = {
   projectId: 'project-1',
   mode: 'send' as const,
   onSend: async (): Promise<boolean> => true,
+  onContext: (): void => undefined,
   onModelSelected: async (): Promise<void> => undefined,
   onStop: (): void => undefined,
   reasoningCapabilities: null,
@@ -238,28 +239,88 @@ describe('ChatComposer', () => {
     }
   )
 
-  it('user submits /compact when no model or workspace is selected, then it still runs locally', async () => {
+  it('user chooses /context when navigating the menu, then only the context view opens on submission', async () => {
     const user = userEvent.setup()
-    vi.mocked(window.api.providers.getLibrary).mockResolvedValue({
-      ...library,
-      enabledProviderIds: ['ollama'],
-      selectedProviderId: 'ollama',
-      selectedModelId: null
-    })
+    const onContext = vi.fn<() => void>()
     const onCompact = vi.fn<() => void>()
-    const onSend = vi
-      .fn<React.ComponentProps<typeof ChatComposer>['onSend']>()
-      .mockResolvedValue(true)
+    const onSend = vi.fn<React.ComponentProps<typeof ChatComposer>['onSend']>()
     renderWithLibrary(
-      <ChatComposer {...props} projectId={null} onCompact={onCompact} onSend={onSend} />
+      <ChatComposer {...props} onCompact={onCompact} onContext={onContext} onSend={onSend} />
     )
-    await waitForModelButton('Select model')
-    await user.type(screen.getByRole('textbox'), '/compact')
-    expect(await screen.findByRole('option', { name: /Compact context/ })).toBeVisible()
-    await user.keyboard('{Escape}')
-    await user.click(screen.getByRole('button', { name: 'Send message' }))
-    expect(onCompact).toHaveBeenCalledOnce()
+    const input = screen.getByRole('textbox')
+    await user.type(input, '/')
+    await user.keyboard('{ArrowDown}{Tab}')
+    expect(input).toHaveValue('/context ')
+    expect(onContext).not.toHaveBeenCalled()
+    await user.keyboard('{Enter}')
+    expect(onContext).toHaveBeenCalledOnce()
+    expect(input).toHaveValue('')
+    expect(onCompact).not.toHaveBeenCalled()
     expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it.each(['compact', 'context'] as const)(
+    'user submits /%s when no model or workspace is selected, then it still runs locally',
+    async (name) => {
+      const user = userEvent.setup()
+      vi.mocked(window.api.providers.getLibrary).mockResolvedValue({
+        ...library,
+        enabledProviderIds: ['ollama'],
+        selectedProviderId: 'ollama',
+        selectedModelId: null
+      })
+      const run = vi.fn<() => void>()
+      const onSend = vi
+        .fn<React.ComponentProps<typeof ChatComposer>['onSend']>()
+        .mockResolvedValue(true)
+      renderWithLibrary(
+        <ChatComposer
+          {...props}
+          projectId={null}
+          onCompact={name === 'compact' ? run : undefined}
+          onContext={name === 'context' ? run : props.onContext}
+          onSend={onSend}
+        />
+      )
+      await waitForModelButton('Select model')
+      await user.type(screen.getByRole('textbox'), `/${name}`)
+      expect(await screen.findByRole('option', { name: new RegExp(`/${name}`) })).toBeVisible()
+      await user.keyboard('{Escape}')
+      await user.click(screen.getByRole('button', { name: 'Send message' }))
+      expect(run).toHaveBeenCalledOnce()
+      expect(onSend).not.toHaveBeenCalled()
+    }
+  )
+
+  it('user runs /context when streaming, then the view opens without stopping, queuing or steering', async () => {
+    const user = userEvent.setup()
+    const onQueue = vi.fn<NonNullable<React.ComponentProps<typeof ChatComposer>['onQueue']>>()
+    const onSteer = vi.fn<NonNullable<React.ComponentProps<typeof ChatComposer>['onSteer']>>()
+    const onStop = vi.fn<() => void>()
+    const onContext = vi.fn<() => void>()
+    renderWithLibrary(
+      <ChatComposer
+        {...props}
+        mode="stop"
+        onQueue={onQueue}
+        onSteer={onSteer}
+        onContext={onContext}
+        onStop={onStop}
+      />
+    )
+    const input = screen.getByRole('textbox')
+    await user.type(input, '/cont')
+    expect(await screen.findByRole('option', { name: /Context usage/ })).toBeVisible()
+    await user.keyboard('{Tab}')
+    expect(screen.queryByRole('button', { name: 'Queue message' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Stop response' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Context usage' })).toBeEnabled()
+    await user.keyboard('{Enter}')
+    expect(onQueue).not.toHaveBeenCalled()
+    expect(onStop).not.toHaveBeenCalled()
+    expect(onSteer).not.toHaveBeenCalled()
+    expect(onContext).toHaveBeenCalledOnce()
+    expect(input).toHaveValue('')
   })
 
   it.each(['loading', 'error'] as const)(
@@ -581,33 +642,36 @@ describe('ChatComposer', () => {
     expect(onCompact).not.toHaveBeenCalled()
   })
 
-  it('user submits /compact with arguments when attachments exist, then all input is kept for correction', async () => {
-    const user = userEvent.setup()
-    const document: ChatDocumentPart = { type: 'document', name: 'index.ts', text: 'export {}' }
-    vi.mocked(window.api.attachments.pickCodeDocuments).mockResolvedValue([document])
-    const onCompact = vi.fn<() => void>()
-    const onSend = vi
-      .fn<React.ComponentProps<typeof ChatComposer>['onSend']>()
-      .mockResolvedValue(true)
-    renderWithLibrary(<ChatComposer {...props} onCompact={onCompact} onSend={onSend} />)
-    await waitForModelButton('Qwen 3 8B')
-    await user.click(screen.getByRole('button', { name: 'Add attachment' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Attach files' }))
-    await screen.findByText('index.ts')
-    await user.type(screen.getByRole('textbox'), '/compact notes')
-    await user.keyboard('{Enter}')
-    expect(await screen.findByRole('alert')).toHaveTextContent('takes no arguments')
-    expect(screen.getByRole('textbox')).toHaveValue('/compact notes')
-    expect(screen.getByText('index.ts')).toBeVisible()
-    await user.clear(screen.getByRole('textbox'))
-    await user.type(screen.getByRole('textbox'), '/compact ')
-    await user.keyboard('{Enter}')
-    expect(screen.getByRole('alert')).toHaveTextContent('does not support attachments')
-    expect(screen.getByRole('textbox')).toHaveValue('/compact ')
-    expect(screen.getByText('index.ts')).toBeVisible()
-    expect(onCompact).not.toHaveBeenCalled()
-    expect(onSend).not.toHaveBeenCalled()
-  })
+  it.each(['/compact', '/context'])(
+    'user submits %s with arguments when attachments exist, then all input is kept for correction',
+    async (command) => {
+      const user = userEvent.setup()
+      const document: ChatDocumentPart = { type: 'document', name: 'index.ts', text: 'export {}' }
+      vi.mocked(window.api.attachments.pickCodeDocuments).mockResolvedValue([document])
+      const run = vi.fn<() => void>()
+      const onSend = vi
+        .fn<React.ComponentProps<typeof ChatComposer>['onSend']>()
+        .mockResolvedValue(true)
+      renderWithLibrary(<ChatComposer {...props} onCompact={run} onContext={run} onSend={onSend} />)
+      await waitForModelButton('Qwen 3 8B')
+      await user.click(screen.getByRole('button', { name: 'Add attachment' }))
+      await user.click(screen.getByRole('menuitem', { name: 'Attach files' }))
+      await screen.findByText('index.ts')
+      await user.type(screen.getByRole('textbox'), `${command} notes`)
+      await user.keyboard('{Enter}')
+      expect(await screen.findByRole('alert')).toHaveTextContent('takes no arguments')
+      expect(screen.getByRole('textbox')).toHaveValue(`${command} notes`)
+      expect(screen.getByText('index.ts')).toBeVisible()
+      await user.clear(screen.getByRole('textbox'))
+      await user.type(screen.getByRole('textbox'), `${command} `)
+      await user.keyboard('{Enter}')
+      expect(screen.getByRole('alert')).toHaveTextContent('does not support attachments')
+      expect(screen.getByRole('textbox')).toHaveValue(`${command} `)
+      expect(screen.getByText('index.ts')).toBeVisible()
+      expect(run).not.toHaveBeenCalled()
+      expect(onSend).not.toHaveBeenCalled()
+    }
+  )
 
   it('user opens skill completion without a workspace when typing $, then workspace guidance appears', async () => {
     const user = userEvent.setup()
@@ -1333,19 +1397,18 @@ describe('ChatComposer', () => {
     )
   })
 
-  it('user opens a composer when commands and skills are unavailable, then a message hint invites typing', async () => {
+  it('user opens a composer when skills are unavailable, then the hint still offers commands', async () => {
     const user = userEvent.setup()
     renderWithLibrary(<ChatComposer {...props} projectId={null} />)
 
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveAccessibleDescription(
-      'Ask a question or describe a task.'
+      'Use / for commands.'
     )
-    expect(screen.getByText('Ask a question or describe a task.')).toBeVisible()
-    expect(screen.queryByText(/^Use (\/|\$) for/)).toBeNull()
+    expect(screen.getByText('Use / for commands.')).toBeVisible()
     expect(screen.getByRole('textbox')).not.toHaveAttribute('placeholder')
 
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello')
-    expect(screen.queryByText('Ask a question or describe a task.')).not.toBeInTheDocument()
+    expect(screen.queryByText('Use / for commands.')).not.toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: 'Message' })).not.toHaveAttribute('aria-describedby')
   })
 

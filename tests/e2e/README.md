@@ -49,7 +49,7 @@ binaries fail launch, and the spec asserts `app.isPackaged`.
 | `app-launch` | Window opens, editable composer, Shift+Enter multiline draft |
 | `appearance` | Dark theme persists across restart |
 | `model-settings` | Window presets and output reservation, skill suggestions in dark mode, persisted model limits, thinking depth and zero temperature |
-| `chat` | Context estimate (stream/nav/dark), multi-turn, auto-follow, modified Enter ignored, partial vs complete, fenced-code geometry/scroll, stop/send, 401 retry across restart, Retry-After stop |
+| `chat` | Inline `/context` report (stream/nav/dark), multi-turn, auto-follow, modified Enter ignored, partial vs complete, fenced-code geometry/scroll, stop/send, 401 retry across restart, Retry-After stop |
 | `composer-editing` | `$` skill completion, mirror, native undo/redo, atomic word delete, IME handoff |
 | `composer-paste` | Long paste collapse, undo/redo, expanded copy/send, mirror (theme/resize), label guard/restore |
 | `markdown` | Repeated footnotes/backrefs (light/dark, no external launch), streaming vs complete fences, list/task alignment |

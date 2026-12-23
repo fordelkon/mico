@@ -79,9 +79,11 @@ test('user pauses while editing when a reply finishes, then only the saved revis
   held.finish()
   await waitForReply(page, assistantMessages(page).last())
   await queue.getByRole('button', { name: 'Pause queue' }).click()
-  await editor.fill('/compact')
-  await expect(queue.getByRole('button', { name: 'Save' })).toBeDisabled()
-  await expect(queue.getByRole('alert')).toContainText('/compact')
+  for (const command of ['/compact', '/context']) {
+    await editor.fill(command)
+    await expect(queue.getByRole('button', { name: 'Save' })).toBeDisabled()
+    await expect(queue.getByRole('alert')).toContainText(command)
+  }
   await editor.fill('Verify all TypeScript files')
   await editor.press('ControlOrMeta+Enter')
   await expect(queue).toContainText('Verify all TypeScript files')

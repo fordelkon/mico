@@ -3,6 +3,7 @@ import { ArrowUpIcon, ListPlusIcon, SignpostIcon, SquareIcon } from 'lucide-reac
 import * as React from 'react'
 
 import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
+import type { LocalCommandDraft } from './composer-commands'
 import { EnsureComposerTooltipProvider } from './composer-tooltip-context'
 
 type ComposerActionGroupProps = {
@@ -11,7 +12,7 @@ type ComposerActionGroupProps = {
   isComposing: boolean
   canSubmitDraft: boolean
   hasSelectedModel: boolean
-  isCompactCommand: boolean
+  localCommand?: LocalCommandDraft['token']
   showFollowUps: boolean
   canQueue: boolean
   canSteer: boolean
@@ -105,7 +106,7 @@ function ComposerActionGroup({
   isComposing,
   canSubmitDraft,
   hasSelectedModel,
-  isCompactCommand,
+  localCommand,
   showFollowUps,
   canQueue,
   canSteer,
@@ -146,7 +147,7 @@ function ComposerActionGroup({
       ? 'Sending message'
       : mode === 'stop'
         ? 'Stop response'
-        : hasSelectedModel || isCompactCommand
+        : hasSelectedModel || localCommand
           ? 'Send message'
           : 'Select an enabled model to send messages'
   const primaryDisabledGuidance =
@@ -154,18 +155,32 @@ function ComposerActionGroup({
       ? 'Wait for the current operation to finish before sending.'
       : isSending && mode !== 'stop'
         ? 'Sending message…'
-        : !hasSelectedModel && !isCompactCommand
+        : !hasSelectedModel && !localCommand
           ? 'Select an enabled model to send messages.'
           : !canSubmitDraft
             ? 'Type a message or attach a file to send.'
             : undefined
 
+  const showContext = mode === 'stop' && localCommand === '/context'
+  const hasSecondaryAction = showContext || showFollowUps
   const primaryToneClass = primaryDisabled
     ? 'not-data-ink-ready:bg-muted not-data-ink-ready:text-text-tertiary/60 not-data-ink-ready:disabled:opacity-100'
     : 'text-white not-data-ink-ready:bg-brand not-data-ink-ready:shadow-xs not-data-ink-ready:hover:bg-brand/90'
 
   return (
     <EnsureComposerTooltipProvider>
+      {showContext && (
+        <Button
+          className="ml-auto shrink-0"
+          disabled={isSending || isComposing}
+          ink={false}
+          size="sm"
+          type="submit"
+          variant="secondary"
+        >
+          Context usage
+        </Button>
+      )}
       {showFollowUps && (
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           {canQueue && (
@@ -218,8 +233,8 @@ function ComposerActionGroup({
         </div>
       )}
       <ActionButtonWithTooltip
-        wrapperClassName={showFollowUps ? 'shrink-0' : 'ml-auto shrink-0'}
-        buttonClassName={`${showFollowUps ? '' : 'ml-auto '}size-8 shrink-0 rounded-full ${primaryToneClass}`}
+        wrapperClassName={hasSecondaryAction ? 'shrink-0' : 'ml-auto shrink-0'}
+        buttonClassName={`${hasSecondaryAction ? '' : 'ml-auto '}size-8 shrink-0 rounded-full ${primaryToneClass}`}
         disabled={primaryDisabled}
         disabledGuidance={primaryDisabledGuidance}
         ink={true}

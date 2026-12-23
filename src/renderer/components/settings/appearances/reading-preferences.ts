@@ -20,7 +20,6 @@ const chatFields = {
   voice: z.string().max(1024).catch(''),
   rate: z.number().min(0.5).max(2).catch(1),
   markdown: z.boolean().catch(true),
-  showTokens: z.boolean().catch(true),
   foldTimeline: z.boolean().catch(true),
   reasoning: z.enum(['collapsed', 'streaming', 'expanded']).catch('collapsed'),
   tools: z.enum(['errors', 'edits', 'all']).catch('errors'),

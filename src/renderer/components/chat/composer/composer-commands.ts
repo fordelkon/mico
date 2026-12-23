@@ -1,30 +1,43 @@
-const COMPACT_COMMAND = {
-  kind: 'command' as const,
-  id: 'compact',
-  name: 'compact',
-  token: '/compact',
-  label: 'Compact context',
-  description: 'Summarize this conversation to free context space.'
-}
+const localCommands = [
+  {
+    kind: 'command',
+    id: 'compact',
+    name: 'compact',
+    token: '/compact',
+    label: 'Compact context',
+    description: 'Summarize this conversation to free context space.'
+  },
+  {
+    kind: 'command',
+    id: 'context',
+    name: 'context',
+    token: '/context',
+    label: 'Context usage',
+    description: 'Inspect token usage and the available context window.'
+  }
+] as const
 
-type CompactCommandDraft = {
+type LocalCommandDraft = {
+  token: (typeof localCommands)[number]['token']
   start: number
   end: number
   arguments: string
 }
 
 /** Recognize the local command independently of menu queries and catalog readiness. */
-function readCompactCommand(draft: string): CompactCommandDraft | null {
+function readLocalCommand(draft: string): LocalCommandDraft | null {
   const trimmed = draft.trim()
-  if (!trimmed.startsWith(COMPACT_COMMAND.token)) return null
-  const separator = trimmed[COMPACT_COMMAND.token.length]
-  if (separator !== undefined && !/\s/.test(separator)) return null
+  if (!trimmed.startsWith('/')) return null
+  const name = trimmed.split(/\s/, 1)[0]
+  const command = localCommands.find(({ token }) => token === name)
+  if (!command) return null
   const start = draft.length - draft.trimStart().length
   return {
+    token: command.token,
     start,
-    end: start + COMPACT_COMMAND.token.length,
-    arguments: trimmed.slice(COMPACT_COMMAND.token.length).trimStart()
+    end: start + command.token.length,
+    arguments: trimmed.slice(command.token.length).trimStart()
   }
 }
 
-export { COMPACT_COMMAND, readCompactCommand }
+export { localCommands, readLocalCommand, type LocalCommandDraft }

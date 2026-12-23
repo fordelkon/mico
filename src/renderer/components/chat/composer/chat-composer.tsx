@@ -15,7 +15,7 @@ import { useReadingPreferences } from '../../settings/appearances/reading-prefer
 import { ChatModelSelector } from './chat-model-selector'
 import { ComposerActionGroup } from './composer-action-group'
 import { ComposerAttachmentList, ComposerAttachments } from './composer-attachments'
-import { readCompactCommand } from './composer-commands'
+import { readLocalCommand } from './composer-commands'
 import { ComposerCompletionPopover } from './composer-completion-popover'
 import { deleteTextareaRange, insertTextareaText } from './composer-edit-commands'
 import { arrowTokenJump, backspaceDeletion, wordBackspaceDeletion } from './composer-editing'
@@ -64,6 +64,7 @@ type ChatComposerProps = {
   // Dispatches the built-in /compact command for the active conversation.
   // Its absence hides the command; availability is gated by the composer mode.
   onCompact?: () => void
+  onContext: () => void
   onStop: () => void
   onQueue?: FollowUpAction
   onSteer?: FollowUpAction
@@ -137,6 +138,7 @@ function ChatComposer({
   draftConversationId = null,
   onSend,
   onCompact,
+  onContext,
   onStop,
   onQueue,
   onSteer,
@@ -156,17 +158,20 @@ function ChatComposer({
   const caret = selection.key === draftKey ? selection.caret : draft.text.length
   const skills = useComposerSkills(projectId, draft.text, {
     offerCompactCommand: onCompact !== undefined,
+    contextOnly: mode === 'stop',
     caret
   })
   const projection = React.useMemo(
     () => projectComposerDraft(draft, skills.knownSkillNames),
     [draft, skills.knownSkillNames]
   )
-  const canSubmitDraft = projection.isCompactCommand || (hasSelectedModel && projection.hasContent)
+  const canSubmitDraft =
+    Boolean(projection.localCommand) || (hasSelectedModel && projection.hasContent)
+  const contextDuringReply = mode === 'stop' && projection.localCommand === '/context'
   const showFollowUps =
     mode === 'stop' &&
     Boolean(onQueue || onSteer) &&
-    !projection.isCompactCommand &&
+    !projection.localCommand &&
     projection.hasContent
   const hasFollowUpSkill = projection.tokens.some((token) => token.kind === 'skill')
   const followUpDisabledReason =
@@ -221,21 +226,19 @@ function ChatComposer({
   })
   const isDisabled = mode === 'disabled' || draft.isSending
   const configurationDisabled = mode !== 'send' || draft.isSending
-  const showCompletions = skills.isOpen && !configurationDisabled
+  const showCompletions =
+    skills.isOpen &&
+    !isDisabled &&
+    (mode === 'send' || (skills.queryMode === 'slash' && skills.matches.length > 0))
   const hasSkills = skills.knownSkillNames.size > 0
-  const hasCommands = onCompact !== undefined
   const capabilityHint =
     mode === 'stop' && onQueue
       ? onSteer
         ? 'Queue a follow-up or steer this reply.'
         : 'Queue a follow-up for the next turn.'
-      : hasCommands && hasSkills
+      : hasSkills
         ? 'Use / for commands, $ for skills.'
-        : hasCommands
-          ? 'Use / for commands.'
-          : hasSkills
-            ? 'Use $ for skills.'
-            : 'Ask a question or describe a task.'
+        : 'Use / for commands.'
 
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
@@ -368,6 +371,7 @@ function ChatComposer({
       hasSelectedModel,
       onSend,
       onCompact,
+      onContext: mode === 'disabled' ? undefined : onContext,
       resolveInvocation: skills.resolveInvocation
     })
   }
@@ -382,7 +386,7 @@ function ChatComposer({
       hasSelectedModel: true,
       resolveInvocation: skills.resolveInvocation,
       onSend: async ({ text, documents, skillInvocation }) => {
-        if (documents.length || skillInvocation || readCompactCommand(text))
+        if (documents.length || skillInvocation || readLocalCommand(text))
           throw new Error(
             'Only plain text is supported during a reply. Send commands, skills and attachments after it finishes.'
           )
@@ -421,7 +425,13 @@ function ChatComposer({
       return
     // Modified keys retain native editing even while completions are open.
     const isPlainKey = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
-    if (skills.isOpen && mode === 'send' && !isDisabled && isPlainKey) {
+    const selected = skills.matches[skills.selectedIndex]
+    const exactCommand =
+      selected?.kind === 'command' &&
+      !selected.prompt &&
+      selected.token === draft.text.trim() &&
+      caret === draft.text.length
+    if (showCompletions && isPlainKey) {
       if (event.key === 'Escape') {
         event.preventDefault()
         skills.dismiss()
@@ -446,7 +456,8 @@ function ChatComposer({
         // An unmatched leading token is still being edited; Enter must not
         // accidentally submit it as a half-written command.
         event.preventDefault()
-        if (skills.matches.length) selectCompletion(skills.matches[skills.selectedIndex])
+        if (exactCommand && sendKey === 'enter') submit()
+        else if (selected) selectCompletion(selected)
         return
       }
       if (event.key === 'Tab' && skills.matches.length) {
@@ -498,8 +509,8 @@ function ChatComposer({
     if (
       (sendKey === 'enter'
         ? event.key === 'Enter' && isPlainKey
-        : modifiedEnter && !skills.isOpen) &&
-      mode === 'send' &&
+        : modifiedEnter && (!showCompletions || exactCommand)) &&
+      (mode === 'send' || contextDuringReply) &&
       !draft.isSending &&
       canSubmitDraft
     ) {
@@ -798,7 +809,7 @@ function ChatComposer({
                 isComposing={isComposing}
                 canSubmitDraft={canSubmitDraft}
                 hasSelectedModel={hasSelectedModel}
-                isCompactCommand={projection.isCompactCommand}
+                localCommand={projection.localCommand}
                 showFollowUps={showFollowUps}
                 canQueue={Boolean(onQueue)}
                 canSteer={Boolean(onSteer)}

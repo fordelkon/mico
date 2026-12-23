@@ -99,27 +99,22 @@ test('user runs /compact when the provider returns an empty summary, then the er
   await expect(replies.getByTestId('answer-content')).toHaveText('Original answer.')
 })
 
-test('user compacts context when the provider summarizes, then the confirmation survives theme changes', async ({
+test('user runs /compact when another draft exists, then the draft and confirmation survive a theme change', async ({
   app,
   provider
 }, testInfo) => {
   await prepareConversation(app.window, provider)
   const row = conversationRow(app.window)
-  provider.enqueue({ type: 'text', text: 'The questions and answers are summarized.' })
+  await app.window.getByRole('button', { name: 'New chat', exact: true }).click()
+  await expect(assistantMessages(app.window)).toHaveCount(0)
   const draft = 'Keep this question for later'
   await composer(app.window).fill(draft)
-  const estimate = main(app.window).getByRole('button', { name: /Approximate input/ })
-  await estimate.focus()
-  await app.window.keyboard.press('Enter')
-  const context = app.window.getByRole('dialog', { name: 'Conversation context' })
-  await expect(context).toContainText('Application budget')
-  await expect(context).toContainText('Last request')
-  await expect(context).toHaveCSS('opacity', '1')
-  await app.window.screenshot({ path: testInfo.outputPath('context-details.png'), scale: 'css' })
-  await context.getByRole('button', { name: 'Compact context' }).click()
-  await expect(context).toBeHidden()
+  await row.getByRole('button', { name: 'E2E conversation', exact: true }).click()
+  await expect(assistantMessages(app.window)).toHaveCount(1)
+  provider.enqueue({ type: 'text', text: 'The questions and answers are summarized.' })
+  await runCompactCommand(app.window)
   await expect(main(app.window).getByRole('status')).toContainText('Context compacted.')
-  await expect(composer(app.window)).toHaveValue(draft)
+  await expect(composer(app.window)).toHaveValue('')
   await expect(main(app.window).getByRole('button', { name: 'Dismiss', exact: true })).toBeVisible()
   await expect(assistantMessages(app.window)).toHaveCount(1)
   await expect(row.getByRole('status')).toHaveCount(0)
@@ -132,4 +127,6 @@ test('user compacts context when the provider summarizes, then the confirmation 
   await app.window.screenshot({ path: testInfo.outputPath('summary-dark.png') })
   await main(app.window).getByRole('button', { name: 'Dismiss', exact: true }).click()
   await expect(main(app.window).getByRole('status')).toHaveCount(0)
+  await app.window.getByRole('button', { name: 'New chat', exact: true }).click()
+  await expect(composer(app.window)).toHaveValue(draft)
 })

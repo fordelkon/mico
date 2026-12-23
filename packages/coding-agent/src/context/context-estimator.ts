@@ -156,7 +156,11 @@ function estimatePreparedContextTokens(
   }
 
   let schemaTruncated = false
+  // Keep the optional display detail bounded even for hosts with large custom tool sets.
+  const toolDefinitions: ContextMeasurement['toolDefinitions'] =
+    tools.length && tools.length <= 128 ? [] : undefined
   for (const tool of tools) {
+    const before = estimatedInputTokens
     count('systemAndTools', tool.name)
     count('systemAndTools', tool.description)
     // Iterative traversal avoids stack overflow and serialization of large schemas.
@@ -181,6 +185,7 @@ function estimatePreparedContextTokens(
       }
     }
     schemaTruncated ||= pending.length > 0
+    toolDefinitions?.push({ name: tool.name.slice(0, 128), tokens: estimatedInputTokens - before })
   }
 
   const measurement: ContextMeasurement = {
@@ -189,6 +194,7 @@ function estimatePreparedContextTokens(
     breakdown
   }
   if (schemaTruncated) measurement.schemaTruncated = true
+  if (toolDefinitions) measurement.toolDefinitions = toolDefinitions
   return measurement
 }
 

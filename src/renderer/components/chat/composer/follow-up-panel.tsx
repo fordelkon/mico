@@ -12,7 +12,7 @@ import {
   XIcon
 } from 'lucide-react'
 import * as React from 'react'
-import { readCompactCommand } from './composer-commands'
+import { readLocalCommand } from './composer-commands'
 
 type Queue = NonNullable<ChatResponseSlice['followUps']>
 
@@ -311,13 +311,16 @@ function QueueRow({
 function QueueEditor({ queue, item }: { queue: Queue; item: FollowUp }): React.JSX.Element {
   const [text, setText] = React.useState(item.text)
   const trimmed = text.trim()
+  const command = readLocalCommand(trimmed)
   const issue = !trimmed
     ? 'Enter a message or cancel this edit.'
     : trimmed.length > FOLLOW_UP_TEXT_LIMIT
       ? `Shorten the message by ${(trimmed.length - FOLLOW_UP_TEXT_LIMIT).toLocaleString()} characters.`
-      : readCompactCommand(trimmed)
-        ? 'Use /compact in the composer after this reply.'
-        : undefined
+      : command?.token === '/context'
+        ? 'Use /context in the message box to inspect this reply.'
+        : command
+          ? 'Use /compact in the composer after this reply.'
+          : undefined
   const canSave = !queue.busy && !issue && !queue.error
   const hintId = React.useId()
   return (

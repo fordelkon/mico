@@ -1,38 +1,96 @@
+import type { Page } from '@playwright/test'
+import { test as unconfiguredTest } from '../fixtures/electron.fixture'
 import { expect, test } from '../fixtures/local-provider.fixture'
 import { selectTheme } from '../utils/appearance'
 import { assistantMessages, composer, sendUserMessage, waitForReply } from '../utils/chat'
+import { waitForAppReady } from '../utils/wait-helpers'
 
-test('user views approximate input when a request streams, then status survives completion and navigation', async ({
+async function showContext(page: Page): Promise<void> {
+  const input = composer(page)
+  await input.fill('/cont')
+  const commands = page.getByRole('region', { name: 'Commands and skills' })
+  await expect(commands.getByRole('option', { name: /\/context/ })).toBeVisible()
+  await input.press('Tab')
+  await expect(input).toHaveValue('/context ')
+  await input.press('Enter')
+  await expect(page.getByRole('region', { name: 'Context usage' })).toBeVisible()
+  await expect(input).toHaveValue('')
+  await expect(input).toBeEditable()
+}
+
+unconfiguredTest(
+  'user runs /context when no model is configured, then no conversation starts',
+  async ({ mainWindow }) => {
+    await waitForAppReady(mainWindow)
+    await expect(mainWindow.getByRole('button', { name: 'Select model' })).toBeVisible()
+    await showContext(mainWindow)
+    const context = mainWindow.getByRole('region', { name: 'Context usage' })
+    await expect(context).not.toContainText('Last request')
+    const draft = 'Keep this question for later'
+    await composer(mainWindow).fill(draft)
+    await context.getByRole('button', { name: 'Close context' }).click()
+    await expect(context).toBeHidden()
+    await expect(composer(mainWindow)).toHaveValue(draft)
+    await expect(mainWindow.locator('[data-slot="message"]')).toHaveCount(0)
+  }
+)
+
+test('user runs /context when a reply streams, then the last estimate can be reopened after navigation', async ({
   app,
   provider
 }, testInfo) => {
   const held = provider.enqueue({ type: 'text', text: 'Measured reply.', hold: true })
   await composer(app.window).fill('Measure this prepared request')
   await app.window.getByRole('button', { name: 'Send message' }).click()
-  const estimate = app.window.getByText(/^Approximate input: [\d,.\s]+ tokens$/)
-  await expect(estimate).toBeVisible()
-  await expect(app.window.getByRole('button', { name: 'Stop response' })).toBeVisible()
-  await estimate.focus()
-  await expect(app.window.getByRole('tooltip')).toContainText('actual limit may differ')
-  await app.window.screenshot({ path: testInfo.outputPath('context-measurement-streaming.png') })
-  await app.window.keyboard.press('Escape')
-  await estimate.click()
-  const details = app.window.getByRole('dialog', { name: 'Conversation context' })
-  await expect(details.getByRole('button', { name: 'Compact context' })).toBeDisabled()
-  await app.window.keyboard.press('Escape')
+  await held.received
+  const details = app.window.getByRole('region', { name: 'Context usage' })
   await expect(details).toBeHidden()
-  await expect(estimate).toBeFocused()
+  await showContext(app.window)
+  await expect(details).toContainText('Last request')
+  await expect(details).toContainText('Input budget')
+  await expect(details.getByRole('button', { name: 'Compact context' })).toHaveCount(0)
+  await expect(app.window.getByRole('button', { name: 'Stop response' })).toBeVisible()
+  await app.window.screenshot({ path: testInfo.outputPath('context-measurement-streaming.png') })
   held.finish()
   await waitForReply(app.window, assistantMessages(app.window).last())
-  await expect(estimate).toBeVisible()
+  await expect(details).toBeVisible()
   await app.window.getByRole('button', { name: 'New chat', exact: true }).click()
-  await expect(estimate).toHaveCount(0)
+  await expect(details).toBeHidden()
   await app.window.getByRole('button', { name: 'E2E conversation', exact: true }).click()
-  await expect(estimate).toBeVisible()
+  await expect(assistantMessages(app.window)).toHaveCount(1)
+  await expect(details).toBeHidden()
   await selectTheme(app.window, 'Dark')
-  await expect(estimate).toBeVisible()
   await expect(app.window.locator('html')).toHaveClass(/dark/)
+  await showContext(app.window)
+  await expect(details).toContainText('Last request')
+  await details.getByText('System & tools', { exact: true }).click()
+  await expect(details.getByText('System prompt', { exact: true })).toBeVisible()
+  expect(provider.requests).toHaveLength(1)
+  await expect(app.window.locator('html')).not.toHaveAttribute('data-navigation-transition')
   await app.window.screenshot({ path: testInfo.outputPath('context-measurement-dark.png') })
+  provider.enqueue({ type: 'text', text: 'Next reply.' })
+  await sendUserMessage(app.window, 'Continue')
+  await expect(details).toBeHidden()
+})
+
+test('user opens /context when restoring a saved conversation, then history appears without inventing an estimate', async ({
+  app,
+  provider
+}) => {
+  provider.enqueue({ type: 'text', text: 'Saved response.' })
+  await sendUserMessage(app.window, 'Remember this exchange')
+  await expect(
+    app.window.getByRole('button', { name: 'E2E conversation', exact: true })
+  ).toBeVisible()
+  await app.relaunch()
+  await app.window.getByRole('button', { name: 'E2E conversation', exact: true }).click()
+  await expect(assistantMessages(app.window)).toHaveCount(1)
+  await composer(app.window).fill('/context')
+  await composer(app.window).press('Enter')
+  const report = app.window.getByRole('region', { name: 'Context usage' })
+  await expect(report).toContainText('1 turn · 0 checkpoints')
+  await expect(report).not.toContainText('Last request')
+  expect(provider.requests).toHaveLength(1)
 })
 
 test('user continues a conversation when sending another turn, then each reply finishes separately', async ({

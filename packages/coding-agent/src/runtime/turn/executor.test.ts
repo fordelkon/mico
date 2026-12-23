@@ -299,6 +299,7 @@ describe('TurnExecutor event delivery', () => {
       measurement: {
         policyId: 'unicode-heuristic-v1',
         estimatedInputTokens: 3,
+        modelEntryId: 'model',
         breakdown: {
           systemAndTools: 0,
           workspaceGuidance: 0,
