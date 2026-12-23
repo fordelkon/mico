@@ -200,7 +200,7 @@ describe('SkillsSettings', () => {
     expect(await screen.findByRole('heading', { name: 'Review instructions' })).toBeVisible()
   })
 
-  it('user clicks Copy when viewing a skill in Code mode, then SKILL.md source is copied', async () => {
+  it('user clicks Copy when viewing a skill in Preview or Code mode, then SKILL.md source is copied without shifting Copy', async () => {
     const user = userEvent.setup()
     // SAFETY: jsdom exposes no real clipboard; the spy verifies the source copied by the user.
     const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
@@ -210,13 +210,39 @@ describe('SkillsSettings', () => {
     const dialog = await screen.findByRole('dialog', { name: 'review' })
     await within(dialog).findByRole('heading', { name: 'Review instructions' })
 
-    expect(within(dialog).queryByRole('button', { name: 'Copy' })).not.toBeInTheDocument()
-
-    await user.click(within(dialog).getByRole('tab', { name: 'Code' }))
-    await user.click(within(dialog).getByRole('button', { name: 'Copy' }))
+    const copyButton = within(dialog).getByRole('button', { name: 'Copy' })
+    expect(copyButton).toBeVisible()
+    await user.click(copyButton)
 
     expect(writeText).toHaveBeenCalledWith('---\nname: review\n---\n# Review instructions')
+    expect(within(dialog).getByRole('button', { name: 'Copied' })).toBe(copyButton)
+
+    await user.click(within(dialog).getByRole('tab', { name: 'Code' }))
+    expect(within(dialog).getByRole('button', { name: 'Copied' })).toBe(copyButton)
+    await user.click(copyButton)
+
+    expect(writeText).toHaveBeenCalledTimes(2)
+    expect(writeText).toHaveBeenLastCalledWith('---\nname: review\n---\n# Review instructions')
     expect(within(dialog).getByRole('button', { name: 'Copied' })).toBeVisible()
     writeText.mockRestore()
+  })
+
+  it('user toggles a skill source and clears search when interacting with controls, then results update', async () => {
+    const user = userEvent.setup()
+    render(<SkillsSettings initialProjectId="active" />)
+    await screen.findByRole('button', { name: 'View review' })
+
+    await user.click(screen.getByRole('button', { name: /Skill sources/ }))
+    const sourceToggle = screen.getByRole('switch', { name: 'Enable Workspace · .agents' })
+    expect(sourceToggle).toBeChecked()
+    await user.click(screen.getAllByText('.agents')[0])
+    expect(sourceToggle).not.toBeChecked()
+
+    const search = screen.getByRole('textbox', { name: 'Search skills' })
+    await user.type(search, 'missing')
+    expect(screen.getByText('No matching skills.')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Clear search' }))
+    expect(search).toHaveValue('')
+    expect(screen.getByRole('button', { name: 'View review' })).toBeVisible()
   })
 })
