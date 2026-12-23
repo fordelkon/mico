@@ -1,6 +1,6 @@
 ---- MODULE McpCallRevalidation ----
 \* Maps to: src/main/ai/mcp/servers.ts (McpServers.#withPooledConnection, #evictPooled,
-\*          discover, save, remove, snapshot, close),
+\*          discover, save, remove, snapshot, close, warm TTL & catalogDirty revalidation),
 \*          packages/coding-agent/src/tools/mcp-tools.ts (createMcpTools),
 \*          packages/coding-agent/src/tools/registry.ts (ToolRegistry.executeCall)
 EXTENDS Integers, FiniteSets, TLC
@@ -12,15 +12,22 @@ Epochs == 1..MaxEpochs
 Targets == {1, 2}
 CallerPhases == {"init", "approved", "queued", "preparing", "dispatching", "done"}
 
+\* Caller 1 exercises destructive tools (always force full readCatalog);
+\* callers 2..MaxCallers exercise non-destructive tools (eligible for warm TTL fast-path
+\* only when warm, verified, !poolCatalogDirty, and !poolTtlExpired).
+IsDestructive(c) == c = 1
+
 VARIABLES shutdown, serverPresent, currentRevision, serverTarget, savedCatalog,
           liveCatalog, testedTarget, testedCatalog,
-          poolEpoch, poolOpen, poolWarm, poolRev, poolTail, evictions,
+          poolEpoch, poolOpen, poolWarm, poolVerified, poolCatalogDirty, poolTtlExpired,
+          poolRev, poolTail, evictions,
           cPhase, cSnapRev, cSnapCat, cApproved, cEpoch, cPrev, cSelfReleased,
           cWasWarm, cDispatched, cRetried, cSideEffects
 
 vars == <<shutdown, serverPresent, currentRevision, serverTarget, savedCatalog,
           liveCatalog, testedTarget, testedCatalog,
-          poolEpoch, poolOpen, poolWarm, poolRev, poolTail, evictions,
+          poolEpoch, poolOpen, poolWarm, poolVerified, poolCatalogDirty, poolTtlExpired,
+          poolRev, poolTail, evictions,
           cPhase, cSnapRev, cSnapCat, cApproved, cEpoch, cPrev, cSelfReleased,
           cWasWarm, cDispatched, cRetried, cSideEffects>>
 
@@ -34,6 +41,15 @@ ChainSettled(p, e, seen) ==
   ELSE cSelfReleased[p] /\ ChainSettled(cPrev[p], e, seen \cup {p})
 
 IsEpochOpen(e) == poolOpen /\ e = poolEpoch
+
+ClosePoolState ==
+  /\ poolOpen' = FALSE
+  /\ poolWarm' = FALSE
+  /\ poolVerified' = FALSE
+  /\ poolCatalogDirty' = FALSE
+  /\ poolTtlExpired' = FALSE
+  /\ poolRev' = 0
+  /\ poolTail' = 0
 
 (* When a caller becomes done, its chained promise previous.then(() => selfDone) is
    resolved iff its predecessor chain already settled; otherwise (CancelQueued while a
@@ -66,6 +82,9 @@ Init ==
   /\ poolEpoch = 0
   /\ poolOpen = FALSE
   /\ poolWarm = FALSE
+  /\ poolVerified = FALSE
+  /\ poolCatalogDirty = FALSE
+  /\ poolTtlExpired = FALSE
   /\ poolRev = 0
   /\ poolTail = 0
   /\ evictions = 0
@@ -91,7 +110,8 @@ Discover(t) ==
   /\ testedTarget' = t
   /\ testedCatalog' = t
   /\ UNCHANGED <<shutdown, serverPresent, currentRevision, serverTarget, savedCatalog,
-                 liveCatalog, poolEpoch, poolOpen, poolWarm, poolRev, poolTail, evictions,
+                 liveCatalog, poolEpoch, poolOpen, poolWarm, poolVerified, poolCatalogDirty,
+                 poolTtlExpired, poolRev, poolTail, evictions,
                  cPhase, cSnapRev, cSnapCat, cApproved, cEpoch, cPrev, cSelfReleased,
                  cWasWarm, cDispatched, cRetried, cSideEffects>>
 
@@ -111,10 +131,7 @@ SaveServer(t) ==
        /\ currentRevision' = currentRevision + 1
        /\ testedTarget' = 0
        /\ testedCatalog' = 0
-       /\ poolOpen' = FALSE
-       /\ poolWarm' = FALSE
-       /\ poolRev' = 0
-       /\ poolTail' = 0
+       /\ ClosePoolState
   /\ UNCHANGED <<shutdown, poolEpoch, evictions,
                  cPhase, cSnapRev, cSnapCat, cApproved, cEpoch, cPrev, cSelfReleased,
                  cWasWarm, cDispatched, cRetried, cSideEffects>>
@@ -125,25 +142,61 @@ RemoveServer ==
   /\ serverPresent' = FALSE
   /\ testedTarget' = 0
   /\ testedCatalog' = 0
-  /\ poolOpen' = FALSE
-  /\ poolWarm' = FALSE
-  /\ poolRev' = 0
-  /\ poolTail' = 0
+  /\ ClosePoolState
   /\ UNCHANGED <<shutdown, currentRevision, serverTarget, savedCatalog, liveCatalog,
                  poolEpoch, evictions,
                  cPhase, cSnapRev, cSnapCat, cApproved, cEpoch, cPrev, cSelfReleased,
                  cWasWarm, cDispatched, cRetried, cSideEffects>>
 
-(* Remote MCP server mutates its exposed schema/catalog before prepare completes. *)
+(* Remote MCP server mutates its exposed schema/catalog before prepare completes:
+   - If the pooled connection is warm and verified, protocol drift signals notifications/tools/list_changed
+     (setting poolCatalogDirty = TRUE) unless an active destructive caller on the CURRENT epoch or
+     TTL expiry already forces full readCatalog.
+   - Cold, TTL-expired, or destructive callers also catch unnotified silent drift via mandatory readCatalog. *)
 RemoteCatalogDrift ==
   /\ ~shutdown
-  /\ \E c \in Callers : cPhase[c] = "preparing"
+  /\ \E c \in Callers : cPhase[c] = "preparing" /\ IsEpochOpen(cEpoch[c])
   /\ liveCatalog = savedCatalog
   /\ liveCatalog' = IF liveCatalog = 1 THEN 2 ELSE 1
+  /\ poolCatalogDirty' =
+       IF poolOpen /\ poolWarm /\ poolVerified /\ ~poolTtlExpired
+          /\ ~(\E c \in Callers : cPhase[c] = "preparing" /\ IsEpochOpen(cEpoch[c]) /\ IsDestructive(c))
+       THEN TRUE
+       ELSE poolCatalogDirty
   /\ UNCHANGED <<shutdown, serverPresent, currentRevision, serverTarget, savedCatalog,
-                 testedTarget, testedCatalog, poolEpoch, poolOpen, poolWarm, poolRev,
-                 poolTail, evictions, cPhase, cSnapRev, cSnapCat, cApproved, cEpoch,
-                 cPrev, cSelfReleased, cWasWarm, cDispatched, cRetried, cSideEffects>>
+                 testedTarget, testedCatalog, poolEpoch, poolOpen, poolWarm, poolVerified,
+                 poolTtlExpired, poolRev, poolTail, evictions, cPhase, cSnapRev, cSnapCat,
+                 cApproved, cEpoch, cPrev, cSelfReleased, cWasWarm, cDispatched, cRetried,
+                 cSideEffects>>
+
+(* Warm pool receives notifications/tools/list_changed, invalidating cached catalog verification. *)
+CatalogDirty ==
+  /\ ~shutdown
+  /\ poolOpen
+  /\ poolWarm
+  /\ ~poolCatalogDirty
+  /\ \E c \in Callers : cPhase[c] \in {"approved", "queued", "preparing"}
+  /\ poolCatalogDirty' = TRUE
+  /\ UNCHANGED <<shutdown, serverPresent, currentRevision, serverTarget, savedCatalog,
+                 liveCatalog, testedTarget, testedCatalog, poolEpoch, poolOpen, poolWarm,
+                 poolVerified, poolTtlExpired, poolRev, poolTail, evictions,
+                 cPhase, cSnapRev, cSnapCat, cApproved, cEpoch, cPrev, cSelfReleased,
+                 cWasWarm, cDispatched, cRetried, cSideEffects>>
+
+(* Warm catalog verification TTL expires (DEFAULT_CATALOG_TTL_MS = 60s), forcing full readCatalog. *)
+TtlExpired ==
+  /\ ~shutdown
+  /\ poolOpen
+  /\ poolWarm
+  /\ poolVerified
+  /\ ~poolTtlExpired
+  /\ \E c \in Callers : cPhase[c] \in {"approved", "queued", "preparing"}
+  /\ poolTtlExpired' = TRUE
+  /\ UNCHANGED <<shutdown, serverPresent, currentRevision, serverTarget, savedCatalog,
+                 liveCatalog, testedTarget, testedCatalog, poolEpoch, poolOpen, poolWarm,
+                 poolVerified, poolCatalogDirty, poolRev, poolTail, evictions,
+                 cPhase, cSnapRev, cSnapCat, cApproved, cEpoch, cPrev, cSelfReleased,
+                 cWasWarm, cDispatched, cRetried, cSideEffects>>
 
 (* Idle sweep or server-initiated transport close evicts the active pooled entry. *)
 EvictIdle ==
@@ -151,36 +204,33 @@ EvictIdle ==
   /\ poolOpen
   /\ evictions < MaxEvictions
   /\ evictions' = evictions + 1
-  /\ poolOpen' = FALSE
-  /\ poolWarm' = FALSE
-  /\ poolRev' = 0
-  /\ poolTail' = 0
+  /\ ClosePoolState
   /\ UNCHANGED <<shutdown, serverPresent, currentRevision, serverTarget, savedCatalog,
                  liveCatalog, testedTarget, testedCatalog, poolEpoch,
                  cPhase, cSnapRev, cSnapCat, cApproved, cEpoch, cPrev, cSelfReleased,
                  cWasWarm, cDispatched, cRetried, cSideEffects>>
 
 (* Caller snapshots enabled MCP tool metadata and obtains user approval.
-   Callers enter sequentially to break identical-caller permutation symmetry. *)
+   Symmetry breaking applies among identical non-destructive callers (c > 2). *)
 ApproveCall(c) ==
   /\ ~shutdown
   /\ serverPresent
   /\ cPhase[c] = "init"
-  /\ IF c = 1 THEN TRUE ELSE cPhase[c - 1] # "init"
+  /\ IF c > 2 THEN cPhase[c - 1] # "init" ELSE TRUE
   /\ cPhase' = [cPhase EXCEPT ![c] = "approved"]
   /\ cSnapRev' = [cSnapRev EXCEPT ![c] = currentRevision]
   /\ cSnapCat' = [cSnapCat EXCEPT ![c] = savedCatalog]
   /\ cApproved' = [cApproved EXCEPT ![c] = TRUE]
   /\ UNCHANGED <<shutdown, serverPresent, currentRevision, serverTarget, savedCatalog,
                  liveCatalog, testedTarget, testedCatalog, poolEpoch, poolOpen, poolWarm,
-                 poolRev, poolTail, evictions, cEpoch, cPrev, cSelfReleased,
-                 cWasWarm, cDispatched, cRetried, cSideEffects>>
+                 poolVerified, poolCatalogDirty, poolTtlExpired, poolRev, poolTail, evictions,
+                 cEpoch, cPrev, cSelfReleased, cWasWarm, cDispatched, cRetried, cSideEffects>>
 
 (* Caller enters #withPooledConnection: rechecks assertCurrent(), reuses or creates pool slot,
-   and chains onto entry.queue. Breaks symmetry among identical fresh approved callers. *)
+   and chains onto entry.queue. Breaks symmetry among identical fresh non-destructive callers. *)
 EnqueueOnPool(c) ==
   /\ cPhase[c] = "approved"
-  /\ IF c > 1 /\ ~cRetried[c] /\ cPhase[c - 1] = "approved" /\ ~cRetried[c - 1]
+  /\ IF c > 2 /\ ~cRetried[c] /\ cPhase[c - 1] = "approved" /\ ~cRetried[c - 1]
         /\ cSnapRev[c] = cSnapRev[c - 1] /\ cSnapCat[c] = cSnapCat[c - 1]
      THEN FALSE
      ELSE TRUE
@@ -190,7 +240,8 @@ EnqueueOnPool(c) ==
        /\ ClearDoneCaller(c)
        /\ UNCHANGED <<shutdown, serverPresent, currentRevision, serverTarget, savedCatalog,
                       liveCatalog, testedTarget, testedCatalog, poolEpoch, poolOpen, poolWarm,
-                      poolRev, poolTail, evictions, cDispatched, cSideEffects>>
+                      poolVerified, poolCatalogDirty, poolTtlExpired, poolRev, poolTail, evictions,
+                      cDispatched, cSideEffects>>
      ELSE IF poolOpen /\ poolRev = cSnapRev[c]
      THEN
        /\ cPhase' = [cPhase EXCEPT ![c] = "queued"]
@@ -200,8 +251,8 @@ EnqueueOnPool(c) ==
        /\ poolTail' = c
        /\ UNCHANGED <<shutdown, serverPresent, currentRevision, serverTarget, savedCatalog,
                       liveCatalog, testedTarget, testedCatalog, poolEpoch, poolOpen, poolWarm,
-                      poolRev, evictions, cSnapRev, cSnapCat, cApproved, cWasWarm,
-                      cDispatched, cRetried, cSideEffects>>
+                      poolVerified, poolCatalogDirty, poolTtlExpired, poolRev, evictions,
+                      cSnapRev, cSnapCat, cApproved, cWasWarm, cDispatched, cRetried, cSideEffects>>
      ELSE IF poolEpoch < MaxEpochs
      THEN
        LET nextEpoch == poolEpoch + 1
@@ -209,6 +260,9 @@ EnqueueOnPool(c) ==
          /\ poolEpoch' = nextEpoch
          /\ poolOpen' = TRUE
          /\ poolWarm' = FALSE
+         /\ poolVerified' = FALSE
+         /\ poolCatalogDirty' = FALSE
+         /\ poolTtlExpired' = FALSE
          /\ poolRev' = cSnapRev[c]
          /\ poolTail' = c
          /\ cPhase' = [cPhase EXCEPT ![c] = "queued"]
@@ -223,7 +277,8 @@ EnqueueOnPool(c) ==
        /\ ClearDoneCaller(c)
        /\ UNCHANGED <<shutdown, serverPresent, currentRevision, serverTarget, savedCatalog,
                       liveCatalog, testedTarget, testedCatalog, poolEpoch, poolOpen, poolWarm,
-                      poolRev, poolTail, evictions, cDispatched, cSideEffects>>
+                      poolVerified, poolCatalogDirty, poolTtlExpired, poolRev, poolTail, evictions,
+                      cDispatched, cSideEffects>>
 
 (* Cancelling a queued waiter resolves selfDone without unblocking waiters behind an active head. *)
 CancelQueued(c) ==
@@ -232,7 +287,8 @@ CancelQueued(c) ==
   /\ ClearDoneCaller(c)
   /\ UNCHANGED <<shutdown, serverPresent, currentRevision, serverTarget, savedCatalog,
                  liveCatalog, testedTarget, testedCatalog, poolEpoch, poolOpen, poolWarm,
-                 poolRev, poolTail, evictions, cDispatched, cSideEffects>>
+                 poolVerified, poolCatalogDirty, poolTtlExpired, poolRev, poolTail, evictions,
+                 cDispatched, cSideEffects>>
 
 (* Queued caller wakes once its entire predecessor chain in the epoch has settled. *)
 AcquireAndPrepare(c) ==
@@ -244,7 +300,8 @@ AcquireAndPrepare(c) ==
        /\ ClearDoneCaller(c)
        /\ UNCHANGED <<shutdown, serverPresent, currentRevision, serverTarget, savedCatalog,
                       liveCatalog, testedTarget, testedCatalog, poolEpoch, poolOpen, poolWarm,
-                      poolRev, poolTail, evictions, cDispatched, cSideEffects>>
+                      poolVerified, poolCatalogDirty, poolTtlExpired, poolRev, poolTail, evictions,
+                      cDispatched, cSideEffects>>
      ELSE IF ~IsEpochOpen(cEpoch[c])
      THEN
        (* Evicted while queued: release this epoch slot and re-loop to attach to current slot. *)
@@ -252,30 +309,45 @@ AcquireAndPrepare(c) ==
        /\ cSelfReleased' = [cSelfReleased EXCEPT ![c] = TRUE]
        /\ UNCHANGED <<shutdown, serverPresent, currentRevision, serverTarget, savedCatalog,
                       liveCatalog, testedTarget, testedCatalog, poolEpoch, poolOpen, poolWarm,
-                      poolRev, poolTail, evictions, cSnapRev, cSnapCat, cApproved,
-                      cEpoch, cPrev, cWasWarm, cDispatched, cRetried, cSideEffects>>
+                      poolVerified, poolCatalogDirty, poolTtlExpired, poolRev, poolTail, evictions,
+                      cSnapRev, cSnapCat, cApproved, cEpoch, cPrev, cWasWarm, cDispatched,
+                      cRetried, cSideEffects>>
      ELSE
        /\ cPhase' = [cPhase EXCEPT ![c] = "preparing"]
        /\ cWasWarm' = [cWasWarm EXCEPT ![c] = poolWarm]
        /\ cDispatched' = [cDispatched EXCEPT ![c] = FALSE]
        /\ UNCHANGED <<shutdown, serverPresent, currentRevision, serverTarget, savedCatalog,
                       liveCatalog, testedTarget, testedCatalog, poolEpoch, poolOpen, poolWarm,
-                      poolRev, poolTail, evictions, cSnapRev, cSnapCat, cApproved,
-                      cEpoch, cPrev, cSelfReleased, cRetried, cSideEffects>>
+                      poolVerified, poolCatalogDirty, poolTtlExpired, poolRev, poolTail, evictions,
+                      cSnapRev, cSnapCat, cApproved, cEpoch, cPrev, cSelfReleased, cRetried,
+                      cSideEffects>>
 
-(* Prepare reads live catalog, checks schema + revision, and dispatches tools/call only if current. *)
+(* Prepare either takes the warm TTL fast-path (non-destructive, warm, verified, !dirty, !ttlExpired)
+   or forces full readCatalog (cold, dirty, ttlExpired, or destructiveHint = TRUE). *)
 PrepareComplete(c) ==
   /\ cPhase[c] = "preparing"
-  /\ LET valid ==
+  /\ LET needsFullRead ==
+           \/ ~cWasWarm[c]
+           \/ ~poolVerified
+           \/ poolCatalogDirty
+           \/ poolTtlExpired
+           \/ IsDestructive(c)
+         localValid ==
            /\ ~shutdown
            /\ serverPresent
            /\ currentRevision = cSnapRev[c]
-           /\ liveCatalog = cSnapCat[c]
            /\ IsEpochOpen(cEpoch[c])
            /\ cApproved[c]
+         valid ==
+           IF needsFullRead
+           THEN localValid /\ liveCatalog = cSnapCat[c]
+           ELSE localValid
      IN IF valid
         THEN
           /\ poolWarm' = TRUE
+          /\ poolVerified' = TRUE
+          /\ poolCatalogDirty' = IF needsFullRead THEN FALSE ELSE poolCatalogDirty
+          /\ poolTtlExpired' = IF needsFullRead THEN FALSE ELSE poolTtlExpired
           /\ cPhase' = [cPhase EXCEPT ![c] = "dispatching"]
           /\ cDispatched' = [cDispatched EXCEPT ![c] = TRUE]
           /\ cSideEffects' = [cSideEffects EXCEPT ![c] = @ + 1]
@@ -285,10 +357,9 @@ PrepareComplete(c) ==
                          cEpoch, cPrev, cSelfReleased, cWasWarm, cRetried>>
         ELSE
           (* Drift, revocation, or shutdown during prepare: evict pool, fail without dispatch. *)
-          /\ poolOpen' = IF IsEpochOpen(cEpoch[c]) THEN FALSE ELSE poolOpen
-          /\ poolWarm' = IF IsEpochOpen(cEpoch[c]) THEN FALSE ELSE poolWarm
-          /\ poolRev' = IF IsEpochOpen(cEpoch[c]) THEN 0 ELSE poolRev
-          /\ poolTail' = IF IsEpochOpen(cEpoch[c]) THEN 0 ELSE poolTail
+          /\ IF IsEpochOpen(cEpoch[c])
+             THEN ClosePoolState
+             ELSE UNCHANGED <<poolOpen, poolWarm, poolVerified, poolCatalogDirty, poolTtlExpired, poolRev, poolTail>>
           /\ liveCatalog' = savedCatalog
           /\ cPhase' = [cPhase EXCEPT ![c] = "done"]
           /\ ClearDoneCaller(c)
@@ -307,10 +378,9 @@ PrepareTransportError(c) ==
            /\ serverPresent
            /\ currentRevision = cSnapRev[c]
      IN
-       /\ poolOpen' = IF IsEpochOpen(cEpoch[c]) THEN FALSE ELSE poolOpen
-       /\ poolWarm' = IF IsEpochOpen(cEpoch[c]) THEN FALSE ELSE poolWarm
-       /\ poolRev' = IF IsEpochOpen(cEpoch[c]) THEN 0 ELSE poolRev
-       /\ poolTail' = IF IsEpochOpen(cEpoch[c]) THEN 0 ELSE poolTail
+       /\ IF IsEpochOpen(cEpoch[c])
+          THEN ClosePoolState
+          ELSE UNCHANGED <<poolOpen, poolWarm, poolVerified, poolCatalogDirty, poolTtlExpired, poolRev, poolTail>>
        /\ liveCatalog' = savedCatalog
        /\ IF canReconnect
           THEN
@@ -334,15 +404,15 @@ DispatchFinish(c) ==
   /\ poolTail' = IF IsEpochOpen(cEpoch[c]) /\ poolTail = c THEN 0 ELSE poolTail
   /\ UNCHANGED <<shutdown, serverPresent, currentRevision, serverTarget, savedCatalog,
                  liveCatalog, testedTarget, testedCatalog, poolEpoch, poolOpen, poolWarm,
-                 poolRev, evictions, cDispatched, cSideEffects>>
+                 poolVerified, poolCatalogDirty, poolTtlExpired, poolRev, evictions,
+                 cDispatched, cSideEffects>>
 
 (* Post-dispatch transport failure evicts pool and NEVER retries because dispatched = TRUE. *)
 DispatchTransportError(c) ==
   /\ cPhase[c] = "dispatching"
-  /\ poolOpen' = IF IsEpochOpen(cEpoch[c]) THEN FALSE ELSE poolOpen
-  /\ poolWarm' = IF IsEpochOpen(cEpoch[c]) THEN FALSE ELSE poolWarm
-  /\ poolRev' = IF IsEpochOpen(cEpoch[c]) THEN 0 ELSE poolRev
-  /\ poolTail' = IF IsEpochOpen(cEpoch[c]) THEN 0 ELSE poolTail
+  /\ IF IsEpochOpen(cEpoch[c])
+     THEN ClosePoolState
+     ELSE UNCHANGED <<poolOpen, poolWarm, poolVerified, poolCatalogDirty, poolTtlExpired, poolRev, poolTail>>
   /\ cPhase' = [cPhase EXCEPT ![c] = "done"]
   /\ ClearDoneCaller(c)
   /\ UNCHANGED <<shutdown, serverPresent, currentRevision, serverTarget, savedCatalog,
@@ -355,10 +425,7 @@ CloseServers ==
   /\ shutdown' = TRUE
   /\ testedTarget' = 0
   /\ testedCatalog' = 0
-  /\ poolOpen' = FALSE
-  /\ poolWarm' = FALSE
-  /\ poolRev' = 0
-  /\ poolTail' = 0
+  /\ ClosePoolState
   /\ liveCatalog' = savedCatalog
   /\ UNCHANGED <<serverPresent, currentRevision, serverTarget, savedCatalog,
                  poolEpoch, evictions,
@@ -384,6 +451,8 @@ Next ==
   \/ (\E t \in Targets : SaveServer(t))
   \/ RemoveServer
   \/ RemoteCatalogDrift
+  \/ CatalogDirty
+  \/ TtlExpired
   \/ EvictIdle
   \/ (\E c \in Callers : ApproveCall(c))
   \/ (\E c \in Callers : CancelQueued(c))
@@ -408,6 +477,9 @@ TypeInvariant ==
   /\ poolEpoch \in 0..MaxEpochs
   /\ poolOpen \in BOOLEAN
   /\ poolWarm \in BOOLEAN
+  /\ poolVerified \in BOOLEAN
+  /\ poolCatalogDirty \in BOOLEAN
+  /\ poolTtlExpired \in BOOLEAN
   /\ poolRev \in 0..MaxRevisions
   /\ poolTail \in 0..MaxCallers
   /\ evictions \in 0..MaxEvictions
@@ -428,7 +500,7 @@ DiscoverySaveConsistency ==
   /\ poolOpen => (serverPresent /\ poolRev = currentRevision)
 
 ShutdownClosesAllPooled ==
-  shutdown => ~poolOpen
+  shutdown => (~poolOpen /\ ~poolCatalogDirty /\ ~poolTtlExpired)
 
 Invariants ==
   /\ TypeInvariant
@@ -446,6 +518,11 @@ NoStaleDispatch ==
         /\ liveCatalog = cSnapCat[c]
         /\ ~shutdown
         /\ IsEpochOpen(cEpoch[c])]_vars
+
+NoWarmBypassWhenDirtyOrExpired ==
+  [][\A c \in Callers :
+      (cPhase[c] # "dispatching" /\ cPhase'[c] = "dispatching" /\ (poolCatalogDirty \/ poolTtlExpired)) =>
+        (~poolCatalogDirty' /\ ~poolTtlExpired' /\ poolVerified')]_vars
 
 NoRetryAfterDispatch ==
   [][\A c \in Callers :

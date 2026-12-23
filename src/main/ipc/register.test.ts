@@ -468,14 +468,14 @@ describe('registerIpc skill catalog', () => {
       })
       expect(catalog).toMatchObject({
         skills: expect.arrayContaining([
-          {
+          expect.objectContaining({
             id: 'project-agents:mico-ipc-catalog',
             name: 'mico-ipc-catalog',
             description: 'Project catalog',
             source: 'project-agents',
             userInvocable: true,
             disableModelInvocation: true
-          }
+          })
         ])
       })
       expect(workspace.getProjectContext).toHaveBeenCalledWith('registered')

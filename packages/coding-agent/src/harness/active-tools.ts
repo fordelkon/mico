@@ -1,14 +1,40 @@
 import type { ToolBatchRequest, ToolExecutionPort } from '@mico/agent-core'
+import * as z from 'zod'
 import type { TurnObservations } from '../context/observations'
+import type { McpToolAnnotations } from '../contracts/mcp'
 import type { ExtensionRunner } from '../extensions/runner'
 import { buildSystemPrompt } from '../prompt/system-prompt'
 import type { SkillSnapshot } from '../skills/snapshot'
 import { registerTool, type RegisteredAgentTool } from '../tools/contract'
+import type { McpTool } from '../tools/mcp-tools'
 import type { ToolApprovalRequest } from '../tools/permissions'
 import { createReadToolResult } from '../tools/read-tool-result'
-import type { ToolInterceptors, ToolRegistry } from '../tools/registry'
+import type { BeforeToolCallContext, ToolInterceptors, ToolRegistry } from '../tools/registry'
 import { createWorkspaceTools, type WorkspaceToolOptions } from '../tools/workspace-tools'
 import type { HarnessApprovalPolicy, MinimalHarnessOptions, SetActiveToolsOptions } from './types'
+
+type ToolCallPredicateDecision = { action: 'allow' } | { action: 'block'; reason: string }
+
+type ToolCallPredicate = (
+  context: BeforeToolCallContext
+) => Promise<ToolCallPredicateDecision | void> | ToolCallPredicateDecision | void
+
+interface McpAnnotationGate {
+  readonly readOnlyOnly?: boolean
+  readonly excludeDestructive?: boolean
+  /** Optional workflow phase label (e.g. 'plan', 'review') surfaced in block notices. */
+  readonly phase?: string
+}
+
+type McpToolAnnotationLookup = (
+  serverId: string,
+  toolName: string
+) => McpToolAnnotations | undefined
+
+const McpCallTargetSchema = z.object({
+  serverId: z.string().min(1),
+  tool: z.string().min(1)
+})
 
 function resolveApprovalHandler(
   policy: HarnessApprovalPolicy = 'auto-approve'
@@ -18,16 +44,79 @@ function resolveApprovalHandler(
   return policy
 }
 
+/**
+ * Creates a fail-closed `beforeToolCall` predicate gating `CallMcpTool` invocations by
+ * MCP tool annotations (`readOnlyHint`, `destructiveHint`) without mutating Token-0 `tools[]`.
+ * Missing annotations default conservatively (`readOnlyHint: false`, `destructiveHint: true`).
+ */
+function createMcpAnnotationPredicate(
+  gate: McpAnnotationGate,
+  lookup: McpToolAnnotationLookup
+): ToolCallPredicate {
+  const phaseSuffix = gate.phase?.trim() ? ` during the "${gate.phase.trim()}" phase` : ''
+  return (context) => {
+    if (!gate.readOnlyOnly && !gate.excludeDestructive) {
+      return { action: 'allow' }
+    }
+    if (context.toolName !== 'CallMcpTool') {
+      return { action: 'allow' }
+    }
+    const parsed = McpCallTargetSchema.safeParse(context.input)
+    if (!parsed.success) {
+      return {
+        action: 'block',
+        reason: `CallMcpTool is blocked${phaseSuffix}: missing valid serverId or tool name.`
+      }
+    }
+    const { serverId, tool } = parsed.data
+    const annotations = lookup(serverId, tool)
+    const isReadOnly = annotations?.readOnlyHint === true
+    const isDestructive = annotations !== undefined ? annotations.destructiveHint : true
+
+    if (gate.readOnlyOnly === true && !isReadOnly) {
+      return {
+        action: 'block',
+        reason: `MCP tool "${tool}" is blocked${phaseSuffix}: only read-only MCP tools (readOnlyHint: true) are permitted. Use SearchMcpTools with readOnly: true to find allowed tools.`
+      }
+    }
+    if (gate.excludeDestructive === true && isDestructive) {
+      return {
+        action: 'block',
+        reason: `MCP tool "${tool}" is blocked${phaseSuffix}: destructive MCP tools (destructiveHint: true) are disabled. Use SearchMcpTools with excludeDestructive: true to find safe tools.`
+      }
+    }
+    return { action: 'allow' }
+  }
+}
+
+function buildMcpGateNotice(gate: McpAnnotationGate | null): string {
+  if (gate === null || (!gate.readOnlyOnly && !gate.excludeDestructive)) {
+    return '[MCP tool gate cleared: previously restricted MCP annotation filters are lifted.]'
+  }
+  const phaseLabel = gate.phase?.trim() ? ` (${gate.phase.trim()} phase)` : ''
+  const clauses: string[] = []
+  if (gate.readOnlyOnly) clauses.push('only read-only MCP tools are permitted')
+  if (gate.excludeDestructive) clauses.push('destructive MCP tools are disabled')
+  return `[MCP tool gate updated${phaseLabel}: ${clauses.join('; ')}.]`
+}
+
 interface ToolSession {
   id: string
   extensions: ExtensionRunner
   observations?: TurnObservations
 }
 
+interface HarnessToolsConfig {
+  skills?: SkillSnapshot
+  projectGuidance?: string
+  mcpTools?: readonly McpTool[]
+  resolveMcpToolAnnotations?: McpToolAnnotationLookup
+}
+
 /** The cached declaration set can outlive an execution gate or a turn's denial cache. */
 function createHarnessTools(
   options: MinimalHarnessOptions,
-  config: { skills?: SkillSnapshot; projectGuidance?: string },
+  config: HarnessToolsConfig,
   session: ToolSession
 ) {
   const { cwd } = options
@@ -39,8 +128,30 @@ function createHarnessTools(
   let activeToolNames: readonly string[] | null = null
   let prefixToolNames: readonly string[] | null = null
   let gatedActiveToolNames: ReadonlySet<string> | null = null
+  let activeToolCallPredicate: ToolCallPredicate | null = null
+  let activeMcpGate: { gate: McpAnnotationGate; predicate: ToolCallPredicate } | null = null
   let pendingActiveToolsNotice: string | null = null
   let hasRunFirstStep = false
+
+  const mcpAnnotationsByKey = new Map<string, McpToolAnnotations | undefined>()
+  for (const tool of config.mcpTools ?? []) {
+    mcpAnnotationsByKey.set(`${tool.serverId}:${tool.name}`, tool.annotations)
+  }
+
+  const defaultMcpAnnotationLookup: McpToolAnnotationLookup = (serverId, toolName) => {
+    const resolved = config.resolveMcpToolAnnotations?.(serverId, toolName)
+    if (resolved !== undefined) return resolved
+    return mcpAnnotationsByKey.get(`${serverId}:${toolName}`)
+  }
+
+  const hasAnyExecutionGate = (): boolean =>
+    gatedActiveToolNames !== null || activeToolCallPredicate !== null || activeMcpGate !== null
+
+  const queueNotice = (notice: string): void => {
+    pendingActiveToolsNotice = pendingActiveToolsNotice
+      ? `${pendingActiveToolsNotice}\n${notice}`
+      : notice
+  }
 
   const getEffectiveActiveToolNames = (): string[] => {
     const allNames = baseRegistry.definitions.map((definition) => definition.name)
@@ -76,14 +187,14 @@ function createHarnessTools(
       skills: config.skills,
       projectInstructions: config.projectGuidance
     }
+    if (config.mcpTools !== undefined) {
+      workspaceToolOptions.mcpTools = config.mcpTools
+    }
 
-    const activeToolGate: ToolInterceptors | undefined =
-      gatedActiveToolNames !== null
-        ? {
-            beforeToolCall: (context) => {
-              if (gatedActiveToolNames === null || gatedActiveToolNames.has(context.toolName)) {
-                return { action: 'allow' }
-              }
+    const activeToolGate: ToolInterceptors | undefined = hasAnyExecutionGate()
+      ? {
+          beforeToolCall: async (context) => {
+            if (gatedActiveToolNames !== null && !gatedActiveToolNames.has(context.toolName)) {
               const activeList = getEffectiveActiveToolNames()
               const activeSummary =
                 activeList.length > 0
@@ -94,8 +205,18 @@ function createHarnessTools(
                 reason: `Tool "${context.toolName}" is currently disabled. ${activeSummary}`
               }
             }
+            if (activeMcpGate !== null) {
+              const mcpDecision = await activeMcpGate.predicate(context)
+              if (mcpDecision?.action === 'block') return mcpDecision
+            }
+            if (activeToolCallPredicate !== null) {
+              const customDecision = await activeToolCallPredicate(context)
+              if (customDecision?.action === 'block') return customDecision
+            }
+            return { action: 'allow' }
           }
-        : undefined
+        }
+      : undefined
 
     if (extensionRunner.extensionNames.length > 0) {
       workspaceToolOptions.interceptors = extensionRunner.toToolInterceptors(
@@ -151,6 +272,7 @@ function createHarnessTools(
   return {
     execution: dynamicExecutionPort,
     getActiveTools: getEffectiveActiveToolNames,
+    getMcpAnnotationGate: (): McpAnnotationGate | null => activeMcpGate?.gate ?? null,
     rebuild: rebuildAllRegistries,
     beginTurn() {
       if (isCustomApprovalFunction) refreshExecutionRegistry()
@@ -158,6 +280,8 @@ function createHarnessTools(
     reset() {
       hasRunFirstStep = false
       gatedActiveToolNames = null
+      activeToolCallPredicate = null
+      activeMcpGate = null
       pendingActiveToolsNotice = null
       prefixToolNames = activeToolNames !== null ? [...activeToolNames] : null
       rebuildAllRegistries()
@@ -175,6 +299,34 @@ function createHarnessTools(
         systemPrompt: currentSystemPrompt,
         definitions: prefixRegistry.definitions,
         historyBudgets
+      }
+    },
+    setToolCallPredicate: (predicate: ToolCallPredicate | null, notice?: string): void => {
+      const hadGate = hasAnyExecutionGate()
+      activeToolCallPredicate = predicate
+      if (notice?.trim()) queueNotice(notice.trim())
+      if (hadGate !== hasAnyExecutionGate()) {
+        refreshExecutionRegistry()
+      }
+    },
+    setMcpAnnotationGate: (
+      gate: McpAnnotationGate | null,
+      lookup?: McpToolAnnotationLookup
+    ): void => {
+      const hadGate = hasAnyExecutionGate()
+      if (gate === null || (!gate.readOnlyOnly && !gate.excludeDestructive)) {
+        activeMcpGate = null
+        if (hadGate) queueNotice(buildMcpGateNotice(null))
+      } else {
+        const effectiveLookup = lookup ?? defaultMcpAnnotationLookup
+        activeMcpGate = {
+          gate: { ...gate },
+          predicate: createMcpAnnotationPredicate(gate, effectiveLookup)
+        }
+        queueNotice(buildMcpGateNotice(gate))
+      }
+      if (hadGate !== hasAnyExecutionGate()) {
+        refreshExecutionRegistry()
       }
     },
     setActiveTools: (names: readonly string[], setOptions?: SetActiveToolsOptions): void => {
@@ -204,18 +356,27 @@ function createHarnessTools(
       }
 
       // Mid-session cache-safe mode: keep Token-0 tools and systemPrompt byte-identical.
-      const hadGate = gatedActiveToolNames !== null
+      const hadGate = hasAnyExecutionGate()
       const allPrefixToolsActive = effectiveActiveNames.length === prefixRegistry.definitions.length
       gatedActiveToolNames = allPrefixToolsActive ? null : new Set(effectiveActiveNames)
-      pendingActiveToolsNotice =
+      queueNotice(
         effectiveActiveNames.length > 0
           ? `[Active tools updated: currently active tools are ${effectiveActiveNames.join(', ')}. Do not call disabled tools.]`
           : '[Active tools updated: no tools are currently enabled for this session.]'
-      if (hadGate !== (gatedActiveToolNames !== null)) {
+      )
+      if (hadGate !== hasAnyExecutionGate()) {
         refreshExecutionRegistry()
       }
     }
   }
 }
 
-export { createHarnessTools }
+export {
+  createHarnessTools,
+  createMcpAnnotationPredicate,
+  type HarnessToolsConfig,
+  type McpAnnotationGate,
+  type McpToolAnnotationLookup,
+  type ToolCallPredicate,
+  type ToolCallPredicateDecision
+}

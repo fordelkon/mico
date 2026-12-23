@@ -10,6 +10,7 @@ import { WorkspaceProjectSchema } from '@shared/data/schemas/workspace'
 import type { SkillSettings } from '@shared/ipc/schemas/skill-settings'
 
 import { JsonDocument } from '@main/data/atomic-json'
+import type { CatalogStore, StoredSkillEntry } from '@main/data/catalog'
 
 type StoredWorkspaceProject = {
   id: string
@@ -29,7 +30,9 @@ type WorkspacesDependencies = {
   createId?: () => string
   getUserDataPath?: () => string
   now?: () => number
+  catalogStore?: CatalogStore
 }
+type RequiredWorkspacesDependencies = Required<Omit<WorkspacesDependencies, 'catalogStore'>>
 const PersistedWorkspaceProjectSchema = WorkspaceProjectSchema.extend({
   archivedAt: z.number().int().nonnegative().nullable()
 }).omit({ isDefault: true })
@@ -38,19 +41,77 @@ const StoredWorkspaceCatalogSchema = z.object({
   projects: z.array(PersistedWorkspaceProjectSchema),
   version: z.literal(1)
 })
-const defaults: Required<WorkspacesDependencies> = {
+const defaults: RequiredWorkspacesDependencies = {
   skillPreferences: () => ({ disabledSources: [], disabledSkills: [], favorites: [] }),
   createId: randomUUID,
   getUserDataPath: () => app.getPath('userData'),
   now: Date.now
 }
 
+type WorkspaceSkillMetadata = Awaited<ReturnType<typeof createSkillSnapshot>>['skills'][number]
+
+type MutableWorkspaceSkillEntry = {
+  skillId: string
+  name: string
+  source: WorkspaceSkillMetadata['source']
+  canonicalPath: string
+  baseDirectory: string
+  dev: string
+  ino: string
+  mtimeMs: number
+  size: number
+  contentHash: string
+  description: string
+  whenToUse?: string
+  whenNotToUse?: string
+  excludes?: readonly string[]
+  domain?: string
+  tags?: readonly string[]
+  trustGrade: NonNullable<WorkspaceSkillMetadata['trustGrade']>
+  userInvocable: boolean
+  disableModelInvocation: boolean
+  bodyLines: number
+  lintWarnings?: WorkspaceSkillMetadata['lintWarnings']
+  collisions?: WorkspaceSkillMetadata['collisions']
+}
+
+function toStoredSkillEntry(skill: WorkspaceSkillMetadata): StoredSkillEntry {
+  const entry: MutableWorkspaceSkillEntry = {
+    skillId: skill.id,
+    name: skill.name,
+    source: skill.source,
+    canonicalPath: skill.canonicalPath ?? join(skill.baseDirectory, 'SKILL.md'),
+    baseDirectory: skill.baseDirectory,
+    dev: skill.statIdentity ? skill.statIdentity.dev.toString() : '0',
+    ino: skill.statIdentity ? skill.statIdentity.ino.toString() : '0',
+    mtimeMs: skill.statIdentity?.mtimeMs ?? 0,
+    size: skill.statIdentity ? Number(skill.statIdentity.size) : 0,
+    contentHash: skill.contentHash ?? '',
+    description: skill.description,
+    trustGrade: skill.trustGrade ?? 'SAFE',
+    userInvocable: skill.userInvocable,
+    disableModelInvocation: skill.disableModelInvocation,
+    bodyLines: skill.bodyLines ?? 0
+  }
+  if (skill.whenToUse !== undefined) entry.whenToUse = skill.whenToUse
+  if (skill.whenNotToUse !== undefined) entry.whenNotToUse = skill.whenNotToUse
+  if (skill.excludes !== undefined) entry.excludes = skill.excludes
+  if (skill.domain !== undefined) entry.domain = skill.domain
+  if (skill.tags !== undefined) entry.tags = skill.tags
+  if (skill.lintWarnings !== undefined) entry.lintWarnings = skill.lintWarnings
+  if (skill.collisions !== undefined) entry.collisions = skill.collisions
+  return entry
+}
+
 /** Owns registered projects and resolves their roots for skill browsing. */
 class Workspaces {
-  private readonly dependencies: Required<WorkspacesDependencies>
+  private readonly dependencies: RequiredWorkspacesDependencies
+  private readonly catalogStore: CatalogStore | undefined
   private document: JsonDocument<StoredWorkspaceCatalog> | undefined
   constructor(dependencies: WorkspacesDependencies = {}) {
-    this.dependencies = { ...defaults, ...dependencies }
+    const { catalogStore, ...rest } = dependencies
+    this.dependencies = { ...defaults, ...rest }
+    this.catalogStore = catalogStore
   }
   async initialize(): Promise<void> {
     await mkdir(this.getDefaultWorkspacePath(), { recursive: true })
@@ -137,19 +198,38 @@ class Workspaces {
   }
   async skillCatalog(projectId: string): Promise<SkillCatalog> {
     const { rootPath } = this.getProjectContext(projectId)
-    return skillCatalog(
-      await createSkillSnapshot(rootPath, undefined, this.dependencies.skillPreferences())
+    const snapshot = await createSkillSnapshot(
+      rootPath,
+      undefined,
+      this.dependencies.skillPreferences(),
+      { lazyBody: true }
     )
+    this.syncSkillsToCatalog(projectId, snapshot)
+    return skillCatalog(snapshot)
   }
 
   async skillSettingsCatalog(projectId: string): Promise<SkillCatalog> {
     const { rootPath } = this.getProjectContext(projectId)
-    return skillSettingsCatalog(await createSkillSnapshot(rootPath))
+    const snapshot = await createSkillSnapshot(rootPath, undefined, undefined, { lazyBody: true })
+    this.syncSkillsToCatalog(projectId, snapshot)
+    return skillSettingsCatalog(snapshot)
   }
 
   async readSkillDocument(projectId: string, skillId: string): Promise<SkillDocument> {
     const { rootPath } = this.getProjectContext(projectId)
     return (await createSkillSnapshot(rootPath)).readDocument(skillId)
+  }
+
+  private syncSkillsToCatalog(
+    projectId: string,
+    snapshot: Awaited<ReturnType<typeof createSkillSnapshot>>
+  ): void {
+    if (!this.catalogStore) return
+    this.catalogStore.syncSkills(
+      projectId,
+      snapshot.skills.map(toStoredSkillEntry),
+      this.dependencies.now()
+    )
   }
 
   private async resolveDirectory(directoryPath: string): Promise<string> {
@@ -188,8 +268,9 @@ class Workspaces {
   }
   private async readCatalog(): Promise<StoredWorkspaceCatalog | undefined> {
     try {
-      const value: unknown = JSON.parse(await readFile(this.catalogPath, 'utf8'))
-      const parsed = StoredWorkspaceCatalogSchema.safeParse(value)
+      const parsed = StoredWorkspaceCatalogSchema.safeParse(
+        JSON.parse(await readFile(this.catalogPath, 'utf8'))
+      )
       return parsed.success ? parsed.data : undefined
     } catch {
       return undefined
@@ -200,3 +281,4 @@ class Workspaces {
   }
 }
 export { Workspaces }
+export type { WorkspacesDependencies }

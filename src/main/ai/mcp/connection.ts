@@ -13,14 +13,57 @@ import {
   type Result
 } from '@modelcontextprotocol/sdk/types.js'
 import type { JsonObject } from '@mico/ai-providers'
-import type { McpServer } from '@shared/ipc/schemas/mcp'
+import {
+  DEFAULT_MCP_TIMEOUT_MS,
+  MAX_MCP_TIMEOUT_MS,
+  MIN_MCP_TIMEOUT_MS,
+  type McpServer,
+  type McpToolAnnotations
+} from '@shared/ipc/schemas/mcp'
 import * as z from 'zod'
 import { parameterHeaders } from './parameter-headers'
 
 const MODERN = '2026-07-28'
 const MCP_TERMINATE_TIMEOUT_MS = 3_000
+const MAX_ERROR_DETAIL_BYTES = 1_536
+const REDACTED_SECRET_PLACEHOLDER = '[REDACTED_SECRET]'
 const clientInfo = { name: 'Mico', version: '1.0.0' }
 const maxBytes = 1024 * 1024
+
+const PEM_BEGIN_PATTERN = /-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY-----/g
+const PEM_END_PATTERN = /-----END [A-Z0-9 ]{0,32}PRIVATE KEY-----/g
+const INLINE_SECRET_PATTERN =
+  /(?<![A-Za-z0-9_-])(?:[Bb][Ee][Aa][Rr][Ee][Rr][ \t]+[A-Za-z0-9._~+/=-]{16,}|sk-ant-[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16})(?![A-Za-z0-9_-])/g
+
+type McpProtocolMode = 'modern' | 'legacy'
+type McpSerfErrorClass =
+  | 'validation'
+  | 'auth'
+  | 'rate_limit'
+  | 'timeout'
+  | 'transport'
+  | 'tool_error'
+  | 'schema_drift'
+  | 'not_found'
+  | 'unknown'
+
+interface McpSerfErrorEnvelope {
+  readonly errorClass: McpSerfErrorClass
+  readonly retryable: boolean
+  readonly suggestedAction: string
+  readonly detail: string
+}
+
+const rawAnnotationsSchema = z
+  .object({
+    title: z.string().optional(),
+    readOnlyHint: z.boolean().optional(),
+    destructiveHint: z.boolean().optional(),
+    idempotentHint: z.boolean().optional(),
+    openWorldHint: z.boolean().optional()
+  })
+  .optional()
+
 const modernServer = z.object({
   supportedVersions: z.array(z.string()).refine((versions) => versions.includes(MODERN)),
   capabilities: z.object({ tools: z.object({}) }),
@@ -41,14 +84,166 @@ const modernList = z.object({
   tools: z.array(
     z.object({
       name: z.string(),
+      title: z.string().optional(),
       description: z.string().optional(),
-      inputSchema: z.record(z.string(), z.json())
+      inputSchema: z.record(z.string(), z.json()),
+      annotations: rawAnnotationsSchema
     })
   ),
   nextCursor: z.string().optional()
 })
 
-class McpFailure extends Error {}
+type RawToolAnnotations = z.output<typeof rawAnnotationsSchema>
+
+/**
+ * Normalizes MCP tool annotations with fail-closed MCP specification defaults:
+ * readOnlyHint=false, destructiveHint=true, idempotentHint=false, openWorldHint=true.
+ */
+function normalizeMcpToolAnnotations(
+  raw?: RawToolAnnotations,
+  toolTitle?: string
+): McpToolAnnotations {
+  const titleCandidate = (raw?.title ?? toolTitle)?.trim().slice(0, 256)
+  const annotations: McpToolAnnotations = {
+    readOnlyHint: raw?.readOnlyHint ?? false,
+    destructiveHint: raw?.destructiveHint ?? true,
+    idempotentHint: raw?.idempotentHint ?? false,
+    openWorldHint: raw?.openWorldHint ?? true
+  }
+  if (titleCandidate) annotations.title = titleCandidate
+  return annotations
+}
+
+function clampMcpTimeoutMs(timeoutMs?: number): number {
+  if (timeoutMs === undefined || !Number.isFinite(timeoutMs)) return DEFAULT_MCP_TIMEOUT_MS
+  return Math.min(MAX_MCP_TIMEOUT_MS, Math.max(MIN_MCP_TIMEOUT_MS, Math.trunc(timeoutMs)))
+}
+
+function redactErrorSecrets(text: string): string {
+  let working = text
+  if (working.includes('PRIVATE KEY-----')) {
+    PEM_BEGIN_PATTERN.lastIndex = 0
+    let cursor = 0
+    let output = ''
+    let beginMatch = PEM_BEGIN_PATTERN.exec(working)
+    while (beginMatch !== null) {
+      const beginStart = beginMatch.index
+      const beginEnd = beginStart + beginMatch[0].length
+      PEM_END_PATTERN.lastIndex = beginEnd
+      const endMatch = PEM_END_PATTERN.exec(working)
+      if (endMatch === null) break
+      const endEnd = endMatch.index + endMatch[0].length
+      output += working.slice(cursor, beginStart) + REDACTED_SECRET_PLACEHOLDER
+      cursor = endEnd
+      PEM_BEGIN_PATTERN.lastIndex = endEnd
+      beginMatch = PEM_BEGIN_PATTERN.exec(working)
+    }
+    if (cursor > 0) working = output + working.slice(cursor)
+  }
+  return working.replace(INLINE_SECRET_PATTERN, REDACTED_SECRET_PLACEHOLDER)
+}
+
+function boundUtf8Detail(text: string, maxByteLen: number): string {
+  const safe = text.trim().toWellFormed()
+  if (Buffer.byteLength(safe, 'utf8') <= maxByteLen) return safe
+  let low = 0
+  let high = Math.min(safe.length, maxByteLen)
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2)
+    if (Buffer.byteLength(safe.slice(0, mid), 'utf8') <= maxByteLen) low = mid
+    else high = mid - 1
+  }
+  const split =
+    low > 0 &&
+    low < safe.length &&
+    safe.charCodeAt(low - 1) >= 0xd800 &&
+    safe.charCodeAt(low - 1) <= 0xdbff
+  return `${safe.slice(0, split ? low - 1 : low).toWellFormed()}…`
+}
+
+function classifyMcpToolError(redactedDetail: string): McpSerfErrorEnvelope {
+  const detail = redactedDetail || 'The MCP tool reported an error without details.'
+  if (
+    /\b(?:401|403|unauthorized|forbidden|permission\s+denied|access\s+denied|invalid\s+(?:api[_\s]?key|token|credentials?))\b/i.test(
+      detail
+    )
+  ) {
+    return {
+      errorClass: 'auth',
+      retryable: false,
+      suggestedAction: 'Verify server credentials or permissions before retrying.',
+      detail
+    }
+  }
+  if (
+    /\b(?:429|rate[\s-]?limit|too\s+many\s+requests|quota\s+exceeded|throttl\w*)\b/i.test(detail)
+  ) {
+    return {
+      errorClass: 'rate_limit',
+      retryable: true,
+      suggestedAction: 'Wait briefly and retry with narrower scope or a smaller batch.',
+      detail
+    }
+  }
+  if (/\b(?:504|timed?\s*out|deadline\s+exceeded)\b/i.test(detail)) {
+    return {
+      errorClass: 'timeout',
+      retryable: true,
+      suggestedAction:
+        'Check for partial effects, narrow the request, or increase timeout before retrying.',
+      detail
+    }
+  }
+  if (
+    /\b(?:400|invalid|missing\s+required|schema|validation|bad\s+request|must\s+be|expected\s+(?:string|number|integer|boolean|object|array))\b/i.test(
+      detail
+    )
+  ) {
+    return {
+      errorClass: 'validation',
+      retryable: true,
+      suggestedAction: 'Correct the tool arguments against its input schema and retry.',
+      detail
+    }
+  }
+  if (/\b(?:404|not\s+found|does\s+not\s+exist|no\s+such|unknown\s+id)\b/i.test(detail)) {
+    return {
+      errorClass: 'not_found',
+      retryable: false,
+      suggestedAction: 'Verify the target identifier using a search or list tool before retrying.',
+      detail
+    }
+  }
+  return {
+    errorClass: 'tool_error',
+    retryable: false,
+    suggestedAction: 'Inspect the error detail and check for partial effects before retrying.',
+    detail
+  }
+}
+
+function formatSerfFailureMessage(envelope: McpSerfErrorEnvelope): string {
+  return `MCP tool error [${envelope.errorClass}, retryable=${envelope.retryable}]: ${envelope.detail} Next action: ${envelope.suggestedAction}`
+}
+
+type McpFailureOptions = {
+  readonly envelope?: McpSerfErrorEnvelope
+  readonly isToolError?: boolean
+  readonly cause?: Error
+}
+
+class McpFailure extends Error {
+  readonly envelope?: McpSerfErrorEnvelope
+  readonly isToolError: boolean
+
+  constructor(message: string, options: McpFailureOptions = {}) {
+    super(message, options.cause ? { cause: options.cause } : undefined)
+    this.name = 'McpFailure'
+    this.isToolError = options.isToolError ?? false
+    if (options.envelope !== undefined) this.envelope = options.envelope
+  }
+}
+
 class LegacyProbe extends Error {}
 
 function boundedResponse(response: Response): Response {
@@ -77,6 +272,8 @@ type PendingRequest = {
 type ConnectionOptions = {
   onCatalogDirty?: () => void
   onClose?: () => void
+  /** Skip the initial modern `server/discover` probe when legacy mode was already negotiated. */
+  initialProtocolMode?: McpProtocolMode
 }
 
 // The SDK's session client negotiates through 2025-11-25. Use its transports
@@ -85,7 +282,7 @@ class Connection {
   readonly #transport: StdioClientTransport | StreamableHTTPClientTransport
   readonly #onCatalogDirty?: () => void
   readonly #onClose?: () => void
-  #modern = true
+  #modern: boolean
   #started = false
   #openedInfo?: { name: string; version: string }
   #closed = false
@@ -106,6 +303,7 @@ class Connection {
   ) {
     this.#onCatalogDirty = options?.onCatalogDirty
     this.#onClose = options?.onClose
+    this.#modern = options?.initialProtocolMode !== 'legacy'
     this.#transport =
       server.transport === 'stdio'
         ? new StdioClientTransport({
@@ -196,6 +394,15 @@ class Connection {
     return this.#openedInfo !== undefined
   }
 
+  get serverInfo(): { name: string; version: string } | undefined {
+    return this.#openedInfo
+  }
+
+  get protocolMode(): McpProtocolMode | undefined {
+    if (!this.#openedInfo) return undefined
+    return this.#modern ? 'modern' : 'legacy'
+  }
+
   get catalogDirty(): boolean {
     return this.#catalogDirty
   }
@@ -226,13 +433,17 @@ class Connection {
       // `initialize` handshakes once initialized; reuse negotiated serverInfo.
       return this.#openedInfo
     }
-    try {
-      const result = modernServer.parse(await this.#request('server/discover', {}, operationSignal))
-      const info = result._meta['io.modelcontextprotocol/serverInfo']
-      this.#openedInfo = info
-      return info
-    } catch (error) {
-      if (!(error instanceof LegacyProbe) || this.#openedInfo) throw error
+    if (this.#modern) {
+      try {
+        const result = modernServer.parse(
+          await this.#request('server/discover', {}, operationSignal)
+        )
+        const info = result._meta['io.modelcontextprotocol/serverInfo']
+        this.#openedInfo = info
+        return info
+      } catch (error) {
+        if (!(error instanceof LegacyProbe) || this.#openedInfo) throw error
+      }
     }
     this.#modern = false
     const { protocolVersion, capabilities, serverInfo } = InitializeResultSchema.parse(
@@ -296,13 +507,26 @@ class Connection {
     const result = this.#modern
       ? modernResult.parse(response)
       : CallToolResultSchema.parse(response)
-    if (result.isError)
-      throw new McpFailure('The MCP tool reported an error. Check its arguments and server logs.')
     const text = result.content
-      .flatMap((part) => (part.type === 'text' ? [part.text] : []))
+      .flatMap((part) => (part.type === 'text' && part.text !== undefined ? [part.text] : []))
       .join('\n')
-    const output =
-      text || JSON.stringify(result.structuredContent) || 'The MCP tool returned no text.'
+    const structuredText =
+      result.structuredContent !== undefined ? JSON.stringify(result.structuredContent) : ''
+
+    if (result.isError) {
+      const rawErrorText = text || structuredText
+      const redactedDetail = boundUtf8Detail(
+        redactErrorSecrets(rawErrorText),
+        MAX_ERROR_DETAIL_BYTES
+      )
+      const envelope = classifyMcpToolError(redactedDetail)
+      throw new McpFailure(formatSerfFailureMessage(envelope), {
+        envelope,
+        isToolError: true
+      })
+    }
+
+    const output = text || structuredText || 'The MCP tool returned no text.'
     if (Buffer.byteLength(output) <= 64 * 1024) return output
     return (
       new TextDecoder().decode(Buffer.from(output).subarray(0, 64 * 1024 - 64), { stream: true }) +
@@ -428,23 +652,68 @@ function normalizeMcpError(
   callerSignal: AbortSignal,
   deadline: AbortSignal
 ): McpFailure {
-  if (callerSignal.aborted) return new McpFailure('MCP operation cancelled.')
-  if (deadline.aborted)
-    return new McpFailure('MCP operation timed out. Check the server before retrying.')
+  if (callerSignal.aborted) {
+    return new McpFailure('MCP operation cancelled.', {
+      envelope: {
+        errorClass: 'unknown',
+        retryable: false,
+        suggestedAction: 'Do not retry a cancelled operation unless requested.',
+        detail: 'MCP operation cancelled.'
+      }
+    })
+  }
+  if (deadline.aborted) {
+    return new McpFailure('MCP operation timed out. Check the server before retrying.', {
+      envelope: {
+        errorClass: 'timeout',
+        retryable: true,
+        suggestedAction:
+          'Check for partial effects, narrow the request, or increase server timeout before retrying.',
+        detail: 'MCP operation timed out.'
+      }
+    })
+  }
   if (error instanceof McpFailure) return error
-  if (error instanceof StreamableHTTPError && [401, 403].includes(error.code ?? 0))
-    return new McpFailure('MCP server denied access. Check the endpoint and server authentication.')
-  return new McpFailure('MCP connection failed. Check the server and test the connection again.')
+  if (error instanceof StreamableHTTPError && [401, 403].includes(error.code ?? 0)) {
+    return new McpFailure(
+      'MCP server denied access. Check the endpoint and server authentication.',
+      {
+        envelope: {
+          errorClass: 'auth',
+          retryable: false,
+          suggestedAction: 'Check the endpoint URL and server authentication configuration.',
+          detail: 'MCP server denied access.'
+        }
+      }
+    )
+  }
+  return new McpFailure('MCP connection failed. Check the server and test the connection again.', {
+    envelope: {
+      errorClass: 'transport',
+      retryable: true,
+      suggestedAction: 'Check the server and test the connection again before retrying.',
+      detail: 'MCP connection failed.'
+    }
+  })
+}
+
+type WithConnectionOptions = {
+  readonly timeoutMs?: number
+  readonly initialProtocolMode?: McpProtocolMode
 }
 
 async function withConnection<T>(
   server: McpServer,
   signal: AbortSignal,
-  run: (connection: Connection, operationSignal: AbortSignal) => Promise<T>
+  run: (connection: Connection, operationSignal: AbortSignal) => Promise<T>,
+  options: WithConnectionOptions = {}
 ): Promise<T> {
-  const deadline = AbortSignal.timeout(30_000)
+  const effectiveTimeoutMs = clampMcpTimeoutMs(options.timeoutMs ?? server.timeoutMs)
+  const deadline = AbortSignal.timeout(effectiveTimeoutMs)
   const operationSignal = AbortSignal.any([signal, deadline])
-  const connection = new Connection(server, operationSignal)
+  const connection = new Connection(server, operationSignal, {
+    initialProtocolMode: options.initialProtocolMode
+  })
   try {
     return await run(connection, operationSignal)
   } catch (error) {
@@ -454,5 +723,21 @@ async function withConnection<T>(
   }
 }
 
-export { Connection, isReconnectablePreCallError, McpFailure, normalizeMcpError, withConnection }
-export type { ConnectionOptions }
+export {
+  Connection,
+  McpFailure,
+  clampMcpTimeoutMs,
+  classifyMcpToolError,
+  isReconnectablePreCallError,
+  normalizeMcpError,
+  normalizeMcpToolAnnotations,
+  withConnection
+}
+export type {
+  ConnectionOptions,
+  McpFailureOptions,
+  McpProtocolMode,
+  McpSerfErrorClass,
+  McpSerfErrorEnvelope,
+  WithConnectionOptions
+}

@@ -1,12 +1,27 @@
 import * as z from 'zod'
 
-const MAX_MCP_SERVERS = 16
-const MAX_MCP_ALLOWED_TOOLS = 32
-const MAX_MCP_CATALOG_TOOLS = 64
+const MAX_MCP_SERVERS = 64
+const MAX_MCP_ALLOWED_TOOLS = 2048
+const MAX_MCP_CATALOG_TOOLS = 512
+const MIN_MCP_TIMEOUT_MS = 5_000
+const DEFAULT_MCP_TIMEOUT_MS = 30_000
+const MAX_MCP_TIMEOUT_MS = 120_000
 
 const McpServerIdSchema = z.uuid()
 const toolName = z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/)
-const McpToolSummarySchema = z.object({ name: toolName, description: z.string().max(2048) })
+const McpToolAnnotationsSchema = z.object({
+  title: z.string().max(256).optional(),
+  readOnlyHint: z.boolean(),
+  destructiveHint: z.boolean(),
+  idempotentHint: z.boolean(),
+  openWorldHint: z.boolean()
+})
+const McpToolSummarySchema = z.object({
+  name: toolName,
+  title: z.string().max(256).optional(),
+  description: z.string().max(2048),
+  annotations: McpToolAnnotationsSchema.optional()
+})
 const McpDiscoverySchema = z.object({
   catalogId: z.uuid(),
   excluded: z.number().int().nonnegative().optional(),
@@ -45,7 +60,8 @@ const fields = {
   allowedTools: z
     .array(toolName)
     .max(MAX_MCP_ALLOWED_TOOLS)
-    .refine((names) => new Set(names).size === names.length)
+    .refine((names) => new Set(names).size === names.length),
+  timeoutMs: z.number().int().min(MIN_MCP_TIMEOUT_MS).max(MAX_MCP_TIMEOUT_MS).optional()
 }
 const http = z.object({
   ...fields,
@@ -99,17 +115,23 @@ const McpServersSchema = z
 type McpServer = z.output<typeof McpServerSchema>
 type McpDiscovery = z.output<typeof McpDiscoverySchema>
 type McpSavedServer = z.output<typeof McpServersSchema>[number]
+type McpToolAnnotations = z.output<typeof McpToolAnnotationsSchema>
 
 export {
+  DEFAULT_MCP_TIMEOUT_MS,
   MAX_MCP_ALLOWED_TOOLS,
   MAX_MCP_CATALOG_TOOLS,
   MAX_MCP_SERVERS,
+  MAX_MCP_TIMEOUT_MS,
+  MIN_MCP_TIMEOUT_MS,
   McpServerIdSchema,
+  McpToolAnnotationsSchema,
   McpToolSummarySchema,
   McpServerSchema,
   McpServersSchema,
   McpDiscoverySchema,
   type McpServer,
   type McpSavedServer,
-  type McpDiscovery
+  type McpDiscovery,
+  type McpToolAnnotations
 }

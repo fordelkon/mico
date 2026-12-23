@@ -7,6 +7,20 @@ const MAX_SKILL_RESOURCE_BYTES = 48 * 1024
 // expanding the output allowance for arbitrary references.
 const MAX_SKILL_DOCUMENT_BYTES = 256 * 1024
 
+interface SkillFileStatIdentity {
+  readonly dev: bigint
+  readonly ino: bigint
+  readonly mtimeMs: number
+  readonly mtimeNs: bigint
+  readonly ctimeNs: bigint
+  readonly size: bigint
+}
+
+interface SkillFileReadResult {
+  readonly text: string
+  readonly identity: SkillFileStatIdentity
+}
+
 function assertContained(root: string, target: string): void {
   const path = relative(root, target)
   if (path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)) {
@@ -63,12 +77,23 @@ async function verifyPath(
   assertIdentity(identities[identities.length - 1]!.stat, await handle.stat({ bigint: true }))
 }
 
-async function readSkillFile(
+function toStatIdentity(fileStat: BigIntStats): SkillFileStatIdentity {
+  return {
+    dev: fileStat.dev,
+    ino: fileStat.ino,
+    mtimeMs: Number(fileStat.mtimeMs),
+    mtimeNs: fileStat.mtimeNs,
+    ctimeNs: fileStat.ctimeNs,
+    size: fileStat.size
+  }
+}
+
+async function readSkillFileWithStat(
   root: string,
   target: string,
   maxBytes: number,
   expectedCanonical?: string
-): Promise<string> {
+): Promise<SkillFileReadResult> {
   const canonical = await realpath(target)
   if (expectedCanonical !== undefined && canonical !== expectedCanonical) {
     throw new Error('Skill resource path changed while reading. Retry in a new turn.')
@@ -84,17 +109,29 @@ async function readSkillFile(
   )
   try {
     await verifyPath(target, canonical, identities, lexicalIdentities, handle)
-    const stat = await handle.stat({ bigint: true })
-    if (!stat.isFile()) throw new Error('Skill resources must be a regular file.')
-    if (stat.size > BigInt(maxBytes))
+    const fileStat = await handle.stat({ bigint: true })
+    if (!fileStat.isFile()) throw new Error('Skill resources must be a regular file.')
+    if (fileStat.size > BigInt(maxBytes))
       throw new Error(`Skill text exceeds the ${Math.ceil(maxBytes / 1024)} KiB output limit.`)
-    const buffer = Buffer.alloc(maxBytes + 1)
+
+    // Allocate proportional to observed file size (+1 sentinel byte) instead of
+    // unconditionally reserving 256 KiB per file during large catalog scans.
+    const initialCap = Math.min(Number(fileStat.size), maxBytes) + 1
+    let buffer = Buffer.alloc(initialCap)
     let bytesRead = 0
-    while (bytesRead < buffer.length) {
-      const result = await handle.read(buffer, bytesRead, buffer.length - bytesRead, bytesRead)
-      if (result.bytesRead === 0) break
-      bytesRead += result.bytesRead
+    while (true) {
+      while (bytesRead < buffer.length) {
+        const result = await handle.read(buffer, bytesRead, buffer.length - bytesRead, bytesRead)
+        if (result.bytesRead === 0) break
+        bytesRead += result.bytesRead
+      }
+      if (bytesRead < buffer.length || buffer.length > maxBytes) break
+      // File grew concurrently after stat: grow up to maxBytes + 1 to detect overflow cleanly.
+      const expanded = Buffer.alloc(maxBytes + 1)
+      buffer.copy(expanded, 0, 0, bytesRead)
+      buffer = expanded
     }
+
     await verifyPath(target, canonical, identities, lexicalIdentities, handle)
     if (bytesRead > maxBytes)
       throw new Error(`Skill text exceeds the ${Math.ceil(maxBytes / 1024)} KiB output limit.`)
@@ -106,10 +143,19 @@ async function readSkillFile(
     }
     if (text.includes('\0'))
       throw new Error('Skill resources must contain UTF-8 text without NUL bytes.')
-    return text
+    return { text, identity: toStatIdentity(fileStat) }
   } finally {
     await handle.close()
   }
+}
+
+async function readSkillFile(
+  root: string,
+  target: string,
+  maxBytes: number,
+  expectedCanonical?: string
+): Promise<string> {
+  return (await readSkillFileWithStat(root, target, maxBytes, expectedCanonical)).text
 }
 
 function assertOutputSize(text: string, maxBytes: number): string {
@@ -125,5 +171,8 @@ export {
   MAX_SKILL_DOCUMENT_BYTES,
   MAX_SKILL_RESOURCE_BYTES,
   readSkillFile,
-  resolveResourcePath
+  readSkillFileWithStat,
+  resolveResourcePath,
+  toStatIdentity
 }
+export type { SkillFileReadResult, SkillFileStatIdentity }

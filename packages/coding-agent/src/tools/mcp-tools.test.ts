@@ -4,10 +4,13 @@ import { parseToolTracePayload, toStoredToolTrace } from '../presentation/tool-t
 import { McpCallResultSchema, McpSearchResultsSchema } from '../contracts/mcp'
 import {
   MAX_MCP_INLINE_BYTES,
+  buildL0McpServerMap,
+  createMcpTools,
   presentMcpCallOutput,
   shouldDeferMcpSchemas,
   type McpTool
 } from './mcp-tools'
+import { ToolRegistry } from './registry'
 import type { ToolPermissionOptions } from './permissions'
 import { createWorkspaceTools } from './workspace-tools'
 
@@ -569,5 +572,175 @@ describe('MCP tools', () => {
     expect(tight.text).toBe('OK😀😀')
     expect(Buffer.byteLength(tight.text)).toBe(10)
     expect(tight.text.isWellFormed()).toBe(true)
+  })
+
+  it('user filters MCP tools with facets, extract projection, spill handles, concurrency safety, and L0 map when scaling, then governance holds', async () => {
+    const githubId = crypto.randomUUID()
+    const dbId = crypto.randomUUID()
+    const readSafeCall = vi.fn<McpTool['call']>()
+    const writeCall = vi.fn<McpTool['call']>()
+    const catalog: McpTool[] = [
+      {
+        serverId: githubId,
+        serverName: 'github',
+        namespace: 'github',
+        target: 'https://github.example/mcp',
+        name: 'get_issue',
+        title: 'Get Issue',
+        description:
+          'Fetch GitHub issue details. Do not use for SQL queries — use run_sql instead.',
+        inputSchema: { type: 'object', properties: { issueId: { type: 'integer' } } },
+        annotations: {
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: true
+        },
+        call: readSafeCall
+      },
+      {
+        serverId: dbId,
+        serverName: 'postgres',
+        namespace: 'sql',
+        target: 'https://db.example/mcp',
+        name: 'drop_table',
+        description: 'Drop a SQL table destructively.',
+        inputSchema: { type: 'object', properties: { table: { type: 'string' } } },
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: false,
+          openWorldHint: false
+        },
+        call: writeCall
+      }
+    ]
+
+    const spilled: Array<{ text: string; toolName: string }> = []
+    const mcpTools = createMcpTools(catalog, {
+      maxInlineBytes: 256,
+      onSpillObservation: (text, meta) => {
+        spilled.push({ text, toolName: meta.toolName })
+        return '0123456789abcdef01234567'
+      }
+    })
+    const callTool = mcpTools.find((t) => t.definition.name === 'CallMcpTool')!
+    expect(
+      callTool.isConcurrencySafe({
+        serverId: githubId,
+        tool: 'get_issue',
+        arguments: { issueId: 1 }
+      })
+    ).toBe(true)
+    expect(
+      callTool.isConcurrencySafe({
+        serverId: dbId,
+        tool: 'drop_table',
+        arguments: { table: 'users' }
+      })
+    ).toBe(false)
+
+    const registry = new ToolRegistry('/project', mcpTools, {
+      requestApproval: async () => true
+    })
+    const signal = new AbortController().signal
+
+    // Facet filters + negative trigger abstention.
+    const readOnlyOnly = McpSearchResultsSchema.parse(
+      JSON.parse(
+        (
+          await registry.execute(
+            {
+              toolName: 'SearchMcpTools',
+              toolCallId: 'f1',
+              input: { readOnly: true, excludeDestructive: true }
+            },
+            signal
+          )
+        ).result.output
+      )
+    )
+    expect(readOnlyOnly.tools.map((t) => t.name)).toEqual(['get_issue'])
+    expect(readOnlyOnly.tools[0]?.schemaBytes).toBeGreaterThan(0)
+
+    const abstained = McpSearchResultsSchema.parse(
+      JSON.parse(
+        (
+          await registry.execute(
+            { toolName: 'SearchMcpTools', toolCallId: 'f2', input: { query: 'quantum compiler' } },
+            signal
+          )
+        ).result.output
+      )
+    )
+    expect(abstained.tools).toEqual([])
+    expect(abstained.abstained).toBe(true)
+    expect(abstained.corpusMissing).toBe(true)
+
+    // Field projection extracts selected paths before truncation.
+    readSafeCall.mockResolvedValueOnce(
+      JSON.stringify({
+        repo: 'mico',
+        hugeNoise: 'x'.repeat(2000),
+        items: [
+          { id: 1, title: 'First', secret: 'ghp_1234567890abcdef1234567890abcdef1234' },
+          { id: 2, title: 'Second' }
+        ]
+      })
+    )
+    const extracted = McpCallResultSchema.parse(
+      JSON.parse(
+        (
+          await registry.execute(
+            {
+              toolName: 'CallMcpTool',
+              toolCallId: 'c1',
+              input: {
+                serverId: githubId,
+                tool: 'get_issue',
+                arguments: { issueId: 1 },
+                extract: ['repo', 'items.title']
+              }
+            },
+            signal
+          )
+        ).result.output
+      )
+    )
+    expect(extracted.isTruncated).toBe(false)
+    expect(extracted.extractedPaths).toEqual(['repo', 'items.title'])
+    expect(JSON.parse(extracted.text)).toEqual({
+      repo: 'mico',
+      items: [{ title: 'First' }, { title: 'Second' }]
+    })
+
+    // Truncated output spills POST-REDACTION text and returns handle.
+    const leaked = 'sk-ant-api03-secretvalue1234567890'
+    readSafeCall.mockResolvedValueOnce(`Header ${leaked} ${'body-'.repeat(120)}`)
+    const truncatedCall = McpCallResultSchema.parse(
+      JSON.parse(
+        (
+          await registry.execute(
+            {
+              toolName: 'CallMcpTool',
+              toolCallId: 'c2',
+              input: { serverId: githubId, tool: 'get_issue', arguments: { issueId: 2 } }
+            },
+            signal
+          )
+        ).result.output
+      )
+    )
+    expect(truncatedCall.isTruncated).toBe(true)
+    expect(truncatedCall.handle).toBe('0123456789abcdef01234567')
+    expect(spilled).toHaveLength(1)
+    expect(spilled[0]?.text).not.toContain(leaked)
+    expect(spilled[0]?.text).toContain('[REDACTED_SECRET]')
+
+    // L0 server capability map stays within maxBytes and summarizes R/W counts.
+    const l0 = buildL0McpServerMap(catalog, 1536)
+    expect(Buffer.byteLength(l0.text, 'utf8')).toBeLessThanOrEqual(1536)
+    expect(l0.text).toContain('github [1 tool: 1R/0W] — get_issue')
+    expect(l0.text).toContain('postgres [1 tool: 0R/1W] — drop_table')
   })
 })

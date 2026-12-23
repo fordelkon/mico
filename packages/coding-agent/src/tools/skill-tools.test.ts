@@ -168,4 +168,68 @@ describe('skill tools', () => {
     expect(generic.result.isError).toBe(true)
     expect(escape.result.isError).toBe(true)
   })
+
+  it('user searches skills with facets, negative triggers, and missing queries when browsing, then ranking and abstention stay accurate', async () => {
+    const cwd = await createTemporaryWorkspace('mico-skill-facets-')
+    const home = await createTemporaryWorkspace('mico-skill-facets-home-')
+    await mkdir(join(cwd, '.agents/skills/web-style'), { recursive: true })
+    await writeFile(
+      join(cwd, '.agents/skills/web-style/SKILL.md'),
+      '---\nname: web-style\ndomain: frontend\ndescription: Use for CSS layouts. Do not use for SQL migrations — use db-migrate instead.\n---\nStyle guide.'
+    )
+    await mkdir(join(home, '.agents/skills/db-migrate'), { recursive: true })
+    await writeFile(
+      join(home, '.agents/skills/db-migrate/SKILL.md'),
+      '---\nname: db-migrate\ndomain: database\ndescription: Use when verifying SQL database migrations. Do not use for CSS.\n---\nMigration steps.'
+    )
+
+    const snapshot = await createSkillSnapshot(cwd, home)
+    const registry = createWorkspaceTools(cwd, { skills: snapshot })
+    const signal = new AbortController().signal
+
+    const projectOnly = JSON.parse(
+      (
+        await registry.execute(
+          { toolCallId: 's1', toolName: 'SearchSkills', input: { scope: 'project' } },
+          signal
+        )
+      ).result.output
+    )
+    expect(projectOnly.skills.map((s: { name: string }) => s.name)).toEqual(['web-style'])
+
+    const dbOnly = JSON.parse(
+      (
+        await registry.execute(
+          {
+            toolCallId: 's2',
+            toolName: 'SearchSkills',
+            input: { query: 'SQL migrations', domain: 'database' }
+          },
+          signal
+        )
+      ).result.output
+    )
+    expect(dbOnly.skills.map((s: { name: string }) => s.name)).toEqual(['db-migrate'])
+
+    const missing = JSON.parse(
+      (
+        await registry.execute(
+          { toolCallId: 's3', toolName: 'SearchSkills', input: { query: 'quantum compiler' } },
+          signal
+        )
+      ).result.output
+    )
+    expect(missing.skills).toEqual([])
+    expect(missing.abstained).toBe(true)
+    expect(missing.corpusMissing).toBe(true)
+    expect(missing.unmatchedTerms).toEqual(['quantum', 'compiler'])
+
+    const loaded = await registry.execute(
+      { toolCallId: 'l1', toolName: 'LoadSkill', input: { skill_id: 'db-migrate' } },
+      signal
+    )
+    expect(loaded.result.isError).toBe(false)
+    expect(loaded.result.output).toContain('Check scope/preconditions')
+    expect(loaded.result.output).toContain('Migration steps.')
+  })
 })

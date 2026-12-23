@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { CatalogDatabase, CatalogStore } from '@main/data/catalog'
+
 import { Workspaces } from './index'
 
 describe('Workspaces', () => {
@@ -119,5 +121,32 @@ describe('Workspaces', () => {
       rootPath: project.rootPath,
       isDefault: false
     })
+  })
+
+  it('user configures a CatalogStore when browsing skills, then discovered skills sync into SQLite FTS5', async () => {
+    const db = new CatalogDatabase({ getUserDataPath: () => ':memory:' })
+    await db.initialize()
+    try {
+      const catalogStore = new CatalogStore(db)
+      const { service, userDataPath } = await createService({
+        createId: () => 'project-1',
+        catalogStore
+      })
+      const projectPath = join(userDataPath, 'project')
+      await mkdir(join(projectPath, '.agents', 'skills', 'sql-audit'), { recursive: true })
+      await writeFile(
+        join(projectPath, '.agents', 'skills', 'sql-audit', 'SKILL.md'),
+        '---\nname: sql-audit\ndomain: database\ndescription: Use when auditing SQL migrations. Do not use for CSS.\n---\nCheck migrations.'
+      )
+      const project = await service.addProject(projectPath)
+      const catalog = await service.skillSettingsCatalog(project.id)
+      expect(catalog.skills.some((skill) => skill.id === 'project-agents:sql-audit')).toBe(true)
+      expect(catalogStore.getRevision('skills')).toBe(1)
+      expect(
+        catalogStore.searchSkillsFts(project.id, 'SQL migrations').map((hit) => hit.entry.skillId)
+      ).toContain('project-agents:sql-audit')
+    } finally {
+      db.close()
+    }
   })
 })

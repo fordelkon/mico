@@ -6,7 +6,12 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
 import type { McpServer } from '@shared/ipc/schemas/mcp'
-import { Connection } from './connection'
+import {
+  Connection,
+  McpFailure,
+  clampMcpTimeoutMs,
+  normalizeMcpToolAnnotations
+} from './connection'
 
 const cleanup: Array<() => Promise<void>> = []
 let root: string
@@ -132,5 +137,110 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
 
     await expect(opening).rejects.toThrow(/Caller cancelled|abort/i)
     await initializedClosed.promise
+  })
+
+  it('user receives an MCP tool isError payload when calling, then bounded redacted SERF envelope is thrown', async () => {
+    const leakedKey = 'sk-ant-api03-secretvalue1234567890'
+    const server = await listen(async (req, res) => {
+      let body = ''
+      for await (const chunk of req) body += chunk
+      const parsed = z
+        .object({ id: z.number().optional(), method: z.string() })
+        .parse(JSON.parse(body))
+      if (parsed.method === 'server/discover') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: parsed.id,
+            result: {
+              supportedVersions: ['2026-07-28'],
+              capabilities: { tools: {} },
+              _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'ErrSvc', version: '1' } }
+            }
+          })
+        )
+        return
+      }
+      if (parsed.method === 'tools/call') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: parsed.id,
+            result: {
+              isError: true,
+              content: [{ type: 'text', text: `429 Rate limit exceeded for key ${leakedKey}` }]
+            }
+          })
+        )
+        return
+      }
+      res.writeHead(404).end()
+    })
+
+    const connection = new Connection(server, new AbortController().signal)
+    cleanup.push(() => connection.close())
+    await connection.open()
+
+    let caught: Error | undefined
+    try {
+      await connection.call('lookup', {}, { type: 'object' })
+    } catch (error) {
+      if (error instanceof Error) caught = error
+    }
+    expect(caught).toBeInstanceOf(McpFailure)
+    if (!(caught instanceof McpFailure)) throw new Error('Expected McpFailure')
+    expect(caught.isToolError).toBe(true)
+    expect(caught.message).not.toContain(leakedKey)
+    expect(caught.message).toContain('[REDACTED_SECRET]')
+    expect(caught.envelope).toMatchObject({
+      errorClass: 'rate_limit',
+      retryable: true,
+      detail: expect.stringContaining('[REDACTED_SECRET]')
+    })
+    expect(normalizeMcpToolAnnotations(undefined, 'Lookup')).toEqual({
+      title: 'Lookup',
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: true
+    })
+    expect(clampMcpTimeoutMs(1_000)).toBe(5_000)
+    expect(clampMcpTimeoutMs(999_999)).toBe(120_000)
+  })
+
+  it('user opens a legacy stdio server with initialProtocolMode legacy when reconnecting, then server/discover probe is skipped', async () => {
+    const script = join(root, 'silent-modern.cjs')
+    await writeFile(
+      script,
+      `
+let sawDiscover = false
+require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+  const { id, method, params } = JSON.parse(line)
+  const send = payload => console.log(JSON.stringify({ jsonrpc: '2.0', ...payload }))
+  if (method === 'server/discover') {
+    sawDiscover = true
+    return // Deliberately ignore server/discover like a legacy server that drops unknown methods.
+  }
+  if (method === 'initialize') {
+    send({ id, result: { protocolVersion: params.protocolVersion, serverInfo: { name: sawDiscover ? 'probed' : 'skipped', version: '1' }, capabilities: { tools: {} } } })
+  }
+})
+`
+    )
+    const connection = new Connection(
+      { ...baseFields, transport: 'stdio', command: process.execPath, args: [script] },
+      new AbortController().signal,
+      { initialProtocolMode: 'legacy' }
+    )
+    cleanup.push(() => connection.close())
+
+    const started = performance.now()
+    const info = await connection.open()
+    const elapsed = performance.now() - started
+    expect(info.name).toBe('skipped')
+    expect(connection.protocolMode).toBe('legacy')
+    expect(elapsed).toBeLessThan(2_000)
   })
 })

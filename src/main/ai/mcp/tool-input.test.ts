@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { JsonObject } from '@mico/ai-providers'
-import { isMcpInputSchemaDeclarable, McpInputSchema, validArguments } from './tool-input'
+import {
+  isMcpInputSchemaDeclarable,
+  McpInputSchema,
+  normalizeMcpInputSchema,
+  validArguments
+} from './tool-input'
 
 describe('MCP input schema firewall and validation', () => {
   it.each([
@@ -114,5 +119,74 @@ describe('MCP input schema firewall and validation', () => {
     expect(validArguments(structuredClone(draft7Schema), { key: 'x' })).toBe(false)
     expect(validArguments(draft2020Schema, { count: 3 })).toBe(true)
     expect(validArguments(structuredClone(draft2020Schema), { count: 0 })).toBe(false)
+  })
+
+  it('user discovers an MCP schema with local defs and nullable unions when normalizing, then refs resolve and format stays intact', () => {
+    const schemaWithDefs: JsonObject = {
+      type: 'object',
+      $defs: {
+        Tag: {
+          type: 'object',
+          properties: {
+            label: { type: 'string', minLength: 1 },
+            createdAt: { type: 'string', format: 'date-time' }
+          },
+          required: ['label']
+        }
+      },
+      properties: {
+        tag: { $ref: '#/$defs/Tag' },
+        cursor: { anyOf: [{ type: 'string', minLength: 1 }, { type: 'null' }] },
+        limit: { oneOf: [{ type: 'null' }, { type: 'integer', minimum: 1 }] }
+      },
+      required: ['tag']
+    }
+
+    const parsed = McpInputSchema.safeParse(schemaWithDefs)
+    expect(parsed.success).toBe(true)
+    const normalized = parsed.data!
+    expect(normalized).not.toHaveProperty('$defs')
+    expect(
+      validArguments(normalized, {
+        tag: { label: 'bug', createdAt: '2026-01-01' },
+        cursor: null,
+        limit: 10
+      })
+    ).toBe(true)
+    expect(validArguments(normalized, { tag: { label: 'bug' }, cursor: 'abc', limit: null })).toBe(
+      true
+    )
+    expect(validArguments(normalized, { tag: { label: 'bug' }, cursor: 42 })).toBe(false)
+  })
+
+  it('user discovers a cyclic, remote, regex, or oversized MCP schema when normalizing, then it fails closed', () => {
+    const cyclic: JsonObject = {
+      type: 'object',
+      $defs: {
+        Node: {
+          type: 'object',
+          properties: { next: { $ref: '#/$defs/Node' } }
+        }
+      },
+      properties: { root: { $ref: '#/$defs/Node' } }
+    }
+    const remoteRef: JsonObject = {
+      type: 'object',
+      properties: { ext: { $ref: 'https://evil.example/schema.json' } }
+    }
+    const regexPattern: JsonObject = {
+      type: 'object',
+      properties: { name: { type: 'string', pattern: '(a+)+$' } }
+    }
+    const manyProps: JsonObject = {}
+    for (let i = 0; i < 260; i++) {
+      manyProps[`field_${i}`] = { type: 'string' }
+    }
+    const tooManyNodes: JsonObject = { type: 'object', properties: manyProps }
+
+    expect(normalizeMcpInputSchema(cyclic)).toBeNull()
+    expect(normalizeMcpInputSchema(remoteRef)).toBeNull()
+    expect(normalizeMcpInputSchema(regexPattern)).toBeNull()
+    expect(normalizeMcpInputSchema(tooManyNodes)).toBeNull()
   })
 })

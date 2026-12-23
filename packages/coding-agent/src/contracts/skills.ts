@@ -40,6 +40,19 @@ const SkillDocumentRequestSchema = z.strictObject({
   skillId: SkillIdSchema
 })
 const SkillDocumentSchema = z.strictObject({ content: z.string(), body: z.string() })
+const SkillTrustGradeSchema = z.enum(['SAFE', 'CAUTION', 'UNSAFE', 'REJECT'])
+const SkillLintSeveritySchema = z.enum(['warning', 'error'])
+const SkillLintWarningSchema = z.object({
+  rule: z.string().min(1).max(64),
+  severity: SkillLintSeveritySchema,
+  message: z.string().min(1).max(512)
+})
+const SkillCollisionSchema = z.object({
+  otherSkillId: SkillIdSchema,
+  otherSkillName: SkillNameSchema,
+  similarity: z.number().min(0).max(1)
+})
+
 const SkillCatalogSchema = z.object({
   skills: z.array(
     z.object({
@@ -48,7 +61,16 @@ const SkillCatalogSchema = z.object({
       description: z.string().min(1).max(MAX_SKILL_DESCRIPTION_LENGTH),
       source: SkillSourceSchema,
       userInvocable: z.boolean(),
-      disableModelInvocation: z.boolean()
+      disableModelInvocation: z.boolean(),
+      whenToUse: z.string().max(MAX_SKILL_DESCRIPTION_LENGTH).optional(),
+      whenNotToUse: z.string().max(MAX_SKILL_DESCRIPTION_LENGTH).optional(),
+      excludes: z.array(z.string().min(1).max(256)).max(32).optional(),
+      domain: z.string().min(1).max(64).optional(),
+      tags: z.array(z.string().min(1).max(64)).max(32).optional(),
+      trustGrade: SkillTrustGradeSchema.optional(),
+      lintWarnings: z.array(SkillLintWarningSchema).optional(),
+      collisions: z.array(SkillCollisionSchema).optional(),
+      bodyLines: z.number().int().nonnegative().optional()
     })
   ),
   diagnostics: z.array(
@@ -64,15 +86,32 @@ type ChatSkillInvocationPart = z.infer<typeof ChatSkillInvocationPartSchema>
 type SkillCatalog = z.infer<typeof SkillCatalogSchema>
 type SkillSource = z.infer<typeof SkillSourceSchema>
 type SkillDocument = z.infer<typeof SkillDocumentSchema>
+type SkillTrustGrade = z.infer<typeof SkillTrustGradeSchema>
+type SkillLintSeverity = z.infer<typeof SkillLintSeveritySchema>
+type SkillLintWarning = z.infer<typeof SkillLintWarningSchema>
+type SkillCollision = z.infer<typeof SkillCollisionSchema>
 
-export type { ChatSkillInvocationPart, SkillCatalog, SkillDocument, SkillSource }
+export type {
+  ChatSkillInvocationPart,
+  SkillCatalog,
+  SkillCollision,
+  SkillDocument,
+  SkillLintSeverity,
+  SkillLintWarning,
+  SkillSource,
+  SkillTrustGrade
+}
 export {
   MAX_SKILL_DESCRIPTION_LENGTH,
   ChatSkillInvocationPartSchema,
   SkillCatalogRequestSchema,
   SkillCatalogSchema,
+  SkillCollisionSchema,
   SkillDocumentRequestSchema,
   SkillDocumentSchema,
   SkillIdSchema,
-  SkillSourceSchema
+  SkillLintSeveritySchema,
+  SkillLintWarningSchema,
+  SkillSourceSchema,
+  SkillTrustGradeSchema
 }

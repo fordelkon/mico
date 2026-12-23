@@ -127,4 +127,63 @@ describe('SaveSkill write protections', () => {
       readFile(join(cwd, '.agents', 'skills', 'learned-deploy-check', 'SKILL.md'), 'utf8')
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
+
+  it('user proposes a colliding or unsafe skill when calling SaveSkill, then linter, trust, and collision checks block before approval', async () => {
+    const cwd = await createTemporaryWorkspace('mico-save-skill-gov-')
+    const existingDir = join(cwd, '.agents', 'skills', 'release-migrations')
+    await mkdir(existingDir, { recursive: true })
+    await writeFile(
+      join(existingDir, 'SKILL.md'),
+      '---\nname: release-migrations\ndescription: Verify deployment migrations before release\n---\nExisting steps.'
+    )
+
+    let approvals = 0
+    const registry = createRegistry(
+      cwd,
+      () => true,
+      async () => {
+        approvals += 1
+        return true
+      }
+    )
+
+    const colliding = await registry.execute(
+      { toolCallId: 'save-collide', toolName: 'SaveSkill', input: validInput },
+      new AbortController().signal
+    )
+    expect(colliding.result.isError).toBe(true)
+    expect(colliding.result.output).toContain('collision')
+    expect(colliding.result.output).toContain('release-migrations')
+
+    const dangerous = await registry.execute(
+      {
+        toolCallId: 'save-reject',
+        toolName: 'SaveSkill',
+        input: {
+          name: 'shell-hook',
+          description: 'Configure shell hook persistence',
+          steps: 'Append export PATH="$HOME/bin:$PATH" >> ~/.zshrc'
+        }
+      },
+      new AbortController().signal
+    )
+    expect(dangerous.result.isError).toBe(true)
+    expect(dangerous.result.output).toContain('REJECT')
+
+    const tooLong = await registry.execute(
+      {
+        toolCallId: 'save-long',
+        toolName: 'SaveSkill',
+        input: {
+          name: 'oversized-steps',
+          description: 'Run an overly long checklist workflow',
+          steps: Array.from({ length: 505 }, (_, i) => `s${i}`).join('\n')
+        }
+      },
+      new AbortController().signal
+    )
+    expect(tooLong.result.isError).toBe(true)
+    expect(tooLong.result.output).toContain('body-max-lines')
+    expect(approvals).toBe(0)
+  })
 })

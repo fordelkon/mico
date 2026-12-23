@@ -1,4 +1,10 @@
-import type { McpDiscovery, McpSavedServer, McpServer } from '@shared/ipc/schemas/mcp'
+import {
+  MAX_MCP_ALLOWED_TOOLS,
+  MAX_MCP_SERVERS,
+  type McpDiscovery,
+  type McpSavedServer,
+  type McpServer
+} from '@shared/ipc/schemas/mcp'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -124,7 +130,7 @@ describe('McpSettings', () => {
     render(<McpSettings />)
 
     expect(await screen.findByText('No servers configured')).toBeVisible()
-    expect(screen.getByText('0 / 16 servers')).toBeVisible()
+    expect(screen.getByText(`0 / ${MAX_MCP_SERVERS} servers`)).toBeVisible()
 
     await user.click(screen.getByRole('button', { name: 'Add server' }))
     await user.type(screen.getByLabelText('Server name'), 'Build service')
@@ -137,7 +143,7 @@ describe('McpSettings', () => {
     await user.click(screen.getByRole('button', { name: 'Select all' }))
     expect(screen.getByRole('checkbox', { name: 'lookup' })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'deploy' })).toBeChecked()
-    expect(screen.getByText('2 / 32 tools')).toBeVisible()
+    expect(screen.getByText(`2 / ${MAX_MCP_ALLOWED_TOOLS} tools`)).toBeVisible()
 
     await user.click(screen.getByRole('switch', { name: 'Enable server' }))
     expect(screen.getByRole('switch', { name: 'Enable server' })).toHaveAttribute(
@@ -158,8 +164,8 @@ describe('McpSettings', () => {
 
     expect(await screen.findByText('Build service')).toBeVisible()
     expect(screen.getByText('Enabled')).toBeVisible()
-    expect(screen.getByText('1 / 16 servers')).toBeVisible()
-    expect(screen.getByText('1 / 32 tools')).toBeVisible()
+    expect(screen.getByText(`1 / ${MAX_MCP_SERVERS} servers`)).toBeVisible()
+    expect(screen.getByText(`1 / ${MAX_MCP_ALLOWED_TOOLS} tools`)).toBeVisible()
   })
 
   it('user toggles and removes a saved server when confirming in the dialog, then the list clears', async () => {

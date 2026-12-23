@@ -2,11 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import type { JsonObject } from '@mico/ai-providers'
+import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import type { McpTool, McpToolSource } from '@mico/coding-agent'
 import * as z from 'zod'
 import { JsonDocument } from '@main/data/atomic-json'
+import type { CatalogStore, StoredMcpServerEntry, StoredMcpToolEntry } from '@main/data/catalog'
 import {
+  DEFAULT_MCP_TIMEOUT_MS,
   MAX_MCP_ALLOWED_TOOLS,
   MAX_MCP_CATALOG_TOOLS,
   MAX_MCP_SERVERS,
@@ -20,23 +22,37 @@ import {
 } from '@shared/ipc/schemas/mcp'
 import {
   Connection,
-  isReconnectablePreCallError,
   McpFailure,
+  clampMcpTimeoutMs,
+  isReconnectablePreCallError,
   normalizeMcpError,
-  withConnection
+  normalizeMcpToolAnnotations,
+  withConnection,
+  type McpProtocolMode
 } from './connection'
 import { parameterHeaders } from './parameter-headers'
 import { isMcpInputSchemaDeclarable, McpInputSchema, validArguments } from './tool-input'
 
+const DEFAULT_CATALOG_TTL_MS = 60_000
+const MAX_CATALOG_PAGES = 64
+const MAX_CATALOG_BYTES = 2 * 1024 * 1024
+const maxStorage = 16 * 1024 * 1024
+const MCP_POOL_IDLE_TTL_MS = 5 * 60_000
+const MCP_CLOSE_TIMEOUT_MS = 5_000
+
+const catalogToolSchema = McpToolSummarySchema.extend({ inputSchema: McpInputSchema })
 const catalogSchema = McpDiscoverySchema.extend({
-  tools: z
-    .array(McpToolSummarySchema.extend({ inputSchema: McpInputSchema }))
-    .max(MAX_MCP_CATALOG_TOOLS)
+  tools: z.array(catalogToolSchema).max(MAX_MCP_CATALOG_TOOLS)
 }).refine(
   (catalog) => new Set(catalog.tools.map((tool) => tool.name)).size === catalog.tools.length
 )
 const saved = z
-  .object({ server: McpServerSchema, catalog: catalogSchema, revision: z.uuid() })
+  .object({
+    server: McpServerSchema,
+    catalog: catalogSchema,
+    revision: z.uuid(),
+    protocolMode: z.enum(['modern', 'legacy']).optional()
+  })
   .refine(
     ({ server, catalog }) =>
       server.catalogId === catalog.catalogId &&
@@ -50,8 +66,10 @@ const storage = z
       entries.reduce((count, entry) => count + entry.server.allowedTools.length, 0) <=
         MAX_MCP_ALLOWED_TOOLS
   )
+
 type Catalog = z.output<typeof catalogSchema>
-type DiscoveryAttempt = { target: string; catalog?: Catalog }
+type CatalogTool = Catalog['tools'][number]
+type DiscoveryAttempt = { target: string; catalog?: Catalog; protocolMode?: McpProtocolMode }
 type Storage = z.output<typeof storage>
 type PooledSession = {
   revision: string
@@ -60,10 +78,48 @@ type PooledSession = {
   controller: AbortController
   idleTimer?: NodeJS.Timeout
   queue: Promise<void>
+  lastCatalogVerifiedAt?: number
+  verifiedCatalogId?: string
+  verifiedServerName?: string
+  verifiedServerVersion?: string
 }
-const maxStorage = 4 * 1024 * 1024
-const MCP_POOL_IDLE_TTL_MS = 5 * 60_000
-const MCP_CLOSE_TIMEOUT_MS = 5_000
+
+type MutableStoredMcpServerEntry = {
+  serverId: string
+  name: string
+  transport: 'http' | 'stdio'
+  target: string
+  enabled: boolean
+  catalogId?: string
+  revision: string
+  serverInfoName: string
+  serverInfoVersion: string
+  protocolMode?: McpProtocolMode
+  timeoutMs?: number
+}
+
+type MutableStoredMcpToolEntry = {
+  serverId: string
+  toolName: string
+  serverName: string
+  namespace: string
+  title?: string
+  description: string
+  paramNames: readonly string[]
+  inputSchema: JsonObject
+  schemaBytes: number
+  annotations: ReturnType<typeof normalizeMcpToolAnnotations>
+  timeoutMs?: number
+  protocolMode?: McpProtocolMode
+  allowed: boolean
+}
+
+type McpServersOptions = {
+  readonly catalogTtlMs?: number
+  readonly defaultTimeoutMs?: number
+  readonly now?: () => number
+  readonly catalogStore?: CatalogStore
+}
 
 function waitForQueue(previous: Promise<void>, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.reject(new McpFailure('MCP operation cancelled.'))
@@ -81,6 +137,32 @@ function waitForQueue(previous: Promise<void>, signal: AbortSignal): Promise<voi
 
 function target(server: McpServer): string {
   return server.transport === 'http' ? server.url : JSON.stringify([server.command, ...server.args])
+}
+
+function isJsonObject(value: JsonValue | undefined): value is JsonObject {
+  return value !== undefined && value !== null && !Array.isArray(value) && Object(value) === value
+}
+
+function extractTopLevelParamNames(inputSchema: JsonObject): string[] {
+  return isJsonObject(inputSchema.properties) ? Object.keys(inputSchema.properties) : []
+}
+
+function inferToolNamespace(toolName: string, serverName: string): string {
+  const dotted = /^([a-z0-9-]+)[./:]/i.exec(toolName)
+  if (dotted) return dotted[1].toLowerCase()
+  return serverName.trim().toLowerCase().replace(/\s+/g, '-')
+}
+
+function canonicalCatalogToolForComparison(tool: CatalogTool): CatalogTool {
+  const normalized: CatalogTool = {
+    name: tool.name,
+    description: tool.description,
+    inputSchema: tool.inputSchema,
+    annotations: normalizeMcpToolAnnotations(tool.annotations, tool.title)
+  }
+  const title = tool.title?.trim().slice(0, 256)
+  if (title) normalized.title = title
+  return normalized
 }
 
 async function readCatalog(
@@ -109,20 +191,29 @@ async function readCatalog(
         excluded++
         continue
       }
-      tools.push({
+      const annotations = normalizeMcpToolAnnotations(tool.annotations, tool.title)
+      const entry: CatalogTool = {
         name: tool.name,
         description: tool.description ?? '',
-        inputSchema
-      })
+        inputSchema,
+        annotations
+      }
+      const title = tool.title?.trim().slice(0, 256)
+      if (title) entry.title = title
+      tools.push(entry)
     }
     cursor = page.nextCursor
-    if (cursor && (cursors.has(cursor) || cursors.size >= 15))
-      throw new McpFailure('MCP catalog exceeded 16 pages. Limit the tools exposed by the server.')
+    if (cursor && (cursors.has(cursor) || cursors.size >= MAX_CATALOG_PAGES - 1))
+      throw new McpFailure(
+        `MCP catalog exceeded ${MAX_CATALOG_PAGES} pages. Limit the tools exposed by the server.`
+      )
     if (cursor) cursors.add(cursor)
   } while (cursor)
   const catalog = catalogSchema.parse({ name, version, tools, excluded, catalogId: randomUUID() })
-  if (Buffer.byteLength(JSON.stringify(catalog)) > 256 * 1024)
-    throw new McpFailure('MCP catalog exceeded 256 KiB. Limit the tools exposed by the server.')
+  if (Buffer.byteLength(JSON.stringify(catalog)) > MAX_CATALOG_BYTES)
+    throw new McpFailure(
+      `MCP catalog exceeded ${Math.round(MAX_CATALOG_BYTES / (1024 * 1024))} MiB. Limit the tools exposed by the server.`
+    )
   return catalog
 }
 
@@ -132,11 +223,96 @@ class McpServers implements McpToolSource {
   readonly #shutdown = new AbortController()
   readonly #tested = new Map<string, DiscoveryAttempt>()
   readonly #pool = new Map<string, PooledSession>()
+  readonly #protocolModes = new Map<string, McpProtocolMode>()
   readonly #closing = new Set<Promise<void>>()
+  readonly #catalogTtlMs: number
+  readonly #defaultTimeoutMs: number
+  readonly #now: () => number
+  readonly #catalogStore: CatalogStore | undefined
   #document?: JsonDocument<Storage>
 
-  constructor(userDataPath: string) {
+  constructor(userDataPath: string, options: McpServersOptions = {}) {
     this.#path = join(userDataPath, 'mcp-servers.json')
+    this.#catalogTtlMs = Math.max(0, Math.trunc(options.catalogTtlMs ?? DEFAULT_CATALOG_TTL_MS))
+    this.#defaultTimeoutMs = clampMcpTimeoutMs(options.defaultTimeoutMs ?? DEFAULT_MCP_TIMEOUT_MS)
+    this.#now = options.now ?? Date.now
+    this.#catalogStore = options.catalogStore
+  }
+
+  #protocolKey(serverId: string, revision: string): string {
+    return `${serverId}:${revision}`
+  }
+
+  #resolveProtocolMode(
+    serverId: string,
+    revision: string,
+    savedMode?: McpProtocolMode
+  ): McpProtocolMode | undefined {
+    const cached = this.#protocolModes.get(this.#protocolKey(serverId, revision))
+    if (cached) return cached
+    if (savedMode) {
+      this.#protocolModes.set(this.#protocolKey(serverId, revision), savedMode)
+      return savedMode
+    }
+    const stored = this.#catalogStore?.getServerProtocolMode(serverId, revision)
+    if (stored) {
+      this.#protocolModes.set(this.#protocolKey(serverId, revision), stored)
+      return stored
+    }
+    return undefined
+  }
+
+  #recordProtocolMode(serverId: string, revision: string, mode: McpProtocolMode | undefined): void {
+    if (!mode) return
+    const key = this.#protocolKey(serverId, revision)
+    if (this.#protocolModes.get(key) === mode) return
+    this.#protocolModes.set(key, mode)
+    this.#catalogStore?.setServerProtocolMode(serverId, revision, mode, this.#now())
+  }
+
+  #syncEntryToCatalogStore(entry: Storage['entries'][number]): void {
+    if (!this.#catalogStore) return
+    const allowedSet = new Set(entry.server.allowedTools)
+    const protocolMode = this.#resolveProtocolMode(
+      entry.server.id,
+      entry.revision,
+      entry.protocolMode
+    )
+    const serverRecord: MutableStoredMcpServerEntry = {
+      serverId: entry.server.id,
+      name: entry.server.name,
+      transport: entry.server.transport,
+      target: target(entry.server),
+      enabled: entry.server.enabled,
+      revision: entry.revision,
+      serverInfoName: entry.catalog.name,
+      serverInfoVersion: entry.catalog.version
+    }
+    if (entry.server.catalogId !== undefined) serverRecord.catalogId = entry.server.catalogId
+    if (protocolMode !== undefined) serverRecord.protocolMode = protocolMode
+    if (entry.server.timeoutMs !== undefined) serverRecord.timeoutMs = entry.server.timeoutMs
+
+    const toolRecords: StoredMcpToolEntry[] = entry.catalog.tools.map((tool) => {
+      const record: MutableStoredMcpToolEntry = {
+        serverId: entry.server.id,
+        toolName: tool.name,
+        serverName: entry.server.name,
+        namespace: inferToolNamespace(tool.name, entry.server.name),
+        description: tool.description,
+        paramNames: extractTopLevelParamNames(tool.inputSchema),
+        inputSchema: tool.inputSchema,
+        schemaBytes: Buffer.byteLength(JSON.stringify(tool.inputSchema), 'utf8'),
+        annotations: normalizeMcpToolAnnotations(tool.annotations, tool.title),
+        allowed: entry.server.enabled && allowedSet.has(tool.name)
+      }
+      if (tool.title !== undefined) record.title = tool.title
+      if (entry.server.timeoutMs !== undefined) record.timeoutMs = entry.server.timeoutMs
+      if (protocolMode !== undefined) record.protocolMode = protocolMode
+      return record
+    })
+
+    const storedServer: StoredMcpServerEntry = serverRecord
+    this.#catalogStore.syncMcpServer(storedServer, toolRecords, this.#now())
   }
 
   #evictPooled(serverId: string): Promise<void> {
@@ -165,15 +341,22 @@ class McpServers implements McpToolSource {
   async #withPooledConnection<T>(
     server: McpServer,
     revision: string,
+    savedProtocolMode: McpProtocolMode | undefined,
+    timeoutMs: number,
     callerSignal: AbortSignal,
     assertCurrent: () => void,
     operations: {
-      prepare: (connection: Connection, operationSignal: AbortSignal) => Promise<void>
+      prepare: (
+        connection: Connection,
+        operationSignal: AbortSignal,
+        session: PooledSession
+      ) => Promise<void>
       dispatch: (connection: Connection, operationSignal: AbortSignal) => Promise<T>
     }
   ): Promise<T> {
     const serverTarget = target(server)
     const combinedCaller = AbortSignal.any([callerSignal, this.#shutdown.signal])
+    const effectiveTimeoutMs = clampMcpTimeoutMs(timeoutMs)
     let retried = false
 
     while (true) {
@@ -193,10 +376,16 @@ class McpServers implements McpToolSource {
       if (!entry) {
         const controller = new AbortController()
         const poolSignal = AbortSignal.any([this.#shutdown.signal, controller.signal])
+        const initialProtocolMode = this.#resolveProtocolMode(
+          server.id,
+          revision,
+          savedProtocolMode
+        )
         const created: PooledSession = {
           revision,
           target: serverTarget,
           connection: new Connection(server, poolSignal, {
+            initialProtocolMode,
             onClose: () => {
               if (this.#pool.get(server.id) === created) void this.#evictPooled(server.id)
             }
@@ -231,13 +420,14 @@ class McpServers implements McpToolSource {
           continue
         }
 
-        const deadline = AbortSignal.timeout(30_000)
+        const deadline = AbortSignal.timeout(effectiveTimeoutMs)
         const operationSignal = AbortSignal.any([combinedCaller, deadline])
         const wasWarm = activeEntry.connection.isOpened
         let dispatched = false
         try {
           this.#touchPooled(server.id, activeEntry)
-          await operations.prepare(activeEntry.connection, operationSignal)
+          await operations.prepare(activeEntry.connection, operationSignal, activeEntry)
+          this.#recordProtocolMode(server.id, revision, activeEntry.connection.protocolMode)
           assertCurrent()
           dispatched = true
           const result = await operations.dispatch(activeEntry.connection, operationSignal)
@@ -248,10 +438,7 @@ class McpServers implements McpToolSource {
           const normalized = normalizeMcpError(cause, combinedCaller, deadline)
           // Preserve warm sessions across tool-reported application errors; evict on
           // transport, timeout, cancellation, or schema-drift failures.
-          if (
-            normalized.message !==
-            'The MCP tool reported an error. Check its arguments and server logs.'
-          ) {
+          if (!normalized.isToolError) {
             if (this.#pool.get(server.id) === activeEntry) void this.#evictPooled(server.id)
           }
           // Allow at most one idempotent reconnect when a warm pooled transport
@@ -282,6 +469,15 @@ class McpServers implements McpToolSource {
       if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) return // Fail closed without preventing the rest of the workspace from opening.
     }
     this.#document = new JsonDocument(this.#path, value, { mode: 0o600 })
+    for (const entry of value.entries) {
+      if (entry.protocolMode) {
+        this.#protocolModes.set(
+          this.#protocolKey(entry.server.id, entry.revision),
+          entry.protocolMode
+        )
+      }
+      this.#syncEntryToCatalogStore(entry)
+    }
   }
 
   get #store(): JsonDocument<Storage> {
@@ -320,18 +516,28 @@ class McpServers implements McpToolSource {
     const combined = signal
       ? AbortSignal.any([signal, this.#shutdown.signal])
       : this.#shutdown.signal
-    const catalog = await withConnection(server, combined, (connection, opSignal) =>
-      readCatalog(connection, opSignal)
+    let negotiatedMode: McpProtocolMode | undefined
+    const catalog = await withConnection(
+      server,
+      combined,
+      async (connection, opSignal) => {
+        const result = await readCatalog(connection, opSignal)
+        negotiatedMode = connection.protocolMode
+        return result
+      },
+      { timeoutMs: server.timeoutMs ?? this.#defaultTimeoutMs }
     )
     if (combined.aborted || this.#tested.get(server.id) !== test)
       throw new McpFailure('MCP discovery was cancelled. Test the server again.')
     test.catalog = catalog
+    if (negotiatedMode) test.protocolMode = negotiatedMode
     return McpDiscoverySchema.parse(catalog)
   }
 
   async save(input: McpServer): Promise<McpSavedServer[]> {
     const server = McpServerSchema.parse(input)
     const tested = this.#tested.get(server.id)
+    let savedEntry: Storage['entries'][number] | undefined
     await this.#store.update(({ entries, version }) => {
       const previous = entries.find((entry) => entry.server.id === server.id)
       const catalog =
@@ -351,16 +557,33 @@ class McpServers implements McpToolSource {
         )
       if (server.enabled && !server.allowedTools.length)
         throw new McpFailure('Select at least one MCP tool before enabling this server.')
-      const entry = { server, catalog, revision: randomUUID() }
+      const protocolMode =
+        tested?.target === target(server) && tested.catalog?.catalogId === server.catalogId
+          ? tested.protocolMode
+          : previous && target(previous.server) === target(server)
+            ? previous.protocolMode
+            : undefined
+      const entry: Storage['entries'][number] = { server, catalog, revision: randomUUID() }
+      if (protocolMode !== undefined) entry.protocolMode = protocolMode
       if (previous) entries[entries.indexOf(previous)] = entry
       else entries.push(entry)
       const result = storage.safeParse({ version, entries })
       if (!result.success || Buffer.byteLength(JSON.stringify(result.data)) > maxStorage)
         throw new McpFailure(
-          `MCP settings support up to ${MAX_MCP_SERVERS} servers, ${MAX_MCP_ALLOWED_TOOLS} selected tools and 4 MiB. Remove a server or deselect tools.`
+          `MCP settings support up to ${MAX_MCP_SERVERS} servers, ${MAX_MCP_ALLOWED_TOOLS} selected tools and ${Math.round(maxStorage / (1024 * 1024))} MiB. Remove a server or deselect tools.`
         )
+      savedEntry = entry
       return result.data
     })
+    if (savedEntry) {
+      if (savedEntry.protocolMode) {
+        this.#protocolModes.set(
+          this.#protocolKey(savedEntry.server.id, savedEntry.revision),
+          savedEntry.protocolMode
+        )
+      }
+      this.#syncEntryToCatalogStore(savedEntry)
+    }
     void this.#evictPooled(server.id)
     if (this.#tested.get(server.id) === tested) this.#tested.delete(server.id)
     return this.list()
@@ -372,13 +595,17 @@ class McpServers implements McpToolSource {
       ...current,
       entries: current.entries.filter((entry) => entry.server.id !== id)
     }))
+    for (const key of this.#protocolModes.keys()) {
+      if (key.startsWith(`${id}:`)) this.#protocolModes.delete(key)
+    }
+    this.#catalogStore?.removeMcpServer(id, this.#now())
     void this.#evictPooled(id)
     return this.list()
   }
 
   snapshot(): McpTool[] {
     if (!this.#document || this.#shutdown.signal.aborted) return []
-    return this.#store.value.entries.flatMap(({ server, catalog, revision }) => {
+    return this.#store.value.entries.flatMap(({ server, catalog, revision, protocolMode }) => {
       if (!server.enabled) return []
       const assertCurrent = (): void => {
         if (
@@ -388,49 +615,112 @@ class McpServers implements McpToolSource {
         )
           throw new McpFailure('MCP settings changed. Review the server and start a new turn.')
       }
+      const effectiveServerTimeout = clampMcpTimeoutMs(server.timeoutMs ?? this.#defaultTimeoutMs)
       return catalog.tools
         .filter((tool) => server.allowedTools.includes(tool.name))
         .map((tool): McpTool => {
+          const normalizedExpected = canonicalCatalogToolForComparison(tool)
+          const annotations = normalizeMcpToolAnnotations(tool.annotations, tool.title)
+          const isDestructive = annotations.destructiveHint !== false
+          const schemaBytes = Buffer.byteLength(JSON.stringify(tool.inputSchema), 'utf8')
+          const namespace = inferToolNamespace(tool.name, server.name)
+
           // Reject stale settings or malformed arguments locally before prompting.
           // Recheck at dispatch because the user can revoke access while reviewing.
           const assertCallable = (args: JsonObject): void => {
             assertCurrent()
             try {
               if (!validArguments(tool.inputSchema, args))
-                throw new McpFailure('Invalid MCP arguments. Check the tool input schema.')
+                throw new McpFailure('Invalid MCP arguments. Check the tool input schema.', {
+                  envelope: {
+                    errorClass: 'validation',
+                    retryable: true,
+                    suggestedAction:
+                      'Correct the tool arguments against its input schema and retry.',
+                    detail: 'Invalid MCP arguments.'
+                  }
+                })
             } catch (error) {
               if (error instanceof McpFailure) throw error
               throw new McpFailure('Unsupported MCP input schema. Check the server definition.')
             }
           }
-          return {
+          const mcpTool: McpTool = {
             ...structuredClone(tool),
             serverId: server.id,
             serverName: server.name,
+            namespace,
+            annotations,
+            schemaBytes,
+            timeoutMs: effectiveServerTimeout,
             target: target(server),
             assertCallable,
             call: async (args, signal) => {
               assertCallable(args)
-              return this.#withPooledConnection(server, revision, signal, assertCurrent, {
-                prepare: async (connection, operationSignal) => {
-                  const fresh = await readCatalog(connection, operationSignal)
-                  if (
-                    fresh.name !== catalog.name ||
-                    fresh.version !== catalog.version ||
-                    !isDeepStrictEqual(
-                      tool,
-                      fresh.tools.find((candidate) => candidate.name === tool.name)
+              return this.#withPooledConnection(
+                server,
+                revision,
+                protocolMode,
+                effectiveServerTimeout,
+                signal,
+                assertCurrent,
+                {
+                  prepare: async (connection, operationSignal, session) => {
+                    const canSkipFullRead =
+                      !isDestructive &&
+                      connection.isOpened &&
+                      !connection.isClosed &&
+                      !connection.catalogDirty &&
+                      session.lastCatalogVerifiedAt !== undefined &&
+                      session.verifiedCatalogId === catalog.catalogId &&
+                      session.verifiedServerName === catalog.name &&
+                      session.verifiedServerVersion === catalog.version &&
+                      connection.serverInfo?.name === catalog.name &&
+                      connection.serverInfo?.version === catalog.version &&
+                      this.#now() - session.lastCatalogVerifiedAt < this.#catalogTtlMs
+
+                    if (canSkipFullRead) {
+                      return
+                    }
+
+                    const fresh = await readCatalog(connection, operationSignal)
+                    const freshCandidate = fresh.tools.find(
+                      (candidate) => candidate.name === tool.name
                     )
-                  )
-                    throw new McpFailure(
-                      'MCP server or tool changed. Test it again and review the tool before retrying.'
-                    )
-                },
-                dispatch: (connection, operationSignal) =>
-                  connection.call(tool.name, args, tool.inputSchema, operationSignal)
-              })
+                    if (
+                      fresh.name !== catalog.name ||
+                      fresh.version !== catalog.version ||
+                      !freshCandidate ||
+                      !isDeepStrictEqual(
+                        normalizedExpected,
+                        canonicalCatalogToolForComparison(freshCandidate)
+                      )
+                    ) {
+                      throw new McpFailure(
+                        'MCP server or tool changed. Test it again and review the tool before retrying.',
+                        {
+                          envelope: {
+                            errorClass: 'schema_drift',
+                            retryable: false,
+                            suggestedAction:
+                              'Rediscover and re-approve the updated MCP tool definition before calling it.',
+                            detail: 'MCP server or tool definition changed since approval.'
+                          }
+                        }
+                      )
+                    }
+                    session.lastCatalogVerifiedAt = this.#now()
+                    session.verifiedCatalogId = catalog.catalogId
+                    session.verifiedServerName = fresh.name
+                    session.verifiedServerVersion = fresh.version
+                  },
+                  dispatch: (connection, operationSignal) =>
+                    connection.call(tool.name, args, tool.inputSchema, operationSignal)
+                }
+              )
             }
           }
+          return mcpTool
         })
     })
   }
@@ -456,4 +746,5 @@ class McpServers implements McpToolSource {
   }
 }
 
-export { McpServers }
+export { DEFAULT_CATALOG_TTL_MS, McpServers }
+export type { McpServersOptions }

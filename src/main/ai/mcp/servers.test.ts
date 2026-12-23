@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
 import { type McpServer, McpServerSchema } from '@shared/ipc/schemas/mcp'
+import { CatalogDatabase, CatalogStore } from '@main/data/catalog'
 import { McpServers } from './servers'
 
 const cleanup: Array<() => Promise<void>> = []
@@ -685,5 +686,155 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
     const pid1 = await tool.call({ key: 'one' }, signal)
     const pid2 = await tool.call({ key: 'two' }, signal)
     expect(pid2).not.toBe(pid1)
+  })
+
+  it('user calls non-destructive and destructive tools on a warm pool when TTL and list_changed change, then revalidation follows policy', async () => {
+    let clock = 1_000_000
+    let listCount = 0
+    const safeLookup = {
+      ...lookup,
+      name: 'read_note',
+      title: 'Read Note',
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false
+      }
+    }
+    const destructiveWrite = {
+      ...lookup,
+      name: 'delete_note',
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false
+      }
+    }
+    const server = await listen(async (req, res) => {
+      let body = ''
+      for await (const chunk of req) body += chunk
+      const rpc = requestSchema.parse(JSON.parse(body))
+      if (rpc.method === 'server/discover') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: modern }))
+        return
+      }
+      if (rpc.method === 'tools/list') {
+        listCount += 1
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: rpc.id,
+            result: { tools: [safeLookup, destructiveWrite] }
+          })
+        )
+        return
+      }
+      const calledName = z.string().parse(rpc.params.name)
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: rpc.id,
+          result: { content: [{ type: 'text', text: calledName }] }
+        })
+      )
+    })
+
+    const db = new CatalogDatabase({ getUserDataPath: () => ':memory:' })
+    await db.initialize()
+    try {
+      const catalogStore = new CatalogStore(db)
+      const managed = new McpServers(root, {
+        catalogTtlMs: 60_000,
+        now: () => clock,
+        catalogStore
+      })
+      cleanup.push(() => managed.close())
+      await managed.initialize()
+
+      const { catalogId } = await managed.discover(server)
+      await managed.save({
+        ...server,
+        catalogId,
+        enabled: true,
+        allowedTools: ['read_note', 'delete_note']
+      })
+      expect(catalogStore.listMcpTools({ onlyAllowed: true })).toHaveLength(2)
+
+      const snap = managed.snapshot()
+      const readTool = snap.find((t) => t.name === 'read_note')!
+      const deleteTool = snap.find((t) => t.name === 'delete_note')!
+      expect(readTool.annotations).toMatchObject({
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true
+      })
+
+      listCount = 0
+      // Cold non-destructive call runs tools/list once.
+      await expect(readTool.call({ key: 'a' }, signal)).resolves.toBe('read_note')
+      expect(listCount).toBe(1)
+
+      // Warm non-destructive call within TTL skips tools/list!
+      clock += 10_000
+      await expect(readTool.call({ key: 'b' }, signal)).resolves.toBe('read_note')
+      expect(listCount).toBe(1)
+
+      // Destructive call ALWAYS forces full tools/list even while warm within TTL!
+      await expect(deleteTool.call({ key: 'c' }, signal)).resolves.toBe('delete_note')
+      expect(listCount).toBe(2)
+
+      // After TTL expires, non-destructive call forces full tools/list again.
+      clock += 65_000
+      await expect(readTool.call({ key: 'd' }, signal)).resolves.toBe('read_note')
+      expect(listCount).toBe(3)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('user triggers a tool application error on a warm stdio pool when calling, then session persists and redacted SERF detail surfaces', async () => {
+    const script = join(root, 'tool-error-warm.cjs')
+    await writeFile(
+      script,
+      `
+let ready = false
+require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+  const { id, method, params } = JSON.parse(line)
+  const reply = payload => console.log(JSON.stringify({ jsonrpc: '2.0', id, ...payload }))
+  if (method === 'initialize') reply({ result: { protocolVersion: params.protocolVersion, serverInfo: { name: 'errwarm', version: '1' }, capabilities: { tools: {} } } })
+  else if (method === 'notifications/initialized') ready = true
+  else if (ready && method === 'tools/list') reply({ result: { tools: [${JSON.stringify(lookup)}] } })
+  else if (ready && method === 'tools/call') {
+    if (params.arguments && params.arguments.key === 'bad') {
+      reply({ result: { isError: true, content: [{ type: 'text', text: 'Invalid field key with Bearer secret_token_1234567890abcd' }] } })
+    } else {
+      reply({ result: { content: [{ type: 'text', text: String(process.pid) }] } })
+    }
+  } else if (id !== undefined) reply({ error: { code: -32601, message: 'Unknown method' } })
+})
+`
+    )
+    const server: McpServer = {
+      ...fields,
+      transport: 'stdio',
+      command: process.execPath,
+      args: [script]
+    }
+    const { catalogId } = await servers.discover(server)
+    await servers.save({ ...server, catalogId, enabled: true, allowedTools: ['lookup'] })
+    const [tool] = servers.snapshot()
+
+    const pid1 = await tool.call({ key: 'ok' }, signal)
+    await expect(tool.call({ key: 'bad' }, signal)).rejects.toThrow(
+      /validation.*\[REDACTED_SECRET\]/i
+    )
+    // Warm stdio process was NOT evicted by the tool-level application error.
+    const pid2 = await tool.call({ key: 'ok2' }, signal)
+    expect(pid2).toBe(pid1)
   })
 })
