@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -6,9 +7,11 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   checkTaskMemoryDependencies,
   createTaskProgressTools,
+  evaluatePlanFenceBeforeAction,
   findStaleTaskDependencies,
   findStaleTaskDependenciesAsync,
   snapshotTaskDependencies,
+  TaskProgressSchema,
   type TaskProgress
 } from './task-progress-tool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
@@ -272,5 +275,135 @@ describe('task progress tools', () => {
     expect(parsedStale.staleDependencies).toEqual(['index.ts (modified)'])
     expect(parsedStale.currencyWarning).toContain('Derivation currency warning')
     expect(staleResult.details).toEqual({ staleDependencies: ['index.ts (modified)'] })
+  })
+
+  it('user evaluates PlanFence before actions when dependencies drift or self-edit, then scoping self-hashes and replan cap hold', async () => {
+    const cwd = await createTemporaryWorkspace('mico-planfence-v3-')
+    await mkdir(join(cwd, 'src'), { recursive: true })
+    await writeFile(join(cwd, 'src/a.ts'), 'export const a = 1\n', 'utf8')
+    await writeFile(join(cwd, 'src/b.ts'), 'export const b = 1\n', 'utf8')
+    await writeFile(join(cwd, 'src/spec.md'), '# Spec v1\n', 'utf8')
+
+    // Optional PlanFence v3 fields validate cleanly through TaskProgressSchema.
+    const parsedV3 = TaskProgressSchema.parse({
+      goal: 'Implement spec changes in src/a.ts and src/b.ts',
+      completed: [],
+      next: ['Edit src/a.ts', 'Edit src/b.ts'],
+      blockers: [],
+      dependencies: [
+        { file_path: 'src/a.ts' },
+        { file_path: 'src/b.ts' },
+        { file_path: 'src/spec.md' }
+      ],
+      memoryDependencies: [{ scope: 'project', key: 'api-contract', revision: 2 }],
+      planRevision: 1,
+      replanCount: 0,
+      protectedScope: ['src/protected.ts']
+    })
+    const stamped = await snapshotTaskDependencies(parsedV3, cwd)
+
+    let currentMemRev = 2
+    const checkMemoryRevisions = async (
+      deps: readonly { scope: 'user' | 'project'; key: string; revision: number }[]
+    ) =>
+      deps.map((dep) => ({
+        scope: dep.scope,
+        key: dep.key,
+        expectedRevision: dep.revision,
+        currentRevision: currentMemRev,
+        stale: currentMemRev !== dep.revision
+      }))
+
+    // Fresh plan returns clean.
+    await expect(
+      evaluatePlanFenceBeforeAction({
+        cwd,
+        activeProgress: stamped,
+        targetPaths: ['src/a.ts'],
+        replanCount: 0,
+        checkMemoryRevisions
+      })
+    ).resolves.toEqual({ status: 'clean' })
+
+    // External drift on src/a.ts does NOT block scoped edit to unrelated src/b.ts.
+    await writeFile(join(cwd, 'src/a.ts'), 'export const a = 2\n', 'utf8')
+    await expect(
+      evaluatePlanFenceBeforeAction({
+        cwd,
+        activeProgress: stamped,
+        targetPaths: ['src/b.ts'],
+        replanCount: 0,
+        checkMemoryRevisions
+      })
+    ).resolves.toEqual({ status: 'clean' })
+
+    // Scoped edit to src/a.ts with replanCount === 0 blocks for single replan refresh.
+    const firstBlock = await evaluatePlanFenceBeforeAction({
+      cwd,
+      activeProgress: stamped,
+      targetPaths: ['src/a.ts'],
+      replanCount: 0,
+      checkMemoryRevisions
+    })
+    expect(firstBlock).toMatchObject({
+      status: 'block_replan',
+      staleDependencies: ['src/a.ts (modified)'],
+      staleMemoryDependencies: []
+    })
+
+    // Agent's own sequential edit recorded in knownSelfModifiedHashes passes cleanly.
+    const selfEditedHash = createHash('sha256').update('export const a = 2\n').digest('hex')
+    await expect(
+      evaluatePlanFenceBeforeAction({
+        cwd,
+        activeProgress: stamped,
+        targetPaths: ['src/a.ts'],
+        replanCount: 0,
+        checkMemoryRevisions,
+        knownSelfModifiedHashes: new Map([['src/a.ts', selfEditedHash]])
+      })
+    ).resolves.toEqual({ status: 'clean' })
+
+    // Global action (empty targetPaths like Bash) checks all active dependencies.
+    const globalBlock = await evaluatePlanFenceBeforeAction({
+      cwd,
+      activeProgress: stamped,
+      targetPaths: [],
+      replanCount: 0,
+      checkMemoryRevisions
+    })
+    expect(globalBlock).toMatchObject({
+      status: 'block_replan',
+      staleDependencies: ['src/a.ts (modified)']
+    })
+
+    // Protected scope target pulls in full derivation dependencies (e.g. src/spec.md).
+    await writeFile(join(cwd, 'src/spec.md'), '# Spec v2\n', 'utf8')
+    const protectedBlock = await evaluatePlanFenceBeforeAction({
+      cwd,
+      activeProgress: stamped,
+      targetPaths: ['src/protected.ts'],
+      replanCount: 0,
+      checkMemoryRevisions
+    })
+    expect(protectedBlock).toMatchObject({
+      status: 'block_replan',
+      staleDependencies: expect.arrayContaining(['src/spec.md (modified)'])
+    })
+
+    // Second drift after replanCount >= 1 escalates via ask_escalate (1-replan cap).
+    currentMemRev = 3
+    const escalated = await evaluatePlanFenceBeforeAction({
+      cwd,
+      activeProgress: stamped,
+      targetPaths: ['src/a.ts'],
+      replanCount: 1,
+      checkMemoryRevisions
+    })
+    expect(escalated).toMatchObject({
+      status: 'ask_escalate',
+      staleDependencies: ['src/a.ts (modified)'],
+      staleMemoryDependencies: ['project/api-contract (memory rev 2 -> 3)']
+    })
   })
 })

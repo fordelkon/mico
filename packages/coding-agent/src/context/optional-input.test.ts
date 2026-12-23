@@ -1,7 +1,9 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
+import { computeYoungDalyOptimalInterval as evalComputeYoungDaly } from '../eval/statistics'
 import { estimatePreparedContextTokens } from './context-estimator'
 import { appendRuntimeMeter } from './optional-input'
+import { computeYoungDalyOptimalInterval } from './young-daly'
 
 function makeHistory(size: number): ChatProviderMessage[] {
   return [
@@ -73,5 +75,126 @@ describe('appendRuntimeMeter', () => {
       unverifiedModifiedFiles: 0
     })
     expect(tightRequest.messages).toHaveLength(history.length)
+  })
+
+  it('user passes remainingDurationMs below 30 and 15 percent when appending meter, then time and urgency cues appear', () => {
+    const history = makeHistory(400)
+
+    // 25% remaining triggers meter even when step/token ratios are low.
+    const warnRequest = { messages: [...history] }
+    const warnMeasurement = estimatePreparedContextTokens(warnRequest.messages)
+    warnMeasurement.applicationInputBudgetTokens = 100_000
+    appendRuntimeMeter(warnRequest, warnMeasurement, {
+      history,
+      step: 1,
+      maxSteps: 20,
+      unverifiedModifiedFiles: 0,
+      remainingDurationMs: 30_000,
+      maxDurationMs: 120_000
+    })
+    const warnTail = warnRequest.messages.at(-1)
+    const warnText =
+      warnTail?.role === 'user' && warnTail.parts[0]?.type === 'text' ? warnTail.parts[0].text : ''
+    expect(warnText).toContain('[Runtime meter:')
+    expect(warnText).toContain('30.0s remaining')
+    expect(warnText).not.toContain('final stretch')
+
+    // 10% remaining adds qualitative urgency cue alongside explicit remaining time.
+    const urgentRequest = { messages: [...history] }
+    const urgentMeasurement = estimatePreparedContextTokens(urgentRequest.messages)
+    urgentMeasurement.applicationInputBudgetTokens = 100_000
+    appendRuntimeMeter(urgentRequest, urgentMeasurement, {
+      history,
+      step: 2,
+      maxSteps: 20,
+      unverifiedModifiedFiles: 1,
+      remainingDurationMs: 12_000,
+      maxDurationMs: 120_000
+    })
+    const urgentTail = urgentRequest.messages.at(-1)
+    const urgentText =
+      urgentTail?.role === 'user' && urgentTail.parts[0]?.type === 'text'
+        ? urgentTail.parts[0].text
+        : ''
+    expect(urgentText).toContain('12.0s remaining')
+    expect(urgentText).toContain('final stretch')
+  })
+
+  it('user approaches cost budget or Young-Daly verify interval when appending meter, then cost and cadence cues appear', () => {
+    expect(computeYoungDalyOptimalInterval).toBe(evalComputeYoungDaly)
+    const interval = computeYoungDalyOptimalInterval(1, 0.1)
+    expect(interval).not.toBeNull()
+    expect(interval!).toBeGreaterThan(2)
+    expect(interval!).toBeLessThan(4)
+    expect(computeYoungDalyOptimalInterval(0, 0.1)).toBeNull()
+    expect(computeYoungDalyOptimalInterval(1, 1)).toBeNull()
+
+    const history = makeHistory(400)
+
+    // Cost >= 70% triggers meter independently.
+    const costRequest = { messages: [...history] }
+    const costMeasurement = estimatePreparedContextTokens(costRequest.messages)
+    costMeasurement.applicationInputBudgetTokens = 100_000
+    appendRuntimeMeter(costRequest, costMeasurement, {
+      history,
+      step: 2,
+      maxSteps: 20,
+      unverifiedModifiedFiles: 0,
+      spentCostUsd: 1.5,
+      maxCostUsd: 2.0
+    })
+    const costTail = costRequest.messages.at(-1)
+    const costText =
+      costTail?.role === 'user' && costTail.parts[0]?.type === 'text' ? costTail.parts[0].text : ''
+    expect(costText).toContain('cost $1.50/$2.00 (75%)')
+
+    // Unverified files + stepsSinceLastVerify >= recommendedVerifyInterval triggers cadence cue.
+    const cadenceRequest = { messages: [...history] }
+    const cadenceMeasurement = estimatePreparedContextTokens(cadenceRequest.messages)
+    cadenceMeasurement.applicationInputBudgetTokens = 100_000
+    appendRuntimeMeter(cadenceRequest, cadenceMeasurement, {
+      history,
+      step: 4,
+      maxSteps: 20,
+      unverifiedModifiedFiles: 2,
+      stepsSinceLastVerify: 4,
+      recommendedVerifyInterval: interval ?? 3
+    })
+    const cadenceTail = cadenceRequest.messages.at(-1)
+    const cadenceText =
+      cadenceTail?.role === 'user' && cadenceTail.parts[0]?.type === 'text'
+        ? cadenceTail.parts[0].text
+        : ''
+    expect(cadenceText).toContain('2 modified files unverified')
+    expect(cadenceText).toContain('verification due (4 steps since last verify')
+
+    // Concrete foldableSpans renders 1-3 spanKey examples with compact token counts.
+    const spansHistory = makeHistory(3_200)
+    const spansRequest = { messages: [...spansHistory] }
+    const spansMeasurement = estimatePreparedContextTokens(spansRequest.messages)
+    spansMeasurement.applicationInputBudgetTokens = Math.round(
+      spansMeasurement.estimatedInputTokens / 0.8
+    )
+    appendRuntimeMeter(spansRequest, spansMeasurement, {
+      history: spansHistory,
+      step: 5,
+      maxSteps: 20,
+      unverifiedModifiedFiles: 0,
+      foldableSpans: [
+        { spanKey: 'explore-1-auth', estimatedTokens: 2_400 },
+        { spanKey: 'explore-2-grep', estimatedTokens: 650 },
+        { spanKey: 'explore-3-config', estimatedTokens: 1_100 },
+        { spanKey: 'explore-4-extra', estimatedTokens: 300 }
+      ]
+    })
+    const spansTail = spansRequest.messages.at(-1)
+    const spansText =
+      spansTail?.role === 'user' && spansTail.parts[0]?.type === 'text'
+        ? spansTail.parts[0].text
+        : ''
+    expect(spansText).toContain(
+      '4 foldable spans available via FoldContext (e.g. explore-1-auth (~2.4k tokens), explore-2-grep (~650 tokens), explore-3-config (~1.1k tokens))'
+    )
+    expect(spansText).not.toContain('explore-4-extra')
   })
 })

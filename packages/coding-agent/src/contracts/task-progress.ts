@@ -27,7 +27,10 @@ const TaskProgressSchema = z.strictObject({
   blockers: z.array(note).max(6),
   dependencies: z.array(TaskDependencySchema).max(16).optional(),
   memoryDependencies: z.array(TaskMemoryDependencySchema).max(16).optional(),
-  gitHead: z.string().trim().min(1).max(128).optional()
+  gitHead: z.string().trim().min(1).max(128).optional(),
+  planRevision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+  replanCount: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+  protectedScope: z.array(z.string().trim().min(1).max(400)).max(32).optional()
 })
 
 type TaskDependency = z.infer<typeof TaskDependencySchema>

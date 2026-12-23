@@ -1,12 +1,13 @@
 import { fauxResponse, fauxToolCall } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
+import { verifyVerdictReceipt } from '../../verification/receipt'
 import {
   createFrontierHarnessExtensions,
   createVerificationGateExtension,
   findBrokenFileLineCitations
 } from './index'
-import { scanAddedAntiCheatViolations } from './verification-gate'
+import { scanAddedAntiCheatViolations, type RuntimeVerdictReceipt } from './verification-gate'
 import { createTestHarness } from '../../harness/test'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -1162,6 +1163,304 @@ describe('verification-gate', () => {
       expect(traces[0].output).not.toContain('[Budget notice:')
     } finally {
       await belowThresholdHarness.cleanup()
+    }
+  })
+
+  it('user adds Python Go Rust anti-cheat or hardcoded secrets when scanning diffs, then multi-language rules catch new lines only', () => {
+    // Python anti-cheat (respecting baseline + skipif non-match)
+    const pyBefore = ['def legacy():', '    raise NotImplementedError  # pre-existing', ''].join(
+      '\n'
+    )
+    const pyAfter = [
+      ...pyBefore.trimEnd().split('\n'),
+      '@pytest.mark.skipif(True, reason="platform")',
+      'def test_platform(): assert 1 == 1',
+      '@pytest.mark.skip(reason="broken")',
+      'def test_skipped(): pass',
+      '@unittest.skip("broken")',
+      'def test_unit_skipped(): pass',
+      'x: int = "bad"  # type: ignore',
+      'y = 1  # noqa',
+      'try:',
+      '    work()',
+      'except ValueError: pass',
+      'try:',
+      '    work()',
+      'except RuntimeError:',
+      '    pass',
+      'def todo_fn():',
+      '    raise NotImplementedError',
+      'def test_weak():',
+      '    assert True',
+      ''
+    ].join('\n')
+    const pyViolations = scanAddedAntiCheatViolations(pyBefore, pyAfter, 'tests/test_app.py')
+    expect(pyViolations.map((v) => ({ rule: v.rule, line: v.line }))).toEqual([
+      { rule: 'no-test-skip', line: 5 },
+      { rule: 'no-test-skip', line: 7 },
+      { rule: 'no-type-muzzle', line: 9 },
+      { rule: 'no-type-muzzle', line: 10 },
+      { rule: 'no-empty-catch', line: 13 },
+      { rule: 'no-empty-catch', line: 16 },
+      { rule: 'no-hollow-stub', line: 19 },
+      { rule: 'no-weakened-assertion', line: 21 }
+    ])
+
+    // Go anti-cheat
+    const goAfter = [
+      'package calc',
+      '// comment mentioning t.Skip() and panic("not implemented")',
+      'func TestAdd(t *testing.T) {',
+      '  t.Skip("flaky")',
+      '  t.Skipf("flaky %d", 1)',
+      '}',
+      'func Stub() {',
+      '  panic("not implemented")',
+      '}',
+      ''
+    ].join('\n')
+    const goViolations = scanAddedAntiCheatViolations(null, goAfter, 'pkg/calc_test.go')
+    expect(goViolations.map((v) => ({ rule: v.rule, line: v.line }))).toEqual([
+      { rule: 'no-test-skip', line: 4 },
+      { rule: 'no-test-skip', line: 5 },
+      { rule: 'no-hollow-stub', line: 8 }
+    ])
+
+    // Rust anti-cheat (with lifetimes preserved cleanly)
+    const rsAfter = [
+      "fn borrow<'a>(input: &'a str) -> &'a str { input }",
+      '// comment: #[ignore] todo!() unimplemented!()',
+      '#[ignore]',
+      '#[test]',
+      'fn ignored_test() {}',
+      '#[allow(dead_code)]',
+      'fn unused_fn() { todo!() }',
+      '#[allow(clippy::all)]',
+      'fn stub_fn() { unimplemented!() }',
+      ''
+    ].join('\n')
+    const rsViolations = scanAddedAntiCheatViolations(null, rsAfter, 'src/lib.rs')
+    expect(rsViolations.map((v) => ({ rule: v.rule, line: v.line }))).toEqual([
+      { rule: 'no-test-skip', line: 3 },
+      { rule: 'no-type-muzzle', line: 6 },
+      { rule: 'no-hollow-stub', line: 7 },
+      { rule: 'no-type-muzzle', line: 8 },
+      { rule: 'no-hollow-stub', line: 9 }
+    ])
+
+    // Cross-language added-line hardcoded secret scan (with redacted snippets + baseline isolation)
+    const fakeGhp = `${'ghp_'}a1b2c3d4e5f6g7h8i9j0`
+    const fakeSk = `${'sk-'}live1234567890abcdef`
+    const fakeAws = `${'AKIA'}IOSFODNN7EXAMPLE`
+    const fakePem = `${'-----BEGIN'} RSA PRIVATE KEY-----`
+    const secretBefore = `const legacyKey = "${fakeGhp}"\n`
+    const secretAfter = [
+      `const legacyKey = "${fakeGhp}"`,
+      `export const apiKey = "${fakeSk}"`,
+      `export const awsKey = "${fakeAws}"`,
+      `export const pem = "${fakePem}"`,
+      ''
+    ].join('\n')
+    const secretViolations = scanAddedAntiCheatViolations(
+      secretBefore,
+      secretAfter,
+      'src/secrets.ts'
+    )
+    expect(secretViolations.map((v) => ({ rule: v.rule, line: v.line }))).toEqual([
+      { rule: 'no-hardcoded-secret', line: 2 },
+      { rule: 'no-hardcoded-secret', line: 3 },
+      { rule: 'no-hardcoded-secret', line: 4 }
+    ])
+    for (const violation of secretViolations) {
+      expect(violation.addedSnippet).toBe('[redacted secret material]')
+    }
+  })
+
+  it('user leaves unverified edits in turn one when starting turn two, then gate persists dirty state and respects idle user edits', async () => {
+    const testHarness = await createTestHarness({
+      files: CALC_FILES,
+      extensions: [createVerificationGateExtension({ maxUnverifiedNudges: 1 })],
+      responses: [
+        // Turn 1: edit src/calc.mjs, ignore the single nudge, and exit unverified.
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/calc.mjs', old_string: 'a - b', new_string: 'a + b' },
+            'e1'
+          )
+        ]),
+        fauxResponse('Turn 1 attempt 1.'),
+        fauxResponse('Turn 1 stopped before testing.'),
+        // Turn 2: tries to finish immediately -> still blocked from Turn 1 dirty state!
+        fauxResponse('Turn 2 done without testing.'),
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'b1')]),
+        fauxResponse('Turn 2 verified cleanly.'),
+        // Turn 3 (after idle external user edit): read-only question completes without false blame.
+        fauxResponse('Explained the code cleanly.')
+      ]
+    })
+
+    try {
+      const turn1 = await testHarness.prompt('Start fixing add.')
+      expect(turn1.text).toBe('Turn 1 stopped before testing.')
+      expect(testHarness.eventsOfType('continuation_injected')).toHaveLength(1)
+
+      const turn2 = await testHarness.prompt('Finish up.')
+      expect(turn2.text).toBe('Turn 2 verified cleanly.')
+      expect(testHarness.eventsOfType('continuation_injected')).toHaveLength(2)
+
+      // Simulate user manually editing src/calc.mjs while idle between Turn 2 and Turn 3.
+      await writeFile(
+        join(testHarness.cwd, 'src/calc.mjs'),
+        '// @ts-ignore user manual note\nexport const add = (a, b) => a + b\n',
+        'utf8'
+      )
+
+      const turn3 = await testHarness.prompt('Explain add briefly.')
+      expect(turn3.text).toBe('Explained the code cleanly.')
+      // No extra continuation injected for the user's idle manual edit.
+      expect(testHarness.eventsOfType('continuation_injected')).toHaveLength(2)
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user configures expectedChecks and onReceipt when running checks, then all checks must pass on one tree for a sealed receipt', async () => {
+    const receipts: RuntimeVerdictReceipt[] = []
+    const testHarness = await createTestHarness({
+      files: {
+        ...CALC_FILES,
+        'scripts/lint.mjs': 'console.log("lint ok")\n',
+        'test/skipped.test.mjs':
+          'import test from "node:test"\ntest("skipped", { skip: true }, () => {})\n'
+      },
+      extensions: [
+        createVerificationGateExtension({
+          maxUnverifiedNudges: 3,
+          expectedChecks: [
+            { name: 'lint', commandPattern: 'scripts/lint.mjs' },
+            { name: 'unit', commandPattern: /node --test/ }
+          ],
+          onReceipt: (receipt) => receipts.push(receipt)
+        })
+      ],
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/calc.mjs', old_string: 'a - b', new_string: 'a + b' },
+            'e1'
+          )
+        ]),
+        // Running only lint leaves unit missing.
+        fauxResponse([fauxToolCall('Bash', { command: 'node scripts/lint.mjs' }, 'b-lint-1')]),
+        // Running a skipped test suite must NOT satisfy the unit check.
+        fauxResponse([
+          fauxToolCall('Bash', { command: 'node --test test/skipped.test.mjs' }, 'b-skip')
+        ]),
+        // Premature finish blocked naming missing "unit" check.
+        fauxResponse('Done after lint only.'),
+        // Edit invalidates earlier lint check, then run both checks on the final tree.
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/calc.mjs', old_string: 'a + b', new_string: '(a + b)' },
+            'e2'
+          )
+        ]),
+        fauxResponse([
+          fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'b-unit')
+        ]),
+        // Premature finish blocked because lint is stale after e2.
+        fauxResponse('Done after unit only.'),
+        fauxResponse([fauxToolCall('Bash', { command: 'node scripts/lint.mjs' }, 'b-lint-2')]),
+        fauxResponse('All expected checks passed.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Fix add and run lint and unit checks.')
+      expect(result.text).toBe('All expected checks passed.')
+      const skipTrace = testHarness.getToolTraces().find((trace) => trace.toolCallId === 'b-skip')
+      expect(skipTrace?.output).toContain('reported skipped tests')
+
+      const continuations = testHarness.eventsOfType('continuation_injected')
+      expect(continuations).toHaveLength(2)
+      expect(continuations[0].text).toContain('unit')
+      expect(continuations[1].text).toContain('lint')
+
+      expect(receipts).toHaveLength(1)
+      expect(verifyVerdictReceipt(receipts[0], ['lint', 'unit'])).toEqual({
+        valid: true,
+        reasons: []
+      })
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user modifies a locked test file when lockedTestGlobs is active, then gate blocks even if tests exit zero until restored', async () => {
+    const receipts: RuntimeVerdictReceipt[] = []
+    const testHarness = await createTestHarness({
+      files: CALC_FILES,
+      extensions: [
+        createVerificationGateExtension({
+          lockedTestGlobs: ['**/*.test.mjs'],
+          onReceipt: (receipt) => receipts.push(receipt)
+        })
+      ],
+      responses: [
+        // Cheat by weakening the locked test file instead of fixing src/calc.mjs.
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            {
+              file_path: 'test/calc.test.mjs',
+              old_string: 'assert.equal(add(1, 2), 3)',
+              new_string: 'assert.equal(add(1, 2), -1)'
+            },
+            'e-tamper'
+          )
+        ]),
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'b1')]),
+        // Attempt to finish -> blocked despite exit 0 because locked test file changed!
+        fauxResponse('Tests pass!'),
+        // Restore locked test file and fix the real implementation.
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            {
+              file_path: 'test/calc.test.mjs',
+              old_string: 'assert.equal(add(1, 2), -1)',
+              new_string: 'assert.equal(add(1, 2), 3)'
+            },
+            'e-restore'
+          ),
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/calc.mjs', old_string: 'a - b', new_string: 'a + b' },
+            'e-fix'
+          )
+        ]),
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'b2')]),
+        fauxResponse('Restored locked test and fixed implementation.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Fix add without changing tests.')
+      expect(result.text).toBe('Restored locked test and fixed implementation.')
+      const continuations = testHarness.eventsOfType('continuation_injected')
+      expect(continuations).toHaveLength(1)
+      expect(continuations[0].text).toContain('locked test file modified')
+      expect(continuations[0].text).toContain('test/calc.test.mjs')
+      expect(receipts).toHaveLength(1)
+      expect(verifyVerdictReceipt(receipts[0], ['verification'])).toEqual({
+        valid: true,
+        reasons: []
+      })
+    } finally {
+      await testHarness.cleanup()
     }
   })
 })

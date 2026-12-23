@@ -35,6 +35,32 @@ type TaskProgressToolsOptions = {
   memory?: Pick<MemoryContext, 'checkRevisions'>
 }
 
+type PlanFenceMemoryRevisionChecker = NonNullable<MemoryContext['checkRevisions']>
+
+interface EvaluatePlanFenceBeforeActionInput {
+  readonly cwd: string
+  readonly activeProgress: TaskProgress | null | undefined
+  readonly targetPaths?: readonly string[]
+  readonly replanCount?: number
+  readonly checkMemoryRevisions?: PlanFenceMemoryRevisionChecker
+  readonly knownSelfModifiedHashes?: ReadonlyMap<string, string>
+}
+
+type PlanFenceDecision =
+  | { readonly status: 'clean' }
+  | {
+      readonly status: 'block_replan'
+      readonly staleDependencies: readonly string[]
+      readonly staleMemoryDependencies: readonly string[]
+      readonly reason: string
+    }
+  | {
+      readonly status: 'ask_escalate'
+      readonly staleDependencies: readonly string[]
+      readonly staleMemoryDependencies: readonly string[]
+      readonly reason: string
+    }
+
 function sha256Hex(buffer: Buffer): string {
   return createHash('sha256').update(buffer).digest('hex')
 }
@@ -401,6 +427,223 @@ async function findStaleTaskDependenciesAsync(
   return stale
 }
 
+function pathsOverlap(leftRel: string, rightRel: string): boolean {
+  return (
+    leftRel === rightRel || leftRel.startsWith(`${rightRel}/`) || rightRel.startsWith(`${leftRel}/`)
+  )
+}
+
+function normalizeCandidateTargetPath(cwd: string, candidate: string): string | null {
+  const hashIndex = candidate.lastIndexOf('#')
+  const rawPath =
+    hashIndex > 0 && !candidate.slice(hashIndex + 1).includes('/')
+      ? candidate.slice(0, hashIndex)
+      : candidate
+  return normalizeWorkspaceRelPath(cwd, rawPath)
+}
+
+function buildNormalizedSelfHashMap(
+  cwd: string,
+  knownSelfModifiedHashes?: ReadonlyMap<string, string>
+): ReadonlyMap<string, string> {
+  const normalized = new Map<string, string>()
+  if (!knownSelfModifiedHashes || knownSelfModifiedHashes.size === 0) return normalized
+  for (const [rawPath, hash] of knownSelfModifiedHashes.entries()) {
+    const rel = normalizeCandidateTargetPath(cwd, rawPath)
+    if (rel) normalized.set(rel, hash)
+  }
+  return normalized
+}
+
+async function checkDependencyStalenessWithSelfFilter(
+  dep: TaskDependency,
+  cwd: string,
+  canonicalRoot: string,
+  selfHashes: ReadonlyMap<string, string>
+): Promise<string | null> {
+  const { rawPath, symbol } = splitOptionalSymbol(dep)
+  const rel = normalizeWorkspaceRelPath(cwd, rawPath)
+  if (!rel) return `${dep.file_path} (outside workspace)`
+
+  const fullPath = resolve(cwd, rel)
+  try {
+    const canonicalTarget = await realpath(fullPath)
+    if (!isCanonicalWithinRoot(canonicalRoot, canonicalTarget)) {
+      return `${rel} (outside workspace)`
+    }
+    const info = await stat(canonicalTarget)
+    if (!info.isFile()) {
+      return `${rel} (not a file)`
+    }
+    const statSnapshot: FileStatSnapshot = { size: info.size, mtimeMs: info.mtimeMs }
+    if (info.size > MAX_DEPENDENCY_HASH_BYTES) {
+      return classifyLargeOrUnhashedFile(rel, dep, statSnapshot)
+    }
+
+    const expectedSelfHash = selfHashes.get(rel)
+    if (symbol && dep.snippetSha256) {
+      const bytes = await readFile(canonicalTarget)
+      const currentHash = sha256Hex(bytes)
+      if (expectedSelfHash !== undefined && currentHash === expectedSelfHash) {
+        return null
+      }
+      if (dep.sha256 && currentHash === dep.sha256) {
+        return null
+      }
+      const block = extractSymbolSourceBlock(
+        bytes.toString('utf8'),
+        extname(canonicalTarget),
+        symbol
+      )
+      if (block === null) return `${rel}#${symbol} (symbol missing)`
+      if (sha256Hex(Buffer.from(block.text, 'utf8')) !== dep.snippetSha256) {
+        return `${rel}#${symbol} (symbol modified)`
+      }
+      return null
+    }
+
+    if (dep.sha256) {
+      const currentHash = sha256Hex(await readFile(canonicalTarget))
+      if (expectedSelfHash !== undefined && currentHash === expectedSelfHash) {
+        return null
+      }
+      if (currentHash !== dep.sha256) {
+        return `${rel} (modified)`
+      }
+      return null
+    }
+
+    if (expectedSelfHash !== undefined) {
+      const currentHash = sha256Hex(await readFile(canonicalTarget))
+      if (currentHash === expectedSelfHash) {
+        return null
+      }
+    }
+    return classifyLargeOrUnhashedFile(rel, dep, statSnapshot)
+  } catch (error) {
+    if (error instanceof Error && isMissingError(error)) {
+      return `${rel} (missing)`
+    }
+    return `${rel} (unreadable)`
+  }
+}
+
+/**
+ * PlanFence v3 deterministic pre-action derivation-currency evaluator (`arXiv:2609.03340`).
+ * Scopes dependency verification to the action's `targetPaths` (or all active dependencies for
+ * global actions such as `Bash` or targets hitting `protectedScope`), skips files whose current
+ * SHA-256 matches `knownSelfModifiedHashes`, allows at most one replan refresh (`block_replan`
+ * when `replanCount === 0`), and escalates (`ask_escalate`) when `replanCount >= 1`.
+ */
+async function evaluatePlanFenceBeforeAction(
+  input: EvaluatePlanFenceBeforeActionInput
+): Promise<PlanFenceDecision> {
+  const { cwd, activeProgress, targetPaths, replanCount, checkMemoryRevisions } = input
+  if (!activeProgress) return { status: 'clean' }
+
+  const hasWorkspace = Boolean(cwd && cwd !== '(no project workspace)')
+  const normalizedTargets: string[] = []
+  if (hasWorkspace && targetPaths && targetPaths.length > 0) {
+    for (const rawTarget of targetPaths) {
+      const rel = normalizeCandidateTargetPath(cwd, rawTarget)
+      if (rel) normalizedTargets.push(rel)
+    }
+  }
+  const isGlobalAction = !targetPaths || targetPaths.length === 0
+
+  let hitsProtectedScope = false
+  if (hasWorkspace && !isGlobalAction && activeProgress.protectedScope?.length) {
+    for (const scopeEntry of activeProgress.protectedScope) {
+      const scopeRel = normalizeCandidateTargetPath(cwd, scopeEntry)
+      if (!scopeRel) continue
+      if (normalizedTargets.some((target) => pathsOverlap(target, scopeRel))) {
+        hitsProtectedScope = true
+        break
+      }
+    }
+  }
+
+  const allDeps = activeProgress.dependencies ?? []
+  const scopedDeps =
+    isGlobalAction || hitsProtectedScope
+      ? allDeps
+      : allDeps.filter((dep) => {
+          const { rawPath } = splitOptionalSymbol(dep)
+          const depRel = hasWorkspace ? normalizeWorkspaceRelPath(cwd, rawPath) : null
+          return depRel !== null && normalizedTargets.some((target) => pathsOverlap(depRel, target))
+        })
+
+  const staleDependencies: string[] = []
+  if (hasWorkspace) {
+    let canonicalRoot: string
+    try {
+      canonicalRoot = await realpath(resolve(cwd))
+    } catch {
+      canonicalRoot = resolve(cwd)
+    }
+    const selfHashes = buildNormalizedSelfHashMap(cwd, input.knownSelfModifiedHashes)
+    for (const dep of scopedDeps) {
+      const drift = await checkDependencyStalenessWithSelfFilter(
+        dep,
+        cwd,
+        canonicalRoot,
+        selfHashes
+      )
+      if (drift !== null) {
+        staleDependencies.push(drift)
+      }
+    }
+    if (activeProgress.gitHead && (isGlobalAction || hitsProtectedScope || scopedDeps.length > 0)) {
+      const currentHead = await readWorkspaceGitHead(canonicalRoot)
+      if (currentHead && currentHead !== activeProgress.gitHead) {
+        staleDependencies.push(
+          `git HEAD moved (${activeProgress.gitHead.slice(0, 12)} -> ${currentHead.slice(0, 12)})`
+        )
+      }
+    }
+  }
+
+  const shouldCheckMemory =
+    Boolean(activeProgress.memoryDependencies?.length && checkMemoryRevisions) &&
+    (isGlobalAction || hitsProtectedScope || scopedDeps.length > 0 || allDeps.length === 0)
+  const staleMemoryDependencies = shouldCheckMemory
+    ? await checkTaskMemoryDependencies(activeProgress, { checkRevisions: checkMemoryRevisions })
+    : []
+
+  if (staleDependencies.length === 0 && staleMemoryDependencies.length === 0) {
+    return { status: 'clean' }
+  }
+
+  const driftParts: string[] = []
+  if (staleDependencies.length > 0) {
+    driftParts.push(`workspace dependencies (${staleDependencies.join(', ')})`)
+  }
+  if (staleMemoryDependencies.length > 0) {
+    driftParts.push(`memory dependencies (${staleMemoryDependencies.join(', ')})`)
+  }
+  const driftSummary = driftParts.join(' and ')
+  const effectiveReplanCount = Math.max(
+    0,
+    Math.trunc(replanCount ?? activeProgress.replanCount ?? 0)
+  )
+
+  if (effectiveReplanCount === 0) {
+    return {
+      status: 'block_replan',
+      staleDependencies,
+      staleMemoryDependencies,
+      reason: `PlanFence derivation currency violation: ${driftSummary} changed since the active plan was recorded. Re-read the changed inputs and call RecordTaskProgress once to refresh the plan before mutating.`
+    }
+  }
+
+  return {
+    status: 'ask_escalate',
+    staleDependencies,
+    staleMemoryDependencies,
+    reason: `PlanFence single-replan cap exceeded (replanCount=${effectiveReplanCount}): ${driftSummary} changed again after replanning. Confirm with the user before proceeding or re-scope the task.`
+  }
+}
+
 /**
  * Verifies PlanFence v2 `memoryDependencies` against live memory store revisions via
  * `MemoryContext.checkRevisions`.
@@ -502,6 +745,7 @@ function createTaskProgressTools(
 export {
   checkTaskMemoryDependencies,
   createTaskProgressTools,
+  evaluatePlanFenceBeforeAction,
   findStaleTaskDependencies,
   findStaleTaskDependenciesAsync,
   RECORD_TASK_PROGRESS,
@@ -509,6 +753,9 @@ export {
   TaskDependencySchema,
   TaskMemoryDependencySchema,
   TaskProgressSchema,
+  type EvaluatePlanFenceBeforeActionInput,
+  type PlanFenceDecision,
+  type PlanFenceMemoryRevisionChecker,
   type TaskDependency,
   type TaskMemoryDependency,
   type TaskProgress,

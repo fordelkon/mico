@@ -1,9 +1,10 @@
 import * as z from 'zod'
-import { defineAgentTool, type AgentTool } from './contract'
+import { defineAgentTool, ToolValidationError, type AgentTool } from './contract'
 
 const MAX_FOLD_SPAN_KEY_CHARS = 128
 const MAX_FOLD_GIST_CHARS = 2_048
 const MAX_FOLD_COVERED_CALL_IDS = 128
+const MAX_LISTED_SPAN_KEYS = 8
 
 const FoldContextInputSchema = z.strictObject({
   spanKey: z.string().trim().min(1).max(MAX_FOLD_SPAN_KEY_CHARS),
@@ -44,6 +45,30 @@ interface FoldContextOptions {
 const DEFAULT_FOLD_NOTE =
   'Span folded in active context projection; durable history and raw observations remain queryable via ReadToolResult.'
 
+function formatAvailableSpanEntry(span: FoldableSpanSummary): string {
+  if (
+    span.estimatedTokens !== undefined &&
+    Number.isFinite(span.estimatedTokens) &&
+    span.estimatedTokens > 0
+  ) {
+    return `${span.spanKey} (~${Math.round(span.estimatedTokens)} tokens)`
+  }
+  return span.spanKey
+}
+
+function buildUnknownSpanError(spanKey: string, available: readonly FoldableSpanSummary[]): string {
+  const addressable = available.filter((span) => Boolean(span.toolCallIds?.length))
+  if (addressable.length === 0) {
+    return `Cannot fold span "${spanKey}": no completed exploration spans are currently available to fold. Wait until an earlier read-only exploration batch settles or provide explicit coveredToolCallIds.`
+  }
+  const listed = addressable.slice(0, MAX_LISTED_SPAN_KEYS).map(formatAvailableSpanEntry).join(', ')
+  const overflow =
+    addressable.length > MAX_LISTED_SPAN_KEYS
+      ? ` (+${addressable.length - MAX_LISTED_SPAN_KEYS} more)`
+      : ''
+  return `Unknown spanKey "${spanKey}". Available foldable spanKeys: ${listed}${overflow}. Retry FoldContext with one of these spanKeys or provide explicit coveredToolCallIds.`
+}
+
 /**
  * Creates the model-initiated `FoldContext` tool (`Blockether/vis` active folding pattern).
  * Lets the model collapse a completed exploration span into a concise verified gist without
@@ -67,18 +92,33 @@ function createFoldContextTool(options: FoldContextOptions): AgentTool<FoldConte
     async execute({ spanKey, gist, coveredToolCallIds }, { signal }) {
       signal.throwIfAborted()
 
-      let resolvedCallIds = coveredToolCallIds
-      if (resolvedCallIds === undefined && listFoldableSpans) {
-        const match = listFoldableSpans().find((span) => span.spanKey === spanKey)
-        if (match?.toolCallIds?.length) {
-          resolvedCallIds = [...match.toolCallIds]
+      let resolvedCallIds: string[]
+      if (coveredToolCallIds !== undefined) {
+        resolvedCallIds = [...new Set(coveredToolCallIds)]
+      } else if (listFoldableSpans) {
+        const availableSpans = listFoldableSpans()
+        const match = availableSpans.find((span) => span.spanKey === spanKey)
+        if (!match?.toolCallIds?.length) {
+          throw new ToolValidationError(buildUnknownSpanError(spanKey, availableSpans))
         }
+        resolvedCallIds = [...new Set(match.toolCallIds)]
+      } else {
+        throw new ToolValidationError(
+          `Cannot fold span "${spanKey}" without coveredToolCallIds or a foldable-span registry. Provide a valid spanKey from the runtime meter or explicit non-empty coveredToolCallIds.`
+        )
       }
 
-      const request: FoldContextRequest =
-        resolvedCallIds !== undefined
-          ? { spanKey, gist, coveredToolCallIds: resolvedCallIds }
-          : { spanKey, gist }
+      if (resolvedCallIds.length === 0) {
+        throw new ToolValidationError(
+          `Cannot fold span "${spanKey}": resolved coveredToolCallIds is empty. Provide a valid spanKey or explicit non-empty coveredToolCallIds.`
+        )
+      }
+
+      const request: FoldContextRequest = {
+        spanKey,
+        gist,
+        coveredToolCallIds: resolvedCallIds
+      }
 
       const outcome = await onFold(request)
       signal.throwIfAborted()
