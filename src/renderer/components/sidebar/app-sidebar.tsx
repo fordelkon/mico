@@ -9,7 +9,10 @@ import {
   CommandShortcut,
   IconSwap,
   IconTooltipButton,
-  Input,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
   Kbd,
   Separator,
   Sidebar,
@@ -318,15 +321,16 @@ function AppSidebar({
         <SidebarHeader className="shrink-0 gap-0 p-0 pt-14">
           {settingsActive ? (
             <div className="px-3.5 pt-1 pb-2">
-              <div className="relative">
-                <Search
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-text-tertiary"
-                />
-                <Input
+              <InputGroup
+                className="h-8 rounded-lg border-border-subtle bg-surface-primary/80 shadow-none dark:bg-surface-primary/70"
+                ink={false}
+              >
+                <InputGroupAddon align="inline-start" className="pl-2.5 text-text-tertiary">
+                  <Search aria-hidden="true" className="size-3.5" />
+                </InputGroupAddon>
+                <InputGroupInput
                   aria-label="Search settings"
-                  className="h-8 rounded-lg border-border-subtle bg-surface-primary/80 pr-7 pl-8 text-xs shadow-none placeholder:text-text-tertiary/80"
-                  ink={false}
+                  className="h-full text-xs md:text-xs placeholder:text-text-tertiary/80"
                   onChange={(event) => setFilter(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === 'Escape') setFilter('')
@@ -343,16 +347,18 @@ function AppSidebar({
                   value={filter}
                 />
                 {filter ? (
-                  <button
-                    aria-label="Clear settings search"
-                    className="absolute top-1/2 right-1.5 flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-text-tertiary transition-[background-color,color,transform] duration-150 ease-out hover:bg-surface-secondary hover:text-text-primary active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none motion-reduce:active:scale-100"
-                    onClick={() => setFilter('')}
-                    type="button"
-                  >
-                    <X aria-hidden="true" className="size-3" />
-                  </button>
+                  <InputGroupAddon align="inline-end" className="pr-1">
+                    <InputGroupButton
+                      aria-label="Clear settings search"
+                      className="size-5 rounded-md text-text-tertiary hover:bg-surface-hover hover:text-text-primary active:scale-[0.94] motion-reduce:transition-none motion-reduce:active:scale-100"
+                      onClick={() => setFilter('')}
+                      size="icon-xs"
+                    >
+                      <X aria-hidden="true" className="size-3" />
+                    </InputGroupButton>
+                  </InputGroupAddon>
                 ) : null}
-              </div>
+              </InputGroup>
             </div>
           ) : null}
         </SidebarHeader>
@@ -382,8 +388,8 @@ function AppSidebar({
                             <li
                               className={
                                 index === 0
-                                  ? 'px-3.5 pt-1 pb-1 text-[10.5px] font-semibold tracking-[0.06em] text-text-tertiary/85 uppercase'
-                                  : 'mt-2 px-3.5 pt-1.5 pb-1 text-[10.5px] font-semibold tracking-[0.06em] text-text-tertiary/85 uppercase'
+                                  ? 'px-4 pt-1 pb-1 text-[10.5px] font-semibold tracking-eyebrow text-text-tertiary/85 uppercase'
+                                  : 'mt-2 px-4 pt-1.5 pb-1 text-[10.5px] font-semibold tracking-eyebrow text-text-tertiary/85 uppercase'
                               }
                               role="presentation"
                             >
@@ -396,7 +402,7 @@ function AppSidebar({
                           >
                             <SidebarMenuButton
                               aria-current={settingsPage === page ? 'page' : undefined}
-                              className="h-8 gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow) motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-3.75 [&_svg]:text-text-tertiary data-[active=true]:[&_svg]:text-text-primary"
+                              className="h-8.5 gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow) motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-3.75 [&_svg]:text-text-tertiary data-[active=true]:[&_svg]:text-text-primary"
                               isActive={settingsPage === page}
                               onClick={() => selectSettings(page)}
                               tooltip={label}
@@ -413,12 +419,16 @@ function AppSidebar({
                               <SidebarMenuButton
                                 aria-expanded={showMore}
                                 aria-label="More settings"
-                                className="h-8 gap-2.5 rounded-lg px-2.5 text-[13px] text-text-tertiary hover:bg-transparent hover:text-text-primary"
+                                className="h-8.5 gap-2.5 rounded-lg px-2.5 text-[13px] text-text-tertiary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 motion-reduce:transition-none motion-reduce:active:scale-100"
                                 onClick={() => setShowMore(!showMore)}
                               >
                                 <ChevronRight
                                   aria-hidden="true"
-                                  className={showMore ? 'size-3.75 rotate-90' : 'size-3.75'}
+                                  className={
+                                    showMore
+                                      ? 'size-3.75 rotate-90 transition-transform duration-200 ease-ll-out motion-reduce:transition-none'
+                                      : 'size-3.75 transition-transform duration-200 ease-ll-out motion-reduce:transition-none'
+                                  }
                                 />
                                 More
                               </SidebarMenuButton>
@@ -670,7 +680,7 @@ function AppSidebar({
                 })}
               </CommandGroup>
             </CommandList>
-            <Separator className="bg-border-subtle/70" ink={false} variant="hairline" />
+            <Separator className="bg-border-hairline" ink={false} variant="hairline" />
             <div aria-hidden="true" className="app-sidebar__search-command-footer">
               <span className="app-sidebar__search-command-hint">
                 <span className="app-sidebar__search-command-key-pair">

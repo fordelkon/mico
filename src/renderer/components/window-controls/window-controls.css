@@ -9,6 +9,12 @@
     background-color 150ms ease;
 }
 
+/* Suppress Button's default hover wash when frameless Windows chrome retains stale :hover after restore. */
+.window-control-group:not([data-platform="darwin"]) .titlebar-button[data-hovered="false"]:hover {
+  background: transparent;
+  color: inherit;
+}
+
 .window-control-group .titlebar-button[data-hovered="true"] {
   background: var(--window-control-hover);
 }
@@ -72,30 +78,34 @@
   background: var(--window-traffic-light-zoom);
 }
 
-.window-control-group[data-platform="darwin"][data-window-focused="true"]
-  .window-control-group__traffic-light[data-hovered="true"] {
-  filter: brightness(0.82);
-}
-
-.window-control-group[data-platform="darwin"][data-window-focused="true"]
-  .window-control-group__traffic-light[data-hovered="true"]
+.window-control-group[data-platform="darwin"][data-group-hovered="true"]
+  .window-control-group__traffic-light
   svg {
   opacity: 1;
 }
 
-.window-control-group[data-platform="darwin"][data-window-focused="true"]
-  .window-control-group__traffic-light[data-hovered="true"]:active {
-  filter: brightness(0.72);
+.window-control-group[data-platform="darwin"] .window-control-group__traffic-light:active {
+  filter: brightness(0.76);
   box-shadow:
     inset 0 1px 1px var(--window-traffic-light-active-shadow),
     inset 0 -0.5px 0 var(--window-traffic-light-active-highlight);
 }
 
-.window-control-group[data-platform="darwin"][data-window-focused="false"]
+.window-control-group[data-platform="darwin"][data-window-focused="false"]:not(
+    [data-group-hovered="true"]
+  )
   .window-control-group__traffic-light {
   border-color: var(--window-traffic-light-inactive-border);
   background: var(--window-traffic-light-inactive-surface);
   box-shadow:
     inset 0 0.5px 0 var(--window-traffic-light-inactive-highlight),
     inset 0 -0.5px 0 var(--window-traffic-light-inactive-shadow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .window-control-group .titlebar-button,
+  .window-control-group[data-platform="darwin"] .window-control-group__traffic-light,
+  .window-control-group[data-platform="darwin"] .window-control-group__traffic-light svg {
+    transition: none;
+  }
 }

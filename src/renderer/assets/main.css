@@ -33,7 +33,7 @@ body {
 
 .titlebar-control-group {
   position: absolute;
-  top: 11px;
+  top: 19px;
   z-index: 30;
   display: flex;
   width: max-content;
@@ -42,10 +42,6 @@ body {
   pointer-events: auto;
   app-region: no-drag;
   -webkit-app-region: no-drag;
-}
-
-.home-workspace[data-platform="darwin"] .titlebar-control-group {
-  top: 19px;
 }
 
 .home-workspace {
@@ -85,6 +81,12 @@ body {
 
 .workspace-header-safe {
   transition: padding-left var(--app-sidebar-motion-duration) var(--app-sidebar-motion-easing);
+}
+
+.home-workspace[data-platform="win32"] .workspace-header-safe,
+.home-workspace[data-platform="darwin"] .workspace-header-safe {
+  app-region: drag;
+  -webkit-app-region: drag;
 }
 
 .workspace-header-safe

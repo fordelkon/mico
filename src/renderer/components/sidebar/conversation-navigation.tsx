@@ -210,21 +210,21 @@ function ProjectConversations({
               <CollapsibleTrigger asChild>
                 <SidebarMenuButton
                   aria-label={`Toggle ${group.name} conversations`}
-                  className="h-8.5 w-7 shrink-0 justify-center rounded-l-lg rounded-r-none px-1.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-sidebar-row-hover hover:text-text-primary active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
+                  className="h-8.5 w-7 shrink-0 justify-center rounded-l-lg rounded-r-none px-1.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.96] active:bg-transparent motion-reduce:transition-none motion-reduce:active:scale-100"
                 >
                   <ChevronRight
                     aria-hidden="true"
                     className={
                       open
-                        ? 'size-3.5 rotate-90 transition-transform duration-200 motion-reduce:transition-none'
-                        : 'size-3.5 transition-transform duration-200 motion-reduce:transition-none'
+                        ? 'size-3.5 rotate-90 transition-transform duration-200 ease-ll-out motion-reduce:transition-none'
+                        : 'size-3.5 transition-transform duration-200 ease-ll-out motion-reduce:transition-none'
                     }
                   />
                 </SidebarMenuButton>
               </CollapsibleTrigger>
               <SidebarMenuButton
                 aria-label={group.name}
-                className="project-group__main h-8.5 min-w-0 flex-1 rounded-l-none rounded-r-lg px-2 text-[13px] font-medium text-text-primary transition-[background-color,color,transform] duration-150 ease-out hover:bg-sidebar-row-hover active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
+                className="project-group__main h-8.5 min-w-0 flex-1 rounded-l-none rounded-r-lg px-2 text-[13px] font-medium text-text-primary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent active:scale-[0.99] active:bg-transparent motion-reduce:transition-none motion-reduce:active:scale-100"
                 data-has-status={hasCollapsedStatus || undefined}
                 onClick={() => {
                   if (project) onSelectProject(project)
@@ -268,7 +268,7 @@ function ProjectConversations({
             </div>
           </SidebarMenuItem>
         </SidebarMenu>
-        <CollapsibleContent className="ml-3.5 border-l border-border-subtle/70 pl-1">
+        <CollapsibleContent className="ml-[19.5px] border-l border-border-hairline pl-1">
           {group.conversations.length ? (
             <ConversationList {...listProps} conversations={group.conversations} />
           ) : (
@@ -310,7 +310,7 @@ function ConversationNavigation({
   return (
     <>
       {groups.length > 0 && (
-        <SidebarGroupLabel className="px-3 text-[10.5px] font-semibold tracking-[0.06em] text-text-tertiary/85 uppercase">
+        <SidebarGroupLabel className="px-4 text-[10.5px] font-semibold tracking-eyebrow text-text-tertiary/85 uppercase">
           Projects
         </SidebarGroupLabel>
       )}
@@ -329,10 +329,10 @@ function ConversationNavigation({
         <>
           {groups.length > 0 && (
             <div className="px-3 py-2">
-              <Separator className="bg-border-subtle/70" ink={false} variant="hairline" />
+              <Separator className="bg-border-hairline" ink={false} variant="hairline" />
             </div>
           )}
-          <SidebarGroupLabel className="px-3 text-[10.5px] font-semibold tracking-[0.06em] text-text-tertiary/85 uppercase">
+          <SidebarGroupLabel className="px-4 text-[10.5px] font-semibold tracking-eyebrow text-text-tertiary/85 uppercase">
             Recent chats
           </SidebarGroupLabel>
           <ConversationList

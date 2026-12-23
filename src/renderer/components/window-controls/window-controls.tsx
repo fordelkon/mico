@@ -19,6 +19,7 @@ function WindowControls(): React.JSX.Element | null {
   const [isOptionPressed, setIsOptionPressed] = React.useState(false)
   // Frameless controls can retain CSS hover after tray restore, so visual hover uses fresh pointer events.
   const [hoveredControl, setHoveredControl] = React.useState<WindowControl | null>(null)
+  const [groupHovered, setGroupHovered] = React.useState(false)
   const [isWindowFocused, setIsWindowFocused] = React.useState(false)
 
   React.useEffect(() => {
@@ -43,7 +44,10 @@ function WindowControls(): React.JSX.Element | null {
     let isMounted = true
     const removeFocusListener = window.api.windowControls.onFocusChange((isFocused) => {
       if (!isMounted) return
-      if (!isFocused) setHoveredControl(null)
+      if (!isFocused) {
+        setHoveredControl(null)
+        setGroupHovered(false)
+      }
       setIsWindowFocused(isFocused)
     })
 
@@ -137,10 +141,18 @@ function WindowControls(): React.JSX.Element | null {
       <header
         aria-label="Window controls"
         className="window-control-group titlebar-control-group"
+        data-group-hovered={groupHovered ? 'true' : undefined}
         data-platform={platform}
         data-window-focused={isWindowFocused}
-        onPointerLeave={() => setHoveredControl(null)}
-        onPointerMove={handlePointerMove}
+        onPointerEnter={() => setGroupHovered(true)}
+        onPointerLeave={() => {
+          setGroupHovered(false)
+          setHoveredControl(null)
+        }}
+        onPointerMove={(event) => {
+          setGroupHovered(true)
+          handlePointerMove(event)
+        }}
       >
         <IconTooltipButton
           className="titlebar-button window-control-group__traffic-light window-control-group__close"

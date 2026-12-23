@@ -95,8 +95,9 @@
 .conversation-row__actions {
   position: absolute;
   z-index: 20;
-  top: 5px;
+  top: 50%;
   right: 6px;
+  transform: translateY(-50%);
   opacity: 0;
   pointer-events: none;
   transition: opacity 150ms ease-out;
@@ -105,8 +106,9 @@
 .conversation-row__status {
   position: absolute;
   z-index: 15;
-  top: 10px;
+  top: 50%;
   right: 11px;
+  transform: translateY(-50%);
   pointer-events: none;
   opacity: 0;
   transition: opacity 150ms ease-out;
@@ -119,8 +121,9 @@
 
 .conversation-row__shortcut {
   position: absolute;
-  top: 7px;
+  top: 50%;
   right: 6px;
+  transform: translateY(-50%);
   height: 20px;
   padding-inline: 5px;
   border: 1px solid var(--sidebar-search-kbd-border);
@@ -139,11 +142,13 @@
 
 .conversation-row[data-responding="true"]:hover .conversation-row__status,
 .conversation-row[data-responding="true"]:has(.conversation-row__actions :focus)
-  .conversation-row__status {
+  .conversation-row__status,
+.conversation-row[data-responding="true"]:has([aria-expanded="true"]) .conversation-row__status {
   opacity: 0;
 }
 
 .conversation-row:hover .conversation-row__actions,
+.conversation-row:has([aria-expanded="true"]) .conversation-row__actions,
 .conversation-row:not([data-responding="true"]):focus-within .conversation-row__actions,
 .conversation-row[data-responding="true"]:has(.conversation-row__actions :focus)
   .conversation-row__actions,

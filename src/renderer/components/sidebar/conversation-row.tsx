@@ -287,38 +287,36 @@ function ConversationRowComponent({
           onAnimationEnd={handleDeleteAnimationEnd}
         >
           {editing ? (
-            <div className="px-1.5 py-px">
-              <Input
-                className="border-border-subtle bg-sidebar-row-hover text-[13px]"
-                ink={false}
-                ref={inputRef}
-                aria-label="Conversation title"
-                aria-describedby={actionError ? errorId : undefined}
-                aria-invalid={actionError ? true : undefined}
-                readOnly={savingTitle}
-                value={draft}
-                onBlur={() => void commitRename()}
-                onChange={(event) => setDraft(event.target.value)}
-                onClick={(event) => event.stopPropagation()}
-                onKeyDown={(event) => {
-                  event.stopPropagation()
+            <Input
+              className="h-8.5 rounded-lg border-border-subtle bg-sidebar-row-hover px-2.25 text-[13px] md:text-[13px] dark:bg-sidebar-row-hover"
+              ink={false}
+              ref={inputRef}
+              aria-label="Conversation title"
+              aria-describedby={actionError ? errorId : undefined}
+              aria-invalid={actionError ? true : undefined}
+              readOnly={savingTitle}
+              value={draft}
+              onBlur={() => void commitRename()}
+              onChange={(event) => setDraft(event.target.value)}
+              onClick={(event) => event.stopPropagation()}
+              onKeyDown={(event) => {
+                event.stopPropagation()
 
-                  if (event.key === 'Enter') {
-                    event.preventDefault()
-                    void commitRename()
-                  }
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  void commitRename()
+                }
 
-                  if (event.key === 'Escape' && !renamePendingRef.current) {
-                    event.preventDefault()
-                    cancelledRef.current = true
-                    setDraft(conversation.title)
-                    setActionError(null)
-                    setEditing(false)
-                  }
-                }}
-                onPointerDown={(event) => event.stopPropagation()}
-              />
-            </div>
+                if (event.key === 'Escape' && !renamePendingRef.current) {
+                  event.preventDefault()
+                  cancelledRef.current = true
+                  setDraft(conversation.title)
+                  setActionError(null)
+                  setEditing(false)
+                }
+              }}
+              onPointerDown={(event) => event.stopPropagation()}
+            />
           ) : (
             <SidebarMenuButton
               aria-current={selected ? 'page' : undefined}

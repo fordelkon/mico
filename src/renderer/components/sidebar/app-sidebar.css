@@ -1,6 +1,4 @@
 .home-workspace {
-  --app-sidebar-motion-duration: 300ms;
-  --app-sidebar-motion-easing: cubic-bezier(0.22, 1, 0.36, 1);
   --app-sidebar-toolbar-left: calc(var(--sidebar-width) - 6.125rem);
 }
 
@@ -46,9 +44,10 @@
 }
 
 .app-sidebar__toolbar {
-  left: var(--app-sidebar-toolbar-left);
+  left: 0;
+  transform: translateX(var(--app-sidebar-toolbar-left));
   color: var(--sidebar-toolbar-foreground);
-  transition-property: left;
+  transition-property: transform;
 }
 
 .app-sidebar__toolbar .titlebar-button {
@@ -58,20 +57,22 @@
     transform 150ms ease-out;
 }
 
+.app-sidebar__toolbar .app-sidebar__toggle[aria-expanded="true"]:not(:hover) {
+  background: transparent;
+}
+
 .app-sidebar__toolbar .titlebar-button:hover {
+  background: var(--sidebar-row-hover);
   color: var(--sidebar-foreground);
+}
+
+.home-workspace[data-state="collapsed"] .app-sidebar__toolbar .titlebar-button:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 .app-sidebar__toolbar .titlebar-button:active {
   transform: scale(0.96);
-}
-
-.app-sidebar__toggle[aria-expanded="true"] {
-  background: transparent;
-}
-
-.app-sidebar__toggle[aria-expanded="true"]:hover {
-  background: var(--muted);
 }
 
 .app-sidebar__toggle-icon {
@@ -114,13 +115,21 @@
 
 .project-group__bar {
   position: relative;
+  transition: background-color 150ms ease-out;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .project-group__bar:hover {
+    background: var(--sidebar-row-hover);
+  }
 }
 
 .project-group__new-chat {
   position: absolute;
-  top: 5px;
+  top: 50%;
   right: 6px;
   z-index: 2;
+  transform: translateY(-50%);
   opacity: 0;
   pointer-events: none;
   transition: opacity 150ms ease-out;
@@ -198,14 +207,6 @@
 .app-sidebar__search-command-dialog [data-slot="command-input-wrapper"]:focus-within {
   border-bottom-color: color-mix(in oklab, var(--brand) 52%, var(--border-default));
   box-shadow: inset 0 -1px 0 0 color-mix(in oklab, var(--brand) 42%, transparent);
-}
-
-/* Suppress the nested field ink frame so focus stays inside the flush palette header instead of hugging the rounded dialog rim. */
-.app-sidebar__search-command-dialog
-  [data-slot="command-input-wrapper"]
-  [data-slot="input-group"]
-  > svg[data-ink] {
-  display: none;
 }
 
 .app-sidebar__search-command-dialog [data-slot="command-input-wrapper"] [data-slot="input-group"] {
@@ -315,7 +316,7 @@
 }
 
 .app-sidebar__search-command-dialog [data-slot="command-item"][data-selected="true"] {
-  background: color-mix(in oklab, var(--text-primary) 8%, transparent);
+  background: var(--surface-hover);
   color: var(--text-primary);
 }
 
@@ -351,9 +352,9 @@
   align-items: center;
   height: 20px;
   padding-inline: 6px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: 5px;
-  background: color-mix(in oklab, var(--surface-secondary) 80%, transparent);
+  background: var(--surface-well);
   color: var(--text-secondary);
   font-size: 11px;
   font-weight: 500;
@@ -372,7 +373,7 @@
   min-height: 34px;
   gap: 16px;
   padding: 6px 14px;
-  background: color-mix(in oklab, var(--surface-secondary) 55%, transparent);
+  background: var(--surface-well);
   color: var(--text-tertiary);
   font-size: 11px;
 }
@@ -452,6 +453,7 @@
     [data-slot="input-group-addon"],
   .app-sidebar__search-command-dialog [data-slot="command-item"],
   .app-sidebar__search-command-dialog [data-slot="command-item"] svg:not([data-ink]),
+  .project-group__bar,
   .project-group__new-chat,
   .project-group__count {
     transition: none;
