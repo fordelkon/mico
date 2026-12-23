@@ -22,6 +22,26 @@ describe('tool presentation', () => {
       })
     }
   )
+
+  it.each([
+    { toolName: 'RunCodeProgram', label: 'Code sequence' },
+    { toolName: 'DelegateTask', label: 'Delegate task' },
+    { toolName: 'ReadTaskGraph', label: 'Read task graph' },
+    { toolName: 'UpdateTaskGraph', label: 'Update task graph' },
+    { toolName: 'FoldContext', label: 'Fold context' }
+  ])(
+    'user invokes $toolName when running Tier 2/3 tools, then known presentation and read preview apply',
+    ({ toolName, label }) => {
+      expect(getToolPresentation(toolName)).toMatchObject({ known: true, label })
+      expect(
+        getToolTracePresentation(toolName, ToolTraceInputSchema.parse({}), '{"ok":true}')
+      ).toEqual({
+        type: 'read',
+        content: '{"ok":true}',
+        isTruncated: false
+      })
+    }
+  )
 })
 
 describe('tool trace interpretation', () => {

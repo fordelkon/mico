@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { providerFinish, type ProviderStreamPart } from '@mico/ai-providers'
 import { ToolPermissionDataSchema } from '@mico/coding-agent/contracts'
+import { SessionCacheDiagnosticsSchema } from '@shared/ipc/schemas/diagnostics'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AuxiliaryUsageStore } from './auxiliary-usage'
 import { SessionHost } from './session-host'
@@ -660,8 +661,10 @@ describe('Session diagnostics', () => {
       modelSteps: 1
     })
 
-    // Cache diagnostics folds auxiliary token totals and exposes per-source `auxiliaryTokens`.
-    const cacheSummary = runtime.getSessionCacheDiagnostics(sessionId)
+    // Cache diagnostics folds auxiliary token totals and passes strict IPC schema validation.
+    const cacheSummary = SessionCacheDiagnosticsSchema.parse(
+      runtime.getSessionCacheDiagnostics(sessionId)
+    )
     expect(cacheSummary).toEqual({
       sessionId,
       reportedTokens: 2_600,

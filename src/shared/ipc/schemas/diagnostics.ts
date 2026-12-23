@@ -52,6 +52,11 @@ const RunCacheDiagnosticsSchema = z.strictObject({
   cacheWriteSteps: count,
   sampled: z.boolean()
 })
+const AuxiliaryTokenBreakdownSchema = z.strictObject({
+  subagentTokens: count,
+  criticTokens: count,
+  compactionTokens: count
+})
 const SessionCacheDiagnosticsSchema = z.strictObject({
   sessionId: SessionIdSchema,
   reportedTokens: tokens,
@@ -62,20 +67,24 @@ const SessionCacheDiagnosticsSchema = z.strictObject({
   tokenSteps: count,
   cachedSteps: count,
   cacheWriteSteps: count,
+  auxiliaryTokens: AuxiliaryTokenBreakdownSchema.optional(),
   recent: z.array(RunCacheDiagnosticsSchema).max(RECENT_RUN_LIMIT)
 })
 
+type AuxiliaryTokenBreakdown = z.infer<typeof AuxiliaryTokenBreakdownSchema>
 type RunDiagnostics = z.infer<typeof RunDiagnosticsSchema>
 type SessionDiagnostics = z.infer<typeof SessionDiagnosticsSchema>
 type RunCacheDiagnostics = z.infer<typeof RunCacheDiagnosticsSchema>
 type SessionCacheDiagnostics = z.infer<typeof SessionCacheDiagnosticsSchema>
 
 export {
+  AuxiliaryTokenBreakdownSchema,
   RECENT_RUN_LIMIT,
   RunCacheDiagnosticsSchema,
   RunDiagnosticsSchema,
   SessionCacheDiagnosticsSchema,
   SessionDiagnosticsSchema,
+  type AuxiliaryTokenBreakdown,
   type RunCacheDiagnostics,
   type RunDiagnostics,
   type SessionCacheDiagnostics,

@@ -48,11 +48,23 @@ const TOOL_PRESENTATIONS = {
     activityLabel: 'Running read sequence',
     completedSummary: { group: 'program', unit: 'read sequence', verb: 'Ran' }
   },
+  RunCodeProgram: {
+    label: 'Code sequence',
+    iconKind: 'command',
+    activityLabel: 'Running code sequence',
+    completedSummary: { group: 'code-program', unit: 'code sequence', verb: 'Ran' }
+  },
   DelegateResearch: {
     label: 'Parallel research',
     iconKind: 'research',
     activityLabel: 'Researching',
     completedSummary: { group: 'research', unit: 'research request', verb: 'Ran' }
+  },
+  DelegateTask: {
+    label: 'Delegate task',
+    iconKind: 'research',
+    activityLabel: 'Delegating task',
+    completedSummary: { group: 'delegate-task', unit: 'subagent task', verb: 'Delegated' }
   },
   RecordTaskProgress: {
     label: 'Save handoff',
@@ -65,6 +77,24 @@ const TOOL_PRESENTATIONS = {
     iconKind: 'handoff',
     activityLabel: 'Reading handoff',
     completedSummary: { group: 'read-progress', unit: 'handoff', verb: 'Read' }
+  },
+  ReadTaskGraph: {
+    label: 'Read task graph',
+    iconKind: 'handoff',
+    activityLabel: 'Reading task graph',
+    completedSummary: { group: 'read-task-graph', unit: 'task graph', verb: 'Read' }
+  },
+  UpdateTaskGraph: {
+    label: 'Update task graph',
+    iconKind: 'handoff',
+    activityLabel: 'Updating task graph',
+    completedSummary: { group: 'update-task-graph', unit: 'task graph', verb: 'Updated' }
+  },
+  FoldContext: {
+    label: 'Fold context',
+    iconKind: 'read',
+    activityLabel: 'Folding context',
+    completedSummary: { group: 'fold-context', unit: 'context fold', verb: 'Folded' }
   },
   Bash: {
     label: 'Bash',

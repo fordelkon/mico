@@ -79,9 +79,14 @@ function getToolTracePresentation(
       'SearchMcpTools',
       'CallMcpTool',
       'RunToolProgram',
+      'RunCodeProgram',
       'DelegateResearch',
+      'DelegateTask',
       'ReadTaskProgress',
-      'RecordTaskProgress'
+      'RecordTaskProgress',
+      'ReadTaskGraph',
+      'UpdateTaskGraph',
+      'FoldContext'
     ].includes(toolName)
   )
     return { content: output, isTruncated: false, type: 'read' }

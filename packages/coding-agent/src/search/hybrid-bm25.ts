@@ -171,7 +171,7 @@ const CHINESE_QUERY_STOPWORD_PATTERN =
   /(?:请问|帮我|帮忙|如何|怎么|怎样|什么|是否|可以|能否|能不能|需要|想要|一下|使用|告诉我|解释一下|请|帮|吗|呢|吧|啊|的|了)/gu
 
 const NEGATIVE_CLAUSE_MARKER =
-  /(?:\b(?:do\s+not\s+use|don't\s+use|never\s+use|not\s+(?:meant\s+|intended\s+|suitable\s+)?for|excludes?\s*:|avoid\s+(?:using\s+)?(?:this\s+)?(?:\w+\s+){0,3}?for|avoid\s+using)\b|不适用于|不要用于|请勿用于|切勿用于|避免用于|排除\s*[:：]?)/i
+  /(?:\b(?:do\s+not\s+use|don't\s+use|never\s+use|not\s+(?:meant\s+|intended\s+|suitable\s+)?for|excludes(?:\s*:|\s+)|exclude\s*:|avoid\s+(?:using\s+)?(?:this\s+)?(?:\w+\s+){0,3}?for|avoid\s+using)\b|不适用于|不要用于|请勿用于|切勿用于|避免用于|排除\s*[:：]?)/i
 
 const SIBLING_HINT_PATTERN =
   /(?:\b(?:use|try|see|prefer|switch\s+to)\s+[`'"$]?([a-z0-9][a-z0-9._-]{1,63})[`'"]?(?:\s+instead)?|\b([a-z0-9][a-z0-9._-]{1,63})\s+instead\b|(?:改用|请使用|使用)\s*[`'"$]?([a-z0-9][a-z0-9._-]{1,63})[`'"]?)/gi
