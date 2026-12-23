@@ -117,10 +117,13 @@ class Models {
     ])
   }
 
-  resolveTitleProvider(entryId: string) {
+  resolveBackgroundModel(entryId: string): ModelSelection {
     const entry = this.#lookupModelEntry(entryId)
-    if (!entry) throw new ModelSelectionError()
-    return this.#providers.get(entry.configuration)
+    if (!entry)
+      throw new ModelSelectionError(
+        'The background model is unavailable. Enable it in Providers or choose another model in Settings.'
+      )
+    return { ...entry, provider: this.#providers.get(entry.configuration) }
   }
 
   getChatConfigurationForModelEntry(modelEntryId: string): ChatProviderConfiguration | null {

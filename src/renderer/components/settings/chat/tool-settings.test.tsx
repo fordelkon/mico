@@ -1,0 +1,36 @@
+import '@testing-library/jest-dom/vitest'
+
+import { PreferencesSchema } from '@shared/ipc/schemas/preferences'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { expect, it, vi } from 'vitest'
+import { ToolSettings } from './tool-settings'
+
+it('user selects read-only when shell access is blocked, then the saved policy keeps that block', async () => {
+  const user = userEvent.setup()
+  const initial = PreferencesSchema.parse({
+    agents: { permissions: { shell: 'block' } },
+    desktop: {},
+    skills: {},
+    workspace: {}
+  })
+  const preferences = {
+    get: vi.fn<typeof window.api.preferences.get>().mockResolvedValue(initial),
+    update: vi.fn<typeof window.api.preferences.update>(async (patch) => ({ ...initial, ...patch }))
+  }
+  Object.defineProperty(window, 'api', { configurable: true, value: { preferences } })
+  render(<ToolSettings />)
+  const auto = await screen.findByRole('button', { name: 'Auto' })
+  expect(auto).toHaveAttribute('aria-pressed', 'true')
+  const readOnly = await screen.findByRole('button', { name: 'Read-only' })
+  await user.click(readOnly)
+  expect(preferences.update).toHaveBeenCalledWith({
+    agents: expect.objectContaining({
+      toolAccess: 'read-only',
+      permissions: expect.objectContaining({ shell: 'block' })
+    })
+  })
+  expect(readOnly).toHaveAttribute('aria-pressed', 'true')
+  expect(auto).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Manual' })).toHaveAttribute('aria-pressed', 'true')
+})

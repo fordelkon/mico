@@ -107,7 +107,8 @@ function ChatContextEstimate({
         </span>
       )}
       <span>
-        Token counts vary by provider and exclude hidden state. The model context limit is unknown.
+        Token counts exclude hidden state. The provider's actual limit may differ from the estimated
+        input budget.
       </span>
     </>
   )
@@ -283,8 +284,8 @@ function ChatContextEstimate({
           <div className="flex flex-col gap-1 text-text-secondary">{details}</div>
           <Separator className="bg-border-subtle/70" ink={false} variant="hairline" />
           <p className="text-text-secondary">
-            Compact context asks your model to summarize earlier turns. The original conversation
-            and your draft stay here.
+            Compact context sends earlier turns to the compaction model in Chat settings. The
+            original conversation and your draft stay here.
             {!canCompact && ' Wait for the current operation to finish.'}
           </p>
           <Button

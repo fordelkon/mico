@@ -5,7 +5,6 @@ import {
   getEligibleModels
 } from '@renderer/components/chat/composer/chat-model-selector'
 import { thinkingEffortLabels } from '@renderer/components/chat/composer/thinking-selector'
-import { modelSummary } from '@renderer/components/providers/model-summary'
 import {
   useProviderLibraryActions,
   useProviderLibraryState
@@ -112,7 +111,6 @@ function NewChatSettings(): React.JSX.Element {
   const { library, isLoaded, loadError, saveError } = useProviderLibraryState()
   const { selectModel } = useProviderLibraryActions()
   const { selectedModelId } = library
-  const selectedModel = library.models.find((model) => model.id === selectedModelId)
   const [selectionError, setSelectionError] = React.useState<string>()
   const problem = loadError ?? saveError ?? selectionError
   return (
@@ -124,16 +122,9 @@ function NewChatSettings(): React.JSX.Element {
     >
       <SettingsRow
         help={
-          isLoaded && !getEligibleModels(library).length ? (
-            'Enable a model in Providers to start chatting.'
-          ) : (
-            <>
-              Changing the model in an empty chat also updates this selection.
-              {selectedModel && (
-                <div className="mt-1 font-mono text-[11px]">{modelSummary(selectedModel)}</div>
-              )}
-            </>
-          )
+          isLoaded && !getEligibleModels(library).length
+            ? 'Enable a model in Providers to start chatting.'
+            : 'Changing the model in an empty chat also updates this selection.'
         }
         title="Model"
       >

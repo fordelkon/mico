@@ -674,4 +674,4 @@ function useChatSessions(): ChatSessionsStore {
   )
 }
 
-export { type ChatSessionActions, useChatSessions }
+export { type ChatSessionActions, type ChatSessionView, useChatSessions }

@@ -13,6 +13,7 @@ import { TurnExecutor, type TurnExecutorOptions } from './turn/executor'
 import { SessionRuntime } from './session-runtime'
 import { SessionCompactor, type SessionCompactionOutcome } from './compaction/compactor'
 import type { SessionTitleUpdate } from './title-generator'
+import type { ModelSelection } from '../models/model-selection'
 
 interface CodingAgentOptions
   extends Omit<
@@ -21,6 +22,7 @@ interface CodingAgentOptions
   > {
   runtime: SessionStore
   models: SessionModels
+  resolveCompactionModel?: () => ModelSelection | undefined
   maxSummaryChars?: number
 }
 
@@ -31,7 +33,13 @@ class CodingAgent {
   private readonly compactor: SessionCompactor
   private readonly sessionStates = new SessionRuntime()
 
-  constructor({ runtime, models, maxSummaryChars, ...options }: CodingAgentOptions) {
+  constructor({
+    runtime,
+    models,
+    maxSummaryChars,
+    resolveCompactionModel,
+    ...options
+  }: CodingAgentOptions) {
     const extensionOptions =
       options.onExtensionError !== undefined || options.extensionHookTimeoutMs !== undefined
         ? {
@@ -44,6 +52,7 @@ class CodingAgent {
     this.compactor = new SessionCompactor({
       runtime,
       modelProfile: this.profiles,
+      resolveCompactionModel,
       maxSummaryChars,
       getExtensionRunner,
       getHotCacheContext: (sessionId) => this.sessionStates.getHotCacheContext(sessionId),

@@ -14,7 +14,7 @@ class ContextBudgetExceeded extends ContextAdmissionError {
     readonly applicationInputBudgetTokens: number
   ) {
     super(
-      `The prepared request is estimated at ${estimatedInputTokens} input tokens, above the ${applicationInputBudgetTokens}-token application input budget. Automatic compaction could not reduce it enough. Shorten the request or start a new conversation with the relevant details. This budget is not the model's context window.`
+      `The prepared request is estimated at ${estimatedInputTokens} input tokens, above the ${applicationInputBudgetTokens}-token application input budget. Use /compact to summarize completed turns, shorten the request or start a new conversation with the relevant details.`
     )
     this.name = 'ContextBudgetExceeded'
   }

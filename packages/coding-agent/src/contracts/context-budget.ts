@@ -1,3 +1,4 @@
+const DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS = 48_000
 const DEFAULT_COMPACTION_RESERVE_TOKENS = 16_384
 
 /**
@@ -19,4 +20,4 @@ function resolveModelInputLimit(
   return Math.max(1, contextWindow - reserve)
 }
 
-export { resolveModelInputLimit }
+export { DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS, resolveModelInputLimit }

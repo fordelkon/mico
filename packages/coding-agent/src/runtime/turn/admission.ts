@@ -1,5 +1,9 @@
 import type { CacheRetention } from '@mico/ai-providers'
-import type { ToolPermissionData, TurnStartRequest } from '../../contracts'
+import {
+  DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS,
+  type ToolPermissionData,
+  type TurnStartRequest
+} from '../../contracts'
 import type { TurnAdmissionStore } from '../../session/session-store'
 import type { ExtensionRunner } from '../../extensions'
 import type { PromptPreset } from '../../prompt/system-prompt'
@@ -20,7 +24,6 @@ import type { SessionTurnState } from '../session-runtime'
 import type { SessionCompactor } from '../compaction/compactor'
 import {
   compactPendingContext,
-  DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS,
   validateApplicationInputBudget,
   type PendingContextOptions
 } from '../compaction/automatic'
@@ -48,7 +51,11 @@ type RequestApproval = (
 /** Resolved once for each turn attempt, including retries and nested read workers. */
 type TurnPolicy = Pick<
   TurnContextOptions,
-  'interceptors' | 'protectSensitiveReads' | 'blockDangerousCommands' | 'researchLimits'
+  | 'onlyBuiltInTools'
+  | 'interceptors'
+  | 'protectSensitiveReads'
+  | 'blockDangerousCommands'
+  | 'researchLimits'
 > & {
   disableResearch?: boolean
   maxSteps?: number
@@ -65,6 +72,8 @@ type TurnAdmissionOptions = {
   compactor?: Pick<SessionCompactor, 'compact'> &
     Partial<Pick<SessionCompactor, 'isAutoCompactionCircuitOpen'>>
   applicationInputBudgetTokens?: number | false
+  /** A percentage triggers earlier summaries. False keeps the input cap and manual summaries. */
+  getAutoCompactionPercent?: () => number | false | undefined
   memories?: TurnMemory
   mcp?: McpToolSource
   customTools?: readonly RegisteredAgentTool[]
@@ -88,6 +97,7 @@ function createTurnAdmission({
   profiles,
   requestApproval,
   compactor,
+  getAutoCompactionPercent,
   getSessionState,
   resolveTurnPolicy,
   applicationInputBudgetTokens: budget,
@@ -172,6 +182,7 @@ function createTurnAdmission({
     const capture = (source: Parameters<typeof captureTurnContext>[1]) => {
       policy = resolveTurnPolicy?.(source.projectId)
       if (policy) {
+        preparationOptions.onlyBuiltInTools = policy.onlyBuiltInTools
         preparationOptions.interceptors = policy.interceptors
         preparationOptions.protectSensitiveReads = policy.protectSensitiveReads
         preparationOptions.blockDangerousCommands = policy.blockDangerousCommands
@@ -190,6 +201,7 @@ function createTurnAdmission({
       const pendingOptions: PendingContextOptions = {
         sessionId: request.sessionId,
         budget: applicationInputBudgetTokens,
+        autoCompactionPercent: getAutoCompactionPercent?.(),
         captured,
         replay: () =>
           runtime.previewTurn(request.sessionId, request.requestId, request.userMessage)

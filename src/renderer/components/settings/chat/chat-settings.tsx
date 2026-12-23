@@ -11,6 +11,8 @@ import {
   SettingsPageShell,
   SettingsSectionCard
 } from '../settings-shell'
+import { ContextSettings } from './context-settings'
+import { ToolSettings } from './tool-settings'
 import { NewChatSettings } from './new-chat-settings'
 import { SpeechSettings } from './speech'
 
@@ -26,17 +28,19 @@ function ChatSettings(): React.JSX.Element {
           onClick={() => save(defaultChat)}
           size="sm"
           variant="outline"
-          title="Reset chat preferences and keep the selected model"
+          title="Reset thinking, composer, responses and read aloud. Keep model, context and tool access settings."
         >
-          Reset preferences
+          Reset chat preferences
         </Button>
       }
-      description="Choose how new chats start and how replies appear."
+      description="Choose models, context limits, tools and reply preferences."
       icon={<MessageCircleIcon />}
       title="Chat"
     >
       {error ? <SettingsAlert>{error}</SettingsAlert> : null}
       <NewChatSettings />
+      <ContextSettings />
+      <ToolSettings />
 
       <SettingsSectionCard
         contentClassName={settingsRowListClass}

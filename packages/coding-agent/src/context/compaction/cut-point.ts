@@ -73,6 +73,8 @@ interface EvictionLandmarksResult {
 
 interface ShouldTriggerCompactionInput {
   estimatedTokens: number
+  /** An optional early trigger based only on the current request estimate. */
+  triggerAtTokens?: number
   lastReportedInputTokens?: number
   /**
    * Claude Code `snipTokensFreed` correction: tokens freed during the current
@@ -932,7 +934,8 @@ function shouldTriggerCompaction(input: ShouldTriggerCompactionInput): boolean {
 
   const { threshold, windowLimit } = resolveCompactionLimits(input)
 
-  if (threshold === undefined || effectiveTokens <= threshold) {
+  const early = input.triggerAtTokens !== undefined && estimated >= input.triggerAtTokens
+  if (threshold === undefined || (!early && effectiveTokens <= threshold)) {
     return false
   }
 

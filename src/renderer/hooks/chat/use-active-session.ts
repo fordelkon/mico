@@ -9,13 +9,29 @@ import type {
 } from '@mico/coding-agent/contracts'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 
-import type { ChatSessionActions } from './use-chat-sessions'
+import type { ChatSessionActions, ChatSessionView } from './use-chat-sessions'
 import type { ConversationTranscriptSource } from './conversation-transcript'
 
 type ActiveChatSession = {
   conversationId: string
   transcript: ConversationTranscriptSource
   project: WorkspaceProject | null
+}
+
+// Only an untouched draft follows changes to the default permission mode.
+type SessionSelection =
+  | { activeSession: null; permissionMode?: PermissionMode }
+  | { activeSession: ActiveChatSession; permissionMode: PermissionMode }
+
+function selectSession(session: ChatSessionView): SessionSelection {
+  return {
+    activeSession: {
+      conversationId: session.conversation.id,
+      transcript: session.transcript,
+      project: session.project
+    },
+    permissionMode: session.requestConfig.permissionMode
+  }
 }
 
 /** The active conversation and every selection knob that rides on it. */
@@ -80,7 +96,7 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
   closeSessionIfActive: (conversationId: string) => void
 } {
   const { createSession, getSession, refreshRecoveryIfStale, setRequestConfig } = options.sessions
-  const { thinkingDepth } = useReadingPreferences()
+  const { thinkingDepth, defaultPermissionMode } = useReadingPreferences()
   const initialDepth = thinkingDepth === 'last' ? 'default' : thinkingDepth
   const thinkingEffortRef = React.useRef<ThinkingSelection>(initialDepth)
   const draftDepthOverridden = React.useRef(false)
@@ -92,8 +108,8 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
   const capabilitiesByModelRef = React.useRef(new Map<string, ModelReasoningCapabilities | null>())
   const selectedModelEntryIdRef = React.useRef<string | null>(null)
   const modelUpdatesRef = React.useRef(new Map<string, number>())
-  const [activeSession, setActiveSession] = React.useState<ActiveChatSession | null>(null)
-  const [permissionMode, setPermissionModeState] = React.useState<PermissionMode>('default')
+  const [selection, setSelection] = React.useState<SessionSelection>({ activeSession: null })
+  const { activeSession, permissionMode = defaultPermissionMode } = selection
   const [reasoningCapabilities, setReasoningCapabilities] =
     React.useState<ModelReasoningCapabilities | null>(null)
   const [thinkingEffort, setThinkingEffortState] = React.useState<ThinkingSelection>(initialDepth)
@@ -155,7 +171,7 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
 
   const setPermissionMode = React.useCallback(
     (mode: PermissionMode): void => {
-      setPermissionModeState(mode)
+      setSelection((current) => ({ ...current, permissionMode: mode }))
       if (activeSession) setRequestConfig(activeSession.conversationId, { permissionMode: mode })
     },
     [activeSession, setRequestConfig]
@@ -265,10 +281,9 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
       }
       activationRef.current = { revision: activationRef.current.revision + 1, conversationId: null }
       if (!activeSession) void refreshCapabilities().catch(() => undefined)
-      setPermissionModeState('default')
       setActivationError(null)
       applySelectedModel(null)
-      setActiveSession(null)
+      setSelection({ activeSession: null })
       // A project navigation binds its workspace to the empty draft; the plain
       // new-chat action falls back to the default workspace on first send.
       setSelectedProjectId(project ? project.id : null)
@@ -288,13 +303,8 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
       const existing = getSession(conversationId)
       if (existing) {
         refreshRecoveryIfStale(conversationId)
-        setPermissionModeState(existing.requestConfig.permissionMode)
         applySelectedModel(existing.requestConfig.modelEntryId)
-        setActiveSession({
-          conversationId,
-          transcript: existing.transcript,
-          project: existing.project
-        })
+        setSelection(selectSession(existing))
         thinkingEffortRef.current = existing.requestConfig.thinkingEffort ?? 'default'
         setThinkingEffortState(thinkingEffortRef.current)
         if (focus) focusComposer()
@@ -343,15 +353,10 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
             persisted.followUps,
             persisted.steering
           )
-          setPermissionModeState(instance.requestConfig.permissionMode)
+          setSelection(selectSession(instance))
           applySelectedModel(instance.requestConfig.modelEntryId)
           thinkingEffortRef.current = instance.requestConfig.thinkingEffort ?? 'default'
           setThinkingEffortState(thinkingEffortRef.current)
-          setActiveSession({
-            conversationId: persisted.id,
-            transcript: instance.transcript,
-            project: instance.project
-          })
           if (focus) focusComposer()
         })
         .catch(() => {
@@ -390,11 +395,7 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
     activationRef.current = { revision: activation.revision + 1, conversationId: conversation.id }
     setActivationError(null)
     applySelectedModel(null)
-    setActiveSession({
-      conversationId: conversation.id,
-      transcript: instance.transcript,
-      project: instance.project
-    })
+    setSelection(selectSession(instance))
     setSelectedProjectId(null)
     return conversation
   }, [applySelectedModel, createSession, permissionMode, projects, selectedProjectId])
@@ -408,7 +409,9 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
         }
         applySelectedModel(null)
       }
-      setActiveSession((current) => (current?.conversationId === conversationId ? null : current))
+      setSelection((current) =>
+        current.activeSession?.conversationId === conversationId ? { activeSession: null } : current
+      )
     },
     [applySelectedModel]
   )

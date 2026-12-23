@@ -98,6 +98,11 @@ Mico subtracts the maximum output from the context window when budgeting input a
 
 In **Settings → Chat**, choose the model and thinking depth for new conversations. Changing models in an empty chat updates the same selection. **Last used** follows the last thinking depth in this app session. OpenAI and Anthropic adapters omit temperature when sending reasoning requests. Choose **Off** to use a custom temperature.
 
+- **Context → Edit limits** updates the same model entry as Providers. Other chats using that model share the change. **Auto-compaction** can summarize completed turns at 70%, 80% or 90% of the estimated input budget. **Off** keeps the hard input limit and manual `/compact`. The **Compaction model** defaults to the conversation model. Choosing another provider sends it completed history, including tool results, for manual and automatic summaries.
+- **Tools** applies to the next turn in every chat. **Read-only** limits tools to Read, Glob and Grep. **No tools** keeps project instructions, explicit skill context and saved context available while disabling calls. With **Default** tools, use **Skill selection → Manual** to omit the automatic catalog and invoke skills with `$`.
+- **Settings → General → Tool model** controls the model and thinking level for chat titles. The selected model receives the first user message. Chat tool calls stay with the conversation model.
+- **General → Behavior** starts new chats in **Ask** mode by default. **Accept edits** lets ordinary workspace edits proceed automatically. Commands, protected paths, memory changes and MCP calls still require review. Permissions and hooks can impose stricter rules.
+
 Ollama uses its native API. For LM Studio, start its local server and add a Chat Completions-compatible provider. See the [provider guide](packages/ai-providers/README.md#supported-providers) for supported protocols and base URL behavior.
 
 Model availability, tool calling, and reasoning support depend on the provider and model. Mico does not include a hosted model service. Conversations are stored locally; requests and their included context are sent to the provider you configure.

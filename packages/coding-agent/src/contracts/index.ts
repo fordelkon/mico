@@ -9,6 +9,7 @@ export {
   type TaskProgress
 } from './task-progress'
 export {
+  PermissionModeSchema,
   PermissionResponseSchema,
   ToolPermissionDataSchema,
   type PermissionMode,
@@ -20,7 +21,7 @@ export type {
   ContextTokenBreakdown,
   GuidanceDiagnostics
 } from './context-measurement'
-export { resolveModelInputLimit } from './context-budget'
+export { DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS, resolveModelInputLimit } from './context-budget'
 export * from './turn-failure'
 export {
   ChatDocumentPartSchema,

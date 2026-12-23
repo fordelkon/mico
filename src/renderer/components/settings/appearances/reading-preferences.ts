@@ -1,4 +1,4 @@
-import { ThinkingSelectionSchema } from '@mico/coding-agent/contracts'
+import { PermissionModeSchema, ThinkingSelectionSchema } from '@mico/coding-agent/contracts'
 import * as React from 'react'
 import * as z from 'zod'
 import './reading-preferences.css'
@@ -32,7 +32,8 @@ const readingSchema = z.object(readingFields)
 const chatSchema = z.object(chatFields)
 const schema = z.object({
   ...readingFields,
-  ...chatFields
+  ...chatFields,
+  defaultPermissionMode: PermissionModeSchema.catch('default')
 })
 type ReadingPreferences = z.infer<typeof schema>
 const defaultReading = readingSchema.parse({})
@@ -44,7 +45,7 @@ function read(): ReadingPreferences {
   try {
     return schema.parse(JSON.parse(window.localStorage.getItem(key) ?? '{}'))
   } catch {
-    return { ...defaultReading, ...defaultChat }
+    return schema.parse({})
   }
 }
 

@@ -1,5 +1,6 @@
 import { SESSION_TITLE_INSTRUCTIONS } from '../prompt/title-instructions'
-import type { ChatProvider } from '@mico/ai-providers'
+import type { ChatProvider, ThinkingSelection } from '@mico/ai-providers'
+import { resolveEffectiveThinkingEffort } from '../models/model-profile'
 import type { SessionSummary } from '../contracts'
 import { prepareTextInput } from '../context/provider-input'
 import type { TextGeneration } from '@mico/agent-core'
@@ -18,7 +19,12 @@ type TitleGenerationRequest = {
   onTitleUpdated?: (update: SessionTitleUpdate) => void
 }
 
-type TitleOptions = { enabled: boolean; instructions: string; resolveProvider?: () => ChatProvider }
+type TitleOptions = {
+  enabled: boolean
+  instructions: string
+  thinkingEffort?: ThinkingSelection
+  resolveProvider?: () => ChatProvider
+}
 interface TitleGeneratorDependencies {
   getTitleOptions?: () => TitleOptions
   textGeneration: TextGeneration
@@ -66,8 +72,14 @@ class TitleGenerator {
     try {
       const options = this.#getTitleOptions?.()
       if (options && !options.enabled) return
+      const titleProvider = options?.resolveProvider?.() ?? provider
+      const effort = options?.thinkingEffort ?? 'none'
       const request = prepareTextInput({
         purpose: 'text',
+        thinkingEffort:
+          effort === 'none' || effort === 'default'
+            ? effort
+            : await resolveEffectiveThinkingEffort(titleProvider, effort),
         instructions: options?.instructions.trim()
           ? SESSION_TITLE_INSTRUCTIONS + '\n' + options.instructions
           : SESSION_TITLE_INSTRUCTIONS,
@@ -75,7 +87,7 @@ class TitleGenerator {
         signal
       })
       const generated = await this.#textGeneration.generate({
-        provider: options?.resolveProvider?.() ?? provider,
+        provider: titleProvider,
         request,
         maxOutputChars: MAX_GENERATED_TITLE_CHARS
       })

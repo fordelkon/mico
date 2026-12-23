@@ -45,6 +45,7 @@ const role = z.strictObject({
 })
 const AgentSettingsSchema = z
   .strictObject({
+    toolAccess: z.enum(['default', 'read-only', 'none']).default('default'),
     permissions: permissionSchema.prefault({}),
     hooks: z.array(HookRuleSchema).max(100).default([]),
     maxSteps: z.int().min(0).max(500).default(0),

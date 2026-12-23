@@ -48,6 +48,55 @@ function createMockHandle(cwd: string | null): TurnRunHandle {
 }
 
 describe('Turn context skill admission', () => {
+  it('user selects a skill manually when discovery is off, then only the invoked skill is available', async () => {
+    const cwd = await createTemporaryWorkspace('mico-manual-selection-')
+    for (const name of ['guide', 'other']) {
+      const base = join(cwd, '.agents/skills', name)
+      await mkdir(base, { recursive: true })
+      await writeFile(
+        join(base, 'SKILL.md'),
+        `---\nname: ${name}\ndescription: Project workflow\n---\nSteps for ${name}`
+      )
+    }
+    const signal = new AbortController().signal
+    const source = createMockHandle(cwd)
+    const options = {
+      skillPreferences: () => ({ manualOnly: true, disabledSources: [], disabledSkills: [] })
+    }
+    const plain = await captureTurnContext(
+      { role: 'user', parts: [{ type: 'text', text: 'Find the guide' }] },
+      source,
+      options,
+      signal
+    )
+    const turn = plain.accept(source)
+    const { request } = turn.prepareStep(turn.history, 'none', true)
+    expect(JSON.stringify(request.messages)).not.toContain('project-agents:guide')
+    expect(request.tools?.map(({ name }) => name)).not.toContain('LoadSkill')
+    const explicit = await captureTurnContext(
+      {
+        role: 'user',
+        parts: [
+          {
+            type: 'data-skill-invocation',
+            data: { skillId: 'project-agents:guide', name: 'guide', arguments: '' }
+          }
+        ]
+      },
+      source,
+      options,
+      signal
+    )
+    const invoked = explicit.accept(source)
+    expect(JSON.stringify(invoked.history)).toContain('Steps for guide')
+    const blocked = await invoked.registry!.execute(
+      { toolName: 'LoadSkill', toolCallId: 'load', input: { skill_id: 'other' } },
+      signal
+    )
+    expect(blocked.result.isError).toBe(true)
+    expect(blocked.result.output).toContain('explicit user invocation')
+  })
+
   it('user opts in when a patch passes checks, then saving a manual skill still requires approval', async () => {
     const cwd = await createTemporaryWorkspace('mico-extraction-')
     const signal = new AbortController().signal

@@ -4,9 +4,12 @@ import { SkillSettingsSchema } from './skill-settings'
 import { WorkspaceSettingsSchema } from './workspace-settings'
 
 const DesktopSettingsSchema = z.strictObject({
+  autoCompaction: z.enum(['default', '70', '80', '90', 'off']).default('default'),
   generateTitles: z.boolean().default(true),
   titleInstructions: z.string().max(500).default(''),
   titleModel: z.string().max(512).nullable().default(null),
+  titleThinking: z.enum(['none', 'low', 'medium', 'high', 'default']).default('none'),
+  compactionModel: z.string().trim().min(1).max(512).nullable().default(null),
   closeToTray: z.boolean().default(true),
   keepAwake: z.boolean().default(false),
   confirmQuit: z.boolean().default(false),

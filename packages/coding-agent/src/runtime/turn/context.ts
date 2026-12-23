@@ -70,7 +70,10 @@ type TurnContextOptions = Omit<
   | 'mcpTools'
   | 'observations'
   | 'getResearchForkContext'
+  | 'includeTools'
 > & {
+  /** Restrict this turn to listed built-ins. Custom tools cannot override them. */
+  onlyBuiltInTools?: readonly string[]
   mcp?: McpToolSource
   memories?: TurnMemory
   applicationInputBudgetTokens?: number | false
@@ -295,8 +298,7 @@ function canSuggestExtraction(
       (tools.toolProfile ?? 'full') === 'full' &&
       !tools.operations?.write &&
       !tools.excludeTools?.includes('SaveSkill') &&
-      !tools.excludeTools?.includes('Write') &&
-      !tools.includeTools
+      !tools.excludeTools?.includes('Write')
   )
 }
 
@@ -321,9 +323,13 @@ async function captureTurnContext(
     cacheRetention,
     sessionId,
     sessionState,
+    onlyBuiltInTools,
+    customTools,
     ...toolOptions
   } = options
   const preferences = cwd ? skillPreferences?.() : undefined
+  const unrestricted = onlyBuiltInTools === undefined
+  const automaticSkills = unrestricted && !preferences?.manualOnly
   const workspace = cwd
     ? await prepareWorkspaceSources(cwd, {
         discoverGuidance,
@@ -340,7 +346,7 @@ async function captureTurnContext(
   const memory = memories?.openContext(cwd ? { projectId, cwd } : { projectId })
   let mcpTools: WorkspaceToolOptions['mcpTools']
   let catalogFailed = false
-  if (cwd && projectId && mcp) {
+  if (cwd && projectId && mcp && unrestricted) {
     try {
       mcpTools = await mcp.snapshot()
     } catch {
@@ -348,17 +354,13 @@ async function captureTurnContext(
     }
     signal.throwIfAborted()
   }
-  const extensionCustomTools = [...(extensions?.getCustomTools() ?? [])]
-  let extraction: 'waiting' | 'ready' | 'done' = canSuggestExtraction(preferences, toolOptions)
-    ? 'waiting'
-    : 'done'
+  const combinedCustomTools = unrestricted ? [...(extensions?.getCustomTools() ?? [])] : []
+  let extraction: 'waiting' | 'ready' | 'done' =
+    unrestricted && canSuggestExtraction(preferences, toolOptions) ? 'waiting' : 'done'
   if (extraction === 'waiting') {
-    extensionCustomTools.push(createSaveSkillTool(() => extraction === 'ready'))
+    combinedCustomTools.push(createSaveSkillTool(() => extraction === 'ready'))
   }
-  const combinedCustomTools =
-    extensionCustomTools.length > 0 || toolOptions.customTools?.length
-      ? [...extensionCustomTools, ...(toolOptions.customTools ?? [])]
-      : undefined
+  if (unrestricted && customTools) combinedCustomTools.push(...customTools)
 
   // Warm parent prefix snapshot updated at the end of each prepareStep so
   // `DelegateResearch({ mode: 'fork' })` inherits exact Token-0 tools and settled messages.
@@ -406,18 +408,31 @@ async function captureTurnContext(
     }
   }
 
+  // Manual invocations retain resource access only for the explicitly named skill.
+  const skills = automaticSkills
+    ? workspace?.skills
+    : unrestricted && invocation && workspace
+      ? {
+          ...workspace.skills,
+          skills: workspace.skills.skills.map((skill) => ({
+            ...skill,
+            disableModelInvocation: true
+          }))
+        }
+      : undefined
   const workspaceToolOptions: WorkspaceToolOptions = {
     ...toolOptions,
+    includeTools: onlyBuiltInTools,
+    customTools: combinedCustomTools,
     observations,
     mcpTools,
     projectInstructions: workspace?.projectInstructions ?? undefined,
-    skills: workspace?.skills,
+    skills,
     authorizedSkillIds: invocation ? [invocation.data.skillId] : [],
     memory,
     cacheRetention: effectiveCacheRetention,
     getResearchForkContext: () => latestForkContext
   }
-  if (combinedCustomTools !== undefined) workspaceToolOptions.customTools = combinedCustomTools
   const baseInterceptors =
     extensions !== undefined
       ? extensions.toToolInterceptors(toolOptions.interceptors, sessionId)
@@ -431,7 +446,7 @@ async function captureTurnContext(
     workspaceToolOptions.hookTimeoutMs = extensions.hookTimeoutMs
   }
   const registry =
-    cwd || memory || Boolean(combinedCustomTools?.length)
+    onlyBuiltInTools?.length !== 0 && (cwd || memory || combinedCustomTools.length)
       ? createWorkspaceTools(cwd, workspaceToolOptions)
       : undefined
   const memoryReference = await captureMemoryReference(
@@ -453,7 +468,7 @@ async function captureTurnContext(
     tools: registry?.toolPromptDescriptors ?? [],
     customSections: extensionPromptSections
   })
-  const discovery = workspace ? skillDiscovery(workspace.skills) : undefined
+  const discovery = workspace && automaticSkills ? skillDiscovery(workspace.skills) : undefined
   const catalog = discovery?.summary
     ? optionalReference(discovery.summary, 'skillsAndMcpCatalog')
     : null

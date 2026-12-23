@@ -1,12 +1,18 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ChatProvider, ChatProviderStreamInput, ProviderStreamPart } from '@mico/ai-providers'
-import { providerFinish } from '@mico/ai-providers'
+import {
+  createFauxChatProvider,
+  fauxResponse,
+  fauxToolCall,
+  providerFinish
+} from '@mico/ai-providers'
 import {
   ToolPermissionDataSchema,
   type TurnStartRequest,
   type TurnStreamEvent
 } from '@mico/coding-agent/contracts'
+import { AgentSettingsSchema } from '@shared/ipc/schemas/agent-settings'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionHost } from './index'
 import { SqliteSessionStore } from './sqlite-session-store'
@@ -71,6 +77,67 @@ interface InputBudgetScenario {
 
 describe('SessionHost', () => {
   afterEach(removeTemporaryPaths)
+
+  it('user restricts tools when continuing a chat, then read-only prevents edits and no tools removes all calls', async () => {
+    const cwd = await createTemporaryWorkspace('mico-tool-access-')
+    const file = join(cwd, 'notes.txt')
+    await writeFile(file, 'Original')
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse('Ready'),
+        fauxResponse([fauxToolCall('Write', { file_path: 'notes.txt', content: 'Changed' })]),
+        fauxResponse('Editing is unavailable.'),
+        fauxResponse('Text only')
+      ]
+    })
+    const models = await createModels(() => provider)
+    const { database } = await createSessionStore()
+    let settings = AgentSettingsSchema.parse({})
+    const host = new SessionHost({
+      database,
+      models,
+      agentSettings: () => settings,
+      getTitleOptions: () => ({ enabled: false, instructions: '' }),
+      mcp: {
+        snapshot: () => [
+          {
+            serverId: '35aea656-2afc-454c-aa98-bf7a4426aeab',
+            serverName: 'Notes',
+            target: 'https://example.com',
+            name: 'list',
+            description: 'List notes.',
+            inputSchema: { type: 'object' },
+            call: async () => 'Notes'
+          }
+        ]
+      }
+    })
+    const { id: sessionId } = host.sessions.createSession({
+      title: 'Notes',
+      defaultProfile: null,
+      projectId: 'notes',
+      cwd
+    })
+    try {
+      for (const toolAccess of ['default', 'read-only', 'none'] as const) {
+        settings = { ...settings, toolAccess }
+        const events = await runTurn(host, {
+          sessionId,
+          requestId: toolAccess,
+          permissionMode: 'acceptEdits',
+          userMessage: userMessage('Review notes')
+        })
+        expect(events.at(-1)?.type).toBe('finish')
+      }
+      const { requests } = provider.getState()
+      expect(requests[0].tools?.map((tool) => tool.name)).toContain('CallMcpTool')
+      expect(requests[1].tools?.map((tool) => tool.name).sort()).toEqual(['Glob', 'Grep', 'Read'])
+      expect(await readFile(file, 'utf8')).toBe('Original')
+      expect(requests.at(-1)?.tools).toBeUndefined()
+    } finally {
+      await host.agent.drain()
+    }
+  })
 
   it('user steers when approval is pending, then the correction follows both results exactly once', async () => {
     const cwd = await createTemporaryWorkspace('mico-steer-')

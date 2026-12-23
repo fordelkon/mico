@@ -866,6 +866,101 @@ describe('CodingAgent compaction extensions', () => {
     ])
   })
 
+  it('user selects another model when compacting, then it receives only summary input and the chat keeps its model', async () => {
+    const store = new InMemorySessionStore()
+    const session = store.createSession({ title: 'Separate summary' })
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse('Initial answer'), fauxResponse('Next answer')]
+    })
+    const summary = createFauxChatProvider({ responses: [fauxResponse('Saved key facts')] })
+    const models = createModelsFor(provider)
+    const agent = new CodingAgent({
+      runtime: store,
+      models,
+      requestApproval: async () => false,
+      resolveCompactionModel: () => ({
+        provider: summary,
+        configuration: {
+          provider: 'ollama',
+          baseUrl: 'http://localhost:11434',
+          modelId: 'summary'
+        },
+        modelEntryId: 'summary'
+      })
+    })
+    agents.push(agent)
+    await runTurn(agent, session.id, 'first', 'Summarize this fact')
+    await expect(agent.compact(session.id)).resolves.toMatchObject({ status: 'accepted' })
+    const request = summary.getState().requests[0]
+    expect(request.tools).toBeUndefined()
+    expect(request.messages).toHaveLength(2)
+    expect(JSON.stringify(request.messages)).toContain('Summarize this fact')
+    await runTurn(agent, session.id, 'second', 'Continue')
+    expect(JSON.stringify(provider.getState().requests[1].messages)).toContain('Saved key facts')
+    expect(summary.getState().callCount).toBe(1)
+  })
+
+  it('user lowers the threshold when history still fits, then the next turn summarizes early', async () => {
+    const store = new InMemorySessionStore()
+    const session = store.createSession({ title: 'Early compaction' })
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse('a'.repeat(96_000)),
+        fauxResponse('Continuing.'),
+        fauxResponse('Earlier work summarized.'),
+        fauxResponse('Finished.')
+      ]
+    })
+    let percent = 90
+    const agent = new CodingAgent({
+      runtime: store,
+      models: createModelsFor(provider),
+      requestApproval: async () => true,
+      applicationInputBudgetTokens: 32_000,
+      getAutoCompactionPercent: () => percent
+    })
+    agents.push(agent)
+
+    await runTurn(agent, session.id, 'first', 'Generate a long report.')
+    const continued = await runTurn(agent, session.id, 'next', 'Continue.')
+    expect(continued.at(-1)?.type).toBe('finish')
+    expect(store.getLatestCheckpointCoverage(session.id)).toBe(0)
+
+    percent = 70
+    const finished = await runTurn(agent, session.id, 'last', 'Finish.')
+    expect(finished.at(-1)?.type).toBe('finish')
+    expect(store.getLatestCheckpointCoverage(session.id)).toBeGreaterThan(0)
+    expect(JSON.stringify(provider.getState().requests.at(-1)?.messages)).toContain(
+      'Earlier work summarized.'
+    )
+  })
+
+  it('user disables automatic summaries when over budget, then only manual compaction runs', async () => {
+    const store = new InMemorySessionStore()
+    const session = store.createSession({ title: 'Manual compaction' })
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse('a'.repeat(60_000)), fauxResponse('Manual summary.')]
+    })
+    const agent = new CodingAgent({
+      runtime: store,
+      models: createModelsFor(provider),
+      requestApproval: async () => true,
+      applicationInputBudgetTokens: 12_000,
+      getAutoCompactionPercent: () => false
+    })
+    agents.push(agent)
+
+    await runTurn(agent, session.id, 'first', 'Generate a long report.')
+    const events = await runTurn(agent, session.id, 'next', 'Continue.')
+    expect(events.at(-1)).toMatchObject({
+      type: 'error',
+      message: expect.stringMatching(/application input budget/i)
+    })
+    expect(provider.getState().requests).toHaveLength(1)
+    await expect(agent.compact(session.id)).resolves.toMatchObject({ status: 'accepted' })
+    expect(store.getLatestCheckpointCoverage(session.id)).toBeGreaterThan(0)
+  })
+
   it('user requests manual compaction when the last turn compacted automatically, then its warm prefix is reused', async () => {
     const cwd = await createTemporaryWorkspace('mico-auto-compact-')
     const store = new InMemorySessionStore()

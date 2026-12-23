@@ -13,7 +13,7 @@ test('user views approximate input when a request streams, then status survives 
   await expect(estimate).toBeVisible()
   await expect(app.window.getByRole('button', { name: 'Stop response' })).toBeVisible()
   await estimate.focus()
-  await expect(app.window.getByRole('tooltip')).toContainText('model context limit is unknown')
+  await expect(app.window.getByRole('tooltip')).toContainText('actual limit may differ')
   await app.window.screenshot({ path: testInfo.outputPath('context-measurement-streaming.png') })
   await app.window.keyboard.press('Escape')
   await estimate.click()

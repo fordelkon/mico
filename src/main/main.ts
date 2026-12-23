@@ -56,12 +56,25 @@ async function createMainServices(): Promise<MainServices> {
 
   const memories = new Memories({ directory: join(app.getPath('userData'), 'memory') })
   const sessionHost = new SessionHost({
+    getAutoCompactionPercent: () => {
+      const { autoCompaction } = preferences.get().desktop
+      if (autoCompaction === 'default') return undefined
+      return autoCompaction === 'off' ? false : Number(autoCompaction)
+    },
+    resolveCompactionModel: () => {
+      const { compactionModel } = preferences.get().desktop
+      return compactionModel ? models.resolveBackgroundModel(compactionModel) : undefined
+    },
     getTitleOptions: () => {
-      const { generateTitles, titleInstructions, titleModel } = preferences.get().desktop
+      const { generateTitles, titleInstructions, titleModel, titleThinking } =
+        preferences.get().desktop
       return {
         enabled: generateTitles,
         instructions: titleInstructions,
-        resolveProvider: titleModel ? () => models.resolveTitleProvider(titleModel) : undefined
+        thinkingEffort: titleThinking,
+        resolveProvider: titleModel
+          ? () => models.resolveBackgroundModel(titleModel).provider
+          : undefined
       }
     },
     skillPreferences,

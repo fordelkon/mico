@@ -1,10 +1,10 @@
-import { Badge, Button, RadioSelect, Spinner, Textarea, Toggle } from '@mico/ui'
-import { useProviderLibraryState } from '@renderer/components/providers/provider-library'
+import { Button, RadioSelect, Spinner, Textarea, Toggle } from '@mico/ui'
 import { usePreferences } from '@renderer/hooks/use-preferences'
-import type { ModelProvider } from '@shared/data/schemas/provider'
 import { Coffee, Monitor, PanelBottomClose, Power, Settings2, Sparkles } from 'lucide-react'
 import * as React from 'react'
 
+import { BackgroundModel } from '../background-model'
+import { DefaultPermissionSetting } from './default-permission'
 import { settingsRowListClass } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
 import {
@@ -16,81 +16,10 @@ import {
 
 const MAX_TITLE_INSTRUCTIONS_LENGTH = 500
 
-function getProviderLabel(
-  customProviders: ReadonlyArray<{ id: ModelProvider; name: string }>,
-  providerId: ModelProvider
-): string {
-  const custom = customProviders.find((provider) => provider.id === providerId)
-  if (custom) return custom.name
-  if (providerId === 'ollama') return 'Ollama'
-  return providerId
-}
-
 function GeneralSettings(): React.JSX.Element {
   const { value, saving, error, update, reload } = usePreferences('desktop')
-  const { isLoaded: isLibraryLoaded, library } = useProviderLibraryState()
   const [instructionsDraft, setInstructionsDraft] = React.useState<string | null>(null)
   const [instructionsSaved, setInstructionsSaved] = React.useState(false)
-
-  const enabledModels = React.useMemo(() => {
-    const enabledProviderIds = new Set(library.enabledProviderIds)
-    return library.models
-      .filter((model) => model.enabled && enabledProviderIds.has(model.providerId))
-      .map((model) => ({
-        id: model.id,
-        name: model.name,
-        providerLabel: getProviderLabel(library.customProviders, model.providerId)
-      }))
-  }, [library.customProviders, library.enabledProviderIds, library.models])
-
-  const savedTitleModel = value?.titleModel ?? ''
-
-  const titleModelOptions = React.useMemo(() => {
-    const options: Array<{ value: string; label: React.ReactNode }> = [
-      { value: '', label: 'Follow conversation model' }
-    ]
-
-    if (savedTitleModel && !enabledModels.some((model) => model.id === savedTitleModel)) {
-      const knownModel = library.models.find((model) => model.id === savedTitleModel)
-      options.push({
-        value: savedTitleModel,
-        label: (
-          <span className="inline-flex min-w-0 items-center gap-2">
-            <span className="truncate">{knownModel?.name ?? savedTitleModel}</span>
-            <Badge
-              className="shrink-0"
-              ink={false}
-              size="sm"
-              variant={isLibraryLoaded ? 'warning' : 'secondary'}
-            >
-              {isLibraryLoaded ? 'Unavailable' : 'Saved'}
-            </Badge>
-          </span>
-        )
-      })
-    }
-
-    for (const model of enabledModels) {
-      options.push({
-        value: model.id,
-        label: (
-          <span className="inline-flex min-w-0 items-center gap-2">
-            <span className="truncate">{model.name}</span>
-            <Badge
-              className="shrink-0 font-normal text-text-secondary"
-              ink={false}
-              size="sm"
-              variant="secondary"
-            >
-              {model.providerLabel}
-            </Badge>
-          </span>
-        )
-      })
-    }
-
-    return options
-  }, [enabledModels, isLibraryLoaded, library.models, savedTitleModel])
 
   const currentInstructions = instructionsDraft ?? value?.titleInstructions ?? ''
   const isInstructionsDirty =
@@ -139,10 +68,10 @@ function GeneralSettings(): React.JSX.Element {
             contentClassName={settingsRowListClass}
             icon={<Sparkles />}
             padded={false}
-            title="Chat titles"
+            title="Tool model"
           >
             <SettingsRow
-              help="Name new chats after the first reply."
+              help="Name new chats using the first message."
               htmlFor="general-generate-titles"
               title="Auto-generate chat titles"
             >
@@ -160,18 +89,31 @@ function GeneralSettings(): React.JSX.Element {
 
             {value.generateTitles ? (
               <>
-                <SettingsRow title="Title generation model">
+                <BackgroundModel
+                  key={value.titleModel}
+                  title="Title generation model"
+                  help="This model receives the first message to name the chat. Your conversation model handles tool calls."
+                  disabled={saving}
+                  value={value.titleModel}
+                  onChange={(titleModel) => void update({ ...value, titleModel })}
+                />
+                <SettingsRow
+                  title="Tool model thinking"
+                  help="Applies to titles. Unsupported levels use the model default."
+                >
                   <RadioSelect
                     align="end"
-                    aria-label="Title generation model"
-                    className="max-w-72"
-                    contentClassName="max-h-72 overflow-y-auto"
+                    aria-label="Tool model thinking"
                     disabled={saving}
-                    onValueChange={(nextModel) => {
-                      void update({ ...value, titleModel: nextModel || null })
-                    }}
-                    options={titleModelOptions}
-                    value={savedTitleModel}
+                    value={value.titleThinking}
+                    options={[
+                      { value: 'none', label: 'Off' },
+                      { value: 'low', label: 'Low' },
+                      { value: 'medium', label: 'Medium' },
+                      { value: 'high', label: 'High' },
+                      { value: 'default', label: 'Model default' }
+                    ]}
+                    onValueChange={(titleThinking) => void update({ ...value, titleThinking })}
                   />
                 </SettingsRow>
 
@@ -249,8 +191,9 @@ function GeneralSettings(): React.JSX.Element {
             contentClassName={settingsRowListClass}
             icon={<Monitor />}
             padded={false}
-            title="Desktop behavior"
+            title="Behavior"
           >
+            <DefaultPermissionSetting />
             <SettingsRow
               help="Keep Mico running in the menu bar or tray when you close the window."
               htmlFor="general-close-to-tray"

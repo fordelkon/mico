@@ -28,7 +28,8 @@ const primarySettings = [
     page: 'general',
     label: 'General',
     Icon: Settings2,
-    keywords: 'desktop tray quit awake title model instructions titles'
+    keywords:
+      'desktop tray quit awake title tool model thinking instructions titles behavior permission auto approve accept edits'
   },
   {
     group: 'General',
@@ -36,7 +37,7 @@ const primarySettings = [
     label: 'Chat',
     Icon: MessageCircle,
     keywords:
-      'new chats default model thinking depth reasoning voice read aloud markdown tools tokens follow up queue steer enter speech'
+      'new chats default model thinking depth reasoning voice read aloud markdown tools read-only no tools skill selection manual tokens context edit limits auto-compaction threshold summary follow up queue steer enter speech'
   },
   {
     group: 'General',

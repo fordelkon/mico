@@ -17,6 +17,16 @@ import {
 import { ModelParametersSchema, type ProviderConfiguration } from '@shared/data/schemas/provider'
 import * as React from 'react'
 
+const contextPresets = [
+  ['8K', 8_192],
+  ['32K', 32_768],
+  ['128K', 131_072],
+  ['200K', 200_000],
+  ['256K', 262_144],
+  ['400K', 400_000],
+  ['1M', 1_000_000]
+] as const
+
 type ModelEditor = {
   model?: CatalogModel
   trigger: HTMLButtonElement
@@ -185,22 +195,23 @@ function ModelDialog({
                 aria-label="Context window presets"
                 className="flex flex-wrap gap-1.5"
               >
-                {[8, 32, 128, 256].map((size) => (
+                {contextPresets.map(([label, size]) => (
                   <Button
                     key={size}
                     type="button"
-                    aria-label={`Context window ${size}K`}
-                    aria-pressed={windowTokens === size * 1024}
+                    aria-label={`Context window ${label}`}
+                    title={`${size.toLocaleString('en-US')} tokens`}
+                    aria-pressed={windowTokens === size}
                     size="sm"
                     ink={false}
-                    variant={windowTokens === size * 1024 ? 'secondary' : 'outline'}
+                    variant={windowTokens === size ? 'secondary' : 'outline'}
                     className="h-6 rounded-full px-2.5 text-xs tabular-nums"
                     onClick={() => {
-                      setContext(String(size * 1024))
+                      setContext(String(size))
                       setError(null)
                     }}
                   >
-                    {size}K
+                    {label}
                   </Button>
                 ))}
                 <Button

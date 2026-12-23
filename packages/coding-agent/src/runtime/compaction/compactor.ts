@@ -20,6 +20,7 @@ import { toProviderCheckpointContext } from '../../context/provider-messages'
 import type { ExecutionProfileSnapshot } from '../../contracts'
 import type { ExtensionRunner } from '../../extensions/runner'
 import { modelInputBudget, type SessionModelProfile } from '../../models/model-profile'
+import type { ModelSelection } from '../../models/model-selection'
 import type { CompactionNoticeReason, SessionCompactionStore } from '../../session/session-store'
 
 const MAX_NOTICE_MESSAGE_CHARS = 2_000
@@ -151,6 +152,7 @@ export interface CompactionRetentionDetails {
 type SessionCompactorDependencies = {
   runtime: SessionCompactionStore
   modelProfile: Pick<SessionModelProfile, 'resolveForSession' | 'toProfile'>
+  resolveCompactionModel?: () => ModelSelection | undefined
   maxSummaryChars?: number
   getExtensionRunner?: () => Promise<ExtensionRunner> | undefined
   getHotCacheContext?: (sessionId: string) => HotCacheCompactionContext | undefined
@@ -336,7 +338,8 @@ class SessionCompactor {
           customInstructions = beforeCompact.customInstructions
         }
 
-        const selection = this.dependencies.modelProfile.resolveForSession(sessionId)
+        const override = this.dependencies.resolveCompactionModel?.()
+        const selection = override ?? this.dependencies.modelProfile.resolveForSession(sessionId)
         if (!selection.provider || !selection.configuration || !selection.modelEntryId)
           throw new Error('Select an enabled model for this session before summarizing.')
         const providerProfile = this.dependencies.modelProfile.toProfile(
@@ -346,11 +349,11 @@ class SessionCompactor {
         )
         const checkProfile = (): void =>
           this.assertProfileUnchanged(sessionId, capturedProfile, providerProfile)
-        // Preserve system-role authority for extension custom instructions;
-        // otherwise share the live session prefix for prompt-cached compaction.
-        const hotCacheContext = customInstructions
-          ? undefined
-          : this.dependencies.getHotCacheContext?.(sessionId)
+        // A separate summary model must never inherit the live provider's cached prefix.
+        const hotCacheContext =
+          customInstructions || override
+            ? undefined
+            : this.dependencies.getHotCacheContext?.(sessionId)
         const { summary, fileOps, retainedObservationHandles } = await generateCompactionSummary({
           textGeneration: this.textGeneration,
           provider: selection.provider,
@@ -460,6 +463,7 @@ class SessionCompactor {
         'The session model changed while the summary was being generated. Start the summary again.'
       )
     const { configuration, modelEntryId } =
+      this.dependencies.resolveCompactionModel?.() ??
       this.dependencies.modelProfile.resolveForSession(sessionId)
     if (
       !configuration ||

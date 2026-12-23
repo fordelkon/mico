@@ -1,5 +1,8 @@
 import type { ModelReasoningCapabilities, TurnStreamEvent } from '@mico/coding-agent/contracts'
-import { useReadingEditor } from '@renderer/components/settings/appearances/reading-preferences'
+import {
+  defaultChat,
+  useReadingEditor
+} from '@renderer/components/settings/appearances/reading-preferences'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import type { ChatAPI, SessionsAPI, WorkspacesAPI } from '@shared/ipc/contracts'
 import { act, renderHook, waitFor } from '@testing-library/react'
@@ -718,6 +721,53 @@ describe('useChatWorkspaceState', () => {
       await result.current.session.refreshCapabilities()
     })
     expect(result.current.session.thinkingEffort).toBe('none')
+  })
+
+  it('user enables automatic edits when a draft is open, then only the new chat accepts edits', async () => {
+    const { api, result } = renderWorkspaceState()
+    const editor = renderHook(useReadingEditor)
+    expect(result.current.session.permissionMode).toBe('default')
+    try {
+      act(() => editor.result.current.save({ defaultPermissionMode: 'acceptEdits' }))
+      act(() => editor.result.current.save(defaultChat))
+      expect(result.current.session.permissionMode).toBe('acceptEdits')
+      await act(async () => {
+        await result.current.responses.sendMessage({ text: 'Update the notes', documents: [] })
+      })
+      await waitFor(() => expect(api.startedRequests[0]?.permissionMode).toBe('acceptEdits'))
+      act(() => editor.result.current.save({ defaultPermissionMode: 'default' }))
+      expect(result.current.session.permissionMode).toBe('acceptEdits')
+
+      act(() => editor.result.current.save({ defaultPermissionMode: 'acceptEdits' }))
+      act(() => result.current.session.selectConversation('session-1'))
+      await waitFor(() =>
+        expect(result.current.session.activeSession?.conversationId).toBe('session-1')
+      )
+      expect(result.current.session.permissionMode).toBe('default')
+    } finally {
+      act(() => editor.result.current.save({ defaultPermissionMode: 'default' }))
+    }
+  })
+
+  it('user chooses Ask in a draft when defaults change, then the request still asks before edits', async () => {
+    const { api, result } = renderWorkspaceState()
+    const editor = renderHook(useReadingEditor)
+    try {
+      act(() => editor.result.current.save({ defaultPermissionMode: 'acceptEdits' }))
+      act(() => result.current.session.setPermissionMode('default'))
+      act(() => editor.result.current.save({ defaultPermissionMode: 'default' }))
+      act(() => editor.result.current.save({ defaultPermissionMode: 'acceptEdits' }))
+      await act(async () => {
+        await result.current.responses.sendMessage({ text: 'Review the notes', documents: [] })
+      })
+      await waitFor(() => expect(api.startedRequests[0]?.permissionMode).toBe('default'))
+      act(() => result.current.session.startNewChat())
+      expect(result.current.session.permissionMode).toBe('acceptEdits')
+      act(() => result.current.session.selectConversation('session-new'))
+      expect(result.current.session.permissionMode).toBe('default')
+    } finally {
+      act(() => editor.result.current.save({ defaultPermissionMode: 'default' }))
+    }
   })
 
   it('user changes thinking depth when a chat is open, then only new chats use the preference', async () => {

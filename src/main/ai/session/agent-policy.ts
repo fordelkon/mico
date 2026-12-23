@@ -56,6 +56,12 @@ function createAgentPolicy(settings: AgentSettings, projectId: string | null): T
     }
   }
   return {
+    onlyBuiltInTools:
+      settings.toolAccess === 'default'
+        ? undefined
+        : settings.toolAccess === 'read-only'
+          ? toolGroups.read
+          : [],
     maxSteps: maxSteps || undefined,
     maxDurationMs: maxMinutes ? maxMinutes * 60_000 : undefined,
     disableResearch: !research.enabled,

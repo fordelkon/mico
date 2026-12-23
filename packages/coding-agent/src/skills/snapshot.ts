@@ -39,6 +39,7 @@ interface SkillSnapshot {
 }
 
 interface SkillPreferences {
+  readonly manualOnly?: boolean
   readonly suggestExtraction?: boolean
   readonly disabledSources: readonly SkillSource[]
   readonly disabledSkills: readonly string[]

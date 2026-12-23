@@ -12,11 +12,10 @@ import type { SessionCompactor } from './compactor'
 import type { SessionCompactionReadStore, SessionStore } from '../../session/session-store'
 import { ContextAdmissionError, ContextBudgetExceeded } from '../turn/failure'
 
-const DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS = 48_000
-
 interface PendingContextOptions {
   sessionId: string
   budget: number | false
+  autoCompactionPercent?: number | false
   captured: {
     estimate: (replay: ChatProviderMessage[], thinkingEffort: ThinkingSelection) => number
   }
@@ -63,25 +62,39 @@ function buildPendingEconomics(
 
 /** At most one bounded compaction; acceptance and pinning happen only after this returns. */
 async function compactPendingContext(options: PendingContextOptions): Promise<void> {
-  const { sessionId, budget, captured, replay, runtime, compactor, thinkingEffort, signal } =
-    options
+  const {
+    sessionId,
+    budget,
+    autoCompactionPercent,
+    captured,
+    replay,
+    runtime,
+    compactor,
+    thinkingEffort,
+    signal
+  } = options
   if (budget === false) return
   const estimate = (): number => captured.estimate(replay(), thinkingEffort)
-  let estimated = estimate()
-  const source = runtime.getCompactionSource(sessionId)
-  const hasNewSource =
-    source !== null && source.throughSequence > runtime.getLatestCheckpointCoverage(sessionId)
+  const estimated = estimate()
+  const source = autoCompactionPercent === false ? null : runtime.getCompactionSource(sessionId)
+  if (
+    !source ||
+    !compactor ||
+    source.throughSequence <= runtime.getLatestCheckpointCoverage(sessionId) ||
+    compactor.isAutoCompactionCircuitOpen?.(sessionId)
+  ) {
+    if (estimated > budget) throw new ContextBudgetExceeded(estimated, budget)
+    return
+  }
 
-  // Soft-trigger path (reported watermark or model context window exceeded while still
-  // under hard application input budget): respects reclaimedObservationTokens, SoL-Pi
-  // break-even ROI economics, and the 3-failure auto-compaction circuit breaker.
+  // Early summaries respect cache economics without lowering the hard input budget.
   if (estimated <= budget) {
-    if (options.lastReportedInputTokens === undefined && options.contextWindow === undefined) {
-      return
-    }
     const triggerInput: ShouldTriggerCompactionInput = {
       estimatedTokens: estimated,
       budgetTokens: budget
+    }
+    if (autoCompactionPercent && autoCompactionPercent > 0 && autoCompactionPercent < 100) {
+      triggerInput.triggerAtTokens = Math.ceil((budget * autoCompactionPercent) / 100)
     }
     if (options.lastReportedInputTokens !== undefined) {
       triggerInput.lastReportedInputTokens = options.lastReportedInputTokens
@@ -99,58 +112,36 @@ async function compactPendingContext(options: PendingContextOptions): Promise<vo
       triggerInput.reserveTokens = options.reserveTokens
     }
     if (options.remainingSteps !== undefined) {
-      triggerInput.economics = buildPendingEconomics(options, estimated, source?.messages ?? [])
+      triggerInput.economics = buildPendingEconomics(options, estimated, source.messages)
     }
     if (!shouldTriggerCompaction(triggerInput)) return
-    if (!compactor || compactor.isAutoCompactionCircuitOpen?.(sessionId) || !hasNewSource) {
-      return
-    }
-    await compactor.compact(sessionId, {
-      trigger: 'auto',
-      signal,
-      canRetainTail: (tail, maxSummaryChars) => {
-        const projected = [
-          toProviderCheckpointContext(''),
-          ...tail,
-          ...replay().slice(source.messages.length)
-        ]
-        const summaryReserve = Math.ceil((maxSummaryChars * 6) / 4)
-        return captured.estimate(projected, thinkingEffort) + summaryReserve <= budget
-      }
-    })
-    signal.throwIfAborted()
-    return
   }
 
-  // Hard application input budget exceeded: never bypass admission rejection,
-  // but avoid burning extra LLM summary calls once the 3-failure breaker trips.
-  if (compactor && hasNewSource && !compactor.isAutoCompactionCircuitOpen?.(sessionId)) {
-    const outcome = await compactor.compact(sessionId, {
-      trigger: 'auto',
-      signal,
-      canRetainTail: (tail, maxSummaryChars) => {
-        const projected = [
-          toProviderCheckpointContext(''),
-          ...tail,
-          ...replay().slice(source.messages.length)
-        ]
-        // JSON checkpoint escaping can expand one character to six ASCII bytes.
-        // Reserve its worst-case heuristic cost, plus all captured request context.
-        const summaryReserve = Math.ceil((maxSummaryChars * 6) / 4)
-        return captured.estimate(projected, thinkingEffort) + summaryReserve <= budget
-      }
-    })
-    signal.throwIfAborted()
-    if (outcome.status !== 'accepted')
-      throw new ContextAdmissionError(
-        outcome.status === 'failed'
-          ? `Automatic compaction failed before the request was accepted. ${outcome.message}`
-          : 'Automatic compaction was cancelled before the request was accepted.'
-      )
-    estimated = estimate()
+  const outcome = await compactor.compact(sessionId, {
+    trigger: 'auto',
+    signal,
+    canRetainTail: (tail, maxSummaryChars) => {
+      const projected = [
+        toProviderCheckpointContext(''),
+        ...tail,
+        ...replay().slice(source.messages.length)
+      ]
+      // JSON checkpoint escaping can expand one character to six ASCII bytes.
+      const summaryReserve = Math.ceil((maxSummaryChars * 6) / 4)
+      return captured.estimate(projected, thinkingEffort) + summaryReserve <= budget
+    }
+  })
+  signal.throwIfAborted()
+  if (outcome.status !== 'accepted') {
     if (estimated <= budget) return
+    throw new ContextAdmissionError(
+      outcome.status === 'failed'
+        ? `Automatic compaction failed before the request was accepted. ${outcome.message}`
+        : 'Automatic compaction was cancelled before the request was accepted.'
+    )
   }
-  throw new ContextBudgetExceeded(estimated, budget)
+  const afterSummary = estimate()
+  if (afterSummary > budget) throw new ContextBudgetExceeded(afterSummary, budget)
 }
 
 function validateApplicationInputBudget(value: number | false): number | false {
@@ -160,7 +151,6 @@ function validateApplicationInputBudget(value: number | false): number | false {
 }
 
 export {
-  DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS,
   MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
   compactPendingContext,
   validateApplicationInputBudget

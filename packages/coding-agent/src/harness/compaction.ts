@@ -7,6 +7,7 @@ import {
   generateCompactionSummary
 } from '../context/compaction/summarizer'
 import { estimatePreparedContextTokens } from '../context/context-estimator'
+import { DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS } from '../contracts/context-budget'
 import {
   resolveCompactionLimits,
   MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
@@ -32,7 +33,6 @@ import type {
   WorkspaceHarnessOptions
 } from './types'
 
-const DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS = 48_000
 const DEFAULT_AUTO_KEEP_RECENT_TOKENS = 8_000
 
 function priorFileOperations(entry?: CompactionTreeEntry): SerializedFileOperations | undefined {
