@@ -47,23 +47,25 @@ function createWriteTool(options: WriteToolOptions = {}): AgentTool<WriteInput> 
     operation: ({ file_path }) => ({ kind: 'file-write', path: file_path, allowMissing: true }),
     async execute({ file_path, content }, context) {
       context.signal.throwIfAborted()
-      const { path: target, canonical } = await resolveWorkspacePath(context.cwd, file_path, {
+      const target = await resolveWorkspacePath(context.cwd, file_path, {
         allowMissing: true
       })
       return withFileMutationQueue(
-        target,
+        target.path,
         async () => {
           context.signal.throwIfAborted()
-          const existed = await operations.exists(target)
+          await target.revalidate()
+          const existed = await operations.exists(target.canonical)
           // This is a preview of the already validated input, not a claim that the
           // file has been written. The final tool result remains the commit signal.
           emitToolOutputDelta(context, { stream: 'preview', delta: content })
-          await operations.mkdir(dirname(target))
+          await operations.mkdir(dirname(target.canonical))
           context.signal.throwIfAborted()
-          await operations.writeFile(target, content)
+          await target.revalidate()
+          await operations.writeFile(target.canonical, content)
           const bytesWritten = Buffer.byteLength(content, 'utf8')
           const syntaxError = isLocalOperations
-            ? await checkWrittenFileSyntax(target, content, context.signal)
+            ? await checkWrittenFileSyntax(target.path, content, context.signal)
             : null
           const baseOutput = `${existed ? 'Replaced' : 'Created'} ${file_path}.`
           const details: JsonObject = {
@@ -73,7 +75,7 @@ function createWriteTool(options: WriteToolOptions = {}): AgentTool<WriteInput> 
           }
           return fileMutationResult(file_path, baseOutput, details, syntaxError)
         },
-        { canonicalPath: canonical }
+        { canonicalPath: target.canonical }
       )
     }
   })

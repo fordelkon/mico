@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
-import { access, mkdir, open, readFile, stat, writeFile, type FileHandle } from 'node:fs/promises'
+import { access, lstat, mkdir, open, realpath, stat, type FileHandle } from 'node:fs/promises'
 import { rgPath } from '@vscode/ripgrep'
 
 import { MAX_READ_BYTES } from '../contract'
@@ -15,6 +15,77 @@ import type {
 
 const MAX_SEARCH_OUTPUT_BYTES = 1024 * 1024
 const SEARCH_TIMEOUT_MS = 30_000
+const O_NOFOLLOW_FLAG = constants.O_NOFOLLOW ?? 0
+const O_NONBLOCK_FLAG = constants.O_NONBLOCK ?? 0
+
+function isUnsupportedNoFollowError(error: Error): boolean {
+  return 'code' in error && (error.code === 'EINVAL' || error.code === 'ENOSYS')
+}
+
+async function openNoFollow(targetPath: string, flags: number, mode?: number): Promise<FileHandle> {
+  if (O_NOFOLLOW_FLAG === 0) {
+    return open(targetPath, flags, mode)
+  }
+  try {
+    return await open(targetPath, flags | O_NOFOLLOW_FLAG, mode)
+  } catch (error) {
+    if (error instanceof Error && isUnsupportedNoFollowError(error)) {
+      return open(targetPath, flags, mode)
+    }
+    throw error
+  }
+}
+
+async function readRegularFileNoFollow(targetPath: string): Promise<string> {
+  const handle = await openNoFollow(targetPath, constants.O_RDONLY | O_NONBLOCK_FLAG)
+  try {
+    const handleStat = await handle.stat({ bigint: true })
+    if (!handleStat.isFile()) {
+      throw new Error('Edit requires a regular UTF-8 text file.')
+    }
+    const pathStat = await lstat(targetPath, { bigint: true })
+    if (handleStat.dev !== pathStat.dev || handleStat.ino !== pathStat.ino) {
+      throw new Error(
+        'The file target changed while opening for edit. The operation was not executed.'
+      )
+    }
+    return await handle.readFile({ encoding: 'utf8' })
+  } finally {
+    await handle.close()
+  }
+}
+
+async function writeRegularFileNoFollow(targetPath: string, content: string): Promise<void> {
+  const handle = await openNoFollow(
+    targetPath,
+    constants.O_WRONLY | constants.O_CREAT | O_NONBLOCK_FLAG,
+    0o666
+  )
+  try {
+    const handleStat = await handle.stat({ bigint: true })
+    if (!handleStat.isFile()) {
+      throw new Error('Write requires a regular file target.')
+    }
+    const pathStat = await lstat(targetPath, { bigint: true })
+    if (handleStat.dev !== pathStat.dev || handleStat.ino !== pathStat.ino) {
+      throw new Error(
+        'The file target changed while opening for write. The operation was not executed.'
+      )
+    }
+    await handle.truncate(0)
+    const buffer = Buffer.from(content, 'utf8')
+    let offset = 0
+    while (offset < buffer.length) {
+      const { bytesWritten } = await handle.write(buffer, offset, buffer.length - offset, offset)
+      if (bytesWritten === 0) {
+        throw new Error('Write failed to make progress on target file.')
+      }
+      offset += bytesWritten
+    }
+  } finally {
+    await handle.close()
+  }
+}
 
 function countReturnedLines(text: string): number {
   if (text.length === 0) return 0
@@ -115,9 +186,18 @@ async function readFileHandleWindow(
 const defaultReadOperations: ReadOperations = {
   async readWindow(targetPath, offset, limit, signal, revalidate) {
     signal.throwIfAborted()
-    const file = await open(targetPath, constants.O_RDONLY | constants.O_NONBLOCK)
+    const canonical = await realpath(targetPath)
+    const file = await openNoFollow(canonical, constants.O_RDONLY | O_NONBLOCK_FLAG)
     try {
       await revalidate?.()
+      const handleStat = await file.stat({ bigint: true })
+      if (!handleStat.isFile()) throw new Error('Read requires a regular UTF-8 text file.')
+      const pathStat = await lstat(canonical, { bigint: true })
+      if (handleStat.dev !== pathStat.dev || handleStat.ino !== pathStat.ino) {
+        throw new Error(
+          'The file target changed while opening for read. The operation was not executed.'
+        )
+      }
       return await readFileHandleWindow(file, offset, limit, signal)
     } finally {
       await file.close()
@@ -138,13 +218,13 @@ const defaultWriteOperations: WriteOperations = {
     await mkdir(dirPath, { recursive: true })
   },
   async writeFile(targetPath, content) {
-    await writeFile(targetPath, content, 'utf8')
+    await writeRegularFileNoFollow(targetPath, content)
   }
 }
 
 const defaultEditOperations: EditOperations = {
-  readFile: (targetPath) => readFile(targetPath, 'utf8'),
-  writeFile: (targetPath, content) => writeFile(targetPath, content, 'utf8')
+  readFile: (targetPath) => readRegularFileNoFollow(targetPath),
+  writeFile: (targetPath, content) => writeRegularFileNoFollow(targetPath, content)
 }
 
 const defaultSearchOperations: SearchOperations = {

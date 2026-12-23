@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { defineAgentTool, registerTool, type ToolOperation } from './contract'
+import { buildApprovalReason } from './permission-policy'
 import { authorizeTool, type ToolApprovalRequest } from './permissions'
 import { createWriteTool } from './filesystem/write-tool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
@@ -528,4 +529,102 @@ describe('tool permissions', () => {
       await expect(access(join(cwd, file_path))).rejects.toThrow('ENOENT')
     }
   )
+
+  it('user enables protectSensitiveReads when running Grep on .env, then workspace tools require explicit approval', async () => {
+    const cwd = await createTemporaryWorkspace('mico-permissions-grep-')
+    await writeFile(join(cwd, '.env'), 'API_KEY=secret-123\n')
+    const requestApproval = vi.fn<() => Promise<boolean>>(async () => false)
+    const registry = createWorkspaceTools(cwd, {
+      protectSensitiveReads: true,
+      requestApproval
+    })
+
+    const { result } = await registry.execute(
+      {
+        toolCallId: 'grep-env',
+        toolName: 'Grep',
+        input: { pattern: '.', path: '.env', output_mode: 'content' }
+      },
+      new AbortController().signal
+    )
+
+    expect(requestApproval).toHaveBeenCalledOnce()
+    expect(result.isError).toBe(true)
+    expect(result.output).toContain('Permission denied')
+  })
+
+  it('user sets deniedReadPaths when authorizing Read or Grep, then access is hard-blocked before prompting', async () => {
+    const cwd = await createTemporaryWorkspace('mico-permissions-denied-read-')
+    await mkdir(join(cwd, 'secrets'), { recursive: true })
+    await writeFile(join(cwd, 'secrets', 'prod.env'), 'SECRET=1\n')
+    await symlink(join(cwd, 'secrets', 'prod.env'), join(cwd, 'link.txt'))
+    const requestApproval = vi.fn<() => Promise<boolean>>(async () => true)
+    const signal = new AbortController().signal
+
+    await expect(
+      authorizeTool(
+        { toolCallId: 'r-denied', toolName: 'Read', input: { file_path: 'secrets/prod.env' } },
+        cwd,
+        signal,
+        { kind: 'file-read', path: 'secrets/prod.env' },
+        { deniedReadPaths: ['secrets'], requestApproval }
+      )
+    ).rejects.toThrow('deniedReadPaths')
+
+    await expect(
+      authorizeTool(
+        { toolCallId: 'r-link', toolName: 'Read', input: { file_path: 'link.txt' } },
+        cwd,
+        signal,
+        { kind: 'file-read', path: 'link.txt' },
+        { deniedReadPaths: [join(cwd, 'secrets')], requestApproval }
+      )
+    ).rejects.toThrow('deniedReadPaths')
+
+    expect(requestApproval).not.toHaveBeenCalled()
+  })
+
+  it('user inspects approval reasons when activeSandbox varies, then Seatbelt, bwrap, and unsandboxed messages are accurate', async () => {
+    const commandOp: ToolOperation = { kind: 'command', intent: 'standard' }
+    const riskyOp: ToolOperation = {
+      kind: 'command',
+      intent: 'dangerous',
+      riskNotice: 'High risk.'
+    }
+
+    expect(buildApprovalReason(commandOp, undefined)).toBe(
+      'This command runs on your computer without a sandbox and may access files outside this workspace.'
+    )
+    expect(buildApprovalReason(commandOp, undefined, undefined, { activeSandbox: 'none' })).toBe(
+      'This command runs on your computer without a sandbox and may access files outside this workspace.'
+    )
+    expect(
+      buildApprovalReason(commandOp, undefined, undefined, { activeSandbox: 'seatbelt' })
+    ).toContain('macOS Seatbelt sandbox')
+    expect(
+      buildApprovalReason(commandOp, undefined, undefined, { activeSandbox: 'bwrap' })
+    ).toContain('Linux bubblewrap sandbox')
+    expect(buildApprovalReason(riskyOp, undefined, undefined, { activeSandbox: 'seatbelt' })).toBe(
+      'This command runs inside the macOS Seatbelt sandbox (writes restricted to this workspace and temporary directories). Risk notice: High risk.'
+    )
+
+    const cwd = await createTemporaryWorkspace('mico-permissions-sandbox-reason-')
+    const reasons: string[] = []
+    await expect(
+      authorizeTool(
+        { toolCallId: 'b-sb', toolName: 'Bash', input: { command: 'echo hi > out.txt' } },
+        cwd,
+        new AbortController().signal,
+        commandOp,
+        {
+          activeSandbox: 'seatbelt',
+          requestApproval: async (request) => {
+            reasons.push(request.reason)
+            return false
+          }
+        }
+      )
+    ).rejects.toThrow('Permission denied')
+    expect(reasons[0]).toContain('macOS Seatbelt sandbox')
+  })
 })

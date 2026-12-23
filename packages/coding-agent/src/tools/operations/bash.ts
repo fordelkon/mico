@@ -1,8 +1,8 @@
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { LINUX_BWRAP_EXEC, buildBwrapArgs, isBwrapAvailable } from './bwrap'
+import { LINUX_BWRAP_EXEC, buildBwrapInvocation, isBwrapAvailable } from './bwrap'
 import { scrubbedParentEnv, waitForChildProcess } from './process'
 import { canonicalizePath } from './sandbox'
 import { MACOS_SANDBOX_EXEC, buildSeatbeltProfile, isSeatbeltAvailable } from './seatbelt'
@@ -13,6 +13,20 @@ import type {
   LocalBashSandboxMode,
   ShellConfig
 } from './types'
+
+type HardenedLocalBashOperationsOptions = LocalBashOperationsOptions & {
+  /**
+   * When true (default), active OS sandboxes block reads of standard host credential
+   * paths (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.netrc`, `~/.pypirc`,
+   * `~/.config/gh`, `~/.docker/config.json`). Set to false to disable.
+   */
+  denyHostCredentialReads?: boolean
+  /**
+   * When true (default), Linux `bwrap` masks missing top-level protected files with
+   * read-only `/dev/null` stubs and cleans up any created empty mountpoints after exit.
+   */
+  maskMissingProtectedFiles?: boolean
+}
 
 const DEFAULT_POST_EXIT_PIPE_IDLE_MS = 100
 
@@ -65,7 +79,9 @@ function sandboxUnavailableErrorMessage(mode: LocalBashSandboxMode): string {
   return 'OS sandbox "auto" was requested with failClosed enabled, but neither macOS Seatbelt nor Linux bubblewrap (bwrap) is available in this environment.'
 }
 
-function createLocalBashOperations(options: LocalBashOperationsOptions = {}): BashOperations {
+function createLocalBashOperations(
+  options: HardenedLocalBashOperationsOptions = {}
+): BashOperations {
   const spawnFn = options.spawnProcess ?? spawn
   const requestedSandbox: LocalBashSandboxMode = options.sandbox ?? 'none'
   const activeSandbox = resolveActiveBashSandbox(
@@ -87,13 +103,16 @@ function createLocalBashOperations(options: LocalBashOperationsOptions = {}): Ba
 
       let spawnExecutable = shell.executable
       let spawnArgs: string[] = [...shell.arguments, command]
+      let bwrapCleanup: (() => void) | undefined
+
       if (activeSandbox === 'seatbelt') {
         spawnExecutable = MACOS_SANDBOX_EXEC
         spawnArgs = [
           '-p',
           buildSeatbeltProfile(cwd, {
             deniedReadPaths: options.deniedReadPaths,
-            denyNetwork: options.denyNetwork
+            denyNetwork: options.denyNetwork,
+            denyHostCredentialReads: options.denyHostCredentialReads
           }),
           shell.executable,
           ...shell.arguments,
@@ -101,18 +120,28 @@ function createLocalBashOperations(options: LocalBashOperationsOptions = {}): Ba
         ]
       } else if (activeSandbox === 'bwrap') {
         spawnExecutable = LINUX_BWRAP_EXEC
-        spawnArgs = buildBwrapArgs(cwd, shell, command, options.deniedReadPaths, {
-          denyNetwork: options.denyNetwork
+        const invocation = buildBwrapInvocation(cwd, shell, command, options.deniedReadPaths, {
+          denyNetwork: options.denyNetwork,
+          denyHostCredentialReads: options.denyHostCredentialReads,
+          maskMissingProtectedFiles: options.maskMissingProtectedFiles
         })
+        spawnArgs = invocation.args
+        bwrapCleanup = invocation.cleanup
       }
 
-      const child = spawnFn(spawnExecutable, spawnArgs, {
-        cwd,
-        env,
-        detached: process.platform !== 'win32',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true
-      })
+      let child: ChildProcess
+      try {
+        child = spawnFn(spawnExecutable, spawnArgs, {
+          cwd,
+          env,
+          detached: process.platform !== 'win32',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true
+        })
+      } catch (error) {
+        bwrapCleanup?.()
+        return Promise.reject(error instanceof Error ? error : new Error(String(error)))
+      }
 
       return waitForChildProcess({
         child,
@@ -123,9 +152,15 @@ function createLocalBashOperations(options: LocalBashOperationsOptions = {}): Ba
         canonicalCwd,
         onStdout,
         onStderr
+      }).finally(() => {
+        bwrapCleanup?.()
       })
     }
   }
 }
 
-export { createLocalBashOperations, resolveActiveBashSandbox }
+export {
+  createLocalBashOperations,
+  resolveActiveBashSandbox,
+  type HardenedLocalBashOperationsOptions
+}

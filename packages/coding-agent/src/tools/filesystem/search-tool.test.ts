@@ -2,6 +2,8 @@ import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { registerTool } from '../contract'
+import { ToolRegistry } from '../registry'
 import { createGlobTool, createGrepTool } from './search-tool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 import { createWorkspaceTools } from '../workspace-tools'
@@ -206,5 +208,159 @@ describe('workspace search tools', () => {
       truncated: true,
       totalMatchingLines: 5
     })
+  })
+
+  it('user enables protectSensitiveReads when searching with Grep, then directory scans exclude secrets and targeted reads require approval', async () => {
+    const cwd = await createTemporaryWorkspace('mico-search-sensitive-')
+    await mkdir(join(cwd, 'nested'), { recursive: true })
+    await writeFile(join(cwd, 'public.ts'), 'export const KEY = "public-token"\n')
+    await writeFile(join(cwd, '.env'), 'KEY=root-secret-value\n')
+    await writeFile(join(cwd, 'nested', '.env.local'), 'KEY=nested-secret-value\n')
+    await writeFile(join(cwd, '.npmrc'), '//registry/:_authToken=KEY_NPM_SECRET\n')
+    await writeFile(join(cwd, '.yarnrc.yml'), 'npmAuthToken: KEY_YARN_SECRET\n')
+    await writeFile(join(cwd, '.netrc'), 'password KEY_NETRC_SECRET\n')
+    await writeFile(join(cwd, '.pypirc'), 'password = KEY_PYPI_SECRET\n')
+
+    const approvalCalls: Array<{ reason: string }> = []
+    let allowApproval = false
+    const registry = new ToolRegistry(
+      cwd,
+      [
+        registerTool(createGrepTool({ protectSensitiveReads: true })),
+        registerTool(createGlobTool({ protectSensitiveReads: true }))
+      ],
+      {
+        protectSensitiveReads: true,
+        requestApproval: async (request) => {
+          approvalCalls.push({ reason: request.reason })
+          return allowApproval
+        }
+      }
+    )
+    const signal = new AbortController().signal
+
+    // Directory grep excludes all un-gitignored sensitive files without prompting.
+    const dirScan = await registry.execute(
+      {
+        toolCallId: 'dir-scan',
+        toolName: 'Grep',
+        input: { pattern: 'KEY', output_mode: 'content' }
+      },
+      signal
+    )
+    expect(dirScan.result.isError).toBe(false)
+    expect(dirScan.result.output).toContain('public.ts')
+    expect(dirScan.result.output).not.toContain('root-secret-value')
+    expect(dirScan.result.output).not.toContain('nested-secret-value')
+    expect(dirScan.result.output).not.toContain('KEY_NPM_SECRET')
+    expect(dirScan.result.output).not.toContain('KEY_YARN_SECRET')
+    expect(dirScan.result.output).not.toContain('KEY_NETRC_SECRET')
+    expect(dirScan.result.output).not.toContain('KEY_PYPI_SECRET')
+    expect(approvalCalls).toHaveLength(0)
+
+    // User-supplied `--glob ".env*"` cannot override sensitive credential exclusion.
+    const globBypassAttempt = await registry.execute(
+      {
+        toolCallId: 'glob-bypass',
+        toolName: 'Grep',
+        input: { pattern: 'KEY', glob: '.env*', output_mode: 'content' }
+      },
+      signal
+    )
+    expect(globBypassAttempt.result.isError).toBe(false)
+    expect(globBypassAttempt.result.output).toBe('No matches found.')
+
+    // Explicit `path: ".env"` triggers approval and blocks when denied.
+    const deniedDirect = await registry.execute(
+      {
+        toolCallId: 'direct-deny',
+        toolName: 'Grep',
+        input: { pattern: '.', path: '.env', output_mode: 'content' }
+      },
+      signal
+    )
+    expect(deniedDirect.result.isError).toBe(true)
+    expect(deniedDirect.result.output).toContain('Permission denied')
+    expect(approvalCalls).toHaveLength(1)
+    expect(approvalCalls[0]?.reason).toContain('sensitive credential file')
+
+    // Explicit `path: ".env"` succeeds when user explicitly approves.
+    allowApproval = true
+    const approvedDirect = await registry.execute(
+      {
+        toolCallId: 'direct-allow',
+        toolName: 'Grep',
+        input: { pattern: 'root-secret', path: '.env', output_mode: 'content' }
+      },
+      signal
+    )
+    expect(approvedDirect.result.isError).toBe(false)
+    expect(approvedDirect.result.output).toContain('root-secret-value')
+  })
+
+  it('user configures deniedReadPaths when running Grep and Glob, then denied targets are blocked and omitted from searches', async () => {
+    const cwd = await createTemporaryWorkspace('mico-search-denied-')
+    await mkdir(join(cwd, 'secrets'), { recursive: true })
+    await writeFile(join(cwd, 'public.ts'), 'const value = "MARKER"\n')
+    await writeFile(join(cwd, 'secrets', 'token.txt'), 'MARKER_SECRET_TOKEN\n')
+    await writeFile(join(cwd, 'providers.db'), 'MARKER_DB_SECRET\n')
+
+    const deniedReadPaths = [join(cwd, 'secrets'), 'providers.db']
+    const registry = new ToolRegistry(
+      cwd,
+      [
+        registerTool(createGrepTool({ deniedReadPaths })),
+        registerTool(createGlobTool({ deniedReadPaths }))
+      ],
+      {
+        deniedReadPaths,
+        requestApproval: async () => true
+      }
+    )
+    const signal = new AbortController().signal
+
+    const directGrep = await registry.execute(
+      {
+        toolCallId: 'g-denied',
+        toolName: 'Grep',
+        input: { pattern: 'MARKER', path: 'secrets/token.txt', output_mode: 'content' }
+      },
+      signal
+    )
+    expect(directGrep.result.isError).toBe(true)
+    expect(directGrep.trace.errorKind).toBe('denied')
+
+    const directGlob = await registry.execute(
+      {
+        toolCallId: 'gl-denied',
+        toolName: 'Glob',
+        input: { pattern: '*', path: 'secrets' }
+      },
+      signal
+    )
+    expect(directGlob.result.isError).toBe(true)
+    expect(directGlob.trace.errorKind).toBe('denied')
+
+    const rootGrep = await registry.execute(
+      {
+        toolCallId: 'g-root',
+        toolName: 'Grep',
+        input: { pattern: 'MARKER', output_mode: 'content' }
+      },
+      signal
+    )
+    expect(rootGrep.result.isError).toBe(false)
+    expect(rootGrep.result.output).toContain('public.ts')
+    expect(rootGrep.result.output).not.toContain('MARKER_SECRET_TOKEN')
+    expect(rootGrep.result.output).not.toContain('MARKER_DB_SECRET')
+
+    const rootGlob = await registry.execute(
+      { toolCallId: 'gl-root', toolName: 'Glob', input: { pattern: '**/*' } },
+      signal
+    )
+    expect(rootGlob.result.isError).toBe(false)
+    expect(rootGlob.result.output).toContain('public.ts')
+    expect(rootGlob.result.output).not.toContain('secrets/token.txt')
+    expect(rootGlob.result.output).not.toContain('providers.db')
   })
 })

@@ -1,19 +1,24 @@
 import { lstat, readlink, realpath } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { PROJECT_SKILL_ROOTS } from '../skills/roots'
 import { DESIGN_GUIDANCE_FILE, INSTRUCTION_FILES } from '../workspace/project-guidance'
 
-type ResolveWorkspacePathOptions = { allowMissing?: boolean }
+type ResolveWorkspacePathOptions = {
+  allowMissing?: boolean
+  deniedReadPaths?: readonly string[]
+}
 type WorkspacePath = {
   path: string
   canonical: string
   isProtected: boolean
   isSensitiveCredential: boolean
+  isDeniedRead: boolean
   /** Checks containment and identity again after an approval wait. */
   revalidate: () => Promise<void>
 }
 
-const PROTECTED_DIRECTORIES = new Set([
+const PROTECTED_DIRECTORY_NAMES = [
   '.git',
   '.mico',
   '.claude',
@@ -28,10 +33,12 @@ const PROTECTED_DIRECTORIES = new Set([
   '.devcontainer',
   '.idea',
   '.direnv'
-])
-const PROTECTED_FILES = new Set([
-  ...INSTRUCTION_FILES.map((name) => name.toLowerCase()),
-  DESIGN_GUIDANCE_FILE.toLowerCase(),
+] as const
+
+const PROTECTED_FILE_NAMES = [
+  ...INSTRUCTION_FILES,
+  DESIGN_GUIDANCE_FILE,
+  '.env',
   '.npmrc',
   '.yarnrc',
   '.yarnrc.yml',
@@ -40,14 +47,14 @@ const PROTECTED_FILES = new Set([
   '.gitconfig',
   '.envrc',
   'package.json',
-  'makefile',
-  'gnumakefile',
+  'Makefile',
+  'GNUmakefile',
   'justfile',
   'pyproject.toml',
   'setup.py',
   'setup.cfg',
   'conftest.py',
-  'cargo.toml',
+  'Cargo.toml',
   'pnpm-workspace.yaml',
   '.pre-commit-config.yaml',
   '.bashrc',
@@ -61,9 +68,23 @@ const PROTECTED_FILES = new Set([
   '.zlogin',
   '.zlogout',
   'config.fish'
-])
+] as const
+
+const PROTECTED_DIRECTORIES = new Set<string>(PROTECTED_DIRECTORY_NAMES)
+const PROTECTED_FILES = new Set<string>(PROTECTED_FILE_NAMES.map((name) => name.toLowerCase()))
 const PROTECTED_SEGMENT_SEQUENCES: readonly (readonly string[])[] = [['.cargo', 'config.toml']]
+const PROTECTED_SKILL_ROOT_PATHS: readonly string[] = PROJECT_SKILL_ROOTS.map(({ directory }) =>
+  directory.split(/[\\/]/).filter(Boolean).join('/')
+)
 const SENSITIVE_CREDENTIAL_FILES = new Set(['.env', '.npmrc', '.yarnrc', '.netrc', '.pypirc'])
+const SENSITIVE_CREDENTIAL_EXCLUDE_GLOBS = [
+  '!.env',
+  '!.env.*',
+  '!.npmrc',
+  '!.yarnrc*',
+  '!.netrc',
+  '!.pypirc'
+] as const
 
 function normalizePolicySegment(segment: string): string {
   const normalized = segment.normalize('NFKC')
@@ -73,9 +94,10 @@ function normalizePolicySegment(segment: string): string {
   return withoutAds.replace(/[. ]+$/u, '').toLowerCase()
 }
 
-const NORMALIZED_PROJECT_SKILL_ROOTS: readonly (readonly string[])[] = PROJECT_SKILL_ROOTS.map(
-  ({ directory }) => directory.split(/[\\/]/).filter(Boolean).map(normalizePolicySegment)
-)
+const NORMALIZED_PROJECT_SKILL_ROOTS: readonly (readonly string[])[] =
+  PROTECTED_SKILL_ROOT_PATHS.map((directory) =>
+    directory.split(/[\\/]/).filter(Boolean).map(normalizePolicySegment)
+  )
 
 function hasSegmentPrefix(segments: readonly string[], prefix: readonly string[]): boolean {
   if (prefix.length === 0 || segments.length < prefix.length) return false
@@ -103,20 +125,113 @@ function isSensitiveCredentialPath(path: string): boolean {
   return isSensitiveCredentialName(normalizePolicySegment(basename(path)))
 }
 
+function isProtectedWorkspaceFileName(fileName: string): boolean {
+  const name = normalizePolicySegment(fileName)
+  return (
+    name === '.env' ||
+    name.startsWith('.env.') ||
+    name.startsWith('.yarnrc.') ||
+    PROTECTED_FILES.has(name)
+  )
+}
+
 function isProtectedPath(cwd: string, path: string): boolean {
   const localPath = relative(cwd, path)
   const segments = localPath.split(/[\\/]/).filter(Boolean).map(normalizePolicySegment)
-  const name = normalizePolicySegment(basename(path))
   return (
     segments.some((segment) => PROTECTED_DIRECTORIES.has(segment)) ||
     NORMALIZED_PROJECT_SKILL_ROOTS.some((rootSegments) =>
       hasSegmentPrefix(segments, rootSegments)
     ) ||
     PROTECTED_SEGMENT_SEQUENCES.some((sequence) => containsSegmentSequence(segments, sequence)) ||
-    name === '.env' ||
-    name.startsWith('.env.') ||
-    name.startsWith('.yarnrc.') ||
-    PROTECTED_FILES.has(name)
+    isProtectedWorkspaceFileName(basename(path))
+  )
+}
+
+function expandHomeDirectory(rawPath: string): string {
+  if (rawPath === '~') return homedir()
+  if (rawPath.startsWith('~/') || rawPath.startsWith('~\\')) {
+    return join(homedir(), rawPath.slice(2))
+  }
+  return rawPath
+}
+
+function normalizePathForDeniedComparison(absPath: string): string {
+  const caseInsensitive = process.platform === 'darwin' || process.platform === 'win32'
+  const resolvedPath = resolve(absPath)
+  const parts = resolvedPath.split(/[\\/]/)
+  const normalizedParts = parts.map((segment, index) => {
+    if (index === 0) return caseInsensitive ? segment.toLowerCase() : segment
+    if (!segment) return ''
+    const normalized = segment.normalize('NFKC')
+    const colonIndex = normalized.indexOf(':')
+    const withoutAds = colonIndex >= 0 ? normalized.slice(0, colonIndex) : normalized
+    const trimmed = withoutAds.replace(/[. ]+$/u, '')
+    return caseInsensitive ? trimmed.toLowerCase() : trimmed
+  })
+  return normalizedParts.join(sep)
+}
+
+function isContainedWithinPath(basePath: string, candidatePath: string): boolean {
+  const rel = relative(basePath, candidatePath)
+  return (
+    rel === '' ||
+    (!rel.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) &&
+      rel !== '..' &&
+      !isAbsolute(rel))
+  )
+}
+
+async function resolveDeniedCandidates(
+  lexicalWorkspace: string,
+  canonicalWorkspace: string,
+  deniedReadPaths: readonly string[]
+): Promise<string[]> {
+  const normalized = new Set<string>()
+  for (const rawEntry of deniedReadPaths) {
+    const trimmed = rawEntry.trim()
+    if (!trimmed) continue
+    const expanded = expandHomeDirectory(trimmed)
+    const lexicalCandidates = isAbsolute(expanded)
+      ? [resolve(expanded)]
+      : [resolve(lexicalWorkspace, expanded), resolve(canonicalWorkspace, expanded)]
+    for (const candidate of lexicalCandidates) {
+      normalized.add(normalizePathForDeniedComparison(candidate))
+      try {
+        normalized.add(normalizePathForDeniedComparison(await realpath(candidate)))
+      } catch {
+        // Keep lexical entry even when the denied target does not exist yet.
+      }
+    }
+  }
+  return [...normalized]
+}
+
+async function isPathDeniedForRead(
+  cwd: string,
+  target: Pick<WorkspacePath, 'path' | 'canonical'>,
+  deniedReadPaths: readonly string[] | undefined
+): Promise<boolean> {
+  if (!deniedReadPaths?.length) return false
+  const lexicalWorkspace = resolve(cwd)
+  let canonicalWorkspace = lexicalWorkspace
+  try {
+    canonicalWorkspace = await realpath(lexicalWorkspace)
+  } catch {
+    // Fall back to lexical workspace if cwd cannot be canonicalized.
+  }
+  const deniedCandidates = await resolveDeniedCandidates(
+    lexicalWorkspace,
+    canonicalWorkspace,
+    deniedReadPaths
+  )
+  if (deniedCandidates.length === 0) return false
+  const targetCandidates = [
+    normalizePathForDeniedComparison(target.path),
+    normalizePathForDeniedComparison(target.canonical)
+  ]
+  return deniedCandidates.some((denied) =>
+    targetCandidates.some((candidate) => isContainedWithinPath(denied, candidate))
   )
 }
 
@@ -202,12 +317,13 @@ function isWithinWorkspace(workspace: string, target: string): boolean {
 async function resolveTarget(
   cwd: string,
   requestedPath: string,
-  { allowMissing = false }: ResolveWorkspacePathOptions = {}
+  { allowMissing = false, deniedReadPaths }: ResolveWorkspacePathOptions = {}
 ): Promise<{
   path: string
   canonical: string
   isProtected: boolean
   isSensitiveCredential: boolean
+  isDeniedRead: boolean
 }> {
   const lexicalWorkspace = resolve(cwd)
   const workspace = await realpath(lexicalWorkspace)
@@ -219,13 +335,32 @@ async function resolveTarget(
   if (!isWithinWorkspace(workspace, resolvedTarget))
     throw new Error('Path must be inside the session workspace.')
 
+  let isDeniedRead = false
+  if (deniedReadPaths?.length) {
+    const deniedCandidates = await resolveDeniedCandidates(
+      lexicalWorkspace,
+      workspace,
+      deniedReadPaths
+    )
+    if (deniedCandidates.length > 0) {
+      const targetCandidates = [
+        normalizePathForDeniedComparison(candidate),
+        normalizePathForDeniedComparison(resolvedTarget)
+      ]
+      isDeniedRead = deniedCandidates.some((denied) =>
+        targetCandidates.some((targetCandidate) => isContainedWithinPath(denied, targetCandidate))
+      )
+    }
+  }
+
   return {
     path: candidate,
     canonical: resolvedTarget,
     isProtected:
       isProtectedPath(lexicalWorkspace, candidate) || isProtectedPath(workspace, resolvedTarget),
     isSensitiveCredential:
-      isSensitiveCredentialPath(candidate) || isSensitiveCredentialPath(resolvedTarget)
+      isSensitiveCredentialPath(candidate) || isSensitiveCredentialPath(resolvedTarget),
+    isDeniedRead
   }
 }
 
@@ -240,6 +375,7 @@ async function resolveWorkspacePath(
     canonical: target.canonical,
     isProtected: target.isProtected,
     isSensitiveCredential: target.isSensitiveCredential,
+    isDeniedRead: target.isDeniedRead,
     revalidate: async () => {
       const current = await resolveTarget(cwd, requestedPath, options)
       if (current.canonical !== target.canonical)
@@ -250,4 +386,17 @@ async function resolveWorkspacePath(
   }
 }
 
-export { isSensitiveCredentialPath, resolveWorkspacePath, type WorkspacePath }
+export {
+  PROTECTED_DIRECTORY_NAMES,
+  PROTECTED_FILE_NAMES,
+  PROTECTED_SEGMENT_SEQUENCES,
+  PROTECTED_SKILL_ROOT_PATHS,
+  SENSITIVE_CREDENTIAL_EXCLUDE_GLOBS,
+  isPathDeniedForRead,
+  isProtectedWorkspaceFileName,
+  isSensitiveCredentialPath,
+  normalizePolicySegment,
+  resolveWorkspacePath,
+  type ResolveWorkspacePathOptions,
+  type WorkspacePath
+}

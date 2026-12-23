@@ -1,9 +1,12 @@
-import { mkdir, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { resolveWorkspacePath } from './path-policy'
+import { createEditTool } from './filesystem/edit-tool'
+import { createWriteTool } from './filesystem/write-tool'
+import { defaultEditOperations, defaultWriteOperations } from './operations'
+import { isPathDeniedForRead, resolveWorkspacePath } from './path-policy'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 
 describe('resolveWorkspacePath', () => {
@@ -171,4 +174,121 @@ describe('resolveWorkspacePath', () => {
     const ordinaryDoc = await resolveWorkspacePath(workspace, 'packages/foo/notes.md')
     expect(ordinaryDoc.isProtected).toBe(false)
   })
+
+  it('user configures deniedReadPaths when resolving workspace paths, then matching files, directories, aliases, and ADS are flagged', async () => {
+    const workspace = await createWorkspace()
+    await mkdir(join(workspace, 'secrets'), { recursive: true })
+    await mkdir(join(workspace, 'secrets-public'), { recursive: true })
+    await writeFile(join(workspace, 'secrets', 'api.key'), 'secret')
+    await writeFile(join(workspace, 'secrets-public', 'readme.md'), 'public')
+    await symlink(join(workspace, 'secrets', 'api.key'), join(workspace, 'alias.txt'))
+
+    const denied = ['secrets', join(workspace, 'providers.db')]
+
+    const inDeniedDir = await resolveWorkspacePath(workspace, 'secrets/api.key', {
+      deniedReadPaths: denied
+    })
+    expect(inDeniedDir.isDeniedRead).toBe(true)
+
+    const viaAlias = await resolveWorkspacePath(workspace, 'alias.txt', {
+      deniedReadPaths: denied
+    })
+    expect(viaAlias.isDeniedRead).toBe(true)
+
+    const adsDenied = await resolveWorkspacePath(workspace, 'providers.db:$DATA', {
+      allowMissing: true,
+      deniedReadPaths: denied
+    })
+    expect(adsDenied.isDeniedRead).toBe(true)
+
+    const siblingDir = await resolveWorkspacePath(workspace, 'secrets-public/readme.md', {
+      deniedReadPaths: denied
+    })
+    expect(siblingDir.isDeniedRead).toBe(false)
+    expect(await isPathDeniedForRead(workspace, siblingDir, denied)).toBe(false)
+  })
+
+  it.runIf(process.platform !== 'win32')(
+    'user faces a symlink swap on canonical target when writing or editing, then O_NOFOLLOW and queued revalidation reject it',
+    async () => {
+      const workspace = await createWorkspace()
+      const outsideFile = join(workspace, '..', 'outside-target.txt')
+      await writeFile(outsideFile, 'outside-original')
+      const symlinkPath = join(workspace, 'swapped-link.txt')
+      await symlink(outsideFile, symlinkPath)
+
+      await expect(defaultWriteOperations.writeFile(symlinkPath, 'pwned')).rejects.toThrow(/ELOOP/)
+      await expect(defaultEditOperations.readFile(symlinkPath)).rejects.toThrow(/ELOOP/)
+      expect(await readFile(outsideFile, 'utf8')).toBe('outside-original')
+
+      // Legitimate in-workspace symlink still works via canonical path resolution.
+      const realTarget = join(workspace, 'real.txt')
+      await writeFile(realTarget, 'hello world')
+      const localLink = join(workspace, 'local-link.txt')
+      await symlink(realTarget, localLink)
+      const signal = new AbortController().signal
+
+      await createEditTool().execute(
+        { file_path: 'local-link.txt', old_string: 'hello', new_string: 'hi' },
+        { cwd: workspace, toolCallId: 'edit-link', signal }
+      )
+      expect(await readFile(realTarget, 'utf8')).toBe('hi world')
+
+      // Revalidation inside withFileMutationQueue blocks a symlink swap during Write before writing.
+      let writeCalledAfterSwap = false
+      const writeTool = createWriteTool({
+        operations: {
+          async exists() {
+            return true
+          },
+          async mkdir() {
+            await unlink(localLink)
+            await symlink(outsideFile, localLink)
+          },
+          async writeFile(targetPath, content) {
+            writeCalledAfterSwap = true
+            await defaultWriteOperations.writeFile(targetPath, content)
+          }
+        }
+      })
+
+      await expect(
+        writeTool.execute(
+          { file_path: 'local-link.txt', content: 'pwned-via-write' },
+          { cwd: workspace, toolCallId: 'w-swap', signal }
+        )
+      ).rejects.toThrow(/changed|inside the session workspace/)
+      expect(writeCalledAfterSwap).toBe(false)
+      expect(await readFile(outsideFile, 'utf8')).toBe('outside-original')
+
+      // Restore in-workspace symlink and verify Edit revalidation blocks a swap between read and write.
+      await unlink(localLink)
+      await symlink(realTarget, localLink)
+      let editWriteCalledAfterSwap = false
+      const editTool = createEditTool({
+        operations: {
+          async readFile(targetPath) {
+            const content = await defaultEditOperations.readFile(targetPath)
+            await unlink(localLink)
+            await symlink(outsideFile, localLink)
+            return content
+          },
+          async writeFile(targetPath, content) {
+            editWriteCalledAfterSwap = true
+            await defaultEditOperations.writeFile(targetPath, content)
+          }
+        }
+      })
+
+      await expect(
+        editTool.execute(
+          { file_path: 'local-link.txt', old_string: 'hi', new_string: 'pwned' },
+          { cwd: workspace, toolCallId: 'e-swap', signal }
+        )
+      ).rejects.toThrow(/changed|inside the session workspace/)
+      expect(editWriteCalledAfterSwap).toBe(false)
+      expect(await readFile(realTarget, 'utf8')).toBe('hi world')
+      expect(await readFile(outsideFile, 'utf8')).toBe('outside-original')
+    }
+  )
 })

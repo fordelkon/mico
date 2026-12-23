@@ -1,16 +1,30 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, isAbsolute, relative } from 'node:path'
 
 import {
   PROTECTED_FILES,
+  PROTECTED_SEGMENT_SEQUENCES,
+  PROTECTED_SKILL_ROOTS,
   PROTECTED_SUBPATHS,
   canonicalizePath,
+  resolveDefaultDeniedHostReadPaths,
   resolveDeniedReadTargets
 } from './sandbox'
 import type { SeatbeltProfileOptions } from './types'
 
 const MACOS_SANDBOX_EXEC = '/usr/bin/sandbox-exec'
+const MAX_REGEX_GROUP_SIZE = 10
+
+type HardenedSeatbeltProfileOptions = SeatbeltProfileOptions & {
+  /**
+   * When true (default), deny reads of standard host credential paths
+   * (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.netrc`, `~/.pypirc`,
+   * `~/.config/gh`, `~/.docker/config.json`). Set to false to disable.
+   */
+  denyHostCredentialReads?: boolean
+}
 
 let cachedSeatbeltAvailable: boolean | undefined
 
@@ -42,7 +56,61 @@ function escapePosixRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-function buildSeatbeltProfile(cwd: string, options: SeatbeltProfileOptions = {}): string {
+function toCaseInsensitivePosixRegex(value: string): string {
+  let out = ''
+  for (const ch of value) {
+    if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')) {
+      out += `[${ch.toUpperCase()}${ch.toLowerCase()}]`
+    } else {
+      out += escapePosixRegex(ch)
+    }
+  }
+  return out
+}
+
+function chunkItems<T>(items: readonly T[], size: number): T[][] {
+  const groups: T[][] = []
+  for (let index = 0; index < items.length; index += size) {
+    groups.push(items.slice(index, index + size))
+  }
+  return groups
+}
+
+function isWithinDirectory(baseDir: string, candidate: string): boolean {
+  const rel = relative(baseDir, candidate)
+  return rel === '' || (!rel.startsWith('../') && rel !== '..' && !isAbsolute(rel))
+}
+
+/**
+ * Collects ancestor directories strictly inside `canonicalCwd` (and `canonicalCwd` itself)
+ * that could be renamed to move a denied-read target out from under path-based Seatbelt rules.
+ */
+function collectMoveBlockingAncestors(canonicalCwd: string, deniedTarget: string): string[] {
+  if (!isWithinDirectory(canonicalCwd, deniedTarget)) return []
+  const ancestors: string[] = []
+  let cursor = dirname(deniedTarget)
+  while (isWithinDirectory(canonicalCwd, cursor)) {
+    ancestors.push(cursor)
+    if (cursor === canonicalCwd) break
+    const parent = dirname(cursor)
+    if (parent === cursor) break
+    cursor = parent
+  }
+  return ancestors
+}
+
+function buildCaseInsensitivePathRegex(baseDir: string, target: string): string | undefined {
+  if (!isWithinDirectory(baseDir, target)) return undefined
+  const rel = relative(baseDir, target)
+  if (!rel) return undefined
+  const regexBase = escapeSbplString(escapePosixRegex(baseDir))
+  const regexRel = escapeSbplString(
+    rel.split('/').filter(Boolean).map(toCaseInsensitivePosixRegex).join('/')
+  )
+  return `^${regexBase}/${regexRel}(/.*)?$`
+}
+
+function buildSeatbeltProfile(cwd: string, options: HardenedSeatbeltProfileOptions = {}): string {
   const canonicalCwd = canonicalizePath(cwd)
   const escapedCwd = escapeSbplString(canonicalCwd)
   const regexCwd = escapeSbplString(escapePosixRegex(canonicalCwd))
@@ -58,22 +126,44 @@ function buildSeatbeltProfile(cwd: string, options: SeatbeltProfileOptions = {})
     (dir) => `  (subpath "${escapeSbplString(dir)}")`
   )
 
-  const denySubpaths = PROTECTED_SUBPATHS.map((sub) => `  (subpath "${escapedCwd}/${sub}")`).join(
-    '\n'
-  )
-  const denyLiterals = PROTECTED_FILES.map((file) => `  (literal "${escapedCwd}/${file}")`).join(
-    '\n'
+  const denySubpaths = [
+    ...PROTECTED_SUBPATHS,
+    ...PROTECTED_SKILL_ROOTS.filter(
+      (root) => !PROTECTED_SUBPATHS.some((sub) => root === sub || root.startsWith(`${sub}/`))
+    )
+  ].map((sub) => `  (subpath "${escapedCwd}/${escapeSbplString(sub)}")`)
+
+  const denyLiterals = PROTECTED_FILES.map(
+    (file) => `  (literal "${escapedCwd}/${escapeSbplString(file)}")`
   )
 
-  const protectedDirAlternation = PROTECTED_SUBPATHS.map((sub) =>
-    escapeSbplString(escapePosixRegex(sub))
-  ).join('|')
-  const protectedFileAlternation = [
-    ...PROTECTED_FILES.map((file) => escapeSbplString(escapePosixRegex(file))),
-    '\\\\.env\\\\.[^/]+',
-    '\\\\.yarnrc\\\\.[^/]+',
-    '\\\\.cargo/config\\\\.toml'
-  ].join('|')
+  const dirPatterns = PROTECTED_SUBPATHS.map((sub) =>
+    escapeSbplString(toCaseInsensitivePosixRegex(sub))
+  )
+  const dirRegexRules = chunkItems(dirPatterns, MAX_REGEX_GROUP_SIZE).map(
+    (group) => `  (regex "^${regexCwd}/(.*/)?(${group.join('|')})(/.*)?$")`
+  )
+
+  const rootOnlySkillPatterns = PROTECTED_SKILL_ROOTS.filter(
+    (root) => !PROTECTED_SUBPATHS.some((sub) => root === sub || root.startsWith(`${sub}/`))
+  ).map((root) => escapeSbplString(root.split('/').map(toCaseInsensitivePosixRegex).join('/')))
+  const skillRegexRules =
+    rootOnlySkillPatterns.length > 0
+      ? [`  (regex "^${regexCwd}/(${rootOnlySkillPatterns.join('|')})(/.*)?$")`]
+      : []
+
+  const sequencePatterns = PROTECTED_SEGMENT_SEQUENCES.map((sequence) =>
+    escapeSbplString(sequence.map(toCaseInsensitivePosixRegex).join('/'))
+  )
+  const filePatterns = [
+    ...PROTECTED_FILES.map((file) => escapeSbplString(toCaseInsensitivePosixRegex(file))),
+    `${escapeSbplString(toCaseInsensitivePosixRegex('.env.'))}[^/]+`,
+    `${escapeSbplString(toCaseInsensitivePosixRegex('.yarnrc.'))}[^/]+`,
+    ...sequencePatterns
+  ]
+  const fileRegexRules = chunkItems(filePatterns, MAX_REGEX_GROUP_SIZE).map(
+    (group) => `  (regex "^${regexCwd}/(.*/)?(${group.join('|')})$")`
+  )
 
   const sections = [
     '(version 1)',
@@ -87,22 +177,63 @@ function buildSeatbeltProfile(cwd: string, options: SeatbeltProfileOptions = {})
     '  (literal "/dev/ptmx")',
     ')',
     '(deny file-write*',
-    denySubpaths,
-    denyLiterals,
-    `  (regex "^${regexCwd}/(.*/)?(${protectedDirAlternation})(/.*)?$")`,
-    `  (regex "^${regexCwd}/(.*/)?(${protectedFileAlternation})$")`,
+    ...denySubpaths,
+    ...denyLiterals,
+    ...dirRegexRules,
+    ...skillRegexRules,
+    ...fileRegexRules,
     ')'
   ]
 
-  const deniedReadTargets = resolveDeniedReadTargets(options.deniedReadPaths)
+  const configuredDeniedReadPaths: string[] = []
+  if (options.denyHostCredentialReads !== false) {
+    configuredDeniedReadPaths.push(...resolveDefaultDeniedHostReadPaths())
+  }
+  if (options.deniedReadPaths?.length) {
+    configuredDeniedReadPaths.push(...options.deniedReadPaths)
+  }
+
+  const canonicalHome = canonicalizePath(homedir())
+  const deniedReadTargets = resolveDeniedReadTargets(configuredDeniedReadPaths, canonicalCwd)
   if (deniedReadTargets.length > 0) {
-    const denyReadRules = deniedReadTargets
-      .flatMap((target) => {
-        const escaped = escapeSbplString(target)
-        return [`  (literal "${escaped}")`, `  (subpath "${escaped}")`]
-      })
-      .join('\n')
-    sections.push('(deny file-read*', denyReadRules, ')')
+    const denyReadRuleLines: string[] = []
+    const moveBlockRuleLines: string[] = []
+    const seenMoveAncestors = new Set<string>()
+    const seenCaseRegexes = new Set<string>()
+
+    for (const target of deniedReadTargets) {
+      const escaped = escapeSbplString(target)
+      denyReadRuleLines.push(`  (literal "${escaped}")`, `  (subpath "${escaped}")`)
+      moveBlockRuleLines.push(`  (literal "${escaped}")`, `  (subpath "${escaped}")`)
+
+      const ciRegex =
+        buildCaseInsensitivePathRegex(canonicalCwd, target) ??
+        buildCaseInsensitivePathRegex(canonicalHome, target)
+      if (ciRegex && !seenCaseRegexes.has(ciRegex)) {
+        seenCaseRegexes.add(ciRegex)
+        denyReadRuleLines.push(`  (regex "${ciRegex}")`)
+        moveBlockRuleLines.push(`  (regex "${ciRegex}")`)
+      }
+
+      for (const ancestor of collectMoveBlockingAncestors(canonicalCwd, target)) {
+        if (!seenMoveAncestors.has(ancestor)) {
+          seenMoveAncestors.add(ancestor)
+          moveBlockRuleLines.push(`  (literal "${escapeSbplString(ancestor)}")`)
+          const ancestorCiRegex = buildCaseInsensitivePathRegex(canonicalCwd, ancestor)
+          if (ancestorCiRegex) {
+            const literalRegex = ancestorCiRegex.replace(/\(\/\.\*\)\?\$$/, '$')
+            if (!seenCaseRegexes.has(literalRegex)) {
+              seenCaseRegexes.add(literalRegex)
+              moveBlockRuleLines.push(`  (regex "${literalRegex}")`)
+            }
+          }
+        }
+      }
+    }
+
+    sections.push('(deny file-read*', ...denyReadRuleLines, ')')
+    // Trailing move-blocking rules close `mv .env x && cat x` and parent-directory rename bypasses.
+    sections.push('(deny file-write-unlink', ...moveBlockRuleLines, ')')
   }
 
   if (options.denyNetwork === true) {
@@ -112,4 +243,10 @@ function buildSeatbeltProfile(cwd: string, options: SeatbeltProfileOptions = {})
   return sections.join('\n')
 }
 
-export { buildSeatbeltProfile, isSeatbeltAvailable, MACOS_SANDBOX_EXEC }
+export {
+  buildSeatbeltProfile,
+  isSeatbeltAvailable,
+  MACOS_SANDBOX_EXEC,
+  resolveDefaultDeniedHostReadPaths,
+  type HardenedSeatbeltProfileOptions
+}

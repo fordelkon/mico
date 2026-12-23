@@ -1,6 +1,13 @@
 import * as z from 'zod'
 
 import {
+  classifyBashCommandIntent,
+  extractBashNetworkDirection,
+  isReadOnlyBashCommand,
+  type BashCommandIntentResult,
+  type BashNetworkDirection
+} from './bash-intent'
+import {
   DEFAULT_BASH_TIMEOUT_MS,
   defineAgentTool,
   emitToolOutputDelta,
@@ -8,6 +15,7 @@ import {
   ToolExecutionFailureError,
   type AgentTool,
   type BashCommandClassification,
+  type BashCommandIntent,
   type ToolExecutionContext,
   type ToolExecutionResult
 } from './contract'
@@ -112,267 +120,6 @@ type BashToolOptions = {
    * durable `ReadToolResult` handle to embed in the truncation notice.
    */
   onFullOutput?: BashFullOutputHook
-}
-
-// Segments classified by their leading program. A compound command is
-// read-only only when EVERY segment is in the read sets (or the neutral set,
-// whose members have no side effects but do not make a command a read).
-// Anything unclassifiable — including any redirect — fails closed to serial.
-// Programs with arbitrary execution or file output options (find, fd, tree)
-// stay serial. This scheduling hint never grants command permission.
-const BASH_SEARCH_SEGMENTS = new Set(['grep', 'rg'])
-const BASH_READ_SEGMENTS = new Set(['cat', 'head', 'tail', 'wc', 'jq', 'stat'])
-const BASH_LIST_SEGMENTS = new Set(['ls', 'du', 'df'])
-const BASH_NEUTRAL_SEGMENTS = new Set(['echo', 'printf'])
-// git is writable overall, but these read-only subcommands are common in agent turns.
-const BASH_GIT_READ_SUBCOMMANDS = new Set(['status', 'log', 'diff', 'show', 'ls-files'])
-
-const DANGEROUS_ENV_ASSIGNMENT_RE =
-  /(?:^|[;&|\n\r])\s*(?:(?:export|env|declare(?:\s+-[A-Za-z]+)*|typeset(?:\s+-[A-Za-z]+)*)\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)*?(GIT_SSH_COMMAND|GIT_SSH|GIT_EXTERNAL_DIFF|GIT_ASKPASS|SSH_ASKPASS|GIT_EXEC_PATH|GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_[A-Za-z0-9_]+|GIT_CONFIG_VALUE_[A-Za-z0-9_]+|ELECTRON_RUN_AS_NODE|(?:NPM_CONFIG|npm_config)_[A-Za-z0-9_]+|PERL5OPT|RUBYOPT|PAGER|GIT_PAGER|MANPAGER|LESSOPEN|LESSCLOSE|NODE_OPTIONS|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_INSERT_LIBRARIES|DYLD_FRAMEWORK_PATH|BASH_ENV|ENV|PROMPT_COMMAND|PYTHONPATH|PYTHONSTARTUP)=/
-
-const NETWORK_PIPE_EXEC_RE =
-  /\b(?:curl|wget|fetch|aria2c)\b[^\n|;]*\|\s*(?:sudo\s+|env\s+)*(?:sh|bash|zsh|dash|ksh|node|deno|bun|python|python3|perl|ruby|osascript)\b/i
-
-const NETWORK_SUBST_EXEC_RE =
-  /\b(?:sh|bash|zsh|dash|eval|source|node|python|python3|perl|ruby)\b[^\n;]*(?:\$\(|<\(|`)\s*(?:curl|wget|fetch)\b/i
-
-const ENCODED_PIPE_EXEC_RE =
-  /\b(?:base64\s+(?:-d|-D|--decode)|openssl\s+enc\s+[^\n|]*-d)\b[^\n|;]*\|\s*(?:sudo\s+|env\s+)*(?:sh|bash|zsh|dash|eval|node|python|python3|perl|ruby)\b/i
-
-const DESTRUCTIVE_GIT_RE =
-  /\bgit\s+(?:push\b[^\n;&|]*(?:--force(?:-with-lease)?|-f\b)|reset\s+--hard\b|clean\s+-[^\n;&|]*f|checkout\s+--\s+\.)/i
-
-const RM_COMMAND_WRAPPERS = new Set(['sudo', 'env', 'command', 'nohup', 'nice'])
-
-const WORKSPACE_VERIFY_UNSAFE_SYNTAX_RE = /&&|\|\||[;&|`<>]|\$\(|[\r\n]/
-
-const WORKSPACE_VERIFY_RE =
-  /^(?:pnpm(?:\s+(?:--filter\s+\S+|-F\s+\S+|--dir\s+\S+|-C\s+\S+|--workspace-root|-w))*\s+(?:(?:run\s+)?(?:test|lint|typecheck|check|build)\b|exec\s+(?:vitest|jest|tsc|oxlint|eslint|biome)\b)|(?:npm|yarn|bun)\s+(?:run\s+)?(?:test|lint|typecheck|check|build)\b|(?:npx|bunx)\s+(?:vitest|jest|tsc|oxlint|eslint|biome)\b|node\s+--test\b|vitest\b|jest\b|pytest\b|cargo\s+(?:test|check|clippy)\b|go\s+(?:test|vet)\b|tsc\b|oxlint\b|eslint\b)/i
-
-const SENSITIVE_READ_BASENAMES = new Set([
-  '.env',
-  '.npmrc',
-  '.yarnrc',
-  '.yarnrc.yml',
-  '.netrc',
-  '.pypirc',
-  'providers.db',
-  'providers.db-wal',
-  'providers.db-shm',
-  'id_rsa',
-  'id_ed25519',
-  'id_ecdsa',
-  'credentials'
-])
-const SENSITIVE_READ_SEGMENTS = new Set(['.ssh', '.aws', '.gnupg', '.kube'])
-const SENSITIVE_SYSTEM_PATHS_RE =
-  /^\/(?:private\/)?etc\/(?:passwd|shadow|master\.passwd|sudoers)(?:$|\/)|^\/proc(?:$|\/)/i
-
-function stripSimpleQuotes(token: string): string {
-  if (
-    token.length >= 2 &&
-    ((token.startsWith('"') && token.endsWith('"')) ||
-      (token.startsWith("'") && token.endsWith("'")))
-  ) {
-    return token.slice(1, -1)
-  }
-  return token
-}
-
-function isHighBlastRadiusRmTarget(rawTarget: string): boolean {
-  const target = stripSimpleQuotes(rawTarget)
-  if (!target) return false
-  if (
-    target === '/' ||
-    target === '/*' ||
-    target === '*' ||
-    target === './*' ||
-    target === '.' ||
-    target === './' ||
-    target === '..' ||
-    target.startsWith('../') ||
-    target === '~' ||
-    target.startsWith('~/') ||
-    target === '$HOME' ||
-    target === '${HOME}' ||
-    target.startsWith('$HOME/') ||
-    target.startsWith('${HOME}/')
-  ) {
-    return true
-  }
-  const normalized = target.replace(/\/+$/, '')
-  return normalized === '.git' || normalized === './.git' || normalized.endsWith('/.git')
-}
-
-function isDestructiveRmCommand(command: string): boolean {
-  const segments = command.split(/&&|\|\||[;|&(\n\r`]/)
-  for (const segment of segments) {
-    const tokens = segment.trim().split(/\s+/).filter(Boolean)
-    let index = 0
-    while (index < tokens.length) {
-      const token = tokens[index]
-      if (RM_COMMAND_WRAPPERS.has(token) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) {
-        index += 1
-        continue
-      }
-      break
-    }
-    const program = tokens[index]
-    if (!program) continue
-    const baseProgram = program.includes('/')
-      ? program.slice(program.lastIndexOf('/') + 1)
-      : program
-    if (baseProgram !== 'rm') continue
-
-    let hasRecursive = false
-    let hasForce = false
-    let endOfOptions = false
-    const targets: string[] = []
-
-    for (let cursor = index + 1; cursor < tokens.length; cursor += 1) {
-      const token = tokens[cursor]
-      if (!endOfOptions && token === '--') {
-        endOfOptions = true
-        continue
-      }
-      if (!endOfOptions && token.startsWith('-')) {
-        if (token === '--recursive') {
-          hasRecursive = true
-        } else if (token === '--force') {
-          hasForce = true
-        } else if (/^-[A-Za-z]+$/.test(token)) {
-          if (/[rR]/.test(token)) hasRecursive = true
-          if (token.includes('f')) hasForce = true
-        }
-        continue
-      }
-      targets.push(token)
-    }
-
-    if (hasRecursive && hasForce && targets.some(isHighBlastRadiusRmTarget)) {
-      return true
-    }
-  }
-  return false
-}
-
-function targetsSensitiveReadPath(token: string): boolean {
-  if (!token) return false
-  // Check git revspecs such as `HEAD:.env` as well as direct file path operands.
-  const candidates = token.includes(':') ? [token, ...token.split(':').filter(Boolean)] : [token]
-  for (const candidate of candidates) {
-    if (candidate.startsWith('~')) return true
-    if (SENSITIVE_SYSTEM_PATHS_RE.test(candidate)) return true
-    const parts = candidate.split(/[\\/]/).filter(Boolean)
-    for (const rawPart of parts) {
-      if (rawPart === '..') return true
-      const part = rawPart.replace(/[. ]+$/u, '').toLowerCase()
-      if (SENSITIVE_READ_SEGMENTS.has(part)) return true
-    }
-    const last = parts.at(-1)
-    if (last !== undefined) {
-      const base = last.replace(/[. ]+$/u, '').toLowerCase()
-      if (
-        SENSITIVE_READ_BASENAMES.has(base) ||
-        base.startsWith('.env.') ||
-        base.startsWith('.yarnrc.')
-      ) {
-        return true
-      }
-    }
-  }
-  return false
-}
-
-/**
- * Zero-token deterministic command intent & composition classifier inspired by `nah`.
- * Detects piped network/encoded execution, environment-variable binary hijacking,
- * and high-blast-radius git/filesystem mutations without extra model calls.
- */
-function classifyBashCommandIntent(command: string): BashCommandClassification {
-  const trimmed = command.trim()
-  if (!trimmed) return { intent: 'read_only' }
-
-  if (NETWORK_PIPE_EXEC_RE.test(trimmed) || NETWORK_SUBST_EXEC_RE.test(trimmed)) {
-    return {
-      intent: 'dangerous',
-      matchedRule: 'network_pipe_exec',
-      riskNotice:
-        'Pipes or substitutes remote network content directly into an interpreter (remote code execution vector).'
-    }
-  }
-
-  if (ENCODED_PIPE_EXEC_RE.test(trimmed)) {
-    return {
-      intent: 'dangerous',
-      matchedRule: 'encoded_pipe_exec',
-      riskNotice:
-        'Pipes base64-decoded content directly into an interpreter (obfuscated execution vector).'
-    }
-  }
-
-  const envMatch = DANGEROUS_ENV_ASSIGNMENT_RE.exec(trimmed)
-  if (envMatch) {
-    return {
-      intent: 'dangerous',
-      matchedRule: 'env_binary_hijack',
-      riskNotice: `Overrides execution-hijacking environment variable ${envMatch[1]} before running a command.`
-    }
-  }
-
-  if (isDestructiveRmCommand(trimmed)) {
-    return {
-      intent: 'dangerous',
-      matchedRule: 'destructive_fs_delete',
-      riskNotice:
-        'Performs a recursive forced deletion targeting root, home, wildcard, repository metadata, or parent traversal paths.'
-    }
-  }
-
-  if (DESTRUCTIVE_GIT_RE.test(trimmed)) {
-    return {
-      intent: 'dangerous',
-      matchedRule: 'destructive_git_history',
-      riskNotice:
-        'Discards uncommitted work or rewrites remote Git history (force-push / hard-reset / clean).'
-    }
-  }
-
-  if (isReadOnlyBashCommand(trimmed)) {
-    return { intent: 'read_only' }
-  }
-
-  if (!WORKSPACE_VERIFY_UNSAFE_SYNTAX_RE.test(trimmed) && WORKSPACE_VERIFY_RE.test(trimmed)) {
-    return { intent: 'workspace_verify' }
-  }
-
-  return { intent: 'standard' }
-}
-
-/** Only parallelize simple, recognized commands without env-var hijacks or shell expansions. */
-function isReadOnlyBashCommand(command: string): boolean {
-  // Shell expansion, quoting, or leading VAR=value assignments can hide execution hooks.
-  if (/[<>&$`()"'\\%^=]/.test(command.replaceAll('&&', ''))) return false
-  if (/\s--(?:output|pre|ext-diff|textconv)/.test(command)) return false
-  const segments = command.split(/&&|\|\||[;|\n]/)
-  return segments.every((segment) => {
-    const tokens = segment.trim().split(/\s+/).filter(Boolean)
-    const program = tokens[0]
-    if (!program || program.includes('=')) return false
-    if (tokens.slice(1).some(targetsSensitiveReadPath)) return false
-    if (BASH_SEARCH_SEGMENTS.has(program)) return true
-    if (BASH_READ_SEGMENTS.has(program)) return true
-    if (BASH_LIST_SEGMENTS.has(program)) return true
-    if (BASH_NEUTRAL_SEGMENTS.has(program)) return true
-    if (program === 'git') {
-      if (tokens.includes('-c') || tokens.some((tok) => tok.startsWith('--config-env'))) {
-        return false
-      }
-      const subcommand = tokens[1]
-      return subcommand !== undefined && BASH_GIT_READ_SUBCOMMANDS.has(subcommand)
-    }
-    return false
-  })
 }
 
 async function executeShell(
@@ -566,9 +313,14 @@ function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput> {
 export {
   classifyBashCommandIntent,
   createBashTool,
+  extractBashNetworkDirection,
   isReadOnlyBashCommand,
   MAX_BASH_CAPTURE_BYTES,
+  type BashCommandClassification,
+  type BashCommandIntent,
+  type BashCommandIntentResult,
   type BashFullOutputHook,
   type BashFullOutputMeta,
+  type BashNetworkDirection,
   type BashToolOptions
 }

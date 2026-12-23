@@ -600,7 +600,7 @@ describe('bash tool', () => {
     expect(profile).toContain(`(subpath ${JSON.stringify(canonicalCwd)})`)
     expect(profile).toContain('(deny file-read*')
     expect(profile).toContain(`(literal ${JSON.stringify(await realpath(deniedFile))})`)
-    expect(profile).toContain('\\\\.env\\\\.[^/]+')
+    expect(profile).toContain('\\\\.[Ee][Nn][Vv]\\\\.[^/]+')
 
     const bwrapArgs = buildBwrapArgs(cwd, { executable: '/bin/sh', arguments: ['-c'] }, 'echo hi', [
       deniedFile

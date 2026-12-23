@@ -193,12 +193,13 @@ function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput> {
       context.signal.throwIfAborted()
       const { file_path } = input
       const hunks = resolveHunks(input)
-      const { path: target, canonical } = await resolveWorkspacePath(context.cwd, file_path)
+      const target = await resolveWorkspacePath(context.cwd, file_path)
       return withFileMutationQueue(
-        target,
+        target.path,
         async () => {
           context.signal.throwIfAborted()
-          const original = await operations.readFile(target)
+          await target.revalidate()
+          const original = await operations.readFile(target.canonical)
           if (Buffer.byteLength(original, 'utf8') > MAX_WRITE_BYTES) {
             throw new Error(
               `File exceeds the ${MAX_WRITE_BYTES / 1024} KiB Edit size limit. Narrow edits or use a targeted script.`
@@ -233,16 +234,17 @@ function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput> {
 
           const summary = generateWindowedDiff(sourceLf, currentLf)
           context.signal.throwIfAborted()
+          await target.revalidate()
           emitToolOutputDelta(context, {
             stream: 'preview',
             delta: previewLines.join('\n')
           })
           const finalContent =
             bom + (lineEnding === '\r\n' ? currentLf.replaceAll('\n', '\r\n') : currentLf)
-          await operations.writeFile(target, finalContent)
+          await operations.writeFile(target.canonical, finalContent)
 
           const syntaxError = isLocalOperations
-            ? await checkWrittenFileSyntax(target, finalContent, context.signal)
+            ? await checkWrittenFileSyntax(target.path, finalContent, context.signal)
             : null
 
           const baseOutput =
@@ -261,7 +263,7 @@ function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput> {
           if (hunks.length > 1) details.editsApplied = hunks.length
           return fileMutationResult(file_path, baseOutput, details, syntaxError)
         },
-        { canonicalPath: canonical }
+        { canonicalPath: target.canonical }
       )
     }
   })

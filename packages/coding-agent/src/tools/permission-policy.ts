@@ -1,11 +1,14 @@
 import type { PermissionMode } from '../contracts'
 import type { ToolOperation } from './contract'
+import type { ActiveBashSandbox } from './operations/types'
 import type { WorkspacePath } from './path-policy'
 
 type PermissionPolicyOptions = {
   permissionMode?: PermissionMode
   autoAllowSafeCommands?: boolean
   protectSensitiveReads?: boolean
+  activeSandbox?: ActiveBashSandbox
+  deniedReadPaths?: readonly string[]
 }
 
 function canAutoApprove(
@@ -17,6 +20,7 @@ function canAutoApprove(
   if (hookAskReason !== undefined) return false
   if (operation.kind === 'read-only') return true
   if (operation.kind === 'file-read') {
+    if (target?.isDeniedRead) return false
     return !(options.protectSensitiveReads && target?.isSensitiveCredential)
   }
   if (
@@ -33,10 +37,29 @@ function canAutoApprove(
   )
 }
 
+function formatCommandApprovalReason(
+  activeSandbox: ActiveBashSandbox | undefined,
+  riskNotice: string | undefined
+): string {
+  let base: string
+  if (activeSandbox === 'seatbelt') {
+    base =
+      'This command runs inside the macOS Seatbelt sandbox (writes restricted to this workspace and temporary directories).'
+  } else if (activeSandbox === 'bwrap') {
+    base =
+      'This command runs inside the Linux bubblewrap sandbox (writes restricted to this workspace and temporary directories).'
+  } else {
+    base =
+      'This command runs on your computer without a sandbox and may access files outside this workspace.'
+  }
+  return riskNotice ? `${base} Risk notice: ${riskNotice}` : base
+}
+
 function buildApprovalReason(
   operation: ToolOperation,
   target: WorkspacePath | undefined,
-  hookAskReason?: string
+  hookAskReason?: string,
+  options?: Pick<PermissionPolicyOptions, 'activeSandbox'>
 ): string {
   if (operation.kind === 'mcp') {
     return [
@@ -52,9 +75,7 @@ function buildApprovalReason(
       ? hookAskReason.trim() || 'A beforeToolCall hook requires your approval.'
       : undefined) ??
     (operation.kind === 'command'
-      ? operation.riskNotice
-        ? `This command runs on your computer without a sandbox and may access files outside this workspace. Risk notice: ${operation.riskNotice}`
-        : 'This command runs on your computer without a sandbox and may access files outside this workspace.'
+      ? formatCommandApprovalReason(options?.activeSandbox, operation.riskNotice)
       : operation.kind === 'file-read'
         ? 'This operation reads a sensitive credential file and requires your approval.'
         : operation.kind === 'memory-write'

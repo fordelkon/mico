@@ -1,6 +1,7 @@
 import type { PermissionMode, ToolPermissionData } from '../contracts'
 import { toolRequestKey, type ToolCall, type ToolErrorKind } from '@mico/agent-core'
 import type { ToolOperation } from './contract'
+import type { ActiveBashSandbox } from './operations/types'
 import { buildApprovalReason, canAutoApprove } from './permission-policy'
 import { resolveWorkspacePath, type WorkspacePath } from './path-policy'
 
@@ -33,6 +34,16 @@ type ToolPermissionOptions = {
    * `.npmrc`, `.yarnrc*`, `.netrc`, `.pypirc`) require explicit approval.
    */
   protectSensitiveReads?: boolean
+  /**
+   * Active OS sandbox enforcing Bash execution (`'seatbelt'`, `'bwrap'`, or `'none'`).
+   * Used to produce accurate command approval reasons.
+   */
+  activeSandbox?: ActiveBashSandbox
+  /**
+   * Files or directories denied for reading (`Read`, `Grep`, `Glob`). Matching paths are
+   * hard-blocked before requesting approval.
+   */
+  deniedReadPaths?: readonly string[]
 }
 
 /** One workspace tool set belongs to a single turn attempt, including its nested reads. */
@@ -64,7 +75,15 @@ async function authorizeTool(
   const allowMissing = operation.kind === 'file-write' && operation.allowMissing
   let target: WorkspacePath | undefined
   if (fileOperation) {
-    target = await resolveWorkspacePath(cwd, fileOperation.path, { allowMissing })
+    target = await resolveWorkspacePath(cwd, fileOperation.path, {
+      allowMissing,
+      deniedReadPaths: operation.kind === 'file-read' ? options.deniedReadPaths : undefined
+    })
+  }
+  if (operation.kind === 'file-read' && target?.isDeniedRead) {
+    throw new ToolPermissionDeniedError(
+      `Blocked read of denied path in ${call.toolName}. The path is restricted by deniedReadPaths policy and the operation was not executed.`
+    )
   }
   if (
     operation.kind === 'command' &&
@@ -77,7 +96,7 @@ async function authorizeTool(
     )
   }
   if (canAutoApprove(operation, target, options, hookAskReason)) return
-  const reason = buildApprovalReason(operation, target, hookAskReason)
+  const reason = buildApprovalReason(operation, target, hookAskReason, options)
   if (!options.requestApproval)
     throw new ToolPermissionDeniedError(
       `Permission required for ${call.toolName}. No approval interface is available; the operation was not executed.`

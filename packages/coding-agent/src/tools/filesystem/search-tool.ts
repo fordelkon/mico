@@ -1,4 +1,6 @@
-import { relative, sep } from 'node:path'
+import { realpath } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { JsonObject } from '@mico/ai-providers'
 import * as z from 'zod'
 
@@ -10,7 +12,13 @@ import {
   type ToolExecutionResult
 } from '../contract'
 import { defaultSearchOperations, type SearchOperations } from '../operations'
-import { resolveWorkspacePath } from '../path-policy'
+import {
+  isPathDeniedForRead,
+  isSensitiveCredentialPath,
+  resolveWorkspacePath,
+  SENSITIVE_CREDENTIAL_EXCLUDE_GLOBS
+} from '../path-policy'
+import { ToolPermissionDeniedError } from '../permissions'
 import { truncateLine } from '../truncate'
 
 const MAX_GREP_LINE_CHARS = 500
@@ -109,14 +117,172 @@ type GrepInput = z.infer<typeof GrepInputSchema>
 
 type SearchToolOptions = {
   operations?: SearchOperations
+  /**
+   * When true, directory-scoped Grep appends negative ripgrep globs to exclude
+   * sensitive credential files (`.env`, `.env.*`, `.npmrc`, `.yarnrc*`, `.netrc`, `.pypirc`).
+   */
+  protectSensitiveReads?: boolean
+  /**
+   * Files or directories denied for reading. Paths inside this set are blocked when
+   * targeted directly and excluded from directory search results.
+   */
+  deniedReadPaths?: readonly string[]
 }
 
 async function resolveSearchTarget(
   path: string | undefined,
-  context: ToolExecutionContext
-): Promise<{ resolved: string; target: string }> {
-  const { path: resolved } = await resolveWorkspacePath(context.cwd, path ?? '.')
-  return { resolved, target: relative(context.cwd, resolved) || '.' }
+  context: ToolExecutionContext,
+  deniedReadPaths?: readonly string[]
+): Promise<{ resolved: string; canonical: string; target: string }> {
+  const workspacePath = await resolveWorkspacePath(context.cwd, path ?? '.', { deniedReadPaths })
+  if (workspacePath.isDeniedRead) {
+    throw new ToolPermissionDeniedError(
+      'Blocked read of denied path. The path is restricted by deniedReadPaths policy and the operation was not executed.'
+    )
+  }
+  return {
+    resolved: workspacePath.path,
+    canonical: workspacePath.canonical,
+    target: relative(context.cwd, workspacePath.path) || '.'
+  }
+}
+
+function expandHome(rawPath: string): string {
+  if (rawPath === '~') return homedir()
+  if (rawPath.startsWith('~/') || rawPath.startsWith('~\\')) {
+    return join(homedir(), rawPath.slice(2))
+  }
+  return rawPath
+}
+
+function addRelativeExcludeGlobs(baseDir: string, targetPath: string, globs: Set<string>): void {
+  const rel = relative(baseDir, targetPath)
+  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return
+  const posixRel = rel.split(sep).join('/')
+  globs.add(`!${posixRel}`)
+  globs.add(`!${posixRel}/**`)
+}
+
+async function buildDeniedReadExcludeGlobs(
+  cwd: string,
+  searchRoot: string,
+  deniedReadPaths: readonly string[] | undefined
+): Promise<string[]> {
+  if (!deniedReadPaths?.length) return []
+  const lexicalCwd = resolve(cwd)
+  let canonicalCwd = lexicalCwd
+  try {
+    canonicalCwd = await realpath(lexicalCwd)
+  } catch {
+    // Keep lexical cwd if realpath fails.
+  }
+  const globs = new Set<string>()
+  for (const rawEntry of deniedReadPaths) {
+    const trimmed = rawEntry.trim()
+    if (!trimmed) continue
+    const expanded = expandHome(trimmed)
+    const candidates = isAbsolute(expanded)
+      ? [resolve(expanded)]
+      : [resolve(lexicalCwd, expanded), resolve(canonicalCwd, expanded)]
+    for (const candidate of candidates) {
+      addRelativeExcludeGlobs(lexicalCwd, candidate, globs)
+      addRelativeExcludeGlobs(canonicalCwd, candidate, globs)
+      addRelativeExcludeGlobs(searchRoot, candidate, globs)
+      try {
+        const canonicalCandidate = await realpath(candidate)
+        addRelativeExcludeGlobs(lexicalCwd, canonicalCandidate, globs)
+        addRelativeExcludeGlobs(canonicalCwd, canonicalCandidate, globs)
+        addRelativeExcludeGlobs(searchRoot, canonicalCandidate, globs)
+      } catch {
+        // Non-existent target; lexical globs suffice.
+      }
+    }
+  }
+  return [...globs]
+}
+
+function extractGrepLineFilePath(
+  line: string,
+  mode: 'content' | 'files_with_matches' | 'count',
+  lineNumbersEnabled: boolean
+): string | null {
+  if (mode === 'files_with_matches') return line
+  if (mode === 'count') {
+    const idx = line.lastIndexOf(':')
+    return idx > 0 ? line.slice(0, idx) : line
+  }
+  if (line === '--') return null
+  if (lineNumbersEnabled) {
+    const match = /^(.+?)[:-]\d+[:-]/.exec(line)
+    if (match) return match[1]
+  }
+  const colonIdx = line.indexOf(':')
+  if (colonIdx > 0) return line.slice(0, colonIdx)
+  const dashIdx = line.indexOf('-')
+  if (dashIdx > 0) return line.slice(0, dashIdx)
+  return line
+}
+
+async function tryCanonicalizeFile(absPath: string): Promise<string> {
+  try {
+    return await realpath(absPath)
+  } catch {
+    return absPath
+  }
+}
+
+async function filterDeniedGrepLines(
+  lines: readonly string[],
+  cwd: string,
+  mode: 'content' | 'files_with_matches' | 'count',
+  lineNumbersEnabled: boolean,
+  excludeSensitive: boolean,
+  deniedReadPaths: readonly string[] | undefined
+): Promise<string[]> {
+  if (!excludeSensitive && !deniedReadPaths?.length) return [...lines]
+  const pathDecisionCache = new Map<string, boolean>()
+  const kept: string[] = []
+  for (const line of lines) {
+    const filePath = extractGrepLineFilePath(line, mode, lineNumbersEnabled)
+    if (filePath === null) {
+      kept.push(line)
+      continue
+    }
+    let blocked = pathDecisionCache.get(filePath)
+    if (blocked === undefined) {
+      const normalizedRel = filePath.replace(/^\.[\\/]/, '')
+      const absPath = resolve(cwd, normalizedRel)
+      const canonical = await tryCanonicalizeFile(absPath)
+      const isSensitiveBlocked =
+        excludeSensitive &&
+        (isSensitiveCredentialPath(absPath) || isSensitiveCredentialPath(canonical))
+      const isDeniedBlocked = deniedReadPaths?.length
+        ? await isPathDeniedForRead(cwd, { path: absPath, canonical }, deniedReadPaths)
+        : false
+      blocked = isSensitiveBlocked || isDeniedBlocked
+      pathDecisionCache.set(filePath, blocked)
+    }
+    if (!blocked) kept.push(line)
+  }
+  return kept
+}
+
+async function filterDeniedGlobFiles(
+  files: readonly string[],
+  cwd: string,
+  deniedReadPaths: readonly string[] | undefined
+): Promise<string[]> {
+  if (!deniedReadPaths?.length) return [...files]
+  const kept: string[] = []
+  for (const file of files) {
+    const normalizedRel = file.replace(/^\.[\\/]/, '')
+    const absPath = resolve(cwd, normalizedRel)
+    const canonical = await tryCanonicalizeFile(absPath)
+    if (!(await isPathDeniedForRead(cwd, { path: absPath, canonical }, deniedReadPaths))) {
+      kept.push(file)
+    }
+  }
+  return kept
 }
 
 function publishSearch(
@@ -142,16 +308,24 @@ function createGlobTool(options: SearchToolOptions = {}): AgentTool<GlobInput> {
     ],
     inputSchema: GlobInputSchema,
     isConcurrencySafe: () => true,
-    operation: () => ({ kind: 'read-only' }),
+    operation: ({ path }) =>
+      path !== undefined ? { kind: 'file-read', path } : { kind: 'read-only' },
     async execute({ pattern, path }, context) {
-      const { resolved, target } = await resolveSearchTarget(path, context)
+      const { resolved, target } = await resolveSearchTarget(path, context, options.deniedReadPaths)
       if (!(await operations.isDirectory(resolved)))
         throw new Error('Glob path must be a directory. Use Grep or Read for a file.')
-      const files = await operations.runRipgrep(
-        ['--files', '--sortr', 'modified', '--glob', pattern, '--', target],
+      const args = ['--files', '--sortr', 'modified', '--glob', pattern]
+      const deniedGlobs = await buildDeniedReadExcludeGlobs(
         context.cwd,
-        context.signal
+        resolved,
+        options.deniedReadPaths
       )
+      for (const excludeGlob of deniedGlobs) {
+        args.push('--glob', excludeGlob)
+      }
+      args.push('--', target)
+      const rawFiles = await operations.runRipgrep(args, context.cwd, context.signal)
+      const files = await filterDeniedGlobFiles(rawFiles, context.cwd, options.deniedReadPaths)
       const visible = files
         .slice(0, 200)
         .map((file) => file.split(sep).join('/').replace(/^\.\//, ''))
@@ -185,9 +359,11 @@ function createGrepTool(options: SearchToolOptions = {}): AgentTool<GrepInput> {
     ],
     inputSchema: GrepInputSchema,
     isConcurrencySafe: () => true,
-    operation: () => ({ kind: 'read-only' }),
+    operation: ({ path }) =>
+      path !== undefined ? { kind: 'file-read', path } : { kind: 'read-only' },
     async execute(input, context) {
       const mode = input.output_mode ?? 'files_with_matches'
+      const lineNumbersEnabled = input['-n'] !== false
       const hasContextLines =
         mode === 'content' &&
         (input.context !== undefined ||
@@ -202,7 +378,7 @@ function createGrepTool(options: SearchToolOptions = {}): AgentTool<GrepInput> {
       if (mode === 'count') args.push('--count')
       if (mode === 'content') {
         args.push(
-          input['-n'] === false ? '--no-line-number' : '--line-number',
+          lineNumbersEnabled ? '--line-number' : '--no-line-number',
           '--max-columns',
           String(MAX_GREP_LINE_CHARS),
           '--max-columns-preview'
@@ -216,10 +392,49 @@ function createGrepTool(options: SearchToolOptions = {}): AgentTool<GrepInput> {
       if (input.multiline) args.push('--multiline', '--multiline-dotall')
       if (input.glob !== undefined) args.push('--glob', input.glob)
       if (input.type !== undefined) args.push('--type', input.type)
-      const { target: targetPath } = await resolveSearchTarget(input.path, context)
+
+      const { resolved, target: targetPath } = await resolveSearchTarget(
+        input.path,
+        context,
+        options.deniedReadPaths
+      )
+      const needsDirectoryCheck = Boolean(
+        options.protectSensitiveReads || options.deniedReadPaths?.length
+      )
+      const isDirectoryTarget = needsDirectoryCheck
+        ? input.path === undefined || (await operations.isDirectory(resolved))
+        : false
+      const excludeSensitive = Boolean(options.protectSensitiveReads && isDirectoryTarget)
+
+      // Negative globs are placed AFTER any user-supplied `--glob` so ripgrep always
+      // prioritizes credential and denied-path exclusions.
+      if (excludeSensitive) {
+        for (const excludeGlob of SENSITIVE_CREDENTIAL_EXCLUDE_GLOBS) {
+          args.push('--glob', excludeGlob)
+        }
+      }
+      if (isDirectoryTarget && options.deniedReadPaths?.length) {
+        const deniedGlobs = await buildDeniedReadExcludeGlobs(
+          context.cwd,
+          resolved,
+          options.deniedReadPaths
+        )
+        for (const excludeGlob of deniedGlobs) {
+          args.push('--glob', excludeGlob)
+        }
+      }
+
       args.push('--regexp', input.pattern, '--', targetPath)
       const rawLines = await operations.runRipgrep(args, context.cwd, context.signal)
-      const normalizedLines = rawLines.map((line) =>
+      const filteredLines = await filterDeniedGrepLines(
+        rawLines,
+        context.cwd,
+        mode,
+        lineNumbersEnabled,
+        excludeSensitive,
+        isDirectoryTarget ? options.deniedReadPaths : undefined
+      )
+      const normalizedLines = filteredLines.map((line) =>
         mode === 'content' ? truncateLine(line, MAX_GREP_LINE_CHARS) : line
       )
       const lines = hasContextLines ? normalizedLines : sortGrepLinesByPath(normalizedLines, mode)
