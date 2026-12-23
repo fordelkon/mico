@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { providerFinish, type ProviderStreamPart } from '@mico/ai-providers'
 import { ToolPermissionDataSchema } from '@mico/coding-agent/contracts'
 import { afterEach, describe, expect, it } from 'vitest'
+import { AuxiliaryUsageStore } from './auxiliary-usage'
 import { SessionHost } from './session-host'
 import { SqliteSessionStore } from './sqlite-session-store'
 import { readUsage } from './usage'
@@ -560,5 +561,173 @@ describe('Session diagnostics', () => {
         }
       ]
     })
+  })
+
+  it('user inspects usage and cache diagnostics when auxiliary steps exist, then totals include subagent, critic, and compaction tokens', async () => {
+    const { database } = await createSessionStore()
+    const runtime = new SqliteSessionStore({ database })
+    const auxStore = new AuxiliaryUsageStore(database)
+    const sessionId = runtime.createSession({
+      title: 'aux-usage-diagnostics',
+      projectId: 'proj-aux',
+      cwd: '/workspace/mico',
+      defaultProfile: profile
+    }).id
+
+    const run = runtime.beginTurn({
+      sessionId,
+      requestId: 'turn-with-aux',
+      profile,
+      userMessage,
+      retry: false
+    })
+    run.recordModelStep({
+      index: 1,
+      assistant,
+      usage: {
+        inputTokens: 1_000,
+        outputTokens: 200,
+        cachedInputTokens: 300,
+        cacheWriteTokens: 100,
+        totalTokens: 1_200
+      }
+    })
+    run.complete(assistant)
+
+    // Same-model subagent step attaches to the run and merges into the same model usage row.
+    auxStore.recordStep({
+      sessionId,
+      runId: run.runId,
+      sourceKind: 'subagent_step',
+      traceId: 'trace-aux',
+      spanId: 'span-sub-1',
+      role: 'explorer',
+      workerId: 'wrk-1',
+      providerId: profile.providerId,
+      modelId: profile.modelId,
+      usage: {
+        inputTokens: 400,
+        outputTokens: 100,
+        cachedInputTokens: 150,
+        cacheWriteTokens: 50,
+        totalTokens: 500
+      },
+      durationMs: 120
+    })
+
+    // Heterogeneous-model critic step produces its own model row in `readUsage()`.
+    auxStore.recordStep({
+      sessionId,
+      runId: run.runId,
+      sourceKind: 'critic_step',
+      traceId: 'trace-aux',
+      spanId: 'span-critic-1',
+      role: 'critic',
+      providerId: profile.providerId,
+      modelId: 'fast-critic-model',
+      usage: {
+        inputTokens: 250,
+        outputTokens: 50,
+        totalTokens: 300
+      },
+      durationMs: 80
+    })
+
+    // Session-level compaction step (`runId: null`).
+    auxStore.recordStep({
+      sessionId,
+      runId: null,
+      sourceKind: 'compaction_step',
+      traceId: 'trace-compact',
+      spanId: 'span-compact-1',
+      role: 'compaction',
+      providerId: profile.providerId,
+      modelId: profile.modelId,
+      usage: {
+        inputTokens: 500,
+        outputTokens: 100,
+        totalTokens: 600
+      },
+      durationMs: 200
+    })
+
+    // Strict IPC SessionDiagnosticsSchema stays 100% backward-compatible.
+    const ipcReport = runtime.getSessionDiagnostics(sessionId)
+    expect(ipcReport).toMatchObject({
+      sessionId,
+      turns: 1,
+      runs: 1,
+      modelSteps: 1
+    })
+
+    // Cache diagnostics folds auxiliary token totals and exposes per-source `auxiliaryTokens`.
+    const cacheSummary = runtime.getSessionCacheDiagnostics(sessionId)
+    expect(cacheSummary).toEqual({
+      sessionId,
+      reportedTokens: 2_600,
+      inputTokens: 2_150,
+      outputTokens: 450,
+      cachedInputTokens: 450,
+      cacheWriteTokens: 150,
+      tokenSteps: 4,
+      cachedSteps: 2,
+      cacheWriteSteps: 2,
+      auxiliaryTokens: {
+        subagentTokens: 500,
+        criticTokens: 300,
+        compactionTokens: 600
+      },
+      recent: [
+        {
+          turnOrdinal: 1,
+          attempt: 1,
+          status: 'completed',
+          reportedTokens: 2_000,
+          inputTokens: 1_650,
+          outputTokens: 350,
+          cachedInputTokens: 450,
+          cacheWriteTokens: 150,
+          tokenSteps: 3,
+          cachedSteps: 2,
+          cacheWriteSteps: 2,
+          sampled: false
+        }
+      ]
+    })
+
+    // Usage report merges same-model auxiliary steps without inflating run count, and tracks heterogeneous models separately.
+    const usageRows = readUsage(database, 'all')
+    expect(usageRows).toEqual([
+      {
+        model: profile.modelId,
+        workspace: 'mico',
+        runs: 1,
+        failed: 0,
+        calls: 0,
+        checkpoints: 0,
+        steps: 3,
+        reportedSteps: 3,
+        tokens: 2_300,
+        input: 1_900,
+        output: 400,
+        cacheRead: 450,
+        cacheWrite: 150
+      },
+      {
+        model: 'fast-critic-model',
+        workspace: 'mico',
+        runs: 0,
+        failed: 0,
+        calls: 0,
+        checkpoints: 0,
+        steps: 1,
+        reportedSteps: 1,
+        tokens: 300,
+        input: 250,
+        output: 50,
+        cacheRead: null,
+        cacheWrite: null
+      }
+    ])
   })
 })

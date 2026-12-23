@@ -5,6 +5,7 @@ import {
   type SessionDiagnostics,
   SessionDiagnosticsSchema
 } from '@shared/ipc/schemas/diagnostics'
+import type { AuxiliaryStepSourceKind } from './auxiliary-usage'
 
 // Aggregates run diagnostics directly from normalized tables (`runs`, `model_steps`,
 // `tool_ledger`, `turn_steering`, `context_checkpoints`, `compaction_notices`) without
@@ -100,6 +101,32 @@ const diagnosticsQuery = `
   ORDER BY t.ordinal DESC, r.attempt DESC
 `
 
+const auxiliaryByRunQuery = `
+  SELECT
+    run_id AS runId,
+    SUM(COALESCE(total_tokens, input_tokens + output_tokens)) AS reportedTokens,
+    SUM(input_tokens) AS inputTokens,
+    SUM(output_tokens) AS outputTokens,
+    SUM(cached_input_tokens) AS cachedInputTokens,
+    SUM(cache_write_tokens) AS cacheWriteTokens,
+    COUNT(COALESCE(total_tokens, input_tokens + output_tokens)) AS tokenSteps,
+    COUNT(cached_input_tokens) AS cachedSteps,
+    COUNT(cache_write_tokens) AS cacheWriteSteps
+  FROM auxiliary_model_steps
+  WHERE session_id = ?
+  GROUP BY run_id
+`
+
+const auxiliaryBreakdownQuery = `
+  SELECT
+    source_kind AS sourceKind,
+    COUNT(*) AS steps,
+    COALESCE(SUM(COALESCE(total_tokens, input_tokens + output_tokens)), 0) AS tokens
+  FROM auxiliary_model_steps
+  WHERE session_id = ?
+  GROUP BY source_kind
+`
+
 type RunDiagnosticsRow = {
   id: string
   turnOrdinal: number
@@ -124,6 +151,30 @@ type RunDiagnosticsRow = {
   tokenSteps: number
   cachedSteps: number
   cacheWriteSteps: number
+}
+
+type AuxiliaryRunRow = {
+  runId: string | null
+  reportedTokens: number | null
+  inputTokens: number | null
+  outputTokens: number | null
+  cachedInputTokens: number | null
+  cacheWriteTokens: number | null
+  tokenSteps: number
+  cachedSteps: number
+  cacheWriteSteps: number
+}
+
+type AuxiliaryBreakdownRow = {
+  sourceKind: AuxiliaryStepSourceKind
+  steps: number
+  tokens: number
+}
+
+interface AuxiliaryTokenBreakdown {
+  subagentTokens: number
+  criticTokens: number
+  compactionTokens: number
 }
 
 interface RunTokenCacheSummary {
@@ -151,6 +202,7 @@ interface SessionTokenCacheSummary {
   tokenSteps: number
   cachedSteps: number
   cacheWriteSteps: number
+  auxiliaryTokens?: AuxiliaryTokenBreakdown
   recent: RunTokenCacheSummary[]
 }
 
@@ -164,6 +216,21 @@ function queryRunDiagnostics(database: SessionDatabase, sessionId: string): RunD
   return database.connection
     .prepare(diagnosticsQuery)
     .all(sessionId, sessionId, sessionId, sessionId, sessionId, sessionId) as RunDiagnosticsRow[]
+}
+
+function queryAuxiliaryRunTotals(database: SessionDatabase, sessionId: string): AuxiliaryRunRow[] {
+  // SAFETY: fixed SQL selects exact scalar columns matching AuxiliaryRunRow.
+  return database.connection.prepare(auxiliaryByRunQuery).all(sessionId) as AuxiliaryRunRow[]
+}
+
+function queryAuxiliaryBreakdown(
+  database: SessionDatabase,
+  sessionId: string
+): AuxiliaryBreakdownRow[] {
+  // SAFETY: fixed SQL selects exact scalar columns matching AuxiliaryBreakdownRow.
+  return database.connection
+    .prepare(auxiliaryBreakdownQuery)
+    .all(sessionId) as AuxiliaryBreakdownRow[]
 }
 
 function getSessionDiagnostics(database: SessionDatabase, sessionId: string): SessionDiagnostics {
@@ -225,7 +292,8 @@ function getSessionDiagnostics(database: SessionDatabase, sessionId: string): Se
 
 /**
  * Summarizes prompt-cache token metrics (`cachedInputTokens`, `cacheWriteTokens`)
- * alongside total/input/output token counts without widening the strict IPC contract
+ * alongside total/input/output token counts (including `auxiliary_model_steps` totals and
+ * optional per-source `auxiliaryTokens` breakdown) without widening the strict IPC contract
  * of `SessionDiagnosticsSchema`.
  */
 function getSessionCacheDiagnostics(
@@ -245,37 +313,90 @@ function getSessionCacheDiagnostics(
     recent: []
   }
 
+  const auxByRun = new Map<string, AuxiliaryRunRow>()
+  const unattachedAux: AuxiliaryRunRow[] = []
+  for (const auxRow of queryAuxiliaryRunTotals(database, sessionId)) {
+    if (auxRow.runId !== null) {
+      auxByRun.set(auxRow.runId, auxRow)
+    } else {
+      unattachedAux.push(auxRow)
+    }
+  }
+
+  const seenRunIds = new Set<string>()
   let seen = 0
   for (const row of queryRunDiagnostics(database, sessionId)) {
-    summary.reportedTokens = addOptionalSum(summary.reportedTokens, row.reportedTokens)
-    summary.inputTokens = addOptionalSum(summary.inputTokens, row.inputTokens)
-    summary.outputTokens = addOptionalSum(summary.outputTokens, row.outputTokens)
-    summary.cachedInputTokens = addOptionalSum(summary.cachedInputTokens, row.cachedInputTokens)
-    summary.cacheWriteTokens = addOptionalSum(summary.cacheWriteTokens, row.cacheWriteTokens)
-    summary.tokenSteps += row.tokenSteps
-    summary.cachedSteps += row.cachedSteps
-    summary.cacheWriteSteps += row.cacheWriteSteps
+    seenRunIds.add(row.id)
+    const aux = auxByRun.get(row.id)
+    const runReported = addOptionalSum(row.reportedTokens, aux?.reportedTokens ?? null)
+    const runInput = addOptionalSum(row.inputTokens, aux?.inputTokens ?? null)
+    const runOutput = addOptionalSum(row.outputTokens, aux?.outputTokens ?? null)
+    const runCachedInput = addOptionalSum(row.cachedInputTokens, aux?.cachedInputTokens ?? null)
+    const runCacheWrite = addOptionalSum(row.cacheWriteTokens, aux?.cacheWriteTokens ?? null)
+    const runTokenSteps = row.tokenSteps + (aux?.tokenSteps ?? 0)
+    const runCachedSteps = row.cachedSteps + (aux?.cachedSteps ?? 0)
+    const runCacheWriteSteps = row.cacheWriteSteps + (aux?.cacheWriteSteps ?? 0)
+
+    summary.reportedTokens = addOptionalSum(summary.reportedTokens, runReported)
+    summary.inputTokens = addOptionalSum(summary.inputTokens, runInput)
+    summary.outputTokens = addOptionalSum(summary.outputTokens, runOutput)
+    summary.cachedInputTokens = addOptionalSum(summary.cachedInputTokens, runCachedInput)
+    summary.cacheWriteTokens = addOptionalSum(summary.cacheWriteTokens, runCacheWrite)
+    summary.tokenSteps += runTokenSteps
+    summary.cachedSteps += runCachedSteps
+    summary.cacheWriteSteps += runCacheWriteSteps
+
     if (seen < RECENT_RUN_LIMIT) {
       summary.recent.push({
         turnOrdinal: row.turnOrdinal,
         attempt: row.attempt,
         status: row.status,
-        reportedTokens: row.reportedTokens,
-        inputTokens: row.inputTokens,
-        outputTokens: row.outputTokens,
-        cachedInputTokens: row.cachedInputTokens,
-        cacheWriteTokens: row.cacheWriteTokens,
-        tokenSteps: row.tokenSteps,
-        cachedSteps: row.cachedSteps,
-        cacheWriteSteps: row.cacheWriteSteps,
+        reportedTokens: runReported,
+        inputTokens: runInput,
+        outputTokens: runOutput,
+        cachedInputTokens: runCachedInput,
+        cacheWriteTokens: runCacheWrite,
+        tokenSteps: runTokenSteps,
+        cachedSteps: runCachedSteps,
+        cacheWriteSteps: runCacheWriteSteps,
         sampled: false
       })
     }
     seen += 1
   }
 
+  // Include session-scoped auxiliary rows (`run_id IS NULL` or runs not in `runs` list).
+  for (const [runId, aux] of auxByRun.entries()) {
+    if (!seenRunIds.has(runId)) unattachedAux.push(aux)
+  }
+  for (const aux of unattachedAux) {
+    summary.reportedTokens = addOptionalSum(summary.reportedTokens, aux.reportedTokens)
+    summary.inputTokens = addOptionalSum(summary.inputTokens, aux.inputTokens)
+    summary.outputTokens = addOptionalSum(summary.outputTokens, aux.outputTokens)
+    summary.cachedInputTokens = addOptionalSum(summary.cachedInputTokens, aux.cachedInputTokens)
+    summary.cacheWriteTokens = addOptionalSum(summary.cacheWriteTokens, aux.cacheWriteTokens)
+    summary.tokenSteps += aux.tokenSteps
+    summary.cachedSteps += aux.cachedSteps
+    summary.cacheWriteSteps += aux.cacheWriteSteps
+  }
+
+  const breakdownRows = queryAuxiliaryBreakdown(database, sessionId)
+  if (breakdownRows.length > 0) {
+    const auxiliaryTokens: AuxiliaryTokenBreakdown = {
+      subagentTokens: 0,
+      criticTokens: 0,
+      compactionTokens: 0
+    }
+    for (const row of breakdownRows) {
+      if (row.sourceKind === 'subagent_step') auxiliaryTokens.subagentTokens += row.tokens
+      else if (row.sourceKind === 'critic_step') auxiliaryTokens.criticTokens += row.tokens
+      else if (row.sourceKind === 'compaction_step') auxiliaryTokens.compactionTokens += row.tokens
+    }
+    summary.auxiliaryTokens = auxiliaryTokens
+  }
+
   return summary
 }
 
 export { getSessionCacheDiagnostics, getSessionDiagnostics }
-export type { RunTokenCacheSummary, SessionTokenCacheSummary }
+export type { AuxiliaryTokenBreakdown, RunTokenCacheSummary, SessionTokenCacheSummary }

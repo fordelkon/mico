@@ -446,5 +446,11 @@ class WorkspaceSnapshotStore {
   }
 }
 
-export { buildHardenedGitEnv, CHECKPOINT_IGNORED_DIRS, HARDENED_GIT_FLAGS, WorkspaceSnapshotStore }
+export {
+  buildHardenedGitEnv,
+  CHECKPOINT_IGNORED_DIRS,
+  HARDENED_GIT_FLAGS,
+  runGit,
+  WorkspaceSnapshotStore
+}
 export type { WorkspaceSnapshotRecord, WorkspaceSnapshotStoreOptions }
