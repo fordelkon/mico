@@ -27,39 +27,23 @@ import {
   type ModelLoopPrepareStepContext,
   type NextStepContext,
   type ToolCall,
-  type ToolExecution,
   type ToolExecutionPort,
   type ToolExecutionTrace
 } from '../index'
+import { createToolPort, deferred, makeToolExecution, providerOf } from '../test-helpers'
 import { RepeatedToolFailures } from './repeated-tool-failures'
-
-interface Deferred<T> {
-  promise: Promise<T>
-  resolve: (value: T) => void
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve: (value: T) => void = () => {}
-  const promise = new Promise<T>((complete) => {
-    resolve = complete
-  })
-  return { promise, resolve }
-}
 
 function scriptedInput(
   turns: ProviderStreamPart[][],
   requests: ChatProviderStreamInput[] = []
 ): ModelLoopInput {
-  const provider: ChatProvider = {
-    getModelCapabilities: async () => null,
-    stream: async (input) => {
-      const turn = turns[requests.length]
-      requests.push(input)
-      return (async function* () {
-        yield* turn
-      })()
-    }
-  }
+  const provider = providerOf(async (input) => {
+    const turn = turns[requests.length]
+    requests.push(input)
+    return (async function* () {
+      yield* turn
+    })()
+  })
   return {
     provider,
     messages: [{ role: 'user', parts: [{ type: 'text', text: 'Answer fully.' }] }],
@@ -69,20 +53,11 @@ function scriptedInput(
   }
 }
 
-function makeExecution(toolCallId: string, toolName: string, output: string): ToolExecution {
-  return {
-    result: { type: 'tool-result', toolCallId, toolName, output, isError: false },
-    trace: {
-      toolCallId,
-      toolName,
-      input: { target: toolCallId },
-      output,
-      isError: false,
-      startedAt: 10,
-      finishedAt: 20,
-      durationMs: 10
-    }
-  }
+function makeExecution(toolCallId: string, toolName: string, output: string) {
+  return makeToolExecution(
+    { toolCallId, toolName, input: { target: toolCallId } },
+    { output, startedAt: 10, finishedAt: 20 }
+  )
 }
 
 describe('runModelLoop', () => {
@@ -122,6 +97,33 @@ describe('runModelLoop', () => {
         ]
       }
     ])
+  })
+
+  it('user receives an unknown legacy finish when the stream ends, then completion is rejected', async () => {
+    // SAFETY: exercises a legacy finish category received at the runtime boundary.
+    const unknownFinish = JSON.parse('{"type":"finish","finishReason":"unknown"}') as UIMessageChunk
+
+    await expect(runModelLoop(scriptedInput([[unknownFinish]]))).rejects.toMatchObject({
+      name: 'ProviderError',
+      kind: 'provider'
+    })
+  })
+
+  it('user sees an error when tools are used outside a project, then the run fails', async () => {
+    const input = scriptedInput([
+      [
+        {
+          type: 'tool-input-available',
+          toolCallId: 'call-1',
+          toolName: 'Read',
+          input: { file_path: 'a.txt' }
+        }
+      ]
+    ])
+
+    await expect(runModelLoop(input)).rejects.toThrow(
+      'The model requested a tool outside a project session.'
+    )
   })
 
   it('user requests a tool when recording model intent fails, then dispatch never starts', async () => {
@@ -658,22 +660,46 @@ describe('runModelLoop', () => {
     ])
   })
 
-  it('user controls loop termination with onAfterStep when continuing or stopping, then the loop honors the decision', async () => {
+  it('user controls loop termination with onAfterStep when continuing or stopping, then journal persists only non-stop prompts', async () => {
     const continueProvider = createFauxChatProvider({
-      responses: [fauxResponse('Draft 1.'), fauxResponse('Draft 2.')]
+      responses: [
+        fauxResponse('Initial draft.'),
+        fauxResponse('Second draft.'),
+        fauxResponse('Verified answer.')
+      ]
     })
+    const recordedPrompts: Array<{ index: number; text: string }> = []
     const continueEvents: AgentEvent[] = []
+
     await runModelLoop({
       provider: continueProvider,
-      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Refine.' }] }],
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Check work.' }] }],
       thinkingEffort: 'none',
       signal: new AbortController().signal,
-      emit: () => undefined,
+      journal: {
+        recordModelStep: () => {},
+        recordToolExecutionStarted: () => {},
+        recordToolExecutionSettled: () => {},
+        recordContinuationPrompt: (entry) => recordedPrompts.push(entry)
+      },
       onEvent: (event) => continueEvents.push(event),
-      onAfterStep: (step) => (step.index === 1 ? { action: 'continue' } : undefined)
+      onAfterStep: (step) => {
+        if (step.index === 1) {
+          return { action: 'continue', continuationPrompt: '  Verify before finishing.  ' }
+        }
+        if (step.index === 2) return { action: 'continue' }
+        return undefined
+      }
     })
-    expect(continueProvider.getState().callCount).toBe(2)
-    expect(continueEvents.at(-1)).toMatchObject({ type: 'agent_end', steps: 2 })
+
+    expect(continueProvider.getState().callCount).toBe(3)
+    expect(continueEvents.at(-1)).toMatchObject({ type: 'agent_end', steps: 3 })
+    expect(recordedPrompts).toEqual([{ index: 1, text: 'Verify before finishing.' }])
+    expect(continueEvents).toContainEqual({
+      type: 'continuation_injected',
+      step: 1,
+      text: 'Verify before finishing.'
+    })
 
     const stopProvider = createFauxChatProvider({
       responses: [
@@ -681,22 +707,29 @@ describe('runModelLoop', () => {
         fauxResponse('Never reached.')
       ]
     })
+    const stoppedPrompts: Array<{ index: number; text: string }> = []
     const stopEvents: AgentEvent[] = []
+
     await runModelLoop({
       provider: stopProvider,
       messages: [{ role: 'user', parts: [{ type: 'text', text: 'One step only.' }] }],
-      registry: {
-        executeBatch: async ({ calls }) =>
-          calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'ok'))
-      },
+      registry: createToolPort(),
       thinkingEffort: 'none',
       signal: new AbortController().signal,
-      emit: () => undefined,
+      journal: {
+        recordModelStep: () => {},
+        recordToolExecutionStarted: () => {},
+        recordToolExecutionSettled: () => {},
+        recordContinuationPrompt: (entry) => stoppedPrompts.push(entry)
+      },
       onEvent: (event) => stopEvents.push(event),
-      onAfterStep: () => ({ action: 'stop' })
+      onAfterStep: () => ({ action: 'stop', continuationPrompt: 'Should not persist.' })
     })
+
     expect(stopProvider.getState().callCount).toBe(1)
     expect(stopEvents.at(-1)).toMatchObject({ type: 'agent_end', steps: 1 })
+    expect(stoppedPrompts).toEqual([])
+    expect(stopEvents.some((event) => event.type === 'continuation_injected')).toBe(false)
   })
 
   it('user queues steering before prepareNextStep when prepareStep rejects, then hook sees steering without applying it', async () => {
@@ -887,7 +920,7 @@ describe('runModelLoop', () => {
     expect(replayedTool?.role === 'tool' ? replayedTool.parts : []).toHaveLength(2)
   })
 
-  it('user omits emit and reads step context in prepareStep when running tools, then step counts and toolsAllowed advance', async () => {
+  it('user omits emit and overrides thinkingEffort in prepareStep when running tools, then step counts and effort advance', async () => {
     const provider = createFauxChatProvider({
       responses: [
         fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
@@ -916,7 +949,7 @@ describe('runModelLoop', () => {
           return [execution]
         }
       },
-      thinkingEffort: 'none',
+      thinkingEffort: 'medium',
       signal: new AbortController().signal,
       prepareStep: (history, toolsAllowed, context) => {
         seenPrepareContexts.push({ toolsAllowedArg: toolsAllowed, context })
@@ -924,7 +957,8 @@ describe('runModelLoop', () => {
           messages: [
             { role: 'system', parts: [{ type: 'text', text: `Step ${context.step}` }] },
             ...history
-          ]
+          ],
+          thinkingEffort: context.step === 1 ? 'high' : 'low'
         }
       },
       onStep: (step) => steps.push(step)
@@ -949,183 +983,65 @@ describe('runModelLoop', () => {
       role: 'system',
       parts: [{ type: 'text', text: 'Step 2' }]
     })
-  })
-
-  it('user alternates failing Edit and succeeding Read when running loop, then oscillation warns without disabling tools', async () => {
-    const provider = createFauxChatProvider({
-      responses: [
-        fauxResponse([fauxToolCall('Edit', { path: 'a.ts', old: 'x' }, 'e1')]),
-        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'r1')]),
-        fauxResponse([fauxToolCall('Edit', { path: 'a.ts', old: 'x' }, 'e2')]),
-        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'r2')]),
-        fauxResponse([fauxToolCall('Edit', { path: 'a.ts', old: 'x' }, 'e3')]),
-        fauxResponse('Changed strategy and finished.')
-      ],
-      simulatePromptCache: true
-    })
-    const steps: AgentStep[] = []
-
-    await runModelLoop({
-      provider,
-      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Fix a.ts' }] }],
-      thinkingEffort: 'medium',
-      signal: new AbortController().signal,
-      registry: {
-        executeBatch: async ({ calls }) =>
-          calls.map((call) => {
-            if (call.toolName === 'Edit') {
-              return {
-                result: {
-                  type: 'tool-result',
-                  toolCallId: call.toolCallId,
-                  toolName: call.toolName,
-                  output: 'old_string not found',
-                  isError: true
-                },
-                trace: {
-                  toolCallId: call.toolCallId,
-                  toolName: call.toolName,
-                  input: call.input,
-                  output: 'old_string not found',
-                  isError: true,
-                  startedAt: 1,
-                  finishedAt: 2,
-                  durationMs: 1
-                }
-              }
-            }
-            return makeExecution(call.toolCallId, call.toolName, 'file contents')
-          })
-      },
-      prepareStep: (history, _toolsAllowed, context) => ({
-        messages: [...history],
-        tools: [
-          { name: 'Read', description: 'Read', inputSchema: { type: 'object' } },
-          { name: 'Edit', description: 'Edit', inputSchema: { type: 'object' } }
-        ],
-        cacheRetention: 'short',
-        sessionId: 'osc-1',
-        thinkingEffort: context.step === 1 ? 'high' : 'low'
-      }),
-      onStep: (step) => steps.push(step)
-    })
-
-    expect(steps[0]?.continuationPrompt).toBeUndefined()
-    expect(steps[2]?.continuationPrompt).toBeUndefined()
-    expect(steps[4]?.continuationPrompt).toContain(
-      'The tool "Edit" has failed with identical arguments 3 times recently.'
-    )
-    expect(provider.getState().requests[5]?.tools).toHaveLength(2)
     expect(provider.getState().requests[0]?.thinkingEffort).toBe('high')
     expect(provider.getState().requests[1]?.thinkingEffort).toBe('low')
   })
 
-  it('user hits five consecutive tool failures when caching is active, then tools stay in prefix with toolChoice none', async () => {
-    const provider = createFauxChatProvider({
-      responses: [
-        fauxResponse([fauxToolCall('Edit', { path: 'a.ts' }, 'f1')]),
-        fauxResponse([fauxToolCall('Edit', { path: 'a.ts' }, 'f2')]),
-        fauxResponse([fauxToolCall('Edit', { path: 'a.ts' }, 'f3')]),
-        fauxResponse([fauxToolCall('Edit', { path: 'a.ts' }, 'f4')]),
-        fauxResponse([fauxToolCall('Edit', { path: 'a.ts' }, 'f5')]),
-        fauxResponse('Summarizing blocker with warm cache.')
-      ],
-      simulatePromptCache: true
-    })
-
-    await runModelLoop({
-      provider,
-      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Edit file.' }] }],
-      thinkingEffort: 'none',
-      signal: new AbortController().signal,
-      registry: {
-        executeBatch: async ({ calls }) =>
-          calls.map((call) => ({
-            result: {
-              type: 'tool-result',
-              toolCallId: call.toolCallId,
-              toolName: call.toolName,
-              output: 'failed',
-              isError: true
-            },
-            trace: {
-              toolCallId: call.toolCallId,
-              toolName: call.toolName,
-              input: call.input,
-              output: 'failed',
-              isError: true,
-              startedAt: 1,
-              finishedAt: 2,
-              durationMs: 1
-            }
-          }))
-      },
-      prepareStep: (history) => ({
-        messages: [...history],
-        tools: [{ name: 'Edit', description: 'Edit', inputSchema: { type: 'object' } }],
-        cacheRetention: 'short',
-        sessionId: 'cache-keep-tools'
+  it.each([
+    {
+      label: 'short',
+      cacheRetention: 'short' as const,
+      expectedTools: [{ name: 'Edit', description: 'Edit', inputSchema: { type: 'object' } }],
+      expectedToolChoice: 'none' as const
+    },
+    {
+      label: 'omitted',
+      cacheRetention: undefined,
+      expectedTools: [{ name: 'Edit', description: 'Edit', inputSchema: { type: 'object' } }],
+      expectedToolChoice: 'none' as const
+    },
+    {
+      label: 'none',
+      cacheRetention: 'none' as const,
+      expectedTools: undefined,
+      expectedToolChoice: undefined
+    }
+  ])(
+    'user hits five consecutive tool failures when cacheRetention is $label, then tools and toolChoice follow caching',
+    async ({ cacheRetention, expectedTools, expectedToolChoice }) => {
+      const editTool = { name: 'Edit', description: 'Edit', inputSchema: { type: 'object' } }
+      const provider = createFauxChatProvider({
+        responses: [
+          ...Array.from({ length: 5 }, (_, index) =>
+            fauxResponse([fauxToolCall('Edit', { path: 'a.ts' }, `f${index + 1}`)])
+          ),
+          fauxResponse('Summarizing blocker.')
+        ],
+        simulatePromptCache: cacheRetention === 'short'
       })
-    })
 
-    const finalReq = provider.getState().requests[5]
-    expect(finalReq?.tools).toEqual([
-      { name: 'Edit', description: 'Edit', inputSchema: { type: 'object' } }
-    ])
-    expect(finalReq?.toolChoice).toBe('none')
-  })
-
-  it('user hits five consecutive failures when cacheRetention is omitted, then default caching preserves tools with toolChoice none', async () => {
-    const provider = createFauxChatProvider({
-      responses: [
-        fauxResponse([fauxToolCall('Edit', { path: 'a.ts' }, 'f1')]),
-        fauxResponse([fauxToolCall('Edit', { path: 'a.ts' }, 'f2')]),
-        fauxResponse([fauxToolCall('Edit', { path: 'a.ts' }, 'f3')]),
-        fauxResponse([fauxToolCall('Edit', { path: 'a.ts' }, 'f4')]),
-        fauxResponse([fauxToolCall('Edit', { path: 'a.ts' }, 'f5')]),
-        fauxResponse('Summarizing blocker with default cache.')
-      ]
-    })
-
-    await runModelLoop({
-      provider,
-      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Edit file.' }] }],
-      thinkingEffort: 'none',
-      signal: new AbortController().signal,
-      registry: {
-        executeBatch: async ({ calls }) =>
-          calls.map((call) => ({
-            result: {
-              type: 'tool-result' as const,
-              toolCallId: call.toolCallId,
-              toolName: call.toolName,
-              output: 'failed',
-              isError: true
-            },
-            trace: {
-              toolCallId: call.toolCallId,
-              toolName: call.toolName,
-              input: call.input,
-              output: 'failed',
-              isError: true,
-              startedAt: 1,
-              finishedAt: 2,
-              durationMs: 1
-            }
-          }))
-      },
-      prepareStep: (history) => ({
-        messages: [...history],
-        tools: [{ name: 'Edit', description: 'Edit', inputSchema: { type: 'object' } }]
+      await runModelLoop({
+        provider,
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Edit file.' }] }],
+        thinkingEffort: 'none',
+        signal: new AbortController().signal,
+        registry: createToolPort((call) =>
+          makeToolExecution(call, { output: 'failed', isError: true })
+        ),
+        prepareStep: (history) => ({
+          messages: [...history],
+          tools: [editTool],
+          cacheRetention,
+          toolChoice: cacheRetention === 'none' ? 'auto' : undefined,
+          sessionId: cacheRetention === 'short' ? 'cache-keep-tools' : undefined
+        })
       })
-    })
 
-    const finalReq = provider.getState().requests[5]
-    expect(finalReq?.tools).toEqual([
-      { name: 'Edit', description: 'Edit', inputSchema: { type: 'object' } }
-    ])
-    expect(finalReq?.toolChoice).toBe('none')
-  })
+      const finalReq = provider.getState().requests[5]
+      expect(finalReq?.tools).toEqual(expectedTools)
+      expect(finalReq?.toolChoice).toBe(expectedToolChoice)
+    }
+  )
 
   it('user runs a provider with provenance metadata when switching models, then assistant messages enable stale signature stripping', async () => {
     const baseProvider = createFauxChatProvider({
@@ -1562,66 +1478,51 @@ describe('runModelLoop', () => {
     }
   })
 
-  it('user returns continue or stop from onAfterStep when a journal is attached, then recordContinuationPrompt persists only non-stop prompts', async () => {
-    const continueProvider = createFauxChatProvider({
-      responses: [fauxResponse('Initial draft.'), fauxResponse('Verified answer.')]
+  it('user pushes more than twenty failures when sliding window fills, then evicted keys reset without count drift', () => {
+    const guard = new RepeatedToolFailures()
+    const targetCall: ToolCall = {
+      toolCallId: 'target',
+      toolName: 'Edit',
+      input: { file_path: 'target.ts' }
+    }
+    const failResult = (call: ToolCall) => ({
+      type: 'tool-result' as const,
+      toolCallId: call.toolCallId,
+      toolName: call.toolName,
+      output: 'failed',
+      isError: true
     })
-    const recordedPrompts: Array<{ index: number; text: string }> = []
-    const continueEvents: AgentEvent[] = []
-    let nudged = false
-
-    await runModelLoop({
-      provider: continueProvider,
-      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Check work.' }] }],
-      thinkingEffort: 'none',
-      signal: new AbortController().signal,
-      journal: {
-        recordModelStep: () => {},
-        recordToolExecutionStarted: () => {},
-        recordToolExecutionSettled: () => {},
-        recordContinuationPrompt: (entry) => recordedPrompts.push(entry)
-      },
-      onEvent: (event) => continueEvents.push(event),
-      onAfterStep: () => {
-        if (!nudged) {
-          nudged = true
-          return { action: 'continue', continuationPrompt: '  Verify before finishing.  ' }
-        }
-        return undefined
-      }
+    const filler = (index: number): ToolCall => ({
+      toolCallId: `filler-${index}`,
+      toolName: 'Read',
+      input: { file_path: `filler-${index}.ts` }
     })
 
-    expect(recordedPrompts).toEqual([{ index: 1, text: 'Verify before finishing.' }])
-    expect(continueEvents).toContainEqual({
-      type: 'continuation_injected',
-      step: 1,
-      text: 'Verify before finishing.'
-    })
+    expect(guard.observe([targetCall], [failResult(targetCall)])).toBeUndefined()
+    expect(guard.observe([filler(1)], [failResult(filler(1))])).toBeUndefined()
+    expect(guard.observe([targetCall], [failResult(targetCall)])).toBeUndefined()
+    expect(guard.observe([filler(2)], [failResult(filler(2))])).toBeUndefined()
+    const initialWarning = guard.observe([targetCall], [failResult(targetCall)])
+    expect(initialWarning).toContain(
+      'The tool "Edit" has failed with identical arguments 3 times recently.'
+    )
 
-    const stopProvider = createFauxChatProvider({
-      responses: [fauxResponse('Done immediately.'), fauxResponse('Never reached.')]
-    })
-    const stoppedPrompts: Array<{ index: number; text: string }> = []
-    const stopEvents: AgentEvent[] = []
+    // Push 20 distinct failures to evict all three earlier target entries (both remaining > 0 and remaining === 0).
+    for (let index = 3; index <= 22; index += 1) {
+      const call = filler(index)
+      expect(guard.observe([call], [failResult(call)])).toBeUndefined()
+    }
 
-    await runModelLoop({
-      provider: stopProvider,
-      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Stop now.' }] }],
-      thinkingEffort: 'none',
-      signal: new AbortController().signal,
-      journal: {
-        recordModelStep: () => {},
-        recordToolExecutionStarted: () => {},
-        recordToolExecutionSettled: () => {},
-        recordContinuationPrompt: (entry) => stoppedPrompts.push(entry)
-      },
-      onEvent: (event) => stopEvents.push(event),
-      onAfterStep: () => ({ action: 'stop', continuationPrompt: 'Should not persist.' })
-    })
-
-    expect(stopProvider.getState().callCount).toBe(1)
-    expect(stoppedPrompts).toEqual([])
-    expect(stopEvents.some((event) => event.type === 'continuation_injected')).toBe(false)
+    // Re-failing target starts fresh at count 1 and warns again on the 3rd new failure without disabling tools.
+    expect(guard.observe([targetCall], [failResult(targetCall)])).toBeUndefined()
+    expect(guard.observe([filler(23)], [failResult(filler(23))])).toBeUndefined()
+    expect(guard.observe([targetCall], [failResult(targetCall)])).toBeUndefined()
+    expect(guard.observe([filler(24)], [failResult(filler(24))])).toBeUndefined()
+    const warningAfterEviction = guard.observe([targetCall], [failResult(targetCall)])
+    expect(warningAfterEviction).toContain(
+      'The tool "Edit" has failed with identical arguments 3 times recently.'
+    )
+    expect(guard.toolsAllowed).toBe(true)
   })
 })
 

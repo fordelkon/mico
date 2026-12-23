@@ -1,5 +1,6 @@
 import { type ChatProvider, ProviderError, type ProviderStreamPart } from '@mico/ai-providers'
 import { describe, expect, it, vi } from 'vitest'
+import { providerOf } from '../test-helpers'
 import { ModelStepRetry } from './model-step-retry'
 
 const request = {
@@ -16,6 +17,7 @@ async function consume(stream: AsyncIterable<ProviderStreamPart>): Promise<void>
 describe('ModelStepRetry', () => {
   it.each([
     { cause: 'exhausted quota', error: new ProviderError('quota', { status: 429 }), attempts: 1 },
+    { cause: 'context overflow', error: new ProviderError('context_overflow'), attempts: 1 },
     { cause: 'forbidden access', error: new ProviderError('http', { status: 403 }), attempts: 1 },
     {
       cause: 'unauthorized access',
@@ -39,27 +41,22 @@ describe('ModelStepRetry', () => {
     async ({ error, attempts }) => {
       const stream = vi.fn<ChatProvider['stream']>().mockRejectedValue(error)
       const retry = new ModelStepRetry({ maxAttempts: 2, retryDelayMs: 0 })
-      await expect(
-        consume(retry.stream({ stream, getModelCapabilities: async () => null }, request))
-      ).rejects.toBe(error)
+      await expect(consume(retry.stream(providerOf(stream), request))).rejects.toBe(error)
       expect(stream).toHaveBeenCalledTimes(attempts)
     }
   )
 
   it('user retries successive model steps when transport fails, then the turn budget stays bounded', async () => {
     let calls = 0
-    const provider: ChatProvider = {
-      getModelCapabilities: async () => null,
-      stream: async () => {
-        calls += 1
-        if (calls !== 2) throw new ProviderError('transport')
-        return {
-          async *[Symbol.asyncIterator]() {
-            yield { type: 'text-delta' as const, id: 'a', delta: 'ok' }
-          }
+    const provider = providerOf(async () => {
+      calls += 1
+      if (calls !== 2) throw new ProviderError('transport')
+      return {
+        async *[Symbol.asyncIterator]() {
+          yield { type: 'text-delta' as const, id: 'a', delta: 'ok' }
         }
       }
-    }
+    })
     const retry = new ModelStepRetry({ maxAttempts: 2, retryDelayMs: 0 })
     await consume(retry.stream(provider, request))
     await expect(consume(retry.stream(provider, request))).rejects.toThrow(/connection|aborted/i)
@@ -75,46 +72,57 @@ describe('ModelStepRetry', () => {
     }))
     await expect(
       consume(
-        new ModelStepRetry({ maxAttempts: 3, retryDelayMs: 0 }).stream(
-          { stream, getModelCapabilities: async () => null },
-          request
-        )
+        new ModelStepRetry({ maxAttempts: 3, retryDelayMs: 0 }).stream(providerOf(stream), request)
       )
     ).rejects.toThrow(/connection|aborted/i)
     expect(stream).toHaveBeenCalledTimes(1)
   })
 
-  it.each([5_000, 120_001])(
-    'user receives a server retry deadline when waiting %s milliseconds, then requests never run early',
-    async (delay) => {
+  it.each([
+    {
+      label: 'retryAt within default ceiling',
+      createError: () =>
+        new ProviderError('rate_limit', { retryAfterMs: 1, retryAt: Date.now() + 5_000 }),
+      maxRetryAfterMs: undefined,
+      delayMs: 5_000
+    },
+    {
+      label: 'retryAfterMs at configured ceiling',
+      createError: () => new ProviderError('rate_limit', { retryAfterMs: 10_000 }),
+      maxRetryAfterMs: 10_000,
+      delayMs: 10_000
+    }
+  ])(
+    'user receives an allowed retry deadline when $label applies, then requests never run early',
+    async ({ createError, maxRetryAfterMs, delayMs }) => {
       vi.useFakeTimers()
       try {
         let calls = 0
+        const attemptStarts: number[] = []
         const stream = vi.fn<ChatProvider['stream']>(async () => {
           calls += 1
-          if (calls === 1)
-            throw new ProviderError('rate_limit', { retryAfterMs: 1, retryAt: Date.now() + delay })
+          if (calls === 1) throw createError()
           return {
             async *[Symbol.asyncIterator]() {
-              yield* []
+              yield { type: 'text-delta' as const, id: 'a', delta: 'ok' }
             }
           }
         })
-        const controller = new AbortController()
         const pending = consume(
-          new ModelStepRetry({ maxAttempts: 2, retryDelayMs: 0 }).stream(
-            { stream, getModelCapabilities: async () => null },
-            { ...request, signal: controller.signal }
-          )
-        ).catch((error) => error)
-        await vi.advanceTimersByTimeAsync(0)
-        await vi.advanceTimersByTimeAsync(Math.min(delay - 1, 120_000))
+          new ModelStepRetry({
+            maxAttempts: 2,
+            retryDelayMs: 100,
+            maxRetryAfterMs
+          }).stream(providerOf(stream), request, (attempt) => attemptStarts.push(attempt))
+        )
+        await vi.advanceTimersByTimeAsync(delayMs - 1)
+        expect(attemptStarts).toEqual([1])
         expect(stream).toHaveBeenCalledTimes(1)
         await vi.advanceTimersByTimeAsync(1)
-        const result = await pending
-        expect(result instanceof Error).toBe(delay > 120_000)
+        await pending
+        expect(attemptStarts).toEqual([1, 2])
+        expect(stream).toHaveBeenCalledTimes(2)
         expect(vi.getTimerCount()).toBe(0)
-        expect(stream).toHaveBeenCalledTimes(delay > 120_000 ? 1 : 2)
       } finally {
         vi.useRealTimers()
       }
@@ -132,7 +140,7 @@ describe('ModelStepRetry', () => {
         vi.fn<(event: { attempt: number; maxAttempts: number; retryDelayMs: number }) => void>()
       const pending = consume(
         new ModelStepRetry({ maxAttempts: 2, retryDelayMs: 1, onRetry }).stream(
-          { stream, getModelCapabilities: async () => null },
+          providerOf(stream),
           { ...request, signal: controller.signal }
         )
       )
@@ -148,76 +156,51 @@ describe('ModelStepRetry', () => {
     }
   })
 
-  it('user receives an excessive retryAfterMs header when rate limited, then retries abort immediately', async () => {
-    vi.useFakeTimers()
-    try {
-      const error = new ProviderError('rate_limit', { retryAfterMs: 3_600_000 })
-      const stream = vi.fn<ChatProvider['stream']>().mockRejectedValue(error)
-      const onRetry =
-        vi.fn<(event: { attempt: number; maxAttempts: number; retryDelayMs: number }) => void>()
-      const retry = new ModelStepRetry({ maxAttempts: 3, retryDelayMs: 1_000, onRetry })
-      await expect(
-        consume(retry.stream({ stream, getModelCapabilities: async () => null }, request))
-      ).rejects.toBe(error)
-      expect(stream).toHaveBeenCalledTimes(1)
-      expect(onRetry).not.toHaveBeenCalled()
-      expect(vi.getTimerCount()).toBe(0)
-    } finally {
-      vi.useRealTimers()
+  it.each([
+    {
+      label: 'retryAt beyond default ceiling',
+      createError: () =>
+        new ProviderError('rate_limit', { retryAfterMs: 1, retryAt: Date.now() + 120_001 }),
+      maxRetryAfterMs: undefined
+    },
+    {
+      label: 'retryAfterMs beyond default ceiling',
+      createError: () => new ProviderError('rate_limit', { retryAfterMs: 3_600_000 }),
+      maxRetryAfterMs: undefined
+    },
+    {
+      label: 'retryAfterMs beyond configured ceiling',
+      createError: () => new ProviderError('rate_limit', { retryAfterMs: 10_001 }),
+      maxRetryAfterMs: 10_000
+    },
+    {
+      label: 'infinite retryAfterMs',
+      createError: () =>
+        new ProviderError('rate_limit', { retryAfterMs: Number.POSITIVE_INFINITY }),
+      maxRetryAfterMs: undefined
     }
-  })
-
-  it('user configures maxRetryAfterMs when provider sends retryAfterMs, then ceiling enforces immediate abort', async () => {
-    vi.useFakeTimers()
-    try {
-      const tooLong = new ProviderError('rate_limit', { retryAfterMs: 10_001 })
-      const rejectedStream = vi.fn<ChatProvider['stream']>().mockRejectedValue(tooLong)
-      const onRetryRejected =
-        vi.fn<(event: { attempt: number; maxAttempts: number; retryDelayMs: number }) => void>()
-      await expect(
-        consume(
-          new ModelStepRetry({
-            maxAttempts: 3,
-            retryDelayMs: 100,
-            maxRetryAfterMs: 10_000,
-            onRetry: onRetryRejected
-          }).stream({ stream: rejectedStream, getModelCapabilities: async () => null }, request)
-        )
-      ).rejects.toBe(tooLong)
-      expect(rejectedStream).toHaveBeenCalledTimes(1)
-      expect(onRetryRejected).not.toHaveBeenCalled()
-
-      let calls = 0
-      const attemptStarts: number[] = []
-      const allowedStream = vi.fn<ChatProvider['stream']>(async () => {
-        calls += 1
-        if (calls === 1) throw new ProviderError('rate_limit', { retryAfterMs: 10_000 })
-        return {
-          async *[Symbol.asyncIterator]() {
-            yield { type: 'text-delta' as const, id: 'a', delta: 'ok' }
-          }
-        }
-      })
-      const pending = consume(
-        new ModelStepRetry({
-          maxAttempts: 2,
-          retryDelayMs: 100,
-          maxRetryAfterMs: 10_000
-        }).stream(
-          { stream: allowedStream, getModelCapabilities: async () => null },
-          request,
-          (attempt) => attemptStarts.push(attempt)
-        )
-      )
-      await vi.advanceTimersByTimeAsync(9_999)
-      expect(attemptStarts).toEqual([1])
-      expect(allowedStream).toHaveBeenCalledTimes(1)
-      await vi.advanceTimersByTimeAsync(1)
-      await pending
-      expect(attemptStarts).toEqual([1, 2])
-      expect(allowedStream).toHaveBeenCalledTimes(2)
-    } finally {
-      vi.useRealTimers()
+  ])(
+    'user receives $label when rate limited, then retries abort immediately without timers',
+    async ({ createError, maxRetryAfterMs }) => {
+      vi.useFakeTimers()
+      try {
+        const error = createError()
+        const stream = vi.fn<ChatProvider['stream']>().mockRejectedValue(error)
+        const onRetry =
+          vi.fn<(event: { attempt: number; maxAttempts: number; retryDelayMs: number }) => void>()
+        const retry = new ModelStepRetry({
+          maxAttempts: 3,
+          retryDelayMs: 1_000,
+          maxRetryAfterMs,
+          onRetry
+        })
+        await expect(consume(retry.stream(providerOf(stream), request))).rejects.toBe(error)
+        expect(stream).toHaveBeenCalledTimes(1)
+        expect(onRetry).not.toHaveBeenCalled()
+        expect(vi.getTimerCount()).toBe(0)
+      } finally {
+        vi.useRealTimers()
+      }
     }
-  })
+  )
 })

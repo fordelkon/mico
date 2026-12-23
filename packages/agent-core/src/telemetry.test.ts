@@ -5,34 +5,19 @@ import {
   fauxToolCall,
   ProviderError,
   providerFinish,
-  type ChatProvider,
   type ProviderStreamPart,
   type ProviderUsage
 } from '@mico/ai-providers'
 import { describe, expect, it, vi } from 'vitest'
-import { createAgentController } from './agent-controller'
-import type { AgentEvent, ToolCall, ToolExecutionPort } from './contracts'
+import type { ToolExecutionPort } from './contracts'
 import { runModelLoop, StepLimitError } from './loop/model-loop'
-import { RepeatedToolFailures } from './loop/repeated-tool-failures'
 import {
   createChildTelemetryContext,
   createTelemetryCollector,
   summarizeStepUsages,
   type TelemetrySpanStart
 } from './telemetry'
-
-interface Deferred<T> {
-  promise: Promise<T>
-  resolve: (value: T) => void
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve: (value: T) => void = () => {}
-  const promise = new Promise<T>((complete) => {
-    resolve = complete
-  })
-  return { promise, resolve }
-}
+import { createToolPort, deferred, makeToolExecution, providerOf } from './test-helpers'
 
 describe('zero-ALS telemetry and loop guards', () => {
   it('user summarizes step usage when counters are absent or zero, then missing stays null and zero stays zero', () => {
@@ -93,27 +78,13 @@ describe('zero-ALS telemetry and loop guards', () => {
         fauxResponse([fauxText('TOP_SECRET_PROMPT_OUTPUT')])
       ]
     })
-    const registry: ToolExecutionPort = {
-      async executeBatch({ calls }) {
-        return calls.map((call) => ({
-          result: {
-            type: 'tool-result' as const,
-            toolCallId: call.toolCallId,
-            toolName: call.toolName,
-            output: 'TOP_SECRET_FILE_BODY',
-            isError: false
-          },
-          trace: {
-            ...call,
-            output: 'TOP_SECRET_FILE_BODY',
-            isError: false,
-            startedAt: 10,
-            finishedAt: 22,
-            durationMs: 12
-          }
-        }))
-      }
-    }
+    const registry = createToolPort((call) =>
+      makeToolExecution(call, {
+        output: 'TOP_SECRET_FILE_BODY',
+        startedAt: 10,
+        finishedAt: 22
+      })
+    )
 
     await runModelLoop({
       provider,
@@ -153,27 +124,7 @@ describe('zero-ALS telemetry and loop guards', () => {
     const provider = createFauxChatProvider({
       responses: [fauxResponse([fauxToolCall('Ping', {}, 'c1')])]
     })
-    const registry: ToolExecutionPort = {
-      async executeBatch({ calls }) {
-        return calls.map((call) => ({
-          result: {
-            type: 'tool-result' as const,
-            toolCallId: call.toolCallId,
-            toolName: call.toolName,
-            output: 'ok',
-            isError: false
-          },
-          trace: {
-            ...call,
-            output: 'ok',
-            isError: false,
-            startedAt: 1,
-            finishedAt: 2,
-            durationMs: 1
-          }
-        }))
-      }
-    }
+    const registry = createToolPort()
 
     await expect(
       runModelLoop({
@@ -190,69 +141,6 @@ describe('zero-ALS telemetry and loop guards', () => {
     const turnSpan = collector.snapshot().spans.find((span) => span.kind === 'turn')
     expect(turnSpan?.status).toBe('error')
     expect(turnSpan?.errorKind).toBe('step_limit')
-  })
-
-  it('user injects continuationPrompt from onAfterStep when agent tries to stop, then history stays synced across steps', async () => {
-    const provider = createFauxChatProvider({
-      responses: [fauxResponse('First draft.'), fauxResponse('Verified final answer.')]
-    })
-    const events: AgentEvent[] = []
-    let nudged = false
-    const controller = createAgentController({
-      provider,
-      onAfterStep: (step) => {
-        if (step.toolResults.length === 0 && !nudged) {
-          nudged = true
-          return { action: 'continue', continuationPrompt: 'Run verification before finishing.' }
-        }
-        return undefined
-      }
-    })
-    controller.subscribe((event) => events.push(event))
-
-    const result = await controller.prompt('Fix bug.')
-
-    expect(result.text).toBe('Verified final answer.')
-    expect(result.steps).toHaveLength(2)
-    expect(events.some((event) => event.type === 'continuation_injected')).toBe(true)
-    expect(
-      result.messages.some(
-        (msg) =>
-          msg.role === 'user' &&
-          msg.parts.some(
-            (part) => part.type === 'text' && part.text === 'Run verification before finishing.'
-          )
-      )
-    ).toBe(true)
-  })
-
-  it('user oscillates between two failing tool calls when no call succeeds, then the sliding window warns on repeat', () => {
-    const guard = new RepeatedToolFailures()
-    const callA: ToolCall = { toolCallId: 'a', toolName: 'Edit', input: { file_path: 'a.ts' } }
-    const callB: ToolCall = { toolCallId: 'b', toolName: 'Edit', input: { file_path: 'b.ts' } }
-    const errA = {
-      type: 'tool-result' as const,
-      toolCallId: 'a',
-      toolName: 'Edit',
-      output: 'fail',
-      isError: true
-    }
-    const errB = {
-      type: 'tool-result' as const,
-      toolCallId: 'b',
-      toolName: 'Edit',
-      output: 'fail',
-      isError: true
-    }
-
-    expect(guard.observe([callA], [errA])).toBeUndefined()
-    expect(guard.observe([callB], [errB])).toBeUndefined()
-    expect(guard.observe([callA], [errA])).toBeUndefined()
-    expect(guard.observe([callB], [errB])).toBeUndefined()
-    const warning = guard.observe([callA], [errA])
-    expect(warning).toContain('Edit')
-    expect(warning).toContain('failed with identical arguments')
-    expect(guard.toolsAllowed).toBe(true)
   })
 
   it('user summarizes mixed-coverage step usages when cache or token fields omit values, then rates align and status is partial', () => {
@@ -291,25 +179,22 @@ describe('zero-ALS telemetry and loop guards', () => {
       const dualCollector = createTelemetryCollector({ traceId: 'trace-retry-dual' })
       const attempt2Gate = deferred<void>()
       let calls = 0
-      const provider: ChatProvider = {
-        getModelCapabilities: async () => null,
-        stream: async () => {
-          calls += 1
-          if (calls === 1) {
-            throw new ProviderError('rate_limit', { retryAfterMs: 5_000 })
-          }
-          return {
-            async *[Symbol.asyncIterator](): AsyncIterator<ProviderStreamPart> {
-              await attempt2Gate.promise
-              yield { type: 'text-delta', id: 't1', delta: 'Recovered.' }
-              yield providerFinish({
-                reason: 'stop',
-                usage: { inputTokens: 40, outputTokens: 10, totalTokens: 50 }
-              })
-            }
+      const provider = providerOf(async () => {
+        calls += 1
+        if (calls === 1) {
+          throw new ProviderError('rate_limit', { retryAfterMs: 5_000 })
+        }
+        return {
+          async *[Symbol.asyncIterator](): AsyncIterator<ProviderStreamPart> {
+            await attempt2Gate.promise
+            yield { type: 'text-delta', id: 't1', delta: 'Recovered.' }
+            yield providerFinish({
+              reason: 'stop',
+              usage: { inputTokens: 40, outputTokens: 10, totalTokens: 50 }
+            })
           }
         }
-      }
+      })
 
       const pending = runModelLoop({
         provider,
@@ -376,12 +261,9 @@ describe('zero-ALS telemetry and loop guards', () => {
 
   it('user hits a provider error or abort before finish when telemetry is active, then finishReason is omitted', async () => {
     const errorCollector = createTelemetryCollector({ traceId: 'trace-error-step' })
-    const failingProvider: ChatProvider = {
-      getModelCapabilities: async () => null,
-      stream: async () => {
-        throw new ProviderError('http', { status: 400 })
-      }
-    }
+    const failingProvider = providerOf(async () => {
+      throw new ProviderError('http', { status: 400 })
+    })
     await expect(
       runModelLoop({
         provider: failingProvider,
@@ -403,16 +285,13 @@ describe('zero-ALS telemetry and loop guards', () => {
 
     const abortController = new AbortController()
     const abortCollector = createTelemetryCollector({ traceId: 'trace-abort-step' })
-    const abortingProvider: ChatProvider = {
-      getModelCapabilities: async () => null,
-      stream: async () => ({
-        async *[Symbol.asyncIterator](): AsyncIterator<ProviderStreamPart> {
-          yield { type: 'text-delta', id: 't1', delta: 'Partial' }
-          abortController.abort(new Error('User stopped'))
-          yield { type: 'text-delta', id: 't1', delta: 'ignored' }
-        }
-      })
-    }
+    const abortingProvider = providerOf(async () => ({
+      async *[Symbol.asyncIterator](): AsyncIterator<ProviderStreamPart> {
+        yield { type: 'text-delta', id: 't1', delta: 'Partial' }
+        abortController.abort(new Error('User stopped'))
+        yield { type: 'text-delta', id: 't1', delta: 'ignored' }
+      }
+    }))
     await expect(
       runModelLoop({
         provider: abortingProvider,
@@ -444,23 +323,7 @@ describe('zero-ALS telemetry and loop guards', () => {
       async executeBatch({ calls, callbacks }) {
         const call = calls[0]
         callbacks?.onExecutionStarted?.(call, 100)
-        const execution = {
-          result: {
-            type: 'tool-result' as const,
-            toolCallId: call.toolCallId,
-            toolName: call.toolName,
-            output: 'ok',
-            isError: false
-          },
-          trace: {
-            ...call,
-            output: 'ok',
-            isError: false,
-            startedAt: 100,
-            finishedAt: 115,
-            durationMs: 15
-          }
-        }
+        const execution = makeToolExecution(call, { startedAt: 100, finishedAt: 115 })
         callbacks?.onExecutionSettled?.(execution)
         return [execution]
       }

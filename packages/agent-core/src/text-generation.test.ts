@@ -1,5 +1,4 @@
 import {
-  type ChatProvider,
   type ChatProviderStreamInput,
   type ProviderStreamPart,
   type ProviderUsage,
@@ -12,23 +11,7 @@ import {
   TextGenerationRejected,
   type TelemetrySpanStart
 } from './index'
-
-interface Deferred<T> {
-  promise: Promise<T>
-  resolve: (value: T) => void
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve: (value: T) => void = () => {}
-  const promise = new Promise<T>((complete) => {
-    resolve = complete
-  })
-  return { promise, resolve }
-}
-
-function providerFrom(stream: ChatProvider['stream']): ChatProvider {
-  return { getModelCapabilities: () => Promise.resolve(null), stream }
-}
+import { deferred, providerOf } from './test-helpers'
 
 function streamFrom(
   parts: ProviderStreamPart[],
@@ -103,12 +86,16 @@ const rejectedResponses: { scenario: string; parts: ProviderStreamPart[]; messag
 ]
 
 describe('TextGeneration', () => {
-  it('user receives text when the combined budget is met, then thinking is removed', async () => {
+  it('user receives trimmed text when reasoning and inline think tags appear, then thinking is removed', async () => {
     const runner = new TextGeneration()
-    const provider = providerFrom(async () =>
-      streamFrom([{ type: 'reasoning-delta', id: 'reasoning', delta: 'why' }, text(' ok'), stop])
+    const provider = providerOf(async () =>
+      streamFrom([
+        { type: 'reasoning-delta', id: 'reasoning', delta: 'why' },
+        text('<think>hidden</think> ok '),
+        stop
+      ])
     )
-    await expect(runner.generate({ provider, request: input(), maxOutputChars: 6 })).resolves.toBe(
+    await expect(runner.generate({ provider, request: input(), maxOutputChars: 30 })).resolves.toBe(
       'ok'
     )
   })
@@ -117,7 +104,7 @@ describe('TextGeneration', () => {
     'user receives no text when $scenario, then the response is rejected',
     async ({ parts, message }) => {
       const runner = new TextGeneration()
-      const provider = providerFrom(async () => streamFrom(parts))
+      const provider = providerOf(async () => streamFrom(parts))
       const result = runner.generate({ provider, request: input(), maxOutputChars: 100 })
       await expect(result).rejects.toThrow(TextGenerationRejected)
       await expect(result).rejects.toThrow(message)
@@ -126,7 +113,7 @@ describe('TextGeneration', () => {
 
   it('user receives reasoning beyond maxOutputChars when within maxReasoningChars, then text succeeds', async () => {
     const runner = new TextGeneration()
-    const provider = providerFrom(async () =>
+    const provider = providerOf(async () =>
       streamFrom([
         { type: 'reasoning-delta', id: 'reasoning', delta: '1234567890' },
         text('abc'),
@@ -138,46 +125,51 @@ describe('TextGeneration', () => {
     )
   })
 
-  it('user exceeds maxOutputChars when text deltas overflow, then the stream closes', async () => {
-    let closed = false
-    const runner = new TextGeneration()
-    const provider = providerFrom(async () =>
-      streamFrom([text('1234'), text('567'), stop], () => {
-        closed = true
-      })
-    )
-    await expect(
-      runner.generate({ provider, request: input(), maxOutputChars: 6 })
-    ).rejects.toThrow('maximum length of 6 characters')
-    expect(closed).toBe(true)
-  })
-
-  it('user exceeds maxReasoningChars when reasoning deltas overflow, then the stream closes', async () => {
-    let closed = false
-    const runner = new TextGeneration()
-    const provider = providerFrom(async () =>
-      streamFrom(
-        [{ type: 'reasoning-delta', id: 'reasoning', delta: '12345' }, text('ok'), stop],
-        () => {
-          closed = true
-        }
-      )
-    )
-    const pending = runner.generate({
-      provider,
-      request: input(),
+  it.each([
+    {
+      label: 'text deltas overflow maxOutputChars',
+      parts: [text('1234'), text('567'), stop],
       maxOutputChars: 6,
-      maxReasoningChars: 4
-    })
-    await expect(pending).rejects.toThrow(TextGenerationRejected)
-    await expect(pending).rejects.toThrow('maximum length of 4 characters')
-    expect(closed).toBe(true)
-  })
+      maxReasoningChars: undefined,
+      message: 'maximum length of 6 characters'
+    },
+    {
+      label: 'reasoning deltas overflow maxReasoningChars',
+      parts: [
+        { type: 'reasoning-delta' as const, id: 'reasoning', delta: '12345' },
+        text('ok'),
+        stop
+      ],
+      maxOutputChars: 6,
+      maxReasoningChars: 4,
+      message: 'maximum length of 4 characters'
+    }
+  ])(
+    'user exceeds limit when $label, then the stream closes',
+    async ({ parts, maxOutputChars, maxReasoningChars, message }) => {
+      let closed = false
+      const runner = new TextGeneration()
+      const provider = providerOf(async () =>
+        streamFrom(parts, () => {
+          closed = true
+        })
+      )
+      const pending = runner.generate({
+        provider,
+        request: input(),
+        maxOutputChars,
+        maxReasoningChars
+      })
+      await expect(pending).rejects.toThrow(TextGenerationRejected)
+      await expect(pending).rejects.toThrow(message)
+      expect(closed).toBe(true)
+    }
+  )
 
   it('user receives excessive stream parts when text stays small, then the stream closes', async () => {
     let closed = false
     const runner = new TextGeneration()
-    const provider = providerFrom(async () => ({
+    const provider = providerOf(async () => ({
       async *[Symbol.asyncIterator](): AsyncIterator<ProviderStreamPart> {
         try {
           for (let index = 0; index < 100_001; index += 1) yield stop
@@ -197,7 +189,7 @@ describe('TextGeneration', () => {
     const reason = new Error('Cancelled before starting')
     parent.abort(reason)
     let called = false
-    const provider = providerFrom(async () => {
+    const provider = providerOf(async () => {
       called = true
       return streamFrom([text('Ignored'), stop])
     })
@@ -215,7 +207,7 @@ describe('TextGeneration', () => {
     const acquired = deferred<AsyncIterable<ProviderStreamPart>>()
     let providerSignal: AbortSignal | undefined
     let closed = false
-    const provider = providerFrom(async (request) => {
+    const provider = providerOf(async (request) => {
       providerSignal = request.signal
       return acquired.promise
     })
@@ -252,7 +244,7 @@ describe('TextGeneration', () => {
     const parent = new AbortController()
     const reason = new Error('Cancelled while streaming')
     let closed = false
-    const provider = providerFrom(async () => ({
+    const provider = providerOf(async () => ({
       async *[Symbol.asyncIterator](): AsyncIterator<ProviderStreamPart> {
         try {
           yield text('Draft')
@@ -273,7 +265,7 @@ describe('TextGeneration', () => {
   it('user cancels at stream completion when text was valid, then cancellation wins', async () => {
     const parent = new AbortController()
     const reason = new Error('Cancelled at completion')
-    const provider = providerFrom(async () => ({
+    const provider = providerOf(async () => ({
       async *[Symbol.asyncIterator](): AsyncIterator<ProviderStreamPart> {
         yield text('Draft')
         yield stop
@@ -289,7 +281,7 @@ describe('TextGeneration', () => {
   it('user shuts down during provider dispatch when generating, then pending work is aborted', async () => {
     const runner = new TextGeneration()
     let aborted = false
-    const provider = providerFrom(async (request) => {
+    const provider = providerOf(async (request) => {
       runner.dispose()
       aborted = request.signal.aborted
       return streamFrom([text('Ignored'), stop])
@@ -309,7 +301,7 @@ describe('TextGeneration', () => {
     const first = deferred<AsyncIterable<ProviderStreamPart>>()
     const second = deferred<AsyncIterable<ProviderStreamPart>>()
     const signals: AbortSignal[] = []
-    const provider = providerFrom(async (request) => {
+    const provider = providerOf(async (request) => {
       signals.push(request.signal)
       return signals.length === 1 ? first.promise : second.promise
     })
@@ -334,7 +326,7 @@ describe('TextGeneration', () => {
 
   it('user encounters a provider failure when generating, then the original error survives', async () => {
     const failure = new Error('Network disconnected')
-    const provider = providerFrom(async () => {
+    const provider = providerOf(async () => {
       throw failure
     })
     const runner = new TextGeneration()
@@ -366,7 +358,7 @@ describe('TextGeneration', () => {
         outputTokens: 25,
         totalTokens: 225
       }
-      const provider = providerFrom(async () => ({
+      const provider = providerOf(async () => ({
         async *[Symbol.asyncIterator](): AsyncIterator<ProviderStreamPart> {
           vi.advanceTimersByTime(35)
           yield { type: 'reasoning-delta', id: 'r1', delta: 'brief check' }
@@ -430,7 +422,7 @@ describe('TextGeneration', () => {
     const runner = new TextGeneration()
     const usage: ProviderUsage = { inputTokens: 50, outputTokens: 10, totalTokens: 60 }
     const observedUsages: ProviderUsage[] = []
-    const provider = providerFrom(async () =>
+    const provider = providerOf(async () =>
       streamFrom([text('Truncated'), providerFinish({ reason: 'length', usage })])
     )
 
@@ -458,7 +450,7 @@ describe('TextGeneration', () => {
 
   it('user requests text with telemetry or onUsage when collectPerformanceMetrics is omitted, then usage metrics are enabled automatically', async () => {
     const receivedRequests: ChatProviderStreamInput[] = []
-    const provider = providerFrom(async (request) => {
+    const provider = providerOf(async (request) => {
       receivedRequests.push(request)
       return streamFrom([text('OK'), providerFinish({ reason: 'stop' })])
     })

@@ -19,43 +19,20 @@ import {
   type AgentEvent,
   type AgentHistoryPort,
   type ModelLoopPrepareStepContext,
-  type ToolExecution,
   type ToolExecutionPort
 } from './index'
-
-interface Deferred<T> {
-  promise: Promise<T>
-  resolve: (value: T) => void
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve: (value: T) => void = () => {}
-  const promise = new Promise<T>((complete) => {
-    resolve = complete
-  })
-  return { promise, resolve }
-}
+import {
+  createAbortableToolPort,
+  createToolPort,
+  deferred,
+  extractUserTexts,
+  makeToolExecution
+} from './test-helpers'
 
 const READ_TOOL: ChatProviderTool = {
   name: 'Read',
   description: 'Read a file.',
   inputSchema: { type: 'object', properties: { path: { type: 'string' } } }
-}
-
-function makeToolExecution(toolCallId: string, toolName: string, output: string): ToolExecution {
-  return {
-    result: { type: 'tool-result', toolCallId, toolName, output, isError: false },
-    trace: {
-      toolCallId,
-      toolName,
-      input: {},
-      output,
-      isError: false,
-      startedAt: 1,
-      finishedAt: 2,
-      durationMs: 1
-    }
-  }
 }
 
 describe('AgentController', () => {
@@ -115,7 +92,7 @@ describe('AgentController', () => {
     })
     const registry: ToolExecutionPort = {
       executeBatch: async ({ calls, callbacks }) => {
-        const execution = makeToolExecution(calls[0].toolCallId, calls[0].toolName, '# Docs')
+        const execution = makeToolExecution(calls[0], { output: '# Docs' })
         callbacks?.onExecutionSettled?.(execution)
         return [execution]
       }
@@ -157,7 +134,7 @@ describe('AgentController', () => {
           controller.steer('  First steer  ')
           controller.steer('   ')
           controller.steer('Second steer')
-          return calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'ok'))
+          return calls.map((call) => makeToolExecution(call))
         }
       }
     })
@@ -167,11 +144,11 @@ describe('AgentController', () => {
     expect(result.text).toBe('Applied all steering.')
     expect(provider.getState().callCount).toBe(2)
     expect(controller.getState().steeringQueue).toEqual([])
-    const secondRequestTexts = provider
-      .getState()
-      .requests[1].messages.filter((message) => message.role === 'user')
-      .map((message) => (message.parts[0]?.type === 'text' ? message.parts[0].text : ''))
-    expect(secondRequestTexts).toEqual(['Start', 'First steer', 'Second steer'])
+    expect(extractUserTexts(provider.getState().requests[1].messages)).toEqual([
+      'Start',
+      'First steer',
+      'Second steer'
+    ])
   })
 
   it('user steers in one-at-a-time mode when two updates arrive, then each update runs on its own step', async () => {
@@ -190,7 +167,7 @@ describe('AgentController', () => {
         executeBatch: async ({ calls }) => {
           controller.steer('First correction')
           controller.steer('Second correction')
-          return calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'ok'))
+          return calls.map((call) => makeToolExecution(call))
         }
       }
     })
@@ -200,16 +177,15 @@ describe('AgentController', () => {
     expect(result.text).toBe('Handled second.')
     expect(provider.getState().callCount).toBe(3)
     expect(controller.getState().steeringQueue).toEqual([])
-    const secondTexts = provider
-      .getState()
-      .requests[1].messages.filter((message) => message.role === 'user')
-      .map((message) => (message.parts[0]?.type === 'text' ? message.parts[0].text : ''))
-    const thirdTexts = provider
-      .getState()
-      .requests[2].messages.filter((message) => message.role === 'user')
-      .map((message) => (message.parts[0]?.type === 'text' ? message.parts[0].text : ''))
-    expect(secondTexts).toEqual(['Start', 'First correction'])
-    expect(thirdTexts).toEqual(['Start', 'First correction', 'Second correction'])
+    expect(extractUserTexts(provider.getState().requests[1].messages)).toEqual([
+      'Start',
+      'First correction'
+    ])
+    expect(extractUserTexts(provider.getState().requests[2].messages)).toEqual([
+      'Start',
+      'First correction',
+      'Second correction'
+    ])
   })
 
   it('user queues follow-ups when running in one-at-a-time or all mode, then follow-ups drain on success', async () => {
@@ -246,11 +222,11 @@ describe('AgentController', () => {
     expect(batchResult.text).toBe('Batch turn.')
     expect(allProvider.getState().callCount).toBe(2)
     expect(batchController.getState().followUpQueue).toEqual([])
-    const secondUserTexts = allProvider
-      .getState()
-      .requests[1].messages.filter((message) => message.role === 'user')
-      .map((message) => (message.parts[0]?.type === 'text' ? message.parts[0].text : ''))
-    expect(secondUserTexts).toEqual(['Initial', 'Follow A', 'Follow B'])
+    expect(extractUserTexts(allProvider.getState().requests[1].messages)).toEqual([
+      'Initial',
+      'Follow A',
+      'Follow B'
+    ])
   })
 
   it('user encounters an error when follow-ups are queued, then follow-ups stay paused and error clears on recovery', async () => {
@@ -353,15 +329,7 @@ describe('AgentController', () => {
     const controller = createAgentController({
       provider,
       tools: [READ_TOOL],
-      registry: {
-        executeBatch: async ({ calls: _calls, signal }) => {
-          toolStarted.resolve()
-          await new Promise<void>((_resolve, reject) => {
-            signal.addEventListener('abort', () => reject(signal.reason), { once: true })
-          })
-          return []
-        }
-      }
+      registry: createAbortableToolPort(() => toolStarted.resolve())
     })
     controller.followUp('Do not drain on abort')
 
@@ -394,15 +362,7 @@ describe('AgentController', () => {
         responses: [fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-live')])]
       }),
       tools: [READ_TOOL],
-      registry: {
-        executeBatch: async ({ calls: _calls, signal }) => {
-          liveStarted.resolve()
-          await new Promise<void>((_resolve, reject) => {
-            signal.addEventListener('abort', () => reject(signal.reason), { once: true })
-          })
-          return []
-        }
-      }
+      registry: createAbortableToolPort(() => liveStarted.resolve())
     })
     const liveRun = liveController.prompt('Abort via external signal', {
       signal: liveSignalAbort.signal
@@ -429,7 +389,7 @@ describe('AgentController', () => {
         executeBatch: async ({ calls }) => {
           started.resolve()
           await gate.promise
-          return calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'ok'))
+          return calls.map((call) => makeToolExecution(call))
         }
       }
     })
@@ -548,10 +508,7 @@ describe('AgentController', () => {
     const controller = createAgentController({
       provider,
       tools: [READ_TOOL],
-      registry: {
-        executeBatch: async ({ calls }) =>
-          calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'ok'))
-      },
+      registry: createToolPort(),
       cacheRetention: 'long',
       sessionId: 'session-42',
       maxSteps: 2,
@@ -606,10 +563,7 @@ describe('AgentController', () => {
     const limitedController = createAgentController({
       provider: limitedProvider,
       maxSteps: 1,
-      registry: {
-        executeBatch: async ({ calls }) =>
-          calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'ok'))
-      }
+      registry: createToolPort()
     })
     await expect(limitedController.prompt('Exceed')).rejects.toThrow(StepLimitError)
     expect(() => createAgentController({ provider, maxSteps: 0 })).toThrow(RangeError)
@@ -634,7 +588,7 @@ describe('AgentController', () => {
       registry: {
         executeBatch: async ({ calls }) => {
           controller.steer('Stale steer')
-          return calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'ok'))
+          return calls.map((call) => makeToolExecution(call))
         }
       },
       prepareNextStep: async ({ history }) => {
@@ -663,16 +617,15 @@ describe('AgentController', () => {
       role: 'user',
       parts: [{ type: 'text', text: 'Stale steer' }]
     })
-    const step2UserTexts = provider
-      .getState()
-      .requests[1].messages.filter((message) => message.role === 'user')
-      .map((message) => (message.parts[0]?.type === 'text' ? message.parts[0].text : ''))
-    expect(step2UserTexts).toEqual(['Start', 'Stale steer'])
-    const step3UserTexts = provider
-      .getState()
-      .requests[2].messages.filter((message) => message.role === 'user')
-      .map((message) => (message.parts[0]?.type === 'text' ? message.parts[0].text : ''))
-    expect(step3UserTexts).toEqual(['Start', 'Stale steer', 'Fresh steer'])
+    expect(extractUserTexts(provider.getState().requests[1].messages)).toEqual([
+      'Start',
+      'Stale steer'
+    ])
+    expect(extractUserTexts(provider.getState().requests[2].messages)).toEqual([
+      'Start',
+      'Stale steer',
+      'Fresh steer'
+    ])
   })
 
   it('user hits output limit before the next step fails when prompting, then continuationPrompt persists on messages', async () => {
@@ -741,7 +694,7 @@ describe('AgentController', () => {
       registry: {
         executeBatch: async ({ calls }) => {
           controller.steer('Focus on summary')
-          return calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'file body'))
+          return calls.map((call) => makeToolExecution(call, { output: 'file body' }))
         }
       },
       prepareNextStep: ({ history: stepHistory }) => [...stepHistory],
@@ -779,11 +732,7 @@ describe('AgentController', () => {
       'user',
       'assistant'
     ])
-    expect(
-      stored
-        .filter((message) => message.role === 'user')
-        .map((message) => (message.parts[0]?.type === 'text' ? message.parts[0].text : ''))
-    ).toEqual(['Start', 'Focus on summary', 'Follow-up question'])
+    expect(extractUserTexts(stored)).toEqual(['Start', 'Focus on summary', 'Follow-up question'])
     expect(timeline).toEqual([
       'beforeRun:Start',
       'append:user',
@@ -1017,10 +966,7 @@ describe('AgentController', () => {
       provider,
       systemPrompt: 'Static prompt that should be overridden',
       tools: [READ_TOOL],
-      registry: {
-        executeBatch: async ({ calls }) =>
-          calls.map((call) => makeToolExecution(call.toolCallId, call.toolName, 'dynamic ok'))
-      },
+      registry: createToolPort((call) => makeToolExecution(call, { output: 'dynamic ok' })),
       onBeforeRun: ({ text }) => {
         beforeRunTexts.push(text)
       },
@@ -1064,72 +1010,77 @@ describe('AgentController', () => {
     expect(beforeRunTexts).toEqual(['Run dynamic', undefined])
   })
 
-  it('user disables tools after five failures when cacheRetention is active or none, then prefix tools follow retention', async () => {
-    const failingRegistry: ToolExecutionPort = {
-      executeBatch: async ({ calls }) =>
-        calls.map((call) => ({
-          result: {
-            type: 'tool-result' as const,
-            toolCallId: call.toolCallId,
-            toolName: call.toolName,
-            output: 'permission denied',
-            isError: true
-          },
-          trace: {
-            toolCallId: call.toolCallId,
-            toolName: call.toolName,
-            input: call.input,
-            output: 'permission denied',
-            isError: true,
-            startedAt: 1,
-            finishedAt: 2,
-            durationMs: 1
-          }
-        }))
-    }
-    const repeatedResponses = () => [
-      fauxResponse([fauxToolCall('Read', { path: 'secret.ts' }, 'f1')]),
-      fauxResponse([fauxToolCall('Read', { path: 'secret.ts' }, 'f2')]),
-      fauxResponse([fauxToolCall('Read', { path: 'secret.ts' }, 'f3')]),
-      fauxResponse([fauxToolCall('Read', { path: 'secret.ts' }, 'f4')]),
-      fauxResponse([fauxToolCall('Read', { path: 'secret.ts' }, 'f5')]),
-      fauxResponse('Summary after tools disabled.')
-    ]
-
-    const defaultRetentionProvider = createFauxChatProvider({ responses: repeatedResponses() })
-    const defaultRetentionController = createAgentController({
-      provider: defaultRetentionProvider,
-      tools: [READ_TOOL],
-      registry: failingRegistry
+  it('user injects continuationPrompt from onAfterStep when agent tries to stop, then history stays synced across steps', async () => {
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse('First draft.'), fauxResponse('Verified final answer.')]
     })
-    const defaultResult = await defaultRetentionController.prompt('Read secret')
-    expect(defaultResult.text).toBe('Summary after tools disabled.')
-    const defaultFinalRequest = defaultRetentionProvider.getState().requests[5]
-    expect(defaultFinalRequest?.tools).toEqual([READ_TOOL])
-    expect(defaultFinalRequest?.toolChoice).toBe('none')
-
-    const shortRetentionProvider = createFauxChatProvider({ responses: repeatedResponses() })
-    const shortRetentionController = createAgentController({
-      provider: shortRetentionProvider,
-      tools: [READ_TOOL],
-      registry: failingRegistry,
-      cacheRetention: 'short'
+    const events: AgentEvent[] = []
+    let nudged = false
+    const controller = createAgentController({
+      provider,
+      onAfterStep: (step) => {
+        if (step.toolResults.length === 0 && !nudged) {
+          nudged = true
+          return { action: 'continue', continuationPrompt: 'Run verification before finishing.' }
+        }
+        return undefined
+      }
     })
-    await shortRetentionController.prompt('Read secret with short cache')
-    const shortFinalRequest = shortRetentionProvider.getState().requests[5]
-    expect(shortFinalRequest?.tools).toEqual([READ_TOOL])
-    expect(shortFinalRequest?.toolChoice).toBe('none')
+    controller.subscribe((event) => events.push(event))
 
-    const noCacheProvider = createFauxChatProvider({ responses: repeatedResponses() })
-    const noCacheController = createAgentController({
-      provider: noCacheProvider,
-      tools: [READ_TOOL],
-      registry: failingRegistry,
-      cacheRetention: 'none'
-    })
-    await noCacheController.prompt('Read secret without cache')
-    const noCacheFinalRequest = noCacheProvider.getState().requests[5]
-    expect(noCacheFinalRequest?.tools).toBeUndefined()
-    expect(noCacheFinalRequest?.toolChoice).toBeUndefined()
+    const result = await controller.prompt('Fix bug.')
+
+    expect(result.text).toBe('Verified final answer.')
+    expect(result.steps).toHaveLength(2)
+    expect(events.some((event) => event.type === 'continuation_injected')).toBe(true)
+    expect(extractUserTexts(result.messages)).toContain('Run verification before finishing.')
   })
+
+  it.each([
+    {
+      label: 'omitted',
+      cacheRetention: undefined,
+      expectedTools: [READ_TOOL],
+      expectedToolChoice: 'none' as const
+    },
+    {
+      label: 'short',
+      cacheRetention: 'short' as const,
+      expectedTools: [READ_TOOL],
+      expectedToolChoice: 'none' as const
+    },
+    {
+      label: 'none',
+      cacheRetention: 'none' as const,
+      expectedTools: undefined,
+      expectedToolChoice: undefined
+    }
+  ])(
+    'user disables tools after five failures when cacheRetention is $label, then prefix tools follow retention',
+    async ({ cacheRetention, expectedTools, expectedToolChoice }) => {
+      const provider = createFauxChatProvider({
+        responses: [
+          ...Array.from({ length: 5 }, (_, index) =>
+            fauxResponse([fauxToolCall('Read', { path: 'secret.ts' }, `f${index + 1}`)])
+          ),
+          fauxResponse('Summary after tools disabled.')
+        ]
+      })
+      const controller = createAgentController({
+        provider,
+        tools: [READ_TOOL],
+        registry: createToolPort((call) =>
+          makeToolExecution(call, { output: 'permission denied', isError: true })
+        ),
+        cacheRetention
+      })
+
+      const result = await controller.prompt('Read secret')
+
+      expect(result.text).toBe('Summary after tools disabled.')
+      const finalRequest = provider.getState().requests[5]
+      expect(finalRequest?.tools).toEqual(expectedTools)
+      expect(finalRequest?.toolChoice).toBe(expectedToolChoice)
+    }
+  )
 })
