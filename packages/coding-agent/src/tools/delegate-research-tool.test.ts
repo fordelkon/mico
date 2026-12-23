@@ -1,5 +1,6 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { createTelemetryCollector } from '@mico/agent-core'
 import {
   createFauxChatProvider,
   fauxResponse,
@@ -863,5 +864,34 @@ describe('Delegated research', () => {
         }
       ]
     })
+  })
+
+  it('user passes telemetry context when delegating research, then child model spans link to the parent trace', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-telemetry-')
+    const collector = createTelemetryCollector({ traceId: 'parent-trace-1' })
+    const registry = createWorkspaceTools(cwd, {
+      researchProvider: provider(async () => answer('Child findings.')),
+      telemetry: collector.context
+    })
+
+    const execution = await registry.execute(
+      {
+        toolName: 'DelegateResearch',
+        toolCallId: 'parent-call-9',
+        input: { tasks: ['Summarize layout.'] }
+      },
+      new AbortController().signal
+    )
+
+    expect(execution.result.isError).toBe(false)
+    const snapshot = collector.snapshot()
+    const childTurn = snapshot.spans.find((span) => span.kind === 'turn')
+    const childStep = snapshot.spans.find((span) => span.kind === 'model_step')
+    expect(childTurn).toBeDefined()
+    expect(childTurn?.traceId).toBe('parent-trace-1')
+    expect(childTurn?.parentSpanId).toBe('delegate-research:parent-call-9:0')
+    expect(childStep).toBeDefined()
+    expect(childStep?.traceId).toBe('parent-trace-1')
+    expect(childStep?.parentSpanId).toBe(childTurn?.spanId)
   })
 })

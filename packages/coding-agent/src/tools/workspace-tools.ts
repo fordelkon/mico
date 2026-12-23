@@ -1,3 +1,4 @@
+import type { TelemetryContext } from '@mico/agent-core'
 import type { CacheRetention, ChatProvider } from '@mico/ai-providers'
 import type { TurnObservations } from '../context/observations'
 import type { MemoryContext } from '../memory/schema'
@@ -43,6 +44,7 @@ type WorkspaceToolOptions = ToolRegistryOptions & {
   projectInstructions?: string
   cacheRetention?: CacheRetention
   getResearchForkContext?: () => ResearchForkContext | undefined
+  telemetry?: TelemetryContext
   readTaskProgress?: () => TaskProgress | null
   toolProfile?: ToolProfile
   includeTools?: readonly string[]
@@ -142,6 +144,9 @@ function createWorkspaceTools(
         }
         if (options.getResearchForkContext !== undefined) {
           researchOptions.getForkContext = options.getResearchForkContext
+        }
+        if (options.telemetry !== undefined) {
+          researchOptions.telemetry = options.telemetry
         }
         tools.push(
           registerTool(

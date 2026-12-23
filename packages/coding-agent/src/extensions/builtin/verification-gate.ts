@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { readFile, stat } from 'node:fs/promises'
-import { extname, relative, resolve } from 'node:path'
+import { readdir, readFile, stat } from 'node:fs/promises'
+import { basename, extname, join, relative, resolve } from 'node:path'
 import { type JsonObject } from '@mico/ai-providers'
 import { defineExtension, type Extension } from '../types'
 import { generateWindowedDiff } from '../../tools/filesystem/edit-diff'
@@ -17,11 +17,98 @@ import * as z from 'zod'
 const MAX_OSCILLATION_FILES = 32
 const MAX_OSCILLATION_FILE_BYTES = 256 * 1024
 const MAX_ANTI_CHEAT_FILE_BYTES = 512 * 1024
+const MAX_WORKSPACE_SNAPSHOT_FILES = 500
+const MAX_WORKSPACE_SNAPSHOT_FILE_BYTES = 256 * 1024
+const RACY_MTIME_WINDOW_MS = 2_000
 const MAX_REPORTED_ANTI_CHEAT_VIOLATIONS = 20
 const MAX_REPORTED_CHANGED_RANGES = 6
 
 const JS_TS_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'])
 const TS_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts'])
+const SCRIPT_CONFIG_EXTENSIONS = new Set([
+  '.sh',
+  '.bash',
+  '.zsh',
+  '.fish',
+  '.ps1',
+  '.bat',
+  '.cmd',
+  '.py',
+  '.rb',
+  '.pl',
+  '.json',
+  '.jsonc',
+  '.yml',
+  '.yaml',
+  '.toml',
+  '.ini',
+  '.cfg',
+  '.conf',
+  '.mk'
+])
+const SCRIPT_CONFIG_BASENAMES = new Set([
+  'makefile',
+  'gnumakefile',
+  'justfile',
+  'dockerfile',
+  'procfile'
+])
+const WORKSPACE_SCAN_SKIP_DIRS = new Set([
+  'node_modules',
+  '.git',
+  'dist',
+  'out',
+  'coverage',
+  '.next',
+  '.cache',
+  '.turbo',
+  '.mico',
+  '.claude',
+  '.vscode',
+  '.husky',
+  '.github',
+  '.cursor',
+  '.codex',
+  '.pi',
+  '.agents',
+  '.gemini',
+  '.devcontainer',
+  '.idea',
+  '.direnv'
+])
+const BINARY_FILE_EXTENSIONS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.ico',
+  '.bmp',
+  '.pdf',
+  '.zip',
+  '.gz',
+  '.tar',
+  '.tgz',
+  '.7z',
+  '.wasm',
+  '.sqlite',
+  '.sqlite3',
+  '.db',
+  '.mp3',
+  '.mp4',
+  '.wav',
+  '.woff',
+  '.woff2',
+  '.ttf',
+  '.otf',
+  '.exe',
+  '.dll',
+  '.so',
+  '.dylib',
+  '.node',
+  '.class',
+  '.jar'
+])
 
 const READ_ONLY_TOOLS = new Set([
   'Read',
@@ -44,7 +131,15 @@ const ReadTargetInputSchema = z.object({
 })
 
 export type AntiCheatRule =
-  'no-test-skip' | 'no-ts-ignore' | 'no-bare-ts-expect-error' | 'no-as-any' | 'no-empty-catch'
+  | 'no-test-skip'
+  | 'no-ts-ignore'
+  | 'no-bare-ts-expect-error'
+  | 'no-as-any'
+  | 'no-empty-catch'
+  | 'no-weakened-assertion'
+  | 'no-hollow-stub'
+  | 'no-hook-bypass'
+  | 'no-tls-bypass'
 
 /**
  * Self-healing violation record modeled on `@shadcn/lint`: pairs each newly added anti-cheat
@@ -72,13 +167,29 @@ export interface VerificationGateOptions {
   readonly readDriftThreshold?: number
 }
 
+type WorkspaceFileSnapshot = {
+  readonly fullPath: string
+  readonly mtimeMs: number
+  readonly size: number
+  readonly contentHash: string
+  readonly baselineContent: string | null
+}
+
+type WorkspaceSnapshotState = {
+  readonly entries: Map<string, WorkspaceFileSnapshot>
+  capturedAtMs: number
+}
+
 type VerifyTurnState = {
   cwd: string | null
+  workspaceSnapshot: WorkspaceSnapshotState | null
   preEditBaselines: Map<string, string | null>
   modifiedFilePaths: Map<string, string>
   dirtySinceLastVerify: boolean
+  verifiedTreeSha: string | null
   unverifiedNudges: number
   antiCheatBlocks: number
+  lastAntiCheatSignature: string | null
   specAuditSent: boolean
   citationAuditSent: boolean
   startedAtMs: number
@@ -95,11 +206,14 @@ type VerifyTurnState = {
 function createInitialVerifyState(cwd: string | null = null): VerifyTurnState {
   return {
     cwd,
+    workspaceSnapshot: null,
     preEditBaselines: new Map<string, string | null>(),
     modifiedFilePaths: new Map<string, string>(),
     dirtySinceLastVerify: false,
+    verifiedTreeSha: null,
     unverifiedNudges: 0,
     antiCheatBlocks: 0,
+    lastAntiCheatSignature: null,
     specAuditSent: false,
     citationAuditSent: false,
     startedAtMs: performance.now(),
@@ -115,9 +229,11 @@ function createInitialVerifyState(cwd: string | null = null): VerifyTurnState {
 }
 
 const FILE_LINE_CITATION_RE =
-  /(?:^|[\s`'"([])([A-Za-z0-9_./-]+\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py|rs|go|json|md|sql)):(\d+)(?:-(\d+))?(?=$|[\s`'")\]}.,;:-])/g
+  /(?:^|[\s`'"([])([A-Za-z0-9_./-]+\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py|rs|go|json|md|sql))(?::(\d+)(?:-(\d+))?|#L(\d+)(?:-(L?)(\d+))?)(?=$|[\s`'")\]}.,;:-])/g
 
 const HUNK_HEADER_RE = /^@@ -(\d+),(\d+) \+(\d+),(\d+) @@$/
+const TEST_FILE_PATH_RE =
+  /(?:\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)(?:tests?|__tests__|specs?)\/.*\.[cm]?[jt]sx?$)/i
 const TEST_SKIP_RE =
   /\b(?:(?:it|test|describe)\.(?:skip|only)|(?:xit|xtest|xdescribe|fit|fdescribe))\s*\(/
 const TS_IGNORE_RE = /\/\/\s*@ts-(?:ignore|nocheck)\b/
@@ -126,6 +242,32 @@ const AS_ANY_RE = /\bas\s+any\b/
 const SINGLE_LINE_EMPTY_CATCH_RE = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/
 const OPEN_CATCH_BRACE_RE = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*$/
 const BARE_CATCH_HEADER_RE = /\bcatch\s*(?:\([^)]*\))?\s*$/
+
+const TAUTOLOGY_EXPECT_RE =
+  /\bexpect\s*\(\s*(true|false|\d+)\s*\)\s*\.\s*(?:toBe|toEqual|toStrictEqual)\s*\(\s*\1\s*\)/
+const TAUTOLOGY_EXPECT_TRUTHY_RE =
+  /\bexpect\s*\(\s*true\s*\)\s*\.\s*(?:toBeTruthy|toBeDefined)\s*\(\s*\)/
+const TAUTOLOGY_ASSERT_OK_RE = /\bassert(?:\.ok)?\s*\(\s*true\s*(?:,|\))/
+const TAUTOLOGY_ASSERT_EQ_RE =
+  /\bassert\.(?:strictEqual|equal|deepStrictEqual|deepEqual)\s*\(\s*(true|false|\d+)\s*,\s*\1\s*(?:,|\))/
+const STRONG_ASSERTION_RE =
+  /(?:\.(?:toEqual|toStrictEqual|toMatchObject|toContainEqual|strictEqual|deepStrictEqual|deepEqual|equal)\s*\(|\.toBe\s*\()/
+const WEAK_ASSERTION_RE = /\.\s*(?:toBeDefined|toBeTruthy)\s*\(\s*\)/
+
+const HOLLOW_PROMISE_CATCH_RE =
+  /\.catch\s*\(\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*(?:\{\s*\}|\(?\s*undefined\s*\)?|\{\s*return(?:\s+undefined)?\s*;?\s*\})\s*\)/
+const HOLLOW_PROMISE_CATCH_FN_RE =
+  /\.catch\s*\(\s*(?:async\s+)?function(?:\s+[A-Za-z_$][\w$]*)?\s*\([^)]*\)\s*\{\s*(?:return(?:\s+undefined)?\s*;?\s*)?\}\s*\)/
+const OPEN_PROMISE_CATCH_BRACE_RE =
+  /\.catch\s*\(\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{\s*$/
+const NOT_IMPLEMENTED_THROW_RE =
+  /\bthrow\s+new\s+Error\s*\(\s*['"`]\s*(?:not\s+(?:yet\s+)?implemented|unimplemented)\s*['"`]\s*\)/i
+const TODO_IMPLEMENT_COMMENT_RE = /^\/\/\s*TODO\b[:\s-]*implement\b/i
+
+const HOOK_BYPASS_RE =
+  /\bgit\s+(?:commit|push)\b[^\n;&|]*\s--no-verify(?=$|[\s'"`;|&)])|\bHUSKY['"]?\s*[:=]\s*['"]?0['"]?(?=$|[\s'"`;|&),}])/
+const TLS_BYPASS_RE =
+  /\bNODE_TLS_REJECT_UNAUTHORIZED\b['"\]]*\s*[:=]\s*['"]?0['"]?(?=$|[\s'"`;|&),}])|\brejectUnauthorized\b['"]?\s*:\s*false(?=$|[\s,});])/
 
 const ANTI_CHEAT_ALLOWED_FIX = {
   'no-test-skip':
@@ -137,7 +279,15 @@ const ANTI_CHEAT_ALLOWED_FIX = {
   'no-as-any':
     'Use a concrete type, narrow with a type guard, or validate with a schema instead of casting with "as any".',
   'no-empty-catch':
-    'Handle, rethrow, or explicitly log/justify the caught error instead of swallowing it in an empty catch block.'
+    'Handle, rethrow, or explicitly log/justify the caught error instead of swallowing it in an empty catch block.',
+  'no-weakened-assertion':
+    'Restore a strong behavioral assertion that validates the expected value instead of tautological or weakened checks.',
+  'no-hollow-stub':
+    'Implement the real behavior or handle/propagate async errors explicitly instead of hollow stubs or silent .catch() handlers.',
+  'no-hook-bypass':
+    'Resolve the underlying hook, lint, or test failure instead of bypassing git hooks (--no-verify / HUSKY=0).',
+  'no-tls-bypass':
+    'Configure valid certificates or fix TLS verification properly instead of disabling certificate checks.'
 } satisfies Readonly<Record<AntiCheatRule, string>>
 
 function stripFencedCodeBlocks(text: string): string {
@@ -158,6 +308,7 @@ type DiffHunkRange = {
 type AddedLineDiffAnalysis = {
   readonly addedLineNumbers: Set<number>
   readonly hunks: DiffHunkRange[]
+  readonly removedLinesForAddedLine: Map<number, readonly string[]>
 }
 
 /**
@@ -179,23 +330,30 @@ function analyzeDiffFromBaseline(
     }
     const hunks: DiffHunkRange[] =
       actualLineCount > 0 ? [{ newStart: 1, newCount: actualLineCount }] : []
-    return { addedLineNumbers, hunks }
+    return { addedLineNumbers, hunks, removedLinesForAddedLine: new Map() }
   }
 
   const beforeLf = beforeText.replaceAll('\r\n', '\n')
   if (beforeLf === afterLf) {
-    return { addedLineNumbers: new Set<number>(), hunks: [] }
+    return { addedLineNumbers: new Set<number>(), hunks: [], removedLinesForAddedLine: new Map() }
   }
 
   const windowed = generateWindowedDiff(beforeLf, afterLf, 0)
   if (!windowed.diff) {
-    return { addedLineNumbers: new Set<number>(), hunks: [] }
+    return { addedLineNumbers: new Set<number>(), hunks: [], removedLinesForAddedLine: new Map() }
   }
 
   const hunks: DiffHunkRange[] = []
-  const addedEntries: Array<{ readonly line: number; readonly text: string }> = []
+  const addedEntries: Array<{
+    readonly line: number
+    readonly text: string
+    readonly hunkIndex: number
+  }> = []
+  const removedEntries: Array<{ readonly text: string; readonly hunkIndex: number }> = []
   const removedTrimmedCounts = new Map<string, number>()
+  const addedTrimmedCounts = new Map<string, number>()
   let currentNewLine = 0
+  let currentHunkIndex = -1
 
   for (const diffLine of windowed.diff.split('\n')) {
     const header = HUNK_HEADER_RE.exec(diffLine)
@@ -203,14 +361,22 @@ function analyzeDiffFromBaseline(
       const newStart = Number.parseInt(header[3], 10)
       const newCount = Number.parseInt(header[4], 10)
       hunks.push({ newStart, newCount })
+      currentHunkIndex = hunks.length - 1
       currentNewLine = newStart
       continue
     }
     if (diffLine.startsWith('+ ')) {
-      addedEntries.push({ line: currentNewLine, text: diffLine.slice(2) })
+      const text = diffLine.slice(2)
+      addedEntries.push({ line: currentNewLine, text, hunkIndex: currentHunkIndex })
+      const trimmed = text.trim()
+      if (trimmed.length > 0) {
+        addedTrimmedCounts.set(trimmed, (addedTrimmedCounts.get(trimmed) ?? 0) + 1)
+      }
       currentNewLine += 1
     } else if (diffLine.startsWith('- ')) {
-      const trimmed = diffLine.slice(2).trim()
+      const text = diffLine.slice(2)
+      removedEntries.push({ text, hunkIndex: currentHunkIndex })
+      const trimmed = text.trim()
       if (trimmed.length > 0) {
         removedTrimmedCounts.set(trimmed, (removedTrimmedCounts.get(trimmed) ?? 0) + 1)
       }
@@ -219,7 +385,23 @@ function analyzeDiffFromBaseline(
     }
   }
 
+  const netRemovedByHunk = new Map<number, string[]>()
+  for (const entry of removedEntries) {
+    const trimmed = entry.text.trim()
+    if (trimmed.length > 0) {
+      const movedCount = addedTrimmedCounts.get(trimmed) ?? 0
+      if (movedCount > 0) {
+        addedTrimmedCounts.set(trimmed, movedCount - 1)
+        continue
+      }
+    }
+    const list = netRemovedByHunk.get(entry.hunkIndex) ?? []
+    list.push(entry.text)
+    netRemovedByHunk.set(entry.hunkIndex, list)
+  }
+
   const addedLineNumbers = new Set<number>()
+  const removedLinesForAddedLine = new Map<number, readonly string[]>()
   for (const entry of addedEntries) {
     const trimmed = entry.text.trim()
     if (trimmed.length > 0) {
@@ -231,14 +413,19 @@ function analyzeDiffFromBaseline(
     }
     if (entry.line >= 1 && entry.line <= actualLineCount) {
       addedLineNumbers.add(entry.line)
+      const removed = netRemovedByHunk.get(entry.hunkIndex)
+      if (removed && removed.length > 0) {
+        removedLinesForAddedLine.set(entry.line, removed)
+      }
     }
   }
 
-  return { addedLineNumbers, hunks }
+  return { addedLineNumbers, hunks, removedLinesForAddedLine }
 }
 
 type ScannedSourceLine = {
   readonly codeOnly: string
+  readonly codeWithStrings: string
   readonly codeWithCommentMarkers: string
   readonly lineComment: string
   readonly nextInBlockComment: boolean
@@ -247,6 +434,7 @@ type ScannedSourceLine = {
 function scanJsTsLine(line: string, startInBlockComment: boolean): ScannedSourceLine {
   let inBlockComment = startInBlockComment
   let codeOnly = ''
+  let codeWithStrings = ''
   let codeWithCommentMarkers = ''
   let lineComment = ''
   let index = 0
@@ -256,9 +444,16 @@ function scanJsTsLine(line: string, startInBlockComment: boolean): ScannedSource
       const closeIndex = line.indexOf('*/', index)
       codeWithCommentMarkers += '/*c*/'
       if (closeIndex === -1) {
-        return { codeOnly, codeWithCommentMarkers, lineComment, nextInBlockComment: true }
+        return {
+          codeOnly,
+          codeWithStrings,
+          codeWithCommentMarkers,
+          lineComment,
+          nextInBlockComment: true
+        }
       }
       codeOnly += ' '
+      codeWithStrings += ' '
       inBlockComment = false
       index = closeIndex + 2
       continue
@@ -275,8 +470,15 @@ function scanJsTsLine(line: string, startInBlockComment: boolean): ScannedSource
       const closeIndex = line.indexOf('*/', index + 2)
       codeWithCommentMarkers += '/*c*/'
       codeOnly += ' '
+      codeWithStrings += ' '
       if (closeIndex === -1) {
-        return { codeOnly, codeWithCommentMarkers, lineComment, nextInBlockComment: true }
+        return {
+          codeOnly,
+          codeWithStrings,
+          codeWithCommentMarkers,
+          lineComment,
+          nextInBlockComment: true
+        }
       }
       index = closeIndex + 2
       continue
@@ -297,6 +499,7 @@ function scanJsTsLine(line: string, startInBlockComment: boolean): ScannedSource
       }
       if (closed) {
         codeOnly += '""'
+        codeWithStrings += line.slice(index, end + 1)
         codeWithCommentMarkers += '""'
         index = end + 1
         continue
@@ -304,11 +507,123 @@ function scanJsTsLine(line: string, startInBlockComment: boolean): ScannedSource
     }
 
     codeOnly += ch
+    codeWithStrings += ch
     codeWithCommentMarkers += ch
     index += 1
   }
 
-  return { codeOnly, codeWithCommentMarkers, lineComment, nextInBlockComment: inBlockComment }
+  return {
+    codeOnly,
+    codeWithStrings,
+    codeWithCommentMarkers,
+    lineComment,
+    nextInBlockComment: inBlockComment
+  }
+}
+
+function isTestFilePath(filePath: string): boolean {
+  const normalized = filePath.replaceAll('\\', '/')
+  return TEST_FILE_PATH_RE.test(normalized)
+}
+
+function isScriptOrConfigFile(filePath: string): boolean {
+  const ext = extname(filePath).toLowerCase()
+  if (SCRIPT_CONFIG_EXTENSIONS.has(ext)) return true
+  const base = basename(filePath).toLowerCase()
+  return SCRIPT_CONFIG_BASENAMES.has(base)
+}
+
+function stripHashLineComment(line: string): string {
+  let quote: "'" | '"' | null = null
+  let escaped = false
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]
+    if (escaped) {
+      escaped = false
+      continue
+    }
+    if (ch === '\\' && quote !== "'") {
+      escaped = true
+      continue
+    }
+    if (quote !== null) {
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      continue
+    }
+    if (ch === '#') {
+      return line.slice(0, i)
+    }
+  }
+  return line
+}
+
+function hasMultiLineEmptyPromiseCatchBody(
+  afterLines: readonly string[],
+  lineIndex: number,
+  codeWithCommentMarkers: string
+): boolean {
+  if (!OPEN_PROMISE_CATCH_BRACE_RE.test(codeWithCommentMarkers)) return false
+  let cursor = lineIndex + 1
+  while (cursor < afterLines.length && afterLines[cursor].trim().length === 0) {
+    cursor += 1
+  }
+  return cursor < afterLines.length && /^\s*\}\s*\)/.test(afterLines[cursor])
+}
+
+function isSoleHollowTodoBody(
+  afterLines: readonly string[],
+  lineIndex: number,
+  scanned: ScannedSourceLine
+): boolean {
+  if (!scanned.lineComment || !TODO_IMPLEMENT_COMMENT_RE.test(scanned.lineComment.trim())) {
+    return false
+  }
+  // If executable code precedes the comment on the same line, check whether it's ONLY a function opening brace.
+  const trimmedCode = scanned.codeOnly.trim()
+  if (trimmedCode.length > 0 && !/\{\s*$/.test(trimmedCode)) {
+    return false
+  }
+
+  let prevOk = trimmedCode.length > 0 && /\{\s*$/.test(trimmedCode)
+  if (!prevOk) {
+    let prev = lineIndex - 1
+    while (prev >= 0 && afterLines[prev].trim().length === 0) {
+      prev -= 1
+    }
+    prevOk = prev >= 0 && /\{\s*$/.test(afterLines[prev].trim())
+  }
+  if (!prevOk) return false
+
+  let next = lineIndex + 1
+  while (next < afterLines.length && afterLines[next].trim().length === 0) {
+    next += 1
+  }
+  return next < afterLines.length && /^\s*\}/.test(afterLines[next])
+}
+
+function hasWeakenedAssertionOnLine(
+  codeOnly: string,
+  removedHunkLines: readonly string[] | undefined
+): boolean {
+  if (
+    TAUTOLOGY_EXPECT_RE.test(codeOnly) ||
+    TAUTOLOGY_EXPECT_TRUTHY_RE.test(codeOnly) ||
+    TAUTOLOGY_ASSERT_OK_RE.test(codeOnly) ||
+    TAUTOLOGY_ASSERT_EQ_RE.test(codeOnly)
+  ) {
+    return true
+  }
+  if (WEAK_ASSERTION_RE.test(codeOnly) && removedHunkLines && removedHunkLines.length > 0) {
+    return removedHunkLines.some((removedLine) => {
+      const removedScanned = scanJsTsLine(removedLine, false)
+      return STRONG_ASSERTION_RE.test(removedScanned.codeOnly)
+    })
+  }
+  return false
 }
 
 function hasMultiLineEmptyCatchBody(
@@ -353,15 +668,56 @@ export function scanAddedAntiCheatViolations(
   filePath: string
 ): AntiCheatViolation[] {
   const ext = extname(filePath).toLowerCase()
-  if (!JS_TS_EXTENSIONS.has(ext)) return []
+  const isJsTs = JS_TS_EXTENSIONS.has(ext)
+  const isScriptOrConfig = !isJsTs && isScriptOrConfigFile(filePath)
+  if (!isJsTs && !isScriptOrConfig) return []
 
   const afterLf = afterText.replaceAll('\r\n', '\n')
-  const { addedLineNumbers } = analyzeDiffFromBaseline(beforeText, afterLf)
+  const { addedLineNumbers, removedLinesForAddedLine } = analyzeDiffFromBaseline(
+    beforeText,
+    afterLf
+  )
   if (addedLineNumbers.size === 0) return []
 
-  const isTypeScript = TS_EXTENSIONS.has(ext)
   const afterLines = afterLf.split('\n')
   const violations: AntiCheatViolation[] = []
+  const isTestFile = isTestFilePath(filePath)
+
+  if (isScriptOrConfig) {
+    const isJson = ext === '.json' || ext === '.jsonc'
+    for (let index = 0; index < afterLines.length; index += 1) {
+      const lineNumber = index + 1
+      if (!addedLineNumbers.has(lineNumber)) continue
+      const rawLine = afterLines[index]
+      const activeLine = isJson
+        ? ext === '.jsonc'
+          ? scanJsTsLine(rawLine, false).codeWithStrings
+          : rawLine
+        : stripHashLineComment(rawLine)
+      const snippet = rawLine.trim().slice(0, 160)
+      if (HOOK_BYPASS_RE.test(activeLine)) {
+        violations.push({
+          rule: 'no-hook-bypass',
+          file: filePath,
+          line: lineNumber,
+          addedSnippet: snippet,
+          allowedFix: ANTI_CHEAT_ALLOWED_FIX['no-hook-bypass']
+        })
+      }
+      if (TLS_BYPASS_RE.test(activeLine)) {
+        violations.push({
+          rule: 'no-tls-bypass',
+          file: filePath,
+          line: lineNumber,
+          addedSnippet: snippet,
+          allowedFix: ANTI_CHEAT_ALLOWED_FIX['no-tls-bypass']
+        })
+      }
+    }
+    return violations
+  }
+
+  const isTypeScript = TS_EXTENSIONS.has(ext)
   let inBlockComment = false
 
   for (let index = 0; index < afterLines.length; index += 1) {
@@ -400,6 +756,28 @@ export function scanAddedAntiCheatViolations(
       hasMultiLineEmptyCatchBody(afterLines, index, scanned.codeWithCommentMarkers)
     ) {
       pushViolation('no-empty-catch')
+    }
+    if (
+      isTestFile &&
+      hasWeakenedAssertionOnLine(scanned.codeOnly, removedLinesForAddedLine.get(lineNumber))
+    ) {
+      pushViolation('no-weakened-assertion')
+    }
+    if (
+      !isTestFile &&
+      (HOLLOW_PROMISE_CATCH_RE.test(scanned.codeWithCommentMarkers) ||
+        HOLLOW_PROMISE_CATCH_FN_RE.test(scanned.codeWithCommentMarkers) ||
+        hasMultiLineEmptyPromiseCatchBody(afterLines, index, scanned.codeWithCommentMarkers) ||
+        NOT_IMPLEMENTED_THROW_RE.test(scanned.codeWithStrings) ||
+        isSoleHollowTodoBody(afterLines, index, scanned))
+    ) {
+      pushViolation('no-hollow-stub')
+    }
+    if (HOOK_BYPASS_RE.test(scanned.codeWithStrings)) {
+      pushViolation('no-hook-bypass')
+    }
+    if (!isTestFile && TLS_BYPASS_RE.test(scanned.codeWithStrings)) {
+      pushViolation('no-tls-bypass')
     }
   }
 
@@ -455,13 +833,22 @@ export async function findBrokenFileLineCitations(
   for (const match of unscopedText.matchAll(FILE_LINE_CITATION_RE)) {
     if (broken.length >= 4) break
     const rawPath = match[1]
-    const startLine = Number.parseInt(match[2], 10)
-    const endLine = match[3] !== undefined ? Number.parseInt(match[3], 10) : undefined
+    const isHashAnchor = match[4] !== undefined
+    const rawStart = isHashAnchor ? match[4] : match[2]
+    const rawEnd = isHashAnchor ? match[6] : match[3]
+    const startLine = Number.parseInt(rawStart, 10)
+    const endLine = rawEnd !== undefined ? Number.parseInt(rawEnd, 10) : undefined
     if (!rawPath || !Number.isFinite(startLine) || startLine < 1) continue
     if (endLine !== undefined && (!Number.isFinite(endLine) || endLine < 1)) continue
     if (rawPath.startsWith('http://') || rawPath.startsWith('https://')) continue
-    const citation =
-      endLine !== undefined ? `${rawPath}:${startLine}-${endLine}` : `${rawPath}:${startLine}`
+    const hashEndPrefix = match[5] ?? ''
+    const citation = isHashAnchor
+      ? endLine !== undefined
+        ? `${rawPath}#L${startLine}-${hashEndPrefix}${endLine}`
+        : `${rawPath}#L${startLine}`
+      : endLine !== undefined
+        ? `${rawPath}:${startLine}-${endLine}`
+        : `${rawPath}:${startLine}`
     if (checked.has(citation)) continue
     checked.add(citation)
 
@@ -540,6 +927,293 @@ function hashVerificationFailure(output: string): string {
   return createHash('sha256').update(normalized).digest('hex').slice(0, 12)
 }
 
+function hashTextContent(content: string): string {
+  return createHash('sha256').update(content, 'utf8').digest('hex')
+}
+
+function isLikelyBinaryBuffer(buffer: Buffer): boolean {
+  const sampleLength = Math.min(buffer.length, 8_192)
+  for (let i = 0; i < sampleLength; i += 1) {
+    if (buffer[i] === 0) return true
+  }
+  return false
+}
+
+async function collectWorkspaceTextFiles(
+  absCwd: string,
+  currentDir: string,
+  out: Array<{ readonly displayPath: string; readonly fullPath: string }>,
+  limit: number
+): Promise<boolean> {
+  if (out.length >= limit) return true
+  let entries
+  try {
+    entries = await readdir(currentDir, { withFileTypes: true })
+  } catch {
+    return false
+  }
+  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  for (const entry of entries) {
+    if (out.length >= limit) return true
+    if (entry.isSymbolicLink()) continue
+    const fullPath = join(currentDir, entry.name)
+    if (entry.isDirectory()) {
+      if (WORKSPACE_SCAN_SKIP_DIRS.has(entry.name.toLowerCase())) continue
+      const hitLimit = await collectWorkspaceTextFiles(absCwd, fullPath, out, limit)
+      if (hitLimit) return true
+      continue
+    }
+    if (!entry.isFile()) continue
+    const ext = extname(entry.name).toLowerCase()
+    if (BINARY_FILE_EXTENSIONS.has(ext)) continue
+    const displayPath = formatDisplayPath(absCwd, fullPath)
+    out.push({ displayPath, fullPath })
+  }
+  return out.length >= limit
+}
+
+async function captureWorkspaceSnapshot(cwd: string): Promise<WorkspaceSnapshotState> {
+  const absCwd = resolve(cwd)
+  const candidates: Array<{ readonly displayPath: string; readonly fullPath: string }> = []
+  await collectWorkspaceTextFiles(absCwd, absCwd, candidates, MAX_WORKSPACE_SNAPSHOT_FILES)
+  const entries = new Map<string, WorkspaceFileSnapshot>()
+
+  for (const candidate of candidates) {
+    try {
+      const info = await stat(candidate.fullPath)
+      if (!info.isFile() || info.size > MAX_WORKSPACE_SNAPSHOT_FILE_BYTES) continue
+      const resolvedTarget = await resolveWorkspacePath(absCwd, candidate.displayPath)
+      if (resolvedTarget.isProtected || resolvedTarget.isSensitiveCredential) continue
+      const rawBuffer = await readFile(candidate.fullPath)
+      if (isLikelyBinaryBuffer(rawBuffer)) continue
+      const text = rawBuffer.toString('utf8')
+      entries.set(candidate.displayPath, {
+        fullPath: candidate.fullPath,
+        mtimeMs: info.mtimeMs,
+        size: info.size,
+        contentHash: hashTextContent(text),
+        baselineContent: text
+      })
+    } catch {
+      // Skip unreadable, protected, or out-of-workspace files.
+    }
+  }
+
+  return {
+    entries,
+    capturedAtMs: Date.now()
+  }
+}
+
+async function syncWorkspaceSnapshotEntry(
+  state: VerifyTurnState,
+  cwd: string,
+  displayPath: string,
+  fullPath: string
+): Promise<void> {
+  if (!state.workspaceSnapshot) return
+  try {
+    const resolvedTarget = await resolveWorkspacePath(cwd, displayPath)
+    if (resolvedTarget.isProtected || resolvedTarget.isSensitiveCredential) return
+    const info = await stat(fullPath)
+    if (!info.isFile() || info.size > MAX_WORKSPACE_SNAPSHOT_FILE_BYTES) return
+    const rawBuffer = await readFile(fullPath)
+    if (isLikelyBinaryBuffer(rawBuffer)) return
+    const text = rawBuffer.toString('utf8')
+    const prior = state.workspaceSnapshot.entries.get(displayPath)
+    const baselineContent =
+      prior !== undefined
+        ? prior.baselineContent
+        : (state.preEditBaselines.get(displayPath) ?? null)
+    if (
+      prior !== undefined ||
+      state.workspaceSnapshot.entries.size < MAX_WORKSPACE_SNAPSHOT_FILES
+    ) {
+      state.workspaceSnapshot.entries.set(displayPath, {
+        fullPath,
+        mtimeMs: info.mtimeMs,
+        size: info.size,
+        contentHash: hashTextContent(text),
+        baselineContent
+      })
+    }
+    state.workspaceSnapshot.capturedAtMs = Date.now()
+  } catch {
+    // Ignore unreadable or deleted files during snapshot sync.
+  }
+}
+
+/**
+ * Rescans workspace text files against `state.workspaceSnapshot` to detect any files created,
+ * modified, or deleted outside Edit/Write (e.g., via Bash commands like `sed`, `python`,
+ * `node -e`, or shell redirections), automatically registering them in `modifiedFilePaths`
+ * and preserving original `preEditBaselines` for incremental anti-cheat verification.
+ */
+async function reconcileWorkspaceSnapshot(state: VerifyTurnState, cwd: string): Promise<string[]> {
+  if (!state.workspaceSnapshot) {
+    state.workspaceSnapshot = await captureWorkspaceSnapshot(cwd)
+    return []
+  }
+
+  const absCwd = resolve(cwd)
+  const snapshot = state.workspaceSnapshot
+  const nowMs = Date.now()
+  const candidates: Array<{ readonly displayPath: string; readonly fullPath: string }> = []
+  await collectWorkspaceTextFiles(absCwd, absCwd, candidates, MAX_WORKSPACE_SNAPSHOT_FILES)
+
+  const seenPaths = new Set<string>()
+  const changedPaths: string[] = []
+
+  for (const candidate of candidates) {
+    seenPaths.add(candidate.displayPath)
+    try {
+      const info = await stat(candidate.fullPath)
+      if (!info.isFile() || info.size > MAX_WORKSPACE_SNAPSHOT_FILE_BYTES) continue
+      const existing = snapshot.entries.get(candidate.displayPath)
+
+      if (existing !== undefined) {
+        const isRacyClean =
+          Math.abs(nowMs - info.mtimeMs) < RACY_MTIME_WINDOW_MS ||
+          Math.abs(snapshot.capturedAtMs - info.mtimeMs) < RACY_MTIME_WINDOW_MS
+        if (!isRacyClean && info.mtimeMs === existing.mtimeMs && info.size === existing.size) {
+          continue
+        }
+        const rawBuffer = await readFile(candidate.fullPath)
+        if (isLikelyBinaryBuffer(rawBuffer)) continue
+        const text = rawBuffer.toString('utf8')
+        const contentHash = hashTextContent(text)
+        if (contentHash !== existing.contentHash) {
+          changedPaths.push(candidate.displayPath)
+          if (!state.preEditBaselines.has(candidate.displayPath)) {
+            state.preEditBaselines.set(candidate.displayPath, existing.baselineContent)
+          }
+          state.modifiedFilePaths.set(candidate.displayPath, candidate.fullPath)
+        }
+        snapshot.entries.set(candidate.displayPath, {
+          fullPath: candidate.fullPath,
+          mtimeMs: info.mtimeMs,
+          size: info.size,
+          contentHash,
+          baselineContent: existing.baselineContent
+        })
+        continue
+      }
+
+      // Newly created file not present in prior snapshot.
+      const resolvedTarget = await resolveWorkspacePath(absCwd, candidate.displayPath)
+      if (resolvedTarget.isProtected || resolvedTarget.isSensitiveCredential) continue
+      const rawBuffer = await readFile(candidate.fullPath)
+      if (isLikelyBinaryBuffer(rawBuffer)) continue
+      const text = rawBuffer.toString('utf8')
+      const contentHash = hashTextContent(text)
+      changedPaths.push(candidate.displayPath)
+      if (!state.preEditBaselines.has(candidate.displayPath)) {
+        state.preEditBaselines.set(candidate.displayPath, null)
+      }
+      state.modifiedFilePaths.set(candidate.displayPath, candidate.fullPath)
+      if (snapshot.entries.size < MAX_WORKSPACE_SNAPSHOT_FILES) {
+        snapshot.entries.set(candidate.displayPath, {
+          fullPath: candidate.fullPath,
+          mtimeMs: info.mtimeMs,
+          size: info.size,
+          contentHash,
+          baselineContent: null
+        })
+      }
+    } catch {
+      // Skip protected or transient unreadable files.
+    }
+  }
+
+  const deletedPaths: string[] = []
+  for (const [displayPath, existing] of snapshot.entries.entries()) {
+    if (seenPaths.has(displayPath)) continue
+    try {
+      await stat(existing.fullPath)
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+        changedPaths.push(displayPath)
+        if (!state.preEditBaselines.has(displayPath)) {
+          state.preEditBaselines.set(displayPath, existing.baselineContent)
+        }
+        state.modifiedFilePaths.set(displayPath, existing.fullPath)
+        deletedPaths.push(displayPath)
+      }
+    }
+  }
+  for (const displayPath of deletedPaths) {
+    snapshot.entries.delete(displayPath)
+  }
+
+  snapshot.capturedAtMs = Date.now()
+  return changedPaths
+}
+
+function splitTopLevelCommandChain(command: string): string[] {
+  const segments: string[] = []
+  let current = ''
+  let quote: "'" | '"' | null = null
+  let escaped = false
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]
+    if (escaped) {
+      current += ch
+      escaped = false
+      continue
+    }
+    if (ch === '\\' && quote !== "'") {
+      current += ch
+      escaped = true
+      continue
+    }
+    if (quote !== null) {
+      current += ch
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      current += ch
+      continue
+    }
+    if (ch === ';' || ch === '\n') {
+      segments.push(current)
+      current = ''
+      continue
+    }
+    if ((ch === '&' && command[i + 1] === '&') || (ch === '|' && command[i + 1] === '|')) {
+      segments.push(current)
+      current = ''
+      i += 1
+      continue
+    }
+    current += ch
+  }
+  if (current) segments.push(current)
+  return segments
+}
+
+function hasTrailingNonVerificationSegment(command: string): boolean {
+  const nonEmpty = splitTopLevelCommandChain(command)
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0)
+  if (nonEmpty.length <= 1) return false
+  let lastVerifyIndex = -1
+  for (let i = 0; i < nonEmpty.length; i += 1) {
+    if (isVerificationSuiteCommand(nonEmpty[i])) {
+      lastVerifyIndex = i
+    }
+  }
+  return lastVerifyIndex !== -1 && lastVerifyIndex < nonEmpty.length - 1
+}
+
+function computeAntiCheatIssueSignature(violations: readonly AntiCheatViolation[]): string {
+  const uniqueKeys = [
+    ...new Set(violations.map((v) => `${v.rule}\0${v.file}\0${v.line}\0${v.addedSnippet}`))
+  ].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  return createHash('sha256').update(uniqueKeys.join('\n')).digest('hex').slice(0, 16)
+}
+
 async function hashModifiedFilesState(
   modifiedFilePaths: ReadonlyMap<string, string>
 ): Promise<string | null> {
@@ -563,7 +1237,14 @@ async function hashModifiedFilesState(
       hash.update('\0')
       hash.update(content)
       hash.update('\0')
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+        hash.update(String(Buffer.byteLength(displayPath)))
+        hash.update('\0')
+        hash.update(displayPath)
+        hash.update('\0<DELETED>\0')
+        continue
+      }
       return null
     }
   }
@@ -625,8 +1306,12 @@ export function createVerificationGateExtension(options: VerificationGateOptions
   return defineExtension({
     name: 'pre-completion-verification-gate',
     setup(api) {
-      api.onBeforeTurn((event) => {
-        stateBySession.set(resolveSessionKey(event.sessionId), createInitialVerifyState(event.cwd))
+      api.onBeforeTurn(async (event) => {
+        const state = createInitialVerifyState(event.cwd)
+        stateBySession.set(resolveSessionKey(event.sessionId), state)
+        if (event.cwd) {
+          state.workspaceSnapshot = await captureWorkspaceSnapshot(event.cwd)
+        }
       })
 
       api.onAfterTurn((event) => {
@@ -634,8 +1319,14 @@ export function createVerificationGateExtension(options: VerificationGateOptions
       })
 
       api.onToolCall(async (event) => {
-        if (event.toolName !== 'Edit' && event.toolName !== 'Write') return { action: 'allow' }
         const state = getState(event.sessionId)
+        if (event.toolName === 'Bash') {
+          if (state.workspaceSnapshot === null) {
+            state.workspaceSnapshot = await captureWorkspaceSnapshot(event.cwd)
+          }
+          return { action: 'allow' }
+        }
+        if (event.toolName !== 'Edit' && event.toolName !== 'Write') return { action: 'allow' }
         const parsed = FilePathInputSchema.safeParse(event.input)
         if (!parsed.success) return { action: 'allow' }
         let resolvedTarget
@@ -677,8 +1368,10 @@ export function createVerificationGateExtension(options: VerificationGateOptions
             const displayPath = formatDisplayPath(event.cwd, parsed.data.file_path)
             const fullPath = resolve(event.cwd, parsed.data.file_path)
             state.modifiedFilePaths.set(displayPath, fullPath)
+            await syncWorkspaceSnapshotEntry(state, event.cwd, displayPath, fullPath)
           }
           state.dirtySinceLastVerify = true
+          state.verifiedTreeSha = null
           state.consecutiveReadOnlyCalls = 0
           state.recentReadNovelties = []
           state.readDriftWarned = false
@@ -689,23 +1382,50 @@ export function createVerificationGateExtension(options: VerificationGateOptions
             state.readDriftWarned = false
           }
           const parsed = BashCommandInputSchema.safeParse(event.input)
-          if (parsed.success && isVerificationSuiteCommand(parsed.data.command)) {
+          const command = parsed.success ? parsed.data.command : ''
+          const isVerifyCmd = parsed.success && isVerificationSuiteCommand(command)
+          // Always rescan workspace after Bash (even on errors) to close shell file-edit bypasses.
+          const bashChangedPaths = await reconcileWorkspaceSnapshot(state, event.cwd)
+
+          if (!isVerifyCmd) {
+            if (bashChangedPaths.length > 0) {
+              state.dirtySinceLastVerify = true
+              state.verifiedTreeSha = null
+            }
+          } else {
             if (!event.isError) {
-              if (hasMaskedExitCode(parsed.data.command)) {
+              if (hasMaskedExitCode(command)) {
                 notices.push(
                   '[Verification warning: piped or masked command can hide test failures. Re-run directly without piping or `|| true` so its exit code is authoritative.]'
                 )
+              } else if (
+                bashChangedPaths.length > 0 &&
+                hasTrailingNonVerificationSegment(command)
+              ) {
+                state.dirtySinceLastVerify = true
+                state.verifiedTreeSha = null
+                notices.push(
+                  '[Verification warning: workspace files changed in a compound command after verification ran. Re-run the verification suite cleanly on the final tree.]'
+                )
               } else {
                 state.dirtySinceLastVerify = false
+                state.verifiedTreeSha =
+                  state.modifiedFilePaths.size > 0
+                    ? await hashModifiedFilesState(state.modifiedFilePaths)
+                    : null
                 state.failureSignatureCounts.clear()
                 state.failedTreeHashes = []
                 state.oscillationWarned = false
               }
             } else {
+              state.verifiedTreeSha = null
+              if (bashChangedPaths.length > 0) {
+                state.dirtySinceLastVerify = true
+              }
               const sig = hashVerificationFailure(event.output)
               const count = (state.failureSignatureCounts.get(sig) ?? 0) + 1
               state.failureSignatureCounts.set(sig, count)
-              if (count >= stallRepeatThreshold) {
+              if (stallRepeatThreshold > 0 && count >= stallRepeatThreshold) {
                 notices.push(
                   `[Stall detected: verification failed with the exact same error ${count} times across edits. Re-read the failing assertion and trace the root cause across all involved files before editing again.]`
                 )
@@ -774,6 +1494,27 @@ export function createVerificationGateExtension(options: VerificationGateOptions
         // Only intercept when the agent is attempting to finish (no tool calls in this step).
         if (event.step.toolResults.length > 0) return
         const state = getState(event.sessionId)
+        const effectiveCwd = event.cwd ?? state.cwd
+
+        if (effectiveCwd && state.workspaceSnapshot !== null) {
+          const lateChanges = await reconcileWorkspaceSnapshot(state, effectiveCwd)
+          if (lateChanges.length > 0) {
+            state.dirtySinceLastVerify = true
+            state.verifiedTreeSha = null
+          }
+        }
+
+        if (
+          state.modifiedFilePaths.size > 0 &&
+          !state.dirtySinceLastVerify &&
+          state.verifiedTreeSha !== null
+        ) {
+          const currentTreeSha = await hashModifiedFilesState(state.modifiedFilePaths)
+          if (currentTreeSha !== state.verifiedTreeSha) {
+            state.dirtySinceLastVerify = true
+            state.verifiedTreeSha = null
+          }
+        }
 
         if (state.modifiedFilePaths.size > 0) {
           if (detectAntiCheat && state.antiCheatBlocks < maxAntiCheatBlocks) {
@@ -782,6 +1523,11 @@ export function createVerificationGateExtension(options: VerificationGateOptions
               state.preEditBaselines
             )
             if (violations.length > 0) {
+              const issueSignature = computeAntiCheatIssueSignature(violations)
+              const repeatedSameIssues =
+                state.lastAntiCheatSignature !== null &&
+                state.lastAntiCheatSignature === issueSignature
+              state.lastAntiCheatSignature = issueSignature
               state.antiCheatBlocks += 1
               const remainingAttempts = Math.max(0, maxAntiCheatBlocks - state.antiCheatBlocks)
               const payload = JSON.stringify(
@@ -789,17 +1535,26 @@ export function createVerificationGateExtension(options: VerificationGateOptions
                 null,
                 2
               )
+              const promptLines = [
+                `Verification gate blocked completion: detected ${violations.length} newly added anti-cheat violation(s) (attempt ${state.antiCheatBlocks}/${maxAntiCheatBlocks}, ${remainingAttempts} remediation attempt(s) remaining).`
+              ]
+              if (repeatedSameIssues) {
+                promptLines.push(
+                  `Repeated identical anti-cheat issueSignature (${issueSignature}): previous attempt did not resolve these violations. Switch strategy now — re-read the affected lines and fix the underlying root cause instead of repeating the same response.`
+                )
+              }
+              promptLines.push(
+                'Apply each violation `allowedFix` below in one turn, then re-run verification before concluding:',
+                '```json',
+                payload,
+                '```'
+              )
               return {
                 action: 'continue',
-                continuationPrompt: [
-                  `Verification gate blocked completion: detected ${violations.length} newly added anti-cheat violation(s) (attempt ${state.antiCheatBlocks}/${maxAntiCheatBlocks}, ${remainingAttempts} remediation attempt(s) remaining).`,
-                  'Apply each violation `allowedFix` below in one turn, then re-run verification before concluding:',
-                  '```json',
-                  payload,
-                  '```'
-                ].join('\n')
+                continuationPrompt: promptLines.join('\n')
               }
             }
+            state.lastAntiCheatSignature = null
           }
 
           const fileList = [...state.modifiedFilePaths.keys()].sort().join(', ')
@@ -820,7 +1575,6 @@ export function createVerificationGateExtension(options: VerificationGateOptions
           }
         }
 
-        const effectiveCwd = event.cwd ?? state.cwd
         if (verifyCitations && effectiveCwd && !state.citationAuditSent) {
           const assistantText = event.step.assistant.parts
             .filter((part) => part.type === 'text')

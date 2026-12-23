@@ -35,9 +35,9 @@ function getShellConfig(): ShellConfig {
   return { executable: process.env.ComSpec ?? 'cmd.exe', arguments: ['/d', '/s', '/c'] }
 }
 
-function resolveActiveSandbox(
+function resolveActiveBashSandbox(
   mode: LocalBashSandboxMode,
-  hasCustomSpawner: boolean
+  hasCustomSpawner = false
 ): ActiveBashSandbox {
   if (mode === 'none') return 'none'
   if (mode === 'seatbelt') {
@@ -68,7 +68,10 @@ function sandboxUnavailableErrorMessage(mode: LocalBashSandboxMode): string {
 function createLocalBashOperations(options: LocalBashOperationsOptions = {}): BashOperations {
   const spawnFn = options.spawnProcess ?? spawn
   const requestedSandbox: LocalBashSandboxMode = options.sandbox ?? 'none'
-  const activeSandbox = resolveActiveSandbox(requestedSandbox, options.spawnProcess !== undefined)
+  const activeSandbox = resolveActiveBashSandbox(
+    requestedSandbox,
+    options.spawnProcess !== undefined
+  )
   const postExitPipeIdleMs = options.postExitPipeIdleMs ?? DEFAULT_POST_EXIT_PIPE_IDLE_MS
 
   return {
@@ -88,14 +91,19 @@ function createLocalBashOperations(options: LocalBashOperationsOptions = {}): Ba
         spawnExecutable = MACOS_SANDBOX_EXEC
         spawnArgs = [
           '-p',
-          buildSeatbeltProfile(cwd, { deniedReadPaths: options.deniedReadPaths }),
+          buildSeatbeltProfile(cwd, {
+            deniedReadPaths: options.deniedReadPaths,
+            denyNetwork: options.denyNetwork
+          }),
           shell.executable,
           ...shell.arguments,
           command
         ]
       } else if (activeSandbox === 'bwrap') {
         spawnExecutable = LINUX_BWRAP_EXEC
-        spawnArgs = buildBwrapArgs(cwd, shell, command, options.deniedReadPaths)
+        spawnArgs = buildBwrapArgs(cwd, shell, command, options.deniedReadPaths, {
+          denyNetwork: options.denyNetwork
+        })
       }
 
       const child = spawnFn(spawnExecutable, spawnArgs, {
@@ -120,4 +128,4 @@ function createLocalBashOperations(options: LocalBashOperationsOptions = {}): Ba
   }
 }
 
-export { createLocalBashOperations }
+export { createLocalBashOperations, resolveActiveBashSandbox }

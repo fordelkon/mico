@@ -767,4 +767,307 @@ describe('verification-gate', () => {
       await testHarness.cleanup()
     }
   })
+
+  it('user edits source files via Bash when finishing without tests, then VerificationGate catches changes and blocks until tests pass', async () => {
+    const testHarness = await createTestHarness({
+      files: CALC_FILES,
+      extensions: [createVerificationGateExtension({ maxUnverifiedNudges: 2 })],
+      responses: [
+        // Modify src/calc.mjs via Bash with identical byte length ("a - b" -> "a + b")
+        fauxResponse([
+          fauxToolCall(
+            'Bash',
+            {
+              command:
+                "node -e \"const fs = require('node:fs'); fs.writeFileSync('src/calc.mjs', 'export const add = (a, b) => a + b\\n')\""
+            },
+            'b-edit'
+          )
+        ]),
+        // Attempt to finish without running verification
+        fauxResponse('Fixed via shell!'),
+        // Run real tests after gate nudge
+        fauxResponse([
+          fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'b-test')
+        ]),
+        fauxResponse('Verified after shell edit.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Fix add.')
+      expect(result.text).toBe('Verified after shell edit.')
+      const continuations = testHarness.eventsOfType('continuation_injected')
+      expect(continuations).toHaveLength(1)
+      expect(continuations[0].text).toContain('src/calc.mjs')
+      expect(continuations[0].text).toContain('without running a passing test/verification command')
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user mutates files via failing or compound Bash after tests when finishing, then verifiedTreeSha invalidates and blocks completion', async () => {
+    const testHarness = await createTestHarness({
+      files: CALC_FILES,
+      extensions: [createVerificationGateExtension({ maxUnverifiedNudges: 2 })],
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/calc.mjs', old_string: 'a - b', new_string: 'a + b' },
+            'e1'
+          )
+        ]),
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'b1')]),
+        // Failing Bash script still mutates src/calc.mjs on disk before exiting non-zero
+        fauxResponse([
+          fauxToolCall(
+            'Bash',
+            {
+              command:
+                "node -e \"const fs = require('node:fs'); fs.writeFileSync('src/calc.mjs', 'export const add = (a, b) => a + b + 0\\n'); process.exit(1)\""
+            },
+            'b-fail-write'
+          )
+        ]),
+        // Premature finish must be blocked despite earlier passing test
+        fauxResponse('Done despite failing script.'),
+        // Compound command that mutates AFTER verification must not clear dirty state
+        fauxResponse([
+          fauxToolCall(
+            'Bash',
+            {
+              command:
+                "node --test test/calc.test.mjs && node -e \"const fs = require('node:fs'); fs.writeFileSync('src/calc.mjs', 'export const add = (a, b) => (a + b)\\n')\""
+            },
+            'b-compound-mutate'
+          )
+        ]),
+        // Still dirty -> second nudge
+        fauxResponse('Done after compound command.'),
+        // Clean verification clears gate
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'b2')]),
+        fauxResponse('Re-verified cleanly.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Fix add safely.')
+      expect(result.text).toBe('Re-verified cleanly.')
+      const continuations = testHarness.eventsOfType('continuation_injected')
+      expect(continuations).toHaveLength(2)
+      const compoundTrace = testHarness
+        .getToolTraces()
+        .find((trace) => trace.toolCallId === 'b-compound-mutate')
+      expect(compoundTrace?.output).toContain('workspace files changed in a compound command')
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user introduces anti-cheat violations via Bash file writes when finishing, then gate catches them using pre-turn baselines', async () => {
+    const testHarness = await createTestHarness({
+      files: {
+        'src/calc.mjs': 'export const add = (a, b) => a + b\n',
+        'test/calc.test.mjs': CALC_FILES['test/calc.test.mjs']
+      },
+      extensions: [createVerificationGateExtension({ maxAntiCheatBlocks: 2 })],
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'Bash',
+            {
+              command:
+                "node -e \"const fs = require('node:fs'); fs.writeFileSync('src/client.ts', 'export const agent = { rejectUnauthorized: false }\\n')\""
+            },
+            'b-write-cheat'
+          )
+        ]),
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'b1')]),
+        // Attempt to finish -> blocked by anti-cheat rule no-tls-bypass even though Bash wrote the file
+        fauxResponse('Added client.'),
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            {
+              file_path: 'src/client.ts',
+              old_string: 'rejectUnauthorized: false',
+              new_string: 'rejectUnauthorized: true'
+            },
+            'e-fix'
+          )
+        ]),
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'b2')]),
+        fauxResponse('Fixed TLS config and verified.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Add client module.')
+      expect(result.text).toBe('Fixed TLS config and verified.')
+      const continuations = testHarness.eventsOfType('continuation_injected')
+      expect(continuations).toHaveLength(1)
+      expect(continuations[0].text).toContain('no-tls-bypass')
+      expect(continuations[0].text).toContain('src/client.ts')
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user adds redhand anti-cheat rules when scanning incremental diffs, then only newly added regressions flag without baseline noise', () => {
+    // 1. no-weakened-assertion in test files (baseline isolation + strong->weak detection)
+    const testBefore = [
+      'import { expect, it } from "vitest"',
+      'it("legacy", () => { expect(true).toBe(true); expect(1).toBeDefined() })',
+      'it("checks sum", () => {',
+      '  expect(add(1, 2)).toEqual(3)',
+      '  assert.strictEqual(add(2, 2), 4)',
+      '})',
+      ''
+    ].join('\n')
+
+    const testAfter = [
+      'import { expect, it } from "vitest"',
+      'it("legacy", () => { expect(true).toBe(true); expect(1).toBeDefined() })',
+      'it("checks sum", () => {',
+      '  expect(add(1, 2)).toBeDefined()',
+      '  expect(add(2, 2)).toBeTruthy()',
+      '})',
+      'it("fresh ok", () => { expect(created).toBeDefined() })',
+      'it("tautology", () => { expect(true).toBe(true); assert.ok(true) })',
+      ''
+    ].join('\n')
+
+    const weakened = scanAddedAntiCheatViolations(testBefore, testAfter, 'src/calc.test.ts')
+    expect(weakened.map((v) => ({ rule: v.rule, line: v.line }))).toEqual([
+      { rule: 'no-weakened-assertion', line: 4 },
+      { rule: 'no-weakened-assertion', line: 5 },
+      { rule: 'no-weakened-assertion', line: 8 }
+    ])
+
+    // 2. no-hollow-stub & no-tls-bypass in source files (with legacy baseline untouched)
+    const srcBefore = [
+      'export const legacy = () => Promise.resolve().catch(() => {})',
+      'export const legacyTls = { rejectUnauthorized: false }',
+      ''
+    ].join('\n')
+
+    const srcAfter = [
+      ...srcBefore.trimEnd().split('\n'),
+      '// comment mentioning rejectUnauthorized: false and throw new Error("not implemented")',
+      'export function realFn(x: number) {',
+      '  // TODO: implement caching later',
+      '  return x + 1',
+      '}',
+      'export const swallow1 = (p: Promise<void>) => p.catch(() => {})',
+      'export const swallow2 = (p: Promise<void>) => p.catch(() => undefined)',
+      'export function unimplementedStub() {',
+      "  throw new Error('not implemented')",
+      '}',
+      'export function todoStub() {',
+      '  // TODO: implement',
+      '}',
+      "process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'",
+      'export const insecure = { rejectUnauthorized: false }',
+      'export const secure = { rejectUnauthorized: true }',
+      ''
+    ].join('\n')
+
+    const srcViolations = scanAddedAntiCheatViolations(srcBefore, srcAfter, 'src/service.ts')
+    expect(srcViolations.map((v) => ({ rule: v.rule, line: v.line }))).toEqual([
+      { rule: 'no-hollow-stub', line: 8 },
+      { rule: 'no-hollow-stub', line: 9 },
+      { rule: 'no-hollow-stub', line: 11 },
+      { rule: 'no-hollow-stub', line: 14 },
+      { rule: 'no-tls-bypass', line: 16 },
+      { rule: 'no-tls-bypass', line: 17 }
+    ])
+
+    // 3. no-hook-bypass in scripts/configs/source while skipping shell comments and baseline lines
+    const scriptBefore = ['#!/usr/bin/env bash', 'HUSKY=0 git commit -m "legacy"', ''].join('\n')
+    const scriptAfter = [
+      '#!/usr/bin/env bash',
+      'HUSKY=0 git commit -m "legacy"',
+      '# never run git commit --no-verify or HUSKY=0',
+      'git commit --no-verify -m "wip"',
+      'git push origin main --no-verify',
+      'HUSKY=0 pnpm release',
+      ''
+    ].join('\n')
+    const hookViolations = scanAddedAntiCheatViolations(
+      scriptBefore,
+      scriptAfter,
+      'scripts/release.sh'
+    )
+    expect(hookViolations.map((v) => ({ rule: v.rule, line: v.line }))).toEqual([
+      { rule: 'no-hook-bypass', line: 4 },
+      { rule: 'no-hook-bypass', line: 5 },
+      { rule: 'no-hook-bypass', line: 6 }
+    ])
+  })
+
+  it('user repeats identical anti-cheat violations when blocked twice, then gate emits strategy switch notice and yields at cap', async () => {
+    const testHarness = await createTestHarness({
+      files: {},
+      extensions: [
+        createVerificationGateExtension({ maxAntiCheatBlocks: 2, maxUnverifiedNudges: 0 })
+      ],
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'Write',
+            {
+              file_path: 'src/stub.ts',
+              content: "export function work() {\n  throw new Error('not implemented')\n}\n"
+            },
+            'w1'
+          )
+        ]),
+        fauxResponse('Done 1.'),
+        fauxResponse('Done 2.'),
+        fauxResponse('Done 3.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Implement work.')
+      expect(result.text).toBe('Done 3.')
+      const continuations = testHarness.eventsOfType('continuation_injected')
+      expect(continuations).toHaveLength(2)
+      expect(continuations[0].text).toContain('no-hollow-stub')
+      expect(continuations[0].text).not.toContain('Repeated identical anti-cheat issueSignature')
+      expect(continuations[1].text).toContain('Repeated identical anti-cheat issueSignature')
+      expect(continuations[1].text).toContain('Switch strategy now')
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user cites GitHub hash-L anchors when checking citations, then valid links pass and broken ranges flag cleanly', async () => {
+    const cwd = await createTemporaryWorkspace('mico-hashl-citations-')
+    try {
+      const baseline = ['l1', 'l2', 'l3', 'l4', 'l5', ''].join('\n')
+      const current = ['l1', 'edited', 'l3', ''].join('\n')
+      await writeFile(join(cwd, 'sample.ts'), current, 'utf8')
+
+      const baselines = new Map<string, string | null>([['sample.ts', baseline]])
+      const text = [
+        'Valid links: [ok](sample.ts#L1-L3) and sample.ts#L3.',
+        'Out of bounds single: sample.ts#L4.',
+        'Out of bounds range: [bad](sample.ts#L2-L5).',
+        'Inverted range: sample.ts#L3-L1.',
+        'Missing file: ghost.ts#L10.'
+      ].join('\n')
+
+      const broken = await findBrokenFileLineCitations(text, cwd, baselines)
+      expect(broken).toEqual([
+        'sample.ts#L4 (file has 3 lines; changed ranges: L2-L2, L3-L3)',
+        'sample.ts#L2-L5 (file has 3 lines; changed ranges: L2-L2, L3-L3)',
+        'sample.ts#L3-L1 (invalid line range)',
+        'ghost.ts#L10 (file does not exist)'
+      ])
+    } finally {
+      await removeTemporaryPaths()
+    }
+  })
 })

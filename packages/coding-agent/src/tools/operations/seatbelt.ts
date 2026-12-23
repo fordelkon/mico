@@ -105,6 +105,10 @@ function buildSeatbeltProfile(cwd: string, options: SeatbeltProfileOptions = {})
     sections.push('(deny file-read*', denyReadRules, ')')
   }
 
+  if (options.denyNetwork === true) {
+    sections.push('(deny network*)')
+  }
+
   return sections.join('\n')
 }
 

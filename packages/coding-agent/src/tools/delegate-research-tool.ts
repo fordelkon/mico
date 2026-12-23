@@ -1,9 +1,11 @@
 import {
   addProviderUsage,
+  createChildTelemetryContext,
   emptyAggregatedUsage,
   runModelLoop,
   StepLimitError,
   type AggregatedUsage,
+  type TelemetryContext,
   type ToolBatchRequest
 } from '@mico/agent-core'
 import type {
@@ -122,6 +124,8 @@ type DelegateResearchToolOptions = {
   cacheRetention?: CacheRetention
   /** Supplies a snapshot of the active parent turn's warm KV-cache prefix for `mode: 'fork'`. */
   getForkContext?: () => ResearchForkContext | undefined
+  /** Optional parent telemetry context propagated into subagent model loops via child spans. */
+  telemetry?: TelemetryContext
 }
 
 /**
@@ -183,7 +187,8 @@ async function investigate(
   steps: number,
   projectInstructions?: string,
   forkContext?: ResearchForkContext,
-  requirePremiseVerdicts = false
+  requirePremiseVerdicts = false,
+  telemetry?: TelemetryContext
 ): Promise<{ report: string; usage: AggregatedUsage }> {
   const forkPrefix = forkContext ? buildSettledForkPrefix(forkContext.messages) : []
   const forkPrefixTokens =
@@ -238,6 +243,7 @@ async function investigate(
       thinkingEffort: 'none',
       maxSteps: steps,
       maxAttempts: 1,
+      ...(telemetry !== undefined && { telemetry }),
       prepareNextStep({ step, history, toolsAllowed }) {
         const nextCanRead = toolsAllowed && step < steps && callsLeft > 0
         if (nextCanRead && callsLeft > 2 && step < steps - 1) return
@@ -394,6 +400,12 @@ function createDelegateResearchTool(
             const assignedTask = limits?.instructions
               ? `Research profile from the user:\n${limits.instructions}\n\nAssignment:\n${taskBody}`
               : taskBody
+            const workerTelemetry = options?.telemetry
+              ? createChildTelemetryContext(
+                  options.telemetry,
+                  `delegate-research:${context.toolCallId}:${index}`
+                )
+              : undefined
             const { report, usage } = await investigate(
               provider,
               reads,
@@ -404,7 +416,8 @@ function createDelegateResearchTool(
               steps,
               projectInstructions,
               activeForkContext,
-              requirePremiseVerdicts
+              requirePremiseVerdicts,
+              workerTelemetry
             )
             if (usage.stepsWithUsage > 0) {
               aggregatedWorkerUsage.current = {

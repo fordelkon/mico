@@ -190,6 +190,9 @@ function createHarnessTools(
     if (config.mcpTools !== undefined) {
       workspaceToolOptions.mcpTools = config.mcpTools
     }
+    if (options.telemetry !== undefined) {
+      workspaceToolOptions.telemetry = options.telemetry
+    }
 
     const activeToolGate: ToolInterceptors | undefined = hasAnyExecutionGate()
       ? {

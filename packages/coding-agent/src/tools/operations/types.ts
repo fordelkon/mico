@@ -65,6 +65,13 @@ type ActiveBashSandbox = 'none' | 'seatbelt' | 'bwrap'
 type SeatbeltProfileOptions = {
   /** Additional files or directories that the sandboxed process must not read. */
   deniedReadPaths?: readonly string[]
+  /** When true, deny all network operations (`(deny network*)`). Defaults to false. */
+  denyNetwork?: boolean
+}
+
+type BwrapArgsOptions = {
+  /** When true, isolate the network namespace (`--unshare-net`). Defaults to false. */
+  denyNetwork?: boolean
 }
 
 type LocalBashProcessSpawner = (
@@ -90,6 +97,11 @@ type LocalBashOperationsOptions = {
   /** Files or directories denied for reading inside OS sandboxes (e.g., `providers.db`, `~/.ssh`). */
   deniedReadPaths?: readonly string[]
   /**
+   * When true, deny network access inside active OS sandboxes (`(deny network*)` for macOS
+   * Seatbelt, `--unshare-net` for Linux bubblewrap). Defaults to false.
+   */
+  denyNetwork?: boolean
+  /**
    * When true, inherit the full parent `process.env` instead of scrubbing sensitive
    * tokens, cloud/CI credentials, and Electron overrides. Defaults to false.
    */
@@ -107,6 +119,7 @@ export {
   type BashExecOptions,
   type BashExecResult,
   type BashOperations,
+  type BwrapArgsOptions,
   type LocalBashOperationsOptions,
   type LocalBashSandboxMode,
   type SeatbeltProfileOptions,

@@ -1,4 +1,4 @@
-export { createLocalBashOperations } from './bash'
+export { createLocalBashOperations, resolveActiveBashSandbox } from './bash'
 export { buildBwrapArgs, isBwrapAvailable } from './bwrap'
 export {
   defaultEditOperations,
@@ -9,9 +9,11 @@ export {
 export { scrubbedParentEnv } from './process'
 export { buildSeatbeltProfile, isSeatbeltAvailable } from './seatbelt'
 export type {
+  ActiveBashSandbox,
   BashExecOptions,
   BashExecResult,
   BashOperations,
+  BwrapArgsOptions,
   LocalBashOperationsOptions,
   LocalBashSandboxMode,
   SeatbeltProfileOptions,

@@ -8,7 +8,7 @@ import {
   canonicalizePath,
   resolveDeniedReadTargets
 } from './sandbox'
-import type { ShellConfig } from './types'
+import type { BwrapArgsOptions, ShellConfig } from './types'
 
 const LINUX_BWRAP_EXEC = 'bwrap'
 
@@ -50,7 +50,8 @@ function buildBwrapArgs(
   cwd: string,
   shell: ShellConfig,
   command: string,
-  deniedReadPaths?: readonly string[]
+  deniedReadPaths?: readonly string[],
+  options?: BwrapArgsOptions
 ): string[] {
   const canonicalCwd = canonicalizePath(cwd)
   const args = [
@@ -88,6 +89,10 @@ function buildBwrapArgs(
     } catch {
       // Target does not exist; nothing to mask inside the mount namespace.
     }
+  }
+
+  if (options?.denyNetwork === true) {
+    args.push('--unshare-net')
   }
 
   args.push('--', shell.executable, ...shell.arguments, command)
