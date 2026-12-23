@@ -181,47 +181,45 @@ function ContextSettings(): React.JSX.Element {
               htmlFor="context-input-budget-cap"
               title="Custom input budget cap"
             >
-              <div className="flex items-center gap-2">
-                <InputGroup aria-invalid={!budgetValid || undefined} className="w-40" ink={false}>
-                  <InputGroupInput
-                    aria-invalid={!budgetValid || undefined}
-                    aria-label="Custom input budget cap in tokens"
-                    className="text-right font-mono text-xs tabular-nums"
-                    disabled={saving}
-                    id="context-input-budget-cap"
-                    inputMode="numeric"
-                    max={2_000_000}
-                    min={4_096}
-                    onChange={(event) => setBudgetDraft(event.target.value)}
-                    placeholder="Auto"
-                    step={1024}
-                    type="number"
-                    value={currentBudgetText}
-                  />
-                  <InputGroupAddon
-                    align="inline-end"
-                    className="font-mono text-[11px] font-normal text-text-tertiary"
-                  >
-                    tok
-                  </InputGroupAddon>
-                </InputGroup>
-                {budgetDirty ? (
-                  <Button
-                    disabled={saving || !budgetValid}
-                    ink={true}
-                    onClick={() => {
-                      if (!budgetValid) return
-                      void patch({ applicationInputBudgetTokens: parsedBudget }).then((ok) => {
-                        if (ok) setBudgetDraft(null)
-                      })
-                    }}
-                    size="xs"
-                    type="button"
-                  >
-                    Save
-                  </Button>
-                ) : null}
-              </div>
+              <InputGroup aria-invalid={!budgetValid || undefined} className="w-30" ink={false}>
+                <InputGroupInput
+                  aria-invalid={!budgetValid || undefined}
+                  aria-label="Custom input budget cap in tokens"
+                  className="text-right font-mono text-xs tabular-nums md:text-xs"
+                  disabled={saving}
+                  id="context-input-budget-cap"
+                  inputMode="numeric"
+                  max={2_000_000}
+                  min={4_096}
+                  onChange={(event) => setBudgetDraft(event.target.value)}
+                  placeholder="Auto"
+                  step={1024}
+                  type="number"
+                  value={currentBudgetText}
+                />
+                <InputGroupAddon
+                  align="inline-end"
+                  className="font-mono text-[11px] font-normal text-text-tertiary"
+                >
+                  tok
+                </InputGroupAddon>
+              </InputGroup>
+              {budgetDirty ? (
+                <Button
+                  disabled={saving || !budgetValid}
+                  ink={true}
+                  onClick={() => {
+                    if (!budgetValid) return
+                    void patch({ applicationInputBudgetTokens: parsedBudget }).then((ok) => {
+                      if (ok) setBudgetDraft(null)
+                    })
+                  }}
+                  size="xs"
+                  type="button"
+                >
+                  Save
+                </Button>
+              ) : null}
             </SettingsRow>
 
             <SettingsRow
