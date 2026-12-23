@@ -76,20 +76,23 @@ pnpm eval --suite context-live --protocol both --max-steps 8 --timeout-ms 150000
 
 ### TLA+ 状态模型
 
-在仓库根目录运行 `pnpm verify:tla`。[验证脚本](../scripts/formal/verify-tla.mjs)使用项目锁定的 `tla`，扫描 `packages` 下的模型，并要求每个 `.tla` 文件都有同名 `.cfg` 配置。找不到模型、缺少配置或任何模型验证失败，命令都会以非零状态退出。[CI 的 app 任务](../.github/workflows/test.yml)在覆盖率检查通过后执行这一步。
+在仓库根目录运行 `pnpm verify:tla`。[验证脚本](../scripts/formal/verify-tla.mjs)使用项目锁定的 `tla`，同时扫描 `packages` 和 `src` 下的 `*.tla` 模型（跳过 `node_modules`、`dist` 和 `out`），并要求每个 `.tla` 文件都有同名 `.cfg` 配置。脚本在并发执行时按模型缓存标准输出和错误输出，通过时打印包含去重状态数、生成状态数、搜索深度与耗时的单行摘要（设置 `TLA_VERBOSE=1` 可输出完整 TLC 日志），失败或出现 SANY/TLC 警告时输出完整反例与诊断信息。找不到模型、缺少配置、出现警告或任何检查未通过，命令都会以非零状态退出。[CI 的 app 任务](../.github/workflows/test.yml)在覆盖率检查通过后执行这一步。
 
-这些模型检查有限状态转换中的安全不变量。它们用符号表示外部操作，无法证明实际调度的公平性，也不能替代下表中的运行时验证。
+这些模型在有限状态转换上检验安全不变量、状态转移性质（`[][A]_vars`）、无死锁（`CHECK_DEADLOCK TRUE`）以及弱公平性（`WF_vars`）下的有界活性（`~>` / `<>`）。外部副作用与实际调度公平性均以符号建模，因此不能替代下表中的运行时验证。
 
-| 模型 | 检查的不变量 | 仍需运行时验证 |
+| 模型 | 检查的不变量与性质 | 仍需运行时验证 |
 | --- | --- | --- |
-| [ModelStepRetry](../packages/agent-core/models/ModelStepRetry.tla) | 限制尝试次数和重试等待时间，输出后或取消后不重试 | 服务商错误分类、部分响应流、计时器调度 |
-| [RepeatedToolFailures](../packages/agent-core/models/RepeatedToolFailures.tla) | 连续失败、来回振荡、按目标清除失败记录与工具单向停用 | 工具调用与结果配对、目标提取、恢复提示 |
-| [DelegateResearch](../packages/coding-agent/models/DelegateResearch.tla) | 每回合工作者预算、完成计数与终止后的收尾 | 流式输出、权限、取消、报告大小 |
-| [FileMutationQueue](../packages/coding-agent/models/FileMutationQueue.tla) | 同一键按先入先出顺序处理、同一时刻只有一个写入者、完成或失败后清理队尾 | 规范路径、符号链接、大小写处理、实际写盘 |
-| [SteeringQueue](../packages/coding-agent/models/SteeringQueue.tla) | 回执顺序、重复投递的幂等性、只应用队列前缀和结束时失效 | SQLite 事件、请求校验、渲染进程投递 |
-| [FollowUpQueue](../packages/coding-agent/models/FollowUpQueue.tla) | 有界有序队列、幂等添加、相邻交换和队首匹配 | 数据库事务、请求身份、跨进程队列界面 |
-| [SessionTree](../packages/coding-agent/models/SessionTree.tla) | 父节点存在、分支无环、叶节点有效、按时间排列最近公共祖先之后的差异 | 消息内容、JSONL 解析、压缩回放、服务商元数据 |
-| [DurableJournal](../packages/coding-agent/models/DurableJournal.tla) | 已接纳调用的顺序、启动与结算记录、终止后禁止写入、结果未知时阻止重试 | SQLite 事务、载荷摘要、崩溃恢复、外部副作用 |
+| [ModelStepRetry](../packages/agent-core/models/ModelStepRetry.tla) | 多步共享重试预算、非确定性重试等待上限、输出/不可重试错误/取消后禁止重试、重试计数单调不减与最终结算活性（`WF_vars`） | 服务商错误分类、部分响应流、计时器调度 |
+| [RepeatedToolFailures](../packages/agent-core/models/RepeatedToolFailures.tla) | 连续失败、滑动窗口振荡（`WindowSize > StopAfter`）、混合批次按目标清除失败记录、增量计数表一致性与工具单向停用 | 工具调用与结果配对、目标提取、恢复提示 |
+| [DelegateResearch](../packages/coding-agent/models/DelegateResearch.tla) | 单工作者状态机、回合预算与批次边界、单工作者超时、中止后禁止进度上报与新派发、批次返回前排空全部工作者及中止排空活性（`WF_vars`） | 流式输出、权限、取消、报告大小 |
+| [FileMutationQueue](../packages/coding-agent/models/FileMutationQueue.tla) | 基于队尾 Promise 链的同键互斥、同键先入先出、静默时队尾无泄漏清理与入队任务完成活性（`WF_vars`） | 规范路径、符号链接、大小写处理、实际写盘 |
+| [SteeringQueue](../packages/coding-agent/models/SteeringQueue.tla) | 交错到达下的两阶段快照与前缀批次应用、应用前/后重复投递幂等与冲突拒绝、已应用前缀单调增长、结束后禁止写入及快照收敛活性（`WF_vars`） | SQLite 事件、请求校验、渲染进程投递 |
+| [FollowUpQueue](../packages/coding-agent/models/FollowUpQueue.tla) | 交错编辑/删除/相邻交换下的两阶段队首预览与事务提交/过期队首拒绝/回滚、已接纳集合单调增长与按快照消费 | SQLite 事务、请求身份、跨进程队列界面 |
+| [SessionTree](../packages/coding-agent/models/SessionTree.tla) | `message`、`compaction`（`firstKeptEntryId`）、`context_edit`（`targetId`）及级联回滚下的引用完整性、分支无环与全节点对父链追溯最近公共祖先唯一性 | 消息内容、JSONL 解析、压缩回放、服务商元数据 |
+| [DurableJournal](../packages/coding-agent/models/DurableJournal.tla) | 已接纳调用顺序（含未启动即结算的校验失败/拒绝调用）、回合级未知结果阻止重试、事件序号单调递增、终止后禁止写入与全结算后方可完成 | SQLite 事务、载荷摘要、崩溃恢复、外部副作用 |
+| [CompactionTurnAdmission](../packages/coding-agent/models/CompactionTurnAdmission.tla) | 手动压缩/活跃回合/删除会话互斥、单次压缩不同时产出检查点与失败/取消通知、未知结果/中止/配置漂移下检查点完整性、自动压缩熔断器、跨重试回合检查点锚定不可变与门控释放活性（`WF_vars`） | 摘要分批、Token 估算、SQLite 锁与关闭排空 |
+| [McpCallRevalidation](../src/main/ai/mcp/models/McpCallRevalidation.tla) | 排队调用方取消时的单通道传输互斥、派发 `tools/call` 前重新校验版本/目录/审批、副作用至多一次（仅热连接且未派发时重连）、发现与保存目录一致、关闭时释放全部连接池及排队不死锁活性（`WF_vars`） | Stdio/HTTP 传输、JSON-RPC 编解码、参数校验与输出脱敏 |
+| [ApprovalSenderLifecycle](../src/main/ai/session/models/ApprovalSenderLifecycle.tla) | 双窗口隔离（`w1`、`w2`）、拒绝/中止/发送异常下的审批默认拒绝、单次终态流事件、已结算提交抗迟到取消与渲染进程销毁、无泄漏待审批条目活性（`WF_vars`） | Electron `WebContents` 生命周期事件、IPC 预加载桥接与渲染进程流状态 |
 
 ## 设计原语与本地检查
 

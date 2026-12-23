@@ -1,14 +1,19 @@
 ---- MODULE ModelStepRetry ----
+\* Maps to: packages/agent-core/src/loop/model-step-retry.ts (ModelStepRetry.stream),
+\*          packages/agent-core/src/loop/model-loop.ts (runModelLoop)
 EXTENDS Integers, TLC
 
-CONSTANT MaxAttempts, MaxRetryAfterMs
+CONSTANT MaxSteps, MaxAttempts, MaxRetryAfterMs
 
-VARIABLES attemptsStarted, retries, inFlight, waiting, observed,
+VARIABLES step, attemptsStarted, retries, inFlight, waiting, observed,
           aborted, settled, retryAfterMs
-vars == <<attemptsStarted, retries, inFlight, waiting, observed,
+vars == <<step, attemptsStarted, retries, inFlight, waiting, observed,
           aborted, settled, retryAfterMs>>
 
+DelayValues == 0..(MaxRetryAfterMs + 1)
+
 Init ==
+  /\ step = 1
   /\ attemptsStarted = 0
   /\ retries = 0
   /\ inFlight = FALSE
@@ -23,20 +28,22 @@ StartRequest ==
   /\ ~settled
   /\ ~waiting
   /\ ~inFlight
-  /\ attemptsStarted < MaxAttempts
+  /\ attemptsStarted < step + retries
   /\ attemptsStarted' = attemptsStarted + 1
   /\ inFlight' = TRUE
   /\ observed' = FALSE
-  /\ UNCHANGED <<retries, waiting, aborted, settled, retryAfterMs>>
+  /\ UNCHANGED <<step, retries, waiting, aborted, settled, retryAfterMs>>
 
 ObserveChunk ==
   /\ inFlight
+  /\ ~observed
   /\ ~aborted
   /\ observed' = TRUE
-  /\ UNCHANGED <<attemptsStarted, retries, inFlight, waiting,
+  /\ UNCHANGED <<step, attemptsStarted, retries, inFlight, waiting,
                  aborted, settled, retryAfterMs>>
 
-RetryWithinCeiling ==
+RetryWithinCeiling(delay) ==
+  /\ delay \in 0..MaxRetryAfterMs
   /\ inFlight
   /\ ~observed
   /\ ~aborted
@@ -44,58 +51,122 @@ RetryWithinCeiling ==
   /\ inFlight' = FALSE
   /\ waiting' = TRUE
   /\ retries' = retries + 1
-  /\ retryAfterMs' = MaxRetryAfterMs
-  /\ UNCHANGED <<attemptsStarted, observed, aborted, settled>>
+  /\ retryAfterMs' = delay
+  /\ UNCHANGED <<step, attemptsStarted, observed, aborted, settled>>
 
-RetryOverCeiling ==
+FailOverCeiling(delay) ==
+  /\ delay \in DelayValues
+  /\ delay > MaxRetryAfterMs
   /\ inFlight
   /\ ~observed
   /\ ~aborted
   /\ inFlight' = FALSE
   /\ settled' = TRUE
-  /\ retryAfterMs' = MaxRetryAfterMs + 1
-  /\ UNCHANGED <<attemptsStarted, retries, waiting, observed, aborted>>
+  /\ retryAfterMs' = delay
+  /\ UNCHANGED <<step, attemptsStarted, retries, waiting, observed, aborted>>
 
-CompleteRequest ==
+FailRetryExhausted ==
+  /\ inFlight
+  /\ ~observed
+  /\ ~aborted
+  /\ retries = MaxAttempts - 1
+  /\ inFlight' = FALSE
+  /\ settled' = TRUE
+  /\ UNCHANGED <<step, attemptsStarted, retries, waiting, observed,
+                 aborted, retryAfterMs>>
+
+FailAfterObserved ==
+  /\ inFlight
+  /\ observed
+  /\ ~aborted
+  /\ inFlight' = FALSE
+  /\ settled' = TRUE
+  /\ UNCHANGED <<step, attemptsStarted, retries, waiting, observed,
+                 aborted, retryAfterMs>>
+
+FailNonRetryable ==
   /\ inFlight
   /\ ~aborted
   /\ inFlight' = FALSE
   /\ settled' = TRUE
-  /\ UNCHANGED <<attemptsStarted, retries, waiting, observed,
+  /\ UNCHANGED <<step, attemptsStarted, retries, waiting, observed,
+                 aborted, retryAfterMs>>
+
+AdvanceStep ==
+  /\ inFlight
+  /\ ~aborted
+  /\ step < MaxSteps
+  /\ step' = step + 1
+  /\ inFlight' = FALSE
+  /\ observed' = FALSE
+  /\ UNCHANGED <<attemptsStarted, retries, waiting, aborted, settled, retryAfterMs>>
+
+CompleteTurn ==
+  /\ inFlight
+  /\ ~aborted
+  /\ inFlight' = FALSE
+  /\ settled' = TRUE
+  /\ UNCHANGED <<step, attemptsStarted, retries, waiting, observed,
                  aborted, retryAfterMs>>
 
 AbortRequest ==
+  /\ ~settled
   /\ ~aborted
   /\ aborted' = TRUE
   /\ inFlight' = FALSE
   /\ waiting' = FALSE
   /\ settled' = TRUE
-  /\ UNCHANGED <<attemptsStarted, retries, observed, retryAfterMs>>
+  /\ UNCHANGED <<step, attemptsStarted, retries, observed, retryAfterMs>>
 
 FinishBackoff ==
   /\ waiting
   /\ ~aborted
   /\ waiting' = FALSE
-  /\ UNCHANGED <<attemptsStarted, retries, inFlight, observed,
+  /\ UNCHANGED <<step, attemptsStarted, retries, inFlight, observed,
                  aborted, settled, retryAfterMs>>
 
-Noop == UNCHANGED vars
-Next == StartRequest \/ ObserveChunk \/ RetryWithinCeiling \/ RetryOverCeiling \/
-        CompleteRequest \/ AbortRequest \/ FinishBackoff \/ Noop
-Spec == Init /\ [][Next]_vars
+NextNoStutter ==
+  \/ StartRequest
+  \/ ObserveChunk
+  \/ (\E delay \in 0..MaxRetryAfterMs : RetryWithinCeiling(delay))
+  \/ (\E delay \in DelayValues : FailOverCeiling(delay))
+  \/ FailRetryExhausted
+  \/ FailAfterObserved
+  \/ FailNonRetryable
+  \/ AdvanceStep
+  \/ CompleteTurn
+  \/ AbortRequest
+  \/ FinishBackoff
+
+Terminated ==
+  /\ settled
+  /\ UNCHANGED vars
+
+Next == NextNoStutter \/ Terminated
+
+Spec == Init /\ [][Next]_vars /\ WF_vars(NextNoStutter)
 
 AttemptBudgetInvariant ==
-  /\ attemptsStarted >= 0
-  /\ attemptsStarted <= MaxAttempts
+  /\ step \in 1..MaxSteps
+  /\ attemptsStarted \in 0..(MaxSteps + MaxAttempts - 1)
+  /\ retries \in 0..(MaxAttempts - 1)
   /\ retries <= attemptsStarted
+  /\ attemptsStarted <= step + retries
 
 PhaseInvariant == ~(inFlight /\ waiting)
-TerminalInvariant == ~settled \/ (~inFlight /\ ~waiting)
-RetryCeilingInvariant == ~waiting \/ retryAfterMs <= MaxRetryAfterMs
+TerminalInvariant == settled => (~inFlight /\ ~waiting)
+RetryCeilingInvariant == waiting => retryAfterMs <= MaxRetryAfterMs
+AbortImpliesSettled == aborted => settled
 
 Invariants ==
   /\ AttemptBudgetInvariant
   /\ PhaseInvariant
   /\ TerminalInvariant
   /\ RetryCeilingInvariant
+  /\ AbortImpliesSettled
+
+NoRetryAfterOutput == [][observed /\ inFlight => ~waiting']_vars
+AbortTerminal == [][aborted => aborted' /\ ~inFlight' /\ ~waiting']_vars
+RetryMonotone == [][retries' >= retries]_vars
+EventuallySettled == <>settled
 ====

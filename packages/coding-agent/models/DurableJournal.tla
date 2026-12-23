@@ -1,4 +1,7 @@
 ---- MODULE DurableJournal ----
+\* Maps to: src/main/ai/session/journal/tool-journal.ts (SessionToolJournal),
+\*          src/main/ai/session/runs.ts (SessionRuns),
+\*          packages/coding-agent/src/tools/registry.ts (ToolRegistry)
 EXTENDS Integers, TLC
 
 CONSTANT MaxAttempts, MaxCalls
@@ -7,8 +10,15 @@ Phases == {"idle", "running", "completed", "failed", "cancelled", "interrupted"}
 TerminalPhases == {"completed", "failed", "cancelled", "interrupted"}
 CallIds == 1..MaxCalls
 
-VARIABLES runPhase, attempt, accepted, started, settled, terminalWritten, eventSeq
-vars == <<runPhase, attempt, accepted, started, settled, terminalWritten, eventSeq>>
+VARIABLES runPhase, attempt, accepted, started, settled, unknown,
+          terminalWritten, eventSeq
+vars == <<runPhase, attempt, accepted, started, settled, unknown,
+          terminalWritten, eventSeq>>
+
+CanRetry ==
+  /\ runPhase \in {"failed", "interrupted"}
+  /\ unknown = {}
+  /\ attempt < MaxAttempts
 
 Init ==
   /\ runPhase = "idle"
@@ -16,6 +26,7 @@ Init ==
   /\ accepted = {}
   /\ started = {}
   /\ settled = {}
+  /\ unknown = {}
   /\ terminalWritten = FALSE
   /\ eventSeq = 0
 
@@ -27,6 +38,7 @@ StartInitial ==
   /\ accepted' = {}
   /\ started' = {}
   /\ settled' = {}
+  /\ unknown' = {}
   /\ terminalWritten' = FALSE
   /\ eventSeq' = eventSeq + 1
 
@@ -35,69 +47,72 @@ AcceptCall(call) ==
   /\ call \in CallIds
   /\ call \notin accepted
   /\ accepted' = accepted \cup {call}
-  /\ UNCHANGED <<runPhase, attempt, started, settled, terminalWritten>>
   /\ eventSeq' = eventSeq + 1
+  /\ UNCHANGED <<runPhase, attempt, started, settled, unknown, terminalWritten>>
 
 StartCall(call) ==
   /\ runPhase = "running"
   /\ call \in accepted
   /\ call \notin started
+  /\ call \notin settled
   /\ started' = started \cup {call}
-  /\ UNCHANGED <<runPhase, attempt, accepted, settled, terminalWritten>>
+  /\ unknown' = unknown \cup {call}
   /\ eventSeq' = eventSeq + 1
+  /\ UNCHANGED <<runPhase, attempt, accepted, settled, terminalWritten>>
 
-RepeatStart(call) ==
-  /\ runPhase = "running"
-  /\ call \in started
-  /\ UNCHANGED vars
-
-SettleCall(call) ==
+(* Normal settlement of an executed tool call clears its unknown status. *)
+SettleStartedCall(call) ==
   /\ runPhase = "running"
   /\ call \in started
   /\ call \notin settled
   /\ settled' = settled \cup {call}
-  /\ UNCHANGED <<runPhase, attempt, accepted, started, terminalWritten>>
+  /\ unknown' = unknown \ {call}
   /\ eventSeq' = eventSeq + 1
+  /\ UNCHANGED <<runPhase, attempt, accepted, started, terminalWritten>>
 
-RepeatSettlement(call) ==
+(* Validation-failed, blocked, or denied calls settle without recording tool_execution_started. *)
+SettleUnstartedCall(call) ==
   /\ runPhase = "running"
-  /\ call \in settled
-  /\ UNCHANGED vars
+  /\ call \in accepted
+  /\ call \notin started
+  /\ call \notin settled
+  /\ settled' = settled \cup {call}
+  /\ eventSeq' = eventSeq + 1
+  /\ UNCHANGED <<runPhase, attempt, accepted, started, unknown, terminalWritten>>
 
 Complete ==
   /\ runPhase = "running"
-  /\ accepted = started
-  /\ started = settled
+  /\ accepted = settled
+  /\ started \subseteq settled
   /\ runPhase' = "completed"
   /\ terminalWritten' = TRUE
-  /\ UNCHANGED <<attempt, accepted, started, settled>>
   /\ eventSeq' = eventSeq + 1
+  /\ UNCHANGED <<attempt, accepted, started, settled, unknown>>
 
 Fail ==
   /\ runPhase = "running"
   /\ runPhase' = "failed"
   /\ terminalWritten' = TRUE
-  /\ UNCHANGED <<attempt, accepted, started, settled>>
   /\ eventSeq' = eventSeq + 1
+  /\ UNCHANGED <<attempt, accepted, started, settled, unknown>>
 
 Cancel ==
   /\ runPhase = "running"
   /\ runPhase' = "cancelled"
   /\ terminalWritten' = TRUE
-  /\ UNCHANGED <<attempt, accepted, started, settled>>
   /\ eventSeq' = eventSeq + 1
+  /\ UNCHANGED <<attempt, accepted, started, settled, unknown>>
 
 RecoverInterrupted ==
   /\ runPhase = "running"
   /\ runPhase' = "interrupted"
   /\ terminalWritten' = TRUE
-  /\ UNCHANGED <<attempt, accepted, started, settled>>
   /\ eventSeq' = eventSeq + 1
+  /\ UNCHANGED <<attempt, accepted, started, settled, unknown>>
 
+(* Retry is permitted only when turn-wide unknown outcomes are empty. *)
 Retry ==
-  /\ runPhase \in {"failed", "interrupted"}
-  /\ started = settled
-  /\ attempt < MaxAttempts
+  /\ CanRetry
   /\ runPhase' = "running"
   /\ attempt' = attempt + 1
   /\ accepted' = {}
@@ -105,40 +120,53 @@ Retry ==
   /\ settled' = {}
   /\ terminalWritten' = FALSE
   /\ eventSeq' = eventSeq + 1
+  /\ UNCHANGED unknown
 
-Noop == UNCHANGED vars
+Terminated ==
+  /\ runPhase \in TerminalPhases
+  /\ ~CanRetry
+  /\ UNCHANGED vars
 
 Next ==
-  StartInitial
-  \/ (\E call \in CallIds: AcceptCall(call))
-  \/ (\E call \in CallIds: StartCall(call))
-  \/ (\E call \in CallIds: RepeatStart(call))
-  \/ (\E call \in CallIds: SettleCall(call))
-  \/ (\E call \in CallIds: RepeatSettlement(call))
+  \/ StartInitial
+  \/ (\E call \in CallIds : AcceptCall(call))
+  \/ (\E call \in CallIds : StartCall(call))
+  \/ (\E call \in CallIds : SettleStartedCall(call))
+  \/ (\E call \in CallIds : SettleUnstartedCall(call))
   \/ Complete
   \/ Fail
   \/ Cancel
   \/ RecoverInterrupted
   \/ Retry
-  \/ Noop
+  \/ Terminated
 
 Spec == Init /\ [][Next]_vars
 
 PhaseInvariant == runPhase \in Phases
-AttemptInvariant == attempt >= 0 /\ attempt <= MaxAttempts
-CallOrderInvariant == settled \subseteq started /\ started \subseteq accepted
-TerminalInvariant == terminalWritten <=> runPhase \in TerminalPhases
+AttemptInvariant == attempt \in 0..MaxAttempts
+CallOrderInvariant == started \subseteq accepted /\ settled \subseteq accepted
+UnknownInvariant == unknown = started \ settled
+TerminalInvariant == terminalWritten <=> (runPhase \in TerminalPhases)
 RunningInvariant == runPhase = "running" => ~terminalWritten
-CanRetry == runPhase \in {"failed", "interrupted"} /\ started = settled /\ attempt < MaxAttempts
-RetryGateInvariant == (started # settled) => ~CanRetry
-SequenceInvariant == eventSeq >= 0
 
 Invariants ==
   /\ PhaseInvariant
   /\ AttemptInvariant
   /\ CallOrderInvariant
+  /\ UnknownInvariant
   /\ TerminalInvariant
   /\ RunningInvariant
-  /\ RetryGateInvariant
-  /\ SequenceInvariant
+
+NoRetryWithUnknown ==
+  [][unknown # {} => attempt' = attempt]_vars
+
+NoWriteAfterTerminal ==
+  [][(runPhase \in TerminalPhases /\ runPhase' = runPhase) =>
+      (eventSeq' = eventSeq /\ accepted' = accepted /\ started' = started /\ settled' = settled)]_vars
+
+EventSeqMonotone ==
+  [][eventSeq' >= eventSeq]_vars
+
+CompleteOnlyWhenSettled ==
+  [][(runPhase' = "completed") => (accepted = settled /\ started \subseteq settled)]_vars
 ====

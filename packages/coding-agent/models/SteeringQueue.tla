@@ -1,94 +1,166 @@
 ---- MODULE SteeringQueue ----
+\* Maps to: src/main/ai/session/journal/steering.ts (SessionSteering.receive, apply, list),
+\*          packages/coding-agent/src/runtime/turn/executor.ts (TurnExecutor.steerTurn, getSteering)
 EXTENDS Integers, Sequences, TLC
 
 CONSTANT MaxUpdates
 
-VARIABLES received, pending, applied, expired, runActive
-vars == <<received, pending, applied, expired, runActive>>
+Ids == 1..MaxUpdates
+TextValues == {0, 1}
+NoText == -1
+
+VARIABLES received, textOf, pending, snapshot, applied, expired, runActive,
+          dupPreSeen, dupPostSeen, dupConflictSeen
+vars == <<received, textOf, pending, snapshot, applied, expired, runActive,
+          dupPreSeen, dupPostSeen, dupConflictSeen>>
 
 Contains(sequence, value) ==
   \E index \in 1..Len(sequence) : sequence[index] = value
 
 Init ==
   /\ received = <<>>
+  /\ textOf = [id \in Ids |-> NoText]
   /\ pending = <<>>
+  /\ snapshot = <<>>
   /\ applied = <<>>
   /\ expired = <<>>
   /\ runActive = TRUE
+  /\ dupPreSeen = FALSE
+  /\ dupPostSeen = FALSE
+  /\ dupConflictSeen = FALSE
 
-ReceiveNew(id) ==
+ReceiveNew(id, text) ==
   /\ runActive
   /\ Len(received) < MaxUpdates
+  /\ id \in Ids
+  /\ text \in TextValues
   /\ ~Contains(received, id)
   /\ received' = Append(received, id)
+  /\ textOf' = [textOf EXCEPT ![id] = text]
   /\ pending' = Append(pending, id)
-  /\ UNCHANGED <<applied, expired, runActive>>
+  /\ UNCHANGED <<snapshot, applied, expired, runActive,
+                 dupPreSeen, dupPostSeen, dupConflictSeen>>
 
-(* Repeating an accepted update with the same identity is idempotent. *)
-ReceiveDuplicate(id) ==
+(* Repeating an accepted update with matching text is idempotent while pending. *)
+ReceiveDuplicateSamePending(id) ==
   /\ runActive
+  /\ ~dupPreSeen
+  /\ id \in Ids
+  /\ Contains(pending, id)
+  /\ textOf[id] \in TextValues
+  /\ dupPreSeen' = TRUE
+  /\ UNCHANGED <<received, textOf, pending, snapshot, applied, expired, runActive,
+                 dupPostSeen, dupConflictSeen>>
+
+(* Repeating an already applied update with matching text is also idempotent. *)
+ReceiveDuplicateSameApplied(id) ==
+  /\ runActive
+  /\ ~dupPostSeen
+  /\ id \in Ids
+  /\ Contains(applied, id)
+  /\ textOf[id] \in TextValues
+  /\ dupPostSeen' = TRUE
+  /\ UNCHANGED <<received, textOf, pending, snapshot, applied, expired, runActive,
+                 dupPreSeen, dupConflictSeen>>
+
+(* Repeating an existing update ID with different text is rejected without mutation. *)
+ReceiveDuplicateConflict(id, text) ==
+  /\ runActive
+  /\ ~dupConflictSeen
+  /\ id \in Ids
+  /\ text \in TextValues
   /\ Contains(received, id)
-  /\ UNCHANGED vars
+  /\ text # textOf[id]
+  /\ dupConflictSeen' = TRUE
+  /\ UNCHANGED <<received, textOf, pending, snapshot, applied, expired, runActive,
+                 dupPreSeen, dupPostSeen>>
 
-ApplyPending ==
+(* Phase 1: getSteering() snapshots current pending updates before async step prep. *)
+SnapshotPending ==
   /\ runActive
+  /\ Len(snapshot) = 0
   /\ Len(pending) > 0
-  /\ Head(pending) = received[Len(applied) + 1]
-  /\ pending' = Tail(pending)
-  /\ applied' = Append(applied, Head(pending))
-  /\ UNCHANGED <<received, expired, runActive>>
+  /\ snapshot' = pending
+  /\ UNCHANGED <<received, textOf, pending, applied, expired, runActive,
+                 dupPreSeen, dupPostSeen, dupConflictSeen>>
 
-(* A terminal run makes all remaining pending updates expired. *)
+(*
+  Phase 2: steering.apply() commits the snapshotted prefix batch.
+  Interleaved ReceiveNew calls may have appended behind the prefix, so FIFO is
+  verified by invariant rather than assumed in the guard.
+*)
+ApplySnapshot ==
+  /\ runActive
+  /\ Len(snapshot) > 0
+  /\ Len(snapshot) <= Len(pending)
+  /\ applied' = applied \o snapshot
+  /\ pending' = SubSeq(pending, Len(snapshot) + 1, Len(pending))
+  /\ snapshot' = <<>>
+  /\ UNCHANGED <<received, textOf, expired, runActive,
+                 dupPreSeen, dupPostSeen, dupConflictSeen>>
+
+(* A terminal run expires all remaining pending updates, including any unapplied snapshot. *)
 EndRun ==
   /\ runActive
   /\ runActive' = FALSE
   /\ expired' = expired \o pending
   /\ pending' = <<>>
-  /\ UNCHANGED <<received, applied>>
+  /\ snapshot' = <<>>
+  /\ UNCHANGED <<received, textOf, applied, dupPreSeen, dupPostSeen, dupConflictSeen>>
 
-Noop == UNCHANGED vars
-
-Next ==
-  \/ \E id \in 1..MaxUpdates : ReceiveNew(id)
-  \/ \E id \in 1..MaxUpdates : ReceiveDuplicate(id)
-  \/ ApplyPending
+NextNoStutter ==
+  \/ (\E id \in Ids, text \in TextValues : ReceiveNew(id, text))
+  \/ (\E id \in Ids : ReceiveDuplicateSamePending(id))
+  \/ (\E id \in Ids : ReceiveDuplicateSameApplied(id))
+  \/ (\E id \in Ids, text \in TextValues : ReceiveDuplicateConflict(id, text))
+  \/ SnapshotPending
+  \/ ApplySnapshot
   \/ EndRun
-  \/ Noop
 
-Spec == Init /\ [][Next]_vars
+Terminated ==
+  /\ ~runActive
+  /\ UNCHANGED vars
+
+Next == NextNoStutter \/ Terminated
+
+Spec == Init /\ [][Next]_vars /\ WF_vars(NextNoStutter)
 
 LimitInvariant == Len(received) <= MaxUpdates
 
 UniqueReceivedInvariant ==
   \A i, j \in 1..Len(received) : i # j => received[i] # received[j]
 
-MembershipInvariant ==
-  /\ {pending[i] : i \in 1..Len(pending)} \subseteq
-       {received[i] : i \in 1..Len(received)}
-  /\ {applied[i] : i \in 1..Len(applied)} \subseteq
-       {received[i] : i \in 1..Len(received)}
-  /\ {expired[i] : i \in 1..Len(expired)} \subseteq
-       {received[i] : i \in 1..Len(received)}
+SnapshotPrefixInvariant ==
+  /\ Len(snapshot) <= Len(pending)
+  /\ \A i \in 1..Len(snapshot) : snapshot[i] = pending[i]
 
-PartitionInvariant ==
-  /\ Len(received) = Len(pending) + Len(applied) + Len(expired)
-  /\ {pending[i] : i \in 1..Len(pending)} \cap
-       {applied[i] : i \in 1..Len(applied)} = {}
-  /\ {pending[i] : i \in 1..Len(pending)} \cap
-       {expired[i] : i \in 1..Len(expired)} = {}
-  /\ {applied[i] : i \in 1..Len(applied)} \cap
-       {expired[i] : i \in 1..Len(expired)} = {}
+SequencePartitionInvariant ==
+  received = applied \o pending \o expired
 
 AppliedFifoInvariant ==
   \A i \in 1..Len(applied) : applied[i] = received[i]
 
-TerminalInvariant == ~runActive => pending = <<>>
+TerminalInvariant ==
+  ~runActive => (pending = <<>> /\ snapshot = <<>>)
+
+TextIntegrityInvariant ==
+  \A id \in Ids : Contains(received, id) <=> textOf[id] \in TextValues
 
 Invariants ==
   /\ LimitInvariant
   /\ UniqueReceivedInvariant
-  /\ MembershipInvariant
-  /\ PartitionInvariant
+  /\ SnapshotPrefixInvariant
+  /\ SequencePartitionInvariant
   /\ AppliedFifoInvariant
   /\ TerminalInvariant
+  /\ TextIntegrityInvariant
+
+AppliedPrefixMonotone ==
+  [][Len(applied') >= Len(applied) /\ (\A i \in 1..Len(applied) : applied'[i] = applied[i])]_vars
+
+NoReceiveAfterEnd ==
+  [][~runActive => (received' = received /\ applied' = applied /\ pending' = <<>> /\ expired' = expired)]_vars
+
+SnapshotEventuallyResolves ==
+  (Len(snapshot) > 0) ~> (Len(snapshot) = 0)
 ====

@@ -1,67 +1,100 @@
 ---- MODULE FileMutationQueue ----
-EXTENDS Integers, TLC
+\* Maps to: packages/coding-agent/src/tools/filesystem/file-mutation-queue.ts (withFileMutationQueue)
+EXTENDS Integers, Sequences, FiniteSets, TLC
 
-CONSTANT MaxEnqueuedPerKey
+CONSTANT MaxTasks
 
-VARIABLES aEnqueued, aStarted, aSettled, bEnqueued, bStarted, bSettled
-vars == <<aEnqueued, aStarted, aSettled, bEnqueued, bStarted, bSettled>>
+Tasks == 1..MaxTasks
+Keys == {"a", "b"}
+NoKey == "<none>"
+TaskStates == {"init", "queued", "running", "resolved", "done"}
+
+VARIABLES state, taskKey, waitsOn, tail, enqueuedOrder, startedOrder
+vars == <<state, taskKey, waitsOn, tail, enqueuedOrder, startedOrder>>
 
 Init ==
-  /\ aEnqueued = 0
-  /\ aStarted = 0
-  /\ aSettled = 0
-  /\ bEnqueued = 0
-  /\ bStarted = 0
-  /\ bSettled = 0
+  /\ state = [t \in Tasks |-> "init"]
+  /\ taskKey = [t \in Tasks |-> NoKey]
+  /\ waitsOn = [t \in Tasks |-> 0]
+  /\ tail = [k \in Keys |-> 0]
+  /\ enqueuedOrder = [k \in Keys |-> <<>>]
+  /\ startedOrder = [k \in Keys |-> <<>>]
 
-EnqueueA ==
-  /\ aEnqueued < MaxEnqueuedPerKey
-  /\ aEnqueued' = aEnqueued + 1
-  /\ UNCHANGED <<aStarted, aSettled, bEnqueued, bStarted, bSettled>>
+Enqueue(t, k) ==
+  /\ state[t] = "init"
+  /\ k \in Keys
+  /\ state' = [state EXCEPT ![t] = "queued"]
+  /\ taskKey' = [taskKey EXCEPT ![t] = k]
+  /\ waitsOn' = [waitsOn EXCEPT ![t] = tail[k]]
+  /\ tail' = [tail EXCEPT ![k] = t]
+  /\ enqueuedOrder' = [enqueuedOrder EXCEPT ![k] = Append(@, t)]
+  /\ UNCHANGED startedOrder
 
-EnqueueB ==
-  /\ bEnqueued < MaxEnqueuedPerKey
-  /\ bEnqueued' = bEnqueued + 1
-  /\ UNCHANGED <<aEnqueued, aStarted, aSettled, bStarted, bSettled>>
+(* Guard comes strictly from the awaited predecessor promise, never a circular running check. *)
+Start(t) ==
+  /\ state[t] = "queued"
+  /\ IF waitsOn[t] = 0
+     THEN TRUE
+     ELSE state[waitsOn[t]] \in {"resolved", "done"}
+  /\ state' = [state EXCEPT ![t] = "running"]
+  /\ startedOrder' = [startedOrder EXCEPT ![taskKey[t]] = Append(@, t)]
+  /\ UNCHANGED <<taskKey, waitsOn, tail, enqueuedOrder>>
 
-StartA ==
-  /\ aStarted < aEnqueued
-  /\ aStarted = aSettled
-  /\ aStarted' = aStarted + 1
-  /\ UNCHANGED <<aEnqueued, aSettled, bEnqueued, bStarted, bSettled>>
+(* Abstracts both return and thrown error: finally always resolves current.promise. *)
+Resolve(t) ==
+  /\ state[t] = "running"
+  /\ state' = [state EXCEPT ![t] = "resolved"]
+  /\ UNCHANGED <<taskKey, waitsOn, tail, enqueuedOrder, startedOrder>>
 
-StartB ==
-  /\ bStarted < bEnqueued
-  /\ bStarted = bSettled
-  /\ bStarted' = bStarted + 1
-  /\ UNCHANGED <<aEnqueued, aStarted, aSettled, bEnqueued, bSettled>>
+(* Tail cleanup deletes the map entry only when it still points to this task. *)
+Cleanup(t) ==
+  /\ state[t] = "resolved"
+  /\ state' = [state EXCEPT ![t] = "done"]
+  /\ tail' =
+       IF tail[taskKey[t]] = t
+       THEN [tail EXCEPT ![taskKey[t]] = 0]
+       ELSE tail
+  /\ UNCHANGED <<taskKey, waitsOn, enqueuedOrder, startedOrder>>
 
-(* Settlement abstracts either a successful or failed mutation. Both release the tail. *)
-SettleA ==
-  /\ aSettled < aStarted
-  /\ aSettled' = aSettled + 1
-  /\ UNCHANGED <<aEnqueued, aStarted, bEnqueued, bStarted, bSettled>>
+NextNoStutter ==
+  \/ (\E t \in Tasks, k \in Keys : Enqueue(t, k))
+  \/ (\E t \in Tasks : Start(t))
+  \/ (\E t \in Tasks : Resolve(t))
+  \/ (\E t \in Tasks : Cleanup(t))
 
-SettleB ==
-  /\ bSettled < bStarted
-  /\ bSettled' = bSettled + 1
-  /\ UNCHANGED <<aEnqueued, aStarted, aSettled, bEnqueued, bStarted>>
+Terminated ==
+  /\ \A t \in Tasks : state[t] = "done"
+  /\ UNCHANGED vars
 
-Noop == UNCHANGED vars
-Next == EnqueueA \/ EnqueueB \/ StartA \/ StartB \/ SettleA \/ SettleB \/ Noop
-Spec == Init /\ [][Next]_vars
+Next == NextNoStutter \/ Terminated
 
-QueueInvariant ==
-  /\ aSettled <= aStarted
-  /\ aStarted <= aEnqueued
-  /\ bSettled <= bStarted
-  /\ bStarted <= bEnqueued
+Spec == Init /\ [][Next]_vars /\ WF_vars(NextNoStutter)
 
-SameKeyExclusive ==
-  /\ aStarted - aSettled <= 1
-  /\ bStarted - bSettled <= 1
+TypeInvariant ==
+  /\ \A t \in Tasks : state[t] \in TaskStates
+  /\ \A t \in Tasks : taskKey[t] \in Keys \cup {NoKey}
+  /\ \A t \in Tasks : waitsOn[t] \in Tasks \cup {0}
+  /\ \A k \in Keys : tail[k] \in Tasks \cup {0}
+
+MutualExclusion ==
+  \A k \in Keys :
+    Cardinality({t \in Tasks : state[t] = "running" /\ taskKey[t] = k}) <= 1
+
+FifoPerKey ==
+  \A k \in Keys :
+    /\ Len(startedOrder[k]) <= Len(enqueuedOrder[k])
+    /\ \A i \in 1..Len(startedOrder[k]) : startedOrder[k][i] = enqueuedOrder[k][i]
+
+NoMapLeakWhenQuiescent ==
+  \A k \in Keys :
+    (\A t \in Tasks : taskKey[t] = k => state[t] \in {"init", "done"}) => tail[k] = 0
 
 Invariants ==
-  /\ QueueInvariant
-  /\ SameKeyExclusive
+  /\ TypeInvariant
+  /\ MutualExclusion
+  /\ FifoPerKey
+  /\ NoMapLeakWhenQuiescent
+
+AllQueuedComplete ==
+  \A t \in Tasks : state[t] = "queued" ~> state[t] = "done"
 ====
