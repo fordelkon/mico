@@ -200,6 +200,17 @@ function resolvePricingSelection(codingMod, pricingArg, protocolLabel, cacheRete
   )
 }
 
+function resolveTargetCheckpointPath(resumePath, targetLabel, multiTarget) {
+  if (!resumePath) return undefined
+  const resolved = resolve(resumePath)
+  if (!multiTarget) return resolved
+  const slashIdx = Math.max(resolved.lastIndexOf('/'), resolved.lastIndexOf('\\'))
+  const dotIdx = resolved.lastIndexOf('.')
+  return dotIdx > slashIdx
+    ? `${resolved.slice(0, dotIdx)}-${targetLabel}${resolved.slice(dotIdx)}`
+    : `${resolved}-${targetLabel}`
+}
+
 function redactSecret(text) {
   const key = process.env.MICO_E2E_API_KEY
   if (!key) return text
@@ -771,7 +782,11 @@ async function main() {
               : undefined,
           denyNetwork: args.denyNetwork,
           sandboxFailClosed,
-          checkpointPath: args.resumePath ? resolve(args.resumePath) : undefined,
+          checkpointPath: resolveTargetCheckpointPath(
+            args.resumePath,
+            target.label,
+            targets.length > 1
+          ),
           episodeBundleDir: args.episodesDir ? resolve(args.episodesDir) : undefined,
           redactSecrets: secrets,
           createProvider: () => providersMod.createChatProvider(target.config),
@@ -800,11 +815,20 @@ async function main() {
               `${folded}\n`,
               'utf8'
             )
-            const contextFolded = codingMod.exportContextBucketsFolded(report)
-            if (contextFolded.length > 0) {
+            const contextFoldedChunks = []
+            for (const trial of report.trials) {
+              if (!trial.metrics.contextBuckets) continue
+              const chunk = codingMod.exportContextBucketsFolded(
+                trial.scenarioId,
+                trial.armId,
+                trial.metrics.contextBuckets
+              )
+              if (chunk.length > 0) contextFoldedChunks.push(chunk.trimEnd())
+            }
+            if (contextFoldedChunks.length > 0) {
               await writeFile(
                 resolve(args.outDir, `${filePrefix}-${target.label}-context-buckets.folded`),
-                `${contextFolded}\n`,
+                `${contextFoldedChunks.join('\n')}\n`,
                 'utf8'
               )
             }
