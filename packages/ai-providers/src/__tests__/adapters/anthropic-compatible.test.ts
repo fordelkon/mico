@@ -195,16 +195,19 @@ describe('Anthropic-compatible provider', () => {
     })
   })
 
-  it('user gets no thinking field when thinking is disabled, then the request omits it', async () => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockImplementation(async () => new Response('event: message_stop\ndata: {}\n\n'))
-    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+  it.each(['default', 'auto'] as const)(
+    'user leaves thinking to provider default when thinkingEffort is %s, then request omits thinking',
+    async (thinkingEffort) => {
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockImplementation(async () => new Response('event: message_stop\ndata: {}\n\n'))
+      const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
 
-    await collect(await provider.stream(streamInput()))
+      await collect(await provider.stream(streamInput('Hi', { thinkingEffort })))
 
-    expect(await fetchCallRequestBody(fetch)).not.toHaveProperty('thinking')
-  })
+      expect(await fetchCallRequestBody(fetch)).not.toHaveProperty('thinking')
+    }
+  )
 
   it('user sees a length finish when tokens run out, then xhigh reserves capacity', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (_url, init) => {
@@ -413,7 +416,7 @@ describe('Anthropic-compatible provider', () => {
     }
   )
 
-  it('user gets maxTokens and temperature honored when thinking is disabled, then both reach the request', async () => {
+  it('user disables thinking with maxTokens and temperature when thinkingEffort is none, then all reach the request', async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValue(new Response('event: message_stop\ndata: {}\n\n'))
@@ -428,11 +431,62 @@ describe('Anthropic-compatible provider', () => {
       )
     )
 
-    expect(await fetchCallRequestBody(fetch)).toMatchObject({
+    const body = await fetchCallRequestBody(fetch)
+    expect(body).toMatchObject({
       max_tokens: 2048,
-      temperature: 0.3
+      temperature: 0.3,
+      thinking: { type: 'disabled' }
     })
+    expect(body).not.toHaveProperty('output_config')
   })
+
+  it.each([400, 422])(
+    'user strips disabled thinking when gateway returns %s, then caching survives and rejection is remembered',
+    async (status) => {
+      const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (_url, init) => {
+        const bodyText = await requestInitText(init)
+        if (bodyText.includes('"thinking":{"type":"disabled"}')) {
+          return new Response('{"error":"thinking disabled unsupported"}', { status })
+        }
+        return new Response('event: message_stop\ndata: {}\n\n')
+      })
+      const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+      const input = streamInput('Hi', {
+        thinkingEffort: 'none',
+        cacheRetention: 'short',
+        temperature: 0.4,
+        tools: [readTool]
+      })
+
+      await collect(await provider.stream(input))
+      await collect(await provider.stream(input))
+
+      expect(fetch).toHaveBeenCalledTimes(4)
+      expect(await fetchCallRequestBody(fetch, 0)).toMatchObject({
+        thinking: { type: 'disabled' },
+        temperature: 0.4,
+        tools: [{ name: 'read', cache_control: { type: 'ephemeral' } }]
+      })
+      const recovered = await fetchCallRequestBody(fetch, 2)
+      expect(recovered).not.toHaveProperty('thinking')
+      expect(recovered).toMatchObject({
+        temperature: 0.4,
+        tools: [{ name: 'read', cache_control: { type: 'ephemeral' } }],
+        messages: [
+          {
+            role: 'user',
+            content: [{ type: 'text', text: 'Hi', cache_control: { type: 'ephemeral' } }]
+          }
+        ]
+      })
+      const subsequent = await fetchCallRequestBody(fetch, 3)
+      expect(subsequent).not.toHaveProperty('thinking')
+      expect(subsequent).toMatchObject({
+        temperature: 0.4,
+        tools: [{ name: 'read', cache_control: { type: 'ephemeral' } }]
+      })
+    }
+  )
 
   it.each(['refusal', 'sensitive'])(
     'user sees content-filter finish when Anthropic stops with %s, then safety block is reported',
@@ -631,6 +685,7 @@ describe('Anthropic-compatible provider', () => {
       model: 'claude',
       max_tokens: 8192,
       stream: true,
+      thinking: { type: 'disabled' },
       system: [{ type: 'text', text: 'System rules.', cache_control: { type: 'ephemeral' } }],
       tools: [
         { name: 'read', description: 'Read a file.', input_schema: readTool.inputSchema },
@@ -726,6 +781,7 @@ describe('Anthropic-compatible provider', () => {
       model: 'claude',
       max_tokens: 8192,
       stream: true,
+      thinking: { type: 'disabled' },
       messages: [
         {
           role: 'user',
@@ -903,6 +959,7 @@ describe('Anthropic-compatible provider', () => {
       model: 'claude',
       max_tokens: 8192,
       stream: true,
+      thinking: { type: 'disabled' },
       messages: [
         { role: 'user', content: [{ type: 'text', text: 'Inspect files.' }] },
         {

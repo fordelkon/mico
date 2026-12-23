@@ -9,6 +9,7 @@ type OptionalRequestFeature =
   | 'promptCacheRetention'
   | 'reasoningEncryptedContent'
   | 'streamOptions'
+  | 'thinkingDisabled'
   | 'toolChoiceNone'
 
 /**

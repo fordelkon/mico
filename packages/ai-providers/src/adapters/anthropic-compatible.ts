@@ -363,12 +363,17 @@ function createAnthropicCompatibleProvider(
         cacheRetention === 'long' && !negotiate.isFeatureRejected('cacheControl')
       const sessionAffinityId =
         sessionId && cacheRetention !== 'none' ? clampPromptCacheKey(sessionId) : undefined
+      const wantsThinkingDisabled = thinkingEffort === 'none'
       const features: OptionalRequestFeature[] = []
       if (baseTools && toolChoice === 'none') features.push('toolChoiceNone')
       if (wantsCacheControlTtl) features.push('cacheControlTtl')
       if (wantsCacheControl) features.push('cacheControl')
+      if (wantsThinkingDisabled) features.push('thinkingDisabled')
       const negotiatedThinkingEffort =
-        thinkingEffort !== 'none' && thinkingEffort !== 'default' && thinkingEffort !== 'auto'
+        thinkingEffort !== undefined &&
+        thinkingEffort !== 'none' &&
+        thinkingEffort !== 'default' &&
+        thinkingEffort !== 'auto'
           ? thinkingEffort
           : null
       const fallbackAdaptiveEffort =
@@ -408,7 +413,9 @@ function createAnthropicCompatibleProvider(
           }
         }
         let thinkingEnabled = false
-        if (variant.includeThinking && negotiatedThinkingEffort !== null) {
+        if (wantsThinkingDisabled && !variant.disabledFeatures?.has('thinkingDisabled')) {
+          body.thinking = { type: 'disabled' }
+        } else if (variant.includeThinking && negotiatedThinkingEffort !== null) {
           if (!variant.useFallbackThinking) {
             body.thinking = { type: 'adaptive' }
             const effort = toAdaptiveEffort(

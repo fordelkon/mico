@@ -420,4 +420,36 @@ describe('request negotiator', () => {
       { includeThinking: true, useFallbackThinking: true, useFallbackAuth: false }
     ])
   })
+
+  it('user commits thinkingDisabled rejection only after 2xx when cacheControl is active, then caching survives', async () => {
+    let mode: 'fail-all' | 'reject-thinking-disabled' = 'fail-all'
+    const { variants, attempt } = createRecorder((variant) => {
+      if (mode === 'fail-all') return statusResponse(400, 'transient_error')
+      return variant.disabledFeatures?.has('thinkingDisabled')
+        ? statusResponse(200)
+        : statusResponse(422)
+    })
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: true
+    })
+    const features: OptionalRequestFeature[] = ['cacheControl', 'thinkingDisabled']
+
+    const failed = await negotiate({ thinkingEffort: null, features, attempt })
+    expect(failed.status).toBe(400)
+    expect(negotiate.isFeatureRejected('thinkingDisabled')).toBe(false)
+    expect(negotiate.isFeatureRejected('cacheControl')).toBe(false)
+
+    mode = 'reject-thinking-disabled'
+    const recovered = await negotiate({ thinkingEffort: null, features, attempt })
+    const remembered = await negotiate({ thinkingEffort: null, features, attempt })
+
+    expect(recovered.status).toBe(200)
+    expect(remembered.status).toBe(200)
+    expect(variants).toHaveLength(8)
+    expect(negotiate.isFeatureRejected('thinkingDisabled')).toBe(true)
+    expect(negotiate.isFeatureRejected('cacheControl')).toBe(false)
+    expect(variants.at(-2)?.disabledFeatures).toEqual(new Set(['thinkingDisabled']))
+    expect(variants.at(-1)?.disabledFeatures).toEqual(new Set(['thinkingDisabled']))
+  })
 })
