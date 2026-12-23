@@ -141,5 +141,5 @@ function createToolCallAssembler(errorText: string): ToolCallAssembler {
   }
 }
 
-export { createToolCallAssembler, repairJsonString }
+export { createToolCallAssembler }
 export type { ToolCallAssembler }

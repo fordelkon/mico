@@ -13,4 +13,11 @@ describe('tagged thinking extractor', () => {
     expect(extractor.push('nk> after')).toEqual([{ type: 'text', delta: ' after' }])
     expect(extractor.finish()).toEqual([])
   })
+
+  it('user sees a partial opening tag flushed when the stream ends early, then trailing text is not lost', () => {
+    const extractor = createTaggedThinkingExtractor()
+
+    expect(extractor.push('Hello <thi')).toEqual([{ type: 'text', delta: 'Hello ' }])
+    expect(extractor.finish()).toEqual([{ type: 'text', delta: '<thi' }])
+  })
 })

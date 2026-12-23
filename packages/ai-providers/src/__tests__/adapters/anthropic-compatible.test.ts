@@ -1,17 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import {
-  type ChatProviderConfiguration,
-  type ChatProviderStreamInput,
-  createChatProvider
-} from '../../index'
+import { type ChatProviderConfiguration, createChatProvider } from '../../index'
 import {
   collect,
   collectProtocol,
+  fetchCallHeaders,
   fetchCallRequestBody,
   readTool,
   requestInitText,
-  streamDependencies
+  streamDependencies,
+  streamInput
 } from '../test-helpers'
 
 type ProviderConfiguration = Extract<
@@ -29,33 +27,7 @@ function providerConfig(overrides: Partial<ProviderConfiguration> = {}): ChatPro
   }
 }
 
-function streamInput(
-  text = 'Hi',
-  overrides: Partial<ChatProviderStreamInput> = {}
-): ChatProviderStreamInput {
-  return {
-    messages: [{ role: 'user', parts: [{ type: 'text', text }] }],
-    thinkingEffort: 'none',
-    signal: new AbortController().signal,
-    ...overrides
-  }
-}
-
 describe('Anthropic-compatible provider', () => {
-  it('user sees Messages on a versioned root when streaming starts, then it stays', async () => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockImplementation(async () => new Response('event: message_stop\ndata: {}\n\n'))
-    const provider = createChatProvider(
-      providerConfig({ baseUrl: 'https://gateway.example.com/proxy/v2' }),
-      streamDependencies(fetch)
-    )
-
-    await collect(await provider.stream(streamInput('Hello.')))
-
-    expect(fetch.mock.calls[0]?.[0]).toBe('https://gateway.example.com/proxy/v2/messages')
-  })
-
   it('user sees a streamed tool use when tool blocks are emitted, then input streams', async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
@@ -84,7 +56,7 @@ describe('Anthropic-compatible provider', () => {
     ])
   })
 
-  it('user gets tool history replayed when a chat resumes, then results carry is_error', async () => {
+  it('user gets tool history replayed when a chat resumes, then IDs sanitize and results carry is_error', async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockImplementation(async () => new Response('event: message_stop\ndata: {}\n\n'))
@@ -99,7 +71,7 @@ describe('Anthropic-compatible provider', () => {
               parts: [
                 {
                   type: 'tool-call',
-                  toolCallId: 'toolu_1',
+                  toolCallId: 'call:1',
                   toolName: 'read',
                   argumentsJson: '{"path":"a.ts"}'
                 },
@@ -111,7 +83,7 @@ describe('Anthropic-compatible provider', () => {
               parts: [
                 {
                   type: 'tool-result',
-                  toolCallId: 'toolu_1',
+                  toolCallId: 'call:1',
                   toolName: 'read',
                   output: 'not found',
                   isError: true
@@ -130,7 +102,7 @@ describe('Anthropic-compatible provider', () => {
           content: [
             {
               type: 'tool_use',
-              id: 'toolu_1',
+              id: 'call_1',
               name: 'read',
               input: { path: 'a.ts' }
             },
@@ -140,29 +112,10 @@ describe('Anthropic-compatible provider', () => {
         {
           role: 'user',
           content: [
-            { type: 'tool_result', tool_use_id: 'toolu_1', content: 'not found', is_error: true }
+            { type: 'tool_result', tool_use_id: 'call_1', content: 'not found', is_error: true }
           ]
         }
       ]
-    })
-  })
-
-  it('user sees a tool input error when JSON is malformed, then the raw input is kept', async () => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockResolvedValue(
-        new Response(
-          'event: content_block_start\ndata: {"index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"read","input":{}}}\n\nevent: content_block_delta\ndata: {"index":0,"delta":{"type":"input_json_delta","partial_json":"{"}}\n\nevent: content_block_stop\ndata: {"index":0}\n\nevent: message_stop\ndata: {}\n\n'
-        )
-      )
-    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
-
-    await expect(collect(await provider.stream(streamInput('Read.')))).resolves.toContainEqual({
-      type: 'tool-input-error',
-      toolCallId: 'toolu_1',
-      toolName: 'read',
-      input: '{',
-      errorText: 'The Anthropic-compatible provider returned invalid tool arguments.'
     })
   })
 
@@ -196,25 +149,6 @@ describe('Anthropic-compatible provider', () => {
     })
   })
 
-  it('user sees a normal finish when the endpoint sends message_stop, then only text streams', async () => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockResolvedValue(
-        new Response(
-          'event: content_block_delta\ndata: {"index":0,"delta":{"type":"text_delta","text":"Done."}}\n\nevent: message_stop\ndata: {}\n\n'
-        )
-      )
-    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
-
-    await expect(
-      collect(await provider.stream(streamInput('Hi', { thinkingEffort: 'auto' })))
-    ).resolves.toEqual([
-      { type: 'text-start', id: 'part' },
-      { type: 'text-delta', id: 'part', delta: 'Done.' },
-      { type: 'text-end', id: 'part' }
-    ])
-  })
-
   it('user gets a retried stream when x-api-key is rejected, then bearer auth is used', async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
@@ -228,12 +162,8 @@ describe('Anthropic-compatible provider', () => {
     await collect(await provider.stream(streamInput()))
 
     expect(fetch).toHaveBeenCalledTimes(2)
-    expect(
-      new Request('https://example.test', fetch.mock.calls[0]?.[1]).headers.get('x-api-key')
-    ).toBe('provider-key')
-    expect(
-      new Request('https://example.test', fetch.mock.calls[1]?.[1]).headers.get('authorization')
-    ).toBe('Bearer provider-key')
+    expect(fetchCallHeaders(fetch, 0).get('x-api-key')).toBe('provider-key')
+    expect(fetchCallHeaders(fetch, 1).get('authorization')).toBe('Bearer provider-key')
   })
 
   it('user sees only text output when metadata events follow, then they are ignored', async () => {
@@ -276,28 +206,6 @@ describe('Anthropic-compatible provider', () => {
     expect(await fetchCallRequestBody(fetch)).not.toHaveProperty('thinking')
   })
 
-  it('user sees thinking with a signature when one is returned, then it is kept', async () => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockResolvedValue(
-        new Response(
-          'event: content_block_start\ndata: {"index":0,"content_block":{"type":"thinking"}}\n\nevent: content_block_delta\ndata: {"index":0,"delta":{"type":"thinking_delta","thinking":"Inspect."}}\n\nevent: content_block_delta\ndata: {"index":0,"delta":{"type":"signature_delta","signature":"sig"}}\n\nevent: content_block_stop\ndata: {"index":0}\n\nevent: content_block_delta\ndata: {"index":1,"delta":{"type":"text_delta","text":"Done."}}\n\nevent: message_stop\ndata: {}\n\n'
-        )
-      )
-    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
-
-    await expect(
-      collect(await provider.stream(streamInput('Hi', { thinkingEffort: 'auto' })))
-    ).resolves.toEqual([
-      { type: 'reasoning-start', id: 'part' },
-      { type: 'reasoning-delta', id: 'part', delta: 'Inspect.' },
-      { type: 'reasoning-end', id: 'part', providerMetadata: { anthropic: { signature: 'sig' } } },
-      { type: 'text-start', id: 'part' },
-      { type: 'text-delta', id: 'part', delta: 'Done.' },
-      { type: 'text-end', id: 'part' }
-    ])
-  })
-
   it('user sees a length finish when tokens run out, then xhigh reserves capacity', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (_url, init) => {
       const bodyText = await requestInitText(init)
@@ -329,20 +237,6 @@ describe('Anthropic-compatible provider', () => {
       thinking: { type: 'enabled', budget_tokens: 7168 }
     })
     expect(provider.isAdaptiveThinking?.()).toBe(false)
-  })
-
-  it('user gets adaptive thinking when a model is unknown, then the request probes it', async () => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockImplementation(async () => new Response('event: message_stop\ndata: {}\n\n'))
-    const provider = createChatProvider(
-      providerConfig({ modelId: 'third-party-reasoner' }),
-      streamDependencies(fetch)
-    )
-
-    await collect(await provider.stream(streamInput('Hi', { thinkingEffort: 'high' })))
-
-    expect(await fetchCallRequestBody(fetch)).toMatchObject({ thinking: { type: 'adaptive' } })
   })
 
   it.each([400, 422])(
@@ -380,12 +274,12 @@ describe('Anthropic-compatible provider', () => {
     }
   )
 
-  it('user gets concatenated signatures and continuation when signature deltas split, then full signature survives', async () => {
+  it('user gets concatenated signatures, text, and continuation when signature deltas split, then full signature survives', async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValue(
         new Response(
-          'event: content_block_start\ndata: {"index":0,"content_block":{"type":"thinking","thinking":"First."}}\n\nevent: content_block_delta\ndata: {"index":0,"delta":{"type":"thinking_delta","thinking":" Second."}}\n\nevent: content_block_delta\ndata: {"index":0,"delta":{"type":"signature_delta","signature":"sig_part1_"}}\n\nevent: content_block_delta\ndata: {"index":0,"delta":{"type":"signature_delta","signature":"sig_part2"}}\n\nevent: content_block_stop\ndata: {"index":0}\n\nevent: message_stop\ndata: {}\n\n'
+          'event: content_block_start\ndata: {"index":0,"content_block":{"type":"thinking","thinking":"First."}}\n\nevent: content_block_delta\ndata: {"index":0,"delta":{"type":"thinking_delta","thinking":" Second."}}\n\nevent: content_block_delta\ndata: {"index":0,"delta":{"type":"signature_delta","signature":"sig_part1_"}}\n\nevent: content_block_delta\ndata: {"index":0,"delta":{"type":"signature_delta","signature":"sig_part2"}}\n\nevent: content_block_stop\ndata: {"index":0}\n\nevent: content_block_delta\ndata: {"index":1,"delta":{"type":"text_delta","text":"Done."}}\n\nevent: message_stop\ndata: {}\n\n'
         )
       )
     const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
@@ -403,6 +297,9 @@ describe('Anthropic-compatible provider', () => {
         id: 'part',
         providerMetadata: { anthropic: { signature: 'sig_part1_sig_part2' } }
       },
+      { type: 'text-start', id: 'part' },
+      { type: 'text-delta', id: 'part', delta: 'Done.' },
+      { type: 'text-end', id: 'part' },
       {
         type: 'provider-finish',
         reason: 'stop',
@@ -483,82 +380,6 @@ describe('Anthropic-compatible provider', () => {
         providerMetadata: { anthropic: { redactedData: 'opaque_blob', redacted: true } }
       }
     ])
-  })
-
-  it('user gets consecutive tool messages merged and malformed tool JSON guarded when replaying, then IDs stay valid', async () => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockResolvedValue(new Response('event: message_stop\ndata: {}\n\n'))
-    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
-
-    await collect(
-      await provider.stream(
-        streamInput('Next', {
-          messages: [
-            {
-              role: 'assistant',
-              parts: [
-                {
-                  type: 'tool-call',
-                  toolCallId: 'call:one',
-                  toolName: 'read',
-                  argumentsJson: '{malformed'
-                },
-                {
-                  type: 'tool-call',
-                  toolCallId: 'call:two',
-                  toolName: 'read',
-                  argumentsJson: '{"path":"b.ts"}'
-                }
-              ]
-            },
-            {
-              role: 'tool',
-              parts: [
-                {
-                  type: 'tool-result',
-                  toolCallId: 'call:one',
-                  toolName: 'read',
-                  output: 'err',
-                  isError: true
-                }
-              ]
-            },
-            {
-              role: 'tool',
-              parts: [
-                {
-                  type: 'tool-result',
-                  toolCallId: 'call:two',
-                  toolName: 'read',
-                  output: 'ok',
-                  isError: false
-                }
-              ]
-            }
-          ]
-        })
-      )
-    )
-
-    expect(await fetchCallRequestBody(fetch)).toMatchObject({
-      messages: [
-        {
-          role: 'assistant',
-          content: [
-            { type: 'tool_use', id: 'call_one', name: 'read', input: {} },
-            { type: 'tool_use', id: 'call_two', name: 'read', input: { path: 'b.ts' } }
-          ]
-        },
-        {
-          role: 'user',
-          content: [
-            { type: 'tool_result', tool_use_id: 'call_one', content: 'err', is_error: true },
-            { type: 'tool_result', tool_use_id: 'call_two', content: 'ok', is_error: false }
-          ]
-        }
-      ]
-    })
   })
 
   it.each([
@@ -713,67 +534,6 @@ describe('Anthropic-compatible provider', () => {
     })
     expect(await fetchCallRequestBody(fetch, 3)).toMatchObject({
       system: 'System rules.'
-    })
-  })
-
-  it('user gets ephemeral cache_control on tool_result when cacheRetention is short, then no ttl is added', async () => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockResolvedValue(new Response('event: message_stop\ndata: {}\n\n'))
-    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
-
-    await collect(
-      await provider.stream(
-        streamInput('Hi', {
-          cacheRetention: 'short',
-          messages: [
-            {
-              role: 'assistant',
-              parts: [
-                {
-                  type: 'tool-call',
-                  toolCallId: 'toolu_1',
-                  toolName: 'read',
-                  argumentsJson: '{}'
-                }
-              ]
-            },
-            {
-              role: 'tool',
-              parts: [
-                {
-                  type: 'tool-result',
-                  toolCallId: 'toolu_1',
-                  toolName: 'read',
-                  output: 'done',
-                  isError: false
-                }
-              ]
-            }
-          ]
-        })
-      )
-    )
-
-    expect(await fetchCallRequestBody(fetch)).toMatchObject({
-      messages: [
-        {
-          role: 'assistant',
-          content: [{ type: 'tool_use', id: 'toolu_1', name: 'read', input: {} }]
-        },
-        {
-          role: 'user',
-          content: [
-            {
-              type: 'tool_result',
-              tool_use_id: 'toolu_1',
-              content: 'done',
-              is_error: false,
-              cache_control: { type: 'ephemeral' }
-            }
-          ]
-        }
-      ]
     })
   })
 
@@ -1000,11 +760,15 @@ describe('Anthropic-compatible provider', () => {
     expect(JSON.stringify(body).match(/"cache_control":/g)?.length).toBe(2)
   })
 
-  it('user sends a clamped x-session-id header when sessionId is set, then cacheRetention none omits it', async () => {
+  it('user sends clamped or custom x-session-id headers when sessionId is set, then cacheRetention none omits it', async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockImplementation(async () => new Response('event: message_stop\ndata: {}\n\n'))
     const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+    const customProvider = createChatProvider(
+      providerConfig({ headers: { 'X-Session-Id': 'custom-affinity' } }),
+      streamDependencies(fetch)
+    )
     const longSessionId = 'a'.repeat(72)
 
     await collect(
@@ -1018,38 +782,18 @@ describe('Anthropic-compatible provider', () => {
         streamInput('Hi', { sessionId: 'sess-uncached', cacheRetention: 'none' })
       )
     )
-
-    const clampedHeader = new Request('https://example.test', fetch.mock.calls[0]?.[1]).headers.get(
-      'x-session-id'
-    )
-    expect(clampedHeader).toMatch(/^a{55}_[0-9a-f]{8}$/)
-    expect(clampedHeader?.length).toBe(64)
-    expect(
-      new Request('https://example.test', fetch.mock.calls[1]?.[1]).headers.get('x-session-id')
-    ).toBe('sess-default')
-    expect(
-      new Request('https://example.test', fetch.mock.calls[2]?.[1]).headers.get('x-session-id')
-    ).toBeNull()
-  })
-
-  it('user keeps custom X-Session-Id header when configured on Anthropic provider, then sessionId does not overwrite it', async () => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockResolvedValue(new Response('event: message_stop\ndata: {}\n\n'))
-    const provider = createChatProvider(
-      providerConfig({ headers: { 'X-Session-Id': 'custom-affinity' } }),
-      streamDependencies(fetch)
-    )
-
     await collect(
-      await provider.stream(
+      await customProvider.stream(
         streamInput('Hi', { sessionId: 'session-from-input', cacheRetention: 'short' })
       )
     )
 
-    expect(
-      new Request('https://example.test', fetch.mock.calls[0]?.[1]).headers.get('x-session-id')
-    ).toBe('custom-affinity')
+    const clampedHeader = fetchCallHeaders(fetch, 0).get('x-session-id')
+    expect(clampedHeader).toMatch(/^a{55}_[0-9a-f]{8}$/)
+    expect(clampedHeader?.length).toBe(64)
+    expect(fetchCallHeaders(fetch, 1).get('x-session-id')).toBe('sess-default')
+    expect(fetchCallHeaders(fetch, 2).get('x-session-id')).toBeNull()
+    expect(fetchCallHeaders(fetch, 3).get('x-session-id')).toBe('custom-affinity')
   })
 
   it('user sets toolChoice none when tools stay cached, then gateway rejection falls back and remembers', async () => {

@@ -198,51 +198,55 @@ describe('cache warming', () => {
     expect(clampedLow.action).toBe('stop')
   })
 
-  it('user gets stop with unavailable economics when prompt tokens are missing or model is free, then warming never triggers', () => {
-    const zeroPrompt = evaluateCacheWarming({
+  it.each([
+    {
+      label: 'zero prompt tokens',
       promptTokens: 0,
-      phase: 'streaming',
       pricing: anthropicSonnetPricing,
-      minExpectedSavingsUsd: 0
-    })
-    const negativePrompt = evaluateCacheWarming({
+      expectedWarmCost: 0.000015
+    },
+    {
+      label: 'negative prompt tokens',
       promptTokens: -500,
-      phase: 'streaming',
       pricing: anthropicSonnetPricing,
-      minExpectedSavingsUsd: 0
-    })
-    const freeModel = evaluateCacheWarming({
+      expectedWarmCost: 0.000015
+    },
+    {
+      label: 'zero pricing',
       promptTokens: 100_000,
-      phase: 'streaming',
       pricing: {
         inputPerMillionTokens: 0,
         cacheReadPerMillionTokens: 0,
         outputPerMillionTokens: 0
       },
-      minExpectedSavingsUsd: 0
-    })
-    const invalidPricing = evaluateCacheWarming({
+      expectedWarmCost: 0
+    },
+    {
+      label: 'non-finite pricing',
       promptTokens: 100_000,
-      phase: 'streaming',
       pricing: {
         inputPerMillionTokens: Number.NaN,
         cacheReadPerMillionTokens: 0.3,
         outputPerMillionTokens: 15
       },
-      minExpectedSavingsUsd: 0
-    })
+      expectedWarmCost: 0
+    }
+  ])(
+    'user gets stop with unavailable economics when $label appear, then warming never triggers',
+    ({ promptTokens, pricing, expectedWarmCost }) => {
+      const decision = evaluateCacheWarming({
+        promptTokens,
+        phase: 'streaming',
+        pricing,
+        minExpectedSavingsUsd: 0
+      })
 
-    expect(zeroPrompt.economicsAvailable).toBe(false)
-    expect(zeroPrompt.action).toBe('stop')
-    expect(negativePrompt.economicsAvailable).toBe(false)
-    expect(negativePrompt.action).toBe('stop')
-    expect(freeModel.economicsAvailable).toBe(false)
-    expect(freeModel.action).toBe('stop')
-    expect(invalidPricing.economicsAvailable).toBe(false)
-    expect(invalidPricing.warmCost).toBe(0)
-    expect(invalidPricing.missCost).toBe(0)
-    expect(invalidPricing.action).toBe('stop')
-  })
+      expect(decision.economicsAvailable).toBe(false)
+      expect(decision.warmCost).toBeCloseTo(expectedWarmCost, 10)
+      expect(decision.missCost).toBe(0)
+      expect(decision.action).toBe('stop')
+    }
+  )
 
   it('user gets zero miss cost and stop action when cache reads cost at least as much as misses, then negative savings stop warming', () => {
     const decision = evaluateCacheWarming({

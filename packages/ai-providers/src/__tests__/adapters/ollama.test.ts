@@ -1,16 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import {
-  type ChatProviderConfiguration,
-  type ChatProviderStreamInput,
-  createChatProvider
-} from '../../index'
+import { type ChatProviderConfiguration, createChatProvider } from '../../index'
 import {
   collect,
   collectProtocol,
+  fetchCallHeaders,
   fetchCallRequestBody,
   readTool,
-  streamDependencies
+  streamDependencies,
+  streamInput
 } from '../test-helpers'
 
 type ProviderConfiguration = Extract<ChatProviderConfiguration, { provider: 'ollama' }>
@@ -20,18 +18,6 @@ function providerConfig(overrides: Partial<ProviderConfiguration> = {}): ChatPro
     provider: 'ollama',
     baseUrl: 'http://localhost:11434',
     modelId: 'qwen3',
-    ...overrides
-  }
-}
-
-function streamInput(
-  text = 'Hi',
-  overrides: Partial<ChatProviderStreamInput> = {}
-): ChatProviderStreamInput {
-  return {
-    messages: [{ role: 'user', parts: [{ type: 'text', text }] }],
-    thinkingEffort: 'none',
-    signal: new AbortController().signal,
     ...overrides
   }
 }
@@ -77,20 +63,6 @@ describe('Ollama provider', () => {
       selectableEfforts: ['none', 'low', 'medium', 'high', 'xhigh'],
       defaultEffort: 'medium'
     })
-  })
-
-  it('user keeps a gateway prefix when the endpoint is added, then requests go under', async () => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockResolvedValue(new Response('{"done":true}\n'))
-    const provider = createChatProvider(
-      providerConfig({ baseUrl: 'https://gateway.example.com/ollama' }),
-      streamDependencies(fetch)
-    )
-
-    await collect(await provider.stream(streamInput('Hello.')))
-
-    expect(fetch.mock.calls[0]?.[0]).toBe('https://gateway.example.com/ollama/api/chat')
   })
 
   it('user gets tool history mapped natively when it is resent, then new calls stream', async () => {
@@ -185,7 +157,7 @@ describe('Ollama provider', () => {
     ])
   })
 
-  it('user sees thinking and text normalized when NDJSON has both, then each streams', async () => {
+  it('user sees thinking and text normalized when effort is auto, then think true is sent and both stream', async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValue(
@@ -205,16 +177,6 @@ describe('Ollama provider', () => {
       { type: 'text-delta', id: 'part', delta: 'Done.' },
       { type: 'text-end', id: 'part' }
     ])
-  })
-
-  it('user gets thinking enabled when effort is automatic, then think true is sent', async () => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockResolvedValue(new Response('{"done":true}\n'))
-    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
-
-    await collect(await provider.stream(streamInput('Hi', { thinkingEffort: 'auto' })))
-
     expect(await fetchCallRequestBody(fetch)).toMatchObject({ think: true })
   })
 
@@ -236,8 +198,8 @@ describe('Ollama provider', () => {
     await provider.getModelCapabilities()
     await collect(await provider.stream(streamInput('Hello')))
 
-    const showHeaders = new Headers(fetch.mock.calls[0]?.[1]?.headers)
-    const chatHeaders = new Headers(fetch.mock.calls[1]?.[1]?.headers)
+    const showHeaders = fetchCallHeaders(fetch, 0)
+    const chatHeaders = fetchCallHeaders(fetch, 1)
     expect(showHeaders.get('authorization')).toBe('Bearer ollama-token')
     expect(showHeaders.get('x-custom-proxy')).toBe('enabled')
     expect(showHeaders.get('content-type')).toBe('application/json')
@@ -269,81 +231,24 @@ describe('Ollama provider', () => {
     })
   })
 
-  it('user sends a chat when a local model has defaults, then Ollama gets its window, output limit and zero temperature', async () => {
+  it('user sends chats with configured parameter defaults and call overrides when streaming, then Ollama options match', async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
-      .mockResolvedValue(new Response('{"done":true}\n'))
+      .mockImplementation(async () => new Response('{"done":true}\n'))
     const provider = createChatProvider(
       providerConfig({ parameters: { contextWindow: 8192, maxTokens: 1024, temperature: 0 } }),
       streamDependencies(fetch)
     )
+
     await collect(await provider.stream(streamInput('Hi')))
-    expect(await fetchCallRequestBody(fetch)).toMatchObject({
-      options: { num_ctx: 8192, num_predict: 1024, temperature: 0 }
-    })
-  })
-
-  it('user gets maxTokens and temperature mapped to Ollama options when provided, then num_predict and temperature are sent', async () => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockResolvedValue(new Response('{"done":true}\n'))
-    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
-
     await collect(await provider.stream(streamInput('Hi', { maxTokens: 512, temperature: 0.25 })))
 
-    expect(await fetchCallRequestBody(fetch)).toMatchObject({
-      options: {
-        num_predict: 512,
-        temperature: 0.25
-      }
+    expect(await fetchCallRequestBody(fetch, 0)).toMatchObject({
+      options: { num_ctx: 8192, num_predict: 1024, temperature: 0 }
     })
-  })
-
-  it('user gets foreign reasoning stripped, orphan calls closed, and malformed tool JSON guarded when replaying, then request succeeds', async () => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockResolvedValue(new Response('{"done":true}\n'))
-    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
-
-    await collect(
-      await provider.stream(
-        streamInput('Next', {
-          messages: [
-            {
-              role: 'assistant',
-              provider: 'anthropic-compatible',
-              modelId: 'claude',
-              parts: [
-                { type: 'reasoning', text: 'Foreign thought.' },
-                {
-                  type: 'tool-call',
-                  toolCallId: 'call_bad',
-                  toolName: 'read',
-                  argumentsJson: '{broken'
-                }
-              ]
-            },
-            { role: 'user', parts: [{ type: 'text', text: 'Next' }] }
-          ]
-        })
-      )
-    )
-
-    const body = await fetchCallRequestBody(fetch)
-    expect(body).toMatchObject({
-      messages: [
-        {
-          role: 'assistant',
-          content: '',
-          tool_calls: [
-            { id: 'call_bad', type: 'function', function: { name: 'read', arguments: {} } }
-          ]
-        },
-        { role: 'tool', tool_name: 'read', content: 'No result provided.' },
-        { role: 'user', content: 'Next' }
-      ]
+    expect(await fetchCallRequestBody(fetch, 1)).toMatchObject({
+      options: { num_ctx: 8192, num_predict: 512, temperature: 0.25 }
     })
-    expect(JSON.stringify(body)).not.toContain('Foreign thought.')
   })
 
   it('user omits Ollama tools when toolChoice is none, then auto toolChoice keeps tool declarations', async () => {

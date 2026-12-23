@@ -10,11 +10,17 @@ function statusResponse(status: number, body?: string): Response {
   return new Response(body ?? null, { status })
 }
 
-function createRecorder(responses: Response[]) {
+function createRecorder(responder: Response[] | ((variant: RequestVariant) => Response)) {
   const variants: RequestVariant[] = []
-  const attempt = async (variant: RequestVariant) => {
-    variants.push({ ...variant })
-    return responses[Math.min(variants.length, responses.length) - 1]
+  const attempt = async (variant: RequestVariant): Promise<Response> => {
+    variants.push(
+      variant.disabledFeatures
+        ? { ...variant, disabledFeatures: new Set(variant.disabledFeatures) }
+        : { ...variant }
+    )
+    return Array.isArray(responder)
+      ? responder[Math.min(variants.length, responder.length) - 1]
+      : responder(variant)
   }
   return { variants, attempt }
 }
@@ -188,15 +194,11 @@ describe('request negotiator', () => {
   })
 
   it('user gets budget thinking with cacheControl kept when adaptive thinking returns 400, then caching survives', async () => {
-    const variants: RequestVariant[] = []
-    const attempt = async (variant: RequestVariant): Promise<Response> => {
-      variants.push({
-        ...variant,
-        disabledFeatures: variant.disabledFeatures ? new Set(variant.disabledFeatures) : undefined
-      })
-      if (variant.includeThinking && !variant.useFallbackThinking) return statusResponse(400)
-      return statusResponse(200)
-    }
+    const { variants, attempt } = createRecorder((variant) =>
+      variant.includeThinking && !variant.useFallbackThinking
+        ? statusResponse(400)
+        : statusResponse(200)
+    )
     const negotiate = createRequestNegotiator({
       supportsFallbackAuth: false,
       supportsFallbackThinking: true
@@ -226,14 +228,9 @@ describe('request negotiator', () => {
   })
 
   it('user keeps promptCacheKey when a non-reasoning model rejects effort, then later calls retain caching', async () => {
-    const variants: RequestVariant[] = []
-    const attempt = async (variant: RequestVariant): Promise<Response> => {
-      variants.push({
-        ...variant,
-        disabledFeatures: variant.disabledFeatures ? new Set(variant.disabledFeatures) : undefined
-      })
-      return variant.includeThinking ? statusResponse(400) : statusResponse(200)
-    }
+    const { variants, attempt } = createRecorder((variant) =>
+      variant.includeThinking ? statusResponse(400) : statusResponse(200)
+    )
     const negotiate = createRequestNegotiator({
       supportsFallbackAuth: false,
       supportsFallbackThinking: false
@@ -260,14 +257,9 @@ describe('request negotiator', () => {
 
   it('user gets no feature or thinking poisoning when an unrelated 400 fails all variants, then later calls stay intact', async () => {
     let shouldFailAll = true
-    const variants: RequestVariant[] = []
-    const attempt = async (variant: RequestVariant): Promise<Response> => {
-      variants.push({
-        ...variant,
-        disabledFeatures: variant.disabledFeatures ? new Set(variant.disabledFeatures) : undefined
-      })
-      return shouldFailAll ? statusResponse(400, 'invalid_payload') : statusResponse(200)
-    }
+    const { variants, attempt } = createRecorder(() =>
+      shouldFailAll ? statusResponse(400, 'invalid_payload') : statusResponse(200)
+    )
     const negotiate = createRequestNegotiator({
       supportsFallbackAuth: false,
       supportsFallbackThinking: true
@@ -296,16 +288,9 @@ describe('request negotiator', () => {
   })
 
   it('user isolates a rejected promptCacheKey when multiple features are active, then other features survive', async () => {
-    const variants: RequestVariant[] = []
-    const attempt = async (variant: RequestVariant): Promise<Response> => {
-      variants.push({
-        ...variant,
-        disabledFeatures: variant.disabledFeatures ? new Set(variant.disabledFeatures) : undefined
-      })
-      return variant.disabledFeatures?.has('promptCacheKey')
-        ? statusResponse(200)
-        : statusResponse(400)
-    }
+    const { variants, attempt } = createRecorder((variant) =>
+      variant.disabledFeatures?.has('promptCacheKey') ? statusResponse(200) : statusResponse(400)
+    )
     const negotiate = createRequestNegotiator({
       supportsFallbackAuth: false,
       supportsFallbackThinking: false
@@ -330,17 +315,12 @@ describe('request negotiator', () => {
   })
 
   it('user falls back to cumulative stripping when two features are rejected together, then remaining features survive', async () => {
-    const variants: RequestVariant[] = []
-    const attempt = async (variant: RequestVariant): Promise<Response> => {
-      variants.push({
-        ...variant,
-        disabledFeatures: variant.disabledFeatures ? new Set(variant.disabledFeatures) : undefined
-      })
+    const { variants, attempt } = createRecorder((variant) => {
       const disabled = variant.disabledFeatures
       return disabled?.has('toolChoiceNone') && disabled.has('streamOptions')
         ? statusResponse(200)
         : statusResponse(400)
-    }
+    })
     const negotiate = createRequestNegotiator({
       supportsFallbackAuth: false,
       supportsFallbackThinking: false
@@ -363,17 +343,12 @@ describe('request negotiator', () => {
   })
 
   it('user downgrades adaptive effort before leaving adaptive mode when max effort is rejected, then stays adaptive', async () => {
-    const variants: RequestVariant[] = []
-    const attempt = async (variant: RequestVariant): Promise<Response> => {
-      variants.push({
-        ...variant,
-        disabledFeatures: variant.disabledFeatures ? new Set(variant.disabledFeatures) : undefined
-      })
+    const { variants, attempt } = createRecorder((variant) => {
       if (variant.includeThinking && !variant.useFallbackThinking) {
         return variant.thinkingEffortOverride === 'high' ? statusResponse(200) : statusResponse(400)
       }
       return statusResponse(200)
-    }
+    })
     const negotiate = createRequestNegotiator({
       supportsFallbackAuth: false,
       supportsFallbackThinking: true
@@ -411,11 +386,9 @@ describe('request negotiator', () => {
   })
 
   it('user switches to fallback thinking when downgraded adaptive effort also fails, then fallback mode is remembered', async () => {
-    const variants: RequestVariant[] = []
-    const attempt = async (variant: RequestVariant): Promise<Response> => {
-      variants.push({ ...variant })
-      return variant.useFallbackThinking ? statusResponse(200) : statusResponse(400)
-    }
+    const { variants, attempt } = createRecorder((variant) =>
+      variant.useFallbackThinking ? statusResponse(200) : statusResponse(400)
+    )
     const negotiate = createRequestNegotiator({
       supportsFallbackAuth: false,
       supportsFallbackThinking: true

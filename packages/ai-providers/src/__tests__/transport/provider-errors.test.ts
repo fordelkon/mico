@@ -509,19 +509,19 @@ describe('public provider failures', () => {
     }
   )
 
-  it('user receives malformed event data when reading, then diagnostics hide payload contents', async () => {
-    await expect(
-      consume(
-        providerWithResponse(
-          'openai-compatible',
-          new Response(
-            sse('message', {
-              choices: [{ delta: { content: { secret: 'private prompt' } } }]
-            })
-          )
+  it('user receives malformed event data when reading, then diagnostics name the field without leaking payload', async () => {
+    const result = consume(
+      providerWithResponse(
+        'openai-compatible',
+        new Response(
+          sse('message', {
+            choices: [{ delta: { content: { secret: 'private prompt' } } }]
+          })
         )
       )
-    ).rejects.not.toThrow('private prompt')
+    )
+    await expect(result).rejects.toThrow('choices.0.delta.content')
+    await expect(result).rejects.not.toThrow('private prompt')
   })
 
   it('user receives an explicit stream error when reading, then gets safe provider classification', async () => {
@@ -549,34 +549,6 @@ describe('public provider failures', () => {
       ).rejects.toMatchObject({ kind: 'incomplete_stream' })
     }
   )
-
-  it('user hits Responses output limit during tool input when reading, then can continue without executing partial input', async () => {
-    const parts = await consume(
-      providerWithResponse(
-        'openai-responses',
-        new Response(
-          sse('response.output_item.added', {
-            item: { type: 'function_call', call_id: 'call', name: 'read' }
-          }) +
-            sse('response.function_call_arguments.delta', { delta: '{"path":' }) +
-            sse('response.incomplete', {
-              response: {
-                id: 'resp',
-                incomplete_details: { reason: 'max_output_tokens' },
-                usage: { output_tokens: 100 }
-              }
-            })
-        )
-      )
-    )
-    expect(parts.at(-1)).toEqual({
-      type: 'provider-finish',
-      reason: 'length',
-      usage: { outputTokens: 100 }
-    })
-    expect(parts.at(-1)).not.toHaveProperty('continuation')
-    expect(parts.filter((part) => part.type === 'tool-input-available')).toEqual([])
-  })
 
   it.each([429, 503])(
     'user receives held-open HTTP %s when sending, then classification is bounded',

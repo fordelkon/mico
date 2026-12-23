@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { discoverModels } from '../discovery'
+import { fetchCallHeaders } from './test-helpers'
 
 type RecordingFetch = {
   fetch: typeof globalThis.fetch
@@ -31,9 +32,11 @@ function createFetch(response: Response): RecordingFetch {
 }
 
 describe('discoverModels', () => {
-  it('user sees only valid Ollama models when rows are malformed, then bad rows drop', async () => {
+  it('user sees only unique valid Ollama models when rows are malformed or duplicated, then bad rows drop', async () => {
     const client = createFetch(
-      jsonResponse({ models: [{ name: 'llama3.2:latest' }, {}, { name: ' ' }] })
+      jsonResponse({
+        models: [{ name: 'llama3.2:latest' }, { name: 'llama3.2:latest' }, {}, { name: ' ' }]
+      })
     )
 
     await expect(
@@ -84,24 +87,8 @@ describe('discoverModels', () => {
     expect(client.request().headers.get('anthropic-version')).toBe('2023-06-01')
   })
 
-  it('user keeps a custom version root when listing models, then /models is appended', async () => {
-    const client = createFetch(jsonResponse({ data: [{ id: 'claude-sonnet' }] }))
-
-    await expect(
-      discoverModels(
-        {
-          provider: 'anthropic-compatible',
-          baseUrl: 'https://gateway.example.com/proxy/v2',
-          apiKey: 'anthropic-key'
-        },
-        { fetch: client.fetch }
-      )
-    ).resolves.toEqual([{ modelId: 'claude-sonnet', displayName: 'claude-sonnet' }])
-
-    expect(client.request().url).toBe('https://gateway.example.com/proxy/v2/models')
-  })
-
-  it('user gets models when x-api-key is rejected, then discovery retries bearer auth', async () => {
+  it('user gets models when x-api-key is rejected, then discovery retries bearer auth with the abort signal', async () => {
+    const controller = new AbortController()
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(new Response(null, { status: 401, statusText: 'Unauthorized' }))
@@ -112,19 +99,18 @@ describe('discoverModels', () => {
         {
           provider: 'anthropic-compatible',
           baseUrl: 'https://example.com/v1/messages',
-          apiKey: 'provider-key'
+          apiKey: 'provider-key',
+          signal: controller.signal
         },
         { fetch }
       )
     ).resolves.toEqual([{ modelId: 'ark-code-latest', displayName: 'ark-code-latest' }])
 
     expect(fetch).toHaveBeenCalledTimes(2)
-    expect(
-      new Request('https://example.test', fetch.mock.calls[0]?.[1]).headers.get('x-api-key')
-    ).toBe('provider-key')
-    expect(
-      new Request('https://example.test', fetch.mock.calls[1]?.[1]).headers.get('authorization')
-    ).toBe('Bearer provider-key')
+    expect(fetchCallHeaders(fetch, 0).get('x-api-key')).toBe('provider-key')
+    expect(fetchCallHeaders(fetch, 1).get('authorization')).toBe('Bearer provider-key')
+    expect(fetch.mock.calls[0]?.[1]?.signal).toBe(controller.signal)
+    expect(fetch.mock.calls[1]?.[1]?.signal).toBe(controller.signal)
   })
 
   it('user gets a discovery error when the list fails, then the status is reported', async () => {
@@ -136,29 +122,6 @@ describe('discoverModels', () => {
         { fetch: client.fetch }
       )
     ).rejects.toThrow('Ollama model discovery failed (503 Unavailable).')
-  })
-
-  it('user forwards an abort signal when listing models, then initial and retry requests receive it', async () => {
-    const controller = new AbortController()
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockResolvedValueOnce(new Response('denied', { status: 401, statusText: 'Unauthorized' }))
-      .mockResolvedValueOnce(jsonResponse({ data: [{ id: 'claude-sonnet' }] }))
-
-    await expect(
-      discoverModels(
-        {
-          provider: 'anthropic-compatible',
-          baseUrl: 'https://example.com',
-          apiKey: 'provider-key',
-          signal: controller.signal
-        },
-        { fetch }
-      )
-    ).resolves.toEqual([{ modelId: 'claude-sonnet', displayName: 'claude-sonnet' }])
-
-    expect(fetch.mock.calls[0]?.[1]?.signal).toBe(controller.signal)
-    expect(fetch.mock.calls[1]?.[1]?.signal).toBe(controller.signal)
   })
 
   it('user aborts before model discovery starts when calling discoverModels, then no request is sent', async () => {

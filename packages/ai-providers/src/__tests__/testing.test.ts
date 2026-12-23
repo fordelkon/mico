@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { testChatProvider, type ChatProviderConfiguration } from '../index'
+import { testChatProvider, type ChatProviderConfiguration, type JsonObject } from '../index'
+import { fetchCallRequestBody } from './test-helpers'
 
 async function runProviderTest(
   configuration: ChatProviderConfiguration,
@@ -47,69 +48,74 @@ describe('testChatProvider', () => {
     expect(result).toEqual({ durationMs: 200 })
   })
 
-  it('user gets Responses throughput when usage is reported, then tokens come from it', async () => {
-    const { result } = await runProviderTest(
-      {
+  it.each<{
+    label: string
+    configuration: ChatProviderConfiguration
+    body: string
+    expectedOutputTokens: number
+    expectedTokensPerSecond: number
+    expectedRequestBody: JsonObject
+  }>([
+    {
+      label: 'Responses',
+      configuration: {
         provider: 'openai-responses',
         baseUrl: 'https://api.openai.com/v1',
         apiKey: 'key',
         modelId: 'model'
       },
-      new Response(
-        'event: response.output_text.delta\ndata: {"delta":"OK"}\n\nevent: response.completed\ndata: {"response":{"usage":{"output_tokens":25}}}\n\n'
-      ),
-      [0, 100, 500]
-    )
-
-    expect(result).toEqual({
-      durationMs: 500,
-      outputTokens: 25,
-      timeToFirstTokenMs: 100,
-      tokensPerSecond: 62.5
-    })
-  })
-
-  it('user gets compatible throughput when usage streams, then the request opts in', async () => {
-    const { fetch, result } = await runProviderTest(
-      { provider: 'openai-compatible', baseUrl: 'http://localhost:8000', modelId: 'model' },
-      new Response(
-        'data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: {"usage":{"completion_tokens":10}}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
-      ),
-      [0, 100, 500]
-    )
-
-    expect(result).toEqual({
-      durationMs: 500,
-      outputTokens: 10,
-      timeToFirstTokenMs: 100,
-      tokensPerSecond: 25
-    })
-    expect(
-      await new Request('https://example.test', fetch.mock.calls[0]?.[1]).json()
-    ).toMatchObject({
-      stream_options: { include_usage: true }
-    })
-  })
-
-  it('user gets Anthropic throughput when deltas report usage, then tokens count', async () => {
-    const { result } = await runProviderTest(
-      {
+      body: 'event: response.output_text.delta\ndata: {"delta":"OK"}\n\nevent: response.completed\ndata: {"response":{"usage":{"output_tokens":25}}}\n\n',
+      expectedOutputTokens: 25,
+      expectedTokensPerSecond: 62.5,
+      expectedRequestBody: { model: 'model', stream: true }
+    },
+    {
+      label: 'OpenAI-compatible',
+      configuration: {
+        provider: 'openai-compatible',
+        baseUrl: 'http://localhost:8000',
+        modelId: 'model'
+      },
+      body: 'data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: {"usage":{"completion_tokens":10}}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+      expectedOutputTokens: 10,
+      expectedTokensPerSecond: 25,
+      expectedRequestBody: { stream_options: { include_usage: true } }
+    },
+    {
+      label: 'Anthropic-compatible',
+      configuration: {
         provider: 'anthropic-compatible',
         baseUrl: 'https://api.anthropic.com',
         apiKey: 'key',
         modelId: 'model'
       },
-      new Response(
-        'event: content_block_delta\ndata: {"index":0,"delta":{"type":"text_delta","text":"OK"}}\n\nevent: message_delta\ndata: {"usage":{"output_tokens":8}}\n\nevent: message_stop\ndata: {}\n\n'
-      ),
-      [0, 100, 500]
-    )
+      body: 'event: content_block_delta\ndata: {"index":0,"delta":{"type":"text_delta","text":"OK"}}\n\nevent: message_delta\ndata: {"usage":{"output_tokens":8}}\n\nevent: message_stop\ndata: {}\n\n',
+      expectedOutputTokens: 8,
+      expectedTokensPerSecond: 20,
+      expectedRequestBody: { model: 'model', stream: true }
+    }
+  ])(
+    'user gets $label throughput when usage streams, then tokens and request options match',
+    async ({
+      configuration,
+      body,
+      expectedOutputTokens,
+      expectedTokensPerSecond,
+      expectedRequestBody
+    }) => {
+      const { fetch, result } = await runProviderTest(
+        configuration,
+        new Response(body),
+        [0, 100, 500]
+      )
 
-    expect(result).toEqual({
-      durationMs: 500,
-      outputTokens: 8,
-      timeToFirstTokenMs: 100,
-      tokensPerSecond: 20
-    })
-  })
+      expect(result).toEqual({
+        durationMs: 500,
+        outputTokens: expectedOutputTokens,
+        timeToFirstTokenMs: 100,
+        tokensPerSecond: expectedTokensPerSecond
+      })
+      expect(await fetchCallRequestBody(fetch)).toMatchObject(expectedRequestBody)
+    }
+  )
 })

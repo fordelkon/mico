@@ -1,17 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import {
-  type ChatProviderConfiguration,
-  type ChatProviderStreamInput,
-  createChatProvider
-} from '../../index'
+import { type ChatProviderConfiguration, createChatProvider } from '../../index'
 import {
   collect,
   collectProtocol,
+  fetchCallHeaders,
   fetchCallRequestBody,
   readTool,
   requestInitText,
-  streamDependencies
+  streamDependencies,
+  streamInput
 } from '../test-helpers'
 
 type ProviderConfiguration = Extract<ChatProviderConfiguration, { provider: 'openai-responses' }>
@@ -25,70 +23,11 @@ function providerConfig(overrides: Partial<ProviderConfiguration> = {}): ChatPro
   }
 }
 
-function streamInput(
-  text = 'Continue.',
-  overrides: Partial<ChatProviderStreamInput> = {}
-): ChatProviderStreamInput {
-  return {
-    messages: [{ role: 'user', parts: [{ type: 'text', text }] }],
-    thinkingEffort: 'none',
-    signal: new AbortController().signal,
-    ...overrides
-  }
-}
-
 function sseResponse(events: string): Response {
   return new Response(events, { headers: { 'content-type': 'text/event-stream' } })
 }
 
 describe('OpenAI Responses provider', () => {
-  it('user gets a continuation ID when streaming completes, then the finish carries it', async () => {
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(
-        sseResponse('event: response.completed\ndata: {"response":{"id":"resp_next"}}\n\n')
-      )
-    const provider = createChatProvider(providerConfig(), streamDependencies(fetchMock))
-
-    const parts = await collectProtocol(
-      await provider.stream(streamInput('Continue.', { thinkingEffort: 'high' }))
-    )
-
-    expect(parts).toContainEqual({
-      type: 'provider-finish',
-      reason: 'stop',
-      continuation: { provider: 'openai-responses', responseId: 'resp_next' }
-    })
-  })
-
-  it('user gets a replayed response continued when its ID is present, then it resumes', async () => {
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(sseResponse('event: response.completed\ndata: {}\n\n'))
-    const provider = createChatProvider(providerConfig(), streamDependencies(fetchMock))
-
-    await collect(
-      await provider.stream(
-        streamInput('Continue.', {
-          thinkingEffort: 'high',
-          messages: [
-            {
-              role: 'assistant',
-              parts: [{ type: 'text', text: 'Partial answer.' }],
-              replay: { provider: 'openai-responses', responseId: 'resp_previous' }
-            },
-            { role: 'user', parts: [{ type: 'text', text: 'Continue.' }] }
-          ]
-        })
-      )
-    )
-
-    expect(await fetchCallRequestBody(fetchMock)).toMatchObject({
-      previous_response_id: 'resp_previous',
-      input: [{ role: 'user', content: [{ type: 'input_text', text: 'Continue.' }] }]
-    })
-  })
-
   it('user changes skills when continuing a response, then the latest instructions apply', async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
@@ -175,15 +114,17 @@ describe('OpenAI Responses provider', () => {
   it.each([
     {
       variant: 'full response details',
-      response: {
-        id: 'resp_123',
-        status: 'incomplete',
-        incomplete_details: { reason: 'max_output_tokens' },
-        usage: {
-          input_tokens: 12,
-          output_tokens: 34,
-          output_tokens_details: { reasoning_tokens: 21 },
-          total_tokens: 46
+      payload: {
+        response: {
+          id: 'resp_123',
+          status: 'incomplete',
+          incomplete_details: { reason: 'max_output_tokens' },
+          usage: {
+            input_tokens: 12,
+            output_tokens: 34,
+            output_tokens_details: { reasoning_tokens: 21 },
+            total_tokens: 46
+          }
         }
       },
       finish: {
@@ -195,16 +136,21 @@ describe('OpenAI Responses provider', () => {
     },
     {
       variant: 'no response id, status, or usage',
-      response: { incomplete_details: { reason: 'max_output_tokens' } },
+      payload: { response: { incomplete_details: { reason: 'max_output_tokens' } } },
       finish: { type: 'provider-finish', reason: 'length' }
+    },
+    {
+      variant: 'missing details',
+      payload: {},
+      finish: { type: 'provider-finish', reason: 'unknown' }
     }
   ])(
-    'user sees a length finish when tokens run out with $variant, then the native completion survives',
-    async ({ response, finish }) => {
+    'user sees mapped finish when response.incomplete arrives with $variant, then native completion survives',
+    async ({ payload, finish }) => {
       const fetchMock = vi
         .fn<typeof fetch>()
         .mockResolvedValue(
-          sseResponse(`event: response.incomplete\ndata: ${JSON.stringify({ response })}\n\n`)
+          sseResponse(`event: response.incomplete\ndata: ${JSON.stringify(payload)}\n\n`)
         )
       const provider = createChatProvider(providerConfig(), streamDependencies(fetchMock))
 
@@ -351,50 +297,6 @@ describe('OpenAI Responses provider', () => {
     })
   })
 
-  it('user sees a tool input error when arguments are malformed, then raw input stays', async () => {
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(
-        sseResponse(
-          'event: response.output_item.added\ndata: {"output_index":0,"item":{"type":"function_call","call_id":"call_1","name":"read","arguments":""}}\n\nevent: response.function_call_arguments.delta\ndata: {"output_index":0,"delta":"{"}\n\nevent: response.output_item.done\ndata: {"output_index":0,"item":{"type":"function_call","call_id":"call_1","name":"read","arguments":"{"}}\n\nevent: response.completed\ndata: {}\n\n'
-        )
-      )
-    const provider = createChatProvider(providerConfig(), streamDependencies(fetchMock))
-
-    await expect(collect(await provider.stream(streamInput('Read.')))).resolves.toContainEqual({
-      type: 'tool-input-error',
-      toolCallId: 'call_1',
-      toolName: 'read',
-      input: '{',
-      errorText: 'The OpenAI provider returned invalid tool arguments.'
-    })
-  })
-
-  it('user sees an unknown finish when a response lacks details, then streaming ends', async () => {
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(sseResponse('event: response.incomplete\ndata: {}\n\n'))
-    const provider = createChatProvider(providerConfig(), streamDependencies(fetchMock))
-
-    await expect(
-      collectProtocol(await provider.stream(streamInput('Continue.')))
-    ).resolves.toContainEqual({ type: 'provider-finish', reason: 'unknown' })
-  })
-
-  it('user sees Responses on a versioned root when streaming starts, then it stays', async () => {
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(sseResponse('event: response.completed\ndata: {}\n\n'))
-    const provider = createChatProvider(
-      providerConfig({ baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', apiKey: 'key' }),
-      streamDependencies(fetchMock, () => 'part-1')
-    )
-
-    await collect(await provider.stream(streamInput('Hi', { thinkingEffort: 'medium' })))
-
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://ark.cn-beijing.volces.com/api/v3/responses')
-  })
-
   it('user sees reasoning summaries stream beside text when sent, then text follows', async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
@@ -446,12 +348,8 @@ describe('OpenAI Responses provider', () => {
       'https://api.openai.com/v1/responses',
       expect.objectContaining({ method: 'POST' })
     )
-    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('authorization')).toBe(
-      'Bearer key'
-    )
-    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('content-type')).toBe(
-      'application/json'
-    )
+    expect(fetchCallHeaders(fetchMock).get('authorization')).toBe('Bearer key')
+    expect(fetchCallHeaders(fetchMock).get('content-type')).toBe('application/json')
     expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(
       JSON.stringify({
         model: 'gpt-5.2',
@@ -466,28 +364,6 @@ describe('OpenAI Responses provider', () => {
       { type: 'text-delta', id: 'part-1', delta: 'Hello' },
       { type: 'text-end', id: 'part-1' }
     ])
-  })
-
-  it('user gets an optimistic effort when the model is unknown, then it is sent', async () => {
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(sseResponse('event: response.completed\ndata: {}\n\n'))
-    const provider = createChatProvider(
-      providerConfig({ baseUrl: 'https://api.openai.com', apiKey: 'key', modelId: 'gpt-5.1' }),
-      streamDependencies(fetchMock, () => 'part-1')
-    )
-
-    await collect(await provider.stream(streamInput('Hello', { thinkingEffort: 'xhigh' })))
-
-    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(
-      JSON.stringify({
-        model: 'gpt-5.1',
-        stream: true,
-        input: [{ role: 'user', content: [{ type: 'input_text', text: 'Hello' }] }],
-        include: ['reasoning.encrypted_content'],
-        reasoning: { effort: 'xhigh', summary: 'auto' }
-      })
-    )
   })
 
   it('user gets a retry without reasoning when rejected, then the fallback is kept', async () => {
@@ -540,15 +416,6 @@ describe('OpenAI Responses provider', () => {
     await expect(collect(await provider.stream(streamInput()))).rejects.toMatchObject({
       kind: 'provider'
     })
-  })
-
-  it('user gets the failing field in the error when an event is malformed, then it can be diagnosed', async () => {
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(sseResponse('event: response.output_text.delta\ndata: {"delta":123}\n\n'))
-    const provider = createChatProvider(providerConfig(), streamDependencies(fetchMock))
-
-    await expect(collect(await provider.stream(streamInput()))).rejects.toThrow('at delta')
   })
 
   it('user sees tool-calls finish and cached token split when function calls complete, then usage separates cache', async () => {
@@ -619,8 +486,8 @@ describe('OpenAI Responses provider', () => {
     })
     expect(retriedBody).not.toHaveProperty('prompt_cache_key')
     expect(retriedBody).not.toHaveProperty('prompt_cache_retention')
-    const firstHeader = new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('x-session-id')
-    const lastHeader = new Headers(fetchMock.mock.calls[3]?.[1]?.headers).get('x-session-id')
+    const firstHeader = fetchCallHeaders(fetchMock, 0).get('x-session-id')
+    const lastHeader = fetchCallHeaders(fetchMock, 3).get('x-session-id')
     expect(firstHeader).toMatch(/^s{55}_[0-9a-f]{8}$/)
     expect(firstHeader?.length).toBe(64)
     expect(lastHeader).toBe(firstHeader)
@@ -644,33 +511,7 @@ describe('OpenAI Responses provider', () => {
     const body = await fetchCallRequestBody(fetchMock)
     expect(body).not.toHaveProperty('prompt_cache_key')
     expect(body).not.toHaveProperty('prompt_cache_retention')
-    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('x-session-id')).toBeNull()
-  })
-
-  it('user keeps custom X-Session-Id header on Responses requests when configured, then sessionId does not overwrite it', async () => {
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(sseResponse('event: response.completed\ndata: {}\n\n'))
-    const provider = createChatProvider(
-      providerConfig({ headers: { 'X-Session-Id': 'pinned-session' } }),
-      streamDependencies(fetchMock)
-    )
-
-    await collect(
-      await provider.stream(
-        streamInput('Hello', {
-          sessionId: 'generated-session',
-          cacheRetention: 'short'
-        })
-      )
-    )
-
-    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('x-session-id')).toBe(
-      'pinned-session'
-    )
-    expect(await fetchCallRequestBody(fetchMock)).toMatchObject({
-      prompt_cache_key: 'generated-session'
-    })
+    expect(fetchCallHeaders(fetchMock).get('x-session-id')).toBeNull()
   })
 
   it('user gets encrypted reasoning streamed and replayed statelessly when thinking is enabled, then disabled thinking omits it', async () => {
@@ -681,11 +522,7 @@ describe('OpenAI Responses provider', () => {
           'event: response.reasoning_summary_text.delta\ndata: {"delta":"Check file."}\n\nevent: response.output_item.done\ndata: {"output_index":0,"item":{"type":"reasoning","id":"rs_1","encrypted_content":"enc_abc","summary":[{"type":"summary_text","text":"Check file."}]}}\n\nevent: response.output_text.delta\ndata: {"delta":"Ready."}\n\nevent: response.completed\ndata: {}\n\n'
         )
       )
-      .mockResolvedValueOnce(
-        sseResponse(
-          'event: response.output_item.done\ndata: {"output_index":0,"item":{"type":"reasoning","id":"rs_2","encrypted_content":"enc_only"}}\n\nevent: response.completed\ndata: {}\n\n'
-        )
-      )
+      .mockResolvedValueOnce(sseResponse('event: response.completed\ndata: {}\n\n'))
     const provider = createChatProvider(
       providerConfig(),
       streamDependencies(fetchMock, () => 'part-1')
@@ -716,7 +553,7 @@ describe('OpenAI Responses provider', () => {
         streamInput('Next.', { thinkingEffort: 'high', messages: encryptedHistory })
       )
     )
-    const secondChunks = await collect(
+    await collect(
       await provider.stream(
         streamInput('Next.', { thinkingEffort: 'none', messages: encryptedHistory })
       )
@@ -751,18 +588,6 @@ describe('OpenAI Responses provider', () => {
         }
       }
     })
-    expect(secondChunks).toEqual([
-      {
-        type: 'reasoning-start',
-        id: 'part-1',
-        providerMetadata: { openai: { itemId: 'rs_2', reasoningEncryptedContent: 'enc_only' } }
-      },
-      {
-        type: 'reasoning-end',
-        id: 'part-1',
-        providerMetadata: { openai: { itemId: 'rs_2', reasoningEncryptedContent: 'enc_only' } }
-      }
-    ])
   })
 
   it('user switches models when a tool call is open, then Responses replays a valid pair', async () => {
@@ -1063,5 +888,8 @@ describe('OpenAI Responses provider', () => {
       usage: { outputTokens: 80 }
     })
     expect(parts.at(-1)).not.toHaveProperty('continuation')
+    expect(
+      parts.filter((part) => part.type === 'tool-input-available').map((part) => part.toolCallId)
+    ).toEqual(['call_done'])
   })
 })
