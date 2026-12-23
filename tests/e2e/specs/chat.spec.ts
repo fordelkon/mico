@@ -185,6 +185,41 @@ test('user stops a streamed reply when partial output is arriving, then completi
   await expect(partial.getByTestId('answer-content')).toHaveText('Partial reply to stop.')
   await expect(app.window.getByRole('button', { name: 'Stop response' })).toBeVisible()
   await expect(partial.getByRole('button', { name: 'Copy message' })).toHaveCount(0)
+  // The sidebar status spinner must rotate in place without vertical drift across a full spin cycle.
+  const rowSpinner = app.window
+    .getByLabel('Sidebar', { exact: true })
+    .getByRole('status', { name: 'Generating response' })
+  await expect(rowSpinner).toBeVisible()
+  const spinGeometry = await rowSpinner.evaluate((element) => {
+    const row = element.closest('.conversation-row')
+    const spin = element
+      .getAnimations()
+      .find((animation) => animation instanceof CSSAnimation && animation.animationName === 'spin')
+    if (!row || !spin)
+      return { hasSpin: Boolean(spin), maxDrift: Number.POSITIVE_INFINITY, rotated: false }
+    spin.pause()
+    const rowRect = row.getBoundingClientRect()
+    const rowCenterY = rowRect.top + rowRect.height / 2
+    const samples: { centerY: number; transform: string }[] = []
+    for (const time of [0, 250, 500, 750, 950]) {
+      spin.currentTime = time
+      const rect = element.getBoundingClientRect()
+      samples.push({
+        centerY: rect.top + rect.height / 2,
+        transform: window.getComputedStyle(element).transform
+      })
+    }
+    spin.play()
+    const maxDrift = Math.max(...samples.map(({ centerY }) => Math.abs(centerY - rowCenterY)))
+    return {
+      hasSpin: true,
+      maxDrift: Math.round(maxDrift * 100) / 100,
+      rotated: samples[0].transform !== samples[1].transform
+    }
+  })
+  expect(spinGeometry.hasSpin).toBe(true)
+  expect(spinGeometry.rotated).toBe(true)
+  expect(spinGeometry.maxDrift).toBeLessThan(0.5)
   await app.window.getByRole('button', { name: 'Stop response' }).click()
   await response.closed
   await expect(app.window.getByRole('button', { name: 'Stop response' })).toBeHidden()

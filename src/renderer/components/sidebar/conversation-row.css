@@ -103,12 +103,13 @@
   transition: opacity 150ms ease-out;
 }
 
+/* Center via inset + auto block margin so @keyframes spin cannot interpolate translateY away. */
 .conversation-row__status {
   position: absolute;
   z-index: 15;
-  top: 50%;
+  inset-block: 0;
   right: 11px;
-  transform: translateY(-50%);
+  margin-block: auto;
   pointer-events: none;
   opacity: 0;
   transition: opacity 150ms ease-out;
