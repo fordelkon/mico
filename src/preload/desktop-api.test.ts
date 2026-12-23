@@ -133,6 +133,14 @@ describe('createDesktopApi', () => {
     expect(fake.send).toHaveBeenCalledTimes(2)
     expect(fake.send).toHaveBeenLastCalledWith(IpcChannel.Providers_DraftFlushed)
     stopSecond()
+
+    const stopThird = api.windowControls.onProviderDraftFlush(() => {
+      throw new Error('Listener crashed synchronously')
+    })
+    fake.emitSignal(IpcChannel.Providers_FlushDraft)
+    expect(fake.send).toHaveBeenCalledTimes(3)
+    expect(fake.send).toHaveBeenLastCalledWith(IpcChannel.Providers_DraftFlushed)
+    stopThird()
     expect(fake.listenerCount(IpcChannel.Providers_FlushDraft)).toBe(0)
   })
 })

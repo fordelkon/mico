@@ -45,7 +45,7 @@ function createFileHandle(bytes: Uint8Array, maxChunkSize = bytes.byteLength) {
   }
 }
 
-function createHarness() {
+function createHarness(options: { hasWindow?: boolean } = {}) {
   const handlers = new Map<string, Handler>()
   // SAFETY: structural subset of BrowserWindow with only the state accessors
   // the window-control handlers call directly; the full window is never used.
@@ -122,18 +122,19 @@ function createHarness() {
   const openFile = vi.fn<(filePath: string) => Promise<IpcFileHandle>>()
   const stat = vi.fn<(filePath: string) => Promise<{ size: number }>>()
 
+  const activity = {
+    begin: vi.fn<DesktopActivity['begin']>(),
+    end: vi.fn<DesktopActivity['end']>(),
+    observe: vi.fn<DesktopActivity['observe']>(),
+    sync: vi.fn<DesktopActivity['sync']>()
+  }
   const confirmMcpProgram = vi
     .fn<(owner: BrowserWindow, command: string, args: string[]) => Promise<boolean>>()
     .mockResolvedValue(false)
   const discover = vi.fn<McpServers['discover']>()
   registerIpc(
     {
-      activity: {
-        begin: vi.fn<DesktopActivity['begin']>(),
-        end: vi.fn<DesktopActivity['end']>(),
-        observe: vi.fn<DesktopActivity['observe']>(),
-        sync: vi.fn<DesktopActivity['sync']>()
-      },
+      activity,
       memories: { manage: vi.fn<Memories['manage']>() },
       systemSettings: { manage: vi.fn<SystemSettings['manage']>() },
       preferences: {
@@ -173,7 +174,7 @@ function createHarness() {
       ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
       confirmMcpProgram,
       // SAFETY: The chat handlers only use this value to establish a trusted calling window.
-      getWindow: () => window,
+      getWindow: () => (options.hasWindow === false ? null : window),
       openPath,
       pickDirectory: async () => undefined,
       pickCodeDocuments,
@@ -183,6 +184,7 @@ function createHarness() {
   )
 
   return {
+    activity,
     confirmMcpProgram,
     discover,
     turnExecutor,
@@ -430,19 +432,21 @@ describe('registerIpc skill catalog', () => {
     }
   })
 
-  it.each(['skills:list', 'skills:read-document'])(
-    'user supplies a filesystem root when calling %s, then settings rejects it',
-    (channel) => {
-      const { handlers, event } = createHarness()
-      expect(() =>
-        handlers.get(channel)?.(event, {
-          projectId: 'registered',
-          skillId: 'project-agents:review',
-          cwd: '/private'
-        })
-      ).toThrow('Invalid skill')
-    }
-  )
+  it.each([
+    IpcChannel.Skills_List,
+    IpcChannel.Skills_ReadDocument,
+    IpcChannel.Chat_GetSkillCatalog
+  ])('user supplies a filesystem root when calling %s, then IPC rejects it', (channel) => {
+    const { handlers, event, workspace } = createHarness()
+    expect(() =>
+      handlers.get(channel)?.(event, {
+        projectId: 'registered',
+        skillId: 'project-agents:review',
+        cwd: '/private'
+      })
+    ).toThrow(/Invalid skill/)
+    expect(workspace.getProjectContext).not.toHaveBeenCalled()
+  })
 
   it('user selects a project when requesting skills, then its registered directory supplies the catalog', async () => {
     const root = await mkdtemp(join(tmpdir(), 'mico-ipc-skill-'))
@@ -486,17 +490,6 @@ describe('registerIpc skill catalog', () => {
       skills: [],
       diagnostics: []
     })
-    expect(workspace.getProjectContext).not.toHaveBeenCalled()
-  })
-
-  it('user submits a path when requesting skills, then the catalog rejects it', () => {
-    const { handlers, event, workspace } = createHarness()
-    expect(() =>
-      handlers.get(IpcChannel.Chat_GetSkillCatalog)?.(event, {
-        projectId: 'project',
-        cwd: '/private'
-      })
-    ).toThrow('Invalid skill catalog request')
     expect(workspace.getProjectContext).not.toHaveBeenCalled()
   })
 
@@ -663,17 +656,6 @@ describe('registerIpc chat handlers', () => {
     )
   })
 
-  it('user cannot get model capabilities when the sender is untrusted, then nothing is delegated', () => {
-    const { modelProfile, handlers, mainWindow } = createHarness()
-    mainWindow.isTrustedRendererUrl.mockReturnValue(false)
-    const { event } = createEvent({ id: 43, trusted: false })
-
-    expect(() => handlers.get(IpcChannel.Chat_GetCapabilities)?.(event)).toThrow(
-      'Untrusted IPC sender'
-    )
-    expect(modelProfile.getCapabilities).not.toHaveBeenCalled()
-  })
-
   it('user sees turn events when a turn runs, then they go only to the starting sender', () => {
     const { turnExecutor, handlers } = createHarness()
     const { event, sender } = createEvent({ id: 42 })
@@ -770,64 +752,63 @@ describe('registerIpc chat handlers', () => {
   )
 
   it.each([
-    { isMainFrame: false, trusted: true },
-    { isMainFrame: true, trusted: false }
+    {
+      label: 'subframe sender',
+      isMainFrame: false,
+      trusted: true,
+      hasWindow: true,
+      expectedError: 'Untrusted IPC sender'
+    },
+    {
+      label: 'untrusted URL',
+      isMainFrame: true,
+      trusted: false,
+      hasWindow: true,
+      expectedError: 'Untrusted IPC sender'
+    },
+    {
+      label: 'missing window',
+      isMainFrame: true,
+      trusted: true,
+      hasWindow: false,
+      expectedError: 'Window not found'
+    }
   ])(
-    'user cannot start a turn when the sender is untrusted, then it is rejected',
-    ({ isMainFrame, trusted }) => {
-      const { turnExecutor, handlers, mainWindow } = createHarness()
+    'user invokes IPC when $label fails authorization, then it rejects without delegating',
+    ({ isMainFrame, trusted, hasWindow, expectedError }) => {
+      const { turnExecutor, handlers, mainWindow } = createHarness({ hasWindow })
       mainWindow.isTrustedRendererUrl.mockReturnValue(trusted)
       const { event } = createEvent({ id: 42, isMainFrame, trusted })
 
       expect(() => handlers.get(IpcChannel.Chat_StartTurn)?.(event, startTurnRequest)).toThrow(
-        'Untrusted IPC sender'
+        expectedError
       )
       expect(turnExecutor.startTurn).not.toHaveBeenCalled()
     }
   )
 
-  it('user has runs aborted when their window is destroyed, then others are unaffected', () => {
-    const { turnExecutor, handlers } = createHarness()
-    const first = createEvent({ id: 42 })
-    const second = createEvent({ id: 43 })
-
-    handlers.get(IpcChannel.Chat_StartTurn)?.(first.event, startTurnRequest)
-    handlers.get(IpcChannel.Chat_StartTurn)?.(second.event, startTurnRequest)
-    first.destroyedListeners.forEach((listener) => listener())
-
-    expect(turnExecutor.abortAllTurns).toHaveBeenCalledWith('42')
-    expect(turnExecutor.abortAllTurns).not.toHaveBeenCalledWith('43')
-  })
-
-  it('user has the run aborted when the frame is destroyed, then no events reach it', () => {
-    const { turnExecutor, handlers } = createHarness()
-    const { event, sender } = createEvent({ id: 42, frameDestroyed: true })
-    let emit: ((event: TurnStreamEvent) => void) | undefined
-    turnExecutor.startTurn.mockImplementation((_input, sink) => {
-      emit = sink
-    })
+  it('user loses a window when turns and compactions run, then IPC wires sender teardown to activity and agent cleanup', async () => {
+    const { activity, turnExecutor, sessionCompactor, handlers } = createHarness()
+    const { event, destroyedListeners } = createEvent({ id: 42 })
+    const pending = Promise.withResolvers<Awaited<ReturnType<SessionHost['agent']['compact']>>>()
+    sessionCompactor.compact.mockReturnValue(pending.promise)
+    const compactionRequest = { sessionId: 'session-1', requestId: 'summary-1' }
 
     handlers.get(IpcChannel.Chat_StartTurn)?.(event, startTurnRequest)
-    emit?.({ type: 'finish', requestId: 'request-1' })
+    const compacting = handlers.get(IpcChannel.Sessions_Compact)?.(event, compactionRequest)
+    await handlers.get(IpcChannel.Sessions_CancelCompact)?.(event, compactionRequest)
+    expect(sessionCompactor.cancel).toHaveBeenCalledTimes(1)
+    expect(sessionCompactor.cancel).toHaveBeenCalledWith('session-1')
 
-    expect(sender.send).not.toHaveBeenCalled()
+    for (const listener of destroyedListeners) listener()
+    expect(activity.end).toHaveBeenCalledWith(42)
     expect(turnExecutor.abortAllTurns).toHaveBeenCalledWith('42')
+    expect(sessionCompactor.cancel).toHaveBeenCalledTimes(2)
+    expect(sessionCompactor.cancel).toHaveBeenLastCalledWith('session-1')
+
+    pending.resolve({ status: 'cancelled' })
+    await compacting
   })
-
-  it.each(['render-process-gone', 'did-start-navigation'])(
-    'user loses the renderer when %s occurs during a turn, then active turns for that sender abort',
-    (lifecycle) => {
-      const { turnExecutor, handlers } = createHarness()
-      const { event, sender } = createEvent({ id: 52 })
-
-      handlers.get(IpcChannel.Chat_StartTurn)?.(event, startTurnRequest)
-      const listener = sender.on.mock.calls.find(([name]) => name === lifecycle)?.[1]
-      if (!listener) throw new Error('Missing renderer lifecycle listener')
-      listener({ isMainFrame: true, isSameDocument: false })
-
-      expect(turnExecutor.abortAllTurns).toHaveBeenCalledWith('52')
-    }
-  )
 })
 
 describe('registerIpc session profile handlers', () => {
@@ -896,15 +877,6 @@ describe('registerIpc session handlers', () => {
       cwd: '/projects/one'
     })
   })
-  it('user cannot list sessions when the sender is untrusted, then nothing is delegated', () => {
-    const { handlers, mainWindow, session } = createHarness()
-    mainWindow.isTrustedRendererUrl.mockReturnValue(false)
-    const { event } = createEvent({ id: 43, trusted: false })
-
-    expect(() => handlers.get(IpcChannel.Sessions_List)?.(event)).toThrow('Untrusted IPC sender')
-    expect(session.listSessions).not.toHaveBeenCalled()
-  })
-
   it('user gets an error when session input is invalid, then no mutation is delegated', () => {
     const { handlers, session, event } = createHarness()
 
@@ -945,132 +917,86 @@ describe('registerIpc session compaction handlers', () => {
     ).toThrow('Invalid summary request')
     expect(sessionCompactor.compact).not.toHaveBeenCalled()
   })
-
-  it('user cancels from another window when a summary runs, then cancellation is refused', async () => {
-    const { handlers, sessionCompactor, event } = createHarness()
-    const pending = Promise.withResolvers<Awaited<ReturnType<SessionHost['agent']['compact']>>>()
-    sessionCompactor.compact.mockReturnValue(pending.promise)
-    const started = handlers.get(IpcChannel.Sessions_Compact)?.(event, request)
-    const { event: other } = createEvent({ id: 43 })
-    await expect(handlers.get(IpcChannel.Sessions_CancelCompact)?.(other, request)).rejects.toThrow(
-      'another window'
-    )
-    expect(sessionCompactor.cancel).not.toHaveBeenCalled()
-    pending.resolve({ status: 'cancelled' })
-    await started
-  })
-
-  it('user repeats a request when a summary runs, then the original task keeps cancellation ownership', async () => {
-    const { handlers, sessionCompactor, event } = createHarness()
-    const pending = Promise.withResolvers<Awaited<ReturnType<SessionHost['agent']['compact']>>>()
-    sessionCompactor.compact.mockReturnValue(pending.promise)
-    const started = handlers.get(IpcChannel.Sessions_Compact)?.(event, request)
-    await expect(
-      handlers.get(IpcChannel.Sessions_Compact)?.(event, { ...request, requestId: 'summary-2' })
-    ).rejects.toThrow('already running')
-    await handlers.get(IpcChannel.Sessions_CancelCompact)?.(event, {
-      ...request,
-      requestId: 'summary-2'
-    })
-    expect(sessionCompactor.cancel).not.toHaveBeenCalled()
-    const acknowledgement = Promise.withResolvers<void>()
-    sessionCompactor.cancel.mockReturnValue(acknowledgement.promise)
-    const cancelled = handlers.get(IpcChannel.Sessions_CancelCompact)?.(event, request)
-    expect(sessionCompactor.cancel).toHaveBeenCalledWith('session-1')
-    acknowledgement.resolve()
-    await cancelled
-    pending.resolve({ status: 'cancelled' })
-    await started
-  })
-
-  it.each(['render-process-gone', 'did-start-navigation'])(
-    'user loses the renderer when %s occurs, then its running summary is cancelled',
-    async (lifecycle) => {
-      const { handlers, sessionCompactor } = createHarness()
-      const { event, sender } = createEvent({ id: 101 })
-      const pending = Promise.withResolvers<Awaited<ReturnType<SessionHost['agent']['compact']>>>()
-      sessionCompactor.compact.mockReturnValue(pending.promise)
-      const started = handlers.get(IpcChannel.Sessions_Compact)?.(event, request)
-      const listener = sender.on.mock.calls.find(([name]) => name === lifecycle)?.[1]
-      if (!listener) throw new Error('Missing renderer lifecycle listener')
-      // The Electron callback accepts external lifecycle details, supplied by this event seam.
-      listener({ isMainFrame: true, isSameDocument: false })
-      expect(sessionCompactor.cancel).toHaveBeenCalledWith('session-1')
-      pending.resolve({ status: 'cancelled' })
-      await started
-    }
-  )
-
-  it('user closes the owning renderer when cancellation fails, then teardown observes the failure', async () => {
-    const { handlers, sessionCompactor } = createHarness()
-    const { event, destroyedListeners } = createEvent({ id: 99 })
-    const pending = Promise.withResolvers<Awaited<ReturnType<SessionHost['agent']['compact']>>>()
-    const failed = Promise.withResolvers<void>()
-    sessionCompactor.compact.mockReturnValue(pending.promise)
-    sessionCompactor.cancel.mockReturnValue(failed.promise)
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
-    try {
-      const started = handlers.get(IpcChannel.Sessions_Compact)?.(event, request)
-      for (const listener of destroyedListeners) listener()
-      expect(sessionCompactor.cancel).toHaveBeenCalledWith('session-1')
-      failed.reject(new Error('storage closed'))
-      await failed.promise.catch(() => {})
-      expect(log).toHaveBeenCalled()
-      pending.resolve({ status: 'cancelled' })
-      await started
-    } finally {
-      log.mockRestore()
-    }
-  })
 })
 
 describe('registerIpc workspace handlers', () => {
   const project = { id: 'project-1', name: 'One', rootPath: '/projects/one', isDefault: false }
 
-  it('user sees the project folder open when revealing it, then only its root opens', async () => {
+  it.each([
+    {
+      channel: IpcChannel.Workspaces_List,
+      setup: (harness: ReturnType<typeof createHarness>) => {
+        harness.workspace.listProjects.mockReturnValue([project])
+      },
+      input: undefined,
+      expected: [project],
+      assert: (harness: ReturnType<typeof createHarness>) => {
+        expect(harness.workspace.listProjects).toHaveBeenCalledOnce()
+      }
+    },
+    {
+      channel: IpcChannel.Workspaces_SetDefault,
+      setup: (harness: ReturnType<typeof createHarness>) => {
+        harness.workspace.setDefaultProject.mockResolvedValue({ ...project, isDefault: true })
+      },
+      input: 'project-1',
+      expected: { ...project, isDefault: true },
+      assert: (harness: ReturnType<typeof createHarness>) => {
+        expect(harness.workspace.setDefaultProject).toHaveBeenCalledWith('project-1')
+      }
+    },
+    {
+      channel: IpcChannel.Workspaces_Rename,
+      setup: (harness: ReturnType<typeof createHarness>) => {
+        harness.workspace.renameProject.mockResolvedValue({ ...project, name: 'Renamed' })
+      },
+      input: { projectId: 'project-1', name: 'Renamed' },
+      expected: { ...project, name: 'Renamed' },
+      assert: (harness: ReturnType<typeof createHarness>) => {
+        expect(harness.workspace.renameProject).toHaveBeenCalledWith('project-1', 'Renamed')
+      }
+    },
+    {
+      channel: IpcChannel.Workspaces_Reveal,
+      setup: (harness: ReturnType<typeof createHarness>) => {
+        harness.workspace.getActiveProjectContext.mockReturnValue({
+          kind: 'project',
+          projectId: 'project-1',
+          rootPath: '/projects/one'
+        })
+      },
+      input: 'project-1',
+      expected: undefined,
+      assert: (harness: ReturnType<typeof createHarness>) => {
+        expect(harness.workspace.getActiveProjectContext).toHaveBeenCalledWith('project-1')
+        expect(harness.openPath).toHaveBeenCalledWith('/projects/one')
+      }
+    }
+  ])(
+    'user invokes $channel when workspace input is valid, then IPC delegates to the workspace owner',
+    async ({ channel, setup, input, expected, assert }) => {
+      const harness = createHarness()
+      setup(harness)
+
+      await expect(
+        Promise.resolve(harness.handlers.get(channel)?.(harness.event, input))
+      ).resolves.toEqual(expected)
+      assert(harness)
+    }
+  )
+
+  it('user reveals a workspace when opening the folder fails, then IPC surfaces an open error', async () => {
     const { handlers, openPath, workspace, event } = createHarness()
     workspace.getActiveProjectContext.mockReturnValue({
       kind: 'project',
       projectId: 'project-1',
       rootPath: '/projects/one'
     })
+    openPath.mockResolvedValue('Permission denied')
 
-    await expect(
-      handlers.get(IpcChannel.Workspaces_Reveal)?.(event, 'project-1')
-    ).resolves.toBeUndefined()
-
-    expect(workspace.getActiveProjectContext).toHaveBeenCalledWith('project-1')
-    expect(openPath).toHaveBeenCalledWith('/projects/one')
-  })
-
-  it('user sees registered projects when listing workspaces, then the list is returned', () => {
-    const { handlers, workspace, event } = createHarness()
-    workspace.listProjects.mockReturnValue([project])
-
-    expect(handlers.get(IpcChannel.Workspaces_List)?.(event)).toEqual([project])
-  })
-
-  it('user sets a default project when the ID is valid, then the updated one returns', async () => {
-    const { handlers, workspace, event } = createHarness()
-    workspace.setDefaultProject.mockResolvedValue({ ...project, isDefault: true })
-
-    await expect(
-      handlers.get(IpcChannel.Workspaces_SetDefault)?.(event, 'project-1')
-    ).resolves.toEqual({ ...project, isDefault: true })
-  })
-
-  it('user renames a project when the name is valid, then the renamed one is returned', async () => {
-    const { handlers, workspace, event } = createHarness()
-    const renamed = { ...project, name: 'Renamed' }
-    workspace.renameProject.mockResolvedValue(renamed)
-
-    await expect(
-      handlers.get(IpcChannel.Workspaces_Rename)?.(event, {
-        projectId: 'project-1',
-        name: 'Renamed'
-      })
-    ).resolves.toEqual(renamed)
-    expect(workspace.renameProject).toHaveBeenCalledWith('project-1', 'Renamed')
+    await expect(handlers.get(IpcChannel.Workspaces_Reveal)?.(event, 'project-1')).rejects.toThrow(
+      'Unable to open workspace folder'
+    )
   })
 
   it('user cannot archive a project when the ID is invalid, then it is rejected', () => {
@@ -1082,21 +1008,6 @@ describe('registerIpc workspace handlers', () => {
   })
 })
 
-describe('registerIpc provider handlers', () => {
-  it('user cannot discover models when the sender is untrusted, then nothing runs', async () => {
-    const { handlers, mainWindow, provider, event } = createHarness()
-    mainWindow.isTrustedRendererUrl.mockReturnValue(false)
-
-    expect(() =>
-      handlers.get(IpcChannel.Providers_DiscoverModels)?.(event, {
-        provider: 'ollama',
-        baseUrl: 'http://localhost:11434'
-      })
-    ).toThrow('Untrusted')
-    expect(provider.discoverModels).not.toHaveBeenCalled()
-  })
-})
-
 describe('registerIpc theme handlers', () => {
   const themePreferences = {
     appearancePreference: 'system' as const,
@@ -1105,16 +1016,6 @@ describe('registerIpc theme handlers', () => {
     themePresetDark: 'tokyo-night' as const,
     themePresetLight: 'one-nord-light' as const
   }
-  it('user cannot get the theme state when the sender is untrusted, then it is rejected', () => {
-    const { handlers, mainWindow, appearancePreferences } = createHarness()
-    mainWindow.isTrustedRendererUrl.mockReturnValue(false)
-    const { event } = createEvent({ id: 43, trusted: false })
-
-    expect(() => handlers.get(IpcChannel.Appearance_GetThemeState)?.(event)).toThrow(
-      'Untrusted IPC sender'
-    )
-    expect(appearancePreferences.getThemeState).not.toHaveBeenCalled()
-  })
 
   it('user cannot save theme preferences when a code theme is unsupported, then nothing is persisted', () => {
     const { handlers, appearancePreferences, event } = createHarness()

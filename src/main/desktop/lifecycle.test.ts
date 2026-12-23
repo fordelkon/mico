@@ -3,14 +3,14 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { registerAppQuitHandler, registerWindowClosingHandlers } from './lifecycle'
 
-function createQuitFixture(prepareToQuit: () => Promise<void>) {
+function createQuitFixture(prepareToQuit: () => Promise<void>, confirm?: () => boolean) {
   // Electron's native application event loop is the external seam.
   const app = Object.assign(new EventEmitter(), {
     quit: vi.fn<() => void>(() => app.emit('before-quit', event))
   })
   const event = { preventDefault: vi.fn<() => void>() }
   const dispose = vi.fn<() => void>()
-  registerAppQuitHandler({ app, dispose, prepareToQuit })
+  registerAppQuitHandler({ app, confirm, dispose, prepareToQuit })
   return { app, dispose, event }
 }
 
@@ -34,13 +34,22 @@ describe('application quit lifecycle', () => {
     expect(fixture.event.preventDefault).toHaveBeenCalledTimes(2)
   })
 
-  it('user quits without a renderer when the drain resolves, then resources close once', async () => {
-    const fixture = createQuitFixture(async () => undefined)
+  it('user declines quit when confirmation returns false, then shutdown aborts and a subsequent quit succeeds', async () => {
+    const prepareToQuit = vi.fn<() => Promise<void>>(async () => undefined)
+    const confirm = vi.fn<() => boolean>().mockReturnValueOnce(false).mockReturnValueOnce(true)
+    const fixture = createQuitFixture(prepareToQuit, confirm)
+
+    fixture.app.emit('before-quit', fixture.event)
+    await Promise.resolve()
+    expect(fixture.event.preventDefault).toHaveBeenCalledTimes(1)
+    expect(prepareToQuit).not.toHaveBeenCalled()
+    expect(fixture.dispose).not.toHaveBeenCalled()
+    expect(fixture.app.quit).not.toHaveBeenCalled()
 
     fixture.app.emit('before-quit', fixture.event)
     await Promise.resolve()
     await Promise.resolve()
-
+    expect(prepareToQuit).toHaveBeenCalledOnce()
     expect(fixture.dispose).toHaveBeenCalledOnce()
     expect(fixture.app.quit).toHaveBeenCalledOnce()
   })
@@ -213,5 +222,32 @@ describe('registerWindowClosingHandlers', () => {
 
     expect(() => window.emit('closed')).not.toThrow()
     expect(closingWindowIds).toEqual(new Set())
+  })
+
+  it('user closes a window when draft flush rejects, then the error is logged and the window still closes', async () => {
+    const window = new TestWindow()
+    const drain = Promise.withResolvers<void>()
+    registerWindowClosingHandlers({
+      closingWindowIds: new Set(),
+      flushProviderDraft: () => drain.promise,
+      shouldKeepWindowOpen: () => false,
+      window
+    })
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      window.requestClose()
+      drain.reject(new Error('Draft flush failed'))
+      await drain.promise.catch(() => undefined)
+      await Promise.resolve()
+
+      expect(log).toHaveBeenCalledWith(
+        'Failed to drain provider drafts before closing the window',
+        expect.any(Error)
+      )
+      expect(window.close).toHaveBeenCalledOnce()
+      expect(window.requestClose().preventDefault).not.toHaveBeenCalled()
+    } finally {
+      log.mockRestore()
+    }
   })
 })

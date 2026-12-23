@@ -168,4 +168,63 @@ describe('RendererSenderGate', () => {
     pending.resolve({ status: 'cancelled' })
     await expect(running).resolves.toEqual({ status: 'cancelled' })
   })
+
+  it('user loses the render frame when turn events emit, then active turns abort and nothing sends', () => {
+    const abortAllTurns = vi.fn<(ownerId: string) => void>()
+    const cancelCompaction = vi
+      .fn<(sessionId: string) => Promise<void>>()
+      .mockResolvedValue(undefined)
+    const gate = new RendererSenderGate({ abortAllTurns, cancelCompaction })
+    const fake = createFakeEvent({ id: 31, frameDestroyed: true })
+
+    const connection = gate.connectTurn(fake.event)
+    connection.emitTitleUpdate({ sessionId: 'session-1', title: 'Skipped' })
+    expect(fake.sendSpy).not.toHaveBeenCalled()
+    expect(abortAllTurns).not.toHaveBeenCalled()
+
+    connection.emitTurnEvent({ type: 'finish', requestId: 'req-1' })
+    expect(fake.sendSpy).not.toHaveBeenCalled()
+    expect(abortAllTurns).toHaveBeenCalledWith('31')
+  })
+
+  it('user closes a window when turns and compactions are active, then teardown untracks the sender and logs cancel failures', async () => {
+    const abortAllTurns = vi.fn<(ownerId: string) => void>()
+    const failedCancel = Promise.withResolvers<void>()
+    const cancelCompaction = vi
+      .fn<(sessionId: string) => Promise<void>>()
+      .mockReturnValue(failedCancel.promise)
+    const gate = new RendererSenderGate({ abortAllTurns, cancelCompaction })
+    const owner = createFakeEvent({ id: 41 })
+    const pending = Promise.withResolvers<CompactionOutcome>()
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      gate.connectTurn(owner.event)
+      const running = gate.runCompaction(
+        owner.event,
+        { sessionId: 'session-1', requestId: 'req-1' },
+        () => pending.promise
+      )
+
+      owner.emitter.emit('destroyed')
+      expect(abortAllTurns).toHaveBeenCalledWith('41')
+      expect(cancelCompaction).toHaveBeenCalledWith('session-1')
+
+      failedCancel.reject(new Error('Storage closed'))
+      await failedCancel.promise.catch(() => undefined)
+      await Promise.resolve()
+      expect(log).toHaveBeenCalledWith(
+        'Could not settle a conversation summary after renderer teardown.',
+        expect.any(Error)
+      )
+
+      // Sender was removed from trackedSenders on 'destroyed', so reconnecting attaches fresh listeners.
+      gate.connectTurn(owner.event)
+      expect(owner.onceSpy).toHaveBeenCalledTimes(2)
+
+      pending.resolve({ status: 'cancelled' })
+      await expect(running).resolves.toEqual({ status: 'cancelled' })
+    } finally {
+      log.mockRestore()
+    }
+  })
 })

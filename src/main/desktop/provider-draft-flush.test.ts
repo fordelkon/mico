@@ -67,21 +67,17 @@ describe('provider draft shutdown boundary', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('user quits when the window is already destroyed, then exits without sending', async () => {
-    const fixture = createFlushFixture()
-    fixture.window.isDestroyed.mockReturnValue(true)
+  it.each(['window', 'webContents'] as const)(
+    'user quits when %s is already destroyed, then exits without sending',
+    async (target) => {
+      const fixture = createFlushFixture()
+      if (target === 'window') fixture.window.isDestroyed.mockReturnValue(true)
+      else fixture.contents.isDestroyed.mockReturnValue(true)
 
-    await expect(fixture.flush()).resolves.toBeUndefined()
-    expect(fixture.contents.send).not.toHaveBeenCalled()
-  })
-
-  it('user quits when web contents are already destroyed, then exits without sending', async () => {
-    const fixture = createFlushFixture()
-    fixture.contents.isDestroyed.mockReturnValue(true)
-
-    await expect(fixture.flush()).resolves.toBeUndefined()
-    expect(fixture.contents.send).not.toHaveBeenCalled()
-  })
+      await expect(fixture.flush()).resolves.toBeUndefined()
+      expect(fixture.contents.send).not.toHaveBeenCalled()
+    }
+  )
 
   it('user quits when the renderer is destroyed mid-save, then releases the wait immediately', async () => {
     vi.useFakeTimers()
