@@ -41,6 +41,7 @@ describe('tool history projection', () => {
       expect(page.truncated).toBe(true)
       expect(page.nextOffset).toBeUndefined()
       expect(measurement.estimatedInputTokens).toBeLessThanOrEqual(200)
+      expect(measurement.breakdown?.toolObservations).toBe(measurement.estimatedInputTokens)
     }
   )
 

@@ -7,7 +7,11 @@ import type {
 } from '@mico/ai-providers'
 import type { ContextMeasurement } from '../contracts'
 import { ResearchResultsSchema } from '../contracts/research'
-import { estimatePreparedContextTokens, estimateTextTokens } from './context-estimator'
+import {
+  addContextMeasurementBucket,
+  estimatePreparedContextTokens,
+  estimateTextTokens
+} from './context-estimator'
 import {
   HOT_OBSERVATION_MIN_BYTES,
   HOT_WINDOW_STEPS,
@@ -471,7 +475,7 @@ function fitObservations(
           }
           retroactivelyMutatedIndices?.add(messageIndex)
           message.parts[index] = preview
-          measurement.estimatedInputTokens -= current - cost
+          addContextMeasurementBucket(measurement, 'toolObservations', cost - current)
         }
       }
     }
@@ -535,7 +539,7 @@ function fitObservations(
       }
       retroactivelyMutatedIndices?.add(messageIndex)
       message.parts[index] = preview
-      measurement.estimatedInputTokens -= current - cost
+      addContextMeasurementBucket(measurement, 'toolObservations', cost - current)
     }
   }
 }
