@@ -17,15 +17,20 @@ afterEach(async () => {
   await Promise.all(paths.splice(0).map((path) => rm(path, { recursive: true, force: true })))
 })
 
-const EXPECTED_V1_TABLES = [
+const EXPECTED_SCHEMA_TABLES = [
   'artifact_chunks',
   'artifact_chunks_fts',
   'artifact_handles',
   'audit_journal',
+  'authorization_decisions',
+  'auxiliary_model_steps',
   'blobs',
   'compaction_notices',
   'context_checkpoints',
   'context_folds',
+  'durable_approvals',
+  'goal_attempts',
+  'goals',
   'kind_registry',
   'model_steps',
   'mvcc_tx',
@@ -37,11 +42,14 @@ const EXPECTED_V1_TABLES = [
   'session_leases',
   'session_nodes',
   'session_schema_migrations',
+  'session_taint',
   'sessions',
   'tool_ledger',
   'tool_traces',
   'turn_steering',
   'turns',
+  'working_task_edges',
+  'working_task_nodes',
   'working_tasks'
 ] as const
 
@@ -53,10 +61,16 @@ describe('Session migrations', () => {
     databases.push(database)
     await database.initialize()
 
-    expect(sessionMigrations.map((migration) => migration.id)).toEqual(['0001_mvcc_session_store'])
+    expect(sessionMigrations.map((migration) => migration.id)).toEqual([
+      '0001_mvcc_session_store',
+      '0002_tier2_tier3_harness'
+    ])
     expect(
-      database.connection.prepare('SELECT id FROM session_schema_migrations').pluck().all()
-    ).toEqual(['0001_mvcc_session_store'])
+      database.connection
+        .prepare('SELECT id FROM session_schema_migrations ORDER BY id')
+        .pluck()
+        .all()
+    ).toEqual(['0001_mvcc_session_store', '0002_tier2_tier3_harness'])
 
     const tables = database.connection
       .prepare<[], { name: string }>(
@@ -68,7 +82,7 @@ describe('Session migrations', () => {
       )
       .all()
       .map((row) => row.name)
-    expect(tables).toEqual([...EXPECTED_V1_TABLES])
+    expect(tables).toEqual([...EXPECTED_SCHEMA_TABLES])
 
     const expressionIndexes = database.connection
       .prepare<[], { name: string; sql: string | null }>(
@@ -83,9 +97,9 @@ describe('Session migrations', () => {
       )
       .all()
     expect(domains).toEqual([
-      { domain: 'artifact', count: 3 },
-      { domain: 'audit', count: 14 },
-      { domain: 'node', count: 23 },
+      { domain: 'artifact', count: 4 },
+      { domain: 'audit', count: 19 },
+      { domain: 'node', count: 25 },
       { domain: 'projection', count: 3 }
     ])
 
@@ -104,7 +118,12 @@ describe('Session migrations', () => {
         'turn_steering_session_applied',
         'session_nodes_session_seq',
         'session_constraints_active',
-        'context_folds_active'
+        'context_folds_active',
+        'authorization_decisions_session_tx',
+        'auxiliary_model_steps_session',
+        'working_task_nodes_session_status',
+        'durable_approvals_session_status',
+        'goals_session_status'
       ])
     )
   })

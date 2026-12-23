@@ -1,6 +1,6 @@
 import type { SqliteMigration } from '../sqlite-database'
 
-type SessionMigrationId = '0001_mvcc_session_store'
+type SessionMigrationId = '0001_mvcc_session_store' | '0002_tier2_tier3_harness'
 
 interface SessionMigration extends SqliteMigration {
   id: SessionMigrationId
@@ -580,6 +580,247 @@ const sessionMigrations: readonly SessionMigration[] = [
       );
       CREATE INDEX working_tasks_session_seq
         ON working_tasks(session_id, branch_id, session_sequence DESC);
+    `
+  },
+  {
+    id: '0002_tier2_tier3_harness',
+    sql: `
+      INSERT INTO kind_registry (domain, kind, introduced) VALUES
+        ('node', 'mid_turn_checkpoint_recorded', '0002_tier2_tier3_harness'),
+        ('node', 'task_graph_updated', '0002_tier2_tier3_harness'),
+        ('audit', 'authorization_decision_recorded', '0002_tier2_tier3_harness'),
+        ('audit', 'durable_approval_created', '0002_tier2_tier3_harness'),
+        ('audit', 'durable_approval_decided', '0002_tier2_tier3_harness'),
+        ('audit', 'goal_state_changed', '0002_tier2_tier3_harness'),
+        ('audit', 'task_graph_updated', '0002_tier2_tier3_harness'),
+        ('artifact', 'durable_approval_args', '0002_tier2_tier3_harness');
+
+      CREATE TABLE authorization_decisions (
+        id TEXT PRIMARY KEY NOT NULL,
+        tx_id INTEGER NOT NULL,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        run_id TEXT REFERENCES runs(id) ON DELETE SET NULL,
+        step_index INTEGER,
+        approval_id TEXT,
+        tool_call_id TEXT NOT NULL,
+        tool_name TEXT NOT NULL,
+        args_sha256 TEXT NOT NULL,
+        decision TEXT NOT NULL CHECK(decision IN (
+          'auto_approved',
+          'user_approved',
+          'user_modified',
+          'session_rule_approved',
+          'user_denied',
+          'policy_blocked',
+          'approval_expired',
+          'approval_cancelled'
+        )),
+        reason TEXT NOT NULL,
+        intent TEXT,
+        sandbox_mode TEXT,
+        actor TEXT NOT NULL,
+        rule_scope_json TEXT,
+        modified_args_sha256 TEXT,
+        feedback TEXT,
+        discharged_at INTEGER,
+        witness_digest TEXT,
+        prev_hash TEXT,
+        entry_hash TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX authorization_decisions_session_tx
+        ON authorization_decisions(session_id, tx_id, created_at);
+      CREATE INDEX authorization_decisions_run
+        ON authorization_decisions(run_id, tool_call_id)
+        WHERE run_id IS NOT NULL;
+      CREATE INDEX authorization_decisions_approval
+        ON authorization_decisions(approval_id)
+        WHERE approval_id IS NOT NULL;
+
+      CREATE TABLE session_taint (
+        session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        private_data_read INTEGER NOT NULL DEFAULT 0 CHECK(private_data_read IN (0, 1)),
+        untrusted_external_ingested INTEGER NOT NULL DEFAULT 0 CHECK(untrusted_external_ingested IN (0, 1)),
+        tainted_at_tx INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE auxiliary_model_steps (
+        id TEXT PRIMARY KEY NOT NULL,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        run_id TEXT REFERENCES runs(id) ON DELETE CASCADE,
+        source_kind TEXT NOT NULL CHECK(source_kind IN ('subagent_step', 'critic_step', 'compaction_step')),
+        trace_id TEXT NOT NULL,
+        span_id TEXT NOT NULL,
+        parent_span_id TEXT,
+        role TEXT,
+        worker_id TEXT,
+        provider_id TEXT,
+        model_id TEXT,
+        input_tokens INTEGER,
+        output_tokens INTEGER,
+        reasoning_tokens INTEGER,
+        cached_input_tokens INTEGER,
+        cache_write_tokens INTEGER,
+        total_tokens INTEGER,
+        duration_ms INTEGER,
+        created_tx INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX auxiliary_model_steps_session
+        ON auxiliary_model_steps(session_id, created_tx);
+      CREATE INDEX auxiliary_model_steps_run
+        ON auxiliary_model_steps(run_id, source_kind)
+        WHERE run_id IS NOT NULL;
+      CREATE INDEX auxiliary_model_steps_trace
+        ON auxiliary_model_steps(trace_id, parent_span_id);
+
+      CREATE TABLE working_task_nodes (
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        branch_id TEXT NOT NULL DEFAULT 'main',
+        node_id TEXT NOT NULL,
+        graph_revision INTEGER NOT NULL DEFAULT 1,
+        title TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN (
+          'pending',
+          'in_progress',
+          'blocked',
+          'verified',
+          'failed',
+          'superseded'
+        )),
+        scope_files_json TEXT NOT NULL DEFAULT '[]',
+        acceptance_check TEXT,
+        evidence_receipt_id TEXT,
+        attempt_count INTEGER NOT NULL DEFAULT 0,
+        notes TEXT,
+        created_tx INTEGER NOT NULL,
+        updated_tx INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (session_id, branch_id, node_id)
+      );
+      CREATE INDEX working_task_nodes_session_status
+        ON working_task_nodes(session_id, branch_id, status);
+
+      CREATE TABLE working_task_edges (
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        branch_id TEXT NOT NULL DEFAULT 'main',
+        node_id TEXT NOT NULL,
+        depends_on_node_id TEXT NOT NULL,
+        PRIMARY KEY (session_id, branch_id, node_id, depends_on_node_id),
+        FOREIGN KEY (session_id, branch_id, node_id)
+          REFERENCES working_task_nodes(session_id, branch_id, node_id) ON DELETE CASCADE,
+        FOREIGN KEY (session_id, branch_id, depends_on_node_id)
+          REFERENCES working_task_nodes(session_id, branch_id, node_id) ON DELETE CASCADE
+      );
+      CREATE INDEX working_task_edges_dep
+        ON working_task_edges(session_id, branch_id, depends_on_node_id);
+
+      CREATE TABLE durable_approvals (
+        approval_id TEXT PRIMARY KEY NOT NULL,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        run_id TEXT REFERENCES runs(id) ON DELETE SET NULL,
+        goal_id TEXT,
+        tool_call_id TEXT NOT NULL,
+        tool_name TEXT NOT NULL,
+        args_sha256 TEXT NOT NULL,
+        args_blob_digest TEXT REFERENCES blobs(digest),
+        cwd TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        workspace_tree_sha TEXT,
+        mcp_catalog_revision INTEGER,
+        idempotency_key TEXT NOT NULL,
+        owner_id TEXT,
+        claim_epoch INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL CHECK(status IN (
+          'pending',
+          'approved',
+          'rejected',
+          'expired',
+          'discharged',
+          'cancelled'
+        )),
+        decision_json TEXT,
+        witness_digest TEXT,
+        requested_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        decided_at INTEGER,
+        discharged_at INTEGER,
+        created_tx INTEGER NOT NULL,
+        updated_tx INTEGER NOT NULL
+      );
+      CREATE INDEX durable_approvals_session_status
+        ON durable_approvals(session_id, status, expires_at);
+      CREATE INDEX durable_approvals_goal
+        ON durable_approvals(goal_id, status)
+        WHERE goal_id IS NOT NULL;
+
+      CREATE TRIGGER durable_approvals_ad AFTER DELETE ON durable_approvals
+        WHEN OLD.args_blob_digest IS NOT NULL BEGIN
+        UPDATE blobs SET ref_count = MAX(0, ref_count - 1) WHERE digest = OLD.args_blob_digest;
+      END;
+
+      CREATE TABLE goals (
+        id TEXT PRIMARY KEY NOT NULL,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        branch_id TEXT NOT NULL DEFAULT 'main',
+        title TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN (
+          'active',
+          'verifying',
+          'waiting_approval',
+          'waiting_reconciliation',
+          'hibernated',
+          'paused',
+          'completed',
+          'failed',
+          'cancelled'
+        )),
+        required_checks_json TEXT NOT NULL DEFAULT '[]',
+        locked_test_globs_json TEXT NOT NULL DEFAULT '[]',
+        budget_json TEXT NOT NULL DEFAULT '{}',
+        spent_turns INTEGER NOT NULL DEFAULT 0,
+        spent_steps INTEGER NOT NULL DEFAULT 0,
+        spent_duration_ms INTEGER NOT NULL DEFAULT 0,
+        spent_cost_usd REAL NOT NULL DEFAULT 0,
+        consecutive_failures INTEGER NOT NULL DEFAULT 0,
+        worktree_path TEXT,
+        receipt_json TEXT,
+        last_error TEXT,
+        created_tx INTEGER NOT NULL,
+        updated_tx INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX goals_session_status
+        ON goals(session_id, status, updated_at DESC);
+
+      CREATE TABLE goal_attempts (
+        id TEXT PRIMARY KEY NOT NULL,
+        goal_id TEXT NOT NULL REFERENCES goals(id) ON DELETE CASCADE,
+        attempt_number INTEGER NOT NULL,
+        run_id TEXT REFERENCES runs(id) ON DELETE SET NULL,
+        status TEXT NOT NULL CHECK(status IN (
+          'running',
+          'verified',
+          'verification_failed',
+          'waiting_approval',
+          'waiting_reconciliation',
+          'failed',
+          'cancelled'
+        )),
+        steps_used INTEGER NOT NULL DEFAULT 0,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        verification_summary TEXT,
+        receipt_sha256 TEXT,
+        started_at INTEGER NOT NULL,
+        finished_at INTEGER,
+        UNIQUE(goal_id, attempt_number)
+      );
+      CREATE INDEX goal_attempts_goal_num
+        ON goal_attempts(goal_id, attempt_number DESC);
     `
   }
 ]
