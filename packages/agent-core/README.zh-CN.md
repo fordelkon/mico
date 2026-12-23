@@ -17,6 +17,7 @@ Mico 渐进式 Harness 架构的 L1 无策略核心运行时，基于 [`@mico/ai
 ## 循环不变量与隐性陷阱
 
 - **不可变性、来源归属与预算**：`runModelLoop` 绝不原地修改调用方传入的 `messages`，将 `ChatProvider` 的 `provider`/`modelId` 来源元数据标记到助手消息上，并在达到正整数 `maxSteps` 时于准备下一步前抛出 `StepLimitError`。传输重试（[`ModelStepRetry.tla`](models/ModelStepRetry.tla)）施加 `Retry-After` 上限守卫（`maxRetryAfterMs`，默认 `max(60s, maxDelayMs * 4)`），拒绝超限或非有限等待。
+- **单次尝试卡顿看门狗（`stepStallTimeoutMs`）**：`runModelLoop` 与 `createAgentController` 接受可选正有限空闲超时（并由 L2/L3 Harness 经 `MinimalHarnessOptions` / `WorkspaceHarnessOptions` 透传），在 [`model-step-retry.ts`](src/loop/model-step-retry.ts) 中仅使用纯 Web/JS 全局 API（零 Node 内置模块）实现。每次收到流分片重置计时，并以单次尝试 `AbortSignal` 与 `provider.stream()` 及 `iterator.next()` 竞态，触发时执行干净的 `iterator.return()` 回收。首分片前卡顿（TTFT 悬挂）归一为 `maxAttempts` 预算内可重试的 `ProviderError('transport')`；首分片后卡顿则干净中止为 `ProviderError('transport')` 且绝不重试或重复输出（严格保持 [`ModelStepRetry.tla`](models/ModelStepRetry.tla) 不变量）。
 - **截断工具调用防护（`finishReason: 'length'`）**：命中长度截断的工具调用绝不派发至 `registry`，而是立即以错误结算（`errorKind: 'execution'`）让模型缩减参数重试。纯文本 `length` 最多续写一次，再次超限抛 `OutputTokenLimitError`。
 - **逐工具实时结算且无重复事件**：`ToolExecutionPort.executeBatch({ calls, signal, onOutputDelta, callbacks })` 接受单一请求对象。触发 `callbacks.onExecutionSettled` 时即时结算日志、`onToolResult`、`tool_execution_end` 与 UI chunk，同时 `AgentStep.toolResults` 与历史重放保持模型提交顺序；未实现回调的自定义 `ToolExecutionPort` 在批次结束兜底结算且不重复触发。
 - **推理重放保留**：携带签名、脱敏内容或元数据的推理块即使可见文本为空也会保留在助手消息上。
