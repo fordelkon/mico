@@ -1434,4 +1434,57 @@ describe('SqliteSessionStore', () => {
     expect(reopened.listContextFolds(session.id)).toEqual([])
     expect(c2Next.status).toBe('active')
   })
+
+  it('user branches a session when a structured Task DAG exists, then forked branch inherits an independent copy of nodes and edges', async () => {
+    const directory = await createTemporaryWorkspace('mico-branch-task-dag-')
+    const { database, runtime: service } = await createSessionStore({ directory })
+    const session = service.createSession({ title: 'DAG Branching', defaultProfile: profile })
+
+    const first = startTurn(service, session, 'dag-turn-1')
+    completeRun(service, first)
+
+    const mainStore = service.getTaskGraphStore(session.id)
+    const seeded = await mainStore.update({
+      expectedGraphRevision: 0,
+      upsertNodes: [
+        { nodeId: 'n1', title: 'Design schema', status: 'verified', evidenceReceiptId: 'rcpt-1' },
+        { nodeId: 'n2', title: 'Implement store', status: 'pending', dependsOn: ['n1'] }
+      ]
+    })
+    expect(seeded.ok).toBe(true)
+
+    // SAFETY: fixed SELECT returns the latest session_node id for turn 1.
+    const forkNode = database.connection
+      .prepare(
+        'SELECT id FROM session_nodes WHERE session_id = ? ORDER BY session_sequence DESC LIMIT 1'
+      )
+      .get(session.id) as { id: string }
+    const branch = service.branchSession(session.id, forkNode.id, {
+      name: 'alt-plan',
+      activate: true
+    })
+
+    // Forked branch inherits nodes and edges independently.
+    const forkedStore = service.getTaskGraphStore(session.id)
+    const forkedBefore = await forkedStore.read()
+    expect(forkedBefore.nodes.map((node) => node.nodeId)).toEqual(['n1', 'n2'])
+    expect(forkedBefore.nodes.find((node) => node.nodeId === 'n2')?.dependsOn).toEqual(['n1'])
+
+    const updatedFork = await forkedStore.update({
+      expectedGraphRevision: forkedBefore.graphRevision,
+      upsertNodes: [{ nodeId: 'n3', title: 'Add benchmark', status: 'pending', dependsOn: ['n2'] }]
+    })
+    expect(updatedFork.ok).toBe(true)
+
+    // Mutating alt-plan leaves main untouched.
+    expect(service.taskGraph.read(session.id, 'main').nodes.map((node) => node.nodeId)).toEqual([
+      'n1',
+      'n2'
+    ])
+    expect(service.taskGraph.read(session.id, branch.id).nodes.map((node) => node.nodeId)).toEqual([
+      'n1',
+      'n2',
+      'n3'
+    ])
+  })
 })

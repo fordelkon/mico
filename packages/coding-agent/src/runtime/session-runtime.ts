@@ -7,6 +7,8 @@ import type { TurnObservations } from '../context/observations'
 import type { ActiveContextFold } from '../context/provider-input'
 import type { HotCacheCompactionContext } from '../context/compaction/summarizer'
 import { ReplayAnchors } from '../context/replay-anchors'
+import { SubagentWorkerStore } from '../tools/delegate-task-tool'
+import { SessionApprovalRules } from '../tools/permissions'
 
 /**
  * Tail-latched scoped guidance entry (`AGENTS.md` / `DESIGN.md`) pinned to the history
@@ -51,6 +53,12 @@ interface SessionTurnState {
   privateDataRead: boolean
   /** Lethal Trifecta leg 2: monotonic session flag — preserved across compaction summaries. */
   untrustedExternalIngested: boolean
+  /** Whether durable session_taint has been hydrated from persistence into this runtime state. */
+  taintHydrated: boolean
+  /** Session-scoped allow_session_rule store (cleared only on session deletion). */
+  sessionRules: SessionApprovalRules
+  /** Session-scoped resumable DelegateTask worker LRU store (cleared on compaction/reset). */
+  subagentWorkers: SubagentWorkerStore
   /** PlanFence v3 single-replan cap and self-edit SHA-256 registry. */
   planFence: PlanFenceRuntimeState
   /** Number of workspace-mutating steps since the last successful verification check. */
@@ -83,6 +91,9 @@ function createSessionTurnState(): SessionTurnState {
     activeFolds: [],
     privateDataRead: false,
     untrustedExternalIngested: false,
+    taintHydrated: false,
+    sessionRules: new SessionApprovalRules(),
+    subagentWorkers: new SubagentWorkerStore(),
     planFence: createPlanFenceState(),
     stepsSinceLastVerify: 0,
     consecutiveStepLimitTurns: 0,
@@ -122,6 +133,7 @@ function resetSessionTurnState(state: SessionTurnState, details?: SessionResetDe
   // checkpoint can lazily re-inject their local instructions into the fresh context window.
   state.loadedScopedGuidanceKeys.clear()
   state.latchedScopedGuidance.length = 0
+  state.subagentWorkers.clear()
   state.anchors = new ReplayAnchors()
   state.hotCacheContext = undefined
 }
@@ -153,7 +165,11 @@ export class SessionRuntime {
   }
 
   delete(sessionId: string): void {
-    this.reset(sessionId)
+    const state = this.states.get(sessionId)
+    if (state) {
+      state.sessionRules.clear()
+      resetSessionTurnState(state)
+    }
     this.states.delete(sessionId)
   }
 

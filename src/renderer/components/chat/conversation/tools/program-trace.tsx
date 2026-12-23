@@ -2,6 +2,9 @@ import {
   ChatToolTraceInputSchema,
   type ChatToolTracePresentation,
   formatProgramProgress,
+  ItemRefSchema,
+  StepRefSchema,
+  TemplateValueSchema,
   type ToolProgramStep,
   type ToolProgramValue
 } from '@mico/coding-agent/contracts'
@@ -10,21 +13,38 @@ import type * as React from 'react'
 import type { ToolActivityPart } from './tool-trace'
 
 function renderStepArgumentValue(value: ToolProgramValue): React.JSX.Element {
+  if (Array.isArray(value)) {
+    return (
+      <code className="whitespace-pre-wrap font-mono text-foreground">{JSON.stringify(value)}</code>
+    )
+  }
   if (value instanceof Object) {
-    if ('from_step' in value) {
-      const suffix = value.as === 'number' ? ' (number)' : ''
+    const stepRef = StepRefSchema.safeParse(value)
+    if (stepRef.success) {
+      const suffix = stepRef.data.as === 'number' ? ' (number)' : ''
       return (
         <span className="font-medium text-brand">
-          From step {value.from_step}
+          From step {stepRef.data.from_step}
           {suffix}
         </span>
       )
     }
-    if ('item' in value) {
-      const suffix = value.as === 'number' ? ' (number)' : ''
+    const itemRef = ItemRefSchema.safeParse(value)
+    if (itemRef.success) {
+      const suffix = itemRef.data.as === 'number' ? ' (number)' : ''
       return <span className="font-medium text-brand">Each item{suffix}</span>
     }
-    return <code className="whitespace-pre-wrap font-mono text-brand">{value.template}</code>
+    const templateValue = TemplateValueSchema.safeParse(value)
+    if (templateValue.success) {
+      return (
+        <code className="whitespace-pre-wrap font-mono text-brand">
+          {templateValue.data.template}
+        </code>
+      )
+    }
+    return (
+      <code className="whitespace-pre-wrap font-mono text-foreground">{JSON.stringify(value)}</code>
+    )
   }
   return <code className="whitespace-pre-wrap font-mono text-foreground">{String(value)}</code>
 }

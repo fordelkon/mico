@@ -14,7 +14,7 @@ import {
 } from '@mico/coding-agent/contracts'
 import { AgentSettingsSchema } from '@shared/ipc/schemas/agent-settings'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionHost, type SessionHostOptions } from './index'
+import { readUsage, SessionHost, type SessionHostOptions } from './index'
 import { SqliteSessionStore } from './sqlite-session-store'
 import {
   createModels,
@@ -113,7 +113,7 @@ describe('SessionHost', () => {
           permissionMode: 'acceptEdits',
           userMessage: userMessage('Review notes')
         })
-        expect(events.at(-1)?.type).toBe('finish')
+        expect(events.at(-1)).toMatchObject({ type: 'finish' })
       }
       const { requests } = provider.getState()
       expect(requests[0].tools?.map((tool) => tool.name)).toContain('CallMcpTool')
@@ -662,7 +662,7 @@ describe('SessionHost', () => {
           requestId: `small-budget-${index}`,
           userMessage: userMessage(text)
         })
-        expect(events.at(-1)?.type).toBe('finish')
+        expect(events.at(-1)).toMatchObject({ type: 'finish' })
       }
       expect(turns).toBe(3)
     } finally {
@@ -985,6 +985,354 @@ describe('SessionHost', () => {
       expect(toolsBySession.get(interactive.id)).toContain('DelegateResearch')
     } finally {
       releaseScheduled.resolve()
+      await host.agent.drain()
+      host.agent.dispose()
+    }
+  })
+
+  it('user approves with session rule and edited input when running SessionHost turns, then audit chain and taint persist across restart', async () => {
+    const cwd = await createTemporaryWorkspace('mico-host-auth-ledger-')
+    await writeFile(join(cwd, 'notes.txt'), 'private-workspace-note\n', 'utf8')
+    const { database } = await createSessionStore()
+
+    let step = 0
+    const observedOutputs: string[] = []
+    const models = await createModels(() => ({
+      getModelCapabilities: async () => null,
+      stream: async (input) => {
+        step += 1
+        const lastMessage = input.messages.at(-1)
+        if (lastMessage?.role === 'tool') {
+          for (const part of lastMessage.parts) {
+            observedOutputs.push(`${part.toolName}:${part.isError}:${part.output.trim()}`)
+          }
+        }
+        if (step === 1) {
+          return (async function* (): AsyncIterable<ProviderStreamPart> {
+            yield {
+              type: 'tool-input-available',
+              toolName: 'Read',
+              toolCallId: 'r-1',
+              input: { file_path: 'notes.txt' }
+            }
+            yield providerFinish({ reason: 'tool-calls' })
+          })()
+        }
+        if (step === 2) {
+          return (async function* (): AsyncIterable<ProviderStreamPart> {
+            yield {
+              type: 'tool-input-available',
+              toolName: 'Bash',
+              toolCallId: 'b-1',
+              input: { command: 'echo alpha-one' }
+            }
+            yield providerFinish({ reason: 'tool-calls' })
+          })()
+        }
+        if (step === 3) {
+          return (async function* (): AsyncIterable<ProviderStreamPart> {
+            yield {
+              type: 'tool-input-available',
+              toolName: 'Bash',
+              toolCallId: 'b-2',
+              input: { command: 'echo alpha-two' }
+            }
+            yield providerFinish({ reason: 'tool-calls' })
+          })()
+        }
+        if (step === 4) {
+          return (async function* (): AsyncIterable<ProviderStreamPart> {
+            yield {
+              type: 'tool-input-available',
+              toolName: 'Bash',
+              toolCallId: 'b-3',
+              input: { command: 'printf original-output' }
+            }
+            yield providerFinish({ reason: 'tool-calls' })
+          })()
+        }
+        return textReply('All commands completed.')
+      }
+    }))
+
+    const host = createHost({ database, models })
+    const session = host.sessions.createSession({
+      title: 'Auth Ledger',
+      defaultProfile: null,
+      projectId: 'proj-auth',
+      cwd
+    })
+    const pendingRequests: Array<ReturnType<typeof ToolPermissionDataSchema.parse>> = []
+
+    try {
+      const events = await runTurn(
+        host.agent,
+        {
+          sessionId: session.id,
+          requestId: 'auth-turn-1',
+          permissionMode: 'default',
+          userMessage: userMessage('Read notes and run echo commands')
+        },
+        (event) => {
+          if (event.type !== 'chunk' || event.chunk.type !== 'data-tool-permission') return
+          const data = ToolPermissionDataSchema.parse(event.chunk.data)
+          if (data.state !== 'pending') return
+          pendingRequests.push(data)
+          if (data.toolCallId === 'b-1' && data.suggestedSessionRule) {
+            host.respondToPermission('window', {
+              approvalId: data.approvalId,
+              decision: 'allow_session_rule',
+              sessionRule: {
+                scope: data.suggestedSessionRule.scope,
+                value: data.suggestedSessionRule.value
+              }
+            })
+          } else if (data.toolCallId === 'b-3') {
+            host.respondToPermission('window', {
+              approvalId: data.approvalId,
+              decision: 'modify_and_allow',
+              modifiedInput: { command: 'printf modified-output' }
+            })
+          } else {
+            host.respondToPermission('window', {
+              approvalId: data.approvalId,
+              decision: 'allow'
+            })
+          }
+        }
+      )
+      expect(events.at(-1)).toMatchObject({ type: 'finish' })
+      // Only b-1 and b-3 prompted; b-2 was auto-approved by the session rule from b-1!
+      expect(pendingRequests.map((req) => req.toolCallId)).toEqual(['b-1', 'b-3'])
+      expect(observedOutputs.some((line) => line.includes('alpha-two'))).toBe(true)
+      expect(observedOutputs.some((line) => line.includes('modified-output'))).toBe(true)
+      expect(observedOutputs.some((line) => line.includes('original-output'))).toBe(false)
+
+      const verification = host.authorizationLedger.verifyChain(session.id)
+      expect(verification.valid).toBe(true)
+      const decisions = host.authorizationLedger.listDecisions(session.id)
+      expect(decisions.map((item) => item.decision)).toEqual(
+        expect.arrayContaining(['user_approved', 'session_rule_approved', 'user_modified'])
+      )
+    } finally {
+      await host.agent.drain()
+      host.agent.dispose()
+    }
+
+    // Reopen a fresh SessionHost against the same SQLite database: taint persists across restart.
+    const restarted = createHost({ database, models })
+    try {
+      expect(restarted.authorizationLedger.readSessionTaint(session.id)).toMatchObject({
+        privateDataRead: true,
+        untrustedExternalIngested: false
+      })
+      expect(restarted.authorizationLedger.verifyChain(session.id).valid).toBe(true)
+    } finally {
+      await restarted.agent.drain()
+      restarted.agent.dispose()
+    }
+  })
+
+  it('user exceeds turn budget mid-turn when durable mid-turn compaction is available, then compaction recovers without StepBudgetExceeded', async () => {
+    const { database } = await createSessionStore()
+    const cwd = await createTemporaryWorkspace('mico-host-midturn-')
+    await writeFile(join(cwd, 'a.txt'), 'a'.repeat(2_000), 'utf8')
+    await writeFile(join(cwd, 'b.txt'), 'b'.repeat(2_000), 'utf8')
+    await writeFile(join(cwd, 'c.txt'), 'c'.repeat(1_000), 'utf8')
+
+    let turnCallCount = 0
+    let compactionCalls = 0
+    const capturedTurnRequests: ChatProviderStreamInput[] = []
+
+    const models = await createModels(() => ({
+      getModelCapabilities: async () => null,
+      stream: async (input) => {
+        if (isSummaryStream(input)) {
+          compactionCalls += 1
+          return textReply(
+            [
+              '## Goal',
+              'Read three files under tight context budget.',
+              '## Constraints & Preferences',
+              '- Keep responses concise.',
+              '## Progress',
+              '### Done',
+              '- Read a.txt and b.txt.',
+              '## Critical Context',
+              '- Proceed to read c.txt and summarize.'
+            ].join('\n')
+          )
+        }
+        turnCallCount += 1
+        capturedTurnRequests.push(input)
+        if (turnCallCount === 1) {
+          return (async function* (): AsyncIterable<ProviderStreamPart> {
+            yield {
+              type: 'text-delta',
+              id: 'mt-t1',
+              delta: 'Step 1 analysis: ' + 'x'.repeat(10_000)
+            }
+            yield {
+              type: 'tool-input-available',
+              toolName: 'Read',
+              toolCallId: 'mt-1',
+              input: { file_path: 'a.txt' }
+            }
+            yield providerFinish({ reason: 'tool-calls' })
+          })()
+        }
+        if (turnCallCount === 2) {
+          return (async function* (): AsyncIterable<ProviderStreamPart> {
+            yield {
+              type: 'text-delta',
+              id: 'mt-t2',
+              delta: 'Step 2 analysis: ' + 'y'.repeat(10_000)
+            }
+            yield {
+              type: 'tool-input-available',
+              toolName: 'Read',
+              toolCallId: 'mt-2',
+              input: { file_path: 'b.txt' }
+            }
+            yield providerFinish({ reason: 'tool-calls' })
+          })()
+        }
+        if (turnCallCount === 3) {
+          return (async function* (): AsyncIterable<ProviderStreamPart> {
+            yield { type: 'text-delta', id: 'mt-t3', delta: 'Step 3 analysis: ' + 'z'.repeat(400) }
+            yield {
+              type: 'tool-input-available',
+              toolName: 'Read',
+              toolCallId: 'mt-3',
+              input: { file_path: 'c.txt' }
+            }
+            yield providerFinish({ reason: 'tool-calls' })
+          })()
+        }
+        return textReply('Completed after mid-turn compaction.')
+      }
+    }))
+
+    // Tight enough that Step 1 + Step 2 text + tool outputs exceed budget before Step 3,
+    // triggering mid-turn durable compaction so Step 3 + Step 4 complete under budget.
+    const host = createHost({
+      database,
+      models,
+      applicationInputBudgetTokens: 5_200,
+      toolProfile: 'read-only'
+    })
+    const session = host.sessions.createSession({
+      title: 'Mid-turn Compaction',
+      defaultProfile: null,
+      projectId: 'proj-midturn',
+      cwd
+    })
+
+    try {
+      const events = await runTurn(host.agent, {
+        sessionId: session.id,
+        requestId: 'midturn-1',
+        userMessage: userMessage('Inspect a.txt, b.txt, and c.txt')
+      })
+      expect(events.at(-1)).toMatchObject({ type: 'finish' })
+      expect(compactionCalls).toBe(1)
+      expect(turnCallCount).toBe(4)
+      const finalRequestText = JSON.stringify(capturedTurnRequests.at(-1)?.messages ?? [])
+      expect(finalRequestText).toContain('Read a.txt and b.txt.')
+
+      const store = new SqliteSessionStore({ database })
+      const folds = store.listContextFolds(session.id)
+      expect(folds.some((fold) => fold.summary.startsWith('[mid-turn-compaction]'))).toBe(true)
+      expect(store.getActiveLease(session.id, 'compaction')).toBeNull()
+    } finally {
+      await host.agent.drain()
+      host.agent.dispose()
+    }
+  })
+
+  it('user delegates subagent work during a SessionHost turn when running research, then auxiliary_model_steps tracks usage and diagnostics', async () => {
+    const { database } = await createSessionStore()
+    const cwd = await createTemporaryWorkspace('mico-host-aux-usage-')
+    await writeFile(join(cwd, 'spec.txt'), 'target-architecture-note\n', 'utf8')
+
+    let parentStep = 0
+    const models = await createModels(() => ({
+      getModelCapabilities: async () => null,
+      stream: async (input) => {
+        const prompt = JSON.stringify(input.messages)
+        // Worker call has the isolated research system prompt.
+        if (prompt.includes('Investigate the assigned workspace question')) {
+          return (async function* (): AsyncIterable<ProviderStreamPart> {
+            yield {
+              type: 'text-delta',
+              id: 'aux-w1',
+              delta: 'Found target-architecture-note in spec.txt.'
+            }
+            yield providerFinish({
+              reason: 'stop',
+              usage: {
+                inputTokens: 120,
+                outputTokens: 45,
+                totalTokens: 165
+              }
+            })
+          })()
+        }
+        parentStep += 1
+        if (parentStep === 1) {
+          return (async function* (): AsyncIterable<ProviderStreamPart> {
+            yield {
+              type: 'tool-input-available',
+              toolName: 'DelegateResearch',
+              toolCallId: 'dr-1',
+              input: { tasks: ['Inspect spec.txt'], mode: 'isolated' }
+            }
+            yield providerFinish({
+              reason: 'tool-calls',
+              usage: { inputTokens: 200, outputTokens: 30, totalTokens: 230 }
+            })
+          })()
+        }
+        return (async function* (): AsyncIterable<ProviderStreamPart> {
+          yield { type: 'text-delta', id: 'aux-p2', delta: 'Research complete.' }
+          yield providerFinish({
+            reason: 'stop',
+            usage: { inputTokens: 260, outputTokens: 25, totalTokens: 285 }
+          })
+        })()
+      }
+    }))
+
+    const host = createHost({ database, models })
+    const session = host.sessions.createSession({
+      title: 'Auxiliary Usage',
+      defaultProfile: null,
+      projectId: 'proj-aux',
+      cwd
+    })
+
+    try {
+      const events = await runTurn(host.agent, {
+        sessionId: session.id,
+        requestId: 'aux-1',
+        userMessage: userMessage('Delegate inspection of spec.txt')
+      })
+      expect(events.at(-1)).toMatchObject({ type: 'finish' })
+
+      const auxSummary = host.auxiliaryUsage.summarizeBySession(session.id)
+      expect(auxSummary.subagentTokens).toBe(165)
+      expect(auxSummary.bySource.subagent_step.steps).toBe(1)
+
+      const usageRows = readUsage(database, 'all')
+      expect(usageRows).toHaveLength(1)
+      // Primary turn steps (230 + 285 = 515) + subagent auxiliary step (165) = 680 total tokens across 3 steps.
+      expect(usageRows[0].tokens).toBe(680)
+      expect(usageRows[0].steps).toBe(3)
+
+      const cacheDiagnostics = host.sessions.getSessionCacheDiagnostics(session.id)
+      expect(cacheDiagnostics.auxiliaryTokens?.subagentTokens).toBe(165)
+      expect(cacheDiagnostics.reportedTokens).toBe(680)
+    } finally {
       await host.agent.drain()
       host.agent.dispose()
     }

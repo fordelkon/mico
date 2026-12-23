@@ -1,6 +1,8 @@
 export * from './skills'
 export * from './research'
 export * from './memory'
+export * from './subagent'
+export * from './task-graph'
 export {
   McpCallInputSchema,
   McpCallResultSchema,
@@ -12,7 +14,14 @@ export {
 export { assertSafeKnowledgeText, unsafeKnowledgeReason } from './knowledge-safety'
 export {
   formatProgramProgress,
+  ItemRefSchema,
+  ProgramTaintLabelSchema,
+  StepRefSchema,
+  TemplateValueSchema,
+  ToolProgramToolSchema,
+  type ProgramTaintLabel,
   type ToolProgramStep,
+  type ToolProgramTool,
   type ToolProgramValue
 } from './tool-program'
 export {
@@ -24,11 +33,19 @@ export {
   type TaskProgress
 } from './task-progress'
 export {
+  CommandIntentSchema,
   PermissionModeSchema,
   PermissionResponseSchema,
+  PermissionSessionRuleSchema,
+  PermissionSessionRuleScopeSchema,
+  SuggestedSessionRuleSchema,
   ToolPermissionDataSchema,
+  type CommandIntent,
   type PermissionMode,
   type PermissionResponse,
+  type PermissionSessionRule,
+  type PermissionSessionRuleScope,
+  type SuggestedSessionRule,
   type ToolPermissionData
 } from './permissions'
 export type {

@@ -1,15 +1,26 @@
 import type { TelemetryContext } from '@mico/agent-core'
 import type { CacheRetention, ChatProvider } from '@mico/ai-providers'
 import type { TurnObservations } from '../context/observations'
+import type { SubagentProfile } from '../contracts/subagent'
 import type { MemoryContext } from '../memory/schema'
+import type {
+  CodeModeExecutionLimits,
+  CodeModeSandboxExecutor
+} from '../sandbox/code-mode-executor'
 import type { SkillSnapshot } from '../skills/snapshot'
 import { createBashTool } from './bash-tool'
+import { createCodeProgramTool } from './code-program'
 import { registerTool, type RegisteredAgentTool } from './contract'
 import {
   createDelegateResearchTool,
   type DelegateResearchToolOptions,
   type ResearchForkContext
 } from './delegate-research-tool'
+import {
+  createDelegateTaskTool,
+  type DelegateTaskToolOptions,
+  type SubagentWorkerStore
+} from './delegate-task-tool'
 import type { ToolInterceptors } from './execution/interceptors'
 import { createEditTool } from './filesystem/edit-tool'
 import { createFoldContextTool, type FoldContextOptions } from './fold-context-tool'
@@ -26,11 +37,37 @@ import {
   createReadSkillResourceTool,
   createSearchSkillsTool
 } from './skill-tools'
+import { createTaskGraphTools, type TaskGraphStore } from './task-graph-tool'
 import { createTaskProgressTools, type TaskProgress } from './task-progress-tool'
-import { createToolProgram, type ToolProgramOptions } from './tool-program'
+import {
+  createToolProgram,
+  type ProgramTaintSummary,
+  type ToolProgramOptions
+} from './tool-program'
 import { createWriteTool } from './filesystem/write-tool'
 
 type ToolProfile = 'minimal' | 'read-only' | 'standard' | 'full'
+
+type WorkspaceCodeModeOptions = {
+  readonly enabled?: boolean
+  readonly executor?: CodeModeSandboxExecutor
+  readonly limits?: CodeModeExecutionLimits
+  readonly getInitialTaint?: () => ProgramTaintSummary | undefined
+}
+
+type WorkspaceDelegateTaskOptions = {
+  readonly enabled?: boolean
+  readonly provider?: ChatProvider
+  readonly profiles?: readonly SubagentProfile[]
+  readonly resolveProvider?: DelegateTaskToolOptions['resolveProvider']
+  readonly workerStore?: SubagentWorkerStore
+  readonly currentDepth?: number
+  readonly maxDelegationDepth?: number
+  readonly callerCanDelegate?: DelegateTaskToolOptions['callerCanDelegate']
+  readonly allowFork?: boolean
+  readonly createChildRegistry?: DelegateTaskToolOptions['createChildRegistry']
+  readonly onSpillArtifact?: DelegateTaskToolOptions['onSpillArtifact']
+}
 
 type WorkspaceToolOptions = ToolRegistryOptions & {
   observations?: TurnObservations
@@ -52,6 +89,10 @@ type WorkspaceToolOptions = ToolRegistryOptions & {
   getResearchForkContext?: () => ResearchForkContext | undefined
   telemetry?: TelemetryContext
   readTaskProgress?: () => TaskProgress | null
+  taskGraphStore?: TaskGraphStore
+  onProgramTaintObserved?: ToolProgramOptions['onTaintObserved']
+  codeMode?: WorkspaceCodeModeOptions
+  delegateTask?: WorkspaceDelegateTaskOptions
   createProgramChildInterceptors?: (parentToolCallId: string) => ToolInterceptors | undefined
   drainProgramHints?: ToolProgramOptions['drainCollectedHints']
   toolProfile?: ToolProfile
@@ -100,8 +141,62 @@ function createWorkspaceTools(
   if (options.deniedReadPaths !== undefined)
     registryOptions.deniedReadPaths = options.deniedReadPaths
   if (options.activeSandbox !== undefined) registryOptions.activeSandbox = options.activeSandbox
+  if (options.sessionRules !== undefined) registryOptions.sessionRules = options.sessionRules
+  if (options.onAuthorizationDecision !== undefined)
+    registryOptions.onAuthorizationDecision = options.onAuthorizationDecision
   if (options.interceptors !== undefined) registryOptions.interceptors = options.interceptors
   if (options.hookTimeoutMs !== undefined) registryOptions.hookTimeoutMs = options.hookTimeoutMs
+
+  const readToolResultTool =
+    profile === 'full' && cwd && options.observations
+      ? registerTool(createReadToolResult(options.observations))
+      : undefined
+  const mcpToolList =
+    profile === 'full' && cwd && options.mcpTools?.length
+      ? createMcpTools(
+          options.mcpTools,
+          options.onSpillObservation !== undefined
+            ? { onSpillObservation: options.onSpillObservation }
+            : undefined
+        )
+      : undefined
+  const skillSearchTool =
+    profile === 'full' &&
+    options.skills &&
+    options.skills.skills.some((skill) => !skill.disableModelInvocation)
+      ? registerTool(createSearchSkillsTool(options.skills))
+      : undefined
+  const loadSkillTool =
+    profile === 'full' && options.skills
+      ? registerTool(createLoadSkillTool(options.skills, options.authorizedSkillIds))
+      : undefined
+  const readSkillResourceTool =
+    profile === 'full' && options.skills
+      ? registerTool(createReadSkillResourceTool(options.skills, options.authorizedSkillIds))
+      : undefined
+  const memoryTools =
+    profile === 'full' && options.memory
+      ? (() => {
+          const [search, remember, forget] = createMemoryTools(options.memory)
+          return [registerTool(search), registerTool(remember), registerTool(forget)]
+        })()
+      : undefined
+  const memorySearchTool = memoryTools?.[0]
+
+  const mcpCatalogMap = options.mcpTools?.length
+    ? new Map(options.mcpTools.map((tool) => [`${tool.serverId}:${tool.name}`, tool] as const))
+    : undefined
+  const classifyMcpTool: ToolProgramOptions['classifyMcpTool'] = mcpCatalogMap
+    ? (serverId, toolName) => {
+        const entry = mcpCatalogMap.get(`${serverId}:${toolName}`)
+        if (!entry) return undefined
+        return {
+          readOnly: entry.annotations?.readOnlyHint === true,
+          idempotent: entry.annotations?.idempotentHint === true,
+          openWorld: entry.annotations?.openWorldHint !== false
+        }
+      }
+    : undefined
 
   let tools: RegisteredAgentTool[] = []
   if (cwd) {
@@ -137,6 +232,13 @@ function createWorkspaceTools(
       tools.push(readTool, writeTool, editTool, bashTool, globTool, grepTool)
     } else {
       const reads = [readTool, globTool, grepTool]
+      const programReads: RegisteredAgentTool[] = [...reads]
+      if (readToolResultTool) programReads.push(readToolResultTool)
+      if (memorySearchTool) programReads.push(memorySearchTool)
+      if (skillSearchTool) programReads.push(skillSearchTool)
+      if (readSkillResourceTool) programReads.push(readSkillResourceTool)
+      if (mcpToolList) programReads.push(...mcpToolList)
+
       // The desktop shows approvals beside the pending model call. Keep the child's
       // actual tool name and resolved arguments visible to the user.
       const readRegistry = (parentToolCallId: string) => {
@@ -156,7 +258,7 @@ function createWorkspaceTools(
           childOptions.requestApproval = (call, signal) =>
             requestApproval({ ...call, toolCallId: parentToolCallId }, signal)
         }
-        return new ToolRegistry(cwd, reads, childOptions)
+        return new ToolRegistry(cwd, programReads, childOptions)
       }
       const programSpillHook: ToolProgramOptions['onSpillObservation'] = options.observations
         ? (fullOutput) => {
@@ -169,7 +271,9 @@ function createWorkspaceTools(
         : undefined
       const programOptions: ToolProgramOptions = {
         onSpillObservation: programSpillHook,
-        drainCollectedHints: options.drainProgramHints
+        drainCollectedHints: options.drainProgramHints,
+        classifyMcpTool,
+        onTaintObserved: options.onProgramTaintObserved
       }
       tools.push(
         ...reads,
@@ -178,7 +282,32 @@ function createWorkspaceTools(
         bashTool,
         registerTool(createToolProgram(programReadRegistry, programOptions))
       )
-      if (options.observations) tools.push(registerTool(createReadToolResult(options.observations)))
+      if (options.codeMode?.enabled) {
+        const codeModeSpillHook = options.observations
+          ? (fullOutput: string) => {
+              const handle = options.observations?.storeExternal(fullOutput, {
+                toolName: 'RunCodeProgram',
+                kind: 'code_program_output'
+              })
+              return handle ? { handle } : undefined
+            }
+          : undefined
+        tools.push(
+          registerTool(
+            createCodeProgramTool({
+              createReadRegistry: programReadRegistry,
+              executor: options.codeMode.executor,
+              classifyMcpTool,
+              getInitialTaint: options.codeMode.getInitialTaint,
+              onTaintObserved: options.onProgramTaintObserved,
+              onSpillObservation: codeModeSpillHook,
+              drainCollectedHints: options.drainProgramHints,
+              limits: options.codeMode.limits
+            })
+          )
+        )
+      }
+      if (readToolResultTool) tools.push(readToolResultTool)
       if (options.researchProvider) {
         const researchOptions: DelegateResearchToolOptions = { limits: options.researchLimits }
         if (options.researchRoles !== undefined) researchOptions.roles = options.researchRoles
@@ -221,12 +350,12 @@ function createWorkspaceTools(
         )
         tools.push(registerTool(read), registerTool(record))
       }
-      if (options.mcpTools?.length) {
-        const mcpOptions =
-          options.onSpillObservation !== undefined
-            ? { onSpillObservation: options.onSpillObservation }
-            : undefined
-        tools.push(...createMcpTools(options.mcpTools, mcpOptions))
+      if (options.taskGraphStore) {
+        const [readGraph, updateGraph] = createTaskGraphTools(options.taskGraphStore)
+        tools.push(registerTool(readGraph), registerTool(updateGraph))
+      }
+      if (mcpToolList) {
+        tools.push(...mcpToolList)
       }
     }
   }
@@ -235,17 +364,12 @@ function createWorkspaceTools(
     if (options.foldContext) {
       tools.push(registerTool(createFoldContextTool(options.foldContext)))
     }
-    if (options.skills) {
-      if (options.skills.skills.some((skill) => !skill.disableModelInvocation))
-        tools.push(registerTool(createSearchSkillsTool(options.skills)))
-      tools.push(
-        registerTool(createLoadSkillTool(options.skills, options.authorizedSkillIds)),
-        registerTool(createReadSkillResourceTool(options.skills, options.authorizedSkillIds))
-      )
+    if (skillSearchTool) tools.push(skillSearchTool)
+    if (loadSkillTool && readSkillResourceTool) {
+      tools.push(loadSkillTool, readSkillResourceTool)
     }
-    if (options.memory) {
-      const [search, remember, forget] = createMemoryTools(options.memory)
-      tools.push(registerTool(search), registerTool(remember), registerTool(forget))
+    if (memoryTools) {
+      tools.push(...memoryTools)
     }
   }
 
@@ -261,8 +385,53 @@ function createWorkspaceTools(
     tools = tools.filter((tool) => !excluded.has(tool.definition.name))
   }
 
+  const delegateProvider = options.delegateTask?.provider ?? options.researchProvider
+  const delegateAllowedByFilter =
+    (options.includeTools === undefined || options.includeTools.includes('DelegateTask')) &&
+    !options.excludeTools?.includes('DelegateTask')
+  if (
+    profile === 'full' &&
+    cwd &&
+    options.delegateTask?.enabled &&
+    delegateProvider &&
+    delegateAllowedByFilter
+  ) {
+    const parentRegistry = new ToolRegistry(cwd, [...tools], registryOptions)
+    const delegateTool = registerTool(
+      createDelegateTaskTool({
+        provider: delegateProvider,
+        parentRegistry,
+        parentPermissionMode: options.permissionMode ?? 'default',
+        currentDepth: options.delegateTask.currentDepth,
+        maxDelegationDepth: options.delegateTask.maxDelegationDepth,
+        callerCanDelegate: options.delegateTask.callerCanDelegate,
+        profiles: options.delegateTask.profiles,
+        resolveProvider: options.delegateTask.resolveProvider,
+        parentModelKey: options.parentModelKey,
+        projectInstructions: options.projectInstructions,
+        cacheRetention: options.cacheRetention,
+        allowFork: options.delegateTask.allowFork,
+        getForkContext: options.getResearchForkContext,
+        telemetry: options.telemetry,
+        workerStore: options.delegateTask.workerStore,
+        onSpillArtifact: options.delegateTask.onSpillArtifact,
+        parentObservations: options.observations,
+        mcpToolCatalog: options.mcpTools,
+        createChildRegistry: options.delegateTask.createChildRegistry
+      })
+    )
+    tools.push(delegateTool)
+  }
+
   return new ToolRegistry(cwd ?? '(no project workspace)', tools, registryOptions)
 }
 
 export { createWorkspaceTools }
-export type { FoldContextOptions, ResearchForkContext, ToolProfile, WorkspaceToolOptions }
+export type {
+  FoldContextOptions,
+  ResearchForkContext,
+  ToolProfile,
+  WorkspaceCodeModeOptions,
+  WorkspaceDelegateTaskOptions,
+  WorkspaceToolOptions
+}

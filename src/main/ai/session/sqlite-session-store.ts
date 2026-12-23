@@ -30,10 +30,19 @@ import type { SessionDiagnostics } from '@shared/ipc/schemas/diagnostics'
 import type { TaskProgress } from '@mico/coding-agent'
 import type { ToolExecutionTrace } from '@mico/agent-core'
 import type {
+  SessionAuthorizationAuditRecord,
   SessionStore,
+  SessionTaskGraphPort,
+  StoredSessionTaint,
+  StoredSessionTaintUpdate,
   PendingTurnContext,
   TurnRunHandle as AgentTurnHandle
 } from '@mico/coding-agent'
+import { AuthorizationLedger } from './authorization-ledger'
+import { AuxiliaryUsageStore } from './auxiliary-usage'
+import { DurableApprovalStore } from './durable-approvals'
+import { GoalRunner } from './goal-runner'
+import { SessionTaskGraphStore } from './task-graph'
 import {
   type CompactionNotice,
   CompactionNoticeSchema,
@@ -277,6 +286,11 @@ function toContextFoldRecord(row: ContextFoldRow): ContextFoldRecord {
 }
 
 class SqliteSessionStore implements SessionStore {
+  readonly authorizationLedger: AuthorizationLedger
+  readonly auxiliaryUsage: AuxiliaryUsageStore
+  readonly taskGraph: SessionTaskGraphStore
+  readonly durableApprovals: DurableApprovalStore
+  readonly goalRunner: GoalRunner
   private readonly dependencies: {
     database: SessionDatabase
     createId: () => string
@@ -311,6 +325,11 @@ class SqliteSessionStore implements SessionStore {
     this.compactionLeaseTtlMs = compactionLeaseTtlMs
     this.assertSessionIdle = assertSessionIdle
     this.onSessionDeleted = onSessionDeleted
+    this.authorizationLedger = new AuthorizationLedger({ database, createId, now })
+    this.auxiliaryUsage = new AuxiliaryUsageStore(database, { now })
+    this.taskGraph = new SessionTaskGraphStore({ database, now })
+    this.durableApprovals = new DurableApprovalStore({ database, createId, now })
+    this.goalRunner = new GoalRunner({ database, createId, now })
     this.eventLog = new SessionEventLog(this.dependencies)
     this.journal = new SessionToolJournal(database, this.eventLog)
     this.followUps = new SessionFollowUps(database, this.eventLog)
@@ -430,6 +449,70 @@ class SqliteSessionStore implements SessionStore {
     return this.eventLog.artifacts.createObservationBackingStore(sessionId)
   }
 
+  readSessionTaint(sessionId: string): StoredSessionTaint | null {
+    this.findSession(sessionId)
+    const taint = this.authorizationLedger.readSessionTaint(sessionId)
+    return {
+      privateDataRead: taint.privateDataRead,
+      untrustedExternalIngested: taint.untrustedExternalIngested
+    }
+  }
+
+  recordSessionTaint(sessionId: string, update: StoredSessionTaintUpdate): void {
+    this.findSession(sessionId)
+    this.authorizationLedger.recordSessionTaint(sessionId, {
+      ...update,
+      actor: this.dependencies.ownerId
+    })
+  }
+
+  recordAuthorizationDecision(
+    input: SessionAuthorizationAuditRecord & {
+      readonly sessionId: string
+      readonly runId?: string | null
+    }
+  ): void {
+    this.findSession(input.sessionId)
+    const actor =
+      input.decision === 'auto_approved' || input.decision === 'policy_blocked' ? 'policy' : 'user'
+    this.authorizationLedger.recordDecision({
+      sessionId: input.sessionId,
+      runId: input.runId ?? null,
+      toolCallId: input.toolCallId,
+      toolName: input.toolName,
+      argsSha256: input.argsSha256,
+      decision: input.decision,
+      reason: input.reason,
+      intent: input.intent ?? null,
+      sandboxMode: input.sandboxMode ?? null,
+      actor,
+      ruleScope: input.ruleScope ?? null,
+      modifiedArgsSha256: input.modifiedArgsSha256 ?? null,
+      feedback: input.feedback ?? null
+    })
+  }
+
+  getTaskGraphStore(sessionId: string): SessionTaskGraphPort {
+    const session = this.findSession(sessionId)
+    return this.taskGraph.bind(sessionId, session.active_branch_id, {
+      actor: this.dependencies.ownerId
+    })
+  }
+
+  hasUnsettledToolOutcomes(sessionId: string): boolean {
+    this.findSession(sessionId)
+    const row = this.dependencies.database.connection
+      .prepare<[string], { found: number }>(
+        `SELECT 1 AS found
+         FROM tool_ledger
+         WHERE session_id = ?
+           AND state IN ('accepted', 'started', 'unknown_pending_reconcile')
+         LIMIT 1`
+      )
+      .get(sessionId)
+    return row !== undefined
+  }
+
   getActiveLease(sessionId: string, leaseKind: SessionLeaseKind): SessionLeaseRecord | null {
     this.findSession(sessionId)
     return this.leases.getActive(sessionId, leaseKind, this.dependencies.now())
@@ -540,6 +623,28 @@ class SqliteSessionStore implements SessionStore {
           now
         )
       }
+
+      // Inherit the structured Task DAG independently onto the forked branch.
+      db.prepare(
+        `INSERT INTO working_task_nodes (
+           session_id, branch_id, node_id, graph_revision, title, status,
+           scope_files_json, acceptance_check, evidence_receipt_id,
+           attempt_count, notes, created_tx, updated_tx, created_at, updated_at
+         )
+         SELECT session_id, ?, node_id, graph_revision, title, status,
+                scope_files_json, acceptance_check, evidence_receipt_id,
+                attempt_count, notes, ?, ?, ?, ?
+         FROM working_task_nodes
+         WHERE session_id = ? AND branch_id = ?`
+      ).run(branchId, txId, txId, now, now, sessionId, targetNode.branch_id)
+      db.prepare(
+        `INSERT INTO working_task_edges (
+           session_id, branch_id, node_id, depends_on_node_id
+         )
+         SELECT session_id, ?, node_id, depends_on_node_id
+         FROM working_task_edges
+         WHERE session_id = ? AND branch_id = ?`
+      ).run(branchId, sessionId, targetNode.branch_id)
 
       if (activate) {
         db.prepare(
@@ -1155,6 +1260,66 @@ class SqliteSessionStore implements SessionStore {
         'A summary is already running for this session.'
       )
       this.compactionLeaseEpochs.set(sessionId, lease.leaseEpoch)
+    })
+  }
+
+  /**
+   * Acquires the durable compaction lease while a turn run is active (`CompactionTurnAdmission.tla`),
+   * blocking concurrent manual compaction and deletion while verifying no tool outcomes are unknown.
+   */
+  beginMidTurnCompaction(sessionId: string): void {
+    this.dependencies.database.transaction(() => {
+      this.findSession(sessionId)
+      if (this.hasUnsettledToolOutcomes(sessionId)) {
+        throw new Error('Mid-turn compaction cannot start while tool outcomes are unsettled.')
+      }
+      const lease = this.leases.acquireOrThrow(
+        {
+          sessionId,
+          leaseKind: 'compaction',
+          ownerId: this.dependencies.ownerId,
+          ttlMs: this.compactionLeaseTtlMs,
+          now: this.dependencies.now()
+        },
+        'A summary is already running for this session.'
+      )
+      this.compactionLeaseEpochs.set(sessionId, lease.leaseEpoch)
+    })
+  }
+
+  /**
+   * Commits a durable checkpoint at a settled completed-turn boundary during an active turn,
+   * asserting compaction lease fencing and zero unknown/unsettled tool outcomes.
+   */
+  acceptMidTurnContextCheckpoint(input: {
+    sessionId: string
+    summary: string
+    coverage: { throughSequence: number }
+    sourceDigest: string
+    trigger?: 'manual' | 'auto'
+  }): { checkpointEventId: string } {
+    const payload = ContextCheckpointSchema.parse({
+      trigger: input.trigger ?? 'auto',
+      summary: input.summary,
+      coverage: input.coverage,
+      sourceDigest: input.sourceDigest
+    })
+    return this.dependencies.database.transaction(() => {
+      this.findSession(input.sessionId)
+      if (this.hasUnsettledToolOutcomes(input.sessionId)) {
+        throw new Error('Mid-turn checkpoint cannot commit while tool outcomes are unsettled.')
+      }
+      const now = this.dependencies.now()
+      const heldEpoch = this.compactionLeaseEpochs.get(input.sessionId)
+      if (heldEpoch !== undefined) {
+        this.leases.assertFencing(input.sessionId, 'compaction', heldEpoch, now)
+      } else {
+        const activeLease = this.leases.getActive(input.sessionId, 'compaction', now)
+        if (activeLease && activeLease.ownerId !== this.dependencies.ownerId) {
+          throw new Error('A summary is already running for this session.')
+        }
+      }
+      return { checkpointEventId: this.eventLog.checkpoints.accept(input.sessionId, payload) }
     })
   }
 

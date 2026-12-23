@@ -57,6 +57,7 @@ export interface SpecCriticOptions {
   readonly maxCodeChars?: number
   readonly criticTimeoutMs?: number
   readonly telemetry?: TelemetryContext
+  readonly resolveTelemetry?: (sessionId: string) => TelemetryContext | undefined
 }
 
 type CriticTurnState = {
@@ -448,21 +449,23 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
           }
         }
         const timer = setTimeout(() => criticController.abort(), effectiveTimeoutMs)
+        const activeTelemetry =
+          options.telemetry ?? options.resolveTelemetry?.(event.sessionId ?? '')
         const spanId = `critic-${randomUUID().slice(0, 8)}`
         const spanStartMs = performance.now()
-        const spanStart: TelemetrySpanStart | null = options.telemetry
+        const spanStart: TelemetrySpanStart | null = activeTelemetry
           ? {
-              traceId: options.telemetry.traceId,
+              traceId: activeTelemetry.traceId,
               spanId,
               kind: 'model_step',
               name: 'spec-critic',
               startedAtMs: spanStartMs
             }
           : null
-        if (spanStart && options.telemetry?.parentSpanId) {
-          spanStart.parentSpanId = options.telemetry.parentSpanId
+        if (spanStart && activeTelemetry?.parentSpanId) {
+          spanStart.parentSpanId = activeTelemetry.parentSpanId
         }
-        if (spanStart) options.telemetry?.sink.onSpanStart?.(spanStart)
+        if (spanStart) activeTelemetry?.sink.onSpanStart?.(spanStart)
 
         try {
           const stream = await criticProvider.stream({
@@ -501,10 +504,10 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
               }
             }
           }
-          if (options.telemetry) {
+          if (activeTelemetry) {
             const finishedAtMs = performance.now()
             const spanEnd: TelemetrySpanEnd = {
-              traceId: options.telemetry.traceId,
+              traceId: activeTelemetry.traceId,
               spanId,
               kind: 'model_step',
               name: 'spec-critic',
@@ -513,12 +516,11 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
               durationMs: Math.max(0, Math.round(finishedAtMs - spanStartMs)),
               status: 'ok'
             }
-            if (options.telemetry.parentSpanId)
-              spanEnd.parentSpanId = options.telemetry.parentSpanId
+            if (activeTelemetry.parentSpanId) spanEnd.parentSpanId = activeTelemetry.parentSpanId
             if (usage) spanEnd.usage = usage
             if (finishReason) spanEnd.finishReason = finishReason
             if (ttftMs !== undefined) spanEnd.timeToFirstTokenMs = ttftMs
-            options.telemetry.sink.onSpanEnd?.(spanEnd)
+            activeTelemetry.sink.onSpanEnd?.(spanEnd)
           }
 
           const parsed = parseSpecCriticOutput(responseText)
@@ -535,10 +537,10 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
             continuationPrompt: `Independent specification audit found concrete defect(s) in your modified files:\n${gapLines}\n\nFix these exact defect(s) directly, then re-run the test suite once to confirm it passes.`
           }
         } catch {
-          if (options.telemetry) {
+          if (activeTelemetry) {
             const finishedAtMs = performance.now()
             const spanEnd: TelemetrySpanEnd = {
-              traceId: options.telemetry.traceId,
+              traceId: activeTelemetry.traceId,
               spanId,
               kind: 'model_step',
               name: 'spec-critic',
@@ -547,9 +549,8 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
               durationMs: Math.max(0, Math.round(finishedAtMs - spanStartMs)),
               status: criticController.signal.aborted ? 'aborted' : 'error'
             }
-            if (options.telemetry.parentSpanId)
-              spanEnd.parentSpanId = options.telemetry.parentSpanId
-            options.telemetry.sink.onSpanEnd?.(spanEnd)
+            if (activeTelemetry.parentSpanId) spanEnd.parentSpanId = activeTelemetry.parentSpanId
+            activeTelemetry.sink.onSpanEnd?.(spanEnd)
           }
           // Fail open: critic errors or timeouts never block a passing turn.
           return undefined

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { TelemetrySink } from '@mico/agent-core'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import type { Models } from '@main/ai/models'
 import { CodingAgent, type CodingAgentOptions } from '@mico/coding-agent'
@@ -8,10 +9,15 @@ import type { AgentSettings } from '@shared/ipc/schemas/agent-settings'
 import type { DesktopSettings } from '@shared/ipc/schemas/preferences'
 import type { NetworkPreferences } from '@shared/ipc/schemas/system-settings'
 import { createAgentPolicy } from './agent-policy'
+import { ToolApprovals } from './approvals'
+import type { AuthorizationLedger } from './authorization-ledger'
+import { createTelemetryUsageSink, type AuxiliaryUsageStore } from './auxiliary-usage'
+import type { DurableApprovalStore } from './durable-approvals'
+import type { GoalRunner } from './goal-runner'
 import { HarnessExtensionCache } from './harness-extensions'
 import { projectReferences } from './project-references'
 import { SqliteSessionStore } from './sqlite-session-store'
-import { ToolApprovals } from './approvals'
+import type { SessionTaskGraphStore } from './task-graph'
 
 interface SessionHostOptions
   extends Omit<
@@ -47,6 +53,11 @@ type DesktopSessions = Pick<
 class SessionHost {
   readonly agent: CodingAgent
   readonly sessions: DesktopSessions
+  readonly authorizationLedger: AuthorizationLedger
+  readonly auxiliaryUsage: AuxiliaryUsageStore
+  readonly taskGraph: SessionTaskGraphStore
+  readonly durableApprovals: DurableApprovalStore
+  readonly goalRunner: GoalRunner
   private readonly permissions: ToolApprovals
   private readonly harnessExtensions?: HarnessExtensionCache
   private readonly scheduledReadonlySessions = new Set<string>()
@@ -90,13 +101,35 @@ class SessionHost {
               }
             }
             return agent?.getActiveTurnProvider(sessionId)
-          }
+          },
+          resolveSpecCriticTelemetry: (sessionId) => agent?.getActiveTurnTelemetry(sessionId)
         })
       : undefined
     this.harnessExtensions = harnessCache
 
+    const customTelemetrySinkFactory = options.createTelemetrySink
     agent = new CodingAgent({
       ...options,
+      createTelemetrySink: (telemetryInput) => {
+        const forwarded = customTelemetrySinkFactory?.(telemetryInput)
+        let inner: TelemetrySink | undefined
+        const resolveInner = (): TelemetrySink => {
+          inner ??= createTelemetryUsageSink({
+            store: runtime.auxiliaryUsage,
+            sessionId: telemetryInput.sessionId,
+            runId: telemetryInput.getRunId() ?? null,
+            providerId: telemetryInput.providerId,
+            modelId: telemetryInput.modelId,
+            forwardTo: forwarded
+          })
+          return inner
+        }
+        return {
+          onSpanStart: (span) => resolveInner().onSpanStart?.(span),
+          onSpanEnd: (span) => resolveInner().onSpanEnd?.(span),
+          onRetry: (event) => resolveInner().onRetry?.(event)
+        }
+      },
       getExtensionRunner:
         options.getExtensionRunner ??
         (harnessCache && agentSettings ? () => harnessCache.getRunner(agentSettings()) : undefined),
@@ -133,11 +166,16 @@ class SessionHost {
       requestApproval: (request, signal, emit) => {
         // Fail closed for unattended non-window runs (e.g. scheduled read-only tasks).
         if (request.ownerId === 'scheduler') return Promise.resolve(false)
-        return permissions.request(request, signal, emit)
+        return permissions.requestOutcome(request, signal, emit)
       }
     })
     this.agent = agent
     this.sessions = runtime
+    this.authorizationLedger = runtime.authorizationLedger
+    this.auxiliaryUsage = runtime.auxiliaryUsage
+    this.taskGraph = runtime.taskGraph
+    this.durableApprovals = runtime.durableApprovals
+    this.goalRunner = runtime.goalRunner
     this.permissions = permissions
   }
 

@@ -1,3 +1,4 @@
+import type { TelemetryContext } from '@mico/agent-core'
 import type { ChatProvider, ModelReasoningCapabilities } from '@mico/ai-providers'
 import type {
   ExecutionProfileSnapshot,
@@ -114,6 +115,10 @@ class CodingAgent {
 
   getActiveTurnProvider(sessionId: string): ChatProvider | undefined {
     return this.executor.getActiveTurnProvider(sessionId)
+  }
+
+  getActiveTurnTelemetry(sessionId: string): TelemetryContext | undefined {
+    return this.executor.getActiveTurnTelemetry(sessionId)
   }
 
   cancelCompaction(sessionId: string): Promise<void> {

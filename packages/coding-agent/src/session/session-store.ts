@@ -4,8 +4,13 @@ import type { ObservationBackingStore } from '../context/observations'
 import type { TaskProgress } from '../contracts/task-progress'
 import type {
   ChatMessage,
+  CommandIntent,
   ExecutionProfileSnapshot,
+  PermissionSessionRule,
   SteeringReceipt,
+  TaskGraphSnapshot,
+  TaskGraphUpdateInput,
+  TaskGraphUpdateResult,
   TurnSteerRequest,
   SessionSummary,
   TurnFailure
@@ -30,6 +35,7 @@ interface PendingTurnContext extends TurnContextSource {
 
 /** A single accepted turn with synchronous acknowledgements for execution facts. */
 interface TurnRunHandle extends ExecutionJournal, TurnContextSource {
+  readonly runId?: string
   profile: ExecutionProfileSnapshot
   /** End of the original request and accepted context in replay, before any retried steps. */
   turnContextEnd?: number
@@ -78,12 +84,73 @@ interface StoredContextFold {
   readonly estimatedSavedTokens?: number
 }
 
+interface StoredSessionTaint {
+  readonly privateDataRead: boolean
+  readonly untrustedExternalIngested: boolean
+}
+
+interface StoredSessionTaintUpdate {
+  readonly privateDataRead?: boolean
+  readonly untrustedExternalIngested?: boolean
+}
+
+type SessionAuthorizationDecisionKind =
+  | 'auto_approved'
+  | 'user_approved'
+  | 'user_modified'
+  | 'session_rule_approved'
+  | 'user_denied'
+  | 'policy_blocked'
+  | 'approval_expired'
+  | 'approval_cancelled'
+
+interface SessionAuthorizationAuditRecord {
+  readonly toolCallId: string
+  readonly toolName: string
+  readonly argsSha256: string
+  readonly decision: SessionAuthorizationDecisionKind
+  readonly reason: string
+  readonly intent?: CommandIntent
+  readonly sandboxMode?: 'seatbelt' | 'bwrap' | 'none'
+  readonly ruleScope?: PermissionSessionRule
+  readonly modifiedArgsSha256?: string
+  readonly feedback?: string
+}
+
+interface SessionTaskGraphPort {
+  read(): TaskGraphSnapshot | Promise<TaskGraphSnapshot>
+  update(input: TaskGraphUpdateInput): TaskGraphUpdateResult | Promise<TaskGraphUpdateResult>
+}
+
 /** Persistence supplied by the host for turn admission, recovery, and compaction. */
 interface SessionStore {
   /** Latest acknowledged handoff in this session, including after a checkpoint or restart. */
   readTaskProgress?(sessionId: string): TaskProgress | null
   /** Optional restart-durable CAS + FTS5 observation store for `ReadToolResult` handles. */
   getObservationBackingStore?(sessionId: string): ObservationBackingStore
+  /** Optional durable session taint flags (monotonic across restarts and compaction). */
+  readSessionTaint?(sessionId: string): StoredSessionTaint | null
+  recordSessionTaint?(sessionId: string, update: StoredSessionTaintUpdate): void
+  /** Optional tamper-evident authorization decision audit ledger hook. */
+  recordAuthorizationDecision?(
+    input: SessionAuthorizationAuditRecord & {
+      readonly sessionId: string
+      readonly runId?: string | null
+    }
+  ): void
+  /** Optional durable branch-scoped structured Task DAG store. */
+  getTaskGraphStore?(sessionId: string): SessionTaskGraphPort
+  /** Optional check indicating whether any tool call in this session has an unsettled/unknown outcome. */
+  hasUnsettledToolOutcomes?(sessionId: string): boolean
+  /** Optional mid-turn compaction lease acquisition while a turn run is active (CompactionTurnAdmission.tla). */
+  beginMidTurnCompaction?(sessionId: string): void
+  /** Optional mid-turn checkpoint commit at a settled completed-turn boundary while a run is active. */
+  acceptMidTurnContextCheckpoint?(
+    input: CheckpointReference & {
+      summary: string
+      trigger: 'manual' | 'auto'
+    }
+  ): { checkpointEventId: string }
   /** Optional quarantined session constraints surviving lossy compaction. */
   listConstraints?(sessionId: string): readonly StoredSessionConstraint[]
   recordConstraint?(input: {
@@ -158,6 +225,11 @@ type TurnAdmissionStore = Pick<
   | 'previewTurn'
   | 'readTaskProgress'
   | 'getObservationBackingStore'
+  | 'readSessionTaint'
+  | 'recordSessionTaint'
+  | 'recordAuthorizationDecision'
+  | 'getTaskGraphStore'
+  | 'hasUnsettledToolOutcomes'
   | 'listConstraints'
   | 'listContextFolds'
   | 'resolveFoldSequenceRange'
@@ -178,12 +250,17 @@ type SessionCompactionStore = Pick<
   | 'getCompactionSource'
   | 'getLatestCheckpointCoverage'
   | 'acceptContextCheckpoint'
+  | 'acceptMidTurnContextCheckpoint'
   | 'getDefaultProfile'
   | 'beginCompaction'
+  | 'beginMidTurnCompaction'
   | 'endCompaction'
+  | 'hasUnsettledToolOutcomes'
   | 'recordCompactionNotice'
   | 'listConstraints'
   | 'recordConstraint'
+  | 'resolveFoldSequenceRange'
+  | 'recordContextFold'
 >
 type SessionTitleStore = Pick<SessionStore, 'renameSessionIfCurrentTitle'>
 
@@ -191,13 +268,18 @@ export type {
   CompactionNoticeReason,
   PendingTurnContext,
   ProviderUserMessage,
+  SessionAuthorizationAuditRecord,
+  SessionAuthorizationDecisionKind,
   SessionCompactionReadStore,
   SessionCompactionStore,
   SessionProfileStore,
   SessionStore,
+  SessionTaskGraphPort,
   SessionTitleStore,
   StoredContextFold,
   StoredSessionConstraint,
+  StoredSessionTaint,
+  StoredSessionTaintUpdate,
   TurnAdmissionStore,
   TurnRunHandle
 }

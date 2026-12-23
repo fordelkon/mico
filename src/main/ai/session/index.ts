@@ -1,4 +1,85 @@
 export { SessionHost, type SessionHostOptions, type DesktopSessions } from './session-host'
+export {
+  AuthorizationLedger,
+  type AuthorizationChainVerification,
+  type AuthorizationDecisionRecord,
+  type AuthorizationLedgerDecision,
+  type AuthorizationLedgerDependencies,
+  type RecordAuthorizationDecisionInput,
+  type SessionTaintRecord,
+  type SessionTaintUpdate
+} from './authorization-ledger'
+export {
+  AuxiliaryUsageStore,
+  createTelemetryUsageSink,
+  type AuxiliaryStepRecord,
+  type AuxiliaryStepSourceKind,
+  type AuxiliaryTokenBucket,
+  type AuxiliaryUsageStoreOptions,
+  type AuxiliaryUsageSummary,
+  type RecordAuxiliaryStepInput,
+  type TelemetryUsageSinkOptions
+} from './auxiliary-usage'
+export {
+  ApprovalRefusalSafetyError,
+  DEFAULT_DURABLE_APPROVAL_TTL_MS,
+  DurableApprovalDecisionSchema,
+  DurableApprovalStateError,
+  DurableApprovalStatusSchema,
+  DurableApprovalStore,
+  computeApprovalArgsSha256,
+  computeApprovalIdempotencyKey,
+  type ClaimApprovalErrorCode,
+  type ClaimDurableApprovalResult,
+  type DecideApprovalErrorCode,
+  type DecideDurableApprovalInput,
+  type DecideDurableApprovalResult,
+  type DurableApprovalDecision,
+  type DurableApprovalRecord,
+  type DurableApprovalStatus,
+  type DurableApprovalStoreOptions,
+  type HibernatePendingApprovalInput
+} from './durable-approvals'
+export {
+  DEFAULT_GOAL_BUDGET,
+  GoalAttemptStatusSchema,
+  GoalBudgetSchema,
+  GoalRunner,
+  GoalStatusSchema,
+  RuntimeVerdictReceiptSchema,
+  type CreateGoalInput,
+  type GoalAttemptRecord,
+  type GoalAttemptStatus,
+  type GoalBudget,
+  type GoalExecutionDriver,
+  type GoalRecord,
+  type GoalRunSummary,
+  type GoalRunnerOptions,
+  type GoalStatus,
+  type GoalStepResult,
+  type GoalStopReason,
+  type GoalTurnRequest,
+  type GoalTurnResult,
+  type GoalVerificationOutput,
+  type GoalVerificationRequest,
+  type ListGoalsOptions,
+  type RecoveredGoalsSummary,
+  type ResumeGoalOptions,
+  type RuntimeVerdictReceipt
+} from './goal-runner'
+export {
+  SessionTaskGraphStore,
+  type BoundSessionTaskGraphStore,
+  type SessionTaskGraphStoreOptions,
+  type SessionTaskGraphWriteOptions,
+  type TaskGraphErrorCode,
+  type TaskGraphNode,
+  type TaskGraphNodeStatus,
+  type TaskGraphNodeUpsert,
+  type TaskGraphSnapshot,
+  type TaskGraphUpdateInput,
+  type TaskGraphUpdateResult
+} from './task-graph'
 export type { RunTokenCacheSummary, SessionTokenCacheSummary } from './diagnostics'
 export type {
   BranchSessionOptions,

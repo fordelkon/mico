@@ -35,9 +35,14 @@ export { CodingAgent, type CodingAgentOptions } from './runtime/coding-agent'
 export { type InterruptedDisplayEntry, restoreInterruptedReply } from './presentation/display'
 export { type ModelSelection, ModelSelectionError } from './models/model-selection'
 export type {
+  SessionAuthorizationAuditRecord,
+  SessionAuthorizationDecisionKind,
   SessionCompactionReadStore,
   SessionCompactionStore,
   SessionProfileStore,
+  SessionTaskGraphPort,
+  StoredSessionTaint,
+  StoredSessionTaintUpdate,
   PendingTurnContext,
   ProviderUserMessage,
   SessionStore,
@@ -512,7 +517,112 @@ export {
   createLocalBashOperations,
   resolveActiveBashSandbox
 } from './tools/operations'
-export { type ToolApprovalRequest, ToolPermissionDeniedError } from './tools/permissions'
+export {
+  buildDecodedSafetyView,
+  hasEncodedSecretMaterial,
+  REDACTED_SECRET_PLACEHOLDER,
+  redactSecrets,
+  type DecodedSafetyView,
+  type SecretRedactionResult,
+  type SourceSpan
+} from './tools/security/secret-redactor'
+export {
+  computeToolInputSha256,
+  isApprovalGranted,
+  SessionApprovalRules,
+  suggestSessionRule,
+  ToolPermissionDeniedError,
+  validateModifiedToolOperation,
+  type AuthorizationAuditRecord,
+  type AuthorizationDecisionKind,
+  type ToolApprovalDecision,
+  type ToolApprovalOutcome,
+  type ToolApprovalRequest,
+  type ToolAuthorizationResult,
+  type ToolPermissionOptions
+} from './tools/permissions'
+export {
+  createToolProgram,
+  type McpToolClassification,
+  type ProgramTaintSummary,
+  type ToolProgramOptions
+} from './tools/tool-program'
+export {
+  CodeProgramInputSchema,
+  createCodeProgramTool,
+  MAX_CODE_PROGRAM_CHARS,
+  MAX_CODE_PROGRAM_RESULT_BYTES,
+  type CodeProgramInput,
+  type CodeProgramSpillResult,
+  type CodeProgramToolOptions
+} from './tools/code-program'
+export {
+  DEFAULT_CODE_MODE_MAX_CONSOLE_BYTES,
+  DEFAULT_CODE_MODE_MAX_RPC_CALLS,
+  DEFAULT_CODE_MODE_MEMORY_BYTES,
+  DEFAULT_CODE_MODE_STACK_BYTES,
+  DEFAULT_CODE_MODE_TIMEOUT_MS,
+  MAX_CODE_MODE_TIMEOUT_MS,
+  QuickJsWasmCodeExecutor,
+  type CodeModeErrorKind,
+  type CodeModeExecutionLimits,
+  type CodeModeExecutionResult,
+  type CodeModeHostBridge,
+  type CodeModeRpcRequest,
+  type CodeModeSandboxExecutor
+} from './sandbox/code-mode-executor'
+export {
+  DEFAULT_MAX_SCHEMA_DEPTH,
+  DEFAULT_MAX_SCHEMA_NODES,
+  generateMcpToolStubs,
+  jsonSchemaToTypeScript,
+  type GenerateMcpStubsOptions,
+  type JsonSchemaToTsOptions,
+  type McpStubToolDescriptor
+} from './sandbox/ts-stub-generator'
+export {
+  SubagentWorkerStore,
+  createDelegateTaskTool,
+  type ChildRegistryRequest,
+  type DelegateTaskToolOptions,
+  type ResolvedSubagentProvider,
+  type ResumableWorkerSnapshot,
+  type SubagentArtifactSpillMeta
+} from './tools/delegate-task-tool'
+export {
+  createInMemoryTaskGraphStore,
+  createTaskGraphTools,
+  type SyncTaskGraphStore,
+  type TaskGraphStore
+} from './tools/task-graph-tool'
+export {
+  FileLeaseConflictError,
+  FileLeaseRegistry,
+  createFileLeaseInterceptor,
+  matchesAnyLeasePattern,
+  normalizeWorkspaceRelativePath,
+  type FileLeaseAcquireResult,
+  type FileLeaseConflict,
+  type FileLeaseInterceptorOptions
+} from './workspace/file-leases'
+export {
+  WorktreePool,
+  computeWorkspaceFileHashes,
+  computeWorkspaceTreeHash,
+  createBulkheadGuardInterceptor,
+  detectBulkheadBashHazard,
+  type WorktreeLease,
+  type WorktreePoolOptions,
+  type WorktreePruneReport
+} from './workspace/worktree-pool'
+export {
+  executePatchTransaction,
+  isProtectedRelativePath,
+  type ExecutePatchTransactionInput,
+  type PatchTransactionFailureStage,
+  type PatchTransactionResult,
+  type PatchVerifyCommandResult
+} from './workspace/patch-transaction'
 export {
   type AfterToolCallContext,
   type AfterToolCallModification,
@@ -532,6 +642,8 @@ export {
   createWorkspaceTools,
   type ResearchForkContext,
   type ToolProfile,
+  type WorkspaceCodeModeOptions,
+  type WorkspaceDelegateTaskOptions,
   type WorkspaceToolOptions
 } from './tools/workspace-tools'
 export {

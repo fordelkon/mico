@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import type { TelemetryContext } from '@mico/agent-core'
 import type { ChatProvider } from '@mico/ai-providers'
 import {
   createExtensionRunner,
@@ -21,6 +22,7 @@ interface HarnessExtensionCacheOptions {
     modelEntryId: string | null,
     sessionId: string
   ) => ChatProvider | undefined
+  resolveSpecCriticTelemetry?: (sessionId: string) => TelemetryContext | undefined
 }
 
 /**
@@ -87,6 +89,7 @@ class HarnessExtensionCache {
         ? {
             resolveProvider: (sessionId) =>
               this.options.resolveSpecCriticProvider(sc.model, sessionId),
+            resolveTelemetry: this.options.resolveSpecCriticTelemetry,
             thinkingEffort: sc.thinkingEffort,
             preferDiff: sc.preferDiff,
             criticTimeoutMs: sc.criticTimeoutSeconds * 1_000,

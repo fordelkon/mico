@@ -1,3 +1,4 @@
+import type { TelemetryContext, TelemetrySink } from '@mico/agent-core'
 import type { CacheRetention } from '@mico/ai-providers'
 import {
   DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS,
@@ -8,7 +9,7 @@ import type { TurnAdmissionStore } from '../../session/session-store'
 import type { ExtensionRunner } from '../../extensions'
 import type { PromptPreset } from '../../prompt/system-prompt'
 import type { RegisteredAgentTool } from '../../tools/contract'
-import type { ToolApprovalRequest } from '../../tools/permissions'
+import type { ToolApprovalOutcome, ToolApprovalRequest } from '../../tools/permissions'
 import type { McpToolSource } from '../../tools/mcp-tools'
 import type { WorkspaceOperations } from '../../tools/operations'
 import type { ToolProfile } from '../../tools/workspace-tools'
@@ -46,7 +47,15 @@ type RequestApproval = (
   request: ToolApprovalRequest & { ownerId: string; sessionId: string; requestId: string },
   signal: AbortSignal,
   emit: (data: ToolPermissionData) => void
-) => Promise<boolean>
+) => Promise<ToolApprovalOutcome>
+
+interface TurnTelemetrySinkInput {
+  readonly sessionId: string
+  readonly requestId: string
+  readonly getRunId: () => string | undefined
+  readonly providerId: string
+  readonly modelId: string
+}
 
 /** Resolved once for each turn attempt, including retries and nested read workers. */
 type TurnPolicy = Pick<
@@ -64,6 +73,8 @@ type TurnPolicy = Pick<
   | 'resolveResearchProvider'
   | 'maxTotalWorkerTokens'
   | 'maxConsecutiveResearchFailures'
+  | 'codeMode'
+  | 'delegateTask'
   | 'operations'
   | 'bashDefaultTimeoutMs'
   | 'promptPreset'
@@ -86,10 +97,11 @@ type TurnAdmissionOptions = {
   getProjectReferences?: TurnContextOptions['getProjectReferences']
   skillPreferences?: TurnContextOptions['skillPreferences']
   requestApproval: RequestApproval
+  createTelemetrySink?: (input: TurnTelemetrySinkInput) => TelemetrySink | undefined
   profiles: SessionModelProfile
   runtime: TurnAdmissionStore
   compactor?: Pick<SessionCompactor, 'compact'> &
-    Partial<Pick<SessionCompactor, 'isAutoCompactionCircuitOpen'>>
+    Partial<Pick<SessionCompactor, 'isAutoCompactionCircuitOpen' | 'compactMidTurn'>>
   applicationInputBudgetTokens?: number | false
   /** A percentage triggers earlier summaries. False keeps the input cap and manual summaries. */
   getAutoCompactionPercent?: () => number | false | undefined
@@ -98,6 +110,8 @@ type TurnAdmissionOptions = {
   customTools?: readonly RegisteredAgentTool[]
   toolProfile?: ToolProfile
   excludeTools?: readonly string[]
+  codeMode?: TurnContextOptions['codeMode']
+  delegateTask?: TurnContextOptions['delegateTask']
   operations?: WorkspaceOperations
   promptPreset?: PromptPreset
   cacheRetention?: CacheRetention
@@ -116,6 +130,7 @@ function createTurnAdmission({
   runtime,
   profiles,
   requestApproval,
+  createTelemetrySink,
   compactor,
   getAutoCompactionPercent,
   getSessionState,
@@ -174,6 +189,38 @@ function createTurnAdmission({
     }
     const sessionState = getSessionState?.(request.sessionId)
     const observationBackingStore = runtime.getObservationBackingStore?.(request.sessionId)
+    let activeRunId: string | undefined
+    const telemetrySink = createTelemetrySink?.({
+      sessionId: request.sessionId,
+      requestId: request.requestId,
+      getRunId: () => activeRunId,
+      providerId: configuration.provider,
+      modelId: configuration.modelId
+    })
+    const turnTelemetry: TelemetryContext | undefined = telemetrySink
+      ? { traceId: request.requestId, sink: telemetrySink }
+      : undefined
+    const readSessionTaint = runtime.readSessionTaint
+      ? () => runtime.readSessionTaint?.(request.sessionId) ?? null
+      : undefined
+    const recordSessionTaint = runtime.recordSessionTaint
+      ? (update: { privateDataRead?: boolean; untrustedExternalIngested?: boolean }) =>
+          runtime.recordSessionTaint?.(request.sessionId, update)
+      : undefined
+    const onAuthorizationDecision = runtime.recordAuthorizationDecision
+      ? (record: Parameters<NonNullable<TurnContextOptions['onAuthorizationDecision']>>[0]) => {
+          try {
+            runtime.recordAuthorizationDecision?.({
+              ...record,
+              sessionId: request.sessionId,
+              runId: activeRunId ?? null
+            })
+          } catch {
+            // Audit ledger failures must not destabilize active tool settlement.
+          }
+        }
+      : undefined
+    const taskGraphStore = runtime.getTaskGraphStore?.(request.sessionId)
     const listConstraints = runtime.listConstraints
       ? () => runtime.listConstraints?.(request.sessionId) ?? []
       : undefined
@@ -211,6 +258,11 @@ function createTurnAdmission({
       extensions: extensionRunner,
       sessionState,
       observationBackingStore,
+      readSessionTaint,
+      recordSessionTaint,
+      onAuthorizationDecision,
+      taskGraphStore,
+      telemetry: turnTelemetry,
       listConstraints,
       listContextFolds,
       recordContextFold,
@@ -284,6 +336,12 @@ function createTurnAdmission({
         }
         if (policy.maxConsecutiveResearchFailures !== undefined) {
           preparationOptions.maxConsecutiveResearchFailures = policy.maxConsecutiveResearchFailures
+        }
+        if (policy.codeMode !== undefined) {
+          preparationOptions.codeMode = policy.codeMode
+        }
+        if (policy.delegateTask !== undefined) {
+          preparationOptions.delegateTask = policy.delegateTask
         }
         if (policy.maxDurationMs !== undefined) {
           preparationOptions.maxDurationMs = policy.maxDurationMs
@@ -372,6 +430,7 @@ function createTurnAdmission({
     })
     // Own the run before profile updates or replay capture can fail.
     turn.handle = handle
+    activeRunId = handle.runId
     signal.throwIfAborted()
     if (!isRetry && !preview?.existing)
       profiles.acceptSessionProfile(
@@ -389,6 +448,7 @@ function createTurnAdmission({
       context,
       provider,
       policy,
+      telemetry: turnTelemetry,
       getApprovalWaitMs: () => approvalWaitMs,
       contextWindow: configuration.parameters?.contextWindow,
       maxTokens:
@@ -398,4 +458,4 @@ function createTurnAdmission({
   }
 }
 
-export { createTurnAdmission, waitForSetup, type TurnAdmissionOptions }
+export { createTurnAdmission, waitForSetup, type TurnAdmissionOptions, type TurnTelemetrySinkInput }

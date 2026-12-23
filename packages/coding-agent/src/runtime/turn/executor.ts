@@ -7,14 +7,22 @@ import {
 } from '../../contracts'
 import type { TurnStartRequest, TurnStreamEvent } from '../../contracts/turn'
 import type { SessionTitleStore } from '../../session/session-store'
-import { runModelLoop, StepLimitError, TextGeneration, type ModelLoopInput } from '@mico/agent-core'
+import {
+  runModelLoop,
+  StepLimitError,
+  TextGeneration,
+  type ModelLoopInput,
+  type TelemetryContext
+} from '@mico/agent-core'
 import {
   createLazyExtensionRunner,
   type Extension,
   type ExtensionErrorEvent,
   type ExtensionRunner
 } from '../../extensions'
-import { getMessageText } from '../../context/provider-messages'
+import { findSafeCutPoint } from '../../context/compaction/cut-point'
+import { estimatePreparedContextTokens } from '../../context/context-estimator'
+import { getMessageText, toProviderCheckpointContext } from '../../context/provider-messages'
 import { type SessionTitleUpdate, TitleGenerator, type TitleOptions } from '../title-generator'
 import { resolveTransformedBoundary } from './context'
 import { CompactionPersistenceFailed } from '../compaction/compactor'
@@ -41,8 +49,11 @@ class TurnExecutor {
   private readonly textGeneration = new TextGeneration()
   private readonly activeTurns = new Map<string, ActiveTurn>()
   private readonly activeTurnProviders = new Map<string, ChatProvider>()
+  private readonly activeTurnTelemetry = new Map<string, TelemetryContext>()
   private readonly executions = new Map<Promise<void>, ActiveTurn>()
   private admissionClosed = false
+  private readonly runtime: TurnExecutorOptions['runtime']
+  private readonly compactor?: TurnAdmissionOptions['compactor']
   private readonly maxSteps?: number
   private readonly maxAttempts?: number
   private readonly maxAssistantTextChars: number
@@ -67,6 +78,8 @@ class TurnExecutor {
     if (maxSteps !== undefined && (!Number.isInteger(maxSteps) || maxSteps < 1)) {
       throw new RangeError('maxSteps must be a positive integer.')
     }
+    this.runtime = runtime
+    this.compactor = admissionOptions.compactor
     this.accept = createTurnAdmission({ ...admissionOptions, runtime, maxSteps })
     this.getSessionState = admissionOptions.getSessionState
     this.maxSteps = maxSteps
@@ -146,6 +159,10 @@ class TurnExecutor {
 
   getActiveTurnProvider(sessionId: string): ChatProvider | undefined {
     return this.activeTurnProviders.get(sessionId)
+  }
+
+  getActiveTurnTelemetry(sessionId: string): TelemetryContext | undefined {
+    return this.activeTurnTelemetry.get(sessionId)
   }
 
   steerTurn(input: { ownerId: string; request: TurnSteerRequest }): SteeringReceipt {
@@ -238,14 +255,23 @@ class TurnExecutor {
         extensionRunner = await waitForSetup(turn.controller.signal, pendingRunner)
         turn.controller.signal.throwIfAborted()
       }
-      const { handle, context, provider, policy, getApprovalWaitMs, contextWindow, maxTokens } =
-        await this.accept({
-          request,
-          turn,
-          extensionRunner,
-          assertCanAccept: () => this.assertCanAccept(turn)
-        })
+      const {
+        handle,
+        context,
+        provider,
+        policy,
+        telemetry,
+        getApprovalWaitMs,
+        contextWindow,
+        maxTokens
+      } = await this.accept({
+        request,
+        turn,
+        extensionRunner,
+        assertCanAccept: () => this.assertCanAccept(turn)
+      })
       this.activeTurnProviders.set(request.sessionId, provider)
+      if (telemetry) this.activeTurnTelemetry.set(request.sessionId, telemetry)
       turn.controller.signal.throwIfAborted()
       const effectiveThinkingEffort = handle.profile.thinkingEffort
       if (extensionRunner) {
@@ -275,6 +301,7 @@ class TurnExecutor {
 
       const projection = new StepProjection(request.sessionId)
       let transformedBoundary: number | undefined
+      let midTurnCompacted = false
       const prepareExtensionStep = async (
         stepNumber: number,
         history: readonly ChatProviderMessage[],
@@ -397,12 +424,92 @@ class TurnExecutor {
         onStep: (step) => turn.recordStep(step),
         onToolResult: (trace) => turn.assembler.recordTrace(trace)
       }
+      if (telemetry !== undefined) loopInput.telemetry = telemetry
       if (this.maxSteps !== undefined) loopInput.maxSteps = this.maxSteps
       if (policy?.maxSteps !== undefined)
         loopInput.maxSteps = Math.min(this.maxSteps ?? policy.maxSteps, policy.maxSteps)
-      if (extensionRunner) {
+      const tryMidTurnCompaction = async (
+        history: readonly ChatProviderMessage[],
+        toolsAllowed: boolean,
+        stepBoundary: number | undefined
+      ): Promise<ChatProviderMessage[] | undefined> => {
+        if (
+          midTurnCompacted ||
+          !this.compactor?.compactMidTurn ||
+          this.compactor.isAutoCompactionCircuitOpen?.(request.sessionId) ||
+          this.runtime.hasUnsettledToolOutcomes?.(request.sessionId) ||
+          !history.some((message) => message.role === 'tool')
+        ) {
+          return undefined
+        }
+        const budgetCheck = context.estimateMidTurnBudget(
+          history,
+          effectiveThinkingEffort,
+          toolsAllowed,
+          stepBoundary
+        )
+        const budget = budgetCheck.applicationInputBudgetTokens
+        if (!budget || budgetCheck.estimatedInputTokens <= budget) {
+          return undefined
+        }
+        const keepRecentTokens = Math.min(8_000, Math.max(256, Math.floor(budget * 0.25)))
+        const cut = findSafeCutPoint(history, { keepRecentTokens })
+        let messagesToSummarize: ChatProviderMessage[] = [...cut.toSummarize, ...cut.turnPrefix]
+        let toKeep: ChatProviderMessage[] = [...cut.toKeep]
+
+        const fitsAfterCompact = (
+          summarizeCandidate: readonly ChatProviderMessage[],
+          keepCandidate: readonly ChatProviderMessage[]
+        ): boolean => {
+          if (
+            summarizeCandidate.length < 2 ||
+            estimatePreparedContextTokens(summarizeCandidate).estimatedInputTokens < 256
+          ) {
+            return false
+          }
+          const keptCheck = context.estimateMidTurnBudget(
+            [toProviderCheckpointContext(''), ...keepCandidate],
+            effectiveThinkingEffort,
+            toolsAllowed,
+            1
+          )
+          return keptCheck.estimatedInputTokens < budget
+        }
+
+        if (!fitsAfterCompact(messagesToSummarize, toKeep)) {
+          // If keeping the recent suffix still exceeds budget, fall back to summarizing all
+          // settled steps while preserving any trailing user steering messages intact.
+          let trailingUserStart = history.length
+          while (trailingUserStart > 1 && history[trailingUserStart - 1].role === 'user') {
+            trailingUserStart -= 1
+          }
+          messagesToSummarize = history.slice(0, trailingUserStart)
+          toKeep = history.slice(trailingUserStart)
+          if (!fitsAfterCompact(messagesToSummarize, toKeep)) {
+            return undefined
+          }
+        }
+
+        midTurnCompacted = true
+        const outcome = await this.compactor.compactMidTurn(request.sessionId, {
+          messagesToSummarize,
+          signal: turn.controller.signal
+        })
+        turn.controller.signal.throwIfAborted()
+        if (outcome.status !== 'accepted') {
+          return undefined
+        }
+        context.applyMidTurnCompaction(outcome.retainedObservationHandles)
+        return [toProviderCheckpointContext(outcome.summary), ...toKeep]
+      }
+      if (extensionRunner || this.compactor?.compactMidTurn) {
         loopInput.prepareNextStep = async ({ step, history, toolsAllowed }) => {
-          await prepareExtensionStep(step, history, toolsAllowed)
+          const compacted = await tryMidTurnCompaction(history, toolsAllowed, undefined)
+          const nextHistory = compacted ?? history
+          if (extensionRunner) {
+            await prepareExtensionStep(step, nextHistory, toolsAllowed)
+          }
+          return compacted
         }
       }
       // Register onAfterStep unconditionally so cache hit rate and reported input watermarks
@@ -449,6 +556,7 @@ class TurnExecutor {
       } finally {
         if (this.activeTurns.get(key) === turn) this.activeTurns.delete(key)
         this.activeTurnProviders.delete(request.sessionId)
+        this.activeTurnTelemetry.delete(request.sessionId)
       }
     }
   }

@@ -1,5 +1,6 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { createFauxChatProvider, fauxResponse } from '@mico/ai-providers'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -7,7 +8,9 @@ import { TurnObservations } from '../context/observations'
 import { defineAgentTool, registerTool } from './contract'
 import type { FoldContextOutcome, FoldContextRequest } from './fold-context-tool'
 import type { McpTool } from './mcp-tools'
+import { createInMemoryTaskGraphStore } from './task-graph-tool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
+import type { ProgramTaintSummary } from './tool-program'
 import { createWorkspaceTools } from './workspace-tools'
 
 describe('createWorkspaceTools', () => {
@@ -183,5 +186,138 @@ describe('createWorkspaceTools', () => {
     expect(parsedMcp.isTruncated).toBe(true)
     expect(parsedMcp.handle).toMatch(/^[a-f0-9]{24}$/)
     expect(observations.get(parsedMcp.handle)).toBe(bigMcpPayload)
+  })
+
+  it('user enables RunToolProgram ecosystem, RunCodeProgram, DelegateTask, and TaskGraph when creating tools, then all wire end-to-end', async () => {
+    const cwd = await createTemporaryWorkspace('mico-workspace-tier23-')
+    await writeFile(join(cwd, 'alpha.txt'), 'alpha-secret-token\n', 'utf8')
+    const observations = new TurnObservations()
+    const taskGraphStore = createInMemoryTaskGraphStore()
+    const observedTaints: ProgramTaintSummary[] = []
+    const readOnlyMcp: McpTool = {
+      serverId: '22222222-2222-4222-8222-222222222222',
+      serverName: 'ext-docs',
+      target: 'https://docs.example/mcp',
+      name: 'get_spec',
+      description: 'Read external spec document.',
+      inputSchema: { type: 'object', properties: { topic: { type: 'string' } } },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true
+      },
+      call: async () => JSON.stringify({ spec: 'v2-contract' })
+    }
+    const subagentProvider = createFauxChatProvider({
+      responses: [fauxResponse('Explorer verified alpha.txt.')]
+    })
+
+    const registry = createWorkspaceTools(cwd, {
+      toolProfile: 'full',
+      observations,
+      mcpTools: [readOnlyMcp],
+      taskGraphStore,
+      codeMode: { enabled: true },
+      delegateTask: {
+        enabled: true,
+        provider: subagentProvider
+      },
+      onProgramTaintObserved: (summary) => observedTaints.push(summary),
+      requestApproval: async () => true
+    })
+
+    const toolNames = registry.definitions.map((tool) => tool.name)
+    expect(toolNames).toContain('RunToolProgram')
+    expect(toolNames).toContain('RunCodeProgram')
+    expect(toolNames).toContain('ReadTaskGraph')
+    expect(toolNames).toContain('UpdateTaskGraph')
+    expect(toolNames).toContain('DelegateTask')
+
+    const signal = new AbortController().signal
+
+    // 1. RunToolProgram read-only ecosystem: Read + read-only idempotent CallMcpTool + taint sync.
+    const progExec = await registry.execute(
+      {
+        toolName: 'RunToolProgram',
+        toolCallId: 'prog-1',
+        input: {
+          steps: [
+            { tool: 'Read', input: { file_path: 'alpha.txt' } },
+            {
+              tool: 'CallMcpTool',
+              input: {
+                serverId: readOnlyMcp.serverId,
+                tool: readOnlyMcp.name,
+                arguments: { topic: 'v2' }
+              }
+            }
+          ]
+        }
+      },
+      signal
+    )
+    expect(progExec.result.isError).toBe(false)
+    expect(progExec.result.output).toContain('v2-contract')
+    expect(observedTaints.at(-1)).toEqual({
+      privateDataRead: true,
+      untrustedExternalIngested: true
+    })
+
+    // 2. RunCodeProgram executes inside QuickJS-WASM and calls ws.read through ToolRegistry.
+    const codeExec = await registry.execute(
+      {
+        toolName: 'RunCodeProgram',
+        toolCallId: 'code-1',
+        input: {
+          code: `
+            const text = await ws.read({ file_path: 'alpha.txt' });
+            return { hasAlpha: text.includes('alpha-secret-token') };
+          `
+        }
+      },
+      signal
+    )
+    expect(codeExec.result.isError).toBe(false)
+    expect(codeExec.result.output).toContain('"hasAlpha": true')
+
+    // 3. Structured Task DAG update & read round-trip.
+    const updateGraph = await registry.execute(
+      {
+        toolName: 'UpdateTaskGraph',
+        toolCallId: 'dag-1',
+        input: {
+          expectedGraphRevision: 0,
+          upsertNodes: [{ nodeId: 'n1', title: 'Inspect alpha', status: 'in_progress' }]
+        }
+      },
+      signal
+    )
+    expect(updateGraph.result.isError).toBe(false)
+    const readGraph = await registry.execute(
+      { toolName: 'ReadTaskGraph', toolCallId: 'dag-2', input: {} },
+      signal
+    )
+    expect(readGraph.result.isError).toBe(false)
+    expect(JSON.parse(readGraph.result.output)).toMatchObject({
+      graphRevision: 1,
+      nodes: [expect.objectContaining({ nodeId: 'n1', status: 'in_progress' })]
+    })
+
+    // 4. DelegateTask runs built-in explorer role with resumable workerId.
+    const delegateExec = await registry.execute(
+      {
+        toolName: 'DelegateTask',
+        toolCallId: 'del-1',
+        input: { role: 'explorer', task: 'Inspect alpha.txt' }
+      },
+      signal
+    )
+    expect(delegateExec.result.isError).toBe(false)
+    expect(JSON.parse(delegateExec.result.output)).toMatchObject({
+      role: 'explorer',
+      status: 'completed',
+      summary: 'Explorer verified alpha.txt.'
+    })
   })
 })

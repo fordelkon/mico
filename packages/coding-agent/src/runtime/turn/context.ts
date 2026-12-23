@@ -80,6 +80,8 @@ import type { MemoryQueryOptions, MemoryTaskPhase } from '../../memory/schema'
 import type {
   StoredContextFold,
   StoredSessionConstraint,
+  StoredSessionTaint,
+  StoredSessionTaintUpdate,
   TurnRunHandle
 } from '../../session/session-store'
 import { SkillInvocationError } from './failure'
@@ -161,6 +163,8 @@ type TurnContextOptions = Omit<
   sessionId?: string
   sessionState?: SessionTurnState
   observationBackingStore?: ObservationBackingStore
+  readSessionTaint?: () => StoredSessionTaint | null
+  recordSessionTaint?: (update: StoredSessionTaintUpdate) => void
   listConstraints?: () => readonly StoredSessionConstraint[]
   listContextFolds?: () => readonly StoredContextFold[]
   recordContextFold?: (fold: {
@@ -181,6 +185,16 @@ type PreparedTurnContext = {
     stepBoundary?: number,
     stepContext?: ModelLoopPrepareStepContext
   ) => PreparedProviderInput
+  estimateMidTurnBudget: (
+    history: readonly ChatProviderMessage[],
+    thinkingEffort: ThinkingSelection,
+    toolsAllowed: boolean,
+    stepBoundary?: number
+  ) => {
+    readonly estimatedInputTokens: number
+    readonly applicationInputBudgetTokens?: number
+  }
+  applyMidTurnCompaction: (retainedHandles?: readonly string[]) => void
   recordStepUsage: (usage: ProviderUsage | undefined) => void
   enableMidTurnSnip: () => void
 }
@@ -482,6 +496,8 @@ async function captureTurnContext(
     sessionId,
     sessionState,
     observationBackingStore,
+    readSessionTaint,
+    recordSessionTaint,
     listConstraints,
     listContextFolds,
     recordContextFold,
@@ -489,6 +505,41 @@ async function captureTurnContext(
     customTools,
     ...toolOptions
   } = options
+  if (sessionState && !sessionState.taintHydrated && readSessionTaint) {
+    try {
+      const persistedTaint = readSessionTaint()
+      if (persistedTaint) {
+        if (persistedTaint.privateDataRead) sessionState.privateDataRead = true
+        if (persistedTaint.untrustedExternalIngested) {
+          sessionState.untrustedExternalIngested = true
+        }
+      }
+    } catch {
+      // Best-effort hydration; session starts fail-safe from runtime state.
+    }
+    sessionState.taintHydrated = true
+  }
+  const syncSessionTaint = (nextPrivate: boolean, nextUntrusted: boolean): void => {
+    if (!sessionState) return
+    const prevPrivate = sessionState.privateDataRead
+    const prevUntrusted = sessionState.untrustedExternalIngested
+    if (nextPrivate) sessionState.privateDataRead = true
+    if (nextUntrusted) sessionState.untrustedExternalIngested = true
+    if (
+      recordSessionTaint &&
+      ((!prevPrivate && sessionState.privateDataRead) ||
+        (!prevUntrusted && sessionState.untrustedExternalIngested))
+    ) {
+      try {
+        recordSessionTaint({
+          privateDataRead: sessionState.privateDataRead,
+          untrustedExternalIngested: sessionState.untrustedExternalIngested
+        })
+      } catch {
+        // Best-effort durable taint persistence never disrupts completed tool reads.
+      }
+    }
+  }
   const preferences = cwd ? skillPreferences?.() : undefined
   const unrestricted = onlyBuiltInTools === undefined
   const automaticSkills = unrestricted && !preferences?.manualOnly
@@ -673,22 +724,23 @@ async function captureTurnContext(
           toolName === 'SearchMemory' ||
           toolName === 'Grep' ||
           toolName === 'RunToolProgram' ||
+          toolName === 'RunCodeProgram' ||
           toolName === 'ReadToolResult'
         ) {
-          sessionState.privateDataRead = true
+          syncSessionTaint(true, false)
         } else if (toolName === 'CallMcpTool') {
           const targetTool = lookupMcpTarget(mcpToolIndex, input)
           if (targetTool?.annotations?.openWorldHint !== false) {
-            sessionState.untrustedExternalIngested = true
+            syncSessionTaint(false, true)
           } else {
-            sessionState.privateDataRead = true
+            syncSessionTaint(true, false)
           }
         } else if (toolName === 'Bash') {
           const parsed = BashCommandInputSchema.safeParse(input)
           if (parsed.success) {
             const direction = extractBashNetworkDirection(parsed.data.command)
             if (direction === 'inbound' || direction === 'both') {
-              sessionState.untrustedExternalIngested = true
+              syncSessionTaint(false, true)
             }
           }
         }
@@ -797,6 +849,10 @@ async function captureTurnContext(
     customTools: combinedCustomTools,
     observations,
     mcpTools,
+    onProgramTaintObserved: (summary) => {
+      syncSessionTaint(summary.privateDataRead, summary.untrustedExternalIngested)
+      toolOptions.onProgramTaintObserved?.(summary)
+    },
     onSpillObservation: observations
       ? (text, meta) =>
           observations.storeExternal(text, {
@@ -844,6 +900,29 @@ async function captureTurnContext(
     memory,
     cacheRetention: effectiveCacheRetention,
     getResearchForkContext: () => latestForkContext
+  }
+  if (sessionState && workspaceToolOptions.sessionRules === undefined) {
+    workspaceToolOptions.sessionRules = sessionState.sessionRules
+  }
+  if (workspaceToolOptions.codeMode?.enabled && sessionState) {
+    const originalGetInitialTaint = workspaceToolOptions.codeMode.getInitialTaint
+    workspaceToolOptions.codeMode = {
+      ...workspaceToolOptions.codeMode,
+      getInitialTaint: () => {
+        const inherited = originalGetInitialTaint?.()
+        return {
+          privateDataRead: sessionState.privateDataRead || Boolean(inherited?.privateDataRead),
+          untrustedExternalIngested:
+            sessionState.untrustedExternalIngested || Boolean(inherited?.untrustedExternalIngested)
+        }
+      }
+    }
+  }
+  if (workspaceToolOptions.delegateTask?.enabled && sessionState) {
+    workspaceToolOptions.delegateTask = {
+      ...workspaceToolOptions.delegateTask,
+      workerStore: workspaceToolOptions.delegateTask.workerStore ?? sessionState.subagentWorkers
+    }
   }
   const baseInterceptors =
     extensions !== undefined
@@ -1019,7 +1098,7 @@ async function captureTurnContext(
         ? [...replay.slice(0, end), ...contextMessages, ...replay.slice(end)]
         : replay
       latestFoldHistory = initial
-      const boundary = end + contextMessages.length
+      let currentBoundary = end + contextMessages.length
       const cacheTtlMs =
         effectiveCacheRetention === 'short'
           ? SHORT_CACHE_TTL_MS
@@ -1088,12 +1167,62 @@ async function captureTurnContext(
         referencesPending = false
       }
 
-      return {
+      const preparedContext: PreparedTurnContext = {
         registry,
         history: initial,
-        boundary,
+        boundary: currentBoundary,
         enableMidTurnSnip() {
           midTurnSnipEnabled = true
+        },
+        estimateMidTurnBudget(history, thinkingEffort, toolsAllowed, stepBoundary) {
+          const effectiveBoundary = Math.max(
+            0,
+            Math.min(stepBoundary ?? currentBoundary, history.length)
+          )
+          const turnReferences = [...dynamicExtras, ...pinnedMemory(history)]
+          const keepToolsForCache = effectiveCacheRetention !== 'none'
+          const effectiveToolsAllowed = keepToolsForCache ? true : toolsAllowed
+          const turnInput: Parameters<typeof prepareTurnInput>[0] = {
+            ...shared,
+            prepareMessages: (messages) =>
+              prepareMessages(messages, effectiveBoundary, staticExtras, turnReferences),
+            history,
+            thinkingEffort,
+            toolsAllowed: effectiveToolsAllowed,
+            applicationInputBudgetTokens,
+            snipSuperseded: true
+          }
+          if (activeFolds.length > 0) turnInput.activeFolds = activeFolds
+          if (sessionState && sessionState.usageCalibration.samples > 0) {
+            turnInput.calibrationFactor = sessionState.usageCalibration.factor
+          }
+          const dryRun = prepareTurnInput(turnInput)
+          if (dryRun.measurement.applicationInputBudgetTokens !== undefined) {
+            return {
+              estimatedInputTokens: dryRun.measurement.estimatedInputTokens,
+              applicationInputBudgetTokens: dryRun.measurement.applicationInputBudgetTokens
+            }
+          }
+          return {
+            estimatedInputTokens: dryRun.measurement.estimatedInputTokens
+          }
+        },
+        applyMidTurnCompaction(retainedHandles) {
+          if (retainedHandles && retainedHandles.length > 0 && observations) {
+            observations.pruneRetaining(new Set(retainedHandles))
+          } else {
+            observations?.clear()
+          }
+          activeFolds.length = 0
+          latchedScopedGuidance.length = 0
+          midTurnSnipEnabled = false
+          currentBoundary = 1
+          preparedContext.boundary = 1
+          if (sessionState) {
+            sessionState.workspaceGeneration += 1
+            sessionState.lastReportedInputTokens = undefined
+            sessionState.lastReclaimedObservationTokens = undefined
+          }
         },
         recordStepUsage(usage) {
           const parsed = extractReportedUsageMetrics(usage)
@@ -1143,7 +1272,10 @@ async function captureTurnContext(
                 : (localModelStepCount += 1)
               : undefined
 
-          const effectiveBoundary = Math.max(0, Math.min(stepBoundary ?? boundary, history.length))
+          const effectiveBoundary = Math.max(
+            0,
+            Math.min(stepBoundary ?? currentBoundary, history.length)
+          )
           const turnReferences = [...dynamicExtras, ...pinnedMemory(history)]
           if (asyncHandoffNotice) {
             turnReferences.push(textMessage('user', asyncHandoffNotice))
@@ -1286,6 +1418,7 @@ async function captureTurnContext(
           return prepared
         }
       }
+      return preparedContext
     }
   }
 }
