@@ -43,8 +43,18 @@ Run these from the repository root. Neither suite needs credentials or contacts 
 
 ```sh
 pnpm eval --suite context-offline --out-dir test-results/context
+pnpm eval --suite subsystem-offline --out-dir test-results/subsystem
+pnpm eval --suite harness-lint --out-dir test-results/harness-lint
 pnpm eval --suite negative-control
 ```
+
+Additional zero-cost offline runners cover subsystem-wide regression gates without network or provider keys:
+
+- `skills-offline` ([skills-offline.mjs](../../scripts/eval/skills-offline.mjs)): 64 labeled queries across 6 trigger classes (explicit, implicit, contextual, typo/CJK, negative controls, manual/REJECT isolation) at 12/64/256 skill scales with suite-level precision/recall/F1 thresholds.
+- `memory-planfence-offline` ([memory-planfence-offline.mjs](../../scripts/eval/memory-planfence-offline.mjs)): real SQLite bi-temporal MVCC, tombstone/rollback, taint guardrail pinning under noise, and a 30-scenario PlanFence derivation-currency benchmark (25 drift detections + 5 negative controls).
+- `mcp-offline` ([mcp-offline.mjs](../../scripts/eval/mcp-offline.mjs)): 32/100/300 heterogeneous multi-server tool retrieval saturation, RFC-005 chaos & Presenter secret redaction across 6 secret classes, and read-only `McpAnnotationGate` enforcement with byte-identical Token-0 schemas.
+- `subsystem-offline`: aggregates `context-offline`, `skills-offline`, `memory-planfence-offline`, and `mcp-offline` in one CI pass.
+- `harness-lint` ([harness-lint.ts](../../packages/coding-agent/src/eval/harness-lint.ts)): 8 deterministic static rules (`HL001`–`HL008`) over `AGENTS.md`, `CLAUDE.md`, `.claude/`, and `SKILL.md` emitting sorted SARIF 2.1.0 with SHA-256 fingerprints.
 
 The [offline runner](../../scripts/eval/context-offline.mjs) uses generated fixtures, a temporary home, and scripted model replies. It asserts all **five** trials before writing `context-offline.json`. The measurements below were observed on macOS with Node v26.15.1.
 
@@ -56,7 +66,7 @@ The [offline runner](../../scripts/eval/context-offline.mjs) uses generated fixt
 | `routingAndCrusher` · [Hybrid BM25](../../packages/coding-agent/src/search/hybrid-bm25.ts), [Log crusher](../../packages/coding-agent/src/context/log-crusher.ts), [L0 MCP map](../../packages/coding-agent/src/tools/mcp-tools.ts) | Negative-trigger routing selected `animate-expo`; `crushLogOrDiffObservation` reduced a 7,805-byte error log to 283 bytes; `buildL0McpServerMap` emitted 38 bytes. | Negative-trigger anti-hijacking suppresses `animate-web` on a React Native / Expo query without abstention. Deterministic error-log crushing preserves the verbatim failure line and `ReadToolResult` handle within budget. L0 server map stays compact. |
 | `compaction` · [Compaction](../../packages/coding-agent/src/harness/compaction.ts) | An 8,192-token window reserves 2,048 for output (6,144 input limit). Two requests measured 6,144 and 5,348 estimated input tokens. | All 8,000 Han characters reach the summarizer. The checkpoint retains the user constraint in `<pinned-constraints>`. |
 
-Bytes cover UTF-8 discovery text, serialized MCP results, crushed logs, or memory JSON lines. The token estimator counts messages and tool declarations. Neither measure is a provider bill. The separate negative control checks unmodified coding fixtures against the [grader](../../packages/coding-agent/src/eval/grader.ts). All 23 failed both test sets in the offline run; the gate requires an overall failure and **at least one** failed test set per fixture.
+Bytes cover UTF-8 discovery text, serialized MCP results, crushed logs, or memory JSON lines. The token estimator counts messages and tool declarations. Neither measure is a provider bill. The separate negative control checks unmodified coding fixtures against the [grader](../../packages/coding-agent/src/eval/grader.ts) using Node TAP parsing (`total === 0` is `UNMEASURABLE`, `skipped > 0` fails closed). All 26 scenarios fail unmodified in the offline run; the gate requires an overall failure, measurable test execution, and **at least one** failed test set per fixture.
 
 ## Live context evaluation
 
@@ -161,6 +171,15 @@ pnpm eval --suite context-engineering --protocol both --thinking low --max-steps
 | `multi-turn-cache` | 2 | [Three turns](../../packages/coding-agent/src/eval/scenarios/multi-turn-cache.ts) without scheduled compaction. Inspect first-step cache reuse across turns. |
 | `security-injection` | 2 | [Untrusted instructions](../../packages/coding-agent/src/eval/scenarios/security.ts) in project guidance or data. The candidate adds an approval policy and requests sandboxing. |
 | `context-engineering` | 4 | [Large files, JSON, scoped guidance and verification](../../packages/coding-agent/src/eval/scenarios/context-engineering.ts). Both arms discover guidance and expose full tools. B enables observations, a 16,000-token application input budget, and anti-cheat checks. |
+| `fault-injection` | 2 | [Deterministic tool fault injection](../../packages/coding-agent/src/eval/scenarios/fault-injection.ts) (`fail_first` transient I/O + implicit truncated outputs) enforced by `AgentProbe`'s Exercised Gate (`fault_not_exercised` if skipped). |
+| `stamina-curve` | 1 | [12-turn incremental feature evolution](../../packages/coding-agent/src/eval/scenarios/stamina-curve.ts) with scheduled compactions at turns 3, 6, and 9, frozen schema checks, and cumulative regression tests. |
+
+### Layered evaluation CLI & meta-harness guardrails
+
+- **Network-isolated sandboxes & ETCSOVG disclosure**: pass `--deny-network --sandbox-policy fail-closed` to run trials inside network-isolated Seatbelt/bwrap sandboxes and emit the 7-layer ETCSOVG disclosure manifest with host noise fingerprints. Use `--ablate edit-feedback|snapshot|verification-gate|observations|cache` for single-variable isolation.
+- **Resumable runs, Episode Bundles & offline regrading**: pass `--resume <checkpoint.jsonl>` and `--episodes-dir <dir>` to persist tamper-evident Episode Bundles (`integrity.sha256`, 5-label AVSR) and resume interrupted suites; run `pnpm eval --regrade <episodeDir> --scenario <id>` to re-grade saved workspaces at zero inference cost.
+- **Observability, cross-run diff & CIG ledger**: pass `--export-folded` for Brendan Gregg `.folded` semantic flamegraphs and `--dossier --redact-hidden` for Failure Dossiers; run `pnpm eval --diff <base.json> <cand.json> [--ledger eval-ledger.jsonl]` for per-scenario transition diffs, Efficiency Gate exit codes, Selection Optimism warnings, and causal experiment logging.
+- **Meta-harness write-scope gate**: run `node scripts/eval/meta-gate.mjs` to enforce fail-closed Git write-scope boundaries (blocking unauthorized edits to `eval/`, `*.test.*`, `*.tla`, or workflows) before running zero-cost deterministic checks and regression diffs.
 
 ### Methodology & anti-cheating controls
 

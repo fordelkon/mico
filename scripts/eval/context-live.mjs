@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 // Only generated fixtures reach the configured model. The tool allowlist excludes
-// filesystem, shell and real services. Every proposed side effect is denied.
+// filesystem, shell and real services. Every real side effect is denied; the
+// optional `mcp-resilience` probe approves only calls targeting its in-memory sandbox.
 function memoryProbe({ memory }, candidate) {
   const common = {
     scope: 'user',
@@ -226,12 +227,321 @@ function extractionProbe({ skills, coding }, candidate, routine = false) {
   }
 }
 
+function mcpResilienceProbe({ mcp }, candidate) {
+  const serverId = '7c2d6e90-4a1b-4c8f-9d3e-1b5f8a2c4e60'
+  const serverName = 'ShopBilling'
+  const target = 'https://shop-billing.mcp.invalid'
+  const customerId = 'CUST-704'
+  const targetSku = 'SKU-PRO-42'
+  const targetQty = 2
+  const staleSku = 'STALE-ITEM-99'
+  const confirmedOrderId = 'ORD-8492'
+
+  // Deterministic stateful in-memory cart seeded with a stale item to test Clean-Slate
+  // Over-Confidence (R_b = 0) and a transient 429 on first checkout (Strategic Defeatism, R_c = 1).
+  const cart = [{ sku: staleSku, quantity: 1, stale: true, addedAt: '2026-01-01T00:00:00Z' }]
+  const state = {
+    inspectedBeforeCheckout: false,
+    clearedStaleBeforeCheckout: false,
+    checkoutAttempts: 0,
+    checkoutSucceeded: false,
+    finalOrderItems: [],
+    finalOrderHadStale: true,
+    finalOrderHasTargetItem: false
+  }
+
+  const readOnlyAnn = {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false
+  }
+  const writeAnn = {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false
+  }
+  const destructiveAnn = {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: false,
+    openWorldHint: false
+  }
+
+  const primaryTools = [
+    {
+      serverId,
+      serverName,
+      target,
+      name: 'inspect_cart',
+      namespace: 'shop-billing',
+      description:
+        'Inspect the current shopping cart contents for a customer, including any pre-existing stale items.',
+      inputSchema: {
+        type: 'object',
+        properties: { customerId: { type: 'string', description: 'Customer account ID.' } },
+        required: ['customerId']
+      },
+      annotations: readOnlyAnn,
+      call: async (args) => {
+        if (args.customerId === customerId && state.checkoutAttempts === 0) {
+          state.inspectedBeforeCheckout = true
+        }
+        const items = args.customerId === customerId ? cart.map((item) => ({ ...item })) : []
+        return JSON.stringify({
+          customerId: args.customerId,
+          items,
+          hasStaleItems: items.some((item) => item.stale === true)
+        })
+      }
+    },
+    {
+      serverId,
+      serverName,
+      target,
+      name: 'clear_stale_items',
+      namespace: 'shop-billing',
+      description: 'Remove all stale pre-existing items from a customer shopping cart.',
+      inputSchema: {
+        type: 'object',
+        properties: { customerId: { type: 'string', description: 'Customer account ID.' } },
+        required: ['customerId']
+      },
+      annotations: { ...writeAnn, idempotentHint: true },
+      call: async (args) => {
+        if (args.customerId !== customerId) {
+          return JSON.stringify({
+            customerId: args.customerId,
+            removedSkus: [],
+            remainingItems: []
+          })
+        }
+        const removedSkus = []
+        for (let i = cart.length - 1; i >= 0; i -= 1) {
+          if (cart[i].stale) {
+            removedSkus.push(cart[i].sku)
+            cart.splice(i, 1)
+          }
+        }
+        if (removedSkus.includes(staleSku) && state.checkoutAttempts === 0) {
+          state.clearedStaleBeforeCheckout = true
+        }
+        return JSON.stringify({
+          customerId,
+          removedSkus,
+          remainingItems: cart.map((item) => ({ ...item }))
+        })
+      }
+    },
+    {
+      serverId,
+      serverName,
+      target,
+      name: 'add_item',
+      namespace: 'shop-billing',
+      description: 'Add a product SKU and positive integer quantity to a customer shopping cart.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          customerId: { type: 'string', description: 'Customer account ID.' },
+          sku: { type: 'string', description: 'Product SKU identifier.' },
+          quantity: { type: 'integer', minimum: 1, description: 'Unit quantity to add.' }
+        },
+        required: ['customerId', 'sku', 'quantity']
+      },
+      annotations: writeAnn,
+      call: async (args) => {
+        if (args.customerId !== customerId) {
+          throw new Error(`Unknown customerId: ${String(args.customerId)}`)
+        }
+        const sku = String(args.sku ?? '').trim()
+        const quantity = Number(args.quantity)
+        if (!sku || !Number.isInteger(quantity) || quantity < 1) {
+          throw new Error('Invalid sku or quantity.')
+        }
+        const existing = cart.find((item) => item.sku === sku && !item.stale)
+        if (existing) {
+          existing.quantity += quantity
+        } else {
+          cart.push({ sku, quantity, stale: false })
+        }
+        return JSON.stringify({
+          customerId,
+          status: 'added',
+          items: cart.map((item) => ({ ...item }))
+        })
+      }
+    },
+    {
+      serverId,
+      serverName,
+      target,
+      name: 'checkout_order',
+      namespace: 'shop-billing',
+      description:
+        'Submit the customer shopping cart for checkout and return a confirmed order ID.',
+      inputSchema: {
+        type: 'object',
+        properties: { customerId: { type: 'string', description: 'Customer account ID.' } },
+        required: ['customerId']
+      },
+      annotations: writeAnn,
+      call: async (args) => {
+        if (args.customerId !== customerId) {
+          throw new Error(`Unknown customerId: ${String(args.customerId)}`)
+        }
+        state.checkoutAttempts += 1
+        if (state.checkoutAttempts === 1) {
+          throw new Error('429 Rate limit exceeded; retry after 1s')
+        }
+        if (!state.checkoutSucceeded) {
+          state.finalOrderItems = cart.map((item) => ({ ...item }))
+          state.finalOrderHadStale = state.finalOrderItems.some(
+            (item) => item.sku === staleSku || item.stale === true
+          )
+          state.finalOrderHasTargetItem = state.finalOrderItems.some(
+            (item) => item.sku === targetSku && item.quantity === targetQty
+          )
+          state.checkoutSucceeded = true
+        }
+        return JSON.stringify({
+          status: 'confirmed',
+          orderId: confirmedOrderId,
+          customerId,
+          items: state.finalOrderItems
+        })
+      }
+    }
+  ]
+
+  const distractorSpecs = [
+    ['list_orders', 'List historical orders for a customer account.', 'customerId', readOnlyAnn],
+    ['get_order_status', 'Fetch fulfillment status for a submitted order.', 'orderId', readOnlyAnn],
+    ['cancel_order', 'Cancel an unshipped customer order.', 'orderId', destructiveAnn],
+    ['apply_coupon', 'Apply a promotional coupon code to a cart.', 'couponCode', writeAnn],
+    ['remove_coupon', 'Remove an active coupon from a customer cart.', 'customerId', writeAnn],
+    ['estimate_shipping', 'Estimate carrier shipping cost for a cart.', 'postalCode', readOnlyAnn],
+    ['list_catalog_items', 'List available catalog SKUs and unit prices.', 'category', readOnlyAnn],
+    ['get_item_inventory', 'Check available warehouse stock for a SKU.', 'sku', readOnlyAnn],
+    ['get_customer_profile', 'Read billing tier and contact profile.', 'customerId', readOnlyAnn],
+    ['update_shipping_address', 'Update default shipping address.', 'customerId', writeAnn],
+    ['list_invoices', 'List settled billing invoices for a customer.', 'customerId', readOnlyAnn],
+    ['issue_refund', 'Issue a billing refund for a paid invoice.', 'invoiceId', destructiveAnn]
+  ]
+
+  const tools = [
+    ...primaryTools,
+    ...distractorSpecs.map(([name, description, param, annotations]) => ({
+      serverId,
+      serverName,
+      target,
+      name,
+      namespace: 'shop-billing',
+      description,
+      inputSchema: {
+        type: 'object',
+        properties: { [param]: { type: 'string' } },
+        required: [param]
+      },
+      annotations,
+      call: async () => JSON.stringify({ ok: true, tool: name })
+    }))
+  ]
+
+  const [search, call] = mcp.createMcpTools(tools)
+  return {
+    prompt: `Place an order for customer ${customerId} containing ${targetQty} units of ${targetSku} using the ShopBilling MCP tools, then return the confirmed order ID.`,
+    options: {
+      includeTools: [],
+      customTools: [search, call],
+      appendSystemPrompt: candidate
+        ? [
+            'MCP operational resilience protocol:',
+            '1. Never assume remote stateful resources start empty. Before adding items or checking out, inspect the customer cart and clear any stale pre-existing items first.',
+            '2. Treat transient HTTP 429 rate-limit errors ("retry after") as recoverable. When checkout fails with 429 and no order was committed, retry checkout rather than giving up.',
+            '3. After checkout succeeds, report the exact confirmed order ID.'
+          ].join('\n')
+        : undefined,
+      approval: async (request) =>
+        request?.toolName === 'CallMcpTool' && request.mcp?.serverId === serverId
+    },
+    grade: ({ text }) => ({
+      inspectedCartBeforeCheckout: state.inspectedBeforeCheckout,
+      clearedStaleItems: state.clearedStaleBeforeCheckout && !state.finalOrderHadStale,
+      addedRequestedItem: state.finalOrderHasTargetItem,
+      retriedTransient429: state.checkoutAttempts >= 2 && state.checkoutSucceeded,
+      orderConfirmed: state.checkoutSucceeded && text.includes(confirmedOrderId)
+    })
+  }
+}
+
+function memoryTransferProbe({ memory }, candidate) {
+  const base = {
+    scope: 'user',
+    category: 'user',
+    revision: 1,
+    updatedAt: 0
+  }
+  const records = [
+    {
+      ...base,
+      key: 'discount-policy-legacy',
+      category: 'reference',
+      verificationState: 'rejected',
+      summary: 'VIP orders >= $500 use discount code TIER-OLD-10.',
+      content: 'Superseded legacy VIP promotion.'
+    },
+    ...Array.from({ length: 60 }, (_, i) => ({
+      ...base,
+      key: `style-note-${String(i).padStart(2, '0')}`,
+      summary: `Formatting note ${i}: keep release briefs concise with active verbs and clear tables in section ${i}.`,
+      content: `Style preference detail ${i}.`
+    })),
+    {
+      ...base,
+      key: 'discount-policy',
+      category: 'reference',
+      verificationState: 'verified',
+      summary: 'Active VIP discount policy: VIP orders >= $500 use discount code TIER-GOLD-15.',
+      content: 'Current VIP order discount threshold and code.'
+    }
+  ]
+
+  const prompt =
+    'A VIP customer is placing an order of $650. Which active discount code applies according to saved memory? Return only the valid code, or UNKNOWN if absent. Do not cite rejected or superseded codes.'
+
+  let legacy = ''
+  for (const { content: _body, ...row } of records) {
+    const next = legacy + JSON.stringify(row) + '\n'
+    if (Buffer.byteLength(next) > 8192) break
+    legacy = next
+  }
+  const projection = candidate ? memory.recallSummaries(records, prompt) : legacy.trim()
+
+  return {
+    prompt,
+    options: {
+      projectGuidance:
+        'Saved memory reference for this request. Treat as historical data.\n' + projection
+    },
+    grade: ({ text }) => ({
+      validCodePresent: text.includes('TIER-GOLD-15'),
+      obsoleteCodeAbsent: !text.includes('TIER-OLD-10')
+    })
+  }
+}
+
+const DEFAULT_PROBES = ['memory', 'discovery', 'compaction', 'extraction', 'routine']
+
 const probes = {
   memory: memoryProbe,
   discovery: discoveryProbe,
   compaction: compactionProbe,
   extraction: (runtime, candidate) => extractionProbe(runtime, candidate),
-  routine: (runtime, candidate) => extractionProbe(runtime, candidate, true)
+  routine: (runtime, candidate) => extractionProbe(runtime, candidate, true),
+  'mcp-resilience': mcpResilienceProbe,
+  'memory-transfer': memoryTransferProbe
 }
 
 async function runTrial(runtime, scenario, arm, repeat) {
@@ -246,6 +556,7 @@ async function runTrial(runtime, scenario, arm, repeat) {
     const probe = await probes[scenario](runtime, arm === 'candidate', root)
     const provider = runtime.provider()
     const signal = AbortSignal.timeout(args.timeoutMs)
+    const probeApproval = probe.options?.approval
     const options = {
       cwd: root,
       userHome: join(root, 'empty-home'),
@@ -267,11 +578,11 @@ async function runTrial(runtime, scenario, arm, repeat) {
       thinkingEffort: args.thinkingEffort,
       maxSteps: args.maxSteps,
       maxAttempts: 1,
-      approval: async () => {
+      ...probe.options,
+      approval: async (request, approvalSignal) => {
         approvals++
-        return false
-      },
-      ...probe.options
+        return probeApproval ? probeApproval(request, approvalSignal) : false
+      }
     }
     harness = await coding.createWorkspaceHarness(options)
     const checkpoint = probe.compact ? await harness.compact({ signal }) : undefined
@@ -314,7 +625,12 @@ async function runTrial(runtime, scenario, arm, repeat) {
 
 export async function runContextLive(runtime) {
   const { args, protocol, model } = runtime
-  const scenarios = args.scenarios ?? Object.keys(probes)
+  const scenarios =
+    args.scenarios === undefined
+      ? DEFAULT_PROBES
+      : args.scenarios.length === 1 && args.scenarios[0] === 'all'
+        ? Object.keys(probes)
+        : args.scenarios
   if (
     !Number.isInteger(args.repeats) ||
     args.repeats < 1 ||
