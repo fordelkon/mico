@@ -6,7 +6,7 @@ import * as z from 'zod'
 
 import { defineAgentTool, registerTool } from './contract'
 import { createLocalBashOperations, defaultReadOperations } from './operations'
-import type { ToolApprovalRequest } from './permissions'
+import type { ToolApprovalOutcome, ToolApprovalRequest } from './permissions'
 import { ToolRegistry } from './registry'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 import { createWorkspaceTools } from './workspace-tools'
@@ -445,7 +445,7 @@ describe('ToolRegistry', () => {
 
     const registry = createWorkspaceTools(cwd, {
       permissionMode: 'acceptEdits',
-      requestApproval: async (request) => {
+      requestApproval: async (request): Promise<ToolApprovalOutcome> => {
         approvalRequests.push(request)
         return false
       },
@@ -494,7 +494,7 @@ describe('ToolRegistry', () => {
 
     const registry = createWorkspaceTools(cwd, {
       permissionMode: 'acceptEdits',
-      requestApproval: async (request) => {
+      requestApproval: async (request): Promise<ToolApprovalOutcome> => {
         seenRequests.push(request)
         return allowApproval
       },
@@ -600,5 +600,117 @@ describe('ToolRegistry', () => {
     expect(executions[0]?.result.isError).toBe(false)
     expect(executions[1]?.result.isError).toBe(false)
     expect(executions[1]?.result.output).toBe('from-modified-bash')
+  })
+
+  it('user approves with modified input when answering approval, then modified args run and unsafe modifications fail closed', async () => {
+    const cwd = await createTemporaryWorkspace('mico-tool-registry-modify-')
+    const signal = new AbortController().signal
+    const executedCommands: string[] = []
+
+    const registry = createWorkspaceTools(cwd, {
+      blockDangerousCommands: true,
+      operations: {
+        bash: {
+          async exec(command) {
+            executedCommands.push(command)
+            return { exitCode: 0, timedOut: false }
+          }
+        }
+      },
+      requestApproval: async (request): Promise<ToolApprovalOutcome> => {
+        if (request.toolCallId === 'modify-write-ok') {
+          return {
+            approved: true,
+            modifiedInput: { file_path: 'revised.txt', content: 'user-edited content' }
+          }
+        }
+        if (request.toolCallId === 'modify-write-escape') {
+          return {
+            approved: true,
+            modifiedInput: { file_path: '../escaped.txt', content: 'bad' }
+          }
+        }
+        if (request.toolCallId === 'modify-write-bad-schema') {
+          return {
+            approved: true,
+            modifiedInput: { file_path: 'ok.txt', unknownExtraKey: true }
+          }
+        }
+        if (request.toolCallId === 'modify-bash-ok') {
+          return {
+            approved: true,
+            modifiedInput: { command: 'echo safe-edited' }
+          }
+        }
+        if (request.toolCallId === 'modify-bash-danger') {
+          return {
+            approved: true,
+            modifiedInput: { command: 'rm -rf .git' }
+          }
+        }
+        return false
+      }
+    })
+
+    const okWrite = await registry.execute(
+      {
+        toolCallId: 'modify-write-ok',
+        toolName: 'Write',
+        input: { file_path: 'original.txt', content: 'original' }
+      },
+      signal
+    )
+    expect(okWrite.result.isError).toBe(false)
+    expect(okWrite.trace.input).toEqual({
+      file_path: 'revised.txt',
+      content: 'user-edited content'
+    })
+    expect(await readFile(join(cwd, 'revised.txt'), 'utf8')).toBe('user-edited content')
+
+    const escaped = await registry.execute(
+      {
+        toolCallId: 'modify-write-escape',
+        toolName: 'Write',
+        input: { file_path: 'original.txt', content: 'original' }
+      },
+      signal
+    )
+    expect(escaped.result.isError).toBe(true)
+    expect(escaped.result.output).toContain('Path must be inside the session workspace.')
+
+    const badSchema = await registry.execute(
+      {
+        toolCallId: 'modify-write-bad-schema',
+        toolName: 'Write',
+        input: { file_path: 'original.txt', content: 'original' }
+      },
+      signal
+    )
+    expect(badSchema.result.isError).toBe(true)
+    expect(badSchema.trace.errorKind).toBe('validation')
+
+    const okBash = await registry.execute(
+      {
+        toolCallId: 'modify-bash-ok',
+        toolName: 'Bash',
+        input: { command: 'echo original' }
+      },
+      signal
+    )
+    expect(okBash.result.isError).toBe(false)
+    expect(okBash.trace.input).toEqual({ command: 'echo safe-edited' })
+
+    const dangerBash = await registry.execute(
+      {
+        toolCallId: 'modify-bash-danger',
+        toolName: 'Bash',
+        input: { command: 'echo harmless' }
+      },
+      signal
+    )
+    expect(dangerBash.result.isError).toBe(true)
+    expect(dangerBash.trace.errorKind).toBe('denied')
+    expect(dangerBash.result.output).toContain('Blocked dangerous command')
+    expect(executedCommands).toEqual(['echo safe-edited'])
   })
 })

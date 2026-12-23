@@ -94,4 +94,91 @@ describe('permission requests', () => {
       requests.respond('owner-1', { approvalId: delivered[0].approvalId, decision: 'allow' })
     ).toThrow('not pending')
   })
+
+  it('user settles requestOutcome with session rule, modified input, or feedback when answering, then rich outcomes return accurately', async () => {
+    const requests = new ToolApprovals()
+    const events: ToolPermissionData[] = []
+
+    const sessionRulePending = requests.requestOutcome(
+      { ...request, input: { command: 'pnpm test src/app.test.ts' } },
+      new AbortController().signal,
+      (event) => events.push(event)
+    )
+    expect(events[0]?.suggestedSessionRule).toEqual({
+      scope: 'bash_prefix',
+      value: 'pnpm test',
+      label: 'Allow "pnpm test" commands in this workspace'
+    })
+    expect(events[0]?.allowEditInput).toBe(true)
+    requests.respond('owner-1', {
+      approvalId: events[0].approvalId,
+      decision: 'allow_session_rule',
+      sessionRule: { scope: 'bash_prefix', value: 'pnpm test' }
+    })
+    expect(await sessionRulePending).toEqual({
+      approved: true,
+      sessionRule: { scope: 'bash_prefix', value: 'pnpm test' }
+    })
+
+    const modifyEvents: ToolPermissionData[] = []
+    const modifyPending = requests.requestOutcome(request, new AbortController().signal, (event) =>
+      modifyEvents.push(event)
+    )
+    requests.respond('owner-1', {
+      approvalId: modifyEvents[0].approvalId,
+      decision: 'modify_and_allow',
+      modifiedInput: { command: 'echo edited' }
+    })
+    expect(await modifyPending).toEqual({
+      approved: true,
+      modifiedInput: { command: 'echo edited' }
+    })
+
+    const denyEvents: ToolPermissionData[] = []
+    const denyPending = requests.requestOutcome(request, new AbortController().signal, (event) =>
+      denyEvents.push(event)
+    )
+    requests.respond('owner-1', {
+      approvalId: denyEvents[0].approvalId,
+      decision: 'deny',
+      feedback: 'Run lint instead.'
+    })
+    expect(await denyPending).toEqual({
+      approved: false,
+      feedback: 'Run lint instead.'
+    })
+  })
+
+  it('user requests approval for a dangerous command when prompting, then suggestedSessionRule is omitted and session rules are blocked', async () => {
+    const requests = new ToolApprovals()
+    const events: ToolPermissionData[] = []
+
+    const pending = requests.requestOutcome(
+      {
+        ...request,
+        input: { command: 'rm -rf .git' },
+        intent: 'dangerous',
+        suggestedSessionRule: {
+          scope: 'bash_prefix',
+          value: 'rm -rf',
+          label: 'Should be stripped'
+        }
+      },
+      new AbortController().signal,
+      (event) => events.push(event)
+    )
+
+    expect(events[0]?.intent).toBe('dangerous')
+    expect(events[0]?.suggestedSessionRule).toBeUndefined()
+    expect(() =>
+      requests.respond('owner-1', {
+        approvalId: events[0].approvalId,
+        decision: 'allow_session_rule',
+        sessionRule: { scope: 'bash_prefix', value: 'rm' }
+      })
+    ).toThrow('dangerous')
+
+    requests.respond('owner-1', { approvalId: events[0].approvalId, decision: 'deny' })
+    expect(await pending).toEqual({ approved: false })
+  })
 })

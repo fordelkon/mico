@@ -1,7 +1,19 @@
-import { type ToolPermissionData, ToolTraceInputSchema } from '@mico/coding-agent/contracts'
+import {
+  PermissionResponseSchema,
+  type PermissionResponse,
+  type ToolPermissionData,
+  ToolTraceInputSchema
+} from '@mico/coding-agent/contracts'
 import { Alert, Badge, Button, Paper } from '@mico/ui'
 import type { ChatAPI } from '@shared/ipc/contracts'
-import { CircleAlertIcon, FolderIcon, PlugIcon, ShieldAlertIcon, TerminalIcon } from 'lucide-react'
+import {
+  CircleAlertIcon,
+  FolderIcon,
+  PencilIcon,
+  PlugIcon,
+  ShieldAlertIcon,
+  TerminalIcon
+} from 'lucide-react'
 import * as React from 'react'
 
 import { editPreview } from './edit-preview'
@@ -41,12 +53,23 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
 }): React.JSX.Element {
   const [submitting, setSubmitting] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const [editingApprovalId, setEditingApprovalId] = React.useState<string | null>(null)
+  const [draftText, setDraftText] = React.useState('')
+  const [editError, setEditError] = React.useState<string | null>(null)
+
   const pending = isActive && permission.state === 'pending'
-  const respond = async (decision: 'allow' | 'deny'): Promise<void> => {
+  const editing = editingApprovalId === permission.approvalId
+  const isDangerous = permission.intent === 'dangerous'
+  const suggestedRule = !isDangerous ? permission.suggestedSessionRule : undefined
+  const isBashEdit = permission.toolName === 'Bash'
+  const canEditInput = isBashEdit || permission.allowEditInput === true
+
+  const submitResponse = async (response: PermissionResponse): Promise<void> => {
     setSubmitting(true)
     setError(null)
+    setEditError(null)
     try {
-      await onRespond({ approvalId: permission.approvalId, decision })
+      await onRespond(response)
     } catch (cause) {
       setSubmitting(false)
       setError(
@@ -54,6 +77,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
       )
     }
   }
+
   const parsedInput = React.useMemo(
     () => ToolTraceInputSchema.safeParse(permission.input),
     [permission.input]
@@ -67,6 +91,55 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
     [input, permission.mcp, permission.toolName]
   )
   const editLanguage = getToolCodeLanguage(input?.path)
+
+  const beginEdit = (): void => {
+    setEditError(null)
+    setError(null)
+    if (isBashEdit) {
+      setDraftText(input?.command ?? '')
+    } else {
+      setDraftText(JSON.stringify(permission.input, null, 2))
+    }
+    setEditingApprovalId(permission.approvalId)
+  }
+
+  const cancelEdit = (): void => {
+    setEditingApprovalId(null)
+    setEditError(null)
+  }
+
+  const submitModified = (): void => {
+    if (isBashEdit) {
+      if (!draftText.trim()) {
+        setEditError('Command cannot be empty.')
+        return
+      }
+      void submitResponse({
+        approvalId: permission.approvalId,
+        decision: 'modify_and_allow',
+        modifiedInput: { ...permission.input, command: draftText }
+      })
+      return
+    }
+
+    let validatedResponse: PermissionResponse
+    try {
+      const validated = PermissionResponseSchema.safeParse({
+        approvalId: permission.approvalId,
+        decision: 'modify_and_allow',
+        modifiedInput: JSON.parse(draftText)
+      })
+      if (!validated.success) {
+        setEditError('Modified arguments must be a valid JSON object.')
+        return
+      }
+      validatedResponse = validated.data
+    } catch {
+      setEditError('Invalid JSON. Enter a valid JSON object for tool arguments.')
+      return
+    }
+    void submitResponse(validatedResponse)
+  }
 
   if (!pending) {
     return <ToolPermissionStatus permission={permission} />
@@ -110,8 +183,13 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
             <p className="text-xs text-text-secondary">{permission.reason}</p>
           </div>
         </div>
-        <Badge className="shrink-0 font-medium" ink={false} size="sm" variant="warning">
-          {permission.mcp ? 'MCP Call' : 'Approval required'}
+        <Badge
+          className="shrink-0 font-medium"
+          ink={false}
+          size="sm"
+          variant={isDangerous ? 'destructive' : 'warning'}
+        >
+          {isDangerous ? 'High risk' : permission.mcp ? 'MCP Call' : 'Approval required'}
         </Badge>
       </div>
 
@@ -139,7 +217,21 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         {input?.file_path !== undefined && (
           <p className="break-all px-0.5 font-mono text-xs text-foreground">{input.file_path}</p>
         )}
-        {input?.command !== undefined ? (
+        {editing ? (
+          <div className="space-y-1.5">
+            <textarea
+              aria-label={isBashEdit ? 'Edit command' : 'Edit tool arguments'}
+              className="min-h-24 w-full resize-y rounded-lg border border-border-hairline bg-code-body p-2.5 font-mono text-xs text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              disabled={submitting}
+              onChange={(event) => {
+                setDraftText(event.target.value)
+                if (editError) setEditError(null)
+              }}
+              spellCheck={false}
+              value={draftText}
+            />
+          </div>
+        ) : input?.command !== undefined ? (
           <pre
             aria-label="Command"
             className="whitespace-pre-wrap break-all rounded-lg border border-border-hairline bg-code-body p-2.5 font-mono text-xs text-foreground"
@@ -183,35 +275,109 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         )}
       </div>
 
-      <div className="flex items-center justify-end gap-2 border-t border-border-hairline pt-3">
-        <Button
-          className="rounded-lg text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
-          disabled={submitting}
-          ink={false}
-          onClick={() => void respond('deny')}
-          size="sm"
-          type="button"
-          variant="ghost"
-        >
-          Deny
-        </Button>
-        <Button
-          className="rounded-lg shadow-xs transition-[background-color,color,transform] duration-150 ease-out active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
-          disabled={submitting}
-          ink={false}
-          onClick={() => void respond('allow')}
-          size="sm"
-          type="button"
-          variant="default"
-        >
-          Allow once
-        </Button>
+      {suggestedRule && !editing && (
+        <p className="px-0.5 text-xs text-text-secondary">{suggestedRule.label}</p>
+      )}
+
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-hairline pt-3">
+        {editing ? (
+          <>
+            <Button
+              className="rounded-lg text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+              disabled={submitting}
+              ink={false}
+              onClick={cancelEdit}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              Cancel edit
+            </Button>
+            <Button
+              className="rounded-lg shadow-xs transition-[background-color,color,transform] duration-150 ease-out active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+              disabled={submitting}
+              ink={false}
+              onClick={submitModified}
+              size="sm"
+              type="button"
+              variant="default"
+            >
+              Apply & allow
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button
+              className="rounded-lg text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+              disabled={submitting}
+              ink={false}
+              onClick={() =>
+                void submitResponse({ approvalId: permission.approvalId, decision: 'deny' })
+              }
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              Deny
+            </Button>
+            {canEditInput && (
+              <Button
+                className="rounded-lg text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+                disabled={submitting}
+                ink={false}
+                onClick={beginEdit}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                <PencilIcon aria-hidden="true" className="mr-1 size-3" />
+                Edit & allow
+              </Button>
+            )}
+            {suggestedRule && (
+              <Button
+                className="rounded-lg transition-[background-color,color,transform] duration-150 ease-out active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+                disabled={submitting}
+                ink={false}
+                onClick={() =>
+                  void submitResponse({
+                    approvalId: permission.approvalId,
+                    decision: 'allow_session_rule',
+                    sessionRule: {
+                      scope: suggestedRule.scope,
+                      value: suggestedRule.value
+                    }
+                  })
+                }
+                size="sm"
+                title={suggestedRule.label}
+                type="button"
+                variant="outline"
+              >
+                Allow in session
+              </Button>
+            )}
+            <Button
+              className="rounded-lg shadow-xs transition-[background-color,color,transform] duration-150 ease-out active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+              disabled={submitting}
+              ink={false}
+              onClick={() =>
+                void submitResponse({ approvalId: permission.approvalId, decision: 'allow' })
+              }
+              size="sm"
+              type="button"
+              variant="default"
+            >
+              Allow once
+            </Button>
+          </>
+        )}
       </div>
 
-      {error && (
+      {(editError || error) && (
         <Alert className="px-3 py-2 text-xs" ink={false} variant="destructive">
           <CircleAlertIcon aria-hidden="true" className="size-3.5" />
-          <p className="col-start-2">{error}</p>
+          <p className="col-start-2">{editError ?? error}</p>
         </Alert>
       )}
     </Paper>

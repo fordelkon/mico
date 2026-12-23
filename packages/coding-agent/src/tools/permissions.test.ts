@@ -3,9 +3,17 @@ import { access, mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/pro
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { PermissionResponseSchema } from '../contracts/permissions'
 import { defineAgentTool, registerTool, type ToolOperation } from './contract'
 import { buildApprovalReason } from './permission-policy'
-import { authorizeTool, type ToolApprovalRequest } from './permissions'
+import {
+  authorizeTool,
+  rememberDenials,
+  SessionApprovalRules,
+  type AuthorizationAuditRecord,
+  type ToolApprovalOutcome,
+  type ToolApprovalRequest
+} from './permissions'
 import { createWriteTool } from './filesystem/write-tool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 
@@ -626,5 +634,273 @@ describe('tool permissions', () => {
       )
     ).rejects.toThrow('Permission denied')
     expect(reasons[0]).toContain('macOS Seatbelt sandbox')
+  })
+
+  it('user grants a bash_prefix session rule when approving a command, then safe prefix matches in cwd while bypasses and other cwds prompt', async () => {
+    const cwdA = await createTemporaryWorkspace('mico-session-rule-a-')
+    const cwdB = await createTemporaryWorkspace('mico-session-rule-b-')
+    const signal = new AbortController().signal
+    const sessionRules = new SessionApprovalRules()
+    const seenRequests: ToolApprovalRequest[] = []
+    const auditLog: AuthorizationAuditRecord[] = []
+
+    const first = await authorizeTool(
+      { toolCallId: 'b-1', toolName: 'Bash', input: { command: 'pnpm test src/a.test.ts' } },
+      cwdA,
+      signal,
+      { kind: 'command', intent: 'workspace_verify' },
+      {
+        sessionRules,
+        activeSandbox: 'seatbelt',
+        onAuthorizationDecision: (record) => auditLog.push(record),
+        requestApproval: async (request) => {
+          seenRequests.push(request)
+          return {
+            approved: true,
+            sessionRule: { scope: 'bash_prefix', value: 'pnpm test' }
+          }
+        }
+      }
+    )
+
+    expect(first.decision).toBe('user_approved')
+    expect(seenRequests[0]?.suggestedSessionRule).toEqual({
+      scope: 'bash_prefix',
+      value: 'pnpm test',
+      label: 'Allow "pnpm test" commands in this workspace'
+    })
+
+    // Matching prefix in same cwd auto-approves without prompting.
+    const requestApproval = vi.fn<() => Promise<ToolApprovalOutcome>>(async () => false)
+    const second = await authorizeTool(
+      { toolCallId: 'b-2', toolName: 'Bash', input: { command: 'pnpm test src/b.test.ts' } },
+      cwdA,
+      signal,
+      { kind: 'command', intent: 'workspace_verify' },
+      {
+        sessionRules,
+        requestApproval,
+        onAuthorizationDecision: (record) => auditLog.push(record)
+      }
+    )
+    expect(second.decision).toBe('session_rule_approved')
+    expect(requestApproval).not.toHaveBeenCalled()
+
+    // Compound bypass, dangerous command, and different cwd must all prompt.
+    for (const candidate of [
+      {
+        cwd: cwdA,
+        command: 'pnpm test && rm -rf src',
+        intent: 'standard' as const
+      },
+      {
+        cwd: cwdA,
+        command: 'pnpm test; whoami',
+        intent: 'standard' as const
+      },
+      {
+        cwd: cwdA,
+        command: 'pnpm test > .env',
+        intent: 'standard' as const
+      },
+      {
+        cwd: cwdB,
+        command: 'pnpm test src/b.test.ts',
+        intent: 'workspace_verify' as const
+      }
+    ]) {
+      await expect(
+        authorizeTool(
+          {
+            toolCallId: `b-${candidate.command}`,
+            toolName: 'Bash',
+            input: { command: candidate.command }
+          },
+          candidate.cwd,
+          signal,
+          { kind: 'command', intent: candidate.intent },
+          { sessionRules, requestApproval }
+        )
+      ).rejects.toThrow('Permission denied')
+    }
+    expect(requestApproval).toHaveBeenCalledTimes(4)
+
+    // Dangerous commands never receive a suggested session rule and cannot be matched.
+    const dangerousRequests: ToolApprovalRequest[] = []
+    await expect(
+      authorizeTool(
+        { toolCallId: 'b-danger', toolName: 'Bash', input: { command: 'rm -rf .git' } },
+        cwdA,
+        signal,
+        { kind: 'command', intent: 'dangerous', riskNotice: 'Destructive.' },
+        {
+          sessionRules,
+          requestApproval: async (request) => {
+            dangerousRequests.push(request)
+            return false
+          }
+        }
+      )
+    ).rejects.toThrow('Permission denied')
+    expect(dangerousRequests[0]?.suggestedSessionRule).toBeUndefined()
+    expect(auditLog.map((entry) => entry.decision)).toEqual([
+      'user_approved',
+      'session_rule_approved'
+    ])
+    expect(auditLog[0]?.sandboxMode).toBe('seatbelt')
+    expect(auditLog[1]?.ruleScope).toEqual({ scope: 'bash_prefix', value: 'pnpm test' })
+  })
+
+  it('user grants file_dir and mcp_tool session rules when authorizing writes and MCP calls, then protected paths and other servers stay gated', async () => {
+    const cwd = await createTemporaryWorkspace('mico-file-mcp-rule-')
+    await mkdir(join(cwd, 'src'), { recursive: true })
+    await mkdir(join(cwd, 'docs'), { recursive: true })
+    const signal = new AbortController().signal
+    const sessionRules = new SessionApprovalRules()
+
+    expect(await sessionRules.addRule(cwd, { scope: 'file_dir', value: 'src' })).toBe(true)
+    expect(await sessionRules.addRule(cwd, { scope: 'file_dir', value: '../outside' })).toBe(false)
+    expect(await sessionRules.addRule(cwd, { scope: 'file_dir', value: '.git' })).toBe(false)
+
+    const denyPrompt = vi.fn<() => Promise<ToolApprovalOutcome>>(async () => false)
+
+    // Ordinary file inside src/ is approved by file_dir rule.
+    const allowedWrite = await authorizeTool(
+      {
+        toolCallId: 'w-src',
+        toolName: 'Write',
+        input: { file_path: 'src/index.ts', content: 'export {}' }
+      },
+      cwd,
+      signal,
+      { kind: 'file-write', path: 'src/index.ts', allowMissing: true },
+      { sessionRules, requestApproval: denyPrompt }
+    )
+    expect(allowedWrite.decision).toBe('session_rule_approved')
+
+    // Protected file inside src/ (.env) and file outside src/ (docs/) still prompt.
+    await expect(
+      authorizeTool(
+        {
+          toolCallId: 'w-env',
+          toolName: 'Write',
+          input: { file_path: 'src/.env', content: 'SECRET=1' }
+        },
+        cwd,
+        signal,
+        { kind: 'file-write', path: 'src/.env', allowMissing: true },
+        { sessionRules, requestApproval: denyPrompt }
+      )
+    ).rejects.toThrow('Permission denied')
+
+    await expect(
+      authorizeTool(
+        {
+          toolCallId: 'w-docs',
+          toolName: 'Write',
+          input: { file_path: 'docs/readme.md', content: 'hi' }
+        },
+        cwd,
+        signal,
+        { kind: 'file-write', path: 'docs/readme.md', allowMissing: true },
+        { sessionRules, requestApproval: denyPrompt }
+      )
+    ).rejects.toThrow('Permission denied')
+
+    // MCP rule matches exact serverId:toolName and never crosses servers.
+    const serverA = '34710ed7-1966-47ad-9c03-7971e2c26817'
+    const serverB = '44710ed7-1966-47ad-9c03-7971e2c26818'
+    expect(await sessionRules.addRule(cwd, { scope: 'mcp_tool', value: `${serverA}:lookup` })).toBe(
+      true
+    )
+
+    const allowedMcp = await authorizeTool(
+      {
+        toolCallId: 'm-a',
+        toolName: 'CallMcpTool',
+        input: { serverId: serverA, tool: 'lookup', arguments: {} }
+      },
+      cwd,
+      signal,
+      {
+        kind: 'mcp',
+        server: { serverId: serverA, serverName: 'Server A', target: 'https://a.example/mcp' }
+      },
+      { sessionRules, requestApproval: denyPrompt }
+    )
+    expect(allowedMcp.decision).toBe('session_rule_approved')
+
+    await expect(
+      authorizeTool(
+        {
+          toolCallId: 'm-b',
+          toolName: 'CallMcpTool',
+          input: { serverId: serverB, tool: 'lookup', arguments: {} }
+        },
+        cwd,
+        signal,
+        {
+          kind: 'mcp',
+          server: { serverId: serverB, serverName: 'Server B', target: 'https://b.example/mcp' }
+        },
+        { sessionRules, requestApproval: denyPrompt }
+      )
+    ).rejects.toThrow('Permission denied')
+  })
+
+  it('user denies with feedback or audits every decision kind when authorizing tools, then feedback and schemas stay consistent', async () => {
+    const cwd = await createTemporaryWorkspace('mico-feedback-audit-')
+    const signal = new AbortController().signal
+    const auditLog: AuthorizationAuditRecord[] = []
+
+    const wrapped = rememberDenials(async () => ({
+      approved: false,
+      feedback: 'Use vitest instead of raw node.'
+    }))
+
+    await expect(
+      authorizeTool(
+        { toolCallId: 'b-fb', toolName: 'Bash', input: { command: 'node check.js' } },
+        cwd,
+        signal,
+        { kind: 'command', intent: 'standard' },
+        {
+          requestApproval: wrapped,
+          onAuthorizationDecision: (record) => auditLog.push(record)
+        }
+      )
+    ).rejects.toThrow('User feedback: Use vitest instead of raw node.')
+
+    expect(auditLog[0]).toMatchObject({
+      toolCallId: 'b-fb',
+      decision: 'user_denied',
+      feedback: 'Use vitest instead of raw node.'
+    })
+    expect(auditLog[0]?.argsSha256).toMatch(/^[a-f0-9]{64}$/)
+
+    // PermissionResponseSchema remains backward-compatible and validates new decision fields.
+    const approvalId = '00000000-0000-4000-8000-000000000001'
+    expect(PermissionResponseSchema.safeParse({ approvalId, decision: 'allow' }).success).toBe(true)
+    expect(PermissionResponseSchema.safeParse({ approvalId, decision: 'deny' }).success).toBe(true)
+    expect(
+      PermissionResponseSchema.safeParse({
+        approvalId,
+        decision: 'allow_session_rule',
+        sessionRule: { scope: 'bash_prefix', value: 'pnpm test' }
+      }).success
+    ).toBe(true)
+    expect(
+      PermissionResponseSchema.safeParse({ approvalId, decision: 'allow_session_rule' }).success
+    ).toBe(false)
+    expect(
+      PermissionResponseSchema.safeParse({
+        approvalId,
+        decision: 'modify_and_allow',
+        modifiedInput: { command: 'pnpm test' }
+      }).success
+    ).toBe(true)
+    expect(
+      PermissionResponseSchema.safeParse({ approvalId, decision: 'modify_and_allow' }).success
+    ).toBe(false)
   })
 })

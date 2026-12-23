@@ -22,7 +22,12 @@ import {
   type ResolvedBeforeToolCall,
   type ToolHookOptions
 } from './execution/interceptors'
-import { authorizeTool, ToolPermissionDeniedError, type ToolPermissionOptions } from './permissions'
+import {
+  authorizeTool,
+  ToolPermissionDeniedError,
+  validateModifiedToolOperation,
+  type ToolPermissionOptions
+} from './permissions'
 
 type ToolPromptDescriptor = {
   readonly name: string
@@ -165,23 +170,25 @@ class ToolRegistry {
       interceptorAskReason = beforeDecision.reason
     }
 
+    const prepareContext = {
+      toolCallId: snapshot.toolCallId,
+      cwd: this.#cwd,
+      signal,
+      onOutputDelta: (delta: { stream: 'stdout' | 'stderr' | 'preview'; delta: string }) => {
+        for (let offset = 0; offset < delta.delta.length; offset += MAX_OUTPUT_DELTA_CHARS)
+          onOutputDelta?.({
+            toolCallId: call.toolCallId,
+            toolName: call.toolName,
+            stream: delta.stream,
+            delta: delta.delta.slice(offset, offset + MAX_OUTPUT_DELTA_CHARS)
+          })
+      }
+    }
+
     try {
-      const prepared = await tool.prepare(snapshot.input, {
-        toolCallId: snapshot.toolCallId,
-        cwd: this.#cwd,
-        signal,
-        onOutputDelta: (delta) => {
-          for (let offset = 0; offset < delta.delta.length; offset += MAX_OUTPUT_DELTA_CHARS)
-            onOutputDelta?.({
-              toolCallId: call.toolCallId,
-              toolName: call.toolName,
-              stream: delta.stream,
-              delta: delta.delta.slice(offset, offset + MAX_OUTPUT_DELTA_CHARS)
-            })
-        }
-      })
+      const prepared = await tool.prepare(snapshot.input, prepareContext)
       try {
-        await authorizeTool(
+        const auth = await authorizeTool(
           snapshot,
           this.#cwd,
           signal,
@@ -190,6 +197,18 @@ class ToolRegistry {
           interceptorAskReason
         )
         signal.throwIfAborted()
+        if (auth.modifiedInput !== undefined) {
+          const modifiedSnapshot = snapshotToolCall({ ...snapshot, input: auth.modifiedInput })
+          const rePrepared = await tool.prepare(modifiedSnapshot.input, prepareContext)
+          await validateModifiedToolOperation(
+            modifiedSnapshot,
+            this.#cwd,
+            rePrepared.operation,
+            this.#options
+          )
+          signal.throwIfAborted()
+          return { snapshot: modifiedSnapshot, prepared: rePrepared, interceptorAskReason }
+        }
         return { snapshot, prepared, interceptorAskReason }
       } catch (error) {
         if (signal.aborted) throw error

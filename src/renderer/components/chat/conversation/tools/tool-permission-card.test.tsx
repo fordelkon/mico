@@ -128,4 +128,106 @@ describe('tool permission card', () => {
     expect(screen.getByRole('button', { name: 'Allow once' })).toBeVisible()
     expect(screen.getByRole('button', { name: 'Deny' })).toBeVisible()
   })
+
+  it('user clicks Allow in session when a narrow rule is suggested, then allow_session_rule is submitted', async () => {
+    const user = userEvent.setup()
+    const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
+    const scopedPermission: ToolPermissionData = {
+      ...permission,
+      suggestedSessionRule: {
+        scope: 'bash_prefix',
+        value: 'pnpm test',
+        label: 'Allow "pnpm test" commands in this workspace'
+      }
+    }
+
+    render(<ToolPermissionCard permission={scopedPermission} isActive onRespond={respond} />)
+
+    expect(screen.getByText('Allow "pnpm test" commands in this workspace')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Allow in session' }))
+    expect(respond).toHaveBeenCalledWith({
+      approvalId: scopedPermission.approvalId,
+      decision: 'allow_session_rule',
+      sessionRule: { scope: 'bash_prefix', value: 'pnpm test' }
+    })
+  })
+
+  it('user reviews a dangerous command when prompted, then Allow in session is never offered', () => {
+    const dangerousPermission: ToolPermissionData = {
+      ...permission,
+      input: { command: 'rm -rf .git' },
+      intent: 'dangerous',
+      suggestedSessionRule: {
+        scope: 'bash_prefix',
+        value: 'rm',
+        label: 'Should never appear'
+      }
+    }
+
+    render(
+      <ToolPermissionCard
+        permission={dangerousPermission}
+        isActive
+        onRespond={vi.fn<ChatAPI['respondToPermission']>()}
+      />
+    )
+
+    expect(screen.queryByRole('button', { name: 'Allow in session' })).not.toBeInTheDocument()
+    expect(screen.getByText('High risk')).toBeVisible()
+  })
+
+  it('user edits a Bash command when choosing Edit & allow, then modify_and_allow sends the updated command', async () => {
+    const user = userEvent.setup()
+    const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
+
+    render(<ToolPermissionCard permission={permission} isActive onRespond={respond} />)
+
+    await user.click(screen.getByRole('button', { name: 'Edit & allow' }))
+    const editor = screen.getByLabelText('Edit command')
+    await user.clear(editor)
+    await user.type(editor, 'echo safe-only')
+    await user.click(screen.getByRole('button', { name: 'Apply & allow' }))
+
+    expect(respond).toHaveBeenCalledWith({
+      approvalId: permission.approvalId,
+      decision: 'modify_and_allow',
+      modifiedInput: { command: 'echo safe-only' }
+    })
+  })
+
+  it('user edits JSON tool arguments when allowEditInput is enabled, then invalid JSON warns and valid JSON submits', async () => {
+    const user = userEvent.setup()
+    const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
+    const writePermission: ToolPermissionData = {
+      approvalId: '00000000-0000-4000-8000-000000000022',
+      toolCallId: 'write-1',
+      toolName: 'Write',
+      cwd: '/workspace',
+      input: { file_path: 'notes.txt', content: 'draft' },
+      reason: 'This operation changes workspace files.',
+      allowEditInput: true,
+      state: 'pending'
+    }
+
+    render(<ToolPermissionCard permission={writePermission} isActive onRespond={respond} />)
+
+    await user.click(screen.getByRole('button', { name: 'Edit & allow' }))
+    const editor = screen.getByLabelText('Edit tool arguments')
+    await user.clear(editor)
+    await user.type(editor, '{{invalid json')
+    await user.click(screen.getByRole('button', { name: 'Apply & allow' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid JSON')
+    expect(respond).not.toHaveBeenCalled()
+
+    await user.clear(editor)
+    await user.paste('{"file_path":"revised.txt","content":"final"}')
+    await user.click(screen.getByRole('button', { name: 'Apply & allow' }))
+
+    expect(respond).toHaveBeenCalledWith({
+      approvalId: writePermission.approvalId,
+      decision: 'modify_and_allow',
+      modifiedInput: { file_path: 'revised.txt', content: 'final' }
+    })
+  })
 })

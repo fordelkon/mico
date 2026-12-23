@@ -20,6 +20,7 @@ import {
   type ToolExecutionResult
 } from './contract'
 import { createLocalBashOperations, type BashOperations } from './operations'
+import { redactSecrets } from './security/secret-redactor'
 import { sliceUtf8End, sliceUtf8Start, truncateHeadTail } from './truncate'
 
 // Strip ANSI CSI/OSC terminal color and cursor sequences so model context and literal
@@ -196,7 +197,7 @@ async function executeShell(
     if (previewLeft <= 0) return
     const delta = size <= previewLeft ? text : sliceUtf8Start(text, previewLeft)
     previewLeft -= size
-    if (delta) emitToolOutputDelta(context, { stream, delta })
+    if (delta) emitToolOutputDelta(context, { stream, delta: redactSecrets(delta).text })
   }
 
   const execResult = await operations.exec(command, context.cwd, {
@@ -213,7 +214,8 @@ async function executeShell(
   let outputHandle: string | undefined
 
   if (!spilled) {
-    const cleaned = stripAnsi(fullOutput)
+    // Late Guillotine: redact secret material before inline truncation.
+    const cleaned = redactSecrets(stripAnsi(fullOutput)).text
     const finalResult = truncateHeadTail(cleaned, MAX_BASH_OUTPUT_BYTES)
     truncated = finalResult.truncated
     displayOutput = finalResult.content || '(no output)'
@@ -221,7 +223,9 @@ async function executeShell(
     truncated = true
     if (onFullOutput) {
       try {
-        const candidate = onFullOutput(stripAnsi(captureChunks.join('')), {
+        // Late Guillotine: redact secret material before CAS spill persistence.
+        const sanitizedCapture = redactSecrets(stripAnsi(captureChunks.join(''))).text
+        const candidate = onFullOutput(sanitizedCapture, {
           command,
           isError,
           exitCode: execResult.exitCode
@@ -232,8 +236,9 @@ async function executeShell(
         // Storage failures must not mask command stdout/stderr or exit status.
       }
     }
-    const finalTail = stripAnsi(sliceUtf8End(tailBuffer, tailBudget))
-    const cleanedHead = stripAnsi(headBuffer)
+    const sanitizedTail = redactSecrets(stripAnsi(tailBuffer)).text
+    const finalTail = sliceUtf8End(sanitizedTail, tailBudget)
+    const cleanedHead = redactSecrets(stripAnsi(headBuffer)).text
     const handleNotice = outputHandle
       ? captureCapped
         ? ` First ${Math.round(MAX_BASH_CAPTURE_BYTES / 1024)} KiB saved; use ReadToolResult handle=${outputHandle} to inspect omitted sections.`

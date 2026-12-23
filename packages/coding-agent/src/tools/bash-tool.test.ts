@@ -837,4 +837,59 @@ describe('bash tool', () => {
       expect(classifyBashCommandIntent(command).intent).toBe(expectedIntent)
     }
   )
+
+  it('user runs Bash when output contains raw or encoded secrets, then inline output, deltas, and CAS spill are all redacted', async () => {
+    const context = await createStreamingContext()
+    const rawSecret = 'sk-ant-api03-abcdef1234567890'
+    const encodedSecret = 'ghp_%61%62%63%64%65%66%67%68%69%6a%6b%6c12345678'
+    const benign =
+      'Secretary reviewed tokenize with -----BEGIN PUBLIC KEY-----\nABC\n-----END PUBLIC KEY-----'
+
+    const inlineTool = createBashTool({
+      operations: {
+        async exec(_cmd, _cwd, { onStdout }) {
+          onStdout(`key=${rawSecret}\nenc=${encodedSecret}\n${benign}\n`)
+          return { exitCode: 0, timedOut: false }
+        }
+      }
+    })
+
+    const inlineResult = await inlineTool.execute({ command: 'env-dump' }, context)
+    expect(inlineResult.output).not.toContain(rawSecret)
+    expect(inlineResult.output).not.toContain(encodedSecret)
+    expect(inlineResult.output).toContain('[REDACTED_SECRET]')
+    expect(inlineResult.output).toContain(benign)
+    expect(context.deltas.map((part) => part.delta).join('')).not.toContain(rawSecret)
+
+    const spilledPayloads: string[] = []
+    const spillSecret = 'AKIAIOSFODNN7EXAMPLE'
+    const tailSecret = 'npm_9876543210abcdef1234'
+    const spillContext = await createContext()
+    const spillTool = createBashTool({
+      operations: {
+        async exec(_cmd, _cwd, { onStdout }) {
+          onStdout(`HEAD=${rawSecret}\n`)
+          onStdout('a'.repeat(120_000))
+          onStdout(`\nMIDDLE=${spillSecret}\n`)
+          onStdout('b'.repeat(220_000))
+          onStdout(`\nTAIL=${tailSecret}\n`)
+          return { exitCode: 0, timedOut: false }
+        }
+      },
+      onFullOutput(output) {
+        spilledPayloads.push(output)
+        return '0123456789abcdef01234567'
+      }
+    })
+
+    const spillResult = await spillTool.execute({ command: 'huge-dump' }, spillContext)
+    expect(spilledPayloads).toHaveLength(1)
+    expect(spilledPayloads[0]).not.toContain(rawSecret)
+    expect(spilledPayloads[0]).not.toContain(spillSecret)
+    expect(spilledPayloads[0]).not.toContain(tailSecret)
+    expect(spilledPayloads[0]).toContain('[REDACTED_SECRET]')
+    expect(spillResult.output).not.toContain(rawSecret)
+    expect(spillResult.output).not.toContain(tailSecret)
+    expect(spillResult.output).toContain('[REDACTED_SECRET]')
+  })
 })
