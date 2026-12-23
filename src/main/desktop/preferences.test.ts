@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PreferencePatchSchema } from '@shared/ipc/schemas/preferences'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PreferencesStore } from './preferences'
 
@@ -48,6 +49,32 @@ describe('PreferencesStore', () => {
       mode: 'auto',
       denyNetwork: true,
       failClosed: true
+    })
+  })
+
+  it('user parses partial IPC patches when updating sibling desktop and sandbox fields, then defaults never clobber saved values', async () => {
+    const { store } = await createStore()
+
+    await store.update(
+      PreferencePatchSchema.parse({
+        desktop: { applicationInputBudgetTokens: 48_000 },
+        agents: { sandbox: { failClosed: true, deniedReadPaths: ['~/.aws'] } }
+      })
+    )
+    const afterSibling = await store.update(
+      PreferencePatchSchema.parse({
+        desktop: { cacheRetention: 'long' },
+        agents: { sandbox: { denyNetwork: true } }
+      })
+    )
+
+    expect(afterSibling.desktop.applicationInputBudgetTokens).toBe(48_000)
+    expect(afterSibling.desktop.cacheRetention).toBe('long')
+    expect(afterSibling.agents.sandbox).toMatchObject({
+      mode: 'auto',
+      failClosed: true,
+      denyNetwork: true,
+      deniedReadPaths: ['~/.aws']
     })
   })
 

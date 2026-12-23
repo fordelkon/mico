@@ -37,24 +37,33 @@ const project = z.strictObject({
   discoverGuidance: z.boolean().optional()
 })
 
+const projectsField = z
+  .array(project)
+  .max(128)
+  .refine((items) => new Set(items.map((item) => item.id)).size === items.length)
+
+const promptsField = z
+  .array(prompt)
+  .max(MAX_PROMPTS)
+  .refine(
+    (items) =>
+      new Set(items.map((item) => item.id)).size === items.length &&
+      new Set(items.map((item) => JSON.stringify([item.projectId, item.name]))).size ===
+        items.length
+  )
+
 const WorkspaceSettingsSchema = z.strictObject({
   discoverGuidance: z.boolean().default(true),
   git: git.default({ language: '', format: 'auto', instructions: '' }),
-  projects: z
-    .array(project)
-    .max(128)
-    .refine((items) => new Set(items.map((item) => item.id)).size === items.length)
-    .default([]),
-  prompts: z
-    .array(prompt)
-    .max(MAX_PROMPTS)
-    .refine(
-      (items) =>
-        new Set(items.map((item) => item.id)).size === items.length &&
-        new Set(items.map((item) => JSON.stringify([item.projectId, item.name]))).size ===
-          items.length
-    )
-    .default([])
+  projects: projectsField.default([]),
+  prompts: promptsField.default([])
+})
+
+const WorkspaceSettingsPatchSchema = z.strictObject({
+  discoverGuidance: z.boolean().optional(),
+  git: git.optional(),
+  projects: projectsField.optional(),
+  prompts: promptsField.optional()
 })
 
 type WorkspacePreferences = z.infer<typeof WorkspaceSettingsSchema>
@@ -62,11 +71,12 @@ type GitPreferences = z.infer<typeof git>
 type PromptTemplate = z.infer<typeof prompt>
 type PinnedReference = z.infer<typeof reference>
 
+export type { GitPreferences, PinnedReference, PromptTemplate, WorkspacePreferences }
 export {
-  WorkspaceSettingsSchema,
   MAX_PROMPTS,
   MAX_REFERENCE_CHARS,
   MAX_REFERENCES,
-  RESERVED_PROMPT_NAMES
+  RESERVED_PROMPT_NAMES,
+  WorkspaceSettingsPatchSchema,
+  WorkspaceSettingsSchema
 }
-export type { WorkspacePreferences, GitPreferences, PromptTemplate, PinnedReference }

@@ -37,33 +37,52 @@ const ExcludableToolNameSchema = z.enum(EXCLUDABLE_TOOL_NAMES)
 const PromptPresetSchema = z.enum(['standard', 'frontier', 'minimal'])
 const BashSandboxModeSchema = z.enum(['auto', 'seatbelt', 'bwrap', 'none'])
 
-const behavior = z.enum(['default', 'ask', 'block']).default('default')
+const permissionBehavior = z.enum(['default', 'ask', 'block'])
 const AgentPermissionsSchema = z.strictObject({
-  read: behavior,
-  change: behavior,
-  shell: behavior,
-  mcp: behavior,
-  memory: behavior,
+  read: permissionBehavior.default('default'),
+  change: permissionBehavior.default('default'),
+  shell: permissionBehavior.default('default'),
+  mcp: permissionBehavior.default('default'),
+  memory: permissionBehavior.default('default'),
   autoAllowSafeCommands: z.boolean().default(false),
   protectSensitiveReads: z.boolean().default(false),
   blockDangerousCommands: z.boolean().default(false)
 })
 
+const AgentPermissionsPatchSchema = z.strictObject({
+  read: permissionBehavior.optional(),
+  change: permissionBehavior.optional(),
+  shell: permissionBehavior.optional(),
+  mcp: permissionBehavior.optional(),
+  memory: permissionBehavior.optional(),
+  autoAllowSafeCommands: z.boolean().optional(),
+  protectSensitiveReads: z.boolean().optional(),
+  blockDangerousCommands: z.boolean().optional()
+})
+
+const deniedReadPathsField = z
+  .array(
+    z
+      .string()
+      .trim()
+      .min(1)
+      .max(512)
+      .refine((value) => !/[\0\r\n]/.test(value), 'Path cannot contain control characters.')
+  )
+  .max(64)
+
 const SandboxSettingsSchema = z.strictObject({
   mode: BashSandboxModeSchema.default('auto'),
   failClosed: z.boolean().default(false),
   denyNetwork: z.boolean().default(false),
-  deniedReadPaths: z
-    .array(
-      z
-        .string()
-        .trim()
-        .min(1)
-        .max(512)
-        .refine((value) => !/[\0\r\n]/.test(value), 'Path cannot contain control characters.')
-    )
-    .max(64)
-    .default([])
+  deniedReadPaths: deniedReadPathsField.default([])
+})
+
+const SandboxSettingsPatchSchema = z.strictObject({
+  mode: BashSandboxModeSchema.optional(),
+  failClosed: z.boolean().optional(),
+  denyNetwork: z.boolean().optional(),
+  deniedReadPaths: deniedReadPathsField.optional()
 })
 
 const VerificationGateSettingsSchema = z.strictObject({
@@ -78,6 +97,18 @@ const VerificationGateSettingsSchema = z.strictObject({
   readDriftThreshold: z.int().min(0).max(30).default(7)
 })
 
+const VerificationGateSettingsPatchSchema = z.strictObject({
+  enabled: z.boolean().optional(),
+  maxUnverifiedNudges: z.int().min(0).max(5).optional(),
+  detectAntiCheat: z.boolean().optional(),
+  maxAntiCheatBlocks: z.int().min(1).max(5).optional(),
+  verifyCitations: z.boolean().optional(),
+  requireSpecAudit: z.boolean().optional(),
+  stallRepeatThreshold: z.int().min(0).max(10).optional(),
+  detectOscillation: z.boolean().optional(),
+  readDriftThreshold: z.int().min(0).max(30).optional()
+})
+
 const ReasoningSandwichSettingsSchema = z.strictObject({
   enabled: z.boolean().default(false),
   planningEffort: ThinkingSelectionSchema.default('high'),
@@ -89,12 +120,33 @@ const ReasoningSandwichSettingsSchema = z.strictObject({
   allowBudgetMode: z.boolean().default(false)
 })
 
+const ReasoningSandwichSettingsPatchSchema = z.strictObject({
+  enabled: z.boolean().optional(),
+  planningEffort: ThinkingSelectionSchema.optional(),
+  implementationEffort: ThinkingSelectionSchema.optional(),
+  verificationEffort: ThinkingSelectionSchema.optional(),
+  planningSteps: z.int().min(1).max(5).optional(),
+  escalationEffort: ThinkingSelectionSchema.optional(),
+  escalateAfterVerifyFailures: z.int().min(0).max(5).optional(),
+  allowBudgetMode: z.boolean().optional()
+})
+
+const specCriticModelField = z.string().trim().min(1).max(512).nullable()
+
 const SpecCriticSettingsSchema = z.strictObject({
   enabled: z.boolean().default(false),
-  model: z.string().trim().min(1).max(512).nullable().default(null),
+  model: specCriticModelField.default(null),
   thinkingEffort: ThinkingSelectionSchema.default('low'),
   preferDiff: z.boolean().default(true),
   criticTimeoutSeconds: z.int().min(5).max(120).default(25)
+})
+
+const SpecCriticSettingsPatchSchema = z.strictObject({
+  enabled: z.boolean().optional(),
+  model: specCriticModelField.optional(),
+  thinkingEffort: ThinkingSelectionSchema.optional(),
+  preferDiff: z.boolean().optional(),
+  criticTimeoutSeconds: z.int().min(5).max(120).optional()
 })
 
 const HarnessSettingsSchema = z.strictObject({
@@ -108,6 +160,11 @@ const HarnessSettingsSchema = z.strictObject({
 const McpPolicySettingsSchema = z.strictObject({
   defaultTimeoutSeconds: z.int().min(5).max(120).default(30),
   catalogTtlSeconds: z.int().min(0).max(300).default(60)
+})
+
+const McpPolicySettingsPatchSchema = z.strictObject({
+  defaultTimeoutSeconds: z.int().min(5).max(120).optional(),
+  catalogTtlSeconds: z.int().min(0).max(300).optional()
 })
 
 const HookRuleSchema = z
@@ -142,6 +199,16 @@ const AgentResearchSchema = z.strictObject({
   allowFork: z.boolean().default(true),
   roles: z.array(role).max(20).default([]),
   selected: z.uuid().nullable().default(null)
+})
+
+const AgentResearchPatchSchema = z.strictObject({
+  enabled: z.boolean().optional(),
+  tasks: z.int().min(1).max(6).optional(),
+  steps: z.int().min(2).max(5).optional(),
+  timeout: z.int().min(5).max(120).optional(),
+  allowFork: z.boolean().optional(),
+  roles: z.array(role).max(20).optional(),
+  selected: z.uuid().nullable().optional()
 })
 
 const AgentSettingsSchema = z
@@ -206,25 +273,6 @@ function matchesHook(
   return value !== undefined && value.includes(rule.contains)
 }
 
-export {
-  AgentPermissionsSchema,
-  AgentResearchSchema,
-  AgentSettingsSchema,
-  BashSandboxModeSchema,
-  EXCLUDABLE_TOOL_NAMES,
-  ExcludableToolNameSchema,
-  HarnessSettingsSchema,
-  HookInputFieldsSchema,
-  HookRuleSchema,
-  McpPolicySettingsSchema,
-  PromptPresetSchema,
-  ReasoningSandwichSettingsSchema,
-  SandboxSettingsSchema,
-  SpecCriticSettingsSchema,
-  VerificationGateSettingsSchema,
-  matchesHook,
-  toolGroups
-}
 export type {
   AgentSettings,
   BashSandboxModeSetting,
@@ -236,4 +284,30 @@ export type {
   PromptPresetSetting,
   ResearchRole,
   SandboxSettings
+}
+export {
+  AgentPermissionsPatchSchema,
+  AgentPermissionsSchema,
+  AgentResearchPatchSchema,
+  AgentResearchSchema,
+  AgentSettingsSchema,
+  BashSandboxModeSchema,
+  EXCLUDABLE_TOOL_NAMES,
+  ExcludableToolNameSchema,
+  HarnessSettingsSchema,
+  HookInputFieldsSchema,
+  HookRuleSchema,
+  McpPolicySettingsPatchSchema,
+  McpPolicySettingsSchema,
+  matchesHook,
+  PromptPresetSchema,
+  ReasoningSandwichSettingsPatchSchema,
+  ReasoningSandwichSettingsSchema,
+  SandboxSettingsPatchSchema,
+  SandboxSettingsSchema,
+  SpecCriticSettingsPatchSchema,
+  SpecCriticSettingsSchema,
+  toolGroups,
+  VerificationGateSettingsPatchSchema,
+  VerificationGateSettingsSchema
 }

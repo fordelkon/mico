@@ -1,24 +1,28 @@
 import { PermissionModeSchema, ThinkingSelectionSchema } from '@mico/coding-agent/contracts'
 import * as z from 'zod'
 import {
-  AgentPermissionsSchema,
-  AgentResearchSchema,
+  AgentPermissionsPatchSchema,
+  AgentResearchPatchSchema,
   AgentSettingsSchema,
   EXCLUDABLE_TOOL_NAMES,
   ExcludableToolNameSchema,
   HookRuleSchema,
-  McpPolicySettingsSchema,
+  McpPolicySettingsPatchSchema,
   PromptPresetSchema,
-  ReasoningSandwichSettingsSchema,
-  SandboxSettingsSchema,
-  SpecCriticSettingsSchema,
-  VerificationGateSettingsSchema
+  ReasoningSandwichSettingsPatchSchema,
+  SandboxSettingsPatchSchema,
+  SpecCriticSettingsPatchSchema,
+  VerificationGateSettingsPatchSchema
 } from './agent-settings'
-import { SkillSettingsSchema } from './skill-settings'
-import { WorkspaceSettingsSchema } from './workspace-settings'
+import { SkillSettingsPatchSchema, SkillSettingsSchema } from './skill-settings'
+import { WorkspaceSettingsPatchSchema, WorkspaceSettingsSchema } from './workspace-settings'
 
 const CacheRetentionSchema = z.enum(['short', 'long', 'none'])
 const ThinkingDepthPreferenceSchema = z.union([z.literal('last'), ThinkingSelectionSchema])
+const AutoCompactionSchema = z.enum(['default', '70', '80', '90', 'off'])
+const TitleThinkingSchema = z.enum(['none', 'low', 'medium', 'high', 'default'])
+const OptionalModelRefSchema = z.string().trim().min(1).max(512).nullable()
+const InputBudgetCapSchema = z.int().min(4_096).max(2_000_000).nullable()
 
 const DesktopNotificationsSchema = z.strictObject({
   finish: z.boolean().default(false),
@@ -28,13 +32,21 @@ const DesktopNotificationsSchema = z.strictObject({
   background: z.boolean().default(true)
 })
 
+const DesktopNotificationsPatchSchema = z.strictObject({
+  finish: z.boolean().optional(),
+  error: z.boolean().optional(),
+  approval: z.boolean().optional(),
+  sound: z.boolean().optional(),
+  background: z.boolean().optional()
+})
+
 const DesktopSettingsSchema = z.strictObject({
-  autoCompaction: z.enum(['default', '70', '80', '90', 'off']).default('default'),
+  autoCompaction: AutoCompactionSchema.default('default'),
   generateTitles: z.boolean().default(true),
   titleInstructions: z.string().max(500).default(''),
-  titleModel: z.string().trim().min(1).max(512).nullable().default(null),
-  titleThinking: z.enum(['none', 'low', 'medium', 'high', 'default']).default('none'),
-  compactionModel: z.string().trim().min(1).max(512).nullable().default(null),
+  titleModel: OptionalModelRefSchema.default(null),
+  titleThinking: TitleThinkingSchema.default('none'),
+  compactionModel: OptionalModelRefSchema.default(null),
   closeToTray: z.boolean().default(true),
   keepAwake: z.boolean().default(false),
   confirmQuit: z.boolean().default(false),
@@ -43,7 +55,7 @@ const DesktopSettingsSchema = z.strictObject({
   lastThinkingEffort: ThinkingSelectionSchema.default('default'),
   cacheRetention: CacheRetentionSchema.default('short'),
   runtimeMeter: z.boolean().default(true),
-  applicationInputBudgetTokens: z.int().min(4_096).max(2_000_000).nullable().default(null)
+  applicationInputBudgetTokens: InputBudgetCapSchema.default(null)
 })
 
 const PreferencesSchema = z.strictObject({
@@ -53,25 +65,39 @@ const PreferencesSchema = z.strictObject({
   workspace: WorkspaceSettingsSchema
 })
 
-const DesktopSettingsPatchSchema = DesktopSettingsSchema.partial().extend({
-  notifications: DesktopNotificationsSchema.partial().optional()
+const DesktopSettingsPatchSchema = z.strictObject({
+  autoCompaction: AutoCompactionSchema.optional(),
+  generateTitles: z.boolean().optional(),
+  titleInstructions: z.string().max(500).optional(),
+  titleModel: OptionalModelRefSchema.optional(),
+  titleThinking: TitleThinkingSchema.optional(),
+  compactionModel: OptionalModelRefSchema.optional(),
+  closeToTray: z.boolean().optional(),
+  keepAwake: z.boolean().optional(),
+  confirmQuit: z.boolean().optional(),
+  notifications: DesktopNotificationsPatchSchema.optional(),
+  defaultThinkingDepth: ThinkingDepthPreferenceSchema.optional(),
+  lastThinkingEffort: ThinkingSelectionSchema.optional(),
+  cacheRetention: CacheRetentionSchema.optional(),
+  runtimeMeter: z.boolean().optional(),
+  applicationInputBudgetTokens: InputBudgetCapSchema.optional()
 })
 
 const HarnessSettingsPatchSchema = z.strictObject({
   localContextSnapshot: z.boolean().optional(),
   editFeedback: z.boolean().optional(),
-  verificationGate: VerificationGateSettingsSchema.partial().optional(),
-  reasoningSandwich: ReasoningSandwichSettingsSchema.partial().optional(),
-  specCritic: SpecCriticSettingsSchema.partial().optional()
+  verificationGate: VerificationGateSettingsPatchSchema.optional(),
+  reasoningSandwich: ReasoningSandwichSettingsPatchSchema.optional(),
+  specCritic: SpecCriticSettingsPatchSchema.optional()
 })
 
 const AgentSettingsPatchSchema = z.strictObject({
   defaultPermissionMode: PermissionModeSchema.optional(),
   toolAccess: z.enum(['default', 'read-only', 'none']).optional(),
-  permissions: AgentPermissionsSchema.partial().optional(),
-  sandbox: SandboxSettingsSchema.partial().optional(),
+  permissions: AgentPermissionsPatchSchema.optional(),
+  sandbox: SandboxSettingsPatchSchema.optional(),
   harness: HarnessSettingsPatchSchema.optional(),
-  mcp: McpPolicySettingsSchema.partial().optional(),
+  mcp: McpPolicySettingsPatchSchema.optional(),
   promptPreset: PromptPresetSchema.optional(),
   appendSystemPrompt: z.string().trim().max(4_000).optional(),
   bashTimeoutSeconds: z.int().min(5).max(600).optional(),
@@ -84,11 +110,8 @@ const AgentSettingsPatchSchema = z.strictObject({
   maxSteps: z.int().min(0).max(500).optional(),
   maxMinutes: z.int().min(0).max(1440).optional(),
   maxTools: z.int().min(0).max(1000).optional(),
-  research: AgentResearchSchema.partial().optional()
+  research: AgentResearchPatchSchema.optional()
 })
-
-const SkillSettingsPatchSchema = SkillSettingsSchema.partial()
-const WorkspaceSettingsPatchSchema = WorkspaceSettingsSchema.partial()
 
 const PreferencePatchSchema = z
   .strictObject({
@@ -117,20 +140,20 @@ type LegacyPreferencesMigration = z.output<typeof LegacyPreferencesMigrationSche
 export {
   AgentSettingsPatchSchema,
   CacheRetentionSchema,
+  type CacheRetentionSetting,
   DesktopNotificationsSchema,
+  type DesktopSettings,
   DesktopSettingsPatchSchema,
   DesktopSettingsSchema,
   HarnessSettingsPatchSchema,
+  type LegacyPreferencesMigration,
   LegacyPreferencesMigrationSchema,
+  type PreferencePatch,
   PreferencePatchSchema,
+  type Preferences,
   PreferencesSchema,
   SkillSettingsPatchSchema,
+  type ThinkingDepthPreference,
   ThinkingDepthPreferenceSchema,
-  WorkspaceSettingsPatchSchema,
-  type CacheRetentionSetting,
-  type DesktopSettings,
-  type LegacyPreferencesMigration,
-  type PreferencePatch,
-  type Preferences,
-  type ThinkingDepthPreference
+  WorkspaceSettingsPatchSchema
 }
