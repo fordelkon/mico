@@ -32,7 +32,7 @@ function DialogOverlay({
       data-slot="dialog-overlay"
       {...scope}
       className={cn(
-        'fixed inset-0 isolate z-50 [-webkit-app-region:no-drag] bg-black/10 [background:var(--ll-overlay-dim)] duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0',
+        'fixed inset-0 isolate z-50 [app-region:no-drag] [-webkit-app-region:no-drag] bg-black/10 [background:var(--ll-overlay-dim)] duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 motion-reduce:animate-none',
         className
       )}
       {...props}
@@ -59,7 +59,7 @@ function DialogContent({
   const useInkSurface = ink && inkEnabled
   const { hostRef, hostProps, node } = useInk({
     recipe: dialogRecipe,
-    params: { tone: 'paper' },
+    params: { tone: 'paper', radius: 16 },
     kind: 'dialog',
     seed,
     still: true,
@@ -77,9 +77,9 @@ function DialogContent({
         {...scope}
         {...hostProps}
         className={cn(
-          'fixed data-[slot=dialog-content]:fixed top-1/2 left-1/2 z-50 isolate [-webkit-app-region:no-drag] grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-2xl bg-popover p-4 text-sm text-popover-foreground shadow-xl ring-1 ring-border-subtle dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.07),0_20px_48px_rgb(0_0_0/0.65)] duration-100 outline-none sm:max-w-sm data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:ring-0 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+          'group/dialog-content fixed data-[slot=dialog-content]:fixed top-1/2 left-1/2 z-50 isolate [app-region:no-drag] [-webkit-app-region:no-drag] grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-2xl bg-popover [--dialog-p:1rem] p-(--dialog-p) text-sm text-popover-foreground shadow-dialog ring-1 ring-border-subtle duration-100 outline-none sm:max-w-sm data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:ring-0 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 motion-reduce:animate-none',
           useInkSurface &&
-            'll-paper [--ll-sheet-radius:0.875rem] [--ll-sheet-shadow:none] data-ink-ready:shadow-ll-paper dark:data-ink-ready:shadow-ll-paper',
+            'll-paper [--ll-sheet-radius:1rem] [--ll-sheet-shadow:none] data-ink-ready:shadow-ll-paper dark:data-ink-ready:shadow-ll-paper',
           className
         )}
         {...props}
@@ -101,7 +101,24 @@ function DialogContent({
 
 function DialogHeader({ className, ...props }: React.ComponentProps<'div'>) {
   return (
-    <div data-slot="dialog-header" className={cn('flex flex-col gap-2', className)} {...props} />
+    <div
+      data-slot="dialog-header"
+      className={cn(
+        'flex shrink-0 flex-col gap-2 group-has-[[data-slot=dialog-close]]/dialog-content:pr-8',
+        className
+      )}
+      {...props}
+    />
+  )
+}
+
+function DialogBody({ className, ...props }: React.ComponentProps<'div'>) {
+  return (
+    <div
+      data-slot="dialog-body"
+      className={cn('min-h-0 flex-1 overflow-y-auto', className)}
+      {...props}
+    />
   )
 }
 
@@ -117,7 +134,7 @@ function DialogFooter({
     <div
       data-slot="dialog-footer"
       className={cn(
-        '-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-2xl border-t border-border-subtle bg-muted/50 p-4 sm:flex-row sm:justify-end',
+        '-mx-(--dialog-p) -mb-(--dialog-p) flex shrink-0 flex-col-reverse gap-2 rounded-b-2xl border-t border-border-subtle bg-muted/50 px-(--dialog-p) py-4 sm:flex-row sm:justify-end',
         className
       )}
       {...props}
@@ -160,6 +177,7 @@ function DialogDescription({
 
 export {
   Dialog,
+  DialogBody,
   DialogClose,
   DialogContent,
   DialogDescription,

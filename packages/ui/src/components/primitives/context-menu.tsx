@@ -3,6 +3,7 @@ import { cn } from '@mico/ui/lib/utils'
 import { CheckIcon, ChevronRightIcon } from 'lucide-react'
 import { ContextMenu as ContextMenuPrimitive } from 'radix-ui'
 import * as React from 'react'
+import { onOverlayCloseAutoFocus } from './tooltip-focus'
 
 function ContextMenu({ ...props }: React.ComponentProps<typeof ContextMenuPrimitive.Root>) {
   return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />
@@ -40,6 +41,7 @@ function ContextMenuRadioGroup({
 }
 
 function ContextMenuContent({
+  onCloseAutoFocus,
   className,
   ink = true,
   seed,
@@ -65,12 +67,13 @@ function ContextMenuContent({
   return (
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Content
+        onCloseAutoFocus={onOverlayCloseAutoFocus(onCloseAutoFocus)}
         data-slot="context-menu-content"
         ref={mergedRef}
         {...scope}
         {...hostProps}
         className={cn(
-          'relative isolate z-50 [-webkit-app-region:no-drag] flex select-none flex-col max-h-(--radix-context-menu-content-available-height) min-w-36 origin-(--radix-context-menu-content-transform-origin) rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:shadow-ll-lift data-ink-ready:ring-0 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+          'relative isolate z-50 [app-region:no-drag] [-webkit-app-region:no-drag] flex select-none flex-col max-h-(--radix-context-menu-content-available-height) min-w-36 origin-(--radix-context-menu-content-transform-origin) rounded-xl bg-popover p-1 text-popover-foreground shadow-popover ring-1 ring-border-subtle duration-100 data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:shadow-ll-lift dark:data-ink-ready:shadow-ll-lift data-ink-ready:ring-0 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 motion-reduce:animate-none',
           className
         )}
         {...props}
@@ -163,7 +166,7 @@ function ContextMenuSubContent({
       {...scope}
       {...hostProps}
       className={cn(
-        'relative isolate z-50 [-webkit-app-region:no-drag] flex select-none flex-col min-w-32 origin-(--radix-context-menu-content-transform-origin) rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg duration-100 data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:shadow-ll-lift data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+        'relative isolate z-50 [app-region:no-drag] [-webkit-app-region:no-drag] flex select-none flex-col min-w-32 origin-(--radix-context-menu-content-transform-origin) rounded-xl bg-popover p-1 text-popover-foreground shadow-popover ring-1 ring-border-subtle duration-100 data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:shadow-ll-lift dark:data-ink-ready:shadow-ll-lift data-ink-ready:ring-0 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 motion-reduce:animate-none',
         className
       )}
       {...props}
@@ -264,7 +267,7 @@ function ContextMenuSeparator({
   return (
     <ContextMenuPrimitive.Separator
       data-slot="context-menu-separator"
-      className={cn('-mx-1 my-1 h-px bg-border', className)}
+      className={cn('-mx-1 my-1 h-px bg-border-subtle', className)}
       {...props}
     />
   )

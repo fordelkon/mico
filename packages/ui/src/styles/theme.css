@@ -13,18 +13,32 @@
 
 :root {
   --brand: #d97757;
+  --brand-foreground: var(--text-inverse);
+  --brand-surface: color-mix(in srgb, var(--brand) 11%, transparent);
+  --brand-border: color-mix(in srgb, var(--brand) 32%, transparent);
   --surface-primary: #ffffff;
   --surface-secondary: #f5f4ed;
   --surface-tertiary: #faf9f5;
   --surface-sidebar: #f5f4ed;
   --surface-user-message: #efede5;
+  --surface-hover: color-mix(in oklab, var(--text-primary) 5.5%, transparent);
+  --surface-active: color-mix(in oklab, var(--text-primary) 9.5%, transparent);
+  --surface-well: color-mix(in srgb, var(--surface-secondary) 60%, var(--surface-primary));
+  --surface-well-strong: color-mix(in srgb, var(--surface-secondary) 85%, var(--surface-primary));
   --text-primary: #141413;
   --text-secondary: #3d3d3a;
   --text-tertiary: #73726c;
   --text-inverse: #ffffff;
+  --border-hairline: color-mix(in srgb, var(--text-primary) 6.5%, transparent);
   --border-subtle: color-mix(in srgb, var(--text-primary) 9%, transparent);
   --border-default: color-mix(in srgb, var(--text-primary) 15%, transparent);
   --border-strong: color-mix(in srgb, var(--text-primary) 28%, transparent);
+  --surface-chamfer: inset 0 1px 0 rgb(255 255 255 / 0.7);
+  --elevation-popover:
+    0 1px 2px rgb(var(--ll-shade) / 0.08), 0 8px 24px -6px rgb(var(--ll-shade) / 0.14);
+  --elevation-dialog:
+    0 2px 4px rgb(var(--ll-shade) / 0.08), 0 18px 40px -10px rgb(var(--ll-shade) / 0.2);
+  --sidebar-motion-duration: 250ms;
   --danger: #7f2c28;
   --danger-surface: #f7ecec;
   --danger-border: #a73d39;
@@ -57,7 +71,7 @@
   --secondary-foreground: var(--text-primary);
   --muted: var(--surface-secondary);
   --muted-foreground: var(--text-tertiary);
-  --accent: var(--surface-secondary);
+  --accent: color-mix(in oklab, var(--text-primary) 5.5%, transparent);
   --accent-foreground: var(--text-primary);
   --destructive: var(--danger);
   --destructive-foreground: var(--text-inverse);
@@ -77,18 +91,29 @@
 }
 
 .dark {
+  --brand-foreground: var(--text-inverse);
+  --brand-surface: color-mix(in srgb, var(--brand) 16%, transparent);
+  --brand-border: color-mix(in srgb, var(--brand) 38%, transparent);
   --surface-primary: #30302e;
   --surface-secondary: #262624;
   --surface-tertiary: #141413;
   --surface-sidebar: #1f1e1d;
   --surface-user-message: #393936;
+  --surface-hover: color-mix(in oklab, var(--text-primary) 7.5%, transparent);
+  --surface-active: color-mix(in oklab, var(--text-primary) 13%, transparent);
+  --surface-well: color-mix(in srgb, var(--surface-tertiary) 42%, var(--surface-primary));
+  --surface-well-strong: color-mix(in srgb, var(--surface-tertiary) 68%, var(--surface-primary));
   --text-primary: #faf9f5;
   --text-secondary: #c2c0b6;
   --text-tertiary: #9c9a92;
   --text-inverse: #141413;
+  --border-hairline: color-mix(in srgb, var(--text-primary) 7.5%, transparent);
   --border-subtle: color-mix(in srgb, var(--text-primary) 9%, transparent);
   --border-default: color-mix(in srgb, var(--text-primary) 14%, transparent);
   --border-strong: color-mix(in srgb, var(--text-primary) 26%, transparent);
+  --surface-chamfer: inset 0 1px 0 rgb(255 255 255 / 0.06);
+  --elevation-popover: var(--surface-chamfer), 0 12px 32px rgb(0 0 0 / 0.55);
+  --elevation-dialog: var(--surface-chamfer), 0 20px 48px rgb(0 0 0 / 0.65);
   --danger: #ee8884;
   --danger-surface: #602a28;
   --danger-border: #cd5c58;
@@ -105,11 +130,11 @@
   --popover-foreground: var(--text-primary);
   --primary: var(--text-primary);
   --primary-foreground: var(--text-inverse);
-  --secondary: var(--surface-primary);
+  --secondary: color-mix(in oklab, var(--text-primary) 7%, var(--surface-primary));
   --secondary-foreground: var(--text-primary);
   --muted: var(--surface-tertiary);
   --muted-foreground: var(--text-tertiary);
-  --accent: var(--surface-secondary);
+  --accent: color-mix(in oklab, var(--text-primary) 7.5%, transparent);
   --accent-foreground: var(--text-primary);
   --destructive: var(--danger);
   --destructive-foreground: var(--text-inverse);
@@ -128,15 +153,23 @@
 
 @theme inline {
   --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-brand-surface: var(--brand-surface);
+  --color-brand-border: var(--brand-border);
   --color-surface-primary: var(--surface-primary);
   --color-surface-secondary: var(--surface-secondary);
   --color-surface-tertiary: var(--surface-tertiary);
   --color-surface-sidebar: var(--surface-sidebar);
   --color-surface-user-message: var(--surface-user-message);
+  --color-surface-hover: var(--surface-hover);
+  --color-surface-active: var(--surface-active);
+  --color-surface-well: var(--surface-well);
+  --color-surface-well-strong: var(--surface-well-strong);
   --color-text-primary: var(--text-primary);
   --color-text-secondary: var(--text-secondary);
   --color-text-tertiary: var(--text-tertiary);
   --color-text-inverse: var(--text-inverse);
+  --color-border-hairline: var(--border-hairline);
   --color-border-subtle: var(--border-subtle);
   --color-border-default: var(--border-default);
   --color-border-strong: var(--border-strong);
@@ -227,6 +260,8 @@
   --shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.08), 0 1px 2px -1px rgb(0 0 0 / 0.08);
   --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.08), 0 2px 4px -2px rgb(0 0 0 / 0.08);
   --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.08), 0 4px 6px -4px rgb(0 0 0 / 0.08);
+  --shadow-popover: var(--elevation-popover);
+  --shadow-dialog: var(--elevation-dialog);
   --shadow-ll-hair: var(--ll-shadow-hair);
   --shadow-ll-loose: var(--ll-shadow-loose);
   --shadow-ll-lift: var(--ll-shadow-lift);
@@ -239,8 +274,12 @@
   --spacing-ll-hit: var(--ll-hit);
   --spacing-ll-hit-min: var(--ll-hit-min);
 
+  --ease-ll-out: var(--ll-ease-out);
   --ease-ll-settle: var(--ll-ease-settle);
   --ease-ll-pop: var(--ll-ease-pop);
+
+  --tracking-heading: -0.015em;
+  --tracking-eyebrow: 0.06em;
 
   --animate-ll-wipe: ll-wipe var(--ll-dur-draw) var(--ll-ease-out) both;
   --animate-ll-draw: ll-draw var(--ll-dur-draw) var(--ll-ease-out) both;

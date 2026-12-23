@@ -36,6 +36,7 @@ import {
 } from '../../../components/primitives/message-scroller'
 import { Separator } from '../../../components/primitives/separator'
 import { Textarea } from '../../../components/primitives/textarea'
+import { InkProvider } from '../../../lib/ink'
 
 function createRect(width: number, height: number): DOMRect {
   return {
@@ -205,6 +206,28 @@ describe('chat primitives', () => {
     ).toBeNull()
     expect(
       screen.getByRole('textbox', { name: 'Plain notes' }).closest('[data-slot="textarea-frame"]')
+    ).toBeNull()
+  })
+
+  it('user renders Input and Textarea when InkProvider disables ink, then both stay bare without frames', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(260, 36))
+
+    render(
+      <InkProvider enabled={false}>
+        <Input aria-label="Disabled ink input" />
+        <Textarea aria-label="Disabled ink textarea" />
+      </InkProvider>
+    )
+
+    expect(
+      screen
+        .getByRole('textbox', { name: 'Disabled ink input' })
+        .closest('[data-slot="input-frame"]')
+    ).toBeNull()
+    expect(
+      screen
+        .getByRole('textbox', { name: 'Disabled ink textarea' })
+        .closest('[data-slot="textarea-frame"]')
     ).toBeNull()
   })
 

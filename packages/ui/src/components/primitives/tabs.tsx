@@ -5,7 +5,7 @@ import { Tabs as TabsPrimitive } from 'radix-ui'
 import * as React from 'react'
 
 type TabsOrientation = 'horizontal' | 'vertical'
-type TabsVariant = 'default' | 'line'
+type TabsVariant = 'default' | 'line' | 'segmented'
 
 interface TabsContextValue {
   orientation: TabsOrientation
@@ -47,12 +47,15 @@ function Tabs({ className, orientation = 'horizontal', ink = true, ...props }: T
 }
 
 const tabsListVariants = cva(
-  'group/tabs-list inline-flex w-fit items-end justify-center text-muted-foreground aria-[orientation=horizontal]:h-10 aria-[orientation=vertical]:h-fit aria-[orientation=vertical]:flex-col aria-[orientation=vertical]:items-stretch',
+  'group/tabs-list inline-flex w-fit justify-center text-muted-foreground aria-[orientation=vertical]:h-fit aria-[orientation=vertical]:flex-col aria-[orientation=vertical]:items-stretch',
   {
     variants: {
       variant: {
-        default: 'gap-1',
-        line: 'gap-1'
+        default:
+          'items-end gap-1 aria-[orientation=horizontal]:h-9 compact:aria-[orientation=horizontal]:h-8 calm:aria-[orientation=horizontal]:h-7',
+        line: 'items-end gap-1 aria-[orientation=horizontal]:h-9 compact:aria-[orientation=horizontal]:h-8 calm:aria-[orientation=horizontal]:h-7',
+        segmented:
+          'items-center gap-0.5 rounded-lg border border-border-hairline bg-surface-well-strong p-0.5 aria-[orientation=horizontal]:h-8'
       }
     },
     defaultVariants: {
@@ -102,10 +105,15 @@ function TabsTrigger({
   ...props
 }: TabsTriggerProps) {
   const { orientation, variant, ink: ctxInk } = React.useContext(TabsContext)
-  const inkEnabled = ink ?? ctxInk
+  const isSegmented = variant === 'segmented'
+  const inkEnabled = (ink ?? ctxInk) && !isSegmented
   const { hostRef, hostProps, node } = useInk({
     recipe: tabsRecipe,
-    params: { variant, orientation, disabled: Boolean(disabled) },
+    params: {
+      variant: variant === 'line' ? 'line' : 'default',
+      orientation,
+      disabled: Boolean(disabled)
+    },
     kind: 'tab',
     seed,
     still: true,
@@ -122,15 +130,17 @@ function TabsTrigger({
       {...hostProps}
       disabled={disabled}
       className={cn(
-        'relative isolate inline-flex h-9 flex-1 cursor-pointer items-center justify-center gap-1.5 px-3.5 font-sans text-sm font-medium whitespace-nowrap text-muted-foreground outline-none transition-[translate,color,background-color,border-color] duration-(--ll-dur-hover) ease-ll-settle hover:text-foreground data-[state=active]:font-semibold data-[state=active]:text-foreground disabled:pointer-events-none disabled:text-ll-pencil-text disabled:opacity-60 compact:h-8 calm:h-7',
-        'data-[orientation=horizontal]:pt-1 data-[orientation=vertical]:w-full data-[orientation=vertical]:justify-start data-[orientation=vertical]:pt-0.5',
-        variant === 'default' &&
-          'rounded-t-md border border-transparent border-b-border data-[state=active]:border-border data-[state=active]:border-b-transparent data-[state=active]:bg-surface-primary data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:data-[state=active]:border-transparent data-ink-ready:data-[state=active]:bg-transparent data-[orientation=horizontal]:data-[state=active]:-translate-y-0.5 data-[orientation=vertical]:data-[state=active]:translate-x-0.5 data-[orientation=vertical]:rtl:data-[state=active]:-translate-x-0.5',
-        variant === 'line' &&
-          'border-b-2 border-transparent data-[orientation=vertical]:border-r-2 data-[orientation=vertical]:border-b-0 data-[state=active]:border-brand data-ink-ready:border-transparent data-ink-ready:data-[state=active]:border-transparent',
-        'focus-visible:ring-2 focus-visible:ring-ring/50 data-ink-ready:focus-visible:ring-0',
-        "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([data-ink]):not([class*='size-'])]:size-4",
-        WIPE_WHEN_ACTIVE,
+        'relative isolate inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 font-sans font-medium whitespace-nowrap outline-none disabled:pointer-events-none disabled:text-ll-pencil-text disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:pointer-events-none [&_svg]:shrink-0',
+        isSegmented
+          ? "h-6.5 rounded-[6px] px-2.5 pt-0 text-xs text-text-secondary transition-[background-color,color,box-shadow,transform] duration-150 ease-out hover:text-text-primary active:scale-[0.98] data-[state=active]:bg-surface-primary data-[state=active]:text-text-primary data-[state=active]:shadow-xs motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg:not([data-ink]):not([class*='size-'])]:size-3.5"
+          : [
+              "h-9 px-3.5 text-sm text-muted-foreground transition-[translate,transform,color,background-color,border-color] duration-(--ll-dur-hover) ease-ll-settle hover:text-foreground active:scale-[0.99] motion-reduce:active:scale-100 data-[state=active]:font-semibold data-[state=active]:text-foreground compact:h-8 calm:h-7 data-[orientation=horizontal]:pt-1 data-[orientation=vertical]:w-full data-[orientation=vertical]:justify-start data-[orientation=vertical]:pt-0.5 data-ink-ready:focus-visible:ring-0 [&_svg:not([data-ink]):not([class*='size-'])]:size-4",
+              variant === 'default' &&
+                'rounded-t-md border border-transparent border-b-border data-[state=active]:border-border data-[state=active]:border-b-transparent data-[state=active]:bg-surface-primary data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:data-[state=active]:border-transparent data-ink-ready:data-[state=active]:bg-transparent data-[orientation=horizontal]:data-[state=active]:-translate-y-0.5 data-[orientation=vertical]:data-[state=active]:translate-x-0.5 data-[orientation=vertical]:rtl:data-[state=active]:-translate-x-0.5',
+              variant === 'line' &&
+                'border-b-2 border-transparent data-[orientation=vertical]:border-r-2 data-[orientation=vertical]:border-b-0 data-[state=active]:border-brand data-ink-ready:border-transparent data-ink-ready:data-[state=active]:border-transparent',
+              WIPE_WHEN_ACTIVE
+            ],
         className
       )}
       {...props}

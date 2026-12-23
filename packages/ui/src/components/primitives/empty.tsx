@@ -30,7 +30,7 @@ function Empty({
       ref={mergedRef}
       {...hostProps}
       className={cn(
-        'relative isolate flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border-dashed p-6 text-center text-balance data-ink-ready:border-transparent',
+        'relative isolate flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border border-dashed p-6 text-center text-balance data-ink-ready:border-transparent',
         className
       )}
       {...props}

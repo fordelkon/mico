@@ -38,6 +38,10 @@ type RadioSelectProps<Value extends string> = {
   contentClassName?: string
   /** Whether the trigger and menu are unavailable. */
   disabled?: boolean
+  /** Whether the trigger button renders Looseleaf ink strokes. Defaults to true. */
+  ink?: boolean
+  /** Trigger button size. Defaults to 'default'. */
+  size?: 'sm' | 'default'
 }
 
 /** A controlled button that selects one option from a dropdown menu. */
@@ -49,8 +53,10 @@ function RadioSelect<Value extends string>({
   className,
   contentClassName,
   disabled = false,
+  ink = true,
   onValueChange,
   options,
+  size = 'default',
   value
 }: RadioSelectProps<Value>): React.JSX.Element {
   const selectedOption = options.find((option) => option.value === value)
@@ -60,13 +66,18 @@ function RadioSelect<Value extends string>({
       <DropdownMenuTrigger asChild disabled={disabled}>
         <Button
           aria-label={ariaLabel}
-          className={cn('w-fit justify-between', className)}
+          className={cn('group/radio-select w-fit justify-between', className)}
           disabled={disabled}
+          ink={ink}
+          size={size}
           type="button"
           variant="outline"
         >
           {selectedOption?.label}
-          <ChevronDownIcon aria-hidden="true" />
+          <ChevronDownIcon
+            aria-hidden="true"
+            className="transition-transform duration-150 ease-out group-data-[state=open]/radio-select:rotate-180 motion-reduce:transition-none"
+          />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent

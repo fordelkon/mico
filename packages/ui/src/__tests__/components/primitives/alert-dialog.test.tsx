@@ -19,8 +19,11 @@ import {
 } from '../../../components/primitives/alert-dialog'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
+  DialogFooter,
+  DialogHeader,
   DialogTitle
 } from '../../../components/primitives/dialog'
 import {
@@ -184,8 +187,14 @@ describe('AlertDialog', () => {
       <InkProvider density="compact" motion="reduced">
         <Dialog open>
           <DialogContent seed="dialog-seed">
-            <DialogTitle>Settings</DialogTitle>
-            <DialogDescription>Configure preferences.</DialogDescription>
+            <DialogHeader>
+              <DialogTitle>Settings</DialogTitle>
+              <DialogDescription>Configure preferences.</DialogDescription>
+            </DialogHeader>
+            <DialogBody>Scrollable body content</DialogBody>
+            <DialogFooter>
+              <button type="button">Save</button>
+            </DialogFooter>
           </DialogContent>
         </Dialog>
       </InkProvider>
@@ -193,13 +202,16 @@ describe('AlertDialog', () => {
 
     const dialog = screen.getByRole('dialog', { name: 'Settings' })
     const closeButton = screen.getByRole('button', { name: 'Close' })
+    const body = screen.getByText('Scrollable body content')
 
+    expect(dialog.className).toContain('[app-region:no-drag]')
     expect(dialog.className).toContain('[-webkit-app-region:no-drag]')
     expect(dialog.className).toContain('data-ink-ready:shadow-ll-paper')
     expect(dialog).toHaveAttribute('data-density', 'compact')
     expect(dialog).toHaveAttribute('data-motion', 'reduced')
     expect(dialog).toHaveAttribute('data-ink-ready', '')
     expect(dialog.querySelector('svg[data-ink="dialog"]')).not.toBeNull()
+    expect(body).toHaveAttribute('data-slot', 'dialog-body')
     expect(closeButton).not.toHaveAttribute('data-ink-host')
     expect(closeButton.querySelector('svg[data-ink]')).toBeNull()
   })
@@ -219,12 +231,16 @@ describe('AlertDialog', () => {
     )
 
     const sheet = screen.getByRole('dialog', { name: 'Inspector' })
+    const closeButton = screen.getByRole('button', { name: 'Close' })
 
+    expect(sheet.className).toContain('[app-region:no-drag]')
     expect(sheet.className).toContain('[-webkit-app-region:no-drag]')
     expect(sheet).toHaveAttribute('data-density', 'compact')
     expect(sheet).toHaveAttribute('data-motion', 'reduced')
     expect(sheet).toHaveAttribute('data-ink-ready', '')
     expect(sheet.querySelector('svg[data-ink="dialog"]')).not.toBeNull()
+    expect(closeButton).not.toHaveAttribute('data-ink-host')
+    expect(closeButton.querySelector('svg[data-ink]')).toBeNull()
   })
 
   it('user opens modal overlays when ink is disabled, then no SVG ink layer mounts', () => {

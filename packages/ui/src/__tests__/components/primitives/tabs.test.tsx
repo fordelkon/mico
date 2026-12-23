@@ -117,4 +117,36 @@ describe('Tabs', () => {
     expect(tab).not.toHaveAttribute('data-ink-host')
     expect(tab.querySelector('svg[data-ink]')).toBeNull()
   })
+
+  it('user switches segmented tabs when inside InkProvider, then tablist semantics work without ink SVGs', async () => {
+    const user = userEvent.setup()
+    mockLayoutBox(96, 26)
+
+    render(
+      <InkProvider>
+        <Tabs defaultValue="preview">
+          <TabsList variant="segmented">
+            <TabsTrigger value="preview">Preview</TabsTrigger>
+            <TabsTrigger value="code">Code</TabsTrigger>
+          </TabsList>
+          <TabsContent value="preview">Rendered preview</TabsContent>
+          <TabsContent value="code">Raw source</TabsContent>
+        </Tabs>
+      </InkProvider>
+    )
+
+    const tablist = screen.getByRole('tablist')
+    const previewTab = screen.getByRole('tab', { name: 'Preview' })
+    const codeTab = screen.getByRole('tab', { name: 'Code' })
+
+    expect(tablist).toHaveAttribute('data-variant', 'segmented')
+    expect(previewTab).toHaveAttribute('data-variant', 'segmented')
+    expect(previewTab).toHaveAttribute('aria-selected', 'true')
+    expect(previewTab).not.toHaveAttribute('data-ink-host')
+    expect(previewTab.querySelector('svg[data-ink]')).toBeNull()
+
+    await user.click(codeTab)
+    expect(codeTab).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByText('Raw source')).toBeVisible()
+  })
 })

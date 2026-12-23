@@ -79,9 +79,9 @@
   --ll-grape: #8f6fd6;
   --ll-bubblegum: #f38bb8;
 
-  /* Tape, stamp fills, lighting, and warm umber shadows */
-  --ll-tape: rgb(246 244 236 / 0.56);
-  --ll-tape-edge: rgb(140 135 120 / 0.32);
+  /* Tape, stamp fills, lighting, and neutral/warm shadows derived from semantic tokens */
+  --ll-tape: color-mix(in srgb, var(--surface-secondary) 62%, transparent);
+  --ll-tape-edge: color-mix(in srgb, var(--text-primary) 16%, transparent);
   --ll-stamp-fill: color-mix(in srgb, var(--ll-marker) 32%, transparent);
   --ll-stamp-fill-red: color-mix(in srgb, var(--ll-red) 22%, transparent);
   --ll-stamp-fill-green: color-mix(in srgb, var(--ll-green) 20%, transparent);

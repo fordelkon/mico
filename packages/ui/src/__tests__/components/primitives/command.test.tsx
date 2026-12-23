@@ -109,9 +109,15 @@ describe('Command', () => {
     )
 
     const dialog = screen.getByRole('dialog', { name: 'Command Palette' })
+    const inputGroup = screen
+      .getByPlaceholderText('Search commands')
+      .closest('[data-slot="input-group"]')
+    expect(dialog.className).toContain('[app-region:no-drag]')
     expect(dialog.className).toContain('[-webkit-app-region:no-drag]')
     expect(dialog).toHaveAttribute('data-ink-ready', '')
     expect(dialog.querySelector('svg[data-ink="dialog"]')).not.toBeNull()
+    expect(inputGroup).not.toHaveAttribute('data-ink-host')
+    expect(inputGroup?.querySelector('svg[data-ink]')).toBeNull()
   })
 
   it('user opens the command dialog when ink is disabled, then dialog ink is omitted', () => {

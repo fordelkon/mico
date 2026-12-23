@@ -67,3 +67,20 @@ export const LineAndVertical: Story = {
     </Tabs>
   )
 }
+
+export const Segmented: Story = {
+  render: () => (
+    <Tabs defaultValue="preview">
+      <TabsList variant="segmented">
+        <TabsTrigger value="preview">Preview</TabsTrigger>
+        <TabsTrigger value="code">Code</TabsTrigger>
+      </TabsList>
+      <TabsContent value="preview" className="rounded-md border border-border-subtle p-4 text-sm">
+        Rendered Markdown preview.
+      </TabsContent>
+      <TabsContent value="code" className="rounded-md border border-border-subtle p-4 text-sm">
+        Raw SKILL.md source text.
+      </TabsContent>
+    </Tabs>
+  )
+}

@@ -157,7 +157,7 @@ function RadioCardItem({
       {...hostProps}
       disabled={disabled}
       className={cn(
-        "group/radio-card relative isolate flex w-full cursor-pointer flex-col gap-1 rounded-xl border border-border-subtle bg-card p-3.5 text-left text-card-foreground outline-none transition-[border-color,background-color,box-shadow,transform] duration-150 ease-out [&_svg:not([data-ink]):not([class*='size-'])]:size-4",
+        "group/radio-card relative isolate flex w-full cursor-pointer flex-col gap-1 rounded-xl border border-border-subtle bg-card p-3.5 text-left text-card-foreground outline-none transition-[border-color,background-color,box-shadow,transform] duration-150 ease-out active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg:not([data-ink]):not([class*='size-'])]:size-4",
         'hover:border-border-strong hover:bg-surface-primary',
         'data-[state=checked]:border-brand data-[state=checked]:bg-brand/5 data-[state=checked]:ring-2 data-[state=checked]:ring-brand/25',
         'data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:data-[state=checked]:border-brand data-ink-ready:data-[state=checked]:bg-brand/10 data-ink-ready:data-[state=checked]:ring-2 data-ink-ready:data-[state=checked]:ring-brand/35',
