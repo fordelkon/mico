@@ -6,7 +6,7 @@ import { ProvidersSettings } from './providers/providers-settings'
 import type { SettingsPage } from './settings-catalog'
 
 const AboutSettings = React.lazy(async () => {
-  const module = await import('./about/about-settings')
+  const module = await import('./more/about-settings')
   return { default: module.AboutSettings }
 })
 const AgentsSettings = React.lazy(async () => {
@@ -22,7 +22,7 @@ const ChatSettings = React.lazy(async () => {
   return { default: module.ChatSettings }
 })
 const DataSettings = React.lazy(async () => {
-  const module = await import('./data/data-settings')
+  const module = await import('./more/data-settings')
   return { default: module.DataSettings }
 })
 const GeneralSettings = React.lazy(async () => {
@@ -30,15 +30,15 @@ const GeneralSettings = React.lazy(async () => {
   return { default: module.GeneralSettings }
 })
 const GitSettings = React.lazy(async () => {
-  const module = await import('./git/git-settings')
+  const module = await import('./more/git-settings')
   return { default: module.GitSettings }
 })
 const HooksSettings = React.lazy(async () => {
-  const module = await import('./hooks/hooks-settings')
+  const module = await import('./more/hooks-settings')
   return { default: module.HooksSettings }
 })
 const KeybindingsSettings = React.lazy(async () => {
-  const module = await import('./keybindings/keybindings-settings')
+  const module = await import('./general/keybindings-settings')
   return { default: module.KeybindingsSettings }
 })
 const McpSettings = React.lazy(async () => {
@@ -50,23 +50,23 @@ const MemorySettings = React.lazy(async () => {
   return { default: module.MemorySettings }
 })
 const NetworkSettings = React.lazy(async () => {
-  const module = await import('./network/network-settings')
+  const module = await import('./more/network-settings')
   return { default: module.NetworkSettings }
 })
 const NotificationsSettings = React.lazy(async () => {
-  const module = await import('./notifications/notifications-settings')
+  const module = await import('./general/notifications-settings')
   return { default: module.NotificationsSettings }
 })
 const PermissionsSettings = React.lazy(async () => {
-  const module = await import('./permissions/permissions-settings')
+  const module = await import('./agents/permissions-settings')
   return { default: module.PermissionsSettings }
 })
 const PromptsSettings = React.lazy(async () => {
-  const module = await import('./prompts/prompts-settings')
+  const module = await import('./more/prompts-settings')
   return { default: module.PromptsSettings }
 })
 const SecretsSettings = React.lazy(async () => {
-  const module = await import('./secrets/secrets-settings')
+  const module = await import('./more/secrets-settings')
   return { default: module.SecretsSettings }
 })
 const SkillsSettings = React.lazy(async () => {
@@ -74,11 +74,11 @@ const SkillsSettings = React.lazy(async () => {
   return { default: module.SkillsSettings }
 })
 const TasksSettings = React.lazy(async () => {
-  const module = await import('./tasks/tasks-settings')
+  const module = await import('./more/tasks-settings')
   return { default: module.TasksSettings }
 })
 const UsageSettings = React.lazy(async () => {
-  const module = await import('./usage/usage-settings')
+  const module = await import('./more/usage-settings')
   return { default: module.UsageSettings }
 })
 const WorkspaceSettings = React.lazy(async () => {

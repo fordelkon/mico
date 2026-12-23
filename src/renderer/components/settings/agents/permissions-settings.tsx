@@ -18,7 +18,7 @@ import {
   TerminalIcon
 } from 'lucide-react'
 import type * as React from 'react'
-import { PolicyPage } from '../agents/policy-page'
+import { PolicyPage } from './policy-page'
 import {
   type SegmentedOption,
   SettingsSegmentedControl,
@@ -178,7 +178,8 @@ function PermissionsSettings(): React.JSX.Element {
 
             <div className="flex flex-wrap items-center justify-between gap-3 px-0.5">
               <p className="max-w-md text-xs leading-relaxed text-text-tertiary">
-                Resetting tool access keeps your hooks and built-in approval requirements in place.
+                Resetting permissions keeps your Chat tool selection, hooks and built-in approval
+                requirements.
               </p>
               <Button
                 disabled={atDefaults}
