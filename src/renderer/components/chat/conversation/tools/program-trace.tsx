@@ -2,11 +2,32 @@ import {
   ChatToolTraceInputSchema,
   type ChatToolTracePresentation,
   formatProgramProgress,
-  type ToolProgramStep
+  type ToolProgramStep,
+  type ToolProgramValue
 } from '@mico/coding-agent/contracts'
 import { Spinner } from '@mico/ui'
 import type * as React from 'react'
 import type { ToolActivityPart } from './tool-trace'
+
+function renderStepArgumentValue(value: ToolProgramValue): React.JSX.Element {
+  if (value instanceof Object) {
+    if ('from_step' in value) {
+      const suffix = value.as === 'number' ? ' (number)' : ''
+      return (
+        <span className="font-medium text-brand">
+          From step {value.from_step}
+          {suffix}
+        </span>
+      )
+    }
+    if ('item' in value) {
+      const suffix = value.as === 'number' ? ' (number)' : ''
+      return <span className="font-medium text-brand">Each item{suffix}</span>
+    }
+    return <code className="whitespace-pre-wrap font-mono text-brand">{value.template}</code>
+  }
+  return <code className="whitespace-pre-wrap font-mono text-foreground">{String(value)}</code>
+}
 
 function ReadStep({
   step,
@@ -19,10 +40,22 @@ function ReadStep({
 }): React.JSX.Element {
   const { select } = step
   const filter = [
+    step.for_each &&
+      `For each from step ${step.for_each.from_step}${step.for_each.max_items ? ` (max ${step.for_each.max_items})` : ''}`,
+    step.when && `When step ${step.when.from_step} ${step.when.condition}`,
+    select?.json_extract?.length && `JSON ${select.json_extract.join(', ')}`,
+    select?.strip_header && 'Strip header',
     select?.contains && `Contains ${JSON.stringify(select.contains)}`,
+    select?.exclude && `Exclude ${JSON.stringify(select.exclude)}`,
+    select?.regex && `Regex /${select.regex}/`,
+    select?.field && `Field[${select.field.index}] by ${JSON.stringify(select.field.delimiter)}`,
+    select?.unique && 'Unique',
+    select?.sort && `Sort ${select.sort}`,
     select?.skip && `Skip ${select.skip}`,
     select?.take && `Take ${select.take}`,
-    select?.count && 'Count lines'
+    select?.tail && `Tail ${select.tail}`,
+    select?.count && 'Count lines',
+    step.continue_on_error && 'Continue on error'
   ]
     .filter(Boolean)
     .join(' · ')
@@ -53,13 +86,7 @@ function ReadStep({
               key={key}
             >
               <span className="text-text-tertiary">{key}:</span>
-              {value instanceof Object ? (
-                <span className="font-medium text-brand">From step {value.from_step}</span>
-              ) : (
-                <code className="whitespace-pre-wrap font-mono text-foreground">
-                  {String(value)}
-                </code>
-              )}
+              {renderStepArgumentValue(value)}
             </span>
           ))}
           {active && (

@@ -10,7 +10,11 @@ export {
   McpToolAnnotationsSchema
 } from './mcp'
 export { assertSafeKnowledgeText, unsafeKnowledgeReason } from './knowledge-safety'
-export { formatProgramProgress, type ToolProgramStep } from './tool-program'
+export {
+  formatProgramProgress,
+  type ToolProgramStep,
+  type ToolProgramValue
+} from './tool-program'
 export {
   TaskDependencySchema,
   TaskMemoryDependencySchema,
