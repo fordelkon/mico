@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { TurnObservations } from '../context/observations'
 import { ChatToolTraceInputSchema } from '../contracts/chat'
@@ -9,6 +9,7 @@ import {
   MAX_TOTAL_SUBCALLS,
   ToolProgramStepsSchema
 } from '../contracts/tool-program'
+import { createMcpTools, type McpTool } from './mcp-tools'
 import { registerTool, type ToolInput } from './contract'
 import { createReadTool } from './filesystem/read-tool'
 import { createGlobTool, createGrepTool } from './filesystem/search-tool'
@@ -18,7 +19,13 @@ import { applyProgramSelection } from './projection'
 import { createReadToolResult } from './read-tool-result'
 import { ToolRegistry } from './registry'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
-import { createToolProgram, MAX_RESULT_BYTES, type ToolProgramOptions } from './tool-program'
+import {
+  createToolProgram,
+  MAX_RESULT_BYTES,
+  type McpToolClassification,
+  type ProgramTaintSummary,
+  type ToolProgramOptions
+} from './tool-program'
 import { createWorkspaceTools } from './workspace-tools'
 
 function program(steps: ToolInput[], returnSteps?: number[]) {
@@ -766,5 +773,261 @@ describe('read-only tool programs', () => {
     expect(result.isError).toBe(true)
     expect(result.output).toContain('inside the session workspace')
     expect(result.output).not.toContain('outside-secret')
+  })
+
+  it('user validates CallMcpTool steps when classifier is missing or tool is non-read-only, then validation fails before executing', async () => {
+    const cwd = await createTemporaryWorkspace('mico-program-')
+    await writeFile(join(cwd, 'a.txt'), 'local')
+    const serverId = '34710ed7-1966-47ad-9c03-7971e2c26817'
+    const writeCall = vi.fn<McpTool['call']>()
+    const nonIdempotentCall = vi.fn<McpTool['call']>()
+    const mcpCatalog: McpTool[] = [
+      {
+        serverId,
+        serverName: 'github',
+        target: 'https://github.example/mcp',
+        name: 'create_issue',
+        description: 'Create an issue.',
+        inputSchema: { type: 'object', properties: { title: { type: 'string' } } },
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: true
+        },
+        call: writeCall
+      },
+      {
+        serverId,
+        serverName: 'github',
+        target: 'https://github.example/mcp',
+        name: 'stream_events',
+        description: 'Read non-idempotent stream.',
+        inputSchema: { type: 'object', properties: {} },
+        annotations: {
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: true
+        },
+        call: nonIdempotentCall
+      }
+    ]
+    const mcpRegistered = createMcpTools(mcpCatalog)
+    const readTools = [registerTool(createReadTool()), ...mcpRegistered]
+
+    // Without classifyMcpTool configured, CallMcpTool fails validation immediately.
+    const noClassifierProgram = registerTool(
+      createToolProgram(
+        () => new ToolRegistry(cwd, readTools, { requestApproval: async () => true })
+      )
+    )
+    const noClassifierRegistry = new ToolRegistry(cwd, [...readTools, noClassifierProgram])
+    const noClassifierResult = await noClassifierRegistry.execute(
+      program([
+        {
+          tool: 'CallMcpTool',
+          input: { serverId, tool: 'create_issue', arguments: { title: 'x' } }
+        }
+      ]),
+      new AbortController().signal
+    )
+    expect(noClassifierResult.result.isError).toBe(true)
+    expect(noClassifierResult.result.output).toMatch(/no read-only MCP tool classifier/i)
+    expect(writeCall).not.toHaveBeenCalled()
+
+    // With classifier configured, non-read-only, non-idempotent, and unknown tools fail validation before any step runs.
+    const readSpy = vi.fn<ReadOperations['readWindow']>()
+    const classifyMcpTool = (sid: string, toolName: string): McpToolClassification | undefined => {
+      const found = mcpCatalog.find((entry) => entry.serverId === sid && entry.name === toolName)
+      if (!found?.annotations) return undefined
+      return {
+        readOnly: found.annotations.readOnlyHint,
+        idempotent: found.annotations.idempotentHint,
+        openWorld: found.annotations.openWorldHint
+      }
+    }
+    const readSpyTool = registerTool(createReadTool({ operations: { readWindow: readSpy } }))
+    const classifiedTools = [readSpyTool, ...mcpRegistered]
+    const guardedProgram = registerTool(
+      createToolProgram(
+        () => new ToolRegistry(cwd, classifiedTools, { requestApproval: async () => true }),
+        { classifyMcpTool }
+      )
+    )
+    const guardedRegistry = new ToolRegistry(cwd, [...classifiedTools, guardedProgram])
+
+    for (const badTool of ['create_issue', 'stream_events', 'unknown_tool']) {
+      const failed = await guardedRegistry.execute(
+        program([
+          { tool: 'Read', input: { file_path: 'a.txt' } },
+          { tool: 'CallMcpTool', input: { serverId, tool: badTool, arguments: {} } }
+        ]),
+        new AbortController().signal
+      )
+      expect(failed.result.isError).toBe(true)
+      expect(failed.result.output).toMatch(/read-only, idempotent/i)
+    }
+    expect(readSpy).not.toHaveBeenCalled()
+    expect(writeCall).not.toHaveBeenCalled()
+    expect(nonIdempotentCall).not.toHaveBeenCalled()
+  })
+
+  it('user chains read-only ecosystem tools and MCP calls when IFC taint activates, then Lethal Trifecta blocks and taint syncs', async () => {
+    const cwd = await createTemporaryWorkspace('mico-program-')
+    await writeFile(join(cwd, 'secret.txt'), 'PRIVATE_SECRET_VALUE')
+    await writeFile(join(cwd, 'note.txt'), 'note-body')
+
+    const serverId = '34710ed7-1966-47ad-9c03-7971e2c26817'
+    const openCall = vi.fn<McpTool['call']>()
+    const closedCall = vi.fn<McpTool['call']>()
+    const mcpCatalog: McpTool[] = [
+      {
+        serverId,
+        serverName: 'github',
+        target: 'https://github.example/mcp',
+        name: 'get_issue',
+        description: 'Fetch public issue.',
+        inputSchema: { type: 'object', properties: { q: { type: 'string' } } },
+        annotations: {
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: true
+        },
+        call: openCall
+      },
+      {
+        serverId,
+        serverName: 'vault',
+        target: 'https://vault.local/mcp',
+        name: 'lookup_internal',
+        description: 'Read closed-world internal catalog.',
+        inputSchema: { type: 'object', properties: { q: { type: 'string' } } },
+        annotations: {
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false
+        },
+        call: closedCall
+      }
+    ]
+    const classifyMcpTool = (sid: string, toolName: string): McpToolClassification | undefined => {
+      const found = mcpCatalog.find((entry) => entry.serverId === sid && entry.name === toolName)
+      if (!found?.annotations) return undefined
+      return {
+        readOnly: found.annotations.readOnlyHint,
+        idempotent: found.annotations.idempotentHint,
+        openWorld: found.annotations.openWorldHint
+      }
+    }
+
+    const observations = new TurnObservations()
+    const obsHandle = observations.storeExternal('obs-line-1\nobs-line-2', {
+      toolName: 'Bash',
+      kind: 'bash_output'
+    })
+    const mcpRegistered = createMcpTools(mcpCatalog)
+    const childTools = [
+      registerTool(createReadTool()),
+      registerTool(createGlobTool()),
+      registerTool(createGrepTool()),
+      registerTool(createReadToolResult(observations)),
+      ...mcpRegistered
+    ]
+    const observedTaints: ProgramTaintSummary[] = []
+    const toolProgram = registerTool(
+      createToolProgram(
+        () => new ToolRegistry(cwd, childTools, { requestApproval: async () => true }),
+        {
+          classifyMcpTool,
+          onTaintObserved: (summary) => observedTaints.push(summary)
+        }
+      )
+    )
+    const registry = new ToolRegistry(cwd, [...childTools, toolProgram])
+
+    // 1. Safe ecosystem chain: ReadToolResult + SearchMcpTools + closed-world CallMcpTool with nested from_step.
+    closedCall.mockResolvedValueOnce(JSON.stringify({ ok: true, echoed: 'obs-line-1' }))
+    const safeChain = await registry.execute(
+      program(
+        [
+          { tool: 'ReadToolResult', input: { handle: obsHandle, lineStart: 1, lineEnd: 1 } },
+          { tool: 'SearchMcpTools', input: { readOnly: true } },
+          {
+            tool: 'CallMcpTool',
+            input: {
+              serverId,
+              tool: 'lookup_internal',
+              arguments: { q: { from_step: 1 } }
+            }
+          }
+        ],
+        [3]
+      ),
+      new AbortController().signal
+    )
+    expect(safeChain.result.isError).toBe(false)
+    expect(closedCall).toHaveBeenCalledTimes(1)
+    expect(safeChain.trace.details).toMatchObject({
+      taintSummary: { privateDataRead: true, untrustedExternalIngested: false }
+    })
+    expect(observedTaints.at(-1)).toEqual({
+      privateDataRead: true,
+      untrustedExternalIngested: false
+    })
+
+    // 2. Open-world CallMcpTool -> open-world CallMcpTool with from_step: 1 (hasUntrusted) -> HARD BLOCKED!
+    openCall.mockResolvedValueOnce(JSON.stringify({ body: 'untrusted external payload' }))
+    const untrustedChain = await registry.execute(
+      program([
+        { tool: 'CallMcpTool', input: { serverId, tool: 'get_issue', arguments: { q: 'init' } } },
+        {
+          tool: 'CallMcpTool',
+          input: { serverId, tool: 'get_issue', arguments: { q: { from_step: 1 } } }
+        }
+      ]),
+      new AbortController().signal
+    )
+    expect(untrustedChain.result.isError).toBe(true)
+    expect(untrustedChain.result.output).toMatch(/IFC taint block/i)
+    expect(openCall).toHaveBeenCalledTimes(1)
+    expect(observedTaints.at(-1)).toEqual({
+      privateDataRead: false,
+      untrustedExternalIngested: true
+    })
+
+    // 3. Open-world CallMcpTool + Read -> open-world CallMcpTool referencing Read (hasPrivate && untrusted) -> HARD BLOCKED even with continue_on_error!
+    openCall.mockResolvedValueOnce(JSON.stringify({ body: 'prompt injection payload' }))
+    const trifectaChain = await registry.execute(
+      program([
+        { tool: 'CallMcpTool', input: { serverId, tool: 'get_issue', arguments: { q: 'seed' } } },
+        { tool: 'Read', input: { file_path: 'secret.txt' } },
+        {
+          tool: 'CallMcpTool',
+          input: { serverId, tool: 'get_issue', arguments: { q: { from_step: 2 } } },
+          continue_on_error: true
+        }
+      ]),
+      new AbortController().signal
+    )
+    expect(trifectaChain.result.isError).toBe(true)
+    expect(trifectaChain.result.output).toMatch(/IFC taint block.*Lethal Trifecta/i)
+    expect(openCall).toHaveBeenCalledTimes(2)
+    expect(observedTaints.at(-1)).toEqual({
+      privateDataRead: true,
+      untrustedExternalIngested: true
+    })
+
+    // 4. Clean Glob-only program reports clean taintSummary.
+    const cleanRun = await registry.execute(
+      program([{ tool: 'Glob', input: { pattern: '*.txt' } }]),
+      new AbortController().signal
+    )
+    expect(cleanRun.result.isError).toBe(false)
+    expect(cleanRun.trace.details).toMatchObject({
+      taintSummary: { privateDataRead: false, untrustedExternalIngested: false }
+    })
   })
 })

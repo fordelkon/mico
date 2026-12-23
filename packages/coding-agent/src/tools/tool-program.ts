@@ -1,16 +1,21 @@
 import { randomUUID } from 'node:crypto'
 import { toolRequestKey } from '@mico/agent-core'
-import type { JsonObject } from '@mico/ai-providers'
+import type { JsonObject, JsonValue } from '@mico/ai-providers'
+import type * as z from 'zod'
 
 import {
   DEFAULT_FOR_EACH_ITEMS,
   formatProgramProgress,
+  ItemRefSchema,
   MAX_ARGUMENT_CHARS,
   MAX_FOR_EACH_ITEMS,
   MAX_PROGRAM_CONCURRENCY,
   MAX_PROGRAM_STEPS,
   MAX_TOTAL_SUBCALLS,
+  StepRefSchema,
+  TemplateValueSchema,
   ToolProgramInputSchema,
+  type ProgramTaintLabel,
   type ToolProgramStep,
   type ToolProgramValue
 } from '../contracts/tool-program'
@@ -22,9 +27,21 @@ const MAX_RESULT_BYTES = 16 * 1024
 const SPILL_HANDLE_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 const TEMPLATE_PLACEHOLDER_PATTERN = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g
 const NUMERIC_LITERAL_PATTERN = /^-?\d+(?:\.\d+)?$/
+const MAX_NESTED_VALUE_DEPTH = 12
 
 type ToolProgramSpillResult = {
   readonly handle: string
+}
+
+type McpToolClassification = {
+  readonly readOnly: boolean
+  readonly idempotent: boolean
+  readonly openWorld: boolean
+}
+
+type ProgramTaintSummary = {
+  readonly privateDataRead: boolean
+  readonly untrustedExternalIngested: boolean
 }
 
 type ToolProgramOptions = {
@@ -39,7 +56,27 @@ type ToolProgramOptions = {
    * while deduplicated hints are still appended once to the outer `RunToolProgram` result.
    */
   readonly drainCollectedHints?: (parentToolCallId: string) => readonly string[]
+  /**
+   * Optional MCP tool classifier enforcing the read-only/idempotent gate and identifying
+   * open-world vs closed-world MCP tools for step-level IFC taint tracking.
+   */
+  readonly classifyMcpTool?: (
+    serverId: string,
+    toolName: string
+  ) => McpToolClassification | undefined
+  /**
+   * Optional taint synchronization callback invoked once per program run so outer
+   * `SessionTurnState` stays synchronized with in-program private reads and external ingestion.
+   */
+  readonly onTaintObserved?: (summary: ProgramTaintSummary) => void
 }
+
+type TaintFlags = {
+  readonly hasPrivate: boolean
+  readonly hasUntrusted: boolean
+}
+
+const CLEAN_TAINT: TaintFlags = { hasPrivate: false, hasUntrusted: false }
 
 type StepStatus = 'succeeded' | 'skipped' | 'failed'
 
@@ -47,6 +84,8 @@ type StepState = {
   readonly status: StepStatus
   readonly output: string
   readonly rawBytes: number
+  readonly taint: TaintFlags
+  readonly taintLabel: ProgramTaintLabel
   readonly errorMessage?: string
 }
 
@@ -55,64 +94,233 @@ type BoundedFinalOutput = {
   readonly spillHandle?: string
 }
 
-function collectStepDependencies(step: ToolProgramStep): Set<number> {
+type StepRef = z.infer<typeof StepRefSchema>
+type ItemRef = z.infer<typeof ItemRefSchema>
+type TemplateValue = z.infer<typeof TemplateValueSchema>
+
+type ProgramValueNode = ToolProgramValue | JsonValue
+
+class ProgramPolicyError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ProgramPolicyError'
+  }
+}
+
+function isStringValue(value: ProgramValueNode | undefined): value is string {
+  return Object.prototype.toString.call(value) === '[object String]'
+}
+
+function isPlainObjectNode(
+  value: ProgramValueNode | undefined
+): value is { readonly [key: string]: ProgramValueNode } {
+  return value !== undefined && value !== null && !Array.isArray(value) && value instanceof Object
+}
+
+function parseStepRef(value: ProgramValueNode): StepRef | null {
+  if (!isPlainObjectNode(value) || !Object.hasOwn(value, 'from_step')) return null
+  const parsed = StepRefSchema.safeParse(value)
+  return parsed.success ? parsed.data : null
+}
+
+function parseItemRef(value: ProgramValueNode): ItemRef | null {
+  if (!isPlainObjectNode(value) || !Object.hasOwn(value, 'item')) return null
+  const parsed = ItemRefSchema.safeParse(value)
+  return parsed.success ? parsed.data : null
+}
+
+function parseTemplateValue(value: ProgramValueNode): TemplateValue | null {
+  if (!isPlainObjectNode(value) || !Object.hasOwn(value, 'template')) return null
+  const parsed = TemplateValueSchema.safeParse(value)
+  return parsed.success ? parsed.data : null
+}
+
+function joinTaint(left: TaintFlags, right: TaintFlags): TaintFlags {
+  return {
+    hasPrivate: left.hasPrivate || right.hasPrivate,
+    hasUntrusted: left.hasUntrusted || right.hasUntrusted
+  }
+}
+
+function toProgramTaintLabel(flags: TaintFlags): ProgramTaintLabel {
+  if (flags.hasUntrusted) return 'untrusted_external'
+  if (flags.hasPrivate) return 'private_local'
+  return 'clean'
+}
+
+function isReadOnlyIdempotentMcp(classification: McpToolClassification): boolean {
+  return classification.readOnly === true && classification.idempotent === true
+}
+
+function computeToolOutputTaint(
+  tool: ToolProgramStep['tool'],
+  inputTaint: TaintFlags,
+  mcpClassification?: McpToolClassification
+): TaintFlags {
+  if (tool === 'Read' || tool === 'Grep' || tool === 'SearchMemory' || tool === 'ReadToolResult') {
+    return { hasPrivate: true, hasUntrusted: inputTaint.hasUntrusted }
+  }
+  if (tool === 'CallMcpTool') {
+    if (mcpClassification?.openWorld === false) {
+      return { hasPrivate: true, hasUntrusted: inputTaint.hasUntrusted }
+    }
+    return { hasPrivate: inputTaint.hasPrivate, hasUntrusted: true }
+  }
+  return inputTaint
+}
+
+function collectValueStepRefs(
+  value: ProgramValueNode,
+  deps: Set<number>,
+  treatAsPlainObject: boolean,
+  depth: number
+): void {
+  if (depth > MAX_NESTED_VALUE_DEPTH || value === null || !(value instanceof Object)) return
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      collectValueStepRefs(entry, deps, false, depth + 1)
+    }
+    return
+  }
+  if (!treatAsPlainObject) {
+    const stepRef = parseStepRef(value)
+    if (stepRef !== null) {
+      deps.add(stepRef.from_step - 1)
+      return
+    }
+    if (parseItemRef(value) !== null) return
+    const templateVal = parseTemplateValue(value)
+    if (templateVal !== null) {
+      if (templateVal.refs !== undefined) {
+        for (const ref of Object.values(templateVal.refs)) {
+          if ('from_step' in ref) deps.add(ref.from_step - 1)
+        }
+      }
+      return
+    }
+  }
+  if (isPlainObjectNode(value)) {
+    for (const child of Object.values(value)) {
+      collectValueStepRefs(child, deps, false, depth + 1)
+    }
+  }
+}
+
+function collectDataInputStepDependencies(step: ToolProgramStep): Set<number> {
   const deps = new Set<number>()
   if (step.for_each !== undefined) deps.add(step.for_each.from_step - 1)
-  if (step.when !== undefined) deps.add(step.when.from_step - 1)
-  for (const value of Object.values(step.input)) {
-    if (!(value instanceof Object)) continue
-    if ('from_step' in value) {
-      deps.add(value.from_step - 1)
-    } else if ('template' in value && value.refs !== undefined) {
-      for (const ref of Object.values(value.refs)) {
-        if ('from_step' in ref) deps.add(ref.from_step - 1)
-      }
-    }
+  for (const [argName, value] of Object.entries(step.input)) {
+    const treatAsPlainObject = step.tool === 'CallMcpTool' && argName === 'arguments'
+    collectValueStepRefs(value, deps, treatAsPlainObject, 0)
   }
   return deps
 }
 
-function validateStepValue(
+function collectStepDependencies(step: ToolProgramStep): Set<number> {
+  const deps = collectDataInputStepDependencies(step)
+  if (step.when !== undefined) deps.add(step.when.from_step - 1)
+  return deps
+}
+
+function computeStepInputTaint(
+  step: ToolProgramStep,
+  stepStates: readonly (StepState | undefined)[]
+): TaintFlags {
+  let taint = CLEAN_TAINT
+  const dataDeps = collectDataInputStepDependencies(step)
+  for (const depIndex of dataDeps) {
+    const depState = stepStates[depIndex]
+    if (depState !== undefined) {
+      taint = joinTaint(taint, depState.taint)
+    }
+  }
+  return taint
+}
+
+function validateStepValueNode(
   stepNumber: number,
   stepIndex: number,
   hasForEach: boolean,
   argName: string,
-  value: ToolProgramValue
+  value: ProgramValueNode,
+  treatAsPlainObject: boolean,
+  depth: number
 ): string | null {
-  if (!(value instanceof Object)) return null
-  if ('from_step' in value) {
-    if (value.from_step > stepIndex) {
-      return `Step ${stepNumber} argument "${argName}" must reference an earlier step. Step numbers start at 1.`
+  if (depth > MAX_NESTED_VALUE_DEPTH) {
+    return `Step ${stepNumber} argument "${argName}" exceeds maximum nesting depth of ${MAX_NESTED_VALUE_DEPTH}.`
+  }
+  if (value === null || !(value instanceof Object)) return null
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      const failure = validateStepValueNode(
+        stepNumber,
+        stepIndex,
+        hasForEach,
+        `${argName}[${i}]`,
+        value[i],
+        false,
+        depth + 1
+      )
+      if (failure !== null) return failure
     }
     return null
   }
-  if ('item' in value) {
-    if (!hasForEach) {
-      return `Step ${stepNumber} argument "${argName}" uses an item reference, which requires for_each on this step.`
-    }
-    return null
-  }
-  if (value.refs !== undefined) {
-    for (const [refKey, ref] of Object.entries(value.refs)) {
-      if ('from_step' in ref && ref.from_step > stepIndex) {
-        return `Step ${stepNumber} argument "${argName}" template ref "${refKey}" must reference an earlier step. Step numbers start at 1.`
+  if (!treatAsPlainObject) {
+    const stepRef = parseStepRef(value)
+    if (stepRef !== null) {
+      if (stepRef.from_step > stepIndex) {
+        return `Step ${stepNumber} argument "${argName}" must reference an earlier step. Step numbers start at 1.`
       }
-      if ('item' in ref && !hasForEach) {
-        return `Step ${stepNumber} argument "${argName}" template ref "${refKey}" uses an item reference, which requires for_each on this step.`
-      }
+      return null
     }
-  }
-  for (const match of value.template.matchAll(TEMPLATE_PLACEHOLDER_PATTERN)) {
-    const key = match[1]
-    const hasExplicitRef = value.refs !== undefined && Object.hasOwn(value.refs, key)
-    if (!hasExplicitRef) {
-      if (key === 'item') {
-        if (!hasForEach) {
-          return `Step ${stepNumber} argument "${argName}" template uses \${item}, which requires for_each on this step.`
+    const itemRef = parseItemRef(value)
+    if (itemRef !== null) {
+      if (!hasForEach) {
+        return `Step ${stepNumber} argument "${argName}" uses an item reference, which requires for_each on this step.`
+      }
+      return null
+    }
+    const templateVal = parseTemplateValue(value)
+    if (templateVal !== null) {
+      if (templateVal.refs !== undefined) {
+        for (const [refKey, ref] of Object.entries(templateVal.refs)) {
+          if ('from_step' in ref && ref.from_step > stepIndex) {
+            return `Step ${stepNumber} argument "${argName}" template ref "${refKey}" must reference an earlier step. Step numbers start at 1.`
+          }
+          if ('item' in ref && !hasForEach) {
+            return `Step ${stepNumber} argument "${argName}" template ref "${refKey}" uses an item reference, which requires for_each on this step.`
+          }
         }
-      } else {
-        return `Step ${stepNumber} argument "${argName}" template references unknown placeholder "\${${key}}". Declare it in refs.`
       }
+      for (const match of templateVal.template.matchAll(TEMPLATE_PLACEHOLDER_PATTERN)) {
+        const key = match[1]
+        const hasExplicitRef =
+          templateVal.refs !== undefined && Object.hasOwn(templateVal.refs, key)
+        if (!hasExplicitRef) {
+          if (key === 'item') {
+            if (!hasForEach) {
+              return `Step ${stepNumber} argument "${argName}" template uses \${item}, which requires for_each on this step.`
+            }
+          } else {
+            return `Step ${stepNumber} argument "${argName}" template references unknown placeholder "\${${key}}". Declare it in refs.`
+          }
+        }
+      }
+      return null
+    }
+  }
+  if (isPlainObjectNode(value)) {
+    for (const [childKey, childValue] of Object.entries(value)) {
+      const failure = validateStepValueNode(
+        stepNumber,
+        stepIndex,
+        hasForEach,
+        `${argName}.${childKey}`,
+        childValue,
+        false,
+        depth + 1
+      )
+      if (failure !== null) return failure
     }
   }
   return null
@@ -161,6 +369,108 @@ function requireSucceededStepOutput(
   return refState.output
 }
 
+function resolveValueNode(
+  value: ProgramValueNode,
+  stepNumber: number,
+  argName: string,
+  stepStates: readonly (StepState | undefined)[],
+  treatAsPlainObject: boolean,
+  depth: number,
+  currentItem?: string
+): JsonValue {
+  if (depth > MAX_NESTED_VALUE_DEPTH) {
+    throw new Error(
+      `Step ${stepNumber} argument "${argName}" exceeded maximum nesting depth of ${MAX_NESTED_VALUE_DEPTH}.`
+    )
+  }
+  if (value === null || !(value instanceof Object)) {
+    return value
+  }
+  if (Array.isArray(value)) {
+    return value.map((entry, idx) =>
+      resolveValueNode(
+        entry,
+        stepNumber,
+        `${argName}[${idx}]`,
+        stepStates,
+        false,
+        depth + 1,
+        currentItem
+      )
+    )
+  }
+  if (!treatAsPlainObject) {
+    const stepRef = parseStepRef(value)
+    if (stepRef !== null) {
+      const output = requireSucceededStepOutput(
+        stepStates,
+        stepRef.from_step,
+        stepNumber,
+        `argument "${argName}"`
+      )
+      return coerceScalarValue(output, stepRef.as, stepNumber, argName, `step ${stepRef.from_step}`)
+    }
+    const itemRef = parseItemRef(value)
+    if (itemRef !== null) {
+      if (currentItem === undefined) {
+        throw new Error(`Step ${stepNumber} argument "${argName}" requires a for_each item.`)
+      }
+      return coerceScalarValue(currentItem, itemRef.as, stepNumber, argName, 'for_each item')
+    }
+    const templateVal = parseTemplateValue(value)
+    if (templateVal !== null) {
+      const expanded = templateVal.template.replace(
+        TEMPLATE_PLACEHOLDER_PATTERN,
+        (_full, key: string) => {
+          const explicitRef =
+            templateVal.refs !== undefined && Object.hasOwn(templateVal.refs, key)
+              ? templateVal.refs[key]
+              : undefined
+          if (explicitRef !== undefined) {
+            if ('from_step' in explicitRef) {
+              return requireSucceededStepOutput(
+                stepStates,
+                explicitRef.from_step,
+                stepNumber,
+                `argument "${argName}" template ref "${key}"`
+              )
+            }
+            if (currentItem === undefined) {
+              throw new Error(`Step ${stepNumber} argument "${argName}" requires a for_each item.`)
+            }
+            return currentItem
+          }
+          if (key === 'item' && currentItem !== undefined) return currentItem
+          throw new Error(
+            `Step ${stepNumber} argument "${argName}" template references unknown placeholder "\${${key}}".`
+          )
+        }
+      )
+      if (expanded.length > MAX_ARGUMENT_CHARS) {
+        throw new Error(
+          `Step ${stepNumber} argument "${argName}" template expanded beyond ${MAX_ARGUMENT_CHARS} characters. Narrow the referenced step output.`
+        )
+      }
+      return expanded
+    }
+  }
+  const resolvedObject: JsonObject = {}
+  if (isPlainObjectNode(value)) {
+    for (const [childKey, childValue] of Object.entries(value)) {
+      resolvedObject[childKey] = resolveValueNode(
+        childValue,
+        stepNumber,
+        `${argName}.${childKey}`,
+        stepStates,
+        false,
+        depth + 1,
+        currentItem
+      )
+    }
+  }
+  return resolvedObject
+}
+
 function resolveStepInput(
   step: ToolProgramStep,
   stepNumber: number,
@@ -169,61 +479,16 @@ function resolveStepInput(
 ): ToolInput {
   const resolved: ToolInput = {}
   for (const [name, value] of Object.entries(step.input)) {
-    if (!(value instanceof Object)) {
-      resolved[name] = value
-      continue
-    }
-    if ('from_step' in value) {
-      const output = requireSucceededStepOutput(
-        stepStates,
-        value.from_step,
-        stepNumber,
-        `argument "${name}"`
-      )
-      resolved[name] = coerceScalarValue(
-        output,
-        value.as,
-        stepNumber,
-        name,
-        `step ${value.from_step}`
-      )
-      continue
-    }
-    if ('item' in value) {
-      if (currentItem === undefined) {
-        throw new Error(`Step ${stepNumber} argument "${name}" requires a for_each item.`)
-      }
-      resolved[name] = coerceScalarValue(currentItem, value.as, stepNumber, name, 'for_each item')
-      continue
-    }
-    const expanded = value.template.replace(TEMPLATE_PLACEHOLDER_PATTERN, (_full, key: string) => {
-      const explicitRef =
-        value.refs !== undefined && Object.hasOwn(value.refs, key) ? value.refs[key] : undefined
-      if (explicitRef !== undefined) {
-        if ('from_step' in explicitRef) {
-          return requireSucceededStepOutput(
-            stepStates,
-            explicitRef.from_step,
-            stepNumber,
-            `argument "${name}" template ref "${key}"`
-          )
-        }
-        if (currentItem === undefined) {
-          throw new Error(`Step ${stepNumber} argument "${name}" requires a for_each item.`)
-        }
-        return currentItem
-      }
-      if (key === 'item' && currentItem !== undefined) return currentItem
-      throw new Error(
-        `Step ${stepNumber} argument "${name}" template references unknown placeholder "\${${key}}".`
-      )
-    })
-    if (expanded.length > MAX_ARGUMENT_CHARS) {
-      throw new Error(
-        `Step ${stepNumber} argument "${name}" template expanded beyond ${MAX_ARGUMENT_CHARS} characters. Narrow the referenced step output.`
-      )
-    }
-    resolved[name] = expanded
+    const treatAsPlainObject = step.tool === 'CallMcpTool' && name === 'arguments'
+    resolved[name] = resolveValueNode(
+      value,
+      stepNumber,
+      name,
+      stepStates,
+      treatAsPlainObject,
+      0,
+      currentItem
+    )
   }
   return resolved
 }
@@ -460,6 +725,51 @@ function createKeySerializer() {
   return { serialize }
 }
 
+function assertMcpStepAllowedAndCheckIfc(
+  stepNumber: number,
+  resolvedInput: ToolInput,
+  inputTaint: TaintFlags,
+  programHasObservedUntrusted: boolean,
+  classifyMcpTool: ToolProgramOptions['classifyMcpTool']
+): McpToolClassification {
+  if (classifyMcpTool === undefined) {
+    throw new ProgramPolicyError(
+      `Step ${stepNumber} CallMcpTool is disallowed because no read-only MCP tool classifier is configured.`
+    )
+  }
+  const serverId = resolvedInput.serverId
+  const toolName = resolvedInput.tool
+  if (!isStringValue(serverId) || !isStringValue(toolName)) {
+    throw new ProgramPolicyError(
+      `Step ${stepNumber} CallMcpTool requires string "serverId" and "tool" arguments.`
+    )
+  }
+  const classification = classifyMcpTool(serverId, toolName)
+  if (classification === undefined) {
+    throw new ProgramPolicyError(
+      `Step ${stepNumber} CallMcpTool targets unknown MCP tool "${toolName}" on server "${serverId}". Only verified read-only, idempotent MCP tools are allowed in RunToolProgram.`
+    )
+  }
+  if (!isReadOnlyIdempotentMcp(classification)) {
+    throw new ProgramPolicyError(
+      `Step ${stepNumber} CallMcpTool targets "${toolName}" which is not read-only and idempotent (readOnly=${String(classification.readOnly)}, idempotent=${String(classification.idempotent)}). Only verified read-only, idempotent MCP tools are allowed in RunToolProgram.`
+    )
+  }
+  const isOpenWorld = classification.openWorld !== false
+  if (
+    isOpenWorld &&
+    (inputTaint.hasUntrusted || (inputTaint.hasPrivate && programHasObservedUntrusted))
+  ) {
+    const reason = inputTaint.hasUntrusted
+      ? 'resolved arguments carry untrusted external taint'
+      : 'resolved arguments carry private local data after untrusted external data was observed in this program'
+    throw new ProgramPolicyError(
+      `IFC taint block: Step ${stepNumber} CallMcpTool "${toolName}" targets an open-world MCP tool while ${reason} (Lethal Trifecta exfiltration prevention).`
+    )
+  }
+  return classification
+}
+
 /** Intermediate read results stay local to this invocation. The outer call is journaled. */
 function createToolProgram(
   createReadRegistry: (parentToolCallId: string) => ToolRegistry,
@@ -467,17 +777,17 @@ function createToolProgram(
 ) {
   return defineAgentTool({
     name: 'RunToolProgram',
-    description: `Run a bounded read-only DAG of 1–${MAX_PROGRAM_STEPS} Read, Glob, or Grep steps (up to ${MAX_TOTAL_SUBCALLS} total subcalls, ${MAX_PROGRAM_CONCURRENCY} concurrent) and return selected output (16 KiB inline cap, with CAS spill handle when configured). Independent steps run concurrently in parallel waves. Arguments support literals, {"from_step":1,"as":"string"|"number"}, {"item":true,"as":"string"|"number"} inside for_each, and {"template":"src/\${item}","refs":{...}}. Steps support optional for_each fan-out (max ${MAX_FOR_EACH_ITEMS} items, lines or json_array), when conditional guards, continue_on_error, and deterministic select filters (json_extract, strip_header, contains, exclude, regex/regex_group, field, trim, unique, sort, skip/take or tail, max_line_chars, count). Use return_steps to return multiple step outputs; omit to return the last step only.`,
+    description: `Run a bounded read-only DAG of 1–${MAX_PROGRAM_STEPS} read-only ecosystem steps (Read, Glob, Grep, ReadToolResult, SearchMemory, SearchSkills, ReadSkillResource, SearchMcpTools, and verified read-only idempotent CallMcpTool; up to ${MAX_TOTAL_SUBCALLS} total subcalls, ${MAX_PROGRAM_CONCURRENCY} concurrent) with step-level IFC taint tracking and return selected output (16 KiB inline cap, with CAS spill handle when configured). Independent steps run concurrently in parallel waves. Arguments support literals, arrays, nested objects, {"from_step":1,"as":"string"|"number"}, {"item":true,"as":"string"|"number"} inside for_each, and {"template":"src/\${item}","refs":{...}}. Steps support optional for_each fan-out (max ${MAX_FOR_EACH_ITEMS} items, lines or json_array), when conditional guards, continue_on_error, and deterministic select filters (json_extract, strip_header, contains, exclude, regex/regex_group, field, trim, unique, sort, skip/take or tail, max_line_chars, count). Use return_steps to return multiple step outputs; omit to return the last step only.`,
     promptSnippet:
-      'Execute a bounded read-only DAG of 1–12 Read, Glob, or Grep steps with parallel waves, for_each fan-out, deterministic select filtering, and optional multi-step output in one round-trip.',
+      'Execute a bounded read-only DAG of 1–12 workspace, observation, memory, skill, or verified read-only MCP steps with parallel waves, for_each fan-out, IFC taint tracking, and deterministic select filtering in one round-trip.',
     promptGuidelines: [
-      'Use RunToolProgram instead of multiple sequential round-trips when chaining Glob/Grep discovery into multi-file Read or filtered extraction (e.g., Glob/Grep with select.strip_header -> for_each Read with select.regex/unique).',
+      'Use RunToolProgram instead of multiple sequential round-trips when chaining Glob/Grep/SearchMemory/SearchSkills/SearchMcpTools discovery into multi-file Read or filtered extraction (e.g., Glob/Grep with select.strip_header -> for_each Read with select.regex/unique).',
       'Independent steps without from_step dependencies execute concurrently in parallel waves (up to 6 at a time); use return_steps to combine multiple step outputs in one call.',
       'Prefer select operators (strip_header, json_extract, contains, exclude, regex, field, unique, sort, tail, count) to keep intermediate and final results concise within the 16 KiB inline ceiling.'
     ],
     inputSchema: ToolProgramInputSchema,
     async validateInput({ steps, return_steps }) {
-      // Check DAG dependencies, for_each/item bindings, and select operators before requesting approval or reading files.
+      // Check DAG dependencies, for_each/item bindings, read-only MCP gates, and select operators before requesting approval or reading files.
       for (const [index, step] of steps.entries()) {
         const stepNumber = index + 1
         if (step.for_each !== undefined && step.for_each.from_step > index) {
@@ -491,14 +801,44 @@ function createToolProgram(
           }
         }
         for (const [name, value] of Object.entries(step.input)) {
-          const failure = validateStepValue(
+          const treatAsPlainObject = step.tool === 'CallMcpTool' && name === 'arguments'
+          const failure = validateStepValueNode(
             stepNumber,
             index,
             step.for_each !== undefined,
             name,
-            value
+            value,
+            treatAsPlainObject,
+            0
           )
           if (failure !== null) return { message: failure }
+        }
+        if (step.tool === 'CallMcpTool') {
+          if (options?.classifyMcpTool === undefined) {
+            return {
+              message: `Step ${stepNumber} CallMcpTool is disallowed because no read-only MCP tool classifier is configured. Only verified read-only, idempotent MCP tools are allowed in RunToolProgram.`
+            }
+          }
+          const rawServerId = step.input.serverId
+          const rawToolName = step.input.tool
+          if (rawServerId === undefined || rawToolName === undefined) {
+            return {
+              message: `Step ${stepNumber} CallMcpTool requires both "serverId" and "tool" arguments.`
+            }
+          }
+          if (isStringValue(rawServerId) && isStringValue(rawToolName)) {
+            const classification = options.classifyMcpTool(rawServerId, rawToolName)
+            if (classification === undefined) {
+              return {
+                message: `Step ${stepNumber} CallMcpTool targets unknown MCP tool "${rawToolName}" on server "${rawServerId}". Only verified read-only, idempotent MCP tools are allowed in RunToolProgram.`
+              }
+            }
+            if (!isReadOnlyIdempotentMcp(classification)) {
+              return {
+                message: `Step ${stepNumber} CallMcpTool targets "${rawToolName}" which is not read-only and idempotent (readOnly=${String(classification.readOnly)}, idempotent=${String(classification.idempotent)}). Only verified read-only, idempotent MCP tools are allowed in RunToolProgram.`
+              }
+            }
+          }
         }
         if (step.select !== undefined) {
           if (
@@ -556,6 +896,21 @@ function createToolProgram(
       let failedSteps = 0
       let totalRawBytes = 0
       let hintsDrained = false
+      let taintReported = false
+      let programHasPrivateDataRead = false
+      let programHasObservedUntrusted = false
+
+      const reportObservedTaint = (): ProgramTaintSummary => {
+        const summary: ProgramTaintSummary = {
+          privateDataRead: programHasPrivateDataRead,
+          untrustedExternalIngested: programHasObservedUntrusted
+        }
+        if (!taintReported) {
+          taintReported = true
+          options?.onTaintObserved?.(summary)
+        }
+        return summary
+      }
 
       const reserveSubcalls = (count: number, stepNumber: number): void => {
         if (reservedSubcalls + count > MAX_TOTAL_SUBCALLS) {
@@ -598,6 +953,7 @@ function createToolProgram(
       ): Promise<void> => {
         const step = steps[stepIndex]
         const stepNumber = stepIndex + 1
+        const inputTaint = computeStepInputTaint(step, stepStates)
 
         try {
           if (step.for_each !== undefined) {
@@ -606,10 +962,29 @@ function createToolProgram(
               stepStates[stepIndex] = {
                 status: 'succeeded',
                 output: '',
-                rawBytes: 0
+                rawBytes: 0,
+                taint: inputTaint,
+                taintLabel: toProgramTaintLabel(inputTaint)
               }
               return
             }
+
+            // Resolve and policy-check all for_each items before reserving or dispatching subcalls.
+            const preparedItems = items.map((item) => {
+              const resolvedInput = resolveStepInput(step, stepNumber, stepStates, item)
+              const mcpClassification =
+                step.tool === 'CallMcpTool'
+                  ? assertMcpStepAllowedAndCheckIfc(
+                      stepNumber,
+                      resolvedInput,
+                      inputTaint,
+                      programHasObservedUntrusted,
+                      options?.classifyMcpTool
+                    )
+                  : undefined
+              return { item, resolvedInput, mcpClassification }
+            })
+
             reserveSubcalls(items.length, stepNumber)
             emitToolOutputDelta(context, {
               stream: 'preview',
@@ -620,8 +995,7 @@ function createToolProgram(
             const itemAbort = () => hasWaveFatalError() || stepFatalError !== undefined
 
             const settlements = await Promise.allSettled(
-              items.map(async (item) => {
-                const resolvedInput = resolveStepInput(step, stepNumber, stepStates, item)
+              preparedItems.map(async ({ item, resolvedInput, mcpClassification }) => {
                 const execution = await runSubcall(step.tool, resolvedInput, itemAbort)
                 if (execution === undefined) {
                   return { item, skipped: true as const }
@@ -642,15 +1016,18 @@ function createToolProgram(
                     skipped: false as const,
                     isError: true as const,
                     output: result.output,
-                    rawBytes: Buffer.byteLength(result.output)
+                    rawBytes: Buffer.byteLength(result.output),
+                    itemTaint: inputTaint
                   }
                 }
+                const itemTaint = computeToolOutputTaint(step.tool, inputTaint, mcpClassification)
                 return {
                   item,
                   skipped: false as const,
                   isError: false as const,
                   output: result.output,
-                  rawBytes: Buffer.byteLength(result.output)
+                  rawBytes: Buffer.byteLength(result.output),
+                  itemTaint
                 }
               })
             )
@@ -661,11 +1038,12 @@ function createToolProgram(
             let stepRawBytes = 0
             let failedItemCount = 0
             let firstItemError: string | undefined
+            let stepOutputTaint = inputTaint
 
             for (let itemIndex = 0; itemIndex < settlements.length; itemIndex += 1) {
               const settlement = settlements[itemIndex]
               if (settlement.status === 'rejected') {
-                if (step.continue_on_error) {
+                if (step.continue_on_error && !(settlement.reason instanceof ProgramPolicyError)) {
                   failedItemCount += 1
                   const detail =
                     settlement.reason instanceof Error
@@ -685,6 +1063,7 @@ function createToolProgram(
                 if (firstItemError === undefined) firstItemError = value.output
                 sections.push(`=== [${value.item}] ===\n[Error: ${value.output}]`)
               } else {
+                stepOutputTaint = joinTaint(stepOutputTaint, value.itemTaint)
                 sections.push(`=== [${value.item}] ===\n${value.output}`)
               }
             }
@@ -692,6 +1071,9 @@ function createToolProgram(
             if (stepFatalError !== undefined && !step.continue_on_error) {
               throw stepFatalError
             }
+
+            if (stepOutputTaint.hasPrivate) programHasPrivateDataRead = true
+            if (stepOutputTaint.hasUntrusted) programHasObservedUntrusted = true
 
             totalRawBytes += stepRawBytes
             const combined = sections.join('\n')
@@ -702,13 +1084,17 @@ function createToolProgram(
                 status: 'failed',
                 output: selected,
                 rawBytes: stepRawBytes,
+                taint: stepOutputTaint,
+                taintLabel: toProgramTaintLabel(stepOutputTaint),
                 errorMessage: firstItemError ?? `All ${items.length} for_each items failed.`
               }
             } else {
               stepStates[stepIndex] = {
                 status: 'succeeded',
                 output: selected,
-                rawBytes: stepRawBytes
+                rawBytes: stepRawBytes,
+                taint: stepOutputTaint,
+                taintLabel: toProgramTaintLabel(stepOutputTaint)
               }
             }
             return
@@ -716,6 +1102,17 @@ function createToolProgram(
 
           // Standard single-subcall step
           const resolvedInput = resolveStepInput(step, stepNumber, stepStates)
+          const mcpClassification =
+            step.tool === 'CallMcpTool'
+              ? assertMcpStepAllowedAndCheckIfc(
+                  stepNumber,
+                  resolvedInput,
+                  inputTaint,
+                  programHasObservedUntrusted,
+                  options?.classifyMcpTool
+                )
+              : undefined
+
           reserveSubcalls(1, stepNumber)
           emitToolOutputDelta(context, {
             stream: 'preview',
@@ -738,6 +1135,8 @@ function createToolProgram(
                 status: 'failed',
                 output: '',
                 rawBytes,
+                taint: inputTaint,
+                taintLabel: toProgramTaintLabel(inputTaint),
                 errorMessage
               }
               return
@@ -745,20 +1144,28 @@ function createToolProgram(
             throw new Error(errorMessage)
           }
 
+          const outputTaint = computeToolOutputTaint(step.tool, inputTaint, mcpClassification)
+          if (outputTaint.hasPrivate) programHasPrivateDataRead = true
+          if (outputTaint.hasUntrusted) programHasObservedUntrusted = true
+
           stepStates[stepIndex] = {
             status: 'succeeded',
             output: applyProgramSelection(result.output, step.select),
-            rawBytes
+            rawBytes,
+            taint: outputTaint,
+            taintLabel: toProgramTaintLabel(outputTaint)
           }
         } catch (error) {
           if (signal.aborted) throw error
           const err = error instanceof Error ? error : new Error(`Step ${stepNumber} failed.`)
-          if (step.continue_on_error) {
+          if (step.continue_on_error && !(err instanceof ProgramPolicyError)) {
             failedSteps += 1
             stepStates[stepIndex] = {
               status: 'failed',
               output: '',
               rawBytes: 0,
+              taint: inputTaint,
+              taintLabel: toProgramTaintLabel(inputTaint),
               errorMessage: boundedErrorText(err.message)
             }
             return
@@ -792,7 +1199,9 @@ function createToolProgram(
                 stepStates[stepIndex] = {
                   status: 'skipped',
                   output: '',
-                  rawBytes: 0
+                  rawBytes: 0,
+                  taint: CLEAN_TAINT,
+                  taintLabel: 'clean'
                 }
                 skippedAny = true
               }
@@ -852,6 +1261,7 @@ function createToolProgram(
           collectedHints,
           options?.onSpillObservation
         )
+        const taintSummary = reportObservedTaint()
 
         const details: JsonObject = {
           totalSteps: steps.length,
@@ -860,7 +1270,8 @@ function createToolProgram(
           skippedSteps,
           failedSteps,
           rawBytes: totalRawBytes,
-          selectedBytes: Buffer.byteLength(finalized.output)
+          selectedBytes: Buffer.byteLength(finalized.output),
+          taintSummary
         }
         if (finalized.spillHandle !== undefined) {
           details.spillHandle = finalized.spillHandle
@@ -871,6 +1282,13 @@ function createToolProgram(
           details
         }
       } finally {
+        if (!taintReported && (programHasPrivateDataRead || programHasObservedUntrusted)) {
+          try {
+            reportObservedTaint()
+          } catch {
+            // Taint sync in cleanup is best-effort and must not mask execution errors.
+          }
+        }
         if (!hintsDrained && options?.drainCollectedHints !== undefined) {
           try {
             options.drainCollectedHints(toolCallId)
@@ -883,4 +1301,11 @@ function createToolProgram(
   })
 }
 
-export { createToolProgram, MAX_RESULT_BYTES, type ToolProgramOptions, type ToolProgramSpillResult }
+export {
+  createToolProgram,
+  MAX_RESULT_BYTES,
+  type McpToolClassification,
+  type ProgramTaintSummary,
+  type ToolProgramOptions,
+  type ToolProgramSpillResult
+}

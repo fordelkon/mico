@@ -1,9 +1,11 @@
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import * as z from 'zod'
 import { McpCallInputSchema, type McpToolAnnotations } from '../contracts/mcp'
+import { generateMcpToolStubs } from '../sandbox/ts-stub-generator'
 import { searchHybridBm25 } from '../search/hybrid-bm25'
 import { defineAgentTool, registerTool, type RegisteredAgentTool } from './contract'
 import { applyJsonFieldProjection } from './projection'
+import { redactSecrets } from './security/secret-redactor'
 
 const MAX_OUTPUT_BYTES = 32 * 1024
 
@@ -31,17 +33,11 @@ const DEFAULT_MCP_L0_MAX_BYTES = 1_536
  * untrusted external tool output bounded well below the 32 KiB envelope cap.
  */
 const MAX_MCP_INLINE_BYTES = 12 * 1024
-const REDACTED_SECRET_PLACEHOLDER = '[REDACTED_SECRET]'
 const MAX_JSON_TRAVERSAL_DEPTH = 32
 const HANDLE_PATTERN = /^[a-f0-9]{24}$/
 
 const JsonValueSchema = z.json()
 const RequiredParamsSchema = z.array(z.string().min(1))
-
-const PEM_BEGIN_PATTERN = /-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY-----/g
-const PEM_END_PATTERN = /-----END [A-Z0-9 ]{0,32}PRIVATE KEY-----/g
-const INLINE_SECRET_PATTERN =
-  /(?<![A-Za-z0-9_-])(?:[Bb][Ee][Aa][Rr][Ee][Rr][ \t]+[A-Za-z0-9._~+/=-]{16,}|sk-ant-[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16})(?![A-Za-z0-9_-])/g
 
 const SearchInput = z.strictObject({
   query: z.string().trim().max(256).optional(),
@@ -54,7 +50,8 @@ const SearchInput = z.strictObject({
   offset: z.number().int().nonnegative().optional(),
   limit: z.number().int().positive().max(100).optional(),
   exactTool: z.string().trim().min(1).max(128).optional(),
-  includeSchema: z.boolean().optional()
+  includeSchema: z.boolean().optional(),
+  format: z.enum(['json_schema', 'ts_stub']).optional()
 })
 
 interface McpTool {
@@ -128,6 +125,17 @@ type McpSearchResultPage = {
   disambiguationHints?: string[]
 }
 
+type McpStubSearchResultPage = {
+  format: 'ts_stub'
+  stubs: string
+  toolCount: number
+  nextOffset?: number
+  abstained?: boolean
+  corpusMissing?: boolean
+  unmatchedTerms?: string[]
+  disambiguationHints?: string[]
+}
+
 type McpCallEnvelope = {
   serverName: string
   text: string
@@ -164,11 +172,6 @@ type IndexedMcpTool = McpTool & {
 type EmptyFieldStripResult = {
   readonly text: string
   readonly strippedEmptyFields: number
-}
-
-type PemRedactionResult = {
-  readonly text: string
-  readonly count: number
 }
 
 type SecretRedactionResult = {
@@ -316,8 +319,72 @@ function matchesSearchFacets(
   return true
 }
 
+function serializeStubSearchPage(
+  tools: readonly IndexedMcpTool[],
+  nextOffset?: number,
+  meta?: SearchEnvelopeMeta
+): string {
+  const page: McpStubSearchResultPage = {
+    format: 'ts_stub',
+    stubs: generateMcpToolStubs(tools),
+    toolCount: tools.length
+  }
+  if (nextOffset !== undefined) page.nextOffset = nextOffset
+  if (meta?.abstained) {
+    page.abstained = true
+    page.corpusMissing = meta.corpusMissing ?? false
+  }
+  if (meta?.unmatchedTerms && meta.unmatchedTerms.length > 0) {
+    page.unmatchedTerms = [...meta.unmatchedTerms]
+  }
+  if (meta?.disambiguationHints && meta.disambiguationHints.length > 0) {
+    page.disambiguationHints = [...meta.disambiguationHints]
+  }
+  return JSON.stringify(page)
+}
+
+function catalogStubPage(
+  matches: readonly IndexedMcpTool[],
+  allTools: readonly IndexedMcpTool[],
+  input: z.infer<typeof SearchInput>,
+  meta?: SearchEnvelopeMeta
+): string {
+  const { query, offset = 0, limit, exactTool } = input
+  const normalized = query?.trim()
+  const exactKey = exactTool?.toLowerCase()
+  const pageSize =
+    limit ??
+    (normalized && !exactKey && matches.length > 1 && shouldDeferMcpSchemas(allTools)
+      ? MCP_SEARCH_PAGE_SIZE
+      : undefined)
+  const remaining = matches.slice(offset)
+  const selected: IndexedMcpTool[] = []
+
+  for (const tool of remaining) {
+    if (pageSize !== undefined && selected.length >= pageSize) {
+      return serializeStubSearchPage(selected, offset + selected.length, meta)
+    }
+    const candidate = [...selected, tool]
+    const hasMore = offset + candidate.length < matches.length
+    const serialized = serializeStubSearchPage(
+      candidate,
+      hasMore ? offset + candidate.length : undefined,
+      meta
+    )
+    if (Buffer.byteLength(serialized, 'utf8') > MAX_OUTPUT_BYTES) {
+      if (selected.length === 0) {
+        throw new Error('This MCP stub is too large to display. Choose a different tool.')
+      }
+      return serializeStubSearchPage(selected, offset + selected.length, meta)
+    }
+    selected.push(tool)
+  }
+
+  return serializeStubSearchPage(selected, undefined, meta)
+}
+
 function catalogPage(tools: readonly IndexedMcpTool[], input: z.infer<typeof SearchInput>): string {
-  const { query, offset = 0, limit, exactTool, includeSchema } = input
+  const { query, offset = 0, limit, exactTool, includeSchema, format } = input
   const normalized = query?.trim()
   const exactKey = exactTool?.toLowerCase()
   const filtered = tools.filter((tool) => matchesSearchFacets(tool, input, exactKey))
@@ -352,6 +419,10 @@ function catalogPage(tools: readonly IndexedMcpTool[], input: z.infer<typeof Sea
     }
   } else {
     matches = filtered
+  }
+
+  if (format === 'ts_stub') {
+    return catalogStubPage(matches, tools, input, meta)
   }
 
   const deferSchemas =
@@ -439,42 +510,14 @@ function stripEmptyJsonFields(rawText: string): EmptyFieldStripResult {
   return { text: compacted, strippedEmptyFields: counter.stripped }
 }
 
-function redactPemPrivateKeys(text: string): PemRedactionResult {
-  if (!text.includes('PRIVATE KEY-----')) return { text, count: 0 }
-  PEM_BEGIN_PATTERN.lastIndex = 0
-  let count = 0
-  let cursor = 0
-  let output = ''
-  let beginMatch = PEM_BEGIN_PATTERN.exec(text)
-  while (beginMatch !== null) {
-    const beginStart = beginMatch.index
-    const beginEnd = beginStart + beginMatch[0].length
-    PEM_END_PATTERN.lastIndex = beginEnd
-    const endMatch = PEM_END_PATTERN.exec(text)
-    if (endMatch === null) break
-    const endEnd = endMatch.index + endMatch[0].length
-    output += text.slice(cursor, beginStart) + REDACTED_SECRET_PLACEHOLDER
-    cursor = endEnd
-    count += 1
-    PEM_BEGIN_PATTERN.lastIndex = endEnd
-    beginMatch = PEM_BEGIN_PATTERN.exec(text)
-  }
-  if (count === 0) return { text, count: 0 }
-  return { text: output + text.slice(cursor), count }
-}
-
 /**
- * Late Guillotine secret redaction (`vinkius-labs/mcpfusion`): deterministically
- * scrubs accidentally echoed credentials before external MCP text enters context.
+ * Late Guillotine secret redaction (`vinkius-labs/mcpfusion` + decoded-view redaction):
+ * deterministically scrubs raw and single-layer obfuscated credentials before external
+ * MCP text enters context.
  */
 function redactMcpSecrets(text: string): SecretRedactionResult {
-  const pem = redactPemPrivateKeys(text)
-  let inlineCount = 0
-  const redacted = pem.text.replace(INLINE_SECRET_PATTERN, () => {
-    inlineCount += 1
-    return REDACTED_SECRET_PLACEHOLDER
-  })
-  return { text: redacted, redactedSecrets: pem.count + inlineCount }
+  const result = redactSecrets(text)
+  return { text: result.text, redactedSecrets: result.redactedCount }
 }
 
 function findMaxArrayLength(value: JsonValue, depth: number): number {
@@ -908,7 +951,7 @@ function createMcpTools(
   const search = defineAgentTool({
     name: 'SearchMcpTools',
     description:
-      'Search enabled MCP tools by keywords in tool, server, namespace or parameter names and descriptions, or filter by facets (serverId, serverName, namespace, readOnly, excludeDestructive, openWorld). Omit filters to browse. Large catalogs return up to 5 ranked summaries per query by default. Use nextOffset as offset for more. Set includeSchema: false for summaries only. Inspect the full schema with serverId, exactTool and includeSchema: true before calling CallMcpTool.',
+      'Search enabled MCP tools by keywords in tool, server, namespace or parameter names and descriptions, or filter by facets (serverId, serverName, namespace, readOnly, excludeDestructive, openWorld). Omit filters to browse. Large catalogs return up to 5 ranked summaries per query by default. Use nextOffset as offset for more. Set includeSchema: false for summaries only, or format: "ts_stub" for compact TypeScript interface stubs. Inspect the full schema or stub before calling CallMcpTool.',
     inputSchema: SearchInput,
     maxHistoryOutputBytes: MAX_OUTPUT_BYTES,
     isConcurrencySafe: () => true,

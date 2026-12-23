@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { JsonObject } from '@mico/ai-providers'
+import * as z from 'zod'
 import { parseToolTracePayload, toStoredToolTrace } from '../presentation/tool-trace-presentation'
 import { McpCallResultSchema, McpSearchResultsSchema } from '../contracts/mcp'
 import {
@@ -742,5 +743,100 @@ describe('MCP tools', () => {
     expect(Buffer.byteLength(l0.text, 'utf8')).toBeLessThanOrEqual(1536)
     expect(l0.text).toContain('github [1 tool: 1R/0W] — get_issue')
     expect(l0.text).toContain('postgres [1 tool: 0R/1W] — drop_table')
+  })
+
+  it('user requests ts_stub format when searching MCP tools, then compact TypeScript stubs save tokens without leaking targets', async () => {
+    const richTools: McpTool[] = Array.from({ length: 6 }, (_, index) => ({
+      ...entry,
+      name: `issue_query_${index}`,
+      description: `Query external issue tracker record ${index}.`,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true
+      },
+      inputSchema: {
+        type: 'object',
+        description: `Complete JSON Schema specification for issue_query_${index} with detailed docs.`,
+        properties: {
+          owner: { type: 'string', description: 'Organization or repository owner login.' },
+          repo: { type: 'string', description: 'Repository slug inside the organization.' },
+          state: {
+            type: 'string',
+            description: 'Lifecycle state filter for matching issue records.',
+            enum: ['open', 'closed', 'all']
+          },
+          cursor: {
+            type: ['string', 'null'],
+            description: 'Opaque pagination cursor from the prior response.'
+          },
+          labels: {
+            type: 'array',
+            description: 'List of label names that must be attached to each returned issue.',
+            items: { type: 'string' }
+          }
+        },
+        required: ['owner', 'repo']
+      }
+    }))
+
+    const registry = createWorkspaceTools('/project', { mcpTools: richTools })
+    const signal = new AbortController().signal
+
+    const jsonSchemaRes = await registry.execute(
+      {
+        toolName: 'SearchMcpTools',
+        toolCallId: 'fmt-json',
+        input: { query: 'issue_query', includeSchema: true, format: 'json_schema' }
+      },
+      signal
+    )
+    const tsStubRes = await registry.execute(
+      {
+        toolName: 'SearchMcpTools',
+        toolCallId: 'fmt-ts',
+        input: { query: 'issue_query', format: 'ts_stub' }
+      },
+      signal
+    )
+
+    expect(jsonSchemaRes.result.isError).toBe(false)
+    expect(tsStubRes.result.isError).toBe(false)
+    expect(tsStubRes.result.output).not.toContain(entry.target)
+
+    const stubPayload = z
+      .object({
+        format: z.literal('ts_stub'),
+        stubs: z.string(),
+        toolCount: z.number().int().nonnegative()
+      })
+      .parse(JSON.parse(tsStubRes.result.output))
+    expect(stubPayload.format).toBe('ts_stub')
+    expect(stubPayload.toolCount).toBe(6)
+    expect(stubPayload.stubs).toContain('declare namespace mcp {')
+    expect(stubPayload.stubs).toContain('@readOnly @idempotent @openWorld')
+    expect(stubPayload.stubs).toContain(
+      'function issue_query_0(args: { owner: string; repo: string; state?: "open" | "closed" | "all"; cursor?: string | null; labels?: string[] }): Promise<string>;'
+    )
+
+    const jsonBytes = Buffer.byteLength(jsonSchemaRes.result.output, 'utf8')
+    const stubBytes = Buffer.byteLength(tsStubRes.result.output, 'utf8')
+    expect(stubBytes).toBeLessThan(jsonBytes * 0.65)
+
+    // Pagination and abstention continue working in ts_stub mode.
+    const paged = await registry.execute(
+      {
+        toolName: 'SearchMcpTools',
+        toolCallId: 'fmt-ts-page',
+        input: { query: 'issue_query', format: 'ts_stub', limit: 2, offset: 0 }
+      },
+      signal
+    )
+    expect(JSON.parse(paged.result.output)).toMatchObject({
+      format: 'ts_stub',
+      toolCount: 2,
+      nextOffset: 2
+    })
   })
 })

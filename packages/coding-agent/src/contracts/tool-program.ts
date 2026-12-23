@@ -44,13 +44,48 @@ const TemplateValueSchema = z.strictObject({
     .optional()
 })
 
+const ProgramTaintLabelSchema = z.enum(['clean', 'private_local', 'untrusted_external'])
+
+const ToolProgramToolSchema = z.enum([
+  'Read',
+  'Glob',
+  'Grep',
+  'ReadToolResult',
+  'SearchMemory',
+  'SearchSkills',
+  'ReadSkillResource',
+  'SearchMcpTools',
+  'CallMcpTool'
+])
+
+const ToolProgramScalarOrRefSchema = z.union([
+  z.string().max(MAX_ARGUMENT_CHARS),
+  z.number(),
+  z.boolean(),
+  z.null(),
+  StepRefSchema,
+  ItemRefSchema,
+  TemplateValueSchema
+])
+
+const ToolProgramNestedValueSchema = z.union([
+  ToolProgramScalarOrRefSchema,
+  z.array(ToolProgramScalarOrRefSchema).max(64),
+  z.record(
+    z.string().min(1).max(64),
+    z.union([ToolProgramScalarOrRefSchema, z.array(ToolProgramScalarOrRefSchema).max(64), z.json()])
+  )
+])
+
 const ToolProgramValueSchema = z.union([
   z.string().max(MAX_ARGUMENT_CHARS),
   z.number(),
   z.boolean(),
   StepRefSchema,
   ItemRefSchema,
-  TemplateValueSchema
+  TemplateValueSchema,
+  z.array(ToolProgramScalarOrRefSchema).max(64),
+  z.record(z.string().min(1).max(64), ToolProgramNestedValueSchema)
 ])
 
 const ToolProgramFieldSelectSchema = z.strictObject({
@@ -93,7 +128,7 @@ const ToolProgramWhenSchema = z.strictObject({
 })
 
 const ToolProgramStepSchema = z.strictObject({
-  tool: z.enum(['Read', 'Glob', 'Grep']),
+  tool: ToolProgramToolSchema,
   input: z.record(z.string().min(1).max(64), ToolProgramValueSchema),
   select: ToolProgramSelectSchema.optional(),
   for_each: ToolProgramForEachSchema.optional(),
@@ -112,6 +147,8 @@ const ToolProgramInputSchema = z.strictObject({
     .optional()
 })
 
+type ProgramTaintLabel = z.infer<typeof ProgramTaintLabelSchema>
+type ToolProgramTool = z.infer<typeof ToolProgramToolSchema>
 type ToolProgramValue = z.infer<typeof ToolProgramValueSchema>
 type ToolProgramSelect = z.infer<typeof ToolProgramSelectSchema>
 type ToolProgramForEach = z.infer<typeof ToolProgramForEachSchema>
@@ -126,6 +163,7 @@ function formatProgramProgress(step: number): string {
 export {
   DEFAULT_FOR_EACH_ITEMS,
   formatProgramProgress,
+  ItemRefSchema,
   MAX_ARGUMENT_CHARS,
   MAX_FOR_EACH_ITEMS,
   MAX_PROGRAM_CONCURRENCY,
@@ -138,17 +176,23 @@ export {
   MAX_STEPS,
   MAX_TEMPLATE_REFS,
   MAX_TOTAL_SUBCALLS,
+  ProgramTaintLabelSchema,
+  StepRefSchema,
+  TemplateValueSchema,
   ToolProgramForEachSchema,
   ToolProgramInputSchema,
   ToolProgramSelectSchema,
   ToolProgramStepSchema,
   ToolProgramStepsSchema,
+  ToolProgramToolSchema,
   ToolProgramValueSchema,
   ToolProgramWhenSchema,
+  type ProgramTaintLabel,
   type ToolProgramForEach,
   type ToolProgramInput,
   type ToolProgramSelect,
   type ToolProgramStep,
+  type ToolProgramTool,
   type ToolProgramValue,
   type ToolProgramWhen
 }
