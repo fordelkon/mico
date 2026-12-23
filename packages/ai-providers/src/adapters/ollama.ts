@@ -154,11 +154,12 @@ function createOllamaProvider(
   chatUrl: string
 ): ChatProvider {
   return {
-    getModelCapabilities: async () => {
+    getModelCapabilities: async (signal?: AbortSignal) => {
       const response = await dependencies.fetch(getModelDetailsUrl(configuration.baseUrl), {
         method: 'POST',
         headers: createOllamaHeaders(configuration.headers),
-        body: JSON.stringify({ model: configuration.modelId })
+        body: JSON.stringify({ model: configuration.modelId }),
+        signal
       })
       await assertProviderResponse(response)
       const details = ModelDetailsSchema.safeParse(await response.json())

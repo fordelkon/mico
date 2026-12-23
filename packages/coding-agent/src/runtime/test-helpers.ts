@@ -29,7 +29,7 @@ export function createTestModels(provider: ChatProvider): SessionModels {
   return {
     resolveForSession: resolve,
     resolveForProfile: resolve,
-    getCapabilities: provider.getModelCapabilities,
+    getCapabilities: () => provider.getModelCapabilities(),
     getChatConfigurationForModelEntry: getConfiguration,
     toProfile: (_configuration, _modelEntryId, thinkingEffort) => ({
       ...TEST_PROFILE,

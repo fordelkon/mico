@@ -1,4 +1,5 @@
 import type {
+  ChatProvider,
   ChatProviderConfiguration,
   ChatProviderDependencies,
   ProviderPerformanceMetrics,
@@ -8,6 +9,11 @@ import { createChatProvider } from './create-provider'
 
 type ProviderTestDependencies = ChatProviderDependencies & {
   now?: () => number
+  createProvider?: (
+    configuration: ChatProviderConfiguration,
+    dependencies: ChatProviderDependencies
+  ) => ChatProvider
+  signal?: AbortSignal
 }
 
 function getCurrentTime(): number {
@@ -22,16 +28,21 @@ async function testChatProvider(
   configuration: ChatProviderConfiguration,
   dependencies: ProviderTestDependencies
 ): Promise<ProviderTestResult> {
-  const { now = getCurrentTime, ...providerDependencies } = dependencies
+  const {
+    now = getCurrentTime,
+    createProvider = createChatProvider,
+    signal = new AbortController().signal,
+    ...providerDependencies
+  } = dependencies
   const startedAt = now()
   let firstTokenAt: number | undefined
   let reportedMetrics: ProviderPerformanceMetrics | undefined
-  const provider = createChatProvider(configuration, providerDependencies)
+  const provider = createProvider(configuration, providerDependencies)
   const stream = await provider.stream({
     collectPerformanceMetrics: true,
     messages: [{ role: 'user', parts: [{ type: 'text', text: 'Reply with OK.' }] }],
     thinkingEffort: 'default',
-    signal: new AbortController().signal,
+    signal,
     onPerformanceMetrics: (metrics) => {
       reportedMetrics = { ...reportedMetrics, ...metrics }
     }
@@ -41,17 +52,21 @@ async function testChatProvider(
     if (firstTokenAt === undefined && isGeneratedToken(chunk)) firstTokenAt = now()
   }
 
-  const durationMs = now() - startedAt
-  const timeToFirstTokenMs =
+  const durationMs = Math.max(0, now() - startedAt)
+  const rawTtft =
     reportedMetrics?.timeToFirstTokenMs ??
-    (firstTokenAt === undefined ? undefined : firstTokenAt - startedAt)
+    (firstTokenAt === undefined ? undefined : Math.max(0, firstTokenAt - startedAt))
+  const timeToFirstTokenMs =
+    rawTtft !== undefined && Number.isFinite(rawTtft) && rawTtft >= 0 ? rawTtft : undefined
   const generationDurationMs =
-    timeToFirstTokenMs === undefined ? undefined : durationMs - timeToFirstTokenMs
-  const tokensPerSecond =
+    timeToFirstTokenMs === undefined ? undefined : Math.max(0, durationMs - timeToFirstTokenMs)
+  const rawTps =
     reportedMetrics?.tokensPerSecond ??
     (reportedMetrics?.outputTokens && generationDurationMs && generationDurationMs > 0
       ? (reportedMetrics.outputTokens * 1_000) / generationDurationMs
       : undefined)
+  const tokensPerSecond =
+    rawTps !== undefined && Number.isFinite(rawTps) && rawTps >= 0 ? rawTps : undefined
 
   const result: ProviderTestResult = { durationMs }
   if (reportedMetrics?.outputTokens !== undefined)

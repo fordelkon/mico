@@ -67,11 +67,15 @@ interface SkillSnapshot {
   readSkillBody(idOrName: string): Promise<string>
 }
 
+type SkillTrustPolicy = 'reject-only' | 'block-unsafe' | 'safe-only'
+
 interface SkillPreferences {
   readonly manualOnly?: boolean
   readonly suggestExtraction?: boolean
+  readonly trustPolicy?: SkillTrustPolicy
   readonly disabledSources: readonly SkillSource[]
   readonly disabledSkills: readonly string[]
+  readonly favorites?: readonly string[]
 }
 
 interface SkillSnapshotOptions {
@@ -724,12 +728,36 @@ async function createSkillSnapshot(
       whenToUse: metadata.whenToUse
     }))
   )
+  const isBlockedByTrustPolicy = (grade: SkillMetadata['trustGrade']): boolean => {
+    if (grade === 'REJECT') return true
+    if (preferences?.trustPolicy === 'block-unsafe') return grade === 'UNSAFE'
+    if (preferences?.trustPolicy === 'safe-only') return grade === 'UNSAFE' || grade === 'CAUTION'
+    return false
+  }
   const registered: RegisteredSkill[] = enabledWinners.map((skill) => {
     const collisions = collisionMap.get(skill.metadata.id)
-    if (!collisions || collisions.length === 0) return skill
+    const trustDisabled = isBlockedByTrustPolicy(skill.metadata.trustGrade)
+    const nextDisableModel = skill.metadata.disableModelInvocation || trustDisabled
+    if (
+      (!collisions || collisions.length === 0) &&
+      nextDisableModel === skill.metadata.disableModelInvocation
+    ) {
+      return skill
+    }
+    const nextMetadata: SkillMetadata =
+      collisions && collisions.length > 0
+        ? {
+            ...skill.metadata,
+            disableModelInvocation: nextDisableModel,
+            collisions: Object.freeze([...collisions])
+          }
+        : {
+            ...skill.metadata,
+            disableModelInvocation: nextDisableModel
+          }
     return {
       ...skill,
-      metadata: Object.freeze({ ...skill.metadata, collisions: Object.freeze([...collisions]) })
+      metadata: Object.freeze(nextMetadata)
     }
   })
 
@@ -824,7 +852,8 @@ function sliceUtf8Bounded(text: string, maxBytes: number): string {
  */
 function buildL0SkillDomainMap(
   skills: readonly SkillMetadata[],
-  maxBytes = 4096
+  maxBytes = 4096,
+  favoriteSet?: ReadonlySet<string>
 ): SkillL0DomainMap {
   const budget = Math.max(128, Math.trunc(maxBytes))
   const eligible = skills.filter((skill) => !skill.disableModelInvocation)
@@ -882,7 +911,14 @@ function buildL0SkillDomainMap(
   const domainEntries = [...grouped.entries()]
     .map(([domain, items]) => ({
       domain,
-      items: items.sort((a, b) => a.name.localeCompare(b.name, 'en')),
+      items: items.sort((a, b) => {
+        if (favoriteSet && favoriteSet.size > 0) {
+          const aFav = favoriteSet.has(a.id)
+          const bFav = favoriteSet.has(b.id)
+          if (aFav !== bFav) return aFav ? -1 : 1
+        }
+        return a.name.localeCompare(b.name, 'en')
+      }),
       hasProject: items.some((item) => skillScope(item.source) === 'project')
     }))
     .sort((a, b) => {
@@ -1012,7 +1048,8 @@ export type {
   SkillSnapshot,
   SkillSnapshotCacheStats,
   SkillSnapshotOptions,
-  SkillSource
+  SkillSource,
+  SkillTrustPolicy
 }
 
 function toCatalogEntry(skill: SkillMetadata): SkillCatalog['skills'][number] {

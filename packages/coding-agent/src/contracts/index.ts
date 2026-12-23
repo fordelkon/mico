@@ -1,5 +1,6 @@
 export * from './skills'
 export * from './research'
+export * from './memory'
 export {
   McpCallInputSchema,
   McpCallResultSchema,

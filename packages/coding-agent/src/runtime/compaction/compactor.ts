@@ -201,6 +201,10 @@ class SessionCompactor {
     )
   }
 
+  hasActiveCompactions(): boolean {
+    return this.operations.size > 0
+  }
+
   compact(sessionId: string, options: CompactionOptions = {}): Promise<SessionCompactionOutcome> {
     if (this.isDisposed)
       return Promise.reject(new Error('The application is shutting down. Summaries cannot start.'))

@@ -1,4 +1,4 @@
-import type { ModelReasoningCapabilities } from '@mico/ai-providers'
+import type { ChatProvider, ModelReasoningCapabilities } from '@mico/ai-providers'
 import type {
   ExecutionProfileSnapshot,
   SteeringReceipt,
@@ -16,10 +16,7 @@ import type { SessionTitleUpdate } from './title-generator'
 import type { ModelSelection } from '../models/model-selection'
 
 interface CodingAgentOptions
-  extends Omit<
-    TurnExecutorOptions,
-    'runtime' | 'profiles' | 'compactor' | 'getExtensionRunner' | 'getSessionState'
-  > {
+  extends Omit<TurnExecutorOptions, 'runtime' | 'profiles' | 'compactor' | 'getSessionState'> {
   runtime: SessionStore
   models: SessionModels
   resolveCompactionModel?: () => ModelSelection | undefined
@@ -38,6 +35,7 @@ class CodingAgent {
     models,
     maxSummaryChars,
     resolveCompactionModel,
+    getExtensionRunner: customGetExtensionRunner,
     ...options
   }: CodingAgentOptions) {
     const extensionOptions =
@@ -47,7 +45,8 @@ class CodingAgent {
             hookTimeoutMs: options.extensionHookTimeoutMs
           }
         : undefined
-    const getExtensionRunner = createLazyExtensionRunner(options.extensions, extensionOptions)
+    const getExtensionRunner =
+      customGetExtensionRunner ?? createLazyExtensionRunner(options.extensions, extensionOptions)
     this.profiles = new SessionModelProfile({ models, runtime })
     this.compactor = new SessionCompactor({
       runtime,
@@ -107,6 +106,14 @@ class CodingAgent {
 
   isSessionActive(sessionId: string): boolean {
     return this.executor.isSessionExecuting(sessionId)
+  }
+
+  hasActiveTurns(): boolean {
+    return this.executor.hasActiveTurns() || this.compactor.hasActiveCompactions()
+  }
+
+  getActiveTurnProvider(sessionId: string): ChatProvider | undefined {
+    return this.executor.getActiveTurnProvider(sessionId)
   }
 
   cancelCompaction(sessionId: string): Promise<void> {

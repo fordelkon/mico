@@ -121,6 +121,7 @@ type TurnContextOptions = Omit<
   excludeTools?: readonly string[]
   operations?: WorkspaceOperations
   promptPreset?: PromptPreset
+  appendSystemPrompt?: string
   cacheRetention?: CacheRetention
   sessionId?: string
   sessionState?: SessionTurnState
@@ -440,6 +441,7 @@ async function captureTurnContext(
     runtimeMeter,
     extensions,
     promptPreset,
+    appendSystemPrompt,
     cacheRetention,
     sessionId,
     sessionState,
@@ -696,13 +698,17 @@ async function captureTurnContext(
     historyBudgets: registry.historyBudgets
   }
   const extensionPromptSections = extensions?.getPromptSections() ?? []
-  const system = buildSystemPrompt({
+  const promptOptions: Parameters<typeof buildSystemPrompt>[0] = {
     preset: promptPreset ?? 'standard',
     cwd,
     tools: registry?.toolPromptDescriptors ?? [],
     customSections: extensionPromptSections
-  })
-  const discovery = workspace && automaticSkills ? skillDiscovery(workspace.skills) : undefined
+  }
+  const trimmedAppend = appendSystemPrompt?.trim()
+  if (trimmedAppend) promptOptions.appendText = trimmedAppend
+  const system = buildSystemPrompt(promptOptions)
+  const discovery =
+    workspace && automaticSkills ? skillDiscovery(workspace.skills, preferences) : undefined
   const catalog = discovery?.summary
     ? optionalReference(discovery.summary, 'skillsAndMcpCatalog')
     : null

@@ -72,7 +72,14 @@ class TitleGenerator {
     try {
       const options = this.#getTitleOptions?.()
       if (options && !options.enabled) return
-      const titleProvider = options?.resolveProvider?.() ?? provider
+      let titleProvider = provider
+      if (options?.resolveProvider) {
+        try {
+          titleProvider = options.resolveProvider()
+        } catch {
+          titleProvider = provider
+        }
+      }
       const effort = options?.thinkingEffort ?? 'none'
       const request = prepareTextInput({
         purpose: 'text',

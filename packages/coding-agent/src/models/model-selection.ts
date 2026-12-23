@@ -5,7 +5,7 @@ import type { ChatProvider, ChatProviderConfiguration } from '@mico/ai-providers
  * configuration that produced it, and the model entry backing the request.
  */
 type ModelSelection = {
-  provider: Pick<ChatProvider, 'getModelCapabilities' | 'stream'>
+  provider: ChatProvider
   configuration: ChatProviderConfiguration
   modelEntryId: string
 }

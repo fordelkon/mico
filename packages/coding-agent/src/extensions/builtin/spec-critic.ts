@@ -38,7 +38,8 @@ const SpecCriticResponseSchema = z.object({
 })
 
 export interface SpecCriticOptions {
-  readonly provider: ChatProvider
+  readonly provider?: ChatProvider
+  readonly resolveProvider?: (sessionId: string) => ChatProvider | undefined
   readonly thinkingEffort?: ThinkingSelection
   readonly preferDiff?: boolean
   readonly budgetMs?: number
@@ -272,6 +273,9 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
           )
         }
 
+        const criticProvider = options.provider ?? options.resolveProvider?.(event.sessionId ?? '')
+        if (!criticProvider) return
+
         state.criticRan = true
         const codeBundle = await readModifiedFilesForCritic(
           state.modifiedFiles,
@@ -310,7 +314,7 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
         if (spanStart) options.telemetry?.sink.onSpanStart?.(spanStart)
 
         try {
-          const stream = await options.provider.stream({
+          const stream = await criticProvider.stream({
             messages: [
               { role: 'system', parts: [{ type: 'text', text: SPEC_CRITIC_SYSTEM_PROMPT }] },
               {

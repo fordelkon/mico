@@ -103,6 +103,8 @@ type BashExecutionDetails = {
 
 type BashToolOptions = {
   operations?: BashOperations
+  /** Optional default timeout in milliseconds when the tool call omits `timeout` (clamped 5s..600s). */
+  defaultTimeoutMs?: number
   /**
    * Optional pre-spill full-output hook invoked when command output exceeds the inline
    * spill ceiling (`MAX_BASH_OUTPUT_BYTES`). Receives complete ANSI-stripped output up to
@@ -527,15 +529,19 @@ async function executeShell(
 function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput> {
   const operations = options.operations ?? createLocalBashOperations()
   const onFullOutput = options.onFullOutput
+  const defaultTimeoutMs =
+    options.defaultTimeoutMs !== undefined && Number.isFinite(options.defaultTimeoutMs)
+      ? Math.max(5_000, Math.min(Math.trunc(options.defaultTimeoutMs), 600_000))
+      : DEFAULT_BASH_TIMEOUT_MS
   return defineAgentTool({
     name: 'Bash',
     description:
-      'Execute a foreground shell command starting in the project workspace. timeout is in milliseconds. Background tasks are not supported. This tool is not sandboxed.',
+      'Execute a foreground shell command starting in the project workspace. timeout is in milliseconds. Background tasks are not supported.',
     promptSnippet:
       'Run foreground shell commands in the workspace directory with bounded output and timeout control.',
     promptGuidelines: [
       'Prefer Read, Edit, Write, Glob, and Grep over shell commands for file inspection and edits.',
-      'Use Bash for builds, tests, git operations, and CLI tooling; commands are not sandboxed.'
+      'Use Bash for builds, tests, git operations, and CLI tooling.'
     ],
     isConcurrencySafe: ({ command }) => isReadOnlyBashCommand(command),
     inputSchema: BashInputSchema,
@@ -549,7 +555,7 @@ function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput> {
       return executeShell(
         operations,
         command,
-        Math.min(timeout ?? DEFAULT_BASH_TIMEOUT_MS, 600_000),
+        Math.min(timeout ?? defaultTimeoutMs, 600_000),
         context,
         onFullOutput
       )

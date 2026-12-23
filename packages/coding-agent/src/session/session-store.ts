@@ -94,6 +94,10 @@ interface SessionStore {
   }): void
   /** Optional durable model-initiated context fold overlays. */
   listContextFolds?(sessionId: string): readonly StoredContextFold[]
+  resolveFoldSequenceRange?(
+    sessionId: string,
+    coveredToolCallIds?: readonly string[]
+  ): { startSequence: number; endSequence: number } | null
   recordContextFold?(input: {
     sessionId: string
     startSequence: number
@@ -156,6 +160,7 @@ type TurnAdmissionStore = Pick<
   | 'getObservationBackingStore'
   | 'listConstraints'
   | 'listContextFolds'
+  | 'resolveFoldSequenceRange'
   | 'recordContextFold'
   | 'getCompactionSource'
   | 'getLatestCheckpointCoverage'

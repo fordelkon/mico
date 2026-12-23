@@ -51,6 +51,7 @@ type WorkspaceToolOptions = ToolRegistryOptions & {
   excludeTools?: readonly string[]
   customTools?: readonly RegisteredAgentTool[]
   operations?: WorkspaceOperations
+  bashDefaultTimeoutMs?: number
 }
 
 function mergeCustomTools(
@@ -101,6 +102,7 @@ function createWorkspaceTools(
     const bashTool = registerTool(
       createBashTool({
         operations: options.operations?.bash,
+        defaultTimeoutMs: options.bashDefaultTimeoutMs,
         onFullOutput: options.observations
           ? (fullOutput, meta) =>
               options.observations?.storeExternal(fullOutput, {

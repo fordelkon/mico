@@ -52,14 +52,27 @@ type RequestApproval = (
 type TurnPolicy = Pick<
   TurnContextOptions,
   | 'onlyBuiltInTools'
+  | 'excludeTools'
   | 'interceptors'
+  | 'autoAllowSafeCommands'
   | 'protectSensitiveReads'
   | 'blockDangerousCommands'
   | 'researchLimits'
+  | 'operations'
+  | 'bashDefaultTimeoutMs'
+  | 'promptPreset'
+  | 'appendSystemPrompt'
+  | 'cacheRetention'
+  | 'discoverGuidance'
+  | 'runtimeMeter'
 > & {
+  defaultPermissionMode?: TurnContextOptions['permissionMode']
+  applicationInputBudgetTokens?: number | false
   disableResearch?: boolean
   maxSteps?: number
   maxDurationMs?: number
+  maxAttempts?: number
+  retryDelayMs?: number
 }
 
 type TurnAdmissionOptions = {
@@ -167,15 +180,23 @@ function createTurnAdmission({
           gist: string
           coveredToolCallIds?: readonly string[]
           estimatedTokensSaved?: number
-        }) =>
+        }) => {
+          const range = runtime.resolveFoldSequenceRange
+            ? runtime.resolveFoldSequenceRange(request.sessionId, fold.coveredToolCallIds)
+            : (() => {
+                const seq = Math.max(1, runtime.getLatestCheckpointCoverage(request.sessionId))
+                return { startSequence: seq, endSequence: seq }
+              })()
+          if (!range) return
           runtime.recordContextFold?.({
             sessionId: request.sessionId,
-            startSequence: 0,
-            endSequence: runtime.getLatestCheckpointCoverage(request.sessionId),
+            startSequence: range.startSequence,
+            endSequence: range.endSequence,
             summary: `[${fold.spanKey}] ${fold.gist}`,
             retainedHandles: fold.coveredToolCallIds,
             estimatedSavedTokens: fold.estimatedTokensSaved
           })
+        }
       : undefined
     const preparationOptions: TurnContextOptions = {
       ...contextOptions,
@@ -208,14 +229,50 @@ function createTurnAdmission({
         )
     }
     let policy: TurnPolicy | undefined
+    let effectiveInputBudgetTokens = applicationInputBudgetTokens
+    const resolveEffectiveBudget = (policyBudget: number | false | undefined): number | false => {
+      if (policyBudget === undefined) return applicationInputBudgetTokens
+      const validated = validateApplicationInputBudget(policyBudget)
+      if (validated === false) return false
+      if (applicationInputBudgetTokens === false) {
+        return available === undefined ? validated : Math.min(validated, available)
+      }
+      return Math.min(applicationInputBudgetTokens, validated)
+    }
     const capture = (source: Parameters<typeof captureTurnContext>[1]) => {
       policy = resolveTurnPolicy?.(source.projectId)
       if (policy) {
+        effectiveInputBudgetTokens = resolveEffectiveBudget(policy.applicationInputBudgetTokens)
+        preparationOptions.applicationInputBudgetTokens = effectiveInputBudgetTokens
         preparationOptions.onlyBuiltInTools = policy.onlyBuiltInTools
+        if (policy.excludeTools !== undefined) preparationOptions.excludeTools = policy.excludeTools
         preparationOptions.interceptors = policy.interceptors
+        if (policy.autoAllowSafeCommands !== undefined) {
+          preparationOptions.autoAllowSafeCommands = policy.autoAllowSafeCommands
+        }
         preparationOptions.protectSensitiveReads = policy.protectSensitiveReads
         preparationOptions.blockDangerousCommands = policy.blockDangerousCommands
         preparationOptions.researchLimits = policy.researchLimits
+        if (policy.operations !== undefined) {
+          preparationOptions.operations = { ...contextOptions.operations, ...policy.operations }
+        }
+        if (policy.bashDefaultTimeoutMs !== undefined) {
+          preparationOptions.bashDefaultTimeoutMs = policy.bashDefaultTimeoutMs
+        }
+        if (policy.promptPreset !== undefined) preparationOptions.promptPreset = policy.promptPreset
+        if (policy.appendSystemPrompt !== undefined) {
+          preparationOptions.appendSystemPrompt = policy.appendSystemPrompt
+        }
+        if (policy.cacheRetention !== undefined) {
+          preparationOptions.cacheRetention = policy.cacheRetention
+        }
+        if (policy.discoverGuidance !== undefined) {
+          preparationOptions.discoverGuidance = policy.discoverGuidance
+        }
+        if (policy.runtimeMeter !== undefined) preparationOptions.runtimeMeter = policy.runtimeMeter
+        if (request.permissionMode === undefined && policy.defaultPermissionMode !== undefined) {
+          preparationOptions.permissionMode = policy.defaultPermissionMode
+        }
         if (policy.disableResearch) delete preparationOptions.researchProvider
       }
       return waitForSetup(
@@ -238,7 +295,7 @@ function createTurnAdmission({
           : (policy?.maxSteps ?? maxSteps ?? 16)
       const pendingOptions: PendingContextOptions = {
         sessionId: request.sessionId,
-        budget: applicationInputBudgetTokens,
+        budget: effectiveInputBudgetTokens,
         autoCompactionPercent: getAutoCompactionPercent?.(),
         captured,
         replay: () =>
@@ -253,8 +310,9 @@ function createTurnAdmission({
       }
       if (contextWindow !== undefined) pendingOptions.contextWindow = contextWindow
       if (reserveTokens !== undefined) pendingOptions.reserveTokens = reserveTokens
-      if (contextOptions.cacheRetention !== undefined) {
-        pendingOptions.cacheRetention = contextOptions.cacheRetention
+      const effectiveCacheRetention = policy?.cacheRetention ?? contextOptions.cacheRetention
+      if (effectiveCacheRetention !== undefined) {
+        pendingOptions.cacheRetention = effectiveCacheRetention
       }
       if (sessionState?.lastReportedInputTokens !== undefined) {
         pendingOptions.lastReportedInputTokens = sessionState.lastReportedInputTokens

@@ -71,7 +71,11 @@ function toClusterOnlySkill(skill: SkillMetadata): SkillMetadata {
 // Keep small catalogs stable. For large catalogs (>4 KiB), emit a fair water-filling
 // L0 domain map instead of dropping to empty, and rank turn-local suggestions with Hybrid BM25.
 // See https://agentskills.io/client-implementation/adding-skills-support
-function skillDiscovery(snapshot: SkillSnapshot) {
+function skillDiscovery(snapshot: SkillSnapshot, preferences?: { favorites?: readonly string[] }) {
+  const favoriteSet =
+    preferences?.favorites && preferences.favorites.length > 0
+      ? new Set(preferences.favorites)
+      : undefined
   const skills = snapshot.skills.filter((skill) => !skill.disableModelInvocation)
   const entries = skills.map(({ id, description }) => JSON.stringify({ id, description }))
   const fits = (rows: readonly string[]) =>
@@ -83,18 +87,22 @@ function skillDiscovery(snapshot: SkillSnapshot) {
 
   if (skills.length > 0) {
     if (fits(entries)) {
-      const domainMap = buildL0SkillDomainMap(skills, MAX_CATALOG_BYTES)
+      const domainMap = buildL0SkillDomainMap(skills, MAX_CATALOG_BYTES, favoriteSet)
       catalog = domainMap.text
       candidates = []
     } else if (projectRows.length > 0 && fits(projectRows)) {
-      const domainMap = buildL0SkillDomainMap(skills, MAX_CATALOG_BYTES)
+      const domainMap = buildL0SkillDomainMap(skills, MAX_CATALOG_BYTES, favoriteSet)
       catalog = domainMap.text
       const pinnedIds = new Set(domainMap.pinnedIds)
       candidates = skills.filter((skill) => !pinnedIds.has(skill.id))
     } else {
       // Even project descriptions alone exceed 4 KiB: emit a compact fair water-filling
       // L0 domain cluster map (`domain(count): slug1, slug2...`) rather than dropping to `[]`.
-      const domainMap = buildL0SkillDomainMap(skills.map(toClusterOnlySkill), MAX_L0_CLUSTER_BYTES)
+      const domainMap = buildL0SkillDomainMap(
+        skills.map(toClusterOnlySkill),
+        MAX_L0_CLUSTER_BYTES,
+        favoriteSet
+      )
       catalog = domainMap.text
       candidates = skills
     }
@@ -126,7 +134,14 @@ function skillDiscovery(snapshot: SkillSnapshot) {
         request.slice(0, 8192)
       )
       if (searchResult.abstained || searchResult.ranked.length === 0) return ''
-      const rows = searchResult.ranked.slice(0, 3).map(({ item: { id, description } }) => {
+      const ranked = favoriteSet
+        ? [...searchResult.ranked].sort((left, right) => {
+            const leftScore = left.score * (favoriteSet.has(left.item.id) ? 1.1 : 1)
+            const rightScore = right.score * (favoriteSet.has(right.item.id) ? 1.1 : 1)
+            return rightScore - leftScore
+          })
+        : searchResult.ranked
+      const rows = ranked.slice(0, 3).map(({ item: { id, description } }) => {
         const chars = Array.from(description)
         // Reserve space for the ID, escaped control characters and JSON framing.
         while (chars.length > 0 && Buffer.byteLength(JSON.stringify(chars.join(''))) > 480)

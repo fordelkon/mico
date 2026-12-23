@@ -1,5 +1,5 @@
 import { StepProjection } from '../../extensions/step-projection'
-import type { ChatProviderMessage } from '@mico/ai-providers'
+import type { ChatProvider, ChatProviderMessage } from '@mico/ai-providers'
 import {
   TurnSteerRequestSchema,
   type SteeringReceipt,
@@ -40,6 +40,7 @@ class TurnExecutor {
   private readonly titleGenerator: TitleGenerator
   private readonly textGeneration = new TextGeneration()
   private readonly activeTurns = new Map<string, ActiveTurn>()
+  private readonly activeTurnProviders = new Map<string, ChatProvider>()
   private readonly executions = new Map<Promise<void>, ActiveTurn>()
   private admissionClosed = false
   private readonly maxSteps?: number
@@ -139,6 +140,14 @@ class TurnExecutor {
     return [...this.activeTurns.values()].some((turn) => turn.sessionId === sessionId)
   }
 
+  hasActiveTurns(): boolean {
+    return this.activeTurns.size > 0
+  }
+
+  getActiveTurnProvider(sessionId: string): ChatProvider | undefined {
+    return this.activeTurnProviders.get(sessionId)
+  }
+
   steerTurn(input: { ownerId: string; request: TurnSteerRequest }): SteeringReceipt {
     const request = TurnSteerRequestSchema.parse(input.request)
     const turn = this.activeTurns.get(this.getTurnKey(input.ownerId, request.requestId))
@@ -235,6 +244,7 @@ class TurnExecutor {
         extensionRunner,
         assertCanAccept: () => this.assertCanAccept(turn)
       })
+      this.activeTurnProviders.set(request.sessionId, provider)
       turn.controller.signal.throwIfAborted()
       const effectiveThinkingEffort = handle.profile.thinkingEffort
       if (extensionRunner) {
@@ -274,7 +284,8 @@ class TurnExecutor {
           extensionRunner,
           stepNumber,
           history,
-          toolsAllowed
+          toolsAllowed,
+          provider.isAdaptiveThinking?.()
         )
         transformedBoundary = resolveTransformedBoundary(history, context.boundary, messages)
       }
@@ -363,8 +374,8 @@ class TurnExecutor {
           }
           return prepared.request
         },
-        maxAttempts: this.maxAttempts,
-        retryDelayMs: this.retryDelayMs,
+        maxAttempts: policy?.maxAttempts ?? this.maxAttempts,
+        retryDelayMs: policy?.retryDelayMs ?? this.retryDelayMs,
         onRetry: (event) => emit({ type: 'retry', requestId: request.requestId, ...event }),
         thinkingEffort: effectiveThinkingEffort,
         signal: turn.controller.signal,
@@ -422,6 +433,7 @@ class TurnExecutor {
         if (turn.controller.signal.aborted) await turn.settleCancellation()
       } finally {
         if (this.activeTurns.get(key) === turn) this.activeTurns.delete(key)
+        this.activeTurnProviders.delete(request.sessionId)
       }
     }
   }
