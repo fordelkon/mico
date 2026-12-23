@@ -22,5 +22,5 @@ A third-party SDK per provider was rejected to keep the substrate small and to c
 
 ## Evidence paths
 
-`packages/ai-providers/src/create-provider.ts`, `packages/ai-providers/src/provider-registry.ts`, `packages/ai-providers/src/adapters/`, `packages/ai-providers/src/streaming/`, `packages/ai-providers/src/replay/`, `packages/ai-providers/src/transport/request-negotiator.ts`.
+[`packages/ai-providers/src/create-provider.ts`](../../packages/ai-providers/src/create-provider.ts), [`packages/ai-providers/src/provider-registry.ts`](../../packages/ai-providers/src/provider-registry.ts), [`packages/ai-providers/src/adapters/`](../../packages/ai-providers/src/adapters/), [`packages/ai-providers/src/streaming/`](../../packages/ai-providers/src/streaming/), [`packages/ai-providers/src/replay/`](../../packages/ai-providers/src/replay/), [`packages/ai-providers/src/transport/request-negotiator.ts`](../../packages/ai-providers/src/transport/request-negotiator.ts).
 

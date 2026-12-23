@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-18
-- Evidence: `2aee22e`, `e28a3e6`, `f4d0cc3`, `c086952`
+- Evidence: `2aee22e`, `e28a3e6`, `f4d0cc3`, `c086952`, `b168bc4`
 
 ## Context
 
@@ -11,6 +11,8 @@ Model steps and tools can be interrupted by cancellation, renderer loss, process
 ## Decision
 
 Persist model intent, tool starts, and complete tool settlements in an append-only session journal. Pin a turn to its source checkpoint and execution profile. Publish tool outcomes after durable settlement. On restart or retry, replay the original checkpoint and block automatic retry when a started tool has no known outcome.
+
+Evolution (`b168bc4`): Normalized MVCC ledger tables (`session_nodes`, `model_steps`, `tool_ledger`), lease tracking, and content-addressed blob offloading now back the journal; see [ADR-007](007-sqlite-mvcc-cas-storage.md) and [Storage and Durability](../architecture/storage-and-durability.md).
 
 ## Consequences
 
@@ -22,5 +24,5 @@ Rebuilding state from the visible transcript was rejected because it omits inten
 
 ## Evidence paths
 
-`src/main/ai/session/journal/event-log.ts`, `src/main/ai/session/journal/tool-journal.ts`, `src/main/ai/session/journal/checkpoints.ts`, `src/main/ai/session/journal/replay.ts`, `src/main/ai/session/runs.ts`, `src/main/data/sessions/migrations.ts`.
+[`src/main/ai/session/journal/event-log.ts`](../../src/main/ai/session/journal/event-log.ts), [`src/main/ai/session/journal/tool-journal.ts`](../../src/main/ai/session/journal/tool-journal.ts), [`src/main/ai/session/journal/checkpoints.ts`](../../src/main/ai/session/journal/checkpoints.ts), [`src/main/ai/session/journal/replay.ts`](../../src/main/ai/session/journal/replay.ts), [`src/main/ai/session/runs.ts`](../../src/main/ai/session/runs.ts), [`src/main/data/sessions/migrations.ts`](../../src/main/data/sessions/migrations.ts), [`src/main/data/mvcc.ts`](../../src/main/data/mvcc.ts), [`src/main/data/cas-blob-store.ts`](../../src/main/data/cas-blob-store.ts), [`packages/coding-agent/models/DurableJournal.tla`](../../packages/coding-agent/models/DurableJournal.tla).
 

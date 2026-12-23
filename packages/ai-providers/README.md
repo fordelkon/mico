@@ -1,10 +1,10 @@
 # @mico/ai-providers
 
-[简体中文](README.zh-CN.md) · [Harness architecture](../../docs/harness-architecture.md) · [Interactive explorer](../../docs/diagrams/harness-explorer.html)
+[简体中文](README.zh-CN.md) · [Provider protocols](../../docs/architecture/provider-protocols.md) · [Layered harness](../../docs/architecture/layered-harness.md) · [Interactive explorer](../../docs/diagrams/harness-explorer.html)
 
-`@mico/ai-providers` is the Level-0 provider substrate of Mico's [progressive harness architecture](../../docs/harness-architecture.md). It normalizes chat-provider HTTP/SSE protocols into AI SDK `UIMessageChunk` streams, preserves visible reasoning as a first-class stream part, and provides one transport contract for tool definitions, calls, and results.
+Level-0 provider substrate of Mico's progressive harness. Normalizes HTTP/SSE protocols into AI SDK `UIMessageChunk` streams, preserves reasoning as a first-class part, and unifies tool definitions, calls, and results.
 
-Open the [provider map](../../docs/diagrams/mico-ai-providers.html) to compare model discovery and chat requests. Follow the [Chat Completions stream](../../docs/diagrams/mico-provider-stream.html) ([SVG](../../docs/diagrams/mico-provider-stream.svg)) to see how fragmented arguments become a tool call.
+Open [provider map](../../docs/diagrams/mico-ai-providers.html) and [Chat Completions stream](../../docs/diagrams/mico-provider-stream.html) ([SVG](../../docs/diagrams/mico-provider-stream.svg)). See [provider-protocols.md](../../docs/architecture/provider-protocols.md) for full tool-transport JSON walkthroughs, discovery parsing, and testing recipes.
 
 ![Model discovery and chat share a registry. Each request uses one adapter and returns normalized stream parts to agent core.](../../docs/diagrams/mico-ai-providers.svg)
 
@@ -33,269 +33,31 @@ for await (const chunk of stream) {
 
 ## Supported providers
 
-- `openai-responses` — OpenAI Responses API
-- `openai-compatible` — Chat Completions-compatible endpoints
-- `anthropic-compatible` — Messages-compatible endpoints
-- `ollama` — Ollama native `/api/chat` API
+| Provider | Protocol | Discovery endpoint | Discovery auth |
+| --- | --- | --- | --- |
+| `openai-responses` | OpenAI Responses API | `/v1/models` | Bearer token |
+| `openai-compatible` | Chat Completions (incl. LM Studio) | `/v1/models` | Optional bearer token |
+| `anthropic-compatible` | Anthropic Messages | `/v1/models` | `x-api-key` + `anthropic-version`; 1× bearer retry on 401 |
+| `ollama` | Native `/api/chat` | `/api/tags` | None |
 
-All adapters expose read-only `provider` and `modelId` metadata on `ChatProvider` (and Anthropic exposes `isAdaptiveThinking()`), emit `reasoning-start`, `reasoning-delta`, `reasoning-end`, and text chunks, and report normalized `ProviderUsage` counters on `provider-finish` (`inputTokens`, `cachedInputTokens`, `cacheWriteTokens`, `outputTokens`, `reasoningTokens`, and `totalTokens` when supplied by the upstream protocol). Across all adapters (including OpenAI-compatible gateways reporting `cache_creation_input_tokens` or `cache_write_tokens` at top level or under `prompt_tokens_details`), `inputTokens` counts non-cached input tokens so `inputTokens + cachedInputTokens + cacheWriteTokens + outputTokens === totalTokens` whenever those counters are present.
+Adapters expose read-only `provider`/`modelId` (Anthropic also exposes `isAdaptiveThinking()`), emit `reasoning-*`/`text-*` chunks, and report normalized `ProviderUsage` on `provider-finish` where `inputTokens` counts **non-cached** input tokens (`inputTokens + cachedInputTokens + cacheWriteTokens + outputTokens === totalTokens` when present).
 
-The application owns message history. Provider-specific replay data is carried in `providerMetadata` and `replay`:
+- **Parameters & Base URLs**: Per-model defaults use `parameters.maxTokens`, `parameters.temperature` (overridden by stream options; `temperature` omitted when thinking is active on OpenAI/Anthropic), and Ollama `parameters.contextWindow` (`options.num_ctx`). OpenAI/Anthropic keep terminal `/vN` or append `/v1`; Ollama uses `/api/...` with no `/v1` fallback; all preserve gateway path prefixes.
+- **Discovery**: `discoverModels({ provider, baseUrl, apiKey, signal })` returns trimmed, deduplicated `{ modelId, displayName }`, forwards `signal`, drains unread bodies, and maps network/timeout failures via `safeProviderFetch` to `ProviderError` (`kind: 'transport'`).
 
-- Anthropic keeps reasoning signatures and `redacted_thinking` blocks on reasoning parts, and merges consecutive `user`-role messages (including `tool_result` blocks followed by steering or reminder text) so strict Bedrock/Vertex gateways never reject adjacent user turns and rolling cache breakpoints anchor distinct turns.
-- OpenAI Responses supports both `previous_response_id` continuations and stateless encrypted reasoning replay: whenever `previous_response_id` is absent and `thinkingEffort !== 'none'`, it requests `include: ['reasoning.encrypted_content']` (independently negotiated via `reasoningEncryptedContent`), preserves multiple encrypted reasoning items per response (keyed by `output_index`), and replays them across `'default'`, `'auto'`, and explicit thinking efforts.
-- OpenAI-compatible adapters preserve same-provider `reasoning_content` across tool-calling turns and deduplicate mirrored gateway reasoning aliases (`reasoning_content`, `reasoning`, `reasoning_text`) by selecting the first non-empty alias per delta chunk so reasoning is neither dropped nor emitted twice.
-
-## Cross-provider replay and prompt caching
+## Replay, caching, and request negotiation
 
 ![Replay normalization, budgeting, and prompt caching data flow](../../docs/diagrams/harness/03-replay-dataflow.svg)
 
-`createChatProvider` applies [transformMessages](src/replay/transform-messages.ts) once per stream, using the [descriptor](src/provider-registry.ts) for the target protocol's call ID rules. Adapters receive normalized history and leave caller inputs unchanged.
+- **Replay normalization**: `createChatProvider` runs [`transformMessages`](src/replay/transform-messages.ts) once per stream via [`provider-registry.ts`](src/provider-registry.ts) without mutating inputs: closes orphaned `tool-call`s with synthetic error results, drops unmatched orphan `tool-result`s, strips foreign reasoning/continuation anchors across providers/models, and sanitizes call IDs deterministically. Anthropic keeps signatures/`redacted_thinking` and merges consecutive `user` turns; OpenAI Responses supports `previous_response_id` and stateless `include: ['reasoning.encrypted_content']` keyed by `output_index`; OpenAI-compatible keeps same-provider `reasoning_content` and deduplicates mirrored aliases (`reasoning_content`/`reasoning`/`reasoning_text`).
+- **Prompt caching**: Pass `cacheRetention` (`'none' | 'short' | 'long'`), `sessionId`, and `toolChoice` (`'auto' | 'none'`). Anthropic attaches <= 4 `cache_control` breakpoints (`ttl: '1h'` on `'long'`); OpenAI sends 64-code-point hashed `clampPromptCacheKey` (plus `prompt_cache_retention: '24h'` on Responses `'long'`); Ollama omits `tools` when `toolChoice === 'none'`. Non-Ollama adapters send non-overriding `x-session-id` when caching is active. Root exports `evaluateCacheWarming`, `getCacheWarmingDelayMs`, and `isCacheWarmingReplayable`.
+- **Tool transport & negotiation**: Only `tool-input-available` is executable (never `tool-input-delta`). [`tool-calls.ts`](src/streaming/tool-calls.ts) repairs unescaped control chars/bad escapes before `tool-input-error`; native mid-tool length limits abandon partial calls cleanly (stripping Responses `continuation`), while premature EOF throws `incomplete_stream`. On `400`/`422` (excluding `context_overflow`), `request-negotiator` probes **single-feature isolation strips** (`toolChoiceNone`, `cacheControlTtl`, `cacheControl`, `promptCacheRetention`, `promptCacheKey`, `reasoningEncryptedContent`, `streamOptions`) before cumulative fallback, downgrades Anthropic adaptive `'xhigh'` → `'high'` before budget mode, and commits rejections **only after a `2xx` retry succeeds**.
 
-- Orphaned `tool-call` parts left by aborts or crashes are closed with synthetic error `tool-result` messages, and unmatched orphan `tool-result` parts without a pending prior call are stripped so upstream APIs never reject broken call/result pairs.
-- Foreign reasoning blocks and continuation anchors are stripped when replaying history across providers or models.
-- Tool call IDs are sanitized deterministically when target protocols enforce character or length limits while keeping call/result pairs aligned.
+## Failures, completion, and testing
 
-Pass `cacheRetention` (`'none' | 'short' | 'long'`), `sessionId`, and optional `toolChoice` (`'auto' | 'none'`) in `provider.stream()` to opt into prompt caching while keeping tool declarations intact on synthesis/compaction steps: Anthropic attaches up to 4 `cache_control` breakpoints across `tools[last]`, `system`, and the last two eligible user/tool-result turns (`ttl: '1h'` for `'long'`), OpenAI protocols forward a 64-code-point hashed `clampPromptCacheKey` (preserving uniqueness with a `_<hash>` suffix when over 64 code points, plus `prompt_cache_retention: '24h'` for `'long'` on Responses), and `ollama` omits `tools` when `toolChoice === 'none'` (since `/api/chat` has no native `tool_choice: 'none'`). Anthropic, OpenAI Responses, and OpenAI-compatible also send a non-overriding `x-session-id` affinity header when `sessionId` is provided and `cacheRetention !== 'none'`. Pure cache-warming economics and replayability guards (`evaluateCacheWarming`, `getCacheWarmingDelayMs`, `isCacheWarmingReplayable`) are exported from the root. `provider.stream()` also accepts optional per-request `maxTokens` and `temperature` overrides, omitting `temperature` automatically whenever reasoning/thinking mode is active on Anthropic, OpenAI Responses, and OpenAI-compatible endpoints.
+- **`ProviderError` & completion**: 7 kinds (`http`, `rate_limit`, `quota`, `context_overflow`, `transport`, `incomplete_stream`, `provider`), preserving `status`/`retryAfterMs`/`retryAt`, separating 429 `quota` from retryable `rate_limit` (incl. in-stream `overloaded_error`), capping error-body inspection at 1s / 16 KiB, never retaining raw payloads. Native completion signals are mandatory (`finish_reason` beyond `[DONE]`, `message_stop`, `response.completed`/`incomplete`, `done: true`) — enforced by the acyclic [`createChatProvider`](src/create-provider.ts) factory (internal modules never import `src/index.ts`).
+- **Connectivity & faux**: `testChatProvider` verifies completion and returns `durationMs` (+ optional TTFT, `outputTokens`, `tokensPerSecond`). `createFauxChatProvider` (`fauxResponse`, `fauxText`, `fauxThinking`, `fauxToolCall`, `fauxInvalidToolCall`, `fauxError`, `simulatePromptCache`) emits offline streams with identical non-cached `inputTokens` accounting.
 
-LM Studio can be connected in the application as a custom `openai-compatible` provider using its OpenAI-compatible server endpoint.
+## Verification and test layout
 
-Set `parameters.maxTokens` and `parameters.temperature` on the provider configuration for per-model defaults. Explicit stream options take precedence. Ollama also accepts `parameters.contextWindow` as `options.num_ctx`.
-
-## Base URLs
-
-For OpenAI-compatible, OpenAI Responses, and Anthropic-compatible providers, `baseUrl` is an API root. A terminal version segment such as `/v1`, `/v2`, or `/v3` is preserved and the protocol endpoint is appended beneath it. An unversioned root receives the conventional `/v1` fallback. A fully specified protocol endpoint is also accepted without duplication.
-
-Ollama uses its native `/api/...` endpoints and never receives a `/v1` fallback. All adapters preserve a configured gateway path prefix, such as `https://gateway.example/ollama`.
-
-## Model discovery
-
-Use `discoverModels` before creating a chat provider to read the models exposed by a configured endpoint. It returns normalized `{ modelId, displayName }` entries, skips malformed entries, trims identifiers, and preserves the first occurrence of each model ID.
-
-```ts
-import { discoverModels } from '@mico/ai-providers'
-
-const controller = new AbortController()
-const models = await discoverModels({
-  provider: 'openai-compatible',
-  baseUrl: 'http://localhost:1234/v1',
-  signal: controller.signal
-})
-
-// [{ modelId: 'qwen3-8b', displayName: 'qwen3-8b' }]
-
-for (const model of models) console.log(model.modelId, model.displayName)
-```
-
-`discoverModels` forwards `signal` to `fetch` (including across Anthropic's single 401 bearer retry), discards unread response bodies on retry or error, and routes requests through `safeProviderFetch` so caller cancellation remains an abort while network errors and timeouts become safe `ProviderError` (`kind: 'transport'`) failures.
-
-Provide `apiKey` for endpoints that require authentication. Discovery uses the provider's native model-list API and auth convention:
-
-| Provider | Model endpoint | Authentication |
-| --- | --- | --- |
-| `ollama` | `/api/tags` | None |
-| `openai-responses` | `/v1/models` | Bearer token |
-| `openai-compatible` | `/v1/models` | Optional bearer token |
-| `anthropic-compatible` | `/v1/models` | `x-api-key` and `anthropic-version`; retries once with bearer authentication after a 401 |
-
-## Tool transport
-
-Callers define arbitrary tools with a name, description, and JSON input schema, then pass them to `provider.stream()`. Supported adapters translate tool definitions, completed calls, and call-result history to their native protocol while emitting AI SDK `tool-input-*` chunks.
-
-The package does not register or execute tools, validate input against an application schema, make approval decisions, or own tool results. Those responsibilities belong to the caller.
-
-### Request a business tool
-
-```ts
-import {
-  createChatProvider,
-  type ChatProviderTool
-} from '@mico/ai-providers'
-
-const provider = createChatProvider({
-  provider: 'openai-compatible',
-  baseUrl: 'https://api.example.com/v1',
-  modelId: 'example-model'
-})
-
-const convertCurrency: ChatProviderTool = {
-  name: 'convert_currency',
-  description: 'Convert an amount from one ISO 4217 currency to another.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      amount: { type: 'number' },
-      from: { type: 'string' },
-      to: { type: 'string' }
-    },
-    required: ['amount', 'from', 'to'],
-    additionalProperties: false
-  }
-}
-
-const controller = new AbortController()
-const stream = await provider.stream({
-  messages: [
-    {
-      role: 'user',
-      parts: [{ type: 'text', text: 'Convert 100 EUR to USD.' }]
-    }
-  ],
-  tools: [convertCurrency],
-  thinkingEffort: 'none',
-  signal: controller.signal
-})
-
-for await (const chunk of stream) {
-  if (chunk.type === 'tool-input-available') {
-    // Validate, authorize, and execute this request in the calling application.
-    console.log(chunk.toolName, chunk.toolCallId, chunk.input)
-  }
-}
-```
-
-`tool-input-available` is the only executable tool chunk. Do not execute a `tool-input-delta`: its input is intentionally incomplete.
-
-### Replay a call and its result
-
-Persist a completed call and its result before requesting the next model turn. The original `toolCallId` must appear in both records.
-
-```ts
-import type { ChatProviderMessage } from '@mico/ai-providers'
-
-const toolHistory: ChatProviderMessage[] = [
-  {
-    role: 'assistant',
-    parts: [
-      {
-        type: 'tool-call',
-        toolCallId: 'call_currency_1',
-        toolName: 'convert_currency',
-        argumentsJson: '{"amount":100,"from":"EUR","to":"USD"}'
-      }
-    ]
-  },
-  {
-    role: 'tool',
-    parts: [
-      {
-        type: 'tool-result',
-        toolCallId: 'call_currency_1',
-        toolName: 'convert_currency',
-        output: '{"amount":108.42,"currency":"USD"}',
-        isError: false
-      }
-    ]
-  }
-]
-
-const nextStream = await provider.stream({
-  messages: [
-    { role: 'user', parts: [{ type: 'text', text: 'Convert 100 EUR to USD.' }] },
-    ...toolHistory
-  ],
-  tools: [convertCurrency],
-  thinkingEffort: 'none',
-  signal: controller.signal
-})
-```
-
-### Request a local file tool
-
-The transport contract also works for local tools, but the caller must enforce its own filesystem policy. For example, define `read` with a path argument, verify that the requested path is within an approved workspace, then return a `tool-result` with `isError: true` when it is not. Do not expose filesystem access merely because a model requested it.
-
-```ts
-import type { ChatProviderTool } from '@mico/ai-providers'
-
-const readFile: ChatProviderTool = {
-  name: 'read',
-  description: 'Read an approved UTF-8 text file.',
-  inputSchema: {
-    type: 'object',
-    properties: { path: { type: 'string' } },
-    required: ['path'],
-    additionalProperties: false
-  }
-}
-```
-
-| Provider | Tool definitions, calls, and replay |
-| --- | --- |
-| `openai-responses` | Supported |
-| `openai-compatible` | Supported |
-| `anthropic-compatible` | Supported |
-| `ollama` | Supported |
-
-Calls are emitted as executable `tool-input-available` chunks only after the provider's native completion boundary and successful JSON parsing. Before emitting `tool-input-error`, the stream assembler (`src/streaming/tool-calls.ts`) applies conservative internal string repair for unescaped control characters and invalid backslash escapes inside JSON strings. Malformed or non-object completed arguments emit `tool-input-error`. Both OpenAI Responses (`response.incomplete` with `max_output_tokens`) and OpenAI-compatible (`finish_reason: 'length'`) handle native output limits mid-tool-call cleanly by abandoning partial tool calls (never emitting them as executable calls) and emitting a `'length'` `provider-finish`; when Responses abandons partial tool calls, it strips `continuation` (`responseId`) so the next turn never chains `previous_response_id` onto unanswered calls (retaining `continuation` only when no tool calls were abandoned). Incomplete tool calls on premature streams without a native output-limit finish still fail the stream with `ProviderError` (`kind: 'incomplete_stream'`). Handle these outcomes before continuing the conversation.
-
-OpenAI Responses, OpenAI-compatible, and Anthropic-compatible adapters expose the same five thinking preferences (`none`, `low`, `medium`, `high`, `xhigh`). They optimistically map a preference to their native request field (Anthropic adaptive thinking also maps effort via `output_config.effort`). When an endpoint rejects an optional protocol feature (`toolChoiceNone`, `cacheControlTtl`, `cacheControl`, `promptCacheRetention`, `promptCacheKey`, `reasoningEncryptedContent`, `streamOptions`) or thinking parameter with a `400` or `422` response (excluding explicit context-overflow errors), `request-negotiator` probes **single-feature isolation strips first**—so rejecting one fine-grained feature (such as `cacheControlTtl` or `promptCacheRetention`) never disables base `cacheControl` or `promptCacheKey`—before falling back to cumulative multi-feature strips. For Anthropic adaptive thinking, `'xhigh'` probes an adaptive downgrade to `'high'` before falling back to budget-mode thinking. All rejected features, downgraded efforts, adaptive-to-budget fallbacks, or unsupported efforts commit to the provider instance **only after a retry succeeds (`2xx`)**. This prevents unrelated `400`/`422` errors, `tool_choice` incompatibilities, or adaptive-thinking fallbacks from permanently poisoning prompt caching for the rest of the session.
-
-## Provider failures and completion
-
-`ProviderError`, exported from the package root, carries a safe `message` and `kind`: `http`, `rate_limit`, `quota`, `context_overflow`, `transport`, `incomplete_stream`, or `provider`. HTTP failures preserve `status` and valid `Retry-After` metadata as `retryAfterMs` and `retryAt` (Unix milliseconds); HTTP `429` responses inspect error codes and conservative billing/credit/quota phrasing to separate terminal `quota` exhaustion from retryable `rate_limit` throttling, and in-stream SSE errors carrying `overloaded_error`, `rate_limit_error`, or `rate_limit_exceeded` also classify as retryable `rate_limit`. Raw provider payloads and upstream error messages/causes are never retained. Context overflow requires an explicit recognized error code or a conservative context-limit message; a `400` or `413` status alone is insufficient. Explicit context-limit failures do not trigger thinking-parameter negotiation. Error bodies are inspected for at most one second and 16 KiB; unread connections are cancelled without delaying classification. Caller cancellation interrupts inspection and never triggers a fallback request.
-
-A stream succeeds only after native completion: Chat Completions requires a nonempty `finish_reason`; `[DONE]` alone is insufficient. Anthropic requires `message_stop`, Responses requires `response.completed` or `response.incomplete`, and Ollama requires `done: true`. Native output limits remain `provider-finish` length signals; a failed response or premature EOF throws instead of synthesizing a successful finish—enforced uniformly by the acyclic `createChatProvider` factory (`src/create-provider.ts`; internal package modules never import the barrel `src/index.ts`). Caller cancellation remains an abort, while fetch network TypeErrors and timeouts become safe `transport` failures.
-
-## Provider testing
-
-Use `testChatProvider` to verify that a configured model can complete a minimal request. It consumes the complete response stream and returns timing metrics that are safe to show in a provider settings UI. It verifies connectivity and stream completion only; it does not evaluate response quality.
-
-```ts
-import { testChatProvider } from '@mico/ai-providers'
-
-const result = await testChatProvider(
-  {
-    provider: 'ollama',
-    baseUrl: 'http://localhost:11434',
-    modelId: 'llama3.2'
-  },
-  { fetch, createId: () => crypto.randomUUID() }
-)
-
-// {
-//   durationMs: 5364,
-//   timeToFirstTokenMs: 684,
-//   outputTokens: 42,
-//   tokensPerSecond: 9.0
-// }
-
-if (result.tokensPerSecond) console.log(`${result.tokensPerSecond} tokens/second`)
-```
-
-`durationMs` is always present. `timeToFirstTokenMs`, `outputTokens`, and `tokensPerSecond` are optional: a provider can only report them when its stream supplies reliable token usage. Ollama uses native performance statistics. OpenAI Responses, OpenAI-compatible, and Anthropic-compatible providers use their streamed usage counters; the test helper derives throughput from the first generated token through completion. The OpenAI-compatible test request asks for standard `stream_options.include_usage`; endpoints that do not return usage still succeed, but return timing only.
-
-Pass the same provider dependencies used by the application, including `fetch` and `createId`; tests may additionally supply `now` for deterministic timing.
-
-## Deterministic faux provider
-
-For offline agent loops, mini harnesses, and integration tests, use `createFauxChatProvider` with `fauxResponse`, `fauxText`, `fauxThinking`, `fauxToolCall`, `fauxInvalidToolCall`, and `fauxError`:
-
-```ts
-import {
-  createFauxChatProvider,
-  fauxResponse,
-  fauxText,
-  fauxToolCall
-} from '@mico/ai-providers'
-
-const provider = createFauxChatProvider({
-  simulatePromptCache: true,
-  responses: [
-    fauxResponse([fauxToolCall('Read', { file_path: 'README.md' })]),
-    fauxResponse([fauxText('Done.')])
-  ]
-})
-```
-
-The faux provider emits spec-compliant `UIMessageChunk` streams, checks `AbortSignal` before and between chunks, records request snapshots in `provider.getState().requests`, and optionally simulates prefix-cache hits per `sessionId`. When `simulatePromptCache: true` is enabled, it follows the exact same non-cached `inputTokens` accounting convention as real adapters (`inputTokens + cachedInputTokens + cacheWriteTokens + outputTokens === totalTokens`), keeping cache-usage assertions identical across faux and real providers.
-
-Run package checks from the repository root:
-
-```bash
-pnpm --filter @mico/ai-providers test
-pnpm --filter @mico/ai-providers typecheck
-```
-
-## Test layout
-
-Keep tests beneath `src/__tests__/` and mirror the source layout. Use `adapters/` for wire protocols, `replay/` for history and identifier rules, `transport/` for URLs, errors and negotiation, and `streaming/` for parsers and emitters. Root modules have matching tests at the test root.
+Run `pnpm --filter @mico/ai-providers test` and `pnpm --filter @mico/ai-providers typecheck`. Mirror source boundaries under `src/__tests__/` (`adapters/`, `replay/`, `transport/`, `streaming/`, root).

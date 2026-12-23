@@ -1,6 +1,6 @@
 # @mico/agent-core
 
-[English](README.md) · [架构与使用示例](../../docs/harness-architecture.zh-CN.md) · [交互式架构浏览器](../../docs/diagrams/harness-explorer.html)
+[English](README.md) · [架构与使用示例](../../docs/architecture/layered-harness.zh-CN.md) · [交互式架构浏览器](../../docs/diagrams/harness-explorer.html)
 
 Mico 渐进式 Harness 架构的 L1 无策略核心运行时，基于 [`@mico/ai-providers`](../ai-providers/README.zh-CN.md) 的任意 `ChatProvider` 驱动模型回合与有状态会话。**硬边界**：运行时源码严禁引入 Node 内置模块、文件系统或持久化依赖（由 `architecture/process-imports` 强制执行）。需要工作区工具、审批、扩展与压缩时使用 [`@mico/coding-agent`](../coding-agent/README.zh-CN.md)。
 
@@ -12,11 +12,11 @@ Mico 渐进式 Harness 架构的 L1 无策略核心运行时，基于 [`@mico/ai
 | `createAgentController` | 封装 `runModelLoop` 的有状态 L1 控制器；内置内存历史或外部 `AgentHistoryPort`、单飞锁、`steer()`/`followUp()` 队列（`'all' \| 'one-at-a-time'`）、`subscribe()`、`abort()`、`waitForIdle()`、`reset()` | 内存代理、L2/L3 Harness 组合（`AgentHistoryPort`）、轻量无文件系统子代理 |
 | `TextGeneration` | 单次有界纯文本助手（`generate()`、`dispose()`、`drain()`） | 会话标题、摘要等无工具受限文本生成 |
 
-完整使用示例见 [harness-architecture.zh-CN.md](../../docs/harness-architecture.zh-CN.md#level-1有状态核心控制器micoagent-core)，导出清单见 [src/index.ts](src/index.ts)。
+[模型循环](src/loop/model-loop.ts)管理步骤顺序。[响应流采集](src/loop/assistant-stream.ts)与[工具批次](src/loop/tool-batch.ts)通过[契约](src/contracts.ts)共享执行事实。完整使用示例见 [layered-harness.zh-CN.md](../../docs/architecture/layered-harness.zh-CN.md#level-1无策略核心循环micoagent-core)，导出清单见 [src/index.ts](src/index.ts)。
 
 ## 循环不变量与隐性陷阱
 
-- **不可变性、来源归属与预算**：`runModelLoop` 绝不原地修改调用方传入的 `messages`，将 `ChatProvider` 的 `provider`/`modelId` 来源元数据标记到助手消息上，并在达到正整数 `maxSteps` 时于准备下一步前抛出 `StepLimitError`。传输重试施加 `Retry-After` 上限守卫（`maxRetryAfterMs`，默认 `max(60s, maxDelayMs * 4)`），拒绝超限或非有限等待。
+- **不可变性、来源归属与预算**：`runModelLoop` 绝不原地修改调用方传入的 `messages`，将 `ChatProvider` 的 `provider`/`modelId` 来源元数据标记到助手消息上，并在达到正整数 `maxSteps` 时于准备下一步前抛出 `StepLimitError`。传输重试（[`ModelStepRetry.tla`](models/ModelStepRetry.tla)）施加 `Retry-After` 上限守卫（`maxRetryAfterMs`，默认 `max(60s, maxDelayMs * 4)`），拒绝超限或非有限等待。
 - **截断工具调用防护（`finishReason: 'length'`）**：命中长度截断的工具调用绝不派发至 `registry`，而是立即以错误结算（`errorKind: 'execution'`）让模型缩减参数重试。纯文本 `length` 最多续写一次，再次超限抛 `OutputTokenLimitError`。
 - **逐工具实时结算且无重复事件**：`ToolExecutionPort.executeBatch({ calls, signal, onOutputDelta, callbacks })` 接受单一请求对象。触发 `callbacks.onExecutionSettled` 时即时结算日志、`onToolResult`、`tool_execution_end` 与 UI chunk，同时 `AgentStep.toolResults` 与历史重放保持模型提交顺序；未实现回调的自定义 `ToolExecutionPort` 在批次结束兜底结算且不重复触发。
 - **推理重放保留**：携带签名、脱敏内容或元数据的推理块即使可见文本为空也会保留在助手消息上。
@@ -25,7 +25,7 @@ Mico 渐进式 Harness 架构的 L1 无策略核心运行时，基于 [`@mico/ai
   - `prepareStep(history, toolsAllowed, { step, toolsAllowed, maxSteps?, remainingSteps?, elapsedMs? })` 每逻辑步仅构造一次请求；收到首个 chunk 前的传输重试原样复用该请求。当 `toolsAllowed` 为 `false` 且 `cacheRetention !== 'none'` 时，`AgentController` 与 `runModelLoop` 均保留 `tools` 并附加 `toolChoice: 'none'` 以保持前缀缓存命中。
   - `prepareNextStep({ step, history, lastStep, toolsAllowed, maxSteps?, remainingSteps?, elapsedMs? })` 在步间异步运行，接收真实 `toolsAllowed` 且 `history` 已包含快照的待应用 steering（供步间压缩感知）。**陷阱**：`steering.apply()` 仅在 `prepareNextStep` 与 `prepareStep` **双双成功**后才同步提交。
   - `onAfterStep(step, { history, usage, maxSteps?, remainingSteps?, elapsedMs? })` 在 `onStep` 后执行；返回 `{ action: 'stop' }` 干净收尾，或 `{ action: 'continue', continuationPrompt? }` 追加来源归属续跑提示（通过可选 `ExecutionJournal.recordContinuationPrompt` 记账，并经 `continuation_injected` 同步回 `AgentController`）。
-- **重复失败守卫（`RepeatedToolFailures`）**：连续 3 个完全相同的全错工具批次触发恢复提示；连续 5 个关闭工具（`toolsAllowed = false`）并要求总结（无视则抛 `ToolLoopError`）。20 条滑动窗口以相同的 3 次警告 / 5 次禁工具阈值升级跨工具交替失败振荡（如 `Edit(错) → Read(成) → Edit(同错)`）且不被无关读取成功清空；成功时按目标作用域清理精确调用或同路径/命令的失败记录。
+- **重复失败守卫（`RepeatedToolFailures`）**：连续 3 个完全相同的全错工具批次触发恢复提示；连续 5 个关闭工具（`toolsAllowed = false`）并要求总结（无视则抛 `ToolLoopError`）。20 条滑动窗口以相同的 3 次警告 / 5 次禁工具阈值升级跨工具交替失败振荡（如 `Edit(错) → Read(成) → Edit(同错)`）且不被无关读取成功清空；成功时按目标作用域清理精确调用或同路径/命令的失败记录（[`RepeatedToolFailures.tla`](models/RepeatedToolFailures.tla)）。
 
 ## 控制器与有界文本契约
 

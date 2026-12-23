@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-17
-- Evidence: `1b78bc2`, `f58a243`, `6b2c54e`, `63d936d`
+- Evidence: `1b78bc2`, `f58a243`, `6b2c54e`, `63d936d`, `827e13c`, `42d229a`
 
 ## Context
 
@@ -11,6 +11,8 @@ Tools can read or mutate project files, start processes and call reviewed MCP se
 ## Decision
 
 Keep permission policy, approvals, path containment, target revalidation and execution in host-owned services. Bind approval responses to the requesting window. Verify reviewed MCP definitions again before dispatch, pool only revision-pinned connections, and protect memory writes with anti-poisoning and evidence checks.
+
+Evolution (`827e13c`, `42d229a`): Memory writes now enforce host-stamped provenance and taint hardening over bi-temporal MVCC SQLite (`MemoryStoreMvcc.tla`), and MCP pooling adds warm TTL and `catalogDirty` revalidation (`McpCallRevalidation.tla`) alongside skill trust grading.
 
 ## Consequences
 
@@ -22,4 +24,4 @@ Model-selected endpoints and direct renderer filesystem access were rejected bec
 
 ## Evidence paths
 
-`packages/coding-agent/src/tools/`, `src/main/ai/session/approvals.ts`, `src/main/ai/mcp/`, `src/main/ai/memory/`, `src/preload/desktop-api.ts`, `src/main/ipc/renderer-sender-gate.ts`.
+[`packages/coding-agent/src/tools/`](../../packages/coding-agent/src/tools/), [`packages/coding-agent/src/skills/trust.ts`](../../packages/coding-agent/src/skills/trust.ts), [`src/main/ai/session/approvals.ts`](../../src/main/ai/session/approvals.ts), [`src/main/ai/mcp/servers.ts`](../../src/main/ai/mcp/servers.ts), [`src/main/ai/mcp/models/McpCallRevalidation.tla`](../../src/main/ai/mcp/models/McpCallRevalidation.tla), [`src/main/ai/memory/memories.ts`](../../src/main/ai/memory/memories.ts), [`src/main/ai/memory/models/MemoryStoreMvcc.tla`](../../src/main/ai/memory/models/MemoryStoreMvcc.tla), [`src/main/ipc/renderer-sender-gate.ts`](../../src/main/ipc/renderer-sender-gate.ts).

@@ -1,6 +1,6 @@
 # Mico
 
-[English](README.md) · [快速开始](#快速开始) · [架构导览](#架构导览) · [评测方法](docs/harness-evaluation.zh-CN.md)
+[English](README.md) · [快速开始](#快速开始) · [架构总览](docs/architecture/README.zh-CN.md) · [评测与验证](docs/architecture/evaluation-and-verification.zh-CN.md)
 
 **Mico 是一个桌面 AI 工作区，把对话、代码和智能体的执行过程放在同一个界面中。**
 
@@ -17,10 +17,10 @@ Mico 是一个仍在早期开发中的开源项目，使用 Electron、React 和
 - **检查工具操作。** 在对话中展开文件读取、差异、搜索结果和命令输出。流式回复期间，已展开的读取详情和推理过程会保持展开。
 - **审批操作。** 当前权限模式要求审批时，可查看具体操作并决定允许或拒绝。侧栏中的盾牌标出有待审批请求的对话或折叠项目。在同一次尝试中，拒绝某个工具及其输入后，系统会抑制相同的审批请求。
 - **选择模型。** 连接 Ollama、LM Studio 或兼容 OpenAI Responses、Chat Completions 和 Anthropic Messages 的端点。支持推理强度的模型可以单独调整。
-- **调用项目技能。** 用 `$` 显式选择技能，用 `/compact` 汇总已完成的历史。开启 **Settings → Skills → Suggest reusable skills** 后，验证成功时可审核模型提炼的工作流。批准后会保存为[仅手动调用的项目技能](packages/coding-agent/src/tools/save-skill.ts)。
-- **继续长对话。** 打开输入估算查看上次请求，在保留草稿的同时汇总历史。通过 **Runs** 查看执行尝试、工具结果、检查点、用户更正和已上报的用量。
-- **连接 MCP 工具。** 在 **Settings → MCP servers** 中发现并选择可信本地程序或 HTTP 服务提供的工具。每次调用都需要单独审批。参阅[接入指南与限制](docs/agent-harness.zh-CN.md#mcp)。
-- **复用记忆。** 可以要求 Mico 记住、查找或忘记用户和项目知识。修改记忆需要审批。新回合可以召回偏好与相关主题摘要。
+- **调用项目技能。** 用 `$` 显式调用经过静态检查与信任分级的技能，用 `/compact` 汇总已完成的历史。开启 **Settings → Skills → Suggest reusable skills** 后，验证成功时可审核模型提炼的工作流。批准后会保存为[仅手动调用的项目技能](packages/coding-agent/src/tools/save-skill.ts)。
+- **继续长对话。** 输入 `/context` 在对话本地查看上次请求的估算输入、剩余空间与 8 桶 token 归因分布。智能体可通过 `FoldContext` 折叠已完成的子调查、用 `ReadToolResult` 检索或切片完整的 CAS 持久化工具输出，或在空闲时执行 `/compact` 汇总历史。通过 **Runs** 查看规范化的执行尝试、工具结果、检查点、用户更正和已上报的用量。
+- **连接 MCP 工具。** 在 **Settings → MCP servers** 中发现并选择可信本地程序或 HTTP 服务提供的工具。每次调用都需要单独审批。参阅[接入指南与限制](docs/architecture/session-runtime.zh-CN.md#mcp)。
+- **复用记忆。** 可以要求 Mico 记住、查找或忘记保存在双时态 SQLite MVCC 记忆库中的用户与项目知识，并自动校验代码证据漂移。修改记忆需要审批，新回合可按预算召回置顶守卫约束、偏好与相关主题摘要。
 - **拆分项目调研。** 跟踪只读工作者，展开报告并检查失败原因。通过读取序列查看前后步骤怎样传递数据。智能体保存进度后，可以在项目名旁打开 **Handoff**，查看阻塞项、复制下一步计划并检查已完成工作。
 - **调整工作区。** 选择浅色、深色或跟随系统的外观，切换主题预设和代码高亮主题，调整侧栏宽度或使用快捷键导航。
 
@@ -30,14 +30,14 @@ Mico 是一个仍在早期开发中的开源项目，使用 Electron、React 和
 
 | 入口 | 调用路径 | 历史与授权 |
 | --- | --- | --- |
-| 桌面端 | React → 隔离的预加载层 → Electron 主进程 IPC → [SessionHost](src/main/ai/session/session-host.ts) → `CodingAgent` | SQLite 记录模型步骤和工具结果。审批请求交给所属窗口。工具已启动但结果未知时，原回合不可重试。 |
+| 桌面端 | React → 隔离的预加载层 → Electron 主进程 IPC → [SessionHost](src/main/ai/session/session-host.ts) → `CodingAgent` | 四个 WAL 模式 SQLite 数据库承载代际隔离 MVCC 租约、SHA-256 CAS Blob、规范化步骤与 8 状态工具账本、双时态记忆以及 FTS5 技能/MCP 目录。审批请求交给所属窗口；工具已启动但结果未知时，原回合不可重试。 |
 | 无界面 | [最小或工作区运行框架](packages/coding-agent/README.zh-CN.md#入口选型) → `AgentController` | 两者都使用内存会话树。工作区模式可持久化为 JSONL。两者默认使用 `auto-approve`。接入不可信工作区前，请先配置工具范围和审批策略。 |
 
 **跟踪一次项目请求。** 桌面端在创建运行记录前，为输出预留空间并检查必要输入。每个模型步骤都会按预算组装对话历史、相关记忆和可选的技能候选项。MCP 检索只读取已审核的本地目录。真正调用服务器前，还要经过单独审批并重新核对工具定义。
 
 ![桌面架构中渲染进程、预加载层、主进程和智能体包的依赖关系](docs/diagrams/mico-architecture.zh-CN.svg)
 
-[交互式桌面总览](docs/diagrams/mico-architecture.zh-CN.html) · [上下文与审批流程](docs/diagrams/mico-context-assembly.zh-CN.html) · [按行为定位源码](docs/harness-architecture.zh-CN.md#按行为定位源码) · [架构决策记录](docs/adr/README.md)
+[交互式桌面总览](docs/diagrams/mico-architecture.zh-CN.html) · [上下文与审批流程](docs/diagrams/mico-context-assembly.zh-CN.html) · [架构总览](docs/architecture/README.zh-CN.md) · [按行为定位源码](docs/architecture/layered-harness.zh-CN.md#按行为定位源码) · [架构决策记录](docs/adr/README.md)
 
 在 GitHub 上可以直接查看 SVG。要使用交互式图表，请在本地打开 HTML，并将所有图保留在 [docs/diagrams](docs/diagrams/) 同一目录下，以便离线跳转。九张 Archify 图均提供中英文版本，图内跳转保持当前语言。
 
@@ -57,16 +57,22 @@ Mico 是一个仍在早期开发中的开源项目，使用 Electron、React 和
 
 可以沿着一次 CI 排查，从首条消息跟踪到工具审批、上下文压缩和中断恢复。指南说明更正何时送达模型，以及如何在不重跑命令的情况下查阅历史工具结果。
 
-[查看从协议适配到评测的六个层级](docs/diagrams/harness/01-architecture-spectrum.zh-CN.svg) · [各图覆盖范围](docs/harness-architecture.zh-CN.md#架构视图评估)
+[查看从协议适配到评测的六个层级](docs/diagrams/harness/01-architecture-spectrum.zh-CN.svg) · [各图覆盖范围](docs/architecture/layered-harness.zh-CN.md#架构视图评估)
 
 | 指南 | English | 简体中文 |
 | --- | --- | --- |
 | 交互式架构浏览器 | [Harness explorer (5 views, EN/中文, path trace)](docs/diagrams/harness-explorer.html) | [交互式 Harness 浏览器（5 视图、中英切换、路径追踪）](docs/diagrams/harness-explorer.html) |
-| 渐进式架构 | [Harness architecture (L0–L5)](docs/harness-architecture.md) | [渐进式 Harness 架构设计](docs/harness-architecture.zh-CN.md) |
-| 执行与恢复 | [Coding agent harness](docs/agent-harness.md) | [编程代理如何执行与恢复任务](docs/agent-harness.zh-CN.md) |
-| 评测与边界 | [Harness evaluation](docs/harness-evaluation.md) | [评测方法与能力边界](docs/harness-evaluation.zh-CN.md) |
-| MCP 连接与审批 | [MCP guide](docs/agent-harness.md#mcp) | [MCP 接入与审批](docs/agent-harness.zh-CN.md#mcp) |
-| 上下文与审批 | [Context assembly](docs/diagrams/mico-context-assembly.html) | [上下文组装与 MCP 审批](docs/diagrams/mico-context-assembly.zh-CN.html) |
+| 架构总览 | [Architecture hub](docs/architecture/README.md) | [架构总览](docs/architecture/README.zh-CN.md) |
+| 渐进式架构（L0–L5） | [Layered harness](docs/architecture/layered-harness.md) | [渐进式 Harness 架构设计](docs/architecture/layered-harness.zh-CN.md) |
+| 会话执行与恢复 | [Session runtime](docs/architecture/session-runtime.md) | [会话执行与中断恢复](docs/architecture/session-runtime.zh-CN.md) |
+| 存储与持久化（4 SQLite 库） | [Storage and durability](docs/architecture/storage-and-durability.md) | [存储与持久化架构](docs/architecture/storage-and-durability.zh-CN.md) |
+| 上下文、压缩与记忆 | [Context and memory](docs/architecture/context-and-memory.md) | [上下文、压缩与双时态记忆](docs/architecture/context-and-memory.zh-CN.md) |
+| 工具、技能与 MCP | [Tools, skills, and MCP](docs/architecture/tools-skills-mcp.md) | [工作区工具、技能与 MCP](docs/architecture/tools-skills-mcp.zh-CN.md) |
+| 桌面宿主与 IPC | [Desktop host](docs/architecture/desktop-host.md) | [桌面宿主与 IPC](docs/architecture/desktop-host.zh-CN.md) |
+| Provider 协议与重放 | [Provider protocols](docs/architecture/provider-protocols.md) | [Provider 协议与重放规整](docs/architecture/provider-protocols.zh-CN.md) |
+| 评测与 TLA+ 形式化验证 | [Evaluation and verification](docs/architecture/evaluation-and-verification.md) | [评测、形式化验证与基准](docs/architecture/evaluation-and-verification.zh-CN.md) |
+| MCP 连接与审批 | [MCP guide](docs/architecture/session-runtime.md#mcp) | [MCP 接入与审批](docs/architecture/session-runtime.zh-CN.md#mcp) |
+| 上下文与审批图谱 | [Context assembly](docs/diagrams/mico-context-assembly.html) | [上下文组装与 MCP 审批](docs/diagrams/mico-context-assembly.zh-CN.html) |
 | 编程智能体包 | [Coding agent package](packages/coding-agent/README.md) | [Coding Agent 包指南](packages/coding-agent/README.zh-CN.md) |
 | 智能体核心循环 | [Agent core loop](packages/agent-core/README.md) | [Agent Core 核心循环](packages/agent-core/README.zh-CN.md) |
 | 模型服务适配器 | [AI providers](packages/ai-providers/README.md) | [AI Providers 协议基底](packages/ai-providers/README.zh-CN.md) |
@@ -98,6 +104,11 @@ Mico 从上下文窗口中扣除最大输出量，计算输入和摘要请求的
 
 在 **Settings → Chat** 中选择新对话的默认模型和推理深度。在空白对话中切换模型也会更新同一选择。**Last used** 沿用本次应用会话中最后使用的推理深度。OpenAI 和 Anthropic 适配器发送推理请求时会省略温度参数，如需自定义温度请选择 **Off**。
 
+- **Context → Edit limits** 会更新与 Providers 页面相同的模型条目，使用该模型的其他对话会同步生效。**Auto-compaction** 可在估算输入预算达到 70%、80% 或 90% 时自动汇总已完成回合；选择 **Off** 则仅保留硬输入上限与手动 `/compact`。**Compaction model** 默认跟随对话模型；若改选其他服务商，手动和自动摘要请求会将包含工具结果在内的已完成历史发送给该服务商。
+- **Tools** 会作用于所有对话的下一个回合。**Read-only** 将工具限制为 Read、Glob 与 Grep；**No tools** 在禁用工具调用的同时仍保留项目指导、显式技能上下文与已保存上下文。使用 **Default** 工具时，可将 **Skill selection** 设为 **Manual** 以隐藏自动目录并仅用 `$` 显式调用技能。
+- **Settings → General → Tool model** 控制用于生成对话标题的模型与推理深度。所选模型仅接收首条用户消息；对话中的工具调用仍由对话模型执行。
+- **General → Behavior** 默认以 **Ask** 模式启动新对话。**Accept edits** 允许常规工作区文件编辑自动执行，但命令执行、受保护路径、记忆修改与 MCP 调用仍需审核。权限配置与钩子还可以施加更严格的规则。
+
 Ollama 使用原生 API。使用 LM Studio 时，先启动其本地服务，再添加兼容 Chat Completions 的服务商。支持的协议和基础 URL 规则见[模型服务指南](packages/ai-providers/README.zh-CN.md#支持的-provider)。
 
 模型可用性、工具调用和推理支持取决于服务商与模型。Mico 不提供托管模型服务。对话保存在本地，请求及其中包含的上下文会发给你配置的模型服务。
@@ -112,14 +123,16 @@ Ollama 使用原生 API。使用 LM Studio 时，先启动其本地服务，再�
 | `pnpm test:lint` | 只检查代码，不修改文件 |
 | `pnpm test` | 运行应用和工作区单元测试 |
 | `pnpm test:coverage` | 检查应用及四个包的覆盖率 |
+| `pnpm verify:tla` | 验证全部 12 个 TLA+ 形式化模型（覆盖重试、队列、压缩、MVCC 记忆、审批与 MCP 重验） |
 | `pnpm eval --suite context-offline` | 无须凭据即可检查上下文预算、记忆召回和工具发现 |
-| `pnpm eval --suite context-live --protocol both` | 通过两个已配置的端点比较模型行为。**会消耗 API 额度。** 参阅[配置和限制](docs/harness-evaluation.zh-CN.md#在线上下文评测)。 |
+| `pnpm eval --suite context-live --protocol both` | 通过两个已配置的端点比较模型行为。**会消耗 API 额度。** 参阅[配置和限制](docs/architecture/evaluation-and-verification.zh-CN.md#在线上下文评测)。 |
 | `pnpm build` | 完成类型检查并构建应用 |
 | `pnpm test:e2e --project=electron` | 构建后运行本地 Electron 场景 |
 
 如需打包，请在对应平台执行 `pnpm build:mac`、`pnpm build:win` 或 `pnpm build:linux`。打包和发布细节见 [CI 与发布流程](docs/ci.md)。
 
 - [设计原则与模块归属](docs/design.md)
+- [架构总览](docs/architecture/README.zh-CN.md)
 - [共用 UI 组件](packages/ui/README.md)
 - [编程智能体指南](#编程智能体如何工作)
 - [开发与验证](docs/agent-guide.md)

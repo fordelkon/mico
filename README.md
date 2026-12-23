@@ -1,6 +1,6 @@
 # Mico
 
-[简体中文](README.zh-CN.md) · [Get started](#get-started) · [Architecture](#architecture-maps) · [Evaluation](docs/harness-evaluation.md)
+[简体中文](README.zh-CN.md) · [Get started](#get-started) · [Architecture](docs/architecture/README.md) · [Evaluation](docs/architecture/evaluation-and-verification.md)
 
 **A desktop AI workspace for conversations, code, and visible agent work.**
 
@@ -17,10 +17,10 @@ Mico is an early-stage, open-source project built with Electron, React, and Type
 - **Inspect the work behind the answer.** Browse file reads, diffs, search results, and shell output alongside the conversation in expandable tool details. During streaming, expanding a read or reasoning step preserves that view as more steps arrive.
 - **Review actions before they run.** When the selected permission mode requires approval, Mico shows the requested operation so you can allow or deny it. A shield in the sidebar marks conversations and collapsed projects with pending approvals; denying an operation suppresses further prompts for that exact tool and input during the same attempt.
 - **Choose your models.** Connect Ollama, LM Studio, or endpoints using OpenAI Responses, Chat Completions, and Anthropic Messages. Adjust reasoning effort where supported.
-- **Bring project context and skills.** Invoke skills with `$` and summarize completed history with `/compact`. Turn on **Settings → Skills → Suggest reusable skills** to review workflows after successful checks. Approved workflows become [manual project skills](packages/coding-agent/src/tools/save-skill.ts).
-- **Continue longer conversations.** Type `/context` to inspect the last request's estimated input, available space and token breakdown in the conversation. The report stays local. Use `/compact` to summarize completed history when the conversation is idle. Open **Runs** to see attempts, tool outcomes, checkpoints, corrections and available usage.
-- **Connect MCP tools.** Open **Settings → MCP servers** to discover and select tools from a trusted local program or HTTP service. Review each call before it runs. See [setup and limits](docs/agent-harness.md#mcp).
-- **Reuse saved knowledge.** Ask Mico to remember, find, or forget user and project knowledge. Memory writes require approval. New turns can recall preferences and topic summaries relevant to your request.
+- **Bring project context and skills.** Invoke linted, trust-graded skills with `$` and summarize completed history with `/compact`. Turn on **Settings → Skills → Suggest reusable skills** to review workflows after successful checks. Approved workflows become [manual project skills](packages/coding-agent/src/tools/save-skill.ts).
+- **Continue longer conversations.** Type `/context` to inspect the last request's estimated input, available space, and 8-bucket token breakdown locally. Let the agent fold completed sub-investigations with `FoldContext`, search or slice full CAS-backed tool outputs with `ReadToolResult`, or run `/compact` when idle. Open **Runs** to inspect normalized attempts, tool outcomes, checkpoints, corrections, and usage.
+- **Connect MCP tools.** Open **Settings → MCP servers** to discover and select tools from a trusted local program or HTTP service. Review each call before it runs. See [setup and limits](docs/architecture/session-runtime.md#mcp).
+- **Reuse saved knowledge.** Ask Mico to remember, find, or forget user and project knowledge stored in bi-temporal SQLite MVCC memory with code-evidence drift verification. Memory writes require approval, and new turns recall pinned guardrails, preferences, and relevant topic summaries.
 - **Split up project research.** Follow read-only workers, expand their reports and inspect failures. Open a read sequence to see how one step supplies the next. When the agent saves progress, open **Handoff** beside the project name to review blockers, copy next steps and check completed work.
 - **Make the workspace comfortable.** Choose light, dark, or system appearance, theme presets, and code highlighting themes. Resize the sidebar and navigate with keyboard shortcuts.
 
@@ -30,14 +30,14 @@ The desktop and headless entry points share the [model loop](packages/agent-core
 
 | Entry point | Control flow | History and consent |
 | --- | --- | --- |
-| Desktop | React → isolated preload → Electron main → [SessionHost](src/main/ai/session/session-host.ts) → `CodingAgent` | SQLite records model steps and tool outcomes. Approval requests go to the owning window. A tool start without a known outcome blocks retry of that turn. |
+| Desktop | React → isolated preload → Electron main → [SessionHost](src/main/ai/session/session-host.ts) → `CodingAgent` | Four WAL-mode SQLite databases store fenced MVCC leases, SHA-256 CAS blobs, normalized steps and 8-state tool ledgers, bi-temporal memory, and FTS5 skill/MCP catalogs. Approval requests go to the owning window; a tool start without a known outcome blocks retry of that turn. |
 | Headless | [Minimal or workspace harness](packages/coding-agent/README.md#entry-points) → `AgentController` | Both use an in-memory session tree. The workspace harness can persist JSONL. Both default to `auto-approve`. Set a tool profile and approval policy before connecting an untrusted workspace. |
 
 **Follow a project request.** The desktop reserves output space and checks required input before opening a run. On each step Mico assembles history, relevant memory and optional skill matches within the available budget. MCP lookup uses the reviewed local catalog. Calling a server requires a separate decision and a fresh check of its definition.
 
 ![How the renderer, preload, main process and agent packages connect on desktop.](docs/diagrams/mico-architecture.svg)
 
-[Interactive desktop map](docs/diagrams/mico-architecture.html) · [Context and approval](docs/diagrams/mico-context-assembly.html) · [Find the code](docs/harness-architecture.md#where-to-change-behavior) · [Decision records](docs/adr/README.md)
+[Interactive desktop map](docs/diagrams/mico-architecture.html) · [Context and approval](docs/diagrams/mico-context-assembly.html) · [Architecture hub](docs/architecture/README.md) · [Find the code](docs/architecture/layered-harness.md#where-to-change-behavior) · [Decision records](docs/adr/README.md)
 
 Start with the SVG previews on GitHub. For interactive diagrams, open the HTML files from a local checkout and keep them together in [docs/diagrams](docs/diagrams/) so the links between maps work offline. All nine Archify maps are available in English and Simplified Chinese. Links between maps stay in the selected language.
 
@@ -57,16 +57,22 @@ Start with the SVG previews on GitHub. For interactive diagrams, open the HTML f
 
 Follow a CI investigation from the first message through tool approval, context compaction and recovery. The guide explains when a correction reaches the model and how the agent can inspect an earlier tool result without rerunning the command.
 
-[View the six layers from protocol adapters to evaluation](docs/diagrams/harness/01-architecture-spectrum.svg) · [What each map covers](docs/harness-architecture.md#architecture-view-assessment)
+[View the six layers from protocol adapters to evaluation](docs/diagrams/harness/01-architecture-spectrum.svg) · [What each map covers](docs/architecture/layered-harness.md#architecture-view-assessment)
 
 | Guide | English | 简体中文 |
 | --- | --- | --- |
 | Interactive harness explorer | [Harness explorer (5 views, EN/中文, path trace)](docs/diagrams/harness-explorer.html) | [交互式 Harness 浏览器（5 视图、中英切换、路径追踪）](docs/diagrams/harness-explorer.html) |
-| Progressive architecture | [Harness architecture (L0–L5)](docs/harness-architecture.md) | [渐进式 Harness 架构设计](docs/harness-architecture.zh-CN.md) |
-| Execution and recovery | [Coding agent harness](docs/agent-harness.md) | [编程代理如何执行与恢复任务](docs/agent-harness.zh-CN.md) |
-| Evidence and limits | [Harness evaluation](docs/harness-evaluation.md) | [评测方法与能力边界](docs/harness-evaluation.zh-CN.md) |
-| MCP connections and approval | [MCP guide](docs/agent-harness.md#mcp) | [MCP 接入与审批](docs/agent-harness.zh-CN.md#mcp) |
-| Context and approval | [Context assembly](docs/diagrams/mico-context-assembly.html) | [上下文组装与 MCP 审批](docs/diagrams/mico-context-assembly.zh-CN.html) |
+| Architecture hub | [Architecture hub](docs/architecture/README.md) | [架构总览](docs/architecture/README.zh-CN.md) |
+| Progressive architecture (L0–L5) | [Layered harness](docs/architecture/layered-harness.md) | [渐进式 Harness 架构设计](docs/architecture/layered-harness.zh-CN.md) |
+| Session runtime & recovery | [Session runtime](docs/architecture/session-runtime.md) | [会话执行与中断恢复](docs/architecture/session-runtime.zh-CN.md) |
+| Storage & durability (4 SQLite DBs) | [Storage and durability](docs/architecture/storage-and-durability.md) | [存储与持久化架构](docs/architecture/storage-and-durability.zh-CN.md) |
+| Context, compaction & memory | [Context and memory](docs/architecture/context-and-memory.md) | [上下文、压缩与双时态记忆](docs/architecture/context-and-memory.zh-CN.md) |
+| Tools, skills & MCP | [Tools, skills, and MCP](docs/architecture/tools-skills-mcp.md) | [工作区工具、技能与 MCP](docs/architecture/tools-skills-mcp.zh-CN.md) |
+| Desktop host & IPC | [Desktop host](docs/architecture/desktop-host.md) | [桌面宿主与 IPC](docs/architecture/desktop-host.zh-CN.md) |
+| Provider protocols & replay | [Provider protocols](docs/architecture/provider-protocols.md) | [Provider 协议与重放规整](docs/architecture/provider-protocols.zh-CN.md) |
+| Evaluation & TLA+ verification | [Evaluation and verification](docs/architecture/evaluation-and-verification.md) | [评测、形式化验证与基准](docs/architecture/evaluation-and-verification.zh-CN.md) |
+| MCP connections and approval | [MCP guide](docs/architecture/session-runtime.md#mcp) | [MCP 接入与审批](docs/architecture/session-runtime.zh-CN.md#mcp) |
+| Context and approval diagram | [Context assembly](docs/diagrams/mico-context-assembly.html) | [上下文组装与 MCP 审批](docs/diagrams/mico-context-assembly.zh-CN.html) |
 | Coding agent package | [Coding agent package](packages/coding-agent/README.md) | [Coding Agent 包指南](packages/coding-agent/README.zh-CN.md) |
 | Agent core loop | [Agent core loop](packages/agent-core/README.md) | [Agent Core 核心循环](packages/agent-core/README.zh-CN.md) |
 | AI providers | [AI providers](packages/ai-providers/README.md) | [AI Providers 协议基底](packages/ai-providers/README.zh-CN.md) |
@@ -117,14 +123,16 @@ Model availability, tool calling, and reasoning support depend on the provider a
 | `pnpm test:lint` | Check lint without modifying files |
 | `pnpm test` | Run application and workspace unit tests |
 | `pnpm test:coverage` | Check coverage for the app and four packages |
+| `pnpm verify:tla` | Verify all 12 TLA+ formal models for retries, queues, compaction, MVCC memory, approvals, and MCP revalidation |
 | `pnpm eval --suite context-offline` | Check context budgets, recall and tool discovery without API credentials |
-| `pnpm eval --suite context-live --protocol both` | Compare model behavior using both configured endpoints. **Consumes API quota.** See [setup and limits](docs/harness-evaluation.md#live-context-evaluation). |
+| `pnpm eval --suite context-live --protocol both` | Compare model behavior using both configured endpoints. **Consumes API quota.** See [setup and limits](docs/architecture/evaluation-and-verification.md#live-context-evaluation). |
 | `pnpm build` | Type-check and build the application |
 | `pnpm test:e2e --project=electron` | Run local Electron scenarios after building |
 
 For packaging, use `pnpm build:mac`, `pnpm build:win`, or `pnpm build:linux` on the appropriate platform. See [CI and release procedures](docs/ci.md) for packaging and signing details.
 
 - [Design and ownership](docs/design.md)
+- [Architecture hub](docs/architecture/README.md)
 - [Shared UI components](packages/ui/README.md)
 - [Coding agent guides](#how-the-coding-agent-works)
 - [Development and verification](docs/agent-guide.md)

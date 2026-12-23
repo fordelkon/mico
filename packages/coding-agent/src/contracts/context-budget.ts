@@ -4,7 +4,7 @@ const DEFAULT_COMPACTION_RESERVE_TOKENS = 16_384
 /**
  * Estimated input space after reserving output. An unknown window has no model limit.
  * Pi's fixed reserve would consume a small window, so cap the default at a quarter.
- * See docs/harness-evaluation.md for the small-window compaction probe.
+ * See docs/architecture/evaluation-and-verification.md for the small-window compaction probe.
  */
 function resolveModelInputLimit(
   contextWindow?: number,

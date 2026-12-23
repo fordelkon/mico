@@ -22,4 +22,4 @@ A generic Electron transport bridge was rejected because it would expose process
 
 ## Evidence paths
 
-`src/shared/ipc/contracts.ts`, `src/shared/IpcChannel.ts`, `src/preload/desktop-api.ts`, `src/main/ipc/define-channel.ts`, `src/main/ipc/renderer-sender-gate.ts`.
+[`src/shared/ipc/contracts.ts`](../../src/shared/ipc/contracts.ts), [`src/shared/IpcChannel.ts`](../../src/shared/IpcChannel.ts), [`src/preload/desktop-api.ts`](../../src/preload/desktop-api.ts), [`src/main/ipc/define-channel.ts`](../../src/main/ipc/define-channel.ts), [`src/main/ipc/renderer-sender-gate.ts`](../../src/main/ipc/renderer-sender-gate.ts), [`src/main/ai/session/models/ApprovalSenderLifecycle.tla`](../../src/main/ai/session/models/ApprovalSenderLifecycle.tla).

@@ -1,19 +1,19 @@
 # @mico/coding-agent
 
-[English](README.md) · [架构](../../docs/harness-architecture.zh-CN.md) · [执行指南](../../docs/agent-harness.zh-CN.md) · [评测](../../docs/harness-evaluation.zh-CN.md)
+[English](README.md) · [分层架构](../../docs/architecture/layered-harness.zh-CN.md) · [会话运行时](../../docs/architecture/session-runtime.zh-CN.md) · [评测与验证](../../docs/architecture/evaluation-and-verification.zh-CN.md)
 
-基于 [agent-core](../agent-core/README.zh-CN.md) 与 [ai-providers](../ai-providers/README.zh-CN.md) 的 Node 编程代理 Harness。渲染进程和预加载脚本只能导入 `@mico/coding-agent/contracts`。参见[执行图](../../docs/diagrams/mico-coding-agent.zh-CN.html)与[工具恢复图](../../docs/diagrams/mico-tool-execution.zh-CN.html)。
+基于 [agent-core](../agent-core/README.zh-CN.md) 与 [ai-providers](../ai-providers/README.zh-CN.md) 的 Node 编程代理 Harness。渲染/预加载进程只能导入 `@mico/coding-agent/contracts`。图解：[执行](../../docs/diagrams/mico-coding-agent.zh-CN.html)、[工具恢复](../../docs/diagrams/mico-tool-execution.zh-CN.html)、[上下文与记忆](../../docs/architecture/context-and-memory.zh-CN.md)、[工具、技能与 MCP](../../docs/architecture/tools-skills-mcp.zh-CN.md)。
 
 ## 入口选型
 
 | 层级 | 导出 | 宿主获得的能力 |
 | --- | --- | --- |
 | L2 | `createMinimalHarness` | 内存 `SessionTree`，不自动从磁盘发现项目指导或技能。 |
-| L3 | `createWorkspaceHarness` | 发现项目指导和技能，支持分支、工作区回退和压缩。提供 `sessionFile` 或 `jsonlStore` 才会持久化到 JSONL。 |
-| L4 | `CodingAgent` | 协调多会话，宿主提供存储、模型选择和审批。 |
-| L5 | `createTestHarness` | 临时工作区、脚本化的 `createFauxChatProvider`、事件、工具轨迹和用量，供离线测试使用。 |
+| L3 | `createWorkspaceHarness` | 发现项目指导与技能，支持分支、影子 Git/内存回退与压缩。传入 `sessionFile` 或 `jsonlStore` 持久化到 JSONL。 |
+| L4 | `CodingAgent` | 跨会话协调，由宿主提供 MVCC SQLite 存储、模型、记忆、MCP 与审批。 |
+| L5 | `createTestHarness` | 临时工作区、脚本化 `createFauxChatProvider`、事件、工具轨迹与用量。 |
 
-**L2 和 L3 默认使用 `toolProfile: 'minimal'`、`promptPreset: 'minimal'` 和 `approval: 'auto-approve'`。** 有工作区时包含 `Read`、`Write`、`Edit` 和 `Bash`。内置技能工具需要 `full`。已有模型服务和工作区路径时，可按以下方式只开放三个读取工具。
+**L2/L3 默认 `toolProfile: 'minimal'`、`promptPreset: 'minimal'`、`approval: 'auto-approve'`**（`Read`、`Write`、`Edit`、`Bash`）。内置技能、记忆与折叠工具需 `full`。
 
 ```ts
 import { createWorkspaceHarness } from '@mico/coding-agent'
@@ -28,36 +28,34 @@ try {
 }
 ```
 
-`deny-all` 拒绝进入审批回调的请求，普通读取仍可执行。需要人工审批时传入 `approval` 函数。在 L3 中，`branch()` 改变历史分支，`checkpointWorkspace()` 和 `rewindWorkspace()` 还通过影子 Git 仓库或内存跟踪文件。请在空闲时执行这些操作。
+`deny-all` 拒绝审批回调（普通读取仍可执行）。`branch()`、`checkpointWorkspace()` 与 `rewindWorkspace()` 须在空闲时调用。
 
 ## Harness、工具与扩展契约
 
-- [L2/L3 控制器](src/harness/controller.ts)通过 `AgentHistoryPort` 接入 `createAgentController`。[工具配置](src/tools/workspace-tools.ts)还包括 `read-only`（Read、Glob、Grep）、`standard`（minimal 加 Glob 和 Grep）和 `full`（额外工具取决于宿主提供的能力）。先用 `includeTools` 筛选内置工具，再合并自定义工具，最后应用 `excludeTools`。自定义工具与 `WorkspaceOperations` 需要单独审核。
-- [`setActiveTools()`](src/harness/active-tools.ts)能禁止执行某个工具，同时保留其缓存声明。新增前缀里没有的工具、关闭缓存或指定 `rebuildPrefix: true` 时会重建前缀。
-- 项目文件、快照和技能描述不得写入系统提示词。通过 `buildAttributedContextMessages` 按用户角色标注来源。[工具执行层](src/tools/registry.ts)校验改写后的输入并检查权限。`onToolCall` 报错或超时会阻止调用。即使启用 `acceptEdits`，项目指导、技能目录、钩子和构建配置等受保护路径仍会请求审批。审批后再次验证目标。同一路径的改动串行执行。`Bash` 过滤环境变量。操作系统隔离需要另行启用。
-- `defineExtension` 的钩子覆盖回合、模型步骤、上下文、工具和压缩。可选的 [`createFrontierHarnessExtensions()`](src/extensions/builtin/frontier.ts) 组合默认启用本地上下文、编辑反馈和验证检查。推理强度调度与 `SpecCritic` 需要显式配置。桌面端启动时不会安装这组扩展。
+- [控制器](src/harness/controller.ts)将 `AgentHistoryPort` 接入 `createAgentController`。[配置](src/tools/workspace-tools.ts)含 `read-only`、`minimal`、`standard`（+ `Glob`/`Grep`）、`full`。`includeTools` 先筛内置再合并自定义，最后执行 `excludeTools`。[`setActiveTools()`](src/harness/active-tools.ts)禁用执行同时保留缓存声明，除非 `rebuildPrefix: true` 或新增未知工具。
+- 文件、快照与技能/MCP 元数据不得写入系统提示词（使用 `buildAttributedContextMessages`）。[注册表](src/tools/registry.ts)校验改写输入、执行[路径策略](src/tools/path-policy.ts)、审批后复检并串行化同路径写入。`onToolCall` 报错/超时失败关闭；`acceptEdits` 对受保护路径仍需审批。`Bash` 过滤环境变量、支持可选 OS 沙箱，超限时通过 512 KiB 溢写前 CAS 采集保留去 ANSI 完整输出。
+- [`Read`](src/tools/filesystem/read-tool.ts) 守卫 8 类锁文件（`limit <= 200` 或 `Grep`），并对 **29 种扩展名**（[`symbol-outline.ts`](src/workspace/symbol-outline.ts)）的未限定大文件读取输出 JumpTable 提纲。[`DelegateResearch`](src/tools/delegate-research-tool.ts) 强制 Premise-Guard（`[checked:]`/`[memory:]`/`[hypothesis]`、`Premise Verdicts:`）与 KV-Cache `fork` 模式，执行层只读。
+- `defineExtension` 钩子覆盖回合、步骤、上下文、工具与压缩。[`createFrontierHarnessExtensions()`](src/extensions/builtin/frontier.ts) 需显式启用（桌面启动默认不安装）。
 
 ## 持久化宿主（`CodingAgent`）不变量与陷阱
 
-[桌面启动流程](../../src/main/main.ts)把模型、记忆、MCP 和设置传给 [SessionHost](../../src/main/ai/session/session-host.ts)。它提供 `runtime`（SQLite `SessionStore`）、`models` 和按窗口、会话及请求隔离的 `requestApproval`。L4 默认使用 standard 提示词和 full 工具配置。跨回合复用同一实例。默认设置包括 `cacheRetention: 'short'` 和 `collectPerformanceMetrics: true`。关闭时先调用 `beginShutdown()`，保存草稿，等待 `drain()` 完成，再关闭存储。
+[桌面启动](../../src/main/main.ts)将 MVCC SQLite（`sessions.db`、`memory.db`、`catalog.db`）接入 [SessionHost](../../src/main/ai/session/session-host.ts)。L4 默认：`promptPreset: 'standard'`、`toolProfile: 'full'`、`cacheRetention: 'short'`、`collectPerformanceMetrics: true`。关闭：`beginShutdown()` → 保存草稿 → `drain()` → 关闭存储。
 
-- 派发前记录意图，产生副作用前记录启动，发布结果前记录结算。启动后无结果会阻止不安全的重试。同一次尝试内记住被拒绝的工具与输入。重试 `steerTurn` 时复用客户端 ID。`applied` 只表示纠正已进入准备好的输入。
-- [回合上下文](src/runtime/turn/context.ts)把静态工作区资料放在历史之前。把 `TurnRunHandle.turnContextEnd` 设在本轮请求和已接受指令之后、重放的工具与纠正之前。动态技能匹配、交接和记忆在这里插入。后续已生效的纠正会使旧的 `checkpointTaskProgress` 提醒失效。
-- 技能目录先尝试在 4 KiB 内列出全部条目，放不下再尝试项目条目。本轮请求可额外附上最多 3 个匹配项。`SearchSkills` 查找元数据，`LoadSkill` 加载指令，`ReadSkillResource` 读取技能目录内的文本。手动技能只授权本轮显式调用的精确 ID。启用提取后，文件改动通过可识别的检查时可能触发 [`SaveSkill`](src/tools/save-skill.ts) 提议。批准后新建仅手动调用的项目技能，无法覆盖已有文件。
-- `memories.openContext({ projectId })` 绑定用户和项目作用域。自动摘要会抑制完全重复的记录并排除已拒绝项。第一步固定记忆引用，以后续较新的回执为准。通过 `SearchMemory` 核对证据和版本。桌面端两种权限模式都要求审批记忆变更和技能保存。
+- 派发前记意图，副作用前记启动，发布前记结算。中断的 `started` 记录转入 `unknown_pending_reconcile`，在 `reconcileToolExecution` 对账前阻止重试与压缩。重试 `steerTurn` 时复用客户端 ID；`applied` 仅确认进入已准备输入。
+- [回合上下文](src/runtime/turn/context.ts)在历史前锚定 Ring-1 静态前缀（根目录指导 + 32 KiB 诊断、L0 `mcpServerMap`、L0 `SkillCatalog`），隔离 `<session-constraints>`，在安全槽位锁存子目录 `AGENTS.md`/`DESIGN.md`，并将瞬态故障留在 Ring-1 之外。将 `turnContextEnd` 设在重放工具与纠正之前。
+- 技能采用 stat-gate 缓存、[`skills/lint`](src/skills/lint.ts)（6 规则 + 0.45 冲突）、[`skills/trust`](src/skills/trust.ts)（`SAFE`/`CAUTION`/`UNSAFE`/`REJECT`；`REJECT` 自动禁用模型调用）及 [`hybrid-bm25`](src/search/hybrid-bm25.ts)（`SearchSkills` 分面、`LoadSkill` 适用性闸门）。[`SaveSkill`](src/tools/save-skill.ts) 执行 4 闸门，独占创建仅手动调用的 `.agents/skills/learned-<name>/SKILL.md`。
+- 记忆使用双时态 MVCC `memory.db`（每作用域 10,000 条）、4 槽位 TypeRetrieve + `taskPhase` + `hybrid-bm25`、6 状态证据核验、`Read`/`Edit` 时的 `forFilePath` 提示、污点加固及 PlanFence v2（`#symbol` + `memoryDependencies`）。记忆修改与 `SaveSkill` 始终需要审批。
 
 ## 在输入压力下核查证据
 
-L4 按[模型输入额度](../../README.zh-CN.md#模型设置)计算，缺省回退到 48,000 个估算 token。`applicationInputBudgetTokens` 可以降低上限，设为 `false` 会关闭准入和步骤的输入限制，工具与摘要上限仍有效。L3 可以开启 `autoCompaction`，支持在回合中途压缩。L4 在新回合准入前检查。自动压缩连续失败三次后会暂停。
+L4 按[模型设置](../../README.zh-CN.md#模型设置)窗口（48k 回退）+ EMA 校准（`[0.6, 1.8]`）算预算；`applicationInputBudgetTokens: false` 关闭输入限制但保留工具/摘要上限。回合期间 [`provider-input.ts`](src/context/provider-input.ts) 运行 4 阶段：（1）入队上限 + [`smart-crusher`](src/context/smart-crusher.ts) 与 [`log-crusher`](src/context/log-crusher.ts) + 去重/空闲清扫，（2）锯齿降压（75%/85%），（3）零 LLM `snipSupersededExplorations` + `archiveWrites`，（4）[`FoldContext`](src/tools/fold-context-tool.ts)。
 
-两者共用[摘要生成器](src/context/compaction/summarizer.ts)。模型上限也约束缓存前缀请求（默认 128,000 个 token）和按序分批的回退请求（32,000）。在 `maxSummaryChars`（默认 20,000）内，先依次为约束、文件操作、已核实的失败尝试和句柄预留空间，再放入正文。约束块无法容纳时停止生成。
-
-`ReadToolResult` 按 UTF-16 偏移量分页读取历史结果，不会重复执行工具。压缩后内存中最多保留 16 个相关句柄。检查 `breakdown`、`shortenedToolResults` 和 `archivedToolInputs`。即使 `fork` 继承了父代理工具声明，研究子代理也只允许读取。
+压缩（[`summarizer.ts`](src/context/compaction/summarizer.ts)）运行 5 类 TypeCompact 分诊、缓存重建 ROI 闸门、3 次失败熔断、`validateCompactionSummary` 虚假通过清洗、`session_constraints` 合并及 `<eviction-landmarks>`（<= 16 句柄）。桌面端以持久化 SQLite CAS + FTS5（`ObservationBackingStore`）支撑 `TurnObservations`；[`ReadToolResult`](src/tools/read-tool-result.ts) 支持 4 模式（`query`、`regex`、`lineStart`/`lineEnd`、UTF-16 分页），覆盖本地工具、512 KiB `Bash` 溢写前采集、归档编辑与溢写 MCP 输出。
 
 ## 接入 MCP 工具
 
-`McpToolSource.snapshot()` 只读缓存元数据，不启动服务器。超过 16 个工具或 12 KiB 参数定义时，[`SearchMcpTools`](../../docs/agent-harness.zh-CN.md#mcp) 对宽泛匹配延迟返回完整参数定义。此时关键词搜索默认返回 5 条摘要。沿 `nextOffset` 翻页或指定 `includeSchema: true`。`CallMcpTool` 接受最多 16 KiB 的参数。先校验，**两种模式下均须逐次单独审批**。审批后复核服务器身份、启用状态与参数定义。搜索页和结果包均限制为 32 KiB。内联文本（12 KiB）视为不可信数据。重试前核查外部效果。
+`McpToolSource.snapshot()` 离线读取缓存元数据（64 服务器 / 2,048 工具 / 16 MiB + `catalog.db` FTS5）。[`SearchMcpTools`](../../docs/architecture/session-runtime.zh-CN.md#mcp) 结合 Hybrid BM25 与分面，超过 16 工具或 12 KiB 延迟 schema。`CallMcpTool`（16 KiB 参数）须逐次审批（+ Lethal Trifecta 守卫），非破坏性工具走 60 秒热 TTL 快路径，破坏性/冷/脏/过期调用强制实时复验，并经 Presenter 防火墙（脱敏 → `extract` → 12 KiB 内联 → CAS 溢写）过滤。
 
 ## 契约与验证
 
-使用 `pnpm --filter @mico/coding-agent` 分别执行 `test`、`typecheck` 或 `test:coverage`。`pnpm eval --suite context-offline` 检查脚本化行为。`context-live` 和配对编程任务会访问模型服务。直接运行 `pnpm eval` 默认执行会产生费用的诊断。
+运行 `pnpm --filter @mico/coding-agent` 配合 `test`、`typecheck` 或 `test:coverage`。`pnpm eval --suite context-offline` 执行确定性离线评测；`context-live` 与无参 `pnpm eval` 会访问计费模型服务。

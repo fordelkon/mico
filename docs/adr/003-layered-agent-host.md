@@ -22,4 +22,4 @@ A single desktop-specific agent implementation was rejected because it prevented
 
 ## Evidence paths
 
-`packages/ai-providers/`, `packages/agent-core/`, `packages/coding-agent/src/runtime/`, `packages/coding-agent/src/harness/`, `src/main/ai/session/session-host.ts`, `scripts/lint/architecture.mjs`.
+[`packages/ai-providers/`](../../packages/ai-providers/), [`packages/agent-core/`](../../packages/agent-core/), [`packages/coding-agent/src/runtime/`](../../packages/coding-agent/src/runtime/), [`packages/coding-agent/src/harness/`](../../packages/coding-agent/src/harness/), [`src/main/ai/session/session-host.ts`](../../src/main/ai/session/session-host.ts), [`scripts/lint/architecture.mjs`](../../scripts/lint/architecture.mjs).
