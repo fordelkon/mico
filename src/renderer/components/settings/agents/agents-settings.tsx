@@ -2,6 +2,7 @@ import {
   Badge,
   Button,
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -266,7 +267,7 @@ function LimitsForm({
   }
 
   return (
-    <form className="flex flex-col gap-7" onSubmit={(event) => void handleSubmit(event)}>
+    <form className="flex flex-col gap-6" onSubmit={(event) => void handleSubmit(event)}>
       <SettingsSectionCard
         contentClassName={settingsRowListClass}
         description="Zero leaves a turn limit unset. Each new attempt starts a fresh budget."
@@ -401,9 +402,9 @@ function AgentEditor({
       }}
       open
     >
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>
+      <DialogContent className="flex max-h-[calc(100dvh-3rem)] min-h-0 flex-col gap-0 [--dialog-p:1.5rem] sm:max-w-lg">
+        <DialogHeader className="pb-4">
+          <DialogTitle className="font-serif text-xl font-semibold tracking-heading text-text-primary">
             {removing
               ? 'Delete research profile?'
               : exists
@@ -417,63 +418,65 @@ function AgentEditor({
           </DialogDescription>
         </DialogHeader>
 
-        {error ? <SettingsAlert>{error}</SettingsAlert> : null}
+        <DialogBody className="-mx-(--dialog-p) px-(--dialog-p) py-1">
+          {removing ? (
+            <SettingsAlert role="note" variant="warning">
+              Profile <span className="font-medium text-text-primary">{role.name.trim()}</span> will
+              be permanently removed.
+            </SettingsAlert>
+          ) : (
+            <div className="flex flex-col gap-4">
+              <Field>
+                <FieldLabel htmlFor={nameId}>Name</FieldLabel>
+                <Input
+                  autoFocus
+                  id={nameId}
+                  ink={false}
+                  maxLength={80}
+                  onChange={(event) => setRole({ ...role, name: event.target.value })}
+                  placeholder="Code reviewer"
+                  value={role.name}
+                />
+                <FieldDescription>
+                  A short role title shown in your research profile list.
+                </FieldDescription>
+              </Field>
 
-        {removing ? (
-          <SettingsAlert role="note" variant="warning">
-            Profile <span className="font-medium text-text-primary">{role.name.trim()}</span> will
-            be permanently removed.
-          </SettingsAlert>
-        ) : (
-          <div className="flex flex-col gap-4">
-            <Field>
-              <FieldLabel htmlFor={nameId}>Name</FieldLabel>
-              <Input
-                autoFocus
-                id={nameId}
-                ink={false}
-                maxLength={80}
-                onChange={(event) => setRole({ ...role, name: event.target.value })}
-                placeholder="Code reviewer"
-                value={role.name}
-              />
-              <FieldDescription>
-                A short role title shown in your research profile list.
-              </FieldDescription>
-            </Field>
+              <Field>
+                <div className="flex items-baseline justify-between gap-2">
+                  <FieldLabel htmlFor={instructionsId}>Instructions</FieldLabel>
+                  <span
+                    aria-live="polite"
+                    className={
+                      remainingChars <= 150
+                        ? 'font-mono text-[11px] text-warning tabular-nums'
+                        : 'font-mono text-[11px] text-text-tertiary tabular-nums'
+                    }
+                  >
+                    {role.instructions.length.toLocaleString()} /{' '}
+                    {MAX_INSTRUCTIONS_LENGTH.toLocaleString()}
+                  </span>
+                </div>
+                <Textarea
+                  className="min-h-36"
+                  id={instructionsId}
+                  ink={false}
+                  maxLength={MAX_INSTRUCTIONS_LENGTH}
+                  onChange={(event) => setRole({ ...role, instructions: event.target.value })}
+                  placeholder="Check for regressions, inspect edge cases, and cite affected files with line numbers."
+                  value={role.instructions}
+                />
+                <FieldDescription>
+                  Keep instructions focused on what workers should look for and how to report back.
+                </FieldDescription>
+              </Field>
+            </div>
+          )}
+        </DialogBody>
 
-            <Field>
-              <div className="flex items-baseline justify-between gap-2">
-                <FieldLabel htmlFor={instructionsId}>Instructions</FieldLabel>
-                <span
-                  aria-live="polite"
-                  className={
-                    remainingChars <= 150
-                      ? 'font-mono text-[11px] text-warning tabular-nums'
-                      : 'font-mono text-[11px] text-text-tertiary tabular-nums'
-                  }
-                >
-                  {role.instructions.length.toLocaleString()} /{' '}
-                  {MAX_INSTRUCTIONS_LENGTH.toLocaleString()}
-                </span>
-              </div>
-              <Textarea
-                className="min-h-36"
-                id={instructionsId}
-                ink={false}
-                maxLength={MAX_INSTRUCTIONS_LENGTH}
-                onChange={(event) => setRole({ ...role, instructions: event.target.value })}
-                placeholder="Check for regressions, inspect edge cases, and cite affected files with line numbers."
-                value={role.instructions}
-              />
-              <FieldDescription>
-                Keep instructions focused on what workers should look for and how to report back.
-              </FieldDescription>
-            </Field>
-          </div>
-        )}
+        {error ? <SettingsAlert className="mt-3 shrink-0">{error}</SettingsAlert> : null}
 
-        <DialogFooter>
+        <DialogFooter className="mt-4">
           {exists && !removing ? (
             <Button
               className="mr-auto text-danger hover:bg-danger-surface hover:text-danger"
@@ -541,13 +544,13 @@ function ProfileRow({
     <div
       className={
         active
-          ? 'flex items-start justify-between gap-4 bg-brand/4.5 px-5 py-3.5 transition-[background-color] duration-150 ease-out motion-reduce:transition-none'
-          : 'flex items-start justify-between gap-4 px-5 py-3.5 transition-[background-color] duration-150 ease-out hover:bg-surface-secondary/50 motion-reduce:transition-none'
+          ? 'flex items-start justify-between gap-3 bg-brand-surface px-4 py-3 transition-[background-color] duration-150 ease-out motion-reduce:transition-none'
+          : 'flex items-start justify-between gap-3 px-4 py-3 transition-[background-color] duration-150 ease-out hover:bg-surface-hover motion-reduce:transition-none'
       }
     >
       <button
         aria-pressed={active}
-        className="flex min-w-0 flex-1 items-start gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        className="group/profile-row flex min-w-0 flex-1 cursor-pointer items-start gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         onClick={() => {
           if (!active) onSelect()
         }}
@@ -557,8 +560,8 @@ function ProfileRow({
           aria-hidden="true"
           className={
             active
-              ? 'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-brand/12 text-brand [&_svg]:size-3.5'
-              : 'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface-secondary/85 text-text-secondary [&_svg]:size-3.5'
+              ? 'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-brand-surface text-brand [&_svg]:size-3.5'
+              : 'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface-well text-text-secondary [&_svg]:size-3.5'
           }
         >
           {icon}
@@ -575,7 +578,7 @@ function ProfileRow({
             ) : null}
             {active ? (
               <Badge
-                className="border-brand/35 bg-brand/12 text-brand"
+                className="border-brand-border bg-brand-surface text-brand"
                 ink={false}
                 size="sm"
                 variant="outline"
@@ -583,7 +586,14 @@ function ProfileRow({
                 <CheckIcon aria-hidden="true" />
                 Active
               </Badge>
-            ) : null}
+            ) : (
+              <span
+                aria-hidden="true"
+                className="text-xs font-medium text-text-tertiary opacity-0 transition-opacity duration-150 group-hover/profile-row:opacity-100 group-focus-visible/profile-row:opacity-100 motion-reduce:transition-none"
+              >
+                Select
+              </span>
+            )}
           </span>
           <span className="mt-1 line-clamp-2 block text-xs leading-relaxed text-text-tertiary">
             {description}
@@ -591,14 +601,10 @@ function ProfileRow({
         </span>
       </button>
 
-      <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
-        {!active ? (
-          <Button ink={false} onClick={onSelect} size="xs" type="button" variant="outline">
-            Select
-          </Button>
-        ) : null}
-        {onEdit ? (
+      {onEdit ? (
+        <div className="flex shrink-0 items-center pt-0.5">
           <IconTooltipButton
+            className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
             icon={<PencilIcon />}
             ink={false}
             label={`Edit ${name}`}
@@ -606,8 +612,8 @@ function ProfileRow({
             size="icon-sm"
             tooltip="Edit profile"
           />
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </div>
   )
 }

@@ -4,7 +4,7 @@ import type * as React from 'react'
 import { useReadingEditor } from '../appearances/reading-preferences'
 import { SettingsSegmentedControl } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
-import { SettingsAlert } from '../settings-shell'
+import { SettingsCardAlert } from '../settings-shell'
 
 function DefaultPermissionSetting(): React.JSX.Element {
   const { preferences, save, error } = useReadingEditor()
@@ -25,7 +25,7 @@ function DefaultPermissionSetting(): React.JSX.Element {
           value={preferences.defaultPermissionMode}
         />
       </SettingsRow>
-      {error && <SettingsAlert>{error}</SettingsAlert>}
+      {error && <SettingsCardAlert>{error}</SettingsCardAlert>}
     </>
   )
 }

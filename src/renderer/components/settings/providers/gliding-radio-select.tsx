@@ -38,14 +38,17 @@ function GlidingRadioSelect<Value extends string>({
       <DropdownMenuTrigger asChild disabled={disabled}>
         <Button
           aria-label={ariaLabel}
-          className={`w-fit justify-between rounded-lg border-border-subtle bg-surface-primary hover:bg-surface-secondary/70 ${className ?? ''}`}
+          className={`group/radio-select w-fit justify-between rounded-lg border-border-subtle bg-surface-primary hover:bg-surface-hover ${className ?? ''}`}
           disabled={disabled}
           ink={false}
           type="button"
           variant="outline"
         >
           {selectedOption?.label}
-          <ChevronDownIcon aria-hidden="true" className="size-3.5 text-text-tertiary" />
+          <ChevronDownIcon
+            aria-hidden="true"
+            className="size-3.5 text-text-tertiary transition-transform duration-150 ease-out group-data-[state=open]/radio-select:rotate-180 motion-reduce:transition-none"
+          />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent

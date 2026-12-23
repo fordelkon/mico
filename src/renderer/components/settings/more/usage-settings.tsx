@@ -98,7 +98,7 @@ function Distribution({
             </div>
             <div
               aria-hidden="true"
-              className="h-2 overflow-hidden rounded-full bg-surface-secondary"
+              className="h-2 overflow-hidden rounded-full bg-surface-well-strong"
             >
               <div
                 className="h-full rounded-full bg-brand/85 transition-[width] duration-200 ease-out motion-reduce:transition-none"
@@ -118,9 +118,13 @@ function UsageReport({ rows }: { rows: UsageRow[] }): React.JSX.Element {
   if (rows.length === 0) {
     return (
       <SettingsSectionCard icon={<ActivityIcon />} title="Activity">
-        <Empty className="border-0 py-6" ink={false}>
+        <Empty className="rounded-none border-0 bg-transparent py-8" ink={false}>
           <EmptyHeader>
-            <EmptyMedia ink={false} variant="icon">
+            <EmptyMedia
+              className="size-10 rounded-xl bg-surface-well text-text-tertiary"
+              ink={false}
+              variant="icon"
+            >
               <ChartNoAxesCombinedIcon />
             </EmptyMedia>
             <EmptyTitle>No runs in this period</EmptyTitle>
@@ -329,7 +333,7 @@ function ContextInspector({
       {measurement ? (
         <div className="space-y-5">
           {budget ? (
-            <div className="space-y-2 rounded-xl border border-border-subtle/75 bg-surface-secondary/45 p-3.5">
+            <div className="space-y-2 rounded-xl border border-border-hairline bg-surface-well p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-medium text-text-secondary">Budget utilization</span>
                 <div className="flex items-center gap-2">
@@ -352,7 +356,7 @@ function ContextInspector({
                 aria-valuemax={100}
                 aria-valuemin={0}
                 aria-valuenow={Math.min(100, Math.max(0, utilizationPct))}
-                className="h-2 w-full overflow-hidden rounded-full bg-surface-secondary"
+                className="h-2 w-full overflow-hidden rounded-full bg-surface-well-strong"
                 role="progressbar"
               >
                 <div
@@ -387,9 +391,13 @@ function ContextInspector({
           ) : null}
         </div>
       ) : (
-        <Empty className="border-0 py-6" ink={false}>
+        <Empty className="rounded-none border-0 bg-transparent py-8" ink={false}>
           <EmptyHeader>
-            <EmptyMedia ink={false} variant="icon">
+            <EmptyMedia
+              className="size-10 rounded-xl bg-surface-well text-text-tertiary"
+              ink={false}
+              variant="icon"
+            >
               <GaugeIcon />
             </EmptyMedia>
             <EmptyTitle>No active request measured yet</EmptyTitle>
@@ -420,6 +428,7 @@ function UsageSettings({
           <RadioSelect
             aria-label="Usage period"
             disabled={state.busy}
+            ink={false}
             onValueChange={setPeriod}
             options={periods}
             value={period}

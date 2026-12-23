@@ -9,8 +9,8 @@ import {
   AlertDialogTitle,
   Badge,
   Button,
-  Card,
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -53,10 +53,11 @@ import {
   SearchIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
-  Trash2Icon
+  Trash2Icon,
+  XIcon
 } from 'lucide-react'
 import * as React from 'react'
-import { SettingsAlert, SettingsPageShell } from '../settings-shell'
+import { SettingsAlert, SettingsPageShell, SettingsSectionCard } from '../settings-shell'
 
 type EditorState = { mode: 'add' } | { mode: 'edit'; entry: SecretEntry }
 
@@ -154,9 +155,11 @@ function SecretEditorDialog({
       }}
       open
     >
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>{isEditing ? 'Rotate secret' : 'Add secret'}</DialogTitle>
+      <DialogContent className="flex max-h-[calc(100dvh-3rem)] min-h-0 flex-col gap-0 [--dialog-p:1.5rem] sm:max-w-md">
+        <DialogHeader className="pb-4">
+          <DialogTitle className="font-serif text-xl font-semibold tracking-heading text-text-primary">
+            {isEditing ? 'Rotate secret' : 'Add secret'}
+          </DialogTitle>
           <DialogDescription>
             {isEditing
               ? `Update details or rotate the encrypted value for ${editingEntry?.name}.`
@@ -164,91 +167,97 @@ function SecretEditorDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form className="space-y-4" noValidate onSubmit={handleSubmit}>
-          {error ? <SettingsAlert>{error}</SettingsAlert> : null}
-
-          <Field invalid={Boolean(nameError)}>
-            <FieldLabel htmlFor="secret-name">Name</FieldLabel>
-            <Input
-              aria-invalid={Boolean(nameError) || undefined}
-              autoComplete="off"
-              className="font-mono"
-              disabled={saving}
-              id="secret-name"
-              ink={false}
-              maxLength={64}
-              onChange={(event) => setName(event.target.value)}
-              placeholder="GITHUB_TOKEN"
-              spellCheck={false}
-              value={name}
-            />
-            <FieldDescription>
-              Start with a letter or underscore. Use letters, numbers, periods, hyphens, or
-              underscores.
-            </FieldDescription>
-            <FieldError ink={false}>{nameError}</FieldError>
-          </Field>
-
-          <Field invalid={Boolean(descriptionError)}>
-            <FieldLabel htmlFor="secret-description">Description (optional)</FieldLabel>
-            <Input
-              aria-invalid={Boolean(descriptionError) || undefined}
-              disabled={saving}
-              id="secret-description"
-              ink={false}
-              maxLength={160}
-              onChange={(event) => setDescription(event.target.value)}
-              placeholder="Personal access token for repository workflows"
-              value={description}
-            />
-            <FieldError ink={false}>{descriptionError}</FieldError>
-          </Field>
-
-          <Field invalid={Boolean(valueError)}>
-            <FieldLabel htmlFor="secret-value">Secret value</FieldLabel>
-            <InputGroup aria-invalid={Boolean(valueError) || undefined} ink={false}>
-              <InputGroupInput
-                aria-invalid={Boolean(valueError) || undefined}
+        <form className="flex min-h-0 flex-1 flex-col" noValidate onSubmit={handleSubmit}>
+          <DialogBody className="-mx-(--dialog-p) space-y-4 px-(--dialog-p) py-1">
+            <Field invalid={Boolean(nameError)}>
+              <FieldLabel htmlFor="secret-name">Name</FieldLabel>
+              <Input
+                aria-invalid={Boolean(nameError) || undefined}
                 autoComplete="off"
                 className="font-mono"
                 disabled={saving}
-                id="secret-value"
-                maxLength={8192}
-                onChange={(event) => setValue(event.target.value)}
-                placeholder={isEditing ? 'Enter a new secret value' : 'Paste secret value'}
+                id="secret-name"
+                ink={false}
+                maxLength={64}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="GITHUB_TOKEN"
                 spellCheck={false}
-                type={visible ? 'text' : 'password'}
-                value={value}
+                value={name}
               />
-              <InputGroupAddon align="inline-end">
-                <InputGroupButton
-                  aria-label={visible ? 'Hide secret value' : 'Show secret value'}
-                  aria-pressed={visible}
-                  disabled={saving}
-                  ink={false}
-                  onClick={() => setVisible((current) => !current)}
-                  size="icon-xs"
-                >
-                  {visible ? <EyeOffIcon /> : <EyeIcon />}
-                </InputGroupButton>
-              </InputGroupAddon>
-            </InputGroup>
-            <FieldDescription>
-              {isEditing
-                ? 'Enter a new value to rotate this secret.'
-                : 'Stored encrypted using OS credential storage; values cannot be viewed after saving.'}
-            </FieldDescription>
-            <FieldError ink={false}>{valueError}</FieldError>
-          </Field>
+              <FieldDescription>
+                Start with a letter or underscore. Use letters, numbers, periods, hyphens, or
+                underscores.
+              </FieldDescription>
+              <FieldError ink={false}>{nameError}</FieldError>
+            </Field>
 
-          <DialogFooter>
+            <Field invalid={Boolean(descriptionError)}>
+              <FieldLabel htmlFor="secret-description">Description (optional)</FieldLabel>
+              <Input
+                aria-invalid={Boolean(descriptionError) || undefined}
+                disabled={saving}
+                id="secret-description"
+                ink={false}
+                maxLength={160}
+                onChange={(event) => setDescription(event.target.value)}
+                placeholder="Personal access token for repository workflows"
+                value={description}
+              />
+              <FieldError ink={false}>{descriptionError}</FieldError>
+            </Field>
+
+            <Field invalid={Boolean(valueError)}>
+              <FieldLabel htmlFor="secret-value">Secret value</FieldLabel>
+              <InputGroup
+                aria-invalid={Boolean(valueError) || undefined}
+                className="border-border-subtle bg-surface-primary shadow-none"
+                ink={false}
+              >
+                <InputGroupInput
+                  aria-invalid={Boolean(valueError) || undefined}
+                  autoComplete="off"
+                  className="font-mono"
+                  disabled={saving}
+                  id="secret-value"
+                  maxLength={8192}
+                  onChange={(event) => setValue(event.target.value)}
+                  placeholder={isEditing ? 'Enter a new secret value' : 'Paste secret value'}
+                  spellCheck={false}
+                  type={visible ? 'text' : 'password'}
+                  value={value}
+                />
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    aria-label={visible ? 'Hide secret value' : 'Show secret value'}
+                    aria-pressed={visible}
+                    disabled={saving}
+                    ink={false}
+                    onClick={() => setVisible((current) => !current)}
+                    size="icon-xs"
+                  >
+                    {visible ? <EyeOffIcon /> : <EyeIcon />}
+                  </InputGroupButton>
+                </InputGroupAddon>
+              </InputGroup>
+              <FieldDescription>
+                {isEditing
+                  ? 'Enter a new value to rotate this secret.'
+                  : 'Stored encrypted using OS credential storage; values cannot be viewed after saving.'}
+              </FieldDescription>
+              <FieldError ink={false}>{valueError}</FieldError>
+            </Field>
+          </DialogBody>
+
+          {error ? <SettingsAlert className="mt-3 shrink-0">{error}</SettingsAlert> : null}
+
+          <DialogFooter className="mt-4">
             <Button
               disabled={saving}
               ink={false}
               onClick={onClose}
               size="sm"
               type="button"
-              variant="outline"
+              variant="ghost"
             >
               Cancel
             </Button>
@@ -393,16 +402,18 @@ function SecretsSettings(): React.JSX.Element {
               {encryptionAvailable ? 'Encrypted' : 'Encryption unavailable'}
             </Badge>
           ) : null}
-          <Button
-            disabled={busy || !canAdd}
-            ink={true}
-            onClick={openAddDialog}
-            size="sm"
-            type="button"
-          >
-            <PlusIcon />
-            Add secret
-          </Button>
+          {!(view && entries.length === 0 && encryptionAvailable) ? (
+            <Button
+              disabled={busy || !canAdd}
+              ink={true}
+              onClick={openAddDialog}
+              size="sm"
+              type="button"
+            >
+              <PlusIcon />
+              Add secret
+            </Button>
+          ) : null}
         </>
       }
       description="Store credentials encrypted with your operating system’s keychain. Values are never displayed in plain text after saving."
@@ -445,147 +456,179 @@ function SecretsSettings(): React.JSX.Element {
       ) : null}
 
       {view ? (
-        <Card className="gap-0 rounded-xl py-0" ink={true} radius={12} shadow="hair" stock="card">
-          <div className="overflow-hidden rounded-xl">
-            <div className="flex flex-wrap items-center gap-2.5 border-b border-border-subtle/70 bg-surface-secondary/35 px-4 py-3">
-              <InputGroup className="min-w-44 flex-1" ink={false}>
-                <InputGroupAddon align="inline-start">
-                  <SearchIcon className="size-3.5 text-text-tertiary" />
-                </InputGroupAddon>
-                <InputGroupInput
-                  aria-label="Search secrets"
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Filter secrets..."
-                  type="search"
-                  value={query}
-                />
-              </InputGroup>
-              <Badge className="font-mono tabular-nums" ink={false} size="sm" variant="outline">
-                {entries.length} / {MAX_SECRETS} secrets
-              </Badge>
-              <IconTooltipButton
-                disabled={busy}
-                icon={<RefreshCwIcon />}
-                ink={false}
-                label="Refresh secrets"
-                onClick={refresh}
-                size="icon-sm"
-                variant="ghost"
+        <SettingsSectionCard
+          aria-label="Stored secrets"
+          contentClassName="overflow-hidden rounded-xl"
+          padded={false}
+        >
+          <div className="flex flex-wrap items-center gap-2.5 border-b border-border-hairline bg-surface-well px-4 py-3">
+            <InputGroup
+              className="min-w-44 flex-1 border-border-subtle bg-surface-primary shadow-none"
+              ink={false}
+            >
+              <InputGroupAddon align="inline-start">
+                <SearchIcon className="size-3.5 text-text-tertiary" />
+              </InputGroupAddon>
+              <InputGroupInput
+                aria-label="Search secrets"
+                className="[&::-webkit-search-cancel-button]:appearance-none"
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Filter secrets..."
+                type="search"
+                value={query}
               />
-            </div>
+              {query ? (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    aria-label="Clear search"
+                    onClick={() => setQuery('')}
+                    size="icon-xs"
+                  >
+                    <XIcon aria-hidden="true" className="size-3" />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : null}
+            </InputGroup>
+            <Badge
+              className="border-border-hairline bg-surface-primary font-mono text-[11px] text-text-secondary tabular-nums"
+              ink={false}
+              size="sm"
+              variant="outline"
+            >
+              {entries.length} / {MAX_SECRETS} secrets
+            </Badge>
+            <IconTooltipButton
+              className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+              disabled={busy}
+              icon={<RefreshCwIcon />}
+              ink={false}
+              label="Refresh secrets"
+              onClick={refresh}
+              size="icon-sm"
+              variant="ghost"
+            />
+          </div>
 
-            {entries.length === 0 ? (
-              <Empty className="border-0 py-10" ink={false}>
-                <EmptyHeader>
-                  <EmptyMedia ink={false} variant="icon">
-                    <KeyRoundIcon />
-                  </EmptyMedia>
-                  <EmptyTitle>No secrets stored</EmptyTitle>
-                  <EmptyDescription>
-                    Add API tokens or credentials to keep them encrypted in your system keychain.
-                  </EmptyDescription>
-                </EmptyHeader>
-                {encryptionAvailable ? (
-                  <EmptyContent>
-                    <Button
-                      disabled={busy}
-                      ink={true}
-                      onClick={openAddDialog}
-                      size="sm"
-                      type="button"
-                    >
-                      <PlusIcon />
-                      Add secret
-                    </Button>
-                  </EmptyContent>
-                ) : null}
-              </Empty>
-            ) : filteredEntries.length === 0 ? (
-              <Empty className="border-0 py-8" ink={false}>
-                <EmptyHeader>
-                  <EmptyMedia ink={false} variant="icon">
-                    <SearchIcon />
-                  </EmptyMedia>
-                  <EmptyTitle>No matching secrets</EmptyTitle>
-                  <EmptyDescription>No stored credentials match “{query.trim()}”.</EmptyDescription>
-                </EmptyHeader>
+          {entries.length === 0 ? (
+            <Empty className="border-0 py-10" ink={false}>
+              <EmptyHeader>
+                <EmptyMedia
+                  className="size-10 rounded-xl bg-surface-well text-text-tertiary"
+                  ink={false}
+                  variant="icon"
+                >
+                  <KeyRoundIcon />
+                </EmptyMedia>
+                <EmptyTitle>No secrets stored</EmptyTitle>
+                <EmptyDescription>
+                  Add API tokens or credentials to keep them encrypted in your system keychain.
+                </EmptyDescription>
+              </EmptyHeader>
+              {encryptionAvailable ? (
                 <EmptyContent>
                   <Button
-                    ink={false}
-                    onClick={() => setQuery('')}
+                    disabled={busy}
+                    ink={true}
+                    onClick={openAddDialog}
                     size="sm"
                     type="button"
-                    variant="outline"
                   >
-                    Clear search
+                    <PlusIcon />
+                    Add secret
                   </Button>
                 </EmptyContent>
-              </Empty>
-            ) : (
-              <ul className="divide-y divide-border-subtle/70">
-                {filteredEntries.map((entry) => (
-                  <li
-                    className="flex items-start justify-between gap-4 px-4 py-3.5 transition-colors duration-150 ease-out hover:bg-surface-secondary/35 motion-reduce:transition-none"
-                    key={entry.id}
-                  >
-                    <div className="flex min-w-0 flex-1 items-start gap-3">
-                      <span
-                        aria-hidden="true"
-                        className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand/10 text-brand [&_svg]:size-4"
-                      >
-                        <KeyRoundIcon />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-[13px] font-medium text-text-primary wrap-anywhere">
-                            {entry.name}
-                          </span>
-                          <Badge
-                            className="font-mono text-[11px] text-text-secondary tabular-nums"
-                            ink={false}
-                            size="sm"
-                            variant="secondary"
-                          >
-                            {entry.hint || '••••'}
-                          </Badge>
-                        </div>
-                        {entry.description ? (
-                          <p className="mt-0.5 text-xs leading-relaxed text-text-secondary wrap-anywhere">
-                            {entry.description}
-                          </p>
-                        ) : null}
-                        <p className="mt-1 text-[11px] text-text-tertiary tabular-nums">
-                          Updated {formatUpdatedDate(entry.updatedAt)}
-                        </p>
+              ) : null}
+            </Empty>
+          ) : filteredEntries.length === 0 ? (
+            <Empty className="border-0 py-8" ink={false}>
+              <EmptyHeader>
+                <EmptyMedia
+                  className="size-10 rounded-xl bg-surface-well text-text-tertiary"
+                  ink={false}
+                  variant="icon"
+                >
+                  <SearchIcon />
+                </EmptyMedia>
+                <EmptyTitle>No matching secrets</EmptyTitle>
+                <EmptyDescription>No stored credentials match “{query.trim()}”.</EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button
+                  ink={false}
+                  onClick={() => setQuery('')}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  Clear search
+                </Button>
+              </EmptyContent>
+            </Empty>
+          ) : (
+            <ul className="divide-y divide-border-hairline">
+              {filteredEntries.map((entry) => (
+                <li
+                  className="flex items-start justify-between gap-4 px-4 py-3.5 transition-colors duration-150 ease-out hover:bg-surface-hover motion-reduce:transition-none"
+                  key={entry.id}
+                >
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
+                    <span
+                      aria-hidden="true"
+                      className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand-surface text-brand [&_svg]:size-4"
+                    >
+                      <KeyRoundIcon />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-[13px] font-medium text-text-primary wrap-anywhere">
+                          {entry.name}
+                        </span>
+                        <Badge
+                          className="font-mono text-[11px] text-text-secondary tabular-nums"
+                          ink={false}
+                          size="sm"
+                          variant="secondary"
+                        >
+                          {entry.hint || '••••'}
+                        </Badge>
                       </div>
+                      {entry.description ? (
+                        <p className="mt-0.5 text-xs leading-relaxed text-text-secondary wrap-anywhere">
+                          {entry.description}
+                        </p>
+                      ) : null}
+                      <p className="mt-1 text-[11px] text-text-tertiary tabular-nums">
+                        Updated {formatUpdatedDate(entry.updatedAt)}
+                      </p>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <IconTooltipButton
-                        disabled={busy || !encryptionAvailable}
-                        icon={<PencilIcon />}
-                        ink={false}
-                        label={`Rotate or edit ${entry.name}`}
-                        onClick={() => openEditDialog(entry)}
-                        size="icon-sm"
-                        tooltip="Rotate / Edit"
-                      />
-                      <IconTooltipButton
-                        className="text-text-secondary hover:bg-danger-surface/80 hover:text-danger"
-                        disabled={busy}
-                        icon={<Trash2Icon />}
-                        ink={false}
-                        label={`Remove ${entry.name}`}
-                        onClick={() => setRemoving(entry)}
-                        size="icon-sm"
-                        tooltip="Remove"
-                      />
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </Card>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <IconTooltipButton
+                      className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                      disabled={busy || !encryptionAvailable}
+                      icon={<PencilIcon />}
+                      ink={false}
+                      label={`Rotate or edit ${entry.name}`}
+                      onClick={() => openEditDialog(entry)}
+                      size="icon-sm"
+                      tooltip="Rotate / Edit"
+                    />
+                    <IconTooltipButton
+                      className="rounded-lg text-text-secondary hover:bg-danger-surface hover:text-danger"
+                      disabled={busy}
+                      icon={<Trash2Icon />}
+                      ink={false}
+                      label={`Remove ${entry.name}`}
+                      onClick={() => setRemoving(entry)}
+                      size="icon-sm"
+                      tooltip="Remove"
+                    />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </SettingsSectionCard>
       ) : null}
 
       {editor ? (
@@ -622,7 +665,7 @@ function SecretsSettings(): React.JSX.Element {
               </AlertDialogCancel>
               <AlertDialogAction
                 disabled={busy}
-                ink={true}
+                ink={false}
                 onClick={(event) => {
                   event.preventDefault()
                   void handleRemove(removing)

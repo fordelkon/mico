@@ -2,8 +2,10 @@ import {
   Badge,
   Button,
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -103,85 +105,95 @@ function ImportServers({
       open={open}
     >
       <DialogTrigger asChild>
-        <Button
-          className="rounded-lg border-border-subtle bg-surface-primary hover:bg-surface-secondary/70"
-          disabled={disabled}
-          ink={false}
-          size="sm"
-          type="button"
-          variant="outline"
-        >
+        <Button disabled={disabled} ink={false} size="sm" type="button" variant="outline">
           <FileJsonIcon aria-hidden="true" />
           Import JSON
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Import MCP servers</DialogTitle>
+      <DialogContent className="flex max-h-[calc(100dvh-3rem)] min-h-0 flex-col gap-0 [--dialog-p:1.5rem] sm:max-w-lg">
+        <DialogHeader className="pb-4">
+          <DialogTitle className="font-serif text-xl font-semibold tracking-heading text-text-primary">
+            Import MCP servers
+          </DialogTitle>
           <DialogDescription>
             Paste a configuration without secrets. Preview it locally, then choose one server to
             review. Discovery starts only when you request it.
           </DialogDescription>
         </DialogHeader>
-        <Textarea
-          aria-label="Server configuration JSON"
-          className="min-h-32 font-mono text-xs"
-          ink={false}
-          maxLength={128 * 1024}
-          onChange={(event) => edit(event.target.value)}
-          placeholder={'{"mcpServers":{"Docs":{"url":"https://example.com/mcp"}}}'}
-          rows={6}
-          spellCheck={false}
-          value={text}
-        />
-        {error ? <SettingsAlert>{error}</SettingsAlert> : null}
-        {servers.length ? (
-          <div className="divide-y divide-border-subtle/70 rounded-xl border border-border-subtle/80 bg-surface-secondary/35">
-            {servers.map((server) => (
-              <div className="flex items-center gap-3 px-3.5 py-3" key={server.id}>
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-medium text-text-primary wrap-anywhere">
-                      {server.name}
+        <DialogBody className="-mx-(--dialog-p) space-y-3 px-(--dialog-p) py-1">
+          <Textarea
+            aria-label="Server configuration JSON"
+            className="min-h-32 font-mono text-xs"
+            ink={false}
+            maxLength={128 * 1024}
+            onChange={(event) => edit(event.target.value)}
+            placeholder={'{"mcpServers":{"Docs":{"url":"https://example.com/mcp"}}}'}
+            rows={6}
+            spellCheck={false}
+            value={text}
+          />
+          {error ? <SettingsAlert>{error}</SettingsAlert> : null}
+          {servers.length ? (
+            <div className="divide-y divide-border-hairline rounded-xl border border-border-hairline bg-surface-well">
+              {servers.map((server) => (
+                <div className="flex items-center gap-3 px-4 py-3" key={server.id}>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-medium text-text-primary wrap-anywhere">
+                        {server.name}
+                      </p>
+                      <Badge
+                        className="border-border-hairline bg-surface-primary font-mono text-[10px] text-text-secondary"
+                        ink={false}
+                        size="sm"
+                        variant="outline"
+                      >
+                        {server.transport === 'http' ? 'HTTP' : 'stdio'}
+                      </Badge>
+                    </div>
+                    <p className="font-mono text-xs text-text-tertiary wrap-anywhere" dir="ltr">
+                      {server.transport === 'http'
+                        ? server.url
+                        : JSON.stringify([server.command, ...server.args])}
                     </p>
-                    <Badge
-                      className="border-border-subtle/80 bg-surface-primary/80 font-mono text-[10px] text-text-secondary"
-                      ink={false}
-                      size="sm"
-                      variant="outline"
-                    >
-                      {server.transport === 'http' ? 'HTTP' : 'stdio'}
-                    </Badge>
                   </div>
-                  <p className="font-mono text-xs text-text-tertiary wrap-anywhere" dir="ltr">
-                    {server.transport === 'http'
-                      ? server.url
-                      : JSON.stringify([server.command, ...server.args])}
-                  </p>
+                  <Button
+                    aria-label={`Review ${server.name}`}
+                    ink={false}
+                    onClick={() => {
+                      setOpen(false)
+                      onSelect(server)
+                    }}
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    Review
+                  </Button>
                 </div>
-                <Button
-                  aria-label={`Review ${server.name}`}
-                  ink={false}
-                  onClick={() => {
-                    setOpen(false)
-                    onSelect(server)
-                  }}
-                  size="sm"
-                  type="button"
-                  variant="outline"
-                >
-                  Review
-                </Button>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="flex justify-end">
-            <Button disabled={!text.trim()} ink={false} onClick={preview} size="sm" type="button">
+              ))}
+            </div>
+          ) : null}
+        </DialogBody>
+        <DialogFooter className="mt-4">
+          <Button
+            ink={false}
+            onClick={() => {
+              edit('')
+              setOpen(false)
+            }}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
+            Cancel
+          </Button>
+          {!servers.length ? (
+            <Button disabled={!text.trim()} ink={true} onClick={preview} size="sm" type="button">
               Preview
             </Button>
-          </div>
-        )}
+          ) : null}
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

@@ -62,12 +62,12 @@ function SettingsPageShell({
           <div className="flex min-w-0 flex-1 items-start gap-3">
             <span
               aria-hidden="true"
-              className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-secondary/85 text-text-secondary [&_svg]:size-4"
+              className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-hairline bg-surface-well text-text-secondary [&_svg]:size-4"
             >
               {icon}
             </span>
             <div className="min-w-0 flex-1">
-              <h1 className="font-serif text-[1.25rem] leading-tight font-semibold tracking-[-0.015em] text-text-primary">
+              <h1 className="font-serif text-[1.25rem] leading-tight font-semibold tracking-heading text-text-primary">
                 {title}
               </h1>
               {description ? (
@@ -209,10 +209,10 @@ function SettingsDetails({
 }): React.JSX.Element {
   return (
     <details className="group/details min-w-0">
-      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-md text-[13px] font-medium text-text-secondary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring">
+      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-md text-[13px] font-medium text-text-secondary transition-colors duration-150 ease-ll-out hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none [&::-webkit-details-marker]:hidden">
         <ChevronRightIcon
           aria-hidden="true"
-          className="size-3.5 shrink-0 group-open/details:rotate-90"
+          className="size-3.5 shrink-0 text-text-tertiary transition-transform duration-150 ease-ll-out group-open/details:rotate-90 group-hover/details:text-text-secondary motion-reduce:transition-none"
         />
         {title}
         {summary ? (
@@ -259,10 +259,27 @@ function SettingsAlert({
   )
 }
 
+type SettingsCardAlertProps = SettingsAlertProps & {
+  wrapperClassName?: string
+}
+
+function SettingsCardAlert({
+  wrapperClassName,
+  ...props
+}: SettingsCardAlertProps): React.JSX.Element {
+  return (
+    <div className={joinClasses('p-4', wrapperClassName)}>
+      <SettingsAlert {...props} />
+    </div>
+  )
+}
+
 export {
   SettingsAlert,
   type SettingsAlertProps,
   type SettingsAlertVariant,
+  SettingsCardAlert,
+  type SettingsCardAlertProps,
   SettingsDetails,
   SettingsPageShell,
   type SettingsPageShellProps,

@@ -44,7 +44,7 @@ function ShortcutKeys({ keys }: { keys: readonly string[] }): React.JSX.Element 
     <KbdGroup className="gap-1.5">
       {keys.map((key, index) => (
         <Kbd
-          className="h-6 min-w-6 rounded-md border border-border-default/80 bg-surface-secondary/85 px-1.5 font-mono text-[11px] font-medium text-text-primary shadow-2xs"
+          className="h-6 min-w-6 rounded-md border border-border-default/80 bg-surface-well px-1.5 font-mono text-[11px] font-medium text-text-primary shadow-2xs"
           ink={false}
           key={`${key}-${index}`}
         >
@@ -215,7 +215,10 @@ function KeybindingsSettings(): React.JSX.Element {
       icon={<Keyboard />}
       title="Keybindings"
     >
-      <InputGroup className="h-9 bg-surface-primary dark:bg-surface-primary" ink={false}>
+      <InputGroup
+        className="h-8 border-border-subtle bg-surface-primary dark:bg-surface-primary"
+        ink={false}
+      >
         <InputGroupAddon align="inline-start">
           <Search aria-hidden="true" className="text-text-tertiary" />
         </InputGroupAddon>
@@ -293,26 +296,29 @@ function KeybindingsSettings(): React.JSX.Element {
           ))}
         </>
       ) : (
-        <Empty
-          className="border border-dashed border-border-default bg-surface-primary/50 py-10"
-          ink={false}
-        >
-          <EmptyHeader>
-            <EmptyMedia ink={false} variant="icon">
-              <Keyboard aria-hidden="true" />
-            </EmptyMedia>
-            <EmptyTitle>No matching shortcuts</EmptyTitle>
-            <EmptyDescription>
-              No shortcuts match “{query.trim()}”. Try searching for an action, category, or key
-              like “{mod}” or “Esc”.
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            <Button ink={false} onClick={() => setQuery('')} size="sm" variant="outline">
-              Clear filter
-            </Button>
-          </EmptyContent>
-        </Empty>
+        <SettingsSectionCard padded={false}>
+          <Empty className="rounded-none border-0 bg-transparent py-10" ink={false}>
+            <EmptyHeader>
+              <EmptyMedia
+                className="size-10 rounded-xl bg-surface-well text-text-tertiary"
+                ink={false}
+                variant="icon"
+              >
+                <Keyboard aria-hidden="true" />
+              </EmptyMedia>
+              <EmptyTitle>No matching shortcuts</EmptyTitle>
+              <EmptyDescription>
+                No shortcuts match “{query.trim()}”. Try searching for an action, category, or key
+                like “{mod}” or “Esc”.
+              </EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <Button ink={false} onClick={() => setQuery('')} size="sm" variant="outline">
+                Clear filter
+              </Button>
+            </EmptyContent>
+          </Empty>
+        </SettingsSectionCard>
       )}
     </SettingsPageShell>
   )

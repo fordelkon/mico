@@ -88,7 +88,7 @@ const verificationBadges = {
   unverified: {
     label: 'Unverified',
     variant: 'outline',
-    className: 'border-border-subtle/80 text-text-tertiary'
+    className: 'border-border-hairline text-text-tertiary'
   }
 } as const satisfies Record<NonNullable<MemoryItem['verificationState']>, VerificationBadgeMeta>
 
@@ -139,6 +139,7 @@ function MemorySettings({ initialProjectId }: { initialProjectId?: string }): Re
           <RadioSelect
             align="end"
             aria-label="Memory workspace"
+            ink={false}
             onValueChange={setProjectId}
             options={projects.map((candidate) => ({
               value: candidate.id,
@@ -281,9 +282,9 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
     <TooltipProvider delayDuration={350}>
       {error && !editor ? <SettingsAlert action={refreshButton}>{error}</SettingsAlert> : null}
 
-      <Tabs className="gap-5" defaultValue="memories">
+      <Tabs className="gap-5" defaultValue="memories" ink={false}>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <TabsList>
+          <TabsList variant="segmented">
             <TabsTrigger value="memories">Memories</TabsTrigger>
             <TabsTrigger value="preferences">Preferences</TabsTrigger>
           </TabsList>
@@ -305,10 +306,10 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
           </div>
         </div>
 
-        <TabsContent className="flex flex-col gap-5" value="memories">
+        <TabsContent className="flex flex-col gap-6" value="memories">
           <div
             aria-label="Filter memories"
-            className="flex flex-wrap items-center gap-2.5 rounded-xl border border-border-subtle/75 bg-surface-secondary/35 p-2.5"
+            className="flex flex-wrap items-center gap-2.5 rounded-xl border border-border-hairline bg-surface-well p-2.5"
             role="search"
           >
             <InputGroup
@@ -338,12 +339,14 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
             </InputGroup>
             <RadioSelect<ScopeFilter>
               aria-label="Filter by scope"
+              ink={false}
               onValueChange={setScope}
               options={scopeFilterOptions}
               value={scope}
             />
             <RadioSelect<CategoryFilter>
               aria-label="Filter by category"
+              ink={false}
               onValueChange={setCategory}
               options={categoryFilterOptions}
               value={category}
@@ -362,7 +365,7 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
               <SettingsSectionCard
                 action={
                   <Badge
-                    className="border-border-subtle bg-surface-primary font-mono text-[11px] text-text-secondary tabular-nums"
+                    className="border-border-hairline bg-surface-primary font-mono text-[11px] text-text-secondary tabular-nums"
                     ink={false}
                     size="sm"
                     variant="outline"
@@ -370,7 +373,7 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
                     {count} / {MAX_MEMORY_RECORDS}
                   </Badge>
                 }
-                contentClassName="divide-y divide-border-subtle/70 overflow-hidden rounded-xl"
+                contentClassName="divide-y divide-border-hairline overflow-hidden rounded-xl"
                 description={
                   group === 'user' ? 'Shared across workspaces.' : `Available in ${project?.name}.`
                 }
@@ -382,7 +385,7 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
                   <Empty className="rounded-none border-0 bg-transparent py-10" ink={false}>
                     <EmptyHeader>
                       <EmptyMedia
-                        className="size-10 rounded-xl bg-surface-secondary text-text-tertiary"
+                        className="size-10 rounded-xl bg-surface-well text-text-tertiary"
                         ink={false}
                         variant="icon"
                       >
@@ -409,7 +412,7 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
                     const verification = verificationBadges[item.verificationState ?? 'unverified']
                     return (
                       <div
-                        className="flex min-w-0 items-start justify-between gap-4 px-5 py-3.5 transition-colors duration-150 ease-out hover:bg-surface-secondary/35 motion-reduce:transition-none"
+                        className="flex min-w-0 items-start justify-between gap-4 px-4 py-3.5 transition-colors duration-150 ease-out hover:bg-surface-hover motion-reduce:transition-none"
                         key={item.key}
                       >
                         <div className="min-w-0 flex-1 space-y-1.5 wrap-anywhere">
@@ -418,7 +421,7 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
                               {item.summary}
                             </p>
                             <Badge
-                              className="border-border-subtle/80 bg-surface-secondary/50 text-text-secondary"
+                              className="border-border-hairline bg-surface-well text-text-secondary"
                               ink={false}
                               size="sm"
                               variant="outline"
@@ -440,7 +443,7 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
                             {item.content}
                           </p>
                           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-xs text-text-tertiary">
-                            <span className="rounded bg-surface-secondary px-1.5 py-0.5 font-mono text-[11px] text-text-secondary">
+                            <span className="rounded bg-inline-code px-1.5 py-0.5 font-mono text-[11px] text-text-secondary">
                               {item.key}
                             </span>
                             <span>{formatProvenance(item.provenance?.sourceKind)}</span>
@@ -457,7 +460,7 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
                         </div>
                         <div className="flex shrink-0 items-center gap-1 pt-0.5">
                           <IconTooltipButton
-                            className="size-7 rounded-lg text-text-tertiary transition-[background-color,color] duration-150 ease-out hover:bg-muted/70 hover:text-text-primary motion-reduce:transition-none"
+                            className="rounded-lg text-text-secondary transition-[background-color,color] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary motion-reduce:transition-none"
                             disabled={busy}
                             icon={<Pencil aria-hidden="true" className="size-3.5" />}
                             ink={false}
@@ -466,12 +469,12 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
                               setError(undefined)
                               setEditor({ kind: 'edit', item })
                             }}
-                            size="icon-xs"
+                            size="icon-sm"
                             type="button"
                             variant="ghost"
                           />
                           <IconTooltipButton
-                            className="size-7 rounded-lg text-text-tertiary transition-[background-color,color] duration-150 ease-out hover:bg-danger-surface/80 hover:text-danger motion-reduce:transition-none"
+                            className="rounded-lg text-text-secondary transition-[background-color,color] duration-150 ease-out hover:bg-danger-surface hover:text-danger motion-reduce:transition-none"
                             disabled={busy}
                             icon={<Trash2 aria-hidden="true" className="size-3.5" />}
                             ink={false}
@@ -480,7 +483,7 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
                               setError(undefined)
                               setEditor({ kind: 'forget', item })
                             }}
-                            size="icon-xs"
+                            size="icon-sm"
                             type="button"
                             variant="ghost"
                           />
@@ -533,6 +536,7 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
                 align="end"
                 aria-label="Maximum related topics"
                 disabled={busy || !settings.automatic}
+                ink={false}
                 onValueChange={(value) => configure({ topics: Number(value) })}
                 options={topicOptions}
                 value={String(settings.topics)}
@@ -584,7 +588,7 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
             </form>
             {preview ? (
               <div
-                className="rounded-lg border border-border-subtle/75 bg-surface-secondary/40 p-3.5"
+                className="rounded-lg border border-border-hairline bg-surface-well p-3.5"
                 role="status"
               >
                 {preview.length === 0 ? (
@@ -592,14 +596,14 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
                     {settings.automatic ? 'No summaries selected.' : 'Automatic recall is off.'}
                   </p>
                 ) : (
-                  <ul className="divide-y divide-border-subtle/60">
+                  <ul className="divide-y divide-border-hairline">
                     {preview.map((item) => (
                       <li
                         className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 py-2 first:pt-0 last:pb-0"
                         key={`${item.scope}:${item.key}`}
                       >
                         <Badge
-                          className="border-border-subtle/80 bg-surface-primary font-mono text-[11px] text-text-secondary"
+                          className="border-border-hairline bg-surface-primary font-mono text-[11px] text-text-secondary"
                           ink={false}
                           size="sm"
                           variant="outline"

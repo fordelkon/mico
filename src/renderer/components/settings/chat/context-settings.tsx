@@ -13,7 +13,7 @@ import { BackgroundModel } from '../background-model'
 import { ModelDialog } from '../providers/model-dialog'
 import { settingsRowListClass } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
-import { SettingsAlert, SettingsSectionCard } from '../settings-shell'
+import { SettingsCardAlert, SettingsSectionCard } from '../settings-shell'
 import { CompactionSetting } from './compaction-setting'
 
 function ModelLimits(): React.JSX.Element | null {
@@ -105,10 +105,12 @@ function ContextSettings(): React.JSX.Element {
           />
         </>
       ) : !error ? (
-        <Spinner aria-label="Loading compaction settings" className="m-4" />
+        <div className="flex min-h-20 items-center justify-center">
+          <Spinner aria-label="Loading compaction settings" />
+        </div>
       ) : null}
       {error && (
-        <SettingsAlert
+        <SettingsCardAlert
           action={
             !value && (
               <Button ink={false} onClick={reload} size="sm" variant="outline">
@@ -118,7 +120,7 @@ function ContextSettings(): React.JSX.Element {
           }
         >
           {error}
-        </SettingsAlert>
+        </SettingsCardAlert>
       )}
     </SettingsSectionCard>
   )

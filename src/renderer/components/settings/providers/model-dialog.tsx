@@ -2,8 +2,10 @@ import { resolveModelInputLimit } from '@mico/coding-agent/contracts'
 import {
   Button,
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   Field,
@@ -16,6 +18,8 @@ import {
 } from '@renderer/components/providers/provider-library'
 import { ModelParametersSchema, type ProviderConfiguration } from '@shared/data/schemas/provider'
 import * as React from 'react'
+
+import { SettingsAlert } from '../settings-shell'
 
 const contextPresets = [
   ['8K', 8_192],
@@ -111,15 +115,14 @@ function ModelDialog({
       }}
     >
       <DialogContent
-        className="max-h-[calc(100vh-2rem)] grid-rows-[auto_minmax(0,1fr)] p-6 font-sans sm:max-w-120"
+        className="flex max-h-[calc(100dvh-3rem)] min-h-0 flex-col gap-0 [--dialog-p:1.5rem] font-sans sm:max-w-120"
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           trigger.focus()
         }}
-        showCloseButton={false}
       >
-        <DialogHeader>
-          <DialogTitle className="font-serif text-xl font-semibold text-text-primary">
+        <DialogHeader className="pb-4">
+          <DialogTitle className="font-serif text-xl font-semibold tracking-heading text-text-primary">
             {model ? 'Edit model' : 'Add model'}
           </DialogTitle>
           <DialogDescription className="truncate text-[13px] text-text-secondary">
@@ -127,152 +130,154 @@ function ModelDialog({
           </DialogDescription>
         </DialogHeader>
         <form
-          className="flex min-h-0 flex-col gap-4"
+          className="flex min-h-0 flex-1 flex-col"
           onChange={() => setError(null)}
           onSubmit={(event) => {
             event.preventDefault()
             void save(event.currentTarget)
           }}
         >
-          <fieldset
-            disabled={saving}
-            className="min-h-0 min-w-0 space-y-4 overflow-y-auto px-1 py-1"
-          >
-            <Field>
-              <FieldLabel htmlFor="model-id">Model ID</FieldLabel>
-              <Input
-                id="model-id"
-                className="font-mono"
-                ink={false}
-                placeholder="e.g. gpt-4o"
-                readOnly={Boolean(model)}
-                value={modelId}
-                onChange={(event) => setModelId(event.target.value)}
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="model-name">Display name</FieldLabel>
-              <Input
-                id="model-name"
-                ink={false}
-                name="displayName"
-                value={displayName}
-                onChange={(event) => setDisplayName(event.target.value)}
-                placeholder={modelId.trim() || 'Optional'}
-              />
-            </Field>
-            <div className="space-y-2 border-t border-border-subtle pt-4">
-              <div className="grid grid-cols-2 gap-3">
-                <Field>
-                  <FieldLabel htmlFor="model-context">Context window</FieldLabel>
-                  <Input
-                    id="model-context"
-                    ink={false}
-                    name="contextWindow"
-                    type="number"
-                    min={2}
-                    placeholder="Auto"
-                    value={context}
-                    onChange={(event) => setContext(event.target.value)}
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="model-output">Max output</FieldLabel>
-                  <Input
-                    id="model-output"
-                    ink={false}
-                    name="maxTokens"
-                    type="number"
-                    min={1}
-                    placeholder="Auto"
-                    value={output}
-                    onChange={(event) => setOutput(event.target.value)}
-                  />
-                </Field>
-              </div>
-              <div
-                role="group"
-                aria-label="Context window presets"
-                className="flex flex-wrap gap-1.5"
-              >
-                {contextPresets.map(([label, size]) => (
+          <DialogBody className="-mx-(--dialog-p) px-(--dialog-p) py-1">
+            <fieldset disabled={saving} className="min-w-0 space-y-4">
+              <Field>
+                <FieldLabel htmlFor="model-id">Model ID</FieldLabel>
+                <Input
+                  id="model-id"
+                  className="font-mono"
+                  ink={false}
+                  placeholder="e.g. gpt-4o"
+                  readOnly={Boolean(model)}
+                  value={modelId}
+                  onChange={(event) => setModelId(event.target.value)}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="model-name">Display name</FieldLabel>
+                <Input
+                  id="model-name"
+                  ink={false}
+                  name="displayName"
+                  value={displayName}
+                  onChange={(event) => setDisplayName(event.target.value)}
+                  placeholder={modelId.trim() || 'Optional'}
+                />
+              </Field>
+              <div className="space-y-2 border-t border-border-hairline pt-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <Field>
+                    <FieldLabel htmlFor="model-context">Context window</FieldLabel>
+                    <Input
+                      id="model-context"
+                      ink={false}
+                      name="contextWindow"
+                      type="number"
+                      min={2}
+                      placeholder="Auto"
+                      value={context}
+                      onChange={(event) => setContext(event.target.value)}
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="model-output">Max output</FieldLabel>
+                    <Input
+                      id="model-output"
+                      ink={false}
+                      name="maxTokens"
+                      type="number"
+                      min={1}
+                      placeholder="Auto"
+                      value={output}
+                      onChange={(event) => setOutput(event.target.value)}
+                    />
+                  </Field>
+                </div>
+                <div
+                  role="group"
+                  aria-label="Context window presets"
+                  className="flex flex-wrap gap-1.5"
+                >
+                  {contextPresets.map(([label, size]) => (
+                    <Button
+                      key={size}
+                      type="button"
+                      aria-label={`Context window ${label}`}
+                      title={`${size.toLocaleString('en-US')} tokens`}
+                      aria-pressed={windowTokens === size}
+                      size="sm"
+                      ink={false}
+                      variant={windowTokens === size ? 'secondary' : 'outline'}
+                      className="h-6 rounded-full px-2.5 text-xs tabular-nums"
+                      onClick={() => {
+                        setContext(String(size))
+                        setError(null)
+                      }}
+                    >
+                      {label}
+                    </Button>
+                  ))}
                   <Button
-                    key={size}
                     type="button"
-                    aria-label={`Context window ${label}`}
-                    title={`${size.toLocaleString('en-US')} tokens`}
-                    aria-pressed={windowTokens === size}
+                    variant="ghost"
                     size="sm"
                     ink={false}
-                    variant={windowTokens === size ? 'secondary' : 'outline'}
-                    className="h-6 rounded-full px-2.5 text-xs tabular-nums"
+                    className="h-6 text-xs"
                     onClick={() => {
-                      setContext(String(size))
+                      setContext('')
+                      setOutput('')
                       setError(null)
                     }}
                   >
-                    {label}
+                    Reset limits
                   </Button>
-                ))}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  ink={false}
-                  className="h-6 text-xs"
-                  onClick={() => {
-                    setContext('')
-                    setOutput('')
-                    setError(null)
-                  }}
+                </div>
+                <p
+                  aria-live="polite"
+                  className="text-xs leading-relaxed text-text-secondary tabular-nums"
                 >
-                  Reset limits
-                </Button>
+                  {inputTokens !== undefined
+                    ? `${inputTokens.toLocaleString('en-US')} input tokens · ${(windowTokens - inputTokens).toLocaleString('en-US')} reserved for output`
+                    : context
+                      ? 'Enter a valid context window larger than the output limit.'
+                      : 'Leave limits blank to use model defaults.'}
+                </p>
               </div>
-              <p
-                aria-live="polite"
-                className="text-xs leading-relaxed text-text-secondary tabular-nums"
-              >
-                {inputTokens !== undefined
-                  ? `${inputTokens.toLocaleString('en-US')} input tokens · ${(windowTokens - inputTokens).toLocaleString('en-US')} reserved for output`
-                  : context
-                    ? 'Enter a valid context window larger than the output limit.'
-                    : 'Leave limits blank to use model defaults.'}
-              </p>
-            </div>
-            <Field>
-              <FieldLabel htmlFor="model-temperature">Temperature</FieldLabel>
-              <Input
-                id="model-temperature"
-                name="temperature"
-                type="number"
-                min={0}
-                max={maxTemperature}
-                step="any"
-                ink={false}
-                placeholder={`Default (0–${maxTemperature})`}
-                defaultValue={model?.parameters?.temperature}
-              />
-              <p className="text-xs leading-relaxed text-text-secondary">
-                Lower values give more consistent answers.{' '}
-                {protocol !== 'ollama' &&
-                  'Set Thinking depth to Off in Chat to send temperature with your request.'}
-              </p>
-            </Field>
-          </fieldset>
-          {error && (
-            <p role="alert" className="text-sm text-danger">
-              {error}
-            </p>
-          )}
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" ink={false} disabled={saving} onClick={onClose}>
+              <Field>
+                <FieldLabel htmlFor="model-temperature">Temperature</FieldLabel>
+                <Input
+                  id="model-temperature"
+                  name="temperature"
+                  type="number"
+                  min={0}
+                  max={maxTemperature}
+                  step="any"
+                  ink={false}
+                  placeholder={`Default (0–${maxTemperature})`}
+                  defaultValue={model?.parameters?.temperature}
+                />
+                <p className="text-xs leading-relaxed text-text-secondary">
+                  Lower values give more consistent answers.{' '}
+                  {protocol !== 'ollama' &&
+                    'Set Thinking depth to Off in Chat to send temperature with your request.'}
+                </p>
+              </Field>
+            </fieldset>
+          </DialogBody>
+          {error ? <SettingsAlert className="mt-3 shrink-0">{error}</SettingsAlert> : null}
+          <DialogFooter className="mt-4">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              ink={false}
+              disabled={saving}
+              onClick={onClose}
+            >
               Cancel
             </Button>
-            <Button type="submit" disabled={saving || !modelId.trim()} ink={false}>
+            <Button type="submit" size="sm" disabled={saving || !modelId.trim()} ink={true}>
               {saving ? 'Saving…' : model ? 'Save changes' : 'Add model'}
             </Button>
-          </div>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

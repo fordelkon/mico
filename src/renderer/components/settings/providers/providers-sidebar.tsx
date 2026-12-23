@@ -2,6 +2,7 @@ import {
   Button,
   InputGroup,
   InputGroupAddon,
+  InputGroupButton,
   InputGroupInput,
   Tooltip,
   TooltipContent,
@@ -12,7 +13,7 @@ import { ProviderIcon } from '@renderer/components/providers/provider-icon'
 import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
 import { sortByEnabledOrder } from '@renderer/utils/enabled-order'
 import type { CustomProvider, ModelProvider } from '@shared/data/schemas/provider'
-import { PlusIcon, Search } from 'lucide-react'
+import { PlusIcon, Search, XIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { CustomProviderDialog } from './custom-provider-dialog'
@@ -92,14 +93,14 @@ function ProvidersSidebar({
   return (
     <TooltipProvider delayDuration={350}>
       <aside
-        className="providers-sidebar flex h-full shrink-0 flex-col overflow-hidden border-r border-border-subtle/70 bg-surface-secondary/35 transition-[width] duration-200 ease-out motion-reduce:transition-none dark:bg-surface-tertiary/30"
+        className="providers-sidebar flex h-full shrink-0 flex-col overflow-hidden border-r border-border-hairline bg-surface-well transition-[width] duration-200 ease-out motion-reduce:transition-none"
         onBlurCapture={collapseWhenFocusLeavesRail}
         onMouseLeave={collapseWhenPointerLeavesRail}
         ref={railRef}
         data-searching={isExpanded}
       >
         <nav aria-label="Providers" className="flex min-h-0 flex-1 flex-col">
-          <div className="flex h-13 shrink-0 items-center border-b border-border-subtle/60 px-2.5">
+          <div className="flex h-13 shrink-0 items-center border-b border-border-hairline px-2.5">
             {isExpanded ? (
               <InputGroup
                 aria-label="Provider search"
@@ -111,20 +112,34 @@ function ProvidersSidebar({
                 </InputGroupAddon>
                 <InputGroupInput
                   aria-label="Search providers"
-                  className="text-xs"
+                  className="text-xs [&::-webkit-search-cancel-button]:appearance-none"
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder="Search providers"
                   ref={searchInputRef}
                   type="search"
                   value={query}
                 />
+                {query ? (
+                  <InputGroupAddon align="inline-end">
+                    <InputGroupButton
+                      aria-label="Clear search"
+                      onClick={() => {
+                        setQuery('')
+                        searchInputRef.current?.focus()
+                      }}
+                      size="icon-xs"
+                    >
+                      <XIcon aria-hidden="true" className="size-3" />
+                    </InputGroupButton>
+                  </InputGroupAddon>
+                ) : null}
               </InputGroup>
             ) : (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
                     aria-label="Search providers"
-                    className="providers-sidebar__search mx-auto size-9 rounded-lg text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-sidebar-row-hover hover:text-text-primary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+                    className="providers-sidebar__search mx-auto size-8 rounded-lg text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
                     ink={false}
                     onClick={() => setIsExpanded(true)}
                     size="icon"
@@ -147,7 +162,7 @@ function ProvidersSidebar({
               <div className="relative flex flex-col gap-1.5" {...containerProps}>
                 <span
                   {...highlightProps}
-                  className={`${highlightProps.className} inset-x-0 rounded-lg bg-sidebar-row-hover dark:bg-surface-primary/65`}
+                  className={`${highlightProps.className} inset-x-0 rounded-lg bg-surface-hover`}
                 />
                 {visibleProviders.map((provider) => {
                   const isActive = provider.id === activeProviderId
@@ -206,7 +221,7 @@ function ProvidersSidebar({
             )}
           </div>
         </nav>
-        <div className="shrink-0 border-t border-border-subtle/60 px-2.5 py-2.5">
+        <div className="shrink-0 border-t border-border-hairline px-2.5 py-2.5">
           <Tooltip>
             <CustomProviderDialog
               onAdded={onCustomProviderAdded}
@@ -216,7 +231,7 @@ function ProvidersSidebar({
               <TooltipTrigger asChild>
                 <Button
                   aria-label="Add custom provider"
-                  className="h-10 w-full justify-start gap-0 overflow-hidden rounded-lg px-2.5 text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-sidebar-row-hover hover:text-text-primary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+                  className="h-10 w-full justify-start gap-0 overflow-hidden rounded-lg px-2.5 text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
                   ink={false}
                   variant="ghost"
                 >

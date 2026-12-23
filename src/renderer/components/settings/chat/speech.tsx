@@ -5,6 +5,7 @@ import * as React from 'react'
 import { useReadingEditor, useReadingPreferences } from '../appearances/reading-preferences'
 import { SettingsRangeSlider } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
+import './speech.css'
 
 function localVoices(): SpeechSynthesisVoice[] {
   if (!window.SpeechSynthesisUtterance) return []
@@ -70,14 +71,20 @@ function SpeechButton({ text }: { text: string }): React.JSX.Element | null {
   return (
     <>
       <IconTooltipButton
-        icon={playing ? <SquareIcon /> : <Volume2Icon />}
+        className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-ll-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.96] data-[speech-state=playing]:bg-brand-surface data-[speech-state=playing]:text-brand motion-reduce:transition-none motion-reduce:active:scale-100"
+        data-speech-state={playing ? 'playing' : undefined}
+        icon={playing ? <SquareIcon aria-hidden="true" /> : <Volume2Icon aria-hidden="true" />}
         ink={false}
         label={playing ? 'Stop reading' : 'Read aloud'}
         onClick={() => play(text)}
         size="icon-xs"
       />
       {error ? (
-        <span className="text-xs text-destructive" role="alert">
+        <span
+          className="ml-1 inline-flex items-center rounded-md border border-danger-border/50 bg-danger-surface px-2 py-0.5 text-[11px] leading-snug font-normal text-danger"
+          data-speech-error=""
+          role="alert"
+        >
           {error}
         </span>
       ) : null}
@@ -119,7 +126,7 @@ function SpeechSettings(): React.JSX.Element {
 
       {preferences.readAloud && voices.length > 0 ? <VoiceSettings voices={voices} /> : null}
       {error ? (
-        <p className="px-5 py-3 text-xs text-destructive" role="alert">
+        <p className="px-4 py-3 text-xs text-destructive" role="alert">
           {error}
         </p>
       ) : null}
@@ -139,6 +146,7 @@ function VoiceSettings({ voices }: { voices: SpeechSynthesisVoice[] }): React.JS
           aria-label="Voice"
           className="max-w-full"
           contentClassName="max-h-64 overflow-y-auto"
+          ink={false}
           onValueChange={(voice) => save({ voice })}
           options={[
             { label: 'First local voice', value: '' },
@@ -183,7 +191,7 @@ function VoiceSettings({ voices }: { voices: SpeechSynthesisVoice[] }): React.JS
         </div>
       </SettingsRow>
       {error || speech.error ? (
-        <p className="px-5 py-3 text-xs text-destructive" role="alert">
+        <p className="px-4 py-3 text-xs text-destructive" role="alert">
           {error || speech.error}
         </p>
       ) : null}

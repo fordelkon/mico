@@ -64,9 +64,14 @@ function ProvidersSettings(): React.JSX.Element {
   }
 
   return (
-    <SettingsPageShell icon={<Bot />} title="Providers" layout="split">
+    <SettingsPageShell
+      description="Configure model providers, API credentials, and per-model parameters."
+      icon={<Bot />}
+      title="Providers"
+      layout="split"
+    >
       {loadError ? (
-        <div className="shrink-0 border-b border-border-subtle/60 px-6 py-3 sm:px-8">
+        <div className="shrink-0 border-b border-border-hairline px-6 py-3 sm:px-8">
           <SettingsAlert variant="destructive">{loadError}</SettingsAlert>
         </div>
       ) : null}

@@ -143,7 +143,7 @@ function ProviderTestMenu({
       trigger={
         <Button
           aria-label={`Test ${providerLabel} model`}
-          className="h-8 w-12 gap-1 rounded-lg border-border-subtle bg-surface-primary px-1.5 hover:bg-surface-secondary/70"
+          className="group/test-menu h-8 w-12 gap-1 rounded-lg border-border-subtle bg-surface-primary px-1.5 hover:bg-surface-hover"
           disabled={!hasModels}
           ink={false}
           type="button"
@@ -164,7 +164,10 @@ function ProviderTestMenu({
           ) : (
             <ZapIcon aria-hidden="true" />
           )}
-          <ChevronDownIcon aria-hidden="true" className="size-3" />
+          <ChevronDownIcon
+            aria-hidden="true"
+            className="size-3 transition-transform duration-150 ease-out group-data-[state=open]/test-menu:rotate-180 motion-reduce:transition-none"
+          />
         </Button>
       }
     >

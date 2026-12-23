@@ -47,7 +47,7 @@ function StatList({
   items: readonly (readonly [string, React.ReactNode])[]
 }): React.JSX.Element {
   return (
-    <dl className="divide-y divide-border-subtle/70 text-sm">
+    <dl className="divide-y divide-border-hairline text-sm">
       {items.map(([label, value]) => (
         <div
           className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 first:pt-0 last:pb-0"

@@ -10,6 +10,7 @@ import {
   Badge,
   Button,
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -112,7 +113,7 @@ function HookRuleRow({
   const scope = workspaceLabel(rule.projectId, projects)
 
   return (
-    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 px-5 py-3.5 transition-[background-color] duration-150 ease-out hover:bg-surface-secondary/45 motion-reduce:transition-none">
+    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 px-4 py-3.5 transition-[background-color] duration-150 ease-out hover:bg-surface-hover motion-reduce:transition-none">
       <div
         className={
           rule.enabled
@@ -143,7 +144,7 @@ function HookRuleRow({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <code className="inline-flex max-w-full items-center rounded-md border border-border-subtle/80 bg-surface-secondary/75 px-2 py-0.5 font-mono text-[11px] leading-relaxed text-text-secondary wrap-anywhere">
+          <code className="inline-flex max-w-full items-center rounded-md border border-border-hairline bg-surface-well px-2 py-0.5 font-mono text-[11px] leading-relaxed text-text-secondary wrap-anywhere">
             {conditionSummary(rule)}
           </code>
         </div>
@@ -161,6 +162,7 @@ function HookRuleRow({
           onCheckedChange={onToggle}
         />
         <IconTooltipButton
+          className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
           icon={<PencilIcon />}
           ink={false}
           label={`Edit ${rule.name}`}
@@ -169,7 +171,7 @@ function HookRuleRow({
           tooltip="Edit rule"
         />
         <IconTooltipButton
-          className="text-text-tertiary hover:bg-danger-surface hover:text-danger"
+          className="rounded-lg text-text-secondary hover:bg-danger-surface hover:text-danger"
           icon={<Trash2Icon />}
           ink={false}
           label={`Delete ${rule.name}`}
@@ -269,179 +271,186 @@ function HookRuleDialog({
       }}
       open
     >
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{isExisting ? 'Edit hook rule' : 'New hook rule'}</DialogTitle>
+      <DialogContent className="flex max-h-[calc(100dvh-3rem)] min-h-0 flex-col gap-0 [--dialog-p:1.5rem] sm:max-w-lg">
+        <DialogHeader className="pb-4">
+          <DialogTitle className="font-serif text-xl font-semibold tracking-heading text-text-primary">
+            {isExisting ? 'Edit hook rule' : 'New hook rule'}
+          </DialogTitle>
           <DialogDescription>
             Evaluate tool calls before execution. Matching rules require approval or block the call
             outright.
           </DialogDescription>
         </DialogHeader>
 
-        {error ? <SettingsAlert>{error}</SettingsAlert> : null}
-        {validationErrors.form ? <SettingsAlert>{validationErrors.form}</SettingsAlert> : null}
-
         <form
-          className="flex flex-col gap-4"
+          className="flex min-h-0 flex-1 flex-col"
           id="hook-rule-form"
           onSubmit={(e) => void handleSubmit(e)}
         >
-          <Field invalid={Boolean(validationErrors.name)}>
-            <FieldLabel htmlFor={nameId}>Name</FieldLabel>
-            <Input
-              aria-invalid={Boolean(validationErrors.name) || undefined}
-              autoFocus
-              id={nameId}
-              ink={false}
-              maxLength={80}
-              onChange={(event) => {
-                clearFieldError('name')
-                setRule({ ...rule, name: event.target.value })
-              }}
-              placeholder="Guard environment files"
-              value={rule.name}
-            />
-            <FieldError ink={false}>{validationErrors.name}</FieldError>
-          </Field>
-
-          <Field>
-            <FieldLabel>Action</FieldLabel>
-            <SettingsSegmentedControl
-              aria-label="Rule action"
-              onValueChange={(action) => setRule({ ...rule, action })}
-              options={ACTION_OPTIONS}
-              value={rule.action}
-            />
-          </Field>
-
-          <Field invalid={Boolean(validationErrors.tool)}>
-            <FieldLabel htmlFor={toolId}>Tool</FieldLabel>
-            <Input
-              aria-invalid={Boolean(validationErrors.tool) || undefined}
-              className="font-mono text-xs"
-              id={toolId}
-              ink={false}
-              maxLength={128}
-              onChange={(event) => {
-                clearFieldError('tool')
-                setRule({ ...rule, tool: event.target.value })
-              }}
-              placeholder="*"
-              value={rule.tool}
-            />
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              {TOOL_PRESETS.map((preset) => {
-                const active = rule.tool.trim() === preset
-                return (
-                  <Button
-                    className="font-mono text-[11px]"
-                    ink={false}
-                    key={preset}
-                    onClick={() => {
-                      clearFieldError('tool')
-                      setRule({ ...rule, tool: preset })
-                    }}
-                    size="xs"
-                    type="button"
-                    variant={active ? 'secondary' : 'outline'}
-                  >
-                    {preset}
-                  </Button>
-                )
-              })}
-            </div>
-            <FieldDescription>
-              Use <code className="font-mono">*</code> to match every tool, or choose an exact tool
-              name.
-            </FieldDescription>
-            <FieldError ink={false}>{validationErrors.tool}</FieldError>
-          </Field>
-
-          <Field>
-            <FieldLabel>Workspace scope</FieldLabel>
-            <RadioSelect
-              aria-label="Workspace scope"
-              className="w-full"
-              onValueChange={(projectId) => setRule({ ...rule, projectId: projectId || null })}
-              options={options}
-              value={scopeValue}
-            />
-          </Field>
-
-          <Field>
-            <FieldLabel>Match condition</FieldLabel>
-            <SettingsSegmentedControl
-              aria-label="Match condition"
-              onValueChange={(field) => {
-                clearFieldError('contains')
-                setRule({
-                  ...rule,
-                  field,
-                  contains: field === 'always' ? '' : rule.contains
-                })
-              }}
-              options={FIELD_OPTIONS}
-              value={rule.field}
-            />
-          </Field>
-
-          {rule.field !== 'always' ? (
-            <Field invalid={Boolean(validationErrors.contains)}>
-              <FieldLabel htmlFor={containsId}>Contains text</FieldLabel>
+          <DialogBody className="-mx-(--dialog-p) flex min-w-0 flex-col gap-4 px-(--dialog-p) py-1">
+            <Field invalid={Boolean(validationErrors.name)}>
+              <FieldLabel htmlFor={nameId}>Name</FieldLabel>
               <Input
-                aria-invalid={Boolean(validationErrors.contains) || undefined}
+                aria-invalid={Boolean(validationErrors.name) || undefined}
+                autoFocus
+                id={nameId}
+                ink={false}
+                maxLength={80}
+                onChange={(event) => {
+                  clearFieldError('name')
+                  setRule({ ...rule, name: event.target.value })
+                }}
+                placeholder="Guard environment files"
+                value={rule.name}
+              />
+              <FieldError ink={false}>{validationErrors.name}</FieldError>
+            </Field>
+
+            <Field>
+              <FieldLabel>Action</FieldLabel>
+              <SettingsSegmentedControl
+                aria-label="Rule action"
+                onValueChange={(action) => setRule({ ...rule, action })}
+                options={ACTION_OPTIONS}
+                value={rule.action}
+              />
+            </Field>
+
+            <Field invalid={Boolean(validationErrors.tool)}>
+              <FieldLabel htmlFor={toolId}>Tool</FieldLabel>
+              <Input
+                aria-invalid={Boolean(validationErrors.tool) || undefined}
                 className="font-mono text-xs"
-                id={containsId}
+                id={toolId}
+                ink={false}
+                maxLength={128}
+                onChange={(event) => {
+                  clearFieldError('tool')
+                  setRule({ ...rule, tool: event.target.value })
+                }}
+                placeholder="*"
+                value={rule.tool}
+              />
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                {TOOL_PRESETS.map((preset) => {
+                  const active = rule.tool.trim() === preset
+                  return (
+                    <Button
+                      className="font-mono text-[11px]"
+                      ink={false}
+                      key={preset}
+                      onClick={() => {
+                        clearFieldError('tool')
+                        setRule({ ...rule, tool: preset })
+                      }}
+                      size="xs"
+                      type="button"
+                      variant={active ? 'secondary' : 'outline'}
+                    >
+                      {preset}
+                    </Button>
+                  )
+                })}
+              </div>
+              <FieldDescription>
+                Use <code className="font-mono">*</code> to match every tool, or choose an exact
+                tool name.
+              </FieldDescription>
+              <FieldError ink={false}>{validationErrors.tool}</FieldError>
+            </Field>
+
+            <Field>
+              <FieldLabel>Workspace scope</FieldLabel>
+              <RadioSelect
+                aria-label="Workspace scope"
+                className="w-full max-w-full justify-between [&_span]:truncate"
+                ink={false}
+                onValueChange={(projectId) => setRule({ ...rule, projectId: projectId || null })}
+                options={options}
+                value={scopeValue}
+              />
+            </Field>
+
+            <Field>
+              <FieldLabel>Match condition</FieldLabel>
+              <SettingsSegmentedControl
+                aria-label="Match condition"
+                onValueChange={(field) => {
+                  clearFieldError('contains')
+                  setRule({
+                    ...rule,
+                    field,
+                    contains: field === 'always' ? '' : rule.contains
+                  })
+                }}
+                options={FIELD_OPTIONS}
+                value={rule.field}
+              />
+            </Field>
+
+            {rule.field !== 'always' ? (
+              <Field invalid={Boolean(validationErrors.contains)}>
+                <FieldLabel htmlFor={containsId}>Contains text</FieldLabel>
+                <Input
+                  aria-invalid={Boolean(validationErrors.contains) || undefined}
+                  className="font-mono text-xs"
+                  id={containsId}
+                  ink={false}
+                  maxLength={256}
+                  onChange={(event) => {
+                    clearFieldError('contains')
+                    setRule({ ...rule, contains: event.target.value })
+                  }}
+                  placeholder={rule.field === 'file_path' ? '.env' : 'rm -rf'}
+                  value={rule.contains}
+                />
+                <FieldDescription>
+                  Literal substring match against the tool input. Paths and shell syntax are not
+                  parsed.
+                </FieldDescription>
+                <FieldError ink={false}>{validationErrors.contains}</FieldError>
+              </Field>
+            ) : null}
+
+            <Field invalid={Boolean(validationErrors.reason)}>
+              <FieldLabel htmlFor={reasonId}>Reason shown to model/user</FieldLabel>
+              <Input
+                aria-invalid={Boolean(validationErrors.reason) || undefined}
+                id={reasonId}
                 ink={false}
                 maxLength={256}
                 onChange={(event) => {
-                  clearFieldError('contains')
-                  setRule({ ...rule, contains: event.target.value })
+                  clearFieldError('reason')
+                  setRule({ ...rule, reason: event.target.value })
                 }}
-                placeholder={rule.field === 'file_path' ? '.env' : 'rm -rf'}
-                value={rule.contains}
+                placeholder="Optional explanation shown when this rule triggers"
+                value={rule.reason}
               />
-              <FieldDescription>
-                Literal substring match against the tool input. Paths and shell syntax are not
-                parsed.
-              </FieldDescription>
-              <FieldError ink={false}>{validationErrors.contains}</FieldError>
+              <FieldError ink={false}>{validationErrors.reason}</FieldError>
             </Field>
+          </DialogBody>
+
+          {error ? <SettingsAlert className="mt-3 shrink-0">{error}</SettingsAlert> : null}
+          {validationErrors.form ? (
+            <SettingsAlert className="mt-3 shrink-0">{validationErrors.form}</SettingsAlert>
           ) : null}
 
-          <Field invalid={Boolean(validationErrors.reason)}>
-            <FieldLabel htmlFor={reasonId}>Reason shown to model/user</FieldLabel>
-            <Input
-              aria-invalid={Boolean(validationErrors.reason) || undefined}
-              id={reasonId}
+          <DialogFooter className="mt-4">
+            <Button
+              disabled={saving}
               ink={false}
-              maxLength={256}
-              onChange={(event) => {
-                clearFieldError('reason')
-                setRule({ ...rule, reason: event.target.value })
-              }}
-              placeholder="Optional explanation shown when this rule triggers"
-              value={rule.reason}
-            />
-            <FieldError ink={false}>{validationErrors.reason}</FieldError>
-          </Field>
+              onClick={onClose}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              Cancel
+            </Button>
+            <Button disabled={saving} ink={true} size="sm" type="submit">
+              {isExisting ? 'Save rule' : 'Add rule'}
+            </Button>
+          </DialogFooter>
         </form>
-
-        <DialogFooter>
-          <Button
-            disabled={saving}
-            ink={false}
-            onClick={onClose}
-            size="sm"
-            type="button"
-            variant="ghost"
-          >
-            Cancel
-          </Button>
-          <Button disabled={saving} form="hook-rule-form" ink={true} size="sm" type="submit">
-            {isExisting ? 'Save rule' : 'Add rule'}
-          </Button>
-        </DialogFooter>
       </DialogContent>
     </Dialog>
   )
@@ -508,7 +517,7 @@ function HookTester({
             placeholder="Bash"
             value={tool}
           />
-          <div className="flex flex-wrap items-center gap-1 pt-0.5">
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
             {TEST_TOOL_PRESETS.map((preset) => (
               <Button
                 className="font-mono text-[11px]"
@@ -517,7 +526,7 @@ function HookTester({
                 onClick={() => setTool(preset)}
                 size="xs"
                 type="button"
-                variant={trimmedTool === preset ? 'secondary' : 'ghost'}
+                variant={trimmedTool === preset ? 'secondary' : 'outline'}
               >
                 {preset}
               </Button>
@@ -529,7 +538,8 @@ function HookTester({
           <FieldLabel>Workspace</FieldLabel>
           <RadioSelect
             aria-label="Test workspace scope"
-            className="w-full"
+            className="w-full max-w-full justify-between [&_span]:truncate"
+            ink={false}
             onValueChange={setProjectId}
             options={options}
             value={resolvedProjectId}
@@ -563,7 +573,7 @@ function HookTester({
 
       <div
         aria-live="polite"
-        className="rounded-xl border border-border-subtle/80 bg-surface-secondary/50 p-3.5"
+        className="rounded-xl border border-border-hairline bg-surface-well p-3.5"
         role="status"
       >
         {verdict === 'idle' ? (
@@ -599,7 +609,7 @@ function HookTester({
             </div>
 
             {matchedRules.length > 0 ? (
-              <ul className="space-y-1.5 border-t border-border-subtle/70 pt-2.5">
+              <ul className="space-y-1.5 border-t border-border-hairline pt-2.5">
                 {matchedRules.map((rule) => (
                   <li className="flex flex-wrap items-center gap-2 text-xs" key={rule.id}>
                     <Badge
@@ -674,16 +684,18 @@ function HooksSettings(): React.JSX.Element {
 
             <SettingsSectionCard
               action={
-                <Button
-                  disabled={value.hooks.length >= MAX_HOOK_RULES}
-                  ink={true}
-                  onClick={openNewRule}
-                  size="sm"
-                  type="button"
-                >
-                  <PlusIcon />
-                  Add rule
-                </Button>
+                value.hooks.length > 0 ? (
+                  <Button
+                    disabled={value.hooks.length >= MAX_HOOK_RULES}
+                    ink={true}
+                    onClick={openNewRule}
+                    size="sm"
+                    type="button"
+                  >
+                    <PlusIcon />
+                    Add rule
+                  </Button>
+                ) : undefined
               }
               contentClassName={value.hooks.length > 0 ? settingsRowListClass : undefined}
               description="Enabled rules run before matching tool calls across new turns."
@@ -701,7 +713,11 @@ function HooksSettings(): React.JSX.Element {
               {value.hooks.length === 0 ? (
                 <Empty className="border-0 px-6 py-10" ink={false}>
                   <EmptyHeader>
-                    <EmptyMedia ink={false} variant="icon">
+                    <EmptyMedia
+                      className="size-10 rounded-xl bg-surface-well text-text-tertiary"
+                      ink={false}
+                      variant="icon"
+                    >
                       <WebhookIcon />
                     </EmptyMedia>
                     <EmptyTitle>No hook rules configured</EmptyTitle>

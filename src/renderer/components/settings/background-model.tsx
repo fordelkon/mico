@@ -106,6 +106,7 @@ function BackgroundModel({
         className="min-w-0 max-w-64"
         contentClassName="max-h-72 max-w-80 overflow-y-auto"
         disabled={disabled || !isLoaded}
+        ink={false}
         onValueChange={(id) => onChange(id || null)}
         options={options}
         value={value ?? ''}

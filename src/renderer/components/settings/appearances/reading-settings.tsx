@@ -102,6 +102,7 @@ function ReadingSettings(): React.JSX.Element {
           <RadioSelect
             align="end"
             aria-label="Interface font"
+            ink={false}
             onValueChange={(interfaceFont) => save({ interfaceFont })}
             options={[
               { value: 'default', label: 'Mico default' },
@@ -188,6 +189,7 @@ function ReadingSettings(): React.JSX.Element {
           <RadioSelect
             align="end"
             aria-label="Code font"
+            ink={false}
             onValueChange={(codeFont) => save({ codeFont })}
             options={[
               { value: 'jetbrains', label: 'JetBrains Mono' },
@@ -233,8 +235,8 @@ function ReadingSettings(): React.JSX.Element {
         padded={false}
         title="Live preview"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle/70 bg-surface-secondary/50 px-5 py-2.5">
-          <span className="text-[11px] font-medium tracking-wide text-text-tertiary uppercase">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline bg-code-header px-4 py-2.5">
+          <span className="text-[11px] font-semibold tracking-eyebrow text-text-tertiary uppercase">
             Conversation sample
           </span>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -248,7 +250,7 @@ function ReadingSettings(): React.JSX.Element {
               {densityLabels[preferences.density]}
             </Badge>
             <Badge
-              className="text-[11px] font-normal text-text-secondary"
+              className="border-border-hairline bg-surface-primary text-[11px] font-normal text-text-secondary"
               ink={false}
               size="sm"
               variant="outline"
@@ -258,7 +260,7 @@ function ReadingSettings(): React.JSX.Element {
           </div>
         </div>
 
-        <div className="bg-chat-canvas/55 px-5 py-5" style={previewStyle}>
+        <div className="bg-chat-canvas px-4 py-5" style={previewStyle}>
           <div className="mx-auto flex w-full max-w-(--chat-column-max-width,48rem) flex-col gap-4">
             <div className="flex justify-end">
               <div className="max-w-[85%] rounded-2xl bg-chat-user px-3.5 py-2 text-[13.5px] leading-relaxed text-chat-user-foreground">

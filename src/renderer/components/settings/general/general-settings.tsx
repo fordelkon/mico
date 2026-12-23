@@ -42,7 +42,11 @@ function GeneralSettings(): React.JSX.Element {
   }
 
   return (
-    <SettingsPageShell icon={<Settings2 />} title="General">
+    <SettingsPageShell
+      description="Configure title generation and desktop window behavior."
+      icon={<Settings2 />}
+      title="General"
+    >
       {error ? (
         <SettingsAlert
           action={
@@ -105,6 +109,7 @@ function GeneralSettings(): React.JSX.Element {
                     align="end"
                     aria-label="Tool model thinking"
                     disabled={saving}
+                    ink={false}
                     value={value.titleThinking}
                     options={[
                       { value: 'none', label: 'Off' },
@@ -117,7 +122,7 @@ function GeneralSettings(): React.JSX.Element {
                   />
                 </SettingsRow>
 
-                <div className="px-5 py-2">
+                <div className="px-4 py-2.5">
                   <SettingsDetails
                     title="Title instructions"
                     summary={

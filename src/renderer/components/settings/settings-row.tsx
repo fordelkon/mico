@@ -48,7 +48,7 @@ function SettingsRow({
         {icon ? (
           <span
             aria-hidden="true"
-            className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface-secondary/85 text-text-secondary [&_svg]:size-3.5"
+            className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg border border-border-hairline bg-surface-well text-text-secondary [&_svg]:size-3.5"
           >
             {icon}
           </span>

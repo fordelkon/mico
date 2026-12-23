@@ -5,7 +5,7 @@ import type * as React from 'react'
 
 import { SettingsSegmentedControl, settingsRowListClass } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
-import { SettingsAlert, SettingsSectionCard } from '../settings-shell'
+import { SettingsCardAlert, SettingsSectionCard } from '../settings-shell'
 
 const toolHelp = {
   default: 'Use the tools enabled for this workspace. Permissions and hooks still apply.',
@@ -17,7 +17,7 @@ function SkillSelection({ restricted }: { restricted: boolean }): React.JSX.Elem
   const { value, saving, error, update, reload } = usePreferences('skills')
   if (error)
     return (
-      <SettingsAlert
+      <SettingsCardAlert
         action={
           <Button ink={false} onClick={reload} size="sm" variant="outline">
             Retry
@@ -25,9 +25,14 @@ function SkillSelection({ restricted }: { restricted: boolean }): React.JSX.Elem
         }
       >
         {error}
-      </SettingsAlert>
+      </SettingsCardAlert>
     )
-  if (!value) return <Spinner aria-label="Loading skill selection" className="m-4" />
+  if (!value)
+    return (
+      <div className="flex min-h-20 items-center justify-center">
+        <Spinner aria-label="Loading skill selection" />
+      </div>
+    )
   return (
     <SettingsRow
       title="Skill selection"
@@ -76,11 +81,13 @@ function ToolSettings(): React.JSX.Element {
           />
         </SettingsRow>
       ) : !error ? (
-        <Spinner aria-label="Loading tools" className="m-4" />
+        <div className="flex min-h-20 items-center justify-center">
+          <Spinner aria-label="Loading tools" />
+        </div>
       ) : null}
       {value && <SkillSelection restricted={value.toolAccess !== 'default'} />}
       {error && (
-        <SettingsAlert
+        <SettingsCardAlert
           action={
             !value && (
               <Button ink={false} onClick={reload} size="sm" variant="outline">
@@ -90,7 +97,7 @@ function ToolSettings(): React.JSX.Element {
           }
         >
           {error}
-        </SettingsAlert>
+        </SettingsCardAlert>
       )}
     </SettingsSectionCard>
   )

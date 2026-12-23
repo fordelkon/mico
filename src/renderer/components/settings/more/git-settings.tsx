@@ -98,7 +98,7 @@ function WorktreeCommand(): React.JSX.Element {
         </p>
       ) : null}
       {command ? (
-        <div className="flex items-center gap-2.5 rounded-lg border border-border-subtle/80 bg-surface-secondary/60 px-3.5 py-2.5">
+        <div className="flex items-center gap-2.5 rounded-lg border border-border-hairline bg-surface-well px-3.5 py-2.5">
           <Terminal aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
           <code className="min-w-0 flex-1 select-text font-mono text-xs text-text-primary wrap-anywhere">
             {command}
@@ -186,8 +186,9 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
           action={
             <RadioSelect
               aria-label="Git settings scope"
-              className="max-w-64 truncate"
+              className="max-w-64 truncate [&_span]:truncate"
               disabled={saving || draft !== undefined}
+              ink={false}
               onValueChange={(id) => {
                 setScope(id)
                 setSaved(false)
@@ -249,7 +250,7 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
                 value={settings.language}
               />
             </SettingsRow>
-            <div className="px-5 py-4">
+            <div className="px-4 py-4">
               <Field>
                 <FieldLabel htmlFor="commit-instructions">
                   Commit template or instructions
@@ -267,7 +268,7 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
               </Field>
             </div>
           </fieldset>
-          <div className="flex flex-wrap items-center justify-end gap-2 rounded-b-xl border-t border-border-subtle/70 bg-surface-secondary/25 px-5 py-3">
+          <div className="flex flex-wrap items-center justify-end gap-2 rounded-b-xl border-t border-border-hairline bg-surface-well px-4 py-3">
             {saved ? (
               <span
                 className="mr-auto inline-flex items-center gap-1.5 text-xs text-success"

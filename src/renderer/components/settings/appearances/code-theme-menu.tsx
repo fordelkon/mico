@@ -143,13 +143,16 @@ function CodeThemeMenu({
         <Button
           aria-label={labelledBy ? undefined : `${appearance} code theme`}
           aria-labelledby={labelledBy}
-          className="h-8 min-w-36 justify-between rounded-lg border-border-subtle bg-surface-primary px-2.5 text-sm hover:bg-surface-secondary/70"
+          className="group/code-theme h-8 min-w-36 justify-between rounded-lg border-border-subtle bg-surface-primary px-2.5 text-sm hover:bg-surface-hover"
           ink={false}
           type="button"
           variant="outline"
         >
           {getCodeThemeLabel(value)}
-          <ChevronDownIcon aria-hidden="true" className="size-3.5 text-text-tertiary" />
+          <ChevronDownIcon
+            aria-hidden="true"
+            className="size-3.5 text-text-tertiary transition-transform duration-150 ease-ll-out group-data-[state=open]/code-theme:rotate-180 motion-reduce:transition-none"
+          />
         </Button>
       }
     >

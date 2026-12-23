@@ -100,10 +100,16 @@ function DataSettings(): React.JSX.Element {
           <SettingsSectionCard
             action={
               <>
-                <Badge className="font-mono tabular-nums" ink={false} size="sm" variant="outline">
+                <Badge
+                  className="border-border-hairline bg-surface-well font-mono text-[11px] text-text-secondary tabular-nums"
+                  ink={false}
+                  size="sm"
+                  variant="outline"
+                >
                   {formatBytes(totalBytes)}
                 </Badge>
                 <IconTooltipButton
+                  className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
                   disabled={state.busy}
                   icon={<RefreshCwIcon />}
                   ink={false}
@@ -200,7 +206,7 @@ function DataSettings(): React.JSX.Element {
                   <AlertDialogFooter>
                     <AlertDialogCancel ink={false}>Cancel</AlertDialogCancel>
                     <AlertDialogAction
-                      ink={true}
+                      ink={false}
                       onClick={() =>
                         void state.run({ action: 'clear-cache' }, 'HTTP cache cleared.')
                       }

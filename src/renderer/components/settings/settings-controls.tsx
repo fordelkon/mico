@@ -6,7 +6,7 @@ function joinClasses(...parts: Array<string | false | undefined>): string {
   return parts.filter(Boolean).join(' ')
 }
 
-const settingsRowListClass = 'divide-y divide-border-subtle/70'
+const settingsRowListClass = 'divide-y divide-border-hairline'
 
 interface SegmentedOption<T extends string> {
   value: T
@@ -36,7 +36,7 @@ function SettingsSegmentedControl<T extends string>({
     <div
       aria-label={ariaLabel}
       className={joinClasses(
-        'inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-border-subtle/80 bg-surface-secondary/75 p-0.5',
+        'inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-border-hairline bg-surface-well-strong p-0.5',
         disabled && 'opacity-60',
         className
       )}
@@ -48,10 +48,10 @@ function SettingsSegmentedControl<T extends string>({
           <Button
             aria-pressed={selected}
             className={joinClasses(
-              'h-7 gap-1.5 rounded-[7px] px-2.5 text-xs font-medium transition-[background-color,color,box-shadow,transform] duration-150 ease-out active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100',
+              'h-7 gap-1.5 rounded-[6px] px-2.5 text-xs font-medium transition-[background-color,color,box-shadow,transform] duration-150 ease-ll-out active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100',
               selected
                 ? 'bg-surface-primary text-text-primary shadow-xs hover:bg-surface-primary'
-                : 'bg-transparent text-text-secondary hover:bg-surface-primary/45 hover:text-text-primary'
+                : 'bg-transparent text-text-secondary hover:bg-surface-hover hover:text-text-primary'
             )}
             disabled={disabled || option.disabled}
             ink={false}
@@ -125,7 +125,7 @@ function SettingsRangeSlider({
         type="range"
         value={value}
       />
-      <span className="min-w-14 shrink-0 rounded-md border border-border-subtle/80 bg-surface-secondary/70 px-2 py-1 text-center font-mono text-[11px] font-medium text-text-primary tabular-nums">
+      <span className="min-w-14 shrink-0 rounded-md border border-border-hairline bg-surface-well px-2 py-1 text-center font-mono text-[11px] font-medium text-text-primary tabular-nums">
         {valueLabel}
       </span>
     </div>
@@ -141,8 +141,8 @@ interface MetricTileProps {
 }
 
 const toneIconClasses = {
-  default: 'bg-surface-secondary/90 text-text-secondary',
-  brand: 'bg-brand/12 text-brand',
+  default: 'bg-surface-well-strong text-text-secondary',
+  brand: 'bg-brand-surface text-brand',
   success: 'bg-success-surface text-success',
   warning: 'bg-warning-surface text-warning',
   danger: 'bg-danger-surface text-danger'
@@ -156,7 +156,7 @@ function MetricTile({
   tone = 'default'
 }: MetricTileProps): React.JSX.Element {
   return (
-    <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-border-subtle/75 bg-surface-secondary/45 p-3.5">
+    <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-border-hairline bg-surface-well p-3.5">
       <div className="flex items-center justify-between gap-2">
         <span className="truncate text-xs font-medium text-text-tertiary">{label}</span>
         {icon ? (
@@ -172,7 +172,7 @@ function MetricTile({
         ) : null}
       </div>
       <div className="min-w-0">
-        <div className="font-serif text-xl leading-tight font-semibold tracking-[-0.015em] text-text-primary wrap-anywhere tabular-nums">
+        <div className="font-serif text-xl leading-tight font-semibold tracking-heading text-text-primary wrap-anywhere tabular-nums">
           {value}
         </div>
         {caption ? <p className="mt-1 truncate text-[11px] text-text-tertiary">{caption}</p> : null}
@@ -189,6 +189,35 @@ interface SegmentedBarItem {
   formattedValue?: string
 }
 
+const MIN_SEGMENT_PCT = 1.5
+
+function computeSegmentWidths(values: readonly number[], denominator: number): number[] {
+  if (values.length === 0 || denominator <= 0) return []
+
+  const raw = values.map((value) => (Math.max(0, value) / denominator) * 100)
+  const rawSum = raw.reduce((acc, pct) => acc + pct, 0)
+  if (rawSum <= 0) return values.map(() => 0)
+
+  const normalizedRaw = rawSum > 100 ? raw.map((pct) => (pct / rawSum) * 100) : raw
+  const targetTotal = Math.min(100, rawSum)
+  const clamped = normalizedRaw.map((pct) => Math.max(MIN_SEGMENT_PCT, pct))
+  const clampedSum = clamped.reduce((acc, pct) => acc + pct, 0)
+
+  if (values.length * MIN_SEGMENT_PCT <= targetTotal) {
+    const excess = clampedSum - targetTotal
+    if (excess <= 0) return clamped
+
+    const slack = clampedSum - values.length * MIN_SEGMENT_PCT
+    const ratio = slack > 0 ? Math.min(1, excess / slack) : 0
+    return clamped.map((pct) =>
+      pct > MIN_SEGMENT_PCT ? pct - (pct - MIN_SEGMENT_PCT) * ratio : pct
+    )
+  }
+
+  if (clampedSum <= 100) return clamped
+  return clamped.map((pct) => (pct / clampedSum) * 100)
+}
+
 function SegmentedBar({
   items,
   total,
@@ -201,19 +230,23 @@ function SegmentedBar({
   const sum = items.reduce((acc, item) => acc + Math.max(0, item.value), 0)
   const denominator = Math.max(1, total ?? sum)
   const visible = items.filter((item) => item.value > 0)
+  const widths = computeSegmentWidths(
+    visible.map((item) => item.value),
+    denominator
+  )
 
   return (
     <div className="space-y-2.5">
       <div
         aria-label={ariaLabel}
-        className="flex h-2.5 w-full overflow-hidden rounded-full bg-surface-secondary"
+        className="flex h-2.5 w-full overflow-hidden rounded-full bg-surface-well-strong"
         role="img"
       >
-        {visible.map((item) => {
-          const pct = Math.max(1.5, (item.value / denominator) * 100)
+        {visible.map((item, index) => {
+          const pct = widths[index] ?? 0
           return (
             <span
-              className="h-full transition-[width] duration-200 ease-out first:rounded-l-full last:rounded-r-full motion-reduce:transition-none"
+              className="h-full transition-[width] duration-200 ease-ll-out first:rounded-l-full last:rounded-r-full motion-reduce:transition-none"
               key={item.id}
               style={{ width: `${pct}%`, backgroundColor: item.colorVar }}
               title={`${item.label}: ${item.formattedValue ?? item.value.toLocaleString()}`}

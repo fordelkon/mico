@@ -9,8 +9,8 @@ import {
   AlertDialogTitle,
   Badge,
   Button,
-  Card,
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -45,7 +45,7 @@ import { Pencil, Plus, Search, Sparkles, SquareTerminal, Trash2, X } from 'lucid
 import * as React from 'react'
 
 import { promptVariables } from '../../chat/composer/prompt-template'
-import { SettingsAlert, SettingsPageShell } from '../settings-shell'
+import { SettingsAlert, SettingsPageShell, SettingsSectionCard } from '../settings-shell'
 import { useWorkspaceSettings } from '../workspaces/use-workspace-settings'
 
 const GLOBAL_SCOPE = '__global__'
@@ -231,9 +231,11 @@ function PromptEditorDialog({
         if (!open && !saving) onCancel()
       }}
     >
-      <DialogContent className="max-h-[calc(100dvh-3rem)] overflow-y-auto sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{draft.editingId ? 'Edit prompt' : 'New prompt'}</DialogTitle>
+      <DialogContent className="flex max-h-[calc(100dvh-3rem)] min-h-0 flex-col gap-0 [--dialog-p:1.5rem] sm:max-w-lg">
+        <DialogHeader className="pb-4">
+          <DialogTitle className="font-serif text-xl font-semibold tracking-heading text-text-primary">
+            {draft.editingId ? 'Edit prompt' : 'New prompt'}
+          </DialogTitle>
           <DialogDescription>
             Type{' '}
             <span className="font-mono text-xs text-text-secondary">/{trimmedName || 'name'}</span>{' '}
@@ -241,167 +243,175 @@ function PromptEditorDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form className="flex min-w-0 flex-col gap-4" onSubmit={handleSubmit}>
-          <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
-            <Field invalid={Boolean(nameError)}>
-              <FieldLabel htmlFor="prompt-name">Name</FieldLabel>
-              <InputGroup
-                aria-invalid={Boolean(nameError)}
-                className="border-border-subtle bg-surface-primary shadow-none"
-                ink={false}
-              >
-                <InputGroupAddon>
-                  <InputGroupText className="font-mono text-xs text-text-tertiary">
-                    /
-                  </InputGroupText>
-                </InputGroupAddon>
-                <InputGroupInput
-                  aria-describedby={nameError ? 'prompt-name-error' : 'prompt-name-hint'}
+        <form className="flex min-h-0 flex-1 flex-col" onSubmit={handleSubmit}>
+          <DialogBody className="-mx-(--dialog-p) flex min-w-0 flex-col gap-4 px-(--dialog-p) py-1">
+            <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
+              <Field invalid={Boolean(nameError)}>
+                <FieldLabel htmlFor="prompt-name">Name</FieldLabel>
+                <InputGroup
                   aria-invalid={Boolean(nameError)}
-                  autoComplete="off"
-                  className="font-mono text-xs"
-                  disabled={saving}
-                  id="prompt-name"
-                  maxLength={MAX_NAME_LENGTH}
-                  onChange={(event) => setName(event.target.value)}
-                  placeholder="review"
-                  spellCheck={false}
-                  value={name}
-                />
-              </InputGroup>
-              {nameError ? (
-                <FieldError id="prompt-name-error" ink={false}>
-                  {nameError}
-                </FieldError>
-              ) : (
-                <FieldDescription id="prompt-name-hint">
-                  Lowercase letters, numbers, hyphens, or underscores.
-                </FieldDescription>
-              )}
-            </Field>
-
-            <Field disabled={saving}>
-              <span className="inline-flex w-fit items-center text-sm leading-snug font-medium text-foreground select-none">
-                Scope
-              </span>
-              <RadioSelect
-                aria-label="Prompt scope"
-                className="w-full max-w-full justify-between [&_span]:truncate"
-                disabled={saving}
-                onValueChange={(next) => setProjectId(next === GLOBAL_SCOPE ? null : next)}
-                options={scopeOptions}
-                value={projectId ?? GLOBAL_SCOPE}
-              />
-              <FieldDescription>
-                Workspace prompts override a global prompt of the same name.
-              </FieldDescription>
-            </Field>
-          </div>
-
-          <Field>
-            <FieldLabel htmlFor="prompt-description">
-              Description <span className="font-normal text-text-tertiary">(optional)</span>
-            </FieldLabel>
-            <Input
-              disabled={saving}
-              id="prompt-description"
-              ink={false}
-              maxLength={MAX_DESCRIPTION_LENGTH}
-              onChange={(event) => setDescription(event.target.value)}
-              placeholder="Short summary shown in the slash menu"
-              value={description}
-            />
-          </Field>
-
-          <Field invalid={Boolean(contentError)}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <FieldLabel htmlFor="prompt-content">Content</FieldLabel>
-              <span
-                className={
-                  overLimit
-                    ? 'font-mono text-[11px] font-medium text-danger tabular-nums'
-                    : 'font-mono text-[11px] text-text-tertiary tabular-nums'
-                }
-              >
-                {content.length.toLocaleString()} / {MAX_CONTENT_LENGTH.toLocaleString()}
-              </span>
-            </div>
-            <Textarea
-              aria-describedby={contentError ? 'prompt-content-error' : 'prompt-content-vars'}
-              aria-invalid={Boolean(contentError)}
-              className="min-h-36 font-mono text-xs leading-relaxed"
-              disabled={saving}
-              id="prompt-content"
-              ink={false}
-              maxLength={MAX_CONTENT_LENGTH}
-              onChange={(event) => {
-                setContent(event.target.value)
-                recordSelection(event.target)
-              }}
-              onClick={(event) => recordSelection(event.currentTarget)}
-              onFocus={(event) => recordSelection(event.currentTarget)}
-              onKeyUp={(event) => recordSelection(event.currentTarget)}
-              onSelect={(event) => recordSelection(event.currentTarget)}
-              placeholder="Write the prompt template. Insert {{variable}} placeholders where needed..."
-              ref={textareaRef}
-              value={content}
-            />
-
-            <div className="space-y-2 pt-0.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="mr-0.5 text-xs text-text-tertiary">Insert variable:</span>
-                {VARIABLE_SUGGESTIONS.map((variable) => (
-                  <button
-                    className="inline-flex cursor-pointer items-center rounded-md border border-border-subtle/80 bg-surface-secondary/55 px-2 py-0.5 font-mono text-[11px] text-text-secondary transition-[background-color,border-color,color] duration-150 ease-out hover:border-border-default hover:bg-surface-secondary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none"
-                    disabled={saving}
-                    key={variable}
-                    onClick={() => insertVariable(variable)}
-                    onMouseDown={(event) => event.preventDefault()}
-                    type="button"
-                  >
-                    {`{{${variable}}}`}
-                  </button>
-                ))}
-              </div>
-
-              {contentError ? (
-                <FieldError id="prompt-content-error" ink={false}>
-                  {contentError}
-                </FieldError>
-              ) : detectedVariables.length > 0 ? (
-                <div
-                  className="flex flex-wrap items-center gap-1.5 text-xs text-text-tertiary"
-                  id="prompt-content-vars"
+                  className="border-border-subtle bg-surface-primary shadow-none"
+                  ink={false}
                 >
-                  <span>Detected variables:</span>
-                  {detectedVariables.map((variable) => (
-                    <Badge
-                      className="border-border-subtle/80 bg-surface-secondary/60 font-mono text-[11px] text-text-secondary"
-                      ink={false}
+                  <InputGroupAddon>
+                    <InputGroupText className="font-mono text-xs text-text-tertiary">
+                      /
+                    </InputGroupText>
+                  </InputGroupAddon>
+                  <InputGroupInput
+                    aria-describedby={nameError ? 'prompt-name-error' : 'prompt-name-hint'}
+                    aria-invalid={Boolean(nameError)}
+                    autoComplete="off"
+                    className="font-mono text-xs"
+                    disabled={saving}
+                    id="prompt-name"
+                    maxLength={MAX_NAME_LENGTH}
+                    onChange={(event) => setName(event.target.value)}
+                    placeholder="review"
+                    spellCheck={false}
+                    value={name}
+                  />
+                </InputGroup>
+                {nameError ? (
+                  <FieldError id="prompt-name-error" ink={false}>
+                    {nameError}
+                  </FieldError>
+                ) : (
+                  <FieldDescription id="prompt-name-hint">
+                    Lowercase letters, numbers, hyphens, or underscores.
+                  </FieldDescription>
+                )}
+              </Field>
+
+              <Field disabled={saving}>
+                <FieldLabel>Scope</FieldLabel>
+                <RadioSelect
+                  aria-label="Prompt scope"
+                  className="w-full max-w-full justify-between [&_span]:truncate"
+                  disabled={saving}
+                  ink={false}
+                  onValueChange={(next) => setProjectId(next === GLOBAL_SCOPE ? null : next)}
+                  options={scopeOptions}
+                  value={projectId ?? GLOBAL_SCOPE}
+                />
+                <FieldDescription>
+                  Workspace prompts override a global prompt of the same name.
+                </FieldDescription>
+              </Field>
+            </div>
+
+            <Field>
+              <FieldLabel htmlFor="prompt-description">
+                Description <span className="font-normal text-text-tertiary">(optional)</span>
+              </FieldLabel>
+              <Input
+                disabled={saving}
+                id="prompt-description"
+                ink={false}
+                maxLength={MAX_DESCRIPTION_LENGTH}
+                onChange={(event) => setDescription(event.target.value)}
+                placeholder="Short summary shown in the slash menu"
+                value={description}
+              />
+            </Field>
+
+            <Field invalid={Boolean(contentError)}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <FieldLabel htmlFor="prompt-content">Content</FieldLabel>
+                <span
+                  className={
+                    overLimit
+                      ? 'font-mono text-[11px] font-medium text-danger tabular-nums'
+                      : 'font-mono text-[11px] text-text-tertiary tabular-nums'
+                  }
+                >
+                  {content.length.toLocaleString()} / {MAX_CONTENT_LENGTH.toLocaleString()}
+                </span>
+              </div>
+              <Textarea
+                aria-describedby={contentError ? 'prompt-content-error' : 'prompt-content-vars'}
+                aria-invalid={Boolean(contentError)}
+                className="min-h-36 font-mono text-xs leading-relaxed"
+                disabled={saving}
+                id="prompt-content"
+                ink={false}
+                maxLength={MAX_CONTENT_LENGTH}
+                onChange={(event) => {
+                  setContent(event.target.value)
+                  recordSelection(event.target)
+                }}
+                onClick={(event) => recordSelection(event.currentTarget)}
+                onFocus={(event) => recordSelection(event.currentTarget)}
+                onKeyUp={(event) => recordSelection(event.currentTarget)}
+                onSelect={(event) => recordSelection(event.currentTarget)}
+                placeholder="Write the prompt template. Insert {{variable}} placeholders where needed..."
+                ref={textareaRef}
+                value={content}
+              />
+
+              <div className="space-y-2 pt-0.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="mr-0.5 text-xs text-text-tertiary">Insert variable:</span>
+                  {VARIABLE_SUGGESTIONS.map((variable) => (
+                    <button
+                      className="inline-flex cursor-pointer items-center rounded-md border border-border-hairline bg-surface-well px-2 py-0.5 font-mono text-[11px] text-text-secondary transition-[background-color,border-color,color] duration-150 ease-out hover:border-border-default hover:bg-surface-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none"
+                      disabled={saving}
                       key={variable}
-                      size="sm"
-                      variant="outline"
+                      onClick={() => insertVariable(variable)}
+                      onMouseDown={(event) => event.preventDefault()}
+                      type="button"
                     >
                       {`{{${variable}}}`}
-                    </Badge>
+                    </button>
                   ))}
                 </div>
-              ) : (
-                <FieldDescription id="prompt-content-vars">
-                  Add &#123;&#123;variable&#125;&#125; placeholders to prompt for values when you
-                  run this template.
-                </FieldDescription>
-              )}
-            </div>
-          </Field>
 
-          {error ? <SettingsAlert>{error}</SettingsAlert> : null}
+                {contentError ? (
+                  <FieldError id="prompt-content-error" ink={false}>
+                    {contentError}
+                  </FieldError>
+                ) : detectedVariables.length > 0 ? (
+                  <div
+                    className="flex flex-wrap items-center gap-1.5 text-xs text-text-tertiary"
+                    id="prompt-content-vars"
+                  >
+                    <span>Detected variables:</span>
+                    {detectedVariables.map((variable) => (
+                      <Badge
+                        className="border-border-hairline bg-surface-well font-mono text-[11px] text-text-secondary"
+                        ink={false}
+                        key={variable}
+                        size="sm"
+                        variant="outline"
+                      >
+                        {`{{${variable}}}`}
+                      </Badge>
+                    ))}
+                  </div>
+                ) : (
+                  <FieldDescription id="prompt-content-vars">
+                    Add &#123;&#123;variable&#125;&#125; placeholders to prompt for values when you
+                    run this template.
+                  </FieldDescription>
+                )}
+              </div>
+            </Field>
+          </DialogBody>
 
-          <DialogFooter>
-            <Button disabled={saving} ink={false} onClick={onCancel} type="button" variant="ghost">
+          {error ? <SettingsAlert className="mt-3 shrink-0">{error}</SettingsAlert> : null}
+
+          <DialogFooter className="mt-4">
+            <Button
+              disabled={saving}
+              ink={false}
+              onClick={onCancel}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
               Cancel
             </Button>
-            <Button disabled={!canSubmit} ink={true} type="submit">
+            <Button disabled={!canSubmit} ink={true} size="sm" type="submit">
               {draft.editingId ? 'Save changes' : 'Create prompt'}
             </Button>
           </DialogFooter>
@@ -526,16 +536,18 @@ function PromptsSettings({ initialProjectId }: { initialProjectId?: string }): R
     <>
       <SettingsPageShell
         actions={
-          <Button
-            disabled={!value || saving || atLimit}
-            ink={true}
-            onClick={() => openNewPrompt()}
-            size="sm"
-            type="button"
-          >
-            <Plus aria-hidden="true" />
-            New prompt
-          </Button>
+          !value || prompts.length > 0 ? (
+            <Button
+              disabled={!value || saving || atLimit}
+              ink={true}
+              onClick={() => openNewPrompt()}
+              size="sm"
+              type="button"
+            >
+              <Plus aria-hidden="true" />
+              New prompt
+            </Button>
+          ) : undefined
         }
         description="Create reusable slash templates with {{variable}} placeholders for the chat composer."
         icon={<SquareTerminal />}
@@ -558,240 +570,235 @@ function PromptsSettings({ initialProjectId }: { initialProjectId?: string }): R
           </SettingsAlert>
         ) : null}
 
-        <Card
+        <SettingsSectionCard
           aria-label="Prompt catalog"
-          as="section"
-          className="gap-0 rounded-xl py-0"
-          ink={true}
-          radius={12}
-          shadow="hair"
-          stock="card"
+          contentClassName="overflow-hidden rounded-xl"
+          padded={false}
         >
-          <div className="overflow-hidden rounded-xl">
-            <section
-              aria-label="Prompt catalog controls"
-              className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border-subtle/70 bg-surface-secondary/35 px-4 py-3"
+          <section
+            aria-label="Prompt catalog controls"
+            className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border-hairline bg-surface-well px-4 py-3"
+          >
+            <InputGroup
+              className="min-w-0 flex-1 basis-52 border-border-subtle bg-surface-primary shadow-none"
+              ink={false}
             >
-              <InputGroup
-                className="min-w-0 flex-1 basis-52 border-border-subtle bg-surface-primary shadow-none"
-                ink={false}
-              >
-                <InputGroupAddon>
-                  <Search aria-hidden="true" className="size-3.5 text-text-tertiary" />
-                </InputGroupAddon>
-                <InputGroupInput
-                  aria-label="Search prompts"
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Search prompts..."
-                  value={query}
-                />
-                {query ? (
-                  <InputGroupAddon align="inline-end">
-                    <InputGroupButton
-                      aria-label="Clear search"
-                      onClick={() => setQuery('')}
-                      size="icon-xs"
-                    >
-                      <X aria-hidden="true" className="size-3" />
-                    </InputGroupButton>
-                  </InputGroupAddon>
-                ) : null}
-              </InputGroup>
-              <RadioSelect
-                aria-label="Filter prompts by scope"
-                onValueChange={setScopeFilter}
-                options={filterOptions}
-                value={effectiveScopeFilter}
+              <InputGroupAddon>
+                <Search aria-hidden="true" className="size-3.5 text-text-tertiary" />
+              </InputGroupAddon>
+              <InputGroupInput
+                aria-label="Search prompts"
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search prompts..."
+                value={query}
               />
-              <Badge
-                className="border-border-subtle bg-surface-primary font-mono text-[11px] text-text-secondary tabular-nums"
-                ink={false}
-                size="sm"
-                variant="outline"
-              >
-                {prompts.length} / {MAX_PROMPTS} prompts
-              </Badge>
-            </section>
+              {query ? (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    aria-label="Clear search"
+                    onClick={() => setQuery('')}
+                    size="icon-xs"
+                  >
+                    <X aria-hidden="true" className="size-3" />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : null}
+            </InputGroup>
+            <RadioSelect
+              aria-label="Filter prompts by scope"
+              ink={false}
+              onValueChange={setScopeFilter}
+              options={filterOptions}
+              value={effectiveScopeFilter}
+            />
+            <Badge
+              className="border-border-hairline bg-surface-primary font-mono text-[11px] text-text-secondary tabular-nums"
+              ink={false}
+              size="sm"
+              variant="outline"
+            >
+              {prompts.length} / {MAX_PROMPTS} prompts
+            </Badge>
+          </section>
 
-            {!value && !error ? (
-              <div className="flex min-h-40 items-center justify-center">
-                <Spinner aria-label="Loading prompts" />
-              </div>
-            ) : !value ? null : prompts.length === 0 ? (
-              <Empty className="rounded-none border-0 bg-transparent py-12" ink={false}>
-                <EmptyHeader>
-                  <EmptyMedia
-                    className="size-10 rounded-xl bg-surface-secondary text-text-tertiary"
-                    ink={false}
-                    variant="icon"
-                  >
-                    <SquareTerminal aria-hidden="true" />
-                  </EmptyMedia>
-                  <EmptyTitle>No prompts yet</EmptyTitle>
-                  <EmptyDescription>
-                    Save reusable slash templates with &#123;&#123;variable&#125;&#125; placeholders
-                    and trigger them directly in the chat composer.
-                  </EmptyDescription>
-                </EmptyHeader>
-                <EmptyContent className="max-w-md gap-4">
-                  <Button
-                    disabled={saving}
-                    ink={true}
-                    onClick={() => openNewPrompt()}
-                    size="sm"
-                    type="button"
-                  >
-                    <Plus aria-hidden="true" />
-                    New prompt
-                  </Button>
-                  <div className="space-y-2 pt-1">
-                    <p className="text-xs text-text-tertiary">Or start from a template</p>
-                    <div className="flex flex-wrap items-center justify-center gap-2">
-                      {STARTER_PROMPTS.map((starter) => (
-                        <button
-                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border-subtle/80 bg-surface-secondary/50 px-2.5 py-1.5 text-xs text-text-secondary transition-[background-color,border-color,color] duration-150 ease-out hover:border-border-default hover:bg-surface-secondary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none"
-                          disabled={saving}
-                          key={starter.name}
-                          onClick={() => openNewPrompt(starter)}
-                          type="button"
-                        >
-                          <Sparkles aria-hidden="true" className="size-3 text-brand" />
-                          <span className="font-mono font-medium text-text-primary">
-                            /{starter.name}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </EmptyContent>
-              </Empty>
-            ) : filteredPrompts.length === 0 ? (
-              <Empty className="rounded-none border-0 bg-transparent py-12" ink={false}>
-                <EmptyHeader>
-                  <EmptyMedia
-                    className="size-10 rounded-xl bg-surface-secondary text-text-tertiary"
-                    ink={false}
-                    variant="icon"
-                  >
-                    <SquareTerminal aria-hidden="true" />
-                  </EmptyMedia>
-                  <EmptyTitle>No matching prompts</EmptyTitle>
-                  <EmptyDescription>Try a different search term or scope filter.</EmptyDescription>
-                </EmptyHeader>
-                <EmptyContent>
-                  <Button
-                    ink={false}
-                    onClick={() => {
-                      setQuery('')
-                      setScopeFilter(ALL_SCOPES)
-                    }}
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                  >
-                    Reset filters
-                  </Button>
-                </EmptyContent>
-              </Empty>
-            ) : (
-              <TooltipProvider delayDuration={350}>
-                <div className="divide-y divide-border-subtle/70">
-                  {filteredPrompts.map((prompt) => {
-                    const variables = promptVariables(prompt.content)
-                    const workspaceLabel = prompt.projectId
-                      ? (projectNames.get(prompt.projectId) ?? 'Archived workspace')
-                      : null
-
-                    return (
-                      <div
-                        className="flex min-w-0 items-start justify-between gap-4 px-5 py-3.5 transition-colors duration-150 ease-out hover:bg-surface-secondary/35 motion-reduce:transition-none"
-                        key={prompt.id}
+          {!value && !error ? (
+            <div className="flex min-h-40 items-center justify-center">
+              <Spinner aria-label="Loading prompts" />
+            </div>
+          ) : !value ? null : prompts.length === 0 ? (
+            <Empty className="rounded-none border-0 bg-transparent py-12" ink={false}>
+              <EmptyHeader>
+                <EmptyMedia
+                  className="size-10 rounded-xl bg-surface-well text-text-tertiary"
+                  ink={false}
+                  variant="icon"
+                >
+                  <SquareTerminal aria-hidden="true" />
+                </EmptyMedia>
+                <EmptyTitle>No prompts yet</EmptyTitle>
+                <EmptyDescription>
+                  Save reusable slash templates with &#123;&#123;variable&#125;&#125; placeholders
+                  and trigger them directly in the chat composer.
+                </EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent className="max-w-md gap-4">
+                <Button
+                  disabled={saving}
+                  ink={true}
+                  onClick={() => openNewPrompt()}
+                  size="sm"
+                  type="button"
+                >
+                  <Plus aria-hidden="true" />
+                  New prompt
+                </Button>
+                <div className="space-y-2 pt-1">
+                  <p className="text-xs text-text-tertiary">Or start from a template</p>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {STARTER_PROMPTS.map((starter) => (
+                      <button
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border-hairline bg-surface-well px-2.5 py-1.5 text-xs text-text-secondary transition-[background-color,border-color,color] duration-150 ease-out hover:border-border-default hover:bg-surface-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none"
+                        disabled={saving}
+                        key={starter.name}
+                        onClick={() => openNewPrompt(starter)}
+                        type="button"
                       >
-                        <div className="flex min-w-0 flex-1 items-start gap-3">
-                          <span
-                            aria-hidden="true"
-                            className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand/10 text-brand"
-                          >
-                            <SquareTerminal className="size-4" />
-                          </span>
-                          <div className="min-w-0 flex-1 space-y-1.5 wrap-anywhere">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-mono text-sm font-semibold text-text-primary">
-                                /{prompt.name}
-                              </span>
-                              {workspaceLabel ? (
-                                <Badge
-                                  className="max-w-44 truncate border-0 bg-brand/10 text-brand"
-                                  ink={false}
-                                  size="sm"
-                                  variant="secondary"
-                                >
-                                  {workspaceLabel}
-                                </Badge>
-                              ) : (
-                                <Badge
-                                  className="border-border-subtle/80 bg-surface-secondary/50 text-text-secondary"
-                                  ink={false}
-                                  size="sm"
-                                  variant="outline"
-                                >
-                                  Global
-                                </Badge>
-                              )}
-                              {variables.map((variable) => (
-                                <Badge
-                                  className="border-border-subtle/80 bg-surface-secondary/60 font-mono text-[11px] text-text-secondary"
-                                  ink={false}
-                                  key={variable}
-                                  size="sm"
-                                  variant="outline"
-                                >
-                                  {`{{${variable}}}`}
-                                </Badge>
-                              ))}
-                            </div>
-                            {prompt.description ? (
-                              <p className="text-[13px] leading-snug text-text-secondary">
-                                {prompt.description}
-                              </p>
-                            ) : null}
-                            <p className="line-clamp-2 whitespace-pre-wrap text-xs leading-relaxed text-text-tertiary">
-                              {prompt.content}
-                            </p>
+                        <Sparkles aria-hidden="true" className="size-3 text-brand" />
+                        <span className="font-mono font-medium text-text-primary">
+                          /{starter.name}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </EmptyContent>
+            </Empty>
+          ) : filteredPrompts.length === 0 ? (
+            <Empty className="rounded-none border-0 bg-transparent py-12" ink={false}>
+              <EmptyHeader>
+                <EmptyMedia
+                  className="size-10 rounded-xl bg-surface-well text-text-tertiary"
+                  ink={false}
+                  variant="icon"
+                >
+                  <SquareTerminal aria-hidden="true" />
+                </EmptyMedia>
+                <EmptyTitle>No matching prompts</EmptyTitle>
+                <EmptyDescription>Try a different search term or scope filter.</EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button
+                  ink={false}
+                  onClick={() => {
+                    setQuery('')
+                    setScopeFilter(ALL_SCOPES)
+                  }}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  Reset filters
+                </Button>
+              </EmptyContent>
+            </Empty>
+          ) : (
+            <TooltipProvider delayDuration={350}>
+              <div className="divide-y divide-border-hairline">
+                {filteredPrompts.map((prompt) => {
+                  const variables = promptVariables(prompt.content)
+                  const workspaceLabel = prompt.projectId
+                    ? (projectNames.get(prompt.projectId) ?? 'Archived workspace')
+                    : null
+
+                  return (
+                    <div
+                      className="flex min-w-0 items-start justify-between gap-4 px-4 py-3.5 transition-colors duration-150 ease-out hover:bg-surface-hover motion-reduce:transition-none"
+                      key={prompt.id}
+                    >
+                      <div className="flex min-w-0 flex-1 items-start gap-3">
+                        <span
+                          aria-hidden="true"
+                          className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand-surface text-brand"
+                        >
+                          <SquareTerminal className="size-4" />
+                        </span>
+                        <div className="min-w-0 flex-1 space-y-1.5 wrap-anywhere">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-sm font-semibold text-text-primary">
+                              /{prompt.name}
+                            </span>
+                            {workspaceLabel ? (
+                              <Badge
+                                className="max-w-44 truncate border-0 bg-brand-surface text-brand"
+                                ink={false}
+                                size="sm"
+                                variant="secondary"
+                              >
+                                {workspaceLabel}
+                              </Badge>
+                            ) : (
+                              <Badge
+                                className="border-border-hairline bg-surface-well text-text-secondary"
+                                ink={false}
+                                size="sm"
+                                variant="outline"
+                              >
+                                Global
+                              </Badge>
+                            )}
+                            {variables.map((variable) => (
+                              <Badge
+                                className="border-border-hairline bg-surface-well font-mono text-[11px] text-text-secondary"
+                                ink={false}
+                                key={variable}
+                                size="sm"
+                                variant="outline"
+                              >
+                                {`{{${variable}}}`}
+                              </Badge>
+                            ))}
                           </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1 pt-0.5">
-                          <IconTooltipButton
-                            className="size-7 rounded-lg text-text-tertiary transition-[background-color,color] duration-150 ease-out hover:bg-muted/70 hover:text-text-primary motion-reduce:transition-none"
-                            disabled={saving}
-                            icon={<Pencil aria-hidden="true" className="size-3.5" />}
-                            ink={false}
-                            label={`Edit /${prompt.name}`}
-                            onClick={() => openEditPrompt(prompt)}
-                            size="icon-xs"
-                            type="button"
-                            variant="ghost"
-                          />
-                          <IconTooltipButton
-                            className="size-7 rounded-lg text-text-tertiary transition-[background-color,color] duration-150 ease-out hover:bg-danger-surface/80 hover:text-danger motion-reduce:transition-none"
-                            disabled={saving}
-                            icon={<Trash2 aria-hidden="true" className="size-3.5" />}
-                            ink={false}
-                            label={`Delete /${prompt.name}`}
-                            onClick={() => setDeleteTarget(prompt)}
-                            size="icon-xs"
-                            type="button"
-                            variant="ghost"
-                          />
+                          {prompt.description ? (
+                            <p className="text-[13px] leading-snug text-text-secondary">
+                              {prompt.description}
+                            </p>
+                          ) : null}
+                          <p className="line-clamp-2 whitespace-pre-wrap text-xs leading-relaxed text-text-tertiary">
+                            {prompt.content}
+                          </p>
                         </div>
                       </div>
-                    )
-                  })}
-                </div>
-              </TooltipProvider>
-            )}
-          </div>
-        </Card>
+                      <div className="flex shrink-0 items-center gap-1 pt-0.5">
+                        <IconTooltipButton
+                          className="rounded-lg text-text-secondary transition-[background-color,color] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary motion-reduce:transition-none"
+                          disabled={saving}
+                          icon={<Pencil aria-hidden="true" className="size-3.5" />}
+                          ink={false}
+                          label={`Edit /${prompt.name}`}
+                          onClick={() => openEditPrompt(prompt)}
+                          size="icon-sm"
+                          type="button"
+                          variant="ghost"
+                        />
+                        <IconTooltipButton
+                          className="rounded-lg text-text-secondary transition-[background-color,color] duration-150 ease-out hover:bg-danger-surface hover:text-danger motion-reduce:transition-none"
+                          disabled={saving}
+                          icon={<Trash2 aria-hidden="true" className="size-3.5" />}
+                          ink={false}
+                          label={`Delete /${prompt.name}`}
+                          onClick={() => setDeleteTarget(prompt)}
+                          size="icon-sm"
+                          type="button"
+                          variant="ghost"
+                        />
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </TooltipProvider>
+          )}
+        </SettingsSectionCard>
       </SettingsPageShell>
 
       {editorDraft ? (

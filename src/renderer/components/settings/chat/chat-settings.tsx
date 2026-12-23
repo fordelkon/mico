@@ -96,13 +96,14 @@ function ChatSettings(): React.JSX.Element {
           />
         </SettingsRow>
 
-        <div className="px-5 py-2.5">
+        <div className="px-4 py-2.5">
           <SettingsDetails title="Agent activity" summary="Reasoning and tool details">
-            <div className={`${settingsRowListClass} -mx-5`}>
+            <div className={`${settingsRowListClass} -mx-4`}>
               <SettingsRow title="Show reasoning">
                 <RadioSelect
                   align="end"
                   aria-label="Show reasoning"
+                  ink={false}
                   onValueChange={(reasoning) => save({ reasoning })}
                   options={[
                     { value: 'collapsed', label: 'Collapsed' },
@@ -117,6 +118,7 @@ function ChatSettings(): React.JSX.Element {
                 <RadioSelect
                   align="end"
                   aria-label="Expand tool details"
+                  ink={false}
                   onValueChange={(tools) => save({ tools })}
                   options={[
                     { value: 'errors', label: 'Failures only' },

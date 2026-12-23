@@ -15,7 +15,7 @@ import * as React from 'react'
 import { useReadingEditor } from '../appearances/reading-preferences'
 import { settingsRowListClass } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
-import { SettingsAlert, SettingsSectionCard } from '../settings-shell'
+import { SettingsCardAlert, SettingsSectionCard } from '../settings-shell'
 
 function ThinkingDepthSetting(): React.JSX.Element {
   const { preferences, save, error } = useReadingEditor()
@@ -51,7 +51,7 @@ function ThinkingDepthSetting(): React.JSX.Element {
     !capabilities.selectableEfforts.includes(depth)
   if (modelError)
     return (
-      <SettingsAlert
+      <SettingsCardAlert
         action={
           <Button
             ink={false}
@@ -67,7 +67,7 @@ function ThinkingDepthSetting(): React.JSX.Element {
         }
       >
         {modelError}
-      </SettingsAlert>
+      </SettingsCardAlert>
     )
   return (
     <>
@@ -85,6 +85,7 @@ function ThinkingDepthSetting(): React.JSX.Element {
           <RadioSelect
             align="end"
             aria-label="Thinking depth"
+            ink={false}
             onValueChange={(thinkingDepth) => save({ thinkingDepth })}
             options={[
               { value: 'last', label: 'Last used' },
@@ -102,7 +103,7 @@ function ThinkingDepthSetting(): React.JSX.Element {
           <span className="text-xs text-text-tertiary">Not supported</span>
         )}
       </SettingsRow>
-      {error ? <SettingsAlert>{error}</SettingsAlert> : null}
+      {error ? <SettingsCardAlert>{error}</SettingsCardAlert> : null}
     </>
   )
 }
@@ -140,7 +141,7 @@ function NewChatSettings(): React.JSX.Element {
         />
       </SettingsRow>
       {problem ? (
-        <SettingsAlert>{problem}</SettingsAlert>
+        <SettingsCardAlert>{problem}</SettingsCardAlert>
       ) : selectedModelId ? (
         <ThinkingDepthSetting key={selectedModelId} />
       ) : null}

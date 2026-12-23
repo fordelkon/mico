@@ -1,4 +1,4 @@
-import { RadioCardItem, RadioGroup, Separator } from '@mico/ui'
+import { RadioCardItem, RadioGroup } from '@mico/ui'
 import {
   type Appearance,
   getCodeThemes,
@@ -330,16 +330,14 @@ function AppearanceSettings(): React.JSX.Element {
 
   return (
     <SettingsPageShell
-      contentClassName="min-w-0 gap-8"
+      contentClassName="min-w-0"
       description="Choose your theme, typography and conversation layout."
       icon={<Palette />}
       title="Appearance"
     >
       {error ? <SettingsAlert variant="destructive">{error}</SettingsAlert> : null}
       <ThemePreferenceSection />
-      <Separator className="opacity-45" variant="pencil" />
       <AppearanceSection appearance={selectedAppearance} />
-      <Separator className="opacity-45" variant="pencil" />
       <ReadingSettings />
     </SettingsPageShell>
   )

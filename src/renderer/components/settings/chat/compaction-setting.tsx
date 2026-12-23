@@ -27,6 +27,7 @@ function CompactionSetting({
         align="end"
         aria-label="Auto-compaction"
         disabled={saving}
+        ink={false}
         onValueChange={(autoCompaction) => void update({ ...value, autoCompaction })}
         options={[
           { value: 'default', label: 'Default' },

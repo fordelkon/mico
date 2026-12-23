@@ -1,8 +1,10 @@
 import {
   Button,
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -278,19 +280,16 @@ function CustomProviderDialog({
   return (
     <Dialog onOpenChange={handleOpenChange} open={open}>
       <DialogTrigger asChild>{children}</DialogTrigger>
-      <DialogContent
-        className="max-h-[calc(100vh-2rem)] w-136 grid-rows-[auto_minmax(0,1fr)_auto] p-6 font-sans sm:max-w-136"
-        showCloseButton={false}
-      >
-        <DialogHeader>
-          <DialogTitle className="font-serif text-xl font-semibold tracking-[-0.015em] text-text-primary">
+      <DialogContent className="flex max-h-[calc(100dvh-3rem)] min-h-0 flex-col gap-0 [--dialog-p:1.5rem] font-sans sm:max-w-136">
+        <DialogHeader className="pb-4">
+          <DialogTitle className="font-serif text-xl font-semibold tracking-heading text-text-primary">
             Add custom provider
           </DialogTitle>
           <DialogDescription className="text-[13px] text-text-tertiary">
             Configure an OpenAI-compatible or Anthropic-compatible provider.
           </DialogDescription>
         </DialogHeader>
-        <div className="min-h-0 overflow-x-hidden overflow-y-auto px-0.5 py-1">
+        <DialogBody className="-mx-(--dialog-p) overflow-x-hidden px-(--dialog-p) py-1">
           <div className="space-y-4">
             <Field>
               <FieldLabel htmlFor="custom-provider-name">Provider name</FieldLabel>
@@ -311,7 +310,7 @@ function CustomProviderDialog({
                 <DropdownMenuTrigger asChild>
                   <Button
                     aria-label={selectedCustomProviderIcon.label}
-                    className="w-full justify-between rounded-lg border-border-subtle bg-surface-primary hover:bg-surface-secondary/70"
+                    className="group/icon-picker w-full justify-between rounded-lg border-border-subtle bg-surface-primary hover:bg-surface-hover"
                     ink={false}
                     type="button"
                     variant="outline"
@@ -320,14 +319,17 @@ function CustomProviderDialog({
                       {selectedCustomProviderIcon.preview}
                       {selectedCustomProviderIcon.label}
                     </span>
-                    <ChevronDownIcon aria-hidden="true" className="size-3.5 text-text-tertiary" />
+                    <ChevronDownIcon
+                      aria-hidden="true"
+                      className="size-3.5 text-text-tertiary transition-transform duration-150 ease-out group-data-[state=open]/icon-picker:rotate-180 motion-reduce:transition-none"
+                    />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent className="max-w-[calc(100vw-4rem)]" ink={false}>
                   <div className="p-1">
                     <Input
                       aria-label="Search provider icons"
-                      className="border-border-subtle bg-surface-secondary/50"
+                      className="border-border-subtle bg-surface-well"
                       ink={false}
                       onChange={(event) => setCustomProviderIconSearch(event.target.value)}
                       onKeyDown={(event) => {
@@ -375,7 +377,7 @@ function CustomProviderDialog({
                       ))}
                     </DropdownMenuRadioGroup>
                   </div>
-                  <div className="flex min-h-7 items-center border-t border-border-subtle/70 px-2 py-1 text-xs">
+                  <div className="flex min-h-7 items-center border-t border-border-hairline px-2 py-1 text-xs">
                     {previewedIcon ? (
                       <span
                         className="truncate font-medium text-text-primary"
@@ -444,31 +446,33 @@ function CustomProviderDialog({
                 />
               </Field>
             </SettingsDetails>
-            {customProviderError ? (
-              <SettingsAlert variant="destructive">{customProviderError}</SettingsAlert>
-            ) : null}
           </div>
-        </div>
-        <div className="flex justify-end gap-2 border-t border-border-subtle/70 pt-4">
+        </DialogBody>
+        {customProviderError ? (
+          <SettingsAlert className="mt-3 shrink-0" variant="destructive">
+            {customProviderError}
+          </SettingsAlert>
+        ) : null}
+        <DialogFooter className="mt-4">
           <Button
-            className="rounded-lg border-border-subtle"
             ink={false}
             onClick={() => handleOpenChange(false)}
+            size="sm"
             type="button"
-            variant="outline"
+            variant="ghost"
           >
             Cancel
           </Button>
           <Button
-            className="rounded-lg"
             disabled={!customProviderName.trim() || !customProviderBaseUrl.trim()}
-            ink={false}
+            ink={true}
             onClick={() => void submitCustomProvider()}
+            size="sm"
             type="button"
           >
             Add Provider
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

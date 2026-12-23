@@ -30,7 +30,7 @@
     var(--border-default) var(--settings-range-fill),
     var(--border-default) 100%
   );
-  transition: background-color 150ms ease-out;
+  transition: background-color 150ms var(--ll-ease-out);
 }
 
 .settings-range::-webkit-slider-thumb {
@@ -44,21 +44,21 @@
   background: var(--surface-primary);
   box-shadow: var(--ll-shadow-hair);
   transition:
-    transform 150ms ease-out,
-    box-shadow 150ms ease-out,
-    border-color 150ms ease-out;
+    transform 150ms var(--ll-ease-out),
+    box-shadow 150ms var(--ll-ease-out),
+    border-color 150ms var(--ll-ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .settings-range:not(:disabled):hover::-webkit-slider-thumb {
     transform: scale(1.08);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 16%, transparent);
+    box-shadow: 0 0 0 3px var(--brand-surface);
   }
 }
 
 .settings-range:not(:disabled):active::-webkit-slider-thumb {
   transform: scale(0.96);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 22%, transparent);
+  box-shadow: 0 0 0 4px var(--brand-border);
 }
 
 .settings-range:focus-visible::-webkit-slider-thumb {
@@ -87,8 +87,27 @@
   background: var(--surface-primary);
   box-shadow: var(--ll-shadow-hair);
   transition:
-    transform 150ms ease-out,
-    box-shadow 150ms ease-out;
+    transform 150ms var(--ll-ease-out),
+    box-shadow 150ms var(--ll-ease-out),
+    border-color 150ms var(--ll-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .settings-range:not(:disabled):hover::-moz-range-thumb {
+    transform: scale(1.08);
+    box-shadow: 0 0 0 3px var(--brand-surface);
+  }
+}
+
+.settings-range:not(:disabled):active::-moz-range-thumb {
+  transform: scale(0.96);
+  box-shadow: 0 0 0 4px var(--brand-border);
+}
+
+.settings-range:focus-visible::-moz-range-thumb {
+  box-shadow:
+    0 0 0 2px var(--surface-primary),
+    0 0 0 4px var(--ring);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -99,7 +118,9 @@
   }
 
   .settings-range:not(:disabled):hover::-webkit-slider-thumb,
-  .settings-range:not(:disabled):active::-webkit-slider-thumb {
+  .settings-range:not(:disabled):active::-webkit-slider-thumb,
+  .settings-range:not(:disabled):hover::-moz-range-thumb,
+  .settings-range:not(:disabled):active::-moz-range-thumb {
     transform: none;
   }
 }

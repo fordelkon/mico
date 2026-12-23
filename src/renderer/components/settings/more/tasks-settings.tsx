@@ -13,6 +13,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -189,7 +190,7 @@ function TaskRow({
   const scope = workspaceName(task.projectId, projects)
 
   return (
-    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 px-5 py-3.5 transition-[background-color] duration-150 ease-out hover:bg-surface-secondary/45 motion-reduce:transition-none">
+    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 px-4 py-3.5 transition-[background-color] duration-150 ease-out hover:bg-surface-hover motion-reduce:transition-none">
       <div
         className={
           task.enabled
@@ -205,7 +206,7 @@ function TaskRow({
             {CADENCE_LABELS[task.cadence]}
           </Badge>
           {task.cadence !== 'manual' ? (
-            <span className="inline-flex items-center gap-1 rounded-md border border-border-subtle/80 bg-surface-secondary/75 px-1.5 py-0.5 font-mono text-[11px] text-text-secondary tabular-nums">
+            <span className="inline-flex items-center gap-1 rounded-md border border-border-hairline bg-surface-well px-1.5 py-0.5 font-mono text-[11px] text-text-secondary tabular-nums">
               <ClockIcon aria-hidden="true" className="size-3 text-text-tertiary" />
               {task.time}
             </span>
@@ -235,6 +236,7 @@ function TaskRow({
           onCheckedChange={onToggle}
         />
         <IconTooltipButton
+          className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
           icon={<PencilIcon />}
           ink={false}
           label={`Edit ${task.title}`}
@@ -243,7 +245,7 @@ function TaskRow({
           tooltip="Edit task"
         />
         <IconTooltipButton
-          className="text-text-tertiary hover:bg-danger-surface hover:text-danger"
+          className="rounded-lg text-text-secondary hover:bg-danger-surface hover:text-danger"
           icon={<Trash2Icon />}
           ink={false}
           label={`Delete ${task.title}`}
@@ -329,147 +331,156 @@ function TaskEditorDialog({
       }}
       open
     >
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{isExisting ? 'Edit task' : 'New scheduled task'}</DialogTitle>
+      <DialogContent className="flex max-h-[calc(100dvh-3rem)] min-h-0 flex-col gap-0 [--dialog-p:1.5rem] sm:max-w-lg">
+        <DialogHeader className="pb-4">
+          <DialogTitle className="font-serif text-xl font-semibold tracking-heading text-text-primary">
+            {isExisting ? 'Edit task' : 'New scheduled task'}
+          </DialogTitle>
           <DialogDescription>
             Save a recurring prompt reminder locally so you can review and run it in chat when
             ready.
           </DialogDescription>
         </DialogHeader>
 
-        <form className="flex flex-col gap-4" id="scheduled-task-form" onSubmit={handleSubmit}>
-          <Field invalid={Boolean(errors.prompt)}>
-            <FieldLabel htmlFor={promptId}>What to do</FieldLabel>
-            <Textarea
-              aria-invalid={Boolean(errors.prompt) || undefined}
-              autoFocus
-              className="min-h-28"
-              id={promptId}
-              ink={false}
-              maxLength={4000}
-              onChange={(event) => {
-                clearError('prompt')
-                setTask({ ...task, prompt: event.target.value })
-              }}
-              placeholder="Check outdated dependencies and summarize breaking changes before editing anything."
-              value={task.prompt}
-            />
-            <FieldError ink={false}>{errors.prompt}</FieldError>
-          </Field>
-
-          <Field invalid={Boolean(errors.title)}>
-            <FieldLabel htmlFor={titleId}>Title</FieldLabel>
-            <Input
-              aria-invalid={Boolean(errors.title) || undefined}
-              id={titleId}
-              ink={false}
-              maxLength={80}
-              onChange={(event) => {
-                clearError('title')
-                setTask({ ...task, title: event.target.value })
-              }}
-              placeholder="Daily dependency check"
-              value={task.title}
-            />
-            <FieldError ink={false}>{errors.title}</FieldError>
-          </Field>
-
-          <Field>
-            <FieldLabel>Cadence</FieldLabel>
-            <SettingsSegmentedControl
-              aria-label="Task cadence"
-              onValueChange={(cadence) => setTask({ ...task, cadence })}
-              options={CADENCE_OPTIONS}
-              value={task.cadence}
-            />
-          </Field>
-
-          <div className="grid gap-3.5 sm:grid-cols-2">
-            <Field disabled={task.cadence === 'manual'} invalid={Boolean(errors.time)}>
-              <FieldLabel htmlFor={timeId}>Time</FieldLabel>
-              <Input
-                aria-invalid={Boolean(errors.time) || undefined}
-                className="font-mono text-xs tabular-nums"
-                disabled={task.cadence === 'manual'}
-                id={timeId}
+        <form
+          className="flex min-h-0 flex-1 flex-col"
+          id="scheduled-task-form"
+          onSubmit={handleSubmit}
+        >
+          <DialogBody className="-mx-(--dialog-p) flex min-w-0 flex-col gap-4 px-(--dialog-p) py-1">
+            <Field invalid={Boolean(errors.prompt)}>
+              <FieldLabel htmlFor={promptId}>What to do</FieldLabel>
+              <Textarea
+                aria-invalid={Boolean(errors.prompt) || undefined}
+                autoFocus
+                className="min-h-28"
+                id={promptId}
                 ink={false}
+                maxLength={4000}
                 onChange={(event) => {
-                  clearError('time')
-                  setTask({ ...task, time: event.target.value })
+                  clearError('prompt')
+                  setTask({ ...task, prompt: event.target.value })
                 }}
-                type="time"
-                value={task.time}
+                placeholder="Check outdated dependencies and summarize breaking changes before editing anything."
+                value={task.prompt}
               />
-              <FieldError ink={false}>{errors.time}</FieldError>
+              <FieldError ink={false}>{errors.prompt}</FieldError>
+            </Field>
+
+            <Field invalid={Boolean(errors.title)}>
+              <FieldLabel htmlFor={titleId}>Title</FieldLabel>
+              <Input
+                aria-invalid={Boolean(errors.title) || undefined}
+                id={titleId}
+                ink={false}
+                maxLength={80}
+                onChange={(event) => {
+                  clearError('title')
+                  setTask({ ...task, title: event.target.value })
+                }}
+                placeholder="Daily dependency check"
+                value={task.title}
+              />
+              <FieldError ink={false}>{errors.title}</FieldError>
             </Field>
 
             <Field>
-              <FieldLabel>Workspace</FieldLabel>
-              <RadioSelect
-                aria-label="Task workspace"
-                className="w-full"
-                onValueChange={(projectId) => setTask({ ...task, projectId: projectId || null })}
-                options={options}
-                value={scopeValue}
+              <FieldLabel>Cadence</FieldLabel>
+              <SettingsSegmentedControl
+                aria-label="Task cadence"
+                onValueChange={(cadence) => setTask({ ...task, cadence })}
+                options={CADENCE_OPTIONS}
+                value={task.cadence}
               />
             </Field>
-          </div>
 
-          <Collapsible onOpenChange={setAdvancedOpen} open={advancedOpen}>
-            <CollapsibleTrigger asChild>
-              <Button
-                className="w-full justify-between px-2 text-xs text-text-secondary hover:text-text-primary"
-                ink={false}
-                size="sm"
-                type="button"
-                variant="ghost"
-              >
-                <span className="inline-flex items-center gap-1.5 font-medium">
-                  <ChevronRightIcon
-                    aria-hidden="true"
-                    className="size-3.5 transition-transform duration-150 ease-out group-data-[state=open]/collapsible:rotate-90 motion-reduce:transition-none"
-                  />
-                  Advanced
-                </span>
-                <span className="text-[11px] font-normal text-text-tertiary">
-                  Optional checklist &amp; notes
-                </span>
-              </Button>
-            </CollapsibleTrigger>
-            <CollapsibleContent className="pt-2.5" ink={false} marginRule="pencil">
-              <Field invalid={Boolean(errors.notes)}>
-                <FieldLabel htmlFor={notesId}>Checklist &amp; notes</FieldLabel>
-                <Textarea
-                  aria-invalid={Boolean(errors.notes) || undefined}
-                  className="min-h-20"
-                  id={notesId}
+            <div className="grid gap-3.5 sm:grid-cols-2">
+              <Field disabled={task.cadence === 'manual'} invalid={Boolean(errors.time)}>
+                <FieldLabel htmlFor={timeId}>Time</FieldLabel>
+                <Input
+                  aria-invalid={Boolean(errors.time) || undefined}
+                  className="font-mono text-xs tabular-nums"
+                  disabled={task.cadence === 'manual'}
+                  id={timeId}
                   ink={false}
-                  maxLength={1000}
                   onChange={(event) => {
-                    clearError('notes')
-                    setTask({ ...task, notes: event.target.value })
+                    clearError('time')
+                    setTask({ ...task, time: event.target.value })
                   }}
-                  placeholder="Verification steps, target files, or output formatting guidance."
-                  value={task.notes}
+                  type="time"
+                  value={task.time}
                 />
-                <FieldDescription>
-                  Appended below the prompt when you copy this task into a chat.
-                </FieldDescription>
-                <FieldError ink={false}>{errors.notes}</FieldError>
+                <FieldError ink={false}>{errors.time}</FieldError>
               </Field>
-            </CollapsibleContent>
-          </Collapsible>
-        </form>
 
-        <DialogFooter>
-          <Button ink={false} onClick={onClose} size="sm" type="button" variant="ghost">
-            Cancel
-          </Button>
-          <Button form="scheduled-task-form" ink={true} size="sm" type="submit">
-            {isExisting ? 'Save task' : 'Create task'}
-          </Button>
-        </DialogFooter>
+              <Field>
+                <FieldLabel>Workspace</FieldLabel>
+                <RadioSelect
+                  aria-label="Task workspace"
+                  className="w-full max-w-full justify-between [&_span]:truncate"
+                  ink={false}
+                  onValueChange={(projectId) => setTask({ ...task, projectId: projectId || null })}
+                  options={options}
+                  value={scopeValue}
+                />
+              </Field>
+            </div>
+
+            <Collapsible onOpenChange={setAdvancedOpen} open={advancedOpen}>
+              <CollapsibleTrigger asChild>
+                <Button
+                  className="w-full justify-between px-2 text-xs text-text-secondary hover:text-text-primary"
+                  ink={false}
+                  size="sm"
+                  type="button"
+                  variant="ghost"
+                >
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <ChevronRightIcon
+                      aria-hidden="true"
+                      className="size-3.5 transition-transform duration-150 ease-out group-data-[state=open]/collapsible:rotate-90 motion-reduce:transition-none"
+                    />
+                    Advanced
+                  </span>
+                  <span className="text-[11px] font-normal text-text-tertiary">
+                    Optional checklist &amp; notes
+                  </span>
+                </Button>
+              </CollapsibleTrigger>
+              <CollapsibleContent className="pt-2.5" ink={false} marginRule="pencil">
+                <Field invalid={Boolean(errors.notes)}>
+                  <FieldLabel htmlFor={notesId}>Checklist &amp; notes</FieldLabel>
+                  <Textarea
+                    aria-invalid={Boolean(errors.notes) || undefined}
+                    className="min-h-20"
+                    id={notesId}
+                    ink={false}
+                    maxLength={1000}
+                    onChange={(event) => {
+                      clearError('notes')
+                      setTask({ ...task, notes: event.target.value })
+                    }}
+                    placeholder="Verification steps, target files, or output formatting guidance."
+                    value={task.notes}
+                  />
+                  <FieldDescription>
+                    Appended below the prompt when you copy this task into a chat.
+                  </FieldDescription>
+                  <FieldError ink={false}>{errors.notes}</FieldError>
+                </Field>
+              </CollapsibleContent>
+            </Collapsible>
+          </DialogBody>
+
+          <DialogFooter className="mt-4">
+            <Button ink={false} onClick={onClose} size="sm" type="button" variant="ghost">
+              Cancel
+            </Button>
+            <Button ink={true} size="sm" type="submit">
+              {isExisting ? 'Save task' : 'Create task'}
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   )
@@ -553,10 +564,12 @@ function TasksSettings(): React.JSX.Element {
   return (
     <SettingsPageShell
       actions={
-        <Button disabled={tasks.length >= 50} ink={true} onClick={openNewTask} size="sm">
-          <PlusIcon />
-          New task
-        </Button>
+        tasks.length > 0 ? (
+          <Button disabled={tasks.length >= 50} ink={true} onClick={openNewTask} size="sm">
+            <PlusIcon />
+            New task
+          </Button>
+        ) : undefined
       }
       description="Organize recurring prompts and checklists on this device so they are ready to run in chat."
       icon={<CalendarClockIcon />}
@@ -592,7 +605,11 @@ function TasksSettings(): React.JSX.Element {
         {tasks.length === 0 ? (
           <Empty className="border-0 px-6 py-10" ink={false}>
             <EmptyHeader>
-              <EmptyMedia ink={false} variant="icon">
+              <EmptyMedia
+                className="size-10 rounded-xl bg-surface-well text-text-tertiary"
+                ink={false}
+                variant="icon"
+              >
                 <CalendarClockIcon />
               </EmptyMedia>
               <EmptyTitle>No scheduled tasks yet</EmptyTitle>
@@ -605,14 +622,14 @@ function TasksSettings(): React.JSX.Element {
                 <PlusIcon />
                 New task
               </Button>
-              <div className="w-full space-y-2 border-t border-border-subtle/70 pt-4 text-left">
+              <div className="w-full space-y-2 border-t border-border-hairline pt-4 text-left">
                 <p className="text-center text-[11px] font-medium text-text-tertiary">
                   Starter templates
                 </p>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {STARTER_TEMPLATES.map((template) => (
                     <button
-                      className="flex flex-col items-start gap-1 rounded-lg border border-border-subtle/80 bg-surface-secondary/50 p-3 text-left transition-[background-color,border-color] duration-150 ease-out hover:border-border-default hover:bg-surface-secondary focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none motion-reduce:transition-none"
+                      className="flex flex-col items-start gap-1 rounded-lg border border-border-hairline bg-surface-well p-3 text-left transition-[background-color,border-color] duration-150 ease-out hover:border-border-default hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none motion-reduce:transition-none"
                       key={template.id}
                       onClick={() => addTemplate(template)}
                       type="button"

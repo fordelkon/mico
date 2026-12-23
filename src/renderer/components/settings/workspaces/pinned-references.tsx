@@ -2,6 +2,7 @@ import {
   Badge,
   Button,
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -87,9 +88,11 @@ function PinnedReferences({
       }}
       open
     >
-      <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle className="truncate pr-6">Pinned references · {project.name}</DialogTitle>
+      <DialogContent className="flex max-h-[calc(100dvh-3rem)] min-h-0 flex-col gap-0 [--dialog-p:1.5rem] sm:max-w-xl">
+        <DialogHeader className="pb-4">
+          <DialogTitle className="truncate font-serif text-xl font-semibold tracking-heading text-text-primary">
+            Pinned references · {project.name}
+          </DialogTitle>
           <DialogDescription>
             Saved snapshots are sent to the model on every new turn in this workspace. They stay
             unchanged when files change. Remove secrets before saving.
@@ -104,6 +107,7 @@ function PinnedReferences({
                 </Button>
               ) : undefined
             }
+            className="mb-3 shrink-0"
           >
             {error}
           </SettingsAlert>
@@ -114,11 +118,8 @@ function PinnedReferences({
           </div>
         ) : null}
         {value ? (
-          <fieldset
-            className="flex min-h-0 min-w-0 flex-1 flex-col gap-3"
-            disabled={saving || picking}
-          >
-            <div className="flex flex-wrap items-center gap-2">
+          <fieldset className="flex min-h-0 min-w-0 flex-1 flex-col" disabled={saving || picking}>
+            <div className="flex shrink-0 flex-wrap items-center gap-2 pb-3">
               <Button
                 disabled={full}
                 ink={false}
@@ -145,7 +146,7 @@ function PinnedReferences({
                 Add note
               </Button>
               <Badge
-                className="ml-auto border-border-subtle/80 bg-surface-secondary/50 font-mono text-[11px] text-text-secondary tabular-nums"
+                className="ml-auto border-border-hairline bg-surface-well font-mono text-[11px] text-text-secondary tabular-nums"
                 ink={false}
                 size="sm"
                 variant="outline"
@@ -153,16 +154,16 @@ function PinnedReferences({
                 {items.length} / {MAX_REFERENCES} references
               </Badge>
             </div>
-            {issue ? <SettingsAlert>{issue}</SettingsAlert> : null}
-            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-0.5 py-0.5">
+            {issue ? <SettingsAlert className="mb-3 shrink-0">{issue}</SettingsAlert> : null}
+            <DialogBody className="-mx-(--dialog-p) space-y-3 px-(--dialog-p) py-1">
               {!items.length ? (
                 <Empty
-                  className="rounded-xl border border-dashed border-border-subtle/80 bg-surface-secondary/25 py-8"
+                  className="rounded-xl border border-dashed border-border-hairline bg-surface-well py-8"
                   ink={false}
                 >
                   <EmptyHeader>
                     <EmptyMedia
-                      className="size-9 rounded-xl bg-surface-secondary text-text-tertiary"
+                      className="size-9 rounded-xl bg-surface-well-strong text-text-tertiary"
                       ink={false}
                       variant="icon"
                     >
@@ -186,13 +187,13 @@ function PinnedReferences({
 
                 return (
                   <div
-                    className="space-y-2.5 rounded-xl border border-border-subtle/80 bg-surface-secondary/35 p-3"
+                    className="space-y-2.5 rounded-xl border border-border-hairline bg-surface-well p-3"
                     key={index}
                   >
                     <div className="flex items-center gap-2">
                       <span
                         aria-hidden="true"
-                        className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border-subtle/80 bg-surface-primary font-mono text-[11px] font-medium text-text-secondary tabular-nums"
+                        className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border-hairline bg-surface-primary font-mono text-[11px] font-medium text-text-secondary tabular-nums"
                       >
                         {index + 1}
                       </span>
@@ -207,7 +208,7 @@ function PinnedReferences({
                       />
                       <Button
                         aria-label={`Remove reference ${index + 1}`}
-                        className="size-7 shrink-0 rounded-lg text-text-tertiary transition-[background-color,color] duration-150 ease-out hover:bg-danger-surface hover:text-danger motion-reduce:transition-none"
+                        className="shrink-0 rounded-lg text-text-secondary transition-[background-color,color] duration-150 ease-out hover:bg-danger-surface hover:text-danger motion-reduce:transition-none"
                         ink={false}
                         onClick={() =>
                           setDraft(items.filter((_, itemIndex) => itemIndex !== index))
@@ -231,8 +232,8 @@ function PinnedReferences({
                   </div>
                 )
               })}
-            </div>
-            <div className="space-y-1.5 pt-1">
+            </DialogBody>
+            <div className="shrink-0 space-y-1.5 pt-3">
               <p
                 className={overLimit ? 'text-xs text-danger' : 'text-xs text-text-secondary'}
                 role="status"
@@ -248,8 +249,12 @@ function PinnedReferences({
                   : ''}
               </p>
               <div
-                aria-hidden="true"
-                className="h-1.5 w-full overflow-hidden rounded-full bg-surface-secondary"
+                aria-label={`Pinned references character limit: ${count.toLocaleString()} of ${MAX_REFERENCE_CHARS.toLocaleString()} characters`}
+                aria-valuemax={MAX_REFERENCE_CHARS}
+                aria-valuemin={0}
+                aria-valuenow={Math.min(count, MAX_REFERENCE_CHARS)}
+                className="h-1.5 w-full overflow-hidden rounded-full bg-surface-well-strong"
+                role="progressbar"
               >
                 <div
                   className={`h-full rounded-full transition-[width,background-color] duration-150 ease-out motion-reduce:transition-none ${
@@ -261,7 +266,7 @@ function PinnedReferences({
             </div>
           </fieldset>
         ) : null}
-        <DialogFooter>
+        <DialogFooter className="mt-4">
           <Button
             disabled={saving}
             ink={false}

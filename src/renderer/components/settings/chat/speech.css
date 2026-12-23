@@ -1,0 +1,5 @@
+/* Keep message actions visible while read-aloud is active or surfaces a playback error. */
+[data-slot="message-footer"]:has([data-speech-error]),
+[data-slot="message-footer"]:has([data-speech-state="playing"]) {
+  opacity: 1;
+}

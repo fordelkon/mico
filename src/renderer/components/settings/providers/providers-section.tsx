@@ -13,8 +13,11 @@ import {
   Field,
   FieldError,
   FieldLabel,
-  IconTooltipButton,
   Input,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
   Textarea,
   Toggle
 } from '@mico/ui'
@@ -176,12 +179,12 @@ function ProvidersSection({
 
   return (
     <section aria-label="Provider configuration" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-      <div className="mx-auto w-full max-w-2xl px-4 py-4 lg:px-6">
+      <div className="mx-auto w-full max-w-3xl px-6 py-5 sm:px-8">
         <header className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-start gap-3.5">
             <span
               aria-hidden="true"
-              className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border border-border-subtle/75 bg-surface-secondary/55 text-text-secondary dark:bg-surface-primary/65"
+              className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border border-border-hairline bg-surface-well text-text-secondary"
             >
               <ProviderIcon
                 className="size-5 rounded-sm"
@@ -190,7 +193,7 @@ function ProvidersSection({
               />
             </span>
             <div className="min-w-0 flex-1">
-              <h2 className="truncate font-serif text-xl leading-tight font-semibold tracking-[-0.015em] text-text-primary">
+              <h2 className="truncate font-serif text-xl leading-tight font-semibold tracking-heading text-text-primary">
                 {providerLabel}
               </h2>
               <p className="mt-1 text-xs text-text-tertiary">
@@ -290,7 +293,7 @@ function ProvidersSection({
             {saveError}
           </SettingsAlert>
         ) : null}
-        <div className="mt-4 space-y-5">
+        <div className="mt-5 space-y-6">
           <SettingsSectionCard
             contentClassName="space-y-3 p-4"
             padded={false}
@@ -344,11 +347,13 @@ function ProvidersSection({
             {customProvider ? (
               <Field>
                 <FieldLabel htmlFor={`${providerId}-api-key`}>API Key (Optional)</FieldLabel>
-                <div className="flex gap-2">
-                  <Input
+                <InputGroup
+                  className="border-border-subtle bg-surface-primary shadow-none"
+                  ink={false}
+                >
+                  <InputGroupInput
                     className="font-mono"
                     id={`${providerId}-api-key`}
-                    ink={false}
                     onBlur={() => saveCustomProvider()}
                     onChange={(event) => {
                       setFieldText((current) => ({ ...current, apiKey: event.target.value }))
@@ -357,21 +362,22 @@ function ProvidersSection({
                     type={isApiKeyVisible ? 'text' : 'password'}
                     value={fieldText.apiKey ?? customProvider.apiKey ?? ''}
                   />
-                  <IconTooltipButton
-                    className="rounded-lg border-border-subtle bg-surface-primary transition-[background-color,border-color,color,transform] duration-150 ease-out hover:border-border-default hover:bg-surface-secondary/70 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
-                    icon={
-                      isApiKeyVisible ? (
+                  <InputGroupAddon align="inline-end">
+                    <InputGroupButton
+                      aria-label={isApiKeyVisible ? 'Hide API key' : 'Show API key'}
+                      aria-pressed={isApiKeyVisible}
+                      ink={false}
+                      onClick={() => setIsApiKeyVisible((visible) => !visible)}
+                      size="icon-xs"
+                    >
+                      {isApiKeyVisible ? (
                         <EyeOffIcon aria-hidden="true" />
                       ) : (
                         <EyeIcon aria-hidden="true" />
-                      )
-                    }
-                    ink={false}
-                    label={isApiKeyVisible ? 'Hide API key' : 'Show API key'}
-                    onClick={() => setIsApiKeyVisible((visible) => !visible)}
-                    variant="outline"
-                  />
-                </div>
+                      )}
+                    </InputGroupButton>
+                  </InputGroupAddon>
+                </InputGroup>
               </Field>
             ) : null}
             {customProvider ? (
@@ -440,11 +446,18 @@ function ProvidersSection({
                     >
                       Install Ollama
                     </a>{' '}
-                    and start it locally with <code>ollama serve</code>.
+                    and start it locally with{' '}
+                    <code className="rounded bg-inline-code px-1.5 py-0.5 font-mono text-[11px]">
+                      ollama serve
+                    </code>
+                    .
                   </p>
                   <p>
-                    Download a model with <code>ollama pull llama3.2</code>, then select Fetch
-                    below.
+                    Download a model with{' '}
+                    <code className="rounded bg-inline-code px-1.5 py-0.5 font-mono text-[11px]">
+                      ollama pull llama3.2
+                    </code>
+                    , then select Fetch below.
                   </p>
                 </div>
               </SettingsDetails>

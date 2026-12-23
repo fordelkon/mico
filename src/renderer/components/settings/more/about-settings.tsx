@@ -1,4 +1,4 @@
-import { Badge, Button, Card } from '@mico/ui'
+import { Badge, Button } from '@mico/ui'
 import { CheckIcon, CopyIcon, FeatherIcon, InfoIcon, ScaleIcon } from 'lucide-react'
 import * as React from 'react'
 import { SettingsPageShell, SettingsSectionCard } from '../settings-shell'
@@ -59,38 +59,39 @@ function AboutSettings(): React.JSX.Element {
     >
       <SystemFeedback state={state} />
 
-      <Card className="gap-0 rounded-xl py-0" ink={true} radius={12} shadow="hair" stock="card">
-        <div className="flex flex-wrap items-center gap-4 rounded-xl p-5 sm:flex-nowrap">
-          <div
-            aria-hidden="true"
-            className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-brand/20 bg-brand/10 text-brand"
-          >
-            <FeatherIcon className="size-5" />
-          </div>
-          <div className="min-w-0 flex-1 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-serif text-xl leading-tight font-semibold tracking-[-0.015em] text-text-primary">
-                Mico
-              </h2>
-              {data ? (
-                <Badge className="font-mono tabular-nums" ink={false} size="sm" variant="secondary">
-                  v{data.version}
-                </Badge>
-              ) : null}
-              <Badge ink={false} size="sm" variant="outline">
-                <ScaleIcon />
-                AGPL-3.0
-              </Badge>
-            </div>
-            <p className="text-sm leading-relaxed text-text-secondary">
-              Desktop workspace for conversations, code and agent tools.
-            </p>
-            <p className="text-xs text-text-tertiary">
-              Licensed under GNU Affero General Public License v3.0
-            </p>
-          </div>
+      <SettingsSectionCard
+        aria-label="About Mico"
+        contentClassName="flex flex-wrap items-center gap-4 sm:flex-nowrap"
+      >
+        <div
+          aria-hidden="true"
+          className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-brand-border bg-brand-surface text-brand"
+        >
+          <FeatherIcon className="size-5" />
         </div>
-      </Card>
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-serif text-xl leading-tight font-semibold tracking-heading text-text-primary">
+              Mico
+            </h2>
+            {data ? (
+              <Badge className="font-mono tabular-nums" ink={false} size="sm" variant="secondary">
+                v{data.version}
+              </Badge>
+            ) : null}
+            <Badge ink={false} size="sm" variant="outline">
+              <ScaleIcon />
+              AGPL-3.0
+            </Badge>
+          </div>
+          <p className="text-sm leading-relaxed text-text-secondary">
+            Desktop workspace for conversations, code and agent tools.
+          </p>
+          <p className="text-xs text-text-tertiary">
+            Licensed under GNU Affero General Public License v3.0
+          </p>
+        </div>
+      </SettingsSectionCard>
 
       {data ? (
         <SettingsSectionCard

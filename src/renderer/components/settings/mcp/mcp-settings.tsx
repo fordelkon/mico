@@ -1,6 +1,4 @@
 import {
-  Alert,
-  AlertDescription,
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -9,10 +7,8 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  AlertTitle,
   Badge,
   Button,
-  Card,
   Checkbox,
   Collapsible,
   CollapsibleContent,
@@ -30,6 +26,7 @@ import {
   Input,
   InputGroup,
   InputGroupAddon,
+  InputGroupButton,
   InputGroupInput,
   RadioSelect,
   Spinner,
@@ -45,7 +42,6 @@ import {
   McpServerSchema
 } from '@shared/ipc/schemas/mcp'
 import {
-  AlertTriangleIcon,
   ArrowLeftIcon,
   CheckIcon,
   ChevronRightIcon,
@@ -56,7 +52,8 @@ import {
   RefreshCwIcon,
   SearchIcon,
   TerminalIcon,
-  Trash2Icon
+  Trash2Icon,
+  XIcon
 } from 'lucide-react'
 import * as React from 'react'
 
@@ -78,7 +75,7 @@ const connectionStatusMeta = {
   idle: {
     label: 'Idle',
     variant: 'outline',
-    badgeClassName: 'border-border-subtle/80 bg-surface-secondary/45 text-text-secondary',
+    badgeClassName: 'border-border-hairline bg-surface-well text-text-secondary',
     dotClassName: 'bg-text-tertiary'
   },
   active: {
@@ -96,7 +93,7 @@ const connectionStatusMeta = {
   opening: {
     label: 'Connecting',
     variant: 'outline',
-    badgeClassName: 'border-border-subtle/80 bg-surface-secondary/50 text-text-secondary',
+    badgeClassName: 'border-border-hairline bg-surface-well text-text-secondary',
     dotClassName: 'bg-brand animate-pulse motion-reduce:animate-none'
   }
 } satisfies Record<ConnectionStatus, ConnectionStatusStyle>
@@ -197,7 +194,14 @@ function McpSettings(): React.JSX.Element {
   return (
     <>
       <SettingsPageShell
-        actions={!editing && serverCount > 0 ? addServer : undefined}
+        actions={
+          !editing && serverCount > 0 ? (
+            <>
+              {importServers}
+              {addServer}
+            </>
+          ) : undefined
+        }
         description="Search by server, tool or description. Mico loads tool details on demand and asks before each call."
         icon={<PlugIcon />}
         title="MCP servers"
@@ -245,92 +249,97 @@ function McpSettings(): React.JSX.Element {
               </div>
             ) : null}
             {servers ? (
-              <div className="flex flex-col gap-3">
-                {serverCount > 0 ? (
-                  <>
-                    <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        {importServers}
-                        <IconTooltipButton
-                          className="rounded-lg border-border-subtle bg-surface-primary text-text-secondary hover:bg-surface-secondary/70 hover:text-text-primary"
-                          disabled={busy}
-                          icon={<RefreshCwIcon aria-hidden="true" className="size-3.5" />}
-                          ink={false}
-                          label="Refresh server status"
-                          onClick={() => void reload()}
-                          size="icon-sm"
-                          type="button"
-                          variant="outline"
-                        />
-                      </div>
-                      {quota}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <InputGroup
-                        className="min-w-0 flex-1 basis-52 border-border-subtle bg-surface-primary shadow-none"
+              servers.length === 0 ? (
+                <SettingsSectionCard aria-label="Empty MCP servers" padded={false}>
+                  <Empty className="rounded-xl border-0 bg-transparent py-12" ink={false}>
+                    <EmptyHeader>
+                      <EmptyMedia
+                        className="size-10 rounded-xl bg-surface-well text-text-tertiary"
                         ink={false}
+                        variant="icon"
                       >
-                        <InputGroupAddon>
-                          <SearchIcon aria-hidden="true" className="size-3.5 text-text-tertiary" />
-                        </InputGroupAddon>
-                        <InputGroupInput
-                          aria-label="Search servers and tools"
-                          onChange={(event) => setQuery(event.target.value)}
-                          placeholder="Search servers and tools..."
-                          value={query}
-                        />
-                      </InputGroup>
-                      <RadioSelect
-                        aria-label="Filter by server status"
-                        onValueChange={setStatus}
-                        options={statusFilterOptions}
-                        value={status}
+                        <PlugIcon aria-hidden="true" />
+                      </EmptyMedia>
+                      <EmptyTitle>No servers configured</EmptyTitle>
+                      <EmptyDescription>
+                        Connect a Streamable HTTP endpoint or a trusted local program to discover
+                        its tools.
+                      </EmptyDescription>
+                    </EmptyHeader>
+                    <EmptyContent className="flex-row flex-wrap justify-center">
+                      {addServer}
+                      {importServers}
+                    </EmptyContent>
+                    {quota}
+                  </Empty>
+                </SettingsSectionCard>
+              ) : (
+                <SettingsSectionCard
+                  aria-label="MCP servers list"
+                  contentClassName="overflow-hidden rounded-xl"
+                  padded={false}
+                >
+                  <div className="flex flex-wrap items-center gap-2.5 border-b border-border-hairline bg-surface-well px-4 py-3">
+                    <InputGroup
+                      className="min-w-0 flex-1 basis-52 border-border-subtle bg-surface-primary shadow-none"
+                      ink={false}
+                    >
+                      <InputGroupAddon>
+                        <SearchIcon aria-hidden="true" className="size-3.5 text-text-tertiary" />
+                      </InputGroupAddon>
+                      <InputGroupInput
+                        aria-label="Search servers and tools"
+                        onChange={(event) => setQuery(event.target.value)}
+                        placeholder="Search servers and tools..."
+                        value={query}
                       />
+                      {query ? (
+                        <InputGroupAddon align="inline-end">
+                          <InputGroupButton
+                            aria-label="Clear search"
+                            onClick={() => setQuery('')}
+                            size="icon-xs"
+                          >
+                            <XIcon aria-hidden="true" className="size-3" />
+                          </InputGroupButton>
+                        </InputGroupAddon>
+                      ) : null}
+                    </InputGroup>
+                    <RadioSelect
+                      aria-label="Filter by server status"
+                      ink={false}
+                      onValueChange={setStatus}
+                      options={statusFilterOptions}
+                      value={status}
+                    />
+                    <div className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-hairline bg-surface-primary px-2.5 font-mono text-[11px] text-text-secondary tabular-nums">
+                      <span>
+                        {serverCount} / {MAX_MCP_SERVERS} servers
+                      </span>
+                      <span aria-hidden="true" className="text-text-tertiary">
+                        ·
+                      </span>
+                      <span>
+                        {totalAllowedTools} / {MAX_MCP_ALLOWED_TOOLS} tools
+                      </span>
                     </div>
-                  </>
-                ) : null}
-                {servers.length === 0 ? (
-                  <Card
-                    className="gap-0 rounded-xl py-0"
-                    ink={true}
-                    radius={12}
-                    shadow="hair"
-                    stock="card"
-                  >
-                    <Empty className="rounded-xl border-0 bg-transparent py-12" ink={false}>
+                    <IconTooltipButton
+                      className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                      disabled={busy}
+                      icon={<RefreshCwIcon aria-hidden="true" className="size-3.5" />}
+                      ink={false}
+                      label="Refresh server status"
+                      onClick={() => void reload()}
+                      size="icon"
+                      type="button"
+                      variant="ghost"
+                    />
+                  </div>
+                  {visibleServers.length === 0 ? (
+                    <Empty className="rounded-none border-0 bg-transparent py-12" ink={false}>
                       <EmptyHeader>
                         <EmptyMedia
-                          className="size-10 rounded-xl bg-surface-secondary/80 text-text-tertiary"
-                          ink={false}
-                          variant="icon"
-                        >
-                          <PlugIcon aria-hidden="true" />
-                        </EmptyMedia>
-                        <EmptyTitle>No servers configured</EmptyTitle>
-                        <EmptyDescription>
-                          Connect a Streamable HTTP endpoint or a trusted local program to discover
-                          its tools.
-                        </EmptyDescription>
-                      </EmptyHeader>
-                      <EmptyContent className="flex-row flex-wrap justify-center">
-                        {addServer}
-                        {importServers}
-                      </EmptyContent>
-                      {quota}
-                    </Empty>
-                  </Card>
-                ) : visibleServers.length === 0 ? (
-                  <Card
-                    className="gap-0 rounded-xl py-0"
-                    ink={true}
-                    radius={12}
-                    shadow="hair"
-                    stock="card"
-                  >
-                    <Empty className="rounded-xl border-0 bg-transparent py-12" ink={false}>
-                      <EmptyHeader>
-                        <EmptyMedia
-                          className="size-10 rounded-xl bg-surface-secondary/80 text-text-tertiary"
+                          className="size-10 rounded-xl bg-surface-well text-text-tertiary"
                           ink={false}
                           variant="icon"
                         >
@@ -356,16 +365,8 @@ function McpSettings(): React.JSX.Element {
                         </EmptyContent>
                       ) : null}
                     </Empty>
-                  </Card>
-                ) : (
-                  <Card
-                    className="gap-0 rounded-xl py-0"
-                    ink={true}
-                    radius={12}
-                    shadow="hair"
-                    stock="card"
-                  >
-                    <div className="divide-y divide-border-subtle/70 overflow-hidden rounded-xl">
+                  ) : (
+                    <div className="divide-y divide-border-hairline">
                       {visibleServers.map(({ server, destination, tools, matching }) => (
                         <ServerRow
                           busy={busy}
@@ -380,9 +381,9 @@ function McpSettings(): React.JSX.Element {
                         />
                       ))}
                     </div>
-                  </Card>
-                )}
-              </div>
+                  )}
+                </SettingsSectionCard>
+              )
             ) : null}
             {serverCount >= MAX_MCP_SERVERS ? (
               <SettingsAlert role="note" variant="info">
@@ -458,7 +459,7 @@ function ServerRow({
         <div className="flex items-center gap-3">
           <span
             aria-hidden="true"
-            className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-secondary text-text-secondary"
+            className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-well text-text-secondary"
           >
             {server.transport === 'http' ? (
               <GlobeIcon className="size-4" />
@@ -491,7 +492,7 @@ function ServerRow({
               {tools.length ? (
                 <CollapsibleTrigger
                   aria-label={`Tools for ${server.name}, ${server.allowedTools.length} of ${server.discovery?.tools.length} selected`}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-xs text-text-secondary tabular-nums hover:bg-surface-secondary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-xs text-text-secondary tabular-nums hover:bg-surface-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring"
                   type="button"
                 >
                   <ChevronRightIcon
@@ -512,23 +513,23 @@ function ServerRow({
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             <IconTooltipButton
-              className="size-7 rounded-lg text-text-tertiary hover:bg-muted/70 hover:text-text-primary"
+              className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
               disabled={busy}
               icon={<PencilIcon aria-hidden="true" className="size-3.5" />}
               ink={false}
               label={`Edit ${server.name}`}
               onClick={onEdit}
-              size="icon-xs"
+              size="icon-sm"
               type="button"
             />
             <IconTooltipButton
-              className="size-7 rounded-lg text-text-tertiary hover:bg-danger-surface hover:text-danger"
+              className="rounded-lg text-text-secondary hover:bg-danger-surface hover:text-danger"
               disabled={busy}
               icon={<Trash2Icon aria-hidden="true" className="size-3.5" />}
               ink={false}
               label={`Remove ${server.name}`}
               onClick={onRemove}
-              size="icon-xs"
+              size="icon-sm"
               type="button"
             />
             <Toggle
@@ -541,8 +542,8 @@ function ServerRow({
           </div>
         </div>
         <CollapsibleContent ink={false}>
-          <div className="mt-3 border-t border-border-subtle/70 pt-2 sm:ml-11">
-            <ul className="max-h-[36vh] divide-y divide-border-subtle/60 overflow-y-auto">
+          <div className="mt-3 border-t border-border-hairline pt-2 sm:ml-11">
+            <ul className="max-h-[36vh] divide-y divide-border-hairline overflow-y-auto">
               {tools.map(({ name, description }) => {
                 const selected = server.allowedTools.includes(name)
                 return (
@@ -708,7 +709,7 @@ function ServerEditor({
     <div className="space-y-5">
       <div className="flex items-center gap-2">
         <IconTooltipButton
-          className="rounded-lg text-text-secondary hover:bg-surface-secondary hover:text-text-primary"
+          className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
           disabled={busy !== undefined}
           icon={<ArrowLeftIcon aria-hidden="true" />}
           ink={false}
@@ -717,7 +718,7 @@ function ServerEditor({
           size="icon-sm"
           type="button"
         />
-        <h2 className="font-serif text-lg font-semibold tracking-[-0.015em] text-text-primary">
+        <h2 className="font-serif text-lg font-semibold tracking-heading text-text-primary">
           {initial.discovery ? 'Edit server' : 'Add server'}
         </h2>
       </div>
@@ -796,19 +797,14 @@ function ServerEditor({
                   value={draft.args.join('\n')}
                 />
               </Field>
-              <Alert className="rounded-xl" ink={false} role="note" variant="warning">
-                <AlertTriangleIcon aria-hidden="true" />
-                <AlertTitle>Runs locally outside a sandbox</AlertTitle>
-                <AlertDescription>
-                  Discovery runs this program outside a sandbox after you confirm. Arguments are
-                  saved locally in plain text. Keep secrets out.
-                </AlertDescription>
-              </Alert>
+              <SettingsAlert role="note" title="Runs locally outside a sandbox" variant="warning">
+                Discovery runs this program outside a sandbox after you confirm. Arguments are saved
+                locally in plain text. Keep secrets out.
+              </SettingsAlert>
             </>
           )}
           <div className="flex flex-wrap items-center gap-3">
             <Button
-              className="rounded-lg border-border-subtle bg-surface-primary hover:bg-surface-secondary/70"
               ink={false}
               onClick={() => void submit('discover')}
               size="sm"
@@ -840,13 +836,13 @@ function ServerEditor({
           {catalog ? (
             <section
               aria-label="Tool permissions"
-              className="space-y-3 border-t border-border-subtle/70 pt-4"
+              className="space-y-3 border-t border-border-hairline pt-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="font-medium text-text-primary">Allowed tools</h3>
                   <Badge
-                    className="border-border-subtle bg-surface-secondary/60 font-mono text-[11px] text-text-secondary tabular-nums"
+                    className="border-border-hairline bg-surface-well font-mono text-[11px] text-text-secondary tabular-nums"
                     ink={false}
                     size="sm"
                     variant="outline"
@@ -910,9 +906,20 @@ function ServerEditor({
                     placeholder="Filter tools..."
                     value={query}
                   />
+                  {query ? (
+                    <InputGroupAddon align="inline-end">
+                      <InputGroupButton
+                        aria-label="Clear search"
+                        onClick={() => setQuery('')}
+                        size="icon-xs"
+                      >
+                        <XIcon aria-hidden="true" className="size-3" />
+                      </InputGroupButton>
+                    </InputGroupAddon>
+                  ) : null}
                 </InputGroup>
               ) : null}
-              <div className="max-h-[30vh] divide-y divide-border-subtle/60 overflow-y-auto overscroll-contain rounded-lg border border-border-subtle/80 bg-surface-secondary/35">
+              <div className="max-h-[30vh] divide-y divide-border-hairline overflow-y-auto overscroll-contain rounded-lg border border-border-hairline bg-surface-well">
                 {!filtered?.length ? (
                   <p className="px-3 py-6 text-center text-xs text-text-secondary">
                     {query ? 'No matching tools.' : 'No tools reported by this server.'}
@@ -925,7 +932,7 @@ function ServerEditor({
 
                   return (
                     <div
-                      className="flex items-start gap-3 p-2.5 transition-colors duration-150 ease-out hover:bg-surface-secondary/70 focus-within:bg-surface-secondary/70 motion-reduce:transition-none"
+                      className="flex items-start gap-3 p-2.5 transition-colors duration-150 ease-out hover:bg-surface-hover focus-within:bg-surface-hover motion-reduce:transition-none"
                       key={tool.name}
                     >
                       <Checkbox

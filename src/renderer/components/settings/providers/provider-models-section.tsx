@@ -9,6 +9,7 @@ import {
   IconTooltipButton,
   InputGroup,
   InputGroupAddon,
+  InputGroupButton,
   InputGroupInput,
   Spinner,
   Toggle
@@ -21,7 +22,14 @@ import {
 import { useListReorderAnimation } from '@renderer/hooks/use-list-reorder-animation'
 import { sortByEnabledOrder } from '@renderer/utils/enabled-order'
 import type { ModelProvider, ProviderConfiguration } from '@shared/data/schemas/provider'
-import { CpuIcon, DownloadIcon, PlusIcon, SearchIcon, SlidersHorizontalIcon } from 'lucide-react'
+import {
+  CpuIcon,
+  DownloadIcon,
+  PlusIcon,
+  SearchIcon,
+  SlidersHorizontalIcon,
+  XIcon
+} from 'lucide-react'
 import * as React from 'react'
 
 import { SettingsSectionCard } from '../settings-shell'
@@ -107,7 +115,6 @@ function ProviderModelsSection({
           )}
           <Button
             aria-label={`Fetch ${providerLabel} models`}
-            className="rounded-lg border-border-subtle bg-surface-primary transition-[background-color,border-color,color,transform] duration-150 ease-out hover:border-border-default hover:bg-surface-secondary/70 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
             disabled={isFetchingModels}
             ink={false}
             onClick={() => void fetchModels()}
@@ -134,7 +141,7 @@ function ProviderModelsSection({
           <span>Models</span>
           {models.length > 0 ? (
             <Badge
-              className="border-border-subtle bg-surface-secondary/60 font-mono text-[11px] text-text-secondary tabular-nums"
+              className="border-border-hairline bg-surface-well font-mono text-[11px] text-text-secondary tabular-nums"
               ink={false}
               size="sm"
               variant="outline"
@@ -145,7 +152,7 @@ function ProviderModelsSection({
         </span>
       }
     >
-      <div className="space-y-2.5 border-b border-border-subtle/60 bg-surface-secondary/35 p-3.5 dark:bg-surface-tertiary/35">
+      <div className="border-b border-border-hairline bg-surface-well px-4 py-3">
         <InputGroup className="border-border-subtle bg-surface-primary shadow-none" ink={false}>
           <InputGroupAddon>
             <SearchIcon aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
@@ -159,13 +166,24 @@ function ProviderModelsSection({
             type="search"
             value={modelsSearch}
           />
+          {modelsSearch ? (
+            <InputGroupAddon align="inline-end">
+              <InputGroupButton
+                aria-label="Clear search"
+                onClick={() => setModelsSearch('')}
+                size="icon-xs"
+              >
+                <XIcon aria-hidden="true" className="size-3" />
+              </InputGroupButton>
+            </InputGroupAddon>
+          ) : null}
         </InputGroup>
       </div>
       <div
         aria-label={`${providerLabel} fetched models`}
         className={
           hasModels && filteredModels.length > 0
-            ? 'max-h-56 divide-y divide-border-subtle/60 overflow-y-auto'
+            ? 'max-h-56 divide-y divide-border-hairline overflow-y-auto'
             : undefined
         }
       >
@@ -182,7 +200,7 @@ function ProviderModelsSection({
             <Empty className="rounded-none border-0 bg-transparent py-9" ink={false}>
               <EmptyHeader>
                 <EmptyMedia
-                  className="size-9 rounded-lg border border-border-subtle/70 bg-surface-secondary/70 text-text-tertiary"
+                  className="size-9 rounded-lg border border-border-hairline bg-surface-well text-text-tertiary"
                   ink={false}
                   variant="icon"
                 >
@@ -195,7 +213,7 @@ function ProviderModelsSection({
           ) : (
             sortedModels.map((model) => (
               <div
-                className="flex items-center justify-between gap-3 px-4 py-3 transition-[background-color] duration-150 ease-out hover:bg-surface-secondary/55 motion-reduce:transition-none"
+                className="flex items-center justify-between gap-3 px-4 py-3 transition-[background-color] duration-150 ease-out hover:bg-surface-hover motion-reduce:transition-none"
                 key={model.id}
                 ref={modelReorderAnimation.itemRef(model.id)}
               >
@@ -218,6 +236,7 @@ function ProviderModelsSection({
                   </div>
                 </div>
                 <IconTooltipButton
+                  className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
                   icon={<SlidersHorizontalIcon aria-hidden="true" />}
                   label={`Edit ${model.name}`}
                   size="icon-sm"
@@ -241,7 +260,7 @@ function ProviderModelsSection({
           <Empty className="rounded-none border-0 bg-transparent py-9" ink={false}>
             <EmptyHeader>
               <EmptyMedia
-                className="size-9 rounded-lg border border-border-subtle/70 bg-surface-secondary/70 text-text-tertiary"
+                className="size-9 rounded-lg border border-border-hairline bg-surface-well text-text-tertiary"
                 ink={false}
                 variant="icon"
               >

@@ -61,7 +61,7 @@ function TimeoutForm({
 
   return (
     <form
-      className="space-y-5"
+      className="space-y-6"
       onSubmit={(event) => {
         event.preventDefault()
         if (parsed.success && changed && !busy) save(parsed.data)
@@ -94,11 +94,11 @@ function TimeoutForm({
               key={key}
               title={title}
             >
-              <InputGroup aria-invalid={invalid || undefined} className="w-auto" ink={false}>
+              <InputGroup aria-invalid={invalid || undefined} className="w-36" ink={false}>
                 <InputGroupInput
                   aria-invalid={invalid || undefined}
                   aria-label={`${title} in seconds`}
-                  className="w-20 text-right font-mono tabular-nums"
+                  className="text-right font-mono text-xs tabular-nums"
                   disabled={busy}
                   id={inputId}
                   max={3600}
@@ -116,7 +116,10 @@ function TimeoutForm({
                   type="number"
                   value={currentValue}
                 />
-                <InputGroupAddon align="inline-end" className="text-xs text-text-tertiary">
+                <InputGroupAddon
+                  align="inline-end"
+                  className="font-mono text-[11px] font-normal text-text-tertiary"
+                >
                   sec
                 </InputGroupAddon>
               </InputGroup>
