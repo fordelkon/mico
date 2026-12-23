@@ -23,9 +23,9 @@ For `Read`, `Edit`, and `Write`, the hook resolves canonical containment, includ
 | Coding agent package source (`packages/coding-agent/src/`) | [Coding agent conventions](../packages/coding-agent/README.md) |
 | Electron e2e paths | [E2E setup and isolation](../tests/e2e/README.md) |
 | Public module entries, shared IPC contracts, or architecture lint | [Design](design.md) |
-| Agent instructions, skills, hooks, or agent documentation | This contract and the agent guide |
+| Agent instructions, skills, hooks, `docs/agent-guide.md`, or `docs/agent-context-*` | This contract and the agent guide |
 
-The script is the executable authority for exact patterns. A document is emitted once per nonempty session ID and content hash. Empty marker files live in the OS temporary directory; the hook does not write project source or change authorization. The combined output stays at or below 9,500 characters. Documents that do not fit receive an explicit full-read notice instead of silent truncation.
+The script is the executable authority for exact patterns (matching `docs/agent-guide.md` and `docs/agent-context-*` specifically so non-meta docs such as `docs/architecture/*` or `docs/agent-harness.md` do not trigger context-loading guidance). Each matched document is emitted in full once per nonempty session ID and content hash, without truncation or a character cap. Empty marker files live in the OS temporary directory; the hook does not write project source or change authorization. [Design](design.md) and the four package READMEs (`packages/ui`, `packages/ai-providers`, `packages/agent-core`, `packages/coding-agent`) stay focused on orientation and core invariants, linking deep subsystem specifications to [`docs/architecture/`](architecture/README.md).
 
 `PreToolUse` context reaches the next model request. It cannot make an already-issued Edit reconsider its patch. The hook handles file tools, not shell reads; root task links remain the fallback before a contract-changing edit.
 

@@ -21,7 +21,7 @@ runs:
           code=false
           while IFS= read -r -d '' path; do
             case "$path" in
-              docs/*|README.md|AGENTS.md|CLAUDE.md|CONTRIBUTING.md|LICENSE|LICENSE.*|packages/*/README*.md|src/**/README*.md|tests/*/README.md) continue ;;
+              docs/*|README*.md|AGENTS.md|CLAUDE.md|CONTRIBUTING.md|LICENSE|LICENSE.*|packages/*/README*.md|src/**/README*.md|tests/*/README.md) continue ;;
             esac
             code=true
           done < "$diff_file"

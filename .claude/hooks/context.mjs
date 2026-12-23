@@ -23,7 +23,8 @@ if (['Read', 'Edit', 'Write'].includes(input.tool_name) && typeof filePath === '
       relative.startsWith('.claude/hooks/') ||
       relative.startsWith('.agents/skills/') ||
       ['AGENTS.md', 'CLAUDE.md'].includes(relative) ||
-      relative.startsWith('docs/agent-')
+      relative === 'docs/agent-guide.md' ||
+      relative.startsWith('docs/agent-context-')
     ) {
       documents.push('docs/agent-context-loading.md', 'docs/agent-guide.md')
     }
@@ -81,18 +82,10 @@ if (['Read', 'Edit', 'Write'].includes(input.tool_name) && typeof filePath === '
       if (first) pending.push({ document, content })
     }
     if (pending.length > 0) {
-      // Reserve every read notice before fitting full documents into the total budget.
       // PreToolUse context informs the next model request, not an already-emitted Edit.
       const contexts = pending.map(
-        ({ document }) =>
-          `Before continuing this task, read ${document}. Its full contract exceeds the hook's context budget; this notice does not replace it.`
+        ({ document, content }) => `Project context from ${document}:\n\n${content}`
       )
-      for (const [index, { document, content }] of pending.entries()) {
-        const full = `Project context from ${document}:\n\n${content}`
-        const candidate = [...contexts]
-        candidate[index] = full
-        if (candidate.join('\n\n').length <= 9_500) contexts[index] = full
-      }
       systemReminder(contexts.join('\n\n'))
     }
   }

@@ -76,9 +76,7 @@ function fixture(t) {
         'hookEventName'
       ])
       expect(output.hookSpecificOutput.hookEventName).toBe('PreToolUse')
-      const text = output.hookSpecificOutput.additionalContext
-      expect(text.length).toBeLessThanOrEqual(9_500)
-      return text
+      return output.hookSpecificOutput.additionalContext
     }
   }
 }
@@ -146,7 +144,8 @@ describe('Project context hook', () => {
       '.agents/skills/mico/SKILL.md',
       '.claude/hooks/context.mjs',
       'AGENTS.md',
-      'docs/agent-references.md'
+      'docs/agent-guide.md',
+      'docs/agent-context-references.md'
     ]) {
       const text = f.run(file)
       expect(text).toContain('CONTRACT docs/agent-context-loading.md')
@@ -175,6 +174,8 @@ describe('Project context hook', () => {
     const f = fixture(t)
     expect(f.run('LICENSE')).toBe('')
     expect(f.run('docs/other.md')).toBe('')
+    expect(f.run('docs/agent-harness.md')).toBe('')
+    expect(f.run('docs/architecture/session-runtime.md')).toBe('')
     expect(f.run('../src/outside.ts')).toBe('')
     expect(f.run('src/new.ts', { tool: 'Bash' })).toBe('')
     expect(f.run(undefined)).toBe('')
@@ -202,36 +203,45 @@ describe('Project context hook', () => {
     expect(text).not.toContain('CONTRACT docs/agent-guide.md')
   })
 
-  it('user needs large contracts when context is bounded, then receives explicit read notices', (t) => {
+  it('user needs multiple large contracts, then all matching documents are emitted in full', (t) => {
     const f = fixture(t)
     const guide = `GUIDE ${'g'.repeat(9_000)}`
+    const ui = `UI ${'u'.repeat(9_000)}`
+    const design = `DESIGN ${'d'.repeat(17_000)}`
     f.doc('docs/agent-guide.md', guide)
-    f.doc('packages/ui/README.md', `UI ${'u'.repeat(9_000)}`)
-    f.doc('docs/design.md', `DESIGN ${'d'.repeat(17_000)}`)
+    f.doc('packages/ui/README.md', ui)
+    f.doc('docs/design.md', design)
     const text = f.run('packages/ui/src/index.ts')
     expect(text).toContain(guide)
-    expect(text).toContain('read packages/ui/README.md')
-    expect(text).toContain('read docs/design.md')
-    expect(text).toContain('this notice does not replace it')
-    expect(text).not.toContain('UI u')
-    expect(text).not.toContain('DESIGN d')
+    expect(text).toContain(ui)
+    expect(text).toContain(design)
   })
 
-  it('user opens agent-core or coding-agent source when real READMEs load, then both fit inline within the hook budget', (t) => {
+  it('user opens guarded sources when real contracts load, then full design and package READMEs are emitted', (t) => {
     const f = fixture(t)
     for (const realDoc of [
       'docs/agent-guide.md',
+      'docs/design.md',
+      'packages/ui/README.md',
+      'packages/ai-providers/README.md',
       'packages/agent-core/README.md',
       'packages/coding-agent/README.md'
     ]) {
       f.doc(realDoc, readFileSync(path.join(root, realDoc), 'utf8'))
     }
+    const ipc = f.run('src/shared/ipc/contracts.ts')
+    expect(ipc).toContain('Project context from docs/design.md:')
+
+    const ui = f.run('packages/ui/src/button.tsx')
+    expect(ui).toContain('Project context from packages/ui/README.md:')
+
+    const providers = f.run('packages/ai-providers/src/create-provider.ts')
+    expect(providers).toContain('Project context from packages/ai-providers/README.md:')
+
     const core = f.run('packages/agent-core/src/loop/model-loop.ts')
     expect(core).toContain('Project context from packages/agent-core/README.md:')
-    expect(core).not.toContain('read packages/agent-core/README.md')
 
     const coding = f.run('packages/coding-agent/src/harness/minimal.ts')
     expect(coding).toContain('Project context from packages/coding-agent/README.md:')
-    expect(coding).not.toContain('read packages/coding-agent/README.md')
   })
 })
