@@ -94,6 +94,8 @@ interface MinimalHarnessOptions {
   followUpMode?: QueueMode
   maxAttempts?: number
   retryDelayMs?: number
+  /** Optional per-attempt idle/stall watchdog in ms forwarded to `AgentController`. */
+  stepStallTimeoutMs?: number
   /** Inject a transient tail runtime meter when step usage >= 60% or budget >= 70% (default true). */
   runtimeMeter?: boolean
   telemetry?: TelemetryContext

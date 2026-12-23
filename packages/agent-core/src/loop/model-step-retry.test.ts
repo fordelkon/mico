@@ -1,6 +1,6 @@
 import { type ChatProvider, ProviderError, type ProviderStreamPart } from '@mico/ai-providers'
 import { describe, expect, it, vi } from 'vitest'
-import { providerOf } from '../test-helpers'
+import { deferred, providerOf } from '../test-helpers'
 import { ModelStepRetry } from './model-step-retry'
 
 const request = {
@@ -12,6 +12,16 @@ async function consume(stream: AsyncIterable<ProviderStreamPart>): Promise<void>
   for await (const chunk of stream) {
     expect(chunk).toBeDefined()
   }
+}
+
+async function collect(
+  stream: AsyncIterable<ProviderStreamPart>,
+  received: ProviderStreamPart[] = []
+): Promise<ProviderStreamPart[]> {
+  for await (const chunk of stream) {
+    received.push(chunk)
+  }
+  return received
 }
 
 describe('ModelStepRetry', () => {
@@ -203,4 +213,252 @@ describe('ModelStepRetry', () => {
       }
     }
   )
+
+  it.each([
+    { stage: 'opening the stream', mode: 'hang-open' as const },
+    { stage: 'waiting for the first chunk', mode: 'hang-first-chunk' as const },
+    { stage: 'throwing a generic abort error', mode: 'abort-error' as const }
+  ])(
+    'user receives a recovered response when attempt one stalls while $stage, then the step retries once',
+    async ({ mode }) => {
+      vi.useFakeTimers()
+      try {
+        const attemptSignals: AbortSignal[] = []
+        let returnCalled = false
+        const stream = vi.fn<ChatProvider['stream']>(async (input) => {
+          attemptSignals.push(input.signal)
+          if (attemptSignals.length === 1) {
+            if (mode === 'hang-open') {
+              return new Promise<AsyncIterable<ProviderStreamPart>>(() => {})
+            }
+            if (mode === 'abort-error') {
+              return new Promise<AsyncIterable<ProviderStreamPart>>((_resolve, reject) => {
+                input.signal.addEventListener('abort', () => reject(new Error('Aborted')), {
+                  once: true
+                })
+              })
+            }
+            return {
+              [Symbol.asyncIterator](): AsyncIterator<ProviderStreamPart> {
+                return {
+                  next: () => new Promise<IteratorResult<ProviderStreamPart>>(() => {}),
+                  return: async () => {
+                    returnCalled = true
+                    return { value: undefined, done: true }
+                  }
+                }
+              }
+            }
+          }
+          return {
+            async *[Symbol.asyncIterator]() {
+              yield { type: 'text-delta' as const, id: 'a', delta: 'recovered' }
+            }
+          }
+        })
+        const onRetry =
+          vi.fn<(event: { attempt: number; maxAttempts: number; retryDelayMs: number }) => void>()
+        const retry = new ModelStepRetry({
+          maxAttempts: 2,
+          retryDelayMs: 0,
+          stepStallTimeoutMs: 1_000,
+          onRetry
+        })
+
+        const pending = collect(retry.stream(providerOf(stream), request))
+        await vi.advanceTimersByTimeAsync(999)
+        expect(stream).toHaveBeenCalledTimes(1)
+        expect(onRetry).not.toHaveBeenCalled()
+
+        await vi.advanceTimersByTimeAsync(1)
+        const chunks = await pending
+        expect(chunks).toEqual([{ type: 'text-delta', id: 'a', delta: 'recovered' }])
+        expect(stream).toHaveBeenCalledTimes(2)
+        expect(onRetry).toHaveBeenCalledTimes(1)
+        expect(onRetry).toHaveBeenCalledWith({ attempt: 2, maxAttempts: 2, retryDelayMs: 0 })
+        expect(attemptSignals[0]?.aborted).toBe(true)
+        expect(attemptSignals[0]?.reason).toBeInstanceOf(ProviderError)
+        expect(attemptSignals[0]?.reason).toMatchObject({ kind: 'transport' })
+        expect(attemptSignals[1]?.aborted).toBe(false)
+        expect(returnCalled).toBe(mode === 'hang-first-chunk')
+        expect(vi.getTimerCount()).toBe(0)
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+  )
+
+  it('user receives partial output when the stream stalls mid-response, then it aborts as transport without retrying', async () => {
+    vi.useFakeTimers()
+    try {
+      let returnCalled = false
+      const stream = vi.fn<ChatProvider['stream']>(async () => ({
+        [Symbol.asyncIterator](): AsyncIterator<ProviderStreamPart> {
+          let emitted = false
+          return {
+            next: () => {
+              if (!emitted) {
+                emitted = true
+                return Promise.resolve({
+                  value: { type: 'text-delta' as const, id: 'a', delta: 'partial' },
+                  done: false
+                })
+              }
+              return new Promise<IteratorResult<ProviderStreamPart>>(() => {})
+            },
+            return: async () => {
+              returnCalled = true
+              return { value: undefined, done: true }
+            }
+          }
+        }
+      }))
+      const onRetry =
+        vi.fn<(event: { attempt: number; maxAttempts: number; retryDelayMs: number }) => void>()
+      const received: ProviderStreamPart[] = []
+      const retry = new ModelStepRetry({
+        maxAttempts: 3,
+        retryDelayMs: 0,
+        stepStallTimeoutMs: 1_000,
+        onRetry
+      })
+
+      const rejected = collect(retry.stream(providerOf(stream), request), received).catch(
+        (error) => error
+      )
+      await vi.advanceTimersByTimeAsync(999)
+      expect(received).toEqual([{ type: 'text-delta', id: 'a', delta: 'partial' }])
+
+      await vi.advanceTimersByTimeAsync(1)
+      const error = await rejected
+      expect(error).toBeInstanceOf(ProviderError)
+      expect(error).toMatchObject({ kind: 'transport' })
+      expect(received).toEqual([{ type: 'text-delta', id: 'a', delta: 'partial' }])
+      expect(stream).toHaveBeenCalledTimes(1)
+      expect(onRetry).not.toHaveBeenCalled()
+      expect(returnCalled).toBe(true)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('user streams chunks faster than the stall timeout when output continues, then the timer resets and finishes', async () => {
+    vi.useFakeTimers()
+    try {
+      const gates = [
+        deferred<IteratorResult<ProviderStreamPart>>(),
+        deferred<IteratorResult<ProviderStreamPart>>(),
+        deferred<IteratorResult<ProviderStreamPart>>(),
+        deferred<IteratorResult<ProviderStreamPart>>()
+      ]
+      const attemptSignals: AbortSignal[] = []
+      const stream = vi.fn<ChatProvider['stream']>(async (input) => {
+        attemptSignals.push(input.signal)
+        let index = 0
+        return {
+          [Symbol.asyncIterator](): AsyncIterator<ProviderStreamPart> {
+            return {
+              next: () => {
+                const gate = gates[index]
+                index += 1
+                return gate
+                  ? gate.promise
+                  : Promise.resolve({ value: undefined, done: true } as const)
+              }
+            }
+          }
+        }
+      })
+      const onRetry =
+        vi.fn<(event: { attempt: number; maxAttempts: number; retryDelayMs: number }) => void>()
+      const retry = new ModelStepRetry({
+        maxAttempts: 2,
+        retryDelayMs: 0,
+        stepStallTimeoutMs: 1_000,
+        onRetry
+      })
+
+      const pending = collect(retry.stream(providerOf(stream), request))
+      await vi.advanceTimersByTimeAsync(700)
+      gates[0].resolve({
+        value: { type: 'text-delta', id: 'a', delta: 'one-' },
+        done: false
+      })
+      await vi.advanceTimersByTimeAsync(700)
+      gates[1].resolve({
+        value: { type: 'text-delta', id: 'a', delta: 'two-' },
+        done: false
+      })
+      await vi.advanceTimersByTimeAsync(700)
+      gates[2].resolve({
+        value: { type: 'text-delta', id: 'a', delta: 'three' },
+        done: false
+      })
+      await vi.advanceTimersByTimeAsync(700)
+      gates[3].resolve({ value: undefined, done: true })
+
+      const chunks = await pending
+      expect(chunks).toEqual([
+        { type: 'text-delta', id: 'a', delta: 'one-' },
+        { type: 'text-delta', id: 'a', delta: 'two-' },
+        { type: 'text-delta', id: 'a', delta: 'three' }
+      ])
+      expect(stream).toHaveBeenCalledTimes(1)
+      expect(attemptSignals[0]?.aborted).toBe(false)
+      expect(onRetry).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('user cancels a stalled request when the stall watchdog is active, then it aborts immediately without retrying', async () => {
+    vi.useFakeTimers()
+    try {
+      const controller = new AbortController()
+      const attemptSignals: AbortSignal[] = []
+      let returnCalled = false
+      const stream = vi.fn<ChatProvider['stream']>(async (input) => {
+        attemptSignals.push(input.signal)
+        return {
+          [Symbol.asyncIterator](): AsyncIterator<ProviderStreamPart> {
+            return {
+              next: () => new Promise<IteratorResult<ProviderStreamPart>>(() => {}),
+              return: async () => {
+                returnCalled = true
+                return { value: undefined, done: true }
+              }
+            }
+          }
+        }
+      })
+      const onRetry =
+        vi.fn<(event: { attempt: number; maxAttempts: number; retryDelayMs: number }) => void>()
+      const retry = new ModelStepRetry({
+        maxAttempts: 3,
+        retryDelayMs: 0,
+        stepStallTimeoutMs: 5_000,
+        onRetry
+      })
+
+      const rejected = consume(
+        retry.stream(providerOf(stream), { ...request, signal: controller.signal })
+      ).catch((error) => error)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(stream).toHaveBeenCalledTimes(1)
+      expect(attemptSignals[0]?.aborted).toBe(false)
+
+      const cancelReason = new Error('user cancelled')
+      controller.abort(cancelReason)
+      expect(await rejected).toBe(cancelReason)
+      expect(attemptSignals[0]?.aborted).toBe(true)
+      expect(stream).toHaveBeenCalledTimes(1)
+      expect(onRetry).not.toHaveBeenCalled()
+      expect(returnCalled).toBe(true)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

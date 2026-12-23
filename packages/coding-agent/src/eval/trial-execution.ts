@@ -215,6 +215,9 @@ function trialHarnessOptions(
     discoverGuidance,
     discoverSkills,
     maxSteps: effectiveMaxSteps,
+    stepStallTimeoutMs:
+      arm.stepStallTimeoutMs ??
+      Math.min(45_000, Math.max(15_000, Math.floor(trialTimeoutMs * 0.45))),
     cacheRetention: arm.cacheRetention,
     enableObservations: arm.enableObservations,
     applicationInputBudgetTokens: arm.applicationInputBudgetTokens,

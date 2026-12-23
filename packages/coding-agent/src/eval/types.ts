@@ -129,6 +129,8 @@ interface EvalArm {
   readonly thinkingEffort?: ThinkingSelection
   readonly cacheRetention?: 'none' | 'short' | 'long'
   readonly maxSteps?: number
+  /** Optional per-step idle/stall watchdog timeout in ms (overrides eval trial default). */
+  readonly stepStallTimeoutMs?: number
   readonly enableObservations?: boolean
   readonly applicationInputBudgetTokens?: number | false
   readonly autoCompaction?: HarnessAutoCompactionOptions

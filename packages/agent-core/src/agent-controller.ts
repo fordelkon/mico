@@ -63,6 +63,8 @@ interface AgentControllerOptions {
   maxSteps?: number
   maxAttempts?: number
   retryDelayMs?: number
+  /** Optional per-attempt idle/stall watchdog in ms forwarded to `runModelLoop`. */
+  stepStallTimeoutMs?: number
   cacheRetention?: CacheRetention
   sessionId?: string
   steeringMode?: QueueMode
@@ -152,6 +154,7 @@ class AgentController {
   readonly #maxSteps?: number
   readonly #maxAttempts?: number
   readonly #retryDelayMs?: number
+  readonly #stepStallTimeoutMs?: number
   readonly #cacheRetention?: CacheRetention
   readonly #sessionId?: string
   readonly #steeringMode: QueueMode
@@ -193,6 +196,7 @@ class AgentController {
     this.#maxSteps = options.maxSteps
     this.#maxAttempts = options.maxAttempts
     this.#retryDelayMs = options.retryDelayMs
+    this.#stepStallTimeoutMs = options.stepStallTimeoutMs
     this.#cacheRetention = options.cacheRetention
     this.#sessionId = options.sessionId
     this.#steeringMode = options.steeringMode ?? 'all'
@@ -515,6 +519,9 @@ class AgentController {
           if (this.#maxSteps !== undefined) loopInput.maxSteps = this.#maxSteps
           if (this.#maxAttempts !== undefined) loopInput.maxAttempts = this.#maxAttempts
           if (this.#retryDelayMs !== undefined) loopInput.retryDelayMs = this.#retryDelayMs
+          if (this.#stepStallTimeoutMs !== undefined) {
+            loopInput.stepStallTimeoutMs = this.#stepStallTimeoutMs
+          }
           if (this.#onAfterStep !== undefined) loopInput.onAfterStep = this.#onAfterStep
           if (this.#telemetry !== undefined) loopInput.telemetry = this.#telemetry
           if (this.#prepareNextStep !== undefined) {

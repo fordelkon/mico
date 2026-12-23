@@ -121,6 +121,8 @@ interface ModelLoopInput {
   maxAttempts?: number
   retryDelayMs?: number
   maxRetryAfterMs?: number
+  /** Optional per-attempt idle/stall watchdog in ms; resets on every received chunk. */
+  stepStallTimeoutMs?: number
   onRetry?: (event: RetryEvent) => void
   telemetry?: TelemetryContext
 }
@@ -166,6 +168,7 @@ async function runModelLoop({
   maxAttempts = 5,
   retryDelayMs = 1_000,
   maxRetryAfterMs,
+  stepStallTimeoutMs,
   onRetry,
   telemetry
 }: ModelLoopInput): Promise<void> {
@@ -180,6 +183,7 @@ async function runModelLoop({
     maxAttempts,
     retryDelayMs,
     maxRetryAfterMs,
+    stepStallTimeoutMs,
     onRetry: (event) => {
       try {
         telemetry?.sink.onRetry?.(event)

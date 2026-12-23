@@ -559,6 +559,9 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
   if (options.maxSteps !== undefined) controllerOptions.maxSteps = options.maxSteps
   if (options.maxAttempts !== undefined) controllerOptions.maxAttempts = options.maxAttempts
   if (options.retryDelayMs !== undefined) controllerOptions.retryDelayMs = options.retryDelayMs
+  if (options.stepStallTimeoutMs !== undefined) {
+    controllerOptions.stepStallTimeoutMs = options.stepStallTimeoutMs
+  }
   if (options.telemetry !== undefined) controllerOptions.telemetry = options.telemetry
 
   const controller = createAgentController(controllerOptions)

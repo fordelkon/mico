@@ -1524,6 +1524,55 @@ describe('runModelLoop', () => {
     )
     expect(guard.toolsAllowed).toBe(true)
   })
+
+  it('user configures stepStallTimeoutMs when an initial model step hangs, then runModelLoop retries and completes', async () => {
+    vi.useFakeTimers()
+    try {
+      let calls = 0
+      const stream = vi.fn<ChatProvider['stream']>(async () => {
+        calls += 1
+        if (calls === 1) {
+          return new Promise<AsyncIterable<ProviderStreamPart>>(() => {})
+        }
+        return {
+          async *[Symbol.asyncIterator]() {
+            yield { type: 'text-delta' as const, id: 'answer', delta: 'Recovered after stall.' }
+          }
+        }
+      })
+      const events: AgentEvent[] = []
+      const pending = runModelLoop({
+        provider: providerOf(stream),
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Answer cleanly.' }] }],
+        thinkingEffort: 'none',
+        signal: new AbortController().signal,
+        maxAttempts: 2,
+        retryDelayMs: 0,
+        stepStallTimeoutMs: 1_000,
+        onEvent: (event) => events.push(event)
+      })
+
+      await vi.advanceTimersByTimeAsync(1_000)
+      await pending
+
+      expect(stream).toHaveBeenCalledTimes(2)
+      expect(events).toContainEqual({
+        type: 'retry',
+        attempt: 2,
+        maxAttempts: 2,
+        retryDelayMs: 0
+      })
+      expect(events).toContainEqual({
+        type: 'text_delta',
+        step: 1,
+        delta: 'Recovered after stall.'
+      })
+      expect(events.at(-1)).toMatchObject({ type: 'agent_end', steps: 1 })
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('AggregatedUsage helpers', () => {
