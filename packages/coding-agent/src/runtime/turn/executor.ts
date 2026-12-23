@@ -238,12 +238,13 @@ class TurnExecutor {
         extensionRunner = await waitForSetup(turn.controller.signal, pendingRunner)
         turn.controller.signal.throwIfAborted()
       }
-      const { handle, context, provider, policy, contextWindow, maxTokens } = await this.accept({
-        request,
-        turn,
-        extensionRunner,
-        assertCanAccept: () => this.assertCanAccept(turn)
-      })
+      const { handle, context, provider, policy, getApprovalWaitMs, contextWindow, maxTokens } =
+        await this.accept({
+          request,
+          turn,
+          extensionRunner,
+          assertCanAccept: () => this.assertCanAccept(turn)
+        })
       this.activeTurnProviders.set(request.sessionId, provider)
       turn.controller.signal.throwIfAborted()
       const effectiveThinkingEffort = handle.profile.thinkingEffort
@@ -332,7 +333,11 @@ class TurnExecutor {
           }
         },
         prepareStep: (history, toolsAllowed, stepContext) => {
-          if (policy?.maxDurationMs && (stepContext?.elapsedMs ?? 0) >= policy.maxDurationMs) {
+          const effectiveElapsedMs = Math.max(
+            0,
+            (stepContext?.elapsedMs ?? 0) - getApprovalWaitMs()
+          )
+          if (policy?.maxDurationMs && effectiveElapsedMs >= policy.maxDurationMs) {
             throw new StepLimitError(
               'The turn reached its time limit. Review progress before continuing, or adjust the limit in Agents.'
             )
@@ -340,12 +345,15 @@ class TurnExecutor {
           const { messages, thinkingEffort } = projection.take(history)
           const stepBoundary = transformedBoundary
           transformedBoundary = undefined
+          const adjustedStepContext = stepContext
+            ? { ...stepContext, elapsedMs: effectiveElapsedMs }
+            : undefined
           const prepared = context.prepareStep(
             messages,
             thinkingEffort ?? effectiveThinkingEffort,
             toolsAllowed,
             stepBoundary,
-            stepContext
+            adjustedStepContext
           )
           const { estimatedInputTokens, applicationInputBudgetTokens } = prepared.measurement
           if (
@@ -420,9 +428,16 @@ class TurnExecutor {
 
       await runModelLoop(loopInput)
 
+      const settledState = this.getSessionState?.(request.sessionId)
+      if (settledState) settledState.consecutiveStepLimitTurns = 0
+
       // Publish and release in the same tick so listeners can immediately start the next turn.
       turn.emitTerminal(await turn.complete())
     } catch (error) {
+      if (error instanceof StepLimitError) {
+        const failedState = this.getSessionState?.(request.sessionId)
+        if (failedState) failedState.consecutiveStepLimitTurns += 1
+      }
       if (turn.terminal && !turn.controller.signal.aborted) throw error
       turn.emitTerminal(
         await turn.fail(error instanceof Error ? error : new Error('Unknown chat provider error'))

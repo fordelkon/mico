@@ -265,4 +265,52 @@ describe('Memory tools', () => {
       output: expect.stringContaining('Project memory is unavailable')
     })
   })
+
+  it('user ingests untrusted data mid-turn when getTaintLevel flips, then guardrail writes block and notes stamp taint', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mico-memory-dynamic-taint-'))
+    directories.push(directory)
+    const owner = new Memories({ directory })
+    owners.push(owner)
+
+    let tainted = false
+    const memory = owner.openContext({
+      projectId: 'project-a',
+      getTaintLevel: () => (tainted ? 'untrusted_context' : 'clean')
+    })
+
+    // Initially clean: guardrail write is permitted.
+    await expect(
+      memory.remember({
+        ...preference,
+        scope: 'project',
+        key: 'clean-guardrail',
+        enforcement: 'hard_guardrail'
+      })
+    ).resolves.toMatchObject({ key: 'clean-guardrail', revision: 1 })
+
+    // Mid-turn taint flip immediately blocks hard_guardrail writes on the same MemoryContext.
+    tainted = true
+    await expect(
+      memory.remember({
+        ...preference,
+        scope: 'project',
+        key: 'tainted-guardrail',
+        enforcement: 'hard_guardrail'
+      })
+    ).rejects.toThrow(/untrusted context cannot save hard_guardrail/i)
+
+    // Non-guardrail write succeeds but persists taint_level = 'untrusted_context'.
+    await expect(
+      memory.remember({
+        ...preference,
+        scope: 'project',
+        key: 'tainted-note',
+        enforcement: 'soft_style'
+      })
+    ).resolves.toMatchObject({ key: 'tainted-note', revision: 1 })
+    const found = await memory.search({ query: 'Chinese', scope: 'project' })
+    expect(found.records.find((record) => record.key === 'tainted-note')?.taintLevel).toBe(
+      'untrusted_context'
+    )
+  })
 })

@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import {
   createLocalBashOperations,
+  resolveActiveBashSandbox,
   type CodingAgentOptions,
   type ToolInterceptors
 } from '@mico/coding-agent'
@@ -108,6 +109,7 @@ function createAgentPolicy(
     projectOverride?.discoverGuidance ?? context.workspace?.discoverGuidance ?? true
 
   const deniedReadPaths = buildDeniedReadPaths(context.userDataDir, sandbox.deniedReadPaths)
+  const activeSandbox = resolveActiveBashSandbox(sandbox.mode)
   const bashOperations = createLocalBashOperations({
     sandbox: sandbox.mode,
     failClosed: sandbox.failClosed,
@@ -134,9 +136,16 @@ function createAgentPolicy(
       timeoutMs: research.timeout * 1000,
       instructions: research.roles.find((item) => item.id === research.selected)?.instructions
     },
+    researchRoles: research.roles.map((item) => ({
+      id: item.id,
+      name: item.name,
+      instructions: item.instructions
+    })),
     autoAllowSafeCommands: permissions.autoAllowSafeCommands,
     protectSensitiveReads: permissions.protectSensitiveReads,
     blockDangerousCommands: permissions.blockDangerousCommands,
+    deniedReadPaths,
+    activeSandbox,
     operations: { bash: bashOperations },
     bashDefaultTimeoutMs: settings.bashTimeoutSeconds * 1_000,
     promptPreset: settings.promptPreset,

@@ -49,6 +49,8 @@ interface TurnMemoryBinding {
   cwd?: string | null
   sessionId?: string | null
   taintLevel?: MemoryTaintLevel
+  /** Dynamic per-call taint resolver so mid-turn untrusted ingestion immediately hardens writes. */
+  getTaintLevel?: () => MemoryTaintLevel
 }
 
 interface TurnMemory {

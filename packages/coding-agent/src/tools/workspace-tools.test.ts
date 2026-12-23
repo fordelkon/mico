@@ -134,7 +134,12 @@ describe('createWorkspaceTools', () => {
     const full = createWorkspaceTools(cwd, {
       toolProfile: 'full',
       observations,
-      foldContext: { onFold },
+      foldContext: {
+        onFold,
+        listFoldableSpans: () => [
+          { spanKey: 'docs-pass', toolCallIds: ['read-docs-1'], estimatedTokens: 240 }
+        ]
+      },
       mcpTools: [mcpTool],
       onSpillObservation: (text, meta) =>
         observations.storeExternal(text, { toolName: meta.toolName, kind: 'mcp_output' }),

@@ -114,6 +114,7 @@ interface MemoryBinding {
   cwd?: string | null
   sessionId?: string | null
   taintLevel?: MemoryTaintLevel
+  getTaintLevel?: () => MemoryTaintLevel
   snapshotCommitSeq?: number
 }
 
@@ -1403,10 +1404,11 @@ class Memories {
     cwd,
     sessionId,
     taintLevel,
+    getTaintLevel,
     snapshotCommitSeq
   }: MemoryBinding = {}): MemoryContext {
     const { user, project, scopes, select } = this.#bind(projectId)
-    const effectiveTaint: MemoryTaintLevel = taintLevel ?? 'clean'
+    const resolveEffectiveTaint = (): MemoryTaintLevel => getTaintLevel?.() ?? taintLevel ?? 'clean'
     const normalizedSessionId = sessionId?.trim() ? sessionId.trim() : undefined
     let pinnedCommitSeq: number | undefined =
       snapshotCommitSeq !== undefined
@@ -1478,6 +1480,7 @@ class Memories {
         signal?.throwIfAborted()
         const parsed = MemoryRememberInputSchema.parse(input)
         assertSafeMemoryWrite(parsed)
+        const effectiveTaint = resolveEffectiveTaint()
         if (effectiveTaint === 'untrusted_context' && parsed.enforcement === 'hard_guardrail') {
           throw new Error(
             'Memory write blocked: untrusted context cannot save hard_guardrail enforcement memories.'
@@ -1496,7 +1499,7 @@ class Memories {
           {
             actor: 'assistant',
             sessionId: normalizedSessionId,
-            taintLevel: effectiveTaint,
+            taintLevel: resolveEffectiveTaint(),
             cwd
           },
           signal
@@ -1522,7 +1525,7 @@ class Memories {
           {
             actor: 'assistant',
             sessionId: normalizedSessionId,
-            taintLevel: effectiveTaint,
+            taintLevel: resolveEffectiveTaint(),
             cwd
           },
           signal

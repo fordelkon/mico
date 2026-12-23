@@ -10,6 +10,7 @@ import {
   type DelegateResearchToolOptions,
   type ResearchForkContext
 } from './delegate-research-tool'
+import type { ToolInterceptors } from './execution/interceptors'
 import { createEditTool } from './filesystem/edit-tool'
 import { createFoldContextTool, type FoldContextOptions } from './fold-context-tool'
 import { createMcpTools, type McpSpillObservationHook, type McpTool } from './mcp-tools'
@@ -26,7 +27,7 @@ import {
   createSearchSkillsTool
 } from './skill-tools'
 import { createTaskProgressTools, type TaskProgress } from './task-progress-tool'
-import { createToolProgram } from './tool-program'
+import { createToolProgram, type ToolProgramOptions } from './tool-program'
 import { createWriteTool } from './filesystem/write-tool'
 
 type ToolProfile = 'minimal' | 'read-only' | 'standard' | 'full'
@@ -41,11 +42,18 @@ type WorkspaceToolOptions = ToolRegistryOptions & {
   foldContext?: FoldContextOptions
   researchProvider?: ChatProvider
   researchLimits?: DelegateResearchToolOptions['limits']
+  researchRoles?: DelegateResearchToolOptions['roles']
+  resolveResearchProvider?: DelegateResearchToolOptions['resolveProvider']
+  parentModelKey?: string
+  maxTotalWorkerTokens?: number
+  maxConsecutiveResearchFailures?: number
   projectInstructions?: string
   cacheRetention?: CacheRetention
   getResearchForkContext?: () => ResearchForkContext | undefined
   telemetry?: TelemetryContext
   readTaskProgress?: () => TaskProgress | null
+  createProgramChildInterceptors?: (parentToolCallId: string) => ToolInterceptors | undefined
+  drainProgramHints?: ToolProgramOptions['drainCollectedHints']
   toolProfile?: ToolProfile
   includeTools?: readonly string[]
   excludeTools?: readonly string[]
@@ -89,14 +97,22 @@ function createWorkspaceTools(
     registryOptions.blockDangerousCommands = options.blockDangerousCommands
   if (options.protectSensitiveReads !== undefined)
     registryOptions.protectSensitiveReads = options.protectSensitiveReads
+  if (options.deniedReadPaths !== undefined)
+    registryOptions.deniedReadPaths = options.deniedReadPaths
+  if (options.activeSandbox !== undefined) registryOptions.activeSandbox = options.activeSandbox
   if (options.interceptors !== undefined) registryOptions.interceptors = options.interceptors
   if (options.hookTimeoutMs !== undefined) registryOptions.hookTimeoutMs = options.hookTimeoutMs
 
   let tools: RegisteredAgentTool[] = []
   if (cwd) {
     const readTool = registerTool(createReadTool({ operations: options.operations?.read }))
-    const globTool = registerTool(createGlobTool({ operations: options.operations?.search }))
-    const grepTool = registerTool(createGrepTool({ operations: options.operations?.search }))
+    const searchToolOptions = {
+      operations: options.operations?.search,
+      protectSensitiveReads: options.protectSensitiveReads,
+      deniedReadPaths: options.deniedReadPaths
+    }
+    const globTool = registerTool(createGlobTool(searchToolOptions))
+    const grepTool = registerTool(createGrepTool(searchToolOptions))
     const writeTool = registerTool(createWriteTool({ operations: options.operations?.write }))
     const editTool = registerTool(createEditTool({ operations: options.operations?.edit }))
     const bashTool = registerTool(
@@ -131,16 +147,53 @@ function createWorkspaceTools(
         }
         return new ToolRegistry(cwd, reads, childOptions)
       }
+      const programReadRegistry = (parentToolCallId: string) => {
+        const childOptions: ToolRegistryOptions = { ...registryOptions }
+        if (options.createProgramChildInterceptors) {
+          childOptions.interceptors = options.createProgramChildInterceptors(parentToolCallId)
+        }
+        if (requestApproval) {
+          childOptions.requestApproval = (call, signal) =>
+            requestApproval({ ...call, toolCallId: parentToolCallId }, signal)
+        }
+        return new ToolRegistry(cwd, reads, childOptions)
+      }
+      const programSpillHook: ToolProgramOptions['onSpillObservation'] = options.observations
+        ? (fullOutput) => {
+            const handle = options.observations?.storeExternal(fullOutput, {
+              toolName: 'RunToolProgram',
+              kind: 'tool_program_output'
+            })
+            return handle ? { handle } : undefined
+          }
+        : undefined
+      const programOptions: ToolProgramOptions = {
+        onSpillObservation: programSpillHook,
+        drainCollectedHints: options.drainProgramHints
+      }
       tools.push(
         ...reads,
         editTool,
         writeTool,
         bashTool,
-        registerTool(createToolProgram(readRegistry))
+        registerTool(createToolProgram(programReadRegistry, programOptions))
       )
       if (options.observations) tools.push(registerTool(createReadToolResult(options.observations)))
       if (options.researchProvider) {
         const researchOptions: DelegateResearchToolOptions = { limits: options.researchLimits }
+        if (options.researchRoles !== undefined) researchOptions.roles = options.researchRoles
+        if (options.resolveResearchProvider !== undefined) {
+          researchOptions.resolveProvider = options.resolveResearchProvider
+        }
+        if (options.parentModelKey !== undefined) {
+          researchOptions.parentModelKey = options.parentModelKey
+        }
+        if (options.maxTotalWorkerTokens !== undefined) {
+          researchOptions.maxTotalWorkerTokens = options.maxTotalWorkerTokens
+        }
+        if (options.maxConsecutiveResearchFailures !== undefined) {
+          researchOptions.maxConsecutiveFailures = options.maxConsecutiveResearchFailures
+        }
         if (options.cacheRetention !== undefined) {
           researchOptions.cacheRetention = options.cacheRetention
         }

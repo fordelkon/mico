@@ -916,4 +916,77 @@ describe('SessionHost', () => {
     await sessionHost.agent.drain()
     sessionHost.agent.dispose()
   })
+
+  it('user sends an interactive turn when a scheduled read-only turn runs concurrently, then only the scheduled session is restricted', async () => {
+    const cwd = await createTemporaryWorkspace('mico-scheduled-isolation-')
+    await writeFile(join(cwd, 'notes.txt'), 'hello\n', 'utf8')
+    const scheduledStarted = Promise.withResolvers<void>()
+    const releaseScheduled = Promise.withResolvers<void>()
+    const toolsBySession = new Map<string, string[]>()
+
+    const models = await createModels(() => ({
+      getModelCapabilities: async () => null,
+      stream: async (input) => {
+        const sessionKey = input.sessionId ?? 'unknown'
+        toolsBySession.set(sessionKey, (input.tools ?? []).map((tool) => tool.name).sort())
+        const promptText = JSON.stringify(input.messages)
+        if (promptText.includes('Scheduled background audit')) {
+          scheduledStarted.resolve()
+          await releaseScheduled.promise
+          return textReply('Scheduled audit done.')
+        }
+        return textReply('Interactive reply done.')
+      }
+    }))
+
+    const { database } = await createSessionStore()
+    const settings = AgentSettingsSchema.parse({})
+    const host = createHost({
+      database,
+      models,
+      agentSettings: () => settings
+    })
+    const interactive = host.sessions.createSession({
+      title: 'Interactive',
+      defaultProfile: null,
+      projectId: 'proj-concurrent',
+      cwd
+    })
+
+    try {
+      const scheduledPromise = host.runScheduledReadonlyTurn({
+        projectId: 'proj-concurrent',
+        cwd,
+        title: 'Scheduled audit',
+        prompt: 'Scheduled background audit'
+      })
+      await scheduledStarted.promise
+
+      const interactiveEvents = await runTurn(host.agent, {
+        sessionId: interactive.id,
+        requestId: 'interactive-concurrent',
+        permissionMode: 'default',
+        userMessage: userMessage('Interactive edit request')
+      })
+      expect(interactiveEvents.at(-1)?.type).toBe('finish')
+
+      releaseScheduled.resolve()
+      const { sessionId: scheduledSessionId } = await scheduledPromise
+
+      expect(toolsBySession.get(scheduledSessionId)).toEqual([
+        'Glob',
+        'Grep',
+        'Read',
+        'ReadToolResult'
+      ])
+      expect(toolsBySession.get(interactive.id)).toContain('Edit')
+      expect(toolsBySession.get(interactive.id)).toContain('Write')
+      expect(toolsBySession.get(interactive.id)).toContain('Bash')
+      expect(toolsBySession.get(interactive.id)).toContain('DelegateResearch')
+    } finally {
+      releaseScheduled.resolve()
+      await host.agent.drain()
+      host.agent.dispose()
+    }
+  })
 })

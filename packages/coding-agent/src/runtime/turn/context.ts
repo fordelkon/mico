@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto'
+import { readFile, stat } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import * as z from 'zod'
 import type { ModelLoopPrepareStepContext } from '@mico/agent-core'
 import type {
@@ -28,6 +31,7 @@ import {
 } from '../../tools/workspace-tools'
 import type { RegisteredAgentTool } from '../../tools/contract'
 import { createSaveSkillTool, SKILL_EXTRACTION_REMINDER } from '../../tools/save-skill'
+import { extractBashNetworkDirection, isReadOnlyBashCommand } from '../../tools/bash-tool'
 import type { WorkspaceOperations } from '../../tools/operations'
 import type {
   AfterToolCallContext,
@@ -46,6 +50,8 @@ import {
 } from '../../prompt/system-prompt'
 import type { HotCacheCompactionContext } from '../../context/compaction/summarizer'
 import { estimateTextTokens, updateTokenCalibration } from '../../context/context-estimator'
+import { computeFoldableSpans } from '../../context/foldable-spans'
+import { computeYoungDalyOptimalInterval } from '../../context/young-daly'
 import {
   repeatedFileChanges,
   TurnObservations,
@@ -63,9 +69,11 @@ import {
 } from '../../context/provider-input'
 import {
   checkTaskMemoryDependencies,
+  evaluatePlanFenceBeforeAction,
   findStaleTaskDependencies,
   findStaleTaskDependenciesAsync,
   RECORD_TASK_PROGRESS,
+  TaskProgressSchema,
   type TaskProgress
 } from '../../tools/task-progress-tool'
 import type { MemoryQueryOptions, MemoryTaskPhase } from '../../memory/schema'
@@ -79,7 +87,32 @@ import { SkillInvocationError } from './failure'
 const SHORT_CACHE_TTL_MS = 5.5 * 60_000
 const LONG_CACHE_TTL_MS = 55 * 60_000
 const MAX_MEMORY_HINT_LINES_PER_EDIT = 2
+const MAX_SELF_MODIFIED_HASH_ENTRIES = 128
+const MAX_SELF_HASH_FILE_BYTES = 1024 * 1024
+const DEFAULT_YOUNG_DALY_VERIFY_COST = 2
+const DEFAULT_YOUNG_DALY_STEP_FAILURE_RATE = 0.05
 const McpCallTargetSchema = z.object({ serverId: z.string(), tool: z.string() })
+const BashCommandInputSchema = z.object({ command: z.string() })
+const FileTargetInputSchema = z.object({ file_path: z.string().trim().min(1) })
+const RememberMemoryEnforcementSchema = z.object({ enforcement: z.string().optional() })
+
+function collectFoldedCallIds(folds: readonly ActiveContextFold[]): Set<string> {
+  const ids = new Set<string>()
+  for (const fold of folds) {
+    if (!fold.coveredToolCallIds) continue
+    for (const id of fold.coveredToolCallIds) ids.add(id)
+  }
+  return ids
+}
+
+function recordBoundedSelfHash(map: Map<string, string>, relativePath: string, hash: string): void {
+  map.delete(relativePath)
+  map.set(relativePath, hash)
+  if (map.size > MAX_SELF_MODIFIED_HASH_ENTRIES) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
+  }
+}
 
 function lookupMcpTarget(
   index: ReadonlyMap<string, McpTool>,
@@ -115,6 +148,8 @@ type TurnContextOptions = Omit<
   skillPreferences?: () => SkillPreferences
   /** Inject a transient tail runtime meter when step usage >= 60% or budget >= 70% (default true). */
   runtimeMeter?: boolean
+  /** Optional turn duration deadline in ms for remaining-time meter urgency cues. */
+  maxDurationMs?: number
   extensions?: ExtensionRunner
   customTools?: readonly RegisteredAgentTool[]
   toolProfile?: ToolProfile
@@ -439,6 +474,7 @@ async function captureTurnContext(
     getProjectReferences,
     skillPreferences,
     runtimeMeter,
+    maxDurationMs,
     extensions,
     promptPreset,
     appendSystemPrompt,
@@ -472,8 +508,12 @@ async function captureTurnContext(
   const memoryBinding: TurnMemoryBinding = { projectId }
   if (cwd) memoryBinding.cwd = cwd
   if (sessionId) memoryBinding.sessionId = sessionId
-  if (sessionState?.untrustedExternalIngested) {
-    memoryBinding.taintLevel = 'untrusted_context'
+  if (sessionState) {
+    if (sessionState.untrustedExternalIngested) {
+      memoryBinding.taintLevel = 'untrusted_context'
+    }
+    memoryBinding.getTaintLevel = () =>
+      sessionState.untrustedExternalIngested ? 'untrusted_context' : 'clean'
   }
   const memory = memories?.openContext(memoryBinding)
   let mcpTools: WorkspaceToolOptions['mcpTools']
@@ -500,6 +540,18 @@ async function captureTurnContext(
   // Warm parent prefix snapshot updated at the end of each prepareStep so
   // `DelegateResearch({ mode: 'fork' })` inherits exact Token-0 tools and settled messages.
   let latestForkContext: ResearchForkContext | undefined
+  // Latest step history snapshot used by `FoldContext` to resolve readable `spanKey` names.
+  let latestFoldHistory: readonly ChatProviderMessage[] = []
+  // Active PlanFence task progress snapshot for pre-action derivation-currency enforcement.
+  let activeTaskProgress: TaskProgress | null = null
+  const planFenceState = sessionState?.planFence ?? {
+    replanCount: 0,
+    driftBlockedSinceRecord: false,
+    knownSelfModifiedHashes: new Map<string, string>()
+  }
+  let localStepsSinceLastVerify = 0
+  // Side-channel bucket isolating nested `RunToolProgram` memory hints from `{ from_step }` values.
+  const pendingProgramHints = new Map<string, string[]>()
   const activity = new FileActivity(
     discoverGuidance !== false,
     sessionState?.loadedScopedGuidanceKeys
@@ -522,81 +574,210 @@ async function captureTurnContext(
   const runtimeBeforeToolCall: NonNullable<ToolInterceptors['beforeToolCall']> = async (
     context
   ) => {
-    // Lethal Trifecta guardrail: private data read + untrusted open-world ingestion + external write.
-    if (
-      context.toolName === 'CallMcpTool' &&
-      sessionState?.privateDataRead &&
-      sessionState.untrustedExternalIngested
-    ) {
-      const targetTool = lookupMcpTarget(mcpToolIndex, context.input)
-      const isReadOnly = targetTool?.annotations?.readOnlyHint === true
-      const isOpenWorld = targetTool?.annotations?.openWorldHint !== false
-      if (!isReadOnly && isOpenWorld) {
+    // Same-turn anti-poisoning guard: dynamically block `hard_guardrail` writes as soon as
+    // untrusted external output enters the session, even within the very same turn.
+    if (context.toolName === 'RememberMemory' && sessionState?.untrustedExternalIngested) {
+      const parsed = RememberMemoryEnforcementSchema.safeParse(context.input)
+      if (parsed.success && parsed.data.enforcement === 'hard_guardrail') {
         return {
-          action: 'ask',
+          action: 'block',
           reason:
-            'Lethal Trifecta guard: this session read private data and ingested untrusted external output before requesting an external write MCP tool. Confirm carefully before allowing.'
+            'Memory write blocked: untrusted context cannot save hard_guardrail enforcement memories.'
+        }
+      }
+    }
+    // Lethal Trifecta guardrail: private data read + untrusted open-world ingestion + external write.
+    if (sessionState?.privateDataRead && sessionState.untrustedExternalIngested) {
+      if (context.toolName === 'CallMcpTool') {
+        const targetTool = lookupMcpTarget(mcpToolIndex, context.input)
+        const isReadOnly = targetTool?.annotations?.readOnlyHint === true
+        const isOpenWorld = targetTool?.annotations?.openWorldHint !== false
+        if (!isReadOnly && isOpenWorld) {
+          return {
+            action: 'ask',
+            reason:
+              'Lethal Trifecta guard: this session read private data and ingested untrusted external output before requesting an external write MCP tool. Confirm carefully before allowing.'
+          }
+        }
+      } else if (context.toolName === 'Bash') {
+        const parsed = BashCommandInputSchema.safeParse(context.input)
+        if (parsed.success) {
+          const direction = extractBashNetworkDirection(parsed.data.command)
+          if (direction === 'outbound' || direction === 'both') {
+            return {
+              action: 'ask',
+              reason:
+                'Lethal Trifecta guard: this session read private data and ingested untrusted external output before requesting an outbound network shell command. Confirm carefully before allowing.'
+            }
+          }
+        }
+      }
+    }
+    // PlanFence v3 pre-action derivation-currency gate (arXiv:2609.03340): block mutating actions
+    // against stale plan dependencies once to force a refreshed plan, then escalate on repeat drift.
+    if (
+      cwd &&
+      activeTaskProgress &&
+      ((activeTaskProgress.dependencies?.length ?? 0) > 0 ||
+        (activeTaskProgress.memoryDependencies?.length ?? 0) > 0)
+    ) {
+      let targetPaths: string[] | undefined
+      if (context.toolName === 'Edit' || context.toolName === 'Write') {
+        const parsed = FileTargetInputSchema.safeParse(context.input)
+        if (parsed.success) targetPaths = [parsed.data.file_path]
+      } else if (context.toolName === 'Bash') {
+        const parsed = BashCommandInputSchema.safeParse(context.input)
+        if (
+          parsed.success &&
+          !isReadOnlyBashCommand(parsed.data.command) &&
+          !isVerificationInput(context.input)
+        ) {
+          targetPaths = []
+        }
+      } else if (context.toolName === 'CallMcpTool') {
+        const targetTool = lookupMcpTarget(mcpToolIndex, context.input)
+        if (targetTool?.annotations?.readOnlyHint !== true) {
+          targetPaths = []
+        }
+      }
+      if (targetPaths !== undefined) {
+        const decision = await evaluatePlanFenceBeforeAction({
+          cwd,
+          activeProgress: activeTaskProgress,
+          targetPaths,
+          replanCount: planFenceState.replanCount,
+          checkMemoryRevisions: memory?.checkRevisions?.bind(memory),
+          knownSelfModifiedHashes: planFenceState.knownSelfModifiedHashes
+        })
+        if (decision.status === 'block_replan') {
+          planFenceState.driftBlockedSinceRecord = true
+          return { action: 'block', reason: decision.reason }
+        }
+        if (decision.status === 'ask_escalate') {
+          return { action: 'ask', reason: decision.reason }
         }
       }
     }
     return undefined
   }
 
-  const runtimeAfterToolCall: NonNullable<ToolInterceptors['afterToolCall']> = async (context) => {
-    const { toolName, input, output } = context
-    if (toolName === 'SaveSkill' && extraction === 'ready') extraction = 'done'
-    if (sessionState && !context.isError) {
-      if (toolName === 'Read' || toolName === 'SearchMemory' || toolName === 'Grep') {
-        sessionState.privateDataRead = true
-      } else if (toolName === 'CallMcpTool') {
-        const targetTool = lookupMcpTarget(mcpToolIndex, input)
-        if (targetTool?.annotations?.openWorldHint !== false) {
-          sessionState.untrustedExternalIngested = true
-        } else {
+  const createRuntimeAfterToolCall = (
+    hintSink?: (hints: readonly string[]) => void
+  ): NonNullable<ToolInterceptors['afterToolCall']> => {
+    return async (context) => {
+      const { toolName, input, output } = context
+      if (toolName === 'SaveSkill' && extraction === 'ready') extraction = 'done'
+      if (sessionState && !context.isError) {
+        if (
+          toolName === 'Read' ||
+          toolName === 'SearchMemory' ||
+          toolName === 'Grep' ||
+          toolName === 'RunToolProgram' ||
+          toolName === 'ReadToolResult'
+        ) {
           sessionState.privateDataRead = true
+        } else if (toolName === 'CallMcpTool') {
+          const targetTool = lookupMcpTarget(mcpToolIndex, input)
+          if (targetTool?.annotations?.openWorldHint !== false) {
+            sessionState.untrustedExternalIngested = true
+          } else {
+            sessionState.privateDataRead = true
+          }
+        } else if (toolName === 'Bash') {
+          const parsed = BashCommandInputSchema.safeParse(input)
+          if (parsed.success) {
+            const direction = extractBashNetworkDirection(parsed.data.command)
+            if (direction === 'inbound' || direction === 'both') {
+              sessionState.untrustedExternalIngested = true
+            }
+          }
         }
       }
-    }
-    if (!cwd || context.isError) return
-    if (toolName === 'Bash' && isVerificationInput(input)) {
-      const suggest = extraction === 'waiting' && activity.unverifiedCount > 0
-      activity.clearModifications()
-      if (suggest) {
-        extraction = 'ready'
-        return { output: `${output}\n${SKILL_EXTRACTION_REMINDER}` }
+      if (!context.isError && toolName === RECORD_TASK_PROGRESS) {
+        let parsedProgress: TaskProgress | undefined
+        try {
+          const candidate = TaskProgressSchema.safeParse(JSON.parse(output))
+          if (candidate.success) parsedProgress = candidate.data
+        } catch {
+          parsedProgress = undefined
+        }
+        const latest = parsedProgress ?? toolOptions.readTaskProgress?.()
+        if (latest) activeTaskProgress = latest
+        if (planFenceState.driftBlockedSinceRecord) {
+          planFenceState.replanCount += 1
+          planFenceState.driftBlockedSinceRecord = false
+        }
+        planFenceState.knownSelfModifiedHashes.clear()
       }
-      return
-    }
-    if (extraction === 'ready' && (toolName === 'Edit' || toolName === 'Write')) extraction = 'done'
-    const change = await activity.observe(cwd, toolName, input)
-    // Surface path-bound project memories on Read (true pre-edit timing) AND on Edit/Write
-    // fallback if a file is edited without a prior Read; deduplicated per session path.
-    if (
-      (toolName !== 'Read' && toolName !== 'Edit' && toolName !== 'Write') ||
-      !change ||
-      !memory?.forFilePath
-    ) {
-      return
-    }
+      if (!cwd || context.isError) return
+      if (toolName === 'Bash' && isVerificationInput(input)) {
+        if (sessionState) sessionState.stepsSinceLastVerify = 0
+        else localStepsSinceLastVerify = 0
+        const suggest = extraction === 'waiting' && activity.unverifiedCount > 0
+        activity.clearModifications()
+        if (suggest) {
+          extraction = 'ready'
+          return { output: `${output}\n${SKILL_EXTRACTION_REMINDER}` }
+        }
+        return
+      }
+      if (toolName === 'Edit' || toolName === 'Write') {
+        if (sessionState) sessionState.stepsSinceLastVerify += 1
+        else localStepsSinceLastVerify += 1
+      }
+      if (extraction === 'ready' && (toolName === 'Edit' || toolName === 'Write')) {
+        extraction = 'done'
+      }
+      const change = await activity.observe(cwd, toolName, input)
+      if ((toolName === 'Edit' || toolName === 'Write') && change) {
+        try {
+          const info = await stat(resolve(cwd, change.relativePath))
+          if (info.isFile() && info.size <= MAX_SELF_HASH_FILE_BYTES) {
+            const bytes = await readFile(resolve(cwd, change.relativePath))
+            recordBoundedSelfHash(
+              planFenceState.knownSelfModifiedHashes,
+              change.relativePath,
+              createHash('sha256').update(bytes).digest('hex')
+            )
+          }
+        } catch {
+          // Best-effort hash capture for PlanFence self-edit filtering.
+        }
+      }
+      // Surface path-bound project memories on Read (true pre-edit timing) AND on Edit/Write
+      // fallback if a file is edited without a prior Read; deduplicated per session path.
+      if (
+        (toolName !== 'Read' && toolName !== 'Edit' && toolName !== 'Write') ||
+        !change ||
+        !memory?.forFilePath
+      ) {
+        return
+      }
 
-    const { filePath, relativePath } = change
-    if (surfacedMemoryHintPaths.has(relativePath)) return
-    try {
-      const records = await memory.forFilePath(filePath, { cwd })
-      if (!records.length || surfacedMemoryHintPaths.has(relativePath)) return
-      surfacedMemoryHintPaths.add(relativePath)
-      const hints = records
-        .slice(0, MAX_MEMORY_HINT_LINES_PER_EDIT)
-        .map(
-          (record) =>
-            `[Project memory for ${relativePath}: (${record.category}) ${record.verificationState === 'rejected' ? 'Rejected example, do not follow: ' : ''}${record.summary}]`
-        )
-      return { output: `${output}\n${hints.join('\n')}` }
-    } catch {
-      // Best-effort memory hint lookup never breaks successful reads or edits.
-      return
+      const { filePath, relativePath } = change
+      if (surfacedMemoryHintPaths.has(relativePath)) return
+      try {
+        const records = await memory.forFilePath(filePath, { cwd })
+        if (!records.length || surfacedMemoryHintPaths.has(relativePath)) return
+        surfacedMemoryHintPaths.add(relativePath)
+        const hints = records
+          .slice(0, MAX_MEMORY_HINT_LINES_PER_EDIT)
+          .map(
+            (record) =>
+              `[Project memory for ${relativePath}: (${record.category}) ${record.verificationState === 'rejected' ? 'Rejected example, do not follow: ' : ''}${record.summary}]`
+          )
+        if (hintSink) {
+          hintSink(hints)
+          return
+        }
+        return { output: `${output}\n${hints.join('\n')}` }
+      } catch {
+        // Best-effort memory hint lookup never breaks successful reads or edits.
+        return
+      }
     }
   }
+  const runtimeAfterToolCall = createRuntimeAfterToolCall()
 
   // Manual invocations retain resource access only for the explicitly named skill.
   const skills = automaticSkills
@@ -626,6 +807,8 @@ async function captureTurnContext(
     foldContext:
       observations && unrestricted
         ? {
+            listFoldableSpans: () =>
+              computeFoldableSpans(latestFoldHistory, collectFoldedCallIds(activeFolds)),
             onFold: ({ spanKey, gist, coveredToolCallIds }) => {
               const normalizedIds = coveredToolCallIds ? [...coveredToolCallIds] : undefined
               const existingIndex = activeFolds.findIndex((entry) => entry.spanKey === spanKey)
@@ -672,6 +855,21 @@ async function captureTurnContext(
       runtimeBeforeToolCall,
       runtimeAfterToolCall
     )
+    workspaceToolOptions.createProgramChildInterceptors = (parentToolCallId) =>
+      composeToolInterceptors(
+        baseInterceptors,
+        runtimeBeforeToolCall,
+        createRuntimeAfterToolCall((hints) => {
+          const bucket = pendingProgramHints.get(parentToolCallId) ?? []
+          bucket.push(...hints)
+          pendingProgramHints.set(parentToolCallId, bucket)
+        })
+      )
+    workspaceToolOptions.drainProgramHints = (parentToolCallId) => {
+      const hints = pendingProgramHints.get(parentToolCallId) ?? []
+      pendingProgramHints.delete(parentToolCallId)
+      return hints
+    }
   } else if (baseInterceptors !== undefined) {
     workspaceToolOptions.interceptors = baseInterceptors
   }
@@ -793,6 +991,8 @@ async function captureTurnContext(
       signal.throwIfAborted()
       if (acceptedHandle.contextMessages === undefined)
         acceptedHandle.recordContext(contextMessages)
+      activeTaskProgress =
+        acceptedHandle.checkpointTaskProgress ?? toolOptions.readTaskProgress?.() ?? null
       const handoff = cwd ? prepareHandoff(acceptedHandle.checkpointTaskProgress, cwd) : null
       let asyncHandoffNotice: string | undefined
       if (cwd && acceptedHandle.checkpointTaskProgress) {
@@ -818,6 +1018,7 @@ async function captureTurnContext(
       const initial = contextMessages.length
         ? [...replay.slice(0, end), ...contextMessages, ...replay.slice(end)]
         : replay
+      latestFoldHistory = initial
       const boundary = end + contextMessages.length
       const cacheTtlMs =
         effectiveCacheRetention === 'short'
@@ -840,6 +1041,14 @@ async function captureTurnContext(
             )
           ]
         : []
+      if (sessionState && sessionState.consecutiveStepLimitTurns >= 2) {
+        dynamicExtras.push(
+          textMessage(
+            'user',
+            `[Convergence warning: the previous ${sessionState.consecutiveStepLimitTurns} turns reached their step/time limit without converging. Summarize root cause and blockers via RecordTaskProgress, verify assumptions, or ask the user to narrow the scope before making broad edits.]`
+          )
+        )
+      }
       let referencesPending = Boolean(catalog || handoff || matches)
 
       // Choose once per attempt. The handoff gets space first, but skill matches
@@ -908,6 +1117,7 @@ async function captureTurnContext(
           }
         },
         prepareStep(history, thinkingEffort, toolsAllowed, stepBoundary, stepContext) {
+          latestFoldHistory = history
           const now = Date.now()
           const prevStepAtMs = sessionState ? sessionState.lastStepAtMs : localLastStepAtMs
           const idleTtlExpired =
@@ -1039,13 +1249,33 @@ async function captureTurnContext(
           }
 
           if (runtimeMeter !== false) {
+            const foldableSpans = workspaceToolOptions.foldContext
+              ? computeFoldableSpans(history, collectFoldedCallIds(activeFolds))
+              : undefined
+            const remainingDurationMs =
+              maxDurationMs !== undefined && stepContext?.elapsedMs !== undefined
+                ? Math.max(0, maxDurationMs - stepContext.elapsedMs)
+                : undefined
+            const stepsSinceLastVerify = sessionState
+              ? sessionState.stepsSinceLastVerify
+              : localStepsSinceLastVerify
+            const recommendedVerifyInterval =
+              computeYoungDalyOptimalInterval(
+                DEFAULT_YOUNG_DALY_VERIFY_COST,
+                DEFAULT_YOUNG_DALY_STEP_FAILURE_RATE
+              ) ?? undefined
             appendRuntimeMeter(prepared.request, prepared.measurement, {
               history,
               step: stepContext?.step,
               maxSteps: stepContext?.maxSteps,
               elapsedMs: stepContext?.elapsedMs,
+              remainingDurationMs,
+              maxDurationMs,
+              stepsSinceLastVerify,
+              recommendedVerifyInterval,
               cacheHitRate: activeCacheHitRate,
               unverifiedModifiedFiles: activity.unverifiedCount,
+              foldableSpans,
               foldContextAvailable: Boolean(workspaceToolOptions.foldContext)
             })
           }

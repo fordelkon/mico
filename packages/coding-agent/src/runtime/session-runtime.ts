@@ -22,6 +22,12 @@ interface SessionResetDetails {
   readonly checkpointEventId?: string
 }
 
+interface PlanFenceRuntimeState {
+  replanCount: number
+  driftBlockedSinceRecord: boolean
+  knownSelfModifiedHashes: Map<string, string>
+}
+
 interface SessionTurnState {
   observations?: TurnObservations
   lastStepAtMs?: number
@@ -41,10 +47,16 @@ interface SessionTurnState {
   lastReclaimedObservationTokens?: number
   /** Active model-initiated context fold overlays projected onto working view. */
   activeFolds: ActiveContextFold[]
-  /** Lethal Trifecta leg 1: session read private workspace files or memory. */
+  /** Lethal Trifecta leg 1: monotonic session flag — preserved across compaction summaries. */
   privateDataRead: boolean
-  /** Lethal Trifecta leg 2: session ingested untrusted open-world external tool output. */
+  /** Lethal Trifecta leg 2: monotonic session flag — preserved across compaction summaries. */
   untrustedExternalIngested: boolean
+  /** PlanFence v3 single-replan cap and self-edit SHA-256 registry. */
+  planFence: PlanFenceRuntimeState
+  /** Number of workspace-mutating steps since the last successful verification check. */
+  stepsSinceLastVerify: number
+  /** Consecutive turns terminated by StepLimitError for cross-turn convergence warnings. */
+  consecutiveStepLimitTurns: number
   /** Session-scoped deduplication keys for lazily loaded subdirectory AGENTS.md / DESIGN.md. */
   loadedScopedGuidanceKeys: Set<string>
   /** Latched tail-insertion guidance messages preserved across steps/turns until reset or compaction. */
@@ -55,6 +67,14 @@ interface SessionTurnState {
   hotCacheContext?: HotCacheCompactionContext
 }
 
+function createPlanFenceState(): PlanFenceRuntimeState {
+  return {
+    replanCount: 0,
+    driftBlockedSinceRecord: false,
+    knownSelfModifiedHashes: new Map()
+  }
+}
+
 function createSessionTurnState(): SessionTurnState {
   return {
     modelStepCount: 0,
@@ -63,6 +83,9 @@ function createSessionTurnState(): SessionTurnState {
     activeFolds: [],
     privateDataRead: false,
     untrustedExternalIngested: false,
+    planFence: createPlanFenceState(),
+    stepsSinceLastVerify: 0,
+    consecutiveStepLimitTurns: 0,
     loadedScopedGuidanceKeys: new Set(),
     latchedScopedGuidance: [],
     surfacedMemoryHintPaths: new Set(),
@@ -90,8 +113,11 @@ function resetSessionTurnState(state: SessionTurnState, details?: SessionResetDe
   state.lastReportedInputTokens = undefined
   state.lastReclaimedObservationTokens = undefined
   state.activeFolds.length = 0
-  state.privateDataRead = false
-  state.untrustedExternalIngested = false
+  // Keep Lethal Trifecta taint flags (`privateDataRead`, `untrustedExternalIngested`) strictly
+  // monotonic across compaction checkpoints (arXiv:2611.32194) because the compacted summary
+  // still carries prior private reads and untrusted external content; only `delete()` clears them.
+  state.planFence = createPlanFenceState()
+  state.stepsSinceLastVerify = 0
   // Clear scoped guidance tracking on reset/compaction so subdirectories touched after a
   // checkpoint can lazily re-inject their local instructions into the fresh context window.
   state.loadedScopedGuidanceKeys.clear()
@@ -139,6 +165,7 @@ export class SessionRuntime {
 export {
   createSessionTurnState,
   type LatchedScopedGuidance,
+  type PlanFenceRuntimeState,
   type SessionResetDetails,
   type SessionTurnState
 }

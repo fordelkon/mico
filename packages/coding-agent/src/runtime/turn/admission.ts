@@ -57,7 +57,13 @@ type TurnPolicy = Pick<
   | 'autoAllowSafeCommands'
   | 'protectSensitiveReads'
   | 'blockDangerousCommands'
+  | 'deniedReadPaths'
+  | 'activeSandbox'
   | 'researchLimits'
+  | 'researchRoles'
+  | 'resolveResearchProvider'
+  | 'maxTotalWorkerTokens'
+  | 'maxConsecutiveResearchFailures'
   | 'operations'
   | 'bashDefaultTimeoutMs'
   | 'promptPreset'
@@ -76,7 +82,7 @@ type TurnPolicy = Pick<
 }
 
 type TurnAdmissionOptions = {
-  resolveTurnPolicy?: (projectId: string | null) => TurnPolicy
+  resolveTurnPolicy?: (projectId: string | null, sessionId?: string) => TurnPolicy
   getProjectReferences?: TurnContextOptions['getProjectReferences']
   skillPreferences?: TurnContextOptions['skillPreferences']
   requestApproval: RequestApproval
@@ -198,6 +204,7 @@ function createTurnAdmission({
           })
         }
       : undefined
+    let approvalWaitMs = 0
     const preparationOptions: TurnContextOptions = {
       ...contextOptions,
       applicationInputBudgetTokens,
@@ -208,25 +215,32 @@ function createTurnAdmission({
       listContextFolds,
       recordContextFold,
       researchProvider: provider,
+      parentModelKey: `${configuration.provider}:${configuration.modelId}`,
       readTaskProgress: runtime.readTaskProgress?.bind(runtime, request.sessionId),
       permissionMode: request.permissionMode ?? 'default',
       sessionId: request.sessionId,
-      requestApproval: (call, signal) =>
-        requestApproval(
-          {
-            ...call,
-            ownerId,
-            sessionId: request.sessionId,
-            requestId: request.requestId
-          },
-          signal,
-          (data) =>
-            emit({
-              type: 'chunk',
-              requestId: request.requestId,
-              chunk: { type: 'data-tool-permission', id: data.approvalId, data }
-            })
-        )
+      requestApproval: async (call, signal) => {
+        const waitStartedAt = Date.now()
+        try {
+          return await requestApproval(
+            {
+              ...call,
+              ownerId,
+              sessionId: request.sessionId,
+              requestId: request.requestId
+            },
+            signal,
+            (data) =>
+              emit({
+                type: 'chunk',
+                requestId: request.requestId,
+                chunk: { type: 'data-tool-permission', id: data.approvalId, data }
+              })
+          )
+        } finally {
+          approvalWaitMs += Math.max(0, Date.now() - waitStartedAt)
+        }
+      }
     }
     let policy: TurnPolicy | undefined
     let effectiveInputBudgetTokens = applicationInputBudgetTokens
@@ -240,7 +254,7 @@ function createTurnAdmission({
       return Math.min(applicationInputBudgetTokens, validated)
     }
     const capture = (source: Parameters<typeof captureTurnContext>[1]) => {
-      policy = resolveTurnPolicy?.(source.projectId)
+      policy = resolveTurnPolicy?.(source.projectId, request.sessionId)
       if (policy) {
         effectiveInputBudgetTokens = resolveEffectiveBudget(policy.applicationInputBudgetTokens)
         preparationOptions.applicationInputBudgetTokens = effectiveInputBudgetTokens
@@ -252,7 +266,28 @@ function createTurnAdmission({
         }
         preparationOptions.protectSensitiveReads = policy.protectSensitiveReads
         preparationOptions.blockDangerousCommands = policy.blockDangerousCommands
+        if (policy.deniedReadPaths !== undefined) {
+          preparationOptions.deniedReadPaths = policy.deniedReadPaths
+        }
+        if (policy.activeSandbox !== undefined) {
+          preparationOptions.activeSandbox = policy.activeSandbox
+        }
         preparationOptions.researchLimits = policy.researchLimits
+        if (policy.researchRoles !== undefined) {
+          preparationOptions.researchRoles = policy.researchRoles
+        }
+        if (policy.resolveResearchProvider !== undefined) {
+          preparationOptions.resolveResearchProvider = policy.resolveResearchProvider
+        }
+        if (policy.maxTotalWorkerTokens !== undefined) {
+          preparationOptions.maxTotalWorkerTokens = policy.maxTotalWorkerTokens
+        }
+        if (policy.maxConsecutiveResearchFailures !== undefined) {
+          preparationOptions.maxConsecutiveResearchFailures = policy.maxConsecutiveResearchFailures
+        }
+        if (policy.maxDurationMs !== undefined) {
+          preparationOptions.maxDurationMs = policy.maxDurationMs
+        }
         if (policy.operations !== undefined) {
           preparationOptions.operations = { ...contextOptions.operations, ...policy.operations }
         }
@@ -354,6 +389,7 @@ function createTurnAdmission({
       context,
       provider,
       policy,
+      getApprovalWaitMs: () => approvalWaitMs,
       contextWindow: configuration.parameters?.contextWindow,
       maxTokens:
         configuration.parameters?.maxTokens ??

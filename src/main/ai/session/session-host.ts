@@ -101,15 +101,16 @@ class SessionHost {
         options.getExtensionRunner ??
         (harnessCache && agentSettings ? () => harnessCache.getRunner(agentSettings()) : undefined),
       resolveTurnPolicy: agentSettings
-        ? (projectId) => {
+        ? (projectId, sessionId) => {
             const base = createAgentPolicy(agentSettings(), projectId, {
               desktop: desktopSettings?.(),
               workspace: workspaceSettings?.(),
               network: networkSettings?.(),
               userDataDir
             })
-            if (this.scheduledReadonlySessions.size > 0) {
-              // Enforce strict read-only guardrails while a scheduled background run is active.
+            if (sessionId !== undefined && this.scheduledReadonlySessions.has(sessionId)) {
+              // Enforce strict read-only guardrails only for the scheduled background session
+              // so concurrent interactive user turns keep their full authorized tool policy.
               return {
                 ...base,
                 defaultPermissionMode: 'default',
