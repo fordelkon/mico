@@ -58,4 +58,4 @@ L4 按[模型设置](../../README.zh-CN.md#模型设置)窗口（48k 回退）+ 
 
 ## 契约与验证
 
-运行 `pnpm --filter @mico/coding-agent` 配合 `test`、`typecheck` 或 `test:coverage`。`pnpm eval --suite context-offline` 执行确定性离线评测；`context-live` 与无参 `pnpm eval` 会访问计费模型服务。
+运行 `pnpm --filter @mico/coding-agent` 配合 `test`、`typecheck` 或 `test:coverage`。零成本确定性评测可通过 `pnpm eval --suite subsystem-offline`、`harness-lint` 与 `negative-control`（26 个场景）执行；`context-live` 与无参 `pnpm eval` 会访问计费模型服务。五层评测体系与 `scripts/eval/meta-gate.mjs` 详见[评测与验证](../../docs/architecture/evaluation-and-verification.zh-CN.md)。

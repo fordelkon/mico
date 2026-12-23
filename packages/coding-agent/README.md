@@ -58,4 +58,4 @@ Compaction ([`summarizer.ts`](src/context/compaction/summarizer.ts)) runs 5-clas
 
 ## Contracts and verification
 
-Run `pnpm --filter @mico/coding-agent` with `test`, `typecheck`, or `test:coverage`. `pnpm eval --suite context-offline` runs deterministic evals; `context-live` and bare `pnpm eval` contact billable providers.
+Run `pnpm --filter @mico/coding-agent` with `test`, `typecheck`, or `test:coverage`. Zero-cost deterministic evals run via `pnpm eval --suite subsystem-offline`, `harness-lint`, and `negative-control` (26 scenarios); `context-live` and bare `pnpm eval` contact billable providers. See [Evaluation and verification](../../docs/architecture/evaluation-and-verification.md) for the 5-layer evaluation stack and `scripts/eval/meta-gate.mjs`.
