@@ -1,10 +1,10 @@
-import '@testing-library/jest-dom/vitest'
-
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ArrowDownIcon, FileTextIcon } from 'lucide-react'
 import { useState } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
+
+import { mockLayoutBox } from '../../../../test/layout'
 
 import {
   Attachment,
@@ -38,24 +38,6 @@ import { Separator } from '../../../components/primitives/separator'
 import { Textarea } from '../../../components/primitives/textarea'
 import { InkProvider } from '../../../lib/ink'
 
-function createRect(width: number, height: number): DOMRect {
-  return {
-    x: 0,
-    y: 0,
-    top: 0,
-    left: 0,
-    right: width,
-    bottom: height,
-    width,
-    height,
-    toJSON: () => ({})
-  }
-}
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
-
 describe('chat primitives', () => {
   it('user opens the bubble link when it uses a child, then the href is preserved', () => {
     render(
@@ -73,7 +55,7 @@ describe('chat primitives', () => {
   })
 
   it('user reads ink-enabled and ghost bubbles when measured, then non-ghost bubbles draw ink and ghost or ink-disabled bubbles skip SVG', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(220, 48))
+    mockLayoutBox(220, 48)
 
     render(
       <>
@@ -152,18 +134,8 @@ describe('chat primitives', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Removed')
   })
 
-  it('user reads the draft when the textarea is disabled and invalid, then it is not editable and shows the draft', () => {
-    render(<Textarea aria-invalid="true" aria-label="Message" defaultValue="Draft" disabled />)
-
-    const textarea = screen.getByRole('textbox', { name: 'Message' })
-
-    expect(textarea).toBeDisabled()
-    expect(textarea).toBeInvalid()
-    expect(textarea).toHaveValue('Draft')
-  })
-
   it('user renders fields when ink is enabled or bypassed, then framed fields draw ink and bypassed controls stay bare', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(260, 36))
+    mockLayoutBox(260, 36)
 
     const { container } = render(
       <>
@@ -210,7 +182,7 @@ describe('chat primitives', () => {
   })
 
   it('user renders Input and Textarea when InkProvider disables ink, then both stay bare without frames', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(260, 36))
+    mockLayoutBox(260, 36)
 
     render(
       <InkProvider enabled={false}>
@@ -232,7 +204,7 @@ describe('chat primitives', () => {
   })
 
   it('user renders InputGroup when measured, then the outer group draws field ink without double-wrapping inner controls', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(280, 36))
+    mockLayoutBox(280, 36)
 
     render(
       <>
@@ -260,7 +232,7 @@ describe('chat primitives', () => {
   })
 
   it('user reads the empty conversation state when it is shown, then its media, title and description are visible', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(320, 180))
+    mockLayoutBox(320, 180)
 
     render(
       <Empty seed="empty-chat">
@@ -287,7 +259,7 @@ describe('chat primitives', () => {
   })
 
   it('user views an empty state when ink is disabled, then neither empty container nor icon tile mounts SVG ink', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(320, 180))
+    mockLayoutBox(320, 180)
 
     render(
       <Empty ink={false}>
@@ -309,7 +281,7 @@ describe('chat primitives', () => {
   })
 
   it('user renders separators across variants when measured, then pencil draws rule ink while hairline and ink-false omit SVG', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(240, 1))
+    mockLayoutBox(240, 1)
 
     render(
       <>

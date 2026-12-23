@@ -1,21 +1,20 @@
-import '@testing-library/jest-dom/vitest'
-
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
+import { mockLayoutBox } from '../../../../test/layout'
 import { IconTooltipButton } from '../../../components/composites/icon-tooltip-button'
 import {
   AlertDialog,
-  AlertDialogTrigger,
   AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
-  AlertDialogTitle
+  AlertDialogTitle,
+  AlertDialogTrigger
 } from '../../../components/primitives/alert-dialog'
 import {
   Dialog,
@@ -28,30 +27,92 @@ import {
 } from '../../../components/primitives/dialog'
 import {
   Sheet,
-  SheetTrigger,
   SheetContent,
   SheetDescription,
-  SheetTitle
+  SheetTitle,
+  SheetTrigger
 } from '../../../components/primitives/sheet'
 import { InkProvider } from '../../../lib/ink'
 
-function createRect(width: number, height: number): DOMRect {
-  return {
-    x: 0,
-    y: 0,
-    top: 0,
-    left: 0,
-    right: width,
-    bottom: height,
-    width,
-    height,
-    toJSON: () => ({})
-  }
+function DeleteAction() {
+  const [deleted, setDeleted] = useState(false)
+
+  return (
+    <>
+      <AlertDialog defaultOpen>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete conversation?</AlertDialogTitle>
+            <AlertDialogDescription>This action cannot be undone.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => setDeleted(true)}>Delete</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <output>{deleted ? 'Deleted' : 'Pending'}</output>
+    </>
+  )
 }
 
-afterEach(() => {
-  vi.restoreAllMocks()
-})
+const modalOverlayCases = [
+  {
+    name: 'alert dialog',
+    role: 'alertdialog' as const,
+    title: 'Confirm reset',
+    expectedClasses: ['[-webkit-app-region:no-drag]'],
+    expectedBody: null,
+    renderOverlay: (ink: boolean) => (
+      <AlertDialog open>
+        <AlertDialogContent ink={ink} seed="alert-seed">
+          <AlertDialogTitle>Confirm reset</AlertDialogTitle>
+          <AlertDialogDescription>Resets all workspace defaults.</AlertDialogDescription>
+        </AlertDialogContent>
+      </AlertDialog>
+    )
+  },
+  {
+    name: 'dialog',
+    role: 'dialog' as const,
+    title: 'Settings',
+    expectedClasses: [
+      '[app-region:no-drag]',
+      '[-webkit-app-region:no-drag]',
+      'data-ink-ready:shadow-ll-paper'
+    ],
+    expectedBody: 'Scrollable body content',
+    renderOverlay: (ink: boolean) => (
+      <Dialog open>
+        <DialogContent ink={ink} seed="dialog-seed">
+          <DialogHeader>
+            <DialogTitle>Settings</DialogTitle>
+            <DialogDescription>Configure preferences.</DialogDescription>
+          </DialogHeader>
+          <DialogBody>Scrollable body content</DialogBody>
+          <DialogFooter>
+            <button type="button">Save</button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    )
+  },
+  {
+    name: 'sheet',
+    role: 'dialog' as const,
+    title: 'Inspector',
+    expectedClasses: ['[app-region:no-drag]', '[-webkit-app-region:no-drag]'],
+    expectedBody: null,
+    renderOverlay: (ink: boolean) => (
+      <Sheet open>
+        <SheetContent ink={ink} seed="sheet-seed">
+          <SheetTitle>Inspector</SheetTitle>
+          <SheetDescription>Inspect thread details.</SheetDescription>
+        </SheetContent>
+      </Sheet>
+    )
+  }
+] as const
 
 describe('AlertDialog', () => {
   it.each([
@@ -98,190 +159,64 @@ describe('AlertDialog', () => {
     }
   )
 
-  it('user cancels the dialog when it is open, then nothing is deleted', async () => {
+  it('user cancels the dialog when it is open, then the dialog closes and nothing is deleted', async () => {
     const user = userEvent.setup()
-    function DeleteAction() {
-      const [deleted, setDeleted] = useState(false)
-
-      return (
-        <>
-          <AlertDialog open>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Delete conversation?</AlertDialogTitle>
-                <AlertDialogDescription>This action cannot be undone.</AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>Cancel</AlertDialogCancel>
-                <AlertDialogAction onClick={() => setDeleted(true)}>Delete</AlertDialogAction>
-              </AlertDialogFooter>
-              <p>{deleted ? 'Deleted' : 'Pending'}</p>
-            </AlertDialogContent>
-          </AlertDialog>
-        </>
-      )
-    }
-
     render(<DeleteAction />)
 
     expect(screen.getByRole('alertdialog', { name: 'Delete conversation?' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
-    expect(screen.getByText('Pending')).toBeVisible()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Pending')
   })
 
-  it('user confirms the dialog when it is open, then the item is deleted', async () => {
+  it('user confirms the dialog when it is open, then the dialog closes and the item is deleted', async () => {
     const user = userEvent.setup()
-    function DeleteAction() {
-      const [deleted, setDeleted] = useState(false)
-
-      return (
-        <>
-          <AlertDialog open>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Delete conversation?</AlertDialogTitle>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogAction onClick={() => setDeleted(true)}>Delete</AlertDialogAction>
-              </AlertDialogFooter>
-              <p>{deleted ? 'Deleted' : 'Pending'}</p>
-            </AlertDialogContent>
-          </AlertDialog>
-        </>
-      )
-    }
-
     render(<DeleteAction />)
 
     await user.click(screen.getByRole('button', { name: 'Delete' }))
-    expect(screen.getByText('Deleted')).toBeVisible()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Deleted')
   })
 
-  it('user opens an alert dialog when inside InkProvider, then it applies no-drag, propagates scope, and draws dialog ink', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(360, 220))
+  it.each(modalOverlayCases)(
+    'user opens a $name when inside InkProvider, then it applies no-drag, propagates scope, and draws dialog ink',
+    ({ role, title, expectedClasses, expectedBody, renderOverlay }) => {
+      mockLayoutBox(360, 220)
 
-    render(
-      <InkProvider density="compact" motion="reduced">
-        <AlertDialog open>
-          <AlertDialogContent seed="alert-seed">
-            <AlertDialogTitle>Confirm reset</AlertDialogTitle>
-            <AlertDialogDescription>Resets all workspace defaults.</AlertDialogDescription>
-          </AlertDialogContent>
-        </AlertDialog>
-      </InkProvider>
-    )
+      render(
+        <InkProvider density="compact" motion="reduced">
+          {renderOverlay(true)}
+        </InkProvider>
+      )
 
-    const alertDialog = screen.getByRole('alertdialog', { name: 'Confirm reset' })
+      const overlay = screen.getByRole(role, { name: title })
+      for (const cls of expectedClasses) {
+        expect(overlay.className).toContain(cls)
+      }
+      expect(overlay).toHaveAttribute('data-density', 'compact')
+      expect(overlay).toHaveAttribute('data-motion', 'reduced')
+      expect(overlay).toHaveAttribute('data-ink-ready', '')
+      expect(overlay.querySelector('svg[data-ink="dialog"]')).not.toBeNull()
+      expect(overlay.querySelector('[data-slot="dialog-body"]')?.textContent ?? null).toBe(
+        expectedBody
+      )
+      for (const closeButton of screen.queryAllByRole('button', { name: 'Close' })) {
+        expect(closeButton).not.toHaveAttribute('data-ink-host')
+        expect(closeButton.querySelector('svg[data-ink]')).toBeNull()
+      }
+    }
+  )
 
-    expect(alertDialog.className).toContain('[-webkit-app-region:no-drag]')
-    expect(alertDialog).toHaveAttribute('data-density', 'compact')
-    expect(alertDialog).toHaveAttribute('data-motion', 'reduced')
-    expect(alertDialog).toHaveAttribute('data-ink-ready', '')
-    expect(alertDialog.querySelector('svg[data-ink="dialog"]')).not.toBeNull()
-  })
+  it.each(modalOverlayCases)(
+    'user opens a $name when ink is disabled, then no SVG ink layer mounts',
+    ({ role, title, renderOverlay }) => {
+      mockLayoutBox(360, 220)
 
-  it('user opens a dialog when inside InkProvider, then it applies no-drag, propagates scope, and draws dialog ink', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(360, 220))
+      render(renderOverlay(false))
 
-    render(
-      <InkProvider density="compact" motion="reduced">
-        <Dialog open>
-          <DialogContent seed="dialog-seed">
-            <DialogHeader>
-              <DialogTitle>Settings</DialogTitle>
-              <DialogDescription>Configure preferences.</DialogDescription>
-            </DialogHeader>
-            <DialogBody>Scrollable body content</DialogBody>
-            <DialogFooter>
-              <button type="button">Save</button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      </InkProvider>
-    )
-
-    const dialog = screen.getByRole('dialog', { name: 'Settings' })
-    const closeButton = screen.getByRole('button', { name: 'Close' })
-    const body = screen.getByText('Scrollable body content')
-
-    expect(dialog.className).toContain('[app-region:no-drag]')
-    expect(dialog.className).toContain('[-webkit-app-region:no-drag]')
-    expect(dialog.className).toContain('data-ink-ready:shadow-ll-paper')
-    expect(dialog).toHaveAttribute('data-density', 'compact')
-    expect(dialog).toHaveAttribute('data-motion', 'reduced')
-    expect(dialog).toHaveAttribute('data-ink-ready', '')
-    expect(dialog.querySelector('svg[data-ink="dialog"]')).not.toBeNull()
-    expect(body).toHaveAttribute('data-slot', 'dialog-body')
-    expect(closeButton).not.toHaveAttribute('data-ink-host')
-    expect(closeButton.querySelector('svg[data-ink]')).toBeNull()
-  })
-
-  it('user opens a sheet when inside InkProvider, then it applies no-drag, propagates scope, and draws paper ink', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(360, 220))
-
-    render(
-      <InkProvider density="compact" motion="reduced">
-        <Sheet open>
-          <SheetContent seed="sheet-seed">
-            <SheetTitle>Inspector</SheetTitle>
-            <SheetDescription>Inspect thread details.</SheetDescription>
-          </SheetContent>
-        </Sheet>
-      </InkProvider>
-    )
-
-    const sheet = screen.getByRole('dialog', { name: 'Inspector' })
-    const closeButton = screen.getByRole('button', { name: 'Close' })
-
-    expect(sheet.className).toContain('[app-region:no-drag]')
-    expect(sheet.className).toContain('[-webkit-app-region:no-drag]')
-    expect(sheet).toHaveAttribute('data-density', 'compact')
-    expect(sheet).toHaveAttribute('data-motion', 'reduced')
-    expect(sheet).toHaveAttribute('data-ink-ready', '')
-    expect(sheet.querySelector('svg[data-ink="dialog"]')).not.toBeNull()
-    expect(closeButton).not.toHaveAttribute('data-ink-host')
-    expect(closeButton.querySelector('svg[data-ink]')).toBeNull()
-  })
-
-  it('user opens modal overlays when ink is disabled, then no SVG ink layer mounts', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(360, 220))
-
-    const { unmount: unmountAlert } = render(
-      <AlertDialog open>
-        <AlertDialogContent ink={false}>
-          <AlertDialogTitle>Plain alert</AlertDialogTitle>
-          <AlertDialogDescription>No ink framing.</AlertDialogDescription>
-        </AlertDialogContent>
-      </AlertDialog>
-    )
-    const alertDialog = screen.getByRole('alertdialog', { name: 'Plain alert' })
-    expect(alertDialog).not.toHaveAttribute('data-ink-ready')
-    expect(alertDialog.querySelector('svg[data-ink="dialog"]')).toBeNull()
-    unmountAlert()
-
-    const { unmount: unmountDialog } = render(
-      <Dialog open>
-        <DialogContent ink={false}>
-          <DialogTitle>Plain dialog</DialogTitle>
-          <DialogDescription>No ink framing.</DialogDescription>
-        </DialogContent>
-      </Dialog>
-    )
-    const dialog = screen.getByRole('dialog', { name: 'Plain dialog' })
-    expect(dialog).not.toHaveAttribute('data-ink-ready')
-    expect(dialog.querySelector('svg[data-ink="dialog"]')).toBeNull()
-    unmountDialog()
-
-    render(
-      <Sheet open>
-        <SheetContent ink={false}>
-          <SheetTitle>Plain sheet</SheetTitle>
-          <SheetDescription>No ink framing.</SheetDescription>
-        </SheetContent>
-      </Sheet>
-    )
-    const sheet = screen.getByRole('dialog', { name: 'Plain sheet' })
-    expect(sheet).not.toHaveAttribute('data-ink-ready')
-    expect(sheet.querySelector('svg[data-ink="dialog"]')).toBeNull()
-  })
+      const overlay = screen.getByRole(role, { name: title })
+      expect(overlay).not.toHaveAttribute('data-ink-ready')
+      expect(overlay.querySelector('svg[data-ink="dialog"]')).toBeNull()
+    }
+  )
 })

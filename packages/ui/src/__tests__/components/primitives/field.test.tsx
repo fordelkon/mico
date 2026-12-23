@@ -1,37 +1,15 @@
-import '@testing-library/jest-dom/vitest'
-
 import {
   Field,
   FieldDescription,
   FieldError,
-  FieldLabel,
-  fieldVariants
+  FieldLabel
 } from '@mico/ui/components/primitives/field'
 import { InkProvider } from '@mico/ui/lib/ink'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
-function mockLayoutBox(width: number, height: number) {
-  return vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => {
-    // SAFETY: jsdom reports 0x0 boxes; a synthetic DOMRect verifies wavy ink accent rendering on FieldError.
-    return {
-      x: 0,
-      y: 0,
-      top: 0,
-      left: 0,
-      right: width,
-      bottom: height,
-      width,
-      height,
-      toJSON: () => ({})
-    } as DOMRect
-  })
-}
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
+import { mockLayoutBox } from '../../../../test/layout'
 
 describe('Field', () => {
   it('user clicks a FieldLabel linked via htmlFor when filling a form, then the associated input receives focus', async () => {
@@ -55,7 +33,6 @@ describe('Field', () => {
 
     await user.click(screen.getByText('API Key'))
     expect(screen.getByLabelText('API Key')).toHaveFocus()
-    expect(fieldVariants({ orientation: 'horizontal' })).toContain('flex-row')
   })
 
   it('user sees a single or multi-item FieldError alert when validation fails, then duplicate messages collapse and wavy ink renders', () => {

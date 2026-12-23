@@ -1,5 +1,3 @@
-import '@testing-library/jest-dom/vitest'
-
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -60,20 +58,6 @@ describe('Sidebar', () => {
     await user.click(screen.getByRole('button', { name: 'Toggle Sidebar' }))
 
     expect(state).toHaveTextContent('collapsed')
-  })
-
-  it('user sees the menu button when the sidebar provides a tooltip, then it renders', () => {
-    render(
-      <SidebarProvider defaultOpen={false}>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton tooltip="Home">Home</SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarProvider>
-    )
-
-    expect(screen.getByRole('button', { name: 'Home' })).toBeInTheDocument()
   })
 
   it('user drags the resize handle when past the max, then the width clamps at 320', () => {

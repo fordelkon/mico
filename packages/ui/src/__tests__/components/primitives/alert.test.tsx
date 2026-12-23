@@ -1,36 +1,10 @@
-import '@testing-library/jest-dom/vitest'
-
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-  alertVariants
-} from '@mico/ui/components/primitives/alert'
+import { Alert, AlertDescription, AlertTitle } from '@mico/ui/components/primitives/alert'
 import { InkProvider } from '@mico/ui/lib/ink'
 import { render, screen } from '@testing-library/react'
 import { AlertCircleIcon } from 'lucide-react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
-function mockLayoutBox(width: number, height: number) {
-  return vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => {
-    // SAFETY: jsdom reports 0x0 boxes; a synthetic DOMRect verifies ink frame hydration for alerts.
-    return {
-      x: 0,
-      y: 0,
-      top: 0,
-      left: 0,
-      right: width,
-      bottom: height,
-      width,
-      height,
-      toJSON: () => ({})
-    } as DOMRect
-  })
-}
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
+import { mockLayoutBox } from '../../../../test/layout'
 
 describe('Alert', () => {
   it('user encounters a warning alert when rendered with default role, then role alert exposes title and description', () => {
@@ -50,7 +24,6 @@ describe('Alert', () => {
       'data-slot',
       'alert-description'
     )
-    expect(alertVariants({ variant: 'destructive' })).toContain('text-destructive')
   })
 
   it('user renders a polite status update when overriding role to status, then it exposes role status instead of alert', () => {

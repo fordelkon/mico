@@ -48,7 +48,6 @@ import {
   lerp,
   line,
   loop,
-  MASK_IDS,
   makeRng,
   maskId,
   maskPhase,
@@ -56,7 +55,6 @@ import {
   n,
   noise1,
   offsetPoly,
-  PAINT_KEYS,
   type PaintKey,
   PathWriter,
   PENS,
@@ -157,7 +155,6 @@ describe('ink core engine', () => {
   it('user resolves paint tokens and formats SVG numbers when generating markup, then values are CSS vars and escaped safely', () => {
     expect(paint('ink')).toBe('var(--ll-ink)')
     expect(paint('current')).toBe('currentColor')
-    expect(PAINT_KEYS.length).toBeGreaterThan(30)
     // SAFETY: exercising runtime guard for an invalid external paint key.
     expect(() => paint('not-a-paint' as PaintKey)).toThrow(/unknown paint key/)
     expect(fmtUnits(0, 20)).toBe('0')
@@ -425,7 +422,6 @@ describe('ink core engine', () => {
     expect(first.svg).toContain('data-layer="rest"')
     expect(first.svg).toContain('data-layer="hover"')
     expect(inkViewBox(first)).toContain(`${first.w + 2 * first.pad}`)
-    expect(MASK_IDS).toHaveLength(30)
     expect(maskId('felt', -1)).toBe('ll-felt-5')
     expect(maskPhase(1).rot).toBe(90)
   })

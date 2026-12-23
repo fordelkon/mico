@@ -1,5 +1,3 @@
-import '@testing-library/jest-dom/vitest'
-
 import { Paper } from '@mico/ui/components/primitives/paper'
 import { InkProvider } from '@mico/ui/lib/ink'
 import { render, screen } from '@testing-library/react'

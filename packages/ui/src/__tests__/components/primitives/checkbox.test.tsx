@@ -1,39 +1,25 @@
-import '@testing-library/jest-dom/vitest'
-
 import { Checkbox } from '@mico/ui/components/primitives/checkbox'
 import { InkProvider } from '@mico/ui/lib/ink'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import * as React from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-function mockLayoutBox(width: number, height: number) {
-  return vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => {
-    // SAFETY: jsdom reports 0x0 boxes; a synthetic DOMRect exercises measured checkbox ink drawing.
-    return {
-      x: 0,
-      y: 0,
-      top: 0,
-      left: 0,
-      right: width,
-      bottom: height,
-      width,
-      height,
-      toJSON: () => ({})
-    } as DOMRect
-  })
-}
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
+import { mockLayoutBox } from '../../../../test/layout'
 
 describe('Checkbox', () => {
-  it('user toggles a checkbox when clicking or pressing Space, then checked state and touched marker update', async () => {
+  it('user toggles a checkbox when clicking or pressing Space, then checked state, click capture, and touched marker update', async () => {
     const user = userEvent.setup()
     const onCheckedChange = vi.fn<(checked: boolean | 'indeterminate') => void>()
+    const onClickCapture = vi.fn<(e: React.MouseEvent<HTMLButtonElement>) => void>()
 
-    render(<Checkbox aria-label="Auto-approve reads" onCheckedChange={onCheckedChange} />)
+    render(
+      <Checkbox
+        aria-label="Auto-approve reads"
+        onCheckedChange={onCheckedChange}
+        onClickCapture={onClickCapture}
+      />
+    )
 
     const checkbox = screen.getByRole('checkbox', { name: 'Auto-approve reads' })
     expect(checkbox).not.toBeChecked()
@@ -42,6 +28,7 @@ describe('Checkbox', () => {
     expect(checkbox).toBeChecked()
     expect(checkbox).toHaveAttribute('data-touched', '')
     expect(onCheckedChange).toHaveBeenLastCalledWith(true)
+    expect(onClickCapture).toHaveBeenCalledTimes(1)
 
     await user.keyboard(' ')
     expect(checkbox).not.toBeChecked()
@@ -72,7 +59,6 @@ describe('Checkbox', () => {
 
   it('user renders a measured checkbox when inside InkProvider with invalid state, then checkbox SVG layers and focus ring hydrate', () => {
     mockLayoutBox(16, 16)
-    const onClickCapture = vi.fn<(e: React.MouseEvent<HTMLButtonElement>) => void>()
 
     render(
       <InkProvider>
@@ -82,7 +68,6 @@ describe('Checkbox', () => {
           data-focus-visible=""
           defaultChecked
           seed="cb1"
-          onClickCapture={onClickCapture}
         />
       </InkProvider>
     )

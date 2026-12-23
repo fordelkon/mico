@@ -1,5 +1,3 @@
-import '@testing-library/jest-dom/vitest'
-
 import {
   Card,
   CardAction,
@@ -11,28 +9,9 @@ import {
 } from '@mico/ui/components/primitives/card'
 import { InkProvider } from '@mico/ui/lib/ink'
 import { render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
-function mockLayoutBox(width: number, height: number) {
-  return vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => {
-    // SAFETY: jsdom does not run layout; returning a synthetic DOMRect simulates a measured host element.
-    return {
-      x: 0,
-      y: 0,
-      top: 0,
-      left: 0,
-      right: width,
-      bottom: height,
-      width,
-      height,
-      toJSON: () => ({})
-    } as DOMRect
-  })
-}
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
+import { mockLayoutBox } from '../../../../test/layout'
 
 describe('Card', () => {
   it('user views a composed card when all slots are provided, then header, action, content, and footer render cleanly', () => {

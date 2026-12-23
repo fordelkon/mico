@@ -1,5 +1,3 @@
-import '@testing-library/jest-dom/vitest'
-
 import { Bookmark, BookmarkRibbon } from '@mico/ui/components/primitives/bookmark'
 import { InkProvider } from '@mico/ui/lib/ink'
 import { render, screen } from '@testing-library/react'

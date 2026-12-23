@@ -1,5 +1,3 @@
-import '@testing-library/jest-dom/vitest'
-
 import {
   RadioCardItem,
   RadioGroup,
@@ -8,28 +6,9 @@ import {
 import { InkProvider } from '@mico/ui/lib/ink'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-function mockLayoutBox(width: number, height: number) {
-  return vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => {
-    // SAFETY: jsdom reports 0x0 boxes; a synthetic DOMRect exercises radio and card ink drawing.
-    return {
-      x: 0,
-      y: 0,
-      top: 0,
-      left: 0,
-      right: width,
-      bottom: height,
-      width,
-      height,
-      toJSON: () => ({})
-    } as DOMRect
-  })
-}
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
+import { mockLayoutBox } from '../../../../test/layout'
 
 describe('RadioGroup', () => {
   it('user selects a radio item when clicking or navigating with arrow keys, then selection updates exclusively', async () => {

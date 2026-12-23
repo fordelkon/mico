@@ -1,8 +1,7 @@
-import '@testing-library/jest-dom/vitest'
-
 import { render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
+import { mockLayoutBox } from '../../../../test/layout'
 import {
   Tooltip,
   TooltipContent,
@@ -10,24 +9,6 @@ import {
   TooltipTrigger
 } from '../../../components/primitives/tooltip'
 import { InkProvider } from '../../../lib/ink'
-
-function createRect(width: number, height: number): DOMRect {
-  return {
-    x: 0,
-    y: 0,
-    top: 0,
-    left: 0,
-    right: width,
-    bottom: height,
-    width,
-    height,
-    toJSON: () => ({})
-  }
-}
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
 
 function renderTooltip(open: boolean) {
   render(
@@ -57,7 +38,7 @@ describe('Tooltip', () => {
   })
 
   it('user opens a tooltip when inside InkProvider, then scope propagates and tooltip ink mounts', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(140, 28))
+    mockLayoutBox(140, 28)
 
     render(
       <InkProvider density="compact" motion="reduced">
@@ -81,7 +62,7 @@ describe('Tooltip', () => {
   })
 
   it('user opens a tooltip when ink is disabled, then no SVG ink layer mounts', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(140, 28))
+    mockLayoutBox(140, 28)
 
     render(
       <TooltipProvider>

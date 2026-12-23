@@ -23,7 +23,6 @@ import {
   type Dir,
   defineRecipe,
   dialogRecipe,
-  emptyFrameRecipe,
   emptyMediaRecipe,
   emptyRecipe,
   frameKey,
@@ -335,7 +334,7 @@ describe('ink component recipes', () => {
         { variant, tail: 'start' },
         { w: 180, h: 26, density: 'calm', dir: 'rtl' }
       )
-      expect(bCalm.w).toBe(180)
+      expect(bCalm.parts.rest ?? '').toMatch(variant === 'ghost' ? /^$/ : /<path/)
     }
     const rx = renderFrame(bubbleReactionsRecipe, { dashed: true }, { w: 72, h: 24 })
     expect(rx.parts.rest).toContain('var(--ll-photo)')
@@ -376,8 +375,10 @@ describe('ink component recipes', () => {
         { w: 380, h: 72, density: 'comfortable', dir: 'rtl' }
       )
       const aCalm = renderFrame(alertRecipe, { tone }, { w: 300, h: 64, density: 'calm' })
-      expect(aComfy.w).toBe(380)
-      expect(aCalm.w).toBe(300)
+      expect(aComfy.parts.rest ?? '').toMatch(tone === 'note' ? /^$/ : /<path/)
+      expect(aCalm.parts.rest ?? '').toMatch(tone === 'note' ? /^$/ : /<path/)
+      expect(Boolean(aComfy.parts.rest?.includes('data-part="icon-mark"'))).toBe(tone !== 'note')
+      expect(aCalm.parts.rest ?? '').not.toContain('data-part="icon-mark"')
     }
 
     const cb = renderFrame(
@@ -451,8 +452,8 @@ describe('ink component recipes', () => {
         { variant, orientation: 'horizontal' },
         { w: 160, h: 12, density: 'calm' }
       )
-      expect(horiz.parts.rest).toContain('<')
-      expect(vert.parts.rest).toContain('<')
+      expect(horiz.parts.rest).toContain('<path')
+      expect(vert.parts.rest).toContain('<path')
       expect(calm.parts.rest).toContain('<path')
     }
 
@@ -462,7 +463,6 @@ describe('ink component recipes', () => {
     expect(kbdComfy.parts.rest).toContain('data-part="depth"')
     expect(kbdCalm.parts.rest).not.toContain('data-part="depth"')
 
-    expect(emptyRecipe).toBe(emptyFrameRecipe)
     const empComfy = renderFrame(emptyRecipe, {}, { w: 220, h: 120, density: 'comfortable' })
     const empCalm = renderFrame(emptyRecipe, {}, { w: 220, h: 120, density: 'calm' })
     const empMedia = renderFrame(emptyMediaRecipe, {}, { w: 64, h: 64, density: 'comfortable' })

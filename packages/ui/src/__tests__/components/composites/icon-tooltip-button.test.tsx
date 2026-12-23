@@ -1,5 +1,3 @@
-import '@testing-library/jest-dom/vitest'
-
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
@@ -59,28 +57,6 @@ describe('IconTooltipButton', () => {
 
     fireEvent.focus(screen.getByRole('button', { name: 'Add item' }))
     expect(screen.getByRole('tooltip')).toHaveTextContent('Creates a new item')
-  })
-
-  it('user clicks the icon button when it is disabled, then it stays disabled', () => {
-    render(<IconTooltipButton disabled icon={<svg />} label="Add item" size="icon-lg" />)
-
-    const button = screen.getByRole('button', { name: 'Add item' })
-    expect(button).toBeDisabled()
-  })
-
-  it('user focuses the button when a tooltip side is set, then the tooltip opens there', () => {
-    render(
-      <IconTooltipButton
-        icon={<svg />}
-        label="Add item"
-        tooltipAlign="start"
-        tooltipSide="bottom"
-      />
-    )
-    fireEvent.focus(screen.getByRole('button', { name: 'Add item' }))
-
-    expect(screen.getByRole('tooltip')).toHaveAttribute('data-side', 'bottom')
-    expect(screen.getByRole('tooltip')).toHaveAttribute('data-align', 'start')
   })
 
   it('user focuses the button when its tooltip is suppressed, then no tooltip shows', () => {

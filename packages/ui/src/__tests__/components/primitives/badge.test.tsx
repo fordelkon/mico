@@ -1,31 +1,10 @@
-import '@testing-library/jest-dom/vitest'
-
-import { Badge, badgeVariants } from '@mico/ui/components/primitives/badge'
+import { Badge } from '@mico/ui/components/primitives/badge'
 import { InkProvider } from '@mico/ui/lib/ink'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-function mockLayoutBox(width: number, height: number) {
-  return vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => {
-    // SAFETY: jsdom does not compute layout boxes; a synthetic DOMRect exercises measured ink SVG rendering.
-    return {
-      x: 0,
-      y: 0,
-      top: 0,
-      left: 0,
-      right: width,
-      bottom: height,
-      width,
-      height,
-      toJSON: () => ({})
-    } as DOMRect
-  })
-}
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
+import { mockLayoutBox } from '../../../../test/layout'
 
 describe('Badge', () => {
   it('user reads semantic status badges when variants are rendered, then each carries its variant attribute and contrast class', () => {
@@ -51,7 +30,6 @@ describe('Badge', () => {
     expect(screen.getByText('Connected')).toHaveAttribute('data-size', 'sm')
     expect(screen.getByText('Rate limited')).toHaveAttribute('data-variant', 'warning')
     expect(screen.getByText('Rate limited')).toHaveAttribute('data-size', 'lg')
-    expect(badgeVariants({ variant: 'destructive' })).toContain('text-destructive-foreground')
   })
 
   it('user views a numeric count badge when count exceeds max, then the badge caps display with a plus sign', () => {

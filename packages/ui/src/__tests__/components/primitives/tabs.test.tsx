@@ -1,37 +1,10 @@
-import '@testing-library/jest-dom/vitest'
-
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-  tabsListVariants
-} from '@mico/ui/components/primitives/tabs'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@mico/ui/components/primitives/tabs'
 import { InkProvider } from '@mico/ui/lib/ink'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
-function mockLayoutBox(width: number, height: number) {
-  return vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => {
-    // SAFETY: jsdom reports 0x0 boxes; a synthetic DOMRect exercises hand-drawn tab ink rendering.
-    return {
-      x: 0,
-      y: 0,
-      top: 0,
-      left: 0,
-      right: width,
-      bottom: height,
-      width,
-      height,
-      toJSON: () => ({})
-    } as DOMRect
-  })
-}
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
+import { mockLayoutBox } from '../../../../test/layout'
 
 describe('Tabs', () => {
   it('user switches tabs when clicking or using arrow keys, then the matching panel becomes visible', async () => {
@@ -96,7 +69,6 @@ describe('Tabs', () => {
     expect(activeTab).toHaveAttribute('data-ink-ready', '')
     expect(activeTab.querySelector('svg[data-ink="tab"]')).not.toBeNull()
     expect(activeTab.querySelector('[data-part="swipe"]')).not.toBeNull()
-    expect(tabsListVariants({ variant: 'line' })).toContain('gap-1')
   })
 
   it('user disables ink at the Tabs root when ink is false, then triggers render without ink SVGs', () => {

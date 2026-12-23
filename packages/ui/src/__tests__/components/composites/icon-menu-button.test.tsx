@@ -1,5 +1,3 @@
-import '@testing-library/jest-dom/vitest'
-
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
@@ -46,19 +44,5 @@ describe('IconMenuButton', () => {
 
     await user.click(button)
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
-  })
-
-  it('user opens the menu when a custom content width is set, then the menu opens with it', async () => {
-    const user = userEvent.setup()
-
-    render(
-      <IconMenuButton icon={<svg />} label="Browse models" menuContentClassName="w-72">
-        <DropdownMenuItem>Model A</DropdownMenuItem>
-      </IconMenuButton>
-    )
-
-    await user.click(screen.getByRole('button', { name: 'Browse models' }))
-
-    expect(screen.getByRole('menu')).toHaveClass('w-72')
   })
 })

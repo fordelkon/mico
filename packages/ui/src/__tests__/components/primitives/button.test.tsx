@@ -1,29 +1,10 @@
-import '@testing-library/jest-dom/vitest'
-
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
+import { mockLayoutBox } from '../../../../test/layout'
 import { Button } from '../../../components/primitives/button'
-
-function createRect(width: number, height: number): DOMRect {
-  return {
-    x: 0,
-    y: 0,
-    top: 0,
-    left: 0,
-    right: width,
-    bottom: height,
-    width,
-    height,
-    toJSON: () => ({})
-  }
-}
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
 
 describe('Button', () => {
   it('user clicks the button when it is enabled, then the action runs', async () => {
@@ -80,7 +61,7 @@ describe('Button', () => {
   })
 
   it('user views a measured button when a deterministic seed is provided, then it renders ink SVG with matching output across mounts', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(120, 32))
+    mockLayoutBox(120, 32)
 
     render(
       <>
@@ -101,7 +82,7 @@ describe('Button', () => {
   })
 
   it('user views a button when ink is disabled, then no SVG ink layer or host attributes mount', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(120, 32))
+    mockLayoutBox(120, 32)
 
     render(<Button ink={false}>Plain</Button>)
 
@@ -113,7 +94,7 @@ describe('Button', () => {
   })
 
   it('user views an asChild link button when measured with ink enabled, then the ink SVG mounts inside the link', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(120, 32))
+    mockLayoutBox(120, 32)
 
     render(
       <Button asChild seed="link-btn">

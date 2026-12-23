@@ -1,10 +1,9 @@
-import '@testing-library/jest-dom/vitest'
-
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
+import { mockLayoutBox } from '../../../../test/layout'
 import {
   Command,
   CommandDialog,
@@ -13,24 +12,6 @@ import {
   CommandItem,
   CommandList
 } from '../../../components/primitives/command'
-
-function createRect(width: number, height: number): DOMRect {
-  return {
-    x: 0,
-    y: 0,
-    top: 0,
-    left: 0,
-    right: width,
-    bottom: height,
-    width,
-    height,
-    toJSON: () => ({})
-  }
-}
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
 
 describe('Command', () => {
   it('user sees the command input when the dialog opens, then its content renders', () => {
@@ -97,7 +78,7 @@ describe('Command', () => {
   })
 
   it('user opens the command dialog when measured with ink enabled, then it applies no-drag and renders dialog ink', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(420, 280))
+    mockLayoutBox(420, 280)
 
     render(
       <CommandDialog open seed="cmd-palette">
@@ -121,7 +102,7 @@ describe('Command', () => {
   })
 
   it('user opens the command dialog when ink is disabled, then dialog ink is omitted', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(420, 280))
+    mockLayoutBox(420, 280)
 
     render(
       <CommandDialog open ink={false}>

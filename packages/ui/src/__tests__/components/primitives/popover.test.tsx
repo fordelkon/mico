@@ -1,28 +1,9 @@
-import '@testing-library/jest-dom/vitest'
-
 import { render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
+import { mockLayoutBox } from '../../../../test/layout'
 import { Popover, PopoverContent, PopoverTrigger } from '../../../index'
 import { InkProvider } from '../../../lib/ink'
-
-function createRect(width: number, height: number): DOMRect {
-  return {
-    x: 0,
-    y: 0,
-    top: 0,
-    left: 0,
-    right: width,
-    bottom: height,
-    width,
-    height,
-    toJSON: () => ({})
-  }
-}
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
 
 describe('Popover', () => {
   it('user sees the popover content when it is open, then it renders in the portal', () => {
@@ -49,7 +30,7 @@ describe('Popover', () => {
   })
 
   it('user opens a popover when inside InkProvider, then no-drag, scope attributes, and popover ink mount', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(240, 120))
+    mockLayoutBox(240, 120)
 
     render(
       <InkProvider density="compact" motion="reduced">
@@ -71,7 +52,7 @@ describe('Popover', () => {
   })
 
   it('user opens a popover when ink is disabled, then no SVG ink layer mounts', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(240, 120))
+    mockLayoutBox(240, 120)
 
     render(
       <Popover open>

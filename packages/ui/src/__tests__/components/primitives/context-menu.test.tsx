@@ -1,9 +1,8 @@
-import '@testing-library/jest-dom/vitest'
-
 import { fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
+import { mockLayoutBox } from '../../../../test/layout'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -11,24 +10,6 @@ import {
   ContextMenuTrigger
 } from '../../../components/primitives/context-menu'
 import { InkProvider } from '../../../lib/ink'
-
-function createRect(width: number, height: number): DOMRect {
-  return {
-    x: 0,
-    y: 0,
-    top: 0,
-    left: 0,
-    right: width,
-    bottom: height,
-    width,
-    height,
-    toJSON: () => ({})
-  }
-}
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
 
 describe('ContextMenu', () => {
   it('user opens the menu when right-clicking, then the item action runs', () => {
@@ -62,7 +43,7 @@ describe('ContextMenu', () => {
   })
 
   it('user right-clicks a trigger when inside InkProvider, then context menu applies no-drag, propagates scope, and renders popover ink', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(180, 96))
+    mockLayoutBox(180, 96)
 
     render(
       <InkProvider density="compact" motion="reduced">
@@ -91,7 +72,7 @@ describe('ContextMenu', () => {
   })
 
   it('user right-clicks a trigger when ink is disabled, then context menu omits SVG ink', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(createRect(180, 96))
+    mockLayoutBox(180, 96)
 
     render(
       <ContextMenu>

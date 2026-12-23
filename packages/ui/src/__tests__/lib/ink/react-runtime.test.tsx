@@ -1,9 +1,9 @@
-import '@testing-library/jest-dom/vitest'
-
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import * as React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { createLayoutRect, mockLayoutBox } from '../../../../test/layout'
 
 import { Alert, AlertTitle } from '../../../components/primitives/alert'
 import { Button } from '../../../components/primitives/button'
@@ -208,21 +208,9 @@ describe('InkProvider, InkDefs, and React ink runtime', () => {
     try {
       globalThis.ResizeObserver = CapturingResizeObserver
       const rect = { width: 100, height: 36 }
-      // SAFETY: jsdom reports 0x0 layout boxes; spying on getBoundingClientRect simulates real browser layout sizing.
-      const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
-        () =>
-          ({
-            x: 0,
-            y: 0,
-            top: 0,
-            left: 0,
-            right: rect.width,
-            bottom: rect.height,
-            width: rect.width,
-            height: rect.height,
-            toJSON: () => ({})
-          }) as DOMRect
-      )
+      const rectSpy = vi
+        .spyOn(Element.prototype, 'getBoundingClientRect')
+        .mockImplementation(() => createLayoutRect(rect.width, rect.height))
       try {
         render(
           <InkProvider>
@@ -274,66 +262,48 @@ describe('InkProvider, InkDefs, and React ink runtime', () => {
   it('user disables ink on InkProvider when rendering primitives, then ink SVG overlays are omitted', () => {
     inkCache.clear()
     const statsBefore = inkCache.stats()
-    // SAFETY: jsdom reports 0x0 boxes; supplying a non-zero DOMRect proves ink is skipped by provider opt-out rather than missing layout.
-    const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
-      () =>
-        ({
-          x: 0,
-          y: 0,
-          top: 0,
-          left: 0,
-          right: 240,
-          bottom: 48,
-          width: 240,
-          height: 48,
-          toJSON: () => ({})
-        }) as DOMRect
+    mockLayoutBox(240, 48)
+    render(
+      <InkProvider enabled={false} tier="lo" density="calm">
+        <Button>Save</Button>
+        <Input aria-label="Workspace name" />
+        <Alert variant="note" role="status">
+          <AlertTitle>Editorial tip</AlertTitle>
+        </Alert>
+        <Dialog open modal={false}>
+          <DialogContent>
+            <DialogTitle>Preferences</DialogTitle>
+            <DialogDescription>Adjust desktop settings.</DialogDescription>
+          </DialogContent>
+        </Dialog>
+      </InkProvider>
     )
-    try {
-      render(
-        <InkProvider enabled={false} tier="lo" density="calm">
-          <Button>Save</Button>
-          <Input aria-label="Workspace name" />
-          <Alert variant="note" role="status">
-            <AlertTitle>Editorial tip</AlertTitle>
-          </Alert>
-          <Dialog open modal={false}>
-            <DialogContent>
-              <DialogTitle>Preferences</DialogTitle>
-              <DialogDescription>Adjust desktop settings.</DialogDescription>
-            </DialogContent>
-          </Dialog>
-        </InkProvider>
-      )
 
-      expect(document.querySelectorAll('svg[data-ll-defs]')).toHaveLength(0)
+    expect(document.querySelectorAll('svg[data-ll-defs]')).toHaveLength(0)
 
-      const button = screen.getByRole('button', { name: 'Save' })
-      expect(button).not.toHaveAttribute('data-ink-host')
-      expect(button).not.toHaveAttribute('data-ink-ready')
-      expect(button).not.toHaveAttribute('data-ink-sink')
-      expect(button.querySelector('svg[data-ink]')).toBeNull()
+    const button = screen.getByRole('button', { name: 'Save' })
+    expect(button).not.toHaveAttribute('data-ink-host')
+    expect(button).not.toHaveAttribute('data-ink-ready')
+    expect(button).not.toHaveAttribute('data-ink-sink')
+    expect(button.querySelector('svg[data-ink]')).toBeNull()
 
-      const input = screen.getByRole('textbox', { name: 'Workspace name' })
-      expect(input.closest('[data-slot="input-frame"]')).toBeNull()
-      expect(input.parentElement?.querySelector('svg[data-ink]')).toBeNull()
+    const input = screen.getByRole('textbox', { name: 'Workspace name' })
+    expect(input.closest('[data-slot="input-frame"]')).toBeNull()
+    expect(input.parentElement?.querySelector('svg[data-ink]')).toBeNull()
 
-      const note = screen.getByRole('status')
-      expect(note).not.toHaveAttribute('data-ink-host')
-      expect(note).not.toHaveAttribute('data-stock')
-      expect(note.className).not.toContain('ll-paper')
-      expect(note.querySelector('svg[data-ink]')).toBeNull()
+    const note = screen.getByRole('status')
+    expect(note).not.toHaveAttribute('data-ink-host')
+    expect(note).not.toHaveAttribute('data-stock')
+    expect(note.className).not.toContain('ll-paper')
+    expect(note.querySelector('svg[data-ink]')).toBeNull()
 
-      const dialog = screen.getByRole('dialog', { name: 'Preferences' })
-      expect(dialog).not.toHaveAttribute('data-ink-host')
-      expect(dialog).not.toHaveAttribute('data-ink-ready')
-      expect(dialog.className).not.toContain('ll-paper')
-      expect(dialog.querySelector('svg[data-ink]')).toBeNull()
+    const dialog = screen.getByRole('dialog', { name: 'Preferences' })
+    expect(dialog).not.toHaveAttribute('data-ink-host')
+    expect(dialog).not.toHaveAttribute('data-ink-ready')
+    expect(dialog.className).not.toContain('ll-paper')
+    expect(dialog.querySelector('svg[data-ink]')).toBeNull()
 
-      expect(inkCache.stats().runs).toBe(statsBefore.runs)
-    } finally {
-      rectSpy.mockRestore()
-    }
+    expect(inkCache.stats().runs).toBe(statsBefore.runs)
   })
 
   it('user mounts useInk with zero-sized DOM or no ResizeObserver when rendering, then it returns null box safely', () => {

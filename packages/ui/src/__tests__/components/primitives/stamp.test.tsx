@@ -1,5 +1,3 @@
-import '@testing-library/jest-dom/vitest'
-
 import { Stamp } from '@mico/ui/components/primitives/stamp'
 import { render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'

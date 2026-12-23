@@ -1,15 +1,10 @@
-import '@testing-library/jest-dom/vitest'
-
 import { InkProvider } from '@mico/ui/lib/ink'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
+import { mockLayoutBox } from '../../../../test/layout'
 import { Toggle } from '../../../components/composites/toggle'
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
 
 function renderToggle(onCheckedChange: (checked: boolean) => void, disabled = false) {
   render(
@@ -59,17 +54,7 @@ describe('Toggle', () => {
   })
 
   it('user renders Toggle inside InkProvider when ink is omitted, then the switch stays uninked', () => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
-      x: 0,
-      y: 0,
-      top: 0,
-      left: 0,
-      right: 32,
-      bottom: 20,
-      width: 32,
-      height: 20,
-      toJSON: () => ({})
-    })
+    mockLayoutBox(32, 20)
 
     render(
       <InkProvider>
