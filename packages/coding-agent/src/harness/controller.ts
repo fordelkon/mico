@@ -13,6 +13,7 @@ import {
 } from '@mico/agent-core'
 import type { ChatProviderMessage, ProviderUsage } from '@mico/ai-providers'
 import type { ContextMeasurement } from '../contracts'
+import { estimatePreparedContextTokens } from '../context/context-estimator'
 import {
   appendRuntimeMeter,
   insertOptionalReference,
@@ -438,6 +439,16 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
           cacheHitRate: lastCacheHitRate,
           unverifiedModifiedFiles: activity.unverifiedCount
         })
+      }
+
+      if (options.onStepContextMeasurement) {
+        const stepMeasurement =
+          measurement ?? estimatePreparedContextTokens(prepared.messages, prepared.tools)
+        try {
+          options.onStepContextMeasurement(stepMeasurement, sessionModelStepCount)
+        } catch {
+          // Telemetry observer failures must never interrupt step execution.
+        }
       }
 
       if (stepThinkingOverride !== undefined) {

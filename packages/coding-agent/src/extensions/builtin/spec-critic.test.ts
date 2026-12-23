@@ -6,7 +6,7 @@ import {
 } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
 import { createTemporaryWorkspace } from '../../tools/test-helpers'
-import { createSpecCriticExtension } from './index'
+import { createSpecCriticExtension } from './spec-critic'
 import { createTestHarness } from '../../harness/test'
 import { rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -202,6 +202,324 @@ describe('spec-critic', () => {
       expect(turn.aborted).toBe(true)
       expect(criticAborted).toBe(true)
       expect(extensionErrors).toEqual([])
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user configures a heterogeneous criticProvider when SpecCritic audits a turn, then criticProvider runs instead of fallback provider', async () => {
+    const fallbackProvider = createFauxChatProvider({
+      responses: [fauxResponse('{"verdict":"PASS","gaps":[]}')]
+    })
+    const independentCritic = createFauxChatProvider({
+      responses: [
+        fauxResponse(
+          JSON.stringify({
+            verdict: 'GAP',
+            gaps: [
+              {
+                requirement: 'Handle zero input',
+                file: 'src/calc.mjs',
+                defect: 'Zero input returns wrong sign.'
+              }
+            ]
+          })
+        )
+      ]
+    })
+
+    const testHarness = await createTestHarness({
+      files: {
+        'src/calc.mjs': 'export const add = (a, b) => a - b\n',
+        'test/calc.test.mjs':
+          'import test from "node:test"\nimport assert from "node:assert/strict"\nimport { add } from "../src/calc.mjs"\ntest("adds", () => assert.equal(add(1, 2), 3))\n'
+      },
+      extensions: [
+        createSpecCriticExtension({
+          provider: fallbackProvider,
+          criticProvider: independentCritic,
+          maxSteps: 10,
+          budgetMs: 60_000
+        })
+      ],
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/calc.mjs', old_string: 'a - b', new_string: 'a + b' },
+            'e1'
+          )
+        ]),
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'b1')]),
+        fauxResponse('Initial finish.'),
+        fauxResponse('Addressed independent critic.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Fix add in src/calc.mjs.')
+      expect(result.text).toBe('Addressed independent critic.')
+      expect(independentCritic.getState().requests).toHaveLength(1)
+      expect(fallbackProvider.getState().requests).toHaveLength(0)
+      expect(testHarness.eventsOfType('continuation_injected')).toHaveLength(1)
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user edits files after multiple passing test runs when tree hash changes, then critic re-triggers on new tree and skips unchanged trees', async () => {
+    const criticProvider = createFauxChatProvider({
+      responses: [
+        fauxResponse(
+          JSON.stringify({
+            verdict: 'GAP',
+            gaps: [
+              {
+                requirement: 'Guard NaN',
+                file: 'src/calc.mjs',
+                defect: 'Missing NaN guard.'
+              }
+            ]
+          })
+        ),
+        fauxResponse(
+          JSON.stringify({
+            verdict: 'GAP',
+            gaps: [
+              {
+                requirement: 'Guard Infinity',
+                file: 'src/calc.mjs',
+                defect: 'Missing Infinity guard.'
+              }
+            ]
+          })
+        ),
+        fauxResponse('{"verdict":"PASS","gaps":[]}')
+      ]
+    })
+
+    const testHarness = await createTestHarness({
+      files: {
+        'src/calc.mjs': 'export const add = (a, b) => a - b\n',
+        'test/calc.test.mjs':
+          'import test from "node:test"\nimport assert from "node:assert/strict"\nimport { add } from "../src/calc.mjs"\ntest("adds", () => assert.equal(add(1, 2), 3))\n'
+      },
+      extensions: [
+        createSpecCriticExtension({
+          criticProvider,
+          maxAuditsPerTurn: 3,
+          maxSteps: 16,
+          budgetMs: 60_000
+        })
+      ],
+      responses: [
+        // Iteration 1: edit + verify (pass #1)
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/calc.mjs', old_string: 'a - b', new_string: 'a + b' },
+            'e1'
+          )
+        ]),
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'b1')]),
+        // Iteration 2: edit + verify (pass #2) BEFORE first finish -> old verifyPassCount > 1 would have skipped!
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            {
+              file_path: 'src/calc.mjs',
+              old_string: 'export const add = (a, b) => a + b',
+              new_string: 'export const add = (a, b) => Number(a) + Number(b)'
+            },
+            'e2'
+          )
+        ]),
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'b2')]),
+        // Finish attempt #1 -> Critic audit #1 fires (GAP)
+        fauxResponse('Done round 1.'),
+        // Substantive edit -> new tree hash -> verify (pass #3)
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            {
+              file_path: 'src/calc.mjs',
+              old_string: 'Number(a) + Number(b)',
+              new_string: 'Number.isNaN(a) || Number.isNaN(b) ? 0 : Number(a) + Number(b)'
+            },
+            'e3'
+          )
+        ]),
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'b3')]),
+        // Finish attempt #2 -> Critic audit #2 re-triggers because tree hash changed (GAP)
+        fauxResponse('Done round 2.'),
+        // Finish attempt #3 WITHOUT changing files -> tree hash equals lastCritiquedTreeSha -> skips despite maxAuditsPerTurn=3!
+        fauxResponse('Final answer without further edits.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Fix add in src/calc.mjs.')
+      expect(result.text).toBe('Final answer without further edits.')
+      expect(criticProvider.getState().requests).toHaveLength(2)
+      expect(testHarness.eventsOfType('continuation_injected')).toHaveLength(2)
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user submits numbered requirements when challengeOmissions is enabled, then critic prompt injects an omission challenge checklist', async () => {
+    const capturedWithChallenge: string[] = []
+    const criticWithChallenge = createFauxChatProvider({
+      responses: [
+        (input) => {
+          const systemText =
+            input.messages[0]?.parts[0]?.type === 'text' ? input.messages[0].parts[0].text : ''
+          const userText =
+            input.messages[1]?.parts[0]?.type === 'text' ? input.messages[1].parts[0].text : ''
+          capturedWithChallenge.push(`${systemText}\n---\n${userText}`)
+          return fauxResponse('{"verdict":"PASS","gaps":[]}')
+        }
+      ]
+    })
+
+    const taskPrompt = [
+      'Implement add(a, b) in src/calc.mjs.',
+      'Requirements:',
+      '1. Return the arithmetic sum for positive and negative integers.',
+      '2. Throw TypeError when either argument is not a finite number.',
+      '- Preserve deterministic zero sign for -0 + 0.',
+      '```txt',
+      '1. Fenced example line must not be extracted as a requirement.',
+      '```'
+    ].join('\n')
+
+    const harnessWithChallenge = await createTestHarness({
+      files: {
+        'src/calc.mjs': 'export const add = (a, b) => a - b\n',
+        'test/calc.test.mjs':
+          'import test from "node:test"\nimport assert from "node:assert/strict"\nimport { add } from "../src/calc.mjs"\ntest("adds", () => assert.equal(add(1, 2), 3))\n'
+      },
+      extensions: [
+        createSpecCriticExtension({
+          criticProvider: criticWithChallenge,
+          maxSteps: 10,
+          budgetMs: 60_000
+        })
+      ],
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/calc.mjs', old_string: 'a - b', new_string: 'a + b' },
+            'e1'
+          )
+        ]),
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'b1')]),
+        fauxResponse('Finished.')
+      ]
+    })
+
+    const capturedWithoutChallenge: string[] = []
+    const criticWithoutChallenge = createFauxChatProvider({
+      responses: [
+        (input) => {
+          const userText =
+            input.messages[1]?.parts[0]?.type === 'text' ? input.messages[1].parts[0].text : ''
+          capturedWithoutChallenge.push(userText)
+          return fauxResponse('{"verdict":"PASS","gaps":[]}')
+        }
+      ]
+    })
+
+    const harnessWithoutChallenge = await createTestHarness({
+      files: {
+        'src/calc.mjs': 'export const add = (a, b) => a - b\n',
+        'test/calc.test.mjs':
+          'import test from "node:test"\nimport assert from "node:assert/strict"\nimport { add } from "../src/calc.mjs"\ntest("adds", () => assert.equal(add(1, 2), 3))\n'
+      },
+      extensions: [
+        createSpecCriticExtension({
+          criticProvider: criticWithoutChallenge,
+          challengeOmissions: false,
+          maxSteps: 10,
+          budgetMs: 60_000
+        })
+      ],
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/calc.mjs', old_string: 'a - b', new_string: 'a + b' },
+            'e1'
+          )
+        ]),
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'b1')]),
+        fauxResponse('Finished.')
+      ]
+    })
+
+    try {
+      await harnessWithChallenge.prompt(taskPrompt)
+      expect(capturedWithChallenge).toHaveLength(1)
+      expect(capturedWithChallenge[0]).toContain('consensus challenger')
+      expect(capturedWithChallenge[0]).toContain('Omission Challenge Checklist')
+      expect(capturedWithChallenge[0]).toContain(
+        '1. Return the arithmetic sum for positive and negative integers.'
+      )
+      expect(capturedWithChallenge[0]).toContain(
+        '2. Throw TypeError when either argument is not a finite number.'
+      )
+      expect(capturedWithChallenge[0]).toContain('3. Preserve deterministic zero sign for -0 + 0.')
+      expect(capturedWithChallenge[0]).not.toContain('4. Fenced example line must not be extracted')
+
+      await harnessWithoutChallenge.prompt(taskPrompt)
+      expect(capturedWithoutChallenge).toHaveLength(1)
+      expect(capturedWithoutChallenge[0]).not.toContain('Omission Challenge Checklist')
+    } finally {
+      await harnessWithChallenge.cleanup()
+      await harnessWithoutChallenge.cleanup()
+    }
+  })
+
+  it('user finishes after a failing verification command when SpecCritic is active, then critic stays silent and never overrides test failure', async () => {
+    const criticProvider = createFauxChatProvider({
+      responses: [fauxResponse('{"verdict":"PASS","gaps":[]}')]
+    })
+
+    const testHarness = await createTestHarness({
+      files: {
+        'src/calc.mjs': 'export const add = (a, b) => a - b\n',
+        'test/pass.test.mjs':
+          'import test from "node:test"\nimport assert from "node:assert/strict"\nimport { add } from "../src/calc.mjs"\ntest("adds", () => assert.equal(add(1, 2), 3))\n',
+        'test/fail.test.mjs':
+          'import test from "node:test"\nimport assert from "node:assert/strict"\ntest("fails", () => assert.equal(1, 2))\n'
+      },
+      extensions: [
+        createSpecCriticExtension({
+          criticProvider,
+          maxSteps: 10,
+          budgetMs: 60_000
+        })
+      ],
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'Edit',
+            { file_path: 'src/calc.mjs', old_string: 'a - b', new_string: 'a + b' },
+            'e1'
+          )
+        ]),
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/pass.test.mjs' }, 'b1')]),
+        // Subsequent failing verification command invalidates prior passing state.
+        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/fail.test.mjs' }, 'b2')]),
+        fauxResponse('Stopping with failing test.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Fix add and ensure all tests pass.')
+      expect(result.text).toBe('Stopping with failing test.')
+      expect(criticProvider.getState().requests).toHaveLength(0)
     } finally {
       await testHarness.cleanup()
     }

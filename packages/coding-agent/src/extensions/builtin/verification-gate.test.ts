@@ -1070,4 +1070,98 @@ describe('verification-gate', () => {
       await removeTemporaryPaths()
     }
   })
+
+  it('user hits time budget warning when urgencyMode is numeric or default, then gate emits one numeric countdown notice', async () => {
+    const testHarness = await createTestHarness({
+      files: { 'src/a.ts': 'export const a = 1\n' },
+      extensions: [
+        createVerificationGateExtension({
+          budgetMs: 10_000,
+          budgetWarnFraction: 0,
+          urgencyMode: 'numeric',
+          maxUnverifiedNudges: 0
+        })
+      ],
+      responses: [
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/a.ts' }, 'r1')]),
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/a.ts' }, 'r2')]),
+        fauxResponse('Wrapped up under numeric budget.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Inspect src/a.ts.')
+      expect(result.text).toBe('Wrapped up under numeric budget.')
+      const traces = testHarness.getToolTraces()
+      expect(traces).toHaveLength(2)
+      expect(traces[0].output).toMatch(
+        /\[Budget notice: ~\d+s remaining\. Stop open-ended exploration, apply minimal fixes, and run the test suite now\.\]/
+      )
+      expect(traces[0].output).not.toContain('[Budget urgency:')
+      expect(traces[1].output).not.toContain('[Budget notice:')
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user hits time budget warning when urgencyMode is qualitative, then gate emits qualitative urgency cue without raw seconds', async () => {
+    const triggeredHarness = await createTestHarness({
+      files: { 'src/a.ts': 'export const a = 1\n' },
+      extensions: [
+        createVerificationGateExtension({
+          budgetMs: 10_000,
+          budgetWarnFraction: 0,
+          urgencyMode: 'qualitative',
+          maxUnverifiedNudges: 0
+        })
+      ],
+      responses: [
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/a.ts' }, 'r1')]),
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/a.ts' }, 'r2')]),
+        fauxResponse('Wrapped up under qualitative urgency.')
+      ]
+    })
+
+    try {
+      const result = await triggeredHarness.prompt('Inspect src/a.ts.')
+      expect(result.text).toBe('Wrapped up under qualitative urgency.')
+      const traces = triggeredHarness.getToolTraces()
+      expect(traces).toHaveLength(2)
+      expect(traces[0].output).toContain(
+        '[Budget urgency: FINAL STRETCH — stop exploration immediately, apply the smallest verified fix, and conclude now.]'
+      )
+      expect(traces[0].output).not.toContain('[Budget notice:')
+      expect(traces[0].output).not.toMatch(/~\d+s remaining/)
+      expect(traces[1].output).not.toContain('[Budget urgency:')
+    } finally {
+      await triggeredHarness.cleanup()
+    }
+
+    const belowThresholdHarness = await createTestHarness({
+      files: { 'src/a.ts': 'export const a = 1\n' },
+      extensions: [
+        createVerificationGateExtension({
+          budgetMs: 60_000,
+          budgetWarnFraction: 0.72,
+          urgencyMode: 'qualitative',
+          maxUnverifiedNudges: 0
+        })
+      ],
+      responses: [
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/a.ts' }, 'r1')]),
+        fauxResponse('Done before warning threshold.')
+      ]
+    })
+
+    try {
+      const result = await belowThresholdHarness.prompt('Inspect src/a.ts.')
+      expect(result.text).toBe('Done before warning threshold.')
+      const traces = belowThresholdHarness.getToolTraces()
+      expect(traces).toHaveLength(1)
+      expect(traces[0].output).not.toContain('[Budget urgency:')
+      expect(traces[0].output).not.toContain('[Budget notice:')
+    } finally {
+      await belowThresholdHarness.cleanup()
+    }
+  })
 })

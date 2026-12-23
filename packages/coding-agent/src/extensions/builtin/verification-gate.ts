@@ -154,6 +154,8 @@ export interface AntiCheatViolation {
   readonly allowedFix: string
 }
 
+export type BudgetUrgencyMode = 'numeric' | 'qualitative'
+
 export interface VerificationGateOptions {
   readonly maxUnverifiedNudges?: number
   readonly requireSpecAudit?: boolean
@@ -162,6 +164,12 @@ export interface VerificationGateOptions {
   readonly maxAntiCheatBlocks?: number
   readonly budgetMs?: number
   readonly budgetWarnFraction?: number
+  /**
+   * Controls how the one-shot time-budget wrap-up notice is phrased (`arXiv:2601.13206`):
+   * `'numeric'` (default) reports approximate seconds remaining; `'qualitative'` emits a
+   * qualitative urgency cue without exposing a raw countdown.
+   */
+  readonly urgencyMode?: BudgetUrgencyMode
   readonly stallRepeatThreshold?: number
   readonly detectOscillation?: boolean
   readonly readDriftThreshold?: number
@@ -1287,6 +1295,7 @@ export function createVerificationGateExtension(options: VerificationGateOptions
   const maxAntiCheatBlocks = options.maxAntiCheatBlocks ?? 2
   const budgetMs = options.budgetMs
   const budgetWarnFraction = options.budgetWarnFraction ?? 0.72
+  const urgencyMode: BudgetUrgencyMode = options.urgencyMode ?? 'numeric'
   const stallRepeatThreshold = options.stallRepeatThreshold ?? 2
   const detectOscillation = options.detectOscillation ?? true
   const readDriftThreshold = options.readDriftThreshold ?? 7
@@ -1477,10 +1486,16 @@ export function createVerificationGateExtension(options: VerificationGateOptions
           const elapsed = performance.now() - state.startedAtMs
           if (elapsed >= budgetMs * budgetWarnFraction) {
             state.budgetWarned = true
-            const remainingSec = Math.max(1, Math.round((budgetMs - elapsed) / 1_000))
-            notices.push(
-              `[Budget notice: ~${remainingSec}s remaining. Stop open-ended exploration, apply minimal fixes, and run the test suite now.]`
-            )
+            if (urgencyMode === 'qualitative') {
+              notices.push(
+                '[Budget urgency: FINAL STRETCH — stop exploration immediately, apply the smallest verified fix, and conclude now.]'
+              )
+            } else {
+              const remainingSec = Math.max(1, Math.round((budgetMs - elapsed) / 1_000))
+              notices.push(
+                `[Budget notice: ~${remainingSec}s remaining. Stop open-ended exploration, apply minimal fixes, and run the test suite now.]`
+              )
+            }
           }
         }
 

@@ -9,6 +9,7 @@ export {
 export {
   type AntiCheatRule,
   type AntiCheatViolation,
+  type BudgetUrgencyMode,
   type VerificationGateOptions,
   findBrokenFileLineCitations,
   scanAddedAntiCheatViolations,

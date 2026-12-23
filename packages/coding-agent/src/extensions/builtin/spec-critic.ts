@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import {
@@ -39,13 +39,20 @@ const SpecCriticResponseSchema = z.object({
 
 export interface SpecCriticOptions {
   readonly provider?: ChatProvider
+  /** Optional independent heterogeneous model for critique (falls back to `provider`). */
+  readonly criticProvider?: ChatProvider
   readonly resolveProvider?: (sessionId: string) => ChatProvider | undefined
   readonly thinkingEffort?: ThinkingSelection
   readonly preferDiff?: boolean
+  /** Extract numbered/bulleted prompt clauses and challenge zero-diff-coverage omissions (default `true`). */
+  readonly challengeOmissions?: boolean
+  /** Upper bound on critic invocations per turn to prevent infinite audit loops (default `2`). */
+  readonly maxAuditsPerTurn?: number
   readonly budgetMs?: number
   readonly maxSteps?: number
   readonly minRemainingBudgetFraction?: number
   readonly minRemainingSteps?: number
+  /** @deprecated Superseded by deterministic `lastCritiquedTreeSha` deduplication and `maxAuditsPerTurn`. */
   readonly maxPriorVerifyPasses?: number
   readonly maxCodeChars?: number
   readonly criticTimeoutMs?: number
@@ -60,9 +67,11 @@ type CriticTurnState = {
   baselineContents: Map<string, string | null>
   modifiedFiles: Map<string, string>
   dirtySinceLastVerify: boolean
-  verifyPassCount: number
+  lastVerifyPassed: boolean
+  verifiedTreeSha: string | null
   lastVerifyCommand: string | null
-  criticRan: boolean
+  auditCount: number
+  lastCritiquedTreeSha: string | null
 }
 
 function parseSpecCriticOutput(text: string): z.infer<typeof SpecCriticResponseSchema> | null {
@@ -133,7 +142,87 @@ async function readModifiedFilesForCritic(
   return blocks.join('\n\n')
 }
 
-const SPEC_CRITIC_SYSTEM_PROMPT = [
+const DEFAULT_MAX_AUDITS_PER_TURN = 2
+const MAX_EXTRACTED_REQUIREMENTS = 20
+const MAX_REQUIREMENT_CHARS = 240
+const FENCE_LINE_RE = /^\s*(?:```|~~~)/
+const REQUIREMENT_ITEM_RE = /^\s*(?:\(\d+\)|\d+[.)]|[-*•])\s+(.+)$/
+
+function extractPromptRequirements(promptText: string): string[] {
+  const lines = promptText.replaceAll('\r\n', '\n').split('\n')
+  const items: string[] = []
+  const seen = new Set<string>()
+  let inCodeFence = false
+  let currentItem: string | null = null
+
+  const flushCurrent = (): void => {
+    if (!currentItem) return
+    const normalized = currentItem.replace(/\s+/g, ' ').trim()
+    currentItem = null
+    if (normalized.length < 4 || seen.has(normalized)) return
+    seen.add(normalized)
+    items.push(
+      normalized.length <= MAX_REQUIREMENT_CHARS
+        ? normalized
+        : `${normalized.slice(0, MAX_REQUIREMENT_CHARS - 3)}...`
+    )
+  }
+
+  for (const rawLine of lines) {
+    if (FENCE_LINE_RE.test(rawLine)) {
+      flushCurrent()
+      inCodeFence = !inCodeFence
+      continue
+    }
+    if (inCodeFence) continue
+
+    const itemMatch = REQUIREMENT_ITEM_RE.exec(rawLine)
+    if (itemMatch) {
+      flushCurrent()
+      if (items.length >= MAX_EXTRACTED_REQUIREMENTS) break
+      currentItem = itemMatch[1].trim()
+      continue
+    }
+
+    if (currentItem !== null && /^\s+\S/.test(rawLine)) {
+      currentItem = `${currentItem} ${rawLine.trim()}`
+      continue
+    }
+
+    flushCurrent()
+  }
+  flushCurrent()
+
+  return items
+}
+
+async function hashModifiedFiles(
+  modifiedFiles: ReadonlyMap<string, string>
+): Promise<string | null> {
+  if (modifiedFiles.size === 0) return null
+  const entries = [...modifiedFiles.entries()].sort((left, right) =>
+    left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0
+  )
+  const hash = createHash('sha256')
+  for (const [displayPath, fullPath] of entries) {
+    hash.update(String(Buffer.byteLength(displayPath)))
+    hash.update('\0')
+    hash.update(displayPath)
+    hash.update('\0')
+    try {
+      const content = await readFile(fullPath, 'utf8')
+      hash.update(String(Buffer.byteLength(content)))
+      hash.update('\0')
+      hash.update(content)
+      hash.update('\0')
+    } catch {
+      hash.update('<MISSING>\0')
+    }
+  }
+  return hash.digest('hex')
+}
+
+const SPEC_CRITIC_SYSTEM_PROMPT_BASE = [
   'You are an independent, strictly factual code specification auditor. Be concise and output JSON immediately.',
   'Compare the modified source diffs/files against EVERY numbered requirement and edge case stated in the user task.',
   'Specifically trace concrete code bugs visible in the implementation: floating-point precision drift across repeated fractional increments, exact boundary inequalities (<= vs <), empty-input edge cases, line-ending and EOF newline preservation, missing error throws or wrong error classes, escaping/quoting bugs, cycle or missing-reference detection, prototype key hazards, and deterministic ordering.',
@@ -142,23 +231,37 @@ const SPEC_CRITIC_SYSTEM_PROMPT = [
   '{"verdict":"PASS","gaps":[]}',
   'or:',
   '{"verdict":"GAP","gaps":[{"requirement":"short req ref","file":"path","defect":"exact code defect and minimal fix"}]}'
-].join('\n')
+]
+
+function buildSpecCriticSystemPrompt(challengeOmissions: boolean): string {
+  if (!challengeOmissions) return SPEC_CRITIC_SYSTEM_PROMPT_BASE.join('\n')
+  return [
+    ...SPEC_CRITIC_SYSTEM_PROMPT_BASE.slice(0, 2),
+    'Act as a consensus challenger: explicitly check every numbered or bulleted requirement in the task for concrete code coverage in the diffs, and report any requirement with zero diff coverage or omitted behavior as a GAP.',
+    ...SPEC_CRITIC_SYSTEM_PROMPT_BASE.slice(2)
+  ].join('\n')
+}
 
 /**
- * Budget-gated, single-shot, tool-free L3 Diff-First Critic (`arXiv:2610.34577`).
- * Captures pre-edit baseline snapshots on `onToolCall` so large files audit via compact
- * windowed unified diffs rather than 14,000 chars of untouched boilerplate. Runs in an
- * isolated prompt with zero assistant chain-of-thought (eliminating confirmation bias),
- * records its own telemetry span/usage transparently, and fails open on error/timeout.
+ * Budget-gated, tool-free L3 Diff-First Critic (`arXiv:2610.34577`, VeriHarness Consensus
+ * Challenger `arXiv:2610.00972`, deterministic-first gate). Supports an independent
+ * heterogeneous `criticProvider`, deduplicates audits by deterministic modified-file tree
+ * SHA-256 (`lastCritiquedTreeSha`) with a per-turn quota (`maxAuditsPerTurn`), never runs
+ * over unverified or failing edits, and fails open on error/timeout.
  */
 export function createSpecCriticExtension(options: SpecCriticOptions): Extension {
   const minRemainingBudgetFraction = options.minRemainingBudgetFraction ?? 0.45
   const minRemainingSteps = options.minRemainingSteps ?? 3
-  const maxPriorVerifyPasses = options.maxPriorVerifyPasses ?? 1
+  const maxAuditsPerTurn = Math.max(
+    0,
+    Math.floor(options.maxAuditsPerTurn ?? DEFAULT_MAX_AUDITS_PER_TURN)
+  )
+  const challengeOmissions = options.challengeOmissions ?? true
   const maxCodeChars = options.maxCodeChars ?? 14_000
   const criticTimeoutMs = options.criticTimeoutMs ?? 25_000
   const thinkingEffort = options.thinkingEffort ?? 'low'
   const preferDiff = options.preferDiff ?? true
+  const systemPrompt = buildSpecCriticSystemPrompt(challengeOmissions)
   const stateBySession = new Map<string, CriticTurnState>()
 
   return defineExtension({
@@ -173,9 +276,11 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
           baselineContents: new Map<string, string | null>(),
           modifiedFiles: new Map<string, string>(),
           dirtySinceLastVerify: false,
-          verifyPassCount: 0,
+          lastVerifyPassed: false,
+          verifiedTreeSha: null,
           lastVerifyCommand: null,
-          criticRan: false
+          auditCount: 0,
+          lastCritiquedTreeSha: null
         })
       })
 
@@ -218,10 +323,11 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
         return { action: 'allow' }
       })
 
-      api.onToolResult((event) => {
+      api.onToolResult(async (event) => {
         const state = stateBySession.get(resolveSessionKey(event.sessionId))
-        if (!state || event.isError) return
+        if (!state) return
         if (event.toolName === 'Edit' || event.toolName === 'Write') {
+          if (event.isError) return
           const parsed = FilePathInputSchema.safeParse(event.input)
           if (parsed.success) {
             const fullPath = resolve(event.cwd, parsed.data.file_path)
@@ -229,16 +335,23 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
             state.modifiedFiles.set(displayPath, fullPath)
           }
           state.dirtySinceLastVerify = true
+          state.lastVerifyPassed = false
+          state.verifiedTreeSha = null
         } else if (event.toolName === 'Bash') {
           const parsed = BashCommandInputSchema.safeParse(event.input)
-          if (
-            parsed.success &&
-            isVerificationSuiteCommand(parsed.data.command) &&
-            !hasMaskedExitCode(parsed.data.command)
-          ) {
+          if (!parsed.success || !isVerificationSuiteCommand(parsed.data.command)) return
+          if (event.isError) {
+            // Deterministic-first invariant: a failed test run invalidates prior passing verdicts.
+            state.dirtySinceLastVerify = true
+            state.lastVerifyPassed = false
+            state.verifiedTreeSha = null
+            return
+          }
+          if (!hasMaskedExitCode(parsed.data.command)) {
             state.dirtySinceLastVerify = false
-            state.verifyPassCount += 1
+            state.lastVerifyPassed = true
             state.lastVerifyCommand = parsed.data.command
+            state.verifiedTreeSha = await hashModifiedFiles(state.modifiedFiles)
           }
         }
       })
@@ -247,10 +360,24 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
         if (event.step.toolResults.length > 0) return
         if (event.signal?.aborted) return
         const state = stateBySession.get(resolveSessionKey(event.sessionId))
-        if (!state || state.criticRan || state.modifiedFiles.size === 0) return
-        if (state.dirtySinceLastVerify || !state.promptText.trim()) return
-        // Skip critic when the agent already ran multiple passing verification iterations.
-        if (state.verifyPassCount > maxPriorVerifyPasses) return
+        if (!state || state.modifiedFiles.size === 0) return
+        // Deterministic-first invariant: never invoke Critic when edits are unverified or tests failed.
+        if (state.dirtySinceLastVerify || !state.lastVerifyPassed || !state.promptText.trim()) {
+          return
+        }
+        if (state.auditCount >= maxAuditsPerTurn) return
+
+        const currentTreeSha = await hashModifiedFiles(state.modifiedFiles)
+        if (!currentTreeSha) return
+        if (state.verifiedTreeSha !== null && currentTreeSha !== state.verifiedTreeSha) {
+          // Files drifted on disk after the last passing verification command.
+          state.dirtySinceLastVerify = true
+          state.lastVerifyPassed = false
+          state.verifiedTreeSha = null
+          return
+        }
+        // Skip duplicate critique when modified file contents have not changed since the last audit.
+        if (state.lastCritiquedTreeSha === currentTreeSha) return
 
         const remainingSteps =
           options.maxSteps !== undefined
@@ -273,10 +400,12 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
           )
         }
 
-        const criticProvider = options.provider ?? options.resolveProvider?.(event.sessionId ?? '')
+        const criticProvider =
+          options.criticProvider ??
+          options.provider ??
+          options.resolveProvider?.(event.sessionId ?? '')
         if (!criticProvider) return
 
-        state.criticRan = true
         const codeBundle = await readModifiedFilesForCritic(
           state.modifiedFiles,
           state.baselineContents,
@@ -284,6 +413,28 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
           preferDiff
         )
         if (!codeBundle || event.signal?.aborted) return
+
+        state.auditCount += 1
+        state.lastCritiquedTreeSha = currentTreeSha
+
+        const extractedRequirements = challengeOmissions
+          ? extractPromptRequirements(state.promptText)
+          : []
+        const userPromptSections = ['Task Specification:', state.promptText]
+        if (extractedRequirements.length > 0) {
+          userPromptSections.push(
+            '',
+            'Omission Challenge Checklist (verify every numbered/bulleted requirement has concrete diff coverage; flag any zero-diff-coverage omission as a GAP):',
+            ...extractedRequirements.map((requirement, idx) => `${idx + 1}. ${requirement}`)
+          )
+        }
+        userPromptSections.push(
+          '',
+          `Last Passing Test Command: ${state.lastVerifyCommand ?? '(verified)'}`,
+          '',
+          'Current Modified Source Files:',
+          codeBundle
+        )
 
         const criticController = new AbortController()
         const onParentAbort = (): void => {
@@ -316,21 +467,13 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
         try {
           const stream = await criticProvider.stream({
             messages: [
-              { role: 'system', parts: [{ type: 'text', text: SPEC_CRITIC_SYSTEM_PROMPT }] },
+              { role: 'system', parts: [{ type: 'text', text: systemPrompt }] },
               {
                 role: 'user',
                 parts: [
                   {
                     type: 'text',
-                    text: [
-                      'Task Specification:',
-                      state.promptText,
-                      '',
-                      `Last Passing Test Command: ${state.lastVerifyCommand ?? '(verified)'}`,
-                      '',
-                      'Current Modified Source Files:',
-                      codeBundle
-                    ].join('\n')
+                    text: userPromptSections.join('\n')
                   }
                 ]
               }

@@ -15,7 +15,7 @@ import type {
   ModelReasoningCapabilities,
   ThinkingSelection
 } from '@mico/ai-providers'
-import type { PermissionMode } from '../contracts'
+import type { ContextMeasurement, PermissionMode } from '../contracts'
 import type { Extension, ExtensionErrorEvent } from '../extensions/types'
 import type { PromptPreset } from '../prompt/system-prompt'
 import type { JsonlSessionStore } from '../session/jsonl-session-store'
@@ -97,6 +97,8 @@ interface MinimalHarnessOptions {
   /** Inject a transient tail runtime meter when step usage >= 60% or budget >= 70% (default true). */
   runtimeMeter?: boolean
   telemetry?: TelemetryContext
+  /** Optional per-step context waterfall telemetry callback (content-free token breakdown). */
+  onStepContextMeasurement?: (measurement: ContextMeasurement, stepIndex: number) => void
 }
 
 interface SetActiveToolsOptions {
