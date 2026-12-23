@@ -54,6 +54,7 @@ function FollowUpPanel({
             type="button"
             size="icon-sm"
             ink={false}
+            className="text-text-secondary hover:bg-surface-hover hover:text-text-primary"
             label={open ? 'Collapse queue' : 'Expand queue'}
             icon={
               open ? (
@@ -80,13 +81,22 @@ function FollowUpPanel({
               aria-hidden="true"
               className="hidden items-center gap-1 pr-1 text-[11px] text-text-tertiary sm:inline-flex"
             >
-              <Kbd ink={false} className="h-4 min-w-4 px-1 text-[10px]">
+              <Kbd
+                ink={false}
+                className="h-4 min-w-4 border border-border-subtle bg-surface-well px-1 text-[10px] text-text-secondary"
+              >
                 Alt
               </Kbd>
-              <Kbd ink={false} className="h-4 min-w-4 px-1 text-[10px]">
+              <Kbd
+                ink={false}
+                className="h-4 min-w-4 border border-border-subtle bg-surface-well px-1 text-[10px] text-text-secondary"
+              >
                 ↑
               </Kbd>
-              <Kbd ink={false} className="h-4 min-w-4 px-1 text-[10px]">
+              <Kbd
+                ink={false}
+                className="h-4 min-w-4 border border-border-subtle bg-surface-well px-1 text-[10px] text-text-secondary"
+              >
                 ↓
               </Kbd>
             </span>
@@ -191,10 +201,10 @@ function QueueRow({
   return (
     <li className="flex min-w-0 flex-col">
       {position > 1 && (
-        <Separator variant="hairline" ink={false} className="my-0.5 bg-border-subtle/60" />
+        <Separator variant="hairline" ink={false} className="my-0.5 bg-border-hairline" />
       )}
       <div className="flex min-w-0 items-start gap-1">
-        <span className="w-6 shrink-0 text-center leading-7 tabular-nums text-text-secondary">
+        <span className="w-6 shrink-0 text-center leading-7 tabular-nums text-text-tertiary">
           {position}
         </span>
         {isEditing ? (
@@ -208,7 +218,7 @@ function QueueRow({
                 variant="ghost"
                 size="sm"
                 ink={false}
-                className="min-w-0 flex-1 justify-start px-1 text-sm font-normal"
+                className="min-w-0 flex-1 justify-start px-1 text-[13px] font-normal text-text-primary hover:bg-surface-hover"
                 aria-label={`Preview message ${position}`}
                 aria-describedby={previewId}
                 aria-expanded={expanded}
@@ -222,9 +232,9 @@ function QueueRow({
                   {preview.length < item.text.length ? '…' : ''}
                 </span>
                 {expanded ? (
-                  <ChevronDownIcon aria-hidden="true" />
+                  <ChevronDownIcon aria-hidden="true" className="text-text-tertiary" />
                 ) : (
-                  <ChevronRightIcon aria-hidden="true" />
+                  <ChevronRightIcon aria-hidden="true" className="text-text-tertiary" />
                 )}
               </Button>
               {movable && (
@@ -233,7 +243,7 @@ function QueueRow({
                     type="button"
                     size="icon-sm"
                     ink={false}
-                    className="text-text-secondary"
+                    className="text-text-secondary hover:bg-surface-hover hover:text-text-primary"
                     icon={<ArrowUpIcon aria-hidden="true" />}
                     label={`Move message ${position} up`}
                     tooltip={
@@ -253,7 +263,7 @@ function QueueRow({
                     type="button"
                     size="icon-sm"
                     ink={false}
-                    className="text-text-secondary"
+                    className="text-text-secondary hover:bg-surface-hover hover:text-text-primary"
                     icon={<ArrowDownIcon aria-hidden="true" />}
                     label={`Move message ${position} down`}
                     tooltip={
@@ -276,6 +286,7 @@ function QueueRow({
                 onFocus={(event) => {
                   if (wasEditing.current) event.preventDefault()
                 }}
+                className="text-text-secondary hover:bg-surface-hover hover:text-text-primary"
                 label={`Edit message ${position}`}
                 icon={<PencilIcon aria-hidden="true" />}
                 size="icon-sm"
@@ -285,6 +296,7 @@ function QueueRow({
                 onClick={() => queue.edit(item.id)}
               />
               <IconTooltipButton
+                className="text-text-secondary hover:bg-surface-hover hover:text-text-primary"
                 label={`Remove message ${position}`}
                 icon={<XIcon aria-hidden="true" />}
                 size="icon-sm"
@@ -297,7 +309,7 @@ function QueueRow({
             <p
               id={contentId}
               hidden={!expanded}
-              className="px-1 pt-1 pb-2 text-sm leading-relaxed whitespace-pre-wrap text-text-secondary wrap-anywhere"
+              className="px-1 pt-1 pb-2 text-[13px] leading-relaxed whitespace-pre-wrap text-text-secondary wrap-anywhere"
             >
               {expanded && item.text}
             </p>
@@ -331,7 +343,7 @@ function QueueEditor({ queue, item }: { queue: Queue; item: FollowUp }): React.J
         aria-describedby={hintId}
         ink={false}
         rows={2}
-        className="max-h-24 min-h-12 resize-none rounded-lg text-sm"
+        className="max-h-24 min-h-12 resize-none rounded-lg text-[13px]"
         ref={focusEditor}
         disabled={queue.busy}
         value={text}

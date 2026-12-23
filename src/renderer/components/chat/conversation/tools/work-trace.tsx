@@ -33,16 +33,22 @@ type WorkTrace = {
 
 function WorkDetails({
   label,
+  flush = false,
   children
 }: {
   label: string
+  flush?: boolean
   children: React.ReactNode
 }): React.JSX.Element {
   return (
     <div className="tool-trace__detail">
       <div
         aria-label={label}
-        className="tool-trace__content overflow-y-auto wrap-anywhere p-3 text-text-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        className={
+          flush
+            ? 'tool-trace__content overflow-y-auto wrap-anywhere text-text-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'
+            : 'tool-trace__content overflow-y-auto wrap-anywhere p-3 text-text-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'
+        }
         role="region"
         tabIndex={0}
       >
@@ -101,7 +107,7 @@ function researchTrace(tasks: ResearchTask[], truncated = false): WorkTrace {
     isError: tasks.some((task) => task.status === 'failed'),
     details: (
       <WorkDetails label="Research tasks">
-        <ol className="divide-y divide-border-subtle">
+        <ol className="divide-y divide-border-hairline">
           {tasks.map((task, index) => {
             const { label, Icon } = taskStates[task.status]
             return (
@@ -142,6 +148,7 @@ function getWorkTrace(
       ...mcp,
       details: (
         <WorkDetails
+          flush={part.toolName === 'CallMcpTool'}
           label={part.toolName === 'CallMcpTool' ? 'MCP tool result' : 'MCP tool catalog'}
         >
           {mcp.details}
@@ -154,7 +161,11 @@ function getWorkTrace(
     if (!program) return null
     return {
       ...program,
-      details: <WorkDetails label="Read sequence">{program.details}</WorkDetails>
+      details: (
+        <WorkDetails flush label="Read sequence">
+          {program.details}
+        </WorkDetails>
+      )
     }
   }
   const research = part.toolName === 'DelegateResearch'

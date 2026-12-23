@@ -50,7 +50,7 @@ function ComposerPermissionSelector({
                 className={
                   isAcceptEdits
                     ? 'relative size-7 shrink-0 rounded-lg border-0 bg-warning-surface text-warning transition-colors duration-150 hover:bg-warning-surface/85 hover:text-warning'
-                    : 'relative size-7 shrink-0 rounded-lg border-0 bg-transparent text-text-secondary transition-colors duration-150 hover:bg-muted/75 hover:text-text-primary'
+                    : 'relative size-7 shrink-0 rounded-lg border-0 bg-transparent text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary'
                 }
                 disabled={disabled}
                 ink={false}
@@ -72,10 +72,9 @@ function ComposerPermissionSelector({
               </Button>
             </TooltipTrigger>
           </DropdownMenuTrigger>
-          {/* The menu opens above the trigger, so the tooltip reads
-              below it and stays hidden while the menu is open. */}
+          {/* Hide the tooltip while the menu is open so floating layers never stack. */}
           {open ? null : (
-            <TooltipContent align="start" side="bottom">
+            <TooltipContent align="start" side="top">
               Permissions: {modeLabel}
             </TooltipContent>
           )}

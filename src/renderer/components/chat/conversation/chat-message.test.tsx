@@ -109,13 +109,13 @@ describe('ChatMessage', () => {
       )
 
       expect(screen.getByText('example.ts')).toBeVisible()
-      expect(screen.getByText('6 bytes')).toBeVisible()
+      expect(screen.getByText('6 B')).toBeVisible()
       expect(screen.getByText('notes.md')).toBeVisible()
-      expect(screen.getByText('1 byte')).toBeVisible()
+      expect(screen.getByText('1 B')).toBeVisible()
       expect(screen.queryByTestId('answer-content')?.textContent ?? '').toContain(text)
       await user.click(screen.getByRole('button', { name: 'Copy message' }))
       expect(writeText).toHaveBeenCalledWith(
-        `${text ? `${text}\n\n` : ''}Attached document: example.ts (6 bytes)\nAttached document: notes.md (1 byte)`
+        `${text ? `${text}\n\n` : ''}Attached document: example.ts (6 B)\nAttached document: notes.md (1 B)`
       )
     }
   )

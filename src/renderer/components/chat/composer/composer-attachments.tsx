@@ -132,7 +132,7 @@ function ComposerAttachments({
             <TooltipTrigger asChild>
               <Button
                 aria-label={open ? 'Close attachment menu' : 'Add attachment'}
-                className="rounded-lg border-0 bg-transparent text-text-secondary transition-colors duration-150 hover:bg-muted/75 hover:text-text-primary"
+                className="size-7 rounded-lg border-0 bg-transparent text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary"
                 disabled={disabled || picking}
                 ink={false}
                 size="icon-sm"
@@ -141,13 +141,13 @@ function ComposerAttachments({
               >
                 <PlusIcon
                   aria-hidden="true"
-                  className={`transition-transform duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none${open ? ' rotate-45' : ''}`}
+                  className={`transition-transform duration-180 ease-ll-out motion-reduce:transition-none${open ? ' rotate-45' : ''}`}
                 />
               </Button>
             </TooltipTrigger>
           </DropdownMenuTrigger>
           {open ? null : (
-            <TooltipContent align="start" side="bottom">
+            <TooltipContent align="start" side="top">
               Add attachment
             </TooltipContent>
           )}

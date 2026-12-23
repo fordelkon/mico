@@ -75,11 +75,11 @@ function ProjectSelector({
       className={
         projectLabel
           ? isPill
-            ? 'h-7 max-w-full gap-1.5 rounded-full border border-border-subtle bg-surface-primary/85 px-2.5 text-xs font-normal text-text-secondary transition-colors duration-150 hover:border-border-default hover:bg-surface-primary hover:text-text-primary'
-            : 'h-7 max-w-full gap-1.5 rounded-lg px-2 text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-muted/70 hover:text-text-primary'
+            ? 'h-7 max-w-full gap-1.5 rounded-full border border-border-subtle bg-surface-primary/85 px-2.5 text-xs font-normal text-text-secondary transition-colors duration-150 hover:border-border-default hover:bg-surface-primary hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary'
+            : 'h-7 max-w-full gap-1.5 rounded-lg px-2 text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary'
           : isPill
-            ? 'size-7 rounded-full border border-border-subtle bg-surface-primary/85 text-text-secondary transition-colors duration-150 hover:border-border-default hover:bg-surface-primary hover:text-text-primary'
-            : 'size-7 rounded-lg text-text-secondary transition-colors duration-150 hover:bg-muted/70 hover:text-text-primary'
+            ? 'size-7 rounded-full border border-border-subtle bg-surface-primary/85 text-text-secondary transition-colors duration-150 hover:border-border-default hover:bg-surface-primary hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary'
+            : 'size-7 rounded-lg text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary'
       }
       disabled={disabled}
       ink={false}
@@ -244,7 +244,7 @@ function ProjectSelector({
       <Tooltip open={tooltipOpen} onOpenChange={onTooltipOpenChange}>
         {menu}
         {menuOpen ? null : (
-          <TooltipContent align="start" side="bottom">
+          <TooltipContent align="start" side={side}>
             {`Workspace: ${projectLabel}`}
           </TooltipContent>
         )}

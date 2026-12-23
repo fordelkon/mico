@@ -134,7 +134,7 @@ function Breakdown({ measurement }: { measurement: ContextMeasurement }): React.
         <div
           role="img"
           aria-label="Context token breakdown"
-          className="flex h-2 overflow-hidden rounded-full bg-surface-tertiary"
+          className="flex h-2 overflow-hidden rounded-full bg-surface-well-strong"
         >
           {parts.map(({ key, label, tokens, swatchClass }) => (
             <span
@@ -172,7 +172,7 @@ function Breakdown({ measurement }: { measurement: ContextMeasurement }): React.
           </li>
         ))}
       </ul>
-      <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 border-t border-border-subtle pt-2 text-text-secondary">
+      <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 border-t border-border-hairline pt-2 text-text-secondary">
         {reserved > 0 && (
           <>
             <dt className="flex items-center gap-2">
@@ -188,7 +188,10 @@ function Breakdown({ measurement }: { measurement: ContextMeasurement }): React.
         {free !== undefined && (
           <>
             <dt className="flex items-center gap-2">
-              <span className="size-2.5 rounded-[3px] bg-surface-tertiary" aria-hidden="true" />
+              <span
+                className="size-2.5 rounded-[3px] bg-surface-well-strong ring-1 ring-inset ring-border-hairline"
+                aria-hidden="true"
+              />
               Free input space
             </dt>
             <dd className="text-right">
@@ -265,7 +268,9 @@ function ContextReport({
       className="mx-auto w-full max-w-(--chat-column-max-width,48rem) shrink-0 space-y-3 pb-3 text-xs leading-relaxed tabular-nums text-text-primary"
     >
       <div className="flex justify-end">
-        <code className="rounded-xl bg-surface-secondary px-3 py-1.5 text-brand">/context</code>
+        <code className="rounded-xl border border-border-hairline bg-surface-well px-3 py-1.5 text-brand">
+          /context
+        </code>
       </div>
       <Paper
         className="mx-auto w-full max-w-lg rounded-xl border border-border-subtle bg-surface-primary/85 px-4 py-3 before:hidden"

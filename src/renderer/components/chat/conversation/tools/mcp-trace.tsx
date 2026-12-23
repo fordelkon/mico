@@ -13,11 +13,13 @@ function McpPayloadSection({
   title,
   content,
   isError = false,
+  bordered = false,
   footer
 }: {
   title: string
   content: string
   isError?: boolean
+  bordered?: boolean
   footer?: string
 }): React.JSX.Element {
   const [copied, setCopied] = React.useState(false)
@@ -34,7 +36,7 @@ function McpPayloadSection({
     void navigator.clipboard?.writeText(content).then(() => {
       setCopied(true)
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
-      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1600)
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1800)
     })
   }, [content])
 
@@ -43,24 +45,34 @@ function McpPayloadSection({
   return (
     <div
       className={
-        isError
-          ? 'overflow-hidden rounded-md border border-danger-border/40 bg-danger-surface/35'
-          : 'overflow-hidden rounded-md border border-border-subtle bg-surface-primary/65'
+        bordered
+          ? isError
+            ? 'overflow-hidden rounded-lg border border-(--chat-stderr-border) bg-(--chat-stderr-surface)'
+            : 'overflow-hidden rounded-lg border border-border-hairline bg-code-body'
+          : isError
+            ? 'overflow-hidden bg-(--chat-stderr-surface)'
+            : 'overflow-hidden bg-code-body'
       }
     >
-      <div className="flex items-center justify-between gap-2 border-b border-border-subtle/80 px-2.5 py-1">
+      <div
+        className={
+          isError
+            ? 'flex items-center justify-between gap-2 border-b border-(--chat-stderr-border) px-2.5 py-1.5'
+            : 'flex items-center justify-between gap-2 border-b border-border-hairline bg-code-header px-2.5 py-1.5'
+        }
+      >
         <p
           className={
             isError
               ? 'text-[11px] font-medium text-destructive'
-              : 'text-[11px] font-medium text-foreground'
+              : 'text-[11px] font-medium text-text-secondary'
           }
         >
           {title}
         </p>
         <Button
           aria-label={copyLabel}
-          className="size-5 rounded-full text-text-tertiary hover:bg-background/70 hover:text-foreground"
+          className="size-5 rounded-lg text-text-tertiary hover:bg-surface-hover hover:text-text-primary"
           ink={false}
           size="icon-xs"
           title={copyLabel}
@@ -69,7 +81,7 @@ function McpPayloadSection({
           onClick={handleCopy}
         >
           {copied ? (
-            <CheckIcon aria-hidden="true" className="size-3" />
+            <CheckIcon aria-hidden="true" className="size-3 text-success" />
           ) : (
             <CopyIcon aria-hidden="true" className="size-3" />
           )}
@@ -78,14 +90,14 @@ function McpPayloadSection({
       <pre
         className={
           isError
-            ? 'm-0 overflow-x-auto p-2.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere text-destructive'
+            ? 'm-0 overflow-x-auto border-l-2 border-l-(--chat-stderr-accent) p-2.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere text-destructive'
             : 'm-0 overflow-x-auto p-2.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere text-foreground'
         }
       >
         {content || '(No output)'}
       </pre>
       {footer ? (
-        <p className="border-t border-border-subtle/80 px-2.5 py-1 text-[11px] text-text-tertiary">
+        <p className="border-t border-border-hairline px-2.5 py-1 text-[11px] text-text-tertiary">
           {footer}
         </p>
       ) : null}
@@ -109,7 +121,7 @@ function McpSchemaDisclosure({ schemaText }: { schemaText: string }): React.JSX.
         </button>
       </CollapsibleTrigger>
       <CollapsibleContent className="mt-1.5" ink={false}>
-        <McpPayloadSection content={schemaText} title="Schema" />
+        <McpPayloadSection bordered content={schemaText} title="Schema" />
       </CollapsibleContent>
     </Collapsible>
   )
@@ -136,7 +148,7 @@ function getMcpTrace(part: ToolActivityPart, presentation?: ChatToolTracePresent
           text: `${count} ${count === 1 ? 'tool' : 'tools'}${nextOffset ? ' · More available' : ''}`,
           isError: false,
           details: count ? (
-            <ul className="divide-y divide-border-subtle">
+            <ul className="divide-y divide-border-hairline">
               {tools.map((entry) => (
                 <li
                   className="space-y-1.5 py-2.5 first:pt-0 last:pb-0"
@@ -180,7 +192,7 @@ function getMcpTrace(part: ToolActivityPart, presentation?: ChatToolTracePresent
     text: truncated ? `${text} · Truncated` : text,
     isError: failed,
     details: (
-      <div className="space-y-2.5">
+      <div className="divide-y divide-border-hairline">
         {args && <McpPayloadSection content={JSON.stringify(args, null, 2)} title="Arguments" />}
         <McpPayloadSection
           content={result}

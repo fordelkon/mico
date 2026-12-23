@@ -563,7 +563,7 @@ function ChatComposer({
             />
             {hasSkills && !draft.text && (
               <Button
-                className="h-7 gap-1.5 rounded-full px-2.5 text-xs font-normal text-text-secondary transition-[transform,scale,background-color,color,opacity] duration-150 ease-out hover:bg-muted/75 hover:text-text-primary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+                className="h-7 gap-1.5 rounded-full px-2.5 text-xs font-normal text-text-secondary transition-[transform,scale,background-color,color,opacity] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
                 disabled={configurationDisabled}
                 ink={false}
                 onClick={() => {
@@ -665,7 +665,7 @@ function ChatComposer({
               <span
                 aria-hidden="true"
                 id={capabilityHintId}
-                className="chat-composer__hint pointer-events-none absolute top-0 left-0 z-0 px-2 py-2 text-[15px] leading-6 text-text-tertiary/85 select-none md:text-[15px]"
+                className="chat-composer__hint pointer-events-none absolute top-0 right-0 left-0 z-0 truncate px-2 py-2 text-[15px] leading-6 text-text-tertiary/85 select-none md:text-[15px]"
               >
                 {capabilityHint}
               </span>

@@ -48,8 +48,8 @@
   border-color: var(--border-subtle);
   box-shadow: var(--chat-composer-shadow);
   transition:
-    border-color 160ms ease-out,
-    box-shadow 180ms ease-out;
+    border-color 160ms var(--ll-ease-out),
+    box-shadow 180ms var(--ll-ease-out);
 }
 
 /* Once Looseleaf draws the hand-drawn sheet, clear the CSS border so only the
@@ -57,6 +57,10 @@
 .chat-composer__surface[data-ink-ready] {
   border-color: transparent;
   box-shadow: var(--chat-composer-shadow);
+}
+
+.chat-composer__surface[data-ink-ready] > svg[data-ink="card"] path {
+  transition: stroke 160ms var(--ll-ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -102,7 +106,15 @@
 
 .chat-composer__surface[data-ink-ready]:is([data-input-focused="true"], :focus-within) {
   border-color: transparent;
-  box-shadow: var(--chat-composer-shadow-focus, var(--chat-composer-shadow));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--ll-ink) 8%, transparent),
+    var(--chat-composer-shadow-focus, var(--chat-composer-shadow));
+}
+
+.dark .chat-composer__surface[data-ink-ready]:is([data-input-focused="true"], :focus-within) {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--text-primary) 10%, transparent),
+    var(--chat-composer-shadow-focus, var(--chat-composer-shadow));
 }
 
 .chat-composer__surface[data-ink-ready]:is([data-input-focused="true"], :focus-within)
@@ -128,6 +140,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .chat-composer__surface,
+  .chat-composer__surface[data-ink-ready] > svg[data-ink="card"] path,
   .chat-composer-footer [data-slot="button"] {
     transition: none;
   }

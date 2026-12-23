@@ -68,7 +68,7 @@ function ThinkingSelector({
             <TooltipTrigger asChild>
               <Button
                 aria-label={`Thinking effort: ${labels[selected]}`}
-                className="chat-thinking-selector__trigger h-7 min-w-0 shrink gap-1.5 rounded-lg border-0 bg-transparent px-2 text-xs font-normal text-text-secondary transition-colors duration-150 hover:bg-muted/75 hover:text-text-primary"
+                className="chat-thinking-selector__trigger h-7 min-w-0 shrink gap-1.5 rounded-lg border-0 bg-transparent px-2 text-xs font-normal text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary"
                 disabled={disabled}
                 ink={false}
                 type="button"
@@ -88,7 +88,7 @@ function ThinkingSelector({
             </TooltipTrigger>
           </DropdownMenuTrigger>
           {menuOpen ? null : (
-            <TooltipContent side="bottom">Thinking effort: {labels[selected]}</TooltipContent>
+            <TooltipContent side="top">Thinking effort: {labels[selected]}</TooltipContent>
           )}
         </Tooltip>
       </EnsureComposerTooltipProvider>

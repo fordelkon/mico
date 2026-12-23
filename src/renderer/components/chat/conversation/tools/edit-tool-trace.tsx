@@ -1,3 +1,5 @@
+import { Button } from '@mico/ui'
+import { CheckIcon, CopyIcon } from 'lucide-react'
 import * as React from 'react'
 import type { ThemedToken } from 'shiki/core'
 import { useStreamingCodeHighlight } from '../../../markdown/use-streaming-code-highlight'
@@ -52,6 +54,8 @@ const DiffPreview = React.memo(function DiffPreview({
   isStreaming: boolean
   language: string
 }): React.JSX.Element {
+  const [copied, setCopied] = React.useState(false)
+  const copyTimerRef = React.useRef<number | undefined>(undefined)
   const code = React.useMemo(() => edit.lines.map((line) => line.text).join('\n'), [edit.lines])
   const { isFallback, source, tokenLines } = useStreamingCodeHighlight({
     code,
@@ -60,16 +64,58 @@ const DiffPreview = React.memo(function DiffPreview({
   })
   const highlighted = !isFallback && source.code === code && source.language === language
 
+  React.useEffect(
+    () => () => {
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+    },
+    []
+  )
+
+  const handleCopy = React.useCallback(() => {
+    const unified = edit.lines
+      .map((line) =>
+        line.kind === 'omitted'
+          ? `... (${line.omittedCount} unchanged ${line.omittedCount === 1 ? 'line' : 'lines'})`
+          : `${line.kind === 'added' ? '+' : line.kind === 'removed' ? '-' : ' '}${line.text}`
+      )
+      .join('\n')
+    void navigator.clipboard?.writeText(unified).then(() => {
+      setCopied(true)
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1800)
+    })
+  }, [edit.lines])
+
+  const copyLabel = copied ? 'Copied diff' : 'Copy diff'
+
   return (
-    <div className="border-b border-border-subtle last:border-b-0">
-      <div className="flex items-center justify-between gap-2 px-2.5 py-1 text-[11px] text-text-tertiary">
+    <div className="border-b border-border-hairline last:border-b-0">
+      <div className="flex items-center justify-between gap-2 border-b border-border-hairline bg-code-header px-2.5 py-1 text-[11px] text-text-tertiary">
         <span>
           {isDraft ? 'Proposed change' : 'Applied change'} {index + 1}
         </span>
-        <span className="flex items-center gap-1.5 font-mono tabular-nums">
-          <span className="text-(--chat-diff-added)">+{edit.addedCount}</span>
-          <span className="text-destructive">-{edit.removedCount}</span>
-        </span>
+        <div className="flex items-center gap-1.5">
+          <span className="flex items-center gap-1.5 font-mono tabular-nums">
+            <span className="text-(--chat-diff-added)">+{edit.addedCount}</span>
+            <span className="text-(--chat-diff-removed)">-{edit.removedCount}</span>
+          </span>
+          <Button
+            aria-label={copyLabel}
+            className="size-5 rounded-lg text-text-tertiary hover:bg-surface-hover hover:text-text-primary"
+            ink={false}
+            size="icon-xs"
+            title={copyLabel}
+            type="button"
+            variant="ghost"
+            onClick={handleCopy}
+          >
+            {copied ? (
+              <CheckIcon aria-hidden="true" className="size-3 text-success" />
+            ) : (
+              <CopyIcon aria-hidden="true" className="size-3" />
+            )}
+          </Button>
+        </div>
       </div>
       <pre className="tool-trace__diff m-0 min-w-max font-mono text-xs leading-5 text-foreground">
         {edit.lines.map((line, lineIndex) =>
@@ -146,7 +192,7 @@ const EditToolTrace = React.memo(function EditToolTrace({
         ))}
       </div>
       {isTruncated ? (
-        <p className="border-t border-border-subtle px-2.5 py-1.5 text-xs text-text-tertiary">
+        <p className="border-t border-border-hairline px-2.5 py-1.5 text-xs text-text-tertiary">
           Diff preview was omitted because it is too large.
         </p>
       ) : null}

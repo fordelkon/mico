@@ -1,6 +1,7 @@
 import {
   Button,
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -50,12 +51,12 @@ function PromptInputs({
         }}
       >
         <DialogHeader>
-          <DialogTitle className="truncate pr-6 font-mono">/{prompt.name}</DialogTitle>
+          <DialogTitle className="truncate font-mono">/{prompt.name}</DialogTitle>
           <DialogDescription>
             Fill in the variables and review the text before inserting it into your draft.
           </DialogDescription>
         </DialogHeader>
-        <div className="min-h-0 space-y-4 overflow-y-auto px-1 py-1">
+        <DialogBody className="space-y-4 px-1 py-1">
           {names.map((name) => (
             <Field key={name}>
               <FieldLabel htmlFor={`prompt-${name}`} className="font-mono">
@@ -69,12 +70,12 @@ function PromptInputs({
               />
             </Field>
           ))}
-          <div className="rounded-lg bg-surface-secondary p-3 text-sm whitespace-pre-wrap wrap-anywhere">
+          <div className="rounded-lg border border-border-hairline bg-surface-well p-3 text-sm whitespace-pre-wrap wrap-anywhere">
             {text}
           </div>
-        </div>
+        </DialogBody>
         <DialogFooter>
-          <Button variant="ghost" onClick={() => setOpen(false)}>
+          <Button ink={false} variant="ghost" onClick={() => setOpen(false)}>
             Cancel
           </Button>
           <Button

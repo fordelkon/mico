@@ -31,15 +31,15 @@ function ReadStep({
       aria-current={active ? 'step' : undefined}
       className={
         active
-          ? 'flex items-start gap-2 rounded-md bg-surface-secondary/75 px-2 py-2'
-          : 'flex items-start gap-2 py-2 first:pt-0 last:pb-0'
+          ? 'flex items-start gap-2 bg-surface-well px-3 py-2'
+          : 'flex items-start gap-2 px-3 py-2'
       }
     >
       <span
         className={
           active
-            ? 'mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-brand/55 bg-surface-primary font-mono text-[11px] font-medium tabular-nums text-foreground'
-            : 'mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-border-subtle bg-surface-primary font-mono text-[11px] tabular-nums text-text-secondary'
+            ? 'mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-brand-border bg-brand-surface font-mono text-[11px] font-medium tabular-nums text-foreground'
+            : 'mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-border-hairline bg-surface-primary font-mono text-[11px] tabular-nums text-text-secondary'
         }
       >
         {index + 1}
@@ -49,7 +49,7 @@ function ReadStep({
           <span className="font-medium text-foreground">{step.tool}</span>
           {Object.entries(step.input).map(([key, value]) => (
             <span
-              className="inline-flex min-w-0 max-w-full items-baseline gap-1 rounded border border-border-subtle/80 bg-surface-primary/70 px-1.5 py-0.5 text-[11px]"
+              className="inline-flex min-w-0 max-w-full items-baseline gap-1 rounded border border-border-hairline bg-surface-well px-1.5 py-0.5 text-[11px]"
               key={key}
             >
               <span className="text-text-tertiary">{key}:</span>
@@ -107,19 +107,19 @@ function getProgramTrace(
     details: (
       <>
         {steps && (
-          <ol aria-label="Read steps" className="divide-y divide-border-subtle">
+          <ol aria-label="Read steps" className="divide-y divide-border-hairline">
             {steps.map((step, index) => (
               <ReadStep active={index === current} index={index} key={index} step={step} />
             ))}
           </ol>
         )}
         {settled && output !== undefined && (
-          <div className={steps ? 'mt-3 border-t border-border-subtle pt-2.5' : undefined}>
+          <div className={steps ? 'border-t border-border-hairline' : undefined}>
             <p
               className={
                 failed
-                  ? 'mb-1 text-[11px] font-medium text-destructive'
-                  : 'mb-1 text-[11px] font-medium text-foreground'
+                  ? 'border-b border-(--chat-stderr-border) bg-(--chat-stderr-surface) px-3 py-1.5 text-[11px] font-medium text-destructive'
+                  : 'border-b border-border-hairline bg-code-header px-3 py-1.5 text-[11px] font-medium text-text-secondary'
               }
             >
               {failed ? 'Error' : 'Final result'}
@@ -127,14 +127,16 @@ function getProgramTrace(
             <pre
               className={
                 failed
-                  ? 'm-0 overflow-x-auto rounded-md border border-danger-border/40 bg-danger-surface/35 p-2.5 font-mono text-xs whitespace-pre-wrap text-destructive'
-                  : 'm-0 overflow-x-auto rounded-md border border-border-subtle bg-surface-primary/65 p-2.5 font-mono text-xs whitespace-pre-wrap text-foreground'
+                  ? 'm-0 overflow-x-auto border-l-2 border-l-(--chat-stderr-accent) bg-(--chat-stderr-surface) p-3 font-mono text-xs whitespace-pre-wrap text-destructive'
+                  : 'm-0 overflow-x-auto bg-code-body p-3 font-mono text-xs whitespace-pre-wrap text-foreground'
               }
             >
               {output || '(No output)'}
             </pre>
             {presentation?.isTruncated && (
-              <p className="mt-1 text-[11px] text-text-tertiary">Preview truncated.</p>
+              <p className="border-t border-border-hairline px-3 py-1.5 text-[11px] text-text-tertiary">
+                Preview truncated.
+              </p>
             )}
           </div>
         )}

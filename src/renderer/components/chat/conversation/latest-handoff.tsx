@@ -1,5 +1,5 @@
 import type { TaskProgress } from '@mico/coding-agent/contracts'
-import { Badge, Button, Paper, Popover, PopoverContent, PopoverTrigger, Separator } from '@mico/ui'
+import { Badge, Button, Popover, PopoverContent, PopoverTrigger, Separator } from '@mico/ui'
 import { type ConversationTranscriptSource, useConversationTranscript } from '@renderer/hooks/chat'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import { ChevronDownIcon, ClipboardListIcon } from 'lucide-react'
@@ -45,7 +45,7 @@ function LatestHandoff({
       <PopoverTrigger asChild>
         <Button
           aria-label="Latest handoff"
-          className="h-7 shrink-0 gap-1.5 rounded-lg px-2 text-xs font-normal text-text-secondary transition-colors duration-150 hover:bg-muted/70 hover:text-text-primary"
+          className="h-7 shrink-0 gap-1.5 rounded-lg px-2 text-xs font-normal text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary"
           ink={false}
           size="sm"
           type="button"
@@ -90,25 +90,18 @@ function LatestHandoff({
             </Badge>
           )}
         </div>
-        <Separator className="bg-border-subtle/70" ink={false} variant="hairline" />
+        <Separator className="bg-border-hairline" ink={false} variant="hairline" />
         <div
           aria-label="Saved progress"
           className="min-h-0 overflow-y-auto overscroll-contain pr-1 focus-visible:outline-2 focus-visible:outline-ring"
           role="region"
           tabIndex={0}
         >
-          <Paper
-            className="rounded-lg border border-border-subtle/70 bg-surface-secondary/45 p-3 before:hidden"
-            ink={false}
-            shadow="none"
-            stock="card"
-          >
-            <TaskProgressDetails progress={progress} />
-          </Paper>
+          <TaskProgressDetails progress={progress} />
         </div>
         {progress.next.length > 0 && (
           <>
-            <Separator className="bg-border-subtle/70" ink={false} variant="hairline" />
+            <Separator className="bg-border-hairline" ink={false} variant="hairline" />
             <div className="flex items-center justify-between gap-3">
               <span className="text-xs text-text-secondary" role="status">
                 {feedback}

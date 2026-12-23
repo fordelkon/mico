@@ -32,7 +32,7 @@ function GenericToolTrace({
   return (
     <div className="tool-trace__detail overflow-hidden">
       <div
-        className="border-b border-border-subtle last:border-b-0"
+        className="border-b border-border-hairline last:border-b-0"
         role="log"
         aria-label="Tool input"
       >

@@ -28,25 +28,21 @@ const WriteToolTrace = React.memo(function WriteToolTrace({
       className="tool-trace__detail overflow-hidden"
       data-state={isDraft ? 'draft' : 'complete'}
     >
-      <div
-        className="tool-trace__content overflow-auto"
-        ref={viewportRef}
-        onScroll={onScroll}
-        tabIndex={0}
-        aria-label="File preview"
-        role="region"
-      >
-        <div ref={contentRef}>
-          <ChatCodeBlock
-            code={content}
-            isStreaming={isStreaming}
-            language={language}
-            outputLabel={isDraft ? 'Proposed file content' : 'File preview'}
-          />
-        </div>
-      </div>
+      <ChatCodeBlock
+        bodyAriaLabel="File preview"
+        bodyClassName="tool-trace__content overflow-auto"
+        bodyRef={viewportRef}
+        bodyRole="region"
+        bodyTabIndex={0}
+        code={content}
+        contentRef={contentRef}
+        isStreaming={isStreaming}
+        language={language}
+        onBodyScroll={onScroll}
+        outputLabel={isDraft ? 'Proposed file content' : 'File preview'}
+      />
       {isTruncated ? (
-        <p className="border-t border-border-subtle px-2.5 py-1.5 text-xs text-text-tertiary">
+        <p className="border-t border-border-hairline px-2.5 py-1.5 text-xs text-text-tertiary">
           Preview truncated.
         </p>
       ) : null}

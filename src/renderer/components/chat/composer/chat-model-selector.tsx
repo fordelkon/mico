@@ -75,7 +75,7 @@ function ChatModelSelector({
   const triggerButton = (
     <Button
       aria-label={selectedModel?.displayName ?? 'Select model'}
-      className="chat-model-selector__trigger h-7 min-w-0 max-w-[min(42cqw,18rem)] shrink gap-1.5 rounded-lg border-0 bg-transparent px-2 text-xs font-normal text-text-secondary transition-colors duration-150 hover:bg-muted/75 hover:text-text-primary"
+      className="chat-model-selector__trigger h-7 min-w-0 max-w-[min(42cqw,18rem)] shrink gap-1.5 rounded-lg border-0 bg-transparent px-2 text-xs font-normal text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary"
       disabled={disabled || !library}
       ink={false}
       type="button"
@@ -212,7 +212,7 @@ function ChatModelSelector({
       <Tooltip open={tooltipOpen} onOpenChange={onTooltipOpenChange}>
         {popover}
         {menuOpen ? null : (
-          <TooltipContent align="start" side="bottom">
+          <TooltipContent align="start" side="top">
             {selectedModel.displayName}
           </TooltipContent>
         )}

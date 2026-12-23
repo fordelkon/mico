@@ -95,11 +95,11 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
       shadow="slip"
       stock="paper"
     >
-      <div className="flex flex-wrap items-start justify-between gap-2.5 border-b border-border-subtle/70 pb-3">
+      <div className="flex flex-wrap items-start justify-between gap-2.5 border-b border-border-hairline pb-3">
         <div className="flex min-w-0 flex-1 items-start gap-2.5">
           <span
             aria-hidden="true"
-            className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-lg bg-danger-surface text-destructive"
+            className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-lg bg-warning-surface text-warning"
           >
             <HeaderIcon className="size-3.5" />
           </span>
@@ -110,7 +110,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
             <p className="text-xs text-text-secondary">{permission.reason}</p>
           </div>
         </div>
-        <Badge className="shrink-0 font-medium" ink={false} size="sm" variant="destructive">
+        <Badge className="shrink-0 font-medium" ink={false} size="sm" variant="warning">
           {permission.mcp ? 'MCP Call' : 'Approval required'}
         </Badge>
       </div>
@@ -142,14 +142,14 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         {input?.command !== undefined ? (
           <pre
             aria-label="Command"
-            className="whitespace-pre-wrap break-all rounded-lg bg-surface-secondary/65 p-2.5 font-mono text-xs text-foreground"
+            className="whitespace-pre-wrap break-all rounded-lg border border-border-hairline bg-code-body p-2.5 font-mono text-xs text-foreground"
           >
             {input.command}
           </pre>
         ) : editPreviews ? (
           <div
             aria-label="Proposed edit"
-            className="overflow-x-auto rounded-lg bg-surface-secondary/55"
+            className="overflow-x-auto rounded-lg border border-border-hairline bg-code-body"
           >
             {editPreviews.map((edit, index) => (
               <DiffPreview
@@ -165,14 +165,14 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         ) : input?.content !== undefined ? (
           <pre
             aria-label="Proposed file content"
-            className="whitespace-pre-wrap break-all rounded-lg bg-surface-secondary/65 p-2.5 font-mono text-xs text-foreground"
+            className="whitespace-pre-wrap break-all rounded-lg border border-border-hairline bg-code-body p-2.5 font-mono text-xs text-foreground"
           >
             {input.content || '(Empty file)'}
           </pre>
         ) : (
           <pre
             aria-label="Tool arguments"
-            className="whitespace-pre-wrap break-all rounded-lg bg-surface-secondary/65 p-2.5 font-mono text-xs text-foreground"
+            className="whitespace-pre-wrap break-all rounded-lg border border-border-hairline bg-code-body p-2.5 font-mono text-xs text-foreground"
           >
             {JSON.stringify(
               permission.mcp ? permission.input.arguments : permission.input,
@@ -183,9 +183,9 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         )}
       </div>
 
-      <div className="flex items-center justify-between gap-2 border-t border-border-subtle/70 pt-3">
+      <div className="flex items-center justify-end gap-2 border-t border-border-hairline pt-3">
         <Button
-          className="rounded-lg text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-muted/75 hover:text-text-primary active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+          className="rounded-lg text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
           disabled={submitting}
           ink={false}
           onClick={() => void respond('deny')}
@@ -196,12 +196,13 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
           Deny
         </Button>
         <Button
-          className="rounded-lg bg-foreground text-background shadow-xs transition-[background-color,color,transform] duration-150 ease-out hover:bg-foreground/90 active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+          className="rounded-lg shadow-xs transition-[background-color,color,transform] duration-150 ease-out active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
           disabled={submitting}
           ink={false}
           onClick={() => void respond('allow')}
           size="sm"
           type="button"
+          variant="default"
         >
           Allow once
         </Button>

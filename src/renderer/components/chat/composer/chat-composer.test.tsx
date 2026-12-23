@@ -782,7 +782,7 @@ describe('ChatComposer', () => {
     expect(screen.getByText('review', { exact: true })).toBeVisible()
     expect(screen.getByText('Review the changes.', { exact: true })).toBeVisible()
     expect(screen.getByText('manual', { exact: true })).toBeVisible()
-    expect(screen.queryByText('$review', { exact: true })).toBeNull()
+    expect(screen.getByRole('option', { name: /\$review/ })).toBeVisible()
     expect(screen.queryByText('Manual only')).toBeNull()
     expect(screen.queryByText('Project · .agents')).toBeNull()
     await user.keyboard('{ArrowDown}{Tab}')

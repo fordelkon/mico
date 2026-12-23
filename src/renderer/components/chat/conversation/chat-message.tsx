@@ -15,7 +15,7 @@ import {
   MessageFooter
 } from '@mico/ui'
 import type { MicoUIMessage } from '@renderer/types/chat'
-import { formatExactBytes, utf8ByteLength } from '@renderer/utils/format-bytes'
+import { formatCompactBytes, utf8ByteLength } from '@renderer/utils/format-bytes'
 import { CheckIcon, CircleMinusIcon, CopyIcon, FileTextIcon } from 'lucide-react'
 import * as React from 'react'
 
@@ -94,7 +94,7 @@ function formatDocumentAttachment(data: DocumentPartData): DocumentAttachment {
     return { name: data.name, size: cached.size }
   }
 
-  const size = formatExactBytes(utf8ByteLength(data.text))
+  const size = formatCompactBytes(utf8ByteLength(data.text))
   documentSizeCache.set(data, { size, text: data.text })
   return { name: data.name, size }
 }
@@ -368,7 +368,7 @@ function ChatMessageComponent({
 
   return (
     <Message align={isUser ? 'end' : 'start'}>
-      <MessageContent className="gap-1.5">
+      <MessageContent className={isUser ? 'gap-1.5' : 'gap-2.5'}>
         {documents.length > 0 ? (
           <AttachmentGroup aria-label="Attached documents">
             {documents.map(({ name, size }, index) => (
@@ -429,7 +429,7 @@ function ChatMessageComponent({
             variant="muted"
             className="[--ll-paper-shade:var(--chat-user)] *:data-[slot=bubble-content]:bg-chat-user *:data-[slot=bubble-content]:text-chat-user-foreground *:data-[slot=bubble-content]:data-ink-ready:bg-transparent"
           >
-            <BubbleContent className="rounded-(--radius-message) border-0 px-4 py-2.5 text-[15px] leading-[1.6]">
+            <BubbleContent className="rounded-(--radius-message) border-0 px-4 py-2.5 text-[length:clamp(0.875rem,calc(var(--chat-reply-size,15.5px)*0.96),1.125rem)] leading-[1.6]">
               <div data-testid="answer-content">
                 <MessageText isStreaming={isStreaming} text={text} />
               </div>
@@ -445,10 +445,10 @@ function ChatMessageComponent({
           ) : null)}
         {canCopy && (
           <MessageFooter
-            className={`min-h-6 gap-0.5 text-text-tertiary transition-opacity duration-150 ease-out motion-reduce:transition-none ${showActions ? '' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100'}`}
+            className={`min-h-6 gap-0.5 text-text-tertiary transition-opacity duration-150 ease-out motion-reduce:transition-none${!isUser ? ' -ml-1.5' : ''} ${showActions ? '' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100'}`}
           >
             <IconTooltipButton
-              className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-out hover:bg-surface-secondary/80 hover:text-text-primary active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
+              className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
               icon={
                 <IconSwap
                   from={<CopyIcon aria-hidden="true" />}

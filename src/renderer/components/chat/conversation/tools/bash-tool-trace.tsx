@@ -47,7 +47,7 @@ const BashToolTrace = React.memo(function BashToolTrace({
     await navigator.clipboard?.writeText(command)
     setCopiedCommand(true)
     if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
-    copyTimerRef.current = window.setTimeout(() => setCopiedCommand(false), 1600)
+    copyTimerRef.current = window.setTimeout(() => setCopiedCommand(false), 1800)
   }, [command])
 
   const heightToggleLabel = expandedHeight ? 'Collapse terminal height' : 'Expand terminal height'
@@ -67,7 +67,7 @@ const BashToolTrace = React.memo(function BashToolTrace({
               <Button
                 aria-label={heightToggleLabel}
                 aria-pressed={expandedHeight}
-                className="rounded-full text-text-tertiary hover:bg-background/70 hover:text-foreground"
+                className="rounded-lg text-text-tertiary hover:bg-surface-hover hover:text-text-primary"
                 ink={false}
                 size="icon-xs"
                 title={heightToggleLabel}
@@ -84,7 +84,7 @@ const BashToolTrace = React.memo(function BashToolTrace({
             )}
             <Button
               aria-label={copiedCommand ? 'Copied command' : 'Copy command'}
-              className="rounded-full text-text-tertiary hover:bg-background/70 hover:text-foreground"
+              className="rounded-lg text-text-tertiary hover:bg-surface-hover hover:text-text-primary"
               ink={false}
               size="icon-xs"
               title={copiedCommand ? 'Copied command' : 'Copy command'}
@@ -93,7 +93,7 @@ const BashToolTrace = React.memo(function BashToolTrace({
               onClick={copyCommand}
             >
               {copiedCommand ? (
-                <CheckIcon aria-hidden="true" className="size-3.5" />
+                <CheckIcon aria-hidden="true" className="size-3.5 text-success" />
               ) : (
                 <CopyIcon aria-hidden="true" className="size-3.5" />
               )}
@@ -113,7 +113,7 @@ const BashToolTrace = React.memo(function BashToolTrace({
       >
         <div ref={contentRef}>
           {cleanOutput ? (
-            <div className="border-b border-border-subtle last:border-b-0">
+            <div className="border-b border-border-hairline last:border-b-0">
               <ChatCodeBlock
                 code={cleanOutput}
                 isStreaming={isStreaming}
@@ -143,7 +143,7 @@ const BashToolTrace = React.memo(function BashToolTrace({
         </div>
       </div>
       {isTruncated || (!command && hasOutput) ? (
-        <div className="flex items-center justify-between gap-2 border-t border-border-subtle px-2.5 py-1 text-xs text-text-tertiary">
+        <div className="flex items-center justify-between gap-2 border-t border-border-hairline px-2.5 py-1 text-xs text-text-tertiary">
           <span>{isTruncated ? 'Output truncated.' : null}</span>
           {!command && hasOutput ? (
             <Button

@@ -146,26 +146,27 @@ function EmptyConversation(): React.JSX.Element {
     <Empty aria-label="Empty conversation" className="flex-none gap-0 p-0 pb-7 sm:pb-8" ink={false}>
       <EmptyHeader className="w-full max-w-2xl gap-3">
         <StationeryVignette />
-        <h1 className="font-serif text-[1.875rem] leading-[1.14] font-normal tracking-tight text-text-primary sm:text-[2.375rem]">
+        <h1 className="font-serif text-[1.875rem] leading-[1.14] font-normal tracking-heading text-text-primary sm:text-[2.375rem]">
           How can I help you today?
         </h1>
-        <p className="max-w-136 font-sans text-sm leading-[1.6] text-text-tertiary dark:text-text-secondary/80">
+        <p className="max-w-136 font-sans text-sm leading-[1.6] text-text-tertiary">
           A quiet desk for inspecting code, drafting live diffs, and verifying checks together.
         </p>
         <ul
           aria-label="Workspace capabilities"
-          className="mt-2 flex flex-wrap items-center justify-center gap-2 text-xs text-text-secondary/85 dark:text-text-secondary/90"
+          className="mt-2.5 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 text-xs text-text-tertiary"
         >
-          {WORKSPACE_CUES.map(({ label, Icon }) => (
-            <li
-              className="inline-flex items-center gap-1.5 rounded-full border border-border-subtle/75 bg-surface-secondary/60 px-3 py-1 shadow-2xs dark:border-border-subtle/85 dark:bg-surface-primary/55"
-              key={label}
-            >
-              <Icon
-                aria-hidden="true"
-                className="size-3.5 shrink-0 text-brand/85 dark:text-brand"
-              />
-              <span className="tracking-[-0.005em]">{label}</span>
+          {WORKSPACE_CUES.map(({ label, Icon }, index) => (
+            <li className="inline-flex items-center gap-2.5" key={label}>
+              {index > 0 ? (
+                <span aria-hidden="true" className="select-none text-border-strong">
+                  ·
+                </span>
+              ) : null}
+              <span className="inline-flex items-center gap-1.5">
+                <Icon aria-hidden="true" className="size-3.5 shrink-0 text-brand/80" />
+                <span className="tracking-[-0.005em]">{label}</span>
+              </span>
             </li>
           ))}
         </ul>

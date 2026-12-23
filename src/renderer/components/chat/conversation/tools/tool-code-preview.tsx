@@ -31,13 +31,13 @@ function ToolCodePreview({
   showLineNumbers?: boolean
 }): React.JSX.Element {
   return (
-    <div
-      aria-label={label}
-      aria-live="off"
-      className="tool-trace__content tool-trace__detail overflow-auto"
-      role="log"
-    >
+    <div className="tool-trace__detail overflow-hidden">
       <ChatCodeBlock
+        bodyAriaLabel={label}
+        bodyAriaLive="off"
+        bodyClassName="tool-trace__content overflow-auto"
+        bodyRole="log"
+        bodyTabIndex={0}
         code={content}
         isStreaming={isStreaming}
         language={language}

@@ -111,7 +111,7 @@ function ComposerCompletionPopover({
             ink={true}
             radius={12}
             seed="composer-completion"
-            className="flex max-h-[min(19rem,var(--radix-popover-content-available-height))] w-full flex-col rounded-xl shadow-md"
+            className="flex max-h-[min(19rem,var(--radix-popover-content-available-height))] w-full flex-col rounded-xl"
           >
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
               {status === 'loading' ? (
@@ -188,9 +188,14 @@ function ComposerCompletionPopover({
                             <span className="truncate text-sm font-medium">{item.label}</span>
                           </span>
                         ) : (
-                          <span className="flex w-full min-w-0 items-center justify-between gap-2">
-                            <span className="min-w-0 truncate text-sm font-medium">
-                              {item.name}
+                          <span className="flex w-full min-w-0 items-baseline justify-between gap-2">
+                            <span className="flex min-w-0 items-baseline gap-0.5">
+                              <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                                $
+                              </span>
+                              <span className="min-w-0 truncate text-sm font-medium">
+                                {item.name}
+                              </span>
                             </span>
                             <Badge
                               variant="outline"
@@ -256,23 +261,53 @@ function ComposerCompletionPopover({
                 </div>
               ) : null}
             </div>
-            <Separator variant="hairline" ink={false} className="bg-border-subtle/60" />
+            <Separator variant="hairline" ink={false} className="bg-border-hairline" />
             <div
               aria-hidden="true"
-              className="flex shrink-0 flex-wrap gap-x-4 gap-y-1 rounded-b-[11px] bg-surface-secondary/35 px-3 py-1.5 text-xs text-text-tertiary"
+              className="flex shrink-0 flex-wrap gap-x-4 gap-y-1 rounded-b-[11px] bg-surface-well/70 px-3 py-1.5 text-xs text-text-tertiary"
             >
               {matches.length > 0 && (
                 <>
-                  <span>
-                    <Kbd ink={false}>↑</Kbd> <Kbd ink={false}>↓</Kbd> Navigate
+                  <span className="inline-flex items-center gap-1">
+                    <Kbd
+                      className="border border-border-subtle bg-surface-well text-text-secondary"
+                      ink={false}
+                    >
+                      ↑
+                    </Kbd>
+                    <Kbd
+                      className="border border-border-subtle bg-surface-well text-text-secondary"
+                      ink={false}
+                    >
+                      ↓
+                    </Kbd>
+                    <span>Navigate</span>
                   </span>
-                  <span>
-                    <Kbd ink={false}>↵</Kbd> <Kbd ink={false}>Tab</Kbd> Select
+                  <span className="inline-flex items-center gap-1">
+                    <Kbd
+                      className="border border-border-subtle bg-surface-well text-text-secondary"
+                      ink={false}
+                    >
+                      ↵
+                    </Kbd>
+                    <Kbd
+                      className="border border-border-subtle bg-surface-well text-text-secondary"
+                      ink={false}
+                    >
+                      Tab
+                    </Kbd>
+                    <span>Select</span>
                   </span>
                 </>
               )}
-              <span>
-                <Kbd ink={false}>esc</Kbd> Close
+              <span className="inline-flex items-center gap-1">
+                <Kbd
+                  className="border border-border-subtle bg-surface-well text-text-secondary"
+                  ink={false}
+                >
+                  esc
+                </Kbd>
+                <span>Close</span>
               </span>
             </div>
           </Paper>

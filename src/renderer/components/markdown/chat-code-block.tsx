@@ -2,16 +2,24 @@ import { CheckIcon, CopyIcon, FileCode2Icon, WrapTextIcon } from 'lucide-react'
 import * as React from 'react'
 import type { ThemedToken } from 'shiki/core'
 
-import { Button, Spinner } from '@mico/ui'
+import { Button, IconSwap, IconTooltipButton, Spinner } from '@mico/ui'
 import { cn } from '@mico/ui/lib/utils'
 
 import { useReadingPreferences } from '../settings/appearances/reading-preferences'
 import { useStreamingCodeHighlight } from './use-streaming-code-highlight'
 
 type ChatCodeBlockProps = {
+  bodyAriaLabel?: string
+  bodyAriaLive?: React.AriaAttributes['aria-live']
+  bodyClassName?: string
+  bodyRef?: React.Ref<HTMLDivElement>
+  bodyRole?: React.AriaRole
+  bodyTabIndex?: number
   code: string
+  contentRef?: React.Ref<HTMLDivElement>
   isStreaming: boolean
   language?: string
+  onBodyScroll?: React.UIEventHandler<HTMLDivElement>
   /** Embedded output delegates its surface and live announcements to the enclosing trace. */
   outputLabel?: string
   showLineNumbers?: boolean
@@ -79,7 +87,7 @@ const CodeRow = React.memo(function CodeRow({
   return (
     <span className={rowClassName}>
       {showLineNumbers ? (
-        <span className="select-none pr-3 text-right tabular-nums text-text-tertiary/45">
+        <span className="select-none pr-3 text-right tabular-nums text-text-tertiary/65">
           {lineNumber}
         </span>
       ) : null}
@@ -89,9 +97,17 @@ const CodeRow = React.memo(function CodeRow({
 })
 
 const ChatCodeBlock = React.memo(function ChatCodeBlock({
+  bodyAriaLabel,
+  bodyAriaLive,
+  bodyClassName,
+  bodyRef,
+  bodyRole,
+  bodyTabIndex,
   code,
+  contentRef,
   isStreaming,
   language,
+  onBodyScroll,
   outputLabel,
   showLineNumbers: allowLineNumbers = true
 }: ChatCodeBlockProps): React.JSX.Element {
@@ -135,7 +151,7 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
     await navigator.clipboard?.writeText(codeRef.current)
     setCopied(true)
     if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
-    copyTimerRef.current = window.setTimeout(() => setCopied(false), 1600)
+    copyTimerRef.current = window.setTimeout(() => setCopied(false), 1800)
   }, [])
 
   const toggleWrapLines = React.useCallback(
@@ -143,13 +159,35 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
     [wrap]
   )
 
+  const preElement = (
+    <pre
+      className={cn(
+        'm-0 font-mono text-xs leading-5 text-foreground/90',
+        wrapLines ? 'min-w-0' : 'min-w-max'
+      )}
+    >
+      <code>
+        {lines.map((line, index) => (
+          <CodeRow
+            key={index}
+            code={line}
+            lineNumber={index + 1}
+            rowClassName={rowClassName}
+            showLineNumbers={showLineNumbers}
+            tokens={activeTokenLines?.[index]}
+            wrapLines={wrapLines}
+          />
+        ))}
+      </code>
+    </pre>
+  )
+
   return (
     <div
       aria-busy={isStreaming}
       className={cn(
-        'w-full overflow-hidden text-sm',
-        !outputLabel &&
-          'my-4 rounded-xl border border-border-subtle bg-surface-secondary/65 dark:bg-surface-tertiary'
+        'flex w-full flex-col overflow-hidden text-sm',
+        !outputLabel && 'my-4 rounded-xl border border-border-subtle bg-code-body'
       )}
       data-slot="code-block"
       data-state={isStreaming ? 'streaming' : 'complete'}
@@ -157,8 +195,8 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
     >
       <div
         className={cn(
-          'flex items-center gap-2',
-          outputLabel ? 'h-8 px-2.5' : 'h-9 border-b border-border-subtle/70 px-3.5'
+          'flex shrink-0 items-center gap-2 border-b border-border-hairline bg-code-header',
+          outputLabel ? 'h-8 px-2.5' : 'h-9 px-3.5'
         )}
       >
         {outputLabel ? (
@@ -181,65 +219,65 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
               Writing
             </span>
           ) : null}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            ink={false}
+          <IconTooltipButton
             aria-pressed={wrapLines}
-            aria-label={wrapLines ? 'Disable line wrap' : 'Wrap lines'}
-            title={wrapLines ? 'Disable line wrap' : 'Wrap lines'}
-            onClick={toggleWrapLines}
-            className={cn(
-              'rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-out hover:bg-surface-primary/80 hover:text-text-primary active:translate-y-0 active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100',
-              wrapLines && 'bg-surface-primary/80 text-text-primary'
-            )}
-          >
-            <WrapTextIcon aria-hidden="true" className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
+            className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:translate-y-0 active:scale-[0.95] aria-pressed:bg-surface-active aria-pressed:text-text-primary motion-reduce:transition-none motion-reduce:active:scale-100"
+            icon={<WrapTextIcon aria-hidden="true" className="size-3.5" />}
             ink={false}
-            aria-label={copied ? 'Copied' : 'Copy code'}
-            title={copied ? 'Copied' : 'Copy code'}
-            onClick={copy}
-            className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-out hover:bg-surface-primary/80 hover:text-text-primary active:translate-y-0 active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
-          >
-            {copied ? (
-              <CheckIcon aria-hidden="true" className="size-3.5 text-success" />
-            ) : (
-              <CopyIcon aria-hidden="true" className="size-3.5" />
-            )}
-          </Button>
+            label={wrapLines ? 'Disable line wrap' : 'Wrap lines'}
+            onClick={toggleWrapLines}
+            size="icon-sm"
+            tooltip={wrapLines ? 'Disable line wrap' : 'Wrap lines'}
+            type="button"
+          />
+          {outputLabel ? (
+            <IconTooltipButton
+              className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:translate-y-0 active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
+              icon={
+                <IconSwap
+                  from={<CopyIcon aria-hidden="true" className="size-3.5" />}
+                  state={copied ? 'to' : 'from'}
+                  to={<CheckIcon aria-hidden="true" className="size-3.5 text-success" />}
+                />
+              }
+              ink={false}
+              label={copied ? 'Copied' : 'Copy code'}
+              onClick={copy}
+              size="icon-sm"
+              tooltip={copied ? 'Copied' : 'Copy code'}
+              type="button"
+            />
+          ) : (
+            <Button
+              aria-label={copied ? 'Copied' : 'Copy code'}
+              className="h-6.5 min-w-20 justify-center gap-1.5 rounded-md px-2 text-xs font-medium text-text-secondary transition-[transform,scale,background-color,color] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:translate-y-0 active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
+              ink={false}
+              onClick={copy}
+              size="xs"
+              type="button"
+              variant="ghost"
+            >
+              <IconSwap
+                className="size-3.5"
+                from={<CopyIcon aria-hidden="true" className="size-3.5" />}
+                state={copied ? 'to' : 'from'}
+                to={<CheckIcon aria-hidden="true" className="size-3.5 text-success" />}
+              />
+              <span>{copied ? 'Copied' : 'Copy'}</span>
+            </Button>
+          )}
         </div>
       </div>
       <div
-        role={isStreaming && !outputLabel ? 'log' : undefined}
-        aria-live={isStreaming && !outputLabel ? 'polite' : undefined}
-        className={cn('overflow-x-auto', outputLabel ? 'py-2' : 'py-3')}
+        aria-label={bodyAriaLabel}
+        aria-live={bodyAriaLive ?? (isStreaming && !outputLabel ? 'polite' : undefined)}
+        className={cn('overflow-x-auto', outputLabel ? 'py-2' : 'py-3', bodyClassName)}
+        onScroll={onBodyScroll}
+        ref={bodyRef}
+        role={bodyRole ?? (isStreaming && !outputLabel ? 'log' : undefined)}
+        tabIndex={bodyTabIndex}
       >
-        <pre
-          className={cn(
-            'm-0 font-mono text-xs leading-5 text-foreground/90',
-            wrapLines ? 'min-w-0' : 'min-w-max'
-          )}
-        >
-          <code>
-            {lines.map((line, index) => (
-              <CodeRow
-                key={index}
-                code={line}
-                lineNumber={index + 1}
-                rowClassName={rowClassName}
-                showLineNumbers={showLineNumbers}
-                tokens={activeTokenLines?.[index]}
-                wrapLines={wrapLines}
-              />
-            ))}
-          </code>
-        </pre>
+        {contentRef ? <div ref={contentRef}>{preElement}</div> : preElement}
       </div>
     </div>
   )

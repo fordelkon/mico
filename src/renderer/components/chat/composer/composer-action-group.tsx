@@ -165,13 +165,13 @@ function ComposerActionGroup({
   const hasSecondaryAction = showContext || showFollowUps
   const primaryToneClass = primaryDisabled
     ? 'not-data-ink-ready:bg-muted not-data-ink-ready:text-text-tertiary/60 not-data-ink-ready:disabled:opacity-100'
-    : 'text-white not-data-ink-ready:bg-brand not-data-ink-ready:shadow-xs not-data-ink-ready:hover:bg-brand/90'
+    : 'text-brand-foreground not-data-ink-ready:bg-brand not-data-ink-ready:shadow-xs not-data-ink-ready:hover:bg-brand/90'
 
   return (
     <EnsureComposerTooltipProvider>
       {showContext && (
         <Button
-          className="ml-auto shrink-0"
+          className="ml-auto h-7 shrink-0 rounded-lg"
           disabled={isSending || isComposing}
           ink={false}
           size="sm"
@@ -188,7 +188,7 @@ function ComposerActionGroup({
               type="button"
               variant="secondary"
               size="sm"
-              buttonClassName="chat-composer-footer__follow-up h-7.5 gap-1.5 rounded-lg border-0 bg-surface-secondary text-xs font-medium text-text-primary transition-[background-color,color,transform] duration-150 ease-out hover:bg-muted active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+              buttonClassName="chat-composer-footer__follow-up h-7 gap-1.5 rounded-lg border-0 bg-surface-well text-xs font-medium text-text-primary transition-[background-color,color,transform] duration-150 ease-out hover:bg-surface-hover active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
               label="Queue message"
               ariaKeyshortcuts={followUp === 'queue' ? modifiedShortcut : undefined}
               tooltip={
@@ -210,7 +210,7 @@ function ComposerActionGroup({
               type="button"
               variant="secondary"
               size="sm"
-              buttonClassName="chat-composer-footer__follow-up h-7.5 gap-1.5 rounded-lg border-0 bg-surface-secondary text-xs font-medium text-text-primary transition-[background-color,color,transform] duration-150 ease-out hover:bg-muted active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+              buttonClassName="chat-composer-footer__follow-up h-7 gap-1.5 rounded-lg border-0 bg-surface-well text-xs font-medium text-text-primary transition-[background-color,color,transform] duration-150 ease-out hover:bg-surface-hover active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
               label="Steer current reply"
               ariaKeyshortcuts={followUp === 'steer' ? modifiedShortcut : undefined}
               tooltip={

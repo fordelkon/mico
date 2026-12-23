@@ -256,7 +256,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
 
   return (
     <div
-      className={`chat-paper paper-canvas flex min-h-0 flex-1 flex-col overflow-hidden${isConversationOpen ? '' : ' pb-20'}`}
+      className="chat-paper paper-canvas flex min-h-0 flex-1 flex-col overflow-hidden"
       onKeyDown={(event) => {
         if (
           contextRequest &&
@@ -288,7 +288,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
         <div className="flex min-h-0 flex-1 flex-col">
           <header
             aria-label="Conversation workspace"
-            className="workspace-header-safe flex h-12 shrink-0 items-center gap-3 border-b border-border-subtle/55 px-4 sm:px-5"
+            className="workspace-header-safe flex h-12 shrink-0 items-center gap-3 border-b border-border-hairline px-4 sm:px-5"
             role="group"
           >
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -310,7 +310,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
                 </>
               )}
               <span
-                className="min-w-0 truncate text-[13px] font-medium text-text-secondary"
+                className="min-w-0 truncate text-[13px] font-medium text-text-primary"
                 title={session.activeConversation.title}
               >
                 {session.activeConversation.title}
@@ -363,18 +363,14 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
       ) : (
         <>
           <div aria-hidden="true" className="workspace-header-safe h-12 shrink-0" />
-          <div className="flex min-h-0 flex-auto flex-col items-center overflow-y-auto px-4">
+          <div className="flex min-h-0 flex-[0.9_1_auto] flex-col items-center overflow-y-auto px-4">
             <div className="mt-auto w-full">{contextReport ?? <EmptyConversation />}</div>
           </div>
         </>
       )}
       <div
         data-conversation-open={isConversationOpen ? 'true' : undefined}
-        className={
-          isConversationOpen
-            ? 'chat-bottom-dock flex w-full shrink-0 flex-col'
-            : 'chat-bottom-dock flex w-full shrink-0 flex-col px-4'
-        }
+        className="chat-bottom-dock flex w-full shrink-0 flex-col"
       >
         {isConversationOpen ? (
           <div className="chat-bottom-dock__stack flex w-full flex-col gap-2">
@@ -390,7 +386,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
         ) : null}
         {composer}
       </div>
-      {isConversationOpen ? null : <div aria-hidden="true" className="min-h-0 flex-1" />}
+      {isConversationOpen ? null : <div aria-hidden="true" className="min-h-0 flex-[1.3_1_0%]" />}
     </div>
   )
 }
