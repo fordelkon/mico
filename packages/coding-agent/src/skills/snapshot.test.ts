@@ -17,7 +17,8 @@ import { promisify } from 'node:util'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { createSkillSnapshot, skillCatalog } from './snapshot'
+import { SkillCatalogSchema } from '../contracts'
+import { createSkillSnapshot, skillCatalog, skillSettingsCatalog } from './snapshot'
 
 const temporaryDirectories: string[] = []
 
@@ -284,6 +285,60 @@ describe('skill snapshots', () => {
       'Updated instructions'
     )
     await expect(snapshot.load(base)).rejects.toThrow('Unknown skill')
+  })
+
+  it.each([
+    { format: 'list', declaration: 'allowed-tools:\n  - Bash' },
+    { format: 'string', declaration: 'allowed-tools: Read, Bash(git status:*)' }
+  ])(
+    'user imports a skill when allowed-tools is a $format, then the catalog stays quiet and only instructions load',
+    async ({ declaration }) => {
+      const { cwd, home } = await workspace()
+      await skill(
+        join(home, '.agents/skills'),
+        'external-review',
+        `${validMetadata}\n${declaration}`
+      )
+      const snapshot = await createSkillSnapshot(cwd, home)
+      expect(snapshot.diagnostics).toEqual([])
+      expect(snapshot.skills.map(({ name }) => name)).toEqual(['review'])
+      const instructions = await snapshot.loadForUser('user-agents:review')
+      expect(instructions).toContain('Original instructions')
+      expect(instructions).not.toContain('Bash')
+    }
+  )
+
+  it('user imports a manual skill when its description is long, then the catalog preview fits and the full document stays intact', async () => {
+    const { cwd, home } = await workspace()
+    const description = 'a'.repeat(1022) + '😀' + ' more details'.repeat(60)
+    const metadata = `name: transitions-dev\ndisable-model-invocation: true\ndescription: ${description}`
+    await skill(join(home, '.agents/skills'), 'transitions-dev', metadata)
+    const snapshot = await createSkillSnapshot(cwd, home)
+    const catalog = SkillCatalogSchema.parse(skillSettingsCatalog(snapshot))
+    expect(catalog.diagnostics).toEqual([])
+    expect(catalog.skills[0]).toMatchObject({
+      id: 'user-agents:transitions-dev',
+      disableModelInvocation: true,
+      description: 'a'.repeat(1022) + '…'
+    })
+    expect(snapshot.readDocument('user-agents:transitions-dev').content).toContain(description)
+    await expect(snapshot.loadForUser('user-agents:transitions-dev')).resolves.toContain(
+      'Original instructions'
+    )
+  })
+
+  it('user imports a malformed tool declaration when discovering skills, then the warning identifies the field and the skill stays usable', async () => {
+    const { cwd, home } = await workspace()
+    await skill(
+      join(home, '.agents/skills'),
+      'review',
+      `${validMetadata}\nallowed-tools: { Bash: true }`
+    )
+    const snapshot = await createSkillSnapshot(cwd, home)
+    expect(snapshot.diagnostics[0]?.message).toContain(
+      'string or a list of strings for "allowed-tools"'
+    )
+    await expect(snapshot.load('review')).resolves.toContain('Original instructions')
   })
 
   it('user has invalid or oversized skills when discovering, then usable skills remain with diagnostics', async () => {

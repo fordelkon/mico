@@ -1,13 +1,17 @@
 import { parseDocument } from 'yaml'
 import { z } from 'zod'
+import { MAX_SKILL_DESCRIPTION_LENGTH } from '../contracts/skills'
 
 // Compatibility with agents that allow dots, underscores, and leading digits in
 // skill names; the pattern still bounds the name to 1-64 lowercase characters.
 const skillNamePattern = /^[a-z0-9][a-z0-9._-]{0,63}$/
+const allowedToolsSchema = z.union([z.string(), z.array(z.string())]).optional()
 
 const skillMetadataSchema = z.object({
   name: z.string().min(1).max(64).regex(skillNamePattern),
-  description: z.string().trim().min(1).max(1024),
+  description: z.string().trim().min(1).transform(catalogDescription),
+  // Tool hints from other clients never grant permissions in Mico.
+  'allowed-tools': z.unknown().optional(),
   'disable-model-invocation': z.boolean().optional().default(false),
   'user-invocable': z.boolean().optional().default(true)
 })
@@ -21,16 +25,16 @@ interface ParsedSkillDocument {
   warnings: readonly string[]
 }
 
+function catalogDescription(description: string): string {
+  if (description.length <= MAX_SKILL_DESCRIPTION_LENGTH) return description
+  // Reserve one UTF-16 unit for the ellipsis and keep surrogate pairs intact.
+  const end = MAX_SKILL_DESCRIPTION_LENGTH - 1
+  const last = description.charCodeAt(end - 1)
+  return description.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end).trimEnd() + '…'
+}
+
 function derivedDescription(body: string): string {
-  const line = body
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .find((line) => line.length > 0)
-  if (!line) return 'No description provided.'
-  if (line.length <= 1024) return line
-  // Truncate within the UTF-16 length cap without splitting a surrogate pair.
-  const end = line.charCodeAt(1023) >= 0xd800 && line.charCodeAt(1023) <= 0xdbff ? 1023 : 1024
-  return line.slice(0, end)
+  return body.split(/\r?\n/).find((line) => line.trim()) ?? 'No description provided.'
 }
 
 function parseSkillDocument(text: string, fallbackName: string): ParsedSkillDocument {
@@ -65,13 +69,15 @@ function parseSkillDocument(text: string, fallbackName: string): ParsedSkillDocu
   const metadata: unknown = document.toJS({ maxAliasCount: 0 })
   const parsed = skillMetadataSchema.safeParse(metadata)
   if (!parsed.success) throw new Error(`Invalid skill metadata: ${parsed.error.message}`)
-  const unsupported = ['context', 'agent', 'allowed-tools', 'hooks', 'model', 'effort']
+  const unsupported = ['context', 'agent', 'hooks', 'model', 'effort']
   const warnings = unsupported
     .filter((key) => document.has(key))
     .map(
       (key) =>
         `Skill field "${key}" is unsupported; this service only loads instructions and reads resources.`
     )
+  if (!allowedToolsSchema.safeParse(parsed.data['allowed-tools']).success)
+    warnings.push('Use a string or a list of strings for "allowed-tools" in SKILL.md.')
   return {
     name: parsed.data.name,
     description: parsed.data.description,

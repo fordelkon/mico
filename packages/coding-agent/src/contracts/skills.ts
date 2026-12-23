@@ -15,6 +15,7 @@ const SkillSourceSchema = z.enum([
   'user-gemini'
 ])
 const SkillIdSchema = z.string().trim().min(1).max(512)
+const MAX_SKILL_DESCRIPTION_LENGTH = 1024
 // Compatibility with agents that allow dots, underscores, and leading digits.
 const SkillNameSchema = z
   .string()
@@ -44,7 +45,7 @@ const SkillCatalogSchema = z.object({
     z.object({
       id: SkillIdSchema,
       name: SkillNameSchema,
-      description: z.string().min(1).max(1024),
+      description: z.string().min(1).max(MAX_SKILL_DESCRIPTION_LENGTH),
       source: SkillSourceSchema,
       userInvocable: z.boolean(),
       disableModelInvocation: z.boolean()
@@ -66,6 +67,7 @@ type SkillDocument = z.infer<typeof SkillDocumentSchema>
 
 export type { ChatSkillInvocationPart, SkillCatalog, SkillDocument, SkillSource }
 export {
+  MAX_SKILL_DESCRIPTION_LENGTH,
   ChatSkillInvocationPartSchema,
   SkillCatalogRequestSchema,
   SkillCatalogSchema,

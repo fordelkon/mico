@@ -51,6 +51,8 @@ The first step includes memory in its base estimate. With the remaining space it
 
 ### Find and invoke a skill
 
+Mico limits catalog descriptions to 1,024 UTF-16 units and preserves the complete `SKILL.md` for inspection. It accepts `allowed-tools` as a string or a list of strings for compatibility. Tool access and approvals still follow Mico's settings and hooks.
+
 1. The [snapshot](../packages/coding-agent/src/skills/snapshot.ts) captures skill documents locally. [Project roots](../packages/coding-agent/src/skills/roots.ts) win over same-name user entries. Disabling the winner does not activate a shadowed copy. Check **Settings → Skills** for diagnostics.
 2. The [directory](../packages/coding-agent/src/prompt/agent-instructions.ts) considers only model-invocable skills. Up to 4 KiB of ID and description rows can stay in the prefix. If all rows do not fit, it tries the entire project subset, otherwise just an availability count. Without an explicit invocation, Mico can suggest up to three remaining matches in a separate 2 KiB row budget. It uses the first 8,192 UTF-16 units of the current text, favoring exact names, then name and description overlap, including Chinese character pairs. Suggestions carry no authorization.
 3. [`SearchSkills`](../packages/coding-agent/src/tools/skill-tools.ts) pages through eligible metadata in up to 16 KiB. `LoadSkill` returns instructions by ID or exact name. `ReadSkillResource` reads a relative text resource on demand inside the skill directory. Formatted limits are 256 KiB and 48 KiB respectively. These tools cannot execute scripts.
