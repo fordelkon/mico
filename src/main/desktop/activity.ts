@@ -62,6 +62,7 @@ class DesktopActivity {
     const notification = new Notification({ title: 'Mico', body, silent: !prefs.sound })
     notification.on('click', () => {
       if (!window.isDestroyed()) {
+        if (window.isMinimized()) window.restore()
         window.show()
         window.focus()
       }

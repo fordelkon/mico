@@ -4,7 +4,12 @@ export enum IpcChannel {
   SystemSettings_Manage = 'system-settings:manage',
   Preferences_Get = 'preferences:get',
   Preferences_Update = 'preferences:update',
+  Preferences_MigrateLegacy = 'preferences:migrate-legacy',
+  Preferences_Changed = 'preferences:changed',
+  Tasks_Manage = 'tasks:manage',
+  Tasks_Triggered = 'tasks:triggered',
   Sessions_Diagnostics = 'sessions:diagnostics',
+  Sessions_CacheDiagnostics = 'sessions:cache-diagnostics',
   Mcp_List = 'mcp:list',
   Mcp_Discover = 'mcp:discover',
   Mcp_Save = 'mcp:save',
@@ -125,7 +130,12 @@ export enum IpcChannel {
  */
 export const ipcManifest = {
   invoke: {
-    preferences: { get: IpcChannel.Preferences_Get, update: IpcChannel.Preferences_Update },
+    preferences: {
+      get: IpcChannel.Preferences_Get,
+      update: IpcChannel.Preferences_Update,
+      migrateLegacy: IpcChannel.Preferences_MigrateLegacy
+    },
+    tasks: { manage: IpcChannel.Tasks_Manage },
     secrets: { manage: IpcChannel.Secrets_Manage },
     memory: { manage: IpcChannel.Memory_Manage },
     systemSettings: { manage: IpcChannel.SystemSettings_Manage },
@@ -162,6 +172,7 @@ export const ipcManifest = {
     },
     sessions: {
       diagnostics: IpcChannel.Sessions_Diagnostics,
+      cacheDiagnostics: IpcChannel.Sessions_CacheDiagnostics,
       compact: IpcChannel.Sessions_Compact,
       cancelCompact: IpcChannel.Sessions_CancelCompact,
       create: IpcChannel.Sessions_Create,
@@ -197,6 +208,12 @@ export const ipcManifest = {
     }
   },
   events: {
+    preferences: {
+      onChange: IpcChannel.Preferences_Changed
+    },
+    tasks: {
+      onTriggered: IpcChannel.Tasks_Triggered
+    },
     appearance: {
       onThemeChange: IpcChannel.Appearance_ThemeChanged
     },

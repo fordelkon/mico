@@ -7,6 +7,74 @@ const MIN_MCP_TIMEOUT_MS = 5_000
 const DEFAULT_MCP_TIMEOUT_MS = 30_000
 const MAX_MCP_TIMEOUT_MS = 120_000
 
+const RESERVED_MCP_HEADERS = new Set([
+  'host',
+  'cookie',
+  'content-length',
+  'transfer-encoding',
+  'connection',
+  'origin',
+  'referer',
+  'proxy-authorization',
+  'mcp-protocol-version',
+  'mcp-session-id',
+  'mcp-method',
+  'mcp-name'
+])
+
+const BLOCKED_MCP_ENV_PREFIXES = ['LD_', 'DYLD_', 'ELECTRON_', 'PYTHON']
+const BLOCKED_MCP_ENV_NAMES = new Set([
+  'PATH',
+  'HOME',
+  'SHELL',
+  'USER',
+  'TMPDIR',
+  'TEMP',
+  'TMP',
+  'NODE_OPTIONS',
+  'NODE_PATH',
+  'NODE_EXTRA_CA_CERTS',
+  'RUBYOPT',
+  'PERL5OPT',
+  'IFS',
+  'ENV',
+  'BASH_ENV'
+])
+
+const McpSafeHeaderNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(128)
+  .regex(/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/, 'Enter a valid HTTP header name.')
+  .refine(
+    (name) =>
+      !RESERVED_MCP_HEADERS.has(name.toLowerCase()) && !name.toLowerCase().startsWith('mcp-'),
+    'This header name is reserved by the transport or MCP protocol.'
+  )
+
+const McpSecretHeaderSchema = z.strictObject({
+  name: McpSafeHeaderNameSchema,
+  secretId: z.uuid(),
+  prefix: z.enum(['', 'Bearer ', 'Basic ']).default('')
+})
+
+const McpSafeEnvVarSchema = z
+  .string()
+  .trim()
+  .regex(/^[A-Z_][A-Z0-9_]{0,63}$/, 'Use uppercase letters, digits, and underscores.')
+  .refine(
+    (name) =>
+      !BLOCKED_MCP_ENV_NAMES.has(name) &&
+      !BLOCKED_MCP_ENV_PREFIXES.some((prefix) => name.startsWith(prefix)),
+    'This environment variable cannot be overridden for security reasons.'
+  )
+
+const McpSecretEnvSchema = z.strictObject({
+  envVar: McpSafeEnvVarSchema,
+  secretId: z.uuid()
+})
+
 const McpServerIdSchema = z.uuid()
 const toolName = z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/)
 const McpToolAnnotationsSchema = z.object({
@@ -73,7 +141,15 @@ const http = z.object({
     .refine(
       isEndpoint,
       'Use an HTTPS endpoint or local HTTP URL without credentials, query parameters or fragments.'
+    ),
+  secretHeaders: z
+    .array(McpSecretHeaderSchema)
+    .max(8)
+    .refine(
+      (items) => new Set(items.map((item) => item.name.toLowerCase())).size === items.length,
+      'Duplicate secret header name.'
     )
+    .optional()
 })
 const stdio = z.object({
   ...fields,
@@ -101,7 +177,15 @@ const stdio = z.object({
         )
     )
     .max(32)
-    .refine((args) => JSON.stringify(args).length <= 3000, 'Use shorter MCP arguments.')
+    .refine((args) => JSON.stringify(args).length <= 3000, 'Use shorter MCP arguments.'),
+  secretEnv: z
+    .array(McpSecretEnvSchema)
+    .max(16)
+    .refine(
+      (items) => new Set(items.map((item) => item.envVar)).size === items.length,
+      'Duplicate secret environment variable.'
+    )
+    .optional()
 })
 const McpServerSchema = z.discriminatedUnion('transport', [http, stdio])
 const summary = {
@@ -116,6 +200,8 @@ type McpServer = z.output<typeof McpServerSchema>
 type McpDiscovery = z.output<typeof McpDiscoverySchema>
 type McpSavedServer = z.output<typeof McpServersSchema>[number]
 type McpToolAnnotations = z.output<typeof McpToolAnnotationsSchema>
+type McpSecretHeader = z.output<typeof McpSecretHeaderSchema>
+type McpSecretEnv = z.output<typeof McpSecretEnvSchema>
 
 export {
   DEFAULT_MCP_TIMEOUT_MS,
@@ -124,6 +210,10 @@ export {
   MAX_MCP_SERVERS,
   MAX_MCP_TIMEOUT_MS,
   MIN_MCP_TIMEOUT_MS,
+  McpSafeEnvVarSchema,
+  McpSafeHeaderNameSchema,
+  McpSecretEnvSchema,
+  McpSecretHeaderSchema,
   McpServerIdSchema,
   McpToolAnnotationsSchema,
   McpToolSummarySchema,
@@ -133,5 +223,7 @@ export {
   type McpServer,
   type McpSavedServer,
   type McpDiscovery,
-  type McpToolAnnotations
+  type McpToolAnnotations,
+  type McpSecretHeader,
+  type McpSecretEnv
 }

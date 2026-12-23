@@ -17,9 +17,18 @@ import {
   pickCodeDocuments
 } from '@main/attachments/code-document-picker'
 import type { AppearancePreferences } from '@main/desktop/appearance-preferences'
+import type { DesktopActivity } from '@main/desktop/activity'
 import type { MainWindow } from '@main/desktop/main-window'
+import type { PreferencesStore } from '@main/desktop/preferences'
+import type { TaskScheduler } from '@main/desktop/task-scheduler'
+import type { SecretVault } from '@main/security/secret-vault'
+import type { Memories } from '@main/ai/memory'
+import type { SecretConsumer } from '@shared/ipc/schemas/secrets'
 import { registerInvokeChannels } from './define-channel'
+import { manageMemory } from './memory'
 import { RendererSenderGate } from './renderer-sender-gate'
+import { manageSecrets } from './secrets'
+import type { SystemSettings } from './system-settings'
 
 type IpcMainRegistrar = Pick<IpcMain, 'handle'>
 type IpcDependencies = CodeDocumentPickerDependencies & {
@@ -30,19 +39,16 @@ type IpcDependencies = CodeDocumentPickerDependencies & {
   pickDirectory: (window: BrowserWindow) => Promise<string | undefined>
 }
 
-import type { Memories } from '@main/ai/memory'
-import type { PreferencesStore } from '@main/desktop/preferences'
-import type { SystemSettings } from './system-settings'
-import { manageMemory } from './memory'
-
-import { manageSecrets } from './secrets'
-import type { DesktopActivity } from '@main/desktop/activity'
 interface IpcServices {
   activity: Pick<DesktopActivity, 'begin' | 'end' | 'observe' | 'sync'>
-  preferences: Pick<PreferencesStore, 'get' | 'update'>
+  preferences: Pick<PreferencesStore, 'get' | 'update'> &
+    Partial<Pick<PreferencesStore, 'migrateLegacy' | 'patchDesktop'>>
+  tasks?: Pick<TaskScheduler, 'manage'>
+  secretVault?: Pick<SecretVault, 'manage'>
   systemSettings: Pick<SystemSettings, 'manage'>
   memories: Pick<Memories, 'manage'>
-  mcp: Pick<McpServers, 'list' | 'save' | 'discover' | 'remove'>
+  mcp: Pick<McpServers, 'list' | 'save' | 'discover' | 'remove'> &
+    Partial<Pick<McpServers, 'getSecretConsumers' | 'invalidateSecret'>>
   sessionHost: {
     agent: Pick<
       SessionHost['agent'],
@@ -66,7 +72,8 @@ interface IpcServices {
       | 'getSessionDiagnostics'
       | 'updateFollowUps'
       | 'renameSession'
-    >
+    > &
+      Partial<Pick<SessionHost['sessions'], 'getSessionCacheDiagnostics'>>
     respondToPermission: SessionHost['respondToPermission']
   }
   mainWindow: Pick<MainWindow, 'isTrustedRendererUrl'>
@@ -77,7 +84,8 @@ interface IpcServices {
   models: Pick<
     Models,
     'addModel' | 'discoverModels' | 'getLibrary' | 'saveLibrary' | 'syncModels' | 'testModel'
-  >
+  > &
+    Partial<Pick<Models, 'getSecretConsumers' | 'invalidateCache'>>
   workspace: Pick<
     Workspaces,
     | 'skillCatalog'
@@ -97,6 +105,8 @@ function registerIpc(
   {
     activity,
     preferences,
+    tasks,
+    secretVault,
     systemSettings,
     memories,
     sessionHost,
@@ -156,6 +166,15 @@ function registerIpc(
     cancelCompaction: (sessionId) => sessionHost.agent.cancelCompaction(sessionId)
   })
 
+  const getSecretConsumers = (secretId: string): SecretConsumer[] => [
+    ...(models.getSecretConsumers?.(secretId) ?? []),
+    ...(mcp.getSecretConsumers?.(secretId) ?? [])
+  ]
+  const onSecretChanged = (secretId: string): void => {
+    models.invalidateCache?.()
+    mcp.invalidateSecret?.(secretId)
+  }
+
   registerInvokeChannels(dependencies.ipcMain, getCallingWindow, {
     [IpcChannel.Preferences_Get]: () => preferences.get(),
     [IpcChannel.Preferences_Update]: async (patch) => {
@@ -163,7 +182,21 @@ function registerIpc(
       activity.sync()
       return saved
     },
-    [IpcChannel.Secrets_Manage]: (request) => manageSecrets(request),
+    [IpcChannel.Preferences_MigrateLegacy]: async (payload) => {
+      const saved = preferences.migrateLegacy
+        ? await preferences.migrateLegacy(payload)
+        : preferences.get()
+      activity.sync()
+      return saved
+    },
+    [IpcChannel.Tasks_Manage]: (request) => {
+      if (!tasks) throw new Error('Scheduled tasks are unavailable.')
+      return tasks.manage(request)
+    },
+    [IpcChannel.Secrets_Manage]: (request) =>
+      secretVault
+        ? secretVault.manage(request, { getConsumers: getSecretConsumers, onSecretChanged })
+        : manageSecrets(request, undefined, { getConsumers: getSecretConsumers, onSecretChanged }),
     [IpcChannel.Memory_Manage]: (request) => manageMemory(memories, workspace, request),
     [IpcChannel.SystemSettings_Manage]: (request, { window }) =>
       systemSettings.manage(request, window),
@@ -209,6 +242,16 @@ function registerIpc(
       const ownerId = String(event.sender.id)
       const { emitTurnEvent, emitTitleUpdate } = senderGate.connectTurn(event)
       const senderId = event.sender.id
+      if (request.thinkingEffort && preferences.patchDesktop) {
+        const nextEffort = request.thinkingEffort
+        void preferences
+          .patchDesktop((current) =>
+            current.lastThinkingEffort === nextEffort
+              ? current
+              : { ...current, lastThinkingEffort: nextEffort }
+          )
+          .catch(() => undefined)
+      }
       activity.begin(window, request.requestId)
       try {
         sessionHost.agent.startTurn(
@@ -237,8 +280,18 @@ function registerIpc(
     [IpcChannel.Chat_AbortTurn]: (requestId, { event }) =>
       sessionHost.agent.abortTurn({ ownerId: String(event.sender.id), requestId }),
 
-    [IpcChannel.Sessions_SetThinkingEffort]: ({ sessionId, thinkingEffort }) =>
-      sessionHost.agent.setSessionThinkingEffort(sessionId, thinkingEffort),
+    [IpcChannel.Sessions_SetThinkingEffort]: ({ sessionId, thinkingEffort }) => {
+      sessionHost.agent.setSessionThinkingEffort(sessionId, thinkingEffort)
+      if (preferences.patchDesktop) {
+        void preferences
+          .patchDesktop((current) =>
+            current.lastThinkingEffort === thinkingEffort
+              ? current
+              : { ...current, lastThinkingEffort: thinkingEffort }
+          )
+          .catch(() => undefined)
+      }
+    },
     [IpcChannel.Sessions_SetModelEntry]: ({ sessionId, modelEntryId }) =>
       sessionHost.agent.setSessionModelEntry(sessionId, modelEntryId),
     [IpcChannel.Sessions_Compact]: (request, { event }) =>
@@ -261,6 +314,12 @@ function registerIpc(
     [IpcChannel.Sessions_Delete]: (sessionId) => sessionHost.sessions.deleteSession(sessionId),
     [IpcChannel.Sessions_Load]: (sessionId) => sessionHost.sessions.loadSession(sessionId),
     [IpcChannel.Sessions_Diagnostics]: (id) => sessionHost.sessions.getSessionDiagnostics(id),
+    [IpcChannel.Sessions_CacheDiagnostics]: (id) => {
+      if (!sessionHost.sessions.getSessionCacheDiagnostics) {
+        throw new Error('Session cache diagnostics are unavailable.')
+      }
+      return sessionHost.sessions.getSessionCacheDiagnostics(id)
+    },
     [IpcChannel.Sessions_FollowUps]: (input) => sessionHost.sessions.updateFollowUps(input),
     [IpcChannel.Sessions_Rename]: ({ sessionId, title }) =>
       sessionHost.sessions.renameSession(sessionId, title),

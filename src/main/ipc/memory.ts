@@ -1,12 +1,12 @@
 import type { Memories } from '@main/ai/memory'
 import type { Workspaces } from '@main/ai/workspace'
-import type { MemoryRequest, MemoryView } from '@shared/ipc/schemas/memory'
+import type { MemoryRequest, MemoryResult } from '@shared/ipc/schemas/memory'
 
 function manageMemory(
   memories: Pick<Memories, 'manage'>,
   workspace: Pick<Workspaces, 'getActiveProjectContext'>,
   request: MemoryRequest
-): Promise<MemoryView> {
+): Promise<MemoryResult> {
   const project = request.projectId
     ? workspace.getActiveProjectContext(request.projectId)
     : undefined

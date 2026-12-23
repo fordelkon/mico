@@ -19,12 +19,19 @@ const SecretValueSchema = z
   .min(1, 'Enter a secret value.')
   .max(8192, 'Secret value is too large.')
 
+const SecretConsumerSchema = z.strictObject({
+  kind: z.enum(['provider', 'mcp']),
+  id: z.string().trim().min(1).max(256),
+  name: z.string().trim().min(1).max(128)
+})
+
 const SecretEntrySchema = z.strictObject({
   id: z.uuid(),
   name: SecretNameSchema,
   description: SecretDescriptionSchema,
   hint: z.string().max(32),
-  updatedAt: z.number().int().nonnegative()
+  updatedAt: z.number().int().nonnegative(),
+  usedBy: z.array(SecretConsumerSchema).max(64).optional()
 })
 
 const SecretRequestSchema = z.discriminatedUnion('action', [
@@ -47,18 +54,21 @@ const SecretViewSchema = z.strictObject({
   entries: z.array(SecretEntrySchema).max(MAX_SECRETS)
 })
 
+type SecretConsumer = z.output<typeof SecretConsumerSchema>
 type SecretEntry = z.output<typeof SecretEntrySchema>
 type SecretRequest = z.output<typeof SecretRequestSchema>
 type SecretView = z.output<typeof SecretViewSchema>
 
 export {
   MAX_SECRETS,
+  SecretConsumerSchema,
   SecretDescriptionSchema,
   SecretEntrySchema,
   SecretNameSchema,
   SecretRequestSchema,
   SecretValueSchema,
   SecretViewSchema,
+  type SecretConsumer,
   type SecretEntry,
   type SecretRequest,
   type SecretView

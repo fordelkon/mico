@@ -532,7 +532,8 @@ describe('Models', () => {
         provider: 'ollama',
         modelId: 'llama3.2',
         displayName: 'Llama 3.2',
-        enabled: true
+        enabled: true,
+        manual: true
       },
       {
         id: 'entry-2',
@@ -546,16 +547,25 @@ describe('Models', () => {
 
   it('user syncs when providers share a model name, then only removing the selected entry clears selection', async () => {
     const models = await createModels()
-    const selected = await selectOllamaModel(models, 'shared-model')
-    const library = models.getLibrary()
+    await enableOllama(models)
+    await models.syncModels({
+      provider: 'ollama',
+      models: [{ modelId: 'shared-model', displayName: 'shared-model' }]
+    })
+    const selected = models.getLibrary().models[0]
+    await setModelEnabled(models, selected.id, true)
     await models.saveLibrary({
-      ...library,
+      ...models.getLibrary(),
+      selectedModelId: selected.id,
       configurations: [
-        ...library.configurations,
+        ...models.getLibrary().configurations,
         { provider: 'openai-compatible', baseUrl: 'https://example.test/v1', enabled: true }
       ]
     })
-    await models.addModel({ provider: 'openai-compatible', modelId: selected.modelId })
+    await models.syncModels({
+      provider: 'openai-compatible',
+      models: [{ modelId: selected.modelId, displayName: selected.modelId }]
+    })
 
     await models.syncModels({ provider: 'openai-compatible', models: [] })
     expect(models.getLibrary().selectedModelId).toBe(selected.id)
@@ -564,6 +574,20 @@ describe('Models', () => {
     await models.syncModels({ provider: 'ollama', models: [] })
     expect(models.getLibrary().selectedModelId).toBeNull()
     expect(() => models.resolveForSession(null)).toThrow(ModelSelectionError)
+  })
+
+  it('user syncs an empty discovery list when manual models exist, then manual models stay preserved', async () => {
+    const models = await createModels()
+    await enableOllama(models)
+    const manual = await models.addModel({
+      provider: 'ollama',
+      modelId: 'custom-local',
+      displayName: 'Custom local'
+    })
+    await models.syncModels({ provider: 'ollama', models: [] })
+    expect(models.getLibrary().models).toEqual([
+      expect.objectContaining({ id: manual.id, modelId: 'custom-local', manual: true })
+    ])
   })
 
   it('user sees manual models added when the library is synced, then they are disabled, first, and unique', async () => {
@@ -588,6 +612,7 @@ describe('Models', () => {
       displayName: 'Manual model',
       enabled: false,
       id: 'entry-2',
+      manual: true,
       modelId: 'manual-model',
       provider: 'ollama'
     })

@@ -1,13 +1,24 @@
 import * as z from 'zod'
 
 const seconds = z.number().int().min(0).max(3600)
+const NetworkRetrySchema = z.strictObject({
+  maxAttempts: z.number().int().min(1).max(10).default(5),
+  retryDelayMs: z.number().int().min(0).max(30_000).default(1_000)
+})
 const NetworkSettingsSchema = z.strictObject({
   discovery: seconds,
   firstResponse: seconds,
-  idle: seconds
+  idle: seconds,
+  retry: NetworkRetrySchema.prefault({})
 })
-type NetworkPreferences = z.infer<typeof NetworkSettingsSchema>
-const DEFAULT_TIMEOUTS: NetworkPreferences = { discovery: 0, firstResponse: 0, idle: 0 }
+type NetworkPreferences = z.output<typeof NetworkSettingsSchema>
+type NetworkRetryPreferences = z.output<typeof NetworkRetrySchema>
+const DEFAULT_TIMEOUTS: NetworkPreferences = {
+  discovery: 0,
+  firstResponse: 0,
+  idle: 0,
+  retry: { maxAttempts: 5, retryDelayMs: 1_000 }
+}
 
 const period = z.enum(['7', '30', '90', 'all'])
 type UsagePeriod = z.infer<typeof period>
@@ -29,6 +40,8 @@ const UsageRowSchema = z.strictObject({
 })
 type UsageRow = z.infer<typeof UsageRowSchema>
 
+const BashSandboxStatusSchema = z.enum(['none', 'seatbelt', 'bwrap'])
+
 const SystemSettingsRequestSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('network') }),
   z.strictObject({ action: z.literal('save-network'), settings: NetworkSettingsSchema }),
@@ -48,7 +61,8 @@ const SystemSettingsResultSchema = z.discriminatedUnion('kind', [
     platform: z.string(),
     electron: z.string(),
     chrome: z.string(),
-    node: z.string()
+    node: z.string(),
+    bashSandbox: BashSandboxStatusSchema.default('none')
   }),
   z.strictObject({ kind: z.literal('usage'), rows: z.array(UsageRowSchema), period }),
   z.strictObject({
@@ -57,21 +71,27 @@ const SystemSettingsResultSchema = z.discriminatedUnion('kind', [
     sessionBytes: count,
     providerBytes: count,
     memoryBytes: count,
+    catalogBytes: count.default(0),
     cacheBytes: count
   }),
   z.strictObject({ kind: z.literal('action'), completed: z.boolean() })
 ])
 type SystemSettingsRequest = z.infer<typeof SystemSettingsRequestSchema>
 type SystemSettingsResult = z.infer<typeof SystemSettingsResultSchema>
+type BashSandboxStatus = z.infer<typeof BashSandboxStatusSchema>
 
 export {
+  BashSandboxStatusSchema,
   DEFAULT_TIMEOUTS,
+  NetworkRetrySchema,
   NetworkSettingsSchema,
   SystemSettingsRequestSchema,
   SystemSettingsResultSchema
 }
 export type {
+  BashSandboxStatus,
   NetworkPreferences,
+  NetworkRetryPreferences,
   UsagePeriod,
   UsageRow,
   SystemSettingsRequest,

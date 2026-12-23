@@ -77,22 +77,37 @@ describe('createDesktopApi', () => {
     const onFocus = vi.fn<(isFocused: boolean) => void>()
     const onTitle = vi.fn<(update: { sessionId: string; title: string }) => void>()
     const onTurn = vi.fn<(event: IpcEventPayload<IpcChannel.Chat_TurnEvent>) => void>()
+    const onTask = vi.fn<(event: IpcEventPayload<IpcChannel.Tasks_Triggered>) => void>()
 
     const stopFocus = api.windowControls.onFocusChange(onFocus)
     const stopTitle = api.sessions.onTitleUpdated(onTitle)
     const stopTurn = api.chat.onTurnEvent(onTurn)
+    const stopTask = api.tasks.onTriggered(onTask)
 
     fake.emitEvent(IpcChannel.WindowControls_FocusChanged, true)
     fake.emitEvent(IpcChannel.Sessions_TitleUpdated, { sessionId: 's-1', title: 'Hello' })
     fake.emitEvent(IpcChannel.Chat_TurnEvent, { type: 'finish', requestId: 'req-1' })
+    fake.emitEvent(IpcChannel.Tasks_Triggered, {
+      taskId: '00000000-0000-4000-8000-000000000001',
+      title: 'Daily check',
+      prompt: 'Check status',
+      projectId: null,
+      mode: 'remind',
+      sessionId: null,
+      status: 'reminded'
+    })
 
     expect(onFocus).toHaveBeenCalledWith(true)
     expect(onTitle).toHaveBeenCalledWith({ sessionId: 's-1', title: 'Hello' })
     expect(onTurn).toHaveBeenCalledWith({ type: 'finish', requestId: 'req-1' })
+    expect(onTask).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Daily check', status: 'reminded' })
+    )
 
     stopFocus()
     stopTitle()
     stopTurn()
+    stopTask()
 
     fake.emitEvent(IpcChannel.WindowControls_FocusChanged, false)
     fake.emitEvent(IpcChannel.Sessions_TitleUpdated, { sessionId: 's-1', title: 'Later' })
@@ -101,9 +116,11 @@ describe('createDesktopApi', () => {
     expect(onFocus).toHaveBeenCalledTimes(1)
     expect(onTitle).toHaveBeenCalledTimes(1)
     expect(onTurn).toHaveBeenCalledTimes(1)
+    expect(onTask).toHaveBeenCalledTimes(1)
     expect(fake.listenerCount(IpcChannel.WindowControls_FocusChanged)).toBe(0)
     expect(fake.listenerCount(IpcChannel.Sessions_TitleUpdated)).toBe(0)
     expect(fake.listenerCount(IpcChannel.Chat_TurnEvent)).toBe(0)
+    expect(fake.listenerCount(IpcChannel.Tasks_Triggered)).toBe(0)
   })
 
   it('user flushes provider drafts when main requests shutdown, then acknowledgement sends after both resolution and rejection', async () => {

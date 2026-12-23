@@ -9,6 +9,7 @@ import { registerWindowClosingHandlers } from './lifecycle'
 
 type MainWindowOptions = {
   shouldKeepWindowOpen: () => boolean
+  confirmClose?: () => boolean
   flushProviderDraft: (window: BrowserWindow) => Promise<void>
   getInitialBackgroundColor: () => string
 }
@@ -34,6 +35,10 @@ class MainWindow {
     } catch {
       return false
     }
+  }
+
+  getWindow(): BrowserWindow | undefined {
+    return this.mainWindow && !this.mainWindow.isDestroyed() ? this.mainWindow : undefined
   }
 
   show(): void {
@@ -88,6 +93,7 @@ class MainWindow {
     this.mainWindow = window
     registerWindowClosingHandlers({
       closingWindowIds: this.closingWindowIds,
+      confirmClose: this.options.confirmClose,
       flushProviderDraft: this.options.flushProviderDraft,
       shouldKeepWindowOpen: this.options.shouldKeepWindowOpen,
       window

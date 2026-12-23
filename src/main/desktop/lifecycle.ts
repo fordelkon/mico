@@ -57,11 +57,13 @@ interface WindowWithLifecycleEvents {
 
 function registerWindowClosingHandlers<TWindow extends WindowWithLifecycleEvents>({
   closingWindowIds,
+  confirmClose,
   flushProviderDraft,
   shouldKeepWindowOpen,
   window
 }: {
   closingWindowIds: Set<number>
+  confirmClose?: () => boolean
   flushProviderDraft: (window: TWindow) => Promise<void>
   shouldKeepWindowOpen: () => boolean
   window: TWindow
@@ -77,6 +79,7 @@ function registerWindowClosingHandlers<TWindow extends WindowWithLifecycleEvents
       return
     }
     if (isClosing) return
+    if (confirmClose && !confirmClose()) return
     isClosing = true
     // A repeated native close must keep the renderer alive until its drain settles.
     void (async () => {

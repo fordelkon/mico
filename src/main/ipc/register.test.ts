@@ -920,13 +920,19 @@ describe('registerIpc session compaction handlers', () => {
 })
 
 describe('registerIpc workspace handlers', () => {
-  const project = { id: 'project-1', name: 'One', rootPath: '/projects/one', isDefault: false }
+  const project = {
+    id: 'project-1',
+    name: 'One',
+    rootPath: '/projects/one',
+    isDefault: false,
+    available: true
+  }
 
   it.each([
     {
       channel: IpcChannel.Workspaces_List,
       setup: (harness: ReturnType<typeof createHarness>) => {
-        harness.workspace.listProjects.mockReturnValue([project])
+        harness.workspace.listProjects.mockResolvedValue([project])
       },
       input: undefined,
       expected: [project],

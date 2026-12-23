@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { app, dialog } from 'electron'
+import { IpcChannel } from '@shared/IpcChannel'
 import { McpServers } from './ai/mcp'
 import { Memories } from './ai/memory'
 import { Models } from './ai/models'
@@ -8,29 +9,53 @@ import { SessionHost } from './ai/session'
 import { Workspaces } from './ai/workspace'
 import { CatalogDatabase, CatalogStore } from './data/catalog'
 import { SessionDatabase } from './data/sessions/database'
+import { DesktopActivity } from './desktop/activity'
 import { AppearancePreferences } from './desktop/appearance-preferences'
 import { registerAppQuitHandler } from './desktop/lifecycle'
 import { MainWindow } from './desktop/main-window'
-import { registerProviderDraftFlush } from './desktop/provider-draft-flush'
-import { SystemTray } from './desktop/tray'
-import { registerIpc } from './ipc/register'
-
 import { PreferencesStore } from './desktop/preferences'
+import { registerProviderDraftFlush } from './desktop/provider-draft-flush'
+import { TaskScheduler } from './desktop/task-scheduler'
+import { SystemTray } from './desktop/tray'
+import { sendIpcEvent } from './ipc/define-channel'
+import { registerIpc } from './ipc/register'
 import { SystemSettings } from './ipc/system-settings'
-import { DesktopActivity } from './desktop/activity'
+import { SecretVault } from './security/secret-vault'
+
 type MainServices = {
   preferences: PreferencesStore
   systemSettings: SystemSettings
+  secretVault: SecretVault
+  tasks: TaskScheduler
   memories: Memories
   mainWindow: MainWindow
   sessionHost: SessionHost
+  mcp: McpServers
   appearancePreferences: AppearancePreferences
   models: Models
-  mcp: McpServers
   catalogDatabase: CatalogDatabase
   sessionDatabase: SessionDatabase
   tray: SystemTray
   workspace: Workspaces
+}
+
+function confirmQuitDialog(services: MainServices | undefined): boolean {
+  if (!services) return true
+  const hasActive = services.sessionHost.agent.hasActiveTurns()
+  const alwaysConfirm = services.preferences.get().desktop.confirmQuit
+  if (!alwaysConfirm && !hasActive) return true
+  return (
+    dialog.showMessageBoxSync({
+      type: 'question',
+      message: 'Quit Mico?',
+      detail: hasActive
+        ? 'An active agent reply or summary is still running and will stop.'
+        : 'Are you sure you want to quit Mico?',
+      buttons: ['Cancel', 'Quit'],
+      defaultId: 0,
+      cancelId: 0
+    }) === 1
+  )
 }
 
 /**
@@ -39,14 +64,21 @@ type MainServices = {
  * a renderer can never flush into an unregistered channel.
  */
 async function createMainServices(): Promise<MainServices> {
+  const userDataDir = app.getPath('userData')
   const flushProviderDraft = registerProviderDraftFlush()
   const appearancePreferences = new AppearancePreferences()
-  const preferences = await PreferencesStore.open(app.getPath('userData'))
+  const secretVault = new SecretVault()
+  await secretVault.initialize()
+  const preferences = await PreferencesStore.open(userDataDir)
   const sessionDatabase = new SessionDatabase()
-  const catalogDatabase = new CatalogDatabase({ getUserDataPath: () => app.getPath('userData') })
+  const catalogDatabase = new CatalogDatabase({ getUserDataPath: () => userDataDir })
   const systemSettings = new SystemSettings(sessionDatabase)
   await systemSettings.initialize()
-  const models = new Models(systemSettings.providerDependencies)
+  const models = new Models({
+    ...systemSettings.providerDependencies,
+    secretResolver: secretVault,
+    secretCodec: secretVault
+  })
   const skillPreferences = () => preferences.get().skills
 
   await appearancePreferences.initialize()
@@ -56,11 +88,16 @@ async function createMainServices(): Promise<MainServices> {
 
   const catalogStore = new CatalogStore(catalogDatabase)
   const workspace = new Workspaces({ skillPreferences, catalogStore })
-  const mcp = new McpServers(app.getPath('userData'), { catalogStore })
+  const mcp = new McpServers(userDataDir, {
+    catalogStore,
+    secretResolver: secretVault,
+    getCatalogTtlMs: () => preferences.get().agents.mcp.catalogTtlSeconds * 1_000,
+    getDefaultTimeoutMs: () => preferences.get().agents.mcp.defaultTimeoutSeconds * 1_000
+  })
   await workspace.initialize()
   await mcp.initialize()
 
-  const memories = new Memories({ directory: join(app.getPath('userData'), 'memory') })
+  const memories = new Memories({ directory: join(userDataDir, 'memory') })
   await memories.initialize()
   const sessionHost = new SessionHost({
     getAutoCompactionPercent: () => {
@@ -85,8 +122,12 @@ async function createMainServices(): Promise<MainServices> {
       }
     },
     skillPreferences,
+    desktopSettings: () => preferences.get().desktop,
     agentSettings: () => preferences.get().agents,
     workspaceSettings: () => preferences.get().workspace,
+    networkSettings: () => systemSettings.getNetworkSettings(),
+    userDataDir,
+    resolveBackgroundModel: (entryId) => models.resolveBackgroundModel(entryId),
     database: sessionDatabase,
     mcp,
     models,
@@ -97,20 +138,50 @@ async function createMainServices(): Promise<MainServices> {
   // The tray is constructed after the window it monitors; the closure defers the
   // reference so the quit behavior reads the final tray instance.
   let tray: SystemTray
+  let servicesRef: MainServices | undefined
   const mainWindow = new MainWindow({
     shouldKeepWindowOpen: () =>
       preferences.get().desktop.closeToTray && tray.shouldKeepWindowOpen(),
+    confirmClose: () => confirmQuitDialog(servicesRef),
     flushProviderDraft,
     getInitialBackgroundColor: () => appearancePreferences.getWindowBackgroundColor()
   })
   tray = new SystemTray(mainWindow)
 
+  preferences.onChange((snapshot) => {
+    const win = mainWindow.getWindow()
+    if (win) sendIpcEvent(win.webContents, IpcChannel.Preferences_Changed, snapshot)
+  })
+
+  const tasks = new TaskScheduler({
+    userDataDir,
+    focusWindow: () => mainWindow.show(),
+    onTriggered: (event) => {
+      const win = mainWindow.getWindow()
+      if (win) sendIpcEvent(win.webContents, IpcChannel.Tasks_Triggered, event)
+    },
+    runReadonlyTask: async (task) => {
+      const context = task.projectId
+        ? workspace.getActiveProjectContext(task.projectId)
+        : workspace.getDefaultWorkspaceContext()
+      return sessionHost.runScheduledReadonlyTurn({
+        projectId: context.projectId,
+        cwd: context.rootPath,
+        title: task.title,
+        prompt: task.prompt
+      })
+    }
+  })
+  await tasks.initialize()
+
   mainWindow.initialize()
   tray.initialize()
 
-  return {
+  const services: MainServices = {
     preferences,
     systemSettings,
+    secretVault,
+    tasks,
     memories,
     mainWindow,
     sessionHost,
@@ -122,12 +193,16 @@ async function createMainServices(): Promise<MainServices> {
     tray,
     workspace
   }
+  servicesRef = services
+  return services
 }
 
 function startApp(services: MainServices): void {
   registerIpc({
     activity: new DesktopActivity(() => services.preferences.get().desktop),
     preferences: services.preferences,
+    tasks: services.tasks,
+    secretVault: services.secretVault,
     systemSettings: services.systemSettings,
     memories: services.memories,
     mcp: services.mcp,
@@ -203,18 +278,10 @@ if (gotTheLock) {
 
   registerAppQuitHandler({
     app,
-    confirm: () =>
-      !services?.preferences.get().desktop.confirmQuit ||
-      dialog.showMessageBoxSync({
-        type: 'question',
-        message: 'Quit Mico?',
-        detail: 'Running replies will stop.',
-        buttons: ['Cancel', 'Quit'],
-        defaultId: 0,
-        cancelId: 0
-      }) === 1,
+    confirm: () => confirmQuitDialog(services),
     prepareToQuit: async () => {
       await startup
+      services?.tasks.dispose()
       services?.tray.beginQuit()
       services?.sessionHost.agent.beginShutdown()
       const mcpClose = services?.mcp.close()
@@ -230,21 +297,25 @@ if (gotTheLock) {
     },
     dispose: () => {
       try {
-        services?.sessionHost.agent.dispose()
+        services?.tasks.dispose()
       } finally {
         try {
-          services?.models.close()
+          services?.sessionHost.agent.dispose()
         } finally {
           try {
-            services?.memories.close()
+            services?.models.close()
           } finally {
             try {
-              services?.catalogDatabase.close()
+              services?.memories.close()
             } finally {
               try {
-                services?.sessionDatabase.close()
+                services?.catalogDatabase.close()
               } finally {
-                services?.tray.dispose()
+                try {
+                  services?.sessionDatabase.close()
+                } finally {
+                  services?.tray.dispose()
+                }
               }
             }
           }

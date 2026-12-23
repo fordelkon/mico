@@ -1,9 +1,14 @@
+import { randomUUID } from 'node:crypto'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import type { Models } from '@main/ai/models'
 import { CodingAgent, type CodingAgentOptions } from '@mico/coding-agent'
 import type { PermissionResponse } from '@mico/coding-agent/contracts'
 import type { WorkspacePreferences } from '@shared/ipc/schemas/workspace-settings'
 import type { AgentSettings } from '@shared/ipc/schemas/agent-settings'
+import type { DesktopSettings } from '@shared/ipc/schemas/preferences'
+import type { NetworkPreferences } from '@shared/ipc/schemas/system-settings'
 import { createAgentPolicy } from './agent-policy'
+import { HarnessExtensionCache } from './harness-extensions'
 import { projectReferences } from './project-references'
 import { SqliteSessionStore } from './sqlite-session-store'
 import { ToolApprovals } from './approvals'
@@ -13,8 +18,12 @@ interface SessionHostOptions
     CodingAgentOptions,
     'runtime' | 'requestApproval' | 'getProjectReferences' | 'resolveTurnPolicy'
   > {
+  desktopSettings?: () => DesktopSettings
   agentSettings?: () => AgentSettings
   workspaceSettings?: () => WorkspacePreferences
+  networkSettings?: () => NetworkPreferences
+  userDataDir?: string
+  resolveBackgroundModel?: Models['resolveBackgroundModel']
   database: SessionDatabase
   createId?: () => string
   now?: () => number
@@ -39,15 +48,23 @@ class SessionHost {
   readonly agent: CodingAgent
   readonly sessions: DesktopSessions
   private readonly permissions: ToolApprovals
+  private readonly harnessExtensions?: HarnessExtensionCache
+  private readonly scheduledReadonlySessions = new Set<string>()
+  private readonly createId: () => string
 
   constructor({
     database,
     createId,
     now,
+    desktopSettings,
     workspaceSettings,
     agentSettings,
+    networkSettings,
+    userDataDir,
+    resolveBackgroundModel,
     ...options
   }: SessionHostOptions) {
+    this.createId = createId ?? randomUUID
     let agent: CodingAgent | undefined
     const runtime = new SqliteSessionStore({
       database,
@@ -62,16 +79,61 @@ class SessionHost {
       }
     })
     const permissions = new ToolApprovals()
+    const harnessCache = agentSettings
+      ? new HarnessExtensionCache({
+          resolveSpecCriticProvider: (modelEntryId, sessionId) => {
+            if (modelEntryId && resolveBackgroundModel) {
+              try {
+                return resolveBackgroundModel(modelEntryId).provider
+              } catch {
+                return agent?.getActiveTurnProvider(sessionId)
+              }
+            }
+            return agent?.getActiveTurnProvider(sessionId)
+          }
+        })
+      : undefined
+    this.harnessExtensions = harnessCache
+
     agent = new CodingAgent({
       ...options,
+      getExtensionRunner:
+        options.getExtensionRunner ??
+        (harnessCache && agentSettings ? () => harnessCache.getRunner(agentSettings()) : undefined),
       resolveTurnPolicy: agentSettings
-        ? (projectId) => createAgentPolicy(agentSettings(), projectId)
+        ? (projectId) => {
+            const base = createAgentPolicy(agentSettings(), projectId, {
+              desktop: desktopSettings?.(),
+              workspace: workspaceSettings?.(),
+              network: networkSettings?.(),
+              userDataDir
+            })
+            if (this.scheduledReadonlySessions.size > 0) {
+              // Enforce strict read-only guardrails while a scheduled background run is active.
+              return {
+                ...base,
+                defaultPermissionMode: 'default',
+                onlyBuiltInTools: ['Read', 'Grep', 'Glob', 'ReadToolResult', 'SearchMemory'],
+                disableResearch: true,
+                autoAllowSafeCommands: false,
+                protectSensitiveReads: true,
+                blockDangerousCommands: true,
+                maxSteps: Math.min(base.maxSteps ?? 12, 12),
+                maxDurationMs: Math.min(base.maxDurationMs ?? 3 * 60_000, 3 * 60_000)
+              }
+            }
+            return base
+          }
         : undefined,
       getProjectReferences: workspaceSettings
         ? (projectId) => projectReferences(workspaceSettings(), projectId)
         : undefined,
       runtime,
-      requestApproval: permissions.request
+      requestApproval: (request, signal, emit) => {
+        // Fail closed for unattended non-window runs (e.g. scheduled read-only tasks).
+        if (request.ownerId === 'scheduler') return Promise.resolve(false)
+        return permissions.request(request, signal, emit)
+      }
     })
     this.agent = agent
     this.sessions = runtime
@@ -80,6 +142,52 @@ class SessionHost {
 
   respondToPermission(ownerId: string, response: PermissionResponse): void {
     this.permissions.respond(ownerId, response)
+  }
+
+  clearExtensionCache(): void {
+    this.harnessExtensions?.clear()
+  }
+
+  async runScheduledReadonlyTurn(input: {
+    projectId: string
+    cwd: string
+    title: string
+    prompt: string
+  }): Promise<{ sessionId: string }> {
+    const session = this.sessions.createSession({
+      title: input.title.slice(0, 50),
+      defaultProfile: null,
+      projectId: input.projectId,
+      cwd: input.cwd
+    })
+    const requestId = `scheduled:${this.createId()}`
+    this.scheduledReadonlySessions.add(session.id)
+    try {
+      await new Promise<void>((resolve, reject) => {
+        this.agent.startTurn(
+          {
+            ownerId: 'scheduler',
+            request: {
+              sessionId: session.id,
+              requestId,
+              userMessage: {
+                role: 'user',
+                parts: [{ type: 'text', text: input.prompt }]
+              },
+              permissionMode: 'default'
+            }
+          },
+          (event) => {
+            if (event.type === 'finish') resolve()
+            else if (event.type === 'error') reject(new Error(event.message))
+            else if (event.type === 'cancelled') reject(new Error('Scheduled task was cancelled.'))
+          }
+        )
+      })
+      return { sessionId: session.id }
+    } finally {
+      this.scheduledReadonlySessions.delete(session.id)
+    }
   }
 }
 

@@ -2,15 +2,19 @@ import type {
   CustomProvider,
   ModelEntry,
   ProviderConfiguration,
-  ProviderLibrary
+  ProviderLibrary,
+  ProviderSecretHeader
 } from '@shared/data/schemas/provider'
 import {
   CustomProviderSchema,
   ModelParametersSchema,
   ProviderHeadersSchema,
+  ProviderSecretHeadersSchema,
   toCustomProviderConfiguration
 } from '@shared/data/schemas/provider'
 import type { AddModelRequest, SyncModelsRequest } from '@shared/ipc/schemas/providers'
+import type { SecretConsumer } from '@shared/ipc/schemas/secrets'
+import type { SecretCodec } from '@main/security/secret-vault'
 import { and, eq } from 'drizzle-orm'
 import type { ProviderDatabase } from '@main/data/providers/database'
 import { providerLibraryState, providerModels, providers } from '@main/data/providers/schema'
@@ -19,12 +23,49 @@ function readState(database: ProviderDatabase['db']) {
   return database.select().from(providerLibraryState).where(eq(providerLibraryState.id, 1)).get()
 }
 
-function readLibrary(database: ProviderDatabase['db']): ProviderLibrary {
+function decryptApiKey(stored: string | null, codec?: SecretCodec): string | null {
+  if (!stored) return null
+  if (!codec) return stored
+  try {
+    return codec.decrypt(stored)
+  } catch {
+    return null
+  }
+}
+
+function encryptApiKey(value: string | null, codec?: SecretCodec): string | null {
+  if (!value) return null
+  if (!codec) return value
+  return codec.encrypt(value)
+}
+
+function encryptStoredApiKeys(database: ProviderDatabase, codec?: SecretCodec): void {
+  if (!codec?.isEncryptionAvailable()) return
+  const rows = database.db.select().from(providers).all()
+  const needsUpdate = rows.filter((row) => row.apiKey && !row.apiKey.startsWith('enc:v1:'))
+  if (needsUpdate.length === 0) return
+  database.connection.transaction(() => {
+    for (const row of needsUpdate) {
+      if (!row.apiKey) continue
+      database.db
+        .update(providers)
+        .set({ apiKey: codec.encrypt(row.apiKey) })
+        .where(eq(providers.id, row.id))
+        .run()
+    }
+  })()
+}
+
+function readLibrary(database: ProviderDatabase['db'], codec?: SecretCodec): ProviderLibrary {
   const state = readState(database)
   const providerRows = database.select().from(providers).all()
   return {
-    configurations: providerRows.filter(({ kind }) => kind === 'builtin').map(toConfiguration),
-    customProviders: providerRows.filter(({ kind }) => kind === 'custom').map(toCustomProvider),
+    configurations: providerRows
+      .filter(({ kind }) => kind === 'builtin')
+      .map((row) => toConfiguration(row, codec)),
+    customProviders: providerRows
+      .filter(({ kind }) => kind === 'custom')
+      .map((row) => toCustomProvider(row, codec)),
     enabledProviderIds: sortProviders(providerRows)
       .filter(({ enabled }) => enabled)
       .map(({ id }) => id),
@@ -34,7 +75,11 @@ function readLibrary(database: ProviderDatabase['db']): ProviderLibrary {
   }
 }
 
-function replaceLibrary(database: ProviderDatabase, library: ProviderLibrary): void {
+function replaceLibrary(
+  database: ProviderDatabase,
+  library: ProviderLibrary,
+  codec?: SecretCodec
+): void {
   // A removal draft may still reference the provider or model it just removed.
   const selectedProviderId = sanitizeSelection(library.selectedProviderId, [
     ...library.configurations.map(({ provider }) => provider),
@@ -55,13 +100,13 @@ function replaceLibrary(database: ProviderDatabase, library: ProviderLibrary): v
 
     const providerRows = [
       ...library.configurations.map((configuration) => ({
-        ...toProviderValues(configuration),
+        ...toProviderValues(configuration, codec),
         id: configuration.provider,
         kind: 'builtin' as const,
         enabledOrder: enabledProviderOrders.get(configuration.provider) ?? null
       })),
       ...library.customProviders.map((provider) => ({
-        ...toCustomProviderValues(provider),
+        ...toCustomProviderValues(provider, codec),
         enabledOrder: enabledProviderOrders.get(provider.id) ?? null
       }))
     ]
@@ -78,6 +123,7 @@ function replaceLibrary(database: ProviderDatabase, library: ProviderLibrary): v
             displayName: model.displayName,
             parameters: JSON.stringify(model.parameters) ?? null,
             enabled: model.enabled,
+            manual: model.manual ?? false,
             discoveryOrder,
             enabledOrder: model.enabled ? nextEnabledOrder++ : null
           }))
@@ -108,7 +154,7 @@ function syncProviderModels(
     const selectedId = readState(database.db)?.selectedModelId
 
     for (const model of existingModels) {
-      if (fetchedModelIds.has(model.modelId)) continue
+      if (fetchedModelIds.has(model.modelId) || model.manual) continue
       database.db.delete(providerModels).where(eq(providerModels.id, model.id)).run()
       if (model.id === selectedId)
         database.db
@@ -138,6 +184,7 @@ function syncProviderModels(
             modelId: model.modelId,
             displayName: model.displayName,
             enabled: false,
+            manual: false,
             discoveryOrder,
             enabledOrder: null
           })
@@ -151,6 +198,21 @@ function addProviderModel(
   model: AddModelRequest,
   createId: () => string
 ): ModelEntry {
+  const providerRow = database
+    .select()
+    .from(providers)
+    .where(eq(providers.id, model.provider))
+    .get()
+  const format =
+    providerRow?.kind === 'custom' ? providerRow.apiFormat : (providerRow?.id ?? model.provider)
+  if (
+    format === 'anthropic-compatible' &&
+    model.parameters?.temperature !== undefined &&
+    model.parameters.temperature > 1
+  ) {
+    throw new Error('Anthropic-compatible models require temperature between 0 and 1.')
+  }
+
   const findEntry = () =>
     database
       .select()
@@ -174,6 +236,7 @@ function addProviderModel(
       displayName: model.displayName ?? model.modelId,
       parameters: JSON.stringify(model.parameters) ?? null,
       enabled: false,
+      manual: true,
       // New manual entries lead the inactive list, making the next activation easy to find.
       discoveryOrder: getFirstDiscoveryOrder(database, model.provider),
       enabledOrder: null
@@ -185,7 +248,11 @@ function addProviderModel(
 }
 
 /** Resolve the global selection or a specific entry in a single query, applying both enablement checks. */
-function findEnabledModel(database: ProviderDatabase['db'], modelEntryId: string | null) {
+function findEnabledModel(
+  database: ProviderDatabase['db'],
+  modelEntryId: string | null,
+  codec?: SecretCodec
+) {
   const query = database
     .select({
       modelEntryId: providerModels.id,
@@ -211,15 +278,41 @@ function findEnabledModel(database: ProviderDatabase['db'], modelEntryId: string
     modelEntryId: row.modelEntryId,
     modelId: row.modelId,
     parameters: parseParameters(row.parameters),
+    providerDisplayName: row.provider.name ?? row.provider.id,
     configuration:
       row.provider.kind === 'builtin'
-        ? toConfiguration(row.provider)
-        : toCustomProviderConfiguration(toCustomProvider(row.provider))
+        ? toConfiguration(row.provider, codec)
+        : toCustomProviderConfiguration(toCustomProvider(row.provider, codec))
   }
 }
 
-function toConfiguration(row: typeof providers.$inferSelect): ProviderConfiguration {
+function listProviderSecretConsumers(
+  database: ProviderDatabase['db'],
+  secretId: string
+): SecretConsumer[] {
+  const rows = database.select().from(providers).all()
+  const consumers: SecretConsumer[] = []
+  for (const row of rows) {
+    const secretHeaders = parseSecretHeaders(row.secretHeaders)
+    const referencesSecret =
+      row.apiKeySecretId === secretId || secretHeaders.some((item) => item.secretId === secretId)
+    if (!referencesSecret) continue
+    consumers.push({
+      kind: 'provider',
+      id: row.id,
+      name: row.name ?? (row.id === 'ollama' ? 'Ollama' : row.id)
+    })
+  }
+  return consumers
+}
+
+function toConfiguration(
+  row: typeof providers.$inferSelect,
+  codec?: SecretCodec
+): ProviderConfiguration {
   const headers = parseHeaders(row.headers)
+  const secretHeaders = parseSecretHeaders(row.secretHeaders)
+  const apiKey = decryptApiKey(row.apiKey, codec)
   switch (row.id) {
     case 'ollama': {
       const configuration: Extract<ProviderConfiguration, { provider: 'ollama' }> = {
@@ -228,6 +321,7 @@ function toConfiguration(row: typeof providers.$inferSelect): ProviderConfigurat
         enabled: row.enabled
       }
       if (Object.keys(headers).length) configuration.headers = headers
+      if (secretHeaders.length) configuration.secretHeaders = secretHeaders
       return configuration
     }
     case 'openai-responses': {
@@ -236,8 +330,10 @@ function toConfiguration(row: typeof providers.$inferSelect): ProviderConfigurat
         baseUrl: row.baseUrl,
         enabled: row.enabled
       }
-      if (row.apiKey) configuration.apiKey = row.apiKey
+      if (row.apiKeySecretId) configuration.apiKeySecretId = row.apiKeySecretId
+      else if (apiKey) configuration.apiKey = apiKey
       if (Object.keys(headers).length) configuration.headers = headers
+      if (secretHeaders.length) configuration.secretHeaders = secretHeaders
       return configuration
     }
     case 'openai-compatible': {
@@ -246,8 +342,10 @@ function toConfiguration(row: typeof providers.$inferSelect): ProviderConfigurat
         baseUrl: row.baseUrl,
         enabled: row.enabled
       }
-      if (row.apiKey) configuration.apiKey = row.apiKey
+      if (row.apiKeySecretId) configuration.apiKeySecretId = row.apiKeySecretId
+      else if (apiKey) configuration.apiKey = apiKey
       if (Object.keys(headers).length) configuration.headers = headers
+      if (secretHeaders.length) configuration.secretHeaders = secretHeaders
       return configuration
     }
     case 'anthropic-compatible': {
@@ -256,8 +354,10 @@ function toConfiguration(row: typeof providers.$inferSelect): ProviderConfigurat
         baseUrl: row.baseUrl,
         enabled: row.enabled
       }
-      if (row.apiKey) configuration.apiKey = row.apiKey
+      if (row.apiKeySecretId) configuration.apiKeySecretId = row.apiKeySecretId
+      else if (apiKey) configuration.apiKey = apiKey
       if (Object.keys(headers).length) configuration.headers = headers
+      if (secretHeaders.length) configuration.secretHeaders = secretHeaders
       if (row.maxTokens !== null) configuration.maxTokens = row.maxTokens
       return configuration
     }
@@ -271,13 +371,19 @@ function sanitizeSelection(selection: string | null, existingIds: string[]): str
   return selection !== null && existingIds.includes(selection) ? selection : null
 }
 
-function toProviderValues(configuration: ProviderConfiguration) {
+function toProviderValues(configuration: ProviderConfiguration, codec?: SecretCodec) {
+  const apiKeySecretId =
+    'apiKeySecretId' in configuration ? (configuration.apiKeySecretId ?? null) : null
+  const rawApiKey =
+    !apiKeySecretId && 'apiKey' in configuration ? (configuration.apiKey ?? null) : null
   return {
     apiFormat: null,
-    apiKey: 'apiKey' in configuration ? (configuration.apiKey ?? null) : null,
+    apiKey: encryptApiKey(rawApiKey, codec),
+    apiKeySecretId,
     baseUrl: configuration.baseUrl,
     enabled: configuration.enabled ?? false,
     headers: JSON.stringify(configuration.headers ?? {}),
+    secretHeaders: JSON.stringify(configuration.secretHeaders ?? []),
     icon: null,
     maxTokens:
       configuration.provider === 'anthropic-compatible' ? (configuration.maxTokens ?? null) : null,
@@ -285,30 +391,37 @@ function toProviderValues(configuration: ProviderConfiguration) {
   }
 }
 
-function toCustomProvider(row: typeof providers.$inferSelect): CustomProvider {
+function toCustomProvider(row: typeof providers.$inferSelect, codec?: SecretCodec): CustomProvider {
   if (!row.apiFormat || !row.icon || !row.name)
     throw new Error(`Custom provider '${row.id}' is incomplete.`)
+  const apiKey = decryptApiKey(row.apiKey, codec)
+  const secretHeaders = parseSecretHeaders(row.secretHeaders)
   return CustomProviderSchema.parse({
     apiFormat: row.apiFormat,
-    apiKey: row.apiKey ?? undefined,
+    apiKey: row.apiKeySecretId ? undefined : (apiKey ?? undefined),
+    apiKeySecretId: row.apiKeySecretId ?? undefined,
     baseUrl: row.baseUrl,
     enabled: row.enabled,
     headers: parseHeaders(row.headers),
+    secretHeaders: secretHeaders.length ? secretHeaders : undefined,
     icon: row.icon,
     id: row.id,
     name: row.name
   })
 }
 
-function toCustomProviderValues(provider: CustomProvider) {
+function toCustomProviderValues(provider: CustomProvider, codec?: SecretCodec) {
+  const apiKeySecretId = provider.apiKeySecretId ?? null
   return {
     id: provider.id,
     kind: 'custom' as const,
     apiFormat: provider.apiFormat,
-    apiKey: provider.apiKey ?? null,
+    apiKey: apiKeySecretId ? null : encryptApiKey(provider.apiKey ?? null, codec),
+    apiKeySecretId,
     baseUrl: provider.baseUrl,
     enabled: provider.enabled ?? false,
     headers: JSON.stringify(provider.headers),
+    secretHeaders: JSON.stringify(provider.secretHeaders ?? []),
     icon: provider.icon,
     maxTokens: null,
     name: provider.name
@@ -320,14 +433,17 @@ function parseParameters(value: string | null): ModelEntry['parameters'] {
 }
 
 function toModelEntry(model: typeof providerModels.$inferSelect): ModelEntry {
-  return {
+  const entry: ModelEntry = {
     id: model.id,
     provider: model.providerId,
     modelId: model.modelId,
     displayName: model.displayName,
-    parameters: parseParameters(model.parameters),
     enabled: model.enabled
   }
+  const parameters = parseParameters(model.parameters)
+  if (parameters !== undefined) entry.parameters = parameters
+  if (model.manual) entry.manual = true
+  return entry
 }
 
 function getFirstDiscoveryOrder(database: ProviderDatabase['db'], providerId: string): number {
@@ -370,4 +486,20 @@ function parseHeaders(value: string): Record<string, string> {
   }
 }
 
-export { addProviderModel, findEnabledModel, readLibrary, replaceLibrary, syncProviderModels }
+function parseSecretHeaders(value: string): ProviderSecretHeader[] {
+  try {
+    return ProviderSecretHeadersSchema.safeParse(JSON.parse(value)).data ?? []
+  } catch {
+    return []
+  }
+}
+
+export {
+  addProviderModel,
+  encryptStoredApiKeys,
+  findEnabledModel,
+  listProviderSecretConsumers,
+  readLibrary,
+  replaceLibrary,
+  syncProviderModels
+}

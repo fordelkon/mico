@@ -7,6 +7,8 @@ import type { McpTool, McpToolSource } from '@mico/coding-agent'
 import * as z from 'zod'
 import { JsonDocument } from '@main/data/atomic-json'
 import type { CatalogStore, StoredMcpServerEntry, StoredMcpToolEntry } from '@main/data/catalog'
+import type { SecretResolver } from '@main/security/secret-vault'
+import type { SecretConsumer } from '@shared/ipc/schemas/secrets'
 import {
   DEFAULT_MCP_TIMEOUT_MS,
   MAX_MCP_ALLOWED_TOOLS,
@@ -32,6 +34,12 @@ import {
 } from './connection'
 import { parameterHeaders } from './parameter-headers'
 import { isMcpInputSchemaDeclarable, McpInputSchema, validArguments } from './tool-input'
+
+interface ResolvedMcpSecrets {
+  extraHeaders?: Record<string, string>
+  extraEnv?: Record<string, string>
+  secretValues: string[]
+}
 
 const DEFAULT_CATALOG_TTL_MS = 60_000
 const MAX_CATALOG_PAGES = 64
@@ -116,9 +124,12 @@ type MutableStoredMcpToolEntry = {
 
 type McpServersOptions = {
   readonly catalogTtlMs?: number
+  readonly getCatalogTtlMs?: () => number
   readonly defaultTimeoutMs?: number
+  readonly getDefaultTimeoutMs?: () => number
   readonly now?: () => number
   readonly catalogStore?: CatalogStore
+  readonly secretResolver?: SecretResolver
 }
 
 function waitForQueue(previous: Promise<void>, signal: AbortSignal): Promise<void> {
@@ -136,7 +147,20 @@ function waitForQueue(previous: Promise<void>, signal: AbortSignal): Promise<voi
 }
 
 function target(server: McpServer): string {
-  return server.transport === 'http' ? server.url : JSON.stringify([server.command, ...server.args])
+  if (server.transport === 'http') {
+    const headersKey = server.secretHeaders?.length
+      ? JSON.stringify(
+          server.secretHeaders.map((item) => [item.name.toLowerCase(), item.secretId, item.prefix])
+        )
+      : ''
+    return headersKey ? `${server.url}|headers:${headersKey}` : server.url
+  }
+  const envKey = server.secretEnv?.length
+    ? JSON.stringify(server.secretEnv.map((item) => [item.envVar, item.secretId]))
+    : ''
+  return envKey
+    ? JSON.stringify([server.command, ...server.args, envKey])
+    : JSON.stringify([server.command, ...server.args])
 }
 
 function isJsonObject(value: JsonValue | undefined): value is JsonObject {
@@ -226,17 +250,103 @@ class McpServers implements McpToolSource {
   readonly #protocolModes = new Map<string, McpProtocolMode>()
   readonly #closing = new Set<Promise<void>>()
   readonly #catalogTtlMs: number
+  readonly #getCatalogTtlMs?: () => number
   readonly #defaultTimeoutMs: number
+  readonly #getDefaultTimeoutMs?: () => number
   readonly #now: () => number
   readonly #catalogStore: CatalogStore | undefined
+  readonly #secretResolver: SecretResolver | undefined
   #document?: JsonDocument<Storage>
 
   constructor(userDataPath: string, options: McpServersOptions = {}) {
     this.#path = join(userDataPath, 'mcp-servers.json')
     this.#catalogTtlMs = Math.max(0, Math.trunc(options.catalogTtlMs ?? DEFAULT_CATALOG_TTL_MS))
+    this.#getCatalogTtlMs = options.getCatalogTtlMs
     this.#defaultTimeoutMs = clampMcpTimeoutMs(options.defaultTimeoutMs ?? DEFAULT_MCP_TIMEOUT_MS)
+    this.#getDefaultTimeoutMs = options.getDefaultTimeoutMs
     this.#now = options.now ?? Date.now
     this.#catalogStore = options.catalogStore
+    this.#secretResolver = options.secretResolver
+  }
+
+  #effectiveCatalogTtlMs(): number {
+    const raw = this.#getCatalogTtlMs?.() ?? this.#catalogTtlMs
+    return Math.max(0, Math.trunc(raw))
+  }
+
+  #effectiveDefaultTimeoutMs(): number {
+    return clampMcpTimeoutMs(this.#getDefaultTimeoutMs?.() ?? this.#defaultTimeoutMs)
+  }
+
+  #resolveServerSecrets(server: McpServer): ResolvedMcpSecrets {
+    const secretValues: string[] = []
+    if (server.transport === 'http' && server.secretHeaders?.length) {
+      if (!this.#secretResolver) {
+        throw new McpFailure(
+          `Secrets vault is unavailable for MCP server “${server.name}”. Update credentials in MCP settings.`
+        )
+      }
+      const extraHeaders: Record<string, string> = {}
+      for (const item of server.secretHeaders) {
+        const value = this.#secretResolver.resolve(item.secretId)
+        if (!value) {
+          throw new McpFailure(
+            `A secret referenced by MCP server “${server.name}” is missing. Update credentials in MCP settings.`
+          )
+        }
+        secretValues.push(value)
+        extraHeaders[item.name] = `${item.prefix}${value}`
+      }
+      return { extraHeaders, secretValues }
+    }
+    if (server.transport === 'stdio' && server.secretEnv?.length) {
+      if (!this.#secretResolver) {
+        throw new McpFailure(
+          `Secrets vault is unavailable for MCP server “${server.name}”. Update credentials in MCP settings.`
+        )
+      }
+      const extraEnv: Record<string, string> = {}
+      for (const item of server.secretEnv) {
+        const value = this.#secretResolver.resolve(item.secretId)
+        if (!value) {
+          throw new McpFailure(
+            `A secret referenced by MCP server “${server.name}” is missing. Update credentials in MCP settings.`
+          )
+        }
+        secretValues.push(value)
+        extraEnv[item.envVar] = value
+      }
+      return { extraEnv, secretValues }
+    }
+    return { secretValues }
+  }
+
+  getSecretConsumers(secretId: string): SecretConsumer[] {
+    if (!this.#document) return []
+    const consumers: SecretConsumer[] = []
+    for (const { server } of this.#document.value.entries) {
+      const referenced =
+        server.transport === 'http'
+          ? (server.secretHeaders?.some((item) => item.secretId === secretId) ?? false)
+          : (server.secretEnv?.some((item) => item.secretId === secretId) ?? false)
+      if (referenced) {
+        consumers.push({ kind: 'mcp', id: server.id, name: server.name })
+      }
+    }
+    return consumers
+  }
+
+  invalidateSecret(secretId: string): void {
+    if (!this.#document) return
+    for (const { server } of this.#document.value.entries) {
+      const referenced =
+        server.transport === 'http'
+          ? (server.secretHeaders?.some((item) => item.secretId === secretId) ?? false)
+          : (server.secretEnv?.some((item) => item.secretId === secretId) ?? false)
+      if (referenced) {
+        void this.#evictPooled(server.id)
+      }
+    }
   }
 
   #protocolKey(serverId: string, revision: string): string {
@@ -381,11 +491,15 @@ class McpServers implements McpToolSource {
           revision,
           savedProtocolMode
         )
+        const resolvedSecrets = this.#resolveServerSecrets(server)
         const created: PooledSession = {
           revision,
           target: serverTarget,
           connection: new Connection(server, poolSignal, {
             initialProtocolMode,
+            extraHeaders: resolvedSecrets.extraHeaders,
+            extraEnv: resolvedSecrets.extraEnv,
+            secretValues: resolvedSecrets.secretValues,
             onClose: () => {
               if (this.#pool.get(server.id) === created) void this.#evictPooled(server.id)
             }
@@ -517,6 +631,7 @@ class McpServers implements McpToolSource {
       ? AbortSignal.any([signal, this.#shutdown.signal])
       : this.#shutdown.signal
     let negotiatedMode: McpProtocolMode | undefined
+    const resolvedSecrets = this.#resolveServerSecrets(server)
     const catalog = await withConnection(
       server,
       combined,
@@ -525,7 +640,12 @@ class McpServers implements McpToolSource {
         negotiatedMode = connection.protocolMode
         return result
       },
-      { timeoutMs: server.timeoutMs ?? this.#defaultTimeoutMs }
+      {
+        timeoutMs: server.timeoutMs ?? this.#effectiveDefaultTimeoutMs(),
+        extraHeaders: resolvedSecrets.extraHeaders,
+        extraEnv: resolvedSecrets.extraEnv,
+        secretValues: resolvedSecrets.secretValues
+      }
     )
     if (combined.aborted || this.#tested.get(server.id) !== test)
       throw new McpFailure('MCP discovery was cancelled. Test the server again.')
@@ -615,7 +735,9 @@ class McpServers implements McpToolSource {
         )
           throw new McpFailure('MCP settings changed. Review the server and start a new turn.')
       }
-      const effectiveServerTimeout = clampMcpTimeoutMs(server.timeoutMs ?? this.#defaultTimeoutMs)
+      const effectiveServerTimeout = clampMcpTimeoutMs(
+        server.timeoutMs ?? this.#effectiveDefaultTimeoutMs()
+      )
       return catalog.tools
         .filter((tool) => server.allowedTools.includes(tool.name))
         .map((tool): McpTool => {
@@ -677,7 +799,7 @@ class McpServers implements McpToolSource {
                       session.verifiedServerVersion === catalog.version &&
                       connection.serverInfo?.name === catalog.name &&
                       connection.serverInfo?.version === catalog.version &&
-                      this.#now() - session.lastCatalogVerifiedAt < this.#catalogTtlMs
+                      this.#now() - session.lastCatalogVerifiedAt < this.#effectiveCatalogTtlMs()
 
                     if (canSkipFullRead) {
                       return

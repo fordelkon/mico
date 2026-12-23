@@ -1,0 +1,105 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PreferencesStore } from './preferences'
+
+describe('PreferencesStore', () => {
+  const dirs: string[] = []
+
+  afterEach(async () => {
+    await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
+  })
+
+  async function createStore(): Promise<{ store: PreferencesStore; dir: string }> {
+    const dir = await mkdtemp(join(tmpdir(), 'mico-prefs-'))
+    dirs.push(dir)
+    const store = await PreferencesStore.open(dir)
+    return { store, dir }
+  }
+
+  it('user updates partial nested sections when saving, then sibling fields survive and listeners fire', async () => {
+    const { store, dir } = await createStore()
+    const listener = vi.fn<() => void>()
+    const stop = store.onChange(listener)
+
+    await store.update({
+      agents: {
+        defaultPermissionMode: 'acceptEdits',
+        sandbox: { denyNetwork: true },
+        harness: { reasoningSandwich: { enabled: true } }
+      }
+    })
+    const afterSecond = await store.update({
+      agents: {
+        sandbox: { failClosed: true }
+      }
+    })
+
+    expect(afterSecond.agents.defaultPermissionMode).toBe('acceptEdits')
+    expect(afterSecond.agents.sandbox.denyNetwork).toBe(true)
+    expect(afterSecond.agents.sandbox.failClosed).toBe(true)
+    expect(afterSecond.agents.harness.reasoningSandwich.enabled).toBe(true)
+    expect(listener).toHaveBeenCalledTimes(2)
+    stop()
+
+    const reloaded = await PreferencesStore.open(dir)
+    expect(reloaded.get().agents.sandbox).toMatchObject({
+      mode: 'auto',
+      denyNetwork: true,
+      failClosed: true
+    })
+  })
+
+  it('user migrates legacy reading host keys when launching twice, then migration applies once only', async () => {
+    const { store } = await createStore()
+    const migrated = await store.migrateLegacy({
+      defaultPermissionMode: 'acceptEdits',
+      thinkingDepth: 'high'
+    })
+    expect(migrated.agents.defaultPermissionMode).toBe('acceptEdits')
+    expect(migrated.desktop.defaultThinkingDepth).toBe('high')
+
+    await store.update({
+      agents: { defaultPermissionMode: 'default' },
+      desktop: { defaultThinkingDepth: 'low' }
+    })
+
+    const second = await store.migrateLegacy({
+      defaultPermissionMode: 'acceptEdits',
+      thinkingDepth: 'high'
+    })
+    expect(second.agents.defaultPermissionMode).toBe('default')
+    expect(second.desktop.defaultThinkingDepth).toBe('low')
+  })
+
+  it('user upgrades from legacy settings when reserved prompts or blank titleModel exist, then normalization preserves data', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mico-prefs-legacy-'))
+    dirs.push(dir)
+    await writeFile(
+      join(dir, 'settings.json'),
+      JSON.stringify({
+        desktop: { titleModel: '   ', compactionModel: '' },
+        skills: {},
+        agents: {},
+        workspace: {
+          prompts: [
+            {
+              id: '00000000-0000-4000-8000-000000000001',
+              name: 'compact',
+              description: 'Custom compact',
+              content: 'Summarize gently',
+              projectId: null
+            }
+          ]
+        }
+      }),
+      'utf8'
+    )
+
+    const store = await PreferencesStore.open(dir)
+    expect(store.get().desktop.titleModel).toBeNull()
+    expect(store.get().desktop.compactionModel).toBeNull()
+    expect(store.get().workspace.prompts[0]?.name).toBe('compact-custom')
+  })
+})

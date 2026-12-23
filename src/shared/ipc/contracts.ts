@@ -30,7 +30,7 @@ import { ThemePreferencesSchema, ThemeStateSchema } from '../data/schemas/theme'
 import { WorkspaceProjectSchema } from '../data/schemas/workspace'
 import { IpcChannel, ipcManifest } from '../IpcChannel'
 import { CodeDocumentPartsSchema } from './schemas/attachments'
-import { SessionDiagnosticsSchema } from './schemas/diagnostics'
+import { SessionCacheDiagnosticsSchema, SessionDiagnosticsSchema } from './schemas/diagnostics'
 import { FollowUpRequestSchema, FollowUpsSchema } from './schemas/follow-ups'
 import {
   McpDiscoverySchema,
@@ -41,6 +41,7 @@ import {
 import {
   AddModelRequestSchema,
   DiscoveredModelSchema,
+  ProviderTestResultSchema,
   SyncModelsRequestSchema,
   TestModelRequestSchema
 } from './schemas/providers'
@@ -51,9 +52,14 @@ import {
 } from './schemas/sessions'
 
 import { SecretRequestSchema, SecretViewSchema } from './schemas/secrets'
-import { MemoryRequestSchema, MemoryViewSchema } from './schemas/memory'
+import { MemoryRequestSchema, MemoryResultSchema } from './schemas/memory'
 import { SystemSettingsRequestSchema, SystemSettingsResultSchema } from './schemas/system-settings'
-import { PreferencesSchema, PreferencePatchSchema } from './schemas/preferences'
+import {
+  LegacyPreferencesMigrationSchema,
+  PreferencePatchSchema,
+  PreferencesSchema
+} from './schemas/preferences'
+import { TasksRequestSchema, TasksViewSchema, TaskTriggeredEventSchema } from './schemas/tasks'
 
 const empty = z.undefined()
 const completion = z.void()
@@ -83,13 +89,22 @@ type InvokeContractEntry = {
 const invokeContracts = {
   [IpcChannel.Preferences_Get]: { input: empty, output: PreferencesSchema },
   [IpcChannel.Preferences_Update]: { input: PreferencePatchSchema, output: PreferencesSchema },
+  [IpcChannel.Preferences_MigrateLegacy]: {
+    input: LegacyPreferencesMigrationSchema,
+    output: PreferencesSchema
+  },
+  [IpcChannel.Tasks_Manage]: { input: TasksRequestSchema, output: TasksViewSchema },
   [IpcChannel.Secrets_Manage]: { input: SecretRequestSchema, output: SecretViewSchema },
-  [IpcChannel.Memory_Manage]: { input: MemoryRequestSchema, output: MemoryViewSchema },
+  [IpcChannel.Memory_Manage]: { input: MemoryRequestSchema, output: MemoryResultSchema },
   [IpcChannel.SystemSettings_Manage]: {
     input: SystemSettingsRequestSchema,
     output: SystemSettingsResultSchema
   },
   [IpcChannel.Sessions_Diagnostics]: { input: SessionIdSchema, output: SessionDiagnosticsSchema },
+  [IpcChannel.Sessions_CacheDiagnostics]: {
+    input: SessionIdSchema,
+    output: SessionCacheDiagnosticsSchema
+  },
   [IpcChannel.Mcp_List]: { input: empty, output: McpServersSchema },
   [IpcChannel.Mcp_Discover]: { input: McpServerSchema, output: McpDiscoverySchema.nullable() },
   [IpcChannel.Mcp_Save]: { input: McpServerSchema, output: McpServersSchema },
@@ -252,7 +267,7 @@ const invokeContracts = {
   },
   [IpcChannel.Providers_TestModel]: {
     input: TestModelRequestSchema,
-    output: completion,
+    output: ProviderTestResultSchema,
     invalidMessage: 'Invalid provider model test'
   }
 } satisfies Record<InvokeChannel, InvokeContractEntry> &
@@ -260,6 +275,8 @@ const invokeContracts = {
 
 /** One canonical payload schema for every main->renderer push channel. */
 const eventContracts = {
+  [IpcChannel.Preferences_Changed]: PreferencesSchema,
+  [IpcChannel.Tasks_Triggered]: TaskTriggeredEventSchema,
   [IpcChannel.Appearance_ThemeChanged]: ThemeStateSchema,
   [IpcChannel.Chat_TurnEvent]: TurnStreamEventSchema,
   [IpcChannel.Sessions_TitleUpdated]: z.object({
@@ -316,11 +333,15 @@ type WindowControlsAPI = {
   AckDomainApi<'windowControls'>
 type WorkspacesAPI = InvokeDomainApi<'workspaces'>
 
+type PreferencesAPI = InvokeDomainApi<'preferences'> & EventDomainApi<'preferences'>
+type TasksAPI = InvokeDomainApi<'tasks'> & EventDomainApi<'tasks'>
+
 type DesktopApi = {
   secrets: InvokeDomainApi<'secrets'>
   memory: InvokeDomainApi<'memory'>
   systemSettings: InvokeDomainApi<'systemSettings'>
-  preferences: InvokeDomainApi<'preferences'>
+  preferences: PreferencesAPI
+  tasks: TasksAPI
   appearance: AppearanceAPI
   attachments: AttachmentsAPI
   chat: ChatAPI
@@ -385,9 +406,11 @@ export {
   type IpcMethod,
   type IpcOutput,
   type McpAPI,
+  type PreferencesAPI,
   type ProvidersAPI,
   type SessionsAPI,
   type SkillsAPI,
+  type TasksAPI,
   type WindowControlsAPI,
   type WorkspacesAPI
 }

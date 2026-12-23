@@ -1,16 +1,60 @@
-import type { CodingAgentOptions, ToolInterceptors } from '@mico/coding-agent'
+import { join } from 'node:path'
+import {
+  createLocalBashOperations,
+  type CodingAgentOptions,
+  type ToolInterceptors
+} from '@mico/coding-agent'
 import {
   type AgentSettings,
   HookInputFieldsSchema,
   matchesHook,
   toolGroups
 } from '@shared/ipc/schemas/agent-settings'
+import type { DesktopSettings } from '@shared/ipc/schemas/preferences'
+import type { NetworkPreferences } from '@shared/ipc/schemas/system-settings'
+import type { WorkspacePreferences } from '@shared/ipc/schemas/workspace-settings'
 
 type TurnPolicy = ReturnType<NonNullable<CodingAgentOptions['resolveTurnPolicy']>>
 
+type AgentPolicyContext = {
+  desktop?: DesktopSettings
+  workspace?: WorkspacePreferences
+  network?: NetworkPreferences
+  userDataDir?: string
+}
+
+function buildDeniedReadPaths(
+  userDataDir: string | undefined,
+  extraPaths: readonly string[]
+): string[] {
+  const denied: string[] = []
+  if (userDataDir) {
+    denied.push(
+      join(userDataDir, 'providers.db'),
+      join(userDataDir, 'providers.db-wal'),
+      join(userDataDir, 'providers.db-shm'),
+      join(userDataDir, 'secrets.json'),
+      join(userDataDir, 'sessions.db'),
+      join(userDataDir, 'sessions.db-wal'),
+      join(userDataDir, 'sessions.db-shm'),
+      join(userDataDir, 'memory'),
+      join(userDataDir, 'tasks.json')
+    )
+  }
+  for (const candidate of extraPaths) {
+    const trimmed = candidate.trim()
+    if (trimmed && !denied.includes(trimmed)) denied.push(trimmed)
+  }
+  return denied
+}
+
 /** Each attempt gets its own budget. Delegated reads share their parent's interceptor. */
-function createAgentPolicy(settings: AgentSettings, projectId: string | null): TurnPolicy {
-  const { research, permissions, hooks, maxSteps, maxMinutes, maxTools } = settings
+function createAgentPolicy(
+  settings: AgentSettings,
+  projectId: string | null,
+  context: AgentPolicyContext = {}
+): TurnPolicy {
+  const { research, permissions, hooks, maxSteps, maxMinutes, maxTools, sandbox } = settings
   const decisions = new Map<string, 'ask' | 'block'>()
   const groupKeys: readonly (keyof typeof toolGroups)[] = [
     'read',
@@ -55,13 +99,31 @@ function createAgentPolicy(settings: AgentSettings, projectId: string | null): T
       return undefined
     }
   }
-  return {
+
+  const projectOverride =
+    projectId && context.workspace
+      ? context.workspace.projects.find((item) => item.id === projectId)
+      : undefined
+  const discoverGuidance =
+    projectOverride?.discoverGuidance ?? context.workspace?.discoverGuidance ?? true
+
+  const deniedReadPaths = buildDeniedReadPaths(context.userDataDir, sandbox.deniedReadPaths)
+  const bashOperations = createLocalBashOperations({
+    sandbox: sandbox.mode,
+    failClosed: sandbox.failClosed,
+    denyNetwork: sandbox.denyNetwork,
+    deniedReadPaths
+  })
+
+  const policy: TurnPolicy = {
+    defaultPermissionMode: settings.defaultPermissionMode,
     onlyBuiltInTools:
       settings.toolAccess === 'default'
         ? undefined
         : settings.toolAccess === 'read-only'
           ? toolGroups.read
           : [],
+    excludeTools: settings.excludeTools.length > 0 ? settings.excludeTools : undefined,
     maxSteps: maxSteps || undefined,
     maxDurationMs: maxMinutes ? maxMinutes * 60_000 : undefined,
     disableResearch: !research.enabled,
@@ -72,10 +134,30 @@ function createAgentPolicy(settings: AgentSettings, projectId: string | null): T
       timeoutMs: research.timeout * 1000,
       instructions: research.roles.find((item) => item.id === research.selected)?.instructions
     },
+    autoAllowSafeCommands: permissions.autoAllowSafeCommands,
     protectSensitiveReads: permissions.protectSensitiveReads,
     blockDangerousCommands: permissions.blockDangerousCommands,
+    operations: { bash: bashOperations },
+    bashDefaultTimeoutMs: settings.bashTimeoutSeconds * 1_000,
+    promptPreset: settings.promptPreset,
+    appendSystemPrompt: settings.appendSystemPrompt || undefined,
+    discoverGuidance,
     interceptors
   }
+
+  if (context.desktop) {
+    policy.cacheRetention = context.desktop.cacheRetention
+    policy.runtimeMeter = context.desktop.runtimeMeter
+    if (context.desktop.applicationInputBudgetTokens !== null) {
+      policy.applicationInputBudgetTokens = context.desktop.applicationInputBudgetTokens
+    }
+  }
+  if (context.network?.retry) {
+    policy.maxAttempts = context.network.retry.maxAttempts
+    policy.retryDelayMs = context.network.retry.retryDelayMs
+  }
+
+  return policy
 }
 
-export { createAgentPolicy }
+export { createAgentPolicy, type AgentPolicyContext }

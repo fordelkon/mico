@@ -48,9 +48,15 @@ import {
   MAX_RECALLED_TOPICS,
   MemoryPreviewItemSchema,
   MemoryPreviewSchema,
-  type MemoryRequest,
+  MemoryRequestSchema,
   MemorySettingsSchema,
-  type MemoryView
+  type MemoryDriftResult,
+  type MemoryItem,
+  type MemoryPreviewItem,
+  type MemoryRequest,
+  type MemoryResult,
+  type MemorySettings,
+  type MemoryVersionView
 } from '@shared/ipc/schemas/memory'
 import * as z from 'zod'
 import {
@@ -128,11 +134,12 @@ interface WriteAuthority {
   cwd?: string | null
 }
 
-type RecallSettings = MemoryView['settings']
+type RecallSettings = MemorySettings
 
 const DEFAULT_RECALL_SETTINGS: RecallSettings = {
   automatic: true,
   project: true,
+  fileReminders: true,
   topics: MAX_RECALLED_TOPICS
 }
 
@@ -1065,10 +1072,50 @@ class Memories {
     })
   }
 
-  async manage(request: MemoryRequest, cwd?: string): Promise<MemoryView> {
+  async manage(rawRequest: MemoryRequest, cwd?: string): Promise<MemoryResult> {
+    const request = MemoryRequestSchema.parse(rawRequest)
     const { projectId } = request
-    const { scopes, select } = this.#bind(projectId)
-    let preview: MemoryView['preview']
+    const { user, project, scopes, select } = this.#bind(projectId)
+
+    const toMemoryItem = (record: MemoryRecord): MemoryItem => {
+      const item: MemoryItem = {
+        key: record.key,
+        scope: record.scope,
+        summary: record.summary,
+        content: record.content,
+        category: record.category,
+        revision: record.revision,
+        updatedAt: record.updatedAt
+      }
+      if (record.createdAt !== undefined) item.createdAt = record.createdAt
+      if (record.lastVerifiedAt !== undefined) item.lastVerifiedAt = record.lastVerifiedAt
+      if (record.knowledgeClass !== undefined) item.knowledgeClass = record.knowledgeClass
+      if (record.enforcement !== undefined) item.enforcement = record.enforcement
+      if (record.pinned !== undefined) item.pinned = record.pinned
+      if (record.conditions !== undefined) item.conditions = record.conditions
+      if (record.exceptions !== undefined) item.exceptions = record.exceptions
+      if (record.sourceQuote !== undefined) item.sourceQuote = record.sourceQuote
+      if (record.taintLevel !== undefined) item.taintLevel = record.taintLevel
+      if (record.evidence !== undefined) {
+        item.evidence = record.evidence.map((ev) => {
+          const view: NonNullable<MemoryItem['evidence']>[number] = {
+            filePath: ev.filePath,
+            sha256: ev.sha256
+          }
+          if (ev.symbol !== undefined) view.symbol = ev.symbol
+          if (ev.gitBranch !== undefined) view.gitBranch = ev.gitBranch
+          return view
+        })
+      }
+      if (record.provenance !== undefined) item.provenance = record.provenance
+      if (record.verificationState !== undefined) item.verificationState = record.verificationState
+      if (record.driftState !== undefined) item.driftState = record.driftState
+      if (record.driftDetail !== undefined) item.driftDetail = record.driftDetail
+      if (record.resolvedFilePath !== undefined) item.resolvedFilePath = record.resolvedFilePath
+      if (record.resolvedSymbol !== undefined) item.resolvedSymbol = record.resolvedSymbol
+      return item
+    }
+
     if (request.action === 'configure') {
       const nextSettings = MemorySettingsSchema.parse(request.settings)
       await this.#enqueueWrite(async () => {
@@ -1079,27 +1126,77 @@ class Memories {
             .run(RECALL_SETTINGS_META_KEY, JSON.stringify(nextSettings))
         })
       })
-    } else if (request.action === 'preview') {
+      return { kind: 'settings', settings: this.#readSettingsSync() }
+    }
+
+    if (request.action === 'preview') {
+      await this.initialize()
       const context = this.openContext({ projectId, cwd })
-      const lines = await context.preferences(request.query)
-      preview = MemoryPreviewSchema.parse(
-        lines
-          ? lines.split('\n').map((line) => MemoryPreviewItemSchema.parse(JSON.parse(line)))
-          : []
-      )
-    } else if (request.action === 'save') {
-      const { key, scope, summary, content, category, expectedRevision } = request
+      const lines = await context.preferences(request.query, {
+        taskPhase: request.taskPhase,
+        dryRun: true
+      })
+      const activeByIdentity = new Map<string, MemoryRecord>()
+      for (const record of this.#queryRecords(scopes, 'current')) {
+        activeByIdentity.set(`${record.scope}:${record.key}`, record)
+      }
+      const parsedItems: MemoryPreviewItem[] = lines
+        ? lines.split('\n').map((line) => {
+            const base = z
+              .object({
+                scope: z.enum(['user', 'project']),
+                key: z.string(),
+                summary: z.string()
+              })
+              .parse(JSON.parse(line))
+            const full = activeByIdentity.get(`${base.scope}:${base.key}`)
+            const enriched: MemoryPreviewItem = {
+              scope: base.scope,
+              key: base.key,
+              summary: base.summary
+            }
+            if (full?.category !== undefined) enriched.category = full.category
+            if (full?.knowledgeClass !== undefined) enriched.knowledgeClass = full.knowledgeClass
+            if (full?.enforcement !== undefined) enriched.enforcement = full.enforcement
+            if (full?.pinned !== undefined) enriched.pinned = full.pinned
+            if (full?.driftState !== undefined) enriched.driftState = full.driftState
+            if (full?.revision !== undefined) enriched.revision = full.revision
+            return MemoryPreviewItemSchema.parse(enriched)
+          })
+        : []
+      return {
+        kind: 'preview',
+        settings: this.#readSettingsSync(),
+        preview: MemoryPreviewSchema.parse(parsedItems)
+      }
+    }
+
+    if (request.action === 'save') {
+      const {
+        key,
+        scope,
+        summary,
+        content,
+        category,
+        expectedRevision,
+        knowledgeClass,
+        enforcement,
+        pinned,
+        conditions,
+        exceptions,
+        sourceQuote,
+        verificationState
+      } = request
       if (!content.trim() || Buffer.byteLength(content) > 4096)
         throw new Error('Enter memory content between 1 byte and 4 KiB.')
       await this.initialize()
       const previous = expectedRevision
-        ? this.#queryRecords(scopes, 'current').find(
-            (item) => item.scope === scope && item.key === key
-          )
+        ? this.#queryRecords([select(scope)], 'current').find((item) => item.key === key)
         : undefined
       if (expectedRevision && !previous)
         throw new Error('This memory was removed. Refresh the list and choose another memory.')
-      const parsed = MemoryRememberInputSchema.parse({
+
+      const rememberPayload: MemoryRememberInput = {
         key,
         scope,
         summary,
@@ -1107,9 +1204,42 @@ class Memories {
         category,
         expectedRevision,
         provenance: { sourceKind: 'user' },
-        verificationState: 'unverified',
-        evidence: previous?.evidence
-      })
+        verificationState: verificationState ?? previous?.verificationState ?? 'unverified'
+      }
+      const resolvedKnowledgeClass = knowledgeClass ?? previous?.knowledgeClass
+      if (resolvedKnowledgeClass !== undefined) {
+        rememberPayload.knowledgeClass = resolvedKnowledgeClass
+      }
+      const resolvedEnforcement = enforcement ?? previous?.enforcement
+      if (resolvedEnforcement !== undefined) {
+        rememberPayload.enforcement = resolvedEnforcement
+      }
+      const resolvedPinned = pinned ?? previous?.pinned
+      if (resolvedPinned !== undefined) {
+        rememberPayload.pinned = resolvedPinned
+      }
+      const resolvedConditions = conditions ?? previous?.conditions
+      if (resolvedConditions && resolvedConditions.length > 0) {
+        rememberPayload.conditions = resolvedConditions
+      }
+      const resolvedExceptions = exceptions ?? previous?.exceptions
+      if (resolvedExceptions && resolvedExceptions.length > 0) {
+        rememberPayload.exceptions = resolvedExceptions
+      }
+      const resolvedSourceQuote =
+        sourceQuote === undefined
+          ? previous?.sourceQuote
+          : sourceQuote && sourceQuote.trim()
+            ? sourceQuote.trim()
+            : undefined
+      if (resolvedSourceQuote !== undefined) {
+        rememberPayload.sourceQuote = resolvedSourceQuote
+      }
+      if (previous?.evidence && previous.evidence.length > 0) {
+        rememberPayload.evidence = previous.evidence
+      }
+
+      const parsed = MemoryRememberInputSchema.parse(rememberPayload)
       await this.#mutate(
         select(scope),
         parsed,
@@ -1117,23 +1247,154 @@ class Memories {
         { actor: 'user', taintLevel: 'clean', cwd },
         undefined
       )
-    } else if (request.action === 'forget') {
+      const savedRecord = this.#queryRecords([select(scope)], 'current').find(
+        (item) => item.key === key
+      )
+      if (!savedRecord) throw new Error('Saved memory could not be loaded.')
+      return {
+        kind: 'saved',
+        settings: this.#readSettingsSync(),
+        record: toMemoryItem(savedRecord)
+      }
+    }
+
+    if (request.action === 'forget') {
       const { key, scope, expectedRevision } = request
       const parsed = MemoryForgetInputSchema.parse({ key, scope, expectedRevision })
-      await this.#mutate(
+      const { receipt } = await this.#mutate(
         select(scope),
         parsed,
         true,
         { actor: 'user', taintLevel: 'clean', cwd },
         undefined
       )
-    } else {
-      await this.initialize()
+      const result: Extract<MemoryResult, { kind: 'forgotten' }> = {
+        kind: 'forgotten',
+        settings: this.#readSettingsSync(),
+        scope: receipt.scope,
+        key: receipt.key,
+        revision: receipt.revision
+      }
+      if (receipt.relatedActiveKeys?.length) {
+        result.relatedActiveKeys = receipt.relatedActiveKeys.slice(0, 5)
+      }
+      return result
     }
+
+    if (request.action === 'history') {
+      const history = await this.getVersionHistory(request.scope, projectId, request.key)
+      const newestFirst = [...history].reverse()
+      const currentRevision = newestFirst[0]?.revision ?? 0
+      const versions: MemoryVersionView[] = newestFirst.slice(0, request.limit).map((item) => {
+        const view: MemoryVersionView = {
+          revision: item.revision,
+          commitSeq: item.commitSeq,
+          summary: item.summary,
+          content: item.content,
+          category: item.category,
+          recordedAt: item.recordedAt,
+          supersededAt: item.validToAt
+        }
+        if (item.knowledgeClass !== undefined) view.knowledgeClass = item.knowledgeClass
+        if (item.enforcement !== undefined) view.enforcement = item.enforcement
+        if (item.verificationState !== undefined) view.verificationState = item.verificationState
+        if (item.provenance !== undefined) view.provenance = item.provenance
+        return view
+      })
+      return {
+        kind: 'history',
+        scope: request.scope,
+        key: request.key,
+        currentRevision,
+        versions
+      }
+    }
+
+    if (request.action === 'rollback') {
+      await this.rollback(request.scope, projectId, request.key, request.targetRevision)
+      const restored = this.#queryRecords([select(request.scope)], 'current').find(
+        (item) => item.key === request.key
+      )
+      if (!restored) throw new Error('Restored memory could not be loaded.')
+      return {
+        kind: 'rolled-back',
+        settings: this.#readSettingsSync(),
+        record: toMemoryItem(restored),
+        targetRevision: request.targetRevision
+      }
+    }
+
+    if (request.action === 'verify') {
+      await this.initialize()
+      const allActive = this.#queryRecords(scopes, 'current')
+      const targetKeys = new Set(request.targets.map((item) => `${item.scope}:${item.key}`))
+      const matched = allActive.filter((record) => targetKeys.has(`${record.scope}:${record.key}`))
+      const verifications = await verifyMemoryEvidence(matched, cwd)
+      const results: MemoryDriftResult[] = matched.map((record) => {
+        const verified = applyEvidenceVerification(record, verifications)
+        const item: MemoryDriftResult = {
+          scope: record.scope,
+          key: record.key,
+          driftState: verified.driftState ?? 'unverified'
+        }
+        if (verified.driftDetail !== undefined) item.driftDetail = verified.driftDetail
+        if (verified.resolvedFilePath !== undefined)
+          item.resolvedFilePath = verified.resolvedFilePath
+        if (verified.resolvedSymbol !== undefined) item.resolvedSymbol = verified.resolvedSymbol
+        return item
+      })
+      return { kind: 'verified', results }
+    }
+
+    // action === 'list'
+    await this.initialize()
+    const userCount = this.#countActiveInScopes([user])
+    const projectCount = project ? this.#countActiveInScopes([project]) : 0
+    const targetScopes = request.scope ? [select(request.scope)] : scopes
+    const allRecords = this.#queryRecords(targetScopes, 'current')
+    const searchLower = request.search?.trim().toLowerCase() ?? ''
+
+    const filtered = allRecords.filter((record) => {
+      if (request.category && record.category !== request.category) return false
+      if (request.knowledgeClass && record.knowledgeClass !== request.knowledgeClass) return false
+      if (request.verificationState && record.verificationState !== request.verificationState)
+        return false
+      if (request.pinnedOnly && !record.pinned) return false
+      if (searchLower) {
+        const hay = `${record.key} ${record.summary} ${record.content}`.toLowerCase()
+        if (!hay.includes(searchLower)) return false
+      }
+      return true
+    })
+
+    // Sort pinned guardrails first within each scope, then newest first.
+    filtered.sort((left, right) => {
+      if (Boolean(left.pinned) !== Boolean(right.pinned)) return left.pinned ? -1 : 1
+      if (left.scope !== right.scope) return left.scope === 'project' ? -1 : 1
+      return right.updatedAt - left.updatedAt || left.key.localeCompare(right.key, 'en')
+    })
+
+    const totalCount = filtered.length
+    const pageRecords = filtered.slice(request.offset, request.offset + request.limit)
+    const finalRecords =
+      request.verifyDrift && pageRecords.length > 0
+        ? (() => {
+            return verifyMemoryEvidence(pageRecords, cwd).then((verifications) =>
+              pageRecords.map((record) => applyEvidenceVerification(record, verifications))
+            )
+          })()
+        : Promise.resolve(pageRecords)
+
+    const hydrated = await finalRecords
     return {
-      records: this.#queryRecords(scopes, 'current'),
+      kind: 'page',
       settings: this.#readSettingsSync(),
-      preview
+      records: hydrated.map(toMemoryItem),
+      totalCount,
+      scopeCounts: { user: userCount, project: projectCount },
+      offset: request.offset,
+      limit: request.limit,
+      hasMore: request.offset + hydrated.length < totalCount
     }
   }
 
@@ -1188,14 +1449,16 @@ class Memories {
           ...selected.preferences,
           ...selected.relatedTopics
         ]
-        this.#recordRecallAudit(
-          normalizedSessionId ?? null,
-          visibility.pinnedCommitSeq,
-          taskPhase,
-          requestText,
-          output,
-          recalledRecords
-        )
+        if (!options?.dryRun) {
+          this.#recordRecallAudit(
+            normalizedSessionId ?? null,
+            visibility.pinnedCommitSeq,
+            taskPhase,
+            requestText,
+            output,
+            recalledRecords
+          )
+        }
         return output
       },
       search: async (input, options?: MemoryQueryOptions) => {
@@ -1273,7 +1536,7 @@ class Memories {
       forFilePath: async (filePath, options?: MemoryQueryOptions) => {
         if (!project) return []
         const settings = await this.#readSettings()
-        if (!settings.automatic || !settings.project) return []
+        if (!settings.automatic || !settings.project || !settings.fileReminders) return []
         const activeCwd = options?.cwd ?? cwd
         const normalizedTarget = await normalizeLookupFilePath(filePath, activeCwd)
         if (!normalizedTarget) return []

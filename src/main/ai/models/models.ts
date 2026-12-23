@@ -4,9 +4,10 @@ import type {
   ChatProviderConfiguration,
   ChatProviderMessage,
   DiscoveredModel,
-  ModelReasoningCapabilities
+  ModelReasoningCapabilities,
+  ProviderTestResult
 } from '@mico/ai-providers'
-import { createChatProvider, discoverModels } from '@mico/ai-providers'
+import { createChatProvider, discoverModels, testChatProvider } from '@mico/ai-providers'
 import { ModelSelectionError, type ModelSelection } from '@mico/coding-agent'
 import type { ExecutionProfileSnapshot } from '@mico/coding-agent/contracts'
 import type {
@@ -19,10 +20,14 @@ import type {
   SyncModelsRequest,
   TestModelRequest
 } from '@shared/ipc/schemas/providers'
+import type { SecretConsumer } from '@shared/ipc/schemas/secrets'
+import type { SecretCodec, SecretResolver } from '@main/security/secret-vault'
 import { ProviderDatabase } from '@main/data/providers/database'
 import {
   addProviderModel,
+  encryptStoredApiKeys,
   findEnabledModel,
+  listProviderSecretConsumers,
   readLibrary,
   replaceLibrary,
   syncProviderModels
@@ -41,27 +46,133 @@ type ModelsDependencies = {
   testModel?: (
     configuration: ChatProviderConfiguration,
     messages: ChatProviderMessage[]
-  ) => Promise<void>
+  ) => Promise<ProviderTestResult | void>
   createChatProvider?: CreateProvider
+  secretResolver?: SecretResolver
+  secretCodec?: SecretCodec
 }
 
-/**
- * Proves a model can respond by consuming one complete provider stream.
- */
-function testModelByStreaming(
-  resolveChatProvider: CreateProvider
-): NonNullable<ModelsDependencies['testModel']> {
-  return async (configuration, messages) => {
-    const provider = resolveChatProvider(configuration)
-    const stream = await provider.stream({
-      messages,
-      thinkingEffort: 'default',
-      signal: new AbortController().signal
-    })
-    for await (const _chunk of stream) {
-      // Consume the complete stream so a successful result proves the model can respond.
+function scrubSecretsFromError(cause: unknown, secrets: readonly string[]): Error {
+  const raw = cause instanceof Error ? cause.message : String(cause)
+  let message = raw
+  for (const secret of secrets) {
+    if (secret.length >= 4 && message.includes(secret)) {
+      message = message.replaceAll(secret, '[REDACTED]')
     }
   }
+  if (cause instanceof Error && message === cause.message) return cause
+  const sanitized = new Error(message)
+  if (cause instanceof Error) sanitized.name = cause.name
+  return sanitized
+}
+
+interface ResolvedConfigurationSecrets {
+  resolved: ProviderConfiguration
+  secretValues: string[]
+}
+
+function resolveConfigurationSecrets(
+  configuration: ProviderConfiguration,
+  secretResolver?: SecretResolver,
+  providerLabel?: string
+): ResolvedConfigurationSecrets {
+  const secretValues: string[] = []
+  const label = providerLabel ?? configuration.provider
+  const mergedHeaders = { ...configuration.headers }
+
+  if (configuration.secretHeaders?.length) {
+    if (!secretResolver) {
+      throw new ModelSelectionError(
+        `Secrets vault is unavailable for provider “${label}”. Update credentials in Providers settings.`
+      )
+    }
+    for (const item of configuration.secretHeaders) {
+      const value = secretResolver.resolve(item.secretId)
+      if (!value) {
+        throw new ModelSelectionError(
+          `A secret referenced by provider “${label}” is missing. Update credentials in Providers settings.`
+        )
+      }
+      secretValues.push(value)
+      mergedHeaders[item.name] = `${item.prefix}${value}`
+    }
+  }
+
+  let resolvedApiKey: string | undefined
+  if ('apiKeySecretId' in configuration && configuration.apiKeySecretId) {
+    if (!secretResolver) {
+      throw new ModelSelectionError(
+        `Secrets vault is unavailable for provider “${label}”. Update credentials in Providers settings.`
+      )
+    }
+    const value = secretResolver.resolve(configuration.apiKeySecretId)
+    if (!value) {
+      throw new ModelSelectionError(
+        `The API key secret referenced by provider “${label}” is missing. Update credentials in Providers settings.`
+      )
+    }
+    secretValues.push(value)
+    resolvedApiKey = value
+  } else if ('apiKey' in configuration && configuration.apiKey) {
+    resolvedApiKey = configuration.apiKey
+    secretValues.push(configuration.apiKey)
+  }
+
+  const hasHeaders = Object.keys(mergedHeaders).length > 0
+  switch (configuration.provider) {
+    case 'ollama': {
+      const next: Extract<ProviderConfiguration, { provider: 'ollama' }> = {
+        provider: 'ollama',
+        baseUrl: configuration.baseUrl
+      }
+      if (configuration.enabled !== undefined) next.enabled = configuration.enabled
+      if (hasHeaders) next.headers = mergedHeaders
+      return { resolved: next, secretValues }
+    }
+    case 'openai-responses': {
+      const next: Extract<ProviderConfiguration, { provider: 'openai-responses' }> = {
+        provider: 'openai-responses',
+        baseUrl: configuration.baseUrl
+      }
+      if (configuration.enabled !== undefined) next.enabled = configuration.enabled
+      if (resolvedApiKey) next.apiKey = resolvedApiKey
+      if (hasHeaders) next.headers = mergedHeaders
+      return { resolved: next, secretValues }
+    }
+    case 'openai-compatible': {
+      const next: Extract<ProviderConfiguration, { provider: 'openai-compatible' }> = {
+        provider: 'openai-compatible',
+        baseUrl: configuration.baseUrl
+      }
+      if (configuration.enabled !== undefined) next.enabled = configuration.enabled
+      if (resolvedApiKey) next.apiKey = resolvedApiKey
+      if (hasHeaders) next.headers = mergedHeaders
+      return { resolved: next, secretValues }
+    }
+    case 'anthropic-compatible': {
+      const next: Extract<ProviderConfiguration, { provider: 'anthropic-compatible' }> = {
+        provider: 'anthropic-compatible',
+        baseUrl: configuration.baseUrl
+      }
+      if (configuration.enabled !== undefined) next.enabled = configuration.enabled
+      if (resolvedApiKey) next.apiKey = resolvedApiKey
+      if (hasHeaders) next.headers = mergedHeaders
+      if (configuration.maxTokens !== undefined) next.maxTokens = configuration.maxTokens
+      return { resolved: next, secretValues }
+    }
+  }
+}
+
+function testModelWithMetrics(
+  resolveChatProvider: CreateProvider,
+  createId: () => string
+): (configuration: ChatProviderConfiguration) => Promise<ProviderTestResult> {
+  return (configuration) =>
+    testChatProvider(configuration, {
+      fetch,
+      createId,
+      createProvider: (config) => resolveChatProvider(config)
+    })
 }
 
 /** Resolves global and stored model selections without owning session state. */
@@ -69,8 +180,13 @@ class Models {
   readonly #createId: () => string
   readonly #database: ProviderDatabase
   readonly #discoverModels: (configuration: ProviderConfiguration) => Promise<DiscoveredModel[]>
-  readonly #testModel: NonNullable<ModelsDependencies['testModel']>
+  readonly #customTestModel?: NonNullable<ModelsDependencies['testModel']>
+  readonly #defaultTestModel: (
+    configuration: ChatProviderConfiguration
+  ) => Promise<ProviderTestResult>
   readonly #providers: ProviderCache
+  readonly #secretResolver?: SecretResolver
+  readonly #secretCodec?: SecretCodec
 
   constructor(dependencies: ModelsDependencies = {}) {
     this.#createId = dependencies.createId ?? (() => crypto.randomUUID())
@@ -78,11 +194,15 @@ class Models {
     this.#discoverModels = dependencies.discoverModels ?? discoverModels
     const createProvider = dependencies.createChatProvider ?? createChatProvider
     this.#providers = new ProviderCache(createProvider)
-    this.#testModel = dependencies.testModel ?? testModelByStreaming(createProvider)
+    this.#customTestModel = dependencies.testModel
+    this.#defaultTestModel = testModelWithMetrics(createProvider, this.#createId)
+    this.#secretResolver = dependencies.secretResolver
+    this.#secretCodec = dependencies.secretCodec
   }
 
   async initialize(): Promise<void> {
     await this.#database.initialize()
+    encryptStoredApiKeys(this.#database, this.#secretCodec)
   }
 
   close(): void {
@@ -90,17 +210,33 @@ class Models {
     this.#database.close()
   }
 
+  invalidateCache(): void {
+    this.#providers.clear()
+  }
+
+  getSecretConsumers(secretId: string): SecretConsumer[] {
+    return listProviderSecretConsumers(this.#database.db, secretId)
+  }
+
   getLibrary(): ProviderLibrary {
-    return readLibrary(this.#database.db)
+    return readLibrary(this.#database.db, this.#secretCodec)
   }
 
   async saveLibrary(library: ProviderLibrary): Promise<ProviderLibrary> {
-    replaceLibrary(this.#database, library)
+    replaceLibrary(this.#database, library, this.#secretCodec)
     return this.getLibrary()
   }
 
   async discoverModels(configuration: ProviderConfiguration): Promise<DiscoveredModel[]> {
-    return this.#discoverModels(configuration)
+    const { resolved, secretValues } = resolveConfigurationSecrets(
+      configuration,
+      this.#secretResolver
+    )
+    try {
+      return await this.#discoverModels(resolved)
+    } catch (error) {
+      throw scrubSecretsFromError(error, secretValues)
+    }
   }
 
   async syncModels(request: SyncModelsRequest): Promise<void> {
@@ -111,10 +247,28 @@ class Models {
     return addProviderModel(this.#database.db, model, this.#createId)
   }
 
-  async testModel({ configuration, modelId, parameters }: TestModelRequest): Promise<void> {
-    await this.#testModel(toChatProviderConfiguration(configuration, modelId, parameters), [
-      { role: 'user', parts: [{ type: 'text', text: 'Reply with OK.' }] }
-    ])
+  async testModel({
+    configuration,
+    modelId,
+    parameters
+  }: TestModelRequest): Promise<ProviderTestResult> {
+    const { resolved, secretValues } = resolveConfigurationSecrets(
+      configuration,
+      this.#secretResolver
+    )
+    const chatConfig = toChatProviderConfiguration(resolved, modelId, parameters)
+    const startedAt = performance.now()
+    try {
+      if (this.#customTestModel) {
+        const result = await this.#customTestModel(chatConfig, [
+          { role: 'user', parts: [{ type: 'text', text: 'Reply with OK.' }] }
+        ])
+        return result ?? { durationMs: Math.max(0, performance.now() - startedAt) }
+      }
+      return await this.#defaultTestModel(chatConfig)
+    } catch (error) {
+      throw scrubSecretsFromError(error, secretValues)
+    }
   }
 
   resolveBackgroundModel(entryId: string): ModelSelection {
@@ -182,6 +336,22 @@ class Models {
   ): ExecutionProfileSnapshot {
     const safeConfiguration = { ...configuration }
     if ('apiKey' in safeConfiguration) delete safeConfiguration.apiKey
+    // Strip auth/credential header values so rotating a secret never invalidates retry digests.
+    if (safeConfiguration.headers) {
+      const sanitizedHeaders: Record<string, string> = {}
+      for (const [key, value] of Object.entries(safeConfiguration.headers)) {
+        const lower = key.toLowerCase()
+        sanitizedHeaders[key] =
+          lower === 'authorization' ||
+          lower === 'x-api-key' ||
+          lower === 'api-key' ||
+          lower.includes('token') ||
+          lower.includes('secret')
+            ? '[REDACTED]'
+            : value
+      }
+      safeConfiguration.headers = sanitizedHeaders
+    }
     return {
       modelEntryId,
       providerId: configuration.provider,
@@ -194,15 +364,16 @@ class Models {
   }
 
   #lookupModelEntry(modelEntryId: string | null): ResolvedEntry | null {
-    const entry = findEnabledModel(this.#database.db, modelEntryId)
+    const entry = findEnabledModel(this.#database.db, modelEntryId, this.#secretCodec)
     if (!entry) return null
+    const { resolved } = resolveConfigurationSecrets(
+      entry.configuration,
+      this.#secretResolver,
+      entry.providerDisplayName
+    )
     return {
       modelEntryId: entry.modelEntryId,
-      configuration: toChatProviderConfiguration(
-        entry.configuration,
-        entry.modelId,
-        entry.parameters
-      )
+      configuration: toChatProviderConfiguration(resolved, entry.modelId, entry.parameters)
     }
   }
 }
@@ -212,8 +383,21 @@ function toChatProviderConfiguration(
   modelId: string,
   parameters: ModelEntry['parameters']
 ): ChatProviderConfiguration {
-  const { enabled: _enabled, ...connection } = configuration
-  return { ...connection, modelId, ...(parameters && { parameters }) }
+  const { enabled: _enabled, secretHeaders: _secretHeaders, ...rest } = configuration
+  if (rest.provider === 'ollama') {
+    const config: Extract<ChatProviderConfiguration, { provider: 'ollama' }> = {
+      provider: 'ollama',
+      baseUrl: rest.baseUrl,
+      modelId
+    }
+    if (rest.headers) config.headers = rest.headers
+    if (parameters) config.parameters = parameters
+    return config
+  }
+  const { apiKeySecretId: _apiKeySecretId, ...connection } = rest
+  const config: ChatProviderConfiguration = { ...connection, modelId }
+  if (parameters) config.parameters = parameters
+  return config
 }
 
 export type { ModelsDependencies }

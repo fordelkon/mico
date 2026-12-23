@@ -6,7 +6,7 @@ import * as z from 'zod'
 
 const MAX_CACHED_PROVIDERS = 32
 
-type ResolvedProvider = Pick<ChatProvider, 'getModelCapabilities' | 'stream'>
+type ResolvedProvider = ChatProvider
 type CreateProvider = (configuration: ChatProviderConfiguration) => ResolvedProvider
 
 /** Live instances must change with credentials, even when a retry profile remains valid. */

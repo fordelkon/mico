@@ -3,6 +3,7 @@ import * as z from 'zod'
 const MAX_REFERENCE_CHARS = 16_384
 const MAX_REFERENCES = 12
 const MAX_PROMPTS = 64
+const RESERVED_PROMPT_NAMES = new Set(['compact', 'context'])
 
 const prompt = z.strictObject({
   id: z.uuid(),
@@ -10,7 +11,7 @@ const prompt = z.strictObject({
     .string()
     .trim()
     .regex(/^[a-z][a-z0-9_-]{0,39}$/)
-    .refine((name) => name !== 'compact'),
+    .refine((name) => !RESERVED_PROMPT_NAMES.has(name), 'This slash command name is reserved.'),
   description: z.string().trim().max(160),
   content: z.string().trim().min(1).max(8_192),
   projectId: z.string().min(1).max(512).nullable()
@@ -32,10 +33,12 @@ const project = z.strictObject({
     .refine(
       (items) => items.reduce((n, item) => n + item.content.length, 0) <= MAX_REFERENCE_CHARS
     ),
-  git: git.optional()
+  git: git.optional(),
+  discoverGuidance: z.boolean().optional()
 })
 
 const WorkspaceSettingsSchema = z.strictObject({
+  discoverGuidance: z.boolean().default(true),
   git: git.default({ language: '', format: 'auto', instructions: '' }),
   projects: z
     .array(project)
@@ -59,5 +62,11 @@ type GitPreferences = z.infer<typeof git>
 type PromptTemplate = z.infer<typeof prompt>
 type PinnedReference = z.infer<typeof reference>
 
-export { WorkspaceSettingsSchema, MAX_PROMPTS, MAX_REFERENCE_CHARS, MAX_REFERENCES }
+export {
+  WorkspaceSettingsSchema,
+  MAX_PROMPTS,
+  MAX_REFERENCE_CHARS,
+  MAX_REFERENCES,
+  RESERVED_PROMPT_NAMES
+}
 export type { WorkspacePreferences, GitPreferences, PromptTemplate, PinnedReference }

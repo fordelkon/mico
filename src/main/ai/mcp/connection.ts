@@ -274,6 +274,12 @@ type ConnectionOptions = {
   onClose?: () => void
   /** Skip the initial modern `server/discover` probe when legacy mode was already negotiated. */
   initialProtocolMode?: McpProtocolMode
+  /** Pre-resolved secret headers for HTTP transport (in-memory only, never persisted). */
+  extraHeaders?: Record<string, string>
+  /** Pre-resolved secret environment variables for stdio transport (in-memory only, never persisted). */
+  extraEnv?: Record<string, string>
+  /** Secret plaintext values to scrub from any error message produced by this connection. */
+  secretValues?: readonly string[]
 }
 
 // The SDK's session client negotiates through 2025-11-25. Use its transports
@@ -282,6 +288,7 @@ class Connection {
   readonly #transport: StdioClientTransport | StreamableHTTPClientTransport
   readonly #onCatalogDirty?: () => void
   readonly #onClose?: () => void
+  readonly #secretValues: readonly string[]
   #modern: boolean
   #started = false
   #openedInfo?: { name: string; version: string }
@@ -303,53 +310,73 @@ class Connection {
   ) {
     this.#onCatalogDirty = options?.onCatalogDirty
     this.#onClose = options?.onClose
+    this.#secretValues = options?.secretValues ?? []
     this.#modern = options?.initialProtocolMode !== 'legacy'
-    this.#transport =
-      server.transport === 'stdio'
-        ? new StdioClientTransport({
-            command: server.command,
-            args: server.args,
-            cwd: homedir(),
-            stderr: 'ignore',
-            maxBufferSize: maxBytes
-          })
-        : new StreamableHTTPClientTransport(new URL(server.url), {
-            fetch: async (url, init) => {
-              // No unsolicited subscription stream, ambient cookies or redirects.
-              if (init?.method === 'GET') return new Response(null, { status: 405 })
-              const headers = new Headers(init?.headers)
-              if (this.#modern) {
-                headers.set('MCP-Protocol-Version', MODERN)
-                headers.set('Mcp-Method', this.#method)
-                if (this.#method === 'tools/call') {
-                  if (this.#tool) headers.set('Mcp-Name', this.#tool)
-                  this.#headers?.forEach((value, key) => headers.set(key, value))
-                }
-              }
-              const terminationSignal =
-                init?.method === 'DELETE' ? this.#terminationSignal : undefined
-              const signals: AbortSignal[] = terminationSignal ? [terminationSignal] : [signal]
-              if (!terminationSignal && this.#activeOperationSignal)
-                signals.push(this.#activeOperationSignal)
-              if (init?.signal) signals.push(init.signal)
-              const response = boundedResponse(
-                await fetch(url, {
-                  ...init,
-                  headers,
-                  redirect: 'error',
-                  credentials: 'omit',
-                  signal: AbortSignal.any(signals)
-                })
-              )
-              if (this.#method === 'server/discover' && response.status === 400) {
-                const error = await response.json().catch(() => undefined)
-                if (modernError.safeParse(error).success)
-                  throw new McpFailure('Incompatible MCP protocol. Check the server version.')
-                throw new LegacyProbe()
-              }
-              return response
+    const extraHeaders = options?.extraHeaders
+    const stdioEnv =
+      server.transport === 'stdio' && options?.extraEnv && Object.keys(options.extraEnv).length > 0
+        ? { ...process.env, ...options.extraEnv }
+        : undefined
+    const filteredStdioEnv: Record<string, string> | undefined = stdioEnv
+      ? Object.fromEntries(
+          Object.entries(stdioEnv).filter(
+            (entry): entry is [string, string] => entry[1] !== undefined
+          )
+        )
+      : undefined
+    if (server.transport === 'stdio') {
+      const stdioOptions: ConstructorParameters<typeof StdioClientTransport>[0] = {
+        command: server.command,
+        args: server.args,
+        cwd: homedir(),
+        stderr: 'ignore',
+        maxBufferSize: maxBytes
+      }
+      if (filteredStdioEnv) stdioOptions.env = filteredStdioEnv
+      this.#transport = new StdioClientTransport(stdioOptions)
+    } else {
+      this.#transport = new StreamableHTTPClientTransport(new URL(server.url), {
+        fetch: async (url, init) => {
+          // No unsolicited subscription stream, ambient cookies or redirects.
+          if (init?.method === 'GET') return new Response(null, { status: 405 })
+          const headers = new Headers(init?.headers)
+          if (extraHeaders) {
+            for (const [key, value] of Object.entries(extraHeaders)) {
+              headers.set(key, value)
             }
-          })
+          }
+          if (this.#modern) {
+            headers.set('MCP-Protocol-Version', MODERN)
+            headers.set('Mcp-Method', this.#method)
+            if (this.#method === 'tools/call') {
+              if (this.#tool) headers.set('Mcp-Name', this.#tool)
+              this.#headers?.forEach((value, key) => headers.set(key, value))
+            }
+          }
+          const terminationSignal = init?.method === 'DELETE' ? this.#terminationSignal : undefined
+          const signals: AbortSignal[] = terminationSignal ? [terminationSignal] : [signal]
+          if (!terminationSignal && this.#activeOperationSignal)
+            signals.push(this.#activeOperationSignal)
+          if (init?.signal) signals.push(init.signal)
+          const response = boundedResponse(
+            await fetch(url, {
+              ...init,
+              headers,
+              redirect: 'error',
+              credentials: 'omit',
+              signal: AbortSignal.any(signals)
+            })
+          )
+          if (this.#method === 'server/discover' && response.status === 400) {
+            const error = await response.json().catch(() => undefined)
+            if (modernError.safeParse(error).success)
+              throw new McpFailure('Incompatible MCP protocol. Check the server version.')
+            throw new LegacyProbe()
+          }
+          return response
+        }
+      })
+    }
 
     this.#transport.onclose = () => {
       this.#closed = true
@@ -514,7 +541,12 @@ class Connection {
       result.structuredContent !== undefined ? JSON.stringify(result.structuredContent) : ''
 
     if (result.isError) {
-      const rawErrorText = text || structuredText
+      let rawErrorText = text || structuredText
+      for (const secret of this.#secretValues) {
+        if (secret.length >= 4 && rawErrorText.includes(secret)) {
+          rawErrorText = rawErrorText.replaceAll(secret, '[REDACTED]')
+        }
+      }
       const redactedDetail = boundUtf8Detail(
         redactErrorSecrets(rawErrorText),
         MAX_ERROR_DETAIL_BYTES
@@ -700,6 +732,9 @@ function normalizeMcpError(
 type WithConnectionOptions = {
   readonly timeoutMs?: number
   readonly initialProtocolMode?: McpProtocolMode
+  readonly extraHeaders?: Record<string, string>
+  readonly extraEnv?: Record<string, string>
+  readonly secretValues?: readonly string[]
 }
 
 async function withConnection<T>(
@@ -712,7 +747,10 @@ async function withConnection<T>(
   const deadline = AbortSignal.timeout(effectiveTimeoutMs)
   const operationSignal = AbortSignal.any([signal, deadline])
   const connection = new Connection(server, operationSignal, {
-    initialProtocolMode: options.initialProtocolMode
+    initialProtocolMode: options.initialProtocolMode,
+    extraHeaders: options.extraHeaders,
+    extraEnv: options.extraEnv,
+    secretValues: options.secretValues
   })
   try {
     return await run(connection, operationSignal)

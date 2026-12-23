@@ -826,6 +826,43 @@ class SqliteSessionStore implements SessionStore {
     })
   }
 
+  resolveFoldSequenceRange(
+    sessionId: string,
+    coveredToolCallIds?: readonly string[]
+  ): { startSequence: number; endSequence: number } | null {
+    const db = this.dependencies.database.connection
+    if (coveredToolCallIds && coveredToolCallIds.length > 0) {
+      const placeholders = coveredToolCallIds.map(() => '?').join(', ')
+      const params: string[] = [sessionId, ...coveredToolCallIds]
+      const row = db
+        .prepare<string[], { minSeq: number | null; maxSeq: number | null }>(
+          `SELECT MIN(COALESCE(started_seq, settled_seq)) AS minSeq,
+                  MAX(COALESCE(settled_seq, started_seq)) AS maxSeq
+           FROM tool_ledger
+           WHERE session_id = ? AND tool_call_id IN (${placeholders})`
+        )
+        .get(...params)
+      if (
+        row &&
+        row.minSeq !== null &&
+        row.maxSeq !== null &&
+        row.minSeq >= 1 &&
+        row.maxSeq >= row.minSeq
+      ) {
+        return { startSequence: row.minSeq, endSequence: row.maxSeq }
+      }
+    }
+    const maxRow = db
+      .prepare<[string], { maxSeq: number | null }>(
+        'SELECT MAX(session_sequence) AS maxSeq FROM session_nodes WHERE session_id = ?'
+      )
+      .get(sessionId)
+    if (!maxRow || maxRow.maxSeq === null || maxRow.maxSeq < 1) return null
+    const checkpointSeq = this.getLatestCheckpointCoverage(sessionId)
+    const startSequence = Math.min(maxRow.maxSeq, Math.max(1, checkpointSeq + 1))
+    return { startSequence, endSequence: maxRow.maxSeq }
+  }
+
   recordContextFold(input: RecordContextFoldInput): ContextFoldRecord {
     const summary = input.summary.trim()
     if (!summary) throw new Error('Context fold summary cannot be empty.')

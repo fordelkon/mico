@@ -2,6 +2,7 @@ import { chmod, copyFile, mkdtemp, readFile, readdir, rm, stat, writeFile } from
 import { constants } from 'node:fs'
 import { join } from 'node:path'
 import { app, type BrowserWindow, dialog, shell } from 'electron'
+import { resolveActiveBashSandbox } from '@mico/coding-agent'
 import { networkProviders } from '@main/ai/models'
 import { readUsage } from '@main/ai/session'
 import { JsonDocument } from '@main/data/atomic-json'
@@ -29,19 +30,20 @@ async function databaseSize(path: string): Promise<number> {
 }
 
 async function memorySize(directory: string): Promise<number> {
+  const sqliteBytes = await databaseSize(join(directory, 'memory.db'))
   let entries
   try {
     entries = await readdir(directory, { withFileTypes: true })
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return 0
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return sqliteBytes
     throw error
   }
-  const sizes = await Promise.all(
+  const legacySizes = await Promise.all(
     entries
       .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
       .map((entry) => fileSize(join(directory, entry.name)))
   )
-  return sizes.reduce((sum, size) => sum + size, 0)
+  return sqliteBytes + legacySizes.reduce((sum, size) => sum + size, 0)
 }
 
 class SystemSettings {
@@ -49,6 +51,10 @@ class SystemSettings {
   readonly providerDependencies = networkProviders(() => this.network?.value ?? DEFAULT_TIMEOUTS)
 
   constructor(private readonly database: SessionDatabase) {}
+
+  getNetworkSettings(): NetworkPreferences {
+    return this.network?.value ?? DEFAULT_TIMEOUTS
+  }
 
   async initialize(): Promise<void> {
     const path = join(app.getPath('userData'), 'network.json')
@@ -82,7 +88,8 @@ class SystemSettings {
           platform: process.platform + ' · ' + process.arch,
           electron: process.versions.electron,
           chrome: process.versions.chrome,
-          node: process.versions.node
+          node: process.versions.node,
+          bashSandbox: resolveActiveBashSandbox('auto')
         }
       case 'usage':
         return {
@@ -96,16 +103,26 @@ class SystemSettings {
         await window.webContents.session.clearCache()
         return { kind: 'action', completed: true }
       case 'storage': {
-        const [sessionBytes, providerBytes, memoryBytes, cacheBytes] = await Promise.all([
-          databaseSize(join(directory, 'sessions.db')),
-          databaseSize(join(directory, 'providers.db')),
-          memorySize(join(directory, 'memory')),
-          window.webContents.session.getCacheSize()
-        ])
+        const [sessionBytes, providerBytes, memoryBytes, catalogBytes, cacheBytes] =
+          await Promise.all([
+            databaseSize(join(directory, 'sessions.db')),
+            databaseSize(join(directory, 'providers.db')),
+            memorySize(join(directory, 'memory')),
+            databaseSize(join(directory, 'catalog.db')),
+            window.webContents.session.getCacheSize()
+          ])
         const { sessions } = this.database.connection
           .prepare<[], { sessions: number }>('SELECT count(*) AS sessions FROM sessions')
           .get() ?? { sessions: 0 }
-        return { kind: 'storage', sessions, sessionBytes, providerBytes, memoryBytes, cacheBytes }
+        return {
+          kind: 'storage',
+          sessions,
+          sessionBytes,
+          providerBytes,
+          memoryBytes,
+          catalogBytes,
+          cacheBytes
+        }
       }
       case 'export-sessions':
       case 'export-usage': {

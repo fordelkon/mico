@@ -33,12 +33,13 @@ describe('Workspaces', () => {
     ])
     const restored = new Workspaces({ getUserDataPath: () => userDataPath })
     await restored.initialize()
-    expect(restored.listProjects()).toEqual([
+    expect(await restored.listProjects()).toEqual([
       {
         id: 'default',
         name: 'Last',
         rootPath: join(userDataPath, 'workspaces', 'default'),
-        isDefault: true
+        isDefault: true,
+        available: true
       }
     ])
   })
@@ -51,12 +52,12 @@ describe('Workspaces', () => {
     await expect(service.renameProject('default', 'Rejected')).rejects.toThrow(
       /EPERM|EISDIR|EACCES|ENOTEMPTY/
     )
-    expect(service.listProjects()[0].name).toBe('Default')
+    expect((await service.listProjects())[0].name).toBe('Default')
     await rm(filePath, { recursive: true })
     await service.renameProject('default', 'Recovered')
     const restored = new Workspaces({ getUserDataPath: () => userDataPath })
     await restored.initialize()
-    expect(restored.listProjects()[0].name).toBe('Recovered')
+    expect((await restored.listProjects())[0].name).toBe('Recovered')
   })
 
   it('user gets a default workspace when initializing, then it lives beneath the user-data directory', async () => {
@@ -109,8 +110,8 @@ describe('Workspaces', () => {
     const project = await service.addProject(projectPath)
     await service.archiveProject(project.id)
 
-    expect(service.listProjects()).toEqual([
-      expect.objectContaining({ id: 'default', isDefault: true })
+    expect(await service.listProjects()).toEqual([
+      expect.objectContaining({ id: 'default', isDefault: true, available: true })
     ])
     expect(service.getProjectContext(project.id)).toMatchObject({ rootPath: project.rootPath })
     expect(() => service.getActiveProjectContext(project.id)).toThrow('Project is unavailable.')
@@ -119,7 +120,8 @@ describe('Workspaces', () => {
       id: 'project-1',
       name: 'project',
       rootPath: project.rootPath,
-      isDefault: false
+      isDefault: false,
+      available: true
     })
   })
 

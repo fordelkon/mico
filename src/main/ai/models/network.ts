@@ -8,10 +8,17 @@ import {
 import type { NetworkPreferences } from '@shared/ipc/schemas/system-settings'
 import type { ModelsDependencies } from './models'
 
-/** Snapshot timeouts once per stream, including for providers cached across preference changes. */
+/** Snapshot timeouts once per stream/probe, including for providers cached across preference changes. */
 function withTimeouts(provider: ChatProvider, read: () => NetworkPreferences): ChatProvider {
   return {
     ...provider,
+    async getModelCapabilities(callerSignal) {
+      const { discovery } = read()
+      if (!discovery) return provider.getModelCapabilities(callerSignal)
+      const timeout = AbortSignal.timeout(discovery * 1000)
+      const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout
+      return provider.getModelCapabilities(signal)
+    },
     async stream(input) {
       const { firstResponse, idle } = read()
       if (!firstResponse && !idle) return provider.stream(input)

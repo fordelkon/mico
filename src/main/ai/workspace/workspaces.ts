@@ -18,7 +18,13 @@ type StoredWorkspaceProject = {
   rootPath: string
   archivedAt: number | null
 }
-type WorkspaceProject = { id: string; name: string; rootPath: string; isDefault: boolean }
+type WorkspaceProject = {
+  id: string
+  name: string
+  rootPath: string
+  isDefault: boolean
+  available: boolean
+}
 type WorkspaceContext = { kind: 'project'; projectId: string; rootPath: string }
 type StoredWorkspaceCatalog = {
   defaultProjectId: string
@@ -35,14 +41,19 @@ type WorkspacesDependencies = {
 type RequiredWorkspacesDependencies = Required<Omit<WorkspacesDependencies, 'catalogStore'>>
 const PersistedWorkspaceProjectSchema = WorkspaceProjectSchema.extend({
   archivedAt: z.number().int().nonnegative().nullable()
-}).omit({ isDefault: true })
+}).omit({ isDefault: true, available: true })
 const StoredWorkspaceCatalogSchema = z.object({
   defaultProjectId: z.string().trim().min(1),
   projects: z.array(PersistedWorkspaceProjectSchema),
   version: z.literal(1)
 })
 const defaults: RequiredWorkspacesDependencies = {
-  skillPreferences: () => ({ disabledSources: [], disabledSkills: [], favorites: [] }),
+  skillPreferences: () => ({
+    trustPolicy: 'reject-only',
+    disabledSources: [],
+    disabledSkills: [],
+    favorites: []
+  }),
   createId: randomUUID,
   getUserDataPath: () => app.getPath('userData'),
   now: Date.now
@@ -136,11 +147,15 @@ class Workspaces {
   getDefaultWorkspacePath(): string {
     return join(this.dependencies.getUserDataPath(), 'workspaces', 'default')
   }
-  listProjects(): WorkspaceProject[] {
+  async listProjects(): Promise<WorkspaceProject[]> {
     const catalog = this.requireCatalog()
-    return catalog.projects
-      .filter(({ archivedAt }) => archivedAt === null)
-      .map((project) => this.toWorkspaceProject(project, catalog))
+    const active = catalog.projects.filter(({ archivedAt }) => archivedAt === null)
+    const availability = await Promise.all(
+      active.map((project) => this.isDirectoryAvailable(project.rootPath))
+    )
+    return active.map((project, index) =>
+      this.toWorkspaceProject(project, catalog, availability[index])
+    )
   }
   getDefaultWorkspaceContext(): WorkspaceContext {
     return this.getProjectContext(this.requireCatalog().defaultProjectId)
@@ -255,15 +270,24 @@ class Workspaces {
     if (!this.document) throw new Error('Workspace service is not initialized.')
     return this.document
   }
+  private async isDirectoryAvailable(rootPath: string): Promise<boolean> {
+    try {
+      return (await stat(rootPath)).isDirectory()
+    } catch {
+      return false
+    }
+  }
   private toWorkspaceProject(
     project: StoredWorkspaceProject,
-    catalog = this.requireCatalog()
+    catalog = this.requireCatalog(),
+    available = true
   ): WorkspaceProject {
     return {
       id: project.id,
       name: project.name,
       rootPath: project.rootPath,
-      isDefault: project.id === catalog.defaultProjectId
+      isDefault: project.id === catalog.defaultProjectId,
+      available
     }
   }
   private async readCatalog(): Promise<StoredWorkspaceCatalog | undefined> {

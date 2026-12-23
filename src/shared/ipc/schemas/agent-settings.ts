@@ -1,3 +1,4 @@
+import { PermissionModeSchema, ThinkingSelectionSchema } from '@mico/coding-agent/contracts'
 import * as z from 'zod'
 
 const toolGroups = {
@@ -8,15 +9,105 @@ const toolGroups = {
   memory: ['RememberMemory', 'ForgetMemory']
 } as const
 
+const EXCLUDABLE_TOOL_NAMES = [
+  'Read',
+  'Glob',
+  'Grep',
+  'Edit',
+  'Write',
+  'Bash',
+  'RunToolProgram',
+  'ReadToolResult',
+  'DelegateResearch',
+  'ReadTaskProgress',
+  'RecordTaskProgress',
+  'FoldContext',
+  'SearchSkills',
+  'LoadSkill',
+  'ReadSkillResource',
+  'SaveSkill',
+  'SearchMemory',
+  'RememberMemory',
+  'ForgetMemory',
+  'SearchMcpTools',
+  'CallMcpTool'
+] as const
+
+const ExcludableToolNameSchema = z.enum(EXCLUDABLE_TOOL_NAMES)
+const PromptPresetSchema = z.enum(['standard', 'frontier', 'minimal'])
+const BashSandboxModeSchema = z.enum(['auto', 'seatbelt', 'bwrap', 'none'])
+
 const behavior = z.enum(['default', 'ask', 'block']).default('default')
-const permissionSchema = z.strictObject({
+const AgentPermissionsSchema = z.strictObject({
   read: behavior,
   change: behavior,
   shell: behavior,
   mcp: behavior,
   memory: behavior,
+  autoAllowSafeCommands: z.boolean().default(false),
   protectSensitiveReads: z.boolean().default(false),
   blockDangerousCommands: z.boolean().default(false)
+})
+
+const SandboxSettingsSchema = z.strictObject({
+  mode: BashSandboxModeSchema.default('auto'),
+  failClosed: z.boolean().default(false),
+  denyNetwork: z.boolean().default(false),
+  deniedReadPaths: z
+    .array(
+      z
+        .string()
+        .trim()
+        .min(1)
+        .max(512)
+        .refine((value) => !/[\0\r\n]/.test(value), 'Path cannot contain control characters.')
+    )
+    .max(64)
+    .default([])
+})
+
+const VerificationGateSettingsSchema = z.strictObject({
+  enabled: z.boolean().default(true),
+  maxUnverifiedNudges: z.int().min(0).max(5).default(2),
+  detectAntiCheat: z.boolean().default(true),
+  maxAntiCheatBlocks: z.int().min(1).max(5).default(2),
+  verifyCitations: z.boolean().default(false),
+  requireSpecAudit: z.boolean().default(false),
+  stallRepeatThreshold: z.int().min(0).max(10).default(2),
+  detectOscillation: z.boolean().default(true),
+  readDriftThreshold: z.int().min(0).max(30).default(7)
+})
+
+const ReasoningSandwichSettingsSchema = z.strictObject({
+  enabled: z.boolean().default(false),
+  planningEffort: ThinkingSelectionSchema.default('high'),
+  implementationEffort: ThinkingSelectionSchema.default('low'),
+  verificationEffort: ThinkingSelectionSchema.default('high'),
+  planningSteps: z.int().min(1).max(5).default(1),
+  escalationEffort: ThinkingSelectionSchema.default('medium'),
+  escalateAfterVerifyFailures: z.int().min(0).max(5).default(2),
+  allowBudgetMode: z.boolean().default(false)
+})
+
+const SpecCriticSettingsSchema = z.strictObject({
+  enabled: z.boolean().default(false),
+  model: z.string().trim().min(1).max(512).nullable().default(null),
+  thinkingEffort: ThinkingSelectionSchema.default('low'),
+  preferDiff: z.boolean().default(true),
+  criticTimeoutSeconds: z.int().min(5).max(120).default(25)
+})
+
+const HarnessSettingsSchema = z.strictObject({
+  localContextSnapshot: z.boolean().default(true),
+  editFeedback: z.boolean().default(true),
+  verificationGate: VerificationGateSettingsSchema.prefault({}),
+  reasoningSandwich: ReasoningSandwichSettingsSchema.prefault({}),
+  specCritic: SpecCriticSettingsSchema.prefault({})
+})
+
+const McpPolicySettingsSchema = z.strictObject({
+  defaultTimeoutSeconds: z.int().min(5).max(120).default(30),
+  catalogTtlSeconds: z.int().min(0).max(300).default(60)
 })
 
 const HookRuleSchema = z
@@ -43,25 +134,37 @@ const role = z.strictObject({
   name: z.string().trim().min(1).max(80),
   instructions: z.string().trim().min(1).max(2000)
 })
+const AgentResearchSchema = z.strictObject({
+  enabled: z.boolean().default(true),
+  tasks: z.int().min(1).max(6).default(6),
+  steps: z.int().min(2).max(5).default(5),
+  timeout: z.int().min(5).max(120).default(120),
+  allowFork: z.boolean().default(true),
+  roles: z.array(role).max(20).default([]),
+  selected: z.uuid().nullable().default(null)
+})
+
 const AgentSettingsSchema = z
   .strictObject({
+    defaultPermissionMode: PermissionModeSchema.default('default'),
     toolAccess: z.enum(['default', 'read-only', 'none']).default('default'),
-    permissions: permissionSchema.prefault({}),
+    permissions: AgentPermissionsSchema.prefault({}),
+    sandbox: SandboxSettingsSchema.prefault({}),
+    harness: HarnessSettingsSchema.prefault({}),
+    mcp: McpPolicySettingsSchema.prefault({}),
+    promptPreset: PromptPresetSchema.default('standard'),
+    appendSystemPrompt: z.string().trim().max(4_000).default(''),
+    bashTimeoutSeconds: z.int().min(5).max(600).default(120),
+    excludeTools: z
+      .array(ExcludableToolNameSchema)
+      .max(EXCLUDABLE_TOOL_NAMES.length)
+      .refine((items) => new Set(items).size === items.length, 'Duplicate excluded tool.')
+      .default([]),
     hooks: z.array(HookRuleSchema).max(100).default([]),
     maxSteps: z.int().min(0).max(500).default(0),
     maxMinutes: z.int().min(0).max(1440).default(0),
     maxTools: z.int().min(0).max(1000).default(0),
-    research: z
-      .strictObject({
-        enabled: z.boolean().default(true),
-        tasks: z.int().min(1).max(6).default(6),
-        steps: z.int().min(2).max(5).default(5),
-        timeout: z.int().min(5).max(120).default(120),
-        allowFork: z.boolean().default(true),
-        roles: z.array(role).max(20).default([]),
-        selected: z.uuid().nullable().default(null)
-      })
-      .prefault({})
+    research: AgentResearchSchema.prefault({})
   })
   .refine(
     ({ hooks, research }) =>
@@ -74,9 +177,16 @@ const AgentSettingsSchema = z
 type AgentSettings = z.output<typeof AgentSettingsSchema>
 type HookRule = z.output<typeof HookRuleSchema>
 type ResearchRole = z.output<typeof role>
+type SandboxSettings = z.output<typeof SandboxSettingsSchema>
+type HarnessSettings = z.output<typeof HarnessSettingsSchema>
+type McpPolicySettings = z.output<typeof McpPolicySettingsSchema>
+type ExcludableToolName = z.output<typeof ExcludableToolNameSchema>
+type PromptPresetSetting = z.output<typeof PromptPresetSchema>
+type BashSandboxModeSetting = z.output<typeof BashSandboxModeSchema>
 
 const HookInputFieldsSchema = z.object({
   file_path: z.string().optional().catch(undefined),
+  path: z.string().optional().catch(undefined),
   command: z.string().optional().catch(undefined)
 })
 
@@ -92,9 +202,38 @@ function matchesHook(
   if (rule.projectId !== null && rule.projectId !== projectId) return false
   if (rule.tool !== '*' && rule.tool !== tool) return false
   if (rule.field === 'always') return true
-  const value = input[rule.field]
+  const value = rule.field === 'file_path' ? (input.file_path ?? input.path) : input.command
   return value !== undefined && value.includes(rule.contains)
 }
 
-export { AgentSettingsSchema, HookInputFieldsSchema, HookRuleSchema, matchesHook, toolGroups }
-export type { AgentSettings, HookMatchInput, HookRule, ResearchRole }
+export {
+  AgentPermissionsSchema,
+  AgentResearchSchema,
+  AgentSettingsSchema,
+  BashSandboxModeSchema,
+  EXCLUDABLE_TOOL_NAMES,
+  ExcludableToolNameSchema,
+  HarnessSettingsSchema,
+  HookInputFieldsSchema,
+  HookRuleSchema,
+  McpPolicySettingsSchema,
+  PromptPresetSchema,
+  ReasoningSandwichSettingsSchema,
+  SandboxSettingsSchema,
+  SpecCriticSettingsSchema,
+  VerificationGateSettingsSchema,
+  matchesHook,
+  toolGroups
+}
+export type {
+  AgentSettings,
+  BashSandboxModeSetting,
+  ExcludableToolName,
+  HarnessSettings,
+  HookMatchInput,
+  HookRule,
+  McpPolicySettings,
+  PromptPresetSetting,
+  ResearchRole,
+  SandboxSettings
+}

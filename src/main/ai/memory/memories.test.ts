@@ -8,7 +8,7 @@ import {
   type MemoryContext,
   type MemoryRememberInput
 } from '@mico/coding-agent'
-import { MemoryViewSchema } from '@shared/ipc/schemas/memory'
+import { MemoryResultSchema } from '@shared/ipc/schemas/memory'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Memories } from './index'
 import { stemEnglishWord } from './recall'
@@ -55,7 +55,9 @@ describe('Memories', () => {
     const note = { ...preference, scope: 'project' as const }
     await context.remember(preference)
     await context.remember(note)
-    const listed = MemoryViewSchema.parse(await owner.manage({ action: 'list', projectId }))
+    const listed = MemoryResultSchema.parse(await owner.manage({ action: 'list', projectId }))
+    expect(listed.kind).toBe('page')
+    if (listed.kind !== 'page') throw new Error('Expected page result')
     expect(listed.records.map((record) => record.scope)).toEqual(['project', 'user'])
     await context.remember({ ...note, expectedRevision: 1, content: 'Revised by chat.' })
     const { key, summary, content, category } = preference
@@ -72,14 +74,20 @@ describe('Memories', () => {
       })
     ).rejects.toThrow('changed')
     const view = await owner.manage({ action: 'list', projectId })
+    expect(view.kind).toBe('page')
+    if (view.kind !== 'page') throw new Error('Expected page result')
     expect(view.records[0]?.content).toBe('Revised by chat.')
-    const remaining = await owner.manage({
+    const forgotten = await owner.manage({
       action: 'forget',
       projectId,
       scope: 'project',
       key,
       expectedRevision: 2
     })
+    expect(forgotten.kind).toBe('forgotten')
+    const remaining = await owner.manage({ action: 'list', projectId })
+    expect(remaining.kind).toBe('page')
+    if (remaining.kind !== 'page') throw new Error('Expected page result')
     expect(remaining.records).toMatchObject([{ scope: 'user', key }])
   })
 
@@ -99,7 +107,9 @@ describe('Memories', () => {
       expectedRevision: 0
     })
     const preview = await owner.manage({ action: 'preview', projectId, query })
-    expect(preview.preview?.map((item) => item.summary)).toEqual(['Use pnpm.', preference.summary])
+    expect(preview.kind).toBe('preview')
+    if (preview.kind !== 'preview') throw new Error('Expected preview result')
+    expect(preview.preview.map((item) => item.summary)).toEqual(['Use pnpm.', preference.summary])
     await owner.manage({
       action: 'configure',
       projectId,
@@ -107,7 +117,9 @@ describe('Memories', () => {
     })
     const reopened = trackOwner(new Memories({ directory }))
     const userOnly = await reopened.manage({ action: 'preview', projectId, query })
-    expect(userOnly.preview?.map((item) => item.summary)).toEqual([preference.summary])
+    expect(userOnly.kind).toBe('preview')
+    if (userOnly.kind !== 'preview') throw new Error('Expected preview result')
+    expect(userOnly.preview.map((item) => item.summary)).toEqual([preference.summary])
     await reopened.manage({
       action: 'configure',
       settings: { ...preview.settings, automatic: false }
@@ -682,7 +694,7 @@ describe('Memories', () => {
     expect(updated?.revision).toBe(2)
 
     // Direct UI save via manage() stamps trusted user provenance.
-    const view = await owner.manage({
+    const saved = await owner.manage({
       action: 'save',
       projectId: 'project-a',
       scope: 'user',
@@ -692,8 +704,113 @@ describe('Memories', () => {
       content: 'User edited this rule in Settings.',
       expectedRevision: 0
     })
-    const uiRecord = view.records.find(({ key }) => key === 'ui-owned-rule')
-    expect(uiRecord?.provenance).toEqual({ sourceKind: 'user' })
+    expect(saved.kind).toBe('saved')
+    if (saved.kind !== 'saved') throw new Error('Expected saved result')
+    expect(saved.record.provenance).toEqual({ sourceKind: 'user' })
+  })
+
+  it('user saves typed memory metadata when editing via settings, then history, rollback, pagination, and dry-run preview work', async () => {
+    const { owner } = await createOwner()
+    const projectId = 'project-a'
+
+    const saved = await owner.manage({
+      action: 'save',
+      projectId,
+      scope: 'project',
+      key: 'guardrail-rule',
+      category: 'feedback',
+      summary: 'Never commit secrets.',
+      content: 'Use SecretVault for all credentials.',
+      expectedRevision: 0,
+      pinned: true,
+      knowledgeClass: 'constraint',
+      enforcement: 'hard_guardrail',
+      verificationState: 'verified',
+      conditions: ['When editing provider configs'],
+      exceptions: ['Local test fixtures'],
+      sourceQuote: 'Never commit raw API keys.'
+    })
+    expect(saved.kind).toBe('saved')
+    if (saved.kind !== 'saved') throw new Error('Expected saved result')
+    expect(saved.record).toMatchObject({
+      pinned: true,
+      knowledgeClass: 'constraint',
+      enforcement: 'hard_guardrail',
+      verificationState: 'verified',
+      conditions: ['When editing provider configs'],
+      exceptions: ['Local test fixtures'],
+      sourceQuote: 'Never commit raw API keys.'
+    })
+
+    // Updating content without re-passing optional metadata preserves existing typed fields.
+    const revised = await owner.manage({
+      action: 'save',
+      projectId,
+      scope: 'project',
+      key: 'guardrail-rule',
+      category: 'feedback',
+      summary: 'Never commit secrets (v2).',
+      content: 'Always bind credentials through SecretVault.',
+      expectedRevision: 1
+    })
+    expect(revised.kind).toBe('saved')
+    if (revised.kind !== 'saved') throw new Error('Expected saved result')
+    expect(revised.record.revision).toBe(2)
+    expect(revised.record.pinned).toBe(true)
+    expect(revised.record.enforcement).toBe('hard_guardrail')
+
+    const history = await owner.manage({
+      action: 'history',
+      projectId,
+      scope: 'project',
+      key: 'guardrail-rule',
+      limit: 10
+    })
+    expect(history.kind).toBe('history')
+    if (history.kind !== 'history') throw new Error('Expected history result')
+    expect(history.versions.map((version) => version.revision)).toEqual([2, 1])
+
+    const rolledBack = await owner.manage({
+      action: 'rollback',
+      projectId,
+      scope: 'project',
+      key: 'guardrail-rule',
+      targetRevision: 1
+    })
+    expect(rolledBack.kind).toBe('rolled-back')
+    if (rolledBack.kind !== 'rolled-back') throw new Error('Expected rolled-back result')
+    expect(rolledBack.record.revision).toBe(3)
+    expect(rolledBack.record.summary).toBe('Never commit secrets.')
+
+    // Dry-run preview with taskPhase succeeds cleanly.
+    const preview = await owner.manage({
+      action: 'preview',
+      projectId,
+      query: 'How should I store credentials?',
+      taskPhase: 'verification'
+    })
+    expect(preview.kind).toBe('preview')
+    if (preview.kind !== 'preview') throw new Error('Expected preview result')
+    expect(preview.preview.some((item) => item.key === 'guardrail-rule')).toBe(true)
+
+    // Disabling fileReminders suppresses file-targeted recall.
+    const page = await owner.manage({
+      action: 'list',
+      projectId,
+      pinnedOnly: true,
+      limit: 1,
+      offset: 0
+    })
+    expect(page.kind).toBe('page')
+    if (page.kind !== 'page') throw new Error('Expected page result')
+    expect(page.totalCount).toBe(1)
+    expect(page.hasMore).toBe(false)
+    await owner.manage({
+      action: 'configure',
+      projectId,
+      settings: { ...page.settings, fileReminders: false }
+    })
+    expect(await owner.openContext({ projectId }).forFilePath?.('src/secrets.ts')).toEqual([])
   })
 
   it.skipIf(process.platform === 'win32')(
