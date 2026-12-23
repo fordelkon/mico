@@ -191,10 +191,10 @@
       <rect x="96" y="196" width="80" height="18" rx="5" fill="var(--tone-indigo-badge-bg)"/>
       <text x="104" y="208.2" class="node-badge" fill="var(--tone-indigo-badge-fg)">1 · 准入检查</text>
       <text x="96" y="232.5" class="node-title">Turn 准入与预算预压缩</text>
-      <text x="96" y="251.5" class="node-subtitle">预留输出空间，检查输入并固定已接纳的回合。</text>
-      <rect x="96" y="261.0" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="102" y="273.2" class="node-code">previewTurn -&gt; compactPendingContext -&gt;</text>
-      <text x="102" y="286.2" class="node-code">beginTurn</text>
+      <text x="96" y="251.5" class="node-subtitle">预留预算，经混合 BM25 与技能 lint/信任评级装配上下文</text>
+      <text x="96" y="266.0" class="node-subtitle">。</text>
+      <rect x="96" y="275.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="102" y="287.7" class="node-code">previewTurn / hybrid-bm25 / lint+trust</text>
     </g>
     <g id="n-model-loop">
       <rect x="468" y="186" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-teal-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -249,10 +249,10 @@
       <rect x="868" y="434" width="93" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
       <text x="876" y="446.2" class="node-badge" fill="var(--tone-rose-badge-fg)">6 · 权限与路径</text>
       <text x="868" y="470.5" class="node-title">路径边界、审批与重校验</text>
-      <text x="868" y="489.5" class="node-subtitle">校验参数，向所属窗口请求审批，再复查目标。</text>
-      <rect x="868" y="499.0" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="874" y="511.2" class="node-code">resolveWorkspacePath / authorizeTool /</text>
-      <text x="874" y="524.2" class="node-code">PendingApprovalStore</text>
+      <text x="868" y="489.5" class="node-subtitle">路径复验、Lethal Trifecta 护栏与 MCP 60s 热 TTL/破坏</text>
+      <text x="868" y="504.0" class="node-subtitle">性复验。</text>
+      <rect x="868" y="513.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="874" y="525.7" class="node-code">authorizeTool / Lethal Trifecta / McpServers</text>
     </g>
     <g id="n-mutation-exec">
       <rect x="82" y="662" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -271,10 +271,10 @@
       <rect x="482" y="672" width="82" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="490" y="684.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">8 · 实时回调</text>
       <text x="482" y="708.5" class="node-title">后置钩子与实时结算</text>
-      <text x="482" y="727.5" class="node-subtitle">运行 onToolResult 裁剪、封装轨迹，并在下一个工具前即</text>
-      <text x="482" y="742.0" class="node-subtitle">时触发 onExecutionSettled。</text>
+      <text x="482" y="727.5" class="node-subtitle">onToolResult、log-crusher、CAS 句柄检索（FTS5/行/正</text>
+      <text x="482" y="742.0" class="node-subtitle">则）与结算。</text>
       <rect x="482" y="751.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="488" y="763.7" class="node-code">runToolResult -&gt; callbacks.onExecutionSettled</text>
+      <text x="488" y="763.7" class="node-code">runToolResult / log-crusher / ReadToolResult</text>
     </g>
     <g id="n-journal">
       <rect x="854" y="662" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -282,9 +282,10 @@
       <rect x="868" y="672" width="82" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="876" y="684.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">9 · 持久日志</text>
       <text x="868" y="708.5" class="node-title">执行日志与崩溃恢复门禁</text>
-      <text x="868" y="727.5" class="node-subtitle">桌面端将模型步骤、工具启动和执行结果写入 SQLite。</text>
-      <rect x="868" y="737.0" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="874" y="749.2" class="node-code">ExecutionJournal / SessionToolJournal</text>
+      <text x="868" y="727.5" class="node-subtitle">在 sessions.db 落盘 session_nodes、MVCC tool_ledger</text>
+      <text x="868" y="742.0" class="node-subtitle">与 CAS 产物。</text>
+      <rect x="868" y="751.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="874" y="763.7" class="node-code">ExecutionJournal / tool_ledger / CasBlobStore</text>
     </g>
     <g id="n-steering">
       <rect x="82" y="900" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -303,10 +304,11 @@
       <rect x="482" y="910" width="84" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="490" y="922.2" class="node-badge" fill="var(--tone-violet-badge-fg)">11 · 步间准备</text>
       <text x="482" y="946.5" class="node-title">步间上下文变换与压缩</text>
-      <text x="482" y="965.5" class="node-subtitle">应用扩展。L3 可在步骤之间压缩。</text>
-      <rect x="482" y="975.0" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="488" y="987.2" class="node-code">prepareNextStep / runAfterModelStep /</text>
-      <text x="488" y="1000.2" class="node-code">runBeforeModelStep</text>
+      <text x="482" y="965.5" class="node-subtitle">应用扩展、FoldContext 折叠、阶段 3 剪裁与步间安全压缩</text>
+      <text x="482" y="980.0" class="node-subtitle">。</text>
+      <rect x="482" y="989.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="488" y="1001.7" class="node-code">prepareNextStep / FoldContext /</text>
+      <text x="488" y="1014.7" class="node-code">runAfterModelStep</text>
     </g>
     <g id="n-followup">
       <rect x="854" y="900" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -376,6 +378,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1106" x2="1204" y2="1106" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1127" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="1127" text-anchor="end" class="footer-text">12 个组件 · 52 处已校验源码路径</text>
+    <text x="1204" y="1127" text-anchor="end" class="footer-text">12 个组件 · 65 处已校验源码路径</text>
   </g>
 </svg>

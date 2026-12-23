@@ -188,25 +188,24 @@
       <rect x="64" y="182" width="118" height="18" rx="5" fill="var(--tone-slate-badge-bg)"/>
       <text x="72" y="194.2" class="node-badge" fill="var(--tone-slate-badge-fg)">Source · Immutable</text>
       <text x="64" y="218.5" class="node-title">SessionTree &amp; SQLite Events</text>
-      <text x="64" y="237.5" class="node-subtitle">Headless sessions append tree entries.</text>
-      <text x="64" y="252.0" class="node-subtitle">Desktop sessions append SQLite</text>
-      <text x="64" y="266.5" class="node-subtitle">events.</text>
-      <rect x="64" y="276.0" width="216" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="70" y="288.2" class="node-code">SessionTree / SessionEventLog /</text>
-      <text x="70" y="301.2" class="node-code">SessionToolJournal</text>
+      <text x="64" y="237.5" class="node-subtitle">SessionTree JSONL or sessions.db</text>
+      <text x="64" y="252.0" class="node-subtitle">MVCC nodes, tool_ledger &amp; CAS blobs.</text>
+      <rect x="64" y="261.5" width="216" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="70" y="273.7" class="node-code">SessionTree / sessions.db /</text>
+      <text x="70" y="286.7" class="node-code">CasBlobStore</text>
     </g>
     <g id="n-replay-bindings">
       <rect x="50" y="404" width="242" height="196" rx="10" fill="var(--bg-card)" stroke="var(--tone-slate-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="51" y="412" width="3.5" height="180" rx="1.75" fill="var(--tone-slate-stroke)"/>
       <rect x="64" y="414" width="83" height="18" rx="5" fill="var(--tone-slate-badge-bg)"/>
       <text x="72" y="426.2" class="node-badge" fill="var(--tone-slate-badge-fg)">Replay · Pin</text>
-      <text x="64" y="450.5" class="node-title">buildReplayBindings</text>
-      <text x="64" y="469.5" class="node-subtitle">Strips pre-checkpoint OpenAI</text>
-      <text x="64" y="484.0" class="node-subtitle">responseId while preserving signed</text>
-      <text x="64" y="498.5" class="node-subtitle">reasoning &amp; edits.</text>
+      <text x="64" y="450.5" class="node-title">Replay &amp; Anchor Hygiene</text>
+      <text x="64" y="469.5" class="node-subtitle">ReplayAnchors drops stale</text>
+      <text x="64" y="484.0" class="node-subtitle">previous_response_id on prefix/tool</text>
+      <text x="64" y="498.5" class="node-subtitle">drift.</text>
       <rect x="64" y="508.0" width="216" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="70" y="520.2" class="node-code">buildReplayBindings /</text>
-      <text x="70" y="533.2" class="node-code">getSessionReplay</text>
+      <text x="70" y="533.2" class="node-code">ReplayAnchors</text>
     </g>
     <g id="n-transform-messages">
       <rect x="50" y="636" width="242" height="198" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -226,24 +225,24 @@
       <rect x="349" y="180" width="3.5" height="180" rx="1.75" fill="var(--tone-teal-stroke)"/>
       <rect x="362" y="182" width="107" height="18" rx="5" fill="var(--tone-teal-badge-bg)"/>
       <text x="370" y="194.2" class="node-badge" fill="var(--tone-teal-badge-fg)">Budget · Handles</text>
-      <text x="362" y="218.5" class="node-title">provider-input Budgeting</text>
-      <text x="362" y="237.5" class="node-subtitle">Budget tool observations and add</text>
-      <text x="362" y="252.0" class="node-subtitle">optional context.</text>
+      <text x="362" y="218.5" class="node-title">Stage 1–4 Projection &amp; EMA</text>
+      <text x="362" y="237.5" class="node-subtitle">EMA [0.6, 1.8], 8-bucket breakdown,</text>
+      <text x="362" y="252.0" class="node-subtitle">smart/log-crusher, snip &amp; FoldContext.</text>
       <rect x="362" y="261.5" width="216" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="368" y="273.7" class="node-code">prepareTurnInput /</text>
-      <text x="368" y="286.7" class="node-code">TurnObservations</text>
+      <text x="368" y="286.7" class="node-code">updateTokenCalibration</text>
     </g>
     <g id="n-read-tool-result">
       <rect x="348" y="404" width="242" height="196" rx="10" fill="var(--bg-card)" stroke="var(--tone-teal-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="349" y="412" width="3.5" height="180" rx="1.75" fill="var(--tone-teal-stroke)"/>
       <rect x="362" y="414" width="110" height="18" rx="5" fill="var(--tone-teal-badge-bg)"/>
       <text x="370" y="426.2" class="node-badge" fill="var(--tone-teal-badge-fg)">Recovery · Paged</text>
-      <text x="362" y="450.5" class="node-title">ReadToolResult Handles</text>
-      <text x="362" y="469.5" class="node-subtitle">Recovers shortened outputs &amp; archived</text>
-      <text x="362" y="484.0" class="node-subtitle">edits by 24-hex handle + literal find.</text>
+      <text x="362" y="450.5" class="node-title">CAS ReadToolResult &amp; FTS5</text>
+      <text x="362" y="469.5" class="node-subtitle">CAS ObservationBackingStore: 24-hex</text>
+      <text x="362" y="484.0" class="node-subtitle">handle, FTS5 query, lines &amp; regex.</text>
       <rect x="362" y="493.5" width="216" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="368" y="505.7" class="node-code">createReadToolResult (UTF-16</text>
-      <text x="368" y="518.7" class="node-code">safe)</text>
+      <text x="368" y="505.7" class="node-code">ReadToolResult /</text>
+      <text x="368" y="518.7" class="node-code">ObservationBackingStore</text>
     </g>
     <g id="n-negotiator">
       <rect x="348" y="636" width="242" height="198" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -395,6 +394,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="870" x2="1204" y2="870" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="891" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="891" text-anchor="end" class="footer-text">13 components · 33 verified source files</text>
+    <text x="1204" y="891" text-anchor="end" class="footer-text">13 components · 40 verified source files</text>
   </g>
 </svg>

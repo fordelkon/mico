@@ -344,12 +344,11 @@
       <rect x="333" y="1096" width="3.5" height="126" rx="1.75" fill="var(--tone-amber-stroke)"/>
       <rect x="346" y="1098" width="115" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="354" y="1110.2" class="node-badge" fill="var(--tone-amber-badge-fg)">L4 · Electron Main</text>
-      <text x="346" y="1134.5" class="node-title">SessionHost, Models &amp; SQLite</text>
-      <text x="346" y="1153.5" class="node-subtitle">Binds the agent to SQLite, model selection</text>
-      <text x="346" y="1168.0" class="node-subtitle">and window approvals.</text>
-      <rect x="346" y="1177.5" width="238" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="352" y="1189.7" class="node-code">SessionHost / Models /</text>
-      <text x="352" y="1202.7" class="node-code">RendererSenderGate</text>
+      <text x="346" y="1134.5" class="node-title">4 SQLite DBs, Host &amp; MVCC</text>
+      <text x="346" y="1153.5" class="node-subtitle">sessions/memory/catalog/providers WAL</text>
+      <text x="346" y="1168.0" class="node-subtitle">DBs, leases &amp; CAS.</text>
+      <rect x="346" y="1177.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="352" y="1189.7" class="node-code">SessionHost / CasBlobStore / mvcc</text>
     </g>
     <g id="n-contracts-ui">
       <rect x="612" y="1088" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -402,12 +401,11 @@
       <rect x="961" y="866" width="3.5" height="126" rx="1.75" fill="var(--tone-rose-stroke)"/>
       <rect x="974" y="868" width="91" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
       <text x="982" y="880.2" class="node-badge" fill="var(--tone-rose-badge-fg)">L5 · Eval Rail</text>
-      <text x="974" y="904.5" class="node-title">createTestHarness</text>
-      <text x="974" y="923.5" class="node-subtitle">Isolated workspace, scripted model</text>
-      <text x="974" y="938.0" class="node-subtitle">and event traces.</text>
-      <rect x="974" y="947.5" width="202" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="980" y="959.7" class="node-code">createTestHarness /</text>
-      <text x="980" y="972.7" class="node-code">eventsOfType</text>
+      <text x="974" y="904.5" class="node-title">TestHarness, Eval &amp; TLA+</text>
+      <text x="974" y="923.5" class="node-subtitle">12 TLA+ models, 5-trial offline eval &amp;</text>
+      <text x="974" y="938.0" class="node-subtitle">live probes.</text>
+      <rect x="974" y="947.5" width="202" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="980" y="959.7" class="node-code">createTestHarness / 12 TLA+</text>
     </g>
     <g id="n-contract-boundary">
       <rect x="960" y="1088" width="228" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -508,6 +506,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1260" x2="1204" y2="1260" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1281" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 components · 109 verified source files</text>
+    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 components · 135 verified source files</text>
   </g>
 </svg>

@@ -142,16 +142,20 @@
         "zh": "Turn 准入与预算预压缩"
       },
       "subtitle": {
-        "en": "Reserve output, check input and pin the admitted turn.",
-        "zh": "预留输出空间，检查输入并固定已接纳的回合。"
+        "en": "Reserve budget, rank skills/MCP/memory via Hybrid BM25 & lint/trust gate.",
+        "zh": "预留预算，经混合 BM25 与技能 lint/信任评级装配上下文。"
       },
-      "code": "previewTurn -> compactPendingContext -> beginTurn",
+      "code": "previewTurn / hybrid-bm25 / lint+trust",
       "sources": [
         "packages/coding-agent/src/runtime/turn/executor.ts",
         "packages/coding-agent/src/runtime/turn/settlement.ts",
         "packages/coding-agent/src/runtime/session-runtime.ts",
         "packages/coding-agent/src/runtime/turn/admission.ts",
+        "packages/coding-agent/src/runtime/turn/context.ts",
         "packages/coding-agent/src/runtime/compaction/automatic.ts",
+        "packages/coding-agent/src/search/hybrid-bm25.ts",
+        "packages/coding-agent/src/skills/lint.ts",
+        "packages/coding-agent/src/skills/trust.ts",
         "packages/coding-agent/src/session/session-store.ts",
         "packages/coding-agent/src/contracts/context-budget.ts"
       ],
@@ -161,16 +165,19 @@
         "compactPendingContext",
         "previewTurn",
         "beginTurn",
-        "resolveModelInputLimit"
+        "resolveModelInputLimit",
+        "searchHybridBm25",
+        "lintSkillDocument",
+        "gradeSkillTrust"
       ],
       "invariants": {
         "en": [
-          "For a new turn, the known window minus output replaces the 48,000-token fallback. An explicit host limit can lower it.",
-          "On hard overflow, try at most one eligible compaction. Reject the new request if required input still exceeds the budget."
+          "For a new turn, the known window minus output replaces the 48,000-token fallback; on hard overflow, tries at most one eligible compaction before rejecting.",
+          "Hybrid BM25 (negative-trigger splitting, CJK bigrams, abstention) ranks skills, MCP tools & memory; 6-rule skills/lint + skills/trust (REJECT auto-disables model invocation) gate untrusted skills."
         ],
         "zh": [
-          "新回合采用已知窗口减去输出预留量。未知时回退至 48,000 token。宿主显式上限可进一步收紧预算。",
-          "输入超过硬上限时，最多尝试一次符合条件的压缩。若必要输入仍超限，拒绝新请求。"
+          "新回合采用已知窗口减去输出预留（未知时回退 48,000 token）；硬超限时最多尝试一次合规压缩，仍超限则拒绝。",
+          "混合 BM25（负向触发切分、CJK 二元组与弃权机制）统一排序技能、MCP 与记忆；6 规则 skills/lint 与 skills/trust（REJECT 自动禁用模型调用）守卫技能入口。"
         ]
       },
       "x": 82,
@@ -367,19 +374,22 @@
         "zh": "路径边界、审批与重校验"
       },
       "subtitle": {
-        "en": "Validate arguments, ask the owner and recheck the target.",
-        "zh": "校验参数，向所属窗口请求审批，再复查目标。"
+        "en": "Path/TOCTOU checks, Lethal Trifecta guard & 60s warm-TTL vs destructive MCP.",
+        "zh": "路径复验、Lethal Trifecta 护栏与 MCP 60s 热 TTL/破坏性复验。"
       },
-      "code": "resolveWorkspacePath / authorizeTool / PendingApprovalStore",
+      "code": "authorizeTool / Lethal Trifecta / McpServers",
       "sources": [
         "packages/coding-agent/src/tools/path-policy.ts",
         "packages/coding-agent/src/tools/bash-tool.ts",
         "packages/coding-agent/src/tools/permissions.ts",
+        "packages/coding-agent/src/runtime/turn/context.ts",
+        "packages/coding-agent/src/runtime/session-runtime.ts",
         "src/main/ai/session/approvals.ts",
         "src/renderer/hooks/chat/conversation-transcript.ts",
         "src/renderer/hooks/chat/pending-approvals.ts",
         "packages/coding-agent/src/tools/mcp-tools.ts",
-        "src/main/ai/mcp/servers.ts"
+        "src/main/ai/mcp/servers.ts",
+        "src/main/ai/mcp/models/McpCallRevalidation.tla"
       ],
       "symbols": [
         "resolveWorkspacePath",
@@ -391,18 +401,20 @@
         "usePendingApprovals",
         "ToolPermissionDeniedError",
         "createMcpTools",
+        "presentMcpCallOutput",
+        "DEFAULT_CATALOG_TTL_MS",
         "McpServers"
       ],
       "invariants": {
         "en": [
-          "Guards NFKC-normalized protected paths (.husky/.github/.npmrc) & flags Bash env-hijack / pipe-to-shell intent; PendingApprovalStore drives live approval UI.",
-          "target.revalidate() aborts if canonical file identity changed during approval wait.",
-          "MCP checks the saved revision and arguments before approval. A changed live tool definition blocks dispatch even after approval."
+          "Guards NFKC-normalized protected paths (.husky/.github/.npmrc) & Bash intent; target.revalidate() aborts if canonical file identity changed during approval wait.",
+          "Lethal Trifecta guardrail escalates external write MCP calls to explicit approval whenever a session both read private data/memory and ingested untrusted external output.",
+          "MCP pools use a 60s warm-TTL fast-path only for clean non-destructive calls; destructive tools always force live catalog revalidation + outbound Presenter firewall redaction."
         ],
         "zh": [
-          "经 NFKC 归一化守护 .husky/.github/.npmrc 等间接执行路径并由 classifyBashCommandIntent 拦截高危 Bash/环境变量劫持；审批队列实时驱动 UI。",
-          "用户审批等待后复验规范路径，目标被替换时立即中止。",
-          "MCP 在审批前检查已保存的配置版本和参数。即使已经获批，实时工具定义变化也会阻止请求发出。"
+          "NFKC 归一化守护保护路径与 Bash 意图；审批等待后复验规范路径，目标身份变更即中止。",
+          "Lethal Trifecta 护栏：会话同时读取私密数据/记忆并摄取不可信外部输出后，外部写 MCP 调用强制升级为显式审批。",
+          "MCP 连接池仅对非破坏性且未脏目录启用 60 秒热 TTL 复用；破坏性工具每次强制全量实时目录复验并经 Presenter 防火墙脱敏。"
         ]
       },
       "x": 854,
@@ -471,19 +483,27 @@
         "zh": "后置钩子与实时结算"
       },
       "subtitle": {
-        "en": "Applies ExtensionRunner.onToolResult, streams trace & fires onExecutionSettled live.",
-        "zh": "运行 onToolResult 裁剪、封装轨迹，并在下一个工具前即时触发 onExecutionSettled。"
+        "en": "onToolResult, log-crusher, CAS ReadToolResult (FTS5/line/regex) & live settle.",
+        "zh": "onToolResult、log-crusher、CAS 句柄检索（FTS5/行/正则）与结算。"
       },
-      "code": "runToolResult -> callbacks.onExecutionSettled",
+      "code": "runToolResult / log-crusher / ReadToolResult",
       "sources": [
         "packages/agent-core/src/loop/tool-batch.ts",
         "packages/coding-agent/src/tools/registry.ts",
         "packages/coding-agent/src/extensions/runner.ts",
+        "packages/coding-agent/src/context/log-crusher.ts",
+        "packages/coding-agent/src/context/smart-crusher.ts",
+        "packages/coding-agent/src/tools/read-tool-result.ts",
+        "src/main/data/cas-blob-store.ts",
         "packages/coding-agent/src/workspace/file-activity.ts",
         "packages/coding-agent/src/extensions/builtin/verification-command.ts"
       ],
       "symbols": [
         "runToolResult",
+        "crushLogOrDiffObservation",
+        "crushStructuredJsonObservation",
+        "createReadToolResult",
+        "ArtifactHandleStore",
         "ToolExecutionCallbacks",
         "ToolExecutionTrace",
         "FileActivity",
@@ -491,14 +511,14 @@
       ],
       "invariants": {
         "en": [
-          "onExecutionStarted runs right before side effects; onExecutionSettled right after.",
-          "afterToolCall errors degrade safely to warning without losing settled tool output.",
-          "Successful workspace edits update the shared file tracker. A passing verification with an unmasked exit clears pending edits."
+          "onExecutionStarted runs right before side effects; onExecutionSettled right after; afterToolCall errors degrade safely without losing settled output.",
+          "Bulky outputs crush deterministically (log-crusher for diffs/grep/logs, smart-crusher for JSON) while raw payloads persist in CAS blobs for ReadToolResult (FTS5 query, lineStart/lineEnd, regex, UTF-16 offset).",
+          "Successful workspace edits update FileActivity; a passing verification with an unmasked exit clears pending edits."
         ],
         "zh": [
-          "副作用发生前记录 started，完成后即时落盘 settled，避免批次崩溃丢状态。",
-          "后置扩展异常降级为告警，不会吞掉已产生的真实工具输出。",
-          "成功的文件修改进入共用的文件追踪器。验证通过且退出状态未被掩盖时，清除待验证记录。"
+          "副作用前记录 started、完成后即时落盘 settled；后置扩展异常安全降级为告警，不会吞掉已产生的真实工具输出。",
+          "大体积输出经确定性压缩（log-crusher 处理 diff/grep/日志，smart-crusher 处理 JSON），原始载荷存入 CAS 块供 ReadToolResult 按 FTS5、行范围、正则与偏移恢复。",
+          "成功的文件修改进入共用 FileActivity；验证通过且退出状态未被掩盖时清除待验证记录。"
         ]
       },
       "x": 468,
@@ -520,31 +540,36 @@
         "zh": "执行日志与崩溃恢复门禁"
       },
       "subtitle": {
-        "en": "The desktop journal records accepted model steps, tool starts and results.",
-        "zh": "桌面端将模型步骤、工具启动和执行结果写入 SQLite。"
+        "en": "Persists session_nodes, MVCC tool_ledger & CAS artifacts in sessions.db.",
+        "zh": "在 sessions.db 落盘 session_nodes、MVCC tool_ledger 与 CAS 产物。"
       },
-      "code": "ExecutionJournal / SessionToolJournal",
+      "code": "ExecutionJournal / tool_ledger / CasBlobStore",
       "sources": [
         "packages/agent-core/src/contracts.ts",
         "src/main/ai/session/runs.ts",
         "src/main/ai/session/journal/event-log.ts",
         "src/main/ai/session/journal/tool-journal.ts",
-        "src/main/ai/session/sqlite-session-store.ts"
+        "src/main/ai/session/sqlite-session-store.ts",
+        "src/main/data/sessions/migrations.ts",
+        "src/main/data/cas-blob-store.ts",
+        "src/main/data/mvcc.ts"
       ],
       "symbols": [
         "ExecutionJournal",
         "SessionToolJournal",
         "SessionEventLog",
+        "CasBlobStore",
+        "SessionLeaseManager",
         "UNKNOWN_TOOL_OUTCOME_MESSAGE"
       ],
       "invariants": {
         "en": [
-          "SessionRuns blocks retry if the journal contains a tool start without a matching settlement for that attempt, step and call.",
-          "Durability write failures escape directly instead of fabricating tool errors."
+          "tool_ledger tracks accepted -> started -> settled/reconciled with an O(1) partial index; SessionRuns blocks retry if any started call lacks settlement.",
+          "Durability write failures escape directly instead of fabricating tool errors; MVCC leases fence concurrent session writers."
         ],
         "zh": [
-          "SessionRuns 按执行尝试、步骤与调用 ID 核对工具记录。工具已启动但结果未知时，禁止重试。",
-          "持久化失败直接上抛，严禁伪装成普通工具执行错误继续推理。"
+          "tool_ledger 记录 accepted -> started -> settled/reconciled 并以部分索引 O(1) 检出未知结果；已启动但未结算的工具禁止自动重试。",
+          "持久化失败直接上抛，严禁伪装成普通工具错误继续推理；MVCC 租约隔离并发写入。"
         ]
       },
       "x": 854,
@@ -605,14 +630,16 @@
         "zh": "步间上下文变换与压缩"
       },
       "subtitle": {
-        "en": "Apply extensions. L3 can compact between steps.",
-        "zh": "应用扩展。L3 可在步骤之间压缩。"
+        "en": "Extensions, FoldContext overlays, Stage-3 snip & mid-step compaction.",
+        "zh": "应用扩展、FoldContext 折叠、阶段 3 剪裁与步间安全压缩。"
       },
-      "code": "prepareNextStep / runAfterModelStep / runBeforeModelStep",
+      "code": "prepareNextStep / FoldContext / runAfterModelStep",
       "sources": [
         "packages/agent-core/src/loop/model-loop.ts",
         "packages/coding-agent/src/harness/controller.ts",
         "packages/coding-agent/src/harness/compaction.ts",
+        "packages/coding-agent/src/tools/fold-context-tool.ts",
+        "packages/coding-agent/src/context/provider-input.ts",
         "packages/coding-agent/src/workspace/sources.ts",
         "packages/coding-agent/src/extensions/builtin/frontier.ts",
         "packages/coding-agent/src/extensions/builtin/verification-gate.ts",
@@ -621,6 +648,8 @@
       ],
       "symbols": [
         "prepareNextStep",
+        "createFoldContextTool",
+        "snipSupersededExplorations",
         "runAfterModelStep",
         "runBeforeModelStep",
         "runTransformContext",
@@ -628,12 +657,12 @@
       ],
       "invariants": {
         "en": [
-          "A workspace harness can replace working history at a safe cut. The desktop checks the next request and can stop before sending it.",
-          "onAfterModelStep drives VerificationGate (with file:line checks) and diff-first SpecCritic; onAfterStep may return action: 'stop'."
+          "FoldContext collapses completed exploration spans into <=2048-char gists with zero extra LLM calls and zero durable history mutation; raw outputs remain reachable via ReadToolResult.",
+          "L3 workspace harness can compact at a safe cut between steps; L4 checks budget before dispatch; onAfterModelStep drives VerificationGate & diff-first SpecCritic."
         ],
         "zh": [
-          "工作区运行框架可按安全切点替换工作历史。桌面端检查下一次请求，超限时可以在发送前停止。",
-          "onAfterModelStep 驱动含 file:line 校验的 VerificationGate 与窗口 Diff 级 SpecCritic；onAfterStep 可返回 stop 体面收尾。"
+          "FoldContext 将已完成探索片段折叠为 <=2048 字符摘要（零额外 LLM 调用、不修改持久历史），原始观测仍可通过 ReadToolResult 取回。",
+          "L3 可按安全切点步间压缩；L4 发送前复检预算；onAfterModelStep 驱动含 file:line 校验的 VerificationGate 与 Diff 级 SpecCritic。"
         ]
       },
       "x": 468,

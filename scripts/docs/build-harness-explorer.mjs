@@ -2380,7 +2380,7 @@ function buildClientScript() {
       pageTitle: 'Mico Harness Architecture Explorer',
       brandTitle: 'Mico Harness Explorer',
       docsLabel: 'Architecture Doc',
-      docsHref: '../harness-architecture.md',
+      docsHref: '../architecture/layered-harness.md',
       searchPlaceholder: 'Search nodes, symbols, paths…',
       inspectorBtn: 'Inspector',
       traceBtn: 'Trace',
@@ -2431,7 +2431,7 @@ function buildClientScript() {
       pageTitle: 'Mico Harness 交互式架构浏览器',
       brandTitle: 'Mico Harness 架构浏览器',
       docsLabel: '架构文档',
-      docsHref: '../harness-architecture.zh-CN.md',
+      docsHref: '../architecture/layered-harness.zh-CN.md',
       searchPlaceholder: '搜索组件、符号或源码路径…',
       inspectorBtn: '检查器',
       traceBtn: '追踪',
@@ -4691,7 +4691,7 @@ ${buildStylesheet()}
           </span>
           <div class="brand-meta">
             <h1 id="brand-title" class="brand-title">Mico Harness Explorer</h1>
-            <a id="docs-link" class="docs-link" href="../harness-architecture.md">Architecture Doc</a>
+            <a id="docs-link" class="docs-link" href="../architecture/layered-harness.md">Architecture Doc</a>
           </div>
         </div>
 

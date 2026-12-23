@@ -188,23 +188,23 @@
       <rect x="64" y="182" width="99" height="18" rx="5" fill="var(--tone-slate-badge-bg)"/>
       <text x="72" y="194.2" class="node-badge" fill="var(--tone-slate-badge-fg)">持久源 · 不可变</text>
       <text x="64" y="218.5" class="node-title">会话树与 SQLite 事件表</text>
-      <text x="64" y="237.5" class="node-subtitle">无头会话追加会话树条目，桌面端按顺序</text>
-      <text x="64" y="252.0" class="node-subtitle">追加 SQLite 事件。</text>
+      <text x="64" y="237.5" class="node-subtitle">无头 SessionTree 或桌面 sessions.db</text>
+      <text x="64" y="252.0" class="node-subtitle">MVCC 节点、账本与 CAS 块。</text>
       <rect x="64" y="261.5" width="216" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="70" y="273.7" class="node-code">SessionTree / SessionEventLog /</text>
-      <text x="70" y="286.7" class="node-code">SessionToolJournal</text>
+      <text x="70" y="273.7" class="node-code">SessionTree / sessions.db /</text>
+      <text x="70" y="286.7" class="node-code">CasBlobStore</text>
     </g>
     <g id="n-replay-bindings">
       <rect x="50" y="404" width="242" height="196" rx="10" fill="var(--bg-card)" stroke="var(--tone-slate-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="51" y="412" width="3.5" height="180" rx="1.75" fill="var(--tone-slate-stroke)"/>
       <rect x="64" y="414" width="76" height="18" rx="5" fill="var(--tone-slate-badge-bg)"/>
       <text x="72" y="426.2" class="node-badge" fill="var(--tone-slate-badge-fg)">重放 · 锚点</text>
-      <text x="64" y="450.5" class="node-title">检查点重放投影</text>
-      <text x="64" y="469.5" class="node-subtitle">剥离检查点之前的 OpenAI responseId，</text>
-      <text x="64" y="484.0" class="node-subtitle">保留带签名推理与非破坏编辑。</text>
+      <text x="64" y="450.5" class="node-title">重放与续传锚点清洗</text>
+      <text x="64" y="469.5" class="node-subtitle">ReplayAnchors 在前缀或工具漂移时自动</text>
+      <text x="64" y="484.0" class="node-subtitle">失效旧 response_id 锚点。</text>
       <rect x="64" y="493.5" width="216" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="70" y="505.7" class="node-code">buildReplayBindings /</text>
-      <text x="70" y="518.7" class="node-code">getSessionReplay</text>
+      <text x="70" y="518.7" class="node-code">ReplayAnchors</text>
     </g>
     <g id="n-transform-messages">
       <rect x="50" y="636" width="242" height="198" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -223,24 +223,24 @@
       <rect x="349" y="180" width="3.5" height="180" rx="1.75" fill="var(--tone-teal-stroke)"/>
       <rect x="362" y="182" width="99" height="18" rx="5" fill="var(--tone-teal-badge-bg)"/>
       <text x="370" y="194.2" class="node-badge" fill="var(--tone-teal-badge-fg)">预算 · 句柄去重</text>
-      <text x="362" y="218.5" class="node-title">请求预算与观测归档</text>
-      <text x="362" y="237.5" class="node-subtitle">限制工具观察的大小，按余量加入可选上</text>
-      <text x="362" y="252.0" class="node-subtitle">下文。</text>
+      <text x="362" y="218.5" class="node-title">四阶段裁剪与 EMA 校准</text>
+      <text x="362" y="237.5" class="node-subtitle">EMA [0.6, 1.8]、8 桶归因、双压缩器、</text>
+      <text x="362" y="252.0" class="node-subtitle">阶段 3 剪裁与 FoldContext。</text>
       <rect x="362" y="261.5" width="216" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="368" y="273.7" class="node-code">prepareTurnInput /</text>
-      <text x="368" y="286.7" class="node-code">TurnObservations</text>
+      <text x="368" y="286.7" class="node-code">updateTokenCalibration</text>
     </g>
     <g id="n-read-tool-result">
       <rect x="348" y="404" width="242" height="196" rx="10" fill="var(--bg-card)" stroke="var(--tone-teal-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="349" y="412" width="3.5" height="180" rx="1.75" fill="var(--tone-teal-stroke)"/>
       <rect x="362" y="414" width="99" height="18" rx="5" fill="var(--tone-teal-badge-bg)"/>
       <text x="370" y="426.2" class="node-badge" fill="var(--tone-teal-badge-fg)">按需恢复 · 分页</text>
-      <text x="362" y="450.5" class="node-title">ReadToolResult 句柄分页</text>
-      <text x="362" y="469.5" class="node-subtitle">按 24 位十六进制句柄与字面量查找分页</text>
-      <text x="362" y="484.0" class="node-subtitle">取回被缩短输出，免重复执行。</text>
+      <text x="362" y="450.5" class="node-title">CAS 句柄与 FTS5 检索</text>
+      <text x="362" y="469.5" class="node-subtitle">CAS ObservationBackingStore 支持 24</text>
+      <text x="362" y="484.0" class="node-subtitle">位句柄、FTS5、行切片与正则。</text>
       <rect x="362" y="493.5" width="216" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="368" y="505.7" class="node-code">createReadToolResult (UTF-16</text>
-      <text x="368" y="518.7" class="node-code">safe)</text>
+      <text x="368" y="505.7" class="node-code">ReadToolResult /</text>
+      <text x="368" y="518.7" class="node-code">ObservationBackingStore</text>
     </g>
     <g id="n-negotiator">
       <rect x="348" y="636" width="242" height="198" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -389,6 +389,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="870" x2="1204" y2="870" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="891" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="891" text-anchor="end" class="footer-text">13 个组件 · 33 处已校验源码路径</text>
+    <text x="1204" y="891" text-anchor="end" class="footer-text">13 个组件 · 40 处已校验源码路径</text>
   </g>
 </svg>

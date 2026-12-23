@@ -255,26 +255,24 @@
     <g id="n-jsonl-write">
       <rect x="932" y="174" width="256" height="168" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="933" y="182" width="3.5" height="152" rx="1.75" fill="var(--tone-emerald-stroke)"/>
-      <rect x="946" y="184" width="99" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
-      <text x="954" y="196.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">落盘 · 串行队列</text>
-      <text x="946" y="220.5" class="node-title">同步树更新 + 串行追加写盘</text>
-      <text x="946" y="239.5" class="node-subtitle">先同步更新内存树，再经 writeQueue 串行执</text>
-      <text x="946" y="254.0" class="node-subtitle">行懒创建与增量 appendFile。</text>
-      <rect x="946" y="263.5" width="230" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="952" y="275.7" class="node-code">JsonlSessionStore.open /</text>
-      <text x="952" y="288.7" class="node-code">appendMessage</text>
+      <rect x="946" y="184" width="135" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="954" y="196.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L3 JSONL · L4 SQLite</text>
+      <text x="946" y="220.5" class="node-title">JSONL 与 MVCC 会话库</text>
+      <text x="946" y="239.5" class="node-subtitle">L3 串行 JSONL；L4 sessions.db 节点、账</text>
+      <text x="946" y="254.0" class="node-subtitle">本、租约、约束、折叠与 CAS 块。</text>
+      <rect x="946" y="263.5" width="230" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="952" y="275.7" class="node-code">0001_mvcc_session_store / mvcc.ts</text>
     </g>
     <g id="n-jsonl-rollback">
       <rect x="932" y="408" width="256" height="168" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="933" y="416" width="3.5" height="152" rx="1.75" fill="var(--tone-rose-stroke)"/>
-      <rect x="946" y="418" width="87" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
-      <text x="954" y="430.2" class="node-badge" fill="var(--tone-rose-badge-fg)">原子性 · 回滚</text>
-      <text x="946" y="454.5" class="node-title">写失败级联回滚保护</text>
-      <text x="946" y="473.5" class="node-subtitle">磁盘写入异常时自动移除失败节点及其依赖</text>
-      <text x="946" y="488.0" class="node-subtitle">子树，并恢复 previousLeafId。</text>
-      <rect x="946" y="497.5" width="230" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="952" y="509.7" class="node-code">tree[ROLLBACK_ENTRY](entryId,</text>
-      <text x="952" y="522.7" class="node-code">prevLeaf)</text>
+      <rect x="946" y="418" width="122" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
+      <text x="954" y="430.2" class="node-badge" fill="var(--tone-rose-badge-fg)">回滚 · 双时态 MVCC</text>
+      <text x="946" y="454.5" class="node-title">树回滚与双时态记忆库</text>
+      <text x="946" y="473.5" class="node-subtitle">L3 写失败级联回滚；L4 双时态 MVCC</text>
+      <text x="946" y="488.0" class="node-subtitle">memory.db（asOf/rollback）。</text>
+      <rect x="946" y="497.5" width="230" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="952" y="509.7" class="node-code">ROLLBACK_ENTRY / Memories.asOf</text>
     </g>
     <g id="n-trigger">
       <rect x="52" y="668" width="258" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -282,9 +280,10 @@
       <rect x="66" y="678" width="80" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="74" y="690.2" class="node-badge" fill="var(--tone-violet-badge-fg)">1 · 触发判断</text>
       <text x="66" y="714.5" class="node-title">双源水位触发器</text>
-      <text x="66" y="733.5" class="node-subtitle">比较输入用量、模型上限与宿主预算。</text>
-      <rect x="66" y="743.0" width="232" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="755.2" class="node-code">shouldTriggerCompaction</text>
+      <text x="66" y="733.5" class="node-subtitle">双源水位、缓存重建 ROI 门禁与 3 次连续失</text>
+      <text x="66" y="748.0" class="node-subtitle">败熔断。</text>
+      <rect x="66" y="757.5" width="232" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="769.7" class="node-code">shouldTriggerCompaction / ROI</text>
     </g>
     <g id="n-cut-point">
       <rect x="344" y="668" width="274" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -302,11 +301,12 @@
       <rect x="653" y="676" width="3.5" height="128" rx="1.75" fill="var(--tone-violet-stroke)"/>
       <rect x="666" y="678" width="82" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="674" y="690.2" class="node-badge" fill="var(--tone-violet-badge-fg)">3 · 跨轮切分</text>
-      <text x="666" y="714.5" class="node-title">共享摘要器与轮内切分</text>
-      <text x="666" y="733.5" class="node-subtitle">能容纳则复用前缀，否则分批发送 JSONL。</text>
-      <rect x="666" y="743.0" width="232" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="672" y="755.2" class="node-code">generateCompactionSummary /</text>
-      <text x="672" y="768.2" class="node-code">turnPrefix</text>
+      <text x="666" y="714.5" class="node-title">共享摘要器与确定性校验</text>
+      <text x="666" y="733.5" class="node-subtitle">热缓存或 32k 分批摘要，经</text>
+      <text x="666" y="748.0" class="node-subtitle">validateCompactionSummary 门禁。</text>
+      <rect x="666" y="757.5" width="232" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="672" y="769.7" class="node-code">generate /</text>
+      <text x="672" y="782.7" class="node-code">validateCompactionSummary</text>
     </g>
     <g id="n-compaction-node">
       <rect x="944" y="668" width="244" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -325,20 +325,21 @@
       <rect x="53" y="860" width="3.5" height="128" rx="1.75" fill="var(--tone-amber-stroke)"/>
       <rect x="66" y="862" width="122" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="74" y="874.2" class="node-badge" fill="var(--tone-amber-badge-fg)">提取 · 文件与硬约束</text>
-      <text x="66" y="898.5" class="node-title">文件操作与用户硬约束提取</text>
-      <text x="66" y="917.5" class="node-subtitle">提取文件操作、明确的用户约束及更正。</text>
+      <text x="66" y="898.5" class="node-title">TypeCompact 五类分诊与证据</text>
+      <text x="66" y="917.5" class="node-subtitle">五类知识分诊、文件清单、16 条 CAS 地标与已验证死胡同。</text>
       <rect x="66" y="927.0" width="328" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="939.2" class="node-code">extractFileOperations / extractPinnedConstraints</text>
+      <text x="72" y="939.2" class="node-code">TypeCompact(5) / landmarks(16) / deadEnds</text>
     </g>
     <g id="n-format-ops">
       <rect x="444" y="852" width="354" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="445" y="860" width="3.5" height="128" rx="1.75" fill="var(--tone-amber-stroke)"/>
       <rect x="458" y="862" width="110" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="466" y="874.2" class="node-badge" fill="var(--tone-amber-badge-fg)">注入 · 确定性区块</text>
-      <text x="458" y="898.5" class="node-title">格式化与剥离确定性标签块</text>
-      <text x="458" y="917.5" class="node-subtitle">根据已记录的证据重建结构化段落。</text>
-      <rect x="458" y="927.0" width="328" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="464" y="939.2" class="node-code">format/strip FileOperations &amp; PinnedConstraints</text>
+      <text x="458" y="898.5" class="node-title">重建确定性区块与摘要校验</text>
+      <text x="458" y="917.5" class="node-subtitle">剥离伪造标签；附加硬约束、文件、死胡同与 16 条地标并校验</text>
+      <text x="458" y="932.0" class="node-subtitle">。</text>
+      <rect x="458" y="941.5" width="328" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="464" y="953.7" class="node-code">format/strip XML + validateCompactionSummary</text>
     </g>
     <g id="n-carry-forward">
       <rect x="836" y="852" width="352" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -346,9 +347,9 @@
       <rect x="850" y="862" width="105" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="858" y="874.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">首轮 -&gt; 多轮传承</text>
       <text x="850" y="898.5" class="node-title">跨多轮压缩无缝传承</text>
-      <text x="850" y="917.5" class="node-subtitle">在下一次检查点的预算内合并历史证据。</text>
+      <text x="850" y="917.5" class="node-subtitle">跨轮结转硬约束、文件清单、死胡同与 16 条钉住 CAS 句柄。</text>
       <rect x="850" y="927.0" width="326" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="856" y="939.2" class="node-code">parseFileOperations / parsePinnedConstraints</text>
+      <text x="856" y="939.2" class="node-code">parseOps / landmarks(16) / deadEnds</text>
     </g>
   </g>
   <g id="diagram-edges">
@@ -390,7 +391,7 @@
     <g id="grp-jsonl-store-header">
       <rect x="928" y="134" width="42" height="20" rx="6" fill="var(--tone-emerald-badge-bg)"/>
       <text x="937" y="147.5" class="group-badge" fill="var(--tone-emerald-badge-fg)">落盘</text>
-      <text x="979" y="148" class="group-label">JsonlSessionStore 持久化</text>
+      <text x="979" y="148" class="group-label">JSONL 与 MVCC SQLite</text>
     </g>
     <g id="grp-cut-point-header">
       <rect x="48" y="630" width="66" height="20" rx="6" fill="var(--tone-violet-badge-bg)"/>
@@ -401,6 +402,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1026" x2="1204" y2="1026" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1047" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="1047" text-anchor="end" class="footer-text">15 个组件 · 11 处已校验源码路径</text>
+    <text x="1204" y="1047" text-anchor="end" class="footer-text">15 个组件 · 20 处已校验源码路径</text>
   </g>
 </svg>

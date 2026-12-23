@@ -341,12 +341,11 @@
       <rect x="333" y="1096" width="3.5" height="126" rx="1.75" fill="var(--tone-amber-stroke)"/>
       <rect x="346" y="1098" width="78" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="354" y="1110.2" class="node-badge" fill="var(--tone-amber-badge-fg)">L4 · 主进程</text>
-      <text x="346" y="1134.5" class="node-title">桌面宿主、模型与 SQLite</text>
-      <text x="346" y="1153.5" class="node-subtitle">连接 Agent、SQLite 会话、模型选择与窗口审</text>
-      <text x="346" y="1168.0" class="node-subtitle">批。</text>
-      <rect x="346" y="1177.5" width="238" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="352" y="1189.7" class="node-code">SessionHost / Models /</text>
-      <text x="352" y="1202.7" class="node-code">RendererSenderGate</text>
+      <text x="346" y="1134.5" class="node-title">桌面宿主与四库 MVCC</text>
+      <text x="346" y="1153.5" class="node-subtitle">四 WAL 库、MVCC 租约、CAS+FTS5 与审批</text>
+      <text x="346" y="1168.0" class="node-subtitle">。</text>
+      <rect x="346" y="1177.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="352" y="1189.7" class="node-code">SessionHost / CasBlobStore / mvcc</text>
     </g>
     <g id="n-contracts-ui">
       <rect x="612" y="1088" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -399,11 +398,11 @@
       <rect x="961" y="866" width="3.5" height="126" rx="1.75" fill="var(--tone-rose-stroke)"/>
       <rect x="974" y="868" width="89" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
       <text x="982" y="880.2" class="node-badge" fill="var(--tone-rose-badge-fg)">L5 · 测试基座</text>
-      <text x="974" y="904.5" class="node-title">createTestHarness</text>
-      <text x="974" y="923.5" class="node-subtitle">隔离工作区、脚本化模型与事件轨迹。</text>
-      <rect x="974" y="933.0" width="202" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="980" y="945.2" class="node-code">createTestHarness /</text>
-      <text x="980" y="958.2" class="node-code">eventsOfType</text>
+      <text x="974" y="904.5" class="node-title">测试、评测与 12 TLA+</text>
+      <text x="974" y="923.5" class="node-subtitle">12 个 TLA+ 模型、5 项离线评测与实时</text>
+      <text x="974" y="938.0" class="node-subtitle">探针。</text>
+      <rect x="974" y="947.5" width="202" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="980" y="959.7" class="node-code">createTestHarness / 12 TLA+</text>
     </g>
     <g id="n-contract-boundary">
       <rect x="960" y="1088" width="228" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -504,6 +503,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1260" x2="1204" y2="1260" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1281" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 个组件 · 109 处已校验源码路径</text>
+    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 个组件 · 135 处已校验源码路径</text>
   </g>
 </svg>

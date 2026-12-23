@@ -134,27 +134,36 @@
         "zh": "会话树与 SQLite 事件表"
       },
       "subtitle": {
-        "en": "Headless sessions append tree entries. Desktop sessions append SQLite events.",
-        "zh": "无头会话追加会话树条目，桌面端按顺序追加 SQLite 事件。"
+        "en": "SessionTree JSONL or sessions.db MVCC nodes, tool_ledger & CAS blobs.",
+        "zh": "无头 SessionTree 或桌面 sessions.db MVCC 节点、账本与 CAS 块。"
       },
-      "code": "SessionTree / SessionEventLog / SessionToolJournal",
+      "code": "SessionTree / sessions.db / CasBlobStore",
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
         "packages/coding-agent/src/session/jsonl-session-store.ts",
         "packages/coding-agent/src/session/tool-replay.ts",
+        "src/main/data/sessions/migrations.ts",
+        "src/main/data/cas-blob-store.ts",
         "src/main/ai/session/journal/event-log.ts",
         "src/main/ai/session/journal/event-integrity.ts",
         "src/main/data/canonical-json.ts",
         "src/main/ai/session/journal/tool-journal.ts"
       ],
-      "symbols": ["SessionTree", "JsonlSessionStore", "SessionEventLog", "SessionToolJournal"],
+      "symbols": [
+        "SessionTree",
+        "JsonlSessionStore",
+        "SessionEventLog",
+        "SessionToolJournal",
+        "CasBlobStore",
+        "ArtifactHandleStore"
+      ],
       "invariants": {
         "en": [
-          "SessionEventLog assigns sequence numbers and hashes canonical JSON. SessionToolJournal pairs tool starts and results within a run.",
+          "sessions.db (0001_mvcc_session_store) assigns monotonic tx_id & sequence numbers, pairs tool_ledger starts/settlements, and deduplicates payloads into gzip CAS blobs.",
           "Stored observations remain complete on disk; only per-request projections shorten them."
         ],
         "zh": [
-          "SessionEventLog 分配事件序号并计算规范化 JSON 的摘要。SessionToolJournal 在同一次执行内匹配工具启动记录和结果。",
+          "sessions.db（0001_mvcc_session_store）分配单调 tx_id 与序号，在 tool_ledger 配对启动/结算，并将大载荷去重存入 gzip CAS 块。",
           "磁盘记录永久保全完整观测内容，裁剪仅发生在请求投影层。"
         ]
       },
@@ -173,34 +182,36 @@
         "zh": "重放 · 锚点"
       },
       "title": {
-        "en": "buildReplayBindings",
-        "zh": "检查点重放投影"
+        "en": "Replay & Anchor Hygiene",
+        "zh": "重放与续传锚点清洗"
       },
       "subtitle": {
-        "en": "Strips pre-checkpoint OpenAI responseId while preserving signed reasoning & edits.",
-        "zh": "剥离检查点之前的 OpenAI responseId，保留带签名推理与非破坏编辑。"
+        "en": "ReplayAnchors drops stale previous_response_id on prefix/tool drift.",
+        "zh": "ReplayAnchors 在前缀或工具漂移时自动失效旧 response_id 锚点。"
       },
-      "code": "buildReplayBindings / getSessionReplay",
+      "code": "buildReplayBindings / ReplayAnchors",
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
+        "packages/coding-agent/src/context/replay-anchors.ts",
         "src/main/ai/session/journal/replay.ts",
         "src/main/ai/session/journal/checkpoints.ts",
         "packages/coding-agent/src/context/provider-messages.ts"
       ],
       "symbols": [
         "buildReplayBindings",
+        "ReplayAnchors",
         "getSessionReplay",
         "SessionCheckpoints",
         "toProviderCheckpointContext"
       ],
       "invariants": {
         "en": [
-          "Retries reuse the original checkpoint. The desktop store verifies its source digest before replay and drops response IDs from other checkpoints.",
-          "Retains reasoning signatures and encrypted metadata on the kept suffix."
+          "ReplayAnchors hashes outgoing messages & tools across steps; any prefix, external-context, or tool drift invalidates affected previous_response_id anchors without mutating durable history.",
+          "Retries reuse the original checkpoint; desktop store verifies sourceDigest before replay while preserving signed reasoning metadata on the retained tail."
         ],
         "zh": [
-          "重试沿用原检查点。桌面端在重放前校验来源摘要，并移除其他检查点下生成的响应 ID。",
-          "完整保留尾部消息上的推理签名与加密元信息。"
+          "ReplayAnchors 跨步哈希比对发送消息与工具定义；前缀、外部上下文或工具变更即失效受影响的 previous_response_id 锚点且不改写持久历史。",
+          "重试沿用原检查点；桌面端重放前校验 sourceDigest，同时完整保留尾部带签名推理元信息。"
         ]
       },
       "x": 50,
@@ -257,18 +268,22 @@
         "zh": "预算 · 句柄去重"
       },
       "title": {
-        "en": "provider-input Budgeting",
-        "zh": "请求预算与观测归档"
+        "en": "Stage 1–4 Projection & EMA",
+        "zh": "四阶段裁剪与 EMA 校准"
       },
       "subtitle": {
-        "en": "Budget tool observations and add optional context.",
-        "zh": "限制工具观察的大小，按余量加入可选上下文。"
+        "en": "EMA [0.6, 1.8], 8-bucket breakdown, smart/log-crusher, snip & FoldContext.",
+        "zh": "EMA [0.6, 1.8]、8 桶归因、双压缩器、阶段 3 剪裁与 FoldContext。"
       },
-      "code": "prepareTurnInput / TurnObservations",
+      "code": "prepareTurnInput / updateTokenCalibration",
       "sources": [
         "packages/coding-agent/src/context/provider-input.ts",
         "packages/coding-agent/src/context/observations.ts",
         "packages/coding-agent/src/context/context-estimator.ts",
+        "packages/coding-agent/src/contracts/context-measurement.ts",
+        "packages/coding-agent/src/context/smart-crusher.ts",
+        "packages/coding-agent/src/context/log-crusher.ts",
+        "packages/coding-agent/src/tools/fold-context-tool.ts",
         "packages/coding-agent/src/runtime/turn/context.ts",
         "packages/coding-agent/src/memory/reference.ts",
         "packages/coding-agent/src/context/optional-input.ts"
@@ -276,24 +291,26 @@
       "symbols": [
         "prepareTurnInput",
         "TurnObservations",
+        "updateTokenCalibration",
+        "measureContextBreakdown",
         "estimatePreparedContextTokens",
+        "crushStructuredJsonObservation",
+        "crushLogOrDiffObservation",
+        "snipSupersededExplorations",
+        "createFoldContextTool",
         "captureTurnContext",
-        "captureMemoryReference",
-        "appendRuntimeMeter",
-        "insertOptionalReference"
+        "captureMemoryReference"
       ],
       "invariants": {
         "en": [
-          "32 KiB ingest cap, forward-only 128 B duplicate handles, and sawtooth ~75% batch eviction protect prompt cache prefixes.",
-          "Monotonic TurnObservations.latchBudget prevents idleTtlExpired or trimmed handles from ever re-expanding and breaking the cache prefix.",
-          "First-step memory stays fixed for this attempt. Optional skill matches use spare space and never enter durable history.",
-          "The desktop and headless runtime add a transient usage notice only when its estimated cost fits the remaining budget."
+          "Provider-calibrated EMA multiplier (clamped [0.6, 1.8], alpha 0.3) scales estimates alongside an exact 8-bucket breakdown summing to estimatedInputTokens.",
+          "4-stage pressure pipeline: Stage 1–2 ingest cap + smart-crusher (JSON) & log-crusher (diffs/grep/logs) + 2-turn hot window, Stage 3 snipSupersededExplorations, Stage 4 model-initiated FoldContext overlays.",
+          "Monotonic TurnObservations.latchBudget prevents idleTtlExpired or snipped/folded handles from re-expanding and busting KV prompt cache prefixes."
         ],
         "zh": [
-          "32 KiB 摄取上限、仅向前 128 B 重复折叠与锯齿 ~75% 批量驱逐稳定保护前缀缓存。",
-          "TurnObservations.latchBudget 单调锁存已收缩预算，防止 idleTtlExpired 恢复后旧观测反向膨胀击穿缓存。",
-          "首次投影固定本次尝试的记忆。候选技能按剩余空间加入，不写入持久历史。",
-          "桌面端和无界面端只在剩余预算足够时才会加入临时用量提示。"
+          "基于厂商上报用量的 EMA 校准系数（限定 [0.6, 1.8]，alpha 0.3）与精确 8 桶归因（严格累加等于 estimatedInputTokens）共同驱动预算。",
+          "四阶段零 LLM 压力流水线：阶段 1–2 摄取上限、smart-crusher（JSON）/log-crusher（日志/diff）与 2 轮热窗，阶段 3 snipSupersededExplorations，阶段 4 模型主动 FoldContext 覆盖。",
+          "TurnObservations.latchBudget 单调锁存收缩预算，防止过期回收或折叠句柄反向膨胀击穿前缀缓存。"
         ]
       },
       "x": 348,
@@ -311,27 +328,36 @@
         "zh": "按需恢复 · 分页"
       },
       "title": {
-        "en": "ReadToolResult Handles",
-        "zh": "ReadToolResult 句柄分页"
+        "en": "CAS ReadToolResult & FTS5",
+        "zh": "CAS 句柄与 FTS5 检索"
       },
       "subtitle": {
-        "en": "Recovers shortened outputs & archived edits by 24-hex handle + literal find.",
-        "zh": "按 24 位十六进制句柄与字面量查找分页取回被缩短输出，免重复执行。"
+        "en": "CAS ObservationBackingStore: 24-hex handle, FTS5 query, lines & regex.",
+        "zh": "CAS ObservationBackingStore 支持 24 位句柄、FTS5、行切片与正则。"
       },
-      "code": "createReadToolResult (UTF-16 safe)",
+      "code": "ReadToolResult / ObservationBackingStore",
       "sources": [
         "packages/coding-agent/src/tools/read-tool-result.ts",
-        "packages/coding-agent/src/context/observations.ts"
+        "packages/coding-agent/src/context/observations.ts",
+        "src/main/data/cas-blob-store.ts"
       ],
-      "symbols": ["createReadToolResult", "TurnObservations", "splitsPair"],
+      "symbols": [
+        "createReadToolResult",
+        "TurnObservations",
+        "ObservationBackingStore",
+        "ArtifactHandleStore",
+        "CasBlobStore",
+        "computeArtifactHandle",
+        "splitsPair"
+      ],
       "invariants": {
         "en": [
-          "Strictly scoped to observations indexed within the current turn attempt.",
-          "Guards UTF-16 surrogate boundaries so paged slices never corrupt emojis/CJK."
+          "Desktop backs TurnObservations with SQLite CAS blobs + 4 KiB FTS5 chunks (artifact_handles / artifact_chunks_fts), surviving compaction via pinned handles.",
+          "Supports UTF-16 surrogate-safe offset/limit/find paging, 1-based lineStart/lineEnd slicing (max 400 lines), regex filtering, and cross-session FTS5 query."
         ],
         "zh": [
-          "严格限定仅可访问本轮索引的句柄，绝不越权读取其他会话。",
-          "校验 UTF-16 代理对边界，确保分页切片不破坏中文与 Emoji。"
+          "桌面端以 SQLite CAS 块与 4 KiB FTS5 分块表（artifact_handles / artifact_chunks_fts）支撑 TurnObservations，压缩后仍可通过钉住句柄取回。",
+          "支持 UTF-16 代理对安全偏移分页、1-based 行切片（最多 400 行）、正则过滤及跨会话 FTS5 关键词检索。"
         ]
       },
       "x": 348,
@@ -442,20 +468,24 @@
         "zh": "output_text、多段 encrypted_content、增量续传与 prompt_cache_key。"
       },
       "code": "openai-responses.ts",
-      "sources": ["packages/ai-providers/src/adapters/openai-responses.ts"],
+      "sources": [
+        "packages/ai-providers/src/adapters/openai-responses.ts",
+        "packages/coding-agent/src/context/replay-anchors.ts"
+      ],
       "symbols": [
         "createOpenAIResponsesProvider",
         "toOpenAIInput",
         "toEncryptedReasoningItem",
-        "getPreviousResponse"
+        "getPreviousResponse",
+        "ReplayAnchors"
       ],
       "invariants": {
         "en": [
-          "Trims already-owned history behind previous_response_id while resending instructions and x-session-id affinity.",
+          "Trims already-owned history behind previous_response_id while resending instructions & x-session-id; ReplayAnchors strips stale response IDs on prefix/tool drift.",
           "Maps cacheRetention: 'long' to 24h prompt_cache_retention and negotiates tool_choice: 'none' to protect cached tool prefixes."
         ],
         "zh": [
-          "使用 previous_response_id 时仅发送增量输入并重传 instructions 与 x-session-id 亲和头。",
+          "使用 previous_response_id 仅发送增量输入并重传 instructions 与 x-session-id；ReplayAnchors 在前缀或工具漂移时自动剥离过期锚点。",
           "长缓存映射为 24h prompt_cache_retention，并协商 tool_choice: 'none' 保护工具前缀缓存。"
         ]
       },
@@ -603,16 +633,27 @@
         "zh": "统一映射各协议缓存读写计数至 cachedInputTokens 与 cacheWriteTokens。"
       },
       "code": "ProviderUsage / ProviderPerformanceMetrics",
-      "sources": ["packages/ai-providers/src/contracts.ts", "packages/agent-core/src/contracts.ts"],
-      "symbols": ["ProviderUsage", "ProviderPerformanceMetrics", "addProviderUsage"],
+      "sources": [
+        "packages/ai-providers/src/contracts.ts",
+        "packages/agent-core/src/contracts.ts",
+        "packages/coding-agent/src/context/context-estimator.ts",
+        "packages/coding-agent/src/contracts/context-measurement.ts"
+      ],
+      "symbols": [
+        "ProviderUsage",
+        "ProviderPerformanceMetrics",
+        "addProviderUsage",
+        "updateTokenCalibration",
+        "ContextTokenBreakdown"
+      ],
       "invariants": {
         "en": [
-          "Separates non-cached inputTokens from cachedInputTokens consistently.",
-          "Aggregates cleanly across multi-step turns via addProviderUsage."
+          "Separates non-cached inputTokens from cachedInputTokens and feeds updateTokenCalibration EMA ([0.6, 1.8]) plus cacheHitRate metrics.",
+          "Aggregates cleanly across multi-step turns via addProviderUsage alongside content-free 8-bucket ContextTokenBreakdown."
         ],
         "zh": [
-          "一致拆分未命中 inputTokens 与缓存命中 cachedInputTokens。",
-          "通过 addProviderUsage 跨步汇总为整轮 AggregatedUsage。"
+          "一致拆分未命中 inputTokens 与缓存命中 cachedInputTokens，并反馈驱动 updateTokenCalibration EMA（[0.6, 1.8]）与 cacheHitRate。",
+          "通过 addProviderUsage 跨步汇总为整轮 AggregatedUsage，配合无正文 8 桶 ContextTokenBreakdown 观测上下文分布。"
         ]
       },
       "x": 950,

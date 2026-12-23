@@ -195,10 +195,11 @@
       <rect x="66" y="348" width="87" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="360.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · L2</text>
       <text x="66" y="384.5" class="node-title">createMinimalHarness (4-Tool)</text>
-      <text x="66" y="403.5" class="node-subtitle">createWorkspaceTools (minimal), trust-safe prompts &amp;</text>
-      <text x="66" y="418.0" class="node-subtitle">ToolInterceptors.</text>
-      <rect x="66" y="427.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="439.7" class="node-code">createMinimalHarness / createWorkspaceTools</text>
+      <text x="66" y="403.5" class="node-subtitle">4-tool harness, 29-ext symbol outline, log/smart-crusher</text>
+      <text x="66" y="418.0" class="node-subtitle">&amp; FoldContext.</text>
+      <rect x="66" y="427.5" width="310" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="439.7" class="node-code">createMinimalHarness / symbol-outline /</text>
+      <text x="72" y="452.7" class="node-code">FoldContext</text>
     </g>
     <g id="n-a-l3">
       <rect x="52" y="504" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -206,32 +207,33 @@
       <rect x="66" y="514" width="87" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="526.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · L3</text>
       <text x="66" y="550.5" class="node-title">createWorkspaceHarness</text>
-      <text x="66" y="569.5" class="node-subtitle">SessionTree, JsonlSessionStore, toToolInterceptors &amp;</text>
-      <text x="66" y="584.0" class="node-subtitle">shared compaction.</text>
-      <rect x="66" y="593.5" width="310" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="605.7" class="node-code">createWorkspaceHarness /</text>
-      <text x="72" y="618.7" class="node-code">generateCompactionSummary</text>
+      <text x="66" y="569.5" class="node-subtitle">SessionTree, Hybrid BM25, skill lint+trust &amp;</text>
+      <text x="66" y="584.0" class="node-subtitle">TypeCompact compaction.</text>
+      <rect x="66" y="593.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="605.7" class="node-code">WorkspaceHarness / hybrid-bm25 / lint+trust</text>
     </g>
     <g id="n-a-l4">
       <rect x="52" y="670" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="53" y="678" width="3.5" height="132" rx="1.75" fill="var(--tone-emerald-stroke)"/>
       <rect x="66" y="680" width="87" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="692.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · L4</text>
-      <text x="66" y="716.5" class="node-title">Desktop CodingAgent &amp; Diagnostics</text>
-      <text x="66" y="735.5" class="node-subtitle">SQLite journal, local memory and per-call approval.</text>
-      <rect x="66" y="745.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="757.2" class="node-code">CodingAgent / SessionHost / RendererSenderGate</text>
+      <text x="66" y="716.5" class="node-title">4-DB MVCC, Bi-Temporal &amp; MCP</text>
+      <text x="66" y="735.5" class="node-subtitle">4 WAL DBs (CAS+FTS5), bi-temporal memory, PlanFence</text>
+      <text x="66" y="750.0" class="node-subtitle">v2 &amp; MCP firewall.</text>
+      <rect x="66" y="759.5" width="310" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="771.7" class="node-code">sessions/memory/catalog/providers DBs +</text>
+      <text x="72" y="784.7" class="node-code">McpServers</text>
     </g>
     <g id="n-a-l5">
       <rect x="52" y="836" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="53" y="844" width="3.5" height="132" rx="1.75" fill="var(--tone-emerald-stroke)"/>
       <rect x="66" y="846" width="87" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="858.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · L5</text>
-      <text x="66" y="882.5" class="node-title">createTestHarness &amp; Coverage</text>
-      <text x="66" y="901.5" class="node-subtitle">Scripted steps, isolated fixtures and offline context</text>
-      <text x="66" y="916.0" class="node-subtitle">checks.</text>
+      <text x="66" y="882.5" class="node-title">12 TLA+ Models, Offline &amp; A/B Eval</text>
+      <text x="66" y="901.5" class="node-subtitle">12 TLA+ specs, 5-trial offline eval, 23 paired A/B</text>
+      <text x="66" y="916.0" class="node-subtitle">scenarios &amp; 5 live probes.</text>
       <rect x="66" y="925.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="937.7" class="node-code">createTestHarness (zero live network)</text>
+      <text x="72" y="937.7" class="node-code">12 TLA+ / context-offline / pnpm eval</text>
     </g>
     <g id="n-b-vfs">
       <rect x="452" y="172" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -250,21 +252,22 @@
       <rect x="466" y="392" width="119" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="474" y="404.2" class="node-badge" fill="var(--tone-amber-badge-fg)">NEXT · Desktop UX</text>
       <text x="466" y="428.5" class="node-title">Opt-In Mid-Turn Compact &amp; Tree UI</text>
-      <text x="466" y="447.5" class="node-subtitle">Expose L3 mid-turn cut-point compaction &amp; interactive</text>
-      <text x="466" y="462.0" class="node-subtitle">SessionTree branching in desktop chat.</text>
+      <text x="466" y="447.5" class="node-subtitle">MVCC session_branches &amp; context_folds landed in DB;</text>
+      <text x="466" y="462.0" class="node-subtitle">desktop tree UI &amp; mid-compact remain.</text>
       <rect x="466" y="471.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="472" y="483.7" class="node-code">Seam: session-tree.ts + SqliteSessionStore</text>
+      <text x="472" y="483.7" class="node-code">Seam: session-tree.ts + sessions/migrations.ts</text>
     </g>
     <g id="n-b-telemetry">
       <rect x="452" y="592" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="453" y="600" width="3.5" height="170" rx="1.75" fill="var(--tone-emerald-stroke)"/>
       <rect x="466" y="602" width="143" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="474" y="614.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · Observability</text>
-      <text x="466" y="638.5" class="node-title">Explicit TelemetryContext</text>
-      <text x="466" y="657.5" class="node-subtitle">Zero-ALS callback spans, TTFT/step/tool latency &amp;</text>
-      <text x="466" y="672.0" class="node-subtitle">null-safe usage accounting.</text>
-      <rect x="466" y="681.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="472" y="693.7" class="node-code">packages/agent-core/src/telemetry.ts</text>
+      <text x="466" y="638.5" class="node-title">Telemetry, 8-Bucket EMA &amp; Folding</text>
+      <text x="466" y="657.5" class="node-subtitle">Zero-ALS TelemetryContext, EMA [0.6, 1.8], 8-bucket</text>
+      <text x="466" y="672.0" class="node-subtitle">breakdown &amp; Stage 1–4 pressure.</text>
+      <rect x="466" y="681.5" width="310" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="472" y="693.7" class="node-code">telemetry.ts / context-estimator.ts /</text>
+      <text x="472" y="706.7" class="node-code">provider-input.ts</text>
     </g>
     <g id="n-b-subagent">
       <rect x="452" y="802" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -280,8 +283,8 @@
     <g id="n-c-worktree">
       <rect x="852" y="172" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="853" y="180" width="3.5" height="170" rx="1.75" fill="var(--tone-violet-stroke)"/>
-      <rect x="866" y="182" width="122" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
-      <text x="874" y="194.2" class="node-badge" fill="var(--tone-violet-badge-fg)">NEXT · Multi-Agent</text>
+      <rect x="866" y="182" width="143" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="874" y="194.2" class="node-badge" fill="var(--tone-violet-badge-fg)">HORIZON · Multi-Agent</text>
       <text x="866" y="218.5" class="node-title">Worktree-Isolated Writable Workers</text>
       <text x="866" y="237.5" class="node-subtitle">Per-worker git worktrees + git merge-tree --write-tree</text>
       <text x="866" y="252.0" class="node-subtitle">conflict probing &amp; patch gates.</text>
@@ -291,34 +294,35 @@
     <g id="n-c-memory">
       <rect x="852" y="382" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="853" y="390" width="3.5" height="170" rx="1.75" fill="var(--tone-violet-stroke)"/>
-      <rect x="866" y="392" width="96" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
-      <text x="874" y="404.2" class="node-badge" fill="var(--tone-violet-badge-fg)">NEXT · Memory</text>
-      <text x="866" y="428.5" class="node-title">Semantic Memory Consolidation</text>
-      <text x="866" y="447.5" class="node-subtitle">Compare future hybrid retrieval with scoped lexical recall.</text>
-      <rect x="866" y="457.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="872" y="469.2" class="node-code">Builds on: memory/schema.ts + SessionTree</text>
+      <rect x="866" y="392" width="155" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="874" y="404.2" class="node-badge" fill="var(--tone-violet-badge-fg)">HORIZON · Vector Memory</text>
+      <text x="866" y="428.5" class="node-title">Vector Recall &amp; Async Consolidation</text>
+      <text x="866" y="447.5" class="node-subtitle">Evaluate optional embeddings &amp; background consolidation</text>
+      <text x="866" y="462.0" class="node-subtitle">atop landed MVCC + Hybrid BM25.</text>
+      <rect x="866" y="471.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="872" y="483.7" class="node-code">Builds on: memory.db MVCC + hybrid-bm25.ts</text>
     </g>
     <g id="n-c-evals">
-      <rect x="852" y="592" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
-      <rect x="853" y="600" width="3.5" height="170" rx="1.75" fill="var(--tone-emerald-stroke)"/>
-      <rect x="866" y="602" width="113" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
-      <text x="874" y="614.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · Grading</text>
-      <text x="866" y="638.5" class="node-title">Paired A/B Harness Eval Suite</text>
-      <text x="866" y="657.5" class="node-subtitle">23 coding scenarios plus five live context probes.</text>
-      <rect x="866" y="667.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="872" y="679.2" class="node-code">@mico/coding-agent/eval + pnpm eval</text>
+      <rect x="852" y="592" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="853" y="600" width="3.5" height="170" rx="1.75" fill="var(--tone-violet-stroke)"/>
+      <rect x="866" y="602" width="166" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="874" y="614.2" class="node-badge" fill="var(--tone-violet-badge-fg)">HORIZON · Continuous Eval</text>
+      <text x="866" y="638.5" class="node-title">CI Live Gates &amp; TLA+ Trace Replay</text>
+      <text x="866" y="657.5" class="node-subtitle">Automate cross-model live drift gates &amp; TLA+ trace</text>
+      <text x="866" y="672.0" class="node-subtitle">conformance atop landed L5 evals.</text>
+      <rect x="866" y="681.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="872" y="693.7" class="node-code">Builds on: 12 TLA+ + @mico/coding-agent/eval</text>
     </g>
     <g id="n-c-parked">
       <rect x="852" y="802" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="853" y="810" width="3.5" height="170" rx="1.75" fill="var(--tone-violet-stroke)"/>
-      <rect x="866" y="812" width="107" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
-      <text x="874" y="824.2" class="node-badge" fill="var(--tone-violet-badge-fg)">NEXT · Autonomy</text>
+      <rect x="866" y="812" width="129" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="874" y="824.2" class="node-badge" fill="var(--tone-violet-badge-fg)">HORIZON · Autonomy</text>
       <text x="866" y="848.5" class="node-title">Durable Parked Tasks &amp; Schedulers</text>
-      <text x="866" y="867.5" class="node-subtitle">Effect Sandwich + WAL ledger + target reconciliation +</text>
-      <text x="866" y="882.0" class="node-subtitle">restart-safe hard budgets.</text>
-      <rect x="866" y="891.5" width="310" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="872" y="903.7" class="node-code">Builds on: SqliteSessionStore + SessionTree +</text>
-      <text x="872" y="916.7" class="node-code">Subagent</text>
+      <text x="866" y="867.5" class="node-subtitle">Add background resumption &amp; target reconciliation atop</text>
+      <text x="866" y="882.0" class="node-subtitle">MVCC leases &amp; PlanFence v2.</text>
+      <rect x="866" y="891.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="872" y="903.7" class="node-code">Builds on: sessions.db MVCC + PlanFence v2</text>
     </g>
   </g>
   <g id="diagram-edges">
@@ -353,6 +357,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1020" x2="1204" y2="1020" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1041" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 components · 63 verified source files</text>
+    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 components · 84 verified source files</text>
   </g>
 </svg>

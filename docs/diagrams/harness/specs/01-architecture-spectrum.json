@@ -764,6 +764,10 @@
         "packages/coding-agent/src/tools/workspace-tools.ts",
         "packages/coding-agent/src/tools/delegate-research-tool.ts",
         "packages/coding-agent/src/tools/task-progress-tool.ts",
+        "packages/coding-agent/src/tools/fold-context-tool.ts",
+        "packages/coding-agent/src/search/hybrid-bm25.ts",
+        "packages/coding-agent/src/skills/lint.ts",
+        "packages/coding-agent/src/skills/trust.ts",
         "packages/coding-agent/src/runtime/turn/context.ts",
         "packages/coding-agent/src/tools/save-skill.ts",
         "src/main/ai/memory/recall.ts"
@@ -775,20 +779,24 @@
         "generateCompactionSummary",
         "findStaleTaskDependencies",
         "createWorkspaceTools",
+        "createFoldContextTool",
+        "searchHybridBm25",
+        "lintSkillDocument",
+        "gradeSkillTrust",
         "captureTurnContext",
         "createSaveSkillTool",
         "selectRecallRecords"
       ],
       "invariants": {
         "en": [
-          "Wires ExtensionRunner onBeforeCompact/onAfterCompact into SessionCompactor; RecordTaskProgress pins SHA-256 file dependencies for PlanFence staleness alerts.",
-          "DelegateResearch uses isolated sessionId short-cache and keeps tools + toolChoice: 'none' on synthesis while bounding steps, calls, tokens and bytes.",
-          "Optional skill suggestions are selected per turn. SaveSkill requires opt-in, a successful verification and a separate approval."
+          "Wires ExtensionRunner onBeforeCompact/onAfterCompact into SessionCompactor; PlanFence v2 RecordTaskProgress pins file, symbol & memory dependencies for staleness alerts.",
+          "Enforces Lethal Trifecta guardrail on external write MCP calls, exposes FoldContext for zero-LLM span folding, and gates skills via 6-rule lint + trust grading.",
+          "DelegateResearch uses isolated sessionId short-cache and keeps tools + toolChoice: 'none' on synthesis while bounding steps, calls, tokens and bytes."
         ],
         "zh": [
-          "将 ExtensionRunner 压缩钩子接入共享 SessionCompactor；RecordTaskProgress 记录依赖文件 SHA-256 指纹并在外部改动时触发 PlanFence 过期预警。",
-          "DelegateResearch 启用独立 sessionId 短缓存并在综合步保持 tools + toolChoice: 'none'，同时严控步数、调用量、Token 与字节上限。",
-          "每轮按需筛选技能建议。SaveSkill 要求开启提取、验证通过并单独审批。"
+          "将 ExtensionRunner 压缩钩子接入共享 SessionCompactor；PlanFence v2 RecordTaskProgress 绑定文件、符号与记忆依赖并触发过期预警。",
+          "对外部写 MCP 调用实施 Lethal Trifecta 护栏，开放 FoldContext 零 LLM 片段折叠，并以 6 规则 lint 与信任评级守卫技能。",
+          "DelegateResearch 启用独立 sessionId 短缓存并在综合步保持 tools + toolChoice: 'none'，同时严控步数、调用量、Token 与字节上限。"
         ]
       },
       "x": 52,
@@ -806,14 +814,14 @@
         "zh": "L4 · 主进程"
       },
       "title": {
-        "en": "SessionHost, Models & SQLite",
-        "zh": "桌面宿主、模型与 SQLite"
+        "en": "4 SQLite DBs, Host & MVCC",
+        "zh": "桌面宿主与四库 MVCC"
       },
       "subtitle": {
-        "en": "Binds the agent to SQLite, model selection and window approvals.",
-        "zh": "连接 Agent、SQLite 会话、模型选择与窗口审批。"
+        "en": "sessions/memory/catalog/providers WAL DBs, leases & CAS.",
+        "zh": "四 WAL 库、MVCC 租约、CAS+FTS5 与审批。"
       },
-      "code": "SessionHost / Models / RendererSenderGate",
+      "code": "SessionHost / CasBlobStore / mvcc",
       "sources": [
         "src/main/main.ts",
         "src/main/desktop/lifecycle.ts",
@@ -822,6 +830,14 @@
         "src/main/ai/session/runs.ts",
         "src/main/ai/session/journal/checkpoints.ts",
         "src/main/data/sessions/database.ts",
+        "src/main/data/sessions/migrations.ts",
+        "src/main/data/cas-blob-store.ts",
+        "src/main/data/mvcc.ts",
+        "src/main/data/catalog/database.ts",
+        "src/main/data/catalog/catalog-store.ts",
+        "src/main/data/memory/database.ts",
+        "src/main/data/memory/migrations.ts",
+        "src/main/ai/memory/memories.ts",
         "src/main/ai/session/sqlite-session-store.ts",
         "src/main/ai/session/journal/tool-journal.ts",
         "src/main/ai/session/journal/replay.ts",
@@ -839,6 +855,13 @@
         "SessionHost",
         "SessionRuns",
         "SessionCheckpoints",
+        "CasBlobStore",
+        "ArtifactHandleStore",
+        "SessionLeaseManager",
+        "MvccClock",
+        "CatalogStore",
+        "MemoryDatabase",
+        "Memories",
         "ProviderCache",
         "registerIpc",
         "SqliteSessionStore",
@@ -851,12 +874,14 @@
       ],
       "invariants": {
         "en": [
-          "SessionHost connects CodingAgent to SqliteSessionStore and window approvals. SessionRuns validates replay before the transaction commits.",
-          "Models resolves enabled entries in one query. ProviderCache includes credentials in the cache key. A stored retry profile excludes the API key."
+          "Operates 4 SQLite WAL DBs (sessions.db, memory.db, catalog.db, providers.db) with monotonic MVCC tx_id, TTL-fenced session leases, and gzip CAS blobs + FTS5 chunk search.",
+          "SessionHost binds CodingAgent to SqliteSessionStore and window approvals; bi-temporal memory.db supports asOf/rollback and catalog.db indexes skills & MCP tools via FTS5.",
+          "Models resolves enabled entries in one query; ProviderCache includes credentials in its key while persisted retry profiles exclude API keys."
         ],
         "zh": [
-          "SessionHost 将 CodingAgent 接到 SQLite 会话和窗口审批。SessionRuns 在事务提交前校验历史重放。",
-          "Models 用一次查询解析已启用的模型。实例缓存键包含凭据，持久化的重试配置摘要排除 API 密钥。"
+          "管理 4 个 SQLite WAL 库（sessions.db、memory.db、catalog.db、providers.db），以单调 MVCC tx_id、TTL 租约与 gzip CAS 块 + FTS5 支撑读写。",
+          "SessionHost 衔接 CodingAgent、SqliteSessionStore 与窗口审批；双时态 memory.db 支持 asOf/rollback，catalog.db 以 FTS5 检索技能与 MCP。",
+          "Models 单次查询解析已启用模型；ProviderCache 缓存键含凭据，持久化重试配置摘要剥离 API 密钥。"
         ]
       },
       "x": 332,
@@ -1061,36 +1086,53 @@
         "zh": "L5 · 测试基座"
       },
       "title": {
-        "en": "createTestHarness",
-        "zh": "createTestHarness"
+        "en": "TestHarness, Eval & TLA+",
+        "zh": "测试、评测与 12 TLA+"
       },
       "subtitle": {
-        "en": "Isolated workspace, scripted model and event traces.",
-        "zh": "隔离工作区、脚本化模型与事件轨迹。"
+        "en": "12 TLA+ models, 5-trial offline eval & live probes.",
+        "zh": "12 个 TLA+ 模型、5 项离线评测与实时探针。"
       },
-      "code": "createTestHarness / eventsOfType",
+      "code": "createTestHarness / 12 TLA+",
       "sources": [
         "packages/coding-agent/src/harness/test.ts",
         "packages/coding-agent/src/harness/index.ts",
-        "scripts/eval/context-live.mjs"
+        "scripts/eval/context-offline.mjs",
+        "scripts/eval/context-live.mjs",
+        "src/main/ai/memory/models/MemoryStoreMvcc.tla",
+        "src/main/ai/mcp/models/McpCallRevalidation.tla",
+        "src/main/ai/session/models/ApprovalSenderLifecycle.tla",
+        "packages/coding-agent/models/DurableJournal.tla",
+        "packages/coding-agent/models/CompactionTurnAdmission.tla",
+        "packages/coding-agent/models/SessionTree.tla",
+        "packages/coding-agent/models/FileMutationQueue.tla",
+        "packages/coding-agent/models/FollowUpQueue.tla",
+        "packages/coding-agent/models/SteeringQueue.tla",
+        "packages/coding-agent/models/DelegateResearch.tla",
+        "packages/agent-core/models/ModelStepRetry.tla",
+        "packages/agent-core/models/RepeatedToolFailures.tla"
       ],
       "symbols": [
         "createTestHarness",
         "TestHarness",
         "eventsOfType",
         "getToolTraces",
-        "runContextLive"
+        "runContextOffline",
+        "runContextLive",
+        "MemoryStoreMvcc",
+        "McpCallRevalidation",
+        "ApprovalSenderLifecycle"
       ],
       "invariants": {
         "en": [
-          "Combines createWorkspaceHarness + createFauxChatProvider in isolated tmpdir.",
-          "cleanup() disposes harness handles and removes temporary directories.",
-          "The context-live suite separately uses the configured provider and records usage and tool outcomes."
+          "12 TLA+ models formally verify concurrency, crash recovery, MVCC memory (MemoryStoreMvcc.tla), MCP warm-TTL/destructive revalidation (McpCallRevalidation.tla) & approvals.",
+          "5-trial offline eval (context-offline.mjs) validates skills, MCP, memory guardrail pinning, hybrid BM25 + log-crusher, and compaction with zero live network calls.",
+          "createTestHarness pairs WorkspaceHarness + FauxChatProvider in isolated tmpdirs; context-live separately probes configured providers."
         ],
         "zh": [
-          "在隔离临时目录内组合 WorkspaceHarness 与 FauxChatProvider。",
-          "cleanup() 负责释放订阅句柄并安全清理临时目录。",
-          "独立的 context-live 套件调用配置的模型服务，记录用量与工具结果。"
+          "12 个 TLA+ 模型形式化校验并发、崩溃恢复、MVCC 记忆（MemoryStoreMvcc.tla）、MCP 热 TTL/破坏性复验（McpCallRevalidation.tla）与审批生命周期。",
+          "5 项离线评测（context-offline.mjs）零网络校验技能、MCP、记忆护栏钉住、混合 BM25 + 日志压缩与安全压缩。",
+          "createTestHarness 在隔离临时目录组合 WorkspaceHarness 与 FauxChatProvider；context-live 另行运行真实模型探针。"
         ]
       },
       "x": 960,
@@ -1118,17 +1160,23 @@
       "code": "contracts/index.ts / diagnostics.ts",
       "sources": [
         "packages/coding-agent/src/contracts/index.ts",
+        "packages/coding-agent/src/contracts/context-measurement.ts",
         "src/main/ai/session/diagnostics.ts"
       ],
-      "symbols": ["TurnStreamEvent", "ContextMeasurement", "getSessionDiagnostics"],
+      "symbols": [
+        "TurnStreamEvent",
+        "ContextMeasurement",
+        "ContextTokenBreakdown",
+        "getSessionDiagnostics"
+      ],
       "invariants": {
         "en": [
-          "contracts allows only zod and type-only ai imports—zero runtime bleed.",
-          "Diagnostics uses SQLite octet_length guards to skip large overflow payloads."
+          "contracts allows only zod and type-only ai imports—zero runtime bleed; ContextTokenBreakdown exposes content-free 8-bucket accounting.",
+          "Diagnostics uses SQLite octet_length guards and CAS blob metadata to skip large overflow payloads."
         ],
         "zh": [
-          "contracts 子包仅允许 zod 与仅类型 ai 导入，杜绝运行时泄漏。",
-          "诊断查询通过 SQLite octet_length 守卫避开大载荷溢出页。"
+          "contracts 子包仅允许 zod 与仅类型 ai 导入，杜绝运行时泄漏；ContextTokenBreakdown 提供无正文 8 桶用量归因。",
+          "诊断查询通过 SQLite octet_length 守卫与 CAS 块元信息避开大载荷扫描。"
         ]
       },
       "x": 960,

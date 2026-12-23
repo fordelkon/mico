@@ -78,8 +78,8 @@
     {
       "id": "grp-jsonl-store",
       "label": {
-        "en": "JsonlSessionStore",
-        "zh": "JsonlSessionStore 持久化"
+        "en": "JSONL & MVCC SQLite",
+        "zh": "JSONL 与 MVCC SQLite"
       },
       "badge": {
         "en": "DISK",
@@ -338,28 +338,43 @@
       "role": "storage",
       "tone": "emerald",
       "badge": {
-        "en": "Persist · Queue",
-        "zh": "落盘 · 串行队列"
+        "en": "L3 JSONL · L4 SQLite",
+        "zh": "L3 JSONL · L4 SQLite"
       },
       "title": {
-        "en": "Sync Tree + Queued Append",
-        "zh": "同步树更新 + 串行追加写盘"
+        "en": "JSONL & MVCC sessions.db",
+        "zh": "JSONL 与 MVCC 会话库"
       },
       "subtitle": {
-        "en": "Mutates SessionTree synchronously, then serializes lazy creation & appendFile.",
-        "zh": "先同步更新内存树，再经 writeQueue 串行执行懒创建与增量 appendFile。"
+        "en": "L3 queued JSONL; L4 0001_mvcc_session_store (nodes, ledger, leases, folds, blobs).",
+        "zh": "L3 串行 JSONL；L4 sessions.db 节点、账本、租约、约束、折叠与 CAS 块。"
       },
-      "code": "JsonlSessionStore.open / appendMessage",
-      "sources": ["packages/coding-agent/src/session/jsonl-session-store.ts"],
-      "symbols": ["JsonlSessionStore", "flush", "persistAppendedEntry"],
+      "code": "0001_mvcc_session_store / mvcc.ts",
+      "sources": [
+        "packages/coding-agent/src/session/jsonl-session-store.ts",
+        "src/main/data/sessions/migrations.ts",
+        "src/main/data/mvcc.ts",
+        "src/main/data/cas-blob-store.ts",
+        "src/main/ai/session/sqlite-session-store.ts"
+      ],
+      "symbols": [
+        "JsonlSessionStore",
+        "flush",
+        "persistAppendedEntry",
+        "sessionMigrations",
+        "SessionLeaseManager",
+        "CasBlobStore",
+        "ArtifactHandleStore",
+        "SqliteSessionStore"
+      ],
       "invariants": {
         "en": [
-          "Lazy file creation defers disk writes until first real message or explicit flush().",
-          "Handles trailing-newline recovery automatically when reopening partial files."
+          "L4 migration 0001_mvcc_session_store persists session_nodes, tool_ledger, session_leases, session_constraints, context_folds, and ref-counted gzip blobs + FTS5 chunks.",
+          "L3 JsonlSessionStore updates SessionTree synchronously, then serializes lazy creation & appendFile with automatic trailing-newline recovery."
         ],
         "zh": [
-          "懒创建策略在首条消息或显式 flush() 前不产生空会话文件。",
-          "重新打开缺少尾部换行的文件时自动补齐换行，避免 JSONL 粘连。"
+          "L4 迁移 0001_mvcc_session_store 持久化 session_nodes、tool_ledger、session_leases、session_constraints、context_folds 及引用计数 gzip blobs + FTS5 分块。",
+          "L3 JsonlSessionStore 先同步更新内存树再串行懒创建落盘，重开不完整文件时自动补齐尾部换行。"
         ]
       },
       "x": 932,
@@ -373,31 +388,42 @@
       "role": "gate",
       "tone": "rose",
       "badge": {
-        "en": "Atomicity · Safe",
-        "zh": "原子性 · 回滚"
+        "en": "Rollback · Bi-Temporal",
+        "zh": "回滚 · 双时态 MVCC"
       },
       "title": {
-        "en": "Cascading ROLLBACK_ENTRY",
-        "zh": "写失败级联回滚保护"
+        "en": "Tree Rollback & memory.db",
+        "zh": "树回滚与双时态记忆库"
       },
       "subtitle": {
-        "en": "On disk write error, removes failed entry + dependent descendants & restores leafId.",
-        "zh": "磁盘写入异常时自动移除失败节点及其依赖子树，并恢复 previousLeafId。"
+        "en": "L3 ROLLBACK_ENTRY; L4 bi-temporal MVCC memory.db (asOf / rollback).",
+        "zh": "L3 写失败级联回滚；L4 双时态 MVCC memory.db（asOf/rollback）。"
       },
-      "code": "tree[ROLLBACK_ENTRY](entryId, prevLeaf)",
+      "code": "ROLLBACK_ENTRY / Memories.asOf",
       "sources": [
         "packages/coding-agent/src/session/jsonl-session-store.ts",
-        "packages/coding-agent/src/session/session-tree.ts"
+        "packages/coding-agent/src/session/session-tree.ts",
+        "src/main/data/memory/database.ts",
+        "src/main/data/memory/migrations.ts",
+        "src/main/ai/memory/memories.ts",
+        "src/main/ai/memory/models/MemoryStoreMvcc.tla"
       ],
-      "symbols": ["ROLLBACK_ENTRY", "JsonlSessionStore", "SessionTree"],
+      "symbols": [
+        "ROLLBACK_ENTRY",
+        "JsonlSessionStore",
+        "SessionTree",
+        "MemoryDatabase",
+        "memoryMigrations",
+        "Memories"
+      ],
       "invariants": {
         "en": [
-          "Cascades removal to children, labels, context_edits & compactions citing entryId.",
-          "Prevents in-memory SessionTree from diverging from persisted JSONL on disk."
+          "L3 ROLLBACK_ENTRY cascades removal to children, labels, context_edits & compactions on JSONL IO failure so memory never diverges from disk.",
+          "L4 bi-temporal MVCC memory.db (0001_memory_mvcc_bitemporal) appends immutable memory_versions with valid_from_at/valid_to_at & commit_seq, enabling asOf() queries and non-destructive rollback()."
         ],
         "zh": [
-          "级联清理引用该 entryId 的子节点、标签、编辑与压缩记录。",
-          "确保内存会话树与磁盘 JSONL 文件在 IO 故障时绝不产生状态分裂。"
+          "L3 磁盘写入异常时级联回滚子节点、标签、编辑与压缩记录，防止内存会话树与磁盘分裂。",
+          "L4 双时态 MVCC memory.db（0001_memory_mvcc_bitemporal）追加不可变 memory_versions 与 commit_seq，支持 asOf() 时点查询与无损 rollback()。"
         ]
       },
       "x": 932,
@@ -419,30 +445,33 @@
         "zh": "双源水位触发器"
       },
       "subtitle": {
-        "en": "Compare input with the model limit and host budget.",
-        "zh": "比较输入用量、模型上限与宿主预算。"
+        "en": "Dual watermark, cache-rebuild ROI gate & 3-failure breaker.",
+        "zh": "双源水位、缓存重建 ROI 门禁与 3 次连续失败熔断。"
       },
-      "code": "shouldTriggerCompaction",
+      "code": "shouldTriggerCompaction / ROI",
       "sources": [
         "packages/coding-agent/src/context/compaction/cut-point.ts",
         "packages/coding-agent/src/harness/compaction.ts",
+        "packages/coding-agent/src/runtime/compaction/automatic.ts",
         "packages/coding-agent/src/workspace/sources.ts",
         "packages/coding-agent/src/contracts/context-budget.ts"
       ],
       "symbols": [
         "shouldTriggerCompaction",
-        "DEFAULT_COMPACTION_RESERVE_TOKENS",
+        "MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES",
+        "MIN_COMPACTION_ROI_REMAINING_STEPS",
+        "resolveCacheWriteReadRatio",
         "resolveCompactionLimits",
         "resolveModelInputLimit"
       ],
       "invariants": {
         "en": [
-          "Reserve the specified output or min(ceil(window / 4), 16,384). A window of 8,192 leaves 6,144 input tokens by default.",
-          "Compare the estimate with reported input after subtracting reclaimed observations. Cache economics can defer a soft trigger only."
+          "Cache-rebuild ROI gate defers soft compaction when remainingSteps <= 2 or KV rebuild cost exceeds projected savings; hard context-window overflow always overrides ROI.",
+          "3-failure circuit breaker (MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES = 3) halts thrashing auto-compaction loops while reserving min(ceil(window / 4), 16,384) output tokens."
         ],
         "zh": [
-          "优先预留指定的输出量，否则取窗口四分之一向上取整与 16,384 的较小值。8,192 的窗口默认可用 6,144 个输入 token。",
-          "从上报用量扣除已回收的观察量，再与估算值比较。缓存成本只能推迟软阈值触发的压缩。"
+          "缓存重建 ROI 门禁在剩余步数 <= 2 或重建成本高于预期节省时推迟软压缩；硬上下文窗口上限始终优先于 ROI。",
+          "连续 3 次自动压缩失败熔断（MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES = 3）阻止空转循环，默认预留 min(ceil(window / 4), 16,384) 输出空间。"
         ]
       },
       "x": 52,
@@ -495,14 +524,14 @@
         "zh": "3 · 跨轮切分"
       },
       "title": {
-        "en": "Shared Summarizer & Split-Turn",
-        "zh": "共享摘要器与轮内切分"
+        "en": "Summarizer & Validator",
+        "zh": "共享摘要器与确定性校验"
       },
       "subtitle": {
-        "en": "Reuse a fitting prefix or split into bounded JSONL batches.",
-        "zh": "能容纳则复用前缀，否则分批发送 JSONL。"
+        "en": "Hot-cache or 32k JSONL batches + validateCompactionSummary gate.",
+        "zh": "热缓存或 32k 分批摘要，经 validateCompactionSummary 门禁。"
       },
-      "code": "generateCompactionSummary / turnPrefix",
+      "code": "generate / validateCompactionSummary",
       "sources": [
         "packages/coding-agent/src/context/compaction/summarizer.ts",
         "packages/coding-agent/src/context/compaction/cut-point.ts",
@@ -513,18 +542,19 @@
       ],
       "symbols": [
         "generateCompactionSummary",
+        "validateCompactionSummary",
         "CutPointResult",
         "findSafeCutPoint",
         "SummaryInputPlan"
       ],
       "invariants": {
         "en": [
-          "The cached path disables tool use. Cold batches use at most 32,000 estimated tokens. Both honor a known model input limit.",
-          "Preserves the active turn's initiating user goal in turnPrefix when splitting mid-turn."
+          "Hot-cache path disables tools via toolChoice: 'none'; cold JSONL batches cap at 32,000 estimated tokens; turnPrefix preserves mid-turn initiating goals.",
+          "validateCompactionSummary deterministically checks generated prose & required structural blocks against recorded evidence before acceptance."
         ],
         "zh": [
-          "复用缓存时禁用工具。冷路径每批最多 32,000 个估算 token。两条路径都遵守已知的模型输入上限。",
-          "在多步工具轮中间切分时，通过 turnPrefix 保留本轮原始用户目标。"
+          "热缓存路径通过 toolChoice: 'none' 复用前缀；冷路径每批上限 32,000 估算 token；轮内切分以 turnPrefix 保留原用户目标。",
+          "validateCompactionSummary 在提交前按已记录证据确定性校验摘要正文与必填结构块，不合规即拒绝。"
         ]
       },
       "x": 652,
@@ -557,22 +587,25 @@
         "packages/coding-agent/src/harness/compaction.ts",
         "packages/coding-agent/src/workspace/sources.ts",
         "packages/coding-agent/src/runtime/compaction/compactor.ts",
-        "packages/coding-agent/src/runtime/coding-agent.ts"
+        "packages/coding-agent/src/runtime/coding-agent.ts",
+        "src/main/data/sessions/migrations.ts",
+        "src/main/data/cas-blob-store.ts"
       ],
       "symbols": [
         "CompactionTreeEntry",
         "appendCompaction",
         "SessionCompactor",
-        "generateCompactionSummary"
+        "generateCompactionSummary",
+        "ArtifactHandleStore"
       ],
       "invariants": {
         "en": [
-          "Both L3 WorkspaceHarness and L4 CodingAgent/SessionCompactor invoke onBeforeCompact/onAfterCompact and persist pinnedConstraints alongside file inventories.",
-          "L3 pairs firstKeptEntryId / branch rollbacks with checkpointWorkspace/rewindWorkspace; L4 anchors checkpoints to sourceDigest + throughSequence."
+          "Both L3 WorkspaceHarness and L4 SessionCompactor invoke onBeforeCompact/onAfterCompact and persist session_constraints, context_folds & file inventories.",
+          "L4 writes context_checkpoints (sourceDigest + throughSequence) in sessions.db and pins up to 16 retained CAS handles in artifact_handles."
         ],
         "zh": [
-          "L3 与 L4 均贯通可取消 onBeforeCompact/onAfterCompact，并在压缩条目中同步持久化 pinnedConstraints 与文件读写清单。",
-          "L3 以 checkpointWorkspace/rewindWorkspace 对齐分支与磁盘状态；L4 检查点严格校验 sourceDigest 与 throughSequence。"
+          "L3 与 L4 均贯通可取消 onBeforeCompact/onAfterCompact，并在压缩条目中同步持久化 session_constraints、context_folds 与文件清单。",
+          "L4 在 sessions.db 写入 context_checkpoints（校验 sourceDigest 与 throughSequence），并在 artifact_handles 钉住最多 16 个 CAS 句柄。"
         ]
       },
       "x": 944,
@@ -590,24 +623,33 @@
         "zh": "提取 · 文件与硬约束"
       },
       "title": {
-        "en": "extractFileOps & Constraints",
-        "zh": "文件操作与用户硬约束提取"
+        "en": "TypeCompact 5-Class & Evidence",
+        "zh": "TypeCompact 五类分诊与证据"
       },
       "subtitle": {
-        "en": "Collect file activity and explicit user constraints.",
-        "zh": "提取文件操作、明确的用户约束及更正。"
+        "en": "5-class triage, file ops, 16 CAS landmarks & verified dead ends.",
+        "zh": "五类知识分诊、文件清单、16 条 CAS 地标与已验证死胡同。"
       },
-      "code": "extractFileOperations / extractPinnedConstraints",
+      "code": "TypeCompact(5) / landmarks(16) / deadEnds",
       "sources": ["packages/coding-agent/src/context/compaction/cut-point.ts"],
-      "symbols": ["extractFileOperations", "extractPinnedConstraints", "SerializedFileOperations"],
+      "symbols": [
+        "classifyKnowledgeEntry",
+        "extractTypedConstraints",
+        "extractFileOperations",
+        "extractPinnedConstraints",
+        "extractEvictionLandmarks",
+        "extractVerifiedDeadEnds",
+        "MAX_EVICTION_LANDMARKS",
+        "SerializedFileOperations"
+      ],
       "invariants": {
         "en": [
-          "Modified files never duplicate in readFiles; both arrays stay deterministically sorted and merge prior compaction inventories.",
-          "Recognize bounded user rules and marked corrections. Skip attributed guidance, tool output and fenced code. The extractor can miss implicit instructions."
+          "5-class TypeCompact triage (constraint | procedural | preference | belief | episodic) extracts user-only rules while skipping attributed guidance, tool output & fenced code.",
+          "Deterministically extracts sorted file ops, up to 16 <eviction-landmarks> CAS handles (MAX_EVICTION_LANDMARKS = 16), and <verified-dead-ends> confirmed tool failures."
         ],
         "zh": [
-          "已修改文件不会重复出现在 readFiles 中，两个列表均按字典序稳定排列并直接合并前序清单。",
-          "按预算保留用户规则和显式更正，跳过已标明来源的指引、工具输出与代码块。隐含要求仍可能被遗漏。"
+          "TypeCompact 五类分诊（constraint/procedural/preference/belief/episodic）提取纯用户硬约束，跳过外部指引、工具输出与代码块。",
+          "确定性提取有序文件清单、最多 16 条 <eviction-landmarks> CAS 句柄（MAX_EVICTION_LANDMARKS = 16）与 <verified-dead-ends> 失败尝试。"
         ]
       },
       "x": 52,
@@ -625,14 +667,14 @@
         "zh": "注入 · 确定性区块"
       },
       "title": {
-        "en": "Format & Strip XML Sections",
-        "zh": "格式化与剥离确定性标签块"
+        "en": "Rebuild XML Blocks & Validate",
+        "zh": "重建确定性区块与摘要校验"
       },
       "subtitle": {
-        "en": "Rebuild structured sections from recorded evidence.",
-        "zh": "根据已记录的证据重建结构化段落。"
+        "en": "Strip spoofed tags; attach constraints, files, dead ends & landmarks.",
+        "zh": "剥离伪造标签；附加硬约束、文件、死胡同与 16 条地标并校验。"
       },
-      "code": "format/strip FileOperations & PinnedConstraints",
+      "code": "format/strip XML + validateCompactionSummary",
       "sources": [
         "packages/coding-agent/src/context/compaction/cut-point.ts",
         "packages/coding-agent/src/context/compaction/summarizer.ts"
@@ -641,16 +683,19 @@
         "formatFileOperationsSection",
         "stripFileOperationsSection",
         "formatPinnedConstraintsSection",
-        "stripPinnedConstraintsSection"
+        "stripPinnedConstraintsSection",
+        "formatEvictionLandmarksSection",
+        "formatVerifiedDeadEndsSection",
+        "validateCompactionSummary"
       ],
       "invariants": {
         "en": [
-          "Strip model-generated structural sections before attaching extracted evidence. An empty result is rejected.",
-          "The extracted constraint section must fit before dispatch. File activity, verified dead ends, observation references and prose use the remaining space."
+          "Strips spoofed XML tags before deterministically attaching <pinned-constraints>, <read-files>/<modified-files>, <verified-dead-ends>, and <eviction-landmarks>.",
+          "Pinned constraints must fit before dispatch; validateCompactionSummary rejects empty or fabricated checkpoints."
         ],
         "zh": [
-          "先剥离模型生成的结构化段落，再附上提取的证据。拒绝空结果。",
-          "发送前必须确认能容纳提取出的约束。其余空间用于文件记录、经核实的失败路径、观察引用和摘要正文。"
+          "先剥离伪造结构化 XML 标签，再确定性附加 <pinned-constraints>、文件清单、<verified-dead-ends> 与 <eviction-landmarks>。",
+          "发送前必须容纳硬约束；validateCompactionSummary 拒绝空摘要或编造证据的检查点。"
         ]
       },
       "x": 444,
@@ -672,32 +717,36 @@
         "zh": "跨多轮压缩无缝传承"
       },
       "subtitle": {
-        "en": "Merge prior evidence within the next checkpoint budget.",
-        "zh": "在下一次检查点的预算内合并历史证据。"
+        "en": "Carry forward constraints, files, dead ends & 16 pinned CAS handles.",
+        "zh": "跨轮结转硬约束、文件清单、死胡同与 16 条钉住 CAS 句柄。"
       },
-      "code": "parseFileOperations / parsePinnedConstraints",
+      "code": "parseOps / landmarks(16) / deadEnds",
       "sources": [
         "packages/coding-agent/src/context/compaction/summarizer.ts",
         "packages/coding-agent/src/harness/compaction.ts",
         "packages/coding-agent/src/workspace/sources.ts",
         "packages/coding-agent/src/runtime/compaction/compactor.ts",
-        "packages/coding-agent/src/context/compaction/cut-point.ts"
+        "packages/coding-agent/src/context/compaction/cut-point.ts",
+        "src/main/data/cas-blob-store.ts"
       ],
       "symbols": [
         "parseFileOperationsSection",
         "parsePinnedConstraintsSection",
+        "parseEvictionLandmarksSection",
+        "parseVerifiedDeadEndsSection",
         "extractFileOperations",
         "extractPinnedConstraints",
+        "ArtifactHandleStore",
         "CompactionTreeEntry"
       ],
       "invariants": {
         "en": [
-          "Reads structured readFiles/modifiedFiles/pinnedConstraints first; falls back to parsing XML sections in legacy summaries.",
-          "A checkpoint has bounded coverage. Review recent user changes and recheck current files and permissions before acting."
+          "Carries forward structured readFiles/modifiedFiles/pinnedConstraints plus <verified-dead-ends> and up to 16 <eviction-landmarks> CAS handles pinned in artifact_handles.",
+          "Anti-injection: prior <eviction-landmarks> and <verified-dead-ends> merge only from trusted prior checkpoints, never from user turns."
         ],
         "zh": [
-          "优先读取结构化 readFiles/modifiedFiles/pinnedConstraints 字段，并兼容解析旧摘要内嵌标签。",
-          "检查点覆盖范围有限。行动前应查看用户最近的更正，并重新核实文件状态与权限。"
+          "优先结转结构化文件清单、硬约束、<verified-dead-ends> 及最多 16 条钉住于 artifact_handles 的 <eviction-landmarks> CAS 句柄。",
+          "防注入不变量：历史 <eviction-landmarks> 与 <verified-dead-ends> 仅从可信前序检查点继承，绝不采信用户输入伪造块。"
         ]
       },
       "x": 836,

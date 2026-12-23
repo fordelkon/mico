@@ -155,13 +155,17 @@
         "zh": "createMinimalHarness（四工具极简）"
       },
       "subtitle": {
-        "en": "createWorkspaceTools (minimal), trust-safe prompts & ToolInterceptors.",
-        "zh": "createWorkspaceTools 极简集、信任分层提示词与统一 ToolInterceptors。"
+        "en": "4-tool harness, 29-ext symbol outline, log/smart-crusher & FoldContext.",
+        "zh": "四工具极简集、29 扩展名符号大纲、双压缩器与 FoldContext。"
       },
-      "code": "createMinimalHarness / createWorkspaceTools",
+      "code": "createMinimalHarness / symbol-outline / FoldContext",
       "sources": [
         "packages/coding-agent/src/harness/minimal.ts",
         "packages/coding-agent/src/tools/workspace-tools.ts",
+        "packages/coding-agent/src/tools/fold-context-tool.ts",
+        "packages/coding-agent/src/workspace/symbol-outline.ts",
+        "packages/coding-agent/src/context/log-crusher.ts",
+        "packages/coding-agent/src/context/smart-crusher.ts",
         "packages/coding-agent/src/tools/path-policy.ts",
         "packages/coding-agent/src/tools/bash-tool.ts",
         "packages/coding-agent/src/tools/operations/index.ts",
@@ -173,6 +177,10 @@
       "symbols": [
         "createMinimalHarness",
         "createWorkspaceTools",
+        "createFoldContextTool",
+        "ALL_OUTLINE_EXTENSIONS",
+        "crushLogOrDiffObservation",
+        "crushStructuredJsonObservation",
         "ToolProfile",
         "ToolInterceptors",
         "classifyBashCommandIntent",
@@ -183,12 +191,12 @@
       ],
       "invariants": {
         "en": [
-          "Minimal prompt (<600t) isolates untrusted AGENTS.md/skills in role: 'user'; unified ToolInterceptors enforce cooperative hookTimeoutMs.",
-          "Hardened with NFKC-normalized protected paths (.husky/.github/.npmrc), classifyBashCommandIntent, and opt-in macOS Seatbelt write containment."
+          "Landed: 29-extension zero-dep symbol-outline JumpTables, deterministic log-crusher (diffs/grep/logs) + smart-crusher (JSON), and model-initiated FoldContext overlays.",
+          "Minimal prompt (<600t) isolates untrusted AGENTS.md/skills in role: 'user'; NFKC protected paths, classifyBashCommandIntent, and opt-in Seatbelt/bwrap enforce defense-in-depth."
         ],
         "zh": [
-          "minimal 提示词（<600t）将不可信指导/技能隔离于 user 角色；统一 ToolInterceptors 强制执行协作式 hookTimeoutMs。",
-          "纵深加固 NFKC 保护路径（.husky/.github/.npmrc 等）、classifyBashCommandIntent 与可选 macOS Seatbelt 写隔离。"
+          "已落地：29 扩展名零依赖 symbol-outline 跳转大纲、确定性 log-crusher/smart-crusher 压缩器，以及零 LLM 额外调用的 FoldContext 折叠工具。",
+          "minimal 提示词（<600t）将不可信指引/技能隔离于 user 角色；NFKC 保护路径、Bash 意图识别与可选 Seatbelt/bwrap 构成纵深防御。"
         ]
       },
       "x": 52,
@@ -210,12 +218,15 @@
         "zh": "createWorkspaceHarness（可扩展）"
       },
       "subtitle": {
-        "en": "SessionTree, JsonlSessionStore, toToolInterceptors & shared compaction.",
-        "zh": "SessionTree、JSONL、toToolInterceptors 扩展与共享切点摘要器。"
+        "en": "SessionTree, Hybrid BM25, skill lint+trust & TypeCompact compaction.",
+        "zh": "SessionTree、混合 BM25、技能 lint+trust 与 TypeCompact 压缩。"
       },
-      "code": "createWorkspaceHarness / generateCompactionSummary",
+      "code": "WorkspaceHarness / hybrid-bm25 / lint+trust",
       "sources": [
         "packages/coding-agent/src/harness/workspace.ts",
+        "packages/coding-agent/src/search/hybrid-bm25.ts",
+        "packages/coding-agent/src/skills/lint.ts",
+        "packages/coding-agent/src/skills/trust.ts",
         "packages/coding-agent/src/workspace/sources.ts",
         "packages/coding-agent/src/extensions/builtin/frontier.ts",
         "packages/coding-agent/src/extensions/builtin/verification-gate.ts",
@@ -228,22 +239,24 @@
       ],
       "symbols": [
         "createWorkspaceHarness",
+        "searchHybridBm25",
+        "lintSkillDocument",
+        "gradeSkillTrust",
         "SessionTree",
         "ExtensionRunner",
-        "toToolInterceptors",
         "generateCompactionSummary",
-        "extractPinnedConstraints",
-        "createReasoningSandwichExtension",
+        "validateCompactionSummary",
+        "classifyKnowledgeEntry",
         "findSafeCutPoint"
       ],
       "invariants": {
         "en": [
-          "L3 and L4 share bounded summary generation. Safe cuts keep tool pairs intact. Only extracted constraints and selected evidence carry forward.",
-          "Adds checkpointWorkspace/rewindWorkspace rollback alignment plus diff-first SpecCritic, ReasoningSandwich, and file:line VerificationGate middleware."
+          "Landed: multilingual Hybrid BM25 (negative-trigger splitting, CJK bigrams, abstention), 6-rule skills/lint + 4-grade skills/trust, and 5-class TypeCompact compaction with 16 CAS landmarks & validateCompactionSummary.",
+          "Adds cache-rebuild ROI gate, 3-failure circuit breaker, checkpointWorkspace/rewindWorkspace rollback, diff-first SpecCritic, ReasoningSandwich & file:line VerificationGate."
         ],
         "zh": [
-          "L3 与 L4 共用有界摘要生成器。安全切点保留完整工具调用与结果，按预算结转提取的约束和选定证据。",
-          "新增 checkpointWorkspace/rewindWorkspace 磁盘对齐回滚，以及 Diff 级 SpecCritic、ReasoningSandwich 与 file:line 校验中间件。"
+          "已落地：多语种混合 BM25（负向触发切分、CJK 二元组与弃权）、6 规则技能 lint 与 4 级信任评级，以及含 16 条 CAS 地标与 validateCompactionSummary 的 TypeCompact 压缩。",
+          "配套缓存重建 ROI 门禁、3 次失败熔断、checkpointWorkspace/rewindWorkspace 回滚、Diff 级 SpecCritic、ReasoningSandwich 与 file:line 校验。"
         ]
       },
       "x": 52,
@@ -261,54 +274,55 @@
         "zh": "已落地 · L4"
       },
       "title": {
-        "en": "Desktop CodingAgent & Diagnostics",
-        "zh": "桌面 CodingAgent 与诊断对齐"
+        "en": "4-DB MVCC, Bi-Temporal & MCP",
+        "zh": "四库 MVCC、双时态记忆与 MCP"
       },
       "subtitle": {
-        "en": "SQLite journal, local memory and per-call approval.",
-        "zh": "SQLite 日志、本地记忆与逐次审批。"
+        "en": "4 WAL DBs (CAS+FTS5), bi-temporal memory, PlanFence v2 & MCP firewall.",
+        "zh": "四 WAL 库（CAS+FTS5）、双时态记忆、PlanFence v2 与 MCP 防火墙。"
       },
-      "code": "CodingAgent / SessionHost / RendererSenderGate",
+      "code": "sessions/memory/catalog/providers DBs + McpServers",
       "sources": [
         "packages/coding-agent/src/runtime/coding-agent.ts",
         "packages/coding-agent/src/tools/task-progress-tool.ts",
+        "packages/coding-agent/src/tools/mcp-tools.ts",
         "src/main/ai/session/session-host.ts",
         "src/main/ai/session/sqlite-session-store.ts",
-        "src/main/ai/session/diagnostics.ts",
-        "src/main/ai/models/models.ts",
-        "src/main/ai/models/provider-library.ts",
-        "src/main/ai/models/provider-cache.ts",
-        "src/preload/desktop-api.ts",
-        "src/main/ipc/register.ts",
+        "src/main/data/sessions/migrations.ts",
+        "src/main/data/cas-blob-store.ts",
+        "src/main/data/mvcc.ts",
+        "src/main/data/memory/database.ts",
+        "src/main/data/memory/migrations.ts",
+        "src/main/ai/memory/memories.ts",
+        "src/main/data/catalog/database.ts",
+        "src/main/data/catalog/catalog-store.ts",
+        "src/main/data/providers/database.ts",
         "src/main/ai/mcp/servers.ts",
         "src/main/ipc/renderer-sender-gate.ts",
-        "src/renderer/hooks/chat/pending-approvals.ts",
-        "src/main/ai/memory/recall.ts",
-        "packages/coding-agent/src/tools/save-skill.ts"
+        "src/main/ai/memory/recall.ts"
       ],
       "symbols": [
         "CodingAgent",
         "SessionHost",
-        "Models",
+        "CasBlobStore",
+        "SessionLeaseManager",
+        "MemoryDatabase",
+        "Memories",
+        "CatalogStore",
         "McpServers",
+        "presentMcpCallOutput",
         "findStaleTaskDependencies",
-        "SqliteSessionStore",
         "RendererSenderGate",
-        "PendingApprovalStore",
-        "getSessionDiagnostics",
-        "selectRecallRecords",
-        "createSaveSkillTool"
+        "selectRecallRecords"
       ],
       "invariants": {
         "en": [
-          "McpServers pools revision-pinned stateful sessions (5m idle TTL, per-server mutex, per-call TOCTOU check); RecordTaskProgress adds PlanFence SHA-256 dependencies.",
-          "The host checks model availability before retry. Preload exposes typed methods, main validates IPC, and the renderer tracks approvals by session.",
-          "Memory recall resolves project precedence before deduplication. Approved skill proposals create manual-only project files."
+          "Landed: 4 SQLite WAL DBs (sessions.db, memory.db, catalog.db, providers.db) with MVCC leases, gzip CAS blobs + FTS5, and bi-temporal memory (asOf/rollback + TypeRetrieve guardrail pinning).",
+          "Landed: MCP 60s warm-TTL vs forced destructive revalidation, outbound Presenter firewall redaction, Lethal Trifecta guard, and PlanFence v2 symbol + memory dependency staleness."
         ],
         "zh": [
-          "McpServers 实现版本绑定有状态热连接池（5 分钟回收、单服互斥、每次调用 TOCTOU 复验）；RecordTaskProgress 增加 PlanFence SHA-256 过期预警。",
-          "宿主在重试前检查原模型是否可用。预加载层暴露类型化方法，主进程校验 IPC，渲染端按会话维护审批队列。",
-          "记忆召回先处理项目优先级，再去重。获批的技能提案生成为只能手动调用的项目文件。"
+          "已落地：4 个 SQLite WAL 库（sessions/memory/catalog/providers.db）配备 MVCC 租约、gzip CAS + FTS5，以及支持 asOf/rollback 与硬约束钉住的双时态记忆库。",
+          "已落地：MCP 60s 热 TTL 与破坏性全量复验、出站 Presenter 防火墙脱敏、Lethal Trifecta 护栏及 PlanFence v2 符号与记忆依赖过期检测。"
         ]
       },
       "x": 52,
@@ -326,34 +340,53 @@
         "zh": "已落地 · L5"
       },
       "title": {
-        "en": "createTestHarness & Coverage",
-        "zh": "createTestHarness 与高覆盖基线"
+        "en": "12 TLA+ Models, Offline & A/B Eval",
+        "zh": "12 个 TLA+ 模型与离线/AB 评测"
       },
       "subtitle": {
-        "en": "Scripted steps, isolated fixtures and offline context checks.",
-        "zh": "脚本化步骤、隔离的测试数据与离线上下文检查。"
+        "en": "12 TLA+ specs, 5-trial offline eval, 23 paired A/B scenarios & 5 live probes.",
+        "zh": "12 个 TLA+ 规约、5 项离线评测、23 个配对 A/B 场景与 5 个在线探针。"
       },
-      "code": "createTestHarness (zero live network)",
+      "code": "12 TLA+ / context-offline / pnpm eval",
       "sources": [
         "packages/coding-agent/src/harness/test.ts",
-        "packages/coding-agent/src/harness/test.test.ts",
-        "scripts/eval/context-offline.mjs"
+        "scripts/eval/context-offline.mjs",
+        "scripts/eval/context-live.mjs",
+        "scripts/eval/run.mjs",
+        "packages/coding-agent/src/eval/runner.ts",
+        "packages/coding-agent/src/eval/grader.ts",
+        "packages/coding-agent/src/eval/statistics.ts",
+        "src/main/ai/memory/models/MemoryStoreMvcc.tla",
+        "src/main/ai/mcp/models/McpCallRevalidation.tla",
+        "src/main/ai/session/models/ApprovalSenderLifecycle.tla",
+        "packages/coding-agent/models/DurableJournal.tla",
+        "packages/coding-agent/models/CompactionTurnAdmission.tla",
+        "packages/coding-agent/models/SessionTree.tla",
+        "packages/coding-agent/models/FileMutationQueue.tla",
+        "packages/coding-agent/models/FollowUpQueue.tla",
+        "packages/coding-agent/models/SteeringQueue.tla",
+        "packages/coding-agent/models/DelegateResearch.tla",
+        "packages/agent-core/models/ModelStepRetry.tla",
+        "packages/agent-core/models/RepeatedToolFailures.tla"
       ],
       "symbols": [
         "createTestHarness",
-        "TestHarness",
-        "eventsOfType",
-        "getToolTraces",
-        "runContextOffline"
+        "runContextOffline",
+        "runContextLive",
+        "runPairedEvalSuite",
+        "exactMcNemarTest",
+        "MemoryStoreMvcc",
+        "McpCallRevalidation",
+        "ApprovalSenderLifecycle"
       ],
       "invariants": {
         "en": [
-          "Verifies L0–L3 behavior deterministically with seeded files and FauxChatProvider.",
-          "The offline suite measures projected bytes and estimated budgets. Model decisions require separate live trials."
+          "Landed: 12 formal TLA+ models (including MemoryStoreMvcc.tla, McpCallRevalidation.tla, ApprovalSenderLifecycle.tla) verify concurrency, MVCC & crash invariants.",
+          "Landed: 5-trial zero-network offline suite (context-offline.mjs), 23 paired A/B coding scenarios with hidden checks + McNemar stats, and 5 live context probes."
         ],
         "zh": [
-          "通过预置文件与仿真 Provider 实现 L0–L3 零网络确定性回归验证。",
-          "离线套件检查投影字节数和估算预算，模型决策需要单独运行真实 API 评测。"
+          "已落地：12 个形式化 TLA+ 模型（含 MemoryStoreMvcc.tla、McpCallRevalidation.tla、ApprovalSenderLifecycle.tla）校验并发、MVCC 与崩溃不变量。",
+          "已落地：5 项零网络离线套件（context-offline.mjs）、23 个含隐藏检查与 McNemar 统计的配对 A/B 场景及 5 个真实模型探针。"
         ]
       },
       "x": 52,
@@ -423,26 +456,27 @@
         "zh": "桌面步间压缩与会话树分支 UI"
       },
       "subtitle": {
-        "en": "Expose L3 mid-turn cut-point compaction & interactive SessionTree branching in desktop chat.",
-        "zh": "在桌面端按需开放 L3 步间安全压缩，并提供可视化 SessionTree 分支切换与回溯体验。"
+        "en": "MVCC session_branches & context_folds landed in DB; desktop tree UI & mid-compact remain.",
+        "zh": "sessions.db 已落地分支与折叠表；桌面会话树交互 UI 与步间压缩仍待开放。"
       },
-      "code": "Seam: session-tree.ts + SqliteSessionStore",
+      "code": "Seam: session-tree.ts + sessions/migrations.ts",
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
         "packages/coding-agent/src/runtime/turn/executor.ts",
         "packages/coding-agent/src/runtime/turn/settlement.ts",
         "packages/coding-agent/src/runtime/session-runtime.ts",
+        "src/main/data/sessions/migrations.ts",
         "src/main/ai/session/sqlite-session-store.ts"
       ],
-      "symbols": ["SessionTree", "TurnExecutor", "SqliteSessionStore"],
+      "symbols": ["SessionTree", "TurnExecutor", "SqliteSessionStore", "sessionMigrations"],
       "invariants": {
         "en": [
-          "Target: bridge SessionTree branches and labels across typed IPC contracts.",
-          "Keeps SQLite recovery gates and non-destructive audit history intact."
+          "Schema ready: sessions.db already models session_branches and context_folds under 0001_mvcc_session_store.",
+          "Next: expose interactive branch navigation, bookmarks, and opt-in desktop mid-turn cut-point compaction over typed IPC."
         ],
         "zh": [
-          "演进目标：通过纯契约 IPC 暴露分支导航、书签标签与分支摘要能力。",
-          "延续 SQLite 崩溃恢复门禁与无损历史审计特性。"
+          "存储就绪：sessions.db 已在 0001_mvcc_session_store 中建好 session_branches 与 context_folds 表。",
+          "下一步：经类型化 IPC 开放交互式分支切换、书签导航与桌面按需步间安全压缩。"
         ]
       },
       "x": 452,
@@ -460,33 +494,39 @@
         "zh": "已落地 · 显式观测"
       },
       "title": {
-        "en": "Explicit TelemetryContext",
-        "zh": "显式 TelemetryContext（零 ALS）"
+        "en": "Telemetry, 8-Bucket EMA & Folding",
+        "zh": "显式遥测、8 桶 EMA 与上下文折叠"
       },
       "subtitle": {
-        "en": "Zero-ALS callback spans, TTFT/step/tool latency & null-safe usage accounting.",
-        "zh": "零 AsyncLocalStorage 回调 Span、TTFT/步耗统计与 null ≠ 0 严格脱敏指标。"
+        "en": "Zero-ALS TelemetryContext, EMA [0.6, 1.8], 8-bucket breakdown & Stage 1–4 pressure.",
+        "zh": "零 ALS 遥测、EMA [0.6, 1.8]、8 桶归因与四阶段上下文压缩折叠已落地。"
       },
-      "code": "packages/agent-core/src/telemetry.ts",
+      "code": "telemetry.ts / context-estimator.ts / provider-input.ts",
       "sources": [
         "packages/agent-core/src/telemetry.ts",
         "packages/agent-core/src/loop/model-loop.ts",
-        "packages/coding-agent/src/harness/controller.ts"
+        "packages/coding-agent/src/harness/controller.ts",
+        "packages/coding-agent/src/context/context-estimator.ts",
+        "packages/coding-agent/src/contracts/context-measurement.ts",
+        "packages/coding-agent/src/context/provider-input.ts",
+        "packages/coding-agent/src/context/replay-anchors.ts"
       ],
       "symbols": [
         "TelemetryContext",
         "createTelemetryCollector",
-        "NullableUsageSummary",
-        "summarizeStepUsages"
+        "updateTokenCalibration",
+        "measureContextBreakdown",
+        "snipSupersededExplorations",
+        "ReplayAnchors"
       ],
       "invariants": {
         "en": [
-          "Landed: @mico/agent-core stays 100% Node-free with explicit TelemetryContext spans.",
-          "Metrics stay content-free and keep unavailable usage strictly null (never 0)."
+          "Landed: @mico/agent-core stays 100% Node-free with explicit TelemetryContext spans and null-safe usage accounting.",
+          "Landed: [0.6, 1.8] EMA calibration, exact 8-bucket ContextTokenBreakdown, Stage 3 snip, FoldContext overlays & ReplayAnchors hygiene."
         ],
         "zh": [
-          "已落地：显式传递 TelemetryContext，@mico/agent-core 保持 100% 零 Node 内置依赖。",
-          "指标严格无正文，且缺失用量保持 null 绝不混同为 0。"
+          "已落地：显式传递 TelemetryContext，@mico/agent-core 保持 100% 零 Node 内置依赖且缺失用量保持 null ≠ 0。",
+          "已落地：[0.6, 1.8] EMA 校准、精确 8 桶归因、阶段 3 剪裁、FoldContext 折叠与 ReplayAnchors 锚点清洗。"
         ]
       },
       "x": 452,
@@ -538,8 +578,8 @@
       "role": "extension",
       "tone": "violet",
       "badge": {
-        "en": "NEXT · Multi-Agent",
-        "zh": "下一阶段 · 隔离写 Worker"
+        "en": "HORIZON · Multi-Agent",
+        "zh": "前沿 · 隔离写 Worker"
       },
       "title": {
         "en": "Worktree-Isolated Writable Workers",
@@ -580,33 +620,34 @@
       "role": "storage",
       "tone": "violet",
       "badge": {
-        "en": "NEXT · Memory",
-        "zh": "下一阶段 · 语义记忆"
+        "en": "HORIZON · Vector Memory",
+        "zh": "前沿 · 向量记忆整合"
       },
       "title": {
-        "en": "Semantic Memory Consolidation",
-        "zh": "语义记忆整合与防投毒门禁"
+        "en": "Vector Recall & Async Consolidation",
+        "zh": "向量语义检索与后台记忆整合"
       },
       "subtitle": {
-        "en": "Compare future hybrid retrieval with scoped lexical recall.",
-        "zh": "以按作用域检索的词法召回为基准，评估混合检索。"
+        "en": "Evaluate optional embeddings & background consolidation atop landed MVCC + Hybrid BM25.",
+        "zh": "在已落地的双时态 MVCC 与混合 BM25 基线上，评估可选向量检索与后台整合。"
       },
-      "code": "Builds on: memory/schema.ts + SessionTree",
+      "code": "Builds on: memory.db MVCC + hybrid-bm25.ts",
       "sources": [
-        "packages/coding-agent/src/memory/schema.ts",
-        "packages/coding-agent/src/tools/memory-tools.ts",
-        "packages/coding-agent/src/session/session-tree.ts",
-        "src/main/ai/memory/recall.ts"
+        "src/main/data/memory/database.ts",
+        "src/main/ai/memory/memories.ts",
+        "src/main/ai/memory/recall.ts",
+        "packages/coding-agent/src/search/hybrid-bm25.ts",
+        "packages/coding-agent/src/memory/schema.ts"
       ],
-      "symbols": ["MemorySearchInputSchema", "MemoryRememberInputSchema", "MemoryRecord"],
+      "symbols": ["MemoryDatabase", "Memories", "selectRecallRecords", "searchHybridBm25"],
       "invariants": {
         "en": [
-          "Current recall filters rejected records and redundant summaries. Hybrid retrieval and background consolidation are proposals.",
-          "Evaluate paraphrases, deletion, stale evidence and project isolation. Keep writes under approval."
+          "Baseline landed: bi-temporal MVCC memory.db (asOf/rollback), FTS5, Hybrid BM25, and TypeRetrieve guardrail pinning.",
+          "Open frontier: evaluate local embeddings & async cross-session consolidation on paraphrases/drift while keeping writes under approval."
         ],
         "zh": [
-          "现有自动召回过滤已否决的记录与重复摘要。混合检索和后台整合仍是提案。",
-          "评估同义改写、删除、证据过期与项目隔离。写入仍须审批。"
+          "基线已落地：双时态 MVCC memory.db（asOf/rollback）、FTS5、混合 BM25 与 TypeRetrieve 硬约束钉住。",
+          "前沿方向：在同义改写、过期证据与项目隔离基准上验证本地向量检索与后台整合，写入仍须显式审批。"
         ]
       },
       "x": 852,
@@ -617,31 +658,25 @@
     {
       "id": "n-c-evals",
       "group": "grp-phase-c",
-      "role": "harness",
-      "tone": "emerald",
+      "role": "extension",
+      "tone": "violet",
       "badge": {
-        "en": "LANDED · Grading",
-        "zh": "已落地 · A/B 评测"
+        "en": "HORIZON · Continuous Eval",
+        "zh": "前沿 · 持续评测回归"
       },
       "title": {
-        "en": "Paired A/B Harness Eval Suite",
-        "zh": "配对 A/B Harness 评测套件"
+        "en": "CI Live Gates & TLA+ Trace Replay",
+        "zh": "持续在线回归与 TLA+ 轨迹对账"
       },
       "subtitle": {
-        "en": "23 coding scenarios plus five live context probes.",
-        "zh": "23 个编码场景，另有 5 个真实上下文探针。"
+        "en": "Automate cross-model live drift gates & TLA+ trace conformance atop landed L5 evals.",
+        "zh": "在已落地的 12 TLA+ 与 23 场景评测之上，扩展跨模型漂移门禁与轨迹一致性校验。"
       },
-      "code": "@mico/coding-agent/eval + pnpm eval",
+      "code": "Builds on: 12 TLA+ + @mico/coding-agent/eval",
       "sources": [
         "packages/coding-agent/src/eval/runner.ts",
         "packages/coding-agent/src/eval/grader.ts",
         "packages/coding-agent/src/eval/statistics.ts",
-        "packages/coding-agent/src/eval/scenarios/long-horizon.ts",
-        "packages/coding-agent/src/eval/scenarios/compaction-cliff.ts",
-        "packages/coding-agent/src/extensions/builtin/frontier.ts",
-        "packages/coding-agent/src/extensions/builtin/verification-gate.ts",
-        "packages/coding-agent/src/extensions/builtin/spec-critic.ts",
-        "packages/coding-agent/src/extensions/builtin/verification-command.ts",
         "scripts/eval/run.mjs",
         "scripts/eval/context-live.mjs",
         "packages/coding-agent/src/eval/trial-execution.ts"
@@ -650,22 +685,17 @@
         "runPairedEvalSuite",
         "gradeScenarioWorkspace",
         "exactMcNemarTest",
-        "createFrontierHarnessExtensions",
-        "createReasoningSandwichExtension",
         "runContextLive",
-        "executeTrial",
-        "runSingleEvalTrial"
+        "executeTrial"
       ],
       "invariants": {
         "en": [
-          "Coding scenarios compare paired trials with hidden checks, change hygiene and trajectory assertions.",
-          "context-live covers recall, skill and MCP discovery, compaction, workflow extraction and routine edits. It consumes provider quota.",
-          "Execution records tool events and usage. Grading runs on the settled workspace before cleanup."
+          "Baseline landed in Phase A: 12 TLA+ models, 5-trial offline eval, 23 paired A/B coding scenarios & 5 live context probes.",
+          "Open frontier: scheduled multi-provider benchmark tracking, automated regression budgets, and runtime-event-to-TLA+ trace validation."
         ],
         "zh": [
-          "编码任务通过隐藏测试、改动范围与执行轨迹对照两组结果。",
-          "context-live 检查记忆、技能与 MCP 发现、压缩、流程提取和常规编辑。会消耗模型服务额度。",
-          "执行阶段记录工具事件和用量。执行结束后先对工作区评分，再清理临时文件。"
+          "阶段 A 基线已落地：12 个 TLA+ 模型、5 项离线评测、23 个配对 A/B 编码场景与 5 个在线探针。",
+          "前沿方向：周期性多厂商模型漂移基线追踪、自动回归预算门禁与运行时事件流对 TLA+ 规约轨迹一致性校验。"
         ]
       },
       "x": 852,
@@ -679,32 +709,39 @@
       "role": "extension",
       "tone": "violet",
       "badge": {
-        "en": "NEXT · Autonomy",
-        "zh": "下一阶段 · 长程任务"
+        "en": "HORIZON · Autonomy",
+        "zh": "前沿 · 长程任务"
       },
       "title": {
         "en": "Durable Parked Tasks & Schedulers",
         "zh": "持久化挂起任务与可恢复调度"
       },
       "subtitle": {
-        "en": "Effect Sandwich + WAL ledger + target reconciliation + restart-safe hard budgets.",
-        "zh": "Effect Sandwich + WAL 账本 + 目标态对账 + 跨重启硬预算与安全恢复门禁。"
+        "en": "Add background resumption & target reconciliation atop MVCC leases & PlanFence v2.",
+        "zh": "基于已落地的 MVCC 租约、tool_ledger 与 PlanFence v2，扩展后台挂起恢复与对账。"
       },
-      "code": "Builds on: SqliteSessionStore + SessionTree + Subagent",
+      "code": "Builds on: sessions.db MVCC + PlanFence v2",
       "sources": [
+        "src/main/data/sessions/migrations.ts",
+        "src/main/data/mvcc.ts",
         "src/main/ai/session/sqlite-session-store.ts",
         "packages/coding-agent/src/tools/task-progress-tool.ts",
         "packages/coding-agent/src/session/jsonl-session-store.ts"
       ],
-      "symbols": ["SqliteSessionStore", "RECORD_TASK_PROGRESS", "JsonlSessionStore"],
+      "symbols": [
+        "SessionLeaseManager",
+        "SqliteSessionStore",
+        "RECORD_TASK_PROGRESS",
+        "JsonlSessionStore"
+      ],
       "invariants": {
         "en": [
-          "Combines idempotency keys + local WAL + post-crash target reconciliation; blocks unknown outcomes.",
-          "Persists wall-clock/step/token/resume ceilings and never silently restores stale permissions."
+          "Baseline landed: MVCC session_leases, tool_ledger unknown-outcome reconciliation states & PlanFence v2 dependencies.",
+          "Open frontier: background parked-task scheduler with idempotency reconciliation, restart-safe hard budgets & explicit re-authorization."
         ],
         "zh": [
-          "结合幂等键 + 本地 WAL + 崩溃后目标态对账，遇未知工具副作用绝不自动续跑。",
-          "持久化时长/步数/Token/恢复硬上限，跨进程重启绝不静默恢复过期授权。"
+          "基线已落地：MVCC session_leases 租约、tool_ledger 未知副作用对账状态与 PlanFence v2 依赖指纹。",
+          "前沿方向：后台挂起任务调度器、幂等目标态对账、跨重启硬预算与显式重新授权门禁。"
         ]
       },
       "x": 852,
