@@ -1,48 +1,70 @@
 import { PermissionModeSchema, ThinkingSelectionSchema } from '@mico/coding-agent/contracts'
+import type { LegacyPreferencesMigration } from '@shared/ipc/schemas/preferences'
 import * as React from 'react'
 import * as z from 'zod'
 import './reading-preferences.css'
 
+const strictReadingFields = {
+  interfaceFont: z.enum(['default', 'system', 'noto']),
+  codeFont: z.enum(['jetbrains', 'system', 'menlo', 'consolas']),
+  replyFont: z.enum(['serif', 'sans']),
+  fontSize: z.number().min(13).max(22).multipleOf(0.5),
+  lineHeight: z.enum(['compact', 'normal', 'loose']),
+  density: z.enum(['compact', 'calm', 'comfortable']),
+  width: z.enum(['narrow', 'standard', 'wide', 'full']),
+  lineNumbers: z.boolean(),
+  wrap: z.boolean()
+}
+
+const strictChatFields = {
+  readAloud: z.boolean(),
+  voice: z.string().max(1024),
+  rate: z.number().min(0.5).max(2),
+  markdown: z.boolean(),
+  foldTimeline: z.boolean(),
+  reasoning: z.enum(['collapsed', 'streaming', 'expanded']),
+  tools: z.enum(['errors', 'edits', 'all']),
+  sendKey: z.enum(['enter', 'modified']),
+  followUp: z.enum(['queue', 'steer'])
+}
+
 const readingFields = {
-  interfaceFont: z.enum(['default', 'system', 'noto']).catch('default'),
-  codeFont: z.enum(['jetbrains', 'system', 'menlo', 'consolas']).catch('jetbrains'),
-  replyFont: z.enum(['serif', 'sans']).catch('serif'),
-  fontSize: z.number().min(13).max(22).multipleOf(0.5).catch(15.5),
-  lineHeight: z.enum(['compact', 'normal', 'loose']).catch('normal'),
-  density: z.enum(['compact', 'calm', 'comfortable']).catch('calm'),
-  width: z.enum(['narrow', 'standard', 'wide', 'full']).catch('standard'),
-  lineNumbers: z.boolean().catch(true),
-  wrap: z.boolean().catch(false)
+  interfaceFont: strictReadingFields.interfaceFont.catch('default'),
+  codeFont: strictReadingFields.codeFont.catch('jetbrains'),
+  replyFont: strictReadingFields.replyFont.catch('serif'),
+  fontSize: strictReadingFields.fontSize.catch(15.5),
+  lineHeight: strictReadingFields.lineHeight.catch('normal'),
+  density: strictReadingFields.density.catch('calm'),
+  width: strictReadingFields.width.catch('standard'),
+  lineNumbers: strictReadingFields.lineNumbers.catch(true),
+  wrap: strictReadingFields.wrap.catch(false)
 }
 const chatFields = {
-  thinkingDepth: z.union([z.literal('last'), ThinkingSelectionSchema]).catch('last'),
-  readAloud: z.boolean().catch(false),
-  voice: z.string().max(1024).catch(''),
-  rate: z.number().min(0.5).max(2).catch(1),
-  markdown: z.boolean().catch(true),
-  foldTimeline: z.boolean().catch(true),
-  reasoning: z.enum(['collapsed', 'streaming', 'expanded']).catch('collapsed'),
-  tools: z.enum(['errors', 'edits', 'all']).catch('errors'),
-  sendKey: z.enum(['enter', 'modified']).catch('enter'),
-  followUp: z.enum(['queue', 'steer']).catch('queue')
+  readAloud: strictChatFields.readAloud.catch(false),
+  voice: strictChatFields.voice.catch(''),
+  rate: strictChatFields.rate.catch(1),
+  markdown: strictChatFields.markdown.catch(true),
+  foldTimeline: strictChatFields.foldTimeline.catch(true),
+  reasoning: strictChatFields.reasoning.catch('collapsed'),
+  tools: strictChatFields.tools.catch('errors'),
+  sendKey: strictChatFields.sendKey.catch('enter'),
+  followUp: strictChatFields.followUp.catch('queue')
 }
 
 const readingSchema = z.object(readingFields)
 const chatSchema = z.object(chatFields)
-const schema = z.object({
-  ...readingFields,
-  ...chatFields,
-  defaultPermissionMode: PermissionModeSchema.catch('default')
-})
+const schema = z.object({ ...readingFields, ...chatFields })
+const strictSchema = z.strictObject({ ...strictReadingFields, ...strictChatFields })
+
 type ReadingPreferences = z.infer<typeof schema>
 const defaultReading = readingSchema.parse({})
 const defaultChat = chatSchema.parse({})
-const key = 'mico.reading.v1'
+const STORAGE_KEY = 'mico.reading.v1'
 const listeners = new Set<() => void>()
 
 function read(): ReadingPreferences {
   try {
-    return schema.parse(JSON.parse(window.localStorage.getItem(key) ?? '{}'))
+    return schema.parse(JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? '{}'))
   } catch {
     return schema.parse({})
   }
@@ -68,18 +90,68 @@ function useReadingEditor(): ReadingEditorState {
   const preferences = useReadingPreferences()
   const [error, setError] = React.useState<string | null>(null)
   const save = (patch: Partial<ReadingPreferences>): void => {
-    const next = { ...current, ...patch }
+    const parsed = strictSchema.safeParse({ ...current, ...patch })
+    if (!parsed.success) {
+      setError('Invalid display preference value. Check the setting and try again.')
+      return
+    }
     try {
-      window.localStorage.setItem(key, JSON.stringify(next))
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed.data))
     } catch {
       setError('Mico could not save this preference. Check local storage and try again.')
       return
     }
     setError(null)
-    current = next
+    current = parsed.data
     for (const listener of listeners) listener()
   }
   return { preferences, save, error }
+}
+
+const LegacyDepthSchema = z.union([z.literal('last'), ThinkingSelectionSchema])
+
+interface LegacyReadingHostMigration {
+  hasLegacyKeys: boolean
+  payload: LegacyPreferencesMigration
+}
+
+/** Reads legacy host-authoritative keys from raw localStorage without applying defaults. */
+function readLegacyReadingHostMigration(): LegacyReadingHostMigration {
+  try {
+    const rawText = window.localStorage.getItem(STORAGE_KEY)
+    if (!rawText) return { hasLegacyKeys: false, payload: {} }
+    const raw = z.record(z.string(), z.json()).safeParse(JSON.parse(rawText))
+    if (!raw.success) return { hasLegacyKeys: false, payload: {} }
+    const hasPerm = Object.hasOwn(raw.data, 'defaultPermissionMode')
+    const hasDepth = Object.hasOwn(raw.data, 'thinkingDepth')
+    if (!hasPerm && !hasDepth) return { hasLegacyKeys: false, payload: {} }
+    const payload: LegacyPreferencesMigration = {}
+    if (hasPerm) {
+      const parsedPerm = PermissionModeSchema.safeParse(raw.data.defaultPermissionMode)
+      if (parsedPerm.success) payload.defaultPermissionMode = parsedPerm.data
+    }
+    if (hasDepth) {
+      const parsedDepth = LegacyDepthSchema.safeParse(raw.data.thinkingDepth)
+      if (parsedDepth.success) payload.thinkingDepth = parsedDepth.data
+    }
+    return { hasLegacyKeys: true, payload }
+  } catch {
+    return { hasLegacyKeys: false, payload: {} }
+  }
+}
+
+/** Removes migrated host keys from localStorage while preserving current UI typography settings. */
+function stripLegacyReadingHostKeys(): void {
+  try {
+    const rawText = window.localStorage.getItem(STORAGE_KEY)
+    if (!rawText) return
+    const next = schema.parse(JSON.parse(rawText))
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+    current = next
+    for (const listener of listeners) listener()
+  } catch {
+    // Ignore storage write errors; host migration is already durable and idempotent.
+  }
 }
 
 const fonts = {
@@ -117,4 +189,13 @@ function useReadingLayout(): ReadingPreferences['density'] {
   return density
 }
 
-export { defaultChat, defaultReading, useReadingEditor, useReadingLayout, useReadingPreferences }
+export {
+  defaultChat,
+  defaultReading,
+  readLegacyReadingHostMigration,
+  stripLegacyReadingHostKeys,
+  useReadingEditor,
+  useReadingLayout,
+  useReadingPreferences,
+  type ReadingPreferences
+}

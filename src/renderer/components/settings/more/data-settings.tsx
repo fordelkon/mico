@@ -40,7 +40,11 @@ function DataSettings(): React.JSX.Element {
   const data = state.data?.kind === 'storage' ? state.data : undefined
 
   const totalBytes = data
-    ? data.sessionBytes + data.providerBytes + data.memoryBytes + data.cacheBytes
+    ? data.sessionBytes +
+      data.providerBytes +
+      data.memoryBytes +
+      data.catalogBytes +
+      data.cacheBytes
     : 0
 
   const storageSegments: SegmentedBarItem[] = data
@@ -65,6 +69,13 @@ function DataSettings(): React.JSX.Element {
           value: data.memoryBytes,
           colorVar: 'var(--ll-grass)',
           formattedValue: formatBytes(data.memoryBytes)
+        },
+        {
+          id: 'catalog',
+          label: 'Search index',
+          value: data.catalogBytes,
+          colorVar: 'var(--ll-grape)',
+          formattedValue: formatBytes(data.catalogBytes)
         },
         {
           id: 'cache',
@@ -135,8 +146,9 @@ function DataSettings(): React.JSX.Element {
                   `Conversations (${data.sessions.toLocaleString()}) and tool history`,
                   formatBytes(data.sessionBytes)
                 ],
-                ['Provider database', formatBytes(data.providerBytes)],
-                ['Memory files', formatBytes(data.memoryBytes)],
+                ['Provider database (providers.db)', formatBytes(data.providerBytes)],
+                ['Memory database (memory.db)', formatBytes(data.memoryBytes)],
+                ['Search index (catalog.db)', formatBytes(data.catalogBytes)],
                 ['HTTP cache', formatBytes(data.cacheBytes)]
               ]}
             />

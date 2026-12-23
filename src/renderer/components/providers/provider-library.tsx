@@ -2,17 +2,26 @@ import type {
   CustomProvider,
   ModelEntry,
   ModelProvider,
-  ProviderLibrary as PersistedProviderLibrary
+  ProviderLibrary as PersistedProviderLibrary,
+  ProviderSecretHeader
 } from '@shared/data/schemas/provider'
 import type { AddModelRequest, DiscoveredModel } from '@shared/ipc/schemas/providers'
 import * as React from 'react'
 
 import { useAutosaveQueue } from './use-autosave-queue'
 
-type ProviderEndpointDraft = { apiKey: string; baseUrl: string; enabled: boolean }
+type ProviderEndpointDraft = {
+  apiKey: string
+  apiKeySecretId?: string
+  baseUrl: string
+  enabled: boolean
+  headers?: Record<string, string>
+  secretHeaders?: ProviderSecretHeader[]
+}
 type CatalogModel = {
   parameters?: ModelEntry['parameters']
   enabled: boolean
+  manual?: boolean
   id: string
   modelId: string
   name: string
@@ -30,6 +39,7 @@ type ProviderCatalog = {
 type ProviderLibraryActions = {
   addCustomProvider: (provider: Omit<CustomProvider, 'id'>) => Promise<CustomProvider>
   addModel: (model: AddModelRequest) => Promise<void>
+  removeModel: (modelId: string) => Promise<void>
   updateModel: (
     id: string,
     updates: Pick<ModelEntry, 'displayName' | 'parameters'>
@@ -75,14 +85,19 @@ function toProviderCatalog(next: PersistedProviderLibrary): ProviderCatalog {
     ollama: {
       apiKey: '',
       baseUrl: builtinOllama?.baseUrl ?? 'http://localhost:11434',
-      enabled: builtinOllama?.enabled ?? false
+      enabled: builtinOllama?.enabled ?? false,
+      headers: builtinOllama?.headers ?? {},
+      secretHeaders: builtinOllama?.secretHeaders
     }
   }
   for (const provider of next.customProviders) {
     configurations[provider.id] = {
       apiKey: provider.apiKey ?? '',
+      apiKeySecretId: provider.apiKeySecretId,
       baseUrl: provider.baseUrl,
-      enabled: provider.enabled ?? false
+      enabled: provider.enabled ?? false,
+      headers: provider.headers,
+      secretHeaders: provider.secretHeaders
     }
   }
   return {
@@ -92,14 +107,17 @@ function toProviderCatalog(next: PersistedProviderLibrary): ProviderCatalog {
       ...next.configurations.filter(({ enabled }) => enabled).map(({ provider }) => provider),
       ...next.customProviders.filter(({ enabled }) => enabled).map(({ id }) => id)
     ],
-    models: next.models.map(({ displayName, enabled, id, modelId, provider, parameters }) => ({
-      enabled,
-      id,
-      modelId,
-      parameters,
-      name: displayName || modelId,
-      providerId: provider
-    })),
+    models: next.models.map(
+      ({ displayName, enabled, manual, id, modelId, provider, parameters }) => ({
+        enabled,
+        manual,
+        id,
+        modelId,
+        parameters,
+        name: displayName || modelId,
+        providerId: provider
+      })
+    ),
     enabledModelIds: next.models.filter(({ enabled }) => enabled).map(({ id }) => id),
     selectedModelId: next.selectedModelId ?? null,
     selectedProviderId: next.selectedProviderId ?? null
@@ -111,6 +129,7 @@ const unavailable = async (): Promise<never> => {
 const ProviderLibraryActionsContext = React.createContext<ProviderLibraryActions>({
   addCustomProvider: unavailable,
   addModel: async () => undefined,
+  removeModel: unavailable,
   updateModel: unavailable,
   commitProviderDrafts: async () => undefined,
   flushLibrary: async () => undefined,
@@ -290,11 +309,29 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
     (providerId: ModelProvider, configuration: ProviderEndpointDraft): void => {
       editLibrary((current) => ({
         ...current,
-        configurations: current.configurations.map((entry) =>
-          entry.provider === providerId
-            ? { ...entry, baseUrl: configuration.baseUrl, enabled: configuration.enabled }
-            : entry
-        ),
+        configurations: current.configurations.map((entry) => {
+          if (entry.provider !== providerId) return entry
+          const nextEntry = {
+            ...entry,
+            baseUrl: configuration.baseUrl,
+            enabled: configuration.enabled
+          }
+          if (configuration.headers !== undefined) {
+            if (Object.keys(configuration.headers).length > 0) {
+              nextEntry.headers = configuration.headers
+            } else {
+              delete nextEntry.headers
+            }
+          }
+          if (configuration.secretHeaders !== undefined) {
+            if (configuration.secretHeaders.length > 0) {
+              nextEntry.secretHeaders = configuration.secretHeaders
+            } else {
+              delete nextEntry.secretHeaders
+            }
+          }
+          return nextEntry
+        }),
         customProviders: current.customProviders.map((provider) =>
           provider.id === providerId
             ? { ...provider, baseUrl: configuration.baseUrl, enabled: configuration.enabled }
@@ -331,6 +368,18 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
       ),
     [mutateStructure, mutateModels]
   )
+  const removeModel = React.useCallback(
+    (modelId: string) =>
+      mutateStructure(async () => {
+        editLibrary((current) => ({
+          ...current,
+          models: current.models.filter((item) => item.id !== modelId),
+          selectedModelId: current.selectedModelId === modelId ? null : current.selectedModelId
+        }))
+        await autosave.flush()
+      }),
+    [autosave, mutateStructure, editLibrary]
+  )
   const updateModel = React.useCallback<ProviderLibraryActions['updateModel']>(
     (id, updates) =>
       mutateStructure(async () => {
@@ -352,9 +401,16 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
   const updateCustomProvider = React.useCallback(
     (providerId: ModelProvider, updates: Partial<Omit<CustomProvider, 'id'>>) => {
       editLibrary((current) => {
-        const customProviders = current.customProviders.map((item) =>
-          item.id === providerId ? { ...item, ...updates } : item
-        )
+        const customProviders = current.customProviders.map((item) => {
+          if (item.id !== providerId) return item
+          const merged: CustomProvider = { ...item, ...updates }
+          if (updates.apiKeySecretId) {
+            delete merged.apiKey
+          } else if (updates.apiKey) {
+            delete merged.apiKeySecretId
+          }
+          return merged
+        })
         const enabled = customProviders.find(({ id }) => id === providerId)?.enabled
         return {
           ...current,
@@ -414,6 +470,7 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
     () => ({
       addCustomProvider,
       addModel,
+      removeModel,
       updateModel,
       commitProviderDrafts,
       flushLibrary,
@@ -428,6 +485,7 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
     [
       addCustomProvider,
       addModel,
+      removeModel,
       updateModel,
       commitProviderDrafts,
       flushLibrary,

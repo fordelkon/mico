@@ -17,6 +17,7 @@ import {
   useProviderLibraryActions
 } from '@renderer/components/providers/provider-library'
 import { ModelParametersSchema, type ProviderConfiguration } from '@shared/data/schemas/provider'
+import { Trash2Icon } from 'lucide-react'
 import * as React from 'react'
 
 import { SettingsAlert } from '../settings-shell'
@@ -53,11 +54,12 @@ function ModelDialog({
   onClose: () => void
   onSaved: () => void
 }): React.JSX.Element {
-  const { addModel, updateModel } = useProviderLibraryActions()
+  const { addModel, removeModel, updateModel } = useProviderLibraryActions()
   const [modelId, setModelId] = React.useState(model?.modelId ?? '')
   const [displayName, setDisplayName] = React.useState(model?.name ?? '')
   const [error, setError] = React.useState<string | null>(null)
   const [saving, setSaving] = React.useState(false)
+  const [confirmingDelete, setConfirmingDelete] = React.useState(false)
   const [context, setContext] = React.useState(String(model?.parameters?.contextWindow ?? ''))
   const [output, setOutput] = React.useState(String(model?.parameters?.maxTokens ?? ''))
   const windowTokens = Number(context)
@@ -89,6 +91,14 @@ function ModelDialog({
       setError(result.error.issues[0].message)
       return
     }
+    if (result.data.temperature !== undefined && result.data.temperature > maxTemperature) {
+      setError(
+        protocol === 'anthropic-compatible'
+          ? 'Anthropic-compatible models require temperature between 0 and 1.'
+          : `Temperature must be between 0 and ${maxTemperature}.`
+      )
+      return
+    }
     const parameters = Object.keys(result.data).length ? result.data : undefined
     setSaving(true)
     try {
@@ -103,6 +113,19 @@ function ModelDialog({
       onSaved()
     } catch {
       setError('Could not save this model. Check your provider settings and try again.')
+      setSaving(false)
+    }
+  }
+
+  async function deleteModel(): Promise<void> {
+    if (!model || saving) return
+    setSaving(true)
+    setError(null)
+    try {
+      await removeModel(model.id)
+      onSaved()
+    } catch {
+      setError('Could not delete this model. Try again.')
       setSaving(false)
     }
   }
@@ -264,19 +287,52 @@ function ModelDialog({
           </DialogBody>
           {error ? <SettingsAlert className="mt-3 shrink-0">{error}</SettingsAlert> : null}
           <DialogFooter className="mt-4">
+            {model?.manual ? (
+              confirmingDelete ? (
+                <Button
+                  className="mr-auto"
+                  disabled={saving}
+                  ink={false}
+                  onClick={() => void deleteModel()}
+                  size="sm"
+                  type="button"
+                  variant="destructive"
+                >
+                  Confirm delete
+                </Button>
+              ) : (
+                <Button
+                  className="mr-auto text-danger hover:bg-danger-surface hover:text-danger"
+                  disabled={saving}
+                  ink={false}
+                  onClick={() => setConfirmingDelete(true)}
+                  size="sm"
+                  type="button"
+                  variant="ghost"
+                >
+                  <Trash2Icon />
+                  Delete model
+                </Button>
+              )
+            ) : null}
             <Button
               type="button"
               variant="ghost"
               size="sm"
               ink={false}
               disabled={saving}
-              onClick={onClose}
+              onClick={() => {
+                if (confirmingDelete) setConfirmingDelete(false)
+                else onClose()
+              }}
             >
-              Cancel
+              {confirmingDelete ? 'Back' : 'Cancel'}
             </Button>
-            <Button type="submit" size="sm" disabled={saving || !modelId.trim()} ink={true}>
-              {saving ? 'Saving…' : model ? 'Save changes' : 'Add model'}
-            </Button>
+            {!confirmingDelete ? (
+              <Button type="submit" size="sm" disabled={saving || !modelId.trim()} ink={true}>
+                {saving ? 'Saving…' : model ? 'Save changes' : 'Add model'}
+              </Button>
+            ) : null}
           </DialogFooter>
         </form>
       </DialogContent>

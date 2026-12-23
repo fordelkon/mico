@@ -12,6 +12,20 @@ function localVoices(): SpeechSynthesisVoice[] {
   return window.speechSynthesis?.getVoices().filter((voice) => voice.localService) ?? []
 }
 
+function stripMarkdownForSpeech(raw: string): string {
+  return raw
+    .replace(/```[\s\S]*?```/g, ' Code block omitted. ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^>\s?/gm, '')
+    .replace(/[*_~]{1,3}([^*_~]+)[*_~]{1,3}/g, '$1')
+    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 interface SpeechController {
   playing: boolean
   error: string | null
@@ -22,7 +36,16 @@ function useSpeech(): SpeechController {
   const { voice, rate } = useReadingPreferences()
   const [playing, setPlaying] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const [voices, setVoices] = React.useState<SpeechSynthesisVoice[]>(localVoices)
   const active = React.useRef<SpeechSynthesisUtterance | null>(null)
+
+  React.useEffect(() => {
+    const refresh = (): void => setVoices(localVoices())
+    window.speechSynthesis?.addEventListener('voiceschanged', refresh)
+    refresh()
+    return () => window.speechSynthesis?.removeEventListener('voiceschanged', refresh)
+  }, [])
+
   const stop = React.useCallback(() => {
     if (!active.current) return
     active.current = null
@@ -36,14 +59,19 @@ function useSpeech(): SpeechController {
       setPlaying(false)
       return
     }
-    const available = localVoices()
+    const available = voices.length ? voices : localVoices()
     const selected = voice ? available.find((v) => v.voiceURI === voice) : available[0]
     if (!selected) {
       setError('Choose an available local voice in Chat settings.')
       return
     }
+    const spoken = stripMarkdownForSpeech(text)
+    if (!spoken) {
+      setError('Nothing readable in this reply.')
+      return
+    }
     setError(null)
-    const request = new SpeechSynthesisUtterance(text)
+    const request = new SpeechSynthesisUtterance(spoken)
     request.voice = selected
     request.lang = selected.lang
     request.rate = rate
@@ -95,12 +123,24 @@ function SpeechButton({ text }: { text: string }): React.JSX.Element | null {
 function SpeechSettings(): React.JSX.Element {
   const { preferences, save, error } = useReadingEditor()
   const [voices, setVoices] = React.useState(localVoices)
+  const [settled, setSettled] = React.useState(() => localVoices().length > 0)
 
   React.useEffect(() => {
-    const refresh = (): void => setVoices(localVoices())
+    const refresh = (): void => {
+      const next = localVoices()
+      setVoices(next)
+      if (next.length > 0) setSettled(true)
+    }
     window.speechSynthesis?.addEventListener('voiceschanged', refresh)
     refresh()
-    return () => window.speechSynthesis?.removeEventListener('voiceschanged', refresh)
+    const timer = window.setTimeout(() => {
+      refresh()
+      setSettled(true)
+    }, 350)
+    return () => {
+      window.clearTimeout(timer)
+      window.speechSynthesis?.removeEventListener('voiceschanged', refresh)
+    }
   }, [])
 
   return (
@@ -108,8 +148,10 @@ function SpeechSettings(): React.JSX.Element {
       <SettingsRow
         help={
           voices.length
-            ? 'Play completed replies on demand using a voice installed on this device.'
-            : 'No on-device voices are available. Install a system voice and reopen Mico.'
+            ? 'Read completed replies aloud using a local voice. Markdown syntax and fenced code blocks are simplified for speech.'
+            : !settled
+              ? 'Checking on-device voices…'
+              : 'No on-device voices are available. Install a system voice and reopen Mico.'
         }
         htmlFor="chat-read-aloud"
         title="Show playback controls"
@@ -124,7 +166,9 @@ function SpeechSettings(): React.JSX.Element {
         />
       </SettingsRow>
 
-      {preferences.readAloud && voices.length > 0 ? <VoiceSettings voices={voices} /> : null}
+      {preferences.readAloud && voices.length > 0 ? (
+        <VoiceSettings settled={settled} voices={voices} />
+      ) : null}
       {error ? (
         <p className="px-4 py-3 text-xs text-destructive" role="alert">
           {error}
@@ -134,7 +178,13 @@ function SpeechSettings(): React.JSX.Element {
   )
 }
 
-function VoiceSettings({ voices }: { voices: SpeechSynthesisVoice[] }): React.JSX.Element {
+function VoiceSettings({
+  voices,
+  settled
+}: {
+  voices: SpeechSynthesisVoice[]
+  settled: boolean
+}): React.JSX.Element {
   const { preferences, save, error } = useReadingEditor()
   const speech = useSpeech()
   const selected = voices.find((voice) => voice.voiceURI === preferences.voice)
@@ -150,7 +200,7 @@ function VoiceSettings({ voices }: { voices: SpeechSynthesisVoice[] }): React.JS
           onValueChange={(voice) => save({ voice })}
           options={[
             { label: 'First local voice', value: '' },
-            ...(!selected && preferences.voice
+            ...(settled && !selected && preferences.voice
               ? [{ label: 'Unavailable', value: preferences.voice }]
               : []),
             ...voices.map((voice) => ({
@@ -199,4 +249,4 @@ function VoiceSettings({ voices }: { voices: SpeechSynthesisVoice[] }): React.JS
   )
 }
 
-export { SpeechButton, SpeechSettings }
+export { SpeechButton, SpeechSettings, stripMarkdownForSpeech }

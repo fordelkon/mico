@@ -8,8 +8,8 @@ import { DefaultPermissionSetting } from './default-permission'
 import { settingsRowListClass } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
 import {
+  SettingsAdvancedDisclosure,
   SettingsAlert,
-  SettingsDetails,
   SettingsPageShell,
   SettingsSectionCard
 } from '../settings-shell'
@@ -17,7 +17,7 @@ import {
 const MAX_TITLE_INSTRUCTIONS_LENGTH = 500
 
 function GeneralSettings(): React.JSX.Element {
-  const { value, saving, error, update, reload } = usePreferences('desktop')
+  const { value, saving, error, patch, reload } = usePreferences('desktop')
   const [instructionsDraft, setInstructionsDraft] = React.useState<string | null>(null)
   const [instructionsSaved, setInstructionsSaved] = React.useState(false)
 
@@ -29,7 +29,7 @@ function GeneralSettings(): React.JSX.Element {
 
   const handleSaveInstructions = async (): Promise<void> => {
     if (!value || !isInstructionsDirty || saving || !value.generateTitles) return
-    const ok = await update({ ...value, titleInstructions: currentInstructions })
+    const ok = await patch({ titleInstructions: currentInstructions })
     if (ok) {
       setInstructionsDraft(null)
       setInstructionsSaved(true)
@@ -41,9 +41,11 @@ function GeneralSettings(): React.JSX.Element {
     setInstructionsSaved(false)
   }
 
+  const hasCustomInstructions = Boolean(value?.titleInstructions.trim())
+
   return (
     <SettingsPageShell
-      description="Configure title generation and desktop window behavior."
+      description="Configure chat title generation and desktop window behavior."
       icon={<Settings2 />}
       title="General"
     >
@@ -72,7 +74,7 @@ function GeneralSettings(): React.JSX.Element {
             contentClassName={settingsRowListClass}
             icon={<Sparkles />}
             padded={false}
-            title="Tool model"
+            title="Chat titles"
           >
             <SettingsRow
               help="Name new chats using the first message."
@@ -86,7 +88,7 @@ function GeneralSettings(): React.JSX.Element {
                 id="general-generate-titles"
                 ink={false}
                 onCheckedChange={(generateTitles) => {
-                  void update({ ...value, generateTitles })
+                  void patch({ generateTitles })
                 }}
               />
             </SettingsRow>
@@ -96,18 +98,18 @@ function GeneralSettings(): React.JSX.Element {
                 <BackgroundModel
                   key={value.titleModel}
                   title="Title generation model"
-                  help="This model receives the first message to name the chat. Your conversation model handles tool calls."
+                  help="This model receives the first message to name the chat. Unavailable models automatically fall back to your conversation model."
                   disabled={saving}
                   value={value.titleModel}
-                  onChange={(titleModel) => void update({ ...value, titleModel })}
+                  onChange={(titleModel) => void patch({ titleModel })}
                 />
                 <SettingsRow
-                  title="Tool model thinking"
-                  help="Applies to titles. Unsupported levels use the model default."
+                  title="Title thinking depth"
+                  help="Applies only to title generation. Unsupported levels use the model default."
                 >
                   <RadioSelect
                     align="end"
-                    aria-label="Tool model thinking"
+                    aria-label="Title thinking depth"
                     disabled={saving}
                     ink={false}
                     value={value.titleThinking}
@@ -118,76 +120,76 @@ function GeneralSettings(): React.JSX.Element {
                       { value: 'high', label: 'High' },
                       { value: 'default', label: 'Model default' }
                     ]}
-                    onValueChange={(titleThinking) => void update({ ...value, titleThinking })}
+                    onValueChange={(titleThinking) => void patch({ titleThinking })}
                   />
                 </SettingsRow>
 
-                <div className="px-4 py-2.5">
-                  <SettingsDetails
-                    title="Title instructions"
-                    summary={
-                      isInstructionsDirty
-                        ? 'Unsaved changes'
-                        : currentInstructions.trim()
-                          ? 'Custom'
-                          : 'Default'
-                    }
-                  >
-                    <div className="flex w-full min-w-0 flex-col gap-2">
-                      <Textarea
-                        className="min-h-20 resize-y text-xs leading-relaxed"
-                        disabled={saving}
-                        aria-label="Title instructions"
-                        id="general-title-instructions"
-                        ink={false}
-                        maxLength={MAX_TITLE_INSTRUCTIONS_LENGTH}
-                        onChange={(event) => {
-                          setInstructionsDraft(event.target.value)
-                          setInstructionsSaved(false)
-                        }}
-                        placeholder="Keep titles concise, use sentence case, and preserve technical terms."
-                        rows={3}
-                        value={currentInstructions}
-                      />
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2.5">
-                          <span className="font-mono text-[11px] text-text-tertiary tabular-nums">
-                            {currentInstructions.length} / {MAX_TITLE_INSTRUCTIONS_LENGTH}
+                <SettingsAdvancedDisclosure
+                  title="Title instructions"
+                  customizedCount={hasCustomInstructions ? 1 : 0}
+                  summary={isInstructionsDirty ? 'Unsaved changes' : 'Default'}
+                  onReset={() => {
+                    setInstructionsDraft(null)
+                    setInstructionsSaved(false)
+                    void patch({ titleInstructions: '' })
+                  }}
+                  resetDisabled={saving}
+                  contentClassName="divide-y-0 p-4"
+                >
+                  <div className="flex w-full min-w-0 flex-col gap-2">
+                    <Textarea
+                      className="min-h-20 resize-y text-xs leading-relaxed"
+                      disabled={saving}
+                      aria-label="Title instructions"
+                      id="general-title-instructions"
+                      ink={false}
+                      maxLength={MAX_TITLE_INSTRUCTIONS_LENGTH}
+                      onChange={(event) => {
+                        setInstructionsDraft(event.target.value)
+                        setInstructionsSaved(false)
+                      }}
+                      placeholder="Keep titles concise, use sentence case, and preserve technical terms."
+                      rows={3}
+                      value={currentInstructions}
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <span className="font-mono text-[11px] text-text-tertiary tabular-nums">
+                          {currentInstructions.length} / {MAX_TITLE_INSTRUCTIONS_LENGTH}
+                        </span>
+                        {instructionsSaved && !isInstructionsDirty ? (
+                          <span className="text-xs text-text-tertiary" role="status">
+                            Instructions saved.
                           </span>
-                          {instructionsSaved && !isInstructionsDirty ? (
-                            <span className="text-xs text-text-tertiary" role="status">
-                              Instructions saved.
-                            </span>
-                          ) : null}
-                        </div>
-                        {isInstructionsDirty ? (
-                          <div className="flex items-center gap-1.5">
-                            <Button
-                              disabled={saving}
-                              ink={false}
-                              onClick={handleDiscardInstructions}
-                              size="xs"
-                              type="button"
-                              variant="ghost"
-                            >
-                              Discard
-                            </Button>
-                            <Button
-                              disabled={saving}
-                              ink={true}
-                              onClick={() => void handleSaveInstructions()}
-                              size="xs"
-                              type="button"
-                            >
-                              {saving ? <Spinner className="size-3" /> : null}
-                              Save instructions
-                            </Button>
-                          </div>
                         ) : null}
                       </div>
+                      {isInstructionsDirty ? (
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            disabled={saving}
+                            ink={false}
+                            onClick={handleDiscardInstructions}
+                            size="xs"
+                            type="button"
+                            variant="ghost"
+                          >
+                            Discard
+                          </Button>
+                          <Button
+                            disabled={saving}
+                            ink={true}
+                            onClick={() => void handleSaveInstructions()}
+                            size="xs"
+                            type="button"
+                          >
+                            {saving ? <Spinner className="size-3" /> : null}
+                            Save instructions
+                          </Button>
+                        </div>
+                      ) : null}
                     </div>
-                  </SettingsDetails>
-                </div>
+                  </div>
+                </SettingsAdvancedDisclosure>
               </>
             ) : null}
           </SettingsSectionCard>
@@ -212,7 +214,7 @@ function GeneralSettings(): React.JSX.Element {
                 id="general-close-to-tray"
                 ink={false}
                 onCheckedChange={(closeToTray) => {
-                  void update({ ...value, closeToTray })
+                  void patch({ closeToTray })
                 }}
               />
             </SettingsRow>
@@ -230,13 +232,13 @@ function GeneralSettings(): React.JSX.Element {
                 id="general-keep-awake"
                 ink={false}
                 onCheckedChange={(keepAwake) => {
-                  void update({ ...value, keepAwake })
+                  void patch({ keepAwake })
                 }}
               />
             </SettingsRow>
 
             <SettingsRow
-              help="Ask before exiting Mico, even when no replies are running."
+              help="Always ask before quitting Mico. When off, Mico still asks if an agent turn or summary is actively running."
               htmlFor="general-confirm-quit"
               icon={<Power />}
               title="Confirm before quitting"
@@ -248,7 +250,7 @@ function GeneralSettings(): React.JSX.Element {
                 id="general-confirm-quit"
                 ink={false}
                 onCheckedChange={(confirmQuit) => {
-                  void update({ ...value, confirmQuit })
+                  void patch({ confirmQuit })
                 }}
               />
             </SettingsRow>

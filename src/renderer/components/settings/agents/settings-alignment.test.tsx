@@ -1,0 +1,168 @@
+import { stubWindowApi } from '@renderer/test/window-api'
+import type { DesktopApi, PreferencesAPI, TasksAPI, WorkspacesAPI } from '@shared/ipc/contracts'
+import { type Preferences, PreferencesSchema } from '@shared/ipc/schemas/preferences'
+import type { ScheduledTaskView } from '@shared/ipc/schemas/tasks'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import { TasksSettings } from '../more/tasks-settings'
+import { AgentsSettings } from './agents-settings'
+import { PermissionsSettings } from './permissions-settings'
+
+function createPreferencesFake(initial?: Partial<Preferences>) {
+  let state = PreferencesSchema.parse({
+    desktop: initial?.desktop ?? {},
+    skills: initial?.skills ?? {},
+    agents: initial?.agents ?? {},
+    workspace: initial?.workspace ?? {}
+  })
+  const preferences: PreferencesAPI = {
+    get: vi.fn<PreferencesAPI['get']>(async () => state),
+    update: vi.fn<PreferencesAPI['update']>(async (patch) => {
+      state = PreferencesSchema.parse({
+        desktop: { ...state.desktop, ...patch.desktop },
+        skills: { ...state.skills, ...patch.skills },
+        agents: {
+          ...state.agents,
+          ...patch.agents,
+          permissions: { ...state.agents.permissions, ...patch.agents?.permissions },
+          sandbox: { ...state.agents.sandbox, ...patch.agents?.sandbox },
+          mcp: { ...state.agents.mcp, ...patch.agents?.mcp },
+          research: { ...state.agents.research, ...patch.agents?.research },
+          harness: {
+            ...state.agents.harness,
+            ...patch.agents?.harness,
+            verificationGate: {
+              ...state.agents.harness.verificationGate,
+              ...patch.agents?.harness?.verificationGate
+            },
+            reasoningSandwich: {
+              ...state.agents.harness.reasoningSandwich,
+              ...patch.agents?.harness?.reasoningSandwich
+            },
+            specCritic: {
+              ...state.agents.harness.specCritic,
+              ...patch.agents?.harness?.specCritic
+            }
+          }
+        },
+        workspace: { ...state.workspace, ...patch.workspace }
+      })
+      return state
+    }),
+    migrateLegacy: vi.fn<PreferencesAPI['migrateLegacy']>(async () => state),
+    onChange: vi.fn<PreferencesAPI['onChange']>(() => () => undefined)
+  }
+  return { preferences, getState: () => state }
+}
+
+describe('Settings alignment UI', () => {
+  it('user configures coding harness and advanced options when visiting Agents, then host preferences persist', async () => {
+    const user = userEvent.setup()
+    const { preferences, getState } = createPreferencesFake()
+    stubWindowApi({ preferences })
+
+    render(<AgentsSettings />)
+
+    const verifyGate = await screen.findByRole('switch', {
+      name: 'Pre-completion verification gate'
+    })
+    expect(verifyGate).toBeChecked()
+
+    await user.click(screen.getByRole('button', { name: /Advanced/ }))
+    const sandwich = await screen.findByRole('switch', { name: 'Adaptive reasoning effort' })
+    await user.click(sandwich)
+    expect(getState().agents.harness.reasoningSandwich.enabled).toBe(true)
+
+    await user.click(screen.getByRole('button', { name: 'Bash' }))
+    expect(getState().agents.excludeTools).toEqual(['Bash'])
+
+    await user.click(screen.getByRole('button', { name: 'Reset harness advanced' }))
+    expect(getState().agents.harness.reasoningSandwich.enabled).toBe(false)
+    expect(getState().agents.excludeTools).toEqual([])
+  })
+
+  it('user configures sandbox and safe allowlist when visiting Permissions, then live status and settings update', async () => {
+    const user = userEvent.setup()
+    const { preferences, getState } = createPreferencesFake()
+    const systemSettings: DesktopApi['systemSettings'] = {
+      manage: vi.fn<DesktopApi['systemSettings']['manage']>(async () => ({
+        kind: 'about',
+        version: '0.1.0',
+        platform: 'darwin',
+        electron: '35.0.0',
+        chrome: '134.0.0',
+        node: '22.0.0',
+        bashSandbox: 'seatbelt'
+      }))
+    }
+    stubWindowApi({ preferences, systemSettings })
+
+    render(<PermissionsSettings />)
+
+    expect(await screen.findByText('Seatbelt active')).toBeVisible()
+
+    const autoAllow = screen.getByRole('switch', { name: 'Auto-allow safe read and test commands' })
+    await user.click(autoAllow)
+    expect(getState().agents.permissions.autoAllowSafeCommands).toBe(true)
+
+    const denyNet = screen.getByRole('switch', { name: 'Block network in sandbox' })
+    await user.click(denyNet)
+    expect(getState().agents.sandbox.denyNetwork).toBe(true)
+
+    await user.click(screen.getByRole('button', { name: /Advanced/ }))
+    const pathInput = screen.getByPlaceholderText('~/.ssh or /path/to/secrets')
+    await user.type(pathInput, '~/.aws')
+    await user.click(screen.getByRole('button', { name: 'Add path' }))
+    expect(getState().agents.sandbox.deniedReadPaths).toEqual(['~/.aws'])
+  })
+
+  it('user triggers a host scheduled task when viewing Tasks settings, then run-now and Open chat work', async () => {
+    const user = userEvent.setup()
+    const task: ScheduledTaskView = {
+      id: '00000000-0000-4000-8000-000000000042',
+      title: 'Nightly audit',
+      prompt: 'Check dependencies',
+      cadence: 'daily',
+      time: '09:00',
+      dayOfWeek: 1,
+      projectId: null,
+      notes: '',
+      mode: 'run-readonly',
+      enabled: true,
+      createdAt: 1000,
+      updatedAt: 1000,
+      lastRunAt: 2000,
+      lastRunStatus: 'completed',
+      lastSessionId: 'session-audit-1',
+      lastError: null,
+      nextRunAt: Date.now() + 3_600_000
+    }
+    const tasksManage = vi.fn<TasksAPI['manage']>(async () => ({ tasks: [task] }))
+    const workspacesList = vi.fn<WorkspacesAPI['list']>(async () => [
+      { id: 'default', name: 'Default', rootPath: '/ws', isDefault: true, available: true }
+    ])
+    const onOpenSession = vi.fn<(sessionId: string) => void>()
+
+    stubWindowApi({
+      tasks: { manage: tasksManage, onTriggered: () => () => undefined },
+      workspaces: { list: workspacesList }
+    })
+
+    render(<TasksSettings onOpenSession={onOpenSession} />)
+
+    expect(await screen.findByText('Nightly audit')).toBeVisible()
+    expect(screen.getByText('Read-only background')).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Run now' }))
+    expect(tasksManage).toHaveBeenCalledWith({ action: 'run-now', id: task.id })
+
+    await user.click(screen.getByRole('button', { name: 'Open chat' }))
+    expect(onOpenSession).toHaveBeenCalledWith('session-audit-1')
+
+    await user.click(screen.getByRole('button', { name: 'New task' }))
+    const dialog = screen.getByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Run read-only in background' }))
+    expect(within(dialog).getByText(/built-in read-only tools only/i)).toBeVisible()
+  })
+})

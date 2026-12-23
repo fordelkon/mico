@@ -34,6 +34,7 @@ type ComposerSkillItem = {
   name: string
   description: string
   source: SkillSource
+  favorite?: boolean
 }
 
 type ComposerMenuItem = ComposerCommandItem | ComposerSkillItem
@@ -77,6 +78,11 @@ function useComposerSkills(
 ) {
   const requestedProjectId = projectId ?? undefined
   const { value: workspace } = usePreferences('workspace')
+  const { value: skillSettings } = usePreferences('skills')
+  const favoriteSet = React.useMemo(
+    () => new Set(skillSettings?.favorites ?? []),
+    [skillSettings?.favorites]
+  )
   const prompts = React.useMemo(
     () => visiblePrompts(workspace?.prompts ?? [], requestedProjectId),
     [workspace, requestedProjectId]
@@ -187,10 +193,19 @@ function useComposerSkills(
     skillMatches.sort((left, right) => {
       const leftPrefix = left.name.toLocaleLowerCase().startsWith(normalizedQuery) ? 0 : 1
       const rightPrefix = right.name.toLocaleLowerCase().startsWith(normalizedQuery) ? 0 : 1
-      return leftPrefix - rightPrefix
+      if (leftPrefix !== rightPrefix) return leftPrefix - rightPrefix
+      const leftFav = favoriteSet.has(left.id) ? 0 : 1
+      const rightFav = favoriteSet.has(right.id) ? 0 : 1
+      return leftFav - rightFav
     })
-    return skillMatches.map((skill): ComposerSkillItem => ({ ...skill, kind: 'skill' }))
-  }, [contextOnly, invocableSkills, offerCompactCommand, prompts, query, queryMode])
+    return skillMatches.map(
+      (skill): ComposerSkillItem => ({
+        ...skill,
+        kind: 'skill',
+        favorite: favoriteSet.has(skill.id)
+      })
+    )
+  }, [contextOnly, favoriteSet, invocableSkills, offerCompactCommand, prompts, query, queryMode])
 
   const selectedIndex =
     selection.draft === draft ? Math.min(selection.index, Math.max(0, matches.length - 1)) : 0

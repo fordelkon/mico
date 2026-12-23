@@ -83,9 +83,16 @@ function ProviderModelsSection({
 
     try {
       const discoveredModels = await window.api.providers.discoverModels(providerConfiguration)
+      const manualCount = models.filter((model) => model.manual).length
       await syncModels(providerId, discoveredModels)
       setHasFetchedModels(true)
       onModelsFetched()
+      if (manualCount > 0) {
+        onStatusChange({
+          kind: 'success',
+          message: `Synced ${discoveredModels.length} ${discoveredModels.length === 1 ? 'model' : 'models'} (${manualCount} manual ${manualCount === 1 ? 'entry' : 'entries'} kept).`
+        })
+      }
     } catch (error) {
       onStatusChange({
         kind: 'error',
@@ -218,15 +225,27 @@ function ProviderModelsSection({
                 ref={modelReorderAnimation.itemRef(model.id)}
               >
                 <div className="min-w-0 flex-1">
-                  <div
-                    className={
-                      model.enabled
-                        ? 'truncate text-[13px] font-medium text-text-primary'
-                        : 'truncate text-[13px] text-text-secondary'
-                    }
-                    title={model.name}
-                  >
-                    {model.name}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={
+                        model.enabled
+                          ? 'truncate text-[13px] font-medium text-text-primary'
+                          : 'truncate text-[13px] text-text-secondary'
+                      }
+                      title={model.name}
+                    >
+                      {model.name}
+                    </span>
+                    {model.manual ? (
+                      <Badge
+                        className="shrink-0 font-normal text-text-secondary"
+                        ink={false}
+                        size="sm"
+                        variant="secondary"
+                      >
+                        Manual
+                      </Badge>
+                    ) : null}
                   </div>
                   <div
                     className="mt-0.5 truncate text-xs text-text-tertiary tabular-nums"

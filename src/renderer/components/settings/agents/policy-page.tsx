@@ -1,10 +1,11 @@
 import { Button, Spinner } from '@mico/ui'
-import { usePreferences } from '@renderer/hooks/use-preferences'
+import { type SectionUpdater, usePreferences } from '@renderer/hooks/use-preferences'
 import type { AgentSettings } from '@shared/ipc/schemas/agent-settings'
 import type * as React from 'react'
 import { SettingsAlert, SettingsPageShell } from '../settings-shell'
 
 type PolicyUpdate = (settings: AgentSettings) => Promise<boolean>
+type PolicyPatch = (updater: SectionUpdater<'agents'>) => Promise<boolean>
 
 interface PolicyPageProps {
   icon: React.ReactNode
@@ -15,7 +16,8 @@ interface PolicyPageProps {
     value: AgentSettings,
     update: PolicyUpdate,
     saving: boolean,
-    error?: string
+    error: string | undefined,
+    patch: PolicyPatch
   ) => React.ReactNode
 }
 
@@ -26,7 +28,7 @@ function PolicyPage({
   actions,
   children
 }: PolicyPageProps): React.JSX.Element {
-  const { value, update, saving, error, reload } = usePreferences('agents')
+  const { value, update, patch, saving, error, reload } = usePreferences('agents')
 
   return (
     <SettingsPageShell actions={actions} description={description} icon={icon} title={title}>
@@ -45,7 +47,7 @@ function PolicyPage({
       ) : null}
       {value ? (
         <fieldset aria-busy={saving} className="flex min-w-0 flex-col gap-6" disabled={saving}>
-          {children(value, update, saving, error)}
+          {children(value, update, saving, error, patch)}
         </fieldset>
       ) : !error ? (
         <div className="flex min-h-40 items-center justify-center" role="status">
@@ -57,4 +59,4 @@ function PolicyPage({
   )
 }
 
-export { PolicyPage, type PolicyUpdate }
+export { PolicyPage, type PolicyPatch, type PolicyUpdate }

@@ -7,12 +7,36 @@ import type { WorkspacesAPI } from '@shared/ipc/contracts'
 import { WorkspaceSettings } from './workspace-settings'
 
 const projects = [
-  { id: 'project-1', name: 'Project one', rootPath: '/projects/one', isDefault: false },
-  { id: 'default', name: 'Default', rootPath: '/workspaces/default', isDefault: true }
+  {
+    id: 'project-1',
+    name: 'Project one',
+    rootPath: '/projects/one',
+    isDefault: false,
+    available: true
+  },
+  {
+    id: 'default',
+    name: 'Default',
+    rootPath: '/workspaces/default',
+    isDefault: true,
+    available: true
+  }
 ]
 const projectsWithProjectOneAsDefault = [
-  { id: 'project-1', name: 'Project one', rootPath: '/projects/one', isDefault: true },
-  { id: 'default', name: 'Default', rootPath: '/workspaces/default', isDefault: false }
+  {
+    id: 'project-1',
+    name: 'Project one',
+    rootPath: '/projects/one',
+    isDefault: true,
+    available: true
+  },
+  {
+    id: 'default',
+    name: 'Default',
+    rootPath: '/workspaces/default',
+    isDefault: false,
+    available: true
+  }
 ]
 
 describe('WorkspaceSettings', () => {

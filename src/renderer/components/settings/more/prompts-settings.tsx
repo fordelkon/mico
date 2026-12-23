@@ -40,7 +40,11 @@ import {
 } from '@mico/ui'
 import { usePreferences } from '@renderer/hooks/use-preferences'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-import { MAX_PROMPTS, type PromptTemplate } from '@shared/ipc/schemas/workspace-settings'
+import {
+  MAX_PROMPTS,
+  type PromptTemplate,
+  RESERVED_PROMPT_NAMES
+} from '@shared/ipc/schemas/workspace-settings'
 import { Pencil, Plus, Search, Sparkles, SquareTerminal, Trash2, X } from 'lucide-react'
 import * as React from 'react'
 
@@ -100,9 +104,8 @@ function validatePromptName(
 ): string | undefined {
   const trimmed = rawName.trim()
   if (!trimmed) return undefined
-  const existingName = existingPrompts.find((prompt) => prompt.id === editingId)?.name
-  if (trimmed === 'compact' || (trimmed === 'context' && existingName !== trimmed)) {
-    return `The name "${trimmed}" is reserved for the built-in command.`
+  if (RESERVED_PROMPT_NAMES.has(trimmed)) {
+    return `The name "${trimmed}" is reserved for a built-in command.`
   }
   if (!PROMPT_NAME_PATTERN.test(trimmed)) {
     return 'Start with a lowercase letter. Use only lowercase letters, numbers, hyphens, or underscores.'

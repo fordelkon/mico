@@ -1,13 +1,26 @@
-import { Alert, AlertDescription, AlertTitle, Card, Separator } from '@mico/ui'
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Badge,
+  Button,
+  Card,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+  Separator
+} from '@mico/ui'
 import {
   AlertCircleIcon,
   AlertTriangleIcon,
   BookOpenIcon,
   CheckCircle2Icon,
   ChevronRightIcon,
-  InfoIcon
+  InfoIcon,
+  RotateCcwIcon
 } from 'lucide-react'
 import * as React from 'react'
+import { settingsRowListClass } from './settings-controls'
 
 type SettingsAlertVariant = 'default' | 'destructive' | 'info' | 'success' | 'warning' | 'note'
 
@@ -274,7 +287,165 @@ function SettingsCardAlert({
   )
 }
 
+type SettingsAdvancedPlacement = 'card-footer' | 'standalone' | 'dialog'
+
+type SettingsAdvancedDisclosureProps = {
+  title?: string
+  summary?: React.ReactNode
+  customizedCount?: number
+  defaultOpen?: boolean | 'when-customized'
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  onReset?: () => void
+  resetLabel?: string
+  resetDisabled?: boolean
+  placement?: SettingsAdvancedPlacement
+  contentClassName?: string
+  children: React.ReactNode
+}
+
+function SettingsAdvancedDisclosure({
+  title = 'Advanced',
+  summary,
+  customizedCount = 0,
+  defaultOpen = 'when-customized',
+  open: controlledOpen,
+  onOpenChange,
+  onReset,
+  resetLabel = 'Reset advanced',
+  resetDisabled = false,
+  placement = 'card-footer',
+  contentClassName,
+  children
+}: SettingsAdvancedDisclosureProps): React.JSX.Element {
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(() =>
+    defaultOpen === 'when-customized' ? customizedCount > 0 : Boolean(defaultOpen)
+  )
+  const isOpen = controlledOpen ?? uncontrolledOpen
+  const handleOpenChange = (next: boolean): void => {
+    if (controlledOpen === undefined) setUncontrolledOpen(next)
+    onOpenChange?.(next)
+  }
+
+  const statusIndicator =
+    customizedCount > 0 ? (
+      <Badge
+        ink={false}
+        size="sm"
+        variant="secondary"
+        className="ml-auto font-mono text-[11px] tabular-nums"
+      >
+        {customizedCount} customized
+      </Badge>
+    ) : summary ? (
+      <span className="ml-auto truncate text-xs font-normal text-text-tertiary">{summary}</span>
+    ) : (
+      <span className="ml-auto text-xs font-normal text-text-tertiary">Default</span>
+    )
+
+  if (placement === 'dialog') {
+    return (
+      <Collapsible
+        open={isOpen}
+        onOpenChange={handleOpenChange}
+        className="group/collapsible border-t border-border-hairline pt-3"
+      >
+        <CollapsibleTrigger asChild>
+          <button
+            type="button"
+            className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-1.5 text-xs font-medium text-text-secondary transition-colors duration-150 ease-ll-out hover:bg-surface-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none"
+          >
+            <ChevronRightIcon
+              aria-hidden="true"
+              className="size-3.5 shrink-0 text-text-tertiary transition-transform duration-150 ease-ll-out group-data-[state=open]/collapsible:rotate-90 motion-reduce:transition-none"
+            />
+            <span>{title}</span>
+            {statusIndicator}
+          </button>
+        </CollapsibleTrigger>
+        <CollapsibleContent ink={false} marginRule="pencil" className="pt-3">
+          <div className={joinClasses('space-y-4', contentClassName)}>{children}</div>
+          {onReset && customizedCount > 0 ? (
+            <div className="mt-3 flex items-center justify-between gap-3 border-t border-border-hairline pt-2.5">
+              <span className="text-xs text-text-tertiary">
+                {customizedCount} advanced {customizedCount === 1 ? 'setting' : 'settings'}{' '}
+                customized
+              </span>
+              <Button
+                type="button"
+                ink={false}
+                size="xs"
+                variant="ghost"
+                disabled={resetDisabled}
+                onClick={onReset}
+              >
+                <RotateCcwIcon className="size-3" />
+                {resetLabel}
+              </Button>
+            </div>
+          ) : null}
+        </CollapsibleContent>
+      </Collapsible>
+    )
+  }
+
+  const body = (
+    <Collapsible open={isOpen} onOpenChange={handleOpenChange} className="group/collapsible">
+      <CollapsibleTrigger asChild>
+        <button
+          type="button"
+          className="flex min-h-10 w-full cursor-pointer items-center gap-2 bg-surface-well/45 px-4 py-2.5 text-[13px] font-medium text-text-secondary transition-colors duration-150 ease-ll-out hover:bg-surface-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none"
+        >
+          <ChevronRightIcon
+            aria-hidden="true"
+            className="size-3.5 shrink-0 text-text-tertiary transition-transform duration-150 ease-ll-out group-data-[state=open]/collapsible:rotate-90 motion-reduce:transition-none"
+          />
+          <span>{title}</span>
+          {statusIndicator}
+        </button>
+      </CollapsibleTrigger>
+      <CollapsibleContent
+        ink={false}
+        className="border-t border-border-hairline bg-surface-well/20"
+      >
+        <div className={joinClasses(settingsRowListClass, contentClassName)}>{children}</div>
+        {onReset && customizedCount > 0 ? (
+          <div className="flex items-center justify-between gap-3 border-t border-border-hairline bg-surface-well/40 px-4 py-2">
+            <span className="text-xs text-text-tertiary">
+              {customizedCount} advanced {customizedCount === 1 ? 'setting' : 'settings'} customized
+            </span>
+            <Button
+              type="button"
+              ink={false}
+              size="xs"
+              variant="ghost"
+              disabled={resetDisabled}
+              onClick={onReset}
+            >
+              <RotateCcwIcon className="size-3" />
+              {resetLabel}
+            </Button>
+          </div>
+        ) : null}
+      </CollapsibleContent>
+    </Collapsible>
+  )
+
+  if (placement === 'standalone') {
+    return (
+      <SettingsSectionCard padded={false} contentClassName="overflow-hidden rounded-xl">
+        {body}
+      </SettingsSectionCard>
+    )
+  }
+
+  return body
+}
+
 export {
+  SettingsAdvancedDisclosure,
+  type SettingsAdvancedDisclosureProps,
+  type SettingsAdvancedPlacement,
   SettingsAlert,
   type SettingsAlertProps,
   type SettingsAlertVariant,

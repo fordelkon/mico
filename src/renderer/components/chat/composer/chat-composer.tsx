@@ -25,6 +25,8 @@ import { ComposerTooltipGroup } from './composer-tooltip-context'
 import { projectComposerDraft } from './draft/composer-draft-model'
 import { composerDraftKey, useChatComposerDraft } from './draft/composer-drafts'
 import { ProjectSelector } from './project-selector'
+import { PromptInputs } from './prompt-inputs'
+import { promptVariables } from './prompt-template'
 import { ThinkingSelector } from './thinking-selector'
 import { useComposerModelSelection } from './use-composer-model-selection'
 import { useComposerSkills } from './use-composer-skills'
@@ -399,16 +401,34 @@ function ChatComposer({
     })
   }
 
-  const selectCompletion = (item: (typeof skills.matches)[number]): void => {
+  const [pendingPrompt, setPendingPrompt] = React.useState<{
+    item: (typeof skills.matches)[number] & {
+      kind: 'command'
+      prompt: NonNullable<Extract<(typeof skills.matches)[number], { kind: 'command' }>['prompt']>
+    }
+  } | null>(null)
+
+  const applyCompletionToTextarea = (
+    item: (typeof skills.matches)[number],
+    expanded?: string
+  ): void => {
     const textarea = textareaRef.current
     if (!textarea) return
     // A single browser edit transaction — not a setState write — keeps the
     // input event flow and native undo/redo identical to typing.
-    const completion = skills.applyCompletion(item)
+    const completion = skills.applyCompletion(item, expanded)
     textarea.focus()
     textarea.setSelectionRange(completion.replacedStart, completion.replacedEnd)
     insertTextareaText(completion.text)
     textarea.setSelectionRange(completion.caret, completion.caret)
+  }
+
+  const selectCompletion = (item: (typeof skills.matches)[number]): void => {
+    if (item.kind === 'command' && item.prompt && promptVariables(item.prompt.content).length > 0) {
+      setPendingPrompt({ item: { ...item, prompt: item.prompt } })
+      return
+    }
+    applyCompletionToTextarea(item)
   }
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
@@ -827,6 +847,15 @@ function ChatComposer({
           ) : null}
         </Paper>
       </div>
+      {pendingPrompt ? (
+        <PromptInputs
+          prompt={pendingPrompt.item.prompt}
+          workspace={projectLabel}
+          file={draft.documents[0]?.name}
+          onClose={() => setPendingPrompt(null)}
+          insert={(expanded) => applyCompletionToTextarea(pendingPrompt.item, expanded)}
+        />
+      ) : null}
     </form>
   )
 }

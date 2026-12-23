@@ -102,7 +102,9 @@ describe('AppSidebar', () => {
   it('user collapses a project when another chat responds, then its status stays visible', async () => {
     const user = userEvent.setup()
     renderSidebar({
-      projects: [{ id: 'mico', name: 'mico', rootPath: '/projects/mico', isDefault: true }],
+      projects: [
+        { id: 'mico', name: 'mico', rootPath: '/projects/mico', isDefault: true, available: true }
+      ],
       conversations: [{ id: 'conversation-1', title: 'First conversation', projectId: 'mico' }],
       respondingConversationIds: new Set(['conversation-1'])
     })
@@ -121,7 +123,9 @@ describe('AppSidebar', () => {
     const user = userEvent.setup()
     renderSidebar({
       activeConversationId: null,
-      projects: [{ id: 'mico', name: 'mico', rootPath: '/projects/mico', isDefault: false }],
+      projects: [
+        { id: 'mico', name: 'mico', rootPath: '/projects/mico', isDefault: false, available: true }
+      ],
       conversations: [
         { id: 'one', title: 'Testing', projectId: 'mico' },
         { id: 'two', title: 'Editing', projectId: 'mico' }
@@ -145,7 +149,13 @@ describe('AppSidebar', () => {
     renderSidebar({
       activeConversationId: null,
       projects: [
-        { id: 'university', name: 'University', rootPath: '/projects/university', isDefault: false }
+        {
+          id: 'university',
+          name: 'University',
+          rootPath: '/projects/university',
+          isDefault: false,
+          available: true
+        }
       ],
       conversations: [{ id: 'research', title: 'Research outline', projectId: 'university' }],
       onSelectConversation
@@ -164,7 +174,9 @@ describe('AppSidebar', () => {
     const user = userEvent.setup()
     const props: AppSidebarProps = {
       ...sidebarProps,
-      projects: [{ id: 'mico', name: 'mico', rootPath: '/projects/mico', isDefault: true }],
+      projects: [
+        { id: 'mico', name: 'mico', rootPath: '/projects/mico', isDefault: true, available: true }
+      ],
       conversations: [
         { id: 'conversation-1', title: 'First conversation' },
         { id: 'conversation-2', title: 'Project conversation', projectId: 'mico' }
@@ -205,7 +217,9 @@ describe('AppSidebar', () => {
   it('user reselects the current chat when its project is collapsed, then the project reopens', async () => {
     const user = userEvent.setup()
     renderSidebar({
-      projects: [{ id: 'mico', name: 'mico', rootPath: '/projects/mico', isDefault: true }],
+      projects: [
+        { id: 'mico', name: 'mico', rootPath: '/projects/mico', isDefault: true, available: true }
+      ],
       conversations: [{ id: 'conversation-1', title: 'First conversation', projectId: 'mico' }]
     })
     await user.click(screen.getByRole('button', { name: 'Toggle mico conversations' }))
@@ -218,7 +232,13 @@ describe('AppSidebar', () => {
 
   it('user selects a project when browsing history, then its conversations stay revealed', async () => {
     const user = userEvent.setup()
-    const project = { id: 'mico', name: 'mico', rootPath: '/projects/mico', isDefault: true }
+    const project = {
+      id: 'mico',
+      name: 'mico',
+      rootPath: '/projects/mico',
+      isDefault: true,
+      available: true
+    }
     const onSelectProject = vi.fn<AppSidebarProps['onSelectProject']>()
     renderSidebar({
       activeConversationId: null,
@@ -362,8 +382,20 @@ describe('AppSidebar', () => {
     renderSidebar({
       activeConversationId: null,
       projects: [
-        { id: 'closed-project', name: 'Closed', rootPath: '/projects/closed', isDefault: false },
-        { id: 'open-project', name: 'Open', rootPath: '/projects/open', isDefault: true }
+        {
+          id: 'closed-project',
+          name: 'Closed',
+          rootPath: '/projects/closed',
+          isDefault: false,
+          available: true
+        },
+        {
+          id: 'open-project',
+          name: 'Open',
+          rootPath: '/projects/open',
+          isDefault: true,
+          available: true
+        }
       ],
       conversations: [
         { id: 'older-recent', title: 'Older recent', lastActivityAt: 100 },
@@ -431,7 +463,9 @@ describe('AppSidebar', () => {
     const user = userEvent.setup()
     const props: AppSidebarProps = {
       ...sidebarProps,
-      projects: [{ id: 'mico', name: 'mico', rootPath: '/projects/mico', isDefault: true }],
+      projects: [
+        { id: 'mico', name: 'mico', rootPath: '/projects/mico', isDefault: true, available: true }
+      ],
       conversations: [{ id: 'conversation-1', title: 'First conversation', projectId: 'mico' }]
     }
     const { rerender } = renderSidebar(props)
@@ -520,7 +554,13 @@ describe('AppSidebar', () => {
 
   it('user uses a project quick add button when the project is empty, then a project chat starts', async () => {
     const user = userEvent.setup()
-    const project = { id: 'mico', name: 'mico', rootPath: '/projects/mico', isDefault: true }
+    const project = {
+      id: 'mico',
+      name: 'mico',
+      rootPath: '/projects/mico',
+      isDefault: true,
+      available: true
+    }
     const onSelectProject = vi.fn<AppSidebarProps['onSelectProject']>()
     renderSidebar({
       activeConversationId: null,

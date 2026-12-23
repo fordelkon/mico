@@ -19,6 +19,7 @@ import * as React from 'react'
 
 import { useReadingPreferences } from '../appearances/reading-preferences'
 import { settingsRowListClass } from '../settings-controls'
+import { useSettingsNavigation } from '../settings-main'
 import { SettingsRow } from '../settings-row'
 import { SettingsPageShell, SettingsSectionCard } from '../settings-shell'
 
@@ -57,6 +58,7 @@ function ShortcutKeys({ keys }: { keys: readonly string[] }): React.JSX.Element 
 
 function KeybindingsSettings(): React.JSX.Element {
   const { sendKey, followUp } = useReadingPreferences()
+  const navigatePage = useSettingsNavigation()
   const [query, setQuery] = React.useState('')
 
   const isMac = window.api?.windowControls?.platform === 'darwin'
@@ -207,11 +209,16 @@ function KeybindingsSettings(): React.JSX.Element {
   return (
     <SettingsPageShell
       actions={
-        <Badge className="font-normal text-text-secondary" ink={false} variant="outline">
-          {isMac ? 'macOS' : 'Windows / Linux'}
-        </Badge>
+        <div className="flex items-center gap-2">
+          <Badge className="font-normal text-text-secondary" ink={false} variant="secondary">
+            Reference
+          </Badge>
+          <Badge className="font-normal text-text-secondary" ink={false} variant="outline">
+            {isMac ? 'macOS' : 'Windows / Linux'}
+          </Badge>
+        </div>
       }
-      description="Quick reference for workspace navigation, composer actions, and active Chat bindings."
+      description="Read-only shortcut reference. Send and follow-up bindings can be changed in Chat settings."
       icon={<Keyboard />}
       title="Keybindings"
     >
@@ -289,6 +296,17 @@ function KeybindingsSettings(): React.JSX.Element {
                   key={item.id}
                   title={item.title}
                 >
+                  {navigatePage && (item.id === 'send-message' || item.id === 'follow-up-reply') ? (
+                    <Button
+                      ink={false}
+                      onClick={() => navigatePage('chat')}
+                      size="xs"
+                      type="button"
+                      variant="ghost"
+                    >
+                      Change in Chat →
+                    </Button>
+                  ) : null}
                   <ShortcutKeys keys={item.keys} />
                 </SettingsRow>
               ))}

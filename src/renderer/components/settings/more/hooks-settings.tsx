@@ -56,8 +56,8 @@ import { projectOptions } from '../workspaces/project-options'
 import { useWorkspaceSettings } from '../workspaces/use-workspace-settings'
 
 const MAX_HOOK_RULES = 100
-const TOOL_PRESETS = ['*', 'Bash', 'Edit', 'Write', 'Read', 'CallMcpTool'] as const
-const TEST_TOOL_PRESETS = ['Bash', 'Edit', 'Write', 'Read', 'CallMcpTool'] as const
+const TOOL_PRESETS = ['*', 'Bash', 'Edit', 'Write', 'Read', 'Grep', 'Glob', 'CallMcpTool'] as const
+const TEST_TOOL_PRESETS = ['Bash', 'Edit', 'Write', 'Read', 'Grep', 'Glob', 'CallMcpTool'] as const
 
 const ACTION_OPTIONS: readonly SegmentedOption<HookRule['action']>[] = [
   { value: 'ask', label: 'Ask for approval' },
@@ -405,8 +405,9 @@ function HookRuleDialog({
                   value={rule.contains}
                 />
                 <FieldDescription>
-                  Literal substring match against the tool input. Paths and shell syntax are not
-                  parsed.
+                  {rule.field === 'file_path'
+                    ? 'Literal substring match against file_path (Read, Edit, Write) or path (Grep, Glob). Paths are not resolved.'
+                    : 'Literal substring match against the tool command input. Shell syntax is not parsed.'}
                 </FieldDescription>
                 <FieldError ink={false}>{validationErrors.contains}</FieldError>
               </Field>
@@ -479,7 +480,13 @@ function HookTester({
   const trimmedTool = tool.trim()
   const sampleInput: Record<string, string> = {}
   if (command) sampleInput.command = command
-  if (filePath) sampleInput.file_path = filePath
+  if (filePath) {
+    if (trimmedTool === 'Grep' || trimmedTool === 'Glob') {
+      sampleInput.path = filePath
+    } else {
+      sampleInput.file_path = filePath
+    }
+  }
 
   const matchedRules = trimmedTool
     ? rules.filter(

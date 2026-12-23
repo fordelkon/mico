@@ -18,7 +18,9 @@ function withProjectSettings(
   const current = settings.projects.find((item) => item.id === id)
   const next = { id, references: [], ...current, ...change }
   const projects = settings.projects.filter((item) => item.id !== id)
-  if (next.git || next.references.length) projects.push(next)
+  if (next.git || next.references.length || next.discoverGuidance !== undefined) {
+    projects.push(next)
+  }
   return { ...settings, projects }
 }
 

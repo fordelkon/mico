@@ -1,6 +1,6 @@
 import * as React from 'react'
 
-import { useReadingPreferences } from '@renderer/components/settings/appearances/reading-preferences'
+import { usePreferences } from '../use-preferences'
 import type { Conversation } from '@renderer/types/chat'
 import type {
   ModelReasoningCapabilities,
@@ -96,8 +96,12 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
   closeSessionIfActive: (conversationId: string) => void
 } {
   const { createSession, getSession, refreshRecoveryIfStale, setRequestConfig } = options.sessions
-  const { thinkingDepth, defaultPermissionMode } = useReadingPreferences()
-  const initialDepth = thinkingDepth === 'last' ? 'default' : thinkingDepth
+  const { value: desktopPrefs, patch: patchDesktop } = usePreferences('desktop')
+  const { value: agentPrefs } = usePreferences('agents')
+  const thinkingDepth = desktopPrefs?.defaultThinkingDepth ?? 'last'
+  const lastThinkingEffort = desktopPrefs?.lastThinkingEffort ?? 'default'
+  const defaultPermissionMode = agentPrefs?.defaultPermissionMode ?? 'default'
+  const initialDepth = thinkingDepth === 'last' ? lastThinkingEffort : thinkingDepth
   const thinkingEffortRef = React.useRef<ThinkingSelection>(initialDepth)
   const draftDepthOverridden = React.useRef(false)
   const activationRef = React.useRef<{ revision: number; conversationId: string | null }>({
@@ -178,7 +182,11 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
   )
 
   const conversationId = activeSession?.conversationId
-  const draftDepth = conversationId || thinkingDepth === 'last' ? undefined : thinkingDepth
+  const draftDepth = conversationId
+    ? undefined
+    : thinkingDepth === 'last'
+      ? lastThinkingEffort
+      : thinkingDepth
   const loadCapabilities = React.useCallback(
     async (adjustSelection: boolean): Promise<void> => {
       const activation = activationRef.current
@@ -247,9 +255,11 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
         void window.api.sessions
           .setThinkingEffort({ sessionId: activeSession.conversationId, thinkingEffort: next })
           .catch(() => undefined)
+      } else {
+        void patchDesktop({ lastThinkingEffort: next })
       }
     },
-    [activeSession, setRequestConfig]
+    [activeSession, patchDesktop, setRequestConfig]
   )
 
   const addProjectToNewChat = React.useCallback(async (): Promise<void> => {
@@ -336,7 +346,8 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
                     id: persisted.projectId,
                     name: persisted.cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? 'Workspace',
                     rootPath: persisted.cwd,
-                    isDefault: false
+                    isDefault: false,
+                    available: true
                   }
                 : null))
             : null

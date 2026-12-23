@@ -106,7 +106,12 @@ beforeEach(() => {
     { modelId: 'granite4.2:3b', displayName: 'granite4.2:3b' }
   ])
   providerApi.testModel.mockReset()
-  providerApi.testModel.mockResolvedValue(undefined)
+  providerApi.testModel.mockResolvedValue({
+    durationMs: 42,
+    timeToFirstTokenMs: 18,
+    outputTokens: 6,
+    tokensPerSecond: 48.5
+  })
   providerApi.syncModels.mockReset()
   providerApi.syncModels.mockImplementation(async ({ models, provider }) => {
     const existingModels = persistedLibrary.models.filter((model) => model.provider === provider)
@@ -484,10 +489,16 @@ describe('SettingsMain', () => {
 
   it('user sees the test control when a test runs, then it shows testing and success', async () => {
     const user = userEvent.setup()
-    let finishTest: (() => void) | undefined
+    let finishTest:
+      | ((value: {
+          durationMs: number
+          timeToFirstTokenMs?: number
+          tokensPerSecond?: number
+        }) => void)
+      | undefined
     providerApi.testModel.mockImplementation(
       () =>
-        new Promise<void>((resolve) => {
+        new Promise((resolve) => {
           finishTest = resolve
         })
     )
@@ -501,7 +512,7 @@ describe('SettingsMain', () => {
 
     expect(screen.getByLabelText('Testing Ollama model')).toBeVisible()
 
-    finishTest?.()
+    finishTest?.({ durationMs: 55, timeToFirstTokenMs: 20, tokensPerSecond: 40 })
 
     expect(await screen.findByLabelText('Ollama model test succeeded')).toBeVisible()
     expect(screen.getByText('granite4.2:3b is ready to use.')).toBeVisible()
@@ -573,8 +584,10 @@ describe('SettingsMain', () => {
     const apiKey = screen.getByLabelText('API Key (Optional)')
     expect(apiKey).toHaveAttribute('type', 'password')
     expect(apiKey).toHaveValue('')
-    expect(screen.getByLabelText('Custom headers (JSON)')).toHaveValue('')
     expect(screen.getByRole('button', { name: 'API format' })).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: /Custom headers & secrets/ }))
+    expect(screen.getByLabelText('Custom headers (JSON)')).toHaveValue('')
 
     await user.click(screen.getByRole('button', { name: 'Show API key' }))
 

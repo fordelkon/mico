@@ -1,3 +1,8 @@
+import type {
+  MemoryEnforcement,
+  MemoryKnowledgeClass,
+  MemoryVerificationState
+} from '@mico/coding-agent/contracts'
 import {
   Button,
   Dialog,
@@ -12,15 +17,18 @@ import {
   FieldLabel,
   Input,
   RadioSelect,
-  Textarea
+  Textarea,
+  Toggle
 } from '@mico/ui'
 import type { MemoryItem, MemoryRequest } from '@shared/ipc/schemas/memory'
 import { FileCode2, Link2 } from 'lucide-react'
 import * as React from 'react'
 
-import { SettingsAlert } from '../settings-shell'
+import { type SegmentedOption, SettingsSegmentedControl } from '../settings-controls'
+import { SettingsAdvancedDisclosure, SettingsAlert } from '../settings-shell'
 
 const MAX_CONTENT_BYTES = 4096
+const MAX_CLAUSES = 8
 
 const categories = [
   { value: 'user', label: 'Preference' },
@@ -28,6 +36,36 @@ const categories = [
   { value: 'project', label: 'Project' },
   { value: 'reference', label: 'Reference' }
 ] as const
+
+const verificationOptions: readonly SegmentedOption<MemoryVerificationState>[] = [
+  { value: 'verified', label: 'Verified' },
+  { value: 'unverified', label: 'Unverified' },
+  { value: 'rejected', label: 'Rejected' }
+]
+
+const knowledgeClassOptions: readonly { value: '' | MemoryKnowledgeClass; label: string }[] = [
+  { value: '', label: 'Auto (from category)' },
+  { value: 'constraint', label: 'Constraint' },
+  { value: 'procedural', label: 'Procedural' },
+  { value: 'belief', label: 'Belief / Fact' },
+  { value: 'preference', label: 'Preference' },
+  { value: 'episodic', label: 'Episodic' }
+]
+
+const enforcementOptions: readonly { value: '' | MemoryEnforcement; label: string }[] = [
+  { value: '', label: 'Auto' },
+  { value: 'hard_guardrail', label: 'Hard guardrail' },
+  { value: 'default_policy', label: 'Default policy' },
+  { value: 'soft_style', label: 'Soft style' }
+]
+
+function parseClauses(raw: string): string[] {
+  return raw
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .slice(0, MAX_CLAUSES)
+}
 
 interface MemoryEditorProps {
   item?: MemoryItem
@@ -51,6 +89,24 @@ function MemoryEditor({
   const [key, setKey] = React.useState(item?.key ?? '')
   const [summary, setSummary] = React.useState(item?.summary ?? '')
   const [content, setContent] = React.useState(item?.content ?? '')
+  const [pinned, setPinned] = React.useState(Boolean(item?.pinned))
+  const [verificationState, setVerificationState] = React.useState<MemoryVerificationState>(
+    item?.verificationState ?? (item ? 'unverified' : 'verified')
+  )
+  const [knowledgeClass, setKnowledgeClass] = React.useState<'' | MemoryKnowledgeClass>(
+    item?.knowledgeClass ?? ''
+  )
+  const [enforcement, setEnforcement] = React.useState<'' | MemoryEnforcement>(
+    item?.enforcement ?? ''
+  )
+  const [conditionsText, setConditionsText] = React.useState((item?.conditions ?? []).join('\n'))
+  const [exceptionsText, setExceptionsText] = React.useState((item?.exceptions ?? []).join('\n'))
+  const [sourceQuote, setSourceQuote] = React.useState(item?.sourceQuote ?? '')
+
+  const pinnedToggleId = React.useId()
+  const conditionsId = React.useId()
+  const exceptionsId = React.useId()
+  const quoteId = React.useId()
 
   const contentBytes = React.useMemo(() => new TextEncoder().encode(content).length, [content])
   const overLimit = contentBytes > MAX_CONTENT_BYTES
@@ -60,18 +116,36 @@ function MemoryEditor({
   const canSubmit =
     !busy && Boolean(key.trim()) && Boolean(summary.trim()) && Boolean(content.trim()) && !overLimit
 
+  const parsedConditions = parseClauses(conditionsText)
+  const parsedExceptions = parseClauses(exceptionsText)
+  const advancedCustomizedCount =
+    (knowledgeClass !== '' ? 1 : 0) +
+    (enforcement !== '' ? 1 : 0) +
+    (parsedConditions.length > 0 ? 1 : 0) +
+    (parsedExceptions.length > 0 ? 1 : 0) +
+    (sourceQuote.trim().length > 0 ? 1 : 0)
+
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>): void => {
     event.preventDefault()
     if (!canSubmit) return
-    onSave({
+    const trimmedQuote = sourceQuote.trim()
+    const request: Extract<MemoryRequest, { action: 'save' }> = {
       action: 'save',
       scope,
       key,
       category,
       summary: summary.trim(),
       content,
-      expectedRevision: item?.revision ?? 0
-    })
+      expectedRevision: item?.revision ?? 0,
+      pinned,
+      verificationState,
+      conditions: parsedConditions,
+      exceptions: parsedExceptions,
+      sourceQuote: trimmedQuote.length > 0 ? trimmedQuote : null
+    }
+    if (knowledgeClass) request.knowledgeClass = knowledgeClass
+    if (enforcement) request.enforcement = enforcement
+    onSave(request)
   }
 
   return (
@@ -88,7 +162,7 @@ function MemoryEditor({
           </DialogTitle>
           <DialogDescription>
             {item
-              ? 'Saving replaces this revision and marks the memory as unverified.'
+              ? 'Saving creates a new revision and preserves your knowledge classification and guardrails.'
               : 'User memories apply across workspaces. Project memories stay in the selected workspace.'}
           </DialogDescription>
         </DialogHeader>
@@ -227,6 +301,121 @@ function MemoryEditor({
                 </FieldDescription>
               </div>
             </Field>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-hairline bg-surface-well px-3.5 py-2.5">
+              <div className="min-w-0 flex-1">
+                <label
+                  className="cursor-pointer text-[13px] font-medium text-text-primary"
+                  htmlFor={pinnedToggleId}
+                >
+                  Pinned guardrail
+                </label>
+                <p className="text-xs text-text-tertiary">
+                  Always recall this memory ahead of topic-matched entries.
+                </p>
+              </div>
+              <Toggle
+                aria-label="Pinned guardrail"
+                checked={pinned}
+                disabled={busy}
+                id={pinnedToggleId}
+                ink={false}
+                onCheckedChange={setPinned}
+              />
+            </div>
+
+            <Field>
+              <FieldLabel>Verification state</FieldLabel>
+              <SettingsSegmentedControl
+                aria-label="Verification state"
+                disabled={busy}
+                onValueChange={setVerificationState}
+                options={verificationOptions}
+                value={verificationState}
+              />
+            </Field>
+
+            <SettingsAdvancedDisclosure
+              customizedCount={advancedCustomizedCount}
+              onReset={() => {
+                setKnowledgeClass('')
+                setEnforcement('')
+                setConditionsText('')
+                setExceptionsText('')
+                setSourceQuote('')
+              }}
+              placement="dialog"
+              resetDisabled={busy}
+              resetLabel="Reset metadata"
+              summary="Classification, guardrails & conditions"
+              title="Knowledge metadata"
+            >
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field disabled={busy}>
+                  <FieldLabel>Knowledge class</FieldLabel>
+                  <RadioSelect
+                    aria-label="Knowledge class"
+                    className="w-full max-w-full justify-between [&_span]:truncate"
+                    disabled={busy}
+                    ink={false}
+                    onValueChange={setKnowledgeClass}
+                    options={knowledgeClassOptions}
+                    value={knowledgeClass}
+                  />
+                </Field>
+                <Field disabled={busy}>
+                  <FieldLabel>Enforcement</FieldLabel>
+                  <RadioSelect
+                    aria-label="Enforcement"
+                    className="w-full max-w-full justify-between [&_span]:truncate"
+                    disabled={busy}
+                    ink={false}
+                    onValueChange={setEnforcement}
+                    options={enforcementOptions}
+                    value={enforcement}
+                  />
+                </Field>
+              </div>
+
+              <Field>
+                <FieldLabel htmlFor={conditionsId}>Conditions (one per line, up to 8)</FieldLabel>
+                <Textarea
+                  className="min-h-16 font-mono text-xs"
+                  disabled={busy}
+                  id={conditionsId}
+                  ink={false}
+                  onChange={(event) => setConditionsText(event.target.value)}
+                  placeholder="Only when modifying SQLite migrations"
+                  value={conditionsText}
+                />
+              </Field>
+
+              <Field>
+                <FieldLabel htmlFor={exceptionsId}>Exceptions (one per line, up to 8)</FieldLabel>
+                <Textarea
+                  className="min-h-16 font-mono text-xs"
+                  disabled={busy}
+                  id={exceptionsId}
+                  ink={false}
+                  onChange={(event) => setExceptionsText(event.target.value)}
+                  placeholder="Except throwaway prototype scripts"
+                  value={exceptionsText}
+                />
+              </Field>
+
+              <Field>
+                <FieldLabel htmlFor={quoteId}>Source quote (optional)</FieldLabel>
+                <Input
+                  disabled={busy}
+                  id={quoteId}
+                  ink={false}
+                  maxLength={320}
+                  onChange={(event) => setSourceQuote(event.target.value)}
+                  placeholder="Exact user instruction or policy quote"
+                  value={sourceQuote}
+                />
+              </Field>
+            </SettingsAdvancedDisclosure>
 
             {hasMetadata ? (
               <div className="space-y-2 rounded-lg border border-border-hairline bg-surface-well px-3.5 py-2.5 text-xs text-text-secondary">

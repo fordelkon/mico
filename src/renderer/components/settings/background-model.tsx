@@ -1,11 +1,19 @@
 import { Badge, Button, RadioSelect, Spinner } from '@mico/ui'
 import { getEligibleModels } from '@renderer/components/chat/composer/chat-model-selector'
 import { useProviderLibraryState } from '@renderer/components/providers/provider-library'
-import { toCustomProviderConfiguration } from '@shared/data/schemas/provider'
+import {
+  toBuiltinOllamaConfiguration,
+  toCustomProviderConfiguration
+} from '@shared/data/schemas/provider'
+import type { ProviderTestResult } from '@shared/ipc/schemas/providers'
 import { FlaskConicalIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { SettingsRow } from './settings-row'
+
+function formatDuration(ms: number): string {
+  return ms >= 1_000 ? `${(ms / 1_000).toFixed(2)} s` : `${Math.round(ms)} ms`
+}
 
 function BackgroundModel({
   title,
@@ -25,7 +33,12 @@ function BackgroundModel({
   const selected = library.models.find((model) => model.id === value)
   const custom = library.customProviders.find((provider) => provider.id === selected?.providerId)
   const unavailable = Boolean(value && !models.some((model) => model.id === value))
-  const [test, setTest] = React.useState<'idle' | 'testing' | 'ok' | 'failed'>('idle')
+  const [test, setTest] = React.useState<
+    | { status: 'idle' }
+    | { status: 'testing' }
+    | { status: 'ok'; metrics: ProviderTestResult }
+    | { status: 'failed' }
+  >({ status: 'idle' })
   const options: Array<{ value: string; label: React.ReactNode }> = [
     { value: '', label: 'Follow conversation model' }
   ]
@@ -55,21 +68,18 @@ function BackgroundModel({
   }
   async function testModel(): Promise<void> {
     if (!selected || unavailable) return
-    setTest('testing')
+    setTest({ status: 'testing' })
     try {
-      await window.api.providers.testModel({
+      const metrics = await window.api.providers.testModel({
         configuration: custom
           ? toCustomProviderConfiguration(custom)
-          : {
-              provider: 'ollama',
-              baseUrl: library.configurations.ollama.baseUrl
-            },
+          : toBuiltinOllamaConfiguration(library.configurations.ollama),
         modelId: selected.modelId,
         parameters: selected.parameters
       })
-      setTest('ok')
+      setTest({ status: 'ok', metrics })
     } catch {
-      setTest('failed')
+      setTest({ status: 'failed' })
     }
   }
   return (
@@ -87,12 +97,18 @@ function BackgroundModel({
               Enable the saved model in Providers or choose another model.
             </p>
           ) : null}
-          {test === 'ok' && (
-            <p role="status" className="text-success">
-              Model responded.
+          {test.status === 'ok' && (
+            <p role="status" className="font-mono text-[11px] text-success tabular-nums">
+              Model responded · {formatDuration(test.metrics.durationMs)}
+              {test.metrics.timeToFirstTokenMs !== undefined
+                ? ` · TTFT ${formatDuration(test.metrics.timeToFirstTokenMs)}`
+                : ''}
+              {test.metrics.tokensPerSecond !== undefined
+                ? ` · ${test.metrics.tokensPerSecond.toFixed(1)} tok/s`
+                : ''}
             </p>
           )}
-          {test === 'failed' && (
+          {test.status === 'failed' && (
             <p role="alert" className="text-danger">
               Test failed. Check the connection in Providers and try again.
             </p>
@@ -114,7 +130,7 @@ function BackgroundModel({
       {selected && !unavailable && (custom || selected.providerId === 'ollama') && (
         <Button
           aria-label={`Test ${title.toLowerCase()}`}
-          disabled={disabled || test === 'testing'}
+          disabled={disabled || test.status === 'testing'}
           ink={false}
           onClick={() => void testModel()}
           size="icon-sm"
@@ -122,7 +138,7 @@ function BackgroundModel({
           type="button"
           variant="outline"
         >
-          {test === 'testing' ? <Spinner /> : <FlaskConicalIcon aria-hidden="true" />}
+          {test.status === 'testing' ? <Spinner /> : <FlaskConicalIcon aria-hidden="true" />}
         </Button>
       )}
     </SettingsRow>

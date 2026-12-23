@@ -6,8 +6,8 @@ import { defaultChat, useReadingEditor } from '../appearances/reading-preference
 import { SettingsSegmentedControl, settingsRowListClass } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
 import {
+  SettingsAdvancedDisclosure,
   SettingsAlert,
-  SettingsDetails,
   SettingsPageShell,
   SettingsSectionCard
 } from '../settings-shell'
@@ -20,6 +20,11 @@ function ChatSettings(): React.JSX.Element {
   const { preferences, save, error } = useReadingEditor()
   const shortcut = window.api?.windowControls?.platform === 'darwin' ? '⌘ Enter' : 'Ctrl + Enter'
 
+  const activityCustomizedCount =
+    (preferences.reasoning !== defaultChat.reasoning ? 1 : 0) +
+    (preferences.tools !== defaultChat.tools ? 1 : 0) +
+    (preferences.foldTimeline !== defaultChat.foldTimeline ? 1 : 0)
+
   return (
     <SettingsPageShell
       actions={
@@ -28,7 +33,7 @@ function ChatSettings(): React.JSX.Element {
           onClick={() => save(defaultChat)}
           size="sm"
           variant="outline"
-          title="Reset thinking, composer, responses and read aloud. Keep model, context and tool access settings."
+          title="Reset composer, responses and read aloud. Keep model, context and tool access settings."
         >
           Reset chat preferences
         </Button>
@@ -96,55 +101,62 @@ function ChatSettings(): React.JSX.Element {
           />
         </SettingsRow>
 
-        <div className="px-4 py-2.5">
-          <SettingsDetails title="Agent activity" summary="Reasoning and tool details">
-            <div className={`${settingsRowListClass} -mx-4`}>
-              <SettingsRow title="Show reasoning">
-                <RadioSelect
-                  align="end"
-                  aria-label="Show reasoning"
-                  ink={false}
-                  onValueChange={(reasoning) => save({ reasoning })}
-                  options={[
-                    { value: 'collapsed', label: 'Collapsed' },
-                    { value: 'streaming', label: 'While thinking' },
-                    { value: 'expanded', label: 'Expanded' }
-                  ]}
-                  value={preferences.reasoning}
-                />
-              </SettingsRow>
+        <SettingsAdvancedDisclosure
+          title="Agent activity"
+          summary="Reasoning and tool details"
+          customizedCount={activityCustomizedCount}
+          onReset={() =>
+            save({
+              reasoning: defaultChat.reasoning,
+              tools: defaultChat.tools,
+              foldTimeline: defaultChat.foldTimeline
+            })
+          }
+        >
+          <SettingsRow title="Show reasoning">
+            <RadioSelect
+              align="end"
+              aria-label="Show reasoning"
+              ink={false}
+              onValueChange={(reasoning) => save({ reasoning })}
+              options={[
+                { value: 'collapsed', label: 'Collapsed' },
+                { value: 'streaming', label: 'While thinking' },
+                { value: 'expanded', label: 'Expanded' }
+              ]}
+              value={preferences.reasoning}
+            />
+          </SettingsRow>
 
-              <SettingsRow title="Expand tool details">
-                <RadioSelect
-                  align="end"
-                  aria-label="Expand tool details"
-                  ink={false}
-                  onValueChange={(tools) => save({ tools })}
-                  options={[
-                    { value: 'errors', label: 'Failures only' },
-                    { value: 'edits', label: 'Edits and failures' },
-                    { value: 'all', label: 'All tools' }
-                  ]}
-                  value={preferences.tools}
-                />
-              </SettingsRow>
+          <SettingsRow title="Expand tool details">
+            <RadioSelect
+              align="end"
+              aria-label="Expand tool details"
+              ink={false}
+              onValueChange={(tools) => save({ tools })}
+              options={[
+                { value: 'errors', label: 'Failures only' },
+                { value: 'edits', label: 'Edits and failures' },
+                { value: 'all', label: 'All tools' }
+              ]}
+              value={preferences.tools}
+            />
+          </SettingsRow>
 
-              <SettingsRow
-                help="Summarize long, successful runs unless you opened a step."
-                htmlFor="chat-fold-timeline"
-                title="Fold completed activity"
-              >
-                <Toggle
-                  aria-label="Fold completed activity"
-                  checked={preferences.foldTimeline}
-                  id="chat-fold-timeline"
-                  ink={false}
-                  onCheckedChange={(foldTimeline) => save({ foldTimeline })}
-                />
-              </SettingsRow>
-            </div>
-          </SettingsDetails>
-        </div>
+          <SettingsRow
+            help="Summarize long, successful runs unless you opened a step."
+            htmlFor="chat-fold-timeline"
+            title="Fold completed activity"
+          >
+            <Toggle
+              aria-label="Fold completed activity"
+              checked={preferences.foldTimeline}
+              id="chat-fold-timeline"
+              ink={false}
+              onCheckedChange={(foldTimeline) => save({ foldTimeline })}
+            />
+          </SettingsRow>
+        </SettingsAdvancedDisclosure>
       </SettingsSectionCard>
 
       <SettingsSectionCard

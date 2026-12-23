@@ -20,6 +20,7 @@ type SkillsCatalogState = {
   projects: WorkspaceProject[]
   activeProject: WorkspaceProject | undefined
   projectId: string | undefined
+  selectProject: (projectId: string) => void
   current: SkillsCatalogResult | null
   refresh: () => void
 }
@@ -30,6 +31,10 @@ const loadError = (message: string, subject: string): string =>
 /** Coordinates workspace and skill catalog reads behind one settings seam. */
 function useSkillsCatalog(initialProjectId?: string): SkillsCatalogState {
   const [revision, setRevision] = React.useState(0)
+  const [override, setOverride] = React.useState<{
+    base: string | undefined
+    projectId: string
+  } | null>(null)
   const [workspaceResult, setWorkspaceResult] = React.useState<WorkspacesResult | null>(null)
 
   React.useEffect(() => {
@@ -53,11 +58,19 @@ function useSkillsCatalog(initialProjectId?: string): SkillsCatalogState {
 
   const currentWorkspaces = workspaceResult?.revision === revision ? workspaceResult : null
   const projects = currentWorkspaces?.projects ?? []
+  const effectiveProjectId =
+    override && override.base === initialProjectId ? override.projectId : initialProjectId
   const activeProject =
-    projects.find(({ id }) => id === initialProjectId) ??
+    projects.find(({ id }) => id === effectiveProjectId) ??
     projects.find(({ isDefault }) => isDefault) ??
     projects[0]
   const projectId = activeProject?.id
+  const selectProject = React.useCallback(
+    (nextId: string) => {
+      setOverride({ base: initialProjectId, projectId: nextId })
+    },
+    [initialProjectId]
+  )
   const [result, setResult] = React.useState<SkillsCatalogResult | null>(null)
 
   React.useEffect(() => {
@@ -87,7 +100,15 @@ function useSkillsCatalog(initialProjectId?: string): SkillsCatalogState {
     setRevision((value) => value + 1)
   }, [])
 
-  return { currentWorkspaces, projects, activeProject, projectId, current, refresh }
+  return {
+    currentWorkspaces,
+    projects,
+    activeProject,
+    projectId,
+    selectProject,
+    current,
+    refresh
+  }
 }
 
 export { useSkillsCatalog, type SkillsCatalogState }

@@ -10,6 +10,7 @@ import {
   IconTooltipButton,
   RadioSelect
 } from '@mico/ui'
+import type { SessionCacheDiagnostics } from '@shared/ipc/schemas/diagnostics'
 import type { UsagePeriod, UsageRow } from '@shared/ipc/schemas/system-settings'
 import {
   ActivityIcon,
@@ -31,7 +32,12 @@ import {
   type SegmentedBarItem,
   SettingsSegmentedControl
 } from '../settings-controls'
-import { SettingsAlert, SettingsPageShell, SettingsSectionCard } from '../settings-shell'
+import {
+  SettingsAdvancedDisclosure,
+  SettingsAlert,
+  SettingsPageShell,
+  SettingsSectionCard
+} from '../settings-shell'
 import { StatList, SystemFeedback } from '../system-feedback'
 import { useSystemSettings } from '../use-system-settings'
 
@@ -160,7 +166,8 @@ function UsageReport({ rows }: { rows: UsageRow[] }): React.JSX.Element {
 
   const inputCount = input ?? 0
   const cacheReadCount = cacheRead ?? 0
-  const cacheDenominator = inputCount + cacheReadCount
+  const cacheWriteCount = cacheWrite ?? 0
+  const cacheDenominator = inputCount + cacheReadCount + cacheWriteCount
   const cacheHitRate =
     cacheDenominator > 0 ? `${Math.round((cacheReadCount / cacheDenominator) * 100)}%` : '—'
 
@@ -180,7 +187,7 @@ function UsageReport({ rows }: { rows: UsageRow[] }): React.JSX.Element {
   return (
     <>
       <SettingsSectionCard
-        description={`${formatCount(reportedSteps)} of ${formatCount(steps)} model steps reported total usage. Large records over 256 KiB are excluded from token counts.`}
+        description={`${formatCount(reportedSteps)} of ${formatCount(steps)} model steps reported usage across saved conversations.`}
         icon={<ActivityIcon />}
         title="Activity"
       >
@@ -194,6 +201,7 @@ function UsageReport({ rows }: { rows: UsageRow[] }): React.JSX.Element {
           <MetricTile icon={<ActivityIcon />} label="Runs" value={formatCount(runs)} />
           <MetricTile icon={<WrenchIcon />} label="Tool calls" value={formatCount(calls)} />
           <MetricTile
+            caption="Reads / all prompt input"
             icon={<ZapIcon />}
             label="Cache hit rate"
             tone="success"
@@ -304,6 +312,12 @@ function ContextInspector({
           colorVar: 'var(--ll-grass)'
         },
         {
+          id: 'compactionCheckpoint',
+          label: 'Compaction checkpoint',
+          value: breakdown.compactionCheckpoint ?? 0,
+          colorVar: 'var(--ll-lemon)'
+        },
+        {
           id: 'conversationText',
           label: 'Conversation',
           value: breakdown.conversationText,
@@ -411,10 +425,84 @@ function ContextInspector({
   )
 }
 
+function SessionCacheCoverage({
+  activeConversationId
+}: {
+  activeConversationId?: string | null
+}): React.JSX.Element | null {
+  const [cacheState, setCacheState] = React.useState<{
+    conversationId: string
+    data: SessionCacheDiagnostics
+  } | null>(null)
+  const [error, setError] = React.useState<string | null>(null)
+
+  React.useEffect(() => {
+    if (!activeConversationId || !window.api?.sessions?.cacheDiagnostics) {
+      return
+    }
+    let active = true
+    void window.api.sessions
+      .cacheDiagnostics(activeConversationId)
+      .then((result) => {
+        if (active) {
+          setCacheState({ conversationId: activeConversationId, data: result })
+          setError(null)
+        }
+      })
+      .catch(() => {
+        if (active) setError('Could not load session cache coverage.')
+      })
+    return () => {
+      active = false
+    }
+  }, [activeConversationId])
+
+  if (!activeConversationId) return null
+
+  const cache = cacheState?.conversationId === activeConversationId ? cacheState.data : null
+  const denom =
+    (cache?.inputTokens ?? 0) + (cache?.cachedInputTokens ?? 0) + (cache?.cacheWriteTokens ?? 0)
+  const hitRate =
+    denom > 0 && cache?.cachedInputTokens !== null && cache?.cachedInputTokens !== undefined
+      ? `${Math.round((cache.cachedInputTokens / denom) * 100)}%`
+      : '—'
+
+  return (
+    <SettingsAdvancedDisclosure
+      defaultOpen={false}
+      placement="standalone"
+      summary={cache ? `${hitRate} hit rate` : 'Active session'}
+      title="Session cache coverage"
+      contentClassName="divide-y-0 p-4"
+    >
+      {error ? (
+        <SettingsAlert>{error}</SettingsAlert>
+      ) : cache ? (
+        <StatList
+          items={[
+            ['Session cache hit rate', hitRate],
+            [
+              'Cached model steps',
+              `${cache.cachedSteps.toLocaleString()} / ${cache.tokenSteps.toLocaleString()}`
+            ],
+            ['Cache reads', formatCount(cache.cachedInputTokens)],
+            ['Cache writes', formatCount(cache.cacheWriteTokens)],
+            ['Uncached input', formatCount(cache.inputTokens)]
+          ]}
+        />
+      ) : (
+        <p className="text-xs text-text-tertiary">Loading session cache diagnostics…</p>
+      )}
+    </SettingsAdvancedDisclosure>
+  )
+}
+
 function UsageSettings({
-  contextMeasurement
+  contextMeasurement,
+  activeConversationId
 }: {
   contextMeasurement?: ContextMeasurement
+  activeConversationId?: string | null
 }): React.JSX.Element {
   const [period, setPeriod] = React.useState<UsagePeriod>('30')
   const state = useSystemSettings('usage', period)
@@ -470,6 +558,7 @@ function UsageSettings({
         </div>
       ) : null}
       <ContextInspector measurement={contextMeasurement} />
+      <SessionCacheCoverage activeConversationId={activeConversationId} />
     </SettingsPageShell>
   )
 }

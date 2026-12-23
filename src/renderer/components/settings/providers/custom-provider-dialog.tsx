@@ -27,7 +27,7 @@ import {
 } from '@renderer/components/providers/provider-icon'
 import { useProviderLibraryActions } from '@renderer/components/providers/provider-library'
 import {
-  CustomProviderSchema,
+  CustomProviderInputSchema,
   ProviderBaseUrlSchema,
   ProviderHeadersSchema
 } from '@shared/data/schemas/provider'
@@ -112,6 +112,167 @@ function buildCustomProviderLogoIcons(
   return cachedLogoIcons
 }
 
+function ProviderIconPicker({
+  active = true,
+  value,
+  onValueChange
+}: {
+  active?: boolean
+  value: string
+  onValueChange: (iconId: string) => void
+}): React.JSX.Element {
+  const [iconSearch, setIconSearch] = React.useState('')
+  const [isMenuOpen, setIsMenuOpen] = React.useState(false)
+  const [previewedIcon, setPreviewedIcon] = React.useState<{ id: string; label: string } | null>(
+    null
+  )
+  const [vendorProviderIcons, setVendorProviderIcons] = React.useState<
+    readonly CustomProviderIcon[]
+  >(() => {
+    const cachedSources = getCachedProviderLogoSources()
+    return cachedSources ? buildCustomProviderLogoIcons(cachedSources) : []
+  })
+  const iconPreviewId = React.useId()
+  const searchRef = React.useRef<HTMLInputElement>(null)
+  const allIcons = React.useMemo<readonly CustomProviderIcon[]>(
+    () => [...customProviderIcons, ...vendorProviderIcons],
+    [vendorProviderIcons]
+  )
+  const selectedIcon = allIcons.find((icon) => icon.id === value) ?? customProviderIcons[0]
+  const normalizedSearch = iconSearch.trim().toLocaleLowerCase()
+  const visibleIcons = React.useMemo(
+    () =>
+      allIcons.filter(
+        ({ id, label }) =>
+          !normalizedSearch ||
+          label.toLocaleLowerCase().includes(normalizedSearch) ||
+          id.includes(normalizedSearch)
+      ),
+    [allIcons, normalizedSearch]
+  )
+
+  React.useEffect(() => {
+    if ((!active && !isMenuOpen) || vendorProviderIcons.length > 0) return
+
+    let alive = true
+    void loadProviderLogoSources()
+      .then((sources) => {
+        if (alive) {
+          setVendorProviderIcons(buildCustomProviderLogoIcons(sources))
+        }
+      })
+      .catch(() => undefined)
+
+    return () => {
+      alive = false
+    }
+  }, [active, isMenuOpen, vendorProviderIcons.length])
+
+  React.useEffect(() => {
+    const animationFrame = isMenuOpen
+      ? requestAnimationFrame(() => searchRef.current?.focus())
+      : null
+
+    return () => {
+      if (animationFrame !== null) {
+        cancelAnimationFrame(animationFrame)
+      }
+    }
+  }, [isMenuOpen])
+
+  const handleMenuOpenChange = (menuOpen: boolean): void => {
+    setIsMenuOpen(menuOpen)
+    if (!menuOpen) {
+      setIconSearch('')
+      setPreviewedIcon(null)
+    }
+  }
+
+  return (
+    <DropdownMenu onOpenChange={handleMenuOpenChange} open={isMenuOpen}>
+      <DropdownMenuTrigger asChild>
+        <Button
+          aria-label={selectedIcon.label}
+          className="group/icon-picker w-full justify-between rounded-lg border-border-subtle bg-surface-primary hover:bg-surface-hover"
+          ink={false}
+          type="button"
+          variant="outline"
+        >
+          <span className="flex items-center gap-2">
+            {selectedIcon.preview}
+            {selectedIcon.label}
+          </span>
+          <ChevronDownIcon
+            aria-hidden="true"
+            className="size-3.5 text-text-tertiary transition-transform duration-150 ease-out group-data-[state=open]/icon-picker:rotate-180 motion-reduce:transition-none"
+          />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent className="max-w-[calc(100vw-4rem)]" ink={false}>
+        <div className="p-1">
+          <Input
+            aria-label="Search provider icons"
+            className="border-border-subtle bg-surface-well"
+            ink={false}
+            onChange={(event) => setIconSearch(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey) {
+                event.stopPropagation()
+              }
+            }}
+            placeholder="Search icons"
+            ref={searchRef}
+            type="search"
+            value={iconSearch}
+          />
+        </div>
+        <div
+          className="max-h-96 overflow-y-auto p-1"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) {
+              setPreviewedIcon(null)
+            }
+          }}
+          onMouseLeave={() => setPreviewedIcon(null)}
+        >
+          <DropdownMenuRadioGroup
+            className="grid grid-cols-7 gap-1"
+            onValueChange={onValueChange}
+            value={value}
+          >
+            {visibleIcons.map(({ id, label, preview }) => (
+              <DropdownMenuRadioItem
+                aria-describedby={previewedIcon?.id === id ? iconPreviewId : undefined}
+                aria-label={label}
+                className="size-12 justify-center rounded-lg p-0 data-[state=checked]:bg-accent data-[state=checked]:text-accent-foreground *:data-[slot=dropdown-menu-radio-item-indicator]:hidden"
+                key={id}
+                onFocus={() => setPreviewedIcon({ id, label })}
+                onMouseEnter={() => setPreviewedIcon({ id, label })}
+                value={id}
+              >
+                {preview}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </div>
+        <div className="flex min-h-7 items-center border-t border-border-hairline px-2 py-1 text-xs">
+          {previewedIcon ? (
+            <span
+              className="truncate font-medium text-text-primary"
+              id={iconPreviewId}
+              role="tooltip"
+            >
+              {previewedIcon.label}
+            </span>
+          ) : (
+            <span className="truncate text-text-tertiary">{selectedIcon.label}</span>
+          )}
+        </div>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 function CustomProviderDialog({
   children,
   onAdded,
@@ -131,68 +292,9 @@ function CustomProviderDialog({
   const [customProviderApiFormat, setCustomProviderApiFormat] = React.useState('openai-compatible')
   const [customProviderHeaders, setCustomProviderHeaders] = React.useState('')
   const [customProviderError, setCustomProviderError] = React.useState<string | null>(null)
-  const [customProviderIconSearch, setCustomProviderIconSearch] = React.useState('')
-  const [isCustomProviderIconMenuOpen, setIsCustomProviderIconMenuOpen] = React.useState(false)
-  const [previewedIcon, setPreviewedIcon] = React.useState<{ id: string; label: string } | null>(
-    null
-  )
-  const [vendorProviderIcons, setVendorProviderIcons] = React.useState<
-    readonly CustomProviderIcon[]
-  >(() => {
-    const cachedSources = getCachedProviderLogoSources()
-    return cachedSources ? buildCustomProviderLogoIcons(cachedSources) : []
-  })
-  const iconPreviewId = React.useId()
-  const customProviderIconSearchRef = React.useRef<HTMLInputElement>(null)
-  const allCustomProviderIcons = React.useMemo<readonly CustomProviderIcon[]>(
-    () => [...customProviderIcons, ...vendorProviderIcons],
-    [vendorProviderIcons]
-  )
-  const selectedCustomProviderIcon =
-    allCustomProviderIcons.find((icon) => icon.id === customProviderIcon) ?? customProviderIcons[0]
   const selectedCustomProviderApiFormat =
     customProviderApiFormats.find(({ value }) => value === customProviderApiFormat) ??
     customProviderApiFormats[0]
-  const normalizedIconSearch = customProviderIconSearch.trim().toLocaleLowerCase()
-  const visibleCustomProviderIcons = React.useMemo(
-    () =>
-      allCustomProviderIcons.filter(
-        ({ id, label }) =>
-          !normalizedIconSearch ||
-          label.toLocaleLowerCase().includes(normalizedIconSearch) ||
-          id.includes(normalizedIconSearch)
-      ),
-    [allCustomProviderIcons, normalizedIconSearch]
-  )
-
-  React.useEffect(() => {
-    if (!open || vendorProviderIcons.length > 0) return
-
-    let active = true
-    void loadProviderLogoSources()
-      .then((sources) => {
-        if (active) {
-          setVendorProviderIcons(buildCustomProviderLogoIcons(sources))
-        }
-      })
-      .catch(() => undefined)
-
-    return () => {
-      active = false
-    }
-  }, [open, vendorProviderIcons.length])
-
-  React.useEffect(() => {
-    const animationFrame = isCustomProviderIconMenuOpen
-      ? requestAnimationFrame(() => customProviderIconSearchRef.current?.focus())
-      : null
-
-    return () => {
-      if (animationFrame !== null) {
-        cancelAnimationFrame(animationFrame)
-      }
-    }
-  }, [isCustomProviderIconMenuOpen])
 
   const setApiFormat = (apiFormat: string): void => {
     setCustomProviderApiFormat(apiFormat)
@@ -206,22 +308,11 @@ function CustomProviderDialog({
     setCustomProviderApiFormat('openai-compatible')
     setCustomProviderHeaders('')
     setCustomProviderError(null)
-    setCustomProviderIconSearch('')
-    setIsCustomProviderIconMenuOpen(false)
-    setPreviewedIcon(null)
   }
 
   const handleOpenChange = (nextOpen: boolean): void => {
     if (!nextOpen) resetCustomProviderForm()
     onOpenChange(nextOpen)
-  }
-
-  const handleIconMenuOpenChange = (menuOpen: boolean): void => {
-    setIsCustomProviderIconMenuOpen(menuOpen)
-    if (!menuOpen) {
-      setCustomProviderIconSearch('')
-      setPreviewedIcon(null)
-    }
   }
 
   const submitCustomProvider = async (): Promise<void> => {
@@ -251,7 +342,7 @@ function CustomProviderDialog({
       return
     }
 
-    const result = CustomProviderSchema.omit({ id: true }).safeParse({
+    const result = CustomProviderInputSchema.safeParse({
       apiFormat: customProviderApiFormat,
       apiKey: customProviderApiKey.trim() || undefined,
       baseUrl: baseUrlResult.data,
@@ -303,97 +394,11 @@ function CustomProviderDialog({
             </Field>
             <fieldset aria-label="Provider icon" className="space-y-1.5">
               <legend className="text-sm font-medium text-foreground">Icon</legend>
-              <DropdownMenu
-                onOpenChange={handleIconMenuOpenChange}
-                open={isCustomProviderIconMenuOpen}
-              >
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    aria-label={selectedCustomProviderIcon.label}
-                    className="group/icon-picker w-full justify-between rounded-lg border-border-subtle bg-surface-primary hover:bg-surface-hover"
-                    ink={false}
-                    type="button"
-                    variant="outline"
-                  >
-                    <span className="flex items-center gap-2">
-                      {selectedCustomProviderIcon.preview}
-                      {selectedCustomProviderIcon.label}
-                    </span>
-                    <ChevronDownIcon
-                      aria-hidden="true"
-                      className="size-3.5 text-text-tertiary transition-transform duration-150 ease-out group-data-[state=open]/icon-picker:rotate-180 motion-reduce:transition-none"
-                    />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent className="max-w-[calc(100vw-4rem)]" ink={false}>
-                  <div className="p-1">
-                    <Input
-                      aria-label="Search provider icons"
-                      className="border-border-subtle bg-surface-well"
-                      ink={false}
-                      onChange={(event) => setCustomProviderIconSearch(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (
-                          event.key.length === 1 &&
-                          !event.ctrlKey &&
-                          !event.altKey &&
-                          !event.metaKey
-                        ) {
-                          event.stopPropagation()
-                        }
-                      }}
-                      placeholder="Search icons"
-                      ref={customProviderIconSearchRef}
-                      type="search"
-                      value={customProviderIconSearch}
-                    />
-                  </div>
-                  <div
-                    className="max-h-96 overflow-y-auto p-1"
-                    onBlur={(event) => {
-                      if (!event.currentTarget.contains(event.relatedTarget)) {
-                        setPreviewedIcon(null)
-                      }
-                    }}
-                    onMouseLeave={() => setPreviewedIcon(null)}
-                  >
-                    <DropdownMenuRadioGroup
-                      className="grid grid-cols-7 gap-1"
-                      onValueChange={setCustomProviderIcon}
-                      value={customProviderIcon}
-                    >
-                      {visibleCustomProviderIcons.map(({ id, label, preview }) => (
-                        <DropdownMenuRadioItem
-                          aria-describedby={previewedIcon?.id === id ? iconPreviewId : undefined}
-                          aria-label={label}
-                          className="size-12 justify-center rounded-lg p-0 data-[state=checked]:bg-accent data-[state=checked]:text-accent-foreground *:data-[slot=dropdown-menu-radio-item-indicator]:hidden"
-                          key={id}
-                          onFocus={() => setPreviewedIcon({ id, label })}
-                          onMouseEnter={() => setPreviewedIcon({ id, label })}
-                          value={id}
-                        >
-                          {preview}
-                        </DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </div>
-                  <div className="flex min-h-7 items-center border-t border-border-hairline px-2 py-1 text-xs">
-                    {previewedIcon ? (
-                      <span
-                        className="truncate font-medium text-text-primary"
-                        id={iconPreviewId}
-                        role="tooltip"
-                      >
-                        {previewedIcon.label}
-                      </span>
-                    ) : (
-                      <span className="truncate text-text-tertiary">
-                        {selectedCustomProviderIcon.label}
-                      </span>
-                    )}
-                  </div>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <ProviderIconPicker
+                active={open}
+                onValueChange={setCustomProviderIcon}
+                value={customProviderIcon}
+              />
             </fieldset>
             <Field>
               <FieldLabel htmlFor="custom-provider-base-url">Base URL</FieldLabel>
@@ -478,4 +483,4 @@ function CustomProviderDialog({
   )
 }
 
-export { CustomProviderDialog, customProviderApiFormats }
+export { CustomProviderDialog, ProviderIconPicker, customProviderApiFormats }

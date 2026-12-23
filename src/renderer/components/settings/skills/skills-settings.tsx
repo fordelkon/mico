@@ -1,4 +1,4 @@
-import type { SkillCatalog, SkillSource } from '@mico/coding-agent/contracts'
+import type { SkillCatalog, SkillSource, SkillTrustGrade } from '@mico/coding-agent/contracts'
 import {
   Badge,
   Button,
@@ -23,7 +23,7 @@ import {
 } from '@mico/ui'
 import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
 import { usePreferences } from '@renderer/hooks/use-preferences'
-import type { SkillSettings } from '@shared/ipc/schemas/skill-settings'
+import type { SkillSettings, SkillTrustPolicy } from '@shared/ipc/schemas/skill-settings'
 import {
   AlertTriangle,
   ChevronRight,
@@ -37,8 +37,10 @@ import {
 } from 'lucide-react'
 import * as React from 'react'
 
+import { type SegmentedOption, SettingsSegmentedControl } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
 import {
+  SettingsAdvancedDisclosure,
   SettingsAlert,
   SettingsCardAlert,
   SettingsPageShell,
@@ -50,6 +52,33 @@ import { useSkillsCatalog } from './use-skills-catalog'
 import './skills-settings.css'
 
 type Skill = SkillCatalog['skills'][number]
+
+const TRUST_POLICY_OPTIONS: readonly SegmentedOption<SkillTrustPolicy>[] = [
+  { value: 'reject-only', label: 'Reject only' },
+  { value: 'block-unsafe', label: 'Block Unsafe' },
+  { value: 'safe-only', label: 'Safe only' }
+]
+
+const TRUST_GRADE_META = {
+  SAFE: { label: 'Safe', variant: 'success' },
+  CAUTION: { label: 'Caution', variant: 'warning' },
+  UNSAFE: { label: 'Unsafe', variant: 'destructive' },
+  REJECT: { label: 'Reject', variant: 'destructive' }
+} as const satisfies Record<
+  SkillTrustGrade,
+  { label: string; variant: 'success' | 'warning' | 'destructive' }
+>
+
+function isBlockedByTrustPolicy(
+  grade: SkillTrustGrade | undefined,
+  policy: SkillTrustPolicy
+): boolean {
+  if (!grade) return false
+  if (grade === 'REJECT') return true
+  if (policy === 'block-unsafe' && grade === 'UNSAFE') return true
+  if (policy === 'safe-only' && grade !== 'SAFE') return true
+  return false
+}
 
 interface SkillsListProps {
   skills: Skill[]
@@ -164,8 +193,15 @@ function SkillsList({
         {skills.map((skill) => {
           const favorite = Boolean(preferences?.favorites.includes(skill.id))
           const disabledSource = Boolean(preferences?.disabledSources.includes(skill.source))
+          const trustPolicy = preferences?.trustPolicy ?? 'reject-only'
+          const trustBlocked = isBlockedByTrustPolicy(skill.trustGrade, trustPolicy)
           const isSkillDisabled =
-            disabledSource || Boolean(preferences?.disabledSkills.includes(skill.id))
+            disabledSource ||
+            trustBlocked ||
+            Boolean(preferences?.disabledSkills.includes(skill.id))
+          const trustMeta = skill.trustGrade ? TRUST_GRADE_META[skill.trustGrade] : undefined
+          const lintCount = skill.lintWarnings?.length ?? 0
+          const collisionCount = skill.collisions?.length ?? 0
 
           return (
             <div
@@ -190,6 +226,41 @@ function SkillsList({
                     >
                       {skill.name}
                     </span>
+                    {trustMeta ? (
+                      <Badge ink={false} size="sm" variant={trustMeta.variant}>
+                        {trustMeta.label}
+                      </Badge>
+                    ) : null}
+                    {skill.domain ? (
+                      <Badge
+                        className="border-border-hairline bg-surface-well text-text-secondary"
+                        ink={false}
+                        size="sm"
+                        variant="outline"
+                      >
+                        {skill.domain}
+                      </Badge>
+                    ) : null}
+                    {lintCount > 0 ? (
+                      <Badge
+                        className="font-mono text-[11px] tabular-nums"
+                        ink={false}
+                        size="sm"
+                        variant="warning"
+                      >
+                        {lintCount} lint
+                      </Badge>
+                    ) : null}
+                    {collisionCount > 0 ? (
+                      <Badge ink={false} size="sm" variant="warning">
+                        Overlap
+                      </Badge>
+                    ) : null}
+                    {trustBlocked ? (
+                      <Badge ink={false} size="sm" variant="secondary">
+                        Blocked by policy
+                      </Badge>
+                    ) : null}
                     {!skill.userInvocable ? (
                       <Badge ink={false} size="sm" variant="secondary">
                         Model only
@@ -227,14 +298,20 @@ function SkillsList({
                       })
                     }
                     size="icon-sm"
-                    tooltip={favorite ? 'Remove from favorites' : 'Add to favorites'}
+                    tooltip={
+                      favorite ? 'Unpin from $ skill picker' : 'Pin to top of $ skill picker'
+                    }
                     type="button"
                     variant="ghost"
                   />
                   <Toggle
                     aria-label={`Enable ${skill.name}`}
-                    checked={!disabledSource && !preferences.disabledSkills.includes(skill.id)}
-                    disabled={saving || disabledSource}
+                    checked={
+                      !disabledSource &&
+                      !trustBlocked &&
+                      !preferences.disabledSkills.includes(skill.id)
+                    }
+                    disabled={saving || disabledSource || trustBlocked}
                     ink={false}
                     onCheckedChange={(enabled) =>
                       void update({
@@ -261,8 +338,10 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
   const { value, saving, update, error, reload } = usePreferences('skills')
   const {
     currentWorkspaces,
+    projects,
     activeProject,
     projectId,
+    selectProject,
     current,
     refresh: refreshCatalog
   } = useSkillsCatalog(initialProjectId)
@@ -290,9 +369,17 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
     }))
     .filter((group) => group.skills.length > 0)
   const visible = skills.filter((skill) => !collapsedSources.includes(skill.source))
-  const editable = visible.filter((skill) => !value?.disabledSources.includes(skill.source))
+  const trustPolicy = value?.trustPolicy ?? 'reject-only'
+  const editable = visible.filter(
+    (skill) =>
+      !value?.disabledSources.includes(skill.source) &&
+      !isBlockedByTrustPolicy(skill.trustGrade, trustPolicy)
+  )
   const enabledVisibleCount = value
     ? editable.filter((skill) => !value.disabledSkills.includes(skill.id)).length
+    : 0
+  const policyAdvancedCount = value
+    ? (value.trustPolicy !== 'reject-only' ? 1 : 0) + (value.suggestExtraction ? 1 : 0)
     : 0
 
   const changeAll = (enabled: boolean): void => {
@@ -327,17 +414,35 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
     <>
       <SettingsPageShell
         actions={
-          <Button
-            disabled={!currentWorkspaces}
-            ink={false}
-            onClick={refresh}
-            size="sm"
-            type="button"
-            variant="outline"
-          >
-            <RefreshCw aria-hidden="true" />
-            Refresh
-          </Button>
+          <>
+            {activeProject && projects.length > 1 ? (
+              <RadioSelect
+                align="end"
+                aria-label="Skills workspace"
+                ink={false}
+                onValueChange={(nextId) => {
+                  setSelection(null)
+                  selectProject(nextId)
+                }}
+                options={projects.map((candidate) => ({
+                  value: candidate.id,
+                  label: <span className="block max-w-40 truncate">{candidate.name}</span>
+                }))}
+                value={activeProject.id}
+              />
+            ) : null}
+            <Button
+              disabled={!currentWorkspaces}
+              ink={false}
+              onClick={refresh}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              <RefreshCw aria-hidden="true" />
+              Refresh
+            </Button>
+          </>
         }
         description={
           activeProject ? (
@@ -415,27 +520,56 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
                 </div>
               </CollapsibleContent>
             </Collapsible>
-            <SettingsRow
-              help={
-                <span id="extraction-help">
-                  {value.disabledSources.includes('project-agents')
-                    ? 'Enable Workspace · .agents in Skill sources to use this feature.'
-                    : 'After checks pass, Mico can propose a workflow for review. Approved skills stay in that project and run only when you select them.'}
-                </span>
+            <SettingsAdvancedDisclosure
+              customizedCount={policyAdvancedCount}
+              onReset={() =>
+                void update({
+                  ...value,
+                  trustPolicy: 'reject-only',
+                  suggestExtraction: false
+                })
               }
-              htmlFor="skills-suggest-extraction"
-              title="Suggest reusable skills"
+              resetDisabled={saving}
+              resetLabel="Reset policy"
+              summary="Reject only · extraction off"
+              title="Trust & extraction policy"
             >
-              <Toggle
-                aria-describedby="extraction-help"
-                aria-label="Suggest reusable skills"
-                checked={value.suggestExtraction ?? false}
-                disabled={saving || value.disabledSources.includes('project-agents')}
-                id="skills-suggest-extraction"
-                ink={false}
-                onCheckedChange={(checked) => void update({ ...value, suggestExtraction: checked })}
-              />
-            </SettingsRow>
+              <SettingsRow
+                help="Control which skill trust grades may load on new turns. Rejected skills are always disabled."
+                title="Skill trust policy"
+              >
+                <SettingsSegmentedControl
+                  aria-label="Skill trust policy"
+                  disabled={saving}
+                  onValueChange={(nextPolicy) => void update({ ...value, trustPolicy: nextPolicy })}
+                  options={TRUST_POLICY_OPTIONS}
+                  value={value.trustPolicy}
+                />
+              </SettingsRow>
+              <SettingsRow
+                help={
+                  <span id="extraction-help">
+                    {value.disabledSources.includes('project-agents')
+                      ? 'Enable Workspace · .agents in Skill sources to use this feature.'
+                      : 'After checks pass, Mico can propose a workflow for review. Approved skills stay in that project and run only when you select them.'}
+                  </span>
+                }
+                htmlFor="skills-suggest-extraction"
+                title="Suggest reusable skills"
+              >
+                <Toggle
+                  aria-describedby="extraction-help"
+                  aria-label="Suggest reusable skills"
+                  checked={value.suggestExtraction ?? false}
+                  disabled={saving || value.disabledSources.includes('project-agents')}
+                  id="skills-suggest-extraction"
+                  ink={false}
+                  onCheckedChange={(checked) =>
+                    void update({ ...value, suggestExtraction: checked })
+                  }
+                />
+              </SettingsRow>
+            </SettingsAdvancedDisclosure>
           </SettingsSectionCard>
         ) : null}
         <SettingsSectionCard

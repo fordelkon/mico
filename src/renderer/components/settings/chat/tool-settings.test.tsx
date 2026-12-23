@@ -12,9 +12,20 @@ it('user selects read-only when shell access is blocked, then the saved policy k
     skills: {},
     workspace: {}
   })
+  let current = initial
   const preferences = {
-    get: vi.fn<typeof window.api.preferences.get>().mockResolvedValue(initial),
-    update: vi.fn<typeof window.api.preferences.update>(async (patch) => ({ ...initial, ...patch }))
+    get: vi.fn<typeof window.api.preferences.get>().mockImplementation(async () => current),
+    update: vi.fn<typeof window.api.preferences.update>(async (patch) => {
+      current = PreferencesSchema.parse({
+        desktop: { ...current.desktop, ...patch.desktop },
+        skills: { ...current.skills, ...patch.skills },
+        agents: { ...current.agents, ...patch.agents },
+        workspace: { ...current.workspace, ...patch.workspace }
+      })
+      return current
+    }),
+    migrateLegacy: vi.fn<typeof window.api.preferences.migrateLegacy>(async () => current),
+    onChange: vi.fn<typeof window.api.preferences.onChange>(() => () => undefined)
   }
   Object.defineProperty(window, 'api', { configurable: true, value: { preferences } })
   render(<ToolSettings />)

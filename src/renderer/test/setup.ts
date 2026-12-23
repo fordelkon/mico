@@ -1,10 +1,12 @@
 import '@testing-library/jest-dom/vitest'
 
+import { __resetPreferencesStoreForTests } from '@renderer/hooks/use-preferences'
 import { cleanup } from '@testing-library/react'
 import { afterEach } from 'vitest'
 
 afterEach(() => {
   cleanup()
+  __resetPreferencesStoreForTests()
 })
 
 class ResizeObserverMock implements ResizeObserver {

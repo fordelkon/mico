@@ -10,6 +10,7 @@ import { Monitor, Moon, Palette, Sun } from 'lucide-react'
 import * as React from 'react'
 
 import { useAppearance } from '../../appearance-provider'
+import { SettingsSegmentedControl } from '../settings-controls'
 import { SettingsAlert, SettingsPageShell, SettingsSectionCard } from '../settings-shell'
 import { CodeThemeMenu } from './code-theme-menu'
 import { ReadingSettings } from './reading-settings'
@@ -217,7 +218,15 @@ function ThemePreferenceSection(): React.JSX.Element {
   )
 }
 
-function AppearanceSection({ appearance }: { appearance: Appearance }): React.JSX.Element {
+function AppearanceSection({
+  appearance,
+  activeAppearance,
+  onSelectAppearance
+}: {
+  appearance: Appearance
+  activeAppearance: Appearance
+  onSelectAppearance: (next: Appearance) => void
+}): React.JSX.Element {
   const { setThemePreferences, theme } = useAppearance()
   const codeThemeLabelId = React.useId()
   const keyboardNavPendingRef = React.useRef(false)
@@ -253,21 +262,36 @@ function AppearanceSection({ appearance }: { appearance: Appearance }): React.JS
   return (
     <SettingsSectionCard
       action={
-        <div className="appearance-settings__code-theme">
-          <span className="text-xs font-medium text-text-tertiary" id={codeThemeLabelId}>
-            Code theme
-          </span>
-          <CodeThemeMenu
-            appearance={appearance}
-            codeThemes={getCodeThemes(appearance)}
-            labelledBy={codeThemeLabelId}
-            onValueChange={selectCodeTheme}
-            value={selectedCodeTheme}
+        <div className="flex flex-wrap items-center gap-3">
+          <SettingsSegmentedControl
+            aria-label="Edit scheme for mode"
+            onValueChange={onSelectAppearance}
+            options={[
+              { value: 'light', label: activeAppearance === 'light' ? 'Light •' : 'Light' },
+              { value: 'dark', label: activeAppearance === 'dark' ? 'Dark •' : 'Dark' }
+            ]}
+            value={appearance}
           />
+          <div className="appearance-settings__code-theme">
+            <span className="text-xs font-medium text-text-tertiary" id={codeThemeLabelId}>
+              Code theme
+            </span>
+            <CodeThemeMenu
+              appearance={appearance}
+              codeThemes={getCodeThemes(appearance)}
+              labelledBy={codeThemeLabelId}
+              onValueChange={selectCodeTheme}
+              value={selectedCodeTheme}
+            />
+          </div>
         </div>
       }
       className="appearance-settings__panel"
-      description={`Select a color scheme for ${appearance} mode.`}
+      description={
+        appearance === activeAppearance
+          ? `Select a color scheme for ${appearance} mode.`
+          : `Editing ${appearance} mode scheme — applies automatically when ${appearance} mode is active.`
+      }
       headingId={`${appearance}-theme-heading`}
       icon={appearance === 'light' ? <Sun /> : <Moon />}
       surface="plain"
@@ -326,7 +350,15 @@ function AppearanceSection({ appearance }: { appearance: Appearance }): React.JS
 
 function AppearanceSettings(): React.JSX.Element {
   const { appearance, preference, error } = useAppearance()
-  const selectedAppearance = preference === 'system' ? appearance : preference
+  const resolvedAppearance: Appearance = preference === 'system' ? appearance : preference
+  const [editingOverride, setEditingOverride] = React.useState<{
+    base: Appearance
+    target: Appearance
+  } | null>(null)
+  const editingAppearance =
+    editingOverride && editingOverride.base === resolvedAppearance
+      ? editingOverride.target
+      : resolvedAppearance
 
   return (
     <SettingsPageShell
@@ -337,7 +369,11 @@ function AppearanceSettings(): React.JSX.Element {
     >
       {error ? <SettingsAlert variant="destructive">{error}</SettingsAlert> : null}
       <ThemePreferenceSection />
-      <AppearanceSection appearance={selectedAppearance} />
+      <AppearanceSection
+        activeAppearance={resolvedAppearance}
+        appearance={editingAppearance}
+        onSelectAppearance={(target) => setEditingOverride({ base: resolvedAppearance, target })}
+      />
       <ReadingSettings />
     </SettingsPageShell>
   )

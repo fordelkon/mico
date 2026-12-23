@@ -9,16 +9,16 @@ import {
   useProviderLibraryActions,
   useProviderLibraryState
 } from '@renderer/components/providers/provider-library'
+import { usePreferences } from '@renderer/hooks/use-preferences'
 import { BoxesIcon } from 'lucide-react'
 import * as React from 'react'
 
-import { useReadingEditor } from '../appearances/reading-preferences'
 import { settingsRowListClass } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
 import { SettingsCardAlert, SettingsSectionCard } from '../settings-shell'
 
 function ThinkingDepthSetting(): React.JSX.Element {
-  const { preferences, save, error } = useReadingEditor()
+  const { value: desktop, saving, error, patch } = usePreferences('desktop')
   const { commitProviderDrafts } = useProviderLibraryActions()
   const [capabilities, setCapabilities] = React.useState<ModelReasoningCapabilities | null>()
   const [modelError, setModelError] = React.useState<string>()
@@ -43,7 +43,7 @@ function ThinkingDepthSetting(): React.JSX.Element {
     }
   }, [commitProviderDrafts, attempt])
 
-  const depth = preferences.thinkingDepth
+  const depth = desktop?.defaultThinkingDepth ?? 'last'
   const unavailable =
     capabilities &&
     depth !== 'last' &&
@@ -75,7 +75,11 @@ function ThinkingDepthSetting(): React.JSX.Element {
         help={
           unavailable
             ? 'This model uses its default depth. Your choice still applies to compatible models.'
-            : 'Existing chats keep their own settings.'
+            : depth === 'last' &&
+                desktop?.lastThinkingEffort &&
+                desktop.lastThinkingEffort !== 'default'
+              ? `Last used depth (${thinkingEffortLabels[desktop.lastThinkingEffort]}) persists across restarts. Existing chats keep their own settings.`
+              : 'Existing chats keep their own settings.'
         }
         title="Thinking depth"
       >
@@ -85,8 +89,9 @@ function ThinkingDepthSetting(): React.JSX.Element {
           <RadioSelect
             align="end"
             aria-label="Thinking depth"
+            disabled={saving || !desktop}
             ink={false}
-            onValueChange={(thinkingDepth) => save({ thinkingDepth })}
+            onValueChange={(defaultThinkingDepth) => void patch({ defaultThinkingDepth })}
             options={[
               { value: 'last', label: 'Last used' },
               { value: 'default', label: 'Model default' },

@@ -7,8 +7,20 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SkillsSettings } from './skills-settings'
 
 const projects = [
-  { id: 'default', name: 'Default', rootPath: '/workspaces/default', isDefault: true },
-  { id: 'active', name: 'Active project', rootPath: '/projects/active', isDefault: false }
+  {
+    id: 'default',
+    name: 'Default',
+    rootPath: '/workspaces/default',
+    isDefault: true,
+    available: true
+  },
+  {
+    id: 'active',
+    name: 'Active project',
+    rootPath: '/projects/active',
+    isDefault: false,
+    available: true
+  }
 ]
 const catalog: SkillCatalog = {
   skills: [
@@ -31,13 +43,25 @@ const skillsApi = {
 const listProjects = vi.fn<WorkspacesAPI['list']>()
 const preferences = {
   get: vi.fn<typeof window.api.preferences.get>(),
-  update: vi.fn<typeof window.api.preferences.update>()
+  update: vi.fn<typeof window.api.preferences.update>(),
+  migrateLegacy: vi.fn<typeof window.api.preferences.migrateLegacy>(),
+  onChange: vi.fn<typeof window.api.preferences.onChange>(() => () => undefined)
 }
 
 beforeEach(() => {
-  const initial = PreferencesSchema.parse({ skills: {}, desktop: {}, agents: {}, workspace: {} })
-  preferences.get.mockReset().mockResolvedValue(initial)
-  preferences.update.mockReset().mockImplementation(async (patch) => ({ ...initial, ...patch }))
+  let current = PreferencesSchema.parse({ skills: {}, desktop: {}, agents: {}, workspace: {} })
+  preferences.get.mockReset().mockImplementation(async () => current)
+  preferences.update.mockReset().mockImplementation(async (patch) => {
+    current = PreferencesSchema.parse({
+      desktop: { ...current.desktop, ...patch.desktop },
+      skills: { ...current.skills, ...patch.skills },
+      agents: { ...current.agents, ...patch.agents },
+      workspace: { ...current.workspace, ...patch.workspace }
+    })
+    return current
+  })
+  preferences.migrateLegacy.mockReset().mockImplementation(async () => current)
+  preferences.onChange.mockReset().mockImplementation(() => () => undefined)
   listProjects.mockReset().mockResolvedValue(projects)
   skillsApi.list
     .mockReset()
@@ -58,6 +82,7 @@ describe('SkillsSettings', () => {
   it('user enables skill extraction when editing preferences, then the opt-in is saved', async () => {
     const user = userEvent.setup()
     render(<SkillsSettings initialProjectId="active" />)
+    await user.click(await screen.findByRole('button', { name: /Trust & extraction policy/ }))
     const toggle = await screen.findByRole('switch', { name: 'Suggest reusable skills' })
     expect(toggle).not.toBeChecked()
     await user.click(toggle)
@@ -100,6 +125,7 @@ describe('SkillsSettings', () => {
     expect(toggle).toBeDisabled()
     expect(preferences.update).toHaveBeenLastCalledWith({
       skills: {
+        trustPolicy: 'reject-only',
         disabledSources: ['project-agents'],
         disabledSkills: ['project-agents:review'],
         favorites: []

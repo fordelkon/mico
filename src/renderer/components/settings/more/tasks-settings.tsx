@@ -9,9 +9,6 @@ import {
   AlertDialogTitle,
   Badge,
   Button,
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
   Dialog,
   DialogBody,
   DialogContent,
@@ -32,58 +29,70 @@ import {
   IconTooltipButton,
   Input,
   RadioSelect,
+  Spinner,
   Textarea,
   Toggle
 } from '@mico/ui'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import {
+  MAX_SCHEDULED_TASKS,
+  ScheduledTaskInputSchema,
+  type ScheduledTaskView,
+  type TaskCadence,
+  type TaskExecutionMode,
+  type TaskRunStatus
+} from '@shared/ipc/schemas/tasks'
+import type * as z from 'zod'
+import {
+  ArrowUpRightIcon,
+  BellIcon,
   CalendarClockIcon,
   CheckIcon,
-  ChevronRightIcon,
   ClockIcon,
   CopyIcon,
   FolderIcon,
   PencilIcon,
+  PlayIcon,
   PlusIcon,
+  RefreshCwIcon,
   SparklesIcon,
   Trash2Icon
 } from 'lucide-react'
 import * as React from 'react'
-import * as z from 'zod'
 import {
   type SegmentedOption,
   SettingsSegmentedControl,
   settingsRowListClass
 } from '../settings-controls'
-import { SettingsAlert, SettingsPageShell, SettingsSectionCard } from '../settings-shell'
+import {
+  SettingsAdvancedDisclosure,
+  SettingsAlert,
+  SettingsPageShell,
+  SettingsSectionCard
+} from '../settings-shell'
 import { projectOptions } from '../workspaces/project-options'
 import { useWorkspaceSettings } from '../workspaces/use-workspace-settings'
-
-const STORAGE_KEY = 'mico.scheduled-tasks.v1'
-
-const CadenceSchema = z.enum(['daily', 'weekdays', 'weekly', 'manual'])
-type TaskCadence = z.output<typeof CadenceSchema>
-
-const ScheduledTaskSchema = z.strictObject({
-  id: z.uuid(),
-  title: z.string().trim().min(1).max(80),
-  prompt: z.string().trim().min(1).max(4000),
-  cadence: CadenceSchema,
-  time: z.string().regex(/^\d{2}:\d{2}$/),
-  projectId: z.string().min(1).max(512).nullable(),
-  notes: z.string().trim().max(1000),
-  enabled: z.boolean()
-})
-
-const ScheduledTasksListSchema = z.array(ScheduledTaskSchema).max(50)
-
-type ScheduledTask = z.output<typeof ScheduledTaskSchema>
 
 const CADENCE_OPTIONS: readonly SegmentedOption<TaskCadence>[] = [
   { value: 'daily', label: 'Daily' },
   { value: 'weekdays', label: 'Weekdays' },
   { value: 'weekly', label: 'Weekly' },
   { value: 'manual', label: 'Manual' }
+]
+
+const EXECUTION_MODE_OPTIONS: readonly SegmentedOption<TaskExecutionMode>[] = [
+  { value: 'remind', label: 'Remind with notification' },
+  { value: 'run-readonly', label: 'Run read-only in background' }
+]
+
+const DAY_OF_WEEK_OPTIONS: readonly { value: string; label: string }[] = [
+  { value: '0', label: 'Sunday' },
+  { value: '1', label: 'Monday' },
+  { value: '2', label: 'Tuesday' },
+  { value: '3', label: 'Wednesday' },
+  { value: '4', label: 'Thursday' },
+  { value: '5', label: 'Friday' },
+  { value: '6', label: 'Saturday' }
 ]
 
 const CADENCE_LABELS = {
@@ -93,11 +102,23 @@ const CADENCE_LABELS = {
   manual: 'Manual'
 } as const satisfies Record<TaskCadence, string>
 
+const STATUS_BADGES = {
+  reminded: { label: 'Reminded', variant: 'secondary' },
+  completed: { label: 'Completed', variant: 'success' },
+  failed: { label: 'Failed', variant: 'destructive' },
+  skipped: { label: 'Skipped', variant: 'warning' }
+} as const satisfies Record<
+  TaskRunStatus,
+  { label: string; variant: 'secondary' | 'success' | 'destructive' | 'warning' }
+>
+
 interface StarterTemplate {
   id: string
   title: string
   cadence: TaskCadence
   time: string
+  dayOfWeek: number
+  mode: TaskExecutionMode
   prompt: string
   notes: string
 }
@@ -108,6 +129,8 @@ const STARTER_TEMPLATES: readonly StarterTemplate[] = [
     title: 'Daily dependency check',
     cadence: 'daily',
     time: '09:00',
+    dayOfWeek: 1,
+    mode: 'remind',
     prompt:
       'Review outdated dependencies, lockfile drift, and security advisories in this workspace. Summarize high-priority updates before making any edits.',
     notes: 'Group findings by severity and call out any major version bumps.'
@@ -117,55 +140,65 @@ const STARTER_TEMPLATES: readonly StarterTemplate[] = [
     title: 'Weekly changelog summary',
     cadence: 'weekly',
     time: '10:00',
+    dayOfWeek: 1,
+    mode: 'run-readonly',
     prompt:
-      'Inspect commits merged over the last 7 days and draft a concise changelog grouped into Features, Fixes, and Internal improvements.',
-    notes: 'Focus on user-visible behavior and link relevant PRs or scopes.'
+      'Inspect recent changes in this workspace and draft a concise summary grouped into Features, Fixes, and Internal improvements.',
+    notes: 'Focus on user-visible behavior and cite affected files.'
   }
 ]
 
 type TaskValidationErrors = Partial<Record<'title' | 'prompt' | 'time' | 'notes', string>>
+type NormalizedTaskInput = z.output<typeof ScheduledTaskInputSchema>
 
-function loadTasksFromStorage(): ScheduledTask[] {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
-    if (!raw) return []
-    const parsedJson: unknown = JSON.parse(raw)
-    const validated = ScheduledTasksListSchema.safeParse(parsedJson)
-    return validated.success ? validated.data : []
-  } catch {
-    return []
-  }
-}
-
-function saveTasksToStorage(tasks: readonly ScheduledTask[]): boolean {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks))
-    return true
-  } catch {
-    return false
-  }
-}
-
-function createEmptyTask(): ScheduledTask {
+function createEmptyTask(): NormalizedTaskInput {
   return {
     id: crypto.randomUUID(),
     title: '',
     prompt: '',
     cadence: 'daily',
     time: '09:00',
+    dayOfWeek: 1,
     projectId: null,
     notes: '',
+    mode: 'remind',
     enabled: true
   }
 }
 
-function formatCopyText(task: ScheduledTask): string {
-  if (!task.notes.trim()) return task.prompt
-  return `${task.prompt}\n\nNotes:\n${task.notes}`
+function toTaskInput(task: ScheduledTaskView): NormalizedTaskInput {
+  return {
+    id: task.id,
+    title: task.title,
+    prompt: task.prompt,
+    cadence: task.cadence,
+    time: task.time,
+    dayOfWeek: task.dayOfWeek,
+    projectId: task.projectId,
+    notes: task.notes,
+    mode: task.mode,
+    enabled: task.enabled
+  }
+}
+
+function formatCopyText(task: Pick<NormalizedTaskInput, 'prompt' | 'notes'>): string {
+  const notes = task.notes?.trim() ?? ''
+  if (!notes) return task.prompt
+  return `${task.prompt}\n\nNotes:\n${notes}`
+}
+
+function formatDateTime(timestamp: number): string {
+  return new Date(timestamp).toLocaleString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  })
 }
 
 function workspaceName(projectId: string | null, projects: readonly WorkspaceProject[]): string {
-  if (projectId === null) return 'All workspaces'
+  if (projectId === null) return 'Default workspace'
   const match = projects.find((project) => project.id === projectId)
   return match ? match.name : 'Archived workspace'
 }
@@ -174,20 +207,30 @@ function TaskRow({
   task,
   projects,
   copied,
+  running,
+  disabled,
   onCopy,
+  onRunNow,
+  onOpenSession,
   onToggle,
   onEdit,
   onDelete
 }: {
-  task: ScheduledTask
+  task: ScheduledTaskView
   projects: readonly WorkspaceProject[]
   copied: boolean
+  running: boolean
+  disabled: boolean
   onCopy: () => void
+  onRunNow: () => void
+  onOpenSession?: (sessionId: string) => void
   onToggle: (enabled: boolean) => void
   onEdit: () => void
   onDelete: () => void
 }): React.JSX.Element {
   const scope = workspaceName(task.projectId, projects)
+  const dayLabel = DAY_OF_WEEK_OPTIONS[task.dayOfWeek]?.label
+  const lastStatus = task.lastRunStatus ? STATUS_BADGES[task.lastRunStatus] : null
 
   return (
     <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 px-4 py-3.5 transition-[background-color] duration-150 ease-out hover:bg-surface-hover motion-reduce:transition-none">
@@ -198,12 +241,14 @@ function TaskRow({
             : 'min-w-0 flex-[1_1_16rem] space-y-1.5 opacity-60'
         }
       >
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-[13.5px] leading-snug font-medium text-text-primary wrap-anywhere">
             {task.title}
           </span>
           <Badge ink={false} size="sm" variant="secondary">
-            {CADENCE_LABELS[task.cadence]}
+            {task.cadence === 'weekly' && dayLabel
+              ? `${CADENCE_LABELS[task.cadence]} (${dayLabel.slice(0, 3)})`
+              : CADENCE_LABELS[task.cadence]}
           </Badge>
           {task.cadence !== 'manual' ? (
             <span className="inline-flex items-center gap-1 rounded-md border border-border-hairline bg-surface-well px-1.5 py-0.5 font-mono text-[11px] text-text-secondary tabular-nums">
@@ -211,6 +256,19 @@ function TaskRow({
               {task.time}
             </span>
           ) : null}
+          <Badge
+            className="border-border-hairline bg-surface-well text-text-secondary"
+            ink={false}
+            size="sm"
+            variant="outline"
+          >
+            {task.mode === 'run-readonly' ? (
+              <SparklesIcon aria-hidden="true" className="size-2.5 text-brand" />
+            ) : (
+              <BellIcon aria-hidden="true" className="size-2.5" />
+            )}
+            {task.mode === 'run-readonly' ? 'Read-only background' : 'Notification'}
+          </Badge>
           <Badge ink={false} size="sm" variant="outline">
             <FolderIcon aria-hidden="true" />
             <span className="max-w-40 truncate">{scope}</span>
@@ -222,21 +280,76 @@ function TaskRow({
         {task.notes ? (
           <p className="line-clamp-1 text-[11px] text-text-tertiary">Notes: {task.notes}</p>
         ) : null}
+
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5 text-[11px] text-text-tertiary tabular-nums">
+          {task.nextRunAt ? (
+            <span>Next run: {formatDateTime(task.nextRunAt)}</span>
+          ) : (
+            <span>{task.cadence === 'manual' ? 'Manual only' : 'Paused'}</span>
+          )}
+          {task.lastRunAt && lastStatus ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1.5">
+                <span>Last run: {formatDateTime(task.lastRunAt)}</span>
+                <Badge ink={false} size="sm" variant={lastStatus.variant}>
+                  {lastStatus.label}
+                </Badge>
+              </span>
+            </>
+          ) : null}
+          {task.lastError ? (
+            <span className="text-danger wrap-anywhere">({task.lastError})</span>
+          ) : null}
+        </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
-        <Button ink={false} onClick={onCopy} size="xs" type="button" variant="outline">
-          {copied ? <CheckIcon className="text-success" /> : <CopyIcon />}
-          {copied ? 'Copied' : 'Copy prompt'}
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 pt-0.5">
+        {task.lastSessionId && onOpenSession ? (
+          <Button
+            disabled={disabled}
+            ink={false}
+            onClick={() => {
+              if (task.lastSessionId) onOpenSession(task.lastSessionId)
+            }}
+            size="xs"
+            type="button"
+            variant="outline"
+          >
+            Open chat
+            <ArrowUpRightIcon className="size-3" />
+          </Button>
+        ) : null}
+        <Button
+          disabled={disabled || running}
+          ink={false}
+          onClick={onRunNow}
+          size="xs"
+          type="button"
+          variant="outline"
+        >
+          {running ? <Spinner /> : <PlayIcon className="size-3" />}
+          Run now
         </Button>
+        <IconTooltipButton
+          className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+          icon={copied ? <CheckIcon className="text-success" /> : <CopyIcon />}
+          ink={false}
+          label={`Copy prompt for ${task.title}`}
+          onClick={onCopy}
+          size="icon-sm"
+          tooltip={copied ? 'Copied' : 'Copy prompt'}
+        />
         <Toggle
           aria-label={`Enable ${task.title}`}
           checked={task.enabled}
+          disabled={disabled}
           ink={false}
           onCheckedChange={onToggle}
         />
         <IconTooltipButton
           className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+          disabled={disabled}
           icon={<PencilIcon />}
           ink={false}
           label={`Edit ${task.title}`}
@@ -246,6 +359,7 @@ function TaskRow({
         />
         <IconTooltipButton
           className="rounded-lg text-text-secondary hover:bg-danger-surface hover:text-danger"
+          disabled={disabled}
           icon={<Trash2Icon />}
           ink={false}
           label={`Delete ${task.title}`}
@@ -262,17 +376,20 @@ function TaskEditorDialog({
   draft,
   isExisting,
   projects,
+  saving,
+  error,
   onSave,
   onClose
 }: {
-  draft: ScheduledTask
+  draft: NormalizedTaskInput
   isExisting: boolean
   projects: WorkspaceProject[]
-  onSave: (task: ScheduledTask) => void
+  saving: boolean
+  error: string | null
+  onSave: (task: NormalizedTaskInput) => Promise<boolean>
   onClose: () => void
 }): React.JSX.Element {
-  const [task, setTask] = React.useState<ScheduledTask>(draft)
-  const [advancedOpen, setAdvancedOpen] = React.useState(Boolean(draft.notes.trim()))
+  const [task, setTask] = React.useState<NormalizedTaskInput>(draft)
   const [errors, setErrors] = React.useState<TaskValidationErrors>({})
 
   const promptId = React.useId()
@@ -294,18 +411,21 @@ function TaskEditorDialog({
     setErrors((prev) => (prev[field] ? { ...prev, [field]: undefined } : prev))
   }
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>): void => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
 
-    const candidate: ScheduledTask = {
+    const candidate: NormalizedTaskInput = {
       ...task,
       title: task.title.trim(),
       prompt: task.prompt.trim(),
       notes: task.notes.trim(),
-      time: task.time || '09:00'
+      time: task.time || '09:00',
+      dayOfWeek: task.dayOfWeek,
+      mode: task.mode,
+      enabled: task.enabled
     }
 
-    const parsed = ScheduledTaskSchema.safeParse(candidate)
+    const parsed = ScheduledTaskInputSchema.safeParse(candidate)
     if (!parsed.success) {
       const nextErrors: TaskValidationErrors = {}
       for (const issue of parsed.error.issues) {
@@ -320,14 +440,19 @@ function TaskEditorDialog({
     }
 
     setErrors({})
-    onSave(parsed.data)
-    onClose()
+    if (await onSave(parsed.data)) {
+      onClose()
+    }
   }
+
+  const mode = task.mode ?? 'remind'
+  const notesValue = task.notes ?? ''
+  const advancedCount = notesValue.trim().length > 0 ? 1 : 0
 
   return (
     <Dialog
       onOpenChange={(open) => {
-        if (!open) onClose()
+        if (!open && !saving) onClose()
       }}
       open
     >
@@ -337,15 +462,15 @@ function TaskEditorDialog({
             {isExisting ? 'Edit task' : 'New scheduled task'}
           </DialogTitle>
           <DialogDescription>
-            Save a recurring prompt reminder locally so you can review and run it in chat when
-            ready.
+            Schedule a desktop notification reminder or a bounded read-only background check while
+            Mico is running.
           </DialogDescription>
         </DialogHeader>
 
         <form
           className="flex min-h-0 flex-1 flex-col"
           id="scheduled-task-form"
-          onSubmit={handleSubmit}
+          onSubmit={(event) => void handleSubmit(event)}
         >
           <DialogBody className="-mx-(--dialog-p) flex min-w-0 flex-col gap-4 px-(--dialog-p) py-1">
             <Field invalid={Boolean(errors.prompt)}>
@@ -354,6 +479,7 @@ function TaskEditorDialog({
                 aria-invalid={Boolean(errors.prompt) || undefined}
                 autoFocus
                 className="min-h-28"
+                disabled={saving}
                 id={promptId}
                 ink={false}
                 maxLength={4000}
@@ -371,6 +497,7 @@ function TaskEditorDialog({
               <FieldLabel htmlFor={titleId}>Title</FieldLabel>
               <Input
                 aria-invalid={Boolean(errors.title) || undefined}
+                disabled={saving}
                 id={titleId}
                 ink={false}
                 maxLength={80}
@@ -385,9 +512,28 @@ function TaskEditorDialog({
             </Field>
 
             <Field>
+              <FieldLabel>Execution mode</FieldLabel>
+              <SettingsSegmentedControl
+                aria-label="Execution mode"
+                disabled={saving}
+                onValueChange={(nextMode) => setTask({ ...task, mode: nextMode })}
+                options={EXECUTION_MODE_OPTIONS}
+                value={mode}
+              />
+              {mode === 'run-readonly' ? (
+                <SettingsAlert className="mt-2" role="note" variant="info">
+                  Background turns run in a new conversation with built-in read-only tools only
+                  (Read, Grep, Glob), no shell or write access, fail-closed approvals, and a hard
+                  12-step / 3-minute cap.
+                </SettingsAlert>
+              ) : null}
+            </Field>
+
+            <Field>
               <FieldLabel>Cadence</FieldLabel>
               <SettingsSegmentedControl
                 aria-label="Task cadence"
+                disabled={saving}
                 onValueChange={(cadence) => setTask({ ...task, cadence })}
                 options={CADENCE_OPTIONS}
                 value={task.cadence}
@@ -395,12 +541,12 @@ function TaskEditorDialog({
             </Field>
 
             <div className="grid gap-3.5 sm:grid-cols-2">
-              <Field disabled={task.cadence === 'manual'} invalid={Boolean(errors.time)}>
+              <Field disabled={saving || task.cadence === 'manual'} invalid={Boolean(errors.time)}>
                 <FieldLabel htmlFor={timeId}>Time</FieldLabel>
                 <Input
                   aria-invalid={Boolean(errors.time) || undefined}
                   className="font-mono text-xs tabular-nums"
-                  disabled={task.cadence === 'manual'}
+                  disabled={saving || task.cadence === 'manual'}
                   id={timeId}
                   ink={false}
                   onChange={(event) => {
@@ -413,70 +559,100 @@ function TaskEditorDialog({
                 <FieldError ink={false}>{errors.time}</FieldError>
               </Field>
 
-              <Field>
+              {task.cadence === 'weekly' ? (
+                <Field disabled={saving}>
+                  <FieldLabel>Day of week</FieldLabel>
+                  <RadioSelect
+                    aria-label="Day of week"
+                    className="w-full max-w-full justify-between [&_span]:truncate"
+                    disabled={saving}
+                    ink={false}
+                    onValueChange={(day) => setTask({ ...task, dayOfWeek: Number(day) })}
+                    options={DAY_OF_WEEK_OPTIONS}
+                    value={String(task.dayOfWeek ?? 1)}
+                  />
+                </Field>
+              ) : (
+                <Field disabled={saving}>
+                  <FieldLabel>Workspace</FieldLabel>
+                  <RadioSelect
+                    aria-label="Task workspace"
+                    className="w-full max-w-full justify-between [&_span]:truncate"
+                    disabled={saving}
+                    ink={false}
+                    onValueChange={(projectId) =>
+                      setTask({ ...task, projectId: projectId || null })
+                    }
+                    options={options}
+                    value={scopeValue}
+                  />
+                </Field>
+              )}
+            </div>
+
+            {task.cadence === 'weekly' ? (
+              <Field disabled={saving}>
                 <FieldLabel>Workspace</FieldLabel>
                 <RadioSelect
                   aria-label="Task workspace"
                   className="w-full max-w-full justify-between [&_span]:truncate"
+                  disabled={saving}
                   ink={false}
                   onValueChange={(projectId) => setTask({ ...task, projectId: projectId || null })}
                   options={options}
                   value={scopeValue}
                 />
               </Field>
-            </div>
+            ) : null}
 
-            <Collapsible onOpenChange={setAdvancedOpen} open={advancedOpen}>
-              <CollapsibleTrigger asChild>
-                <Button
-                  className="w-full justify-between px-2 text-xs text-text-secondary hover:text-text-primary"
+            <SettingsAdvancedDisclosure
+              customizedCount={advancedCount}
+              onReset={() => setTask({ ...task, notes: '' })}
+              placement="dialog"
+              resetDisabled={saving}
+              resetLabel="Clear notes"
+              summary="Optional checklist & notes"
+              title="Checklist & notes"
+            >
+              <Field invalid={Boolean(errors.notes)}>
+                <FieldLabel htmlFor={notesId}>Checklist &amp; notes</FieldLabel>
+                <Textarea
+                  aria-invalid={Boolean(errors.notes) || undefined}
+                  className="min-h-20"
+                  disabled={saving}
+                  id={notesId}
                   ink={false}
-                  size="sm"
-                  type="button"
-                  variant="ghost"
-                >
-                  <span className="inline-flex items-center gap-1.5 font-medium">
-                    <ChevronRightIcon
-                      aria-hidden="true"
-                      className="size-3.5 transition-transform duration-150 ease-out group-data-[state=open]/collapsible:rotate-90 motion-reduce:transition-none"
-                    />
-                    Advanced
-                  </span>
-                  <span className="text-[11px] font-normal text-text-tertiary">
-                    Optional checklist &amp; notes
-                  </span>
-                </Button>
-              </CollapsibleTrigger>
-              <CollapsibleContent className="pt-2.5" ink={false} marginRule="pencil">
-                <Field invalid={Boolean(errors.notes)}>
-                  <FieldLabel htmlFor={notesId}>Checklist &amp; notes</FieldLabel>
-                  <Textarea
-                    aria-invalid={Boolean(errors.notes) || undefined}
-                    className="min-h-20"
-                    id={notesId}
-                    ink={false}
-                    maxLength={1000}
-                    onChange={(event) => {
-                      clearError('notes')
-                      setTask({ ...task, notes: event.target.value })
-                    }}
-                    placeholder="Verification steps, target files, or output formatting guidance."
-                    value={task.notes}
-                  />
-                  <FieldDescription>
-                    Appended below the prompt when you copy this task into a chat.
-                  </FieldDescription>
-                  <FieldError ink={false}>{errors.notes}</FieldError>
-                </Field>
-              </CollapsibleContent>
-            </Collapsible>
+                  maxLength={1000}
+                  onChange={(event) => {
+                    clearError('notes')
+                    setTask({ ...task, notes: event.target.value })
+                  }}
+                  placeholder="Verification steps, target files, or output formatting guidance."
+                  value={notesValue}
+                />
+                <FieldDescription>
+                  Appended below the prompt when this task runs or when copied into a chat.
+                </FieldDescription>
+                <FieldError ink={false}>{errors.notes}</FieldError>
+              </Field>
+            </SettingsAdvancedDisclosure>
           </DialogBody>
 
+          {error ? <SettingsAlert className="mt-3 shrink-0">{error}</SettingsAlert> : null}
+
           <DialogFooter className="mt-4">
-            <Button ink={false} onClick={onClose} size="sm" type="button" variant="ghost">
+            <Button
+              disabled={saving}
+              ink={false}
+              onClick={onClose}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
               Cancel
             </Button>
-            <Button ink={true} size="sm" type="submit">
+            <Button disabled={saving} ink={true} size="sm" type="submit">
+              {saving ? <Spinner /> : null}
               {isExisting ? 'Save task' : 'Create task'}
             </Button>
           </DialogFooter>
@@ -486,98 +662,236 @@ function TaskEditorDialog({
   )
 }
 
-function TasksSettings(): React.JSX.Element {
+function TasksSettings({
+  onOpenSession
+}: {
+  onOpenSession?: (sessionId: string) => void
+}): React.JSX.Element {
   const { projects, error: projectsError } = useWorkspaceSettings()
-  const [tasks, setTasks] = React.useState<ScheduledTask[]>(() => loadTasksFromStorage())
-  const [storageError, setStorageError] = React.useState<string | null>(null)
-  const [copyFeedbackError, setCopyFeedbackError] = React.useState<string | null>(null)
+  const [tasks, setTasks] = React.useState<ScheduledTaskView[]>()
+  const [busy, setBusy] = React.useState(true)
+  const [runningId, setRunningId] = React.useState<string | null>(null)
+  const [error, setError] = React.useState<string | null>(null)
+  const [dialogError, setDialogError] = React.useState<string | null>(null)
+  const [notice, setNotice] = React.useState<string | null>(null)
   const [copiedId, setCopiedId] = React.useState<string | null>(null)
-  const [editing, setEditing] = React.useState<{ task: ScheduledTask; isExisting: boolean } | null>(
-    null
-  )
-  const [deleting, setDeleting] = React.useState<ScheduledTask | null>(null)
+  const [editing, setEditing] = React.useState<{
+    task: NormalizedTaskInput
+    isExisting: boolean
+  } | null>(null)
+  const [deleting, setDeleting] = React.useState<ScheduledTaskView | null>(null)
+  const [revision, reload] = React.useReducer((value: number) => value + 1, 0)
   const copyTimerRef = React.useRef<number | undefined>(undefined)
+
+  React.useEffect(() => {
+    let active = true
+    if (!window.api?.tasks?.manage) {
+      queueMicrotask(() => {
+        if (active) {
+          setError('Scheduled tasks are unavailable. Restart Mico and try again.')
+          setBusy(false)
+        }
+      })
+      return () => {
+        active = false
+      }
+    }
+    void window.api.tasks
+      .manage({ action: 'list' })
+      .then(
+        (view) => {
+          if (active) {
+            setTasks(view.tasks)
+            setError(null)
+          }
+        },
+        (reason) => {
+          if (active) {
+            setError(
+              reason instanceof Error
+                ? reason.message
+                : 'Could not load scheduled tasks. Try again.'
+            )
+          }
+        }
+      )
+      .finally(() => {
+        if (active) setBusy(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [revision])
+
+  const refresh = React.useCallback((): void => {
+    setBusy(true)
+    setError(null)
+    reload()
+  }, [])
+
+  React.useEffect(() => {
+    if (!window.api?.tasks?.onTriggered) return
+    return window.api.tasks.onTriggered(() => {
+      reload()
+    })
+  }, [])
 
   React.useEffect(() => {
     return () => window.clearTimeout(copyTimerRef.current)
   }, [])
 
-  const persist = (nextTasks: ScheduledTask[]): void => {
-    setTasks(nextTasks)
-    if (saveTasksToStorage(nextTasks)) {
-      setStorageError(null)
-    } else {
-      setStorageError(
-        'Could not save scheduled tasks to local storage. Changes may not persist after closing Mico.'
-      )
-    }
-  }
-
   const openNewTask = (): void => {
+    setDialogError(null)
     setEditing({ task: createEmptyTask(), isExisting: false })
   }
 
-  const addTemplate = (template: StarterTemplate): void => {
-    const nextTask: ScheduledTask = {
-      id: crypto.randomUUID(),
-      title: template.title,
-      prompt: template.prompt,
-      cadence: template.cadence,
-      time: template.time,
-      projectId: null,
-      notes: template.notes,
-      enabled: true
+  const addTemplate = async (template: StarterTemplate): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const view = await window.api.tasks.manage({
+        action: 'save',
+        task: {
+          id: crypto.randomUUID(),
+          title: template.title,
+          prompt: template.prompt,
+          cadence: template.cadence,
+          time: template.time,
+          dayOfWeek: template.dayOfWeek,
+          projectId: null,
+          notes: template.notes,
+          mode: template.mode,
+          enabled: true
+        }
+      })
+      setTasks(view.tasks)
+      setNotice(`Added “${template.title}”.`)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not add starter task.')
+    } finally {
+      setBusy(false)
     }
-    persist([...tasks, nextTask])
   }
 
-  const saveTask = (nextTask: ScheduledTask): void => {
-    const exists = tasks.some((item) => item.id === nextTask.id)
-    const nextTasks = exists
-      ? tasks.map((item) => (item.id === nextTask.id ? nextTask : item))
-      : [...tasks, nextTask]
-    persist(nextTasks)
+  const saveTask = async (nextTask: NormalizedTaskInput): Promise<boolean> => {
+    setBusy(true)
+    setDialogError(null)
+    setNotice(null)
+    try {
+      const view = await window.api.tasks.manage({ action: 'save', task: nextTask })
+      setTasks(view.tasks)
+      setNotice(`Saved “${nextTask.title}”.`)
+      return true
+    } catch (reason) {
+      setDialogError(
+        reason instanceof Error ? reason.message : 'Could not save scheduled task. Try again.'
+      )
+      return false
+    } finally {
+      setBusy(false)
+    }
   }
 
-  const toggleTask = (taskId: string, enabled: boolean): void => {
-    persist(tasks.map((item) => (item.id === taskId ? { ...item, enabled } : item)))
+  const toggleTask = async (taskId: string, enabled: boolean): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    try {
+      const view = await window.api.tasks.manage({ action: 'toggle', id: taskId, enabled })
+      setTasks(view.tasks)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not update scheduled task.')
+    } finally {
+      setBusy(false)
+    }
   }
 
-  const confirmDelete = (): void => {
+  const runTaskNow = async (task: ScheduledTaskView): Promise<void> => {
+    setRunningId(task.id)
+    setError(null)
+    setNotice(null)
+    try {
+      const view = await window.api.tasks.manage({ action: 'run-now', id: task.id })
+      setTasks(view.tasks)
+      const updated = view.tasks.find((item) => item.id === task.id)
+      if (updated?.lastRunStatus === 'failed') {
+        setError(updated.lastError ?? `“${task.title}” failed to run.`)
+      } else if (task.mode === 'run-readonly') {
+        setNotice(`Ran “${task.title}” in a read-only background chat.`)
+      } else {
+        setNotice(`Sent reminder notification for “${task.title}”.`)
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not trigger task.')
+    } finally {
+      setRunningId(null)
+    }
+  }
+
+  const confirmDelete = async (): Promise<void> => {
     if (!deleting) return
-    persist(tasks.filter((item) => item.id !== deleting.id))
-    setDeleting(null)
+    setBusy(true)
+    setError(null)
+    try {
+      const view = await window.api.tasks.manage({ action: 'remove', id: deleting.id })
+      setTasks(view.tasks)
+      setDeleting(null)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not delete scheduled task.')
+    } finally {
+      setBusy(false)
+    }
   }
 
-  const copyPrompt = async (task: ScheduledTask): Promise<void> => {
-    setCopyFeedbackError(null)
+  const copyPrompt = async (task: ScheduledTaskView): Promise<void> => {
+    setError(null)
     try {
       await navigator.clipboard.writeText(formatCopyText(task))
       setCopiedId(task.id)
       window.clearTimeout(copyTimerRef.current)
       copyTimerRef.current = window.setTimeout(() => setCopiedId(null), 2000)
     } catch {
-      setCopyFeedbackError('Could not copy the prompt to your clipboard. Edit the task to copy it.')
+      setError('Could not copy the prompt to your clipboard. Edit the task to copy it.')
     }
   }
+
+  const list = tasks ?? []
 
   return (
     <SettingsPageShell
       actions={
-        tasks.length > 0 ? (
-          <Button disabled={tasks.length >= 50} ink={true} onClick={openNewTask} size="sm">
-            <PlusIcon />
-            New task
-          </Button>
-        ) : undefined
+        <>
+          <IconTooltipButton
+            className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+            disabled={busy}
+            icon={<RefreshCwIcon />}
+            ink={false}
+            label="Refresh scheduled tasks"
+            onClick={refresh}
+            size="icon-sm"
+            variant="outline"
+          />
+          {list.length > 0 ? (
+            <Button
+              disabled={busy || list.length >= MAX_SCHEDULED_TASKS}
+              ink={true}
+              onClick={openNewTask}
+              size="sm"
+            >
+              <PlusIcon />
+              New task
+            </Button>
+          ) : null}
+        </>
       }
-      description="Organize recurring prompts and checklists on this device so they are ready to run in chat."
+      description="Schedule local notifications or read-only background runs managed by the desktop host while Mico is running."
       icon={<CalendarClockIcon />}
       title="Scheduled tasks"
     >
       <SettingsAlert role="note" variant="info">
-        Saved recurring prompts are stored locally on this device. Mico keeps tool execution under
-        your explicit approval — copy any task prompt into a chat when ready to run it.
+        Scheduled tasks run locally inside Mico’s desktop host while the app is open (including when
+        minimized to the tray). Background runs are strictly read-only — shell commands, file
+        writes, and external MCP tools are never auto-approved unattended.
       </SettingsAlert>
 
       {projectsError ? (
@@ -585,98 +899,136 @@ function TasksSettings(): React.JSX.Element {
           {projectsError}
         </SettingsAlert>
       ) : null}
-      {storageError ? <SettingsAlert>{storageError}</SettingsAlert> : null}
-      {copyFeedbackError ? <SettingsAlert>{copyFeedbackError}</SettingsAlert> : null}
-
-      <SettingsSectionCard
-        contentClassName={tasks.length > 0 ? settingsRowListClass : undefined}
-        description="Enable or pause reminders and copy any prompt straight into your composer."
-        icon={<CalendarClockIcon />}
-        padded={false}
-        title={
-          <span className="inline-flex flex-wrap items-center gap-2">
-            <span>Saved reminders</span>
-            <Badge className="tabular-nums" ink={false} size="sm" variant="secondary">
-              {tasks.length} {tasks.length === 1 ? 'task' : 'tasks'}
-            </Badge>
-          </span>
-        }
-      >
-        {tasks.length === 0 ? (
-          <Empty className="border-0 px-6 py-10" ink={false}>
-            <EmptyHeader>
-              <EmptyMedia
-                className="size-10 rounded-xl bg-surface-well text-text-tertiary"
-                ink={false}
-                variant="icon"
-              >
-                <CalendarClockIcon />
-              </EmptyMedia>
-              <EmptyTitle>No scheduled tasks yet</EmptyTitle>
-              <EmptyDescription>
-                Save recurring review prompts or add a starter template in one click.
-              </EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent className="max-w-md gap-4">
-              <Button ink={true} onClick={openNewTask} size="sm" type="button">
-                <PlusIcon />
-                New task
+      {error ? (
+        <SettingsAlert
+          action={
+            !tasks ? (
+              <Button ink={false} onClick={refresh} size="sm" variant="outline">
+                Retry
               </Button>
-              <div className="w-full space-y-2 border-t border-border-hairline pt-4 text-left">
-                <p className="text-center text-[11px] font-medium text-text-tertiary">
-                  Starter templates
-                </p>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {STARTER_TEMPLATES.map((template) => (
-                    <button
-                      className="flex flex-col items-start gap-1 rounded-lg border border-border-hairline bg-surface-well p-3 text-left transition-[background-color,border-color] duration-150 ease-out hover:border-border-default hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none motion-reduce:transition-none"
-                      key={template.id}
-                      onClick={() => addTemplate(template)}
-                      type="button"
-                    >
-                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-text-primary">
-                        <SparklesIcon aria-hidden="true" className="size-3 text-brand" />
-                        {template.title}
-                      </span>
-                      <span className="font-mono text-[11px] text-text-tertiary tabular-nums">
-                        {CADENCE_LABELS[template.cadence]} · {template.time}
-                      </span>
-                    </button>
-                  ))}
+            ) : undefined
+          }
+        >
+          {error}
+        </SettingsAlert>
+      ) : null}
+      {notice ? (
+        <SettingsAlert role="status" variant="success">
+          {notice}
+        </SettingsAlert>
+      ) : null}
+
+      {!tasks && busy ? (
+        <div className="flex min-h-40 items-center justify-center" role="status">
+          <Spinner className="size-5 text-text-tertiary" />
+          <span className="sr-only">Loading scheduled tasks</span>
+        </div>
+      ) : tasks ? (
+        <SettingsSectionCard
+          contentClassName={list.length > 0 ? settingsRowListClass : undefined}
+          description="Toggle schedules, trigger any task immediately, or inspect the last background run."
+          icon={<CalendarClockIcon />}
+          padded={false}
+          title={
+            <span className="inline-flex flex-wrap items-center gap-2">
+              <span>Host schedule</span>
+              <Badge className="tabular-nums" ink={false} size="sm" variant="secondary">
+                {list.length} / {MAX_SCHEDULED_TASKS} tasks
+              </Badge>
+            </span>
+          }
+        >
+          {list.length === 0 ? (
+            <Empty className="border-0 px-6 py-10" ink={false}>
+              <EmptyHeader>
+                <EmptyMedia
+                  className="size-10 rounded-xl bg-surface-well text-text-tertiary"
+                  ink={false}
+                  variant="icon"
+                >
+                  <CalendarClockIcon />
+                </EmptyMedia>
+                <EmptyTitle>No scheduled tasks yet</EmptyTitle>
+                <EmptyDescription>
+                  Create a scheduled reminder or a bounded read-only background check, or start from
+                  a template.
+                </EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent className="max-w-md gap-4">
+                <Button disabled={busy} ink={true} onClick={openNewTask} size="sm" type="button">
+                  <PlusIcon />
+                  New task
+                </Button>
+                <div className="w-full space-y-2 border-t border-border-hairline pt-4 text-left">
+                  <p className="text-center text-[11px] font-medium text-text-tertiary">
+                    Starter templates
+                  </p>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {STARTER_TEMPLATES.map((template) => (
+                      <button
+                        className="flex flex-col items-start gap-1 rounded-lg border border-border-hairline bg-surface-well p-3 text-left transition-[background-color,border-color] duration-150 ease-out hover:border-border-default hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none motion-reduce:transition-none"
+                        disabled={busy}
+                        key={template.id}
+                        onClick={() => void addTemplate(template)}
+                        type="button"
+                      >
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-text-primary">
+                          <SparklesIcon aria-hidden="true" className="size-3 text-brand" />
+                          {template.title}
+                        </span>
+                        <span className="font-mono text-[11px] text-text-tertiary tabular-nums">
+                          {CADENCE_LABELS[template.cadence]} · {template.time} ·{' '}
+                          {template.mode === 'run-readonly' ? 'Read-only' : 'Reminder'}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            </EmptyContent>
-          </Empty>
-        ) : (
-          tasks.map((task) => (
-            <TaskRow
-              copied={copiedId === task.id}
-              key={task.id}
-              onCopy={() => void copyPrompt(task)}
-              onDelete={() => setDeleting(task)}
-              onEdit={() => setEditing({ task, isExisting: true })}
-              onToggle={(enabled) => toggleTask(task.id, enabled)}
-              projects={projects}
-              task={task}
-            />
-          ))
-        )}
-      </SettingsSectionCard>
+              </EmptyContent>
+            </Empty>
+          ) : (
+            list.map((task) => (
+              <TaskRow
+                copied={copiedId === task.id}
+                disabled={busy}
+                key={task.id}
+                onCopy={() => void copyPrompt(task)}
+                onDelete={() => setDeleting(task)}
+                onEdit={() => {
+                  setDialogError(null)
+                  setEditing({ task: toTaskInput(task), isExisting: true })
+                }}
+                onOpenSession={onOpenSession}
+                onRunNow={() => void runTaskNow(task)}
+                onToggle={(enabled) => void toggleTask(task.id, enabled)}
+                projects={projects}
+                running={runningId === task.id}
+                task={task}
+              />
+            ))
+          )}
+        </SettingsSectionCard>
+      ) : null}
 
       {editing ? (
         <TaskEditorDialog
           draft={editing.task}
+          error={dialogError}
           isExisting={editing.isExisting}
           key={editing.task.id}
-          onClose={() => setEditing(null)}
+          onClose={() => {
+            setDialogError(null)
+            setEditing(null)
+          }}
           onSave={saveTask}
           projects={projects}
+          saving={busy}
         />
       ) : null}
 
       <AlertDialog
         onOpenChange={(open) => {
-          if (!open) setDeleting(null)
+          if (!open && !busy) setDeleting(null)
         }}
         open={Boolean(deleting)}
       >
@@ -684,14 +1036,24 @@ function TasksSettings(): React.JSX.Element {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete scheduled task?</AlertDialogTitle>
             <AlertDialogDescription>
-              Remove “{deleting?.title}” from this device? This cannot be undone.
+              Remove “{deleting?.title}” from the desktop host schedule? Existing chats created by
+              previous runs are kept.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel ink={false} size="sm">
+            <AlertDialogCancel disabled={busy} ink={false} size="sm">
               Cancel
             </AlertDialogCancel>
-            <AlertDialogAction ink={false} onClick={confirmDelete} size="sm" variant="destructive">
+            <AlertDialogAction
+              disabled={busy}
+              ink={false}
+              onClick={(event) => {
+                event.preventDefault()
+                void confirmDelete()
+              }}
+              size="sm"
+              variant="destructive"
+            >
               Delete task
             </AlertDialogAction>
           </AlertDialogFooter>

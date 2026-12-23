@@ -1,12 +1,10 @@
 import type { ModelReasoningCapabilities } from '@mico/coding-agent/contracts'
-import {
-  defaultChat,
-  useReadingEditor
-} from '@renderer/components/settings/appearances/reading-preferences'
+import { usePreferences } from '@renderer/hooks/use-preferences'
 import { FakeChatAPI } from '@renderer/test/fake-chat-api'
 import { stubWindowApi } from '@renderer/test/window-api'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-import type { SessionsAPI, WorkspacesAPI } from '@shared/ipc/contracts'
+import type { PreferencesAPI, SessionsAPI, WorkspacesAPI } from '@shared/ipc/contracts'
+import { type Preferences, PreferencesSchema } from '@shared/ipc/schemas/preferences'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useChatWorkspaceState, useConversationTranscript } from '.'
@@ -32,11 +30,40 @@ class FakeWorkspaceChatAPI extends FakeChatAPI {
     id: 'project-1',
     name: 'Project one',
     rootPath: '/projects/one',
-    isDefault: false
+    isDefault: false,
+    available: true
   }))
   workspaceProjects: WorkspaceProject[] = []
+  preferencesState: Preferences = PreferencesSchema.parse({
+    desktop: {},
+    skills: {},
+    agents: {},
+    workspace: {}
+  })
+  readonly preferenceListeners = new Set<(snapshot: Preferences) => void>()
+  readonly preferences: PreferencesAPI = {
+    get: async () => this.preferencesState,
+    update: async (patch) => {
+      this.preferencesState = PreferencesSchema.parse({
+        desktop: { ...this.preferencesState.desktop, ...patch.desktop },
+        skills: { ...this.preferencesState.skills, ...patch.skills },
+        agents: { ...this.preferencesState.agents, ...patch.agents },
+        workspace: { ...this.preferencesState.workspace, ...patch.workspace }
+      })
+      for (const listener of this.preferenceListeners) listener(this.preferencesState)
+      return this.preferencesState
+    },
+    migrateLegacy: async () => this.preferencesState,
+    onChange: (listener) => {
+      this.preferenceListeners.add(listener)
+      return () => {
+        this.preferenceListeners.delete(listener)
+      }
+    }
+  }
   readonly sessions: FakeSessionsAPI = {
     diagnostics: vi.fn<SessionsAPI['diagnostics']>(),
+    cacheDiagnostics: vi.fn<SessionsAPI['cacheDiagnostics']>(),
     followUps: vi.fn<SessionsAPI['followUps']>(),
     compact: (sessionId) => this.compact(sessionId),
     cancelCompact: (sessionId) => this.cancelCompact(sessionId),
@@ -90,6 +117,7 @@ class FakeWorkspaceChatAPI extends FakeChatAPI {
 function exposeApi(chat: FakeWorkspaceChatAPI): void {
   stubWindowApi({
     chat,
+    preferences: chat.preferences,
     sessions: chat.sessions,
     workspaces: {
       addFromDialog: () => chat.addProjectFromDialog(),
@@ -621,9 +649,16 @@ describe('useChatWorkspaceState', () => {
           id: 'project-default',
           name: 'Default workspace',
           rootPath: '/projects/default',
-          isDefault: true
+          isDefault: true,
+          available: true
         },
-        { id: 'project-two', name: 'Project two', rootPath: '/projects/two', isDefault: false }
+        {
+          id: 'project-two',
+          name: 'Project two',
+          rootPath: '/projects/two',
+          isDefault: false,
+          available: true
+        }
       ]
     })
     await waitFor(() => expect(result.current.session.activeProject?.id).toBe('project-default'))
@@ -637,7 +672,8 @@ describe('useChatWorkspaceState', () => {
         id: 'project-two',
         name: 'Project two',
         rootPath: '/projects/two',
-        isDefault: false
+        isDefault: false,
+        available: true
       })
     )
 
@@ -693,49 +729,52 @@ describe('useChatWorkspaceState', () => {
 
   it('user enables automatic edits when a draft is open, then only the new chat accepts edits', async () => {
     const { api, result } = renderWorkspaceState()
-    const editor = renderHook(useReadingEditor)
+    const agentsPrefs = renderHook(() => usePreferences('agents'))
+    await waitFor(() => expect(agentsPrefs.result.current.value).toBeDefined())
     expect(result.current.session.permissionMode).toBe('default')
-    try {
-      act(() => editor.result.current.save({ defaultPermissionMode: 'acceptEdits' }))
-      act(() => editor.result.current.save(defaultChat))
-      expect(result.current.session.permissionMode).toBe('acceptEdits')
-      await act(async () => {
-        await result.current.responses.sendMessage({ text: 'Update the notes', documents: [] })
-      })
-      await waitFor(() => expect(api.startedRequests[0]?.permissionMode).toBe('acceptEdits'))
-      act(() => editor.result.current.save({ defaultPermissionMode: 'default' }))
-      expect(result.current.session.permissionMode).toBe('acceptEdits')
+    await act(async () => {
+      await agentsPrefs.result.current.patch({ defaultPermissionMode: 'acceptEdits' })
+    })
+    await waitFor(() => expect(result.current.session.permissionMode).toBe('acceptEdits'))
+    await act(async () => {
+      await result.current.responses.sendMessage({ text: 'Update the notes', documents: [] })
+    })
+    await waitFor(() => expect(api.startedRequests[0]?.permissionMode).toBe('acceptEdits'))
+    await act(async () => {
+      await agentsPrefs.result.current.patch({ defaultPermissionMode: 'default' })
+    })
+    expect(result.current.session.permissionMode).toBe('acceptEdits')
 
-      act(() => editor.result.current.save({ defaultPermissionMode: 'acceptEdits' }))
-      act(() => result.current.session.selectConversation('session-1'))
-      await waitFor(() =>
-        expect(result.current.session.activeSession?.conversationId).toBe('session-1')
-      )
-      expect(result.current.session.permissionMode).toBe('default')
-    } finally {
-      act(() => editor.result.current.save({ defaultPermissionMode: 'default' }))
-    }
+    await act(async () => {
+      await agentsPrefs.result.current.patch({ defaultPermissionMode: 'acceptEdits' })
+    })
+    act(() => result.current.session.selectConversation('session-1'))
+    await waitFor(() =>
+      expect(result.current.session.activeSession?.conversationId).toBe('session-1')
+    )
+    expect(result.current.session.permissionMode).toBe('default')
   })
 
   it('user chooses Ask in a draft when defaults change, then the request still asks before edits', async () => {
     const { api, result } = renderWorkspaceState()
-    const editor = renderHook(useReadingEditor)
-    try {
-      act(() => editor.result.current.save({ defaultPermissionMode: 'acceptEdits' }))
-      act(() => result.current.session.setPermissionMode('default'))
-      act(() => editor.result.current.save({ defaultPermissionMode: 'default' }))
-      act(() => editor.result.current.save({ defaultPermissionMode: 'acceptEdits' }))
-      await act(async () => {
-        await result.current.responses.sendMessage({ text: 'Review the notes', documents: [] })
-      })
-      await waitFor(() => expect(api.startedRequests[0]?.permissionMode).toBe('default'))
-      act(() => result.current.session.startNewChat())
-      expect(result.current.session.permissionMode).toBe('acceptEdits')
-      act(() => result.current.session.selectConversation('session-new'))
-      expect(result.current.session.permissionMode).toBe('default')
-    } finally {
-      act(() => editor.result.current.save({ defaultPermissionMode: 'default' }))
-    }
+    const agentsPrefs = renderHook(() => usePreferences('agents'))
+    await waitFor(() => expect(agentsPrefs.result.current.value).toBeDefined())
+    await act(async () => {
+      await agentsPrefs.result.current.patch({ defaultPermissionMode: 'acceptEdits' })
+    })
+    act(() => result.current.session.setPermissionMode('default'))
+    await act(async () => {
+      await agentsPrefs.result.current.patch({ defaultPermissionMode: 'default' })
+      await agentsPrefs.result.current.patch({ defaultPermissionMode: 'acceptEdits' })
+    })
+    await act(async () => {
+      await result.current.responses.sendMessage({ text: 'Review the notes', documents: [] })
+    })
+    await waitFor(() => expect(api.startedRequests[0]?.permissionMode).toBe('default'))
+    act(() => result.current.session.startNewChat())
+    expect(result.current.session.permissionMode).toBe('acceptEdits')
+    act(() => result.current.session.selectConversation('session-new'))
+    expect(result.current.session.permissionMode).toBe('default')
   })
 
   it('user changes thinking depth when a chat is open, then only new chats use the preference', async () => {
@@ -745,26 +784,25 @@ describe('useChatWorkspaceState', () => {
         defaultEffort: 'low'
       })
     })
-    const editor = renderHook(useReadingEditor)
+    const desktopPrefs = renderHook(() => usePreferences('desktop'))
+    await waitFor(() => expect(desktopPrefs.result.current.value).toBeDefined())
     act(() => result.current.session.selectConversation('session-1'))
     await waitFor(() =>
       expect(result.current.session.activeSession?.conversationId).toBe('session-1')
     )
     act(() => result.current.session.setThinkingEffort('low'))
-    try {
-      act(() => editor.result.current.save({ thinkingDepth: 'high' }))
-      expect(result.current.session.thinkingEffort).toBe('low')
-      act(() => result.current.session.startNewChat())
-      await waitFor(() => expect(result.current.session.thinkingEffort).toBe('high'))
-      await act(async () => {
-        await result.current.responses.sendMessage({ text: 'Explain this', documents: [] })
-      })
-      await waitFor(() => expect(api.startedRequests[0]?.thinkingEffort).toBe('high'))
-      act(() => result.current.session.selectConversation('session-1'))
-      expect(result.current.session.thinkingEffort).toBe('low')
-    } finally {
-      act(() => editor.result.current.save({ thinkingDepth: 'last' }))
-    }
+    await act(async () => {
+      await desktopPrefs.result.current.patch({ defaultThinkingDepth: 'high' })
+    })
+    expect(result.current.session.thinkingEffort).toBe('low')
+    act(() => result.current.session.startNewChat())
+    await waitFor(() => expect(result.current.session.thinkingEffort).toBe('high'))
+    await act(async () => {
+      await result.current.responses.sendMessage({ text: 'Explain this', documents: [] })
+    })
+    await waitFor(() => expect(api.startedRequests[0]?.thinkingEffort).toBe('high'))
+    act(() => result.current.session.selectConversation('session-1'))
+    expect(result.current.session.thinkingEffort).toBe('low')
   })
 
   it('user selects two conversations when loads finish in reverse, then the latest selection stays active', async () => {
@@ -918,9 +956,16 @@ describe('useChatWorkspaceState', () => {
           id: 'project-1',
           name: 'Archived never shown',
           rootPath: '/projects/one',
-          isDefault: false
+          isDefault: false,
+          available: true
         },
-        { id: 'project-2', name: 'Default workspace', rootPath: '/projects/two', isDefault: true }
+        {
+          id: 'project-2',
+          name: 'Default workspace',
+          rootPath: '/projects/two',
+          isDefault: true,
+          available: true
+        }
       ]
     })
 
@@ -1315,7 +1360,8 @@ describe('useChatWorkspaceState', () => {
           id: 'project-default',
           name: 'Default workspace',
           rootPath: '/projects/default',
-          isDefault: true
+          isDefault: true,
+          available: true
         }
       ]
     })
@@ -1672,7 +1718,8 @@ describe('useChatWorkspaceState', () => {
       id: 'project-fresh',
       name: 'Fresh workspace',
       rootPath: '/projects/fresh',
-      isDefault: false
+      isDefault: false,
+      available: true
     }
     const { api, result } = renderWorkspaceState((api) => {
       api.sessions.load = async () => ({

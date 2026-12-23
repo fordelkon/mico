@@ -1223,7 +1223,13 @@ describe('ChatComposer', () => {
       projectLabel: 'Project one',
       projectPath: '/projects/one',
       projects: [
-        { id: 'project-1', name: 'Project one', rootPath: '/projects/one', isDefault: true }
+        {
+          id: 'project-1',
+          name: 'Project one',
+          rootPath: '/projects/one',
+          isDefault: true,
+          available: true
+        }
       ]
     })
     const trigger = screen.getByRole('button', { name: 'Workspace: Project one (/projects/one)' })
@@ -1246,8 +1252,20 @@ describe('ChatComposer', () => {
     renderWorkspaceComposer({
       onProjectSelected,
       projects: [
-        { id: 'project-1', name: 'Project one', rootPath: '/projects/one', isDefault: false },
-        { id: 'project-2', name: 'Project two', rootPath: '/projects/two', isDefault: false }
+        {
+          id: 'project-1',
+          name: 'Project one',
+          rootPath: '/projects/one',
+          isDefault: false,
+          available: true
+        },
+        {
+          id: 'project-2',
+          name: 'Project two',
+          rootPath: '/projects/two',
+          isDefault: false,
+          available: true
+        }
       ]
     })
 
@@ -1263,8 +1281,20 @@ describe('ChatComposer', () => {
     const user = userEvent.setup()
     renderWorkspaceComposer({
       projects: [
-        { id: 'project-1', name: 'Frontend', rootPath: '/projects/web', isDefault: false },
-        { id: 'project-2', name: 'Backend', rootPath: '/projects/api', isDefault: false }
+        {
+          id: 'project-1',
+          name: 'Frontend',
+          rootPath: '/projects/web',
+          isDefault: false,
+          available: true
+        },
+        {
+          id: 'project-2',
+          name: 'Backend',
+          rootPath: '/projects/api',
+          isDefault: false,
+          available: true
+        }
       ]
     })
 
@@ -1280,8 +1310,20 @@ describe('ChatComposer', () => {
     const user = userEvent.setup()
     function RefreshingWorkspaceComposer(): React.JSX.Element {
       const [projects, setProjects] = React.useState([
-        { id: 'project-1', name: 'Old workspace name', rootPath: '/projects/one', isDefault: true },
-        { id: 'project-2', name: 'Archived workspace', rootPath: '/projects/two', isDefault: false }
+        {
+          id: 'project-1',
+          name: 'Old workspace name',
+          rootPath: '/projects/one',
+          isDefault: true,
+          available: true
+        },
+        {
+          id: 'project-2',
+          name: 'Archived workspace',
+          rootPath: '/projects/two',
+          isDefault: false,
+          available: true
+        }
       ])
 
       return (
@@ -1296,7 +1338,8 @@ describe('ChatComposer', () => {
                 id: 'project-1',
                 name: 'Renamed default workspace',
                 rootPath: '/projects/one',
-                isDefault: true
+                isDefault: true,
+                available: true
               }
             ])
           }
@@ -1325,7 +1368,8 @@ describe('ChatComposer', () => {
           id: 'project-1',
           name: 'Existing workspace',
           rootPath: '/projects/one',
-          isDefault: true
+          isDefault: true,
+          available: true
         }
       ]
     })

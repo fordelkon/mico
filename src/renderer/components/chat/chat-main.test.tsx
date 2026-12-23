@@ -543,7 +543,8 @@ describe('ChatMain', () => {
       id: 'project-1',
       name: 'Project one',
       rootPath: '/projects/one',
-      isDefault: false
+      isDefault: false,
+      available: true
     }
     renderChatMain({ session })
     const workspace = screen.getByRole('group', { name: 'Conversation workspace' })
@@ -590,7 +591,8 @@ describe('ChatMain', () => {
         id: 'project-1',
         name: 'Project one',
         rootPath: '/projects/one',
-        isDefault: true
+        isDefault: true,
+        available: true
       }
     }
     const activeSession: ChatActiveSessionSlice = {

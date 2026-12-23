@@ -113,13 +113,16 @@ function ReadingSettings(): React.JSX.Element {
           />
         </SettingsRow>
 
-        <SettingsRow title="Interface density">
+        <SettingsRow
+          help="Calm uses tight spacing (28 px controls) with restrained ink; Compact (32 px) and Comfortable (36 px) add fuller Looseleaf framing."
+          title="Interface density"
+        >
           <SettingsSegmentedControl
             aria-label="Interface density"
             onValueChange={(density) => save({ density })}
             options={[
-              { value: 'compact', label: 'Compact' },
               { value: 'calm', label: 'Calm' },
+              { value: 'compact', label: 'Compact' },
               { value: 'comfortable', label: 'Comfortable' }
             ]}
             value={preferences.density}
@@ -260,10 +263,30 @@ function ReadingSettings(): React.JSX.Element {
           </div>
         </div>
 
-        <div className="bg-chat-canvas px-4 py-5" style={previewStyle}>
-          <div className="mx-auto flex w-full max-w-(--chat-column-max-width,48rem) flex-col gap-4">
+        <div
+          className="bg-chat-canvas px-4 py-5"
+          data-density={preferences.density}
+          style={previewStyle}
+        >
+          <div
+            className={`mx-auto flex w-full max-w-(--chat-column-max-width,48rem) flex-col ${
+              preferences.density === 'calm'
+                ? 'gap-2.5'
+                : preferences.density === 'compact'
+                  ? 'gap-3.5'
+                  : 'gap-5'
+            }`}
+          >
             <div className="flex justify-end">
-              <div className="max-w-[85%] rounded-2xl bg-chat-user px-3.5 py-2 text-[13.5px] leading-relaxed text-chat-user-foreground">
+              <div
+                className={`max-w-[85%] rounded-2xl bg-chat-user text-[13.5px] leading-relaxed text-chat-user-foreground ${
+                  preferences.density === 'calm'
+                    ? 'px-3 py-1.5'
+                    : preferences.density === 'compact'
+                      ? 'px-3.5 py-2'
+                      : 'px-4 py-2.5'
+                }`}
+              >
                 Can you normalize project names onto a single clean line?
               </div>
             </div>

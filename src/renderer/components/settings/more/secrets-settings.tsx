@@ -597,9 +597,30 @@ function SecretsSettings(): React.JSX.Element {
                           {entry.description}
                         </p>
                       ) : null}
-                      <p className="mt-1 text-[11px] text-text-tertiary tabular-nums">
-                        Updated {formatUpdatedDate(entry.updatedAt)}
-                      </p>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-text-tertiary tabular-nums">
+                        <span>Updated {formatUpdatedDate(entry.updatedAt)}</span>
+                        {entry.usedBy && entry.usedBy.length > 0 ? (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            {entry.usedBy.map((consumer) => (
+                              <Badge
+                                className="border-border-hairline bg-surface-well font-normal text-text-secondary"
+                                ink={false}
+                                key={`${consumer.kind}:${consumer.id}`}
+                                size="sm"
+                                variant="outline"
+                              >
+                                {consumer.kind === 'provider' ? 'Provider' : 'MCP'}: {consumer.name}
+                              </Badge>
+                            ))}
+                          </>
+                        ) : (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>Unused</span>
+                          </>
+                        )}
+                      </div>
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
@@ -659,6 +680,23 @@ function SecretsSettings(): React.JSX.Element {
                 from your encrypted vault on this device.
               </AlertDialogDescription>
             </AlertDialogHeader>
+            {removing.usedBy && removing.usedBy.length > 0 ? (
+              <SettingsAlert title="In use by active integrations" variant="warning">
+                <p>
+                  Removing this secret will break authentication for the following{' '}
+                  {removing.usedBy.length === 1 ? 'integration' : 'integrations'}:
+                </p>
+                <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs">
+                  {removing.usedBy.map((consumer) => (
+                    <li key={`${consumer.kind}:${consumer.id}`}>
+                      <span className="font-medium text-text-primary">
+                        {consumer.kind === 'provider' ? 'Provider' : 'MCP'}: {consumer.name}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </SettingsAlert>
+            ) : null}
             <AlertDialogFooter>
               <AlertDialogCancel disabled={busy} ink={false}>
                 Cancel

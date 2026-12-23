@@ -18,6 +18,7 @@ import {
   IconTooltipButton,
   Input,
   Spinner,
+  Toggle,
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -26,6 +27,7 @@ import {
 import { usePreferences } from '@renderer/hooks/use-preferences'
 import {
   Archive,
+  BookOpen,
   Check,
   Folder,
   FolderOpen,
@@ -38,9 +40,29 @@ import {
 } from 'lucide-react'
 import * as React from 'react'
 
-import { SettingsAlert, SettingsPageShell, SettingsSectionCard } from '../settings-shell'
+import {
+  type SegmentedOption,
+  SettingsSegmentedControl,
+  settingsRowListClass
+} from '../settings-controls'
+import { SettingsRow } from '../settings-row'
+import {
+  SettingsAdvancedDisclosure,
+  SettingsAlert,
+  SettingsPageShell,
+  SettingsSectionCard
+} from '../settings-shell'
 import { PinnedReferences } from './pinned-references'
+import { withProjectSettings } from './project-options'
 import { useWorkspaceSettings } from './use-workspace-settings'
+
+type ProjectGuidanceChoice = 'inherit' | 'on' | 'off'
+
+const PROJECT_GUIDANCE_OPTIONS: readonly SegmentedOption<ProjectGuidanceChoice>[] = [
+  { value: 'inherit', label: 'Default' },
+  { value: 'on', label: 'Always load' },
+  { value: 'off', label: 'Off' }
+]
 
 function WorkspaceSettings(): React.JSX.Element {
   const {
@@ -62,11 +84,23 @@ function WorkspaceSettings(): React.JSX.Element {
     confirmArchive
   } = useWorkspaceSettings()
 
-  // Read pinned reference counts opportunistically; omit preference errors when unavailable.
-  const { value: workspacePreferences } = usePreferences('workspace')
+  const {
+    value: workspacePreferences,
+    saving: savingWorkspacePrefs,
+    patch: patchWorkspacePrefs
+  } = usePreferences('workspace')
 
   const showHeaderAction = isLoading || projects.length > 0
   const [pinProject, setPinProject] = React.useState<(typeof projects)[number]>()
+
+  const perProjectOverrides = React.useMemo(
+    () =>
+      projects.filter((project) => {
+        const entry = workspacePreferences?.projects.find((item) => item.id === project.id)
+        return entry?.discoverGuidance !== undefined
+      }).length,
+    [projects, workspacePreferences]
+  )
 
   return (
     <>
@@ -215,7 +249,7 @@ function WorkspaceSettings(): React.JSX.Element {
                                   {refCount} pinned
                                 </Badge>
                               ) : null}
-                              {!project.rootPath ? (
+                              {project.available === false ? (
                                 <Badge ink={false} size="sm" variant="warning">
                                   Unavailable
                                 </Badge>
@@ -251,11 +285,17 @@ function WorkspaceSettings(): React.JSX.Element {
                           />
                           <IconTooltipButton
                             className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                            disabled={project.available === false}
                             icon={<FolderOutput aria-hidden="true" className="size-3.5" />}
                             ink={false}
                             label={`Reveal ${project.name} in folder`}
                             onClick={() => void revealWorkspace(project.id)}
                             size="icon-sm"
+                            tooltip={
+                              project.available === false
+                                ? 'Folder is not available on disk'
+                                : `Reveal ${project.name} in folder`
+                            }
                             type="button"
                             variant="ghost"
                           />
@@ -321,6 +361,78 @@ function WorkspaceSettings(): React.JSX.Element {
             </Empty>
           </SettingsSectionCard>
         )}
+
+        {workspacePreferences ? (
+          <SettingsSectionCard
+            contentClassName={settingsRowListClass}
+            description="Control automatic loading of repository instructions such as AGENTS.md, CLAUDE.md, and DESIGN.md."
+            icon={<BookOpen />}
+            padded={false}
+            title="Workspace context & guidance"
+          >
+            <SettingsRow
+              help="Discover and inject workspace guidance files on new turns."
+              title="Auto-load repository guidance"
+            >
+              <Toggle
+                aria-label="Auto-load repository guidance"
+                checked={workspacePreferences.discoverGuidance}
+                disabled={savingWorkspacePrefs}
+                ink={false}
+                onCheckedChange={(discoverGuidance) =>
+                  void patchWorkspacePrefs({ discoverGuidance })
+                }
+              />
+            </SettingsRow>
+            {projects.length > 0 ? (
+              <SettingsAdvancedDisclosure
+                customizedCount={perProjectOverrides}
+                onReset={() => {
+                  void patchWorkspacePrefs((current) => ({
+                    projects: current.projects
+                      .map((entry) => ({
+                        id: entry.id,
+                        references: entry.references,
+                        git: entry.git
+                      }))
+                      .filter((entry) => Boolean(entry.git) || entry.references.length > 0)
+                  }))
+                }}
+                resetDisabled={savingWorkspacePrefs}
+                resetLabel="Reset overrides"
+                summary="Follow global default"
+                title="Per-workspace guidance overrides"
+              >
+                {projects.map((project) => {
+                  const savedOverride = workspacePreferences.projects.find(
+                    (entry) => entry.id === project.id
+                  )?.discoverGuidance
+                  const choice: ProjectGuidanceChoice =
+                    savedOverride === undefined ? 'inherit' : savedOverride ? 'on' : 'off'
+                  return (
+                    <SettingsRow help={project.rootPath} key={project.id} title={project.name}>
+                      <SettingsSegmentedControl
+                        aria-label={`Guidance discovery for ${project.name}`}
+                        disabled={savingWorkspacePrefs}
+                        onValueChange={(nextChoice) => {
+                          const discoverGuidance =
+                            nextChoice === 'inherit' ? undefined : nextChoice === 'on'
+                          void patchWorkspacePrefs((current) => ({
+                            projects: withProjectSettings(current, project.id, {
+                              discoverGuidance
+                            }).projects
+                          }))
+                        }}
+                        options={PROJECT_GUIDANCE_OPTIONS}
+                        value={choice}
+                      />
+                    </SettingsRow>
+                  )
+                })}
+              </SettingsAdvancedDisclosure>
+            ) : null}
+          </SettingsSectionCard>
+        ) : null}
       </SettingsPageShell>
       {pinProject ? (
         <PinnedReferences onClose={() => setPinProject(undefined)} project={pinProject} />

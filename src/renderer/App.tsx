@@ -16,6 +16,7 @@ import {
 } from './components/sidebar/sidebar-width'
 import { WindowControls } from './components/window-controls/window-controls'
 import { useChatWorkspaceState } from './hooks/chat'
+import { runLegacyStorageMigrations } from './hooks/use-preferences'
 
 const SettingsMain = React.lazy(() => import('./components/settings/settings-main'))
 
@@ -33,6 +34,23 @@ function AppContent(): React.JSX.Element {
   React.useEffect(() => {
     activePageRef.current = activePage
   }, [activePage])
+
+  React.useEffect(() => {
+    void runLegacyStorageMigrations()
+  }, [])
+
+  React.useEffect(() => {
+    const unsubscribe = window.api?.tasks?.onTriggered?.((event) => {
+      if (event.sessionId) {
+        activePageRef.current = 'chat'
+        setActivePage('chat')
+        workspace.session.selectConversation(event.sessionId)
+      }
+    })
+    return () => {
+      unsubscribe?.()
+    }
+  }, [workspace.session])
 
   const {
     startNewChat,
@@ -170,7 +188,10 @@ function AppContent(): React.JSX.Element {
             <SettingsMain
               page={settingsPage}
               contextMeasurement={workspace.responses.contextMeasurement}
+              activeConversationId={activeConversationId}
               initialProjectId={workspace.session.activeProject?.id}
+              onNavigatePage={handleSelectSettingsPage}
+              onOpenSession={(sessionId) => handleSelectConversation(sessionId)}
             />
           </React.Suspense>
         ) : (

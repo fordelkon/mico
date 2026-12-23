@@ -20,10 +20,17 @@ function AboutSettings(): React.JSX.Element {
   }, [])
 
   const data = state.data?.kind === 'about' ? state.data : undefined
+  const sandboxLabel =
+    data?.bashSandbox === 'seatbelt'
+      ? 'macOS Seatbelt'
+      : data?.bashSandbox === 'bwrap'
+        ? 'Linux Bubblewrap (bwrap)'
+        : 'Unavailable'
   const items: readonly (readonly [string, string])[] = data
     ? [
         ['Mico', data.version],
         ['Platform', data.platform],
+        ['Bash sandbox', sandboxLabel],
         ['Electron', data.electron],
         ['Chromium', data.chrome],
         ['Node.js', data.node]

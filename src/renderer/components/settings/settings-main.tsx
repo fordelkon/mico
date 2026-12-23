@@ -5,6 +5,14 @@ import * as React from 'react'
 import { ProvidersSettings } from './providers/providers-settings'
 import type { SettingsPage } from './settings-catalog'
 
+const SettingsNavigationContext = React.createContext<((page: SettingsPage) => void) | undefined>(
+  undefined
+)
+
+function useSettingsNavigation(): ((page: SettingsPage) => void) | undefined {
+  return React.useContext(SettingsNavigationContext)
+}
+
 const AboutSettings = React.lazy(async () => {
   const module = await import('./more/about-settings')
   return { default: module.AboutSettings }
@@ -97,7 +105,9 @@ function SettingsPageFallback(): React.JSX.Element {
 function renderSettingsPage(
   page: SettingsPage,
   initialProjectId?: string,
-  contextMeasurement?: ContextMeasurement
+  contextMeasurement?: ContextMeasurement,
+  activeConversationId?: string | null,
+  onOpenSession?: (sessionId: string) => void
 ): React.JSX.Element {
   switch (page) {
     case 'general':
@@ -125,7 +135,7 @@ function renderSettingsPage(
     case 'hooks':
       return <HooksSettings />
     case 'tasks':
-      return <TasksSettings />
+      return <TasksSettings onOpenSession={onOpenSession} />
     case 'workspaces':
       return <WorkspaceSettings />
     case 'git':
@@ -137,7 +147,12 @@ function renderSettingsPage(
     case 'network':
       return <NetworkSettings />
     case 'usage':
-      return <UsageSettings contextMeasurement={contextMeasurement} />
+      return (
+        <UsageSettings
+          contextMeasurement={contextMeasurement}
+          activeConversationId={activeConversationId}
+        />
+      )
     case 'data':
       return <DataSettings />
     case 'about':
@@ -148,18 +163,32 @@ function renderSettingsPage(
 function SettingsMain({
   page = 'providers',
   initialProjectId,
-  contextMeasurement
+  contextMeasurement,
+  activeConversationId,
+  onNavigatePage,
+  onOpenSession
 }: {
   page?: SettingsPage
   initialProjectId?: string
   contextMeasurement?: ContextMeasurement
+  activeConversationId?: string | null
+  onNavigatePage?: (page: SettingsPage) => void
+  onOpenSession?: (sessionId: string) => void
 }): React.JSX.Element {
   return (
-    <React.Suspense fallback={<SettingsPageFallback />}>
-      {renderSettingsPage(page, initialProjectId, contextMeasurement)}
-    </React.Suspense>
+    <SettingsNavigationContext.Provider value={onNavigatePage}>
+      <React.Suspense fallback={<SettingsPageFallback />}>
+        {renderSettingsPage(
+          page,
+          initialProjectId,
+          contextMeasurement,
+          activeConversationId,
+          onOpenSession
+        )}
+      </React.Suspense>
+    </SettingsNavigationContext.Provider>
   )
 }
 
-export { SettingsMain, type SettingsPage }
+export { SettingsMain, useSettingsNavigation, type SettingsPage }
 export default SettingsMain
