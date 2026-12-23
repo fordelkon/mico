@@ -115,6 +115,15 @@ describe('Settings alignment UI', () => {
     await user.type(pathInput, '~/.aws')
     await user.click(screen.getByRole('button', { name: 'Add path' }))
     expect(getState().agents.sandbox.deniedReadPaths).toEqual(['~/.aws'])
+
+    const timeoutInput = screen.getByRole('spinbutton', { name: 'Default shell timeout (seconds)' })
+    expect(timeoutInput).toHaveValue(String(getState().agents.bashTimeoutSeconds))
+    const initialTimeout = getState().agents.bashTimeoutSeconds
+    await user.click(
+      screen.getByRole('button', { name: 'Increase Default shell timeout (seconds)' })
+    )
+    expect(getState().agents.bashTimeoutSeconds).toBe(initialTimeout + 5)
+    expect(timeoutInput).toHaveValue(String(initialTimeout + 5))
   })
 
   it('user triggers a host scheduled task when viewing Tasks settings, then run-now and Open chat work', async () => {

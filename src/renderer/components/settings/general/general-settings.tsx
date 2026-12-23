@@ -4,7 +4,6 @@ import { Coffee, Monitor, PanelBottomClose, Power, Settings2, Sparkles } from 'l
 import * as React from 'react'
 
 import { BackgroundModel } from '../background-model'
-import { DefaultPermissionSetting } from './default-permission'
 import { settingsRowListClass } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
 import {
@@ -13,6 +12,7 @@ import {
   SettingsPageShell,
   SettingsSectionCard
 } from '../settings-shell'
+import { DefaultPermissionSetting } from './default-permission'
 
 const MAX_TITLE_INSTRUCTIONS_LENGTH = 500
 
@@ -152,7 +152,7 @@ function GeneralSettings(): React.JSX.Element {
                       rows={3}
                       value={currentInstructions}
                     />
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5">
                         <span className="font-mono text-[11px] text-text-tertiary tabular-nums">
                           {currentInstructions.length} / {MAX_TITLE_INSTRUCTIONS_LENGTH}
@@ -163,30 +163,28 @@ function GeneralSettings(): React.JSX.Element {
                           </span>
                         ) : null}
                       </div>
-                      {isInstructionsDirty ? (
-                        <div className="flex items-center gap-1.5">
-                          <Button
-                            disabled={saving}
-                            ink={false}
-                            onClick={handleDiscardInstructions}
-                            size="xs"
-                            type="button"
-                            variant="ghost"
-                          >
-                            Discard
-                          </Button>
-                          <Button
-                            disabled={saving}
-                            ink={true}
-                            onClick={() => void handleSaveInstructions()}
-                            size="xs"
-                            type="button"
-                          >
-                            {saving ? <Spinner className="size-3" /> : null}
-                            Save instructions
-                          </Button>
-                        </div>
-                      ) : null}
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          disabled={saving || !isInstructionsDirty}
+                          ink={false}
+                          onClick={handleDiscardInstructions}
+                          size="xs"
+                          type="button"
+                          variant="ghost"
+                        >
+                          Discard
+                        </Button>
+                        <Button
+                          disabled={saving || !isInstructionsDirty}
+                          ink={isInstructionsDirty}
+                          onClick={() => void handleSaveInstructions()}
+                          size="xs"
+                          type="button"
+                        >
+                          {saving ? <Spinner className="size-3" /> : null}
+                          Save instructions
+                        </Button>
+                      </div>
                     </div>
                   </div>
                 </SettingsAdvancedDisclosure>

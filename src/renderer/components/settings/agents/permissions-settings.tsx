@@ -1,12 +1,4 @@
-import {
-  Badge,
-  Button,
-  Input,
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-  Toggle
-} from '@mico/ui'
+import { Badge, Button, Input, Toggle } from '@mico/ui'
 import {
   type AgentSettings,
   AgentSettingsSchema,
@@ -32,12 +24,13 @@ import {
   XIcon
 } from 'lucide-react'
 import * as React from 'react'
-import { useSettingsNavigation } from '../settings-main'
 import {
   type SegmentedOption,
+  SettingsNumberInput,
   SettingsSegmentedControl,
   settingsRowListClass
 } from '../settings-controls'
+import { useSettingsNavigation } from '../settings-main'
 import { SettingsRow } from '../settings-row'
 import { SettingsAdvancedDisclosure, SettingsDetails, SettingsSectionCard } from '../settings-shell'
 import { useSystemSettings } from '../use-system-settings'
@@ -164,21 +157,12 @@ function sandboxBadge(
   return { label: 'Checking…', variant: 'secondary' }
 }
 
-function parseTimeoutSeconds(raw: string): number | null {
-  const trimmed = raw.trim()
-  if (!/^\d+$/.test(trimmed)) return null
-  const num = Number.parseInt(trimmed, 10)
-  if (!Number.isSafeInteger(num) || num < 5 || num > 600) return null
-  return num
-}
-
 function PermissionsSettings(): React.JSX.Element {
   const navigate = useSettingsNavigation()
   const about = useSystemSettings('about')
   const detectedSandbox = about.data?.kind === 'about' ? about.data.bashSandbox : undefined
   const [newPath, setNewPath] = React.useState('')
   const [pathError, setPathError] = React.useState<string>()
-  const [timeoutDraft, setTimeoutDraft] = React.useState<string | null>(null)
   const pathInputId = React.useId()
   const timeoutInputId = React.useId()
 
@@ -228,18 +212,6 @@ function PermissionsSettings(): React.JSX.Element {
           changeSandbox({
             deniedReadPaths: sandbox.deniedReadPaths.filter((item) => item !== target)
           })
-        }
-
-        const rawTimeout = timeoutDraft ?? String(bashTimeoutSeconds)
-        const parsedTimeout = parseTimeoutSeconds(rawTimeout)
-        const timeoutInvalid = parsedTimeout === null
-
-        const commitTimeout = (): void => {
-          if (timeoutDraft === null) return
-          if (parsedTimeout !== null && parsedTimeout !== bashTimeoutSeconds) {
-            void patch({ bashTimeoutSeconds: parsedTimeout })
-          }
-          setTimeoutDraft(null)
         }
 
         const sandboxAdvancedCount =
@@ -413,7 +385,6 @@ function PermissionsSettings(): React.JSX.Element {
               <SettingsAdvancedDisclosure
                 customizedCount={sandboxAdvancedCount}
                 onReset={() => {
-                  setTimeoutDraft(null)
                   setPathError(undefined)
                   void patch((current) => ({
                     sandbox: { ...current.sandbox, deniedReadPaths: [] },
@@ -516,41 +487,20 @@ function PermissionsSettings(): React.JSX.Element {
                   htmlFor={timeoutInputId}
                   title="Default shell timeout"
                 >
-                  <InputGroup
-                    aria-invalid={timeoutInvalid || undefined}
-                    className="w-32"
-                    ink={false}
-                  >
-                    <InputGroupInput
-                      aria-invalid={timeoutInvalid || undefined}
-                      aria-label="Default shell timeout (seconds)"
-                      className="text-right font-mono text-xs tabular-nums"
-                      id={timeoutInputId}
-                      inputMode="numeric"
-                      max={600}
-                      min={5}
-                      onBlur={commitTimeout}
-                      onChange={(event) => setTimeoutDraft(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter') {
-                          event.preventDefault()
-                          commitTimeout()
-                        }
-                        if (event.key === 'Escape') {
-                          setTimeoutDraft(null)
-                        }
-                      }}
-                      step={1}
-                      type="number"
-                      value={rawTimeout}
-                    />
-                    <InputGroupAddon
-                      align="inline-end"
-                      className="font-mono text-[11px] font-normal text-text-tertiary"
-                    >
-                      sec
-                    </InputGroupAddon>
-                  </InputGroup>
+                  <SettingsNumberInput
+                    aria-label="Default shell timeout (seconds)"
+                    coarseStep={30}
+                    id={timeoutInputId}
+                    max={600}
+                    min={5}
+                    onCommit={(next) => {
+                      if (next !== null) return patch({ bashTimeoutSeconds: next })
+                      return undefined
+                    }}
+                    step={5}
+                    unit="sec"
+                    value={bashTimeoutSeconds}
+                  />
                 </SettingsRow>
               </SettingsAdvancedDisclosure>
             </SettingsSectionCard>
@@ -561,10 +511,9 @@ function PermissionsSettings(): React.JSX.Element {
                 while keeping your hooks and harness settings.
               </p>
               <Button
-                disabled={atDefaults}
+                disabled={saving || atDefaults}
                 ink={false}
                 onClick={() => {
-                  setTimeoutDraft(null)
                   setPathError(undefined)
                   void patch({
                     permissions: DEFAULT_PERMISSIONS,

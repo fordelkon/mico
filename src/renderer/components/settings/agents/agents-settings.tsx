@@ -14,9 +14,6 @@ import {
   FieldLabel,
   IconTooltipButton,
   Input,
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
   RadioSelect,
   Textarea,
   Toggle
@@ -45,6 +42,8 @@ import * as React from 'react'
 import { BackgroundModel } from '../background-model'
 import {
   type SegmentedOption,
+  SettingsNumberField,
+  SettingsNumberInput,
   SettingsSegmentedControl,
   settingsRowListClass
 } from '../settings-controls'
@@ -62,6 +61,8 @@ interface LimitSpec<K extends string> {
   hint: string
   min: number
   max: number
+  step: number
+  coarseStep?: number
   unit: string
   allowUnlimited?: boolean
 }
@@ -75,6 +76,8 @@ const EXECUTION_LIMITS: readonly LimitSpec<ExecutionLimitKey>[] = [
     hint: 'Stop before the next model request. Up to 500 steps.',
     min: 0,
     max: 500,
+    step: 10,
+    coarseStep: 50,
     unit: 'steps',
     allowUnlimited: true
   },
@@ -84,6 +87,8 @@ const EXECUTION_LIMITS: readonly LimitSpec<ExecutionLimitKey>[] = [
     hint: 'Block further calls after this many attempts, including nested reads. Up to 1,000.',
     min: 0,
     max: 1000,
+    step: 25,
+    coarseStep: 100,
     unit: 'calls',
     allowUnlimited: true
   },
@@ -93,6 +98,8 @@ const EXECUTION_LIMITS: readonly LimitSpec<ExecutionLimitKey>[] = [
     hint: 'Finish the current model step and its tools before stopping. Up to 1,440 minutes.',
     min: 0,
     max: 1440,
+    step: 5,
+    coarseStep: 30,
     unit: 'min',
     allowUnlimited: true
   }
@@ -105,6 +112,7 @@ const RESEARCH_LIMITS: readonly LimitSpec<ResearchLimitKey>[] = [
     hint: '1–6 in total, with up to three per delegation.',
     min: 1,
     max: 6,
+    step: 1,
     unit: 'workers'
   },
   {
@@ -113,6 +121,7 @@ const RESEARCH_LIMITS: readonly LimitSpec<ResearchLimitKey>[] = [
     hint: '2–5 steps, including the final report.',
     min: 2,
     max: 5,
+    step: 1,
     unit: 'steps'
   },
   {
@@ -121,6 +130,8 @@ const RESEARCH_LIMITS: readonly LimitSpec<ResearchLimitKey>[] = [
     hint: '5–120 seconds for each assignment.',
     min: 5,
     max: 120,
+    step: 5,
+    coarseStep: 15,
     unit: 'sec'
   }
 ]
@@ -189,29 +200,53 @@ function LimitRow<K extends string>({
       htmlFor={inputId}
       title={spec.label}
     >
-      <InputGroup aria-invalid={invalid || undefined} className="w-36" ink={false}>
-        <InputGroupInput
-          aria-invalid={invalid || undefined}
-          aria-label={`${spec.label} (${spec.unit})`}
-          className="text-right font-mono text-xs tabular-nums"
-          disabled={disabled}
-          id={inputId}
-          inputMode="numeric"
-          max={spec.max}
-          min={spec.min}
-          onChange={(event) => onChange(event.target.value)}
-          required
-          step={1}
-          type="number"
-          value={rawValue}
-        />
-        <InputGroupAddon
-          align="inline-end"
-          className="font-mono text-[11px] font-normal text-text-tertiary"
-        >
-          {spec.unit}
-        </InputGroupAddon>
-      </InputGroup>
+      <SettingsNumberField
+        aria-label={`${spec.label} (${spec.unit})`}
+        coarseStep={spec.coarseStep}
+        disabled={disabled}
+        id={inputId}
+        invalid={invalid}
+        max={spec.max}
+        min={spec.min}
+        onValueChange={onChange}
+        step={spec.step}
+        unit={spec.unit}
+        value={rawValue}
+      />
+    </SettingsRow>
+  )
+}
+
+function ResearchLimitRow({
+  spec,
+  value,
+  disabled,
+  onCommit
+}: {
+  spec: LimitSpec<ResearchLimitKey>
+  value: number
+  disabled?: boolean
+  onCommit: (nextValue: number) => Promise<boolean>
+}): React.JSX.Element {
+  const inputId = React.useId()
+
+  return (
+    <SettingsRow help={spec.hint} htmlFor={inputId} title={spec.label}>
+      <SettingsNumberInput
+        aria-label={`${spec.label} (${spec.unit})`}
+        coarseStep={spec.coarseStep}
+        disabled={disabled}
+        id={inputId}
+        max={spec.max}
+        min={spec.min}
+        onCommit={(next) => {
+          if (next !== null) return onCommit(next)
+          return undefined
+        }}
+        step={spec.step}
+        unit={spec.unit}
+        value={value}
+      />
     </SettingsRow>
   )
 }
@@ -225,55 +260,12 @@ function ResearchLimitsDisclosure({
   saving: boolean
   onSave: (next: Partial<Research>) => Promise<boolean>
 }): React.JSX.Element {
-  const saved = {
-    tasks: String(research.tasks),
-    steps: String(research.steps),
-    timeout: String(research.timeout)
-  }
-  const [draft, setDraft] = React.useState<Record<ResearchLimitKey, string> | null>(null)
-  const [statusMessage, setStatusMessage] = React.useState<string | null>(null)
-  const current = draft ?? saved
-
-  const parsedMap = {
-    tasks: parseLimitInt(current.tasks, 1, 6),
-    steps: parseLimitInt(current.steps, 2, 5),
-    timeout: parseLimitInt(current.timeout, 5, 120)
-  }
-
-  const invalidSpec = RESEARCH_LIMITS.find((spec) => parsedMap[spec.key] === null)
-  const isDirty = RESEARCH_LIMITS.some((spec) => {
-    const parsed = parsedMap[spec.key]
-    if (parsed === null) return current[spec.key] !== saved[spec.key]
-    return String(parsed) !== saved[spec.key]
-  })
-
   const customizedCount =
     (research.tasks !== DEFAULT_AGENTS.research.tasks ? 1 : 0) +
     (research.steps !== DEFAULT_AGENTS.research.steps ? 1 : 0) +
     (research.timeout !== DEFAULT_AGENTS.research.timeout ? 1 : 0)
 
-  const handleFieldChange = (key: ResearchLimitKey, nextValue: string): void => {
-    setStatusMessage(null)
-    setDraft((prev) => ({ ...(prev ?? saved), [key]: nextValue }))
-  }
-
-  const handleSave = async (): Promise<void> => {
-    if (parsedMap.tasks === null || parsedMap.steps === null || parsedMap.timeout === null) return
-    if (
-      await onSave({
-        tasks: parsedMap.tasks,
-        steps: parsedMap.steps,
-        timeout: parsedMap.timeout
-      })
-    ) {
-      setDraft(null)
-      setStatusMessage('Worker limits saved.')
-    }
-  }
-
   const handleResetDefaults = (): void => {
-    setDraft(null)
-    setStatusMessage(null)
     void onSave({
       tasks: DEFAULT_AGENTS.research.tasks,
       steps: DEFAULT_AGENTS.research.steps,
@@ -291,57 +283,14 @@ function ResearchLimitsDisclosure({
       title="Worker limits"
     >
       {RESEARCH_LIMITS.map((spec) => (
-        <LimitRow
+        <ResearchLimitRow
           disabled={!research.enabled}
-          invalid={parsedMap[spec.key] === null}
           key={spec.key}
-          onChange={(nextValue) => handleFieldChange(spec.key, nextValue)}
-          rawValue={current[spec.key]}
+          onCommit={(nextValue) => onSave({ [spec.key]: nextValue })}
           spec={spec}
+          value={research[spec.key]}
         />
       ))}
-      {isDirty || invalidSpec || statusMessage ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
-          <div className="min-w-0 flex-1">
-            {invalidSpec ? (
-              <p className="text-xs text-danger" role="alert">
-                {invalidSpec.label} must be between {invalidSpec.min} and {invalidSpec.max}.
-              </p>
-            ) : statusMessage ? (
-              <p className="text-xs text-success" role="status">
-                {statusMessage}
-              </p>
-            ) : null}
-          </div>
-          {isDirty ? (
-            <div className="flex shrink-0 items-center gap-2">
-              <Button
-                disabled={saving}
-                ink={false}
-                onClick={() => {
-                  setDraft(null)
-                  setStatusMessage(null)
-                }}
-                size="xs"
-                type="button"
-                variant="ghost"
-              >
-                Discard
-              </Button>
-              <Button
-                disabled={saving || Boolean(invalidSpec)}
-                ink={false}
-                onClick={() => void handleSave()}
-                size="xs"
-                type="button"
-                variant="outline"
-              >
-                Save worker limits
-              </Button>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
     </SettingsAdvancedDisclosure>
   )
 }
@@ -439,21 +388,19 @@ function TurnBudgetsForm({
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {isDirty ? (
-            <Button
-              disabled={saving}
-              ink={false}
-              onClick={() => {
-                setDraft(null)
-                setStatusMessage(null)
-              }}
-              size="sm"
-              type="button"
-              variant="ghost"
-            >
-              Reset
-            </Button>
-          ) : null}
+          <Button
+            disabled={saving || !isDirty}
+            ink={false}
+            onClick={() => {
+              setDraft(null)
+              setStatusMessage(null)
+            }}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
+            Reset
+          </Button>
           <Button
             disabled={saving || !isDirty || Boolean(invalidSpec)}
             ink={true}
@@ -507,6 +454,8 @@ function SmallNumberControl({
   value,
   min,
   max,
+  step = 1,
+  coarseStep,
   unit,
   disabled,
   onCommit
@@ -515,55 +464,27 @@ function SmallNumberControl({
   value: number
   min: number
   max: number
+  step?: number
+  coarseStep?: number
   unit: string
   disabled?: boolean
-  onCommit: (next: number) => void
+  onCommit: (next: number) => void | Promise<boolean>
 }): React.JSX.Element {
-  const [draft, setDraft] = React.useState<string | null>(null)
-  const raw = draft ?? String(value)
-  const parsed = parseLimitInt(raw, min, max)
-  const invalid = parsed === null
-
-  const commit = (): void => {
-    if (draft === null) return
-    if (parsed !== null && parsed !== value) {
-      onCommit(parsed)
-    }
-    setDraft(null)
-  }
-
   return (
-    <InputGroup aria-invalid={invalid || undefined} className="w-32" ink={false}>
-      <InputGroupInput
-        aria-invalid={invalid || undefined}
-        aria-label={ariaLabel}
-        className="text-right font-mono text-xs tabular-nums"
-        disabled={disabled}
-        inputMode="numeric"
-        max={max}
-        min={min}
-        onBlur={commit}
-        onChange={(event) => setDraft(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault()
-            commit()
-          }
-          if (event.key === 'Escape') {
-            setDraft(null)
-          }
-        }}
-        step={1}
-        type="number"
-        value={raw}
-      />
-      <InputGroupAddon
-        align="inline-end"
-        className="font-mono text-[11px] font-normal text-text-tertiary"
-      >
-        {unit}
-      </InputGroupAddon>
-    </InputGroup>
+    <SettingsNumberInput
+      aria-label={ariaLabel}
+      coarseStep={coarseStep}
+      disabled={disabled}
+      max={max}
+      min={min}
+      onCommit={(next) => {
+        if (next !== null) return onCommit(next)
+        return undefined
+      }}
+      step={step}
+      unit={unit}
+      value={value}
+    />
   )
 }
 
@@ -583,9 +504,9 @@ function CodingHarnessSection({
   const appendDirty = appendText.trim() !== value.appendSystemPrompt
   const appendId = React.useId()
 
-  const updateHarness = (updater: (current: HarnessSettings) => HarnessSettings): void => {
-    void patch((current) => ({ harness: updater(current.harness) }))
-  }
+  const updateHarness = (
+    updater: (current: HarnessSettings) => HarnessSettings
+  ): Promise<boolean> => patch((current) => ({ harness: updater(current.harness) }))
 
   const toggleExcludedTool = (tool: ExcludableToolName): void => {
     void patch((current) => {
@@ -989,6 +910,7 @@ function CodingHarnessSection({
             >
               <SmallNumberControl
                 ariaLabel="Spec Critic timeout"
+                coarseStep={15}
                 max={120}
                 min={5}
                 onCommit={(criticTimeoutSeconds) =>
@@ -997,6 +919,7 @@ function CodingHarnessSection({
                     specCritic: { ...current.specCritic, criticTimeoutSeconds }
                   }))
                 }
+                step={5}
                 unit="sec"
                 value={harness.specCritic.criticTimeoutSeconds}
               />
@@ -1045,21 +968,19 @@ function CodingHarnessSection({
               {appendNotice ?? ''}
             </span>
             <div className="flex items-center gap-2">
-              {appendDirty ? (
-                <Button
-                  disabled={saving}
-                  ink={false}
-                  onClick={() => {
-                    setAppendDraft(null)
-                    setAppendNotice(null)
-                  }}
-                  size="xs"
-                  type="button"
-                  variant="ghost"
-                >
-                  Discard
-                </Button>
-              ) : null}
+              <Button
+                disabled={saving || !appendDirty}
+                ink={false}
+                onClick={() => {
+                  setAppendDraft(null)
+                  setAppendNotice(null)
+                }}
+                size="xs"
+                type="button"
+                variant="ghost"
+              >
+                Discard
+              </Button>
               <Button
                 disabled={saving || !appendDirty}
                 ink={false}

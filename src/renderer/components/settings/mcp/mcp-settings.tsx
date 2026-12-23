@@ -40,7 +40,6 @@ import {
   MAX_MCP_ALLOWED_TOOLS,
   MAX_MCP_SERVERS,
   MAX_MCP_TIMEOUT_MS,
-  MIN_MCP_TIMEOUT_MS,
   type McpDiscovery,
   type McpSavedServer,
   type McpSecretEnv,
@@ -49,7 +48,8 @@ import {
   McpSecretHeaderSchema,
   type McpServer,
   McpServerSchema,
-  type McpToolAnnotations
+  type McpToolAnnotations,
+  MIN_MCP_TIMEOUT_MS
 } from '@shared/ipc/schemas/mcp'
 import type { SecretEntry } from '@shared/ipc/schemas/secrets'
 import {
@@ -70,7 +70,11 @@ import {
 } from 'lucide-react'
 import * as React from 'react'
 
-import { SettingsSegmentedControl } from '../settings-controls'
+import {
+  SettingsNumberField,
+  SettingsNumberInput,
+  SettingsSegmentedControl
+} from '../settings-controls'
 import { useSettingsNavigation } from '../settings-main'
 import { SettingsRow } from '../settings-row'
 import {
@@ -132,49 +136,20 @@ function ToolAnnotationBadges({
 
 function GlobalMcpDefaults(): React.JSX.Element | null {
   const { value: agents, saving, patch } = usePreferences('agents')
-  const [timeoutDraft, setTimeoutDraft] = React.useState<string | null>(null)
-  const [ttlDraft, setTtlDraft] = React.useState<string | null>(null)
   const timeoutId = React.useId()
   const ttlId = React.useId()
 
   if (!agents) return null
   const { mcp } = agents
 
-  const rawTimeout = timeoutDraft ?? String(mcp.defaultTimeoutSeconds)
-  const parsedTimeout = parseIntInRange(rawTimeout, 5, 120)
-  const rawTtl = ttlDraft ?? String(mcp.catalogTtlSeconds)
-  const parsedTtl = parseIntInRange(rawTtl, 0, 300)
-
   const customizedCount =
     (mcp.defaultTimeoutSeconds !== DEFAULT_MCP_POLICY.defaultTimeoutSeconds ? 1 : 0) +
     (mcp.catalogTtlSeconds !== DEFAULT_MCP_POLICY.catalogTtlSeconds ? 1 : 0)
-
-  const commitTimeout = (): void => {
-    if (timeoutDraft === null) return
-    if (parsedTimeout !== null && parsedTimeout !== mcp.defaultTimeoutSeconds) {
-      void patch((current) => ({
-        mcp: { ...current.mcp, defaultTimeoutSeconds: parsedTimeout }
-      }))
-    }
-    setTimeoutDraft(null)
-  }
-
-  const commitTtl = (): void => {
-    if (ttlDraft === null) return
-    if (parsedTtl !== null && parsedTtl !== mcp.catalogTtlSeconds) {
-      void patch((current) => ({
-        mcp: { ...current.mcp, catalogTtlSeconds: parsedTtl }
-      }))
-    }
-    setTtlDraft(null)
-  }
 
   return (
     <SettingsAdvancedDisclosure
       customizedCount={customizedCount}
       onReset={() => {
-        setTimeoutDraft(null)
-        setTtlDraft(null)
         void patch({ mcp: DEFAULT_MCP_POLICY })
       }}
       placement="standalone"
@@ -188,72 +163,44 @@ function GlobalMcpDefaults(): React.JSX.Element | null {
         htmlFor={timeoutId}
         title="Default request timeout"
       >
-        <InputGroup aria-invalid={parsedTimeout === null || undefined} className="w-32" ink={false}>
-          <InputGroupInput
-            aria-invalid={parsedTimeout === null || undefined}
-            aria-label="Default MCP request timeout (seconds)"
-            className="text-right font-mono text-xs tabular-nums"
-            disabled={saving}
-            id={timeoutId}
-            inputMode="numeric"
-            max={120}
-            min={5}
-            onBlur={commitTimeout}
-            onChange={(event) => setTimeoutDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault()
-                commitTimeout()
-              }
-              if (event.key === 'Escape') setTimeoutDraft(null)
-            }}
-            step={1}
-            type="number"
-            value={rawTimeout}
-          />
-          <InputGroupAddon
-            align="inline-end"
-            className="font-mono text-[11px] font-normal text-text-tertiary"
-          >
-            sec
-          </InputGroupAddon>
-        </InputGroup>
+        <SettingsNumberInput
+          aria-label="Default MCP request timeout (seconds)"
+          coarseStep={15}
+          id={timeoutId}
+          max={120}
+          min={5}
+          onCommit={(next) => {
+            if (next === null) return undefined
+            return patch((current) => ({
+              mcp: { ...current.mcp, defaultTimeoutSeconds: next }
+            }))
+          }}
+          step={5}
+          unit="sec"
+          value={mcp.defaultTimeoutSeconds}
+        />
       </SettingsRow>
       <SettingsRow
         help="How long a verified server tool catalog is trusted before re-checking (0–300 sec; 0 verifies every call)."
         htmlFor={ttlId}
         title="Catalog verification cache TTL"
       >
-        <InputGroup aria-invalid={parsedTtl === null || undefined} className="w-32" ink={false}>
-          <InputGroupInput
-            aria-invalid={parsedTtl === null || undefined}
-            aria-label="MCP catalog verification cache TTL (seconds)"
-            className="text-right font-mono text-xs tabular-nums"
-            disabled={saving}
-            id={ttlId}
-            inputMode="numeric"
-            max={300}
-            min={0}
-            onBlur={commitTtl}
-            onChange={(event) => setTtlDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault()
-                commitTtl()
-              }
-              if (event.key === 'Escape') setTtlDraft(null)
-            }}
-            step={1}
-            type="number"
-            value={rawTtl}
-          />
-          <InputGroupAddon
-            align="inline-end"
-            className="font-mono text-[11px] font-normal text-text-tertiary"
-          >
-            sec
-          </InputGroupAddon>
-        </InputGroup>
+        <SettingsNumberInput
+          aria-label="MCP catalog verification cache TTL (seconds)"
+          coarseStep={60}
+          id={ttlId}
+          max={300}
+          min={0}
+          onCommit={(next) => {
+            if (next === null) return undefined
+            return patch((current) => ({
+              mcp: { ...current.mcp, catalogTtlSeconds: next }
+            }))
+          }}
+          step={10}
+          unit="sec"
+          value={mcp.catalogTtlSeconds}
+        />
       </SettingsRow>
     </SettingsAdvancedDisclosure>
   )
@@ -1144,26 +1091,23 @@ function ServerEditor({
           >
             <Field invalid={timeoutText.trim() !== '' && parsedTimeoutSeconds === null}>
               <FieldLabel htmlFor={timeoutInputId}>Request timeout override (optional)</FieldLabel>
-              <InputGroup className="max-w-44" ink={false}>
-                <InputGroupInput
-                  className="text-right font-mono text-xs tabular-nums"
-                  id={timeoutInputId}
-                  inputMode="numeric"
-                  max={MAX_MCP_TIMEOUT_MS / 1_000}
-                  min={MIN_MCP_TIMEOUT_MS / 1_000}
-                  onChange={(event) => setTimeoutText(event.target.value)}
-                  placeholder={String(DEFAULT_MCP_TIMEOUT_MS / 1_000)}
-                  step={1}
-                  type="number"
-                  value={timeoutText}
-                />
-                <InputGroupAddon
-                  align="inline-end"
-                  className="font-mono text-[11px] font-normal text-text-tertiary"
-                >
-                  sec
-                </InputGroupAddon>
-              </InputGroup>
+              <SettingsNumberField
+                aria-label="Request timeout override in seconds"
+                className="w-44"
+                clearLabel="Reset request timeout override to default"
+                coarseStep={15}
+                emptyStartValue={DEFAULT_MCP_TIMEOUT_MS / 1_000}
+                id={timeoutInputId}
+                invalid={timeoutText.trim() !== '' && parsedTimeoutSeconds === null}
+                max={MAX_MCP_TIMEOUT_MS / 1_000}
+                min={MIN_MCP_TIMEOUT_MS / 1_000}
+                nullable
+                onValueChange={setTimeoutText}
+                placeholder={String(DEFAULT_MCP_TIMEOUT_MS / 1_000)}
+                step={5}
+                unit="sec"
+                value={timeoutText}
+              />
               <FieldDescription>
                 Leave blank to follow the global MCP default timeout (5–120 sec).
               </FieldDescription>

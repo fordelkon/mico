@@ -46,9 +46,9 @@ function PolicyPage({
         </SettingsAlert>
       ) : null}
       {value ? (
-        <fieldset aria-busy={saving} className="flex min-w-0 flex-col gap-6" disabled={saving}>
+        <div aria-busy={saving} className="flex min-w-0 flex-col gap-6">
           {children(value, update, saving, error, patch)}
-        </fieldset>
+        </div>
       ) : !error ? (
         <div className="flex min-h-40 items-center justify-center" role="status">
           <Spinner className="size-5 text-text-tertiary" />

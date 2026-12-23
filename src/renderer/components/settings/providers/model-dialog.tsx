@@ -21,6 +21,7 @@ import { Trash2Icon } from 'lucide-react'
 import * as React from 'react'
 
 import { SettingsAlert } from '../settings-shell'
+import '../settings-controls.css'
 
 const contextPresets = [
   ['8K', 8_192],
@@ -190,6 +191,7 @@ function ModelDialog({
                   <Field>
                     <FieldLabel htmlFor="model-context">Context window</FieldLabel>
                     <Input
+                      className="settings-number-bare font-mono tabular-nums"
                       id="model-context"
                       ink={false}
                       name="contextWindow"
@@ -203,6 +205,7 @@ function ModelDialog({
                   <Field>
                     <FieldLabel htmlFor="model-output">Max output</FieldLabel>
                     <Input
+                      className="settings-number-bare font-mono tabular-nums"
                       id="model-output"
                       ink={false}
                       name="maxTokens"
@@ -267,6 +270,7 @@ function ModelDialog({
               <Field>
                 <FieldLabel htmlFor="model-temperature">Temperature</FieldLabel>
                 <Input
+                  className="settings-number-bare font-mono tabular-nums"
                   id="model-temperature"
                   name="temperature"
                   type="number"

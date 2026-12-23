@@ -2,15 +2,7 @@ import {
   DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS,
   resolveModelInputLimit
 } from '@mico/coding-agent/contracts'
-import {
-  Badge,
-  Button,
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-  Spinner,
-  Toggle
-} from '@mico/ui'
+import { Badge, Button, Spinner, Toggle } from '@mico/ui'
 import { useProviderLibraryState } from '@renderer/components/providers/provider-library'
 import { usePreferences } from '@renderer/hooks/use-preferences'
 import { ProviderIdSchema } from '@shared/data/schemas/provider'
@@ -19,7 +11,11 @@ import * as React from 'react'
 
 import { BackgroundModel } from '../background-model'
 import { ModelDialog } from '../providers/model-dialog'
-import { SettingsSegmentedControl, settingsRowListClass } from '../settings-controls'
+import {
+  SettingsNumberInput,
+  SettingsSegmentedControl,
+  settingsRowListClass
+} from '../settings-controls'
 import { SettingsRow } from '../settings-row'
 import {
   SettingsAdvancedDisclosure,
@@ -96,23 +92,6 @@ function ModelLimits(): React.JSX.Element | null {
 function ContextSettings(): React.JSX.Element {
   const { value, saving, error, patch, update, reload } = usePreferences('desktop')
   const { library } = useProviderLibraryState()
-  const [budgetDraft, setBudgetDraft] = React.useState<string | null>(null)
-
-  const currentBudgetText =
-    budgetDraft ??
-    (value?.applicationInputBudgetTokens !== null &&
-    value?.applicationInputBudgetTokens !== undefined
-      ? String(value.applicationInputBudgetTokens)
-      : '')
-
-  const parsedBudget = currentBudgetText.trim() === '' ? null : Number(currentBudgetText.trim())
-  const budgetValid =
-    parsedBudget === null ||
-    (Number.isInteger(parsedBudget) && parsedBudget >= 4_096 && parsedBudget <= 2_000_000)
-  const budgetDirty =
-    value !== undefined &&
-    budgetDraft !== null &&
-    parsedBudget !== value.applicationInputBudgetTokens
 
   const advancedCustomizedCount = value
     ? (value.cacheRetention !== 'short' ? 1 : 0) +
@@ -144,7 +123,6 @@ function ContextSettings(): React.JSX.Element {
             customizedCount={advancedCustomizedCount}
             resetDisabled={saving}
             onReset={() => {
-              setBudgetDraft(null)
               void patch({
                 cacheRetention: 'short',
                 applicationInputBudgetTokens: null,
@@ -181,45 +159,22 @@ function ContextSettings(): React.JSX.Element {
               htmlFor="context-input-budget-cap"
               title="Custom input budget cap"
             >
-              <InputGroup aria-invalid={!budgetValid || undefined} className="w-30" ink={false}>
-                <InputGroupInput
-                  aria-invalid={!budgetValid || undefined}
-                  aria-label="Custom input budget cap in tokens"
-                  className="text-right font-mono text-xs tabular-nums md:text-xs"
-                  disabled={saving}
-                  id="context-input-budget-cap"
-                  inputMode="numeric"
-                  max={2_000_000}
-                  min={4_096}
-                  onChange={(event) => setBudgetDraft(event.target.value)}
-                  placeholder="Auto"
-                  step={1024}
-                  type="number"
-                  value={currentBudgetText}
-                />
-                <InputGroupAddon
-                  align="inline-end"
-                  className="font-mono text-[11px] font-normal text-text-tertiary"
-                >
-                  tok
-                </InputGroupAddon>
-              </InputGroup>
-              {budgetDirty ? (
-                <Button
-                  disabled={saving || !budgetValid}
-                  ink={true}
-                  onClick={() => {
-                    if (!budgetValid) return
-                    void patch({ applicationInputBudgetTokens: parsedBudget }).then((ok) => {
-                      if (ok) setBudgetDraft(null)
-                    })
-                  }}
-                  size="xs"
-                  type="button"
-                >
-                  Save
-                </Button>
-              ) : null}
+              <SettingsNumberInput
+                aria-label="Custom input budget cap in tokens"
+                className="w-48"
+                clearLabel="Reset input budget cap to Auto"
+                coarseStep={32_768}
+                emptyStartValue={DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS}
+                id="context-input-budget-cap"
+                max={2_000_000}
+                min={4_096}
+                nullable
+                onCommit={(applicationInputBudgetTokens) => patch({ applicationInputBudgetTokens })}
+                placeholder="Auto"
+                step={4_096}
+                unit="tok"
+                value={value.applicationInputBudgetTokens}
+              />
             </SettingsRow>
 
             <SettingsRow

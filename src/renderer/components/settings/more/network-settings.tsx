@@ -1,4 +1,4 @@
-import { Badge, Button, InputGroup, InputGroupAddon, InputGroupInput, Spinner } from '@mico/ui'
+import { Badge, Button, Spinner } from '@mico/ui'
 import {
   DEFAULT_TIMEOUTS,
   type NetworkPreferences,
@@ -6,7 +6,7 @@ import {
 } from '@shared/ipc/schemas/system-settings'
 import { GlobeIcon, ListFilterIcon, RadioIcon, RotateCcwIcon, TimerIcon } from 'lucide-react'
 import * as React from 'react'
-import { settingsRowListClass } from '../settings-controls'
+import { SettingsNumberField, settingsRowListClass } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
 import {
   SettingsAdvancedDisclosure,
@@ -126,35 +126,27 @@ function TimeoutForm({
               key={key}
               title={title}
             >
-              <InputGroup aria-invalid={invalid || undefined} className="w-36" ink={false}>
-                <InputGroupInput
-                  aria-invalid={invalid || undefined}
-                  aria-label={`${title} in seconds`}
-                  className="text-right font-mono text-xs tabular-nums"
-                  disabled={busy}
-                  id={inputId}
-                  max={3600}
-                  min={0}
-                  onChange={(event) => {
-                    const raw = event.target.value
-                    const nextValue =
-                      raw === '' || Number.isNaN(event.target.valueAsNumber)
-                        ? ''
-                        : event.target.valueAsNumber
-                    setValues({ ...values, [key]: nextValue })
-                  }}
-                  required
-                  step={1}
-                  type="number"
-                  value={currentValue}
-                />
-                <InputGroupAddon
-                  align="inline-end"
-                  className="font-mono text-[11px] font-normal text-text-tertiary"
-                >
-                  sec
-                </InputGroupAddon>
-              </InputGroup>
+              <SettingsNumberField
+                aria-label={`${title} in seconds`}
+                coarseStep={30}
+                disabled={busy}
+                id={inputId}
+                invalid={invalid}
+                max={3600}
+                min={0}
+                onValueChange={(raw) => {
+                  const trimmed = raw.trim()
+                  if (trimmed === '') {
+                    setValues({ ...values, [key]: '' })
+                    return
+                  }
+                  const num = /^\d+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : Number.NaN
+                  setValues({ ...values, [key]: Number.isSafeInteger(num) ? num : raw })
+                }}
+                step={5}
+                unit="sec"
+                value={String(currentValue)}
+              />
             </SettingsRow>
           )
         })}
@@ -182,42 +174,33 @@ function TimeoutForm({
             htmlFor="network-retry-attempts"
             title="Max attempts"
           >
-            <InputGroup
-              aria-invalid={invalidPaths.has('retry.maxAttempts') || undefined}
-              className="w-36"
-              ink={false}
-            >
-              <InputGroupInput
-                aria-invalid={invalidPaths.has('retry.maxAttempts') || undefined}
-                aria-label="Max attempts"
-                className="text-right font-mono text-xs tabular-nums"
-                disabled={busy}
-                id="network-retry-attempts"
-                max={10}
-                min={1}
-                onChange={(event) => {
-                  const raw = event.target.value
-                  const nextValue =
-                    raw === '' || Number.isNaN(event.target.valueAsNumber)
-                      ? ''
-                      : event.target.valueAsNumber
-                  setValues({
-                    ...values,
-                    retry: { ...values.retry, maxAttempts: nextValue }
-                  })
-                }}
-                required
-                step={1}
-                type="number"
-                value={values.retry.maxAttempts}
-              />
-              <InputGroupAddon
-                align="inline-end"
-                className="font-mono text-[11px] font-normal text-text-tertiary"
-              >
-                tries
-              </InputGroupAddon>
-            </InputGroup>
+            <SettingsNumberField
+              aria-label="Max attempts"
+              coarseStep={5}
+              disabled={busy}
+              id="network-retry-attempts"
+              invalid={invalidPaths.has('retry.maxAttempts')}
+              max={10}
+              min={1}
+              onValueChange={(raw) => {
+                const trimmed = raw.trim()
+                if (trimmed === '') {
+                  setValues({ ...values, retry: { ...values.retry, maxAttempts: '' } })
+                  return
+                }
+                const num = /^\d+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : Number.NaN
+                setValues({
+                  ...values,
+                  retry: {
+                    ...values.retry,
+                    maxAttempts: Number.isSafeInteger(num) ? num : raw
+                  }
+                })
+              }}
+              step={1}
+              unit="tries"
+              value={String(values.retry.maxAttempts)}
+            />
           </SettingsRow>
 
           <SettingsRow
@@ -225,42 +208,33 @@ function TimeoutForm({
             htmlFor="network-retry-delay"
             title="Base retry backoff"
           >
-            <InputGroup
-              aria-invalid={invalidPaths.has('retry.retryDelayMs') || undefined}
-              className="w-36"
-              ink={false}
-            >
-              <InputGroupInput
-                aria-invalid={invalidPaths.has('retry.retryDelayMs') || undefined}
-                aria-label="Base retry backoff in milliseconds"
-                className="text-right font-mono text-xs tabular-nums"
-                disabled={busy || values.retry.maxAttempts === 1}
-                id="network-retry-delay"
-                max={30_000}
-                min={0}
-                onChange={(event) => {
-                  const raw = event.target.value
-                  const nextValue =
-                    raw === '' || Number.isNaN(event.target.valueAsNumber)
-                      ? ''
-                      : event.target.valueAsNumber
-                  setValues({
-                    ...values,
-                    retry: { ...values.retry, retryDelayMs: nextValue }
-                  })
-                }}
-                required
-                step={100}
-                type="number"
-                value={values.retry.retryDelayMs}
-              />
-              <InputGroupAddon
-                align="inline-end"
-                className="font-mono text-[11px] font-normal text-text-tertiary"
-              >
-                ms
-              </InputGroupAddon>
-            </InputGroup>
+            <SettingsNumberField
+              aria-label="Base retry backoff in milliseconds"
+              coarseStep={1000}
+              disabled={busy || values.retry.maxAttempts === 1}
+              id="network-retry-delay"
+              invalid={invalidPaths.has('retry.retryDelayMs')}
+              max={30_000}
+              min={0}
+              onValueChange={(raw) => {
+                const trimmed = raw.trim()
+                if (trimmed === '') {
+                  setValues({ ...values, retry: { ...values.retry, retryDelayMs: '' } })
+                  return
+                }
+                const num = /^\d+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : Number.NaN
+                setValues({
+                  ...values,
+                  retry: {
+                    ...values.retry,
+                    retryDelayMs: Number.isSafeInteger(num) ? num : raw
+                  }
+                })
+              }}
+              step={100}
+              unit="ms"
+              value={String(values.retry.retryDelayMs)}
+            />
           </SettingsRow>
         </SettingsAdvancedDisclosure>
       </SettingsSectionCard>

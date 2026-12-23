@@ -202,7 +202,9 @@ function SettingsSectionCard({
           shadow="hair"
           stock="card"
         >
-          <div className={joinClasses('rounded-xl', padded && 'p-5', contentClassName)}>
+          <div
+            className={joinClasses('overflow-hidden rounded-xl', padded && 'p-5', contentClassName)}
+          >
             {children}
           </div>
         </Card>
@@ -353,11 +355,11 @@ function SettingsAdvancedDisclosure({
         <CollapsibleTrigger asChild>
           <button
             type="button"
-            className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-1.5 text-xs font-medium text-text-secondary transition-colors duration-150 ease-ll-out hover:bg-surface-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none"
+            className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-1.5 text-xs font-medium text-text-secondary transition-colors duration-150 ease-ll-out hover:bg-surface-hover hover:text-text-primary active:bg-surface-active focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
           >
             <ChevronRightIcon
               aria-hidden="true"
-              className="size-3.5 shrink-0 text-text-tertiary transition-transform duration-150 ease-ll-out group-data-[state=open]/collapsible:rotate-90 motion-reduce:transition-none"
+              className="size-3.5 shrink-0 text-text-tertiary transition-transform duration-180 ease-ll-out group-data-[state=open]/collapsible:rotate-90 motion-reduce:transition-none"
             />
             <span>{title}</span>
             {statusIndicator}
@@ -394,11 +396,11 @@ function SettingsAdvancedDisclosure({
       <CollapsibleTrigger asChild>
         <button
           type="button"
-          className="flex min-h-10 w-full cursor-pointer items-center gap-2 bg-surface-well/45 px-4 py-2.5 text-[13px] font-medium text-text-secondary transition-colors duration-150 ease-ll-out hover:bg-surface-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none"
+          className="flex min-h-10 w-full cursor-pointer items-center gap-2 bg-surface-well/45 px-4 py-2.5 text-[13px] font-medium text-text-secondary transition-colors duration-150 ease-ll-out hover:bg-surface-hover hover:text-text-primary active:bg-surface-active focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
         >
           <ChevronRightIcon
             aria-hidden="true"
-            className="size-3.5 shrink-0 text-text-tertiary transition-transform duration-150 ease-ll-out group-data-[state=open]/collapsible:rotate-90 motion-reduce:transition-none"
+            className="size-3.5 shrink-0 text-text-tertiary transition-transform duration-180 ease-ll-out group-data-[state=open]/collapsible:rotate-90 motion-reduce:transition-none"
           />
           <span>{title}</span>
           {statusIndicator}

@@ -86,3 +86,78 @@ it('user switches models when choosing thinking depth, then only compatible choi
   expect(screen.queryByRole('menuitemradio', { name: 'High' })).toBeNull()
   expect(screen.getByRole('menuitemradio', { name: 'On' })).toBeVisible()
 })
+
+it('user adjusts custom input budget cap when opening advanced context settings, then changes save without inline Save button shifts', async () => {
+  const user = userEvent.setup()
+  let currentPrefs = PreferencesSchema.parse({
+    desktop: {},
+    skills: {},
+    agents: {},
+    workspace: {}
+  })
+  const preferences: PreferencesAPI = {
+    get: vi.fn<PreferencesAPI['get']>(async () => currentPrefs),
+    update: vi.fn<PreferencesAPI['update']>(async (patch) => {
+      currentPrefs = PreferencesSchema.parse({
+        desktop: { ...currentPrefs.desktop, ...patch.desktop },
+        skills: { ...currentPrefs.skills, ...patch.skills },
+        agents: { ...currentPrefs.agents, ...patch.agents },
+        workspace: { ...currentPrefs.workspace, ...patch.workspace }
+      })
+      return currentPrefs
+    }),
+    migrateLegacy: vi.fn<PreferencesAPI['migrateLegacy']>(async () => currentPrefs),
+    onChange: vi.fn<PreferencesAPI['onChange']>(() => () => undefined)
+  }
+  const library: ProviderLibrary = {
+    configurations: [{ provider: 'ollama', baseUrl: 'http://localhost:11434', enabled: true }],
+    customProviders: [],
+    enabledProviderIds: ['ollama'],
+    models: [{ provider: 'ollama', id: 'a', modelId: 'a', displayName: 'First', enabled: true }],
+    selectedModelId: 'a',
+    selectedProviderId: null
+  }
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: {
+      chat: {
+        getCapabilities: vi
+          .fn<ChatAPI['getCapabilities']>()
+          .mockResolvedValue({ selectableEfforts: ['low'], defaultEffort: 'low' })
+      },
+      preferences,
+      providers: {
+        getLibrary: vi.fn<ProvidersAPI['getLibrary']>().mockResolvedValue(library),
+        saveLibrary: vi.fn<ProvidersAPI['saveLibrary']>().mockResolvedValue(library)
+      },
+      windowControls: {
+        onProviderDraftFlush: vi.fn<WindowControlsAPI['onProviderDraftFlush']>(
+          () => () => undefined
+        )
+      }
+    }
+  })
+
+  render(
+    <ProviderLibraryProvider>
+      <ChatSettings />
+    </ProviderLibraryProvider>
+  )
+
+  await user.click(await screen.findByRole('button', { name: /Advanced context & caching/ }))
+  const budgetInput = screen.getByRole('spinbutton', {
+    name: 'Custom input budget cap in tokens'
+  })
+  expect(budgetInput).toHaveValue('')
+
+  await user.click(
+    screen.getByRole('button', { name: 'Increase Custom input budget cap in tokens' })
+  )
+  expect(currentPrefs.desktop.applicationInputBudgetTokens).toBe(48_000)
+  expect(budgetInput).toHaveValue('48000')
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+
+  await user.click(screen.getByRole('button', { name: 'Reset input budget cap to Auto' }))
+  expect(currentPrefs.desktop.applicationInputBudgetTokens).toBeNull()
+  expect(budgetInput).toHaveValue('')
+})

@@ -652,31 +652,34 @@ function HooksSettings(): React.JSX.Element {
       icon={<WebhookIcon />}
       title="Hooks"
     >
-      {(value, update, saving, error) => {
+      {(value, _update, saving, error, patch) => {
         const openNewRule = (): void => {
           setEditing({ rule: createEmptyRule(), isExisting: false })
         }
 
-        const saveRule = async (nextRule: HookRule): Promise<boolean> => {
-          const exists = value.hooks.some((item) => item.id === nextRule.id)
-          const nextHooks = exists
-            ? value.hooks.map((item) => (item.id === nextRule.id ? nextRule : item))
-            : [...value.hooks, nextRule]
-          return update({ ...value, hooks: nextHooks })
-        }
+        const saveRule = async (nextRule: HookRule): Promise<boolean> =>
+          patch((current) => {
+            const exists = current.hooks.some((item) => item.id === nextRule.id)
+            const nextHooks = exists
+              ? current.hooks.map((item) => (item.id === nextRule.id ? nextRule : item))
+              : [...current.hooks, nextRule]
+            return { hooks: nextHooks }
+          })
 
         const toggleRule = (ruleId: string, enabled: boolean): void => {
-          const nextHooks = value.hooks.map((item) =>
-            item.id === ruleId ? { ...item, enabled } : item
-          )
-          void update({ ...value, hooks: nextHooks })
+          void patch((current) => ({
+            hooks: current.hooks.map((item) => (item.id === ruleId ? { ...item, enabled } : item))
+          }))
         }
 
         const confirmDelete = async (): Promise<void> => {
           if (!deleting) return
           const targetId = deleting.id
-          const nextHooks = value.hooks.filter((item) => item.id !== targetId)
-          if (await update({ ...value, hooks: nextHooks })) {
+          if (
+            await patch((current) => ({
+              hooks: current.hooks.filter((item) => item.id !== targetId)
+            }))
+          ) {
             setDeleting(null)
           }
         }
