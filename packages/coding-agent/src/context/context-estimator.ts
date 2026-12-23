@@ -3,6 +3,10 @@ import type { ContextMeasurement, ContextTokenBreakdown } from '../contracts'
 
 const MAX_SCHEMA_NODES = 100_000
 
+const TOKEN_CALIBRATION_MIN_FACTOR = 0.6
+const TOKEN_CALIBRATION_MAX_FACTOR = 1.8
+const DEFAULT_TOKEN_CALIBRATION_ALPHA = 0.3
+
 const PROJECT_GUIDANCE_WRAPPER_PREFIX =
   'Context for the current user request; does not replace that request.'
 
@@ -26,15 +30,72 @@ const SKILLS_AND_MCP_PREFIXES: readonly string[] = [
   'Available MCP'
 ]
 
+const COMPACTION_CHECKPOINT_PREFIXES: readonly string[] = ['Historical conversation checkpoint']
+
 const RECALLED_MEMORY_PREFIXES: readonly string[] = [
   'Remembered user and project context',
   'Saved memory reference for this request.',
-  'Historical conversation checkpoint',
   'Historical task progress from before the conversation checkpoint.',
   'Saved task handoff'
 ]
 
 type ContextTokenBucket = keyof ContextTokenBreakdown
+
+interface UsageCalibrationState {
+  readonly factor: number
+  readonly samples: number
+  readonly lastEstimatedTokens?: number
+  readonly lastReportedInputTokens?: number
+}
+
+interface EstimateContextOptions {
+  readonly calibrationFactor?: number
+}
+
+function createUsageCalibrationState(): UsageCalibrationState {
+  return { factor: 1, samples: 0 }
+}
+
+function clampCalibrationFactor(factor: number | undefined): number {
+  if (factor === undefined || !Number.isFinite(factor) || factor <= 0) return 1
+  return Math.min(TOKEN_CALIBRATION_MAX_FACTOR, Math.max(TOKEN_CALIBRATION_MIN_FACTOR, factor))
+}
+
+/**
+ * Updates the exponential moving average (EMA) calibration multiplier comparing
+ * local heuristic estimates against provider-reported input token usage.
+ * Clamped strictly to `[0.6, 1.8]` to prevent anomalous spikes from distorting budgets.
+ */
+function updateTokenCalibration(
+  prev: UsageCalibrationState | undefined,
+  estimatedTokens: number,
+  reportedInputTokens: number,
+  alpha = DEFAULT_TOKEN_CALIBRATION_ALPHA
+): UsageCalibrationState {
+  const baseline = prev ?? createUsageCalibrationState()
+  if (
+    !Number.isFinite(estimatedTokens) ||
+    estimatedTokens <= 0 ||
+    !Number.isFinite(reportedInputTokens) ||
+    reportedInputTokens <= 0
+  ) {
+    return baseline
+  }
+  const observedRatio = clampCalibrationFactor(reportedInputTokens / estimatedTokens)
+  const safeAlpha = Number.isFinite(alpha)
+    ? Math.min(1, Math.max(0.05, alpha))
+    : DEFAULT_TOKEN_CALIBRATION_ALPHA
+  const nextRaw =
+    baseline.samples === 0
+      ? observedRatio
+      : baseline.factor * (1 - safeAlpha) + observedRatio * safeAlpha
+  return {
+    factor: clampCalibrationFactor(nextRaw),
+    samples: baseline.samples + 1,
+    lastEstimatedTokens: Math.trunc(estimatedTokens),
+    lastReportedInputTokens: Math.trunc(reportedInputTokens)
+  }
+}
 
 function createEmptyBreakdown(): ContextTokenBreakdown {
   return {
@@ -69,6 +130,7 @@ function classifyAttributedUserBucket(message: ChatProviderMessage): ContextToke
 
   if (startsWithAny(candidate, WORKSPACE_GUIDANCE_PREFIXES)) return 'workspaceGuidance'
   if (startsWithAny(candidate, SKILLS_AND_MCP_PREFIXES)) return 'skillsAndMcpCatalog'
+  if (startsWithAny(candidate, COMPACTION_CHECKPOINT_PREFIXES)) return 'compactionCheckpoint'
   if (startsWithAny(candidate, RECALLED_MEMORY_PREFIXES)) return 'recalledMemory'
   if (hasGuidanceWrapper) return 'workspaceGuidance'
   return null
@@ -82,6 +144,24 @@ function estimateTextTokens(text: string): number {
     else nonAscii += 1
   }
   return Math.ceil(ascii / 4 + nonAscii)
+}
+
+function addBucketTokens(
+  breakdown: ContextTokenBreakdown,
+  bucket: ContextTokenBucket,
+  delta: number
+): void {
+  if (bucket === 'compactionCheckpoint') {
+    const next = (breakdown.compactionCheckpoint ?? 0) + delta
+    if (next > 0) breakdown.compactionCheckpoint = next
+    else delete breakdown.compactionCheckpoint
+    return
+  }
+  breakdown[bucket] += delta
+}
+
+function getBucketTokens(breakdown: ContextTokenBreakdown, bucket: ContextTokenBucket): number {
+  return breakdown[bucket] ?? 0
 }
 
 /**
@@ -101,15 +181,12 @@ function addContextMeasurementBucket(
   if (measurement.breakdown) {
     if (delta > 0) {
       measurement.estimatedInputTokens += delta
-      measurement.breakdown[bucket] += delta
+      addBucketTokens(measurement.breakdown, bucket, delta)
     } else {
-      const applied = -Math.min(
-        measurement.breakdown[bucket],
-        measurement.estimatedInputTokens,
-        -delta
-      )
+      const currentBucket = getBucketTokens(measurement.breakdown, bucket)
+      const applied = -Math.min(currentBucket, measurement.estimatedInputTokens, -delta)
       measurement.estimatedInputTokens += applied
-      measurement.breakdown[bucket] += applied
+      addBucketTokens(measurement.breakdown, bucket, applied)
     }
     return
   }
@@ -117,21 +194,60 @@ function addContextMeasurementBucket(
   measurement.estimatedInputTokens = Math.max(0, measurement.estimatedInputTokens + delta)
 }
 
+function scaleBucketValue(tokens: number, factor: number): number {
+  if (tokens <= 0) return 0
+  return Math.max(1, Math.round(tokens * factor))
+}
+
+function applyCalibrationToMeasurement(
+  breakdown: ContextTokenBreakdown,
+  toolDefinitions: ContextMeasurement['toolDefinitions'],
+  rawFactor: number | undefined
+): number {
+  const factor = clampCalibrationFactor(rawFactor)
+  breakdown.systemAndTools = scaleBucketValue(breakdown.systemAndTools, factor)
+  breakdown.workspaceGuidance = scaleBucketValue(breakdown.workspaceGuidance, factor)
+  breakdown.skillsAndMcpCatalog = scaleBucketValue(breakdown.skillsAndMcpCatalog, factor)
+  breakdown.recalledMemory = scaleBucketValue(breakdown.recalledMemory, factor)
+  breakdown.conversationText = scaleBucketValue(breakdown.conversationText, factor)
+  breakdown.toolObservations = scaleBucketValue(breakdown.toolObservations, factor)
+  breakdown.reasoning = scaleBucketValue(breakdown.reasoning, factor)
+  if (breakdown.compactionCheckpoint !== undefined && breakdown.compactionCheckpoint > 0) {
+    breakdown.compactionCheckpoint = scaleBucketValue(breakdown.compactionCheckpoint, factor)
+  }
+  if (toolDefinitions) {
+    for (const def of toolDefinitions) {
+      def.tokens = scaleBucketValue(def.tokens, factor)
+    }
+  }
+  return (
+    breakdown.systemAndTools +
+    breakdown.workspaceGuidance +
+    breakdown.skillsAndMcpCatalog +
+    breakdown.recalledMemory +
+    (breakdown.compactionCheckpoint ?? 0) +
+    breakdown.conversationText +
+    breakdown.toolObservations +
+    breakdown.reasoning
+  )
+}
+
 /**
  * Application projection only: excludes provider framing, metadata and hidden Responses state.
- * Computes a `claude-devtools`-style 7-bucket breakdown whose values sum identically to
+ * Computes a `claude-devtools`-style bucket breakdown whose values sum identically to
  * `estimatedInputTokens`.
  */
 function estimatePreparedContextTokens(
   messages: readonly ChatProviderMessage[],
-  tools: readonly ChatProviderTool[] = []
+  tools: readonly ChatProviderTool[] = [],
+  options?: EstimateContextOptions
 ): ContextMeasurement {
   const breakdown = createEmptyBreakdown()
   let estimatedInputTokens = 0
   const count = (bucket: ContextTokenBucket, text: string): void => {
     const tokens = estimateTextTokens(text)
     estimatedInputTokens += tokens
-    breakdown[bucket] += tokens
+    addBucketTokens(breakdown, bucket, tokens)
   }
 
   for (const message of messages) {
@@ -188,6 +304,14 @@ function estimatePreparedContextTokens(
     toolDefinitions?.push({ name: tool.name.slice(0, 128), tokens: estimatedInputTokens - before })
   }
 
+  if (options?.calibrationFactor !== undefined && options.calibrationFactor !== 1) {
+    estimatedInputTokens = applyCalibrationToMeasurement(
+      breakdown,
+      toolDefinitions,
+      options.calibrationFactor
+    )
+  }
+
   const measurement: ContextMeasurement = {
     policyId: 'unicode-heuristic-v1',
     estimatedInputTokens,
@@ -198,4 +322,35 @@ function estimatePreparedContextTokens(
   return measurement
 }
 
-export { addContextMeasurementBucket, estimatePreparedContextTokens, estimateTextTokens }
+/** Measures the full bucket breakdown with optional provider-calibrated multiplier. */
+function measureContextBreakdown(
+  messages: readonly ChatProviderMessage[],
+  tools: readonly ChatProviderTool[] = [],
+  options?: EstimateContextOptions
+): ContextMeasurement {
+  return estimatePreparedContextTokens(messages, tools, options)
+}
+
+/** Estimates total prepared input tokens with optional provider-calibrated multiplier. */
+function estimateInputTokens(
+  messages: readonly ChatProviderMessage[],
+  tools: readonly ChatProviderTool[] = [],
+  options?: EstimateContextOptions
+): number {
+  return estimatePreparedContextTokens(messages, tools, options).estimatedInputTokens
+}
+
+export {
+  DEFAULT_TOKEN_CALIBRATION_ALPHA,
+  TOKEN_CALIBRATION_MAX_FACTOR,
+  TOKEN_CALIBRATION_MIN_FACTOR,
+  addContextMeasurementBucket,
+  clampCalibrationFactor,
+  createUsageCalibrationState,
+  estimateInputTokens,
+  estimatePreparedContextTokens,
+  estimateTextTokens,
+  measureContextBreakdown,
+  updateTokenCalibration
+}
+export type { EstimateContextOptions, UsageCalibrationState }

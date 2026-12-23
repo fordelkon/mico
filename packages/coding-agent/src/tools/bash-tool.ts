@@ -82,8 +82,34 @@ const BashInputSchema = z.strictObject({
 })
 type BashInput = z.infer<typeof BashInputSchema>
 
+const MAX_BASH_CAPTURE_BYTES = 512 * 1024
+
+type BashFullOutputMeta = {
+  command: string
+  isError: boolean
+  exitCode: number | null
+}
+
+type BashFullOutputHook = (output: string, meta: BashFullOutputMeta) => string | undefined
+
+type BashExecutionDetails = {
+  exitCode: number | null
+  timedOut: boolean
+  truncated: boolean
+  totalBytes: number
+  durationMs: number
+  outputHandle?: string
+}
+
 type BashToolOptions = {
   operations?: BashOperations
+  /**
+   * Optional pre-spill full-output hook invoked when command output exceeds the inline
+   * spill ceiling (`MAX_BASH_OUTPUT_BYTES`). Receives complete ANSI-stripped output up to
+   * `MAX_BASH_CAPTURE_BYTES` (512 KiB) before middle bytes are discarded and may return a
+   * durable `ReadToolResult` handle to embed in the truncation notice.
+   */
+  onFullOutput?: BashFullOutputHook
 }
 
 // Segments classified by their leading program. A compound command is
@@ -351,7 +377,8 @@ async function executeShell(
   operations: BashOperations,
   command: string,
   timeoutMs: number,
-  context: ToolExecutionContext
+  context: ToolExecutionContext,
+  onFullOutput?: BashFullOutputHook
 ): Promise<ToolExecutionResult> {
   const startedPerf = performance.now()
   // Tail-biased 25% head / 75% tail preserves failing test assertions and stack tails.
@@ -365,11 +392,35 @@ async function executeShell(
   let tailBytes = 0
   let previewLeft = MAX_BASH_OUTPUT_BYTES
   let spilled = false
+  const captureChunks: string[] = []
+  let captureBytes = 0
+  let captureCapped = false
+
+  const appendCapture = (text: string, size: number): void => {
+    if (!onFullOutput) return
+    if (captureBytes >= MAX_BASH_CAPTURE_BYTES) {
+      captureCapped = true
+      return
+    }
+    const remaining = MAX_BASH_CAPTURE_BYTES - captureBytes
+    if (size <= remaining) {
+      captureChunks.push(text)
+      captureBytes += size
+    } else {
+      const sliced = sliceUtf8Start(text, remaining)
+      if (sliced) {
+        captureChunks.push(sliced)
+        captureBytes += Buffer.byteLength(sliced, 'utf8')
+      }
+      captureCapped = true
+    }
+  }
 
   const append = (stream: 'stdout' | 'stderr', text: string) => {
     if (!text) return
     const size = Buffer.byteLength(text, 'utf8')
     totalBytes += size
+    appendCapture(text, size)
 
     if (!spilled) {
       if (fullOutputBytes + size <= MAX_BASH_OUTPUT_BYTES) {
@@ -407,8 +458,11 @@ async function executeShell(
   })
 
   const durationMs = Math.max(0, Math.round(performance.now() - startedPerf))
+  const isError = execResult.timedOut || execResult.exitCode !== 0
   let displayOutput: string
   let truncated: boolean
+  let outputHandle: string | undefined
+
   if (!spilled) {
     const cleaned = stripAnsi(fullOutput)
     const finalResult = truncateHeadTail(cleaned, MAX_BASH_OUTPUT_BYTES)
@@ -416,21 +470,40 @@ async function executeShell(
     displayOutput = finalResult.content || '(no output)'
   } else {
     truncated = true
+    if (onFullOutput) {
+      try {
+        const candidate = onFullOutput(stripAnsi(captureChunks.join('')), {
+          command,
+          isError,
+          exitCode: execResult.exitCode
+        })
+        const trimmedHandle = candidate?.trim()
+        if (trimmedHandle) outputHandle = trimmedHandle
+      } catch {
+        // Storage failures must not mask command stdout/stderr or exit status.
+      }
+    }
     const finalTail = stripAnsi(sliceUtf8End(tailBuffer, tailBudget))
     const cleanedHead = stripAnsi(headBuffer)
-    const marker = `\n\n[Output truncated (${totalBytes.toLocaleString('en-US')} total bytes). Showing head and tail within ${Math.round(MAX_BASH_OUTPUT_BYTES / 1024)} KiB limit.]\n\n`
+    const handleNotice = outputHandle
+      ? captureCapped
+        ? ` First ${Math.round(MAX_BASH_CAPTURE_BYTES / 1024)} KiB saved; use ReadToolResult handle=${outputHandle} to inspect omitted sections.`
+        : ` Full output saved; use ReadToolResult handle=${outputHandle} to inspect omitted sections.`
+      : ''
+    const marker = `\n\n[Output truncated (${totalBytes.toLocaleString('en-US')} total bytes). Showing head and tail within ${Math.round(MAX_BASH_OUTPUT_BYTES / 1024)} KiB limit.${handleNotice}]\n\n`
     const markerBytes = Buffer.byteLength(marker, 'utf8')
     const safeHeadBudget = Math.max(0, Math.floor((MAX_BASH_OUTPUT_BYTES - markerBytes) * 0.25))
     const safeTailBudget = Math.max(0, MAX_BASH_OUTPUT_BYTES - markerBytes - safeHeadBudget)
     displayOutput = `${sliceUtf8Start(cleanedHead, safeHeadBudget)}${marker}${sliceUtf8End(finalTail, safeTailBudget)}`
   }
-  const details = {
+  const details: BashExecutionDetails = {
     exitCode: execResult.exitCode,
     timedOut: execResult.timedOut,
     truncated,
     totalBytes,
     durationMs
   }
+  if (outputHandle !== undefined) details.outputHandle = outputHandle
 
   if (execResult.timedOut) {
     throw new ToolExecutionFailureError(
@@ -453,6 +526,7 @@ async function executeShell(
 
 function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput> {
   const operations = options.operations ?? createLocalBashOperations()
+  const onFullOutput = options.onFullOutput
   return defineAgentTool({
     name: 'Bash',
     description:
@@ -476,10 +550,19 @@ function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput> {
         operations,
         command,
         Math.min(timeout ?? DEFAULT_BASH_TIMEOUT_MS, 600_000),
-        context
+        context,
+        onFullOutput
       )
     }
   })
 }
 
-export { classifyBashCommandIntent, createBashTool, isReadOnlyBashCommand, type BashToolOptions }
+export {
+  classifyBashCommandIntent,
+  createBashTool,
+  isReadOnlyBashCommand,
+  MAX_BASH_CAPTURE_BYTES,
+  type BashFullOutputHook,
+  type BashFullOutputMeta,
+  type BashToolOptions
+}

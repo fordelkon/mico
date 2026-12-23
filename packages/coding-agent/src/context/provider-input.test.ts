@@ -2,7 +2,13 @@ import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-p
 import { describe, expect, it } from 'vitest'
 import { estimatePreparedContextTokens } from './context-estimator'
 import { TurnObservations } from './observations'
-import { prepareTextInput, prepareTurnInput, ProviderInputLimitExceeded } from './provider-input'
+import {
+  PHASE2_SAWTOOTH_TARGET_RATIO,
+  prepareTextInput,
+  prepareTurnInput,
+  ProviderInputLimitExceeded,
+  snipSupersededExplorations
+} from './provider-input'
 import { crushStructuredJsonObservation } from './smart-crusher'
 
 describe('tool history projection', () => {
@@ -313,13 +319,18 @@ describe('tool history projection', () => {
       snapshots.push(request.messages)
     }
 
-    // Oversized observation is capped at 32 KiB on ingest, while LoadSkill and errors stay intact.
+    // Oversized Read and Bash error observations are capped at 32 KiB on ingest with recoverable
+    // handles, while non-observation LoadSkill results stay intact.
     const firstBatch = snapshots[0][0]
     if (firstBatch.role !== 'tool') throw new Error('Expected first tool batch.')
     expect(Buffer.byteLength(firstBatch.parts[0].output)).toBeLessThanOrEqual(32 * 1024)
     const handle = /ReadToolResult handle=([a-f0-9]+)/.exec(firstBatch.parts[0].output)?.[1] ?? ''
     expect(observations.get(handle)).toBe(oversizedRead.output)
-    expect(firstBatch.parts.slice(1)).toEqual(preserved)
+    expect(firstBatch.parts[1]).toEqual(preserved[0])
+    expect(Buffer.byteLength(firstBatch.parts[2].output)).toBeLessThanOrEqual(32 * 1024)
+    const errHandle =
+      /ReadToolResult handle=([a-f0-9]+)/.exec(firstBatch.parts[2].output)?.[1] ?? ''
+    expect(observations.get(errHandle)).toBe(preserved[1].output)
 
     // Every earlier projected message stays byte-for-byte identical as new 30 KiB reads arrive (>120 KiB total).
     for (let step = 1; step < snapshots.length; step += 1) {
@@ -415,7 +426,11 @@ describe('tool history projection', () => {
       result('instructions', 'LoadSkill', 'skill'),
       result('failed', 'Bash', 'err', true)
     ]
-    const recent = [result('recent-a', 'Read', 'a'), result('recent-b', 'Grep', 'b')]
+    const recent = [
+      result('recent-a', 'Read', 'a'),
+      result('recent-b', 'Grep', 'b'),
+      result('recent-err', 'Bash', 'latest-err', true)
+    ]
     const history: ChatProviderMessage[] = [
       { role: 'tool', parts: [old, ...preserved] },
       {
@@ -461,7 +476,11 @@ describe('tool history projection', () => {
     expect(first.parts[0].output).not.toContain('\uFFFD')
     const handle = /ReadToolResult handle=([a-f0-9]+)/.exec(first.parts[0].output)?.[1] ?? ''
     expect(observations.get(handle)).toBe(old.output)
-    expect(first.parts.slice(1)).toEqual(preserved)
+    // LoadSkill stays intact while aged Bash error compacts to a recoverable handle.
+    expect(first.parts[1]).toEqual(preserved[0])
+    expect(Buffer.byteLength(first.parts[2].output)).toBeLessThanOrEqual(512)
+    const errHandle = /ReadToolResult handle=([a-f0-9]+)/.exec(first.parts[2].output)?.[1] ?? ''
+    expect(observations.get(errHandle)).toBe(preserved[1].output)
     expect(expired.request.messages[1]).not.toHaveProperty('replay')
     expect(expired.request.messages[2]).toEqual(history[2])
     expect(old.output).toBe(`${output}-old`)
@@ -1111,6 +1130,356 @@ describe('tool history projection', () => {
       expect(output).not.toContain('[Tool output shortened')
     }
   )
+
+  it('user encounters a large failed Bash test log when over budget, then log crusher preserves causal error stack and CAS handle', () => {
+    const observations = new TurnObservations()
+    const toolContext = { definitions: [], historyBudgets: new Map<string, number>(), observations }
+    const hugeFailedLog = [
+      'Command exited with code 1',
+      ...Array.from({ length: 120 }, (_, i) => ` ✓ suite-${i}.test.ts > passes (${i}ms)`),
+      'FAIL src/billing.test.ts > computes invoice tax',
+      'AssertionError: expected 120 to equal 108',
+      '    at computeTax (src/billing.ts:55:9)',
+      'Tests  1 failed | 120 passed (121)'
+    ].join('\n')
+
+    const { request, measurement } = prepareTurnInput({
+      history: [
+        {
+          role: 'tool',
+          parts: [
+            {
+              type: 'tool-result',
+              toolCallId: 'bash-fail',
+              toolName: 'Bash',
+              output: hugeFailedLog,
+              isError: true
+            }
+          ]
+        }
+      ],
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      applicationInputBudgetTokens: 280,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+
+    expect(measurement.estimatedInputTokens).toBeLessThanOrEqual(280)
+    const msg = request.messages[0]
+    if (msg.role !== 'tool') throw new Error('Expected tool message.')
+    expect(msg.parts[0].output).toContain('FAIL src/billing.test.ts > computes invoice tax')
+    expect(msg.parts[0].output).toContain('AssertionError: expected 120 to equal 108')
+    const handle = /ReadToolResult handle=([a-f0-9]{24})/.exec(msg.parts[0].output)?.[1] ?? ''
+    expect(observations.get(handle)).toBe(hugeFailedLog)
+  })
+
+  it('user triggers Phase 2 binary-search shrinking when over budget, then projection targets 85 percent headroom so next step stays stable', () => {
+    const observations = new TurnObservations()
+    const toolContext = { definitions: [], historyBudgets: new Map<string, number>(), observations }
+    const budget = 2_000
+    const singleBigRead: ChatProviderMessage = {
+      role: 'tool',
+      parts: [
+        {
+          type: 'tool-result',
+          toolCallId: 'big-single',
+          toolName: 'Read',
+          output: `head-${'x'.repeat(16_000)}-tail`,
+          isError: false
+        }
+      ]
+    }
+
+    const step1 = prepareTurnInput({
+      history: [singleBigRead],
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      applicationInputBudgetTokens: budget,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+    expect(step1.measurement.estimatedInputTokens).toBeLessThanOrEqual(
+      Math.floor(budget * PHASE2_SAWTOOTH_TARGET_RATIO)
+    )
+
+    // Adding a small follow-up message fits inside the 15% headroom without mutating step1 prefix.
+    const step2History: ChatProviderMessage[] = [
+      structuredClone(singleBigRead),
+      { role: 'user', parts: [{ type: 'text', text: 'Next check: '.repeat(12) }] }
+    ]
+    const step2 = prepareTurnInput({
+      history: step2History,
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      applicationInputBudgetTokens: budget,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+    expect(step2.request.messages[0]).toEqual(step1.request.messages[0])
+    expect(step2.measurement.estimatedInputTokens).toBeLessThanOrEqual(budget)
+  })
+
+  it('user archives settled Write inputs on idle TTL sweep when continuing warm steps, then archived args never re-inflate', () => {
+    const observations = new TurnObservations()
+    const toolContext = { definitions: [], historyBudgets: new Map<string, number>(), observations }
+    const writeArgs = JSON.stringify({
+      file_path: 'src/gen.ts',
+      content: 'const a = 1;\n'.repeat(120)
+    })
+    const history: ChatProviderMessage[] = [
+      {
+        role: 'assistant',
+        replay: { provider: 'openai-responses', responseId: 'resp-before-archive' },
+        parts: [
+          { type: 'tool-call', toolCallId: 'w1', toolName: 'Write', argumentsJson: writeArgs }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          { type: 'tool-result', toolCallId: 'w1', toolName: 'Write', output: 'ok', isError: false }
+        ]
+      },
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'r-new',
+            toolName: 'Read',
+            argumentsJson: '{"file_path":"src/a.ts"}'
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'r-new',
+            toolName: 'Read',
+            output: 'fresh',
+            isError: false
+          }
+        ]
+      }
+    ]
+
+    const expired = prepareTurnInput({
+      history,
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      idleTtlExpired: true,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+    const archivedCall = expired.request.messages[0].parts[0]
+    if (archivedCall.type !== 'tool-call') throw new Error('Expected archived Write tool-call.')
+    expect(archivedCall.argumentsJson).toContain('archivedArguments')
+    expect(expired.measurement.archivedToolInputs).toBe(1)
+    expect(expired.request.messages[0]).not.toHaveProperty('replay')
+    expect(expired.reclaimedObservationTokens).toBeGreaterThan(200)
+
+    // Subsequent warm step with cloned history and a new Responses anchor keeps the write archived
+    // and preserves the new post-archive Responses anchor.
+    const nextHistory: ChatProviderMessage[] = [
+      ...structuredClone(history),
+      {
+        role: 'assistant',
+        replay: { provider: 'openai-responses', responseId: 'resp-after-archive' },
+        parts: [{ type: 'text', text: 'Done.' }]
+      }
+    ]
+    const nextWarm = prepareTurnInput({
+      history: nextHistory,
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      idleTtlExpired: false,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+    expect(nextWarm.request.messages[0]).toEqual(expired.request.messages[0])
+    expect(nextWarm.request.messages[4]).toHaveProperty('replay.responseId', 'resp-after-archive')
+  })
+
+  it('user snips superseded read-only explorations when files are later edited or re-read, then 1-line CAS receipts latch monotonically', () => {
+    const observations = new TurnObservations()
+    const toolContext = { definitions: [], historyBudgets: new Map<string, number>(), observations }
+    const oldReadBody = `old-content-${'z'.repeat(2_000)}`
+    const history: ChatProviderMessage[] = [
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'read-1',
+            toolName: 'Read',
+            argumentsJson: JSON.stringify({ file_path: 'src/app.ts' })
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'read-1',
+            toolName: 'Read',
+            output: oldReadBody,
+            isError: false
+          }
+        ]
+      },
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'edit-1',
+            toolName: 'Edit',
+            argumentsJson: JSON.stringify({
+              file_path: 'src/app.ts',
+              old_string: 'a',
+              new_string: 'b'
+            })
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'edit-1',
+            toolName: 'Edit',
+            output: 'Edited src/app.ts',
+            isError: false
+          }
+        ]
+      }
+    ]
+
+    const snipped = prepareTurnInput({
+      history,
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      snipSuperseded: true,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+
+    const toolMsg = snipped.request.messages[1]
+    if (toolMsg.role !== 'tool') throw new Error('Expected snipped tool message.')
+    expect(toolMsg.parts[0].output).toContain(
+      '[Snipped Read src/app.ts (superseded by later edit).'
+    )
+    const handle = /ReadToolResult handle=([a-f0-9]{24})/.exec(toolMsg.parts[0].output)?.[1] ?? ''
+    expect(observations.get(handle)).toBe(oldReadBody)
+
+    // Subsequent warm step without snipSuperseded keeps the latched 1-line receipt.
+    const nextWarm = prepareTurnInput({
+      history: structuredClone(history),
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+    expect(nextWarm.request.messages[1]).toEqual(snipped.request.messages[1])
+
+    // Direct standalone snipSupersededExplorations works on raw projected arrays too.
+    const standalone = structuredClone(history)
+    const direct = snipSupersededExplorations(standalone, { observations: new TurnObservations() })
+    expect(direct.snippedCount).toBe(1)
+    expect(direct.reclaimedTokens).toBeGreaterThan(200)
+  })
+
+  it('user passes active FoldContext overlays when preparing turn input, then spans project compactly without mutating history', () => {
+    const observations = new TurnObservations()
+    const toolContext = { definitions: [], historyBudgets: new Map<string, number>(), observations }
+    const rawRead = 'const secretDetail = 42;\n'.repeat(120)
+    const history: ChatProviderMessage[] = [
+      { role: 'user', parts: [{ type: 'text', text: 'Investigate config.' }] },
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'explore-1',
+            toolName: 'Read',
+            argumentsJson: '{"file_path":"src/config.ts"}'
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'explore-1',
+            toolName: 'Read',
+            output: rawRead,
+            isError: false
+          }
+        ]
+      },
+      { role: 'assistant', parts: [{ type: 'text', text: 'Config verified.' }] }
+    ]
+
+    const byCallId = prepareTurnInput({
+      history,
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      activeFolds: [
+        {
+          spanKey: 'config-scan',
+          gist: 'src/config.ts defines default timeout 5000ms.',
+          coveredToolCallIds: ['explore-1']
+        }
+      ],
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+
+    const foldedTool = byCallId.request.messages[2]
+    if (foldedTool.role !== 'tool') throw new Error('Expected folded tool result.')
+    expect(foldedTool.parts[0].output).toContain(
+      '[Folded span config-scan: src/config.ts defines default timeout 5000ms.'
+    )
+    expect(foldedTool.parts[0].output).toContain('ReadToolResult')
+    const handle = /handle=([a-f0-9]{24})/.exec(foldedTool.parts[0].output)?.[1] ?? ''
+    expect(observations.get(handle)).toBe(rawRead)
+    // Durable history remains completely untouched.
+    const originalTool = history[2]
+    if (originalTool.role !== 'tool') throw new Error('Expected original tool result.')
+    expect(originalTool.parts[0].output).toBe(rawRead)
+
+    // Message-range fold collapses messages [1..2] into one compact projection message.
+    const byRange = prepareTurnInput({
+      history,
+      prepareMessages: (messages) => [...messages],
+      toolContext: {
+        definitions: [],
+        historyBudgets: new Map(),
+        observations: new TurnObservations()
+      },
+      activeFolds: [
+        {
+          spanKey: 'range-scan',
+          gist: 'Inspected config.ts cleanly.',
+          fromMessageIndex: 1,
+          toMessageIndex: 2
+        }
+      ],
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+    expect(byRange.request.messages).toHaveLength(3)
+    const rangeMsg = byRange.request.messages[1]
+    expect(rangeMsg.role).toBe('user')
+    const rangeText = rangeMsg.parts[0]?.type === 'text' ? rangeMsg.parts[0].text : ''
+    expect(rangeText).toContain('[Folded span range-scan: Inspected config.ts cleanly.')
+  })
 })
 
 describe('summary resource policy', () => {

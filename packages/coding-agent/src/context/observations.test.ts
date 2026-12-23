@@ -1,0 +1,229 @@
+import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
+import { describe, expect, it } from 'vitest'
+import {
+  TurnObservations,
+  type ObservationBackingStore,
+  type ObservationLineSlice,
+  type ObservationRegexMatch,
+  type ObservationSearchHit,
+  type ObservationStoreMeta
+} from './observations'
+
+function createInMemoryBackingStore() {
+  const blobs = new Map<string, { text: string; meta?: ObservationStoreMeta }>()
+  const pinnedByCheckpoint = new Map<string, Set<string>>()
+
+  const store: ObservationBackingStore = {
+    get: (handle) => blobs.get(handle)?.text,
+    has: (handle) => blobs.has(handle),
+    put: (handle, text, meta) => {
+      if (!blobs.has(handle)) {
+        blobs.set(handle, meta ? { text, meta } : { text })
+      }
+    },
+    pinHandles: (handles, checkpointId) => {
+      const pinned = new Set<string>()
+      for (const handle of handles) {
+        if (blobs.has(handle)) pinned.add(handle)
+      }
+      pinnedByCheckpoint.set(checkpointId, pinned)
+      return pinned.size
+    },
+    search: (query, options): ObservationSearchHit[] => {
+      const needle = query.trim().toLowerCase()
+      const hits: ObservationSearchHit[] = []
+      for (const [handle, entry] of blobs.entries()) {
+        if (options?.handle && options.handle !== handle) continue
+        const lines = entry.text.split('\n')
+        for (let i = 0; i < lines.length; i += 1) {
+          if (lines[i].toLowerCase().includes(needle)) {
+            hits.push({
+              handle,
+              toolName: entry.meta?.toolName ?? null,
+              startLine: i + 1,
+              endLine: i + 1,
+              snippet: lines[i],
+              score: 10
+            })
+          }
+        }
+      }
+      return hits.slice(0, options?.limit ?? 10)
+    },
+    readLines: (handle, startLine, endLine): ObservationLineSlice | undefined => {
+      const entry = blobs.get(handle)
+      if (!entry) return undefined
+      const lines = entry.text.split('\n')
+      const clampedStart = Math.max(1, startLine)
+      const clampedEnd = Math.min(lines.length, endLine)
+      return {
+        text: lines.slice(clampedStart - 1, clampedEnd).join('\n'),
+        totalLines: lines.length,
+        startLine: clampedStart,
+        endLine: clampedEnd
+      }
+    },
+    searchRegex: (handle, pattern, maxMatches = 50): ObservationRegexMatch[] | undefined => {
+      const entry = blobs.get(handle)
+      if (!entry) return undefined
+      const regex = new RegExp(pattern)
+      const matches: ObservationRegexMatch[] = []
+      const lines = entry.text.split('\n')
+      for (let i = 0; i < lines.length && matches.length < maxMatches; i += 1) {
+        if (regex.test(lines[i])) matches.push({ line: i + 1, text: lines[i] })
+      }
+      return matches
+    }
+  }
+
+  return { store, blobs, pinnedByCheckpoint }
+}
+
+describe('TurnObservations durable CAS and in-memory operations', () => {
+  it('user backs TurnObservations with a CAS backing store when restarting or pruning >16 handles, then handles survive and pin cleanly', () => {
+    const { store, blobs, pinnedByCheckpoint } = createInMemoryBackingStore()
+    const observations = new TurnObservations(store)
+
+    const handles: string[] = []
+    for (let i = 0; i < 20; i += 1) {
+      const handle = observations.storeExternal(`line-1-${i}\nerror-marker-${i}\nline-3-${i}`, {
+        toolName: 'Bash',
+        kind: 'tool_error'
+      })
+      handles.push(handle)
+    }
+
+    expect(blobs.size).toBe(20)
+
+    // Pin all 20 handles on checkpoint while keeping only 4 hot in RAM.
+    const retained = observations.pruneRetaining(new Set(handles), 4, 'ckpt-42')
+    expect(retained).toBe(20)
+    expect(pinnedByCheckpoint.get('ckpt-42')?.size).toBe(20)
+
+    // Simulate full process restart with a fresh TurnObservations attached to the same CAS store.
+    const restarted = new TurnObservations(store)
+    for (let i = 0; i < 20; i += 1) {
+      expect(restarted.has(handles[i])).toBe(true)
+      expect(restarted.get(handles[i])).toContain(`error-marker-${i}`)
+    }
+
+    const hits = restarted.search('error-marker-19')
+    expect(hits).toHaveLength(1)
+    expect(hits[0]).toMatchObject({ handle: handles[19], toolName: 'Bash', startLine: 2 })
+
+    expect(restarted.readLines(handles[0], 2, 3)).toEqual({
+      text: 'error-marker-0\nline-3-0',
+      totalLines: 3,
+      startLine: 2,
+      endLine: 3
+    })
+
+    expect(restarted.searchRegex(handles[5], '^error-marker-\\d+$')).toEqual([
+      { line: 2, text: 'error-marker-5' }
+    ])
+  })
+
+  it('user indexes isError tool results from Bash and CallMcpTool when errors occur, then recoverable handles are created', () => {
+    const observations = new TurnObservations()
+    const bashError: ChatProviderToolResultPart = {
+      type: 'tool-result',
+      toolCallId: 'b-err',
+      toolName: 'Bash',
+      output: 'Command exited with code 1\nFAIL src/a.test.ts',
+      isError: true
+    }
+    const mcpResult: ChatProviderToolResultPart = {
+      type: 'tool-result',
+      toolCallId: 'm-1',
+      toolName: 'CallMcpTool',
+      output: '{"serverName":"github","text":"payload","isTruncated":false}',
+      isError: false
+    }
+    const loadSkill: ChatProviderToolResultPart = {
+      type: 'tool-result',
+      toolCallId: 's-1',
+      toolName: 'LoadSkill',
+      output: 'skill body',
+      isError: false
+    }
+
+    const bashHandle = observations.index(bashError)
+    const mcpHandle = observations.index(mcpResult)
+    expect(bashHandle).toMatch(/^[a-f0-9]{24}$/)
+    expect(mcpHandle).toMatch(/^[a-f0-9]{24}$/)
+    expect(observations.get(bashHandle ?? '')).toBe(bashError.output)
+    expect(observations.get(mcpHandle ?? '')).toBe(mcpResult.output)
+    expect(observations.index(loadSkill)).toBeUndefined()
+  })
+
+  it('user queries observations without a backing store when running in memory, then search readLines and searchRegex work cleanly', () => {
+    const observations = new TurnObservations()
+    const h1 = observations.storeExternal('alpha init\nalpha error E_TIMEOUT\nalpha done\n', {
+      toolName: 'Bash'
+    })
+    const h2 = observations.storeExternal('beta ok\nbeta warning E_RETRY\n', {
+      toolName: 'Read'
+    })
+
+    expect(observations.search('E_TIMEOUT')).toMatchObject([
+      { handle: h1, toolName: 'Bash', startLine: 2, endLine: 2 }
+    ])
+    expect(observations.search('alpha', { handle: h2 })).toEqual([])
+    expect(observations.readLines(h1, 1, 2)).toEqual({
+      text: 'alpha init\nalpha error E_TIMEOUT',
+      totalLines: 3,
+      startLine: 1,
+      endLine: 2
+    })
+    expect(observations.searchRegex(h2, 'E_[A-Z]+')).toEqual([
+      { line: 2, text: 'beta warning E_RETRY' }
+    ])
+  })
+
+  it('user archives settled Write arguments when budget tightens, then monotonic latches prevent re-inflation across structuredClone', () => {
+    const observations = new TurnObservations()
+    const argsJson = JSON.stringify({
+      file_path: 'src/large.ts',
+      content: 'export const x = 1;\n'.repeat(200)
+    })
+    const makeMessages = (): ChatProviderMessage[] => [
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'w-1',
+            toolName: 'Write',
+            argumentsJson: argsJson
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'w-1',
+            toolName: 'Write',
+            output: 'Wrote src/large.ts',
+            isError: false
+          }
+        ]
+      }
+    ]
+
+    const first = makeMessages()
+    const archivedCount = observations.archiveWrites(first, 500)
+    expect(archivedCount).toBe(1)
+    const call0 = first[0].parts[0]
+    if (call0.type !== 'tool-call') throw new Error('Expected tool-call part.')
+    const handle = /ReadToolResult handle=([a-f0-9]{24})/.exec(call0.argumentsJson)?.[1] ?? ''
+    expect(observations.isWriteArchived('w-1', handle)).toBe(true)
+    expect(observations.get(handle)).toBe(argsJson)
+
+    // Subsequent step over a cloned fresh history must re-apply the latched archive monotonically.
+    const cloned = structuredClone(makeMessages())
+    expect(observations.applyLatchedArchivedWrites(cloned)).toBe(1)
+    expect(cloned[0]).toEqual(first[0])
+  })
+})

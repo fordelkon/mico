@@ -51,8 +51,9 @@ class FileActivity {
     if (tool !== 'Read' && tool !== 'Write' && tool !== 'Edit') return
     const filePath = FilePathInputSchema.safeParse(input).data?.file_path
     if (!filePath) return
-    const path = tool === 'Read' ? undefined : await relativeFile(cwd, filePath)
-    if (path) this.modified.add(path)
+    const path = await relativeFile(cwd, filePath)
+    const modified = tool !== 'Read'
+    if (modified) this.modified.add(path)
     if (this.discoverGuidance) {
       try {
         const entries = await loadScopedGuidanceForPath(cwd, filePath, this.loaded)
@@ -69,7 +70,7 @@ class FileActivity {
         // Missing guidance must not turn a completed file operation into a failure.
       }
     }
-    return path ? { filePath, relativePath: path } : undefined
+    return { filePath, relativePath: path, modified }
   }
 }
 

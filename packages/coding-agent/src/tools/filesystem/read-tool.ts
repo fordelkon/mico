@@ -4,7 +4,7 @@ import * as z from 'zod'
 
 import {
   extractSymbolOutline,
-  isOutlineSourceExtension,
+  isOutlineExtension,
   type SymbolOutlineEntry
 } from '../../workspace/symbol-outline'
 import { defineAgentTool, emitToolOutputDelta, MAX_READ_LINES, type AgentTool } from '../contract'
@@ -126,7 +126,7 @@ function tryBuildAutoOutlineView(
   ext: string,
   window: ReadWindowResult
 ): OutlineViewResult | null {
-  if (!isOutlineSourceExtension(ext)) return null
+  if (!isOutlineExtension(ext)) return null
 
   const windowBytes = Buffer.byteLength(window.text, 'utf8')
   const totalLines = window.linesReturned
@@ -196,9 +196,9 @@ function createReadTool(options: ReadToolOptions = {}): AgentTool<ReadInput> {
   return defineAgentTool({
     name: 'Read',
     description:
-      'Read a window of complete UTF-8 lines in the workspace. Use 1-based offset and limit (up to 2,000 lines or 256 KiB). Large source files read without offset/limit return an imports header and symbol JumpTable; generated lockfiles require Grep or an explicit narrow limit (<= 200).',
+      'Read a window of complete UTF-8 lines in the workspace. Use 1-based offset and limit (up to 2,000 lines or 256 KiB). Large source and structured files (code, Markdown, JSON, YAML, SQL, CSS, HTML) read without offset/limit return a header and symbol/section JumpTable; generated lockfiles require Grep or an explicit narrow limit (<= 200).',
     promptSnippet:
-      'Read UTF-8 text files in bounded line windows (up to 2,000 lines or 256 KiB per call; auto-outlines large source files when offset/limit are omitted).',
+      'Read UTF-8 text files in bounded line windows (up to 2,000 lines or 256 KiB per call; auto-outlines large source and structured files when offset/limit are omitted).',
     promptGuidelines: [
       'Prefer Read over Bash (cat/head/tail) for inspecting workspace files.',
       'Read a file before editing or overwriting it, and follow the returned offset or symbol JumpTable line ranges when content is summarized or truncated.'

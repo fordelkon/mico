@@ -2,7 +2,7 @@ import * as z from 'zod'
 import { ModelEntryIdSchema } from './session'
 
 /**
- * Content-free 7-bucket context token attribution (`claude-devtools` waterfall taxonomy).
+ * Content-free context token attribution (`claude-devtools` waterfall taxonomy).
  * Each count uses the same application heuristic as `estimatedInputTokens` so buckets sum
  * strictly to `estimatedInputTokens` without exposing message payloads.
  */
@@ -11,6 +11,7 @@ const ContextTokenBreakdownSchema = z.object({
   workspaceGuidance: z.number().int().nonnegative().finite(),
   skillsAndMcpCatalog: z.number().int().nonnegative().finite(),
   recalledMemory: z.number().int().nonnegative().finite(),
+  compactionCheckpoint: z.number().int().nonnegative().finite().optional(),
   conversationText: z.number().int().nonnegative().finite(),
   toolObservations: z.number().int().nonnegative().finite(),
   reasoning: z.number().int().nonnegative().finite()

@@ -46,6 +46,7 @@ class TurnExecutor {
   private readonly maxAttempts?: number
   private readonly maxAssistantTextChars: number
   private readonly retryDelayMs?: number
+  private readonly getSessionState?: TurnAdmissionOptions['getSessionState']
 
   private readonly getExtensionRunner: () => Promise<ExtensionRunner> | undefined
 
@@ -65,7 +66,8 @@ class TurnExecutor {
     if (maxSteps !== undefined && (!Number.isInteger(maxSteps) || maxSteps < 1)) {
       throw new RangeError('maxSteps must be a positive integer.')
     }
-    this.accept = createTurnAdmission({ ...admissionOptions, runtime })
+    this.accept = createTurnAdmission({ ...admissionOptions, runtime, maxSteps })
+    this.getSessionState = admissionOptions.getSessionState
     this.maxSteps = maxSteps
     this.maxAttempts = maxAttempts
     this.maxAssistantTextChars = maxAssistantTextChars
@@ -241,7 +243,8 @@ class TurnExecutor {
           extensionRunner.runBeforeTurn({
             sessionId: request.sessionId,
             promptText: getMessageText(request.userMessage),
-            cwd: handle.cwd
+            cwd: handle.cwd,
+            workspaceGeneration: this.getSessionState?.(request.sessionId)?.workspaceGeneration ?? 0
           })
         )
         turn.beforeTurnCompleted(extensionRunner)
@@ -334,6 +337,12 @@ class TurnExecutor {
             stepContext
           )
           const { estimatedInputTokens, applicationInputBudgetTokens } = prepared.measurement
+          if (
+            applicationInputBudgetTokens &&
+            estimatedInputTokens >= Math.floor(applicationInputBudgetTokens * 0.85)
+          ) {
+            context.enableMidTurnSnip()
+          }
           if (applicationInputBudgetTokens && estimatedInputTokens > applicationInputBudgetTokens)
             throw new StepBudgetExceeded(
               `This turn needs about ${estimatedInputTokens} input tokens, above the ${applicationInputBudgetTokens}-token application input budget. Mico stopped before sending another request. Review completed actions and use /compact before continuing.`

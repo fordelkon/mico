@@ -1,11 +1,21 @@
 export * from './skills'
 export * from './research'
-export { McpCallResultSchema, McpSearchResultsSchema } from './mcp'
+export {
+  McpCallInputSchema,
+  McpCallResultSchema,
+  McpErrorClassSchema,
+  McpErrorEnvelopeSchema,
+  McpSearchResultsSchema,
+  McpToolAnnotationsSchema
+} from './mcp'
+export { assertSafeKnowledgeText, unsafeKnowledgeReason } from './knowledge-safety'
 export { formatProgramProgress, type ToolProgramStep } from './tool-program'
 export {
   TaskDependencySchema,
+  TaskMemoryDependencySchema,
   TaskProgressSchema,
   type TaskDependency,
+  type TaskMemoryDependency,
   type TaskProgress
 } from './task-progress'
 export {

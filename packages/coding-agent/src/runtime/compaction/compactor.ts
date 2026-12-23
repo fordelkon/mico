@@ -8,6 +8,7 @@ import {
 } from '../../context/compaction/summarizer'
 import { estimatePreparedContextTokens } from '../../context/context-estimator'
 import {
+  extractTypedConstraints,
   MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
   parseEvictionLandmarksSection,
   parseFileOperationsSection,
@@ -147,6 +148,7 @@ type CompactionSource = NonNullable<ReturnType<SessionCompactionStore['getCompac
 
 export interface CompactionRetentionDetails {
   readonly retainedHandles: readonly string[]
+  readonly checkpointEventId?: string
 }
 
 type SessionCompactorDependencies = {
@@ -355,6 +357,19 @@ class SessionCompactor {
           customInstructions || override
             ? undefined
             : this.dependencies.getHotCacheContext?.(sessionId)
+        const priorPinnedConstraints = extractPriorPinnedConstraints(source.messages)
+        const storedConstraintTexts =
+          this.dependencies.runtime
+            .listConstraints?.(sessionId)
+            .filter((entry) => entry.kind === 'constraint')
+            .map((entry) => entry.content) ?? []
+        const mergedPriorConstraints =
+          storedConstraintTexts.length > 0 || priorPinnedConstraints?.length
+            ? [...new Set([...storedConstraintTexts, ...(priorPinnedConstraints ?? [])])]
+            : undefined
+        const typedConstraints = extractTypedConstraints(source.messages, {
+          prior: mergedPriorConstraints
+        })
         const { summary, fileOps, retainedObservationHandles } = await generateCompactionSummary({
           textGeneration: this.textGeneration,
           provider: selection.provider,
@@ -363,7 +378,7 @@ class SessionCompactor {
           signal,
           maxSummaryChars: this.maxSummaryChars,
           priorFileOps: extractPriorFileOperations(source.messages),
-          priorPinnedConstraints: extractPriorPinnedConstraints(source.messages),
+          priorPinnedConstraints: mergedPriorConstraints,
           priorEvictionLandmarks: extractPriorEvictionLandmarks(source.messages),
           priorVerifiedDeadEnds: extractPriorVerifiedDeadEnds(source.messages),
           customInstructions,
@@ -385,6 +400,25 @@ class SessionCompactor {
           coverage: { throughSequence: source.throughSequence },
           sourceDigest: source.sourceDigest
         })
+        // Persist newly discovered durable constraints into MVCC constraint storage so
+        // they stay quarantined outside lossy checkpoints across future compactions.
+        if (this.dependencies.runtime.recordConstraint && typedConstraints.length > 0) {
+          const existingSet = new Set(storedConstraintTexts)
+          for (const item of typedConstraints) {
+            if (item.kind === 'constraint' && !existingSet.has(item.text)) {
+              existingSet.add(item.text)
+              try {
+                this.dependencies.runtime.recordConstraint({
+                  sessionId,
+                  kind: 'constraint',
+                  content: item.text
+                })
+              } catch {
+                // Best-effort durable constraint pinning never invalidates an accepted checkpoint.
+              }
+            }
+          }
+        }
         committed = {
           checkpointEventId,
           summary,
@@ -408,7 +442,8 @@ class SessionCompactor {
       this.consecutiveAutoFailures.delete(sessionId)
       try {
         this.dependencies.onCompacted?.(sessionId, {
-          retainedHandles: committed.retainedObservationHandles ?? []
+          retainedHandles: committed.retainedObservationHandles ?? [],
+          checkpointEventId: committed.checkpointEventId
         })
       } catch {
         // Ignore post-commit observer errors so the accepted checkpoint remains authoritative.

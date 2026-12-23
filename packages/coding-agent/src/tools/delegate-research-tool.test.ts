@@ -746,4 +746,122 @@ describe('Delegated research', () => {
       'Completed over warm 35k parent prefix'
     )
   })
+
+  it('user asserts unlabelled Fact or Memory lines when delegating research, then Premise-Guard rejects fail-closed before running workers', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-premise-reject-')
+    const stream = vi.fn<ChatProvider['stream']>(async () => answer('Should not run'))
+    const registry = createWorkspaceTools(cwd, { researchProvider: provider(stream) })
+    const signal = new AbortController().signal
+
+    const badFact = await registry.execute(
+      delegate(['Fact: Cache TTL is 30 seconds.\nVerify cache eviction.']),
+      signal
+    )
+    const badMemory = await registry.execute(
+      delegate(['- Memory: Auth uses RS256.\nInspect auth middleware.']),
+      signal
+    )
+
+    expect(badFact.result.isError).toBe(true)
+    expect(badFact.trace.errorKind).toBe('validation')
+    expect(badFact.result.output).toContain('Premise-Guard')
+    expect(badFact.result.output).toContain('[checked: path:line]')
+    expect(badFact.result.output).toContain('[memory: scope/key]')
+    expect(badMemory.result.isError).toBe(true)
+    expect(badMemory.trace.errorKind).toBe('validation')
+    expect(badMemory.result.output).toContain('unlabelled "Memory:"')
+    expect(stream).not.toHaveBeenCalled()
+  })
+
+  it('user passes tagged memory lines or structured premises when delegating, then isolated and fork workers require Premise Verdicts', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-premise-verdicts-')
+    const isolatedInputs: ChatProviderStreamInput[] = []
+    const isolatedRegistry = createWorkspaceTools(cwd, {
+      researchProvider: provider(async (input) => {
+        isolatedInputs.push(input)
+        return answer('Findings.\n\nPremise Verdicts:\n- [memory: project/auth-ttl]: confirmed')
+      })
+    })
+
+    const taggedExec = await isolatedRegistry.execute(
+      delegate(['Memory: [memory: project/auth-ttl] Tokens expire in 15m.\nVerify token TTL.']),
+      new AbortController().signal
+    )
+    expect(taggedExec.result.isError).toBe(false)
+    expect(isolatedInputs[0]?.messages[0]).toMatchObject({
+      role: 'system',
+      parts: [{ text: expect.stringContaining('Premise Verdicts:') }]
+    })
+
+    const structuredExec = await isolatedRegistry.execute(
+      {
+        toolName: 'DelegateResearch',
+        toolCallId: 'parent-structured',
+        input: {
+          tasks: ['Verify auth configuration against premises.'],
+          premises: [
+            { kind: 'checked', source: 'src/auth.ts:10', claim: 'HS256 is disabled.' },
+            { kind: 'memory', source: 'project/auth-ttl', claim: 'Tokens expire in 15m.' },
+            { kind: 'hypothesis', source: 'parent', claim: 'Clock skew is 30s.' }
+          ]
+        }
+      },
+      new AbortController().signal
+    )
+    expect(structuredExec.result.isError).toBe(false)
+    const structuredTaskMsg = isolatedInputs[1]?.messages.at(-1)
+    expect(structuredTaskMsg).toMatchObject({
+      role: 'user',
+      parts: [
+        {
+          text: expect.stringContaining('[checked: src/auth.ts:10] HS256 is disabled.')
+        }
+      ]
+    })
+    expect(structuredTaskMsg).toMatchObject({
+      role: 'user',
+      parts: [
+        {
+          text: expect.stringContaining('[memory: project/auth-ttl] Tokens expire in 15m.')
+        }
+      ]
+    })
+
+    const forkInputs: ChatProviderStreamInput[] = []
+    const forkRegistry = createWorkspaceTools(cwd, {
+      researchProvider: provider(async (input) => {
+        forkInputs.push(input)
+        return answer(
+          'Forked findings.\n\nPremise Verdicts:\n- [memory: project/auth-ttl]: confirmed'
+        )
+      }),
+      getResearchForkContext: () => ({
+        messages: [
+          { role: 'system', parts: [{ type: 'text', text: 'Parent system.' }] },
+          { role: 'user', parts: [{ type: 'text', text: 'Inspect auth.' }] }
+        ],
+        sessionId: 'parent-fork-verdict'
+      })
+    })
+    const forkExec = await forkRegistry.execute(
+      {
+        toolName: 'DelegateResearch',
+        toolCallId: 'parent-fork-prem',
+        input: {
+          tasks: ['Verify [memory: project/auth-ttl] against current code.'],
+          mode: 'fork'
+        }
+      },
+      new AbortController().signal
+    )
+    expect(forkExec.result.isError).toBe(false)
+    expect(forkInputs[0]?.messages.at(-1)).toMatchObject({
+      role: 'user',
+      parts: [
+        {
+          text: expect.stringContaining('Premise Verdicts:')
+        }
+      ]
+    })
+  })
 })

@@ -5,7 +5,13 @@ import { PassThrough } from 'node:stream'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { classifyBashCommandIntent, createBashTool, isReadOnlyBashCommand } from './bash-tool'
+import {
+  classifyBashCommandIntent,
+  createBashTool,
+  isReadOnlyBashCommand,
+  MAX_BASH_CAPTURE_BYTES,
+  type BashFullOutputMeta
+} from './bash-tool'
 import {
   buildBwrapArgs,
   buildSeatbeltProfile,
@@ -287,6 +293,88 @@ describe('bash tool', () => {
     expect(result.output.endsWith(':TAIL_END')).toBe(true)
     expect(result.output.match(/\[Output truncated/g) ?? []).toHaveLength(1)
     expect(result.details).toMatchObject({ truncated: true, totalBytes: 800_020 })
+  })
+
+  it('user configures onFullOutput when Bash spills past inline limit, then middle bytes survive up to 512 KiB with a recovery handle', async () => {
+    const context = await createContext()
+    const captured: Array<{ output: string; meta: BashFullOutputMeta }> = []
+    const handle = '0123456789abcdef01234567'
+    const middleMarker = 'MIDDLE_DECISIVE_ASSERTION_LINE_42'
+
+    const tool = createBashTool({
+      operations: {
+        async exec(_cmd, _cwd, { onStdout }) {
+          onStdout('\u001b[31mHEAD_START:\u001b[0m')
+          onStdout('a'.repeat(110_000))
+          onStdout(middleMarker)
+          onStdout('b'.repeat(230_000))
+          onStdout(':TAIL_END')
+          return { exitCode: 0, timedOut: false }
+        }
+      },
+      onFullOutput(output, meta) {
+        captured.push({ output, meta })
+        return handle
+      }
+    })
+
+    const result = await tool.execute({ command: 'pnpm test' }, context)
+
+    expect(captured).toHaveLength(1)
+    expect(captured[0]?.meta).toEqual({ command: 'pnpm test', isError: false, exitCode: 0 })
+    expect(captured[0]?.output).toContain('HEAD_START:')
+    expect(captured[0]?.output).toContain(middleMarker)
+    expect(captured[0]?.output).toContain(':TAIL_END')
+    expect(captured[0]?.output).not.toContain('\u001b[31m')
+    expect(result.output).not.toContain(middleMarker)
+    expect(result.output).toContain(`ReadToolResult handle=${handle}`)
+    expect(Buffer.byteLength(result.output, 'utf8')).toBeLessThanOrEqual(256 * 1024)
+    expect(result.details).toMatchObject({ truncated: true, outputHandle: handle })
+  })
+
+  it('user configures onFullOutput when Bash fails with massive output or stays small, then ceiling and spill gating apply', async () => {
+    const context = await createContext()
+    const captured: Array<{ output: string; meta: BashFullOutputMeta }> = []
+    const handle = 'fedcba9876543210fedcba98'
+
+    const smallTool = createBashTool({
+      operations: {
+        async exec(_cmd, _cwd, { onStdout }) {
+          onStdout('small ok\n')
+          return { exitCode: 0, timedOut: false }
+        }
+      },
+      onFullOutput(output, meta) {
+        captured.push({ output, meta })
+        return handle
+      }
+    })
+    await smallTool.execute({ command: 'echo small' }, context)
+    expect(captured).toHaveLength(0)
+
+    const failingHugeTool = createBashTool({
+      operations: {
+        async exec(_cmd, _cwd, { onStderr }) {
+          for (let i = 0; i < 16; i += 1) {
+            onStderr('e'.repeat(50_000))
+          }
+          return { exitCode: 2, timedOut: false }
+        }
+      },
+      onFullOutput(output, meta) {
+        captured.push({ output, meta })
+        return handle
+      }
+    })
+
+    await expect(failingHugeTool.execute({ command: 'pnpm check' }, context)).rejects.toThrow(
+      `ReadToolResult handle=${handle}`
+    )
+    expect(captured).toHaveLength(1)
+    expect(captured[0]?.meta).toEqual({ command: 'pnpm check', isError: true, exitCode: 2 })
+    expect(Buffer.byteLength(captured[0]?.output ?? '', 'utf8')).toBeLessThanOrEqual(
+      MAX_BASH_CAPTURE_BYTES
+    )
   })
 
   it('user cancels a command with a background descendant when aborting, then the entire process group terminates', async () => {

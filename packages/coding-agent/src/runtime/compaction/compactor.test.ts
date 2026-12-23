@@ -541,7 +541,15 @@ describe('SessionCompactor', () => {
 
     const outcome = await compactor.compact(sessionId)
     expect(outcome).toEqual({ status: 'accepted', checkpointEventId: 'ckpt-handles' })
-    expect(retainedCalls).toEqual([{ sessionId, details: { retainedHandles: [handle] } }])
+    expect(retainedCalls).toEqual([
+      {
+        sessionId,
+        details: {
+          retainedHandles: [handle],
+          checkpointEventId: 'ckpt-handles'
+        }
+      }
+    ])
   })
 
   it('user checks pending context with reclaimed tokens ROI gate and open breaker when admitting a turn, then soft skips and hard guards', async () => {

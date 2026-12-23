@@ -39,8 +39,47 @@ export const OUTLINE_EXTENSIONS: ReadonlySet<string> = new Set([
   '.rs'
 ])
 
+const EXTENDED_CODE_OUTLINE_EXTENSIONS: ReadonlySet<string> = new Set([
+  '.c',
+  '.h',
+  '.cpp',
+  '.hpp',
+  '.java',
+  '.swift',
+  '.sh'
+])
+
+const DOCUMENT_OUTLINE_EXTENSIONS: ReadonlySet<string> = new Set([
+  '.md',
+  '.mdx',
+  '.json',
+  '.yaml',
+  '.yml',
+  '.sql',
+  '.css',
+  '.scss',
+  '.html',
+  '.vue',
+  '.svelte'
+])
+
+const CODE_SYMBOL_EXTENSIONS: ReadonlySet<string> = new Set([
+  ...OUTLINE_EXTENSIONS,
+  ...EXTENDED_CODE_OUTLINE_EXTENSIONS
+])
+
+export const ALL_OUTLINE_EXTENSIONS: ReadonlySet<string> = new Set([
+  ...CODE_SYMBOL_EXTENSIONS,
+  ...DOCUMENT_OUTLINE_EXTENSIONS
+])
+
 export function isOutlineSourceExtension(ext: string): boolean {
   return OUTLINE_EXTENSIONS.has(ext.toLowerCase())
+}
+
+/** Returns true for all 15 supported code, config, markup, and document outline formats. */
+export function isOutlineExtension(ext: string): boolean {
+  return ALL_OUTLINE_EXTENSIONS.has(ext.toLowerCase())
 }
 
 export interface SymbolOutlineEntry {
@@ -960,9 +999,1126 @@ function extractPythonOutline(
   return entries
 }
 
+function extractMarkdownOutline(
+  lines: readonly string[],
+  maxSymbols: number | undefined
+): SymbolOutlineEntry[] {
+  const entries: SymbolOutlineEntry[] = []
+  const openHeadings: Array<{ level: number; entry: SymbolOutlineEntry }> = []
+  let fenceChar: '`' | '~' | null = null
+  let fenceLength = 0
+  let inFrontmatter = false
+  let lastNonEmptyLine = 0
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    const trimmed = line.trim()
+
+    if (i === 0 && trimmed === '---') {
+      inFrontmatter = true
+      continue
+    }
+    if (inFrontmatter) {
+      if (trimmed === '---' || trimmed === '...') {
+        inFrontmatter = false
+      }
+      continue
+    }
+
+    if (fenceChar !== null) {
+      const closeMatch = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)
+      if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLength) {
+        fenceChar = null
+        fenceLength = 0
+      }
+      if (trimmed.length > 0) lastNonEmptyLine = i + 1
+      continue
+    }
+
+    const openMatch = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+    if (openMatch) {
+      fenceChar = openMatch[1][0] === '~' ? '~' : '`'
+      fenceLength = openMatch[1].length
+      lastNonEmptyLine = i + 1
+      continue
+    }
+
+    const headingMatch = /^(#{1,4})[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$/.exec(line)
+    if (headingMatch) {
+      const level = headingMatch[1].length
+      const name = headingMatch[2].trim()
+      while (openHeadings.length > 0 && openHeadings[openHeadings.length - 1].level >= level) {
+        const closed = openHeadings.pop()
+        if (closed) {
+          closed.entry.endLine = Math.max(closed.entry.startLine, lastNonEmptyLine)
+        }
+      }
+      if (maxSymbols === undefined || entries.length < maxSymbols) {
+        const entry: SymbolOutlineEntry = {
+          kind: `h${level}`,
+          name,
+          signature: truncateSignature(`${headingMatch[1]} ${name}`),
+          startLine: i + 1,
+          exported: true
+        }
+        entries.push(entry)
+        openHeadings.push({ level, entry })
+      }
+      lastNonEmptyLine = i + 1
+      continue
+    }
+
+    if (trimmed.length > 0) {
+      lastNonEmptyLine = i + 1
+    }
+  }
+
+  for (const open of openHeadings) {
+    open.entry.endLine = Math.max(open.entry.startLine, lastNonEmptyLine)
+  }
+  return entries
+}
+
+function advanceJsonLineDepth(
+  line: string,
+  state: { inString: boolean; escaped: boolean; braceDepth: number; bracketDepth: number }
+): void {
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]
+    if (state.inString) {
+      if (state.escaped) {
+        state.escaped = false
+      } else if (ch === '\\') {
+        state.escaped = true
+      } else if (ch === '"') {
+        state.inString = false
+      }
+      continue
+    }
+    if (ch === '"') {
+      state.inString = true
+    } else if (ch === '{') {
+      state.braceDepth += 1
+    } else if (ch === '}' && state.braceDepth > 0) {
+      state.braceDepth -= 1
+    } else if (ch === '[') {
+      state.bracketDepth += 1
+    } else if (ch === ']' && state.bracketDepth > 0) {
+      state.bracketDepth -= 1
+    }
+  }
+}
+
+function extractJsonOutline(
+  lines: readonly string[],
+  maxSymbols: number | undefined
+): SymbolOutlineEntry[] {
+  const entries: SymbolOutlineEntry[] = []
+  const state = { inString: false, escaped: false, braceDepth: 0, bracketDepth: 0 }
+  let activeEntry: SymbolOutlineEntry | null = null
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    const trimmed = line.trim()
+
+    if (
+      activeEntry === null &&
+      !state.inString &&
+      state.braceDepth === 1 &&
+      state.bracketDepth === 0
+    ) {
+      const keyMatch = /^"((?:\\.|[^"\\])+)"\s*:\s*(.*)$/.exec(trimmed)
+      if (keyMatch) {
+        if (maxSymbols !== undefined && entries.length >= maxSymbols) break
+        const rawKey = keyMatch[1].replace(/\\(["\\])/g, '$1')
+        const valuePart = keyMatch[2].replace(/,\s*$/, '').trim()
+        const preview = valuePart.startsWith('{')
+          ? '{...}'
+          : valuePart.startsWith('[')
+            ? '[...]'
+            : valuePart
+        const entry: SymbolOutlineEntry = {
+          kind: 'key',
+          name: rawKey,
+          signature: truncateSignature(`"${rawKey}": ${preview}`),
+          startLine: i + 1,
+          exported: true
+        }
+        entries.push(entry)
+        activeEntry = entry
+      }
+    }
+
+    advanceJsonLineDepth(line, state)
+
+    if (
+      activeEntry !== null &&
+      !state.inString &&
+      state.braceDepth <= 1 &&
+      state.bracketDepth === 0
+    ) {
+      activeEntry.endLine = i + 1
+      activeEntry = null
+    }
+  }
+
+  return entries
+}
+
+function nextYamlNonEmptyIndent(lines: readonly string[], afterIndex: number): number {
+  for (let i = afterIndex + 1; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim()
+    if (!trimmed || trimmed.startsWith('#') || trimmed === '---' || trimmed === '...') continue
+    return lines[i].length - lines[i].trimStart().length
+  }
+  return -1
+}
+
+function unquoteYamlKey(raw: string): string {
+  if (raw.length >= 2) {
+    if (raw.startsWith('"') && raw.endsWith('"')) return raw.slice(1, -1).replace(/\\"/g, '"')
+    if (raw.startsWith("'") && raw.endsWith("'")) return raw.slice(1, -1).replace(/''/g, "'")
+  }
+  return raw.trim()
+}
+
+function extractYamlOutline(
+  lines: readonly string[],
+  maxSymbols: number | undefined,
+  includeUnexported: boolean
+): SymbolOutlineEntry[] {
+  const entries: SymbolOutlineEntry[] = []
+  const openStack: Array<{ indent: number; entry: SymbolOutlineEntry }> = []
+  let blockScalarIndent: number | null = null
+  let lastContentLine = 0
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('#') || trimmed === '---' || trimmed === '...') continue
+
+    const indent = line.length - line.trimStart().length
+    if (blockScalarIndent !== null) {
+      if (indent > blockScalarIndent) {
+        lastContentLine = i + 1
+        continue
+      }
+      blockScalarIndent = null
+    }
+
+    while (openStack.length > 0 && openStack[openStack.length - 1].indent >= indent) {
+      const closed = openStack.pop()
+      if (closed) {
+        closed.entry.endLine = Math.max(closed.entry.startLine, lastContentLine)
+      }
+    }
+
+    if ((indent === 0 || indent === 2) && !trimmed.startsWith('- ') && trimmed !== '-') {
+      const keyMatch = /^("(?:[^"\\]|\\.)+"|'(?:[^']|'')+'|[^:\s#][^:#]*?)\s*:(?:\s+(.*))?$/.exec(
+        trimmed
+      )
+      if (keyMatch) {
+        const rawKey = keyMatch[1]
+        const name = unquoteYamlKey(rawKey)
+        const valueRaw = (keyMatch[2] ?? '').replace(/\s+#.*$/, '').trim()
+        if (/^[|>][+-]?\d*$/.test(valueRaw)) {
+          blockScalarIndent = indent
+        }
+        const isSection =
+          valueRaw === '' ||
+          valueRaw === '{' ||
+          valueRaw === '[' ||
+          /^[|>][+-]?\d*$/.test(valueRaw) ||
+          nextYamlNonEmptyIndent(lines, i) > indent
+        const isTopLevel = indent === 0
+        if ((isTopLevel || isSection) && (includeUnexported || isTopLevel)) {
+          if (maxSymbols === undefined || entries.length < maxSymbols) {
+            const prefix = isTopLevel ? '' : '  '
+            const sigValue = valueRaw && !/^[|>][+-]?\d*$/.test(valueRaw) ? ` ${valueRaw}` : ''
+            const entry: SymbolOutlineEntry = {
+              kind: isTopLevel ? 'key' : 'section',
+              name,
+              signature: truncateSignature(`${prefix}${name}:${sigValue}`),
+              startLine: i + 1,
+              exported: isTopLevel
+            }
+            entries.push(entry)
+            openStack.push({ indent, entry })
+          }
+        }
+      }
+    }
+
+    lastContentLine = i + 1
+  }
+
+  for (const open of openStack) {
+    open.entry.endLine = Math.max(open.entry.startLine, lastContentLine)
+  }
+  return entries
+}
+
+function extractSqlOutline(
+  lines: readonly string[],
+  maxSymbols: number | undefined
+): SymbolOutlineEntry[] {
+  const entries: SymbolOutlineEntry[] = []
+  let inBlockComment = false
+  let inSingleQuote = false
+  let dollarTag: string | null = null
+  let activeDecl: { entry: SymbolOutlineEntry; beginDepth: number } | null = null
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    const trimmed = line.trim()
+
+    if (!inBlockComment && !inSingleQuote && dollarTag === null) {
+      const migrationMatch = /^--\s*(?:\+\s*)?(migrat(?:ion|e)\b.*)$/i.exec(trimmed)
+      if (migrationMatch) {
+        if (maxSymbols !== undefined && entries.length >= maxSymbols) break
+        const label = migrationMatch[1].trim()
+        entries.push({
+          kind: 'migration',
+          name: label,
+          signature: truncateSignature(trimmed),
+          startLine: i + 1,
+          endLine: i + 1,
+          exported: true
+        })
+        continue
+      }
+
+      if (activeDecl === null) {
+        const createMatch =
+          /^CREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:TEMP|TEMPORARY|UNLOGGED|UNIQUE|MATERIALIZED|CONCURRENTLY)\s+)*(TABLE|VIEW|INDEX|TRIGGER|FUNCTION|PROCEDURE|TYPE|SCHEMA)\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?([`"[\]A-Za-z0-9_.$]+)/i.exec(
+            trimmed
+          )
+        if (createMatch) {
+          if (maxSymbols !== undefined && entries.length >= maxSymbols) break
+          const kind = createMatch[1].toLowerCase()
+          const name = createMatch[2].replace(/[`"[\]]/g, '')
+          const sig = trimmed
+            .replace(/--.*$/, '')
+            .replace(/\s*\(\s*$/, '')
+            .replace(/\s*;\s*$/, '')
+            .trim()
+          const entry: SymbolOutlineEntry = {
+            kind,
+            name,
+            signature: truncateSignature(sig),
+            startLine: i + 1,
+            exported: true
+          }
+          entries.push(entry)
+          activeDecl = { entry, beginDepth: 0 }
+        }
+      }
+    }
+
+    let j = 0
+    while (j < line.length) {
+      const ch = line[j]
+      const next = j + 1 < line.length ? line[j + 1] : ''
+
+      if (inBlockComment) {
+        if (ch === '*' && next === '/') {
+          inBlockComment = false
+          j += 2
+        } else {
+          j += 1
+        }
+        continue
+      }
+
+      if (dollarTag !== null) {
+        if (line.startsWith(dollarTag, j)) {
+          j += dollarTag.length
+          dollarTag = null
+        } else {
+          j += 1
+        }
+        continue
+      }
+
+      if (inSingleQuote) {
+        if (ch === "'" && next === "'") {
+          j += 2
+        } else if (ch === "'") {
+          inSingleQuote = false
+          j += 1
+        } else {
+          j += 1
+        }
+        continue
+      }
+
+      if (ch === '-' && next === '-') break
+      if (ch === '/' && next === '*') {
+        inBlockComment = true
+        j += 2
+        continue
+      }
+      if (ch === "'") {
+        inSingleQuote = true
+        j += 1
+        continue
+      }
+      if (ch === '$') {
+        const tagMatch = /^\$[A-Za-z0-9_]*\$/.exec(line.slice(j))
+        if (tagMatch) {
+          dollarTag = tagMatch[0]
+          j += dollarTag.length
+          continue
+        }
+      }
+
+      if (activeDecl !== null) {
+        if (isIdentifierStart(ch)) {
+          const wordStart = j
+          j += 1
+          while (j < line.length && isIdentifierPart(line[j])) j += 1
+          const word = line.slice(wordStart, j).toUpperCase()
+          if (word === 'BEGIN') activeDecl.beginDepth += 1
+          else if (word === 'END' && activeDecl.beginDepth > 0) activeDecl.beginDepth -= 1
+          continue
+        }
+        if (ch === ';' && activeDecl.beginDepth === 0) {
+          activeDecl.entry.endLine = i + 1
+          activeDecl = null
+        }
+      }
+
+      j += 1
+    }
+  }
+
+  if (activeDecl !== null) {
+    activeDecl.entry.endLine = lines.length
+  }
+  return entries
+}
+
+interface CssPreludeClassification {
+  kind: string
+  name: string
+}
+
+function classifyCssPrelude(prelude: string): CssPreludeClassification {
+  const collapsed = prelude.replace(/\s+/g, ' ').trim()
+  if (/^:root(?:\b|[\s,:{])/i.test(collapsed) || collapsed === ':root') {
+    return { kind: 'root', name: ':root' }
+  }
+  const atMatch = /^@([A-Za-z-]+)\s*(.*)$/.exec(collapsed)
+  if (atMatch) {
+    const keyword = atMatch[1].toLowerCase()
+    const rest = atMatch[2].trim()
+    const name = rest ? `@${keyword} ${rest}` : `@${keyword}`
+    return { kind: keyword, name: truncateSignature(name) }
+  }
+  const firstSelector = collapsed.split(',')[0]?.trim() || collapsed
+  return { kind: 'selector', name: truncateSignature(firstSelector) }
+}
+
+function extractCssOutline(
+  lines: readonly string[],
+  isScss: boolean,
+  maxSymbols: number | undefined
+): SymbolOutlineEntry[] {
+  const entries: SymbolOutlineEntry[] = []
+  let inBlockComment = false
+  let braceDepth = 0
+  let preludeStartLine = 0
+  let preludeParts: string[] = []
+  let activeRule: SymbolOutlineEntry | null = null
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    let j = 0
+    let segment = ''
+
+    const flushSegment = (): void => {
+      const cleaned = segment.trim()
+      if (cleaned) {
+        if (preludeParts.length === 0) preludeStartLine = i + 1
+        preludeParts.push(cleaned)
+      }
+      segment = ''
+    }
+
+    while (j < line.length) {
+      const ch = line[j]
+      const next = j + 1 < line.length ? line[j + 1] : ''
+
+      if (inBlockComment) {
+        if (ch === '*' && next === '/') {
+          inBlockComment = false
+          j += 2
+        } else {
+          j += 1
+        }
+        continue
+      }
+
+      if (isScss && ch === '/' && next === '/') break
+      if (ch === '/' && next === '*') {
+        inBlockComment = true
+        j += 2
+        continue
+      }
+      if (ch === '"' || ch === "'") {
+        const quote = ch
+        const start = j
+        j += 1
+        while (j < line.length) {
+          if (line[j] === '\\') {
+            j += 2
+            continue
+          }
+          if (line[j] === quote) {
+            j += 1
+            break
+          }
+          j += 1
+        }
+        if (braceDepth === 0) segment += line.slice(start, j)
+        continue
+      }
+
+      if (ch === '{') {
+        if (braceDepth === 0) {
+          flushSegment()
+          const prelude = preludeParts.join(' ').trim()
+          preludeParts = []
+          if (prelude && (maxSymbols === undefined || entries.length < maxSymbols)) {
+            const { kind, name } = classifyCssPrelude(prelude)
+            const entry: SymbolOutlineEntry = {
+              kind,
+              name,
+              signature: truncateSignature(prelude),
+              startLine: preludeStartLine || i + 1,
+              exported: true
+            }
+            entries.push(entry)
+            activeRule = entry
+          }
+        }
+        braceDepth += 1
+        j += 1
+        continue
+      }
+
+      if (ch === '}') {
+        if (braceDepth > 0) braceDepth -= 1
+        if (braceDepth === 0 && activeRule !== null) {
+          activeRule.endLine = i + 1
+          activeRule = null
+        }
+        j += 1
+        continue
+      }
+
+      if (ch === ';' && braceDepth === 0) {
+        segment = ''
+        preludeParts = []
+        preludeStartLine = 0
+        j += 1
+        continue
+      }
+
+      if (braceDepth === 0) {
+        segment += ch
+      }
+      j += 1
+    }
+
+    if (braceDepth === 0) {
+      flushSegment()
+    }
+  }
+
+  return entries
+}
+
+const HTML_LANDMARK_TAGS = new Set([
+  'header',
+  'nav',
+  'main',
+  'section',
+  'article',
+  'aside',
+  'footer',
+  'form',
+  'dialog'
+])
+
+const HTML_VOID_TAGS = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr'
+])
+
+function extractMarkupOutline(
+  lines: readonly string[],
+  maxSymbols: number | undefined
+): SymbolOutlineEntry[] {
+  const entries: SymbolOutlineEntry[] = []
+  const openStack: Array<{ tag: string; entry: SymbolOutlineEntry }> = []
+  let inComment = false
+  let rawBlock: { tag: 'script' | 'style'; entry: SymbolOutlineEntry } | null = null
+
+  for (let i = 0; i < lines.length; i += 1) {
+    let line = lines[i]
+
+    if (rawBlock !== null) {
+      const closeRe = rawBlock.tag === 'script' ? /<\/script\s*>/i : /<\/style\s*>/i
+      if (closeRe.test(line)) {
+        rawBlock.entry.endLine = i + 1
+        rawBlock = null
+      }
+      continue
+    }
+
+    if (inComment) {
+      const endIdx = line.indexOf('-->')
+      if (endIdx === -1) continue
+      inComment = false
+      line = line.slice(endIdx + 3)
+    }
+
+    // Strip same-line HTML comments; open multiline comment if unclosed.
+    let cleaned = ''
+    let cursor = 0
+    while (cursor < line.length) {
+      const startComment = line.indexOf('<!--', cursor)
+      if (startComment === -1) {
+        cleaned += line.slice(cursor)
+        break
+      }
+      cleaned += line.slice(cursor, startComment)
+      const endComment = line.indexOf('-->', startComment + 4)
+      if (endComment === -1) {
+        inComment = true
+        break
+      }
+      cursor = endComment + 3
+    }
+
+    for (const token of cleaned.matchAll(/<(\/)?([A-Za-z][A-Za-z0-9:_-]*)([^>]*)>/g)) {
+      const isClosing = Boolean(token[1])
+      const rawTag = token[2]
+      const lowerTag = rawTag.toLowerCase()
+      const attrs = token[3] ?? ''
+      const selfClosing = attrs.trimEnd().endsWith('/') || HTML_VOID_TAGS.has(lowerTag)
+
+      if (isClosing) {
+        for (let s = openStack.length - 1; s >= 0; s -= 1) {
+          if (openStack[s].tag === lowerTag) {
+            openStack[s].entry.endLine = i + 1
+            openStack.splice(s, 1)
+            break
+          }
+        }
+        continue
+      }
+
+      const idMatch = /\bid\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(attrs)
+      const idAttr = idMatch?.[1] ?? idMatch?.[2]
+      const isSfcBlock = lowerTag === 'script' || lowerTag === 'style' || lowerTag === 'template'
+      const isLandmark = HTML_LANDMARK_TAGS.has(lowerTag)
+      const isComponent =
+        /^[A-Z][A-Za-z0-9]*$/.test(rawTag) || /^[a-z][a-z0-9]*-[a-z0-9-]+$/.test(rawTag)
+
+      let kind: string | null = null
+      let name = rawTag
+      if (isSfcBlock) {
+        kind = lowerTag
+        name = idAttr ? `${lowerTag}#${idAttr}` : lowerTag
+      } else if (isLandmark) {
+        kind = 'landmark'
+        name = idAttr ? `${lowerTag}#${idAttr}` : lowerTag
+      } else if (isComponent) {
+        kind = 'component'
+        name = idAttr ? `${rawTag}#${idAttr}` : rawTag
+      } else if (idAttr) {
+        kind = 'element'
+        name = `${lowerTag}#${idAttr}`
+      }
+
+      if (kind !== null && (maxSymbols === undefined || entries.length < maxSymbols)) {
+        const sigAttrs = attrs.replace(/\s+/g, ' ').trim()
+        const sig = sigAttrs ? `<${rawTag} ${sigAttrs}>` : `<${rawTag}>`
+        const entry: SymbolOutlineEntry = {
+          kind,
+          name,
+          signature: truncateSignature(sig),
+          startLine: i + 1,
+          exported: true
+        }
+        entries.push(entry)
+        if (selfClosing) {
+          entry.endLine = i + 1
+        } else if (lowerTag === 'script' || lowerTag === 'style') {
+          const sameLineClose = lowerTag === 'script' ? /<\/script\s*>/i : /<\/style\s*>/i
+          if (sameLineClose.test(cleaned.slice((token.index ?? 0) + token[0].length))) {
+            entry.endLine = i + 1
+          } else {
+            rawBlock = { tag: lowerTag, entry }
+            break
+          }
+        } else {
+          openStack.push({ tag: lowerTag, entry })
+        }
+      } else if ((lowerTag === 'script' || lowerTag === 'style') && !selfClosing) {
+        const dummy: SymbolOutlineEntry = {
+          kind: lowerTag,
+          name: lowerTag,
+          signature: `<${lowerTag}>`,
+          startLine: i + 1,
+          exported: true
+        }
+        rawBlock = { tag: lowerTag, entry: dummy }
+        break
+      }
+    }
+  }
+
+  return entries
+}
+
+const CONTROL_FLOW_KEYWORDS = new Set([
+  'if',
+  'else',
+  'for',
+  'while',
+  'do',
+  'switch',
+  'case',
+  'catch',
+  'return',
+  'throw',
+  'new',
+  'delete',
+  'sizeof',
+  'alignof',
+  'decltype',
+  'typeof',
+  'synchronized',
+  'assert',
+  'super',
+  'this',
+  'try',
+  'finally',
+  'using',
+  'typedef',
+  'namespace',
+  'struct',
+  'class',
+  'enum',
+  'union',
+  'interface',
+  'record',
+  'protocol',
+  'extension',
+  'actor',
+  'guard',
+  'defer',
+  'repeat',
+  'where',
+  'in'
+])
+
+type ExtendedBraceLang = 'c' | 'java' | 'swift'
+
+interface ExtendedBraceLineSummary {
+  sawBrace: boolean
+  sawSemicolon: boolean
+}
+
+function advanceExtendedBraceLine(
+  line: string,
+  lang: ExtendedBraceLang,
+  state: { blockCommentDepth: number; inTextBlock: boolean; braceDepth: number; parenDepth: number }
+): ExtendedBraceLineSummary {
+  let sawBrace = false
+  let sawSemicolon = false
+  let i = 0
+  const len = line.length
+
+  while (i < len) {
+    const ch = line[i]
+    const next = i + 1 < len ? line[i + 1] : ''
+
+    if (state.blockCommentDepth > 0) {
+      if (lang === 'swift' && ch === '/' && next === '*') {
+        state.blockCommentDepth += 1
+        i += 2
+      } else if (ch === '*' && next === '/') {
+        state.blockCommentDepth -= 1
+        i += 2
+      } else {
+        i += 1
+      }
+      continue
+    }
+
+    if (state.inTextBlock) {
+      if (ch === '\\') {
+        i += 2
+      } else if (line.startsWith('"""', i)) {
+        state.inTextBlock = false
+        i += 3
+      } else {
+        i += 1
+      }
+      continue
+    }
+
+    if (ch === '/' && next === '/') break
+    if (ch === '/' && next === '*') {
+      state.blockCommentDepth = 1
+      i += 2
+      continue
+    }
+    if ((lang === 'java' || lang === 'swift') && line.startsWith('"""', i)) {
+      state.inTextBlock = true
+      i += 3
+      continue
+    }
+    if (ch === '"' || (lang !== 'swift' && ch === "'")) {
+      const quote = ch
+      i += 1
+      while (i < len) {
+        if (line[i] === '\\') {
+          i += 2
+          continue
+        }
+        if (line[i] === quote) {
+          i += 1
+          break
+        }
+        i += 1
+      }
+      continue
+    }
+
+    if (ch === '{') {
+      state.braceDepth += 1
+      sawBrace = true
+    } else if (ch === '}' && state.braceDepth > 0) {
+      state.braceDepth -= 1
+    } else if (ch === '(') {
+      state.parenDepth += 1
+    } else if (ch === ')' && state.parenDepth > 0) {
+      state.parenDepth -= 1
+    } else if (ch === ';' && state.parenDepth === 0) {
+      sawSemicolon = true
+    }
+
+    i += 1
+  }
+
+  return { sawBrace, sawSemicolon }
+}
+
+function matchCLikeDeclaration(trimmed: string): MatchedDeclaration | null {
+  if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('//') || trimmed.startsWith('/*')) {
+    return null
+  }
+  const typeMatch =
+    /^(?:template\s*<[^>]*>\s*)?(?:typedef\s+)?(struct|class|enum(?:\s+class)?|union|namespace)\s+(?:[A-Z0-9_]+\s+)*([A-Za-z_][A-Za-z0-9_:]*)\b/.exec(
+      trimmed
+    )
+  if (typeMatch) {
+    const rawKind = typeMatch[1].startsWith('enum') ? 'enum' : typeMatch[1]
+    return { kind: rawKind, name: typeMatch[2], exported: true }
+  }
+  const fnMatch =
+    /^(?:(?:static|inline|extern|virtual|constexpr|consteval|explicit|friend|unsigned|signed|const|volatile|struct|enum|typename)\s+)*[A-Za-z_][A-Za-z0-9_:<>,\s*&]*?\s+\**&*([A-Za-z_~][A-Za-z0-9_:~]*)\s*\(/.exec(
+      trimmed
+    )
+  if (fnMatch) {
+    const name = fnMatch[1]
+    const baseName = name.includes('::') ? name.slice(name.lastIndexOf('::') + 2) : name
+    if (!CONTROL_FLOW_KEYWORDS.has(baseName)) {
+      return {
+        kind: 'function',
+        name,
+        exported: !/^static\b/.test(trimmed)
+      }
+    }
+  }
+  return null
+}
+
+function matchJavaDeclaration(trimmed: string, braceDepth: number): MatchedDeclaration | null {
+  if (
+    !trimmed ||
+    trimmed.startsWith('@') ||
+    trimmed.startsWith('package ') ||
+    trimmed.startsWith('import ') ||
+    trimmed.startsWith('//') ||
+    trimmed.startsWith('/*')
+  ) {
+    return null
+  }
+  const typeMatch =
+    /^((?:(?:public|protected|private|abstract|final|static|sealed|non-sealed|strictfp)\s+)*)(class|interface|enum|record)\s+([A-Za-z_][A-Za-z0-9_]*)\b/.exec(
+      trimmed
+    )
+  if (typeMatch) {
+    const mods = typeMatch[1] ?? ''
+    return {
+      kind: typeMatch[2],
+      name: typeMatch[3],
+      exported: !/\bprivate\b/.test(mods)
+    }
+  }
+  if (braceDepth === 1) {
+    const methodMatch =
+      /^((?:(?:public|protected|private|static|final|abstract|synchronized|native|default|strictfp)\s+)*)(?:<[^>]+>\s+)?(?:[A-Za-z_][A-Za-z0-9_.<>,?[\]\s]*\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(/.exec(
+        trimmed
+      )
+    if (methodMatch) {
+      const mods = methodMatch[1] ?? ''
+      const name = methodMatch[2]
+      if (!CONTROL_FLOW_KEYWORDS.has(name)) {
+        return {
+          kind: 'method',
+          name,
+          exported: !/\bprivate\b/.test(mods)
+        }
+      }
+    }
+  }
+  return null
+}
+
+function matchSwiftDeclaration(trimmed: string): MatchedDeclaration | null {
+  if (
+    !trimmed ||
+    trimmed.startsWith('//') ||
+    trimmed.startsWith('/*') ||
+    trimmed.startsWith('import ')
+  ) {
+    return null
+  }
+  const declMatch =
+    /^(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s+)*((?:(?:open|public|package|internal|fileprivate|private|final|indirect|nonisolated|static|class|override|mutating|nonmutating|async|convenience|required|lazy|weak|unowned)\s+)*)(class|struct|enum|protocol|actor|extension|func|init|typealias)\b(?:\s+([A-Za-z_][A-Za-z0-9_.]*))?/.exec(
+      trimmed
+    )
+  if (!declMatch) return null
+  const mods = declMatch[1] ?? ''
+  const kind = declMatch[2]
+  const name = kind === 'init' ? 'init' : declMatch[3]
+  if (!name) return null
+  return {
+    kind,
+    name,
+    exported: !/\b(?:private|fileprivate)\b/.test(mods)
+  }
+}
+
+function extractExtendedBraceOutline(
+  lines: readonly string[],
+  lang: ExtendedBraceLang,
+  maxSymbols: number | undefined,
+  includeUnexported: boolean
+): SymbolOutlineEntry[] {
+  const entries: SymbolOutlineEntry[] = []
+  const state = { blockCommentDepth: 0, inTextBlock: false, braceDepth: 0, parenDepth: 0 }
+  const openDecls: Array<{ entry: SymbolOutlineEntry; baseDepth: number; sawBrace: boolean }> = []
+  const maxCaptureDepth = lang === 'java' || lang === 'swift' ? 1 : 0
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    const trimmed = line.trim()
+    const depthBefore = state.braceDepth
+
+    if (
+      state.blockCommentDepth === 0 &&
+      !state.inTextBlock &&
+      state.parenDepth === 0 &&
+      depthBefore <= maxCaptureDepth &&
+      trimmed.length > 0
+    ) {
+      const matched =
+        lang === 'c'
+          ? matchCLikeDeclaration(trimmed)
+          : lang === 'java'
+            ? matchJavaDeclaration(trimmed, depthBefore)
+            : matchSwiftDeclaration(trimmed)
+
+      if (matched !== null) {
+        // Close any earlier bodyless declaration (e.g. Swift protocol method requirement)
+        // at the same or deeper level before starting a sibling declaration.
+        for (let d = openDecls.length - 1; d >= 0; d -= 1) {
+          const decl = openDecls[d]
+          if (!decl.sawBrace && decl.baseDepth >= depthBefore) {
+            decl.entry.endLine = decl.entry.startLine
+            openDecls.splice(d, 1)
+          }
+        }
+        if (includeUnexported || matched.exported) {
+          if (maxSymbols === undefined || entries.length < maxSymbols) {
+            const entry: SymbolOutlineEntry = {
+              kind: matched.kind,
+              name: matched.name,
+              signature: buildBraceSignature(lines, i, matched.kind),
+              startLine: i + 1,
+              exported: matched.exported
+            }
+            entries.push(entry)
+            openDecls.push({ entry, baseDepth: depthBefore, sawBrace: false })
+          }
+        }
+      }
+    }
+
+    const { sawBrace, sawSemicolon } = advanceExtendedBraceLine(line, lang, state)
+
+    for (let d = openDecls.length - 1; d >= 0; d -= 1) {
+      const decl = openDecls[d]
+      if (sawBrace && state.braceDepth > decl.baseDepth) {
+        decl.sawBrace = true
+      }
+      if (decl.sawBrace && state.braceDepth <= decl.baseDepth && state.parenDepth === 0) {
+        decl.entry.endLine = i + 1
+        openDecls.splice(d, 1)
+      } else if (!decl.sawBrace && state.braceDepth < decl.baseDepth) {
+        // Enclosing type/protocol closed before this bodyless signature ever opened a block.
+        decl.entry.endLine = decl.entry.startLine
+        openDecls.splice(d, 1)
+      } else if (!decl.sawBrace && sawSemicolon && state.braceDepth === decl.baseDepth) {
+        decl.entry.endLine = i + 1
+        openDecls.splice(d, 1)
+      }
+    }
+  }
+
+  return entries
+}
+
+function advanceShellBraceLine(line: string, state: { braceDepth: number }): boolean {
+  let sawBrace = false
+  let inSingle = false
+  let inDouble = false
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]
+    if (inSingle) {
+      if (ch === "'") inSingle = false
+      continue
+    }
+    if (inDouble) {
+      if (ch === '\\') {
+        i += 1
+      } else if (ch === '"') {
+        inDouble = false
+      }
+      continue
+    }
+    if (ch === '#') break
+    if (ch === '\\') {
+      i += 1
+      continue
+    }
+    if (ch === "'") {
+      inSingle = true
+      continue
+    }
+    if (ch === '"') {
+      inDouble = true
+      continue
+    }
+    if (ch === '{') {
+      state.braceDepth += 1
+      sawBrace = true
+    } else if (ch === '}' && state.braceDepth > 0) {
+      state.braceDepth -= 1
+    }
+  }
+  return sawBrace
+}
+
+function extractShellOutline(
+  lines: readonly string[],
+  maxSymbols: number | undefined,
+  includeUnexported: boolean
+): SymbolOutlineEntry[] {
+  const entries: SymbolOutlineEntry[] = []
+  const state = { braceDepth: 0 }
+  let heredocEnd: string | null = null
+  let activeDecl: { entry: SymbolOutlineEntry; sawBrace: boolean } | null = null
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    const trimmed = line.trim()
+
+    if (heredocEnd !== null) {
+      if (trimmed === heredocEnd) heredocEnd = null
+      continue
+    }
+
+    if (
+      activeDecl === null &&
+      state.braceDepth === 0 &&
+      trimmed.length > 0 &&
+      !trimmed.startsWith('#')
+    ) {
+      const fnMatch =
+        /^(?:function\s+([A-Za-z_][A-Za-z0-9_-]*)(?:\s*\(\s*\))?|([A-Za-z_][A-Za-z0-9_-]*)\s*\(\s*\))\s*(?:\{|$)/.exec(
+          trimmed
+        )
+      if (fnMatch) {
+        const name = fnMatch[1] ?? fnMatch[2]
+        const exported = !name.startsWith('_')
+        if (includeUnexported || exported) {
+          if (maxSymbols !== undefined && entries.length >= maxSymbols) break
+          const sig = trimmed.replace(/\s*\{\s*$/, '').trim()
+          const entry: SymbolOutlineEntry = {
+            kind: 'function',
+            name,
+            signature: truncateSignature(sig),
+            startLine: i + 1,
+            exported
+          }
+          entries.push(entry)
+          activeDecl = { entry, sawBrace: false }
+        }
+      }
+    }
+
+    const sawBrace = advanceShellBraceLine(line, state)
+    const heredocMatch = /<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?/.exec(line)
+    if (heredocMatch && !trimmed.startsWith('#')) {
+      heredocEnd = heredocMatch[1]
+    }
+
+    if (activeDecl !== null) {
+      if (sawBrace) activeDecl.sawBrace = true
+      if (activeDecl.sawBrace && state.braceDepth === 0) {
+        activeDecl.entry.endLine = i + 1
+        activeDecl = null
+      }
+    }
+  }
+
+  return entries
+}
+
 /**
- * Extracts top-level symbols with exact 1-based `startLine` and brace/indent-estimated
- * `endLine` for supported source files (JS/TS, Python, Go, Rust).
+ * Extracts top-level symbols or structural sections with exact 1-based `startLine`
+ * and brace/indent/tag-estimated `endLine` across all 15 supported file formats.
  */
 export function extractSymbolOutline(
   content: string,
@@ -971,7 +2127,7 @@ export function extractSymbolOutline(
 ): SymbolOutlineEntry[] {
   if (!content) return []
   const normalizedExt = ext.toLowerCase()
-  if (!OUTLINE_EXTENSIONS.has(normalizedExt)) return []
+  if (!ALL_OUTLINE_EXTENSIONS.has(normalizedExt)) return []
 
   const includeUnexported = options.includeUnexported ?? true
   const maxSymbols = options.maxSymbols
@@ -987,6 +2143,41 @@ export function extractSymbolOutline(
   }
   if (normalizedExt === '.rs') {
     return extractBraceLanguageOutline(content, lines, 'rs', maxSymbols, includeUnexported)
+  }
+  if (normalizedExt === '.md' || normalizedExt === '.mdx') {
+    return extractMarkdownOutline(lines, maxSymbols)
+  }
+  if (normalizedExt === '.json') {
+    return extractJsonOutline(lines, maxSymbols)
+  }
+  if (normalizedExt === '.yaml' || normalizedExt === '.yml') {
+    return extractYamlOutline(lines, maxSymbols, includeUnexported)
+  }
+  if (normalizedExt === '.sql') {
+    return extractSqlOutline(lines, maxSymbols)
+  }
+  if (normalizedExt === '.css' || normalizedExt === '.scss') {
+    return extractCssOutline(lines, normalizedExt === '.scss', maxSymbols)
+  }
+  if (normalizedExt === '.html' || normalizedExt === '.vue' || normalizedExt === '.svelte') {
+    return extractMarkupOutline(lines, maxSymbols)
+  }
+  if (
+    normalizedExt === '.c' ||
+    normalizedExt === '.h' ||
+    normalizedExt === '.cpp' ||
+    normalizedExt === '.hpp'
+  ) {
+    return extractExtendedBraceOutline(lines, 'c', maxSymbols, includeUnexported)
+  }
+  if (normalizedExt === '.java') {
+    return extractExtendedBraceOutline(lines, 'java', maxSymbols, includeUnexported)
+  }
+  if (normalizedExt === '.swift') {
+    return extractExtendedBraceOutline(lines, 'swift', maxSymbols, includeUnexported)
+  }
+  if (normalizedExt === '.sh') {
+    return extractShellOutline(lines, maxSymbols, includeUnexported)
   }
   return extractBraceLanguageOutline(content, lines, 'js', maxSymbols, includeUnexported)
 }
@@ -1150,7 +2341,7 @@ export function extractSymbolSourceBlock(
   symbolName: string
 ): SymbolSourceBlock | null {
   if (!content || !symbolName) return null
-  if (!isOutlineSourceExtension(ext)) return null
+  if (!CODE_SYMBOL_EXTENSIONS.has(ext.toLowerCase())) return null
 
   const entries = extractSymbolOutline(content, ext, { includeUnexported: true })
   if (entries.length === 0) return null

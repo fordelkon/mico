@@ -82,6 +82,7 @@ type TurnAdmissionOptions = {
   operations?: WorkspaceOperations
   promptPreset?: PromptPreset
   cacheRetention?: CacheRetention
+  maxSteps?: number
   getSessionState?: (sessionId: string) => SessionTurnState
 }
 
@@ -100,6 +101,7 @@ function createTurnAdmission({
   getAutoCompactionPercent,
   getSessionState,
   resolveTurnPolicy,
+  maxSteps,
   applicationInputBudgetTokens: budget,
   ...contextOptions
 }: TurnAdmissionOptions) {
@@ -152,11 +154,38 @@ function createTurnAdmission({
       assertCanAccept()
     }
     const sessionState = getSessionState?.(request.sessionId)
+    const observationBackingStore = runtime.getObservationBackingStore?.(request.sessionId)
+    const listConstraints = runtime.listConstraints
+      ? () => runtime.listConstraints?.(request.sessionId) ?? []
+      : undefined
+    const listContextFolds = runtime.listContextFolds
+      ? () => runtime.listContextFolds?.(request.sessionId) ?? []
+      : undefined
+    const recordContextFold = runtime.recordContextFold
+      ? (fold: {
+          spanKey: string
+          gist: string
+          coveredToolCallIds?: readonly string[]
+          estimatedTokensSaved?: number
+        }) =>
+          runtime.recordContextFold?.({
+            sessionId: request.sessionId,
+            startSequence: 0,
+            endSequence: runtime.getLatestCheckpointCoverage(request.sessionId),
+            summary: `[${fold.spanKey}] ${fold.gist}`,
+            retainedHandles: fold.coveredToolCallIds,
+            estimatedSavedTokens: fold.estimatedTokensSaved
+          })
+      : undefined
     const preparationOptions: TurnContextOptions = {
       ...contextOptions,
       applicationInputBudgetTokens,
       extensions: extensionRunner,
       sessionState,
+      observationBackingStore,
+      listConstraints,
+      listContextFolds,
+      recordContextFold,
       researchProvider: provider,
       readTaskProgress: runtime.readTaskProgress?.bind(runtime, request.sessionId),
       permissionMode: request.permissionMode ?? 'default',
@@ -198,6 +227,15 @@ function createTurnAdmission({
     if (preview && !preview.existing) {
       captured = await capture(preview)
       assertCanAccept()
+      const contextWindow = configuration.parameters?.contextWindow
+      const reserveTokens =
+        contextWindow !== undefined && available !== undefined
+          ? Math.max(0, contextWindow - available)
+          : undefined
+      const effectiveRemainingSteps =
+        policy?.maxSteps !== undefined && maxSteps !== undefined
+          ? Math.min(policy.maxSteps, maxSteps)
+          : (policy?.maxSteps ?? maxSteps ?? 16)
       const pendingOptions: PendingContextOptions = {
         sessionId: request.sessionId,
         budget: applicationInputBudgetTokens,
@@ -210,8 +248,11 @@ function createTurnAdmission({
         compactor,
         thinkingEffort: effectiveThinkingEffort,
         signal,
-        providerId: selection.configuration.provider
+        providerId: selection.configuration.provider,
+        remainingSteps: effectiveRemainingSteps
       }
+      if (contextWindow !== undefined) pendingOptions.contextWindow = contextWindow
+      if (reserveTokens !== undefined) pendingOptions.reserveTokens = reserveTokens
       if (contextOptions.cacheRetention !== undefined) {
         pendingOptions.cacheRetention = contextOptions.cacheRetention
       }

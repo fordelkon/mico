@@ -6,6 +6,7 @@ import { Memories } from './ai/memory'
 import { Models } from './ai/models'
 import { SessionHost } from './ai/session'
 import { Workspaces } from './ai/workspace'
+import { CatalogDatabase, CatalogStore } from './data/catalog'
 import { SessionDatabase } from './data/sessions/database'
 import { AppearancePreferences } from './desktop/appearance-preferences'
 import { registerAppQuitHandler } from './desktop/lifecycle'
@@ -26,6 +27,7 @@ type MainServices = {
   appearancePreferences: AppearancePreferences
   models: Models
   mcp: McpServers
+  catalogDatabase: CatalogDatabase
   sessionDatabase: SessionDatabase
   tray: SystemTray
   workspace: Workspaces
@@ -41,20 +43,25 @@ async function createMainServices(): Promise<MainServices> {
   const appearancePreferences = new AppearancePreferences()
   const preferences = await PreferencesStore.open(app.getPath('userData'))
   const sessionDatabase = new SessionDatabase()
+  const catalogDatabase = new CatalogDatabase({ getUserDataPath: () => app.getPath('userData') })
   const systemSettings = new SystemSettings(sessionDatabase)
   await systemSettings.initialize()
   const models = new Models(systemSettings.providerDependencies)
   const skillPreferences = () => preferences.get().skills
-  const workspace = new Workspaces({ skillPreferences })
-  const mcp = new McpServers(app.getPath('userData'))
 
   await appearancePreferences.initialize()
   await models.initialize()
   await sessionDatabase.initialize()
+  await catalogDatabase.initialize()
+
+  const catalogStore = new CatalogStore(catalogDatabase)
+  const workspace = new Workspaces({ skillPreferences, catalogStore })
+  const mcp = new McpServers(app.getPath('userData'), { catalogStore })
   await workspace.initialize()
   await mcp.initialize()
 
   const memories = new Memories({ directory: join(app.getPath('userData'), 'memory') })
+  await memories.initialize()
   const sessionHost = new SessionHost({
     getAutoCompactionPercent: () => {
       const { autoCompaction } = preferences.get().desktop
@@ -110,6 +117,7 @@ async function createMainServices(): Promise<MainServices> {
     mcp,
     appearancePreferences,
     models,
+    catalogDatabase,
     sessionDatabase,
     tray,
     workspace
@@ -228,9 +236,17 @@ if (gotTheLock) {
           services?.models.close()
         } finally {
           try {
-            services?.sessionDatabase.close()
+            services?.memories.close()
           } finally {
-            services?.tray.dispose()
+            try {
+              services?.catalogDatabase.close()
+            } finally {
+              try {
+                services?.sessionDatabase.close()
+              } finally {
+                services?.tray.dispose()
+              }
+            }
           }
         }
       }

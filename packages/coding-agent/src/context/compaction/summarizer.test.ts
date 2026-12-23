@@ -10,7 +10,7 @@ import {
 } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
 import { estimatePreparedContextTokens } from '../context-estimator'
-import { generateCompactionSummary } from './summarizer'
+import { generateCompactionSummary, validateCompactionSummary } from './summarizer'
 
 const SAMPLE_TOOLS: readonly ChatProviderTool[] = [
   {
@@ -662,5 +662,135 @@ describe('compaction summarizer', () => {
     expect(result.summary).toContain('<pinned-constraints>')
     expect(result.summary).toContain('<modified-files>\nsrc/impl.ts\n</modified-files>')
     expect(result.summary).not.toContain('<read-files>')
+  })
+
+  it('user validates a compaction summary when checking invariants, then violations are reported cleanly', () => {
+    const failing = validateCompactionSummary(
+      [
+        'All tests passed cleanly. pnpm test succeeded with 0 errors.',
+        '<modified-files>',
+        'src/invented.ts',
+        '</modified-files>'
+      ].join('\n'),
+      {
+        requiredConstraints: ['Must never touch src/public.ts.'],
+        modifiedFiles: ['src/auth.ts'],
+        failedChecks: ['pnpm test'],
+        knownPaths: new Set(['src/auth.ts'])
+      }
+    )
+
+    expect(failing.valid).toBe(false)
+    const kinds = failing.violations.map((v) => v.kind)
+    expect(kinds).toContain('missing_constraint')
+    expect(kinds).toContain('missing_modified_file')
+    expect(kinds).toContain('false_pass_claim')
+    expect(kinds).toContain('unknown_file_path')
+
+    const emptyFabricated = validateCompactionSummary(
+      '<pinned-constraints>\n- fabricated\n</pinned-constraints>',
+      {}
+    )
+    expect(emptyFabricated.valid).toBe(false)
+    expect(emptyFabricated.violations[0]?.kind).toBe('empty_summary')
+
+    const valid = validateCompactionSummary(
+      [
+        'Updated src/auth.ts; pnpm test failed and did not pass yet.',
+        '<pinned-constraints>',
+        '- Must never touch src/public.ts.',
+        '</pinned-constraints>',
+        '<modified-files>',
+        'src/auth.ts',
+        '</modified-files>'
+      ].join('\n'),
+      {
+        requiredConstraints: ['Must never touch src/public.ts.'],
+        modifiedFiles: ['src/auth.ts'],
+        failedChecks: ['pnpm test'],
+        knownPaths: new Set(['src/auth.ts'])
+      }
+    )
+    expect(valid).toEqual({ valid: true, violations: [] })
+  })
+
+  it('user gets a false pass claim after failed verification when compacting, then prose repairs while passing reruns succeed', async () => {
+    const failedRunMessages: ChatProviderMessage[] = [
+      { role: 'user', parts: [{ type: 'text', text: 'Fix auth.ts and run tests.' }] },
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'b1',
+            toolName: 'Bash',
+            argumentsJson: JSON.stringify({ command: 'pnpm test' })
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'b1',
+            toolName: 'Bash',
+            output: 'Command exited with code 1\nFAIL src/auth.test.ts',
+            isError: true
+          }
+        ]
+      }
+    ]
+
+    const repaired = await generateCompactionSummary({
+      textGeneration: new TextGeneration(),
+      provider: createFauxChatProvider({
+        responses: [fauxResponse('Investigated src/auth.ts. All tests passed cleanly.')]
+      }),
+      messages: failedRunMessages,
+      signal: new AbortController().signal
+    })
+
+    expect(repaired.summary).not.toContain('All tests passed cleanly.')
+    expect(repaired.summary).toContain('Unresolved verification failures')
+    expect(repaired.summary).toContain('pnpm test')
+
+    // If a later rerun of the same command passes, claiming tests passed is accepted.
+    const passedLaterMessages: ChatProviderMessage[] = [
+      ...failedRunMessages,
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'b2',
+            toolName: 'Bash',
+            argumentsJson: JSON.stringify({ command: 'pnpm test' })
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'b2',
+            toolName: 'Bash',
+            output: 'Tests  12 passed (12)',
+            isError: false
+          }
+        ]
+      }
+    ]
+
+    const accepted = await generateCompactionSummary({
+      textGeneration: new TextGeneration(),
+      provider: createFauxChatProvider({
+        responses: [fauxResponse('Fixed src/auth.ts. All tests passed cleanly.')]
+      }),
+      messages: passedLaterMessages,
+      signal: new AbortController().signal
+    })
+    expect(accepted.summary).toContain('All tests passed cleanly.')
   })
 })

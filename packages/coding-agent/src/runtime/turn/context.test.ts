@@ -985,8 +985,10 @@ describe('Turn context skill admission', () => {
       signal
     )
 
-    expect(openBindings).toEqual([{ projectId: 'project', cwd }])
-    expect(preferenceCalls).toEqual([{ text: 'Edit src/router.ts', options: { cwd } }])
+    expect(openBindings).toEqual([{ projectId: 'project', cwd, sessionId: 'sess-mem' }])
+    expect(preferenceCalls).toEqual([
+      { text: 'Edit src/router.ts', options: { cwd, taskPhase: 'focused_execution' } }
+    ])
 
     const prepared = captured.accept(createMockHandle(cwd))
     const edit1 = await prepared.registry?.execute(
@@ -1332,5 +1334,129 @@ describe('Turn context skill admission', () => {
     })
     const freshStep = noProgressPrepared.prepareStep(noProgressPrepared.history, 'none', true)
     expect(JSON.stringify(freshStep.request.messages)).not.toContain('Historical task progress')
+  })
+
+  it('user reads a file with bound memory when preparing steps, then Read warns pre-edit and guidance preserves tool pairs', async () => {
+    const cwd = await createTemporaryWorkspace('mico-turn-preedit-safe-slot-')
+    await mkdir(join(cwd, 'src'), { recursive: true })
+    await writeFile(join(cwd, 'src/service.ts'), 'export const mode = "dev"\n', 'utf8')
+    const signal = new AbortController().signal
+    const sessionState = createSessionTurnState()
+    const recordedFolds: Array<{ spanKey: string; gist: string }> = []
+    const captured = await captureTurnContext(
+      { role: 'user', parts: [{ type: 'text', text: 'Inspect and update src/service.ts' }] },
+      { cwd, projectId: 'project', contextMessages: undefined },
+      {
+        sessionId: 'sess-preedit',
+        sessionState,
+        requestApproval: async () => true,
+        recordContextFold: (fold) => {
+          recordedFolds.push({ spanKey: fold.spanKey, gist: fold.gist })
+        },
+        listConstraints: () => [
+          { id: 'c-1', kind: 'constraint', content: 'Never disable TLS verification.' }
+        ],
+        memories: {
+          openContext: () => ({
+            preferences: async () => '',
+            search: async () => ({ records: [], truncated: false }),
+            remember: async () => ({ scope: 'project', key: 'k', revision: 1, deleted: false }),
+            forget: async () => ({ scope: 'project', key: 'k', revision: 1, deleted: true }),
+            forFilePath: async () => [
+              {
+                scope: 'project',
+                key: 'service-rule',
+                category: 'feedback',
+                summary: 'Keep mode validated before switching environments.',
+                content: 'Validate mode.',
+                revision: 1,
+                updatedAt: 1
+              }
+            ]
+          })
+        }
+      },
+      signal
+    )
+
+    const prepared = captured.accept(createMockHandle(cwd))
+    const readRes = await prepared.registry?.execute(
+      { toolCallId: 'r-1', toolName: 'Read', input: { file_path: 'src/service.ts' } },
+      signal
+    )
+    expect(readRes?.result.isError).toBe(false)
+    expect(readRes?.result.output).toContain(
+      '[Project memory for src/service.ts: (feedback) Keep mode validated before switching environments.]'
+    )
+
+    // Subsequent Edit does not duplicate the hint already surfaced pre-edit on Read.
+    const editRes = await prepared.registry?.execute(
+      {
+        toolCallId: 'e-1',
+        toolName: 'Edit',
+        input: { file_path: 'src/service.ts', old_string: '"dev"', new_string: '"prod"' }
+      },
+      signal
+    )
+    expect(editRes?.result.isError).toBe(false)
+    expect(editRes?.result.output).not.toContain('[Project memory for src/service.ts:')
+
+    // FoldContext persists the fold and projects it into working view without mutating history.
+    const foldRes = await prepared.registry?.execute(
+      {
+        toolCallId: 'f-1',
+        toolName: 'FoldContext',
+        input: {
+          spanKey: 'initial-probe',
+          gist: 'Inspected service.ts and confirmed mode flag.',
+          coveredToolCallIds: ['r-1']
+        }
+      },
+      signal
+    )
+    expect(foldRes?.result.isError).toBe(false)
+    expect(recordedFolds).toEqual([
+      { spanKey: 'initial-probe', gist: 'Inspected service.ts and confirmed mode flag.' }
+    ])
+
+    // Latched guidance pinned at an index between assistant(tool-call) and tool(tool-result)
+    // is clamped past the tool result so tool pairs stay strictly adjacent.
+    sessionState.latchedScopedGuidance.push({
+      insertAt: 2,
+      message: { role: 'user', parts: [{ type: 'text', text: 'Scoped AGENTS.md notice' }] }
+    })
+    const pairedHistory: ChatProviderMessage[] = [
+      { role: 'user', parts: [{ type: 'text', text: 'Inspect and update src/service.ts' }] },
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'r-1',
+            toolName: 'Read',
+            argumentsJson: '{"file_path":"src/service.ts"}'
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'r-1',
+            toolName: 'Read',
+            output: 'export const mode = "dev"\n',
+            isError: false
+          }
+        ]
+      }
+    ]
+    const step = prepared.prepareStep(pairedHistory, 'none', true)
+    const assistantIdx = step.request.messages.findIndex((m) => m.role === 'assistant')
+    const toolIdx = step.request.messages.findIndex((m) => m.role === 'tool')
+    expect(assistantIdx).toBeGreaterThan(-1)
+    expect(toolIdx).toBe(assistantIdx + 1)
+    expect(JSON.stringify(step.request.messages)).toContain('Never disable TLS verification.')
+    expect(JSON.stringify(step.request.messages)).toContain('Scoped AGENTS.md notice')
   })
 })

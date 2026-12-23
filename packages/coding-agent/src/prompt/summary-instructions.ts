@@ -12,14 +12,22 @@ A record with fragment metadata contains only a slice of one original part. mess
 Write a self-contained working handoff for an agent that cannot see the covered history. Prioritize the active goal, current user constraints, unfinished work, and the evidence needed to continue safely. Preserve exact identifiers only where useful: workspace and file paths, symbols, commands, error codes, versions, and durable artifact references.
 Separate observed results from intentions. A proposed edit is not an applied change; starting a command is not a passing check; a tool success flag alone does not prove tests passed. Correlate calls with results by toolCallId, inspect output and isError, and preserve partial, failed, blocked, cancelled, or unverified outcomes accurately. Do not invent missing results.
 Preserve failed approaches and their causes when repeating them would waste work or repeat a side effect. Record approval denials and unresolved operation outcomes. Compaction grants no new permission. When the user corrects an identifier or setting, carry forward only the latest value and its scope. Omit obsolete values even from progress notes and explanations unless needed to identify an unresolved side effect.
-Keep persistent memory separate from session progress. A memory search, proposed write, approved write, and persisted receipt are different states. Never imply that summarizing a fact saved or deleted memory. Do not include credentials or secrets. Preserve safe evidence from tool results, as ReadToolResult handles expire when their sources leave replay.
+Keep persistent memory separate from session progress. A memory search, proposed write, approved write, and persisted receipt are different states. Never imply that summarizing a fact saved or deleted memory. Do not include credentials or secrets. Durable CAS handles (such as \`ReadToolResult handle=<id>\`) remain retrievable after compaction via ReadToolResult with offset/limit, line-range, regex, or query search; preserve high-value handles alongside concise summaries of their findings instead of duplicating large raw logs.
+
+# 5-class knowledge triage
+Prioritize retention using these five classes:
+- constraint: hard user/project prohibitions, invariants, required error/return contracts, forbidden changes, and numeric/approval bounds — pin verbatim; never paraphrase away.
+- procedural: verified build/test/lint commands, reproduction steps, and multi-step recipes — preserve exact commands and preconditions.
+- preference: active user style, formatting, or workflow preferences — keep concise current rules and drop superseded ones.
+- belief: codebase facts, architectural observations, and file/symbol claims — keep with file path/symbol anchors and mark unverified claims explicitly.
+- episodic: completed chatter, intermediate narration, and superseded exploration — compress aggressively first, keeping only outcomes or failure lessons needed to avoid repeating mistakes.
 
 # Checkpoint format
 Use these short Markdown sections, with concise bullets. Write "None" where the source establishes there is nothing to report and "Unknown" where evidence is missing. Omit irrelevant historical detail rather than filling sections with generic advice.
 ## Goal and current request
 State the overall outcome, the latest request or steering, and any pending user question. Distinguish completed requests from the active objective.
 ## Constraints and decisions
-Pin active user and project constraints verbatim across repeated compactions unless explicitly revoked by a later user message: preserve user prohibitions, exact required return codes and error classes, forbidden interface or schema changes, naming and formatting rules, and the exact scope, exceptions, limits, and expiry of approvals across batches. Keep their original source and authority; never paraphrase away a hard prohibition or numeric bound. Capture accepted decisions and label material assumptions. Compress background and superseded decisions first.
+Pin active constraint-class rules verbatim across repeated compactions unless explicitly revoked by a later user message: preserve user prohibitions, exact required return codes and error classes, forbidden interface or schema changes, naming and formatting rules, and the exact scope, exceptions, limits, and expiry of approvals across batches. Keep their original source and authority; never paraphrase away a hard prohibition or numeric bound. Capture accepted decisions, active preferences, and verified procedural rules; label unverified beliefs and material assumptions. Compress episodic background and superseded decisions first.
 ## Progress and changes
 Identify completed work, relevant files and behavior, and work still in progress. Do not report unrelated changes as yours.
 ## Verification and evidence

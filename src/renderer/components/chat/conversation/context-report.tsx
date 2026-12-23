@@ -31,6 +31,11 @@ const BREAKDOWN_BUCKETS: readonly BreakdownBucketDescriptor[] = [
     swatchClass: 'bg-(--ll-teal)'
   },
   { key: 'recalledMemory', label: 'Recalled memory', swatchClass: 'bg-(--ll-grape)' },
+  {
+    key: 'compactionCheckpoint',
+    label: 'Compaction checkpoint',
+    swatchClass: 'bg-(--ll-tangerine)'
+  },
   { key: 'conversationText', label: 'Conversation', swatchClass: 'bg-(--ll-sky)' },
   { key: 'toolObservations', label: 'Tool observations', swatchClass: 'bg-warning' },
   { key: 'reasoning', label: 'Reasoning', swatchClass: 'bg-text-tertiary' }
@@ -123,7 +128,7 @@ function Breakdown({ measurement }: { measurement: ContextMeasurement }): React.
         key,
         label,
         swatchClass,
-        tokens: breakdown[key]
+        tokens: breakdown[key] ?? 0
       })).filter(({ tokens }) => tokens > 0)
     : [{ key: 'input', label: 'Estimated input', swatchClass: 'bg-brand', tokens: input }]
   const free = budget === undefined ? undefined : Math.max(0, budget - input)

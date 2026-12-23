@@ -265,6 +265,29 @@ const MAX_PINNED_CONSTRAINTS = 12
 const MAX_PINNED_CONSTRAINT_CHARS = 1_600
 const MAX_SINGLE_CONSTRAINT_CHARS = 240
 const PINNED_CONSTRAINTS_SECTION_RE = /<pinned-constraints>([\s\S]*?)<\/pinned-constraints>/g
+const SESSION_CONSTRAINTS_SECTION_RE = /<session-constraints>([\s\S]*?)<\/session-constraints>/g
+
+type KnowledgeClass = 'constraint' | 'procedural' | 'preference' | 'belief' | 'episodic'
+
+interface TypedConstraint {
+  readonly text: string
+  readonly kind: KnowledgeClass
+}
+
+interface ExtractTypedConstraintsOptions {
+  readonly prior?: readonly (string | TypedConstraint)[]
+  readonly classes?: readonly KnowledgeClass[]
+  readonly maxConstraints?: number
+  readonly maxChars?: number
+}
+
+const KNOWLEDGE_CLASS_PRIORITY = {
+  constraint: 5,
+  procedural: 4,
+  preference: 3,
+  belief: 2,
+  episodic: 1
+} as const satisfies Record<KnowledgeClass, number>
 
 const MAX_EVICTION_LANDMARKS = 16
 const MAX_SINGLE_LANDMARK_CHARS = 220
@@ -281,7 +304,7 @@ const BASH_NONZERO_EXIT_RE = /\bexit(?:ed with)?\s+code\s+[1-9]\d*\b/i
 const DEAD_END_ERROR_LINE_RE =
   /\b(?:error|fail(?:ed|ure)?|exception|denied|blocked|not found|enoent|syntax|exit code|cannot|invalid|mismatch|assertion)\b/i
 const STRUCTURAL_SECTION_TAG_RE =
-  /<\/?(?:pinned-constraints|read-files|modified-files|eviction-landmarks|verified-dead-ends)\b[^>]*>/gi
+  /<\/?(?:pinned-constraints|session-constraints|read-files|modified-files|eviction-landmarks|verified-dead-ends)\b[^>]*>/gi
 const SEARCH_LANDMARK_TOOLS = new Set([
   'Grep',
   'Glob',
@@ -310,7 +333,8 @@ const ATTRIBUTED_SYSTEM_USER_PREFIXES = [
   'Independent specification audit found concrete defect(s) in your modified files:',
   'Scoped project instructions from ',
   'Design tokens from ',
-  '[Runtime meter:'
+  '[Runtime meter:',
+  '<session-constraints>'
 ] as const
 
 const VERIFICATION_GATE_UNVERIFIED_RE =
@@ -326,15 +350,70 @@ const CHECKPOINT_REPLAY_PREFIX = 'Historical conversation checkpoint:'
 const CHECKPOINT_REPLAY_JSON_RE = /\n("[\s\S]*")$/
 
 /**
- * Matches user-authored negative prohibitions and explicit positive procedural or
- * architectural imperatives (TypeCompact constraint pinning) while avoiding generic
- * conversational prose.
+ * Filters interrogative questions (`?`/`？` or leading question words) so diagnostic
+ * questions like "Why can't this return null?" never pollute `<pinned-constraints>`.
  */
-const EN_HARD_CONSTRAINT_RE =
-  /\b(?:must\s+not|must\s+never|must\s+(?:use|keep|preserve|follow|maintain|include|return|emit|enforce|validate|run|stay|remain)|always\s+(?:use|keep|preserve|follow|maintain|include|return|run|validate|check)|strictly\s+(?:use|follow|preserve|enforce|keep|adhere)|require[sd]?\s+[^\n.!?]{1,80}\s+to\s+|never\s+(?:modify|edit|change|touch|delete|remove|commit|use|add|install|expose|bypass|mock)|do\s+not|don't|cannot|can't|forbid(?:den)?|prohibited|only\s+(?:modify|edit|change|touch|update)|keep\s+[^\n.!?]{1,80}\s+(?:unchanged|intact)|preserve\s+(?:backward|backwards|existing|public|exact|all|the|api|abi|wire|schema|format|order|behavior|behaviour|interface|contract|compatibility|[^\n.!?]{1,80}\s+compatibility)|zero\s+(?:external\s+)?dependencies|no\s+external\s+dependencies|without\s+modifying)\b/i
+const EN_INTERROGATIVE_PREFIX_RE =
+  /^(?:why|how|what|when|where|who|which|whose|can\s+(?:we|you|i|this|it)|could\s+(?:we|you|i|this|it)|should\s+(?:we|you|i|this|it)|would\s+(?:we|you|i|this|it)|is\s+(?:there|this|it)|are\s+(?:there|we|these)|do\s+(?:we|you)\s+|does\s+(?:this|it)\s+|did\s+(?:we|you|this|it)\s+|will\s+(?:this|it|we)\s+)\b/i
 
-const CJK_HARD_CONSTRAINT_RE =
-  /(?:严禁|禁止|不要|不得|绝不|切勿|只修改|仅修改|只允许修改|保持[^\n。！？]{1,40}不变|必须(?:使用|保留|保持|遵循|维持|返回|包含|验证)|始终(?:使用|保留|保持|遵循)|严格(?:使用|遵循|保持|保留)|零依赖|不引入外部依赖)/
+const CJK_INTERROGATIVE_RE =
+  /^(?:为什么|为何|怎么|怎样|能否|可否|可以吗|是否(?:可以|需要|应该))|吗[。?？]?$/
+
+function isInterrogativeClause(clause: string): boolean {
+  const trimmed = clause.trim().replace(/["'”’)\]]+$/u, '')
+  if (!trimmed) return false
+  if (trimmed.endsWith('?') || trimmed.endsWith('？')) return true
+  return EN_INTERROGATIVE_PREFIX_RE.test(trimmed) || CJK_INTERROGATIVE_RE.test(trimmed)
+}
+
+/**
+ * Matches hard prohibitions, invariants, scope locks, and contract requirements
+ * (`constraint` tier in 5-class TypeCompact triage).
+ */
+const EN_STRICT_CONSTRAINT_RE =
+  /\b(?:must\s+not|must\s+never|must\s+(?:keep|preserve|maintain|include|return|emit|enforce|stay|remain)|always\s+(?:keep|preserve|maintain|include|return)|strictly\s+(?:preserve|enforce|keep)|require[sd]?\s+[^\n.!?]{1,80}\s+to\s+|never\s+(?:modify|edit|change|touch|delete|remove|commit|use|add|install|expose|bypass|mock)|do\s+not|don't|cannot|can't|forbid(?:den)?|prohibited|only\s+(?:modify|edit|change|touch|update)|keep\s+[^\n.!?]{1,80}\s+(?:unchanged|intact)|preserve\s+(?:backward|backwards|existing|public|exact|all|the|api|abi|wire|schema|format|order|behavior|behaviour|interface|contract|compatibility|[^\n.!?]{1,80}\s+compatibility)|zero\s+(?:external\s+)?dependencies|no\s+external\s+dependencies|without\s+modifying)\b/i
+
+const CJK_STRICT_CONSTRAINT_RE =
+  /(?:严禁|禁止|不要|不得|绝不|切勿|只修改|仅修改|只允许修改|保持[^\n。！？]{1,40}不变|必须(?:保留|保持|维持|返回|包含)|始终(?:保留|保持)|严格(?:保持|保留)|零依赖|不引入外部依赖)/
+
+/**
+ * Matches positive procedural workflow/tooling directives (`procedural` tier).
+ */
+const EN_PROCEDURAL_RE =
+  /\b(?:must\s+(?:use|follow|validate|run)|always\s+(?:use|follow|run|validate|check)|strictly\s+(?:use|follow|adhere))\b/i
+
+const CJK_PROCEDURAL_RE = /(?:必须(?:使用|遵循|验证)|始终(?:使用|遵循)|严格(?:使用|遵循))/
+
+const PREFERENCE_RE =
+  /\b(?:i\s+prefer|we\s+prefer|prefer(?:ably)?|ideally|would\s+rather|favor)\b|(?:偏向|偏好|尽量使用|优先考虑)/i
+
+const BELIEF_RE =
+  /\b(?:i\s+think|i\s+believe|we\s+believe|assuming|i\s+assume|likely\s+caused|probably|seems\s+to|appears\s+to)\b|(?:我认为|我猜|假设|应该是因为)/i
+
+const EPISODIC_RE =
+  /\b(?:earlier\s+we|previously\s+we|last\s+time|yesterday|already\s+(?:tried|tested|ran|rolled\s+back|checked))\b|(?:之前我们|上次|昨天|已经试过)/i
+
+/** Classifies a single user statement into one of 5 TypeCompact knowledge tiers. */
+function classifyKnowledgeEntry(text: string): KnowledgeClass {
+  const cleaned = cleanConstraintLine(text)
+  if (
+    (USER_CORRECTION_RE.test(cleaned) && !unsafeKnowledgeReason([cleaned])) ||
+    EN_STRICT_CONSTRAINT_RE.test(cleaned) ||
+    CJK_STRICT_CONSTRAINT_RE.test(cleaned)
+  ) {
+    return 'constraint'
+  }
+  if (EN_PROCEDURAL_RE.test(cleaned) || CJK_PROCEDURAL_RE.test(cleaned)) {
+    return 'procedural'
+  }
+  if (PREFERENCE_RE.test(cleaned)) {
+    return 'preference'
+  }
+  if (BELIEF_RE.test(cleaned)) {
+    return 'belief'
+  }
+  return 'episodic'
+}
 
 function normalizeConstraintKey(value: string): string {
   return value
@@ -412,86 +491,190 @@ function parsePinnedConstraintsSection(text: string): string[] {
   return parseBulletSection(text, PINNED_CONSTRAINTS_SECTION_RE, MAX_SINGLE_CONSTRAINT_CHARS)
 }
 
+function parseSessionConstraintsSection(text: string): string[] {
+  const results: string[] = []
+  const seen = new Set<string>()
+  for (const match of text.matchAll(SESSION_CONSTRAINTS_SECTION_RE)) {
+    const body = match[1]
+    if (!body) continue
+    for (const rawLine of body.split(/\r?\n/)) {
+      const trimmed = rawLine.trim()
+      if (!trimmed.startsWith('- ') && !trimmed.startsWith('* ') && !trimmed.startsWith('• ')) {
+        continue
+      }
+      const cleaned = cleanBoundedBulletLine(trimmed, MAX_SINGLE_CONSTRAINT_CHARS)
+      if (!cleaned) continue
+      const key = normalizeConstraintKey(cleaned)
+      if (!key || seen.has(key)) continue
+      seen.add(key)
+      results.push(cleaned)
+    }
+  }
+  return results
+}
+
 function extractPinnedConstraintsFromCheckpointText(text: string): string[] {
   const payload = extractCheckpointPayloadText(text)
   return payload === null ? [] : parsePinnedConstraintsSection(payload)
 }
 
-/**
- * Deterministically extracts user-authored hard constraints strictly from genuine
- * `role === 'user'` turns (ignoring tool outputs, assistant messages, markdown code
- * fences, and attributed guidance/skill/middleware blocks to prevent Compaction-Eviction
- * prompt injection) and carries prior constraints forward losslessly across multi-round
- * compactions, keeping the newest constraints when capacity is reached.
- */
-function extractPinnedConstraints(
-  messages: readonly ChatProviderMessage[],
-  prior?: readonly string[]
-): string[] {
-  const byKey = new Map<string, string>()
+function isTypedConstraint(item: string | TypedConstraint): item is TypedConstraint {
+  return Object(item) === item
+}
 
-  const addConstraint = (raw: string): void => {
+function classifyPriorConstraint(item: string | TypedConstraint): TypedConstraint {
+  if (isTypedConstraint(item)) return item
+  const kind = classifyKnowledgeEntry(item)
+  // Previously pinned items from verified checkpoints without explicit soft cues stay constraints.
+  return {
+    text: item,
+    kind: kind === 'episodic' ? 'constraint' : kind
+  }
+}
+
+function trimTypedConstraintsByPriority(
+  items: TypedConstraint[],
+  maxConstraints: number,
+  maxChars: number
+): TypedConstraint[] {
+  const kept = [...items]
+  let usedChars = kept.reduce((sum, item) => sum + item.text.length + 3, 0)
+  while (kept.length > maxConstraints || (usedChars > maxChars && kept.length > 1)) {
+    // Evict the oldest item from the lowest-priority knowledge class first so hard
+    // `'constraint'` rules are NEVER FIFO-evicted by later procedural/soft notes.
+    let evictIndex = 0
+    let lowestPriority = KNOWLEDGE_CLASS_PRIORITY[kept[0].kind]
+    for (let i = 1; i < kept.length; i += 1) {
+      const priority = KNOWLEDGE_CLASS_PRIORITY[kept[i].kind]
+      if (priority < lowestPriority) {
+        lowestPriority = priority
+        evictIndex = i
+      }
+    }
+    const [removed] = kept.splice(evictIndex, 1)
+    usedChars -= removed.text.length + 3
+  }
+  return kept
+}
+
+/**
+ * 5-class TypeCompact knowledge triage (`constraint | procedural | preference | belief | episodic`):
+ * - Filters interrogative questions (`?`/`？` and leading question words) so questions never
+ *   pollute pinned constraints.
+ * - Strictly ignores attributed/synthetic messages, code fences, and spoofed XML blocks.
+ * - Evicts lower-priority classes (`episodic` -> `belief` -> `preference` -> `procedural`)
+ *   before ever evicting a hard `'constraint'` rule.
+ */
+function extractTypedConstraints(
+  messages: readonly ChatProviderMessage[],
+  options: ExtractTypedConstraintsOptions = {}
+): TypedConstraint[] {
+  const allowedClasses = options.classes ? new Set<KnowledgeClass>(options.classes) : undefined
+  const maxConstraints = options.maxConstraints ?? MAX_PINNED_CONSTRAINTS
+  const maxChars = options.maxChars ?? MAX_PINNED_CONSTRAINT_CHARS
+  const byKey = new Map<string, TypedConstraint>()
+
+  const addEntry = (raw: string, kind: KnowledgeClass): void => {
+    if (allowedClasses && !allowedClasses.has(kind)) return
     const cleaned = cleanConstraintLine(raw)
     if (cleaned.length < 6) return
     const key = normalizeConstraintKey(cleaned)
     if (!key) return
-    if (byKey.has(key)) {
+    const existing = byKey.get(key)
+    const effectiveKind =
+      existing && KNOWLEDGE_CLASS_PRIORITY[existing.kind] > KNOWLEDGE_CLASS_PRIORITY[kind]
+        ? existing.kind
+        : kind
+    if (existing !== undefined) {
       byKey.delete(key)
     }
-    byKey.set(key, cleaned)
+    byKey.set(key, { text: cleaned, kind: effectiveKind })
   }
 
-  if (prior) {
-    for (const item of prior) addConstraint(item)
+  if (options.prior) {
+    for (const item of options.prior) {
+      const entry = classifyPriorConstraint(item)
+      addEntry(entry.text, entry.kind)
+    }
   }
 
   for (const message of messages) {
     if (message.role !== 'user') continue
+    const isVerifiedCheckpointMessage = message.parts.some(
+      (part) => part.type === 'text' && part.text.trimStart().startsWith(CHECKPOINT_REPLAY_PREFIX)
+    )
     for (const part of message.parts) {
       if (part.type !== 'text' || !part.text.trim()) continue
-      // Only verified checkpoint replay messages may supply <pinned-constraints> XML blocks.
+      // Only verified checkpoint replay messages may supply <pinned-constraints> or <session-constraints>.
       if (part.text.trimStart().startsWith(CHECKPOINT_REPLAY_PREFIX)) {
         for (const item of extractPinnedConstraintsFromCheckpointText(part.text)) {
-          addConstraint(item)
+          const entry = classifyPriorConstraint(item)
+          addEntry(entry.text, entry.kind)
+        }
+        continue
+      }
+      if (
+        isVerifiedCheckpointMessage &&
+        part.text.trimStart().startsWith('<session-constraints>')
+      ) {
+        for (const item of parseSessionConstraintsSection(part.text)) {
+          const entry = classifyPriorConstraint(item)
+          addEntry(entry.text, entry.kind)
         }
         continue
       }
       if (isAttributedOrSyntheticUserText(part.text)) continue
-      // Strip fenced code blocks and raw <pinned-constraints> tags so code literals or
+      // Strip fenced code blocks and raw XML constraint tags so code literals or
       // pasted blocks never masquerade as trusted checkpoint constraints.
       const sanitized = part.text
         .replace(FENCED_CODE_BLOCK_RE, ' ')
         .replace(PINNED_CONSTRAINTS_SECTION_RE, ' ')
+        .replace(SESSION_CONSTRAINTS_SECTION_RE, ' ')
       for (const rawLine of sanitized.split(/\r?\n/)) {
         const trimmedLine = rawLine.trim()
         if (!trimmedLine) continue
         const clauses = trimmedLine.split(/(?<=[.!?。！？;；])\s+/)
         for (const clause of clauses) {
           const candidate = clause.trim()
-          if (!candidate) continue
+          if (!candidate || isInterrogativeClause(candidate)) continue
           if (
             (USER_CORRECTION_RE.test(candidate) && !unsafeKnowledgeReason([candidate])) ||
-            EN_HARD_CONSTRAINT_RE.test(candidate) ||
-            CJK_HARD_CONSTRAINT_RE.test(candidate)
+            EN_STRICT_CONSTRAINT_RE.test(candidate) ||
+            CJK_STRICT_CONSTRAINT_RE.test(candidate)
           ) {
-            addConstraint(candidate)
+            addEntry(candidate, 'constraint')
+          } else if (EN_PROCEDURAL_RE.test(candidate) || CJK_PROCEDURAL_RE.test(candidate)) {
+            addEntry(candidate, 'procedural')
+          } else if (PREFERENCE_RE.test(candidate)) {
+            addEntry(candidate, 'preference')
+          } else if (BELIEF_RE.test(candidate)) {
+            addEntry(candidate, 'belief')
+          } else if (EPISODIC_RE.test(candidate)) {
+            addEntry(candidate, 'episodic')
           }
         }
       }
     }
   }
 
-  const collected = [...byKey.values()]
-  let usedChars = collected.reduce((sum, item) => sum + item.length + 3, 0)
-  let start = 0
-  while (
-    collected.length - start > MAX_PINNED_CONSTRAINTS ||
-    (usedChars > MAX_PINNED_CONSTRAINT_CHARS && collected.length - start > 1)
-  ) {
-    usedChars -= collected[start].length + 3
-    start += 1
-  }
-  return start === 0 ? collected : collected.slice(start)
+  return trimTypedConstraintsByPriority([...byKey.values()], maxConstraints, maxChars)
+}
+
+/**
+ * Deterministically extracts user-authored hard constraints strictly from genuine
+ * `role === 'user'` turns (ignoring tool outputs, assistant messages, interrogatives,
+ * markdown code fences, and attributed guidance/skill/middleware blocks) and carries
+ * prior constraints forward losslessly across multi-round compactions without letting
+ * later procedural notes evict hard constraints.
+ */
+function extractPinnedConstraints(
+  messages: readonly ChatProviderMessage[],
+  prior?: readonly string[]
+): string[] {
+  return extractTypedConstraints(messages, {
+    prior,
+    classes: ['constraint', 'procedural']
+  }).map((entry) => entry.text)
 }
 
 function formatPinnedConstraintsSection(constraints: readonly string[]): string {
@@ -952,8 +1135,11 @@ export type {
   CompactionEconomicsInput,
   CutPointResult,
   EvictionLandmarksResult,
+  ExtractTypedConstraintsOptions,
+  KnowledgeClass,
   SerializedFileOperations,
-  ShouldTriggerCompactionInput
+  ShouldTriggerCompactionInput,
+  TypedConstraint
 }
 export {
   MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
@@ -961,19 +1147,23 @@ export {
   MAX_PINNED_CONSTRAINT_CHARS,
   MAX_VERIFIED_DEAD_ENDS,
   MIN_COMPACTION_ROI_REMAINING_STEPS,
+  classifyKnowledgeEntry,
   estimateMessageTokens,
   extractEvictionLandmarks,
   extractFileOperations,
   extractPinnedConstraints,
+  extractTypedConstraints,
   extractVerifiedDeadEnds,
   findSafeCutPoint,
   formatEvictionLandmarksSection,
   formatFileOperationsSection,
   formatPinnedConstraintsSection,
   formatVerifiedDeadEndsSection,
+  isInterrogativeClause,
   parseEvictionLandmarksSection,
   parseFileOperationsSection,
   parsePinnedConstraintsSection,
+  parseSessionConstraintsSection,
   parseVerifiedDeadEndsSection,
   resolveCacheWriteReadRatio,
   resolveCompactionLimits,

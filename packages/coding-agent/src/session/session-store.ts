@@ -1,5 +1,6 @@
 import type { AgentStep, ExecutionJournal } from '@mico/agent-core'
 import type { ChatProviderMessage } from '@mico/ai-providers'
+import type { ObservationBackingStore } from '../context/observations'
 import type { TaskProgress } from '../contracts/task-progress'
 import type {
   ChatMessage,
@@ -62,10 +63,45 @@ interface CheckpointReference {
   sourceDigest: string
 }
 
+interface StoredSessionConstraint {
+  readonly id: string
+  readonly kind: string
+  readonly content: string
+}
+
+interface StoredContextFold {
+  readonly id: string
+  readonly summary: string
+  readonly startSequence: number
+  readonly endSequence: number
+  readonly retainedHandles?: readonly string[]
+  readonly estimatedSavedTokens?: number
+}
+
 /** Persistence supplied by the host for turn admission, recovery, and compaction. */
 interface SessionStore {
   /** Latest acknowledged handoff in this session, including after a checkpoint or restart. */
   readTaskProgress?(sessionId: string): TaskProgress | null
+  /** Optional restart-durable CAS + FTS5 observation store for `ReadToolResult` handles. */
+  getObservationBackingStore?(sessionId: string): ObservationBackingStore
+  /** Optional quarantined session constraints surviving lossy compaction. */
+  listConstraints?(sessionId: string): readonly StoredSessionConstraint[]
+  recordConstraint?(input: {
+    sessionId: string
+    kind?: string
+    content: string
+    scope?: string
+  }): void
+  /** Optional durable model-initiated context fold overlays. */
+  listContextFolds?(sessionId: string): readonly StoredContextFold[]
+  recordContextFold?(input: {
+    sessionId: string
+    startSequence: number
+    endSequence: number
+    summary: string
+    retainedHandles?: readonly string[]
+    estimatedSavedTokens?: number
+  }): void
   previewTurn(sessionId: string, requestId: string, userMessage: ChatMessage): PendingTurnContext
   beginTurn(input: {
     sessionId: string
@@ -117,6 +153,10 @@ type TurnAdmissionStore = Pick<
   | 'getRetryProfile'
   | 'previewTurn'
   | 'readTaskProgress'
+  | 'getObservationBackingStore'
+  | 'listConstraints'
+  | 'listContextFolds'
+  | 'recordContextFold'
   | 'getCompactionSource'
   | 'getLatestCheckpointCoverage'
 >
@@ -137,6 +177,8 @@ type SessionCompactionStore = Pick<
   | 'beginCompaction'
   | 'endCompaction'
   | 'recordCompactionNotice'
+  | 'listConstraints'
+  | 'recordConstraint'
 >
 type SessionTitleStore = Pick<SessionStore, 'renameSessionIfCurrentTitle'>
 
@@ -149,6 +191,8 @@ export type {
   SessionProfileStore,
   SessionStore,
   SessionTitleStore,
+  StoredContextFold,
+  StoredSessionConstraint,
   TurnAdmissionStore,
   TurnRunHandle
 }

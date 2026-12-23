@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
 import { estimateTextTokens } from '../context/context-estimator'
+import type { SkillMetadata, SkillSnapshot } from '../skills/snapshot'
+import {
+  MAX_MCP_SERVER_MAP_BYTES,
+  MEMORY_POLICY,
+  skillDiscovery,
+  WORKING_METHOD_POLICY
+} from './agent-instructions'
+import { createSessionSummaryInstructions } from './summary-instructions'
 import {
   buildAttributedContextMessages,
   buildSystemPrompt,
@@ -226,5 +234,174 @@ describe('buildSystemPrompt', () => {
 
     expect(rememberOnly.map((section) => section.id)).toContain('memory')
     expect(staleToolName.map((section) => section.id)).not.toContain('memory')
+  })
+
+  it('user selects frontier preset when building a prompt, then a compact descriptive runtime contract fits within 500 tokens', () => {
+    const frontierPrompt = buildSystemPrompt({
+      preset: 'frontier',
+      cwd: '/Users/dev/workspace/mico',
+      tools: [
+        ...CORE_FOUR_TOOLS,
+        { name: 'Glob' },
+        { name: 'Grep' },
+        { name: 'SearchMcpTools' },
+        { name: 'LoadSkill' },
+        { name: 'SearchMemory' }
+      ]
+    })
+    const standardPrompt = buildSystemPrompt({
+      preset: 'standard',
+      cwd: '/Users/dev/workspace/mico',
+      tools: [
+        ...CORE_FOUR_TOOLS,
+        { name: 'Glob' },
+        { name: 'Grep' },
+        { name: 'SearchMcpTools' },
+        { name: 'LoadSkill' },
+        { name: 'SearchMemory' }
+      ]
+    })
+    const frontierNoWorkspace = buildSystemPrompt({
+      preset: 'frontier',
+      cwd: null,
+      tools: [{ name: 'SearchMemory' }]
+    })
+
+    const frontierTokens = estimateTextTokens(frontierPrompt)
+    expect(frontierTokens).toBeGreaterThanOrEqual(150)
+    expect(frontierTokens).toBeLessThanOrEqual(500)
+    expect(frontierTokens).toBeLessThan(estimateTextTokens(standardPrompt))
+    expect(frontierPrompt).toContain('/Users/dev/workspace/mico')
+    expect(frontierPrompt).toContain('ReadToolResult')
+    expect(frontierPrompt).toContain('runtime meter')
+    expect(frontierPrompt).toContain('SearchMcpTools')
+    expect(frontierPrompt).toContain('LoadSkill')
+    expect(frontierPrompt).toContain('SearchMemory')
+    expect(frontierNoWorkspace).toContain('no active project workspace')
+  })
+
+  it('user inspects Ring-1 policies when standard preset loads, then rare memory conflict prose and duplicated tool syntax stay pruned', () => {
+    expect(estimateTextTokens(MEMORY_POLICY)).toBeLessThan(260)
+    expect(MEMORY_POLICY).not.toContain('tombstone revision reported')
+    expect(MEMORY_POLICY).not.toContain('A newer revision alone grants no')
+    expect(WORKING_METHOD_POLICY).not.toContain('old_string and new_string')
+    expect(WORKING_METHOD_POLICY).not.toContain('timeout is measured in milliseconds')
+  })
+
+  it('user passes an L0 MCP server map when building attributed context, then Ring-1 includes a bounded untrusted user message', () => {
+    const serverMap = 'github [12 tools: 9R/3W] — get_issue, list_prs (+10)'
+    const oversized = `${'x'.repeat(2_000)}\ntail`
+    const messages = buildAttributedContextMessages({
+      projectGuidance: 'Use pnpm.',
+      mcpServerMap: serverMap
+    })
+    const boundedMessages = buildAttributedContextMessages({ mcpServerMap: oversized })
+
+    expect(messages).toHaveLength(2)
+    expect(messages[1]).toEqual({
+      role: 'user',
+      parts: [
+        {
+          type: 'text',
+          text: expect.stringContaining(serverMap)
+        }
+      ]
+    })
+    const boundedText =
+      boundedMessages[0]?.parts[0]?.type === 'text' ? boundedMessages[0].parts[0].text : ''
+    expect(boundedText).toContain('untrusted server metadata')
+    expect(boundedText).not.toContain('\ntail')
+    expect(Buffer.byteLength(boundedText, 'utf8')).toBeLessThanOrEqual(
+      MAX_MCP_SERVER_MAP_BYTES + 200
+    )
+  })
+
+  it('user loads a large skill catalog over 4 KiB when discovering skills, then Ring-1 emits a domain cluster map and BM25 suggests accurately', () => {
+    const makeSkill = (overrides: Partial<SkillMetadata> & { name: string }): SkillMetadata => ({
+      id: `user-agents:${overrides.name}`,
+      name: overrides.name,
+      description: overrides.description ?? 'General skill.',
+      source: overrides.source ?? 'user-agents',
+      baseDirectory: `/skills/${overrides.name}`,
+      disableModelInvocation: overrides.disableModelInvocation ?? false,
+      userInvocable: true,
+      domain: overrides.domain,
+      tags: overrides.tags,
+      whenNotToUse: overrides.whenNotToUse
+    })
+
+    const fillerSkills: SkillMetadata[] = Array.from({ length: 14 }, (_, i) =>
+      makeSkill({
+        name: `ops-task-${i}`,
+        domain: 'ops',
+        description: `Operations checklist item ${i}. ${'details '.repeat(55)}`
+      })
+    )
+    const snapshot: SkillSnapshot = {
+      skills: [
+        ...fillerSkills,
+        makeSkill({
+          name: 'react-ui-polish',
+          domain: 'frontend',
+          tags: ['ui', 'ts'],
+          description:
+            'Polish React UI layouts in TS. Do not use for DB migrations — use db-migrate instead.'
+        }),
+        makeSkill({
+          name: 'db-migrate',
+          domain: 'database',
+          tags: ['db', 'sql'],
+          description: 'Verify DB schema migrations and SQL rollback safety.'
+        }),
+        makeSkill({
+          name: 'zh-audit',
+          domain: 'security',
+          description: '审计支付接口权限与密钥安全'
+        })
+      ],
+      diagnostics: [],
+      load: async () => '',
+      loadForUser: async () => '',
+      readResource: async () => '',
+      readDocument: () => ({ content: '', body: '' }),
+      readSkillBody: async () => ''
+    }
+
+    const discovery = skillDiscovery(snapshot)
+    expect(Buffer.byteLength(discovery.summary, 'utf8')).toBeLessThanOrEqual(4096 + 200)
+    expect(discovery.summary).toContain('ops(14):')
+    expect(discovery.summary).toContain('frontend(1): react-ui-polish')
+    expect(discovery.summary).toContain('database(1): db-migrate')
+    expect(discovery.summary).toContain('Use SearchSkills')
+
+    // 2-char tech token (`db`) + negative trigger prevents `react-ui-polish` from hijacking DB queries.
+    const dbSuggestion = discovery.suggest('Need help with DB migrations')
+    expect(dbSuggestion).toContain('user-agents:db-migrate')
+    expect(dbSuggestion).not.toContain('user-agents:react-ui-polish')
+
+    // 2-char tech tokens (`ui`, `ts`) match frontend skill.
+    const uiSuggestion = discovery.suggest('Fix UI spacing in TS')
+    expect(uiSuggestion).toContain('user-agents:react-ui-polish')
+
+    // CJK bigram matching works.
+    const cjkSuggestion = discovery.suggest('请帮忙审计支付接口权限')
+    expect(cjkSuggestion).toContain('user-agents:zh-audit')
+
+    // Abstention injects 0 matches on unrelated prompts.
+    expect(discovery.suggest('Compile a quantum Fortran kernel')).toBe('')
+  })
+
+  it('user builds compaction summary instructions when summarizing history, then durable CAS handles and 5-class triage appear', () => {
+    const instructions = createSessionSummaryInstructions(6000)
+
+    expect(instructions).toContain('Durable CAS handles')
+    expect(instructions).toContain('ReadToolResult')
+    expect(instructions).toContain('regex')
+    expect(instructions).toContain('constraint:')
+    expect(instructions).toContain('procedural:')
+    expect(instructions).toContain('preference:')
+    expect(instructions).toContain('belief:')
+    expect(instructions).toContain('episodic:')
+    expect(instructions).toContain('6000')
   })
 })

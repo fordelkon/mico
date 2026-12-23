@@ -2,6 +2,35 @@ export {
   toProviderCheckpointContext,
   toProviderReplayContext
 } from './context/provider-messages'
+export { crushLogOrDiffObservation, type LogCrusherOptions } from './context/log-crusher'
+export {
+  type ObservationBackingStore,
+  type ObservationLineSlice,
+  type ObservationRegexMatch,
+  type ObservationSearchHit,
+  TurnObservations
+} from './context/observations'
+export {
+  extractTypedConstraints,
+  type KnowledgeClass,
+  type TypedConstraint
+} from './context/compaction/cut-point'
+export {
+  validateCompactionSummary,
+  type CompactionSummaryValidationEvidence,
+  type CompactionSummaryValidationResult,
+  type CompactionSummaryViolation
+} from './context/compaction/summarizer'
+export {
+  createUsageCalibrationState,
+  updateTokenCalibration,
+  type UsageCalibrationState
+} from './context/context-estimator'
+export {
+  searchHybridBm25,
+  splitNegativeClauses,
+  TECH_TWO_CHAR_ALLOWLIST
+} from './search/hybrid-bm25'
 export { CodingAgent, type CodingAgentOptions } from './runtime/coding-agent'
 export { type InterruptedDisplayEntry, restoreInterruptedReply } from './presentation/display'
 export { type ModelSelection, ModelSelectionError } from './models/model-selection'
@@ -156,20 +185,33 @@ export {
 export {
   MAX_MEMORY_SEARCH_BYTES,
   type MemoryContext,
+  type MemoryDriftState,
+  MemoryDriftStateSchema,
+  type MemoryEnforcement,
+  MemoryEnforcementSchema,
   type MemoryForgetInput,
   MemoryForgetInputSchema,
+  type MemoryKnowledgeClass,
+  MemoryKnowledgeClassSchema,
   type MemoryReceipt,
   type MemoryRecord,
   type MemoryRememberInput,
   MemoryRememberInputSchema,
+  type MemoryRevisionCheckResult,
+  type MemoryRevisionDependency,
   type MemoryScope,
   type MemorySearchInput,
   MemorySearchInputSchema,
   type MemorySearchResult,
+  type MemoryTaintLevel,
+  MemoryTaintLevelSchema,
+  type MemoryTaskPhase,
+  MemoryTaskPhaseSchema,
+  MemoryToolRememberInputSchema,
   type MemoryVerificationState,
   MemoryVerificationStateSchema
 } from './memory/schema'
-export { unsafeKnowledgeReason } from './contracts/knowledge-safety'
+export { assertSafeKnowledgeText, unsafeKnowledgeReason } from './contracts/knowledge-safety'
 // Dynamic system prompt assembly & attributed context framing
 export {
   type AttributedContextInput,
@@ -201,7 +243,26 @@ export {
   type SessionTreeHeader,
   type SessionTreeOptions
 } from './session'
-export { createSkillSnapshot, skillCatalog, skillSettingsCatalog } from './skills/snapshot'
+export {
+  buildL0SkillDomainMap,
+  clearSkillSnapshotCache,
+  createSkillSnapshot,
+  getSkillSnapshotCacheStats,
+  skillCatalog,
+  skillSettingsCatalog
+} from './skills/snapshot'
+export {
+  checkSkillCollisionAgainstCatalog,
+  detectSkillCollisions,
+  lintSkillDocument
+} from './skills/lint'
+export { gradeSkillTrust } from './skills/trust'
+export {
+  createFoldContextTool,
+  type FoldContextOptions,
+  type FoldContextOutcome,
+  type FoldContextRequest
+} from './tools/fold-context-tool'
 export { classifyBashCommandIntent, isReadOnlyBashCommand } from './tools/bash-tool'
 // Tool SDK, registry interceptors & pluggable workspace operations
 export {
@@ -217,6 +278,8 @@ export {
 } from './tools/contract'
 export { crushStructuredJsonObservation } from './context/smart-crusher'
 export {
+  buildL0McpServerMap,
+  DEFAULT_MCP_L0_MAX_BYTES,
   MAX_MCP_INLINE_BYTES,
   MCP_DEFERRED_SCHEMA_BYTES_THRESHOLD,
   MCP_DEFERRED_TOOL_COUNT_THRESHOLD,
@@ -224,6 +287,7 @@ export {
   shouldDeferMcpSchemas,
   type McpPresentedOutput,
   type McpPresenterOptions,
+  type McpSpillObservationHook,
   type McpTool,
   type McpToolSource,
   type McpToolsOptions
@@ -272,9 +336,11 @@ export {
   type ScopedGuidanceEntry
 } from './workspace/project-guidance'
 export {
+  ALL_OUTLINE_EXTENSIONS,
   extractExportOutline,
   extractSymbolOutline,
   extractSymbolSourceBlock,
+  isOutlineExtension,
   isOutlineSourceExtension,
   OUTLINE_EXTENSIONS,
   type ExtractSymbolOutlineOptions,

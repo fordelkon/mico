@@ -4,6 +4,7 @@ import {
   extractExportOutline,
   extractSymbolOutline,
   extractSymbolSourceBlock,
+  isOutlineExtension,
   isOutlineSourceExtension
 } from './symbol-outline'
 
@@ -536,5 +537,383 @@ describe('symbol-outline', () => {
     expect(
       extractExportOutline('export function Button(props) { return props }\n', '.jsx')
     ).toEqual(['fn Button(props)'])
+  })
+
+  it('user extracts Markdown, JSON, and YAML outlines when files have fences, nested blocks, and 2-space sections, then exact line ranges match', () => {
+    expect(isOutlineExtension('.md')).toBe(true)
+    expect(isOutlineExtension('.mdx')).toBe(true)
+    expect(isOutlineExtension('.json')).toBe(true)
+    expect(isOutlineExtension('.yaml')).toBe(true)
+    expect(isOutlineExtension('.yml')).toBe(true)
+    expect(isOutlineSourceExtension('.md')).toBe(false)
+
+    const markdown = [
+      '---',
+      'title: Spec',
+      '---',
+      '# Overview',
+      'Intro text.',
+      '```md',
+      '# Fake Heading Inside Fence',
+      '```',
+      '## Architecture',
+      'Details.',
+      '### Storage',
+      'SQLite.',
+      '#### Schema',
+      'Columns.',
+      '## Deployment',
+      'Steps.'
+    ].join('\n')
+
+    expect(extractSymbolOutline(markdown, '.md')).toEqual([
+      {
+        kind: 'h1',
+        name: 'Overview',
+        signature: '# Overview',
+        startLine: 4,
+        endLine: 16,
+        exported: true
+      },
+      {
+        kind: 'h2',
+        name: 'Architecture',
+        signature: '## Architecture',
+        startLine: 9,
+        endLine: 14,
+        exported: true
+      },
+      {
+        kind: 'h3',
+        name: 'Storage',
+        signature: '### Storage',
+        startLine: 11,
+        endLine: 14,
+        exported: true
+      },
+      {
+        kind: 'h4',
+        name: 'Schema',
+        signature: '#### Schema',
+        startLine: 13,
+        endLine: 14,
+        exported: true
+      },
+      {
+        kind: 'h2',
+        name: 'Deployment',
+        signature: '## Deployment',
+        startLine: 15,
+        endLine: 16,
+        exported: true
+      }
+    ])
+
+    const jsonDoc = [
+      '{',
+      '  "name": "mico",',
+      '  "scripts": {',
+      '    "build": "vite build",',
+      '    "nested": { "brace": "}" }',
+      '  },',
+      '  "keywords": [',
+      '    "agent"',
+      '  ]',
+      '}'
+    ].join('\n')
+
+    expect(extractSymbolOutline(jsonDoc, '.json')).toEqual([
+      {
+        kind: 'key',
+        name: 'name',
+        signature: '"name": "mico"',
+        startLine: 2,
+        endLine: 2,
+        exported: true
+      },
+      {
+        kind: 'key',
+        name: 'scripts',
+        signature: '"scripts": {...}',
+        startLine: 3,
+        endLine: 6,
+        exported: true
+      },
+      {
+        kind: 'key',
+        name: 'keywords',
+        signature: '"keywords": [...]',
+        startLine: 7,
+        endLine: 9,
+        exported: true
+      }
+    ])
+
+    const yamlDoc = [
+      'name: ci',
+      'on:',
+      '  push:',
+      '    branches: [main]',
+      'jobs:',
+      '  test:',
+      '    runs-on: ubuntu-latest',
+      '    script: |',
+      '      ignored_key: value',
+      '  lint:',
+      '    runs-on: macos-latest'
+    ].join('\n')
+
+    expect(extractSymbolOutline(yamlDoc, '.yml')).toEqual([
+      {
+        kind: 'key',
+        name: 'name',
+        signature: 'name: ci',
+        startLine: 1,
+        endLine: 1,
+        exported: true
+      },
+      { kind: 'key', name: 'on', signature: 'on:', startLine: 2, endLine: 4, exported: true },
+      {
+        kind: 'section',
+        name: 'push',
+        signature: 'push:',
+        startLine: 3,
+        endLine: 4,
+        exported: false
+      },
+      { kind: 'key', name: 'jobs', signature: 'jobs:', startLine: 5, endLine: 11, exported: true },
+      {
+        kind: 'section',
+        name: 'test',
+        signature: 'test:',
+        startLine: 6,
+        endLine: 9,
+        exported: false
+      },
+      {
+        kind: 'section',
+        name: 'lint',
+        signature: 'lint:',
+        startLine: 10,
+        endLine: 11,
+        exported: false
+      }
+    ])
+  })
+
+  it('user extracts SQL, CSS, and HTML/Vue/Svelte outlines when files have migrations, rules, and landmarks, then JumpTables stay accurate', () => {
+    const sqlDoc = [
+      '-- migration: 001_init_users',
+      'CREATE TABLE IF NOT EXISTS users (',
+      '  id INTEGER PRIMARY KEY,',
+      "  note TEXT DEFAULT ';'",
+      ');',
+      '',
+      'CREATE UNIQUE INDEX idx_users_id ON users(id);',
+      'CREATE TRIGGER audit_users AFTER INSERT ON users',
+      'BEGIN',
+      '  INSERT INTO logs VALUES (NEW.id);',
+      'END;'
+    ].join('\n')
+
+    expect(extractSymbolOutline(sqlDoc, '.sql')).toEqual([
+      {
+        kind: 'migration',
+        name: 'migration: 001_init_users',
+        signature: '-- migration: 001_init_users',
+        startLine: 1,
+        endLine: 1,
+        exported: true
+      },
+      {
+        kind: 'table',
+        name: 'users',
+        signature: 'CREATE TABLE IF NOT EXISTS users',
+        startLine: 2,
+        endLine: 5,
+        exported: true
+      },
+      {
+        kind: 'index',
+        name: 'idx_users_id',
+        signature: 'CREATE UNIQUE INDEX idx_users_id ON users(id)',
+        startLine: 7,
+        endLine: 7,
+        exported: true
+      },
+      {
+        kind: 'trigger',
+        name: 'audit_users',
+        signature: 'CREATE TRIGGER audit_users AFTER INSERT ON users',
+        startLine: 8,
+        endLine: 11,
+        exported: true
+      }
+    ])
+
+    const scssDoc = [
+      '@use "tokens";',
+      ':root {',
+      '  --gap: 8px;',
+      '}',
+      '@layer base {',
+      '  body { margin: 0; }',
+      '}',
+      '@keyframes fade {',
+      '  from { opacity: 0; }',
+      '}',
+      '@media (min-width: 768px) {',
+      '  .card { padding: 16px; }',
+      '}',
+      '.button {',
+      '  color: blue;',
+      '}'
+    ].join('\n')
+
+    expect(
+      extractSymbolOutline(scssDoc, '.scss').map((e) => [e.kind, e.name, e.startLine, e.endLine])
+    ).toEqual([
+      ['root', ':root', 2, 4],
+      ['layer', '@layer base', 5, 7],
+      ['keyframes', '@keyframes fade', 8, 10],
+      ['media', '@media (min-width: 768px)', 11, 13],
+      ['selector', '.button', 14, 16]
+    ])
+
+    const vueDoc = [
+      '<template>',
+      '  <main id="app-main">',
+      '    <UserCard id="hero" />',
+      '  </main>',
+      '</template>',
+      '<script setup lang="ts">',
+      'const fake = "<section id=\\"ignored\\"></section>"',
+      '</script>',
+      '<style scoped>',
+      '.hero { color: red; }',
+      '</style>'
+    ].join('\n')
+
+    expect(
+      extractSymbolOutline(vueDoc, '.vue').map((e) => [e.kind, e.name, e.startLine, e.endLine])
+    ).toEqual([
+      ['template', 'template', 1, 5],
+      ['landmark', 'main#app-main', 2, 4],
+      ['component', 'UserCard#hero', 3, 3],
+      ['script', 'script', 6, 8],
+      ['style', 'style', 9, 11]
+    ])
+  })
+
+  it('user extracts C/C++, Java, Swift, and Shell outlines when scanning systems and script files, then symbols and ranges match', () => {
+    const cppDoc = [
+      '#include <string>',
+      'struct Packet {',
+      '  int size;',
+      '};',
+      'enum class Status {',
+      '  Ok,',
+      '  Err',
+      '};',
+      'static int compute_checksum(const Packet& p) {',
+      '  return p.size * 2;',
+      '}'
+    ].join('\n')
+
+    expect(
+      extractSymbolOutline(cppDoc, '.cpp').map((e) => [
+        e.kind,
+        e.name,
+        e.startLine,
+        e.endLine,
+        e.exported
+      ])
+    ).toEqual([
+      ['struct', 'Packet', 2, 4, true],
+      ['enum', 'Status', 5, 8, true],
+      ['function', 'compute_checksum', 9, 11, false]
+    ])
+
+    const javaDoc = [
+      'package demo;',
+      'public class AuthService {',
+      '  public boolean verify(String token) {',
+      '    return token != null;',
+      '  }',
+      '  private void reset() {',
+      '    return;',
+      '  }',
+      '}'
+    ].join('\n')
+
+    expect(
+      extractSymbolOutline(javaDoc, '.java').map((e) => [
+        e.kind,
+        e.name,
+        e.startLine,
+        e.endLine,
+        e.exported
+      ])
+    ).toEqual([
+      ['class', 'AuthService', 2, 9, true],
+      ['method', 'verify', 3, 5, true],
+      ['method', 'reset', 6, 8, false]
+    ])
+
+    const swiftDoc = [
+      'protocol Store {',
+      '  func load() -> String',
+      '}',
+      'public struct Cache: Store {',
+      '  public func load() -> String {',
+      '    return "ok"',
+      '  }',
+      '  private func prune() {',
+      '  }',
+      '}'
+    ].join('\n')
+
+    expect(
+      extractSymbolOutline(swiftDoc, '.swift').map((e) => [
+        e.kind,
+        e.name,
+        e.startLine,
+        e.endLine,
+        e.exported
+      ])
+    ).toEqual([
+      ['protocol', 'Store', 1, 3, true],
+      ['func', 'load', 2, 2, true],
+      ['struct', 'Cache', 4, 10, true],
+      ['func', 'load', 5, 7, true],
+      ['func', 'prune', 8, 9, false]
+    ])
+
+    const shDoc = [
+      '#!/usr/bin/env bash',
+      'deploy_app() {',
+      '  cat <<EOF',
+      'fake_fn() {',
+      '}',
+      'EOF',
+      '  echo "done"',
+      '}',
+      'function _helper {',
+      '  echo "private"',
+      '}'
+    ].join('\n')
+
+    expect(
+      extractSymbolOutline(shDoc, '.sh').map((e) => [
+        e.kind,
+        e.name,
+        e.startLine,
+        e.endLine,
+        e.exported
+      ])
+    ).toEqual([
+      ['function', 'deploy_app', 2, 8, true],
+      ['function', '_helper', 9, 11, false]
+    ])
   })
 })

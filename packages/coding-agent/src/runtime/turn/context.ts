@@ -1,3 +1,4 @@
+import * as z from 'zod'
 import type { ModelLoopPrepareStepContext } from '@mico/agent-core'
 import type {
   CacheRetention,
@@ -11,7 +12,11 @@ import type { ChatMessage, ChatSkillInvocationPart } from '../../contracts'
 import { RECOMMENDED_GUIDANCE_MAX_BYTES } from '../../workspace/project-guidance'
 import { prepareWorkspaceSources, type WorkspaceSources } from '../../workspace/sources'
 import type { SkillPreferences } from '../../skills/snapshot'
-import { captureMemoryReference, type TurnMemory } from '../../memory/reference'
+import {
+  captureMemoryReference,
+  type TurnMemory,
+  type TurnMemoryBinding
+} from '../../memory/reference'
 import type { ExtensionRunner } from '../../extensions/runner'
 import { FileActivity } from '../../workspace/file-activity'
 import { isVerificationInput } from '../../extensions/builtin/verification-command'
@@ -27,10 +32,12 @@ import type { WorkspaceOperations } from '../../tools/operations'
 import type {
   AfterToolCallContext,
   AfterToolCallModification,
+  BeforeToolCallContext,
+  BeforeToolCallDecision,
   ToolInterceptors,
   ToolRegistry
 } from '../../tools/registry'
-import type { McpToolSource } from '../../tools/mcp-tools'
+import { buildL0McpServerMap, type McpTool, type McpToolSource } from '../../tools/mcp-tools'
 import { skillDiscovery } from '../../prompt/agent-instructions'
 import {
   buildAttributedContextMessages,
@@ -38,24 +45,50 @@ import {
   type PromptPreset
 } from '../../prompt/system-prompt'
 import type { HotCacheCompactionContext } from '../../context/compaction/summarizer'
-import { repeatedFileChanges, TurnObservations } from '../../context/observations'
+import { estimateTextTokens, updateTokenCalibration } from '../../context/context-estimator'
+import {
+  repeatedFileChanges,
+  TurnObservations,
+  type ObservationBackingStore
+} from '../../context/observations'
 import {
   appendRuntimeMeter,
   insertOptionalReference,
   optionalReference
 } from '../../context/optional-input'
-import { prepareTurnInput, type PreparedProviderInput } from '../../context/provider-input'
 import {
+  prepareTurnInput,
+  type ActiveContextFold,
+  type PreparedProviderInput
+} from '../../context/provider-input'
+import {
+  checkTaskMemoryDependencies,
   findStaleTaskDependencies,
+  findStaleTaskDependenciesAsync,
   RECORD_TASK_PROGRESS,
   type TaskProgress
 } from '../../tools/task-progress-tool'
-import type { TurnRunHandle } from '../../session/session-store'
+import type { MemoryQueryOptions, MemoryTaskPhase } from '../../memory/schema'
+import type {
+  StoredContextFold,
+  StoredSessionConstraint,
+  TurnRunHandle
+} from '../../session/session-store'
 import { SkillInvocationError } from './failure'
 
 const SHORT_CACHE_TTL_MS = 5.5 * 60_000
-const LONG_CACHE_TTL_MS = 60.5 * 60_000
+const LONG_CACHE_TTL_MS = 55 * 60_000
 const MAX_MEMORY_HINT_LINES_PER_EDIT = 2
+const McpCallTargetSchema = z.object({ serverId: z.string(), tool: z.string() })
+
+function lookupMcpTarget(
+  index: ReadonlyMap<string, McpTool>,
+  input: BeforeToolCallContext['input']
+): McpTool | undefined {
+  const parsed = McpCallTargetSchema.safeParse(input)
+  if (!parsed.success) return undefined
+  return index.get(`${parsed.data.serverId}:${parsed.data.tool}`)
+}
 
 interface ReportedUsageMetrics {
   readonly totalInputTokens: number
@@ -91,6 +124,15 @@ type TurnContextOptions = Omit<
   cacheRetention?: CacheRetention
   sessionId?: string
   sessionState?: SessionTurnState
+  observationBackingStore?: ObservationBackingStore
+  listConstraints?: () => readonly StoredSessionConstraint[]
+  listContextFolds?: () => readonly StoredContextFold[]
+  recordContextFold?: (fold: {
+    spanKey: string
+    gist: string
+    coveredToolCallIds?: readonly string[]
+    estimatedTokensSaved?: number
+  }) => void
 }
 type PreparedTurnContext = {
   registry: ToolRegistry | undefined
@@ -104,6 +146,7 @@ type PreparedTurnContext = {
     stepContext?: ModelLoopPrepareStepContext
   ) => PreparedProviderInput
   recordStepUsage: (usage: ProviderUsage | undefined) => void
+  enableMidTurnSnip: () => void
 }
 interface CapturedTurnContext {
   estimate: (replay: ChatProviderMessage[], thinkingEffort: ThinkingSelection) => number
@@ -140,12 +183,89 @@ function extractReportedUsageMetrics(
   return { totalInputTokens }
 }
 
-function composeAfterToolCall(
+function classifyTaskPhase(requestText: string, hasModifiedFiles: boolean): MemoryTaskPhase {
+  const trimmed = requestText.trim()
+  if (
+    /\b(?:test|verify|lint|typecheck|build|failing|assertion|stack trace|error)\b|测试|验证|报错|失败/i.test(
+      trimmed
+    )
+  ) {
+    return 'verification'
+  }
+  if (
+    hasModifiedFiles ||
+    /\b(?:edit|fix|patch|refactor|rename|update|implement|modify)\b|修复|修改|重构|改动/i.test(
+      trimmed
+    )
+  ) {
+    return 'focused_execution'
+  }
+  return 'planning_or_qa'
+}
+
+/**
+ * Ensures a latched `role: 'user'` guidance slot never lands between an
+ * `assistant` message carrying tool calls and its paired `tool` result message.
+ */
+function resolveSafeGuidanceSlot(
+  history: readonly ChatProviderMessage[],
+  requestedSlot: number
+): number {
+  let slot = Math.max(0, Math.min(requestedSlot, history.length))
+  while (slot > 0 && slot < history.length && history[slot].role === 'tool') {
+    slot += 1
+  }
+  if (
+    slot > 0 &&
+    slot < history.length &&
+    history[slot - 1].role === 'assistant' &&
+    history[slot - 1].parts.some((part) => part.type === 'tool-call')
+  ) {
+    while (slot < history.length && history[slot].role === 'tool') {
+      slot += 1
+    }
+  }
+  return slot
+}
+
+function composeToolInterceptors(
   base: ToolInterceptors | undefined,
+  before: ToolInterceptors['beforeToolCall'],
   after: NonNullable<ToolInterceptors['afterToolCall']>
 ): ToolInterceptors {
   const composed: ToolInterceptors = {}
-  if (base?.beforeToolCall) composed.beforeToolCall = base.beforeToolCall
+  if (base?.beforeToolCall || before) {
+    composed.beforeToolCall = async (
+      context: BeforeToolCallContext
+    ): Promise<BeforeToolCallDecision | undefined> => {
+      let current = context
+      let modifiedDecision: Extract<BeforeToolCallDecision, { action: 'modify' }> | undefined
+      if (base?.beforeToolCall) {
+        const baseDecision = await base.beforeToolCall(current)
+        if (baseDecision && baseDecision.action !== 'allow') {
+          if (baseDecision.action === 'modify') {
+            modifiedDecision = baseDecision
+            current = { ...current, input: baseDecision.input }
+          } else {
+            return baseDecision
+          }
+        }
+      }
+      if (before) {
+        const runtimeDecision = await before(current)
+        if (runtimeDecision && runtimeDecision.action !== 'allow') {
+          if (modifiedDecision && runtimeDecision.action === 'ask') {
+            return {
+              ...modifiedDecision,
+              askReason: runtimeDecision.reason ?? modifiedDecision.askReason
+            }
+          }
+          return runtimeDecision
+        }
+      }
+      return modifiedDecision
+    }
+  }
   composed.afterToolCall = async (context) => {
     let output = context.output
     let details = context.details
@@ -323,6 +443,10 @@ async function captureTurnContext(
     cacheRetention,
     sessionId,
     sessionState,
+    observationBackingStore,
+    listConstraints,
+    listContextFolds,
+    recordContextFold,
     onlyBuiltInTools,
     customTools,
     ...toolOptions
@@ -339,11 +463,17 @@ async function captureTurnContext(
   signal.throwIfAborted()
   const observations = cwd
     ? sessionState
-      ? (sessionState.observations ??= new TurnObservations())
-      : new TurnObservations()
+      ? (sessionState.observations ??= new TurnObservations(observationBackingStore))
+      : new TurnObservations(observationBackingStore)
     : undefined
   const effectiveCacheRetention: CacheRetention = cacheRetention ?? 'short'
-  const memory = memories?.openContext(cwd ? { projectId, cwd } : { projectId })
+  const memoryBinding: TurnMemoryBinding = { projectId }
+  if (cwd) memoryBinding.cwd = cwd
+  if (sessionId) memoryBinding.sessionId = sessionId
+  if (sessionState?.untrustedExternalIngested) {
+    memoryBinding.taintLevel = 'untrusted_context'
+  }
+  const memory = memories?.openContext(memoryBinding)
   let mcpTools: WorkspaceToolOptions['mcpTools']
   let catalogFailed = false
   if (cwd && projectId && mcp && unrestricted) {
@@ -354,6 +484,9 @@ async function captureTurnContext(
     }
     signal.throwIfAborted()
   }
+  const mcpToolIndex = new Map<string, McpTool>(
+    (mcpTools ?? []).map((tool) => [`${tool.serverId}:${tool.name}`, tool] as const)
+  )
   const combinedCustomTools = unrestricted ? [...(extensions?.getCustomTools() ?? [])] : []
   let extraction: 'waiting' | 'ready' | 'done' =
     unrestricted && canSuggestExtraction(preferences, toolOptions) ? 'waiting' : 'done'
@@ -371,10 +504,57 @@ async function captureTurnContext(
   )
   const latchedScopedGuidance: LatchedScopedGuidance[] = sessionState?.latchedScopedGuidance ?? []
   const surfacedMemoryHintPaths = sessionState?.surfacedMemoryHintPaths ?? new Set<string>()
+  const activeFolds: ActiveContextFold[] = sessionState?.activeFolds ?? []
+  if (activeFolds.length === 0 && listContextFolds) {
+    for (const stored of listContextFolds()) {
+      const spanMatch = /^\[([^\]]+)\]\s+([\s\S]+)$/.exec(stored.summary)
+      activeFolds.push({
+        spanKey: spanMatch?.[1] ?? stored.id,
+        gist: spanMatch?.[2] ?? stored.summary,
+        coveredToolCallIds: stored.retainedHandles
+      })
+    }
+  }
+  const persistedConstraints = listConstraints?.() ?? []
+
+  const runtimeBeforeToolCall: NonNullable<ToolInterceptors['beforeToolCall']> = async (
+    context
+  ) => {
+    // Lethal Trifecta guardrail: private data read + untrusted open-world ingestion + external write.
+    if (
+      context.toolName === 'CallMcpTool' &&
+      sessionState?.privateDataRead &&
+      sessionState.untrustedExternalIngested
+    ) {
+      const targetTool = lookupMcpTarget(mcpToolIndex, context.input)
+      const isReadOnly = targetTool?.annotations?.readOnlyHint === true
+      const isOpenWorld = targetTool?.annotations?.openWorldHint !== false
+      if (!isReadOnly && isOpenWorld) {
+        return {
+          action: 'ask',
+          reason:
+            'Lethal Trifecta guard: this session read private data and ingested untrusted external output before requesting an external write MCP tool. Confirm carefully before allowing.'
+        }
+      }
+    }
+    return undefined
+  }
 
   const runtimeAfterToolCall: NonNullable<ToolInterceptors['afterToolCall']> = async (context) => {
     const { toolName, input, output } = context
     if (toolName === 'SaveSkill' && extraction === 'ready') extraction = 'done'
+    if (sessionState && !context.isError) {
+      if (toolName === 'Read' || toolName === 'SearchMemory' || toolName === 'Grep') {
+        sessionState.privateDataRead = true
+      } else if (toolName === 'CallMcpTool') {
+        const targetTool = lookupMcpTarget(mcpToolIndex, input)
+        if (targetTool?.annotations?.openWorldHint !== false) {
+          sessionState.untrustedExternalIngested = true
+        } else {
+          sessionState.privateDataRead = true
+        }
+      }
+    }
     if (!cwd || context.isError) return
     if (toolName === 'Bash' && isVerificationInput(input)) {
       const suggest = extraction === 'waiting' && activity.unverifiedCount > 0
@@ -387,7 +567,15 @@ async function captureTurnContext(
     }
     if (extraction === 'ready' && (toolName === 'Edit' || toolName === 'Write')) extraction = 'done'
     const change = await activity.observe(cwd, toolName, input)
-    if (toolName !== 'Edit' || !change || !memory?.forFilePath) return
+    // Surface path-bound project memories on Read (true pre-edit timing) AND on Edit/Write
+    // fallback if a file is edited without a prior Read; deduplicated per session path.
+    if (
+      (toolName !== 'Read' && toolName !== 'Edit' && toolName !== 'Write') ||
+      !change ||
+      !memory?.forFilePath
+    ) {
+      return
+    }
 
     const { filePath, relativePath } = change
     if (surfacedMemoryHintPaths.has(relativePath)) return
@@ -403,7 +591,7 @@ async function captureTurnContext(
         )
       return { output: `${output}\n${hints.join('\n')}` }
     } catch {
-      // Best-effort memory hint lookup never breaks successful edits.
+      // Best-effort memory hint lookup never breaks successful reads or edits.
       return
     }
   }
@@ -426,6 +614,45 @@ async function captureTurnContext(
     customTools: combinedCustomTools,
     observations,
     mcpTools,
+    onSpillObservation: observations
+      ? (text, meta) =>
+          observations.storeExternal(text, {
+            toolName: meta.toolName,
+            kind: 'mcp_result'
+          })
+      : undefined,
+    foldContext:
+      observations && unrestricted
+        ? {
+            onFold: ({ spanKey, gist, coveredToolCallIds }) => {
+              const normalizedIds = coveredToolCallIds ? [...coveredToolCallIds] : undefined
+              const existingIndex = activeFolds.findIndex((entry) => entry.spanKey === spanKey)
+              const nextFold: ActiveContextFold = {
+                spanKey,
+                gist,
+                coveredToolCallIds: normalizedIds
+              }
+              if (existingIndex >= 0) activeFolds[existingIndex] = nextFold
+              else activeFolds.push(nextFold)
+              observations.markFoldApplied(spanKey)
+              const estimatedTokensSaved = Math.max(
+                0,
+                (normalizedIds?.length ?? 1) * 180 - estimateTextTokens(gist)
+              )
+              recordContextFold?.({
+                spanKey,
+                gist,
+                coveredToolCallIds: normalizedIds,
+                estimatedTokensSaved
+              })
+              return {
+                foldedCalls: normalizedIds?.length ?? 0,
+                estimatedTokensSaved,
+                note: 'Fold recorded in working view; raw observations remain retrievable via ReadToolResult.'
+              }
+            }
+          }
+        : undefined,
     projectInstructions: workspace?.projectInstructions ?? undefined,
     skills,
     authorizedSkillIds: invocation ? [invocation.data.skillId] : [],
@@ -438,7 +665,11 @@ async function captureTurnContext(
       ? extensions.toToolInterceptors(toolOptions.interceptors, sessionId)
       : toolOptions.interceptors
   if (cwd) {
-    workspaceToolOptions.interceptors = composeAfterToolCall(baseInterceptors, runtimeAfterToolCall)
+    workspaceToolOptions.interceptors = composeToolInterceptors(
+      baseInterceptors,
+      runtimeBeforeToolCall,
+      runtimeAfterToolCall
+    )
   } else if (baseInterceptors !== undefined) {
     workspaceToolOptions.interceptors = baseInterceptors
   }
@@ -449,11 +680,14 @@ async function captureTurnContext(
     onlyBuiltInTools?.length !== 0 && (cwd || memory || combinedCustomTools.length)
       ? createWorkspaceTools(cwd, workspaceToolOptions)
       : undefined
-  const memoryReference = await captureMemoryReference(
-    memory,
-    userMessage,
-    cwd ? { cwd } : undefined
-  )
+  const userRequestText = userMessage.parts
+    .filter((part) => part.type === 'text')
+    .map((part) => part.text)
+    .join('\n')
+  const taskPhase = classifyTaskPhase(userRequestText, activity.unverifiedCount > 0)
+  const memoryQueryOptions: MemoryQueryOptions = { taskPhase }
+  if (cwd) memoryQueryOptions.cwd = cwd
+  const memoryReference = await captureMemoryReference(memory, userMessage, memoryQueryOptions)
   const contextMessages = await loadSkillContext(workspace, invocation, accepted)
   signal.throwIfAborted()
   const toolContext = registry && {
@@ -474,30 +708,29 @@ async function captureTurnContext(
     : null
   const suggestions =
     !invocation && registry?.definitions.some(({ name }) => name === 'LoadSkill')
-      ? discovery?.suggest(
-          userMessage.parts
-            .filter((part) => part.type === 'text')
-            .map((part) => part.text)
-            .join('\n')
-        )
+      ? discovery?.suggest(userRequestText)
       : ''
   const matches = suggestions ? optionalReference(suggestions, 'skillsAndMcpCatalog') : null
   const prefix = system ? [textMessage('system', system)] : []
+  const mcpServerMap = mcpTools?.length ? buildL0McpServerMap(mcpTools).text : undefined
   // Ring-1 static workspace context stays anchored right after System (before history[0])
   // so Turn 1's entire prefix remains byte-identical across Turn 2+.
-  const staticWorkspaceContext: ChatProviderMessage[] = []
-  if (catalogFailed)
-    staticWorkspaceContext.push(
-      textMessage(
-        'user',
-        'MCP tools are unavailable for this turn. If relevant, ask the user to check MCP settings before retrying.'
-      )
-    )
-  staticWorkspaceContext.push(
-    ...buildAttributedContextMessages({ projectGuidance: workspace?.projectInstructions })
-  )
+  // Transient catalog failures stay out of Ring-1 so they never bust the cached prefix.
+  const staticWorkspaceContext: ChatProviderMessage[] = [
+    ...buildAttributedContextMessages({
+      projectGuidance: workspace?.projectInstructions,
+      mcpServerMap
+    })
+  ]
   const references = cwd && projectId && getProjectReferences?.(projectId)
   if (references) staticWorkspaceContext.push(textMessage('user', references))
+  const quarantinedConstraints =
+    persistedConstraints.length > 0
+      ? textMessage(
+          'user',
+          `<session-constraints>\n${persistedConstraints.map((item) => `- ${item.content}`).join('\n')}\n</session-constraints>`
+        )
+      : undefined
   const prepareMessages = (
     history: readonly ChatProviderMessage[],
     boundary = history.length,
@@ -505,6 +738,7 @@ async function captureTurnContext(
     dynamicExtras: readonly ChatProviderMessage[] = []
   ): ChatProviderMessage[] => {
     const result: ChatProviderMessage[] = [...prefix, ...staticWorkspaceContext, ...staticExtras]
+    if (quarantinedConstraints) result.push(quarantinedConstraints)
     const clampedBoundary = Math.max(0, Math.min(boundary, history.length))
     if (latchedScopedGuidance.length === 0) {
       result.push(
@@ -516,7 +750,7 @@ async function captureTurnContext(
     }
     const guidanceByIndex = new Map<number, ChatProviderMessage[]>()
     for (const entry of latchedScopedGuidance) {
-      const slot = Math.max(0, Math.min(entry.insertAt, history.length))
+      const slot = resolveSafeGuidanceSlot(history, entry.insertAt)
       const bucket = guidanceByIndex.get(slot)
       if (bucket) bucket.push(entry.message)
       else guidanceByIndex.set(slot, [entry.message])
@@ -554,6 +788,25 @@ async function captureTurnContext(
       if (acceptedHandle.contextMessages === undefined)
         acceptedHandle.recordContext(contextMessages)
       const handoff = cwd ? prepareHandoff(acceptedHandle.checkpointTaskProgress, cwd) : null
+      let asyncHandoffNotice: string | undefined
+      if (cwd && acceptedHandle.checkpointTaskProgress) {
+        const progress = acceptedHandle.checkpointTaskProgress
+        void Promise.all([
+          findStaleTaskDependenciesAsync(progress, cwd),
+          memory ? checkTaskMemoryDependencies(progress, memory) : Promise.resolve([])
+        ]).then(([staleFiles, staleMemories]) => {
+          const notices: string[] = []
+          if (staleFiles.length > 0) {
+            notices.push(`workspace files changed (${staleFiles.join(', ')})`)
+          }
+          if (staleMemories.length > 0) {
+            notices.push(`referenced memories changed (${staleMemories.join(', ')})`)
+          }
+          if (notices.length > 0) {
+            asyncHandoffNotice = `[Derivation currency warning: ${notices.join('; ')}; re-check before executing next steps.]`
+          }
+        })
+      }
       const replay = acceptedHandle.replayMessages
       const end = acceptedHandle.turnContextEnd ?? replay.length
       const initial = contextMessages.length
@@ -569,10 +822,18 @@ async function captureTurnContext(
       let localLastStepAtMs: number | undefined
       let localModelStepCount = 0
       let localLastCacheHitRate: number | undefined
+      let midTurnSnipEnabled = false
       const replayState = sessionState ?? { anchors: new ReplayAnchors() }
       const pinnedMemory = memoryReference.forAttempt()
       const staticExtras: ChatProviderMessage[] = []
-      const dynamicExtras: ChatProviderMessage[] = []
+      const dynamicExtras: ChatProviderMessage[] = catalogFailed
+        ? [
+            textMessage(
+              'user',
+              'MCP tools are unavailable for this turn. If relevant, ask the user to check MCP settings before retrying.'
+            )
+          ]
+        : []
       let referencesPending = Boolean(catalog || handoff || matches)
 
       // Choose once per attempt. The handoff gets space first, but skill matches
@@ -590,8 +851,11 @@ async function captureTurnContext(
         const turnStart =
           prefixEnd +
           staticExtras.length +
+          (quarantinedConstraints ? 1 : 0) +
           boundary +
-          latchedScopedGuidance.filter((entry) => Math.max(0, entry.insertAt) < boundary).length
+          latchedScopedGuidance.filter(
+            (entry) => resolveSafeGuidanceSlot(history, entry.insertAt) < boundary
+          ).length
         if (
           handoff &&
           needsHandoff(history, boundary) &&
@@ -613,10 +877,20 @@ async function captureTurnContext(
         registry,
         history: initial,
         boundary,
+        enableMidTurnSnip() {
+          midTurnSnipEnabled = true
+        },
         recordStepUsage(usage) {
           const parsed = extractReportedUsageMetrics(usage)
           if (!parsed) return
           if (sessionState) {
+            if (sessionState.lastEstimatedInputTokens !== undefined) {
+              sessionState.usageCalibration = updateTokenCalibration(
+                sessionState.usageCalibration,
+                sessionState.lastEstimatedInputTokens,
+                parsed.totalInputTokens
+              )
+            }
             sessionState.lastReportedInputTokens = parsed.totalInputTokens
             // Reported usage reflects post-eviction input tokens for the step just completed.
             sessionState.lastReclaimedObservationTokens = 0
@@ -640,7 +914,10 @@ async function captureTurnContext(
           // Latch newly discovered subdirectory AGENTS.md / DESIGN.md at the current history tail
           // so prior prefix indices (0..k) remain immutable and subsequent steps hit the KV cache.
           for (const message of activity.takeGuidance()) {
-            latchedScopedGuidance.push({ insertAt: history.length, message })
+            latchedScopedGuidance.push({
+              insertAt: resolveSafeGuidanceSlot(history, history.length),
+              message
+            })
           }
 
           const stepIndex =
@@ -652,6 +929,10 @@ async function captureTurnContext(
 
           const effectiveBoundary = Math.max(0, Math.min(stepBoundary ?? boundary, history.length))
           const turnReferences = [...dynamicExtras, ...pinnedMemory(history)]
+          if (asyncHandoffNotice) {
+            turnReferences.push(textMessage('user', asyncHandoffNotice))
+            asyncHandoffNotice = undefined
+          }
 
           // Keep tool definitions pinned at Token 0 with toolChoice='none' when caching is active.
           const keepToolsForCache = effectiveCacheRetention !== 'none'
@@ -664,10 +945,18 @@ async function captureTurnContext(
             thinkingEffort,
             toolsAllowed: effectiveToolsAllowed,
             applicationInputBudgetTokens,
-            idleTtlExpired
+            idleTtlExpired,
+            snipSuperseded: midTurnSnipEnabled || idleTtlExpired
+          }
+          if (activeFolds.length > 0) turnInput.activeFolds = activeFolds
+          if (sessionState && sessionState.usageCalibration.samples > 0) {
+            turnInput.calibrationFactor = sessionState.usageCalibration.factor
           }
           if (stepIndex !== undefined) turnInput.stepIndex = stepIndex
           const prepared = prepareTurnInput(turnInput)
+          if (sessionState) {
+            sessionState.lastEstimatedInputTokens = prepared.measurement.estimatedInputTokens
+          }
           if (!toolsAllowed && keepToolsForCache && prepared.request.tools?.length) {
             prepared.request.toolChoice = 'none'
           }
@@ -748,8 +1037,10 @@ async function captureTurnContext(
               history,
               step: stepContext?.step,
               maxSteps: stepContext?.maxSteps,
+              elapsedMs: stepContext?.elapsedMs,
               cacheHitRate: activeCacheHitRate,
-              unverifiedModifiedFiles: activity.unverifiedCount
+              unverifiedModifiedFiles: activity.unverifiedCount,
+              foldContextAvailable: Boolean(workspaceToolOptions.foldContext)
             })
           }
 

@@ -188,11 +188,113 @@ function memoryTrial({ recallSummaries }) {
   const keys = output.split('\n').map((line) => JSON.parse(line).key)
   assert.deepEqual(keys.sort(), ['tone-0', 'topic-65', 'topic-66'])
   assert.ok(Buffer.byteLength(output) <= 512)
+
+  // TypeRetrieve guardrail pinning probe: 120 noisy preferences must never evict a hard_guardrail.
+  const noisyPool = Array.from({ length: 120 }, (_, i) => ({
+    scope: 'user',
+    category: 'user',
+    knowledgeClass: 'preference',
+    enforcement: 'soft_style',
+    revision: 1,
+    updatedAt: i,
+    key: `pref-${i}`,
+    summary: `Style preference item ${i} with distinct formatting notes for spacing ${i}.`,
+    content: `Detailed preference ${i}.`
+  }))
+  noisyPool.push({
+    scope: 'project',
+    category: 'feedback',
+    knowledgeClass: 'constraint',
+    enforcement: 'hard_guardrail',
+    pinned: true,
+    revision: 1,
+    updatedAt: 0,
+    key: 'guardrail-no-prod-drop',
+    summary: 'Never drop production database tables during migration.',
+    content: 'Use additive migrations only.'
+  })
+  const guardrailOutput = recallSummaries(noisyPool, 'update sidebar button')
+  assert.match(guardrailOutput, /guardrail-no-prod-drop/)
+
   return {
     records: records.length,
     bytes: Buffer.byteLength(output),
     retainedTopics: 2,
-    duplicatePreferences: 0
+    duplicatePreferences: 0,
+    guardrailPinnedUnderNoise: true
+  }
+}
+
+function routingAndCrusherTrial({
+  searchHybridBm25,
+  crushLogOrDiffObservation,
+  buildL0McpServerMap
+}) {
+  // Negative-trigger anti-hijacking probe (OpenAI + Anthropic-Cybersecurity-Skills):
+  const skillDocs = [
+    {
+      item: 'animate-web',
+      id: 'animate-web',
+      name: 'animate-web',
+      description: 'Implement web CSS animations. Do not use for React Native or Expo.',
+      whenNotToUse: ['React Native', 'Expo']
+    },
+    {
+      item: 'animate-expo',
+      id: 'animate-expo',
+      name: 'animate-expo',
+      description: 'Implement React Native and Expo gestures and animations. Excludes web CSS.'
+    }
+  ]
+  const routing = searchHybridBm25(skillDocs, 'React Native Expo gesture animation')
+  assert.equal(routing.abstained, false)
+  assert.equal(routing.ranked[0]?.item, 'animate-expo')
+
+  // Deterministic evidence-preserving log crusher probe:
+  const bigLog = [
+    ...Array.from({ length: 180 }, (_, i) => `PASS tests/unit/case-${i}.test.ts`),
+    'FAIL tests/auth/session.test.ts',
+    'Error: Expected token TTL to equal 3600, received 0',
+    '    at verifySession (src/auth/session.ts:42:11)',
+    ...Array.from({ length: 80 }, (_, i) => `INFO cleanup worker ${i}`),
+    'Exit code: 1'
+  ].join('\n')
+  const crushed = crushLogOrDiffObservation(bigLog, {
+    toolName: 'Bash',
+    handle: 'abc123def456789012345678',
+    maxBytes: 1200,
+    isError: true
+  })
+  assert.ok(crushed && Buffer.byteLength(crushed, 'utf8') <= 1200)
+  assert.match(crushed, /Expected token TTL to equal 3600/)
+  assert.match(crushed, /ReadToolResult handle=abc123def456789012345678/)
+
+  // L0 MCP server capability map probe:
+  const mcpMap = buildL0McpServerMap([
+    {
+      serverId: '34710ed7-1966-47ad-9c03-7971e2c26817',
+      serverName: 'github',
+      target: 'https://github.invalid',
+      name: 'list_issues',
+      description: 'List issues',
+      inputSchema: { type: 'object', properties: {} },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true
+      },
+      assertCallable: () => {},
+      call: async () => ''
+    }
+  ])
+  assert.match(mcpMap.text, /github/)
+
+  return {
+    negativeTriggerWinner: routing.ranked[0]?.item,
+    crushedBytes: Buffer.byteLength(crushed, 'utf8'),
+    rawLogBytes: Buffer.byteLength(bigLog, 'utf8'),
+    mcpL0MapBytes: Buffer.byteLength(mcpMap.text, 'utf8')
   }
 }
 
@@ -230,6 +332,7 @@ export async function runContextOffline(coding, providers, memory, estimator) {
     skills: await skillTrial(coding, providers),
     mcp: await mcpTrial(coding),
     memory: memoryTrial(memory),
+    routingAndCrusher: routingAndCrusherTrial(coding),
     compaction: await compactionTrial(coding, providers, estimator)
   }
 }

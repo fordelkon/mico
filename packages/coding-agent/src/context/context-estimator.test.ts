@@ -1,7 +1,13 @@
 import type { ChatProviderMessage, ChatProviderTool } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
 import type { ContextMeasurement, ContextTokenBreakdown } from '../contracts'
-import { addContextMeasurementBucket, estimatePreparedContextTokens } from './context-estimator'
+import {
+  addContextMeasurementBucket,
+  estimateInputTokens,
+  estimatePreparedContextTokens,
+  measureContextBreakdown,
+  updateTokenCalibration
+} from './context-estimator'
 
 function userMessage(text: string): ChatProviderMessage {
   return { role: 'user', parts: [{ type: 'text', text }] }
@@ -13,6 +19,7 @@ function sumBreakdown(breakdown: ContextTokenBreakdown): number {
     breakdown.workspaceGuidance +
     breakdown.skillsAndMcpCatalog +
     breakdown.recalledMemory +
+    (breakdown.compactionCheckpoint ?? 0) +
     breakdown.conversationText +
     breakdown.toolObservations +
     breakdown.reasoning
@@ -176,10 +183,45 @@ describe('estimatePreparedContextTokens', () => {
     expect(breakdown.workspaceGuidance).toBeGreaterThan(0)
     expect(breakdown.skillsAndMcpCatalog).toBeGreaterThan(0)
     expect(breakdown.recalledMemory).toBeGreaterThan(0)
+    expect(breakdown.compactionCheckpoint).toBeGreaterThan(0)
     expect(breakdown.conversationText).toBeGreaterThan(0)
     expect(breakdown.toolObservations).toBeGreaterThan(0)
     expect(breakdown.reasoning).toBeGreaterThan(0)
     expect(sumBreakdown(breakdown)).toBe(estimate.estimatedInputTokens)
+  })
+
+  it('user updates token calibration with provider usage when estimating requests, then EMA factor clamps to bounds and preserves breakdown sum', () => {
+    const first = updateTokenCalibration(undefined, 1_000, 1_500)
+    expect(first.factor).toBeCloseTo(1.5, 5)
+    expect(first.samples).toBe(1)
+
+    const smoothed = updateTokenCalibration(first, 1_000, 1_000, 0.3)
+    expect(smoothed.factor).toBeCloseTo(1.5 * 0.7 + 1.0 * 0.3, 5)
+    expect(smoothed.samples).toBe(2)
+
+    const clampedHigh = updateTokenCalibration(undefined, 1_000, 5_000)
+    expect(clampedHigh.factor).toBe(1.8)
+
+    const clampedLow = updateTokenCalibration(undefined, 1_000, 100)
+    expect(clampedLow.factor).toBe(0.6)
+
+    // Non-positive or non-finite samples leave calibration unchanged.
+    expect(updateTokenCalibration(smoothed, 0, 500)).toEqual(smoothed)
+
+    const messages: ChatProviderMessage[] = [
+      userMessage('Historical conversation checkpoint:\n"Previous summary"'),
+      userMessage('Inspect src/main.ts and fix the failing assertion.')
+    ]
+    const baseline = measureContextBreakdown(messages, [tool])
+    const scaled = measureContextBreakdown(messages, [tool], { calibrationFactor: 1.5 })
+    expect(scaled.estimatedInputTokens).toBeGreaterThan(baseline.estimatedInputTokens)
+    expect(scaled.breakdown?.compactionCheckpoint).toBeGreaterThan(
+      baseline.breakdown?.compactionCheckpoint ?? 0
+    )
+    expect(sumBreakdown(scaled.breakdown!)).toBe(scaled.estimatedInputTokens)
+    expect(estimateInputTokens(messages, [tool], { calibrationFactor: 1.5 })).toBe(
+      scaled.estimatedInputTokens
+    )
   })
 
   it('user splices optional references when calling addContextMeasurementBucket, then total and bucket stay additive', () => {

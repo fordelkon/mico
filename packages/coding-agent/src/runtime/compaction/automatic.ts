@@ -126,8 +126,9 @@ async function compactPendingContext(options: PendingContextOptions): Promise<vo
         ...tail,
         ...replay().slice(source.messages.length)
       ]
-      // JSON checkpoint escaping can expand one character to six ASCII bytes.
-      const summaryReserve = Math.ceil((maxSummaryChars * 6) / 4)
+      // Reserve a realistic upper bound for the serialized summary (~3 chars/token)
+      // instead of worst-case 6-byte `\uXXXX` expansion, so retained tail turns fit.
+      const summaryReserve = Math.ceil(maxSummaryChars / 3)
       return captured.estimate(projected, thinkingEffort) + summaryReserve <= budget
     }
   })

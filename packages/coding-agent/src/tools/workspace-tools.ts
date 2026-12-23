@@ -10,7 +10,8 @@ import {
   type ResearchForkContext
 } from './delegate-research-tool'
 import { createEditTool } from './filesystem/edit-tool'
-import { createMcpTools, type McpTool } from './mcp-tools'
+import { createFoldContextTool, type FoldContextOptions } from './fold-context-tool'
+import { createMcpTools, type McpSpillObservationHook, type McpTool } from './mcp-tools'
 import { createMemoryTools } from './memory-tools'
 import type { WorkspaceOperations } from './operations'
 import { rememberDenials } from './permissions'
@@ -35,6 +36,8 @@ type WorkspaceToolOptions = ToolRegistryOptions & {
   authorizedSkillIds?: readonly string[]
   memory?: MemoryContext
   mcpTools?: readonly McpTool[]
+  onSpillObservation?: McpSpillObservationHook
+  foldContext?: FoldContextOptions
   researchProvider?: ChatProvider
   researchLimits?: DelegateResearchToolOptions['limits']
   projectInstructions?: string
@@ -93,7 +96,18 @@ function createWorkspaceTools(
     const grepTool = registerTool(createGrepTool({ operations: options.operations?.search }))
     const writeTool = registerTool(createWriteTool({ operations: options.operations?.write }))
     const editTool = registerTool(createEditTool({ operations: options.operations?.edit }))
-    const bashTool = registerTool(createBashTool({ operations: options.operations?.bash }))
+    const bashTool = registerTool(
+      createBashTool({
+        operations: options.operations?.bash,
+        onFullOutput: options.observations
+          ? (fullOutput, meta) =>
+              options.observations?.storeExternal(fullOutput, {
+                toolName: 'Bash',
+                kind: meta.isError ? 'bash_error_output' : 'bash_output'
+              })
+          : undefined
+      })
+    )
 
     if (profile === 'minimal') {
       tools.push(readTool, writeTool, editTool, bashTool)
@@ -141,14 +155,26 @@ function createWorkspaceTools(
         )
       }
       if (options.readTaskProgress) {
-        const [read, record] = createTaskProgressTools(options.readTaskProgress)
+        const [read, record] = createTaskProgressTools(
+          options.readTaskProgress,
+          options.memory ? { memory: options.memory } : undefined
+        )
         tools.push(registerTool(read), registerTool(record))
       }
-      if (options.mcpTools?.length) tools.push(...createMcpTools(options.mcpTools))
+      if (options.mcpTools?.length) {
+        const mcpOptions =
+          options.onSpillObservation !== undefined
+            ? { onSpillObservation: options.onSpillObservation }
+            : undefined
+        tools.push(...createMcpTools(options.mcpTools, mcpOptions))
+      }
     }
   }
 
   if (profile === 'full') {
+    if (options.foldContext) {
+      tools.push(registerTool(createFoldContextTool(options.foldContext)))
+    }
     if (options.skills) {
       if (options.skills.skills.some((skill) => !skill.disableModelInvocation))
         tools.push(registerTool(createSearchSkillsTool(options.skills)))
@@ -179,4 +205,4 @@ function createWorkspaceTools(
 }
 
 export { createWorkspaceTools }
-export type { ResearchForkContext, ToolProfile, WorkspaceToolOptions }
+export type { FoldContextOptions, ResearchForkContext, ToolProfile, WorkspaceToolOptions }

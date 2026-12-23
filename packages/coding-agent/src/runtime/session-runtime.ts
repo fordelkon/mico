@@ -1,5 +1,10 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
+import {
+  createUsageCalibrationState,
+  type UsageCalibrationState
+} from '../context/context-estimator'
 import type { TurnObservations } from '../context/observations'
+import type { ActiveContextFold } from '../context/provider-input'
 import type { HotCacheCompactionContext } from '../context/compaction/summarizer'
 import { ReplayAnchors } from '../context/replay-anchors'
 
@@ -14,6 +19,7 @@ interface LatchedScopedGuidance {
 
 interface SessionResetDetails {
   readonly retainedHandles?: readonly string[]
+  readonly checkpointEventId?: string
 }
 
 interface SessionTurnState {
@@ -21,17 +27,29 @@ interface SessionTurnState {
   lastStepAtMs?: number
   /** Monotonic model-request step counter across turns for 2-turn hot-window observation aging. */
   modelStepCount: number
+  /** Monotonic generation counter incremented on compaction/reset so extensions refresh snapshots. */
+  workspaceGeneration: number
+  /** Rolling EMA token-estimator calibration against real provider reported input tokens. */
+  usageCalibration: UsageCalibrationState
+  /** Last pre-call estimated input tokens (used to update `usageCalibration` on step settlement). */
+  lastEstimatedInputTokens?: number
   /** Latest provider prompt-cache hit ratio (`cachedInputTokens / totalInput`, 0..1). */
   lastCacheHitRate?: number
   /** Latest provider-reported total input token watermark (`input + cached + cacheWrite`). */
   lastReportedInputTokens?: number
   /** Estimated tokens freed by observation sweeps/evictions since the last reported watermark. */
   lastReclaimedObservationTokens?: number
+  /** Active model-initiated context fold overlays projected onto working view. */
+  activeFolds: ActiveContextFold[]
+  /** Lethal Trifecta leg 1: session read private workspace files or memory. */
+  privateDataRead: boolean
+  /** Lethal Trifecta leg 2: session ingested untrusted open-world external tool output. */
+  untrustedExternalIngested: boolean
   /** Session-scoped deduplication keys for lazily loaded subdirectory AGENTS.md / DESIGN.md. */
   loadedScopedGuidanceKeys: Set<string>
   /** Latched tail-insertion guidance messages preserved across steps/turns until reset or compaction. */
   latchedScopedGuidance: LatchedScopedGuidance[]
-  /** Session-scoped deduplication paths for path-bound Edit project memory reminders. */
+  /** Session-scoped deduplication paths for path-bound pre-edit project memory reminders. */
   surfacedMemoryHintPaths: Set<string>
   anchors: ReplayAnchors
   hotCacheContext?: HotCacheCompactionContext
@@ -40,6 +58,11 @@ interface SessionTurnState {
 function createSessionTurnState(): SessionTurnState {
   return {
     modelStepCount: 0,
+    workspaceGeneration: 0,
+    usageCalibration: createUsageCalibrationState(),
+    activeFolds: [],
+    privateDataRead: false,
+    untrustedExternalIngested: false,
     loadedScopedGuidanceKeys: new Set(),
     latchedScopedGuidance: [],
     surfacedMemoryHintPaths: new Set(),
@@ -51,15 +74,24 @@ function resetSessionTurnState(state: SessionTurnState, details?: SessionResetDe
   // QwenPaw Scroll retention: preserve `<eviction-landmarks>` handles across compaction so
   // `ReadToolResult` can still recover critical archived evidence after a checkpoint replaces history.
   if (details?.retainedHandles && details.retainedHandles.length > 0 && state.observations) {
-    state.observations.pruneRetaining(new Set(details.retainedHandles))
+    state.observations.pruneRetaining(
+      new Set(details.retainedHandles),
+      undefined,
+      details.checkpointEventId
+    )
   } else {
     state.observations?.clear()
   }
   state.lastStepAtMs = undefined
   state.modelStepCount = 0
+  state.workspaceGeneration += 1
+  state.lastEstimatedInputTokens = undefined
   state.lastCacheHitRate = undefined
   state.lastReportedInputTokens = undefined
   state.lastReclaimedObservationTokens = undefined
+  state.activeFolds.length = 0
+  state.privateDataRead = false
+  state.untrustedExternalIngested = false
   // Clear scoped guidance tracking on reset/compaction so subdirectories touched after a
   // checkpoint can lazily re-inject their local instructions into the fresh context window.
   state.loadedScopedGuidanceKeys.clear()

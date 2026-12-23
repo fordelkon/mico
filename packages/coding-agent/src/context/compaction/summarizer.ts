@@ -11,8 +11,10 @@ import {
   type ChatProviderStreamInput,
   type ChatProviderTool,
   ProviderError,
+  safeParseJsonObject,
   type ThinkingSelection
 } from '@mico/ai-providers'
+import * as z from 'zod'
 import { createSessionSummaryInstructions } from '../../prompt/summary-instructions'
 import { estimatePreparedContextTokens } from '../context-estimator'
 import {
@@ -24,6 +26,7 @@ import {
   formatFileOperationsSection,
   formatPinnedConstraintsSection,
   formatVerifiedDeadEndsSection,
+  parseFileOperationsSection,
   stripEvictionLandmarksSection,
   stripFileOperationsSection,
   stripPinnedConstraintsSection,
@@ -43,6 +46,43 @@ const MAX_SUMMARY_REQUESTS = 64
 const MAX_OVERFLOW_RETRIES = 4
 const MIN_CONVERGENCE_SOURCE_CHARS = 4_000
 const SUMMARY_TRUNCATION_MARKER = '\n\n[Summary truncated to fit budget.]'
+
+const BashCommandArgSchema = z.object({ command: z.string().min(1) })
+const BASH_NONZERO_EXIT_RE = /\bexit(?:ed with)?\s+code\s+[1-9]\d*\b/i
+const VERIFICATION_CHECK_CMD_RE =
+  /\b(?:vitest|jest|pytest|cargo\s+test|go\s+test|pnpm\s+(?:run\s+)?(?:test|lint|typecheck|check|build)|npm\s+(?:run\s+)?(?:test|lint|typecheck|build)|yarn\s+(?:test|lint|typecheck|build)|tsc\b|oxlint\b|eslint\b|biome\b|node\s+--test)\b/i
+
+const GENERIC_PASS_CLAIM_RE =
+  /\b(?:all\s+tests?\s+(?:passed|pass|passing|succeeded|are\s+green)|test\s+suite\s+(?:passed|passes|succeeded|is\s+green)|verification\s+(?:passed|succeeded)|build\s+(?:passed|succeeded)|typecheck\s+(?:passed|succeeded)|checks?\s+(?:all\s+)?passed|everything\s+passed)\b/i
+const PASS_SIGNAL_RE =
+  /\b(?:passed|passing|succeeded|is\s+green|all\s+green|clean|0\s+errors|no\s+errors)\b/i
+const FAILURE_OR_NEGATION_RE =
+  /\b(?:fail(?:ed|ing|ure|s)?|error(?:s)?|broken|not|no\s+longer|never|didn't|did\s+not|has\s+not|hasn't|unverified|unresolved|still\s+fail|except|but|timed\s+out)\b/i
+
+type CompactionSummaryViolationKind =
+  | 'empty_summary'
+  | 'missing_constraint'
+  | 'missing_modified_file'
+  | 'false_pass_claim'
+  | 'unknown_file_path'
+
+interface CompactionSummaryViolation {
+  readonly kind: CompactionSummaryViolationKind
+  readonly detail: string
+  readonly item?: string
+}
+
+interface CompactionSummaryValidationEvidence {
+  readonly requiredConstraints?: readonly string[]
+  readonly modifiedFiles?: readonly string[]
+  readonly failedChecks?: readonly string[]
+  readonly knownPaths?: ReadonlySet<string>
+}
+
+interface CompactionSummaryValidationResult {
+  readonly valid: boolean
+  readonly violations: readonly CompactionSummaryViolation[]
+}
 
 interface HotCacheCompactionContext {
   systemPrompt?: string
@@ -79,6 +119,189 @@ interface CompactionSummaryResult {
   evictionLandmarks?: string[]
   retainedObservationHandles?: string[]
   verifiedDeadEnds?: string[]
+}
+
+function normalizeTextForMatch(text: string): string {
+  return text.replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+function stripAllStructuralTags(text: string): string {
+  return stripEvictionLandmarksSection(
+    stripVerifiedDeadEndsSection(
+      stripPinnedConstraintsSection(
+        stripFileOperationsSection(text.replace(/<analysis>[\s\S]*?<\/analysis>/gi, ''))
+      )
+    )
+  )
+}
+
+function extractCommandPhraseFromCheck(check: string): string {
+  const quoted = /"([^"]{2,120})"/.exec(check)
+  const candidate = (quoted ? quoted[1] : check).trim()
+  return normalizeTextForMatch(candidate)
+}
+
+function sentenceFalselyClaimsPass(
+  sentence: string,
+  failedCheckPhrases: readonly string[]
+): string | undefined {
+  const trimmed = sentence.trim()
+  if (!trimmed) return undefined
+  if (FAILURE_OR_NEGATION_RE.test(trimmed)) return undefined
+
+  const normalized = normalizeTextForMatch(trimmed)
+  for (const phrase of failedCheckPhrases) {
+    if (phrase.length >= 3 && normalized.includes(phrase) && PASS_SIGNAL_RE.test(trimmed)) {
+      return phrase
+    }
+  }
+  if (failedCheckPhrases.length > 0 && GENERIC_PASS_CLAIM_RE.test(trimmed)) {
+    return failedCheckPhrases[0]
+  }
+  return undefined
+}
+
+/**
+ * Post-compaction deterministic validator (`Slipstream` + `SoL-Pi` pattern):
+ * 1. Verifies substantive prose remains after stripping fabricated/reserved XML sections.
+ * 2. Verifies every required active constraint is preserved verbatim/normalized.
+ * 3. Verifies every modified file is referenced in the summary.
+ * 4. Rejects false-pass claims contradicting known unresolved failed verification commands.
+ * 5. When `knownPaths` is supplied, rejects fabricated paths inside `<read-files>` / `<modified-files>`.
+ */
+function validateCompactionSummary(
+  summary: string,
+  evidence: CompactionSummaryValidationEvidence
+): CompactionSummaryValidationResult {
+  const violations: CompactionSummaryViolation[] = []
+  const strippedProse = stripAllStructuralTags(summary)
+
+  if (!strippedProse.trim()) {
+    violations.push({
+      kind: 'empty_summary',
+      detail: 'Summary is empty after stripping reserved structural sections.'
+    })
+  }
+
+  const normalizedFull = normalizeTextForMatch(summary)
+  for (const constraint of evidence.requiredConstraints ?? []) {
+    const normalizedConstraint = normalizeTextForMatch(constraint)
+    if (!normalizedConstraint) continue
+    if (!normalizedFull.includes(normalizedConstraint)) {
+      violations.push({
+        kind: 'missing_constraint',
+        item: constraint,
+        detail: `Required active constraint missing from summary: ${constraint}`
+      })
+    }
+  }
+
+  for (const filePath of evidence.modifiedFiles ?? []) {
+    const trimmedPath = filePath.trim()
+    if (!trimmedPath) continue
+    if (!summary.includes(trimmedPath)) {
+      violations.push({
+        kind: 'missing_modified_file',
+        item: trimmedPath,
+        detail: `Modified file missing from summary: ${trimmedPath}`
+      })
+    }
+  }
+
+  const failedChecks = (evidence.failedChecks ?? []).filter((check) => check.trim().length > 0)
+  if (failedChecks.length > 0 && strippedProse.trim().length > 0) {
+    const phrases = failedChecks.map(extractCommandPhraseFromCheck).filter(Boolean)
+    const reported = new Set<string>()
+    for (const rawLine of strippedProse.split(/\r?\n/)) {
+      const clauses = rawLine.split(/(?<=[.!?])\s+/)
+      for (const clause of clauses) {
+        const matched = sentenceFalselyClaimsPass(clause, phrases)
+        if (matched && !reported.has(matched)) {
+          reported.add(matched)
+          violations.push({
+            kind: 'false_pass_claim',
+            item: matched,
+            detail: `Summary falsely claims failed verification check passed: ${matched}`
+          })
+        }
+      }
+    }
+  }
+
+  if (evidence.knownPaths && evidence.knownPaths.size > 0) {
+    const parsedOps = parseFileOperationsSection(summary)
+    for (const listedPath of [...parsedOps.modifiedFiles, ...parsedOps.readFiles]) {
+      if (!evidence.knownPaths.has(listedPath)) {
+        violations.push({
+          kind: 'unknown_file_path',
+          item: listedPath,
+          detail: `Summary lists file path not present in knownPaths: ${listedPath}`
+        })
+      }
+    }
+  }
+
+  return {
+    valid: violations.length === 0,
+    violations
+  }
+}
+
+/**
+ * Extracts terminal verification commands whose latest observed execution in the
+ * compacted span failed (clearing commands that subsequently passed).
+ */
+function extractUnresolvedFailedChecks(messages: readonly ChatProviderMessage[]): string[] {
+  const commandByCallId = new Map<string, string>()
+  const latestFailedByCommand = new Map<string, boolean>()
+
+  for (const message of messages) {
+    if (message.role === 'assistant') {
+      for (const part of message.parts) {
+        if (part.type !== 'tool-call' || part.toolName !== 'Bash') continue
+        const parsed = BashCommandArgSchema.safeParse(safeParseJsonObject(part.argumentsJson))
+        if (!parsed.success) continue
+        const firstLine = (parsed.data.command.split(/\r?\n/)[0] ?? parsed.data.command).trim()
+        if (VERIFICATION_CHECK_CMD_RE.test(firstLine)) {
+          commandByCallId.set(part.toolCallId, firstLine)
+        }
+      }
+    } else if (message.role === 'tool') {
+      for (const part of message.parts) {
+        if (part.toolName !== 'Bash') continue
+        const cmd = commandByCallId.get(part.toolCallId)
+        if (!cmd) continue
+        const failed = part.isError || BASH_NONZERO_EXIT_RE.test(part.output)
+        latestFailedByCommand.set(cmd, failed)
+      }
+    }
+  }
+
+  const unresolved: string[] = []
+  for (const [cmd, failed] of latestFailedByCommand.entries()) {
+    if (failed) unresolved.push(cmd)
+  }
+  return unresolved
+}
+
+/** Scrubs false-pass claims from prose and appends a verified failure notice. */
+function scrubFalsePassClaims(prose: string, failedChecks: readonly string[]): string {
+  const phrases = failedChecks.map(extractCommandPhraseFromCheck).filter(Boolean)
+  const keptLines: string[] = []
+  for (const line of prose.split(/\r?\n/)) {
+    const clauses = line.split(/(?<=[.!?])\s+/)
+    const safeClauses = clauses.filter((clause) => !sentenceFalselyClaimsPass(clause, phrases))
+    const rejoined = safeClauses.join(' ').trim()
+    if (rejoined || !line.trim()) {
+      keptLines.push(rejoined)
+    }
+  }
+  const cleaned = keptLines
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+  const notice = `Unresolved verification failures (did NOT pass): ${failedChecks.join('; ')}.`
+  return cleaned ? `${cleaned}\n\n${notice}` : notice
 }
 
 function buildSummaryInstructions(
@@ -333,8 +556,8 @@ function buildHotCacheRequest(
 /**
  * Summarizes compaction source messages, attempting a single prompt-cache-sharing
  * request when `hotCacheContext` fits, then falling back to bounded sequential JSONL
- * batches with context-overflow halving retries, and appending cumulative file
- * operations within `maxSummaryChars`.
+ * batches with context-overflow halving retries, validating deterministic evidence
+ * invariants, and appending cumulative file operations within `maxSummaryChars`.
  */
 async function generateCompactionSummary(
   input: CompactionSummaryInput
@@ -445,21 +668,70 @@ async function generateCompactionSummary(
     undefined,
     input.priorVerifiedDeadEnds
   )
-  const cleanedSummary = stripEvictionLandmarksSection(
-    stripVerifiedDeadEndsSection(stripPinnedConstraintsSection(stripFileOperationsSection(summary)))
-  )
-  const finalSummary = assembleBoundedCompactionSummary({
+  const unresolvedFailedChecks = extractUnresolvedFailedChecks(input.messages)
+  const sourceChars = measureSourceEvidenceChars(input.messages)
+
+  let cleanedSummary = stripAllStructuralTags(summary)
+  // Restoring raw model text here would turn invented sections into replay data.
+  if (!cleanedSummary.trim()) {
+    throw new TextGenerationRejected('The model returned an empty summary.', 'empty')
+  }
+
+  let finalSummary = assembleBoundedCompactionSummary({
     prose: cleanedSummary,
     pinnedSection,
     fileOps,
     verifiedDeadEnds,
     evictionLandmarks,
     maxSummaryChars,
-    sourceChars: measureSourceEvidenceChars(input.messages)
+    sourceChars
   })
-  // Restoring raw model text here would turn invented sections into replay data.
-  if (!finalSummary.trim()) {
-    throw new TextGenerationRejected('The model returned an empty summary.', 'empty')
+
+  const validationEvidence: CompactionSummaryValidationEvidence = {
+    requiredConstraints: pinnedConstraints,
+    modifiedFiles: fileOps.modifiedFiles,
+    failedChecks: unresolvedFailedChecks
+  }
+  let validation = validateCompactionSummary(finalSummary, validationEvidence)
+
+  if (!validation.valid) {
+    // Deterministic repair: scrub false-pass claims contradicting failed verification runs
+    // and ensure missing verified constraints/modified files are injected when budget allows.
+    const hasFalsePass = validation.violations.some((v) => v.kind === 'false_pass_claim')
+    if (hasFalsePass) {
+      cleanedSummary = scrubFalsePassClaims(cleanedSummary, unresolvedFailedChecks)
+      finalSummary = assembleBoundedCompactionSummary({
+        prose: cleanedSummary,
+        pinnedSection,
+        fileOps,
+        verifiedDeadEnds,
+        evictionLandmarks,
+        maxSummaryChars,
+        sourceChars
+      })
+      validation = validateCompactionSummary(finalSummary, validationEvidence)
+    }
+
+    const fatalViolations = validation.violations.filter((violation) => {
+      if (violation.kind === 'missing_modified_file') {
+        // Allow graceful omission only when the full modified-files XML alone cannot fit.
+        const minRequired =
+          pinnedSection.length +
+          (pinnedSection.length > 0 ? 2 : 0) +
+          formatFileOperationsSection({ readFiles: [], modifiedFiles: fileOps.modifiedFiles })
+            .length
+        return minRequired <= maxSummaryChars
+      }
+      return true
+    })
+
+    if (fatalViolations.length > 0) {
+      const reasons = fatalViolations.map((v) => v.detail).join(' ')
+      throw new TextGenerationRejected(
+        `Compaction summary failed deterministic validation: ${reasons}`,
+        'empty'
+      )
+    }
   }
 
   return {
@@ -478,6 +750,15 @@ export {
   generateCompactionSummary,
   MAX_OVERFLOW_RETRIES,
   MAX_SUMMARY_REQUESTS,
-  SUMMARY_INPUT_BUDGET_TOKENS
+  SUMMARY_INPUT_BUDGET_TOKENS,
+  validateCompactionSummary
 }
-export type { CompactionSummaryInput, CompactionSummaryResult, HotCacheCompactionContext }
+export type {
+  CompactionSummaryInput,
+  CompactionSummaryResult,
+  CompactionSummaryValidationEvidence,
+  CompactionSummaryValidationResult,
+  CompactionSummaryViolation,
+  CompactionSummaryViolationKind,
+  HotCacheCompactionContext
+}

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import {
+  checkTaskMemoryDependencies,
   createTaskProgressTools,
   findStaleTaskDependencies,
   findStaleTaskDependenciesAsync,
@@ -48,6 +49,9 @@ describe('task progress tools', () => {
     const recordedPaths = (stamped.dependencies ?? []).map((dep) => dep.file_path).sort()
     expect(recordedPaths).toEqual([...files].sort())
     expect(stamped.dependencies?.every((dep) => dep.sha256?.length === 64)).toBe(true)
+    expect(
+      stamped.dependencies?.every((dep) => dep.size !== undefined && dep.mtimeMs !== undefined)
+    ).toBe(true)
   })
 
   it('user points a dependency symlink outside workspace when checking currency, then sync and async checks reject containment escape', async () => {
@@ -72,7 +76,7 @@ describe('task progress tools', () => {
     ])
   })
 
-  it('user tracks a file larger than 1 MiB when checking currency, then unhashed and drift states are reported instead of silently fresh', async () => {
+  it('user tracks a file larger than 1 MiB across restarts when checking currency, then persisted size and mtime detect drift', async () => {
     const cwd = await createTemporaryWorkspace('mico-task-progress-large-')
     const largePath = join(cwd, 'bundle.js')
     await writeFile(largePath, 'x'.repeat(1024 * 1024 + 32), 'utf8')
@@ -87,18 +91,147 @@ describe('task progress tools', () => {
       cwd
     )
 
-    expect(stamped.dependencies).toEqual([{ file_path: 'bundle.js' }])
-    expect(findStaleTaskDependencies(stamped, cwd)).toEqual(['bundle.js (unhashed; exceeds 1 MiB)'])
-    await expect(findStaleTaskDependenciesAsync(stamped, cwd)).resolves.toEqual([
+    expect(stamped.dependencies).toEqual([
+      expect.objectContaining({
+        file_path: 'bundle.js',
+        size: 1024 * 1024 + 32,
+        mtimeMs: expect.any(Number)
+      })
+    ])
+    expect(stamped.dependencies?.[0]?.sha256).toBeUndefined()
+
+    // Simulate process restart via full JSON round-trip.
+    const rehydrated: TaskProgress = JSON.parse(JSON.stringify(stamped))
+    expect(findStaleTaskDependencies(rehydrated, cwd)).toEqual([
+      'bundle.js (unhashed; exceeds 1 MiB)'
+    ])
+    await expect(findStaleTaskDependenciesAsync(rehydrated, cwd)).resolves.toEqual([
       'bundle.js (unhashed; exceeds 1 MiB)'
     ])
 
     await writeFile(largePath, 'y'.repeat(1024 * 1024 + 128), 'utf8')
-    expect(findStaleTaskDependencies(stamped, cwd)).toEqual([
+    expect(findStaleTaskDependencies(rehydrated, cwd)).toEqual([
       'bundle.js (modified; size/mtime drift)'
     ])
-    await expect(findStaleTaskDependenciesAsync(stamped, cwd)).resolves.toEqual([
+    await expect(findStaleTaskDependenciesAsync(rehydrated, cwd)).resolves.toEqual([
       'bundle.js (modified; size/mtime drift)'
+    ])
+  })
+
+  it('user binds symbol, gitHead, and memory dependencies when recording progress, then PlanFence v2 detects exact drift', async () => {
+    const cwd = await createTemporaryWorkspace('mico-task-progress-v2-')
+    await mkdir(join(cwd, '.git', 'refs', 'heads'), { recursive: true })
+    await writeFile(join(cwd, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8')
+    await writeFile(
+      join(cwd, '.git', 'refs', 'heads', 'main'),
+      '1111111111111111111111111111111111111111\n',
+      'utf8'
+    )
+    await writeFile(
+      join(cwd, 'calc.ts'),
+      [
+        'export function targetFn(x: number): number {',
+        '  return x + 1',
+        '}',
+        '',
+        'export function otherFn(): number {',
+        '  return 10',
+        '}',
+        ''
+      ].join('\n'),
+      'utf8'
+    )
+
+    let currentMemoryRev: number | null = 3
+    const memory = {
+      checkRevisions: async (
+        deps: readonly { scope: 'user' | 'project'; key: string; revision: number }[]
+      ) =>
+        deps.map((dep) => ({
+          scope: dep.scope,
+          key: dep.key,
+          expectedRevision: dep.revision,
+          currentRevision: currentMemoryRev,
+          stale: currentMemoryRev !== dep.revision
+        }))
+    }
+
+    let stored: TaskProgress | null = null
+    const [readTool, recordTool] = createTaskProgressTools(() => stored, { memory })
+    const context = { cwd, toolCallId: 'tp-v2', signal: new AbortController().signal }
+
+    const recorded = await recordTool.execute(
+      {
+        goal: 'Refactor targetFn safely',
+        completed: ['Verified targetFn'],
+        next: ['Add callers'],
+        blockers: [],
+        dependencies: [{ file_path: 'calc.ts', symbol: 'targetFn' }],
+        memoryDependencies: [{ scope: 'project', key: 'calc-invariants', revision: 3 }]
+      },
+      context
+    )
+    stored = JSON.parse(recorded.output)
+    expect(stored?.gitHead).toBe('1111111111111111111111111111111111111111')
+    expect(stored?.dependencies?.[0]).toMatchObject({
+      file_path: 'calc.ts',
+      symbol: 'targetFn',
+      snippetSha256: expect.stringMatching(/^[a-f0-9]{64}$/)
+    })
+
+    // Unrelated edit elsewhere in calc.ts keeps targetFn fresh!
+    await writeFile(
+      join(cwd, 'calc.ts'),
+      [
+        'export function targetFn(x: number): number {',
+        '  return x + 1',
+        '}',
+        '',
+        'export function otherFn(): number {',
+        '  return 999',
+        '}',
+        ''
+      ].join('\n'),
+      'utf8'
+    )
+    await expect(findStaleTaskDependenciesAsync(stored!, cwd)).resolves.toEqual([])
+    await expect(checkTaskMemoryDependencies(stored!, memory)).resolves.toEqual([])
+
+    // Mutate targetFn, advance git HEAD, and bump memory revision.
+    await writeFile(
+      join(cwd, 'calc.ts'),
+      [
+        'export function targetFn(x: number): number {',
+        '  return x + 2',
+        '}',
+        '',
+        'export function otherFn(): number {',
+        '  return 999',
+        '}',
+        ''
+      ].join('\n'),
+      'utf8'
+    )
+    await writeFile(
+      join(cwd, '.git', 'refs', 'heads', 'main'),
+      '2222222222222222222222222222222222222222\n',
+      'utf8'
+    )
+    currentMemoryRev = 4
+
+    const staleRead = await readTool.execute({}, context)
+    const parsed = JSON.parse(staleRead.output)
+    expect(parsed.staleDependencies).toEqual([
+      'calc.ts#targetFn (symbol modified)',
+      'git HEAD moved (111111111111 -> 222222222222)'
+    ])
+    expect(parsed.staleMemoryDependencies).toEqual(['project/calc-invariants (memory rev 3 -> 4)'])
+    expect(parsed.currencyWarning).toContain('memory records')
+
+    // Deleted memory revision surfaces clearly.
+    currentMemoryRev = null
+    await expect(checkTaskMemoryDependencies(stored!, memory)).resolves.toEqual([
+      'project/calc-invariants (memory missing or deleted; expected rev 3)'
     ])
   })
 
@@ -125,13 +258,15 @@ describe('task progress tools', () => {
       context
     )
     stored = JSON.parse(recorded.output)
-    expect(findStaleTaskDependencies(stored!, cwd)).toEqual([])
+    await expect(findStaleTaskDependenciesAsync(stored!, cwd)).resolves.toEqual([])
     const freshResult = await readTool.execute({}, context)
     expect(JSON.parse(freshResult.output)).toEqual(stored)
 
-    // Mutate tracked file and verify sync and async checks report staleDependencies + warning.
+    // Mutate tracked file and verify async check and ReadTaskProgress report staleDependencies + warning.
     await writeFile(join(cwd, 'index.ts'), 'export const v = 2\n', 'utf8')
-    expect(findStaleTaskDependencies(stored!, cwd)).toEqual(['index.ts (modified)'])
+    await expect(findStaleTaskDependenciesAsync(stored!, cwd)).resolves.toEqual([
+      'index.ts (modified)'
+    ])
     const staleResult = await readTool.execute({}, context)
     const parsedStale = JSON.parse(staleResult.output)
     expect(parsedStale.staleDependencies).toEqual(['index.ts (modified)'])

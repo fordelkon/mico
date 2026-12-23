@@ -1,20 +1,26 @@
 import { createHash } from 'node:crypto'
-import { readFileSync, realpathSync, statSync } from 'node:fs'
-import { readFile, realpath, stat } from 'node:fs/promises'
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { realpathSync, statSync } from 'node:fs'
+import { lstat, readFile, realpath, stat } from 'node:fs/promises'
+import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import type { JsonObject } from '@mico/ai-providers'
 import * as z from 'zod'
 import {
   RECORD_TASK_PROGRESS,
   TaskDependencySchema,
+  TaskMemoryDependencySchema,
   TaskProgressSchema,
   type TaskDependency,
+  type TaskMemoryDependency,
   type TaskProgress
 } from '../contracts/task-progress'
+import type { MemoryContext } from '../memory/schema'
+import { extractSymbolSourceBlock } from '../workspace/symbol-outline'
 import { type AgentTool, defineAgentTool } from './contract'
 
 const MAX_DEPENDENCY_HASH_BYTES = 1024 * 1024
 const MAX_AUTO_DEPENDENCIES = 16
-const MAX_LARGE_FILE_SNAPSHOTS = 256
+const MAX_GIT_HEAD_BYTES = 4096
+const MTIME_EPSILON_MS = 0.5
 const emptyInput = z.strictObject({})
 
 const REFERENCED_PATH_TOKEN_RE =
@@ -25,16 +31,8 @@ type FileStatSnapshot = {
   mtimeMs: number
 }
 
-const largeFileSnapshots = new Map<string, FileStatSnapshot>()
-
-function recordLargeFileSnapshot(key: string, snapshot: FileStatSnapshot): void {
-  if (largeFileSnapshots.has(key)) {
-    largeFileSnapshots.delete(key)
-  } else if (largeFileSnapshots.size >= MAX_LARGE_FILE_SNAPSHOTS) {
-    const oldest = largeFileSnapshots.keys().next().value
-    if (oldest !== undefined) largeFileSnapshots.delete(oldest)
-  }
-  largeFileSnapshots.set(key, snapshot)
+type TaskProgressToolsOptions = {
+  memory?: Pick<MemoryContext, 'checkRevisions'>
 }
 
 function sha256Hex(buffer: Buffer): string {
@@ -60,24 +58,95 @@ function normalizeWorkspaceRelPath(cwd: string, candidatePath: string): string |
   return rel.replaceAll('\\', '/')
 }
 
+interface ParsedDependencySymbol {
+  rawPath: string
+  symbol?: string
+}
+
+function splitOptionalSymbol(dep: TaskDependency): ParsedDependencySymbol {
+  if (dep.symbol !== undefined) {
+    return { rawPath: dep.file_path, symbol: dep.symbol }
+  }
+  const hashIndex = dep.file_path.lastIndexOf('#')
+  if (hashIndex === -1) return { rawPath: dep.file_path }
+  const afterHash = dep.file_path.slice(hashIndex + 1).trim()
+  if (!afterHash || afterHash.includes('/') || afterHash.includes('\\')) {
+    return { rawPath: dep.file_path }
+  }
+  return { rawPath: dep.file_path.slice(0, hashIndex).trim(), symbol: afterHash }
+}
+
+function hasPersistedStatDrift(dep: TaskDependency, info: FileStatSnapshot): boolean {
+  if (dep.size !== undefined && info.size !== dep.size) return true
+  if (dep.mtimeMs !== undefined && Math.abs(info.mtimeMs - dep.mtimeMs) > MTIME_EPSILON_MS) {
+    return true
+  }
+  return false
+}
+
 function classifyLargeOrUnhashedFile(
   rel: string,
   dep: TaskDependency,
-  info: FileStatSnapshot,
-  snapshotKey: string
+  info: FileStatSnapshot
 ): string {
-  const recorded = largeFileSnapshots.get(snapshotKey)
   if (info.size > MAX_DEPENDENCY_HASH_BYTES) {
     if (dep.sha256) return `${rel} (modified; exceeds 1 MiB)`
-    if (recorded && (info.size !== recorded.size || info.mtimeMs !== recorded.mtimeMs)) {
+    if (hasPersistedStatDrift(dep, info)) {
       return `${rel} (modified; size/mtime drift)`
     }
     return `${rel} (unhashed; exceeds 1 MiB)`
   }
-  if (recorded && (info.size !== recorded.size || info.mtimeMs !== recorded.mtimeMs)) {
+  if (hasPersistedStatDrift(dep, info)) {
     return `${rel} (modified; size/mtime drift)`
   }
   return `${rel} (unhashed)`
+}
+
+/**
+ * Best-effort zero-subprocess async read of `.git/HEAD` (resolving `ref:` to the
+ * underlying commit SHA when present as a contained regular file).
+ */
+async function readWorkspaceGitHead(canonicalRoot: string): Promise<string | undefined> {
+  const gitDir = resolve(canonicalRoot, '.git')
+  const headPath = resolve(gitDir, 'HEAD')
+  try {
+    const headLink = await lstat(headPath)
+    if (!headLink.isFile() || headLink.size > MAX_GIT_HEAD_BYTES) return undefined
+    const canonicalHead = await realpath(headPath)
+    if (!isCanonicalWithinRoot(canonicalRoot, canonicalHead)) return undefined
+    const rawHead = (await readFile(canonicalHead, 'utf8')).trim()
+    if (!rawHead || rawHead.length > 128) return undefined
+    const refMatch = /^ref:\s*([^\s]+)$/.exec(rawHead)
+    if (refMatch) {
+      const refTarget = resolve(gitDir, refMatch[1])
+      try {
+        const refLink = await lstat(refTarget)
+        if (refLink.isFile() && refLink.size <= MAX_GIT_HEAD_BYTES) {
+          const canonicalRef = await realpath(refTarget)
+          if (isCanonicalWithinRoot(canonicalRoot, canonicalRef)) {
+            const commit = (await readFile(canonicalRef, 'utf8')).trim()
+            if (/^[a-f0-9]{7,64}$/i.test(commit)) return commit
+          }
+        }
+      } catch {
+        // Packed refs or unborn branch: fall back to the symbolic ref string.
+      }
+      return rawHead.slice(0, 128)
+    }
+    return rawHead
+  } catch {
+    return undefined
+  }
+}
+
+function buildFallbackExplicitDependency(rel: string, explicit: TaskDependency): TaskDependency {
+  const entry: TaskDependency = { file_path: rel }
+  if (explicit.sha256 !== undefined) entry.sha256 = explicit.sha256
+  if (explicit.symbol !== undefined) entry.symbol = explicit.symbol
+  if (explicit.snippetSha256 !== undefined) entry.snippetSha256 = explicit.snippetSha256
+  if (explicit.size !== undefined) entry.size = explicit.size
+  if (explicit.mtimeMs !== undefined) entry.mtimeMs = explicit.mtimeMs
+  return entry
 }
 
 async function snapshotTaskDependencies(
@@ -93,82 +162,109 @@ async function snapshotTaskDependencies(
     canonicalRoot = resolve(cwd)
   }
 
-  const explicitByRelPath = new Map<string, TaskDependency>()
-  const candidateRelPaths: string[] = []
+  const candidates: Array<{ rel: string; symbol?: string; explicit?: TaskDependency }> = []
   const seen = new Set<string>()
 
   if (progress.dependencies) {
     for (const dep of progress.dependencies) {
-      const rel = normalizeWorkspaceRelPath(cwd, dep.file_path)
-      if (!rel || seen.has(rel)) continue
-      seen.add(rel)
-      explicitByRelPath.set(rel, dep)
-      candidateRelPaths.push(rel)
+      const { rawPath, symbol } = splitOptionalSymbol(dep)
+      const rel = normalizeWorkspaceRelPath(cwd, rawPath)
+      if (!rel) continue
+      const dedupKey = symbol ? `${rel}#${symbol}` : rel
+      if (seen.has(dedupKey)) continue
+      seen.add(dedupKey)
+      const explicitEntry: TaskDependency =
+        symbol !== undefined && dep.symbol === undefined ? { ...dep, symbol } : dep
+      candidates.push(
+        symbol !== undefined
+          ? { rel, symbol, explicit: explicitEntry }
+          : { rel, explicit: explicitEntry }
+      )
     }
   }
 
   const notes = [progress.goal, ...progress.completed, ...progress.next, ...progress.blockers]
   for (const text of notes) {
     for (const match of text.matchAll(REFERENCED_PATH_TOKEN_RE)) {
-      if (candidateRelPaths.length >= MAX_AUTO_DEPENDENCIES) break
+      if (candidates.length >= MAX_AUTO_DEPENDENCIES) break
       const rel = normalizeWorkspaceRelPath(cwd, match[1])
       if (!rel || seen.has(rel)) continue
       seen.add(rel)
-      candidateRelPaths.push(rel)
+      candidates.push({ rel })
     }
   }
 
-  if (candidateRelPaths.length === 0) return progress
+  const gitHead = progress.gitHead ?? (await readWorkspaceGitHead(canonicalRoot))
+  if (candidates.length === 0) {
+    return gitHead !== undefined ? { ...progress, gitHead } : progress
+  }
 
   const resolvedDeps: TaskDependency[] = []
-  for (const rel of candidateRelPaths.slice(0, MAX_AUTO_DEPENDENCIES)) {
+  for (const candidate of candidates.slice(0, MAX_AUTO_DEPENDENCIES)) {
+    const { rel, symbol, explicit } = candidate
     const fullPath = resolve(cwd, rel)
     try {
       const canonicalTarget = await realpath(fullPath)
       if (!isCanonicalWithinRoot(canonicalRoot, canonicalTarget)) {
-        const explicit = explicitByRelPath.get(rel)
-        if (explicit) {
-          resolvedDeps.push(
-            explicit.sha256 ? { file_path: rel, sha256: explicit.sha256 } : { file_path: rel }
-          )
-        }
+        if (explicit) resolvedDeps.push(buildFallbackExplicitDependency(rel, explicit))
         continue
       }
       const info = await stat(canonicalTarget)
       if (info.isFile() && info.size <= MAX_DEPENDENCY_HASH_BYTES) {
         const content = await readFile(canonicalTarget)
-        resolvedDeps.push({ file_path: rel, sha256: sha256Hex(content) })
+        const entry: TaskDependency = {
+          file_path: rel,
+          sha256: sha256Hex(content),
+          size: info.size,
+          mtimeMs: info.mtimeMs
+        }
+        if (symbol !== undefined) {
+          entry.symbol = symbol
+          const block = extractSymbolSourceBlock(
+            content.toString('utf8'),
+            extname(canonicalTarget),
+            symbol
+          )
+          if (block !== null) {
+            entry.snippetSha256 = sha256Hex(Buffer.from(block.text, 'utf8'))
+          } else if (explicit?.snippetSha256 !== undefined) {
+            entry.snippetSha256 = explicit.snippetSha256
+          }
+        }
+        resolvedDeps.push(entry)
         continue
       }
       if (info.isFile() && info.size > MAX_DEPENDENCY_HASH_BYTES) {
-        recordLargeFileSnapshot(`${canonicalRoot}\0${rel}`, {
+        // Persist size/mtime directly on TaskDependency so large-file drift survives restarts.
+        resolvedDeps.push({
+          file_path: rel,
           size: info.size,
           mtimeMs: info.mtimeMs
         })
-        resolvedDeps.push({ file_path: rel })
         continue
       }
     } catch {
       // Ignore non-existent inferred paths unless explicitly provided by the caller.
     }
-    const explicit = explicitByRelPath.get(rel)
     if (explicit) {
-      resolvedDeps.push(
-        explicit.sha256 ? { file_path: rel, sha256: explicit.sha256 } : { file_path: rel }
-      )
+      resolvedDeps.push(buildFallbackExplicitDependency(rel, explicit))
     }
   }
 
-  if (resolvedDeps.length === 0 && progress.dependencies === undefined) {
-    return progress
+  const next: TaskProgress = { ...progress }
+  if (resolvedDeps.length > 0 || progress.dependencies !== undefined) {
+    next.dependencies = resolvedDeps
   }
-  return { ...progress, dependencies: resolvedDeps }
+  if (gitHead !== undefined) {
+    next.gitHead = gitHead
+  }
+  return next
 }
 
 /**
- * Synchronously verifies PlanFence derivation currency (`arXiv:2609.03340`) when injecting
- * a historical checkpoint handoff: reports referenced workspace files that changed,
- * were deleted, exceed the 1 MiB hash limit, or escape the workspace via symlinks.
+ * Lightweight synchronous PlanFence currency check using `statSync` + `realpathSync` only
+ * (zero main-thread `readFileSync`). Kept for backward-compatible sync callers; prefer
+ * `findStaleTaskDependenciesAsync` for full SHA-256 and symbol-snippet verification.
  */
 function findStaleTaskDependencies(progress: TaskProgress, cwd: string): string[] {
   if (!progress.dependencies?.length) return []
@@ -181,7 +277,8 @@ function findStaleTaskDependencies(progress: TaskProgress, cwd: string): string[
 
   const stale: string[] = []
   for (const dep of progress.dependencies) {
-    const rel = normalizeWorkspaceRelPath(cwd, dep.file_path)
+    const { rawPath } = splitOptionalSymbol(dep)
+    const rel = normalizeWorkspaceRelPath(cwd, rawPath)
     if (!rel) {
       stale.push(`${dep.file_path} (outside workspace)`)
       continue
@@ -198,20 +295,13 @@ function findStaleTaskDependencies(progress: TaskProgress, cwd: string): string[
         stale.push(`${rel} (not a file)`)
         continue
       }
+      const statSnapshot: FileStatSnapshot = { size: info.size, mtimeMs: info.mtimeMs }
       if (dep.sha256 && info.size <= MAX_DEPENDENCY_HASH_BYTES) {
-        const currentHash = sha256Hex(readFileSync(canonicalTarget))
-        if (currentHash !== dep.sha256) {
+        if (hasPersistedStatDrift(dep, statSnapshot)) {
           stale.push(`${rel} (modified)`)
         }
       } else {
-        stale.push(
-          classifyLargeOrUnhashedFile(
-            rel,
-            dep,
-            { size: info.size, mtimeMs: info.mtimeMs },
-            `${canonicalRoot}\0${rel}`
-          )
-        )
+        stale.push(classifyLargeOrUnhashedFile(rel, dep, statSnapshot))
       }
     } catch (error) {
       if (error instanceof Error && isMissingError(error)) {
@@ -225,14 +315,16 @@ function findStaleTaskDependencies(progress: TaskProgress, cwd: string): string[
 }
 
 /**
- * Asynchronously verifies PlanFence derivation currency with canonical symlink
- * containment checks and >1 MiB drift/unhashed reporting.
+ * Asynchronously verifies PlanFence v2 derivation currency (`node:fs/promises` only):
+ * - Canonical symlink containment and file checks
+ * - Whole-file SHA-256 and symbol-level `snippetSha256` verification (ignores unrelated edits)
+ * - Restart-safe persisted `size`/`mtimeMs` drift detection for >1 MiB files
+ * - Optional `.git/HEAD` movement detection when `gitHead` was recorded
  */
 async function findStaleTaskDependenciesAsync(
   progress: TaskProgress,
   cwd: string
 ): Promise<string[]> {
-  if (!progress.dependencies?.length) return []
   let canonicalRoot: string
   try {
     canonicalRoot = await realpath(resolve(cwd))
@@ -241,8 +333,9 @@ async function findStaleTaskDependenciesAsync(
   }
 
   const stale: string[] = []
-  for (const dep of progress.dependencies) {
-    const rel = normalizeWorkspaceRelPath(cwd, dep.file_path)
+  for (const dep of progress.dependencies ?? []) {
+    const { rawPath, symbol } = splitOptionalSymbol(dep)
+    const rel = normalizeWorkspaceRelPath(cwd, rawPath)
     if (!rel) {
       stale.push(`${dep.file_path} (outside workspace)`)
       continue
@@ -259,21 +352,36 @@ async function findStaleTaskDependenciesAsync(
         stale.push(`${rel} (not a file)`)
         continue
       }
-      if (dep.sha256 && info.size <= MAX_DEPENDENCY_HASH_BYTES) {
+      const statSnapshot: FileStatSnapshot = { size: info.size, mtimeMs: info.mtimeMs }
+      if (info.size > MAX_DEPENDENCY_HASH_BYTES) {
+        stale.push(classifyLargeOrUnhashedFile(rel, dep, statSnapshot))
+        continue
+      }
+      if (symbol && dep.snippetSha256) {
+        const bytes = await readFile(canonicalTarget)
+        if (dep.sha256 && sha256Hex(bytes) === dep.sha256) {
+          continue
+        }
+        const block = extractSymbolSourceBlock(
+          bytes.toString('utf8'),
+          extname(canonicalTarget),
+          symbol
+        )
+        if (block === null) {
+          stale.push(`${rel}#${symbol} (symbol missing)`)
+        } else if (sha256Hex(Buffer.from(block.text, 'utf8')) !== dep.snippetSha256) {
+          stale.push(`${rel}#${symbol} (symbol modified)`)
+        }
+        continue
+      }
+      if (dep.sha256) {
         const currentHash = sha256Hex(await readFile(canonicalTarget))
         if (currentHash !== dep.sha256) {
           stale.push(`${rel} (modified)`)
         }
-      } else {
-        stale.push(
-          classifyLargeOrUnhashedFile(
-            rel,
-            dep,
-            { size: info.size, mtimeMs: info.mtimeMs },
-            `${canonicalRoot}\0${rel}`
-          )
-        )
+        continue
       }
+      stale.push(classifyLargeOrUnhashedFile(rel, dep, statSnapshot))
     } catch (error) {
       if (error instanceof Error && isMissingError(error)) {
         stale.push(`${rel} (missing)`)
@@ -282,11 +390,46 @@ async function findStaleTaskDependenciesAsync(
       }
     }
   }
+
+  if (progress.gitHead) {
+    const currentHead = await readWorkspaceGitHead(canonicalRoot)
+    if (currentHead && currentHead !== progress.gitHead) {
+      stale.push(`git HEAD moved (${progress.gitHead.slice(0, 12)} -> ${currentHead.slice(0, 12)})`)
+    }
+  }
+
+  return stale
+}
+
+/**
+ * Verifies PlanFence v2 `memoryDependencies` against live memory store revisions via
+ * `MemoryContext.checkRevisions`.
+ */
+async function checkTaskMemoryDependencies(
+  progress: TaskProgress,
+  memory?: Pick<MemoryContext, 'checkRevisions'>
+): Promise<string[]> {
+  if (!progress.memoryDependencies?.length || !memory?.checkRevisions) return []
+  const results = await memory.checkRevisions(progress.memoryDependencies)
+  const stale: string[] = []
+  for (const item of results) {
+    if (!item.stale) continue
+    if (item.currentRevision === null) {
+      stale.push(
+        `${item.scope}/${item.key} (memory missing or deleted; expected rev ${item.expectedRevision})`
+      )
+    } else {
+      stale.push(
+        `${item.scope}/${item.key} (memory rev ${item.expectedRevision} -> ${item.currentRevision})`
+      )
+    }
+  }
   return stale
 }
 
 function createTaskProgressTools(
-  read: () => TaskProgress | null
+  read: () => TaskProgress | null,
+  options?: TaskProgressToolsOptions
 ): [AgentTool<z.infer<typeof emptyInput>>, AgentTool<TaskProgress>] {
   return [
     defineAgentTool({
@@ -299,28 +442,50 @@ function createTaskProgressTools(
       execute: async (_input, context) => {
         const progress = read()
         if (progress === null) return { output: 'null' }
-        const staleDependencies =
+        const [staleDependencies, staleMemoryDependencies] = await Promise.all([
           context.cwd && context.cwd !== '(no project workspace)'
-            ? await findStaleTaskDependenciesAsync(progress, context.cwd)
-            : []
-        if (staleDependencies.length === 0) {
+            ? findStaleTaskDependenciesAsync(progress, context.cwd)
+            : Promise.resolve([]),
+          checkTaskMemoryDependencies(progress, options?.memory)
+        ])
+        if (staleDependencies.length === 0 && staleMemoryDependencies.length === 0) {
           return { output: JSON.stringify(progress) }
         }
-        const currencyWarning = `Derivation currency warning: workspace files changed or could not be verified since this handoff was recorded (${staleDependencies.join(', ')}); re-read them before acting on historical notes.`
+        const warningParts: string[] = []
+        if (staleDependencies.length > 0) {
+          warningParts.push(`workspace files (${staleDependencies.join(', ')})`)
+        }
+        if (staleMemoryDependencies.length > 0) {
+          warningParts.push(`memory records (${staleMemoryDependencies.join(', ')})`)
+        }
+        const currencyWarning = `Derivation currency warning: ${warningParts.join(' and ')} changed or could not be verified since this handoff was recorded; re-read them before acting on historical notes.`
+        const payload: TaskProgress & {
+          staleDependencies?: string[]
+          staleMemoryDependencies?: string[]
+          currencyWarning: string
+        } = {
+          ...progress,
+          currencyWarning
+        }
+        const details: JsonObject = {}
+        if (staleDependencies.length > 0) {
+          payload.staleDependencies = staleDependencies
+          details.staleDependencies = staleDependencies
+        }
+        if (staleMemoryDependencies.length > 0) {
+          payload.staleMemoryDependencies = staleMemoryDependencies
+          details.staleMemoryDependencies = staleMemoryDependencies
+        }
         return {
-          output: JSON.stringify({
-            ...progress,
-            staleDependencies,
-            currencyWarning
-          }),
-          details: { staleDependencies }
+          output: JSON.stringify(payload),
+          details
         }
       }
     }),
     defineAgentTool({
       name: RECORD_TASK_PROGRESS,
       description:
-        'Replace the handoff at milestones or after a change of goal. Include the current goal, verified work with test or file references, next actions and blockers. Remove superseded plans. When complete, leave next and blockers empty. Keep secrets out.',
+        'Replace the handoff at milestones or after a change of goal. Include the current goal, verified work with test or file references, next actions, blockers, and optional symbol/memory dependencies. Remove superseded plans. When complete, leave next and blockers empty. Keep secrets out.',
       inputSchema: TaskProgressSchema,
       // The normal tool settlement is the only write. Serialize handoffs so a following
       // ReadTaskProgress in the same batch observes the acknowledged record.
@@ -335,13 +500,17 @@ function createTaskProgressTools(
 }
 
 export {
+  checkTaskMemoryDependencies,
   createTaskProgressTools,
   findStaleTaskDependencies,
   findStaleTaskDependenciesAsync,
   RECORD_TASK_PROGRESS,
   snapshotTaskDependencies,
   TaskDependencySchema,
+  TaskMemoryDependencySchema,
   TaskProgressSchema,
   type TaskDependency,
-  type TaskProgress
+  type TaskMemoryDependency,
+  type TaskProgress,
+  type TaskProgressToolsOptions
 }

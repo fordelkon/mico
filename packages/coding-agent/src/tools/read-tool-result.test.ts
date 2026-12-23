@@ -39,4 +39,62 @@ describe('ReadToolResult', () => {
     expect(result.isError).toBe(true)
     expect(result.output).not.toContain(output)
   })
+
+  it('user queries line slices regex and session search when calling ReadToolResult, then valid calls succeed and bad combos fail', async () => {
+    const observations = new TurnObservations()
+    const h1 = observations.storeExternal(
+      ['line 1 ok', 'line 2 E_AUTH_EXPIRED token', 'line 3 detail', 'line 4 done'].join('\n'),
+      { toolName: 'Bash' }
+    )
+    const h2 = observations.storeExternal(['alpha start', 'beta E_AUTH_EXPIRED retry'].join('\n'), {
+      toolName: 'Read'
+    })
+    const registry = createWorkspaceTools(process.cwd(), { observations })
+    const run = async (input: Record<string, string | number>) =>
+      (
+        await registry.execute(
+          { toolName: 'ReadToolResult', toolCallId: 'rtr', input },
+          new AbortController().signal
+        )
+      ).result
+
+    const slice = await run({ handle: h1, lineStart: 2, lineEnd: 3 })
+    expect(slice.isError).toBe(false)
+    expect(JSON.parse(slice.output)).toEqual({
+      handle: h1,
+      startLine: 2,
+      endLine: 3,
+      totalLines: 4,
+      text: 'line 2 E_AUTH_EXPIRED token\nline 3 detail',
+      hasMore: true
+    })
+
+    const regexRes = await run({ handle: h1, regex: 'E_AUTH_[A-Z]+' })
+    expect(regexRes.isError).toBe(false)
+    expect(JSON.parse(regexRes.output)).toEqual({
+      handle: h1,
+      regex: 'E_AUTH_[A-Z]+',
+      matchCount: 1,
+      matches: [{ line: 2, text: 'line 2 E_AUTH_EXPIRED token' }]
+    })
+
+    // Cross-session query works without passing handle.
+    const queryAll = await run({ query: 'E_AUTH_EXPIRED' })
+    expect(queryAll.isError).toBe(false)
+    const parsedAll = JSON.parse(queryAll.output)
+    expect(parsedAll.handle).toBeNull()
+    expect(parsedAll.hits.map((hit: { handle: string }) => hit.handle).sort()).toEqual(
+      [h1, h2].sort()
+    )
+
+    // Scoped query filters to one handle.
+    const queryScoped = await run({ handle: h2, query: 'E_AUTH_EXPIRED' })
+    expect(queryScoped.isError).toBe(false)
+    expect(JSON.parse(queryScoped.output).hits).toHaveLength(1)
+
+    // Missing both handle and query, reversed line range, and bad regex fail validation.
+    expect((await run({})).isError).toBe(true)
+    expect((await run({ handle: h1, lineStart: 4, lineEnd: 2 })).isError).toBe(true)
+    expect((await run({ handle: h1, regex: '[unclosed' })).isError).toBe(true)
+  })
 })

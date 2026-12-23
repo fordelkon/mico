@@ -11,17 +11,34 @@ const assignment = z.string().trim().min(1).max(2_048)
 const ResearchModeSchema = z.enum(['isolated', 'fork'])
 type ResearchMode = z.infer<typeof ResearchModeSchema>
 
+const ResearchPremiseKindSchema = z.enum(['checked', 'memory', 'hypothesis'])
+type ResearchPremiseKind = z.infer<typeof ResearchPremiseKindSchema>
+
+const ResearchPremiseSchema = z.strictObject({
+  kind: ResearchPremiseKindSchema,
+  source: z.string().trim().min(1).max(256),
+  claim: z.string().trim().min(1).max(512)
+})
+type ResearchPremise = z.infer<typeof ResearchPremiseSchema>
+
 const ResearchInputSchema = z.strictObject({
   tasks: z
     .array(assignment)
     .min(1)
     .max(MAX_TASKS_PER_BATCH)
     .describe(
-      'Up to 3 independent workspace questions. Avoid single-file or <=3-step lookups (run parallel Read/Grep directly to avoid the 1.5-3.3x Carpool delegation tax). Premise-guard: tag confirmed facts as [verified: path:line] and unverified guesses as [hypothesis] so workers verify assumptions before citing them.'
+      'Up to 3 independent workspace questions. Avoid single-file or <=3-step lookups (run parallel Read/Grep directly to avoid the 1.5-3.3x Carpool delegation tax). Premise-guard: tag Fact:/Memory: assertions with [checked: path:line], [memory: scope/key], or [hypothesis], or supply structured premises.'
     ),
   mode: ResearchModeSchema.optional().describe(
     "Routing mode: 'isolated' (default) runs clean-room workers for independent searches or unbiased audits; 'fork' inherits the parent's warm KV-cache prefix to continue deep investigation over heavy already-loaded context (falls back to 'isolated' when cache is cold)."
-  )
+  ),
+  premises: z
+    .array(ResearchPremiseSchema)
+    .max(16)
+    .optional()
+    .describe(
+      'Optional structured premises passed to workers with explicit provenance (checked, memory, or hypothesis). Workers verify [memory] and [hypothesis] items and emit a Premise Verdicts section.'
+    )
 })
 const ResearchResultsSchema = z
   .array(
@@ -64,7 +81,11 @@ export {
   parseResearchResults,
   ResearchInputSchema,
   ResearchModeSchema,
+  ResearchPremiseKindSchema,
+  ResearchPremiseSchema,
   ResearchResultsSchema,
   type ResearchMode,
+  type ResearchPremise,
+  type ResearchPremiseKind,
   type ResearchResult
 }

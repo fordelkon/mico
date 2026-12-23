@@ -1,9 +1,12 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
+import { TurnObservations } from '../context/observations'
 import { defineAgentTool, registerTool } from './contract'
+import type { FoldContextOutcome, FoldContextRequest } from './fold-context-tool'
+import type { McpTool } from './mcp-tools'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 import { createWorkspaceTools } from './workspace-tools'
 
@@ -108,5 +111,72 @@ describe('createWorkspaceTools', () => {
     )
     expect(execution.result).toMatchObject({ isError: false, output: 'virtual-content:tagged' })
     expect(intercepted).toEqual(['before:Read', 'after:Read'])
+  })
+
+  it('user configures foldContext and onSpillObservation when creating full workspace tools, then FoldContext registers and MCP spills persist', async () => {
+    const cwd = await createTemporaryWorkspace('mico-workspace-tools-fold-')
+    const observations = new TurnObservations()
+    const onFold = vi.fn<(req: FoldContextRequest) => FoldContextOutcome>(() => ({
+      foldedCalls: 2,
+      estimatedTokensSaved: 900
+    }))
+    const bigMcpPayload = 'payload-'.repeat(3_000)
+    const mcpTool: McpTool = {
+      serverId: '11111111-1111-4111-8111-111111111111',
+      serverName: 'docs',
+      target: 'stdio:docs',
+      name: 'fetch_doc',
+      description: 'Fetch a document.',
+      inputSchema: { type: 'object', properties: {} },
+      call: async () => bigMcpPayload
+    }
+
+    const full = createWorkspaceTools(cwd, {
+      toolProfile: 'full',
+      observations,
+      foldContext: { onFold },
+      mcpTools: [mcpTool],
+      onSpillObservation: (text, meta) =>
+        observations.storeExternal(text, { toolName: meta.toolName, kind: 'mcp_output' }),
+      requestApproval: async () => true
+    })
+
+    expect(full.definitions.map((tool) => tool.name)).toContain('FoldContext')
+    // Non-full profiles remain backward-compatible and do not register FoldContext.
+    expect(
+      createWorkspaceTools(cwd, {
+        toolProfile: 'standard',
+        foldContext: { onFold }
+      }).definitions.map((tool) => tool.name)
+    ).not.toContain('FoldContext')
+
+    const foldExec = await full.execute(
+      {
+        toolName: 'FoldContext',
+        toolCallId: 'f1',
+        input: { spanKey: 'docs-pass', gist: 'Summarized docs lookup.' }
+      },
+      new AbortController().signal
+    )
+    expect(foldExec.result.isError).toBe(false)
+    expect(onFold).toHaveBeenCalledTimes(1)
+
+    const mcpExec = await full.execute(
+      {
+        toolName: 'CallMcpTool',
+        toolCallId: 'm1',
+        input: {
+          serverId: mcpTool.serverId,
+          tool: mcpTool.name,
+          arguments: {}
+        }
+      },
+      new AbortController().signal
+    )
+    expect(mcpExec.result.isError).toBe(false)
+    const parsedMcp = JSON.parse(mcpExec.result.output)
+    expect(parsedMcp.isTruncated).toBe(true)
+    expect(parsedMcp.handle).toMatch(/^[a-f0-9]{24}$/)
+    expect(observations.get(parsedMcp.handle)).toBe(bigMcpPayload)
   })
 })
