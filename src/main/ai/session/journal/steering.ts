@@ -5,15 +5,20 @@ import {
   TurnSteerRequestSchema
 } from '@mico/coding-agent/contracts'
 import type { SessionDatabase } from '@main/data/sessions/database'
-import { assertPayloadDigest } from './event-integrity'
+import { canonicalJson } from '@main/data/canonical-json'
+import { assertDigestMatches, buildSteeringDigestPayload, digest } from './event-integrity'
 import type { RunRow, SessionEventLog } from './event-log'
 
-type ReceiptRow = {
+type SteeringRow = {
+  session_id: string
+  id: string
+  run_id: string
   turn_id: string
   ordinal: number
-  status: RunRow['status']
-  kind: 'steering_received' | 'steering_applied'
-  payload_json: string
+  run_status: RunRow['status']
+  request_id: string
+  text: string
+  status: 'pending' | 'applied' | 'expired'
   payload_digest: string
 }
 
@@ -23,43 +28,61 @@ class SessionSteering {
     private readonly events: SessionEventLog
   ) {}
 
-  // The partial index keeps conversations without updates independent of transcript size.
   list(sessionId: string, filter?: { id: string } | { runId: string }): SteeringReceipt[] {
-    const conditions = filter
+    const rows = filter
       ? 'id' in filter
-        ? "AND json_extract(e.payload_json, '$.id') = ?"
-        : 'AND e.run_id = ?'
-      : ''
-    const args = filter ? ['id' in filter ? filter.id : filter.runId] : []
-    // SAFETY: the fixed joins select receipt events and their owning run and turn.
-    const rows = this.database.connection
-      .prepare(`
-        SELECT runs.turn_id, turns.ordinal, runs.status, e.kind, e.payload_json, e.payload_digest
-        FROM runtime_events e INDEXED BY runtime_events_steering
-        JOIN runs ON runs.id = e.run_id JOIN turns ON turns.id = runs.turn_id
-        WHERE e.session_id = ? AND e.kind IN ('steering_received', 'steering_applied')
-          ${conditions}
-        ORDER BY e.session_sequence`)
-      .all(sessionId, ...args) as ReceiptRow[]
-    const receipts = new Map<string, SteeringReceipt>()
-    for (const row of rows) {
-      assertPayloadDigest(row)
-      if (row.kind === 'steering_received') {
-        const request = TurnSteerRequestSchema.parse(JSON.parse(row.payload_json))
-        // A cancelled or interrupted attempt can never deliver its remaining updates.
-        receipts.set(request.id, {
-          ...request,
-          turnId: row.turn_id,
-          turnOrdinal: row.ordinal,
-          status: row.status === 'running' ? 'pending' : 'expired'
-        })
-      } else {
-        const receipt = receipts.get(JSON.parse(row.payload_json).id)
-        if (!receipt) throw new Error('Missing steering receipt for this reply.')
-        receipt.status = 'applied'
+        ? this.database.connection
+            .prepare<[string, string], SteeringRow>(
+              `SELECT ts.session_id, ts.id, ts.run_id, ts.turn_id, t.ordinal,
+                      r.status AS run_status, ts.request_id, ts.text, ts.status, ts.payload_digest
+               FROM turn_steering ts
+               JOIN runs r ON r.id = ts.run_id
+               JOIN turns t ON t.id = ts.turn_id
+               WHERE ts.session_id = ? AND ts.id = ?
+               ORDER BY ts.received_seq`
+            )
+            .all(sessionId, filter.id)
+        : this.database.connection
+            .prepare<[string, string], SteeringRow>(
+              `SELECT ts.session_id, ts.id, ts.run_id, ts.turn_id, t.ordinal,
+                      r.status AS run_status, ts.request_id, ts.text, ts.status, ts.payload_digest
+               FROM turn_steering ts
+               JOIN runs r ON r.id = ts.run_id
+               JOIN turns t ON t.id = ts.turn_id
+               WHERE ts.session_id = ? AND ts.run_id = ?
+               ORDER BY ts.received_seq`
+            )
+            .all(sessionId, filter.runId)
+      : this.database.connection
+          .prepare<[string], SteeringRow>(
+            `SELECT ts.session_id, ts.id, ts.run_id, ts.turn_id, t.ordinal,
+                    r.status AS run_status, ts.request_id, ts.text, ts.status, ts.payload_digest
+             FROM turn_steering ts
+             JOIN runs r ON r.id = ts.run_id
+             JOIN turns t ON t.id = ts.turn_id
+             WHERE ts.session_id = ?
+             ORDER BY ts.received_seq`
+          )
+          .all(sessionId)
+
+    return rows.map((row) => {
+      const request = TurnSteerRequestSchema.parse({
+        sessionId: row.session_id,
+        requestId: row.request_id,
+        id: row.id,
+        text: row.text
+      })
+      assertDigestMatches(buildSteeringDigestPayload(request), row.payload_digest)
+      // A cancelled or interrupted attempt can never deliver its remaining updates.
+      const status: SteeringReceipt['status'] =
+        row.status === 'applied' ? 'applied' : row.run_status === 'running' ? 'pending' : 'expired'
+      return {
+        ...request,
+        turnId: row.turn_id,
+        turnOrdinal: row.ordinal,
+        status
       }
-    }
-    return [...receipts.values()]
+    })
   }
 
   receive(runId: string, input: TurnSteerRequest): SteeringReceipt {
@@ -75,16 +98,46 @@ class SessionSteering {
         throw new Error(
           'This update ID is already in use. Review previous updates before resending.'
         )
-      // SAFETY: a running attempt references exactly one turn, and COUNT returns a number.
       const turn = this.database.connection
-        .prepare(`
-        SELECT ordinal, (SELECT count(*) FROM runtime_events
-          WHERE run_id = ? AND kind = 'steering_received') AS received
-        FROM turns WHERE id = ?`)
-        .get(runId, run.turn_id) as { ordinal: number; received: number }
+        .prepare<[string, string], { ordinal: number; received: number }>(
+          `SELECT ordinal, (SELECT count(*) FROM turn_steering WHERE run_id = ?) AS received
+           FROM turns WHERE id = ?`
+        )
+        .get(runId, run.turn_id)
+      if (!turn) throw new Error('Turn does not exist.')
       if (turn.received >= MAX_STEERING_UPDATES)
         throw new Error('This reply has reached its update limit. Queue a follow-up instead.')
-      this.events.appendEvent(run, 'steering_received', request)
+
+      const payloadDigest = digest(buildSteeringDigestPayload(request))
+      const appended = this.events.appendNode({
+        sessionId: run.session_id,
+        runId: run.id,
+        turnId: run.turn_id,
+        kind: 'steering_received',
+        payloadDigest,
+        meta: { id: request.id }
+      })
+      this.database.connection
+        .prepare(
+          `INSERT INTO turn_steering (
+             session_id, id, run_id, turn_id, request_id, text, status,
+             received_seq, applied_seq, applied_step, payload_digest,
+             created_tx, updated_tx, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, NULL, NULL, ?, ?, ?, ?)`
+        )
+        .run(
+          run.session_id,
+          request.id,
+          run.id,
+          run.turn_id,
+          request.requestId,
+          request.text,
+          appended.sessionSequence,
+          payloadDigest,
+          appended.txId,
+          appended.txId,
+          appended.createdAt
+        )
       return { ...request, turnId: run.turn_id, turnOrdinal: turn.ordinal, status: 'pending' }
     })
   }
@@ -94,12 +147,40 @@ class SessionSteering {
       const pending = this.list(run.session_id, { runId: run.id }).filter(
         (item) => item.status === 'pending'
       )
+      const latestStep = this.database.connection
+        .prepare<[string], { step_index: number | null }>(
+          'SELECT MAX(step_index) AS step_index FROM model_steps WHERE run_id = ?'
+        )
+        .get(run.id)
+      const appliedStep = latestStep?.step_index ?? null
       for (const [index, id] of ids.entries()) {
         if (pending[index]?.id !== id)
           throw new Error('The pending updates changed. Review the conversation before continuing.')
-        this.events.appendEvent(run, 'steering_applied', { id })
+        const appended = this.events.appendNode({
+          sessionId: run.session_id,
+          runId: run.id,
+          turnId: run.turn_id,
+          kind: 'steering_applied',
+          payloadDigest: digest(canonicalJson({ id })),
+          meta: { id }
+        })
+        this.database.connection
+          .prepare(
+            `UPDATE turn_steering
+             SET status = 'applied', applied_seq = ?, applied_step = ?, updated_tx = ?
+             WHERE session_id = ? AND id = ?`
+          )
+          .run(appended.sessionSequence, appliedStep, appended.txId, run.session_id, id)
       }
     })
+  }
+
+  expirePending(runId: string, txId: number): void {
+    this.database.connection
+      .prepare(
+        "UPDATE turn_steering SET status = 'expired', updated_tx = ? WHERE run_id = ? AND status = 'pending'"
+      )
+      .run(txId, runId)
   }
 }
 

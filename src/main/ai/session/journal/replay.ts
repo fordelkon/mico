@@ -26,10 +26,30 @@ function getSessionReplay(
   const summary: ChatProviderMessage[] = checkpoint
     ? [toProviderCheckpointContext(checkpoint.summary)]
     : []
-  // SAFETY: the column list matches the declared RunRow fields exactly.
   const relevant = database.connection
-    .prepare(
-      `SELECT runs.id, runs.session_id, runs.turn_id, runs.attempt, runs.status FROM runs JOIN runtime_events e ON e.run_id = runs.id AND e.kind = 'run_started' WHERE runs.session_id = ? AND (runs.turn_id = ? AND runs.attempt < ? OR EXISTS (SELECT 1 FROM runs accepted JOIN runtime_events terminal ON terminal.run_id = accepted.id AND terminal.kind IN ('run_completed','run_cancelled') WHERE accepted.turn_id = runs.turn_id AND runs.attempt <= accepted.attempt AND terminal.session_sequence > ? AND terminal.session_sequence < COALESCE(?, (SELECT session_sequence FROM runtime_events WHERE run_id = ? AND kind = 'run_started'), 9007199254740991))) ORDER BY e.session_sequence`
+    .prepare<[string, string | null, number, number, number | null, string | null], RunRow>(
+      `SELECT r.id, r.session_id, r.turn_id, r.attempt, r.status
+       FROM runs r
+       WHERE r.session_id = ?
+         AND r.started_seq IS NOT NULL
+         AND (
+           (r.turn_id = ? AND r.attempt < ?)
+           OR EXISTS (
+             SELECT 1
+             FROM runs accepted
+             WHERE accepted.turn_id = r.turn_id
+               AND accepted.status IN ('completed', 'cancelled')
+               AND accepted.terminal_seq IS NOT NULL
+               AND r.attempt <= accepted.attempt
+               AND accepted.terminal_seq > ?
+               AND accepted.terminal_seq < COALESCE(
+                 ?,
+                 (SELECT started_seq FROM runs WHERE id = ?),
+                 9007199254740991
+               )
+           )
+         )
+       ORDER BY r.started_seq`
     )
     .all(
       sessionId,
@@ -38,11 +58,9 @@ function getSessionReplay(
       throughSequence,
       'throughSequence' in target ? target.throughSequence + 1 : null,
       run?.id ?? null
-    ) as RunRow[]
+    )
   // Legacy assembly remains authoritative unless a checkpoint requires per-run
-  // continuation ownership or this history contains the new journal.
-  // SAFETY: reachable histories order run_started after the prior terminal event,
-  // because the runtime blocks retrying an earlier failure once a later turn completes.
+  // continuation ownership or this history contains accepted model steps.
   if (
     !checkpoint &&
     !('throughSequence' in target) &&

@@ -24,6 +24,10 @@ class SessionDatabase {
     this.dependencies = { ...defaultDependencies, ...dependencies }
   }
 
+  get isOpen(): boolean {
+    return Boolean(this.sqlite?.connection.open)
+  }
+
   get connection(): Database.Database {
     if (!this.sqlite) throw new Error('Session database is not initialized.')
     return this.sqlite.connection

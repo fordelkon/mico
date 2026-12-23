@@ -60,7 +60,7 @@ describe('Checkpoint provider replay', () => {
       else tail.recordStep({ index: 2, assistant: final, toolResults: [] })
       tail.complete(final)
       const history = () =>
-        database.connection.prepare('SELECT * FROM runtime_events ORDER BY session_sequence').all()
+        database.connection.prepare('SELECT * FROM session_nodes ORDER BY session_sequence').all()
       const before = history()
       const transcript = service.loadSession(session.id).messages
       service.acceptContextCheckpoint({

@@ -3,6 +3,7 @@ import { type ChatProvider, type ProviderStreamPart, providerFinish } from '@mic
 import { CodingAgent } from '@mico/coding-agent'
 import type { UIMessageChunk } from 'ai'
 import { afterEach, describe, expect, it } from 'vitest'
+import { CasBlobStore } from '@main/data/cas-blob-store'
 import { SessionDatabase } from '@main/data/sessions/database'
 import { ToolApprovals } from './approvals'
 import { SqliteSessionStore } from './sqlite-session-store'
@@ -134,27 +135,55 @@ type NoticePayload = {
   sourceDigest: string
 }
 
-function payloadRows<T>(database: SessionDatabase, sessionId: string, kind: string): T[] {
-  // SAFETY: the fixed SELECT returns schema-owned payload_json columns.
-  return (
-    (
-      database.connection
-        .prepare(
-          'SELECT payload_json FROM runtime_events WHERE session_id = ? AND kind = ? ORDER BY session_sequence'
-        )
-        .all(sessionId, kind) as { payload_json: string }[]
-    )
-      // SAFETY: the selected kind identifies payloads written by the runtime owner.
-      .map((row) => JSON.parse(row.payload_json) as T)
-  )
-}
-
 function checkpoints(database: SessionDatabase, sessionId: string): CheckpointPayload[] {
-  return payloadRows<CheckpointPayload>(database, sessionId, 'context_checkpoint_recorded')
+  const blobs = new CasBlobStore(database.connection)
+  const rows = database.connection
+    .prepare<
+      [string],
+      {
+        trigger: 'manual'
+        summary_blob_digest: string
+        through_sequence: number
+        source_digest: string
+      }
+    >(
+      `SELECT trigger, summary_blob_digest, through_sequence, source_digest
+       FROM context_checkpoints
+       WHERE session_id = ?
+       ORDER BY session_sequence`
+    )
+    .all(sessionId)
+  return rows.map((row) => ({
+    trigger: row.trigger,
+    summary: blobs.getText(row.summary_blob_digest) ?? '',
+    coverage: { throughSequence: row.through_sequence },
+    sourceDigest: row.source_digest
+  }))
 }
 
 function notices(database: SessionDatabase, sessionId: string): NoticePayload[] {
-  return payloadRows<NoticePayload>(database, sessionId, 'compaction_notice_recorded')
+  const rows = database.connection
+    .prepare<
+      [string],
+      {
+        reason: string
+        message: string
+        through_sequence: number
+        source_digest: string
+      }
+    >(
+      `SELECT reason, message, through_sequence, source_digest
+       FROM compaction_notices
+       WHERE session_id = ?
+       ORDER BY session_sequence`
+    )
+    .all(sessionId)
+  return rows.map((row) => ({
+    reason: row.reason,
+    message: row.message,
+    coverage: { throughSequence: row.through_sequence },
+    sourceDigest: row.source_digest
+  }))
 }
 
 describe('Desktop compaction integration', () => {
@@ -198,9 +227,9 @@ describe('Desktop compaction integration', () => {
     })
     database.connection
       .prepare(
-        "UPDATE runtime_events SET payload_json = ?, payload_digest = ? WHERE session_id = ? AND kind = 'assistant_output_finalized'"
+        "UPDATE session_nodes SET payload_digest = ? WHERE session_id = ? AND kind = 'assistant_output_finalized'"
       )
-      .run(payload, createHash('sha256').update(payload).digest('hex'), session.id)
+      .run(createHash('sha256').update(payload).digest('hex'), session.id)
     resolve([textDelta('Summary.'), providerFinish({ reason: 'stop' })])
 
     const outcome = await pending
@@ -325,8 +354,7 @@ describe('Desktop compaction integration', () => {
   it('user retries after a notice write fails when storage recovers, then the session accepts another turn and summary', async () => {
     const { database, runtime, session } = await createHarness()
     completeTurn(runtime, session.id, 'first')
-    database.connection.exec(`CREATE TRIGGER reject_compaction_notices BEFORE INSERT ON runtime_events
-      WHEN NEW.kind = 'compaction_notice_recorded'
+    database.connection.exec(`CREATE TRIGGER reject_compaction_notices BEFORE INSERT ON compaction_notices
       BEGIN SELECT RAISE(FAIL, 'notice persistence failed'); END;`)
     const compactor = await createCompactor({
       runtime,

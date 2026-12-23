@@ -110,7 +110,7 @@ describe('TurnExecutor recovery', () => {
       metadata: { completionState: 'stopped' }
     })
     const settlements = database.connection
-      .prepare("SELECT COUNT(*) AS count FROM runtime_events WHERE kind = 'tool_execution_settled'")
+      .prepare("SELECT COUNT(*) AS count FROM tool_ledger WHERE state = 'settled'")
       .get()
     expect(settlements).toEqual({ count: 1 })
   })

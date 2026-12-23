@@ -1,4 +1,5 @@
 import type { SessionDatabase } from '@main/data/sessions/database'
+import { beginTx, SessionLeaseManager } from '@main/data/mvcc'
 import {
   type ChatMessage,
   type ExecutionProfileSnapshot,
@@ -8,11 +9,16 @@ import {
 } from '@mico/coding-agent/contracts'
 import { FOLLOW_UP_PREFIX } from '@shared/ipc/schemas/follow-ups'
 import { canonicalJson } from '@main/data/canonical-json'
+import * as z from 'zod'
+import { digest } from './journal/event-integrity'
 import type { RunRow, SessionEventLog } from './journal/event-log'
 import { getSessionReplay } from './journal/replay'
+import type { SessionSteering } from './journal/steering'
 import type { SessionToolJournal } from './journal/tool-journal'
-import { visibleMessage } from './journal/transcript'
+import { type VisibleMessage, visibleMessage } from './journal/transcript'
 import type { SessionFollowUps } from './follow-ups'
+
+const DEFAULT_RUN_LEASE_TTL_MS = 24 * 60 * 60_000
 
 type StartedRun = {
   runId: string
@@ -42,6 +48,21 @@ type AcceptedRun = {
   replay?: ReturnType<typeof getSessionReplay>
 }
 
+const RunJsonSchema = z.json()
+
+type RunStartPayload = {
+  attempt: number
+  profile: ExecutionProfileSnapshot
+  requestId: string
+  retryRunId?: string
+}
+
+type RunSerializable = VisibleMessage | ExecutionProfileSnapshot | TurnFailure | RunStartPayload
+
+function serializeCanonical(value: RunSerializable): string {
+  return canonicalJson(RunJsonSchema.parse(JSON.parse(JSON.stringify(value))))
+}
+
 const interruptedFailure: TurnFailure = {
   code: 'process_interrupted',
   message: 'The app closed while this run was active.'
@@ -60,11 +81,17 @@ class SessionRuns {
       database: SessionDatabase
       createId: () => string
       now: () => number
+      ownerId: string
     },
     private readonly eventLog: SessionEventLog,
     private readonly journal: SessionToolJournal,
-    private readonly followUps: SessionFollowUps
+    private readonly followUps: SessionFollowUps,
+    private readonly steering: SessionSteering
   ) {}
+
+  private get leases(): SessionLeaseManager {
+    return new SessionLeaseManager(this.dependencies.database.connection)
+  }
 
   get(id: string): RunRow {
     const row = this.dependencies.database.connection
@@ -100,15 +127,55 @@ class SessionRuns {
     if (requestId.startsWith(FOLLOW_UP_PREFIX))
       this.followUps.consume(sessionId, requestId, userMessage)
     const checkpointEventId = this.eventLog.checkpoints.latestId(sessionId)
-    this.dependencies.database.connection
-      .prepare(
-        'INSERT INTO turns (id, session_id, ordinal, created_at, checkpoint_event_id) VALUES (?, ?, ?, ?, ?)'
-      )
-      .run(turnId, sessionId, turnOrdinal, now, checkpointEventId)
+    const branchId = this.eventLog.getActiveBranchId(sessionId)
+    const visible = visibleMessage(userMessage)
+    const userMessageJson = serializeCanonical(visible)
+    const userMessageDigest = digest(userMessageJson)
+    const db = this.dependencies.database.connection
+    const turnTxId = beginTx(db, {
+      sessionId,
+      actor: this.dependencies.ownerId,
+      op: 'create_turn',
+      now
+    })
+    const userBlob = this.eventLog.blobs.putText(userMessageJson, {
+      encoding: 'json',
+      txId: turnTxId,
+      now
+    })
+    db.prepare(
+      `INSERT INTO turns (
+         id, session_id, branch_id, ordinal, checkpoint_event_id,
+         user_message_blob_digest, user_message_digest,
+         turn_context_blob_digest, turn_context_digest, created_tx, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)`
+    ).run(
+      turnId,
+      sessionId,
+      branchId,
+      turnOrdinal,
+      checkpointEventId,
+      userBlob.digest,
+      userMessageDigest,
+      turnTxId,
+      now
+    )
     return this.insertRun(
-      { id: runId, session_id: sessionId, turn_id: turnId, attempt: 1, status: 'running' },
+      {
+        id: runId,
+        session_id: sessionId,
+        turn_id: turnId,
+        branch_id: branchId,
+        attempt: 1,
+        status: 'running'
+      },
       now,
-      { requestId, profile, userMessage }
+      {
+        requestId,
+        profile,
+        userMessageBlobDigest: userBlob.digest,
+        userMessageDigest
+      }
     )
   }
 
@@ -119,11 +186,14 @@ class SessionRuns {
         throw new Error('Request ID was already used to start a new turn.')
       this.assertRetryReplay(existing, userMessage)
       if (retryRunId) {
-        const source = this.dependencies.database.connection
-          .prepare('SELECT id FROM runs WHERE turn_id = ? AND attempt = ?')
-          .get(existing.turn_id, existing.attempt - 1)
-        // SAFETY: the fixed SELECT returns only the source run identity.
-        if (!source || (source as { id: string }).id !== retryRunId)
+        const expectedSourceId =
+          existing.retry_source_run_id ??
+          this.dependencies.database.connection
+            .prepare<[string, number], { id: string }>(
+              'SELECT id FROM runs WHERE turn_id = ? AND attempt = ?'
+            )
+            .get(existing.turn_id, existing.attempt - 1)?.id
+        if (!expectedSourceId || expectedSourceId !== retryRunId)
           throw new Error('Request ID was already used with a different retry source.')
       }
       return { started: this.toStartedRun(existing) }
@@ -140,11 +210,13 @@ class SessionRuns {
       .get(failed.turn_id)
     if (!previous) throw new Error('Run does not exist.')
     const profile = this.eventLog.getExecutionProfile(failed.id)
+    const branchId = failed.branch_id ?? this.eventLog.getActiveBranchId(sessionId)
     return this.insertRun(
       {
         id: runId,
         session_id: sessionId,
         turn_id: failed.turn_id,
+        branch_id: branchId,
         attempt: previous.attempt + 1,
         status: 'running'
       },
@@ -157,23 +229,99 @@ class SessionRuns {
     run: RunRow,
     now: number,
     request: { requestId: string; profile: ExecutionProfileSnapshot } & (
-      | { userMessage: ChatMessage }
+      | { userMessageBlobDigest: string; userMessageDigest: string }
       | { retryRunId: string }
     )
   ): AcceptedRun {
-    this.dependencies.database.connection
-      .prepare(`INSERT INTO runs (id, session_id, turn_id, attempt, status, started_at, finished_at, failure_json)
-        VALUES (?, ?, ?, ?, 'running', ?, NULL, NULL)`)
-      .run(run.id, run.session_id, run.turn_id, run.attempt, now)
-    this.eventLog.appendEvent(run, 'run_started', {
-      attempt: run.attempt,
-      profile: request.profile,
-      requestId: request.requestId,
-      retryRunId: 'retryRunId' in request ? request.retryRunId : undefined
+    const leases = this.leases
+    // No active run exists (assertIdle already ran), so clear any stale run lease before acquiring.
+    leases.release({ sessionId: run.session_id, leaseKind: 'run' })
+    const runLease = leases.acquireOrThrow(
+      {
+        sessionId: run.session_id,
+        leaseKind: 'run',
+        ownerId: this.dependencies.ownerId,
+        ttlMs: DEFAULT_RUN_LEASE_TTL_MS,
+        now
+      },
+      'Session already has an active run.'
+    )
+    const branchId = run.branch_id ?? this.eventLog.getActiveBranchId(run.session_id)
+    const profileJson = serializeCanonical(request.profile)
+    const profileDigest = digest(profileJson)
+    const retrySourceRunId = 'retryRunId' in request ? request.retryRunId : null
+    const db = this.dependencies.database.connection
+    db.prepare(
+      `INSERT INTO runs (
+         id, session_id, branch_id, turn_id, attempt, request_id, retry_source_run_id,
+         status, lease_epoch, provider_id, model_id, profile_json, profile_digest,
+         started_at, finished_at, failure_json
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, NULL, NULL)`
+    ).run(
+      run.id,
+      run.session_id,
+      branchId,
+      run.turn_id,
+      run.attempt,
+      request.requestId,
+      retrySourceRunId,
+      runLease.leaseEpoch,
+      request.profile.providerId,
+      request.profile.modelId,
+      profileJson,
+      profileDigest,
+      now
+    )
+
+    const startPayload: RunStartPayload =
+      retrySourceRunId === null
+        ? {
+            attempt: run.attempt,
+            profile: request.profile,
+            requestId: request.requestId
+          }
+        : {
+            attempt: run.attempt,
+            profile: request.profile,
+            requestId: request.requestId,
+            retryRunId: retrySourceRunId
+          }
+    const startedNode = this.eventLog.appendNode({
+      sessionId: run.session_id,
+      runId: run.id,
+      turnId: run.turn_id,
+      kind: 'run_started',
+      payloadDigest: digest(serializeCanonical(startPayload)),
+      actor: this.dependencies.ownerId,
+      createdAt: now
     })
-    if ('userMessage' in request) {
-      this.eventLog.appendEvent(run, 'user_message_recorded', {
-        message: visibleMessage(request.userMessage)
+    db.prepare('UPDATE runs SET started_seq = ? WHERE id = ?').run(
+      startedNode.sessionSequence,
+      run.id
+    )
+
+    this.eventLog.recordAudit({
+      txId: startedNode.txId,
+      sessionId: run.session_id,
+      branchId,
+      runId: run.id,
+      actor: this.dependencies.ownerId,
+      action: 'run_started',
+      targetKind: 'run',
+      targetId: run.id,
+      details: { attempt: run.attempt, requestId: request.requestId },
+      now: startedNode.createdAt
+    })
+
+    if ('userMessageBlobDigest' in request) {
+      this.eventLog.appendNode({
+        sessionId: run.session_id,
+        runId: run.id,
+        turnId: run.turn_id,
+        kind: 'user_message_recorded',
+        payloadDigest: request.userMessageDigest,
+        blobDigest: request.userMessageBlobDigest,
+        createdAt: now
       })
     }
     this.touchSession(run.session_id)
@@ -186,36 +334,89 @@ class SessionRuns {
   finish(runId: string, outcome: RunOutcome): void {
     this.dependencies.database.transaction(() => {
       const run = this.get(runId)
-      if (run.status === outcome.status && this.eventLog.findTerminalEvent(runId)) return
+      if (run.status === outcome.status && this.eventLog.isRunTerminal(runId)) return
       if (run.status !== 'running')
         throw new Error('Run already has a contradictory terminal state.')
+      const db = this.dependencies.database.connection
       if (outcome.assistant) {
-        if (outcome.status === 'failed') {
-          this.eventLog.appendEvent(run, 'assistant_output_snapshot', {
-            message: visibleMessage({
+        const isSnapshot = outcome.status === 'failed'
+        const visible = isSnapshot
+          ? visibleMessage({
               ...outcome.assistant,
               metadata: { completionState: 'stopped' }
             })
-          })
-        } else {
-          this.eventLog.appendEvent(run, 'assistant_output_finalized', {
-            message: visibleMessage(outcome.assistant)
-          })
-        }
+          : visibleMessage(outcome.assistant)
+        const messageJson = serializeCanonical(visible)
+        const messageDigest = digest(messageJson)
+        const now = this.dependencies.now()
+        const txId = beginTx(db, {
+          sessionId: run.session_id,
+          actor: this.dependencies.ownerId,
+          op: isSnapshot ? 'assistant_output_snapshot' : 'assistant_output_finalized',
+          now
+        })
+        const messageBlob = this.eventLog.blobs.putText(messageJson, {
+          encoding: 'json',
+          txId,
+          now
+        })
+        db.prepare(
+          `UPDATE runs
+           SET final_message_blob_digest = ?, final_message_digest = ?, final_message_kind = ?
+           WHERE id = ?`
+        ).run(messageBlob.digest, messageDigest, isSnapshot ? 'snapshot' : 'finalized', runId)
+        this.eventLog.appendNode({
+          sessionId: run.session_id,
+          runId: run.id,
+          turnId: run.turn_id,
+          kind: isSnapshot ? 'assistant_output_snapshot' : 'assistant_output_finalized',
+          payloadDigest: messageDigest,
+          blobDigest: messageBlob.digest,
+          txId,
+          createdAt: now
+        })
       }
       this.eventLog.appendToolTraceSummary(run)
-      if (outcome.status === 'failed') this.eventLog.appendEvent(run, 'run_failed', outcome.failure)
-      else
-        this.eventLog.appendEvent(
-          run,
-          outcome.status === 'completed' ? 'run_completed' : 'run_cancelled',
-          {}
-        )
+      const terminalNode =
+        outcome.status === 'failed'
+          ? this.eventLog.appendNode({
+              sessionId: run.session_id,
+              runId: run.id,
+              turnId: run.turn_id,
+              kind: 'run_failed',
+              payloadDigest: digest(serializeCanonical(outcome.failure))
+            })
+          : this.eventLog.appendNode({
+              sessionId: run.session_id,
+              runId: run.id,
+              turnId: run.turn_id,
+              kind: outcome.status === 'completed' ? 'run_completed' : 'run_cancelled',
+              payloadDigest: digest('{}')
+            })
+      this.journal.markUnsettledAsUnknown(runId, terminalNode.txId)
+      this.steering.expirePending(runId, terminalNode.txId)
       this.setTerminalStatus(
         runId,
         outcome.status,
+        terminalNode.sessionSequence,
         outcome.status === 'failed' ? outcome.failure : undefined
       )
+      this.leases.release({
+        sessionId: run.session_id,
+        leaseKind: 'run',
+        leaseEpoch: run.lease_epoch ?? undefined
+      })
+      this.eventLog.recordAudit({
+        txId: terminalNode.txId,
+        sessionId: run.session_id,
+        branchId: terminalNode.branchId,
+        runId,
+        actor: this.dependencies.ownerId,
+        action: `run_${outcome.status}`,
+        targetKind: 'run',
+        targetId: runId,
+        now: terminalNode.createdAt
+      })
     })
   }
 
@@ -225,21 +426,57 @@ class SessionRuns {
       .all()
     for (const run of runningRuns) {
       this.dependencies.database.transaction(() => {
-        this.eventLog.appendEvent(run, 'run_failed', interruptedFailure)
-        this.setTerminalStatus(run.id, 'interrupted', interruptedFailure)
+        const terminalNode = this.eventLog.appendNode({
+          sessionId: run.session_id,
+          runId: run.id,
+          turnId: run.turn_id,
+          kind: 'run_failed',
+          payloadDigest: digest(canonicalJson(interruptedFailure)),
+          actor: 'recovery'
+        })
+        this.journal.markUnsettledAsUnknown(run.id, terminalNode.txId)
+        this.steering.expirePending(run.id, terminalNode.txId)
+        this.setTerminalStatus(
+          run.id,
+          'interrupted',
+          terminalNode.sessionSequence,
+          interruptedFailure
+        )
+        this.leases.release({ sessionId: run.session_id, leaseKind: 'run' })
+        this.eventLog.recordAudit({
+          txId: terminalNode.txId,
+          sessionId: run.session_id,
+          branchId: terminalNode.branchId,
+          runId: run.id,
+          actor: 'recovery',
+          action: 'run_interrupted',
+          targetKind: 'run',
+          targetId: run.id,
+          now: terminalNode.createdAt
+        })
       })
     }
+    this.leases.purgeExpired(this.dependencies.now())
     return runningRuns.length
   }
 
   private setTerminalStatus(
     runId: string,
     status: Exclude<RunRow['status'], 'running'>,
+    terminalSeq: number,
     failure?: TurnFailure
   ): void {
     this.dependencies.database.connection
-      .prepare('UPDATE runs SET status = ?, finished_at = ?, failure_json = ? WHERE id = ?')
-      .run(status, this.dependencies.now(), failure ? canonicalJson(failure) : null, runId)
+      .prepare(
+        'UPDATE runs SET status = ?, finished_at = ?, failure_json = ?, terminal_seq = ? WHERE id = ?'
+      )
+      .run(
+        status,
+        this.dependencies.now(),
+        failure ? serializeCanonical(failure) : null,
+        terminalSeq,
+        runId
+      )
   }
 
   getRetryProfile(sessionId: string, retryRunId?: string): ExecutionProfileSnapshot {
@@ -250,6 +487,7 @@ class SessionRuns {
     const row = this.eventLog.findLatestRunByStartOrder(sessionId)
     if (!row || (row.status !== 'failed' && row.status !== 'interrupted')) return null
     const unknown = this.journal.hasUnknown(row.turn_id)
+    if (!unknown) this.journal.verifyTurnSettlementDigests(row.turn_id)
     return SessionRecoverySchema.parse({
       runId: row.id,
       turnId: row.turn_id,
@@ -273,8 +511,8 @@ class SessionRuns {
     const storedMessage = this.eventLog.getTurnUserMessage(run.turn_id)
     const storedProfile = this.eventLog.getExecutionProfile(run.id)
     if (
-      canonicalJson(storedMessage) !== canonicalJson(visibleMessage(input.userMessage)) ||
-      canonicalJson(storedProfile) !== canonicalJson(input.profile)
+      serializeCanonical(storedMessage) !== serializeCanonical(visibleMessage(input.userMessage)) ||
+      serializeCanonical(storedProfile) !== serializeCanonical(input.profile)
     ) {
       throw new Error('Request ID was already used with different turn input.')
     }
@@ -282,8 +520,8 @@ class SessionRuns {
 
   private assertRetryReplay(run: RunRow, userMessage: ChatMessage): void {
     if (
-      canonicalJson(this.eventLog.getTurnUserMessage(run.turn_id)) !==
-      canonicalJson(visibleMessage(userMessage))
+      serializeCanonical(this.eventLog.getTurnUserMessage(run.turn_id)) !==
+      serializeCanonical(visibleMessage(userMessage))
     ) {
       throw new Error('Request ID was already used with a different user message.')
     }
@@ -299,12 +537,12 @@ class SessionRuns {
   }
 
   private nextTurnOrdinal(sessionId: string): number {
-    // SAFETY: the aggregate query always returns one numeric row.
     const row = this.dependencies.database.connection
-      .prepare('SELECT COALESCE(MAX(ordinal), 0) AS ordinal FROM turns WHERE session_id = ?')
-      // SAFETY: schema-owned event writers and fixed SQL columns establish this stored row shape.
-      .get(sessionId) as { ordinal: number }
-    return row.ordinal + 1
+      .prepare<[string], { ordinal: number }>(
+        'SELECT COALESCE(MAX(ordinal), 0) AS ordinal FROM turns WHERE session_id = ?'
+      )
+      .get(sessionId)
+    return (row?.ordinal ?? 0) + 1
   }
 
   private touchSession(id: string): void {

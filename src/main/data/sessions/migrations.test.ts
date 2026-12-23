@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,285 +5,188 @@ import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { SqliteDatabase } from '../sqlite-database'
+import { ArtifactHandleStore, CasBlobStore, computeArtifactHandle } from '../cas-blob-store'
 import { SessionDatabase } from './database'
 import { sessionMigrations } from './migrations'
 
 const databases: SessionDatabase[] = []
 const paths: string[] = []
+
 afterEach(async () => {
   for (const database of databases.splice(0)) database.close()
   await Promise.all(paths.splice(0).map((path) => rm(path, { recursive: true, force: true })))
 })
 
-function digest(value: string): string {
-  return createHash('sha256').update(value).digest('hex')
-}
-
-function openAtPreCheckpointSchema(path: string) {
-  return SqliteDatabase.open({
-    path,
-    migrations: sessionMigrations.slice(
-      0,
-      sessionMigrations.findIndex((migration) => migration.id === '0007_tool_execution_journal') + 1
-    ),
-    migrationTable: 'session_schema_migrations',
-    label: 'Session'
-  })
-}
+const EXPECTED_V1_TABLES = [
+  'artifact_chunks',
+  'artifact_chunks_fts',
+  'artifact_handles',
+  'audit_journal',
+  'blobs',
+  'compaction_notices',
+  'context_checkpoints',
+  'context_folds',
+  'kind_registry',
+  'model_steps',
+  'mvcc_tx',
+  'projection_snapshots',
+  'runs',
+  'session_branches',
+  'session_constraints',
+  'session_follow_ups',
+  'session_leases',
+  'session_nodes',
+  'session_schema_migrations',
+  'sessions',
+  'tool_ledger',
+  'tool_traces',
+  'turn_steering',
+  'turns',
+  'working_tasks'
+] as const
 
 describe('Session migrations', () => {
-  it('user reopens when the journal schema upgrades, then event bytes and indexes survive', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'mico-checkpoint-migration-'))
+  it('user initializes a fresh session database when opening v1, then only normalized MVCC and CAS tables exist without json_extract indexes', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mico-v1-schema-'))
     paths.push(directory)
-    const path = join(directory, 'sessions.db')
-    const legacy = await openAtPreCheckpointSchema(path)
-    try {
-      legacy.connection.exec(`
-        INSERT INTO sessions (id, title, default_execution_profile_json, created_at, updated_at, last_activity_at)
-        VALUES ('session-1', 'Legacy', NULL, 1, 1, 1);
-        INSERT INTO turns (id, session_id, ordinal, created_at) VALUES ('turn-1', 'session-1', 1, 1);
-        INSERT INTO runs (id, session_id, turn_id, attempt, status, started_at)
-          VALUES ('run-1', 'session-1', 'turn-1', 1, 'completed', 1);
-      `)
-      const payloadJson =
-        '{"attempt":1,"profile":{"configurationDigest":"digest","modelEntryId":"model","modelId":"model","providerId":"provider","thinkingEffort":"default"},"requestId":"request-1"}'
-      legacy.connection
-        .prepare(
-          `INSERT INTO runtime_events (id, session_id, run_id, session_sequence, kind, payload_json, payload_digest, created_at)
-           VALUES ('event-1', 'session-1', 'run-1', 1, 'run_started', ?, ?, 1)`
-        )
-        .run(payloadJson, digest(payloadJson))
-    } finally {
-      legacy.close()
-    }
-    const before = new Database(path)
-    const storedRows = before
-      .prepare('SELECT * FROM runtime_events ORDER BY session_sequence')
-      .all()
-    before.close()
+    const database = new SessionDatabase({ getUserDataPath: () => directory })
+    databases.push(database)
+    await database.initialize()
 
-    const reopened = new SessionDatabase({ getUserDataPath: () => directory })
-    databases.push(reopened)
-    await reopened.initialize()
-
+    expect(sessionMigrations.map((migration) => migration.id)).toEqual(['0001_mvcc_session_store'])
     expect(
-      reopened.connection.prepare('SELECT * FROM runtime_events ORDER BY session_sequence').all()
-    ).toEqual(storedRows)
-    expect(
-      reopened.connection
-        .prepare('SELECT checkpoint_event_id FROM turns WHERE id = ?')
-        .get('turn-1')
-    ).toEqual({ checkpoint_event_id: null })
+      database.connection.prepare('SELECT id FROM session_schema_migrations').pluck().all()
+    ).toEqual(['0001_mvcc_session_store'])
 
-    // SAFETY: sqlite_master rows are schema-fixed { name } records.
-    const indexes = reopened.connection
-      .prepare(
-        "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'runtime_events'"
+    const tables = database.connection
+      .prepare<[], { name: string }>(
+        `SELECT name FROM sqlite_master
+         WHERE type = 'table'
+           AND name NOT LIKE 'sqlite_%'
+           AND name NOT LIKE 'artifact_chunks_fts_%'
+         ORDER BY name ASC`
       )
       .all()
-      .map((row) => {
-        // SAFETY: the fixed sqlite_master query selects only the name column.
-        return (row as { name: string }).name
-      })
-    expect(indexes).toEqual(
+      .map((row) => row.name)
+    expect(tables).toEqual([...EXPECTED_V1_TABLES])
+
+    const expressionIndexes = database.connection
+      .prepare<[], { name: string; sql: string | null }>(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND sql LIKE '%json_extract%'"
+      )
+      .all()
+    expect(expressionIndexes).toEqual([])
+
+    const domains = database.connection
+      .prepare<[], { domain: string; count: number }>(
+        'SELECT domain, COUNT(*) AS count FROM kind_registry GROUP BY domain ORDER BY domain ASC'
+      )
+      .all()
+    expect(domains).toEqual([
+      { domain: 'artifact', count: 3 },
+      { domain: 'audit', count: 14 },
+      { domain: 'node', count: 23 },
+      { domain: 'projection', count: 3 }
+    ])
+
+    const indexNames = database.connection
+      .prepare<[], { name: string }>(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%'"
+      )
+      .all()
+      .map((row) => row.name)
+    expect(indexNames).toEqual(
       expect.arrayContaining([
-        'runtime_events_run_id',
-        'runtime_events_session_id',
-        'runtime_events_run_request_id',
-        'runtime_events_model_step',
-        'runtime_events_tool_start',
-        'runtime_events_tool_settlement',
-        'runtime_events_context_checkpoint',
-        'runtime_events_steering'
+        'runs_one_running_per_session',
+        'tool_ledger_turn_unknown',
+        'tool_ledger_task_progress',
+        'context_checkpoints_session_seq',
+        'turn_steering_session_applied',
+        'session_nodes_session_seq',
+        'session_constraints_active',
+        'context_folds_active'
       ])
     )
   })
 
-  it('user stores checkpoints when coverage differs, then duplicate boundaries are rejected', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'mico-checkpoint-unique-'))
+  it('user opens a legacy database when unknown migration ids exist, then startup fails loudly', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mico-v1-legacy-guard-'))
     paths.push(directory)
-    const path = join(directory, 'sessions.db')
-    const legacy = await openAtPreCheckpointSchema(path)
+    const legacy = new Database(join(directory, 'sessions.db'))
     try {
-      legacy.connection.exec(`
-        INSERT INTO sessions (id, title, default_execution_profile_json, created_at, updated_at, last_activity_at)
-        VALUES ('session-1', 'Legacy', NULL, 1, 1, 1);
-        INSERT INTO turns (id, session_id, ordinal, created_at) VALUES ('turn-1', 'session-1', 1, 1);
-        INSERT INTO runs (id, session_id, turn_id, attempt, status, started_at)
-          VALUES ('run-1', 'session-1', 'turn-1', 1, 'completed', 1);
-      `)
-    } finally {
-      legacy.close()
-    }
-
-    const reopened = new SessionDatabase({ getUserDataPath: () => directory })
-    databases.push(reopened)
-    await reopened.initialize()
-    const insertCheckpoint = reopened.connection.prepare(
-      `INSERT INTO runtime_events (id, session_id, run_id, session_sequence, kind, payload_json, payload_digest, created_at)
-       VALUES (?, 'session-1', 'run-1', ?, 'context_checkpoint_recorded', ?, ?, 2)`
-    )
-    const first = checkpointPayloadJson(1)
-    insertCheckpoint.run('event-2', 2, first, digest(first))
-    const second = checkpointPayloadJson(1)
-    expect(() => insertCheckpoint.run('event-3', 3, second, digest(second))).toThrow(/UNIQUE/i)
-    const differentBoundary = checkpointPayloadJson(2)
-    insertCheckpoint.run('event-4', 4, differentBoundary, digest(differentBoundary))
-  })
-
-  it('user keeps v6 events when the schema migrates, then the reopened log accepts journal events', async () => {
-    const userDataPath = await mkdtemp(join(tmpdir(), 'mico-session-migration-'))
-    paths.push(userDataPath)
-    let legacy: Database.Database | undefined
-    try {
-      legacy = new Database(join(userDataPath, 'sessions.db'))
       legacy.exec(
         'CREATE TABLE session_schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)'
       )
-      for (const migration of sessionMigrations.slice(0, 6)) {
-        legacy.exec(migration.sql)
-        legacy
-          .prepare('INSERT INTO session_schema_migrations (id, applied_at) VALUES (?, ?)')
-          .run(migration.id, 1)
-      }
       legacy
-        .prepare(
-          'INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at) VALUES (?, ?, ?, ?, ?)'
-        )
-        .run('session-1', 'Session', 1, 1, 1)
-      legacy
-        .prepare('INSERT INTO turns (id, session_id, ordinal, created_at) VALUES (?, ?, ?, ?)')
-        .run('turn-1', 'session-1', 1, 1)
-      legacy
-        .prepare(
-          'INSERT INTO runs (id, session_id, turn_id, attempt, status, started_at) VALUES (?, ?, ?, ?, ?, ?)'
-        )
-        .run('run-1', 'session-1', 'turn-1', 1, 'completed', 1)
-      const insert = legacy.prepare(
-        'INSERT INTO runtime_events (id, session_id, run_id, session_sequence, kind, payload_json, payload_digest, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-      )
-      insert.run(
-        'legacy-event',
-        'session-1',
-        'run-1',
-        1,
-        'user_message_recorded',
-        '{"message":"kept"}',
-        'legacy-digest',
-        1
-      )
-      insert.run(
-        'legacy-step',
-        'session-1',
-        'run-1',
-        2,
-        'agent_step_recorded',
-        '{"step":{"index":1}}',
-        'step-digest',
-        2
-      )
-      insert.run(
-        'legacy-context',
-        'session-1',
-        'run-1',
-        3,
-        'turn_context_recorded',
-        '{"messages":[]}',
-        'context-digest',
-        3
-      )
-      legacy.close()
-
-      const first = new SessionDatabase({ getUserDataPath: () => userDataPath })
-      databases.push(first)
-      await first.initialize()
-
-      expect(
-        first.connection.prepare('SELECT * FROM runtime_events WHERE id = ?').get('legacy-event')
-      ).toEqual({
-        id: 'legacy-event',
-        session_id: 'session-1',
-        run_id: 'run-1',
-        session_sequence: 1,
-        kind: 'user_message_recorded',
-        payload_json: '{"message":"kept"}',
-        payload_digest: 'legacy-digest',
-        created_at: 1
-      })
-      first.connection
-        .prepare(
-          'INSERT INTO runtime_events (id, session_id, run_id, session_sequence, kind, payload_json, payload_digest, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-        )
-        .run('event-1', 'session-1', 'run-1', 4, 'model_step_accepted', '{"index":1}', 'digest', 1)
-
-      expect(
-        first.connection
-          .prepare('SELECT kind FROM runtime_events WHERE id = ?')
-          .pluck()
-          .get('event-1')
-      ).toBe('model_step_accepted')
-      expect(
-        first.connection
-          .prepare('SELECT id FROM session_schema_migrations WHERE id = ?')
-          .pluck()
-          .get('0007_tool_execution_journal')
-      ).toBe('0007_tool_execution_journal')
-      first.close()
-
-      const reopened = new SessionDatabase({ getUserDataPath: () => userDataPath })
-      databases.push(reopened)
-      await reopened.initialize()
-      expect(
-        reopened.connection
-          .prepare(
-            "SELECT id,session_sequence,payload_json,payload_digest FROM runtime_events WHERE id IN ('legacy-step','legacy-context') ORDER BY session_sequence"
-          )
-          .all()
-      ).toEqual([
-        {
-          id: 'legacy-step',
-          session_sequence: 2,
-          payload_json: '{"step":{"index":1}}',
-          payload_digest: 'step-digest'
-        },
-        {
-          id: 'legacy-context',
-          session_sequence: 3,
-          payload_json: '{"messages":[]}',
-          payload_digest: 'context-digest'
-        }
-      ])
-      expect(() =>
-        reopened.connection
-          .prepare(
-            'INSERT INTO runtime_events (id,session_id,run_id,session_sequence,kind,payload_json,payload_digest,created_at) VALUES (?,?,?,?,?,?,?,?)'
-          )
-          .run(
-            'duplicate',
-            'session-1',
-            'run-1',
-            5,
-            'model_step_accepted',
-            '{"index":1}',
-            'digest',
-            1
-          )
-      ).toThrow(/UNIQUE/)
+        .prepare('INSERT INTO session_schema_migrations (id, applied_at) VALUES (?, ?)')
+        .run('0001_runtime_log', 1)
     } finally {
-      if (legacy?.open) legacy.close()
+      legacy.close()
     }
+
+    const reopened = new SessionDatabase({ getUserDataPath: () => directory })
+    databases.push(reopened)
+    await expect(reopened.initialize()).rejects.toThrow(/unknown migration 0001_runtime_log/i)
+  })
+
+  it('user reopens a v1 database when artifacts and constraints exist, then constraints hold and deleting a session prunes CAS blobs', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mico-v1-reopen-'))
+    paths.push(directory)
+    const first = new SessionDatabase({ getUserDataPath: () => directory })
+    databases.push(first)
+    await first.initialize()
+
+    const db = first.connection
+    db.prepare(
+      'INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at) VALUES (?, ?, 1, 1, 1)'
+    ).run('session-1', 'Clean V1')
+    db.prepare(
+      `INSERT INTO turns (id, session_id, branch_id, ordinal, created_tx, created_at)
+       VALUES ('turn-1', 'session-1', 'main', 1, 1, 1)`
+    ).run()
+    db.prepare(
+      `INSERT INTO runs (id, session_id, branch_id, turn_id, attempt, request_id, status, started_at)
+       VALUES ('run-1', 'session-1', 'main', 'turn-1', 1, 'req-1', 'completed', 1)`
+    ).run()
+
+    // Duplicate checkpoint coverage boundary on the same branch is rejected by UNIQUE constraint.
+    const blobs = new CasBlobStore(db)
+    const summaryBlob = blobs.putText('Summary.', { encoding: 'utf-8', txId: 1, now: 2 })
+    const insertCheckpoint = db.prepare(
+      `INSERT INTO context_checkpoints (
+         id, session_id, branch_id, run_id, session_sequence, through_sequence,
+         source_digest, trigger, summary_blob_digest, payload_digest, created_tx, created_at
+       ) VALUES (?, 'session-1', 'main', 'run-1', ?, ?, ?, 'manual', ?, ?, 1, 2)`
+    )
+    insertCheckpoint.run('ckpt-1', 2, 1, 'a'.repeat(64), summaryBlob.digest, 'b'.repeat(64))
+    expect(() =>
+      insertCheckpoint.run('ckpt-2', 3, 1, 'a'.repeat(64), summaryBlob.digest, 'b'.repeat(64))
+    ).toThrow(/UNIQUE/i)
+
+    // Store a large artifact indexed by FTS5 and verify restart durability.
+    const largeOutput = `${'clean-v1-searchable-token alpha beta\n'.repeat(160)}`
+    const expectedHandle = computeArtifactHandle(largeOutput)
+    new ArtifactHandleStore(db, blobs).put('session-1', expectedHandle, largeOutput, {
+      runId: 'run-1',
+      toolCallId: 'call-1',
+      toolName: 'Read',
+      now: 3
+    })
+    first.close()
+
+    const reopened = new SessionDatabase({ getUserDataPath: () => directory })
+    databases.push(reopened)
+    await reopened.initialize()
+
+    const reopenedArtifacts = new ArtifactHandleStore(reopened.connection)
+    expect(reopenedArtifacts.get('session-1', expectedHandle)).toBe(largeOutput)
+    expect(reopenedArtifacts.search('session-1', 'clean-v1-searchable-token')[0]?.handle).toBe(
+      expectedHandle
+    )
+
+    // Deleting the session cascades every child row and decrements all CAS blob ref counts to zero.
+    reopened.connection.prepare('DELETE FROM sessions WHERE id = ?').run('session-1')
+    expect(new CasBlobStore(reopened.connection).pruneUnreferenced()).toBe(2)
+    expect(reopened.connection.prepare('SELECT COUNT(*) FROM blobs').pluck().get()).toBe(0)
   })
 })
-
-function checkpointPayloadJson(throughSequence: number): string {
-  const payload = {
-    coverage: { throughSequence },
-    sourceDigest: 'a'.repeat(64),
-    summary: 'Summary.',
-    trigger: 'manual'
-  }
-  return JSON.stringify(
-    Object.fromEntries(Object.entries(payload).sort(([left], [right]) => left.localeCompare(right)))
-  )
-}

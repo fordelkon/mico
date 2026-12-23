@@ -3,9 +3,16 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { ChatMessage, TurnFailure } from '@mico/coding-agent/contracts'
 import { type ChatProvider, type ChatProviderMessage, providerFinish } from '@mico/ai-providers'
 import { SessionDatabase } from '@main/data/sessions/database'
+import { computeArtifactHandle } from '@main/data/cas-blob-store'
 import { runModelLoop } from '@mico/agent-core'
 import { SqliteSessionStore } from './sqlite-session-store'
-import { TEST_PROFILE, createSessionStore, removeTemporaryPaths } from './test-helpers'
+import {
+  TEST_PROFILE,
+  createSessionStore,
+  createTemporaryWorkspace,
+  openSessionDatabase,
+  removeTemporaryPaths
+} from './test-helpers'
 
 const profile = TEST_PROFILE
 
@@ -86,7 +93,7 @@ describe('SqliteSessionStore', () => {
     ).toEqual({ status: 'interrupted' })
     expect(
       database.connection
-        .prepare("SELECT * FROM runtime_events WHERE run_id = ? AND kind = 'run_failed'")
+        .prepare("SELECT * FROM session_nodes WHERE run_id = ? AND kind = 'run_failed'")
         .all(run.runId)
     ).toHaveLength(1)
     expect(reopened.listSteering(session.id)).toEqual([{ ...receipt, status: 'expired' }])
@@ -542,15 +549,8 @@ describe('SqliteSessionStore', () => {
     const { database, service, session } = await createSession()
     const run = startTurn(service, session)
     database.connection
-      .prepare(
-        "UPDATE runtime_events SET payload_json = ? WHERE run_id = ? AND kind = 'user_message_recorded'"
-      )
-      .run(
-        JSON.stringify({
-          message: { role: 'user', parts: [{ type: 'text', text: 'changed prompt' }] }
-        }),
-        run.runId
-      )
+      .prepare('UPDATE turns SET user_message_digest = ? WHERE id = ?')
+      .run('0'.repeat(64), run.turnId)
 
     expect(() => service.getReplayMessages(run.runId)).toThrow(/digest/i)
   })
@@ -617,9 +617,15 @@ describe('SqliteSessionStore', () => {
 
     expect(
       database.connection
-        .prepare("SELECT * FROM runtime_events WHERE run_id = ? AND kind = 'model_request_started'")
+        .prepare("SELECT * FROM session_nodes WHERE run_id = ? AND kind = 'model_request_started'")
         .all(run.runId)
     ).toHaveLength(1)
+    expect(
+      database.connection
+        .prepare('SELECT request_started_at FROM runs WHERE id = ?')
+        .pluck()
+        .get(run.runId)
+    ).not.toBeNull()
   })
 
   it('user gets one terminal event per run when finishRun repeats, then messages build without duplicates', async () => {
@@ -641,12 +647,12 @@ describe('SqliteSessionStore', () => {
     ])
     expect(
       database.connection
-        .prepare("SELECT * FROM runtime_events WHERE run_id = ? AND kind = 'run_completed'")
+        .prepare("SELECT * FROM session_nodes WHERE run_id = ? AND kind = 'run_completed'")
         .all(completed.runId)
     ).toHaveLength(1)
     expect(
       database.connection
-        .prepare("SELECT * FROM runtime_events WHERE run_id = ? AND kind = 'run_failed'")
+        .prepare("SELECT * FROM session_nodes WHERE run_id = ? AND kind = 'run_failed'")
         .all(failed.runId)
     ).toHaveLength(1)
   })
@@ -661,8 +667,9 @@ describe('SqliteSessionStore', () => {
     expect(service.listSessions()).toEqual([])
     expect(() => service.loadSession(session.id)).toThrow('Session does not exist.')
     expect(database.connection.prepare('SELECT * FROM runs').all()).toEqual([])
-    expect(database.connection.prepare('SELECT * FROM runtime_events').all()).toEqual([])
+    expect(database.connection.prepare('SELECT * FROM session_nodes').all()).toEqual([])
     expect(database.connection.prepare('SELECT * FROM turns').all()).toEqual([])
+    expect(database.connection.prepare('SELECT * FROM blobs').all()).toEqual([])
   })
 
   it('user cannot delete a session when a run is active, then the deletion is refused', async () => {
@@ -705,11 +712,7 @@ describe('SqliteSessionStore', () => {
       })
     ).rejects.toThrow(/inputTokens/)
     expect(
-      database.connection
-        .prepare(
-          "SELECT payload_json FROM runtime_events WHERE run_id = ? AND kind = 'model_step_accepted'"
-        )
-        .all(run.runId)
+      database.connection.prepare('SELECT * FROM model_steps WHERE run_id = ?').all(run.runId)
     ).toEqual([])
   })
 
@@ -737,17 +740,23 @@ describe('SqliteSessionStore', () => {
       })
     ).toThrow(/cacheWriteTokens/)
 
-    const payloads = database.connection
+    const stepRows = database.connection
       .prepare(
-        "SELECT payload_json FROM runtime_events WHERE run_id = ? AND kind = 'model_step_accepted' ORDER BY session_sequence"
+        `SELECT step_index, input_tokens, output_tokens, cache_write_tokens, total_tokens
+         FROM model_steps
+         WHERE run_id = ?
+         ORDER BY session_sequence`
       )
-      .pluck()
       .all(run.runId)
-    expect(payloads).toHaveLength(1)
-    expect(JSON.parse(String(payloads[0]))).toMatchObject({
-      index: 1,
-      usage: { inputTokens: 12, outputTokens: 4, cacheWriteTokens: 80, totalTokens: 16 }
-    })
+    expect(stepRows).toEqual([
+      {
+        step_index: 1,
+        input_tokens: 12,
+        output_tokens: 4,
+        cache_write_tokens: 80,
+        total_tokens: 16
+      }
+    ])
   })
 
   it('user keeps the aborted prompt when no assistant text came, then the next turn includes only it', async () => {
@@ -784,7 +793,7 @@ describe('SqliteSessionStore', () => {
     ])
     expect(
       database.connection
-        .prepare("SELECT * FROM runtime_events WHERE kind = 'user_message_recorded'")
+        .prepare("SELECT * FROM session_nodes WHERE kind = 'user_message_recorded'")
         .all()
     ).toHaveLength(1)
     expect(retried.turnId).toBe(failed.turnId)
@@ -1036,10 +1045,8 @@ describe('SqliteSessionStore', () => {
     })
 
     cleanDb.connection
-      .prepare(
-        "UPDATE runtime_events SET payload_json = ? WHERE run_id = ? AND kind = 'tool_execution_settled'"
-      )
-      .run('{"index":1,"result":{"toolCallId":"call-1"}}', settledRun.runId)
+      .prepare("UPDATE tool_ledger SET is_error = 1 WHERE run_id = ? AND tool_call_id = 'call-1'")
+      .run(settledRun.runId)
 
     expect(() => cleanService.loadSession(cleanSession.id)).toThrow(/digest/i)
   })
@@ -1060,5 +1067,371 @@ describe('SqliteSessionStore', () => {
     busySessions.delete(session.id)
     service.deleteSession(session.id)
     expect(service.listSessions()).toEqual([])
+  })
+
+  it('user settles a large tool output when recording steps, then CAS stores it once and FTS5 survives restart', async () => {
+    const directory = await createTemporaryWorkspace('mico-cas-dedup-')
+    const { database, runtime: service } = await createSessionStore({ directory })
+    const session = service.createSession({ title: 'CAS Session', defaultProfile: profile })
+    const largeOutput = [
+      ...Array.from({ length: 80 }, (_, index) => `row-${index + 1}: repeated diagnostic payload`),
+      'row-81: UNIQUE_SENTINEL_TOKEN_9871 found in module',
+      ...Array.from({ length: 80 }, (_, index) => `row-${index + 82}: repeated trailing payload`)
+    ].join('\n')
+    const expectedHandle = computeArtifactHandle(largeOutput)
+
+    const run = service.beginTurn({
+      sessionId: session.id,
+      requestId: 'cas-turn',
+      userMessage,
+      profile,
+      retry: false
+    })
+    const toolStepAssistant: Extract<ChatProviderMessage, { role: 'assistant' }> = {
+      role: 'assistant',
+      parts: [
+        {
+          type: 'tool-call',
+          toolCallId: 'call-large',
+          toolName: 'Read',
+          argumentsJson: '{"file_path":"big.log"}'
+        }
+      ]
+    }
+    const toolResult = {
+      type: 'tool-result' as const,
+      toolCallId: 'call-large',
+      toolName: 'Read',
+      output: largeOutput,
+      isError: false
+    }
+    run.recordModelStep({ index: 1, assistant: toolStepAssistant })
+    run.recordToolExecutionStarted({ index: 1, toolCallId: 'call-large', startedAt: 10 })
+    run.recordToolExecutionSettled({
+      index: 1,
+      result: toolResult,
+      trace: {
+        toolCallId: 'call-large',
+        toolName: 'Read',
+        input: { file_path: 'big.log' },
+        output: largeOutput,
+        isError: false,
+        startedAt: 10,
+        finishedAt: 20
+      }
+    })
+    run.recordStep({ index: 1, assistant: toolStepAssistant, toolResults: [toolResult] })
+    run.complete(assistantMessage)
+
+    // Raw tool output is NOT duplicated in session_nodes, tool_ledger metadata, or tool_traces metadata.
+    const traceMeta = database.connection
+      .prepare<[string], { trace_meta_json: string }>(
+        'SELECT trace_meta_json FROM tool_traces WHERE run_id = ?'
+      )
+      .all(run.runId)
+    expect(traceMeta).toHaveLength(1)
+    expect(traceMeta[0].trace_meta_json).not.toContain('UNIQUE_SENTINEL_TOKEN_9871')
+
+    const ledgerMeta = database.connection
+      .prepare<[string], { trace_meta_json: string | null }>(
+        'SELECT trace_meta_json FROM tool_ledger WHERE run_id = ?'
+      )
+      .all(run.runId)
+    expect(ledgerMeta).toHaveLength(1)
+    expect(ledgerMeta[0].trace_meta_json ?? '').not.toContain('UNIQUE_SENTINEL_TOKEN_9871')
+
+    // Stored once in CAS blobs (gzip-compressed) and shared across tool_ledger & artifact_handles.
+    const matchingBlobs = database.connection
+      .prepare('SELECT compression, raw_bytes, stored_bytes FROM blobs WHERE raw_bytes = ?')
+      .all(Buffer.byteLength(largeOutput, 'utf8'))
+    expect(matchingBlobs).toHaveLength(1)
+    expect(matchingBlobs[0]).toMatchObject({ compression: 'gzip' })
+
+    // Reopen database from disk and verify replay, transcript, and observation backing store.
+    database.close()
+    const reopenedDb = await openSessionDatabase(directory)
+    const reopened = new SqliteSessionStore({ database: reopenedDb })
+
+    const next = reopened.beginTurn({
+      sessionId: session.id,
+      requestId: 'cas-turn-2',
+      userMessage: secondPrompt,
+      profile,
+      retry: false
+    })
+    expect(next.replayMessages).toContainEqual({ role: 'tool', parts: [toolResult] })
+    next.complete(assistantMessage)
+
+    const backing = reopened.getObservationBackingStore(session.id)
+    expect(backing.has(expectedHandle)).toBe(true)
+    expect(backing.get(expectedHandle)).toBe(largeOutput)
+    expect(backing.search('UNIQUE_SENTINEL_TOKEN_9871')[0]).toMatchObject({
+      handle: expectedHandle,
+      toolName: 'Read'
+    })
+    expect(backing.readLines(expectedHandle, 81, 81)).toEqual({
+      text: 'row-81: UNIQUE_SENTINEL_TOKEN_9871 found in module',
+      totalLines: 161,
+      startLine: 81,
+      endLine: 81
+    })
+    expect(backing.searchRegex(expectedHandle, 'TOKEN_\\d+')).toEqual([
+      { line: 81, text: 'row-81: UNIQUE_SENTINEL_TOKEN_9871 found in module' }
+    ])
+  })
+
+  it('user starts compaction across store instances when a lease expires, then durable fencing blocks stale commits and releases', async () => {
+    let clock = 10_000
+    const { database } = await createSessionStore()
+    const storeA = new SqliteSessionStore({
+      database,
+      now: () => clock,
+      ownerId: 'process-a',
+      compactionLeaseTtlMs: 1_000
+    })
+    const storeB = new SqliteSessionStore({
+      database,
+      now: () => clock,
+      ownerId: 'process-b',
+      compactionLeaseTtlMs: 1_000
+    })
+    const session = storeA.createSession({ title: 'Leased', defaultProfile: profile })
+    const run = startTurn(storeA, session)
+    completeRun(storeA, run)
+    const source = storeA.getCompactionSource(session.id)
+    if (!source) throw new Error('Expected compaction source.')
+
+    storeA.beginCompaction(session.id)
+    const leaseA = storeA.getActiveLease(session.id, 'compaction')
+    expect(leaseA?.ownerId).toBe('process-a')
+
+    // Another store instance sees the durable lease and blocks competing compaction, sends, and deletes.
+    expect(() => storeB.beginCompaction(session.id)).toThrow(
+      'A summary is already running for this session.'
+    )
+    expect(() => startTurn(storeB, session, 'blocked-send')).toThrow(/summary is running/i)
+    expect(() => storeB.deleteSession(session.id)).toThrow('A summary is running for this session.')
+
+    // Advance past lease TTL so storeB acquires a strictly higher fencing epoch.
+    clock = 11_500
+    storeB.beginCompaction(session.id)
+    const leaseB = storeB.getActiveLease(session.id, 'compaction')
+    expect(leaseB?.ownerId).toBe('process-b')
+    expect(leaseB?.leaseEpoch).toBeGreaterThan(leaseA?.leaseEpoch ?? 0)
+
+    // Stale storeA is fenced from accepting a checkpoint or releasing storeB's lease.
+    expect(() =>
+      storeA.acceptContextCheckpoint({
+        sessionId: session.id,
+        summary: 'Stale summary.',
+        coverage: { throughSequence: source.throughSequence },
+        sourceDigest: source.sourceDigest
+      })
+    ).toThrow(/fenced/i)
+    storeA.endCompaction(session.id)
+    expect(storeB.getActiveLease(session.id, 'compaction')?.ownerId).toBe('process-b')
+
+    // Current owner storeB commits and releases cleanly.
+    const accepted = storeB.acceptContextCheckpoint({
+      sessionId: session.id,
+      summary: 'Fresh summary.',
+      coverage: { throughSequence: source.throughSequence },
+      sourceDigest: source.sourceDigest
+    })
+    expect(accepted.checkpointEventId).toBeTruthy()
+    storeB.endCompaction(session.id)
+    expect(storeB.getActiveLease(session.id, 'compaction')).toBeNull()
+  })
+
+  it('user reconciles an unknown interrupted tool execution when recovering, then O(1) index unblocks retry and replays the reconciled outcome', async () => {
+    const { database, service, session } = await createSession()
+    const run = service.beginTurn({
+      sessionId: session.id,
+      requestId: 'reconcile-flow',
+      userMessage,
+      profile,
+      retry: false
+    })
+    const bashAssistant: Extract<ChatProviderMessage, { role: 'assistant' }> = {
+      role: 'assistant',
+      parts: [
+        {
+          type: 'tool-call',
+          toolCallId: 'call-bash',
+          toolName: 'Bash',
+          argumentsJson: '{"command":"npm test"}'
+        }
+      ]
+    }
+    run.recordModelStep({ index: 1, assistant: bashAssistant })
+    run.recordToolExecutionStarted({ index: 1, toolCallId: 'call-bash', startedAt: 100 })
+    expect(service.recoverInterruptedRuns()).toBe(1)
+
+    // Verify tool_ledger_turn_unknown covering partial index powers the O(1) unknown query.
+    // SAFETY: EXPLAIN QUERY PLAN returns schema-fixed { detail } rows.
+    const plan = database.connection
+      .prepare(
+        "EXPLAIN QUERY PLAN SELECT 1 FROM tool_ledger INDEXED BY tool_ledger_turn_unknown WHERE turn_id = ? AND state IN ('started', 'unknown_pending_reconcile') LIMIT 1"
+      )
+      .all('turn-1') as Array<{ detail: string }>
+    expect(plan.map((row) => row.detail).join(' ')).toContain('tool_ledger_turn_unknown')
+
+    expect(service.loadSession(session.id).recovery).toMatchObject({
+      runId: run.runId,
+      canRetry: false,
+      blockedReason: expect.stringMatching(/outcome is unknown/i)
+    })
+
+    // Explicitly reconcile the unknown execution as completed with verified output.
+    const reconciled = service.reconcileToolExecution({
+      sessionId: session.id,
+      runId: run.runId,
+      stepIndex: 1,
+      toolCallId: 'call-bash',
+      outcome: 'completed',
+      output: 'All 42 tests passed.',
+      note: 'User confirmed test output in terminal',
+      actor: 'user'
+    })
+    expect(reconciled).toMatchObject({
+      state: 'reconciled_completed',
+      isError: false,
+      reconcileNote: 'User confirmed test output in terminal',
+      reconciledBy: 'user'
+    })
+
+    // Retry is now unblocked and replays the reconciled tool result.
+    expect(service.loadSession(session.id).recovery).toMatchObject({
+      runId: run.runId,
+      canRetry: true
+    })
+    const retry = service.beginTurn({
+      sessionId: session.id,
+      requestId: 'reconcile-retry',
+      userMessage,
+      profile,
+      retry: true
+    })
+    expect(retry.replayMessages).toEqual([
+      userMessage,
+      bashAssistant,
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-bash',
+            toolName: 'Bash',
+            output: 'All 42 tests passed.',
+            isError: false
+          }
+        ]
+      }
+    ])
+  })
+
+  it('user branches a session and records constraints and folds when compacting and restarting, then branch heads and overlays persist cleanly', async () => {
+    const directory = await createTemporaryWorkspace('mico-branch-constraints-')
+    const { database, runtime: service } = await createSessionStore({ directory })
+    const session = service.createSession({ title: 'Branching', defaultProfile: profile })
+
+    const first = startTurn(service, session, 'turn-1')
+    completeRun(service, first)
+    const c1 = service.recordConstraint({
+      sessionId: session.id,
+      kind: 'user_constraint',
+      scope: 'repo',
+      content: 'Never modify vendored tools/',
+      priority: 200
+    })
+    const c2 = service.recordConstraint({
+      sessionId: session.id,
+      kind: 'style_rule',
+      content: 'Prefer strict zod schemas',
+      priority: 100
+    })
+    expect(service.listConstraints(session.id).map((item) => item.id)).toEqual([c1.id, c2.id])
+
+    // Supersede c2 and record a context fold before compaction.
+    const c2Next = service.supersedeConstraint(session.id, c2.id, {
+      content: 'Prefer strict zod schemas with zero casts'
+    })
+    const fold = service.recordContextFold({
+      sessionId: session.id,
+      runId: first.runId,
+      startSequence: 1,
+      endSequence: 3,
+      summary: 'Folded exploratory discovery reads.',
+      retainedHandles: ['aaaaaaaaaaaaaaaaaaaaaaaa'],
+      estimatedSavedTokens: 1_250
+    })
+
+    // Compact turn 1 — quarantined constraints and folds remain intact.
+    const source = service.getCompactionSource(session.id)
+    if (!source) throw new Error('Expected compaction source.')
+    service.acceptContextCheckpoint({
+      sessionId: session.id,
+      summary: 'Checkpoint summary.',
+      coverage: { throughSequence: source.throughSequence },
+      sourceDigest: source.sourceDigest
+    })
+
+    // Fork a new branch from the final node of turn 1.
+    // SAFETY: fixed SELECT returns the latest session_node id for turn 1.
+    const forkNode = database.connection
+      .prepare(
+        'SELECT id FROM session_nodes WHERE session_id = ? ORDER BY session_sequence DESC LIMIT 1'
+      )
+      .get(session.id) as { id: string }
+    const branch = service.branchSession(session.id, forkNode.id, { name: 'experiment' })
+    expect(branch).toMatchObject({
+      parentBranchId: 'main',
+      forkNodeId: forkNode.id,
+      headNodeId: forkNode.id,
+      name: 'experiment'
+    })
+
+    // New turn on 'experiment' advances experiment head while 'main' stays at forkNode.
+    const second = startTurn(service, session, 'turn-2', secondPrompt)
+    completeRun(service, second)
+    const branchesAfterTurn = service.listBranches(session.id)
+    const mainBranch = branchesAfterTurn.find((item) => item.id === 'main')
+    const expBranch = branchesAfterTurn.find((item) => item.id === branch.id)
+    expect(mainBranch?.headNodeId).toBe(forkNode.id)
+    expect(expBranch?.headNodeId).not.toBe(forkNode.id)
+
+    // Forked branch inherited active constraints independently; revoking on experiment leaves main intact.
+    const expConstraints = service.listConstraints(session.id)
+    expect(expConstraints.map((item) => item.content)).toEqual([
+      'Never modify vendored tools/',
+      'Prefer strict zod schemas with zero casts'
+    ])
+    expect(service.revokeConstraint(session.id, expConstraints[0].id)).toBe(true)
+    expect(service.listConstraints(session.id, { branchId: 'main' })).toHaveLength(2)
+    expect(service.listConstraints(session.id, { branchId: branch.id })).toHaveLength(1)
+
+    // Switch back to main, reopen DB from disk, and verify constraints & folds persisted cleanly.
+    service.switchBranch(session.id, 'main')
+    database.close()
+    const reopenedDb = await openSessionDatabase(directory)
+    const reopened = new SqliteSessionStore({ database: reopenedDb })
+
+    expect(reopened.listConstraints(session.id).map((item) => item.content)).toEqual([
+      'Never modify vendored tools/',
+      'Prefer strict zod schemas with zero casts'
+    ])
+    expect(reopened.listConstraints(session.id, { includeInactive: true })).toHaveLength(3)
+    expect(reopened.listContextFolds(session.id)).toEqual([
+      expect.objectContaining({
+        id: fold.id,
+        summary: 'Folded exploratory discovery reads.',
+        retainedHandles: ['aaaaaaaaaaaaaaaaaaaaaaaa'],
+        estimatedSavedTokens: 1_250,
+        status: 'active'
+      })
+    ])
+    expect(reopened.revertContextFold(session.id, fold.id)).toBe(true)
+    expect(reopened.listContextFolds(session.id)).toEqual([])
+    expect(c2Next.status).toBe('active')
   })
 })

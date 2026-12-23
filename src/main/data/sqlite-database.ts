@@ -3,7 +3,12 @@ import { dirname } from 'node:path'
 
 import Database from 'better-sqlite3'
 
-type SqliteMigration = { id: string; sql: string }
+type SqliteMigration = {
+  id: string
+  sql: string
+  /** Optional deterministic post-DDL backfill executed in the same atomic transaction as `sql`. */
+  afterSql?: (sqlite: Database.Database) => void
+}
 type SqliteDatabaseOptions = {
   /** Filesystem path, or the ':memory:' sentinel for a private in-memory database. */
   path: string
@@ -40,6 +45,11 @@ class SqliteDatabase {
       sqlite.pragma('journal_mode = WAL')
       sqlite.pragma('synchronous = NORMAL')
       sqlite.pragma('foreign_keys = ON')
+      // Hardened runtime pragmas: disable mmap to prevent macOS WAL/-shm SIGBUS faults,
+      // keep temporary B-trees in RAM, and allocate a 16 MiB page cache.
+      sqlite.pragma('mmap_size = 0')
+      sqlite.pragma('temp_store = MEMORY')
+      sqlite.pragma('cache_size = -16384')
       for (const pragma of extraPragmas) sqlite.pragma(pragma)
       // This table records the schema changes already applied to the store.
       sqlite.exec(`
@@ -64,6 +74,7 @@ class SqliteDatabase {
         if (appliedMigrationIds.has(migration.id)) continue
         sqlite.transaction(() => {
           sqlite.exec(migration.sql)
+          migration.afterSql?.(sqlite)
           recordMigration.run(migration.id, Date.now())
         })()
       }

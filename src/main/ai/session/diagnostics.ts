@@ -6,102 +6,122 @@ import {
   SessionDiagnosticsSchema
 } from '@shared/ipc/schemas/diagnostics'
 
-// Keep prompt, tool and result payloads out of the grouping and sorting tables.
-// Only terminal summaries contain counts for both successful and failed traces.
-const overview = `
-  WITH events AS MATERIALIZED (
-    SELECT run_id, kind,
-      CASE WHEN kind = 'tool_trace_summary_recorded' AND octet_length(payload_json) <= 4096
-        THEN json_extract(payload_json, '$.summary.failed') END AS failures
-    FROM runtime_events WHERE session_id = ?
+// Aggregates run diagnostics directly from normalized tables (`runs`, `model_steps`,
+// `tool_ledger`, `turn_steering`, `context_checkpoints`, `compaction_notices`) without
+// scanning raw JSON event payloads or applying byte-size truncation heuristics.
+const diagnosticsQuery = `
+  WITH step_stats AS (
+    SELECT
+      run_id,
+      COUNT(*) AS modelSteps,
+      SUM(COALESCE(total_tokens, input_tokens + output_tokens)) AS reportedTokens,
+      SUM(input_tokens) AS inputTokens,
+      SUM(output_tokens) AS outputTokens,
+      SUM(cached_input_tokens) AS cachedInputTokens,
+      SUM(cache_write_tokens) AS cacheWriteTokens,
+      COUNT(COALESCE(total_tokens, input_tokens + output_tokens)) AS tokenSteps,
+      COUNT(cached_input_tokens) AS cachedSteps,
+      COUNT(cache_write_tokens) AS cacheWriteSteps
+    FROM model_steps
+    WHERE session_id = ? AND source_kind = 'model_step'
+    GROUP BY run_id
+  ),
+  tool_stats AS (
+    SELECT
+      run_id,
+      COUNT(*) AS toolCalls,
+      COUNT(*) FILTER (WHERE is_error = 0) AS toolSuccesses,
+      COUNT(*) FILTER (WHERE is_error = 1) AS toolFailures,
+      COUNT(DISTINCT tool_name) FILTER (WHERE is_error = 1) AS failedTools,
+      COUNT(*) FILTER (WHERE is_error = 1 AND is_permission_denied = 1) AS permissionDenials
+    FROM tool_ledger
+    WHERE session_id = ?
+      AND state IN ('settled', 'reconciled_completed', 'reconciled_failed')
+    GROUP BY run_id
+  ),
+  steering_stats AS (
+    SELECT
+      run_id,
+      COUNT(*) AS updatesReceived,
+      COUNT(*) FILTER (WHERE status = 'applied') AS updatesApplied
+    FROM turn_steering
+    WHERE session_id = ?
+    GROUP BY run_id
+  ),
+  checkpoint_stats AS (
+    SELECT
+      run_id,
+      COUNT(*) AS checkpoints
+    FROM context_checkpoints
+    WHERE session_id = ?
+    GROUP BY run_id
+  ),
+  notice_stats AS (
+    SELECT
+      run_id,
+      COUNT(*) AS compactionNotices
+    FROM compaction_notices
+    WHERE session_id = ?
+    GROUP BY run_id
   )
-  SELECT r.id, t.ordinal AS turnOrdinal, r.attempt, r.status,
+  SELECT
+    r.id,
+    t.ordinal AS turnOrdinal,
+    r.attempt,
+    r.status,
     CASE WHEN r.status <> 'interrupted' AND r.finished_at >= r.started_at
       THEN r.finished_at - r.started_at END AS elapsedMs,
-    COUNT(*) FILTER (WHERE kind = 'model_step_accepted') AS modelSteps,
-    COUNT(*) FILTER (WHERE kind = 'tool_trace_recorded') AS toolCalls,
-    MAX(failures) AS failures,
-    COUNT(*) FILTER (WHERE kind = 'steering_received') AS updatesReceived,
-    COUNT(*) FILTER (WHERE kind = 'steering_applied') AS updatesApplied,
-    COUNT(*) FILTER (WHERE kind = 'context_checkpoint_recorded') AS checkpoints,
-    COUNT(*) FILTER (WHERE kind = 'compaction_notice_recorded') AS compactionNotices
-  FROM runs r JOIN turns t ON t.id = r.turn_id JOIN events e ON e.run_id = r.id
-  WHERE r.session_id = ? GROUP BY r.id ORDER BY t.ordinal DESC, r.attempt DESC`
+    COALESCE(ms.modelSteps, 0) AS modelSteps,
+    COALESCE(tl.toolCalls, 0) AS toolCalls,
+    COALESCE(tl.toolSuccesses, 0) AS toolSuccesses,
+    COALESCE(tl.toolFailures, 0) AS toolFailures,
+    COALESCE(tl.failedTools, 0) AS failedTools,
+    COALESCE(tl.permissionDenials, 0) AS permissionDenials,
+    COALESCE(ts.updatesReceived, 0) AS updatesReceived,
+    COALESCE(ts.updatesApplied, 0) AS updatesApplied,
+    COALESCE(cc.checkpoints, 0) AS checkpoints,
+    COALESCE(cn.compactionNotices, 0) AS compactionNotices,
+    ms.reportedTokens,
+    ms.inputTokens,
+    ms.outputTokens,
+    ms.cachedInputTokens,
+    ms.cacheWriteTokens,
+    COALESCE(ms.tokenSteps, 0) AS tokenSteps,
+    COALESCE(ms.cachedSteps, 0) AS cachedSteps,
+    COALESCE(ms.cacheWriteSteps, 0) AS cacheWriteSteps
+  FROM runs r
+  JOIN turns t ON t.id = r.turn_id
+  LEFT JOIN step_stats ms ON ms.run_id = r.id
+  LEFT JOIN tool_stats tl ON tl.run_id = r.id
+  LEFT JOIN steering_stats ts ON ts.run_id = r.id
+  LEFT JOIN checkpoint_stats cc ON cc.run_id = r.id
+  LEFT JOIN notice_stats cn ON cn.run_id = r.id
+  WHERE r.session_id = ?
+  ORDER BY t.ordinal DESC, r.attempt DESC
+`
 
-// Select by metadata first. SQLite can read octet_length(column) without loading
-// overflow pages. The lazy CASE keeps large observations away from JSON extraction.
-// A permission-denied result can also come from a suppressed repeat of a denied call.
-const details = `
-  WITH sample AS MATERIALIZED (
-    SELECT rowid AS event FROM runtime_events
-    WHERE run_id = ? AND kind IN ('tool_execution_settled', 'model_step_accepted')
-    ORDER BY session_sequence DESC LIMIT 128
-  ), facts AS MATERIALIZED (
-    SELECT CASE WHEN octet_length(payload_json) <= 8192 THEN
-      CASE kind WHEN 'model_step_accepted' THEN
-        json_object(
-          'tokens', COALESCE(
-            json_extract(payload_json, '$.usage.totalTokens'),
-            json_extract(payload_json, '$.usage.inputTokens') + json_extract(payload_json, '$.usage.outputTokens')
-          ),
-          'inputTokens', json_extract(payload_json, '$.usage.inputTokens'),
-          'outputTokens', json_extract(payload_json, '$.usage.outputTokens'),
-          'cachedInputTokens', json_extract(payload_json, '$.usage.cachedInputTokens'),
-          'cacheWriteTokens', json_extract(payload_json, '$.usage.cacheWriteTokens')
-        )
-      ELSE json_object(
-        'tool', json_extract(payload_json, '$.result.toolName'),
-        'failed', json_extract(payload_json, '$.result.isError'),
-        'denied', CASE
-          WHEN json_extract(payload_json, '$.trace.errorKind') = 'denied' THEN 1
-          WHEN json_extract(payload_json, '$.result.output') =
-            'Permission denied by the user for ' || json_extract(payload_json, '$.result.toolName') ||
-            '. The operation was not executed. Do not repeat this operation during this turn.'
-            THEN 1
-          ELSE 0
-        END
-      ) END END AS fact
-    FROM sample JOIN runtime_events e ON e.rowid = sample.event
-  )
-  SELECT COUNT(fact) AS observed,
-    COUNT(*) FILTER (WHERE json_extract(fact, '$.failed') = 0) AS successes,
-    COUNT(*) FILTER (WHERE json_extract(fact, '$.failed') = 1) AS failures,
-    COUNT(DISTINCT json_extract(fact, '$.tool')) FILTER (WHERE json_extract(fact, '$.failed') = 1) AS failedTools,
-    COUNT(*) FILTER (WHERE json_extract(fact, '$.failed') = 1 AND json_extract(fact, '$.denied') = 1) AS permissionDenials,
-    SUM(json_extract(fact, '$.tokens')) AS reportedTokens,
-    SUM(json_extract(fact, '$.inputTokens')) AS inputTokens,
-    SUM(json_extract(fact, '$.outputTokens')) AS outputTokens,
-    SUM(json_extract(fact, '$.cachedInputTokens')) AS cachedInputTokens,
-    SUM(json_extract(fact, '$.cacheWriteTokens')) AS cacheWriteTokens,
-    COUNT(json_extract(fact, '$.tokens')) AS tokenSteps,
-    COUNT(json_extract(fact, '$.cachedInputTokens')) AS cachedSteps,
-    COUNT(json_extract(fact, '$.cacheWriteTokens')) AS cacheWriteSteps
-  FROM facts`
-
-type Attempt = Pick<
-  RunDiagnostics,
-  | 'turnOrdinal'
-  | 'attempt'
-  | 'status'
-  | 'elapsedMs'
-  | 'modelSteps'
-  | 'toolCalls'
-  | 'updatesReceived'
-  | 'updatesApplied'
-> &
-  Pick<SessionDiagnostics, 'checkpoints' | 'compactionNotices'> & {
-    id: string
-    failures: number | null
-  }
-type Details = Pick<RunDiagnostics, 'permissionDenials' | 'reportedTokens' | 'tokenSteps'> & {
-  observed: number
-  successes: number
-  failures: number
+type RunDiagnosticsRow = {
+  id: string
+  turnOrdinal: number
+  attempt: number
+  status: RunDiagnostics['status']
+  elapsedMs: number | null
+  modelSteps: number
+  toolCalls: number
+  toolSuccesses: number
+  toolFailures: number
   failedTools: number
+  permissionDenials: number
+  updatesReceived: number
+  updatesApplied: number
+  checkpoints: number
+  compactionNotices: number
+  reportedTokens: number | null
   inputTokens: number | null
   outputTokens: number | null
   cachedInputTokens: number | null
   cacheWriteTokens: number | null
+  tokenSteps: number
   cachedSteps: number
   cacheWriteSteps: number
 }
@@ -139,6 +159,13 @@ function addOptionalSum(current: number | null, delta: number | null): number | 
   return (current ?? 0) + delta
 }
 
+function queryRunDiagnostics(database: SessionDatabase, sessionId: string): RunDiagnosticsRow[] {
+  // SAFETY: fixed SQL selects exact scalar columns matching RunDiagnosticsRow.
+  return database.connection
+    .prepare(diagnosticsQuery)
+    .all(sessionId, sessionId, sessionId, sessionId, sessionId, sessionId) as RunDiagnosticsRow[]
+}
+
 function getSessionDiagnostics(database: SessionDatabase, sessionId: string): SessionDiagnostics {
   const report: SessionDiagnostics = {
     sessionId,
@@ -157,41 +184,42 @@ function getSessionDiagnostics(database: SessionDatabase, sessionId: string): Se
     compactionNotices: 0,
     recent: []
   }
-  const inspect = database.connection.prepare(details)
-  // SAFETY: the fixed SELECT returns only schema-owned attempt fields and event counts.
-  const attempts = database.connection
-    .prepare(overview)
-    .iterate(sessionId, sessionId) as Iterable<Attempt>
-  for (const { id, failures, checkpoints, compactionNotices, ...run } of attempts) {
-    // SAFETY: the aggregate query always returns a single row with the declared scalar fields.
-    const detail = report.runs < RECENT_RUN_LIMIT ? (inspect.get(id) as Details) : undefined
-    const toolFailures = failures ?? detail?.failures ?? 0
-    const toolSuccesses = failures === null ? (detail?.successes ?? 0) : run.toolCalls - failures
-    if (detail)
+
+  for (const row of queryRunDiagnostics(database, sessionId)) {
+    if (report.runs < RECENT_RUN_LIMIT) {
       report.recent.push({
-        ...run,
-        toolFailures,
-        toolSuccesses,
-        repeatedFailures: detail.failures - detail.failedTools,
-        permissionDenials: detail.permissionDenials,
-        reportedTokens: detail.reportedTokens,
-        tokenSteps: detail.tokenSteps,
-        sampled: detail.observed < run.modelSteps + run.toolCalls
+        turnOrdinal: row.turnOrdinal,
+        attempt: row.attempt,
+        status: row.status,
+        elapsedMs: row.elapsedMs,
+        modelSteps: row.modelSteps,
+        toolCalls: row.toolCalls,
+        toolSuccesses: row.toolSuccesses,
+        toolFailures: row.toolFailures,
+        updatesReceived: row.updatesReceived,
+        updatesApplied: row.updatesApplied,
+        repeatedFailures: Math.max(0, row.toolFailures - row.failedTools),
+        permissionDenials: row.permissionDenials,
+        reportedTokens: row.reportedTokens,
+        tokenSteps: row.tokenSteps,
+        sampled: false
       })
+    }
     report.runs++
-    if (run.attempt === 1) report.turns++
-    if (run.status === 'failed') report.failedRuns++
-    if (run.status === 'interrupted') report.interruptedRuns++
-    if (run.status === 'cancelled') report.cancelledRuns++
-    report.toolCalls += run.toolCalls
-    report.toolSuccesses += toolSuccesses
-    report.toolFailures += toolFailures
-    report.modelSteps += run.modelSteps
-    report.updatesReceived += run.updatesReceived
-    report.updatesApplied += run.updatesApplied
-    report.checkpoints += checkpoints
-    report.compactionNotices += compactionNotices
+    if (row.attempt === 1) report.turns++
+    if (row.status === 'failed') report.failedRuns++
+    if (row.status === 'interrupted') report.interruptedRuns++
+    if (row.status === 'cancelled') report.cancelledRuns++
+    report.toolCalls += row.toolCalls
+    report.toolSuccesses += row.toolSuccesses
+    report.toolFailures += row.toolFailures
+    report.modelSteps += row.modelSteps
+    report.updatesReceived += row.updatesReceived
+    report.updatesApplied += row.updatesApplied
+    report.checkpoints += row.checkpoints
+    report.compactionNotices += row.compactionNotices
   }
+
   return SessionDiagnosticsSchema.parse(report)
 }
 
@@ -216,41 +244,36 @@ function getSessionCacheDiagnostics(
     cacheWriteSteps: 0,
     recent: []
   }
-  const inspect = database.connection.prepare(details)
-  // SAFETY: the fixed SELECT returns only schema-owned attempt fields and event counts.
-  const attempts = database.connection
-    .prepare(overview)
-    .iterate(sessionId, sessionId) as Iterable<Attempt>
+
   let seen = 0
-  for (const { id, turnOrdinal, attempt, status, modelSteps, toolCalls } of attempts) {
-    // SAFETY: the aggregate query always returns a single row with the declared scalar fields.
-    const detail = inspect.get(id) as Details
-    summary.reportedTokens = addOptionalSum(summary.reportedTokens, detail.reportedTokens)
-    summary.inputTokens = addOptionalSum(summary.inputTokens, detail.inputTokens)
-    summary.outputTokens = addOptionalSum(summary.outputTokens, detail.outputTokens)
-    summary.cachedInputTokens = addOptionalSum(summary.cachedInputTokens, detail.cachedInputTokens)
-    summary.cacheWriteTokens = addOptionalSum(summary.cacheWriteTokens, detail.cacheWriteTokens)
-    summary.tokenSteps += detail.tokenSteps
-    summary.cachedSteps += detail.cachedSteps
-    summary.cacheWriteSteps += detail.cacheWriteSteps
+  for (const row of queryRunDiagnostics(database, sessionId)) {
+    summary.reportedTokens = addOptionalSum(summary.reportedTokens, row.reportedTokens)
+    summary.inputTokens = addOptionalSum(summary.inputTokens, row.inputTokens)
+    summary.outputTokens = addOptionalSum(summary.outputTokens, row.outputTokens)
+    summary.cachedInputTokens = addOptionalSum(summary.cachedInputTokens, row.cachedInputTokens)
+    summary.cacheWriteTokens = addOptionalSum(summary.cacheWriteTokens, row.cacheWriteTokens)
+    summary.tokenSteps += row.tokenSteps
+    summary.cachedSteps += row.cachedSteps
+    summary.cacheWriteSteps += row.cacheWriteSteps
     if (seen < RECENT_RUN_LIMIT) {
       summary.recent.push({
-        turnOrdinal,
-        attempt,
-        status,
-        reportedTokens: detail.reportedTokens,
-        inputTokens: detail.inputTokens,
-        outputTokens: detail.outputTokens,
-        cachedInputTokens: detail.cachedInputTokens,
-        cacheWriteTokens: detail.cacheWriteTokens,
-        tokenSteps: detail.tokenSteps,
-        cachedSteps: detail.cachedSteps,
-        cacheWriteSteps: detail.cacheWriteSteps,
-        sampled: detail.observed < modelSteps + toolCalls
+        turnOrdinal: row.turnOrdinal,
+        attempt: row.attempt,
+        status: row.status,
+        reportedTokens: row.reportedTokens,
+        inputTokens: row.inputTokens,
+        outputTokens: row.outputTokens,
+        cachedInputTokens: row.cachedInputTokens,
+        cacheWriteTokens: row.cacheWriteTokens,
+        tokenSteps: row.tokenSteps,
+        cachedSteps: row.cachedSteps,
+        cacheWriteSteps: row.cacheWriteSteps,
+        sampled: false
       })
     }
     seen += 1
   }
+
   return summary
 }
 

@@ -476,7 +476,7 @@ describe('Manual context checkpoints', () => {
     if (!source) throw new Error('Expected a compaction source.')
     const rawCount = database.connection
       .prepare(
-        "SELECT COUNT(*) FROM runtime_events WHERE session_id = ? AND session_sequence <= ? AND kind <> 'context_checkpoint_recorded'"
+        "SELECT COUNT(*) FROM session_nodes WHERE session_id = ? AND session_sequence <= ? AND kind NOT IN ('context_checkpoint_recorded', 'compaction_notice_recorded')"
       )
       .pluck()
       .get(session.id, source.throughSequence)
@@ -496,34 +496,55 @@ describe('Manual context checkpoints', () => {
       begin('first').complete({ role: 'assistant', parts: [{ type: 'text', text: 'Covered' }] })
       const { checkpointEventId } = acceptCheckpoint(service, session.id, 'Summary.')
       const next = begin('next')
-      // SAFETY: the real startTurn fixture recorded a user event with a string primary key.
+      // SAFETY: the real startTurn fixture recorded a user node with a string primary key.
       const sourceId = database.connection
         .prepare(
-          "SELECT id FROM runtime_events WHERE session_id = ? AND kind = 'user_message_recorded' ORDER BY session_sequence LIMIT 1"
+          "SELECT id FROM session_nodes WHERE session_id = ? AND kind = 'user_message_recorded' ORDER BY session_sequence LIMIT 1"
         )
         .pluck()
         .get(session.id) as string
-      const writePayload = (id: string, payload: string) =>
-        database.connection
-          .prepare('UPDATE runtime_events SET payload_json = ?, payload_digest = ? WHERE id = ?')
-          .run(payload, createHash('sha256').update(payload).digest('hex'), id)
       if (corruption === 'missing') {
         // Simulated on-disk corruption bypasses referential guards exactly like real bit rot.
         database.connection.pragma('foreign_keys = OFF')
         database.connection
-          .prepare('DELETE FROM runtime_events WHERE id = ?')
+          .prepare('DELETE FROM context_checkpoints WHERE id = ?')
           .run(checkpointEventId)
         database.connection.pragma('foreign_keys = ON')
-      } else if (corruption === 'schema') writePayload(checkpointEventId, '{}')
-      else if (corruption === 'checkpoint-digest')
+      } else if (corruption === 'schema') {
+        const stored = database.connection
+          .prepare<[string], { through_sequence: number; trigger: string }>(
+            'SELECT through_sequence, trigger FROM context_checkpoints WHERE id = ?'
+          )
+          .get(checkpointEventId)
+        if (!stored) throw new Error('Expected stored checkpoint.')
+        const badCanonical = JSON.stringify({
+          coverage: { throughSequence: stored.through_sequence },
+          sourceDigest: 'invalid',
+          summary: 'Summary.',
+          trigger: stored.trigger
+        })
         database.connection
-          .prepare('UPDATE runtime_events SET payload_json = ? WHERE id = ?')
-          .run('{}', checkpointEventId)
-      else if (corruption === 'source-digest') writePayload(sourceId, '{}')
-      else
+          .prepare(
+            'UPDATE context_checkpoints SET source_digest = ?, payload_digest = ? WHERE id = ?'
+          )
+          .run(
+            'invalid',
+            createHash('sha256').update(badCanonical).digest('hex'),
+            checkpointEventId
+          )
+      } else if (corruption === 'checkpoint-digest') {
         database.connection
-          .prepare('UPDATE runtime_events SET session_sequence = ? WHERE id = ?')
+          .prepare('UPDATE context_checkpoints SET payload_digest = ? WHERE id = ?')
+          .run('0'.repeat(64), checkpointEventId)
+      } else if (corruption === 'source-digest') {
+        database.connection
+          .prepare('UPDATE session_nodes SET payload_digest = ? WHERE id = ?')
+          .run(createHash('sha256').update('{}').digest('hex'), sourceId)
+      } else {
+        database.connection
+          .prepare('UPDATE session_nodes SET session_sequence = ? WHERE id = ?')
           .run(0, sourceId)
+      }
       expect(() => service.getReplayMessages(next.runId)).toThrow(/checkpoint|digest|JSON/i)
       next.fail({ code: 'provider_error', message: 'Offline' })
       expect(() => begin('corrupt-retry', true)).toThrow(/checkpoint|digest|JSON/i)
@@ -542,7 +563,7 @@ describe('Manual context checkpoints', () => {
     // SAFETY: the fixed query selects the schema-owned source digest contract columns.
     const rows = database.connection
       .prepare(
-        "SELECT session_sequence, kind, payload_digest FROM runtime_events WHERE session_id = ? AND kind NOT IN ('context_checkpoint_recorded', 'compaction_notice_recorded') ORDER BY session_sequence"
+        "SELECT session_sequence, kind, payload_digest FROM session_nodes WHERE session_id = ? AND kind NOT IN ('context_checkpoint_recorded', 'compaction_notice_recorded') ORDER BY session_sequence"
       )
       .all(session.id) as { session_sequence: number; kind: string; payload_digest: string }[]
     // Independently serialize canonical keys in lexical order; do not use the production encoder.
@@ -552,7 +573,7 @@ describe('Manual context checkpoints', () => {
     const checkpoint = acceptCheckpoint(service, session.id, 'Summary.')
     database.connection
       .prepare(
-        "UPDATE runtime_events SET id = ? WHERE kind = 'user_message_recorded' AND session_id = ?"
+        "UPDATE session_nodes SET id = ? WHERE kind = 'user_message_recorded' AND session_id = ?"
       )
       .run('renamed-source', session.id)
     expect(service.getCompactionSource(session.id)?.sourceDigest).toBe(expected)
@@ -572,7 +593,7 @@ describe('Manual context checkpoints', () => {
       else first.fail({ code: 'provider_error', message: 'Offline' })
       begin('second').complete({ role: 'assistant', parts: [{ type: 'text', text: 'Done' }] })
       const sequence = database.connection
-        .prepare("SELECT MAX(session_sequence) FROM runtime_events WHERE kind = 'run_completed'")
+        .prepare("SELECT MAX(terminal_seq) FROM runs WHERE status = 'completed'")
         .pluck()
         .get()
       expect(() =>

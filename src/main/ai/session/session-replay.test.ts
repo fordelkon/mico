@@ -9,6 +9,9 @@ import {
 import { afterEach, describe, expect, it } from 'vitest'
 import { createWorkspaceTools } from '@mico/coding-agent'
 import { runModelLoop } from '@mico/agent-core'
+import { CasBlobStore } from '@main/data/cas-blob-store'
+import type { SessionDatabase } from '@main/data/sessions/database'
+import { reconstructUsageFromRow } from './journal/event-integrity'
 import { SqliteSessionStore } from './sqlite-session-store'
 import {
   TEST_PROFILE,
@@ -58,6 +61,38 @@ function response(
       continuation: { provider: 'openai-responses', responseId: id }
     })
   ]
+}
+
+function readAcceptedModelSteps(database: SessionDatabase) {
+  const blobs = new CasBlobStore(database.connection)
+  const rows = database.connection
+    .prepare<
+      [],
+      {
+        step_index: number
+        assistant_blob_digest: string
+        input_tokens: number | null
+        output_tokens: number | null
+        reasoning_tokens: number | null
+        cached_input_tokens: number | null
+        cache_write_tokens: number | null
+        total_tokens: number | null
+      }
+    >(
+      `SELECT step_index, assistant_blob_digest,
+              input_tokens, output_tokens, reasoning_tokens,
+              cached_input_tokens, cache_write_tokens, total_tokens
+       FROM model_steps
+       WHERE source_kind = 'model_step'
+       ORDER BY session_sequence`
+    )
+    .all()
+  return rows.map((row) => {
+    const assistant = JSON.parse(blobs.getText(row.assistant_blob_digest) ?? '{}')
+    const usage = reconstructUsageFromRow(row)
+    if (usage === undefined) return { index: row.step_index, assistant }
+    return { index: row.step_index, assistant, usage }
+  })
 }
 
 describe('Session replay', () => {
@@ -188,7 +223,7 @@ describe('Session replay', () => {
     expect(runtime.loadSession(session.id).messages).toEqual([prompt, answer, prompt])
     expect(
       reopened.connection
-        .prepare("SELECT COUNT(*) FROM runtime_events WHERE kind = 'turn_context_recorded'")
+        .prepare("SELECT COUNT(*) FROM session_nodes WHERE kind = 'turn_context_recorded'")
         .pluck()
         .get()
     ).toBe(1)
@@ -366,7 +401,7 @@ describe('Session replay', () => {
       expect(
         database.connection
           .prepare(
-            "SELECT COUNT(*) FROM runtime_events WHERE run_id = ? AND kind = 'agent_step_recorded'"
+            "SELECT COUNT(*) FROM model_steps WHERE run_id = ? AND source_kind = 'agent_step'"
           )
           .pluck()
           .get(handle.runId)
@@ -531,15 +566,7 @@ describe('Session replay', () => {
     database.close()
     const reopened = await openSessionDatabase(directory)
     const runtime = new SqliteSessionStore({ database: reopened })
-    const accepted = reopened.connection
-      .prepare(
-        "SELECT payload_json FROM runtime_events WHERE kind = 'model_step_accepted' ORDER BY session_sequence"
-      )
-      .all()
-      .map((row) => {
-        // SAFETY: the fixed SELECT returns the journal's serialized payload column.
-        return JSON.parse((row as { payload_json: string }).payload_json)
-      })
+    const accepted = readAcceptedModelSteps(reopened)
     expect(accepted).toEqual([
       {
         index: 1,
@@ -606,13 +633,7 @@ describe('Session replay', () => {
     })
     handle.complete({ role: 'assistant', parts: [{ type: 'text', text: 'done' }] })
 
-    const accepted = database.connection
-      .prepare("SELECT payload_json FROM runtime_events WHERE kind = 'model_step_accepted'")
-      .all()
-      .map((row) => {
-        // SAFETY: the fixed SELECT returns the journal's serialized payload column.
-        return JSON.parse((row as { payload_json: string }).payload_json)
-      })
+    const accepted = readAcceptedModelSteps(database)
     expect(accepted).toEqual([
       {
         index: 1,
@@ -658,13 +679,7 @@ describe('Session replay', () => {
     ).rejects.toThrow('aborted')
     handle.cancel({ role: 'assistant', parts: [{ type: 'text', text: 'Partial unfinished' }] })
 
-    const accepted = database.connection
-      .prepare("SELECT payload_json FROM runtime_events WHERE kind = 'model_step_accepted'")
-      .all()
-      .map((row) => {
-        // SAFETY: the fixed SELECT returns the journal's serialized payload column.
-        return JSON.parse((row as { payload_json: string }).payload_json)
-      })
+    const accepted = readAcceptedModelSteps(database)
     expect(accepted).toEqual([
       {
         index: 1,
@@ -691,13 +706,7 @@ describe('Session replay', () => {
     })
     handle.complete({ role: 'assistant', parts: [{ type: 'text', text: 'done' }] })
 
-    const accepted = database.connection
-      .prepare("SELECT payload_json FROM runtime_events WHERE kind = 'model_step_accepted'")
-      .all()
-      .map((row) => {
-        // SAFETY: the fixed SELECT returns the journal's serialized payload column.
-        return JSON.parse((row as { payload_json: string }).payload_json)
-      })
+    const accepted = readAcceptedModelSteps(database)
     expect(accepted).toEqual([
       {
         index: 1,

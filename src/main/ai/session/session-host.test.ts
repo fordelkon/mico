@@ -623,13 +623,9 @@ describe('SessionHost', () => {
     expect(pendingInput).not.toContain('Changed skill evidence')
     expect(pendingInput).not.toContain('Changed project guidance')
     expect(requests[1].tools?.length).toBeGreaterThan(0)
-    expect(
-      database.connection
-        .prepare(
-          "SELECT json_extract(payload_json, '$.trigger') AS trigger FROM runtime_events WHERE kind = 'context_checkpoint_recorded'"
-        )
-        .all()
-    ).toEqual([{ trigger: 'auto' }])
+    expect(database.connection.prepare('SELECT trigger FROM context_checkpoints').all()).toEqual([
+      { trigger: 'auto' }
+    ])
     expect(
       database.connection
         .prepare('SELECT checkpoint_event_id FROM turns WHERE session_id = ? ORDER BY ordinal')
@@ -775,18 +771,10 @@ describe('SessionHost', () => {
     release.resolve()
     await acknowledgement
     expect((await pending).at(-1)?.type).toBe('cancelled')
-    expect(
-      database.connection
-        .prepare(
-          "SELECT json_extract(payload_json, '$.reason') AS reason FROM runtime_events WHERE kind = 'compaction_notice_recorded'"
-        )
-        .all()
-    ).toEqual([{ reason: 'cancelled' }])
-    expect(
-      database.connection
-        .prepare("SELECT id FROM runtime_events WHERE kind = 'context_checkpoint_recorded'")
-        .all()
-    ).toEqual([])
+    expect(database.connection.prepare('SELECT reason FROM compaction_notices').all()).toEqual([
+      { reason: 'cancelled' }
+    ])
+    expect(database.connection.prepare('SELECT id FROM context_checkpoints').all()).toEqual([])
     expect(
       database.connection.prepare('SELECT id FROM turns WHERE session_id = ?').all(session.id)
     ).toHaveLength(1)

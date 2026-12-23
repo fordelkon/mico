@@ -70,4 +70,49 @@ describe('SqliteDatabase', () => {
       'Store database contains unknown migration 9999_future.'
     )
   })
+
+  it('user opens a disk database when hardened pragmas apply, then mmap is disabled with memory temp store and 16 MiB cache', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'sqlite-pragmas-'))
+    directories.push(root)
+    const path = join(root, 'store.db')
+
+    const store = await openStore(path)
+
+    expect(store.connection.pragma('mmap_size', { simple: true })).toBe(0)
+    expect(store.connection.pragma('temp_store', { simple: true })).toBe(2)
+    expect(store.connection.pragma('cache_size', { simple: true })).toBe(-16384)
+  })
+
+  it('user runs a migration when afterSql fails, then DDL and backfill roll back atomically without recording the migration', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'sqlite-aftersql-'))
+    directories.push(root)
+    const path = join(root, 'store.db')
+
+    const failingMigrations = [
+      { id: '0001_base', sql: 'CREATE TABLE items (id TEXT PRIMARY KEY NOT NULL);' },
+      {
+        id: '0002_backfill',
+        sql: 'ALTER TABLE items ADD COLUMN tag TEXT;',
+        afterSql: (sqlite: Database.Database) => {
+          sqlite.prepare("INSERT INTO items (id, tag) VALUES ('one', 'draft')").run()
+          throw new Error('Synthetic backfill failure')
+        }
+      }
+    ]
+
+    await expect(openStore(path, failingMigrations)).rejects.toThrow('Synthetic backfill failure')
+
+    const recovered = await openStore(path, [failingMigrations[0]])
+    const applied = recovered.connection
+      .prepare('SELECT id FROM store_schema_migrations ORDER BY id')
+      .pluck()
+      .all()
+    expect(applied).toEqual(['0001_base'])
+    // SAFETY: PRAGMA table_info returns schema-fixed column metadata objects.
+    const columns = (
+      recovered.connection.pragma('table_info(items)') as Array<{ name: string }>
+    ).map((column) => column.name)
+    expect(columns).toEqual(['id'])
+    expect(recovered.connection.prepare('SELECT * FROM items').all()).toEqual([])
+  })
 })

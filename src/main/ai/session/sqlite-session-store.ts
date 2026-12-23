@@ -8,10 +8,18 @@ import type {
 } from '@mico/coding-agent/contracts'
 import { SessionDatabase } from '@main/data/sessions/database'
 import {
+  beginTx,
+  SessionLeaseManager,
+  type SessionLeaseKind,
+  type SessionLeaseRecord
+} from '@main/data/mvcc'
+import type { ObservationBackingStore } from '@main/data/cas-blob-store'
+import {
   FOLLOW_UP_PREFIX,
   type FollowUp,
   type FollowUpRequest
 } from '@shared/ipc/schemas/follow-ups'
+import * as z from 'zod'
 import { SessionFollowUps } from './follow-ups'
 import {
   getSessionCacheDiagnostics,
@@ -34,7 +42,11 @@ import {
 import { canonicalJson } from '@main/data/canonical-json'
 import { type ProviderUserMessage, parseTurnContext, SessionEventLog } from './journal/event-log'
 import { getSessionReplay } from './journal/replay'
-import { SessionToolJournal } from './journal/tool-journal'
+import {
+  type ReconciledToolExecution,
+  type ReconcileToolExecutionInput,
+  SessionToolJournal
+} from './journal/tool-journal'
 import { SessionSteering } from './journal/steering'
 import { type AgentStep, sanitizeAgentStep } from './journal/transcript'
 
@@ -46,17 +58,222 @@ import {
   type StartTurnInput
 } from './runs'
 
+const DEFAULT_COMPACTION_LEASE_TTL_MS = 5 * 60_000
+
+const RetainedHandlesSchema = z.array(z.string())
+
 interface TurnRunHandle extends AgentTurnHandle {
   runId: string
   steering: NonNullable<AgentTurnHandle['steering']>
   recordTrace(this: void, trace: ToolExecutionTrace): void
 }
+
 type SqliteSessionStoreDependencies = {
   assertSessionIdle?: (sessionId: string) => void
   onSessionDeleted?: (sessionId: string) => void
   createId?: () => string
   database: SessionDatabase
   now?: () => number
+  ownerId?: string
+  compactionLeaseTtlMs?: number
+}
+
+type BranchSessionOptions = {
+  name?: string
+  activate?: boolean
+  actor?: string
+}
+
+type SessionBranchRecord = {
+  id: string
+  sessionId: string
+  parentBranchId: string | null
+  forkNodeId: string | null
+  headNodeId: string | null
+  name: string
+  createdTx: number
+  createdAt: number
+}
+
+type SessionConstraintStatus = 'active' | 'superseded' | 'revoked'
+
+type RecordSessionConstraintInput = {
+  sessionId: string
+  branchId?: string
+  kind?: string
+  scope?: string
+  content: string
+  sourceRunId?: string | null
+  sourceNodeId?: string | null
+  priority?: number
+  actor?: string
+}
+
+type ReplaceSessionConstraintInput = {
+  kind?: string
+  scope?: string
+  content: string
+  sourceRunId?: string | null
+  sourceNodeId?: string | null
+  priority?: number
+  actor?: string
+}
+
+type ListSessionConstraintsOptions = {
+  branchId?: string
+  includeInactive?: boolean
+}
+
+type SessionConstraintRecord = {
+  id: string
+  sessionId: string
+  branchId: string
+  kind: string
+  scope: string
+  content: string
+  sourceRunId: string | null
+  sourceNodeId: string | null
+  priority: number
+  status: SessionConstraintStatus
+  supersededBy: string | null
+  createdTx: number
+  updatedTx: number
+  createdAt: number
+  updatedAt: number
+}
+
+type ContextFoldStatus = 'active' | 'superseded' | 'reverted'
+
+type RecordContextFoldInput = {
+  sessionId: string
+  branchId?: string
+  runId?: string | null
+  startSequence: number
+  endSequence: number
+  summary: string
+  retainedHandles?: readonly string[]
+  estimatedSavedTokens?: number
+  actor?: string
+}
+
+type ListContextFoldsOptions = {
+  branchId?: string
+  includeInactive?: boolean
+}
+
+type ContextFoldRecord = {
+  id: string
+  sessionId: string
+  branchId: string
+  runId: string | null
+  startSequence: number
+  endSequence: number
+  summary: string
+  summaryBlobDigest: string | null
+  retainedHandles: string[]
+  estimatedSavedTokens: number
+  status: ContextFoldStatus
+  createdTx: number
+  updatedTx: number
+  createdAt: number
+}
+
+type SessionBranchRow = {
+  id: string
+  session_id: string
+  parent_branch_id: string | null
+  fork_node_id: string | null
+  head_node_id: string | null
+  name: string
+  created_tx: number
+  created_at: number
+}
+
+type SessionConstraintRow = {
+  id: string
+  session_id: string
+  branch_id: string
+  kind: string
+  scope: string
+  content: string
+  source_run_id: string | null
+  source_node_id: string | null
+  priority: number
+  status: SessionConstraintStatus
+  superseded_by: string | null
+  created_tx: number
+  updated_tx: number
+  created_at: number
+  updated_at: number
+}
+
+type ContextFoldRow = {
+  id: string
+  session_id: string
+  branch_id: string
+  run_id: string | null
+  start_sequence: number
+  end_sequence: number
+  summary: string
+  summary_blob_digest: string | null
+  retained_handles_json: string
+  estimated_saved_tokens: number
+  status: ContextFoldStatus
+  created_tx: number
+  updated_tx: number
+  created_at: number
+}
+
+function toBranchRecord(row: SessionBranchRow): SessionBranchRecord {
+  return {
+    id: row.id,
+    sessionId: row.session_id,
+    parentBranchId: row.parent_branch_id,
+    forkNodeId: row.fork_node_id,
+    headNodeId: row.head_node_id,
+    name: row.name,
+    createdTx: row.created_tx,
+    createdAt: row.created_at
+  }
+}
+
+function toConstraintRecord(row: SessionConstraintRow): SessionConstraintRecord {
+  return {
+    id: row.id,
+    sessionId: row.session_id,
+    branchId: row.branch_id,
+    kind: row.kind,
+    scope: row.scope,
+    content: row.content,
+    sourceRunId: row.source_run_id,
+    sourceNodeId: row.source_node_id,
+    priority: row.priority,
+    status: row.status,
+    supersededBy: row.superseded_by,
+    createdTx: row.created_tx,
+    updatedTx: row.updated_tx,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  }
+}
+
+function toContextFoldRecord(row: ContextFoldRow): ContextFoldRecord {
+  return {
+    id: row.id,
+    sessionId: row.session_id,
+    branchId: row.branch_id,
+    runId: row.run_id,
+    startSequence: row.start_sequence,
+    endSequence: row.end_sequence,
+    summary: row.summary,
+    summaryBlobDigest: row.summary_blob_digest,
+    retainedHandles: RetainedHandlesSchema.parse(JSON.parse(row.retained_handles_json)),
+    estimatedSavedTokens: row.estimated_saved_tokens,
+    status: row.status,
+    createdTx: row.created_tx,
+    updatedTx: row.updated_tx,
+    createdAt: row.created_at
+  }
 }
 
 class SqliteSessionStore implements SessionStore {
@@ -64,7 +281,9 @@ class SqliteSessionStore implements SessionStore {
     database: SessionDatabase
     createId: () => string
     now: () => number
+    ownerId: string
   }
+  private readonly compactionLeaseTtlMs: number
   private readonly assertSessionIdle?: (sessionId: string) => void
   private readonly onSessionDeleted?: (sessionId: string) => void
   private readonly eventLog: SessionEventLog
@@ -73,28 +292,40 @@ class SqliteSessionStore implements SessionStore {
   private readonly steering: SessionSteering
   private readonly runs: SessionRuns
   /**
-   * Sessions whose summary operation currently owns the per-session gate. The
-   * active-run gate stays authoritative in the database; this in-memory set
-   * only keeps delete and a second summary from contending with one running
-   * summary in this process.
+   * Local fencing-epoch tokens for compaction leases acquired by this store instance.
+   * Authoritative lock state lives durably in `session_leases` so concurrent instances,
+   * restarts, and TTL takeovers fence stale writers cleanly.
    */
-  private readonly activeCompactions = new Set<string>()
+  private readonly compactionLeaseEpochs = new Map<string, number>()
 
   constructor({
     database,
     createId = () => crypto.randomUUID(),
     now = () => Date.now(),
+    ownerId = `session-store-${process.pid}-${crypto.randomUUID()}`,
+    compactionLeaseTtlMs = DEFAULT_COMPACTION_LEASE_TTL_MS,
     assertSessionIdle,
     onSessionDeleted
   }: SqliteSessionStoreDependencies) {
-    this.dependencies = { database, createId, now }
+    this.dependencies = { database, createId, now, ownerId }
+    this.compactionLeaseTtlMs = compactionLeaseTtlMs
     this.assertSessionIdle = assertSessionIdle
     this.onSessionDeleted = onSessionDeleted
     this.eventLog = new SessionEventLog(this.dependencies)
     this.journal = new SessionToolJournal(database, this.eventLog)
     this.followUps = new SessionFollowUps(database, this.eventLog)
     this.steering = new SessionSteering(database, this.eventLog)
-    this.runs = new SessionRuns(this.dependencies, this.eventLog, this.journal, this.followUps)
+    this.runs = new SessionRuns(
+      this.dependencies,
+      this.eventLog,
+      this.journal,
+      this.followUps,
+      this.steering
+    )
+  }
+
+  private get leases(): SessionLeaseManager {
+    return new SessionLeaseManager(this.dependencies.database.connection)
   }
 
   createSession({
@@ -112,21 +343,46 @@ class SqliteSessionStore implements SessionStore {
       throw new Error('Project sessions require a current working directory.')
     const id = this.dependencies.createId()
     const now = this.dependencies.now()
-    this.dependencies.database.connection
-      .prepare(
-        `INSERT INTO sessions (id, title, project_id, cwd, default_execution_profile_json, created_at, updated_at, last_activity_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
+    this.dependencies.database.transaction(() => {
+      const db = this.dependencies.database.connection
+      const txId = beginTx(db, {
+        sessionId: id,
+        actor: this.dependencies.ownerId,
+        op: 'create_session',
+        now
+      })
+      db.prepare(
+        `INSERT INTO sessions (
+           id, title, project_id, cwd, default_execution_profile_json,
+           active_branch_id, head_tx_id, created_at, updated_at, last_activity_at
+         ) VALUES (?, ?, ?, ?, ?, 'main', ?, ?, ?, ?)`
+      ).run(
         id,
         title,
         projectId,
         cwd,
         defaultProfile ? canonicalJson(defaultProfile) : null,
+        txId,
         now,
         now,
         now
       )
+      db.prepare(
+        `INSERT INTO session_branches (
+           id, session_id, parent_branch_id, fork_node_id, head_node_id, name, created_tx, created_at
+         ) VALUES ('main', ?, NULL, NULL, NULL, 'main', ?, ?)`
+      ).run(id, txId, now)
+      this.eventLog.recordAudit({
+        txId,
+        sessionId: id,
+        branchId: 'main',
+        actor: this.dependencies.ownerId,
+        action: 'session_created',
+        targetKind: 'session',
+        targetId: id,
+        now
+      })
+    })
     return {
       id,
       title,
@@ -167,6 +423,545 @@ class SqliteSessionStore implements SessionStore {
   getSessionCacheDiagnostics(sessionId: string): SessionTokenCacheSummary {
     this.findSession(sessionId)
     return getSessionCacheDiagnostics(this.dependencies.database, sessionId)
+  }
+
+  getObservationBackingStore(sessionId: string): ObservationBackingStore {
+    this.findSession(sessionId)
+    return this.eventLog.artifacts.createObservationBackingStore(sessionId)
+  }
+
+  getActiveLease(sessionId: string, leaseKind: SessionLeaseKind): SessionLeaseRecord | null {
+    this.findSession(sessionId)
+    return this.leases.getActive(sessionId, leaseKind, this.dependencies.now())
+  }
+
+  renewCompactionLease(sessionId: string): SessionLeaseRecord | null {
+    this.findSession(sessionId)
+    const leaseEpoch = this.compactionLeaseEpochs.get(sessionId)
+    if (leaseEpoch === undefined) return null
+    return this.leases.renew({
+      sessionId,
+      leaseKind: 'compaction',
+      ownerId: this.dependencies.ownerId,
+      leaseEpoch,
+      ttlMs: this.compactionLeaseTtlMs,
+      now: this.dependencies.now()
+    })
+  }
+
+  reconcileToolExecution(input: ReconcileToolExecutionInput): ReconciledToolExecution {
+    return this.dependencies.database.transaction(() => {
+      this.findSession(input.sessionId)
+      this.runs.assertIdle(input.sessionId)
+      return this.journal.reconcile(input)
+    })
+  }
+
+  branchSession(
+    sessionId: string,
+    targetNodeId: string,
+    options: BranchSessionOptions = {}
+  ): SessionBranchRecord {
+    return this.dependencies.database.transaction(() => {
+      this.findSession(sessionId)
+      const activate = options.activate ?? true
+      if (activate) this.runs.assertIdle(sessionId)
+      const db = this.dependencies.database.connection
+      // SAFETY: fixed SELECT maps to schema-controlled session_nodes columns.
+      const targetNode = db
+        .prepare('SELECT id, branch_id FROM session_nodes WHERE session_id = ? AND id = ?')
+        .get(sessionId, targetNodeId) as { id: string; branch_id: string } | undefined
+      if (!targetNode) throw new Error('Target node does not exist in this session.')
+
+      const now = this.dependencies.now()
+      const actor = options.actor ?? this.dependencies.ownerId
+      const branchId = this.dependencies.createId()
+      const branchName = options.name?.trim() || `branch-${branchId.slice(0, 8)}`
+      const txId = beginTx(db, {
+        sessionId,
+        actor,
+        op: 'branch_session',
+        now
+      })
+
+      db.prepare(
+        `INSERT INTO session_branches (
+           id, session_id, parent_branch_id, fork_node_id, head_node_id, name, created_tx, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        branchId,
+        sessionId,
+        targetNode.branch_id,
+        targetNode.id,
+        targetNode.id,
+        branchName,
+        txId,
+        now
+      )
+
+      // Inherit active quarantined non-FIFO constraints onto the forked branch independently.
+      // SAFETY: fixed SELECT maps to schema-controlled session_constraints columns.
+      const inheritedConstraints = db
+        .prepare(
+          `SELECT kind, scope, content, source_run_id, source_node_id, priority
+           FROM session_constraints
+           WHERE session_id = ? AND branch_id = ? AND status = 'active'
+           ORDER BY priority DESC, created_at ASC`
+        )
+        .all(sessionId, targetNode.branch_id) as Array<{
+        kind: string
+        scope: string
+        content: string
+        source_run_id: string | null
+        source_node_id: string | null
+        priority: number
+      }>
+      const copyConstraint = db.prepare(
+        `INSERT INTO session_constraints (
+           id, session_id, branch_id, kind, scope, content,
+           source_run_id, source_node_id, priority, status, superseded_by,
+           created_tx, updated_tx, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?, ?, ?)`
+      )
+      for (const item of inheritedConstraints) {
+        copyConstraint.run(
+          this.dependencies.createId(),
+          sessionId,
+          branchId,
+          item.kind,
+          item.scope,
+          item.content,
+          item.source_run_id,
+          item.source_node_id,
+          item.priority,
+          txId,
+          txId,
+          now,
+          now
+        )
+      }
+
+      if (activate) {
+        db.prepare(
+          'UPDATE sessions SET active_branch_id = ?, head_tx_id = ?, updated_at = ? WHERE id = ?'
+        ).run(branchId, txId, now, sessionId)
+      } else {
+        db.prepare('UPDATE sessions SET head_tx_id = ?, updated_at = ? WHERE id = ?').run(
+          txId,
+          now,
+          sessionId
+        )
+      }
+
+      this.eventLog.recordAudit({
+        txId,
+        sessionId,
+        branchId,
+        actor,
+        action: 'branch_created',
+        targetKind: 'session_node',
+        targetId: targetNode.id,
+        details: { parentBranchId: targetNode.branch_id, name: branchName, activated: activate },
+        now
+      })
+
+      return {
+        id: branchId,
+        sessionId,
+        parentBranchId: targetNode.branch_id,
+        forkNodeId: targetNode.id,
+        headNodeId: targetNode.id,
+        name: branchName,
+        createdTx: txId,
+        createdAt: now
+      }
+    })
+  }
+
+  listBranches(sessionId: string): SessionBranchRecord[] {
+    this.findSession(sessionId)
+    // SAFETY: fixed SELECT maps to schema-controlled session_branches columns.
+    const rows = this.dependencies.database.connection
+      .prepare(
+        `SELECT id, session_id, parent_branch_id, fork_node_id, head_node_id, name, created_tx, created_at
+         FROM session_branches
+         WHERE session_id = ?
+         ORDER BY created_at ASC, id ASC`
+      )
+      .all(sessionId) as SessionBranchRow[]
+    return rows.map(toBranchRecord)
+  }
+
+  switchBranch(sessionId: string, branchId: string): SessionBranchRecord {
+    return this.dependencies.database.transaction(() => {
+      this.findSession(sessionId)
+      this.runs.assertIdle(sessionId)
+      const db = this.dependencies.database.connection
+      // SAFETY: fixed SELECT maps to schema-controlled session_branches columns.
+      const branch = db
+        .prepare(
+          `SELECT id, session_id, parent_branch_id, fork_node_id, head_node_id, name, created_tx, created_at
+           FROM session_branches
+           WHERE session_id = ? AND id = ?`
+        )
+        .get(sessionId, branchId) as SessionBranchRow | undefined
+      if (!branch) throw new Error('Branch does not exist in this session.')
+      const now = this.dependencies.now()
+      const txId = beginTx(db, {
+        sessionId,
+        actor: this.dependencies.ownerId,
+        op: 'switch_branch',
+        now
+      })
+      db.prepare(
+        'UPDATE sessions SET active_branch_id = ?, head_tx_id = ?, updated_at = ? WHERE id = ?'
+      ).run(branchId, txId, now, sessionId)
+      return toBranchRecord(branch)
+    })
+  }
+
+  recordConstraint(input: RecordSessionConstraintInput): SessionConstraintRecord {
+    const content = input.content.trim()
+    if (!content) throw new Error('Constraint content cannot be empty.')
+    return this.dependencies.database.transaction(() => {
+      const session = this.findSession(input.sessionId)
+      const branchId = input.branchId ?? session.active_branch_id
+      const id = this.dependencies.createId()
+      const now = this.dependencies.now()
+      const actor = input.actor ?? this.dependencies.ownerId
+      const db = this.dependencies.database.connection
+      const txId = beginTx(db, {
+        sessionId: input.sessionId,
+        actor,
+        op: 'record_constraint',
+        now
+      })
+      const kind = input.kind ?? 'user_constraint'
+      const scope = input.scope ?? 'session'
+      const priority = input.priority ?? 100
+      db.prepare(
+        `INSERT INTO session_constraints (
+           id, session_id, branch_id, kind, scope, content,
+           source_run_id, source_node_id, priority, status, superseded_by,
+           created_tx, updated_tx, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?, ?, ?)`
+      ).run(
+        id,
+        input.sessionId,
+        branchId,
+        kind,
+        scope,
+        content,
+        input.sourceRunId ?? null,
+        input.sourceNodeId ?? null,
+        priority,
+        txId,
+        txId,
+        now,
+        now
+      )
+      db.prepare('UPDATE sessions SET head_tx_id = ?, updated_at = ? WHERE id = ?').run(
+        txId,
+        now,
+        input.sessionId
+      )
+      this.eventLog.recordAudit({
+        txId,
+        sessionId: input.sessionId,
+        branchId,
+        runId: input.sourceRunId ?? null,
+        actor,
+        action: 'constraint_recorded',
+        targetKind: 'session_constraint',
+        targetId: id,
+        details: { kind, scope, priority },
+        now
+      })
+      return {
+        id,
+        sessionId: input.sessionId,
+        branchId,
+        kind,
+        scope,
+        content,
+        sourceRunId: input.sourceRunId ?? null,
+        sourceNodeId: input.sourceNodeId ?? null,
+        priority,
+        status: 'active',
+        supersededBy: null,
+        createdTx: txId,
+        updatedTx: txId,
+        createdAt: now,
+        updatedAt: now
+      }
+    })
+  }
+
+  listConstraints(
+    sessionId: string,
+    options: ListSessionConstraintsOptions = {}
+  ): SessionConstraintRecord[] {
+    const session = this.findSession(sessionId)
+    const branchId = options.branchId ?? session.active_branch_id
+    const sql = options.includeInactive
+      ? `SELECT * FROM session_constraints
+         WHERE session_id = ? AND branch_id = ?
+         ORDER BY priority DESC, created_at ASC, id ASC`
+      : `SELECT * FROM session_constraints
+         WHERE session_id = ? AND branch_id = ? AND status = 'active'
+         ORDER BY priority DESC, created_at ASC, id ASC`
+    // SAFETY: fixed SELECT maps to schema-controlled session_constraints columns.
+    const rows = this.dependencies.database.connection
+      .prepare(sql)
+      .all(sessionId, branchId) as SessionConstraintRow[]
+    return rows.map(toConstraintRecord)
+  }
+
+  supersedeConstraint(
+    sessionId: string,
+    constraintId: string,
+    replacement: ReplaceSessionConstraintInput
+  ): SessionConstraintRecord {
+    const content = replacement.content.trim()
+    if (!content) throw new Error('Constraint content cannot be empty.')
+    return this.dependencies.database.transaction(() => {
+      this.findSession(sessionId)
+      const db = this.dependencies.database.connection
+      // SAFETY: fixed SELECT maps to schema-controlled session_constraints columns.
+      const existing = db
+        .prepare('SELECT * FROM session_constraints WHERE session_id = ? AND id = ?')
+        .get(sessionId, constraintId) as SessionConstraintRow | undefined
+      if (!existing) throw new Error('Constraint does not exist.')
+      if (existing.status !== 'active') throw new Error('Constraint is no longer active.')
+
+      const newId = this.dependencies.createId()
+      const now = this.dependencies.now()
+      const actor = replacement.actor ?? this.dependencies.ownerId
+      const txId = beginTx(db, {
+        sessionId,
+        actor,
+        op: 'supersede_constraint',
+        now
+      })
+      const kind = replacement.kind ?? existing.kind
+      const scope = replacement.scope ?? existing.scope
+      const priority = replacement.priority ?? existing.priority
+      db.prepare(
+        `UPDATE session_constraints
+         SET status = 'superseded', superseded_by = ?, updated_tx = ?, updated_at = ?
+         WHERE session_id = ? AND id = ?`
+      ).run(newId, txId, now, sessionId, constraintId)
+      db.prepare(
+        `INSERT INTO session_constraints (
+           id, session_id, branch_id, kind, scope, content,
+           source_run_id, source_node_id, priority, status, superseded_by,
+           created_tx, updated_tx, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?, ?, ?)`
+      ).run(
+        newId,
+        sessionId,
+        existing.branch_id,
+        kind,
+        scope,
+        content,
+        replacement.sourceRunId ?? existing.source_run_id,
+        replacement.sourceNodeId ?? existing.source_node_id,
+        priority,
+        txId,
+        txId,
+        now,
+        now
+      )
+      db.prepare('UPDATE sessions SET head_tx_id = ?, updated_at = ? WHERE id = ?').run(
+        txId,
+        now,
+        sessionId
+      )
+      return {
+        id: newId,
+        sessionId,
+        branchId: existing.branch_id,
+        kind,
+        scope,
+        content,
+        sourceRunId: replacement.sourceRunId ?? existing.source_run_id,
+        sourceNodeId: replacement.sourceNodeId ?? existing.source_node_id,
+        priority,
+        status: 'active',
+        supersededBy: null,
+        createdTx: txId,
+        updatedTx: txId,
+        createdAt: now,
+        updatedAt: now
+      }
+    })
+  }
+
+  revokeConstraint(sessionId: string, constraintId: string): boolean {
+    return this.dependencies.database.transaction(() => {
+      this.findSession(sessionId)
+      const db = this.dependencies.database.connection
+      const now = this.dependencies.now()
+      const txId = beginTx(db, {
+        sessionId,
+        actor: this.dependencies.ownerId,
+        op: 'revoke_constraint',
+        now
+      })
+      const result = db
+        .prepare(
+          `UPDATE session_constraints
+           SET status = 'revoked', updated_tx = ?, updated_at = ?
+           WHERE session_id = ? AND id = ? AND status = 'active'`
+        )
+        .run(txId, now, sessionId, constraintId)
+      if (result.changes > 0) {
+        db.prepare('UPDATE sessions SET head_tx_id = ?, updated_at = ? WHERE id = ?').run(
+          txId,
+          now,
+          sessionId
+        )
+      }
+      return result.changes > 0
+    })
+  }
+
+  recordContextFold(input: RecordContextFoldInput): ContextFoldRecord {
+    const summary = input.summary.trim()
+    if (!summary) throw new Error('Context fold summary cannot be empty.')
+    if (
+      !Number.isInteger(input.startSequence) ||
+      !Number.isInteger(input.endSequence) ||
+      input.startSequence < 1 ||
+      input.endSequence < input.startSequence
+    ) {
+      throw new Error('Context fold requires a valid non-empty sequence range.')
+    }
+    return this.dependencies.database.transaction(() => {
+      const session = this.findSession(input.sessionId)
+      const branchId = input.branchId ?? session.active_branch_id
+      const id = this.dependencies.createId()
+      const now = this.dependencies.now()
+      const actor = input.actor ?? this.dependencies.ownerId
+      const db = this.dependencies.database.connection
+      const txId = beginTx(db, {
+        sessionId: input.sessionId,
+        actor,
+        op: 'record_context_fold',
+        now
+      })
+      const summaryBlob = this.eventLog.blobs.putText(summary, {
+        encoding: 'utf-8',
+        txId,
+        now
+      })
+      const retainedHandles = [...(input.retainedHandles ?? [])]
+      const estimatedSavedTokens = Math.max(0, Math.trunc(input.estimatedSavedTokens ?? 0))
+      db.prepare(
+        `INSERT INTO context_folds (
+           id, session_id, branch_id, run_id, start_sequence, end_sequence,
+           summary, summary_blob_digest, retained_handles_json, estimated_saved_tokens,
+           status, created_tx, updated_tx, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`
+      ).run(
+        id,
+        input.sessionId,
+        branchId,
+        input.runId ?? null,
+        input.startSequence,
+        input.endSequence,
+        summary,
+        summaryBlob.digest,
+        canonicalJson(retainedHandles),
+        estimatedSavedTokens,
+        txId,
+        txId,
+        now
+      )
+      db.prepare('UPDATE sessions SET head_tx_id = ?, updated_at = ? WHERE id = ?').run(
+        txId,
+        now,
+        input.sessionId
+      )
+      this.eventLog.recordAudit({
+        txId,
+        sessionId: input.sessionId,
+        branchId,
+        runId: input.runId ?? null,
+        actor,
+        action: 'context_fold_recorded',
+        targetKind: 'context_fold',
+        targetId: id,
+        details: {
+          startSequence: input.startSequence,
+          endSequence: input.endSequence,
+          estimatedSavedTokens
+        },
+        now
+      })
+      return {
+        id,
+        sessionId: input.sessionId,
+        branchId,
+        runId: input.runId ?? null,
+        startSequence: input.startSequence,
+        endSequence: input.endSequence,
+        summary,
+        summaryBlobDigest: summaryBlob.digest,
+        retainedHandles,
+        estimatedSavedTokens,
+        status: 'active',
+        createdTx: txId,
+        updatedTx: txId,
+        createdAt: now
+      }
+    })
+  }
+
+  listContextFolds(sessionId: string, options: ListContextFoldsOptions = {}): ContextFoldRecord[] {
+    const session = this.findSession(sessionId)
+    const branchId = options.branchId ?? session.active_branch_id
+    const sql = options.includeInactive
+      ? `SELECT * FROM context_folds
+         WHERE session_id = ? AND branch_id = ?
+         ORDER BY start_sequence ASC, end_sequence ASC, created_at ASC`
+      : `SELECT * FROM context_folds
+         WHERE session_id = ? AND branch_id = ? AND status = 'active'
+         ORDER BY start_sequence ASC, end_sequence ASC, created_at ASC`
+    // SAFETY: fixed SELECT maps to schema-controlled context_folds columns.
+    const rows = this.dependencies.database.connection
+      .prepare(sql)
+      .all(sessionId, branchId) as ContextFoldRow[]
+    return rows.map(toContextFoldRecord)
+  }
+
+  revertContextFold(sessionId: string, foldId: string): boolean {
+    return this.dependencies.database.transaction(() => {
+      this.findSession(sessionId)
+      const db = this.dependencies.database.connection
+      const now = this.dependencies.now()
+      const txId = beginTx(db, {
+        sessionId,
+        actor: this.dependencies.ownerId,
+        op: 'revert_context_fold',
+        now
+      })
+      const result = db
+        .prepare(
+          `UPDATE context_folds
+           SET status = 'reverted', updated_tx = ?
+           WHERE session_id = ? AND id = ? AND status = 'active'`
+        )
+        .run(txId, sessionId, foldId)
+      if (result.changes > 0) {
+        db.prepare('UPDATE sessions SET head_tx_id = ?, updated_at = ? WHERE id = ?').run(
+          txId,
+          now,
+          sessionId
+        )
+      }
+      return result.changes > 0
+    })
   }
 
   loadSession(sessionId: string): PersistedSession & { followUps?: FollowUp[] } {
@@ -291,31 +1086,59 @@ class SqliteSessionStore implements SessionStore {
     return this.dependencies.database.transaction(() => {
       this.findSession(input.sessionId)
       this.runs.assertIdle(input.sessionId)
+      const now = this.dependencies.now()
+      const heldEpoch = this.compactionLeaseEpochs.get(input.sessionId)
+      if (heldEpoch !== undefined) {
+        this.leases.assertFencing(input.sessionId, 'compaction', heldEpoch, now)
+      } else {
+        const activeLease = this.leases.getActive(input.sessionId, 'compaction', now)
+        if (activeLease && activeLease.ownerId !== this.dependencies.ownerId) {
+          throw new Error('A summary is already running for this session.')
+        }
+      }
       const recovery = this.runs.getRecovery(input.sessionId)
       if (recovery && !recovery.canRetry) throw new Error(recovery.blockedReason)
       return { checkpointEventId: this.eventLog.checkpoints.accept(input.sessionId, payload) }
     })
   }
 
-  /** Acquires the summary gate before any asynchronous provider work. */
+  /** Acquires the durable per-session summary lease before any asynchronous provider work. */
   beginCompaction(sessionId: string): void {
-    this.findSession(sessionId)
-    this.runs.assertIdle(sessionId)
-    if (this.activeCompactions.has(sessionId))
-      throw new Error('A summary is already running for this session.')
-    this.activeCompactions.add(sessionId)
+    this.dependencies.database.transaction(() => {
+      this.findSession(sessionId)
+      this.runs.assertIdle(sessionId)
+      const lease = this.leases.acquireOrThrow(
+        {
+          sessionId,
+          leaseKind: 'compaction',
+          ownerId: this.dependencies.ownerId,
+          ttlMs: this.compactionLeaseTtlMs,
+          now: this.dependencies.now()
+        },
+        'A summary is already running for this session.'
+      )
+      this.compactionLeaseEpochs.set(sessionId, lease.leaseEpoch)
+    })
   }
 
   private assertNoCompaction(sessionId: string): void {
-    if (this.activeCompactions.has(sessionId))
+    if (this.leases.isHeld(sessionId, 'compaction', this.dependencies.now()))
       throw new Error(
         'A summary is running for this session. Wait for it to finish or cancel it before sending.'
       )
   }
 
-  /** Releases the per-session summary gate; safe to call when nothing is held. */
+  /** Releases this instance's fenced summary lease; safe to call when nothing is held or closed. */
   endCompaction(sessionId: string): void {
-    this.activeCompactions.delete(sessionId)
+    const leaseEpoch = this.compactionLeaseEpochs.get(sessionId)
+    this.compactionLeaseEpochs.delete(sessionId)
+    if (!this.dependencies.database.isOpen) return
+    this.leases.release({
+      sessionId,
+      leaseKind: 'compaction',
+      ownerId: this.dependencies.ownerId,
+      leaseEpoch
+    })
   }
 
   /** Records a durable outcome on the captured terminal run; storage errors propagate. */
@@ -387,14 +1210,43 @@ class SqliteSessionStore implements SessionStore {
 
   deleteSession(sessionId: string): void {
     this.dependencies.database.transaction(() => {
+      const now = this.dependencies.now()
       this.assertSessionIdle?.(sessionId)
-      if (this.activeCompactions.has(sessionId))
+      if (this.leases.isHeld(sessionId, 'compaction', now))
         throw new Error('A summary is running for this session.')
       this.runs.assertIdle(sessionId, 'Session has an active run.')
-      const result = this.dependencies.database.connection
-        .prepare('DELETE FROM sessions WHERE id = ?')
-        .run(sessionId)
+      const db = this.dependencies.database.connection
+      const existing = db.prepare('SELECT 1 FROM sessions WHERE id = ?').get(sessionId)
+      if (!existing) throw new Error('Session does not exist.')
+      this.leases.acquireOrThrow(
+        {
+          sessionId,
+          leaseKind: 'delete',
+          ownerId: this.dependencies.ownerId,
+          ttlMs: 30_000,
+          now
+        },
+        'Session deletion is already in progress.'
+      )
+      const txId = beginTx(db, {
+        sessionId,
+        actor: this.dependencies.ownerId,
+        op: 'delete_session',
+        now
+      })
+      const result = db.prepare('DELETE FROM sessions WHERE id = ?').run(sessionId)
       if (!result.changes) throw new Error('Session does not exist.')
+      this.compactionLeaseEpochs.delete(sessionId)
+      this.eventLog.blobs.pruneUnreferenced()
+      this.eventLog.recordAudit({
+        txId,
+        sessionId,
+        actor: this.dependencies.ownerId,
+        action: 'session_deleted',
+        targetKind: 'session',
+        targetId: sessionId,
+        now
+      })
     })
     this.onSessionDeleted?.(sessionId)
   }
@@ -513,6 +1365,8 @@ type SessionRow = {
   project_id: string | null
   cwd: string | null
   default_execution_profile_json: string | null
+  active_branch_id: string
+  head_tx_id: number
   created_at: number
   updated_at: number
   last_activity_at: number
@@ -535,10 +1389,23 @@ function toSessionSummary(row: SessionRow): SessionSummary {
 }
 
 export type {
+  BranchSessionOptions,
+  ContextFoldRecord,
+  ContextFoldStatus,
   ExecutionProfileSnapshot,
+  ListContextFoldsOptions,
+  ListSessionConstraintsOptions,
   PersistedSession,
-  SqliteSessionStoreDependencies,
+  RecordContextFoldInput,
+  RecordSessionConstraintInput,
+  ReconciledToolExecution,
+  ReconcileToolExecutionInput,
+  ReplaceSessionConstraintInput,
+  SessionBranchRecord,
+  SessionConstraintRecord,
+  SessionConstraintStatus,
   SessionSummary,
+  SqliteSessionStoreDependencies,
   StartedRun,
   TurnRunHandle
 }

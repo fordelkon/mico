@@ -1,7 +1,8 @@
 import { canonicalJson } from '@main/data/canonical-json'
+import { CasBlobStore } from '@main/data/cas-blob-store'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import * as z from 'zod'
-import { assertPayloadDigest, digest } from './event-integrity'
+import { assertDigestMatches, digest, readVerifiedBlob } from './event-integrity'
 
 const ContextCheckpointSchema = z
   .object({
@@ -16,6 +17,7 @@ const ContextCheckpointSchema = z
   })
   .strict()
 type ContextCheckpoint = z.infer<typeof ContextCheckpointSchema>
+
 /**
  * Durable outcome record for one manual compaction attempt. A summary
  * rejection, a changed source or session profile, and a cancellation all land
@@ -30,14 +32,26 @@ const CompactionNoticeSchema = z
   })
   .strict()
 type CompactionNotice = z.infer<typeof CompactionNoticeSchema>
+
 /** Expected business rejection while selecting a safe compaction boundary. */
 class CheckpointBoundaryRejected extends Error {}
-type CompactionEvent = {
+
+type CompactionNodeRow = {
   id: string
-  run_id: string
+  run_id: string | null
   session_sequence: number
   kind: string
-  payload_json: string
+  payload_blob_digest: string | null
+  payload_digest: string
+}
+
+type StoredCheckpointRow = {
+  id: string
+  branch_id: string
+  through_sequence: number
+  source_digest: string
+  trigger: string
+  summary_blob_digest: string
   payload_digest: string
 }
 
@@ -46,11 +60,38 @@ type CheckpointEvents = {
   compaction_notice_recorded: CompactionNotice
 }
 
-type AppendCheckpoint = <K extends keyof CheckpointEvents>(
-  run: { id: string; session_id: string },
-  kind: K,
-  payload: CheckpointEvents[K]
-) => string
+type AppendedCheckpointEvent = {
+  id: string
+  sessionSequence: number
+  txId: number
+  branchId: string
+  createdAt: number
+}
+
+type AppendCheckpoint = (input: {
+  run: { id: string; session_id: string }
+  kind: keyof CheckpointEvents
+  payloadDigest: string
+  throughSequence: number
+}) => AppendedCheckpointEvent
+
+function buildCheckpointCanonical(payload: ContextCheckpoint): string {
+  return canonicalJson({
+    coverage: { throughSequence: payload.coverage.throughSequence },
+    sourceDigest: payload.sourceDigest,
+    summary: payload.summary,
+    trigger: payload.trigger
+  })
+}
+
+function buildNoticeCanonical(payload: CompactionNotice): string {
+  return canonicalJson({
+    coverage: { throughSequence: payload.coverage.throughSequence },
+    message: payload.message,
+    reason: payload.reason,
+    sourceDigest: payload.sourceDigest
+  })
+}
 
 /** Selects settled history for compaction and verifies every pin against its source. */
 class SessionCheckpoints {
@@ -60,12 +101,11 @@ class SessionCheckpoints {
   ) {}
 
   latestId(sessionId: string): string | null {
-    // SAFETY: the fixed SELECT returns only a schema-owned event identity.
     const row = this.database.connection
-      .prepare(
-        "SELECT id FROM runtime_events WHERE session_id = ? AND kind = 'context_checkpoint_recorded' ORDER BY session_sequence DESC LIMIT 1"
+      .prepare<[string], { id: string }>(
+        'SELECT id FROM context_checkpoints WHERE session_id = ? ORDER BY session_sequence DESC LIMIT 1'
       )
-      .get(sessionId) as { id: string } | undefined
+      .get(sessionId)
     return row?.id ?? null
   }
 
@@ -75,10 +115,11 @@ class SessionCheckpoints {
   }
 
   forTurn(turnId: string): ContextCheckpoint | undefined {
-    // SAFETY: the fixed query selects only the declared turn columns.
     const row = this.database.connection
-      .prepare('SELECT session_id, checkpoint_event_id FROM turns WHERE id = ?')
-      .get(turnId) as { session_id: string; checkpoint_event_id: string | null } | undefined
+      .prepare<[string], { session_id: string; checkpoint_event_id: string | null }>(
+        'SELECT session_id, checkpoint_event_id FROM turns WHERE id = ?'
+      )
+      .get(turnId)
     // An unpinned turn replays in full; a non-null pin delegates to getCheckpoint,
     // where a missing, corrupt, or stale checkpoint fails loudly.
     if (!row) throw new Error('Turn does not exist.')
@@ -87,15 +128,25 @@ class SessionCheckpoints {
   }
 
   private getCheckpoint(id: string, sessionId: string): ContextCheckpoint {
-    // SAFETY: the query selects schema-owned payload columns only.
     const row = this.database.connection
-      .prepare(
-        "SELECT payload_json, payload_digest FROM runtime_events WHERE id = ? AND session_id = ? AND kind = 'context_checkpoint_recorded'"
+      .prepare<[string, string], StoredCheckpointRow>(
+        `SELECT id, branch_id, through_sequence, source_digest, trigger, summary_blob_digest, payload_digest
+         FROM context_checkpoints
+         WHERE id = ? AND session_id = ?`
       )
-      .get(id, sessionId) as { payload_json: string; payload_digest: string } | undefined
+      .get(id, sessionId)
     if (!row) throw new Error('Pinned context checkpoint does not exist.')
-    assertPayloadDigest(row)
-    const checkpoint = ContextCheckpointSchema.parse(JSON.parse(row.payload_json))
+
+    const blobs = new CasBlobStore(this.database.connection)
+    const summary = readVerifiedBlob(blobs, row.summary_blob_digest)
+    const candidate = {
+      coverage: { throughSequence: row.through_sequence },
+      sourceDigest: row.source_digest,
+      summary,
+      trigger: row.trigger
+    }
+    assertDigestMatches(canonicalJson(candidate), row.payload_digest)
+    const checkpoint = ContextCheckpointSchema.parse(candidate)
     if (
       sourceDigest(this.readSource(sessionId, checkpoint.coverage.throughSequence)) !==
       checkpoint.sourceDigest
@@ -107,14 +158,17 @@ class SessionCheckpoints {
 
   capture(sessionId: string, beforeSequence = Number.MAX_SAFE_INTEGER) {
     const checkpoint = this.latest(sessionId)
-    // SAFETY: the query selects only the session sequence of completed runs.
     const boundaries = this.database.connection
-      .prepare(
-        "SELECT session_sequence FROM runtime_events WHERE session_id = ? AND kind = 'run_completed' AND session_sequence < ? AND session_sequence >= ? ORDER BY session_sequence DESC"
+      .prepare<[string, number, number], { session_sequence: number }>(
+        `SELECT session_sequence
+         FROM session_nodes
+         WHERE session_id = ?
+           AND kind = 'run_completed'
+           AND session_sequence < ?
+           AND session_sequence >= ?
+         ORDER BY session_sequence DESC`
       )
-      .all(sessionId, beforeSequence, checkpoint?.coverage.throughSequence ?? 0) as Array<{
-      session_sequence: number
-    }>
+      .all(sessionId, beforeSequence, checkpoint?.coverage.throughSequence ?? 0)
     for (const { session_sequence: throughSequence } of boundaries) {
       try {
         this.assertCheckpointBoundary(sessionId, throughSequence)
@@ -128,14 +182,23 @@ class SessionCheckpoints {
     return null
   }
 
-  private readSource(sessionId: string, throughSequence: number): CompactionEvent[] {
-    // SAFETY: the fixed SELECT returns the declared event columns.
+  private readSource(sessionId: string, throughSequence: number): CompactionNodeRow[] {
     const rows = this.database.connection
-      .prepare(
-        "SELECT id, run_id, session_sequence, kind, payload_json, payload_digest FROM runtime_events WHERE session_id = ? AND session_sequence <= ? AND kind NOT IN ('context_checkpoint_recorded', 'compaction_notice_recorded') ORDER BY session_sequence"
+      .prepare<[string, number], CompactionNodeRow>(
+        `SELECT id, run_id, session_sequence, kind, payload_blob_digest, payload_digest
+         FROM session_nodes
+         WHERE session_id = ?
+           AND session_sequence <= ?
+           AND kind NOT IN ('context_checkpoint_recorded', 'compaction_notice_recorded')
+         ORDER BY session_sequence`
       )
-      .all(sessionId, throughSequence) as CompactionEvent[]
-    for (const row of rows) assertPayloadDigest(row)
+      .all(sessionId, throughSequence)
+    const blobs = new CasBlobStore(this.database.connection)
+    for (const row of rows) {
+      if (row.payload_blob_digest !== null) {
+        readVerifiedBlob(blobs, row.payload_blob_digest)
+      }
+    }
     return rows
   }
 
@@ -143,24 +206,40 @@ class SessionCheckpoints {
     sessionId: string,
     throughSequence: number
   ): { id: string; session_id: string } {
-    // SAFETY: the query selects only the identity of a completed run.
     const run = this.database.connection
-      .prepare(
-        "SELECT runs.id, runs.session_id FROM runtime_events e JOIN runs ON runs.id = e.run_id WHERE e.session_id = ? AND e.session_sequence = ? AND e.kind = 'run_completed' AND runs.status = 'completed'"
+      .prepare<[string, number], { id: string; session_id: string }>(
+        `SELECT r.id, r.session_id
+         FROM runs r
+         JOIN session_nodes n ON n.run_id = r.id AND n.session_sequence = r.terminal_seq
+         WHERE r.session_id = ?
+           AND r.terminal_seq = ?
+           AND r.status = 'completed'
+           AND n.kind = 'run_completed'`
       )
-      .get(sessionId, throughSequence) as { id: string; session_id: string } | undefined
+      .get(sessionId, throughSequence)
     if (!run)
       throw new CheckpointBoundaryRejected(
         'Checkpoint coverage must end at an accepted turn boundary.'
       )
     const unsafe = this.database.connection
-      .prepare(
-        `SELECT e.id FROM runtime_events e JOIN runs ON runs.id = e.run_id
-       WHERE e.session_id = ? AND e.session_sequence <= ? AND
-       (runs.status = 'cancelled' OR NOT EXISTS (
-         SELECT 1 FROM runtime_events terminal JOIN runs accepted ON accepted.id = terminal.run_id
-         WHERE accepted.turn_id = runs.turn_id AND terminal.kind = 'run_completed'
-         AND terminal.session_sequence <= ?)) LIMIT 1`
+      .prepare<[string, number, number], { id: string }>(
+        `SELECT n.id
+         FROM session_nodes n
+         JOIN runs r ON r.id = n.run_id
+         WHERE n.session_id = ?
+           AND n.session_sequence <= ?
+           AND (
+             r.status = 'cancelled'
+             OR NOT EXISTS (
+               SELECT 1
+               FROM runs accepted
+               WHERE accepted.turn_id = r.turn_id
+                 AND accepted.status = 'completed'
+                 AND accepted.terminal_seq IS NOT NULL
+                 AND accepted.terminal_seq <= ?
+             )
+           )
+         LIMIT 1`
       )
       .get(sessionId, throughSequence, throughSequence)
     if (unsafe)
@@ -172,7 +251,35 @@ class SessionCheckpoints {
 
   recordNotice(sessionId: string, payload: CompactionNotice): string {
     const run = this.assertCheckpointBoundary(sessionId, payload.coverage.throughSequence)
-    return this.append(run, 'compaction_notice_recorded', payload)
+    const payloadDigest = digest(buildNoticeCanonical(payload))
+    const appended = this.append({
+      run,
+      kind: 'compaction_notice_recorded',
+      payloadDigest,
+      throughSequence: payload.coverage.throughSequence
+    })
+    this.database.connection
+      .prepare(
+        `INSERT INTO compaction_notices (
+           id, session_id, branch_id, run_id, session_sequence, through_sequence,
+           source_digest, reason, message, payload_digest, created_tx, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        appended.id,
+        run.session_id,
+        appended.branchId,
+        run.id,
+        appended.sessionSequence,
+        payload.coverage.throughSequence,
+        payload.sourceDigest,
+        payload.reason,
+        payload.message,
+        payloadDigest,
+        appended.txId,
+        appended.createdAt
+      )
+    return appended.id
   }
 
   accept(sessionId: string, payload: ContextCheckpoint): string {
@@ -181,26 +288,69 @@ class SessionCheckpoints {
     // A summary can arrive long after capture. Re-read under the caller's write transaction.
     if (sourceDigest(this.readSource(sessionId, throughSequence)) !== payload.sourceDigest)
       throw new Error('Checkpoint source digest no longer matches the captured history.')
-    // SAFETY: the fixed SELECT returns stored checkpoint identity and payload columns.
+
+    const activeBranch =
+      this.database.connection
+        .prepare<[string], { active_branch_id: string }>(
+          'SELECT active_branch_id FROM sessions WHERE id = ?'
+        )
+        .get(run.session_id)?.active_branch_id ?? 'main'
     const existing = this.database.connection
-      .prepare(
-        "SELECT id, payload_json, payload_digest FROM runtime_events WHERE session_id = ? AND kind = 'context_checkpoint_recorded' AND json_extract(payload_json, '$.coverage.throughSequence') = ?"
+      .prepare<[string, string, number], { id: string }>(
+        `SELECT id
+         FROM context_checkpoints
+         WHERE session_id = ? AND branch_id = ? AND through_sequence = ?`
       )
-      .get(run.session_id, payload.coverage.throughSequence) as
-      | { id: string; payload_json: string; payload_digest: string }
-      | undefined
+      .get(run.session_id, activeBranch, throughSequence)
+    const canonicalPayload = buildCheckpointCanonical(payload)
     if (existing) {
-      this.getCheckpoint(existing.id, run.session_id)
-      if (existing.payload_json === canonicalJson(payload)) return existing.id
+      const stored = this.getCheckpoint(existing.id, run.session_id)
+      if (buildCheckpointCanonical(stored) === canonicalPayload) return existing.id
       throw new Error(
         'A context checkpoint already exists at this coverage boundary with different content.'
       )
     }
-    return this.append(run, 'context_checkpoint_recorded', payload)
+
+    const payloadDigest = digest(canonicalPayload)
+    const appended = this.append({
+      run,
+      kind: 'context_checkpoint_recorded',
+      payloadDigest,
+      throughSequence
+    })
+    const blobs = new CasBlobStore(this.database.connection)
+    const summaryBlob = blobs.putText(payload.summary, {
+      encoding: 'utf-8',
+      txId: appended.txId,
+      now: appended.createdAt
+    })
+    this.database.connection
+      .prepare(
+        `INSERT INTO context_checkpoints (
+           id, session_id, branch_id, run_id, session_sequence, through_sequence,
+           source_digest, trigger, summary_blob_digest, pinned_slots_json,
+           payload_digest, created_tx, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`
+      )
+      .run(
+        appended.id,
+        run.session_id,
+        appended.branchId,
+        run.id,
+        appended.sessionSequence,
+        throughSequence,
+        payload.sourceDigest,
+        payload.trigger,
+        summaryBlob.digest,
+        payloadDigest,
+        appended.txId,
+        appended.createdAt
+      )
+    return appended.id
   }
 }
 
-function sourceDigest(events: CompactionEvent[]): string {
+function sourceDigest(events: CompactionNodeRow[]): string {
   return digest(
     canonicalJson(
       events.map((row) => ({
@@ -212,5 +362,11 @@ function sourceDigest(events: CompactionEvent[]): string {
   )
 }
 
-export type { CheckpointEvents, CompactionNotice, ContextCheckpoint }
+export type {
+  AppendCheckpoint,
+  AppendedCheckpointEvent,
+  CheckpointEvents,
+  CompactionNotice,
+  ContextCheckpoint
+}
 export { CompactionNoticeSchema, ContextCheckpointSchema, SessionCheckpoints }

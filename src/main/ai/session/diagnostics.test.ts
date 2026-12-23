@@ -5,6 +5,7 @@ import { ToolPermissionDataSchema } from '@mico/coding-agent/contracts'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionHost } from './session-host'
 import { SqliteSessionStore } from './sqlite-session-store'
+import { readUsage } from './usage'
 import {
   TEST_PROFILE,
   createModels,
@@ -142,7 +143,7 @@ describe('Session diagnostics', () => {
     expect(restored.getSessionDiagnostics(sessionId)).toEqual({ ...report, checkpoints: 1 })
   })
 
-  it('user reopens after a retry when records are oversized, then missing usage differs from zero', async () => {
+  it('user reopens after a retry when records exceed 256 KiB, then usage stays exact and missing usage differs from zero', async () => {
     let now = 10
     const { runtime } = await createSessionStore({ now: () => now })
     const sessionId = runtime.createSession({ title: 'one', defaultProfile: profile }).id
@@ -151,7 +152,7 @@ describe('Session diagnostics', () => {
     const run = runtime.beginTurn({ ...options, requestId: 'first' })
     run.recordModelStep({
       index: 1,
-      assistant: { role: 'assistant', parts: [{ type: 'text', text: 'x'.repeat(256 * 1024) }] },
+      assistant: { role: 'assistant', parts: [{ type: 'text', text: 'x'.repeat(300 * 1024) }] },
       usage: { totalTokens: 100 }
     })
     now = 32
@@ -177,17 +178,26 @@ describe('Session diagnostics', () => {
           attempt: 1,
           status: 'failed',
           elapsedMs: 22,
-          sampled: true,
-          reportedTokens: null,
-          tokenSteps: 0
+          sampled: false,
+          reportedTokens: 100,
+          tokenSteps: 1
         }
       ]
     })
+    const noUsageRun = runtime.beginTurn({
+      sessionId: other,
+      requestId: 'missing-usage',
+      profile,
+      userMessage,
+      retry: false
+    })
+    noUsageRun.recordModelStep({ index: 1, assistant })
+    noUsageRun.complete(assistant)
     expect(runtime.getSessionDiagnostics(other)).toMatchObject({
       sessionId: other,
-      runs: 0,
-      turns: 0,
-      recent: []
+      runs: 1,
+      turns: 1,
+      recent: [{ reportedTokens: null, tokenSteps: 0, sampled: false }]
     })
     expect(() => runtime.getSessionDiagnostics('missing')).toThrow(/session/i)
     now = 1_000_000
@@ -196,6 +206,93 @@ describe('Session diagnostics', () => {
       interruptedRuns: 1,
       recent: [{ status: 'interrupted', elapsedMs: null }, during.recent[1]]
     })
+  })
+
+  it('user reads aggregate usage when model steps and tool outputs exceed 256 KiB, then token and cache counts stay exact', async () => {
+    const { database, runtime } = await createSessionStore()
+    const sessionId = runtime.createSession({
+      title: 'large-usage',
+      projectId: 'proj-1',
+      cwd: '/workspace/mico',
+      defaultProfile: profile
+    }).id
+    const run = runtime.beginTurn({
+      sessionId,
+      requestId: 'oversized-usage',
+      profile,
+      userMessage,
+      retry: false
+    })
+    const hugeText = 'y'.repeat(300 * 1024)
+    run.recordModelStep({
+      index: 1,
+      assistant: {
+        role: 'assistant',
+        parts: [
+          { type: 'text', text: hugeText },
+          {
+            type: 'tool-call',
+            toolCallId: 'read-big',
+            toolName: 'Read',
+            argumentsJson: '{"file_path":"big.log"}'
+          }
+        ]
+      },
+      usage: {
+        inputTokens: 1_500,
+        outputTokens: 300,
+        cachedInputTokens: 600,
+        cacheWriteTokens: 400
+      }
+    })
+    run.recordToolExecutionStarted({ index: 1, toolCallId: 'read-big', startedAt: 10 })
+    run.recordToolExecutionSettled({
+      index: 1,
+      result: {
+        type: 'tool-result',
+        toolCallId: 'read-big',
+        toolName: 'Read',
+        output: hugeText,
+        isError: false
+      },
+      trace: {
+        toolCallId: 'read-big',
+        toolName: 'Read',
+        input: { file_path: 'big.log' },
+        output: hugeText,
+        isError: false,
+        startedAt: 10,
+        finishedAt: 25
+      }
+    })
+    run.complete(assistant)
+    const source = runtime.getCompactionSource(sessionId)
+    if (!source) throw new Error('Expected compaction source.')
+    runtime.acceptContextCheckpoint({
+      sessionId,
+      summary: 'Summary.',
+      coverage: { throughSequence: source.throughSequence },
+      sourceDigest: source.sourceDigest
+    })
+
+    const rows = readUsage(database, 'all')
+    expect(rows).toEqual([
+      {
+        model: profile.modelId,
+        workspace: 'mico',
+        runs: 1,
+        failed: 0,
+        calls: 1,
+        checkpoints: 1,
+        steps: 1,
+        reportedSteps: 1,
+        tokens: 2_800,
+        input: 1_500,
+        output: 300,
+        cacheRead: 600,
+        cacheWrite: 400
+      }
+    ])
   })
 
   it('user inspects a run when structured errorKind and legacy denials coexist with cacheWriteTokens, then counts and usage persist', async () => {
@@ -335,30 +432,24 @@ describe('Session diagnostics', () => {
 
     const modelStepRow = database.connection
       .prepare(
-        "SELECT payload_json FROM runtime_events WHERE run_id = ? AND kind = 'model_step_accepted'"
+        'SELECT input_tokens, output_tokens, cached_input_tokens, cache_write_tokens FROM model_steps WHERE run_id = ?'
       )
-      .pluck()
       .get(run.runId)
-    expect(JSON.parse(String(modelStepRow))).toMatchObject({
-      usage: {
-        inputTokens: 20,
-        outputTokens: 5,
-        cachedInputTokens: 4,
-        cacheWriteTokens: 120
-      }
+    expect(modelStepRow).toEqual({
+      input_tokens: 20,
+      output_tokens: 5,
+      cached_input_tokens: 4,
+      cache_write_tokens: 120
     })
 
     const settledRow = database.connection
       .prepare(
-        "SELECT payload_json FROM runtime_events WHERE run_id = ? AND kind = 'tool_execution_settled' AND json_extract(payload_json, '$.result.toolCallId') = ?"
+        'SELECT error_kind, duration_ms FROM tool_ledger WHERE run_id = ? AND tool_call_id = ?'
       )
-      .pluck()
       .get(run.runId, 'call-structured-denied')
-    expect(JSON.parse(String(settledRow))).toMatchObject({
-      trace: {
-        errorKind: 'denied',
-        durationMs: 14
-      }
+    expect(settledRow).toEqual({
+      error_kind: 'denied',
+      duration_ms: 14
     })
   })
 

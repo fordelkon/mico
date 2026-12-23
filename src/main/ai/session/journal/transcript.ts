@@ -8,17 +8,15 @@ import {
   SteeringMarkerSchema,
   ChatReasoningPartSchema,
   type ChatToolTracePart,
+  type ChatToolTracePresentation,
   ChatToolTracePartSchema
 } from '@mico/coding-agent/contracts'
 import * as z from 'zod'
-import type { AgentStep, ModelStepAccepted } from '@mico/agent-core'
+import type { AgentStep } from '@mico/agent-core'
+import type { CasBlobStore } from '@main/data/cas-blob-store'
 
-import {
-  type InterruptedDisplayEntry,
-  parseToolTracePayload,
-  restoreInterruptedReply,
-  toToolTracePart
-} from '@mico/coding-agent'
+import { parseToolTracePayload, type StoredToolTrace } from '@mico/coding-agent'
+import { readVerifiedBlob } from './event-integrity'
 
 /**
  * The renderer-visible form of a persisted chat message: the parts that carry
@@ -36,6 +34,7 @@ type VisibleMessage = {
   >
   metadata?: { completionState?: 'complete' | 'stopped' }
 }
+
 /** Run-level tool activity totals appended once when a run reaches a terminal state. */
 type ToolTraceSummary = {
   total: number
@@ -43,27 +42,25 @@ type ToolTraceSummary = {
   failed: number
   summary: string
 }
-/**
- * Narrow projection used only by `assembleTranscript`.
- *
- * It deliberately excludes table columns that cannot affect the renderer
- * transcript, while retaining `run_id` to attach sanitized tool traces to
- * their finalized assistant message.
- */
-type LoadEventRow = {
-  run_id: string
-  kind:
-    | 'assistant_output_finalized'
-    | 'assistant_output_snapshot'
-    | 'agent_step_recorded'
-    | 'model_step_accepted'
-    | 'steering_applied'
-    | 'tool_trace_recorded'
-    | 'tool_trace_summary_recorded'
-    | 'user_message_recorded'
-  payload_json: string
-  payload_digest: string
-}
+
+/** Compact CAS reference for externalized tool trace presentations. */
+type StoredToolPresentationRef =
+  | {
+      type: 'edit'
+      editsBlobDigest: string
+      isTruncated: boolean
+    }
+  | {
+      type: 'write'
+      contentBlobDigest: string
+      isTruncated: boolean
+      operation: 'created' | 'replaced' | 'unknown'
+    }
+  | {
+      type: Exclude<ChatToolTracePresentation['type'], 'edit' | 'write'>
+      contentBlobDigest: string
+      isTruncated: boolean
+    }
 
 const VisibleMessageSchema: z.ZodType<VisibleMessage> = z.object({
   role: ChatMessageRoleSchema,
@@ -79,14 +76,14 @@ const VisibleMessageSchema: z.ZodType<VisibleMessage> = z.object({
   ),
   metadata: z.object({ completionState: z.enum(['complete', 'stopped']).optional() }).optional()
 })
-const MessagePayloadSchema = z.object({ message: VisibleMessageSchema })
+
 const ToolTraceSummarySchema: z.ZodType<ToolTraceSummary> = z.object({
   total: z.number().int().nonnegative(),
   succeeded: z.number().int().nonnegative(),
   failed: z.number().int().nonnegative(),
   summary: z.string().trim().min(1).max(500)
 })
-const ToolTraceSummaryPayloadSchema = z.object({ summary: ToolTraceSummarySchema })
+
 const AgentStepPayloadSchema: z.ZodType<{ step: AgentStep }> = z.object({
   step: z.object({
     index: z.number().int().positive(),
@@ -96,13 +93,88 @@ const AgentStepPayloadSchema: z.ZodType<{ step: AgentStep }> = z.object({
   })
 })
 
+const PresentationRefSchema = z.union([
+  z.object({
+    type: z.literal('edit'),
+    editsBlobDigest: z.string(),
+    isTruncated: z.boolean()
+  }),
+  z.object({
+    type: z.literal('write'),
+    contentBlobDigest: z.string(),
+    isTruncated: z.boolean(),
+    operation: z.enum(['created', 'replaced', 'unknown'])
+  }),
+  z.object({
+    type: z.enum(['read', 'glob', 'grep', 'bash', 'mcp', 'research', 'tool-program', 'generic']),
+    contentBlobDigest: z.string(),
+    isTruncated: z.boolean()
+  })
+])
+
+/** Removes the presentation payload from a `StoredToolTrace` so metadata stays compact. */
+function stripToolTracePresentation(trace: StoredToolTrace): StoredToolTrace {
+  const { presentation: _presentation, ...meta } = trace
+  return meta
+}
+
+/**
+ * Hydrates a normalized `tool_traces` row by resolving its CAS `presentation_ref_json`
+ * blob when present and verifying blob integrity on read.
+ */
+function hydrateToolTraceRecord(
+  traceMetaJson: string,
+  presentationRefJson: string | null,
+  blobs: CasBlobStore
+): StoredToolTrace {
+  const base = parseToolTracePayload(JSON.stringify({ trace: JSON.parse(traceMetaJson) })).trace
+  if (!presentationRefJson) return base
+
+  const ref = PresentationRefSchema.parse(JSON.parse(presentationRefJson))
+  if (ref.type === 'edit') {
+    const editsJson = readVerifiedBlob(blobs, ref.editsBlobDigest)
+    return parseToolTracePayload(
+      JSON.stringify({
+        trace: {
+          ...base,
+          presentation: {
+            type: 'edit',
+            edits: JSON.parse(editsJson),
+            isTruncated: ref.isTruncated
+          }
+        }
+      })
+    ).trace
+  }
+
+  const content = readVerifiedBlob(blobs, ref.contentBlobDigest)
+  const presentation =
+    ref.type === 'write'
+      ? {
+          type: 'write' as const,
+          content,
+          isTruncated: ref.isTruncated,
+          operation: ref.operation
+        }
+      : {
+          type: ref.type,
+          content,
+          isTruncated: ref.isTruncated
+        }
+  return parseToolTracePayload(
+    JSON.stringify({
+      trace: {
+        ...base,
+        presentation
+      }
+    })
+  ).trace
+}
+
 /**
  * Persisted transcripts preserve the exact stream order: an agent run is the
  * activity between two text outputs, so reasoning, tool traces and interim
  * texts keep their positions instead of collapsing into one trailing blob.
- * Writers append events in stream order and both transcript projections
- * (`assembleTranscript` and `assembleReplayEvents`) read them back in the
- * same order; nothing may reorder, deduplicate, or rewrite persisted events.
  */
 function visibleMessage(message: ChatMessage): VisibleMessage {
   const parts: VisibleMessage['parts'] = []
@@ -124,20 +196,17 @@ function visibleMessage(message: ChatMessage): VisibleMessage {
   if (message.metadata) visible.metadata = message.metadata
   return VisibleMessageSchema.parse(visible)
 }
-function parseMessagePayload(value: string): { message: VisibleMessage } {
-  return MessagePayloadSchema.parse(JSON.parse(value))
+
+function parseVisibleMessage(raw: string): VisibleMessage {
+  return VisibleMessageSchema.parse(JSON.parse(raw))
 }
-function parseToolTraceSummaryPayload(value: string): { summary: ToolTraceSummary } {
-  return ToolTraceSummaryPayloadSchema.parse(JSON.parse(value))
-}
-function parseAgentStepPayload(value: string): { step: AgentStep } {
-  return AgentStepPayloadSchema.parse(JSON.parse(value))
-}
+
 function sanitizeAgentStep(step: AgentStep): AgentStep {
   if (!Number.isInteger(step.index) || step.index < 1 || step.assistant.role !== 'assistant')
     throw new Error('Invalid agent step.')
   return AgentStepPayloadSchema.parse({ step: JSON.parse(JSON.stringify(step)) }).step
 }
+
 function toReplayAssistant(
   assistant: Extract<ChatProviderMessage, { role: 'assistant' }>
 ): Extract<ChatProviderMessage, { role: 'assistant' }> {
@@ -148,110 +217,15 @@ function toReplayAssistant(
     )
   }
 }
-/**
- * Reassemble the renderer transcript from persisted runtime events, in stream order.
- *
- * Finalized outputs that embed their tool traces already carry the exact
- * stream order; event reassembly only fills legacy or interrupted runs.
- */
-function assembleTranscript(rows: LoadEventRow[]): VisibleMessage[] {
-  // The host selects applied markers only for interrupted runs, which have no terminal snapshot.
-  const interrupted = new Map<string, InterruptedDisplayEntry[]>()
-  for (const row of rows) if (row.kind === 'steering_applied') interrupted.set(row.run_id, [])
-  const activityPartsByRun = new Map<string, ChatMessage['parts']>()
-  for (const row of rows) {
-    const entries = interrupted.get(row.run_id)
-    if (entries) {
-      if (row.kind === 'steering_applied')
-        entries.push({ steeringId: JSON.parse(row.payload_json).id })
-      else if (row.kind === 'model_step_accepted') {
-        // SAFETY: this digest-checked event contains the accepted provider response.
-        entries.push((JSON.parse(row.payload_json) as ModelStepAccepted).assistant)
-      } else if (row.kind === 'tool_trace_recorded')
-        entries.push(parseToolTracePayload(row.payload_json).trace)
-      continue
-    }
-    const current = activityPartsByRun.get(row.run_id) ?? []
-    if (row.kind === 'agent_step_recorded') {
-      const assistant = parseAgentStepPayload(row.payload_json).step.assistant
-      // Only tool-use rounds precede another model response. The terminal round's reasoning is
-      // already preserved in assistant_output_finalized, so replaying it here would duplicate it.
-      if (assistant.parts.some((part) => part.type === 'tool-call')) {
-        current.push(
-          ...assistant.parts.flatMap((part) =>
-            part.type === 'reasoning' ? [{ type: 'reasoning' as const, text: part.text }] : []
-          )
-        )
-      }
-    } else if (row.kind === 'tool_trace_recorded') {
-      current.push(toToolTracePart(parseToolTracePayload(row.payload_json).trace))
-    }
-    if (current.length) activityPartsByRun.set(row.run_id, current)
-  }
-  for (const row of rows) {
-    if (row.kind === 'tool_trace_summary_recorded') parseToolTraceSummaryPayload(row.payload_json)
-  }
-  const outputRuns = new Set(
-    rows
-      .filter(
-        (row) =>
-          row.kind === 'assistant_output_finalized' || row.kind === 'assistant_output_snapshot'
-      )
-      .map((row) => row.run_id)
-  )
-  const fallbackRuns = new Set<string>()
-  return rows.flatMap((row) => {
-    const entries = interrupted.get(row.run_id)
-    if (entries && row.kind !== 'user_message_recorded') {
-      if (fallbackRuns.has(row.run_id)) return []
-      fallbackRuns.add(row.run_id)
-      const restored = restoreInterruptedReply(entries)
-      return restored ? [visibleMessage(restored)] : []
-    }
-    if (row.kind === 'model_step_accepted') return []
-    if (
-      row.kind === 'tool_trace_recorded' &&
-      !outputRuns.has(row.run_id) &&
-      !fallbackRuns.has(row.run_id)
-    ) {
-      fallbackRuns.add(row.run_id)
-      return [
-        {
-          role: 'assistant' as const,
-          parts: activityPartsByRun.get(row.run_id) ?? [],
-          metadata: { completionState: 'stopped' as const }
-        }
-      ]
-    }
-    if (
-      row.kind === 'agent_step_recorded' ||
-      row.kind === 'tool_trace_recorded' ||
-      row.kind === 'tool_trace_summary_recorded'
-    )
-      return []
-    const message = parseMessagePayload(row.payload_json).message
-    if (row.kind !== 'assistant_output_finalized' && row.kind !== 'assistant_output_snapshot')
-      return [message]
-    // Finalized outputs that embed their tool traces already carry the exact
-    // stream order; event reassembly only fills legacy or interrupted runs.
-    if (message.parts.some((part) => part.type === 'tool-trace')) return [message]
-    return [
-      {
-        ...message,
-        parts: [...(activityPartsByRun.get(row.run_id) ?? []), ...message.parts]
-      }
-    ]
-  })
-}
+
 /** Replay agent steps as alternating assistant/tool messages in recorded order. */
-function assembleReplayEvents(
-  rows: Array<{ payload_json: string; payload_digest: string }>,
+function assembleReplaySteps(
+  steps: readonly AgentStep[],
   finalized?: VisibleMessage
 ): ChatProviderMessage[] {
   const messages: ChatProviderMessage[] = []
   let lastStep: AgentStep | undefined
-  for (const row of rows) {
-    const step = parseAgentStepPayload(row.payload_json).step
+  for (const step of steps) {
     messages.push(toReplayAssistant(step.assistant))
     if (step.toolResults.length) messages.push({ role: 'tool', parts: step.toolResults })
     if (step.continuationPrompt)
@@ -282,12 +256,15 @@ function assembleReplayEvents(
   return messages
 }
 
-export type { AgentStep, LoadEventRow, ToolTraceSummary, VisibleMessage }
+export type { AgentStep, StoredToolPresentationRef, ToolTraceSummary, VisibleMessage }
 export {
-  assembleReplayEvents,
-  assembleTranscript,
-  parseAgentStepPayload,
-  parseMessagePayload,
+  ToolTraceSummarySchema,
+  VisibleMessageSchema,
+  assembleReplaySteps,
+  hydrateToolTraceRecord,
+  parseVisibleMessage,
   sanitizeAgentStep,
+  stripToolTracePresentation,
+  toReplayAssistant,
   visibleMessage
 }
