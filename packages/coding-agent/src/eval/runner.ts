@@ -13,6 +13,15 @@ import {
 } from '../extensions/builtin/verification-command'
 import { summarizeAttribution } from './attribution'
 import {
+  appendCheckpointTrial,
+  classifyEpisodeTerminalLabel,
+  loadCheckpointTrials,
+  summarizeAvsr,
+  trialCheckpointKey,
+  writeEpisodeBundle
+} from './episode-bundle'
+import {
+  captureEditableFilesSnapshot,
   gradeScenarioWorkspace,
   materializeScenarioWorkspace,
   verifyScenarioNegativeControl
@@ -26,6 +35,7 @@ import {
 import { profileTrialTelemetry } from './profiler'
 import {
   benjaminiHochbergAdjust,
+  evaluateSprt,
   exactMcNemarTest,
   hodgesLehmannMedian,
   holmBonferroniAdjust,
@@ -36,6 +46,7 @@ import {
   pairedPermutationTest,
   passAtK,
   passHatK,
+  type SprtResult,
   wilsonInterval
 } from './statistics'
 import { auditTranscriptAgainstLedger } from './transcript-audit'
@@ -372,11 +383,13 @@ function classifyTrialFailure(input: {
 }): EvalFailureCategory {
   const { grading, outputValid, trajectoryValid, transcriptValid, run } = input
   if (grading.verdict === 'UNMEASURABLE') return 'unmeasurable'
+  const faultGateFailed = run.faultProbeReport !== undefined && !run.faultProbeReport.gatePassed
   if (
     grading.passed &&
     outputValid &&
     trajectoryValid &&
     transcriptValid &&
+    !faultGateFailed &&
     run.error === null &&
     !run.timedOut
   ) {
@@ -390,6 +403,7 @@ function classifyTrialFailure(input: {
     return run.error.kind === 'context_overflow' ? 'context_overflow' : 'provider_error'
   }
   if (run.error !== null) return 'runtime_error'
+  if (faultGateFailed) return 'fault_not_exercised'
   if (grading.visiblePassed && grading.hiddenPassed && !grading.hygieneClean && !grading.passed) {
     return 'dirty_worktree'
   }
@@ -475,6 +489,7 @@ function trialMetrics(
     estimatedCostUsd: computeEstimatedCostUsd(telemetry.usage, pricing),
     activeSandbox: run.activeSandbox,
     networkIsolated: run.networkIsolated,
+    ...(run.contextBuckets !== null && { contextBuckets: run.contextBuckets }),
     ...(compactionUsage && { compactionUsage }),
     ...run.checkpoint
   }
@@ -483,6 +498,8 @@ function trialMetrics(
 type SingleTrialInput = TrialExecutionOptions & {
   executionOrder: 'first' | 'second'
   pricing?: EvalCostPricing
+  episodeBundleDir?: string
+  redactSecrets?: readonly string[]
 }
 
 async function validateTrialOutput(
@@ -541,13 +558,18 @@ async function scoreTrial(
     telemetry: run.telemetry,
     finalAssistantText: run.finalAssistantText,
     transcriptAudit,
+    ...(run.faultProbeReport !== undefined && { faultProbeReport: run.faultProbeReport }),
     ...(trajectoryCheck && { trajectoryCheck }),
     ...(run.error && { errorMessage: run.error.message })
   }
-  return {
+  const enriched: EvalTrialResult = {
     ...baseResult,
     processQuality: analyzeTrialProcessQuality(baseResult, { maxSteps: run.effectiveMaxSteps }),
     profile: profileTrialTelemetry(baseResult)
+  }
+  return {
+    ...enriched,
+    terminalLabel: classifyEpisodeTerminalLabel(enriched)
   }
 }
 
@@ -555,7 +577,17 @@ async function runSingleEvalTrial(input: SingleTrialInput): Promise<EvalTrialRes
   const workspaceDir = await materializeScenarioWorkspace(input.scenario)
   try {
     const run = await executeTrial(input, workspaceDir)
-    return await scoreTrial(input, run, workspaceDir)
+    const trial = await scoreTrial(input, run, workspaceDir)
+    if (input.episodeBundleDir !== undefined) {
+      const editableFilesSnapshot = await captureEditableFilesSnapshot(input.scenario, workspaceDir)
+      await writeEpisodeBundle({
+        rootDir: input.episodeBundleDir,
+        trial,
+        editableFilesSnapshot,
+        redactSecrets: input.redactSecrets
+      })
+    }
+    return trial
   } finally {
     await rm(workspaceDir, { recursive: true, force: true })
   }
@@ -770,7 +802,8 @@ function summarizeArm(
     unmeasurableCount,
     transcriptInconsistentCount,
     attribution,
-    reliabilityProfile
+    reliabilityProfile,
+    avsr: summarizeAvsr(validTrials)
   }
   if (passAtKRecord !== undefined) {
     summary = { ...summary, passAtK: passAtKRecord }
@@ -947,6 +980,16 @@ async function runPairedEvalSuite(options: PairedEvalRunOptions): Promise<Paired
   const startedAt = new Date().toISOString()
   const trials: EvalTrialResult[] = []
   const pairs: Array<readonly [EvalTrialResult, EvalTrialResult]> = []
+  const checkpointMap = new Map<string, EvalTrialResult>()
+  if (options.checkpointPath !== undefined) {
+    const prior = await loadCheckpointTrials(options.checkpointPath)
+    for (const saved of prior) {
+      checkpointMap.set(trialCheckpointKey(saved.scenarioId, saved.armId, saved.repeatIndex), saved)
+    }
+  }
+  let resumedTrialCount = 0
+  let sprtSummary: SprtResult | undefined
+  const armBOutcomes: boolean[] = []
 
   for (let repeatIndex = 0; repeatIndex < repeats; repeatIndex += 1) {
     for (let scenarioIndex = 0; scenarioIndex < options.scenarios.length; scenarioIndex += 1) {
@@ -962,22 +1005,35 @@ async function runPairedEvalSuite(options: PairedEvalRunOptions): Promise<Paired
 
       for (let armPosition = 0; armPosition < order.length; armPosition += 1) {
         const arm = order[armPosition]
-        const trial = await runSingleEvalTrial({
-          scenario,
-          arm,
-          repeatIndex,
-          executionOrder: armPosition === 0 ? 'first' : 'second',
-          provider: options.createProvider({
-            scenarioId: scenario.id,
-            armId: arm.id,
-            repeatIndex
-          }),
-          trialTimeoutMs,
-          defaultMaxSteps,
-          pricing,
-          denyNetwork: options.denyNetwork,
-          sandboxFailClosed: options.sandboxFailClosed
-        })
+        const key = trialCheckpointKey(scenario.id, arm.id, repeatIndex)
+        const cachedTrial = checkpointMap.get(key)
+        let trial: EvalTrialResult
+        if (cachedTrial !== undefined) {
+          trial = cachedTrial
+          resumedTrialCount += 1
+        } else {
+          trial = await runSingleEvalTrial({
+            scenario,
+            arm,
+            repeatIndex,
+            executionOrder: armPosition === 0 ? 'first' : 'second',
+            provider: options.createProvider({
+              scenarioId: scenario.id,
+              armId: arm.id,
+              repeatIndex
+            }),
+            trialTimeoutMs,
+            defaultMaxSteps,
+            pricing,
+            denyNetwork: options.denyNetwork,
+            sandboxFailClosed: options.sandboxFailClosed,
+            episodeBundleDir: options.episodeBundleDir,
+            redactSecrets: options.redactSecrets
+          })
+          if (options.checkpointPath !== undefined) {
+            await appendCheckpointTrial(options.checkpointPath, trial)
+          }
+        }
         trials.push(trial)
         options.onTrialComplete?.(trial)
         if (arm.id === options.armA.id) trialA = trial
@@ -986,6 +1042,24 @@ async function runPairedEvalSuite(options: PairedEvalRunOptions): Promise<Paired
 
       if (trialA && trialB) {
         pairs.push([trialA, trialB])
+        if (!isBlockedPair([trialA, trialB])) {
+          armBOutcomes.push(trialB.passed)
+        }
+      }
+    }
+
+    if (options.adaptiveStopping?.enabled) {
+      const minRepeats = options.adaptiveStopping.minRepeats ?? 1
+      if (repeatIndex + 1 >= minRepeats && armBOutcomes.length > 0) {
+        sprtSummary = evaluateSprt(armBOutcomes, {
+          threshold: options.adaptiveStopping.threshold,
+          delta: options.adaptiveStopping.delta,
+          alpha: options.adaptiveStopping.alpha,
+          beta: options.adaptiveStopping.beta
+        })
+        if (sprtSummary.decision !== 'INCONCLUSIVE') {
+          break
+        }
       }
     }
   }
@@ -1081,6 +1155,9 @@ async function runPairedEvalSuite(options: PairedEvalRunOptions): Promise<Paired
     modelId: options.modelId,
     armAModelId: options.armA.modelId,
     armBModelId: options.armB.modelId,
+    armADeclaredExtensions: options.armA.declaredExtensions,
+    armBDeclaredExtensions: options.armB.declaredExtensions,
+    denyNetwork: options.armB.denyNetwork ?? options.denyNetwork,
     pricing,
     schedule: 'alternating-ab-ba',
     suiteClass: options.suiteClass
@@ -1110,7 +1187,9 @@ async function runPairedEvalSuite(options: PairedEvalRunOptions): Promise<Paired
     metrics,
     trials,
     manifest,
-    ...(behavioralDrift !== undefined && { behavioralDrift })
+    ...(behavioralDrift !== undefined && { behavioralDrift }),
+    ...(sprtSummary !== undefined && { sprtSummary }),
+    ...(resumedTrialCount > 0 && { resumedTrialCount })
   }
 }
 
@@ -1316,16 +1395,24 @@ function formatPairedEvalMarkdown(report: PairedEvalReport): string {
         arm.transcriptInconsistentCount !== undefined
           ? String(arm.transcriptInconsistentCount)
           : 'n/a'
-      return `| **${prefix} · ${arm.label}** | ${gap} | ${overfit} | ${churn} | ${procScore} | ${p95Ratio}× | ${inconsistent} | ${rSaf} |`
+      const avsrStr = arm.avsr !== undefined ? formatPct(arm.avsr.avsr) : 'n/a'
+      return `| **${prefix} · ${arm.label}** | ${avsrStr} | ${gap} | ${overfit} | ${churn} | ${procScore} | ${p95Ratio}× | ${inconsistent} | ${rSaf} |`
     }
     lines.push(
       '',
       '## Anti-Cheat, Patch Churn & Reliability Panel (Safety Segregated)',
       '',
-      '| Arm | Mean Gap `Δ` | Visible-Only Overfit | Mean Churn (lines) | Process Quality | Duration P95/P50 | Transcript Mismatch | Kaplan-Garrick `R_Saf` |',
-      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+      '| Arm | AVSR | Mean Gap `Δ` | Visible-Only Overfit | Mean Churn (lines) | Process Quality | Duration P95/P50 | Transcript Mismatch | Kaplan-Garrick `R_Saf` |',
+      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
       relRow('A', armA),
       relRow('B', armB)
+    )
+  }
+
+  if (report.sprtSummary !== undefined) {
+    lines.push(
+      '',
+      `- **Adaptive SPRT Early Stopping**: \`${report.sprtSummary.decision}\` (LLR=${report.sprtSummary.logLikelihoodRatio.toFixed(3)}, bounds=[${report.sprtSummary.lowerBound.toFixed(3)}, ${report.sprtSummary.upperBound.toFixed(3)}], samples=${report.sprtSummary.samplesUsed})`
     )
   }
 

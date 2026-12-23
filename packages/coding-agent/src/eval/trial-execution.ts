@@ -13,14 +13,18 @@ import {
   parseEvictionLandmarksSection,
   parsePinnedConstraintsSection
 } from '../context/compaction/cut-point'
+import type { ContextMeasurement } from '../contracts'
 import { isVerificationInput } from '../extensions/builtin/verification-command'
 import type { HarnessCompactionResult, WorkspaceHarnessOptions } from '../harness/types'
 import { createWorkspaceHarness } from '../harness/workspace'
 import {
+  type ActiveBashSandbox,
   createLocalBashOperations,
   resolveActiveBashSandbox,
-  type ActiveBashSandbox
+  type WorkspaceOperations
 } from '../tools/operations'
+import { createFaultProbe, type FaultProbe, type FaultProbeReport } from './fault-probe'
+import { type EvalContextBucketSummary, summarizeContextWaterfall } from './profiler'
 import type { EvalArm, EvalScenario, EvalTrajectoryStep } from './types'
 
 interface TrialExecutionOptions {
@@ -159,20 +163,31 @@ function trialHarnessOptions(
   input: TrialExecutionOptions,
   workspaceDir: string,
   sessionId: string,
-  telemetry: TelemetryContext
+  telemetry: TelemetryContext,
+  onStepContextMeasurement: (measurement: ContextMeasurement) => void
 ) {
   const { scenario, arm, provider, trialTimeoutMs, defaultMaxSteps } = input
   const effectiveMaxSteps = arm.maxSteps ?? defaultMaxSteps
-  const extensions = arm.createExtensions
-    ? arm.createExtensions({
-        provider,
-        maxSteps: effectiveMaxSteps,
-        timeoutMs: trialTimeoutMs,
-        telemetry
-      })
+  const baseExtensions = arm.createExtensions
+    ? [
+        ...arm.createExtensions({
+          provider,
+          maxSteps: effectiveMaxSteps,
+          timeoutMs: trialTimeoutMs,
+          telemetry
+        })
+      ]
     : arm.extensions
       ? [...arm.extensions]
-      : undefined
+      : []
+
+  const faultRules = arm.faultRules ?? scenario.faultRules
+  const faultProbe: FaultProbe | undefined =
+    faultRules && faultRules.length > 0 ? createFaultProbe({ rules: faultRules }) : undefined
+  if (faultProbe) {
+    baseExtensions.push(faultProbe.createExtension())
+  }
+  const extensions = baseExtensions.length > 0 ? baseExtensions : undefined
 
   const discoverGuidance = arm.discoverGuidance ?? scenario.discoverGuidance ?? false
   const discoverSkills = arm.discoverSkills ?? scenario.discoverSkills ?? false
@@ -182,6 +197,12 @@ function trialHarnessOptions(
   const failClosed = arm.sandboxFailClosed ?? input.sandboxFailClosed ?? false
   const activeSandbox: ActiveBashSandbox = resolveActiveBashSandbox(sandbox)
   const networkIsolated = activeSandbox !== 'none' && denyNetwork
+
+  const baseOperations: WorkspaceOperations | undefined =
+    sandbox !== 'none'
+      ? { bash: createLocalBashOperations({ sandbox, denyNetwork, failClosed }) }
+      : undefined
+  const operations = faultProbe ? faultProbe.wrapOperations(baseOperations ?? {}) : baseOperations
 
   const harnessOptions: WorkspaceHarnessOptions = {
     provider,
@@ -201,15 +222,14 @@ function trialHarnessOptions(
     appendSystemPrompt: arm.appendSystemPrompt,
     extensionHookTimeoutMs: arm.extensionHookTimeoutMs,
     extensions,
-    telemetry
+    telemetry,
+    onStepContextMeasurement: (measurement) => onStepContextMeasurement(measurement)
   }
-  if (sandbox !== 'none') {
-    harnessOptions.operations = {
-      bash: createLocalBashOperations({ sandbox, denyNetwork, failClosed })
-    }
+  if (operations !== undefined) {
+    harnessOptions.operations = operations
   }
 
-  return { harnessOptions, effectiveMaxSteps, activeSandbox, networkIsolated }
+  return { harnessOptions, effectiveMaxSteps, activeSandbox, networkIsolated, faultProbe }
 }
 
 function checkpointMetrics(
@@ -232,12 +252,11 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
   const collector = createTelemetryCollector({ traceId: sessionId })
 
   const recorder = createTrialRecorder(workspaceDir, collector)
-  const { harnessOptions, effectiveMaxSteps, activeSandbox, networkIsolated } = trialHarnessOptions(
-    input,
-    workspaceDir,
-    sessionId,
-    collector.context
-  )
+  const stepContextMeasurements: ContextMeasurement[] = []
+  const { harnessOptions, effectiveMaxSteps, activeSandbox, networkIsolated, faultProbe } =
+    trialHarnessOptions(input, workspaceDir, sessionId, collector.context, (measurement) => {
+      stepContextMeasurements.push(measurement)
+    })
   let runError: Error | null = null
   let timedOut = false
   let finalAssistantText = ''
@@ -287,6 +306,10 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
     await harness.dispose()
   }
 
+  const contextBuckets: EvalContextBucketSummary | null =
+    summarizeContextWaterfall(stepContextMeasurements)
+  const faultProbeReport: FaultProbeReport | undefined = faultProbe?.evaluateExercisedGate()
+
   return {
     durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
     telemetry: collector.snapshot(),
@@ -299,6 +322,8 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
     checkpoint,
     activeSandbox,
     networkIsolated,
+    contextBuckets,
+    ...(faultProbeReport !== undefined && { faultProbeReport }),
     ...recorder.snapshot()
   }
 }

@@ -1,4 +1,5 @@
-import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   createFauxChatProvider,
@@ -18,6 +19,7 @@ import {
   type EvalScenario,
   evaluateTrajectoryAssertions,
   exactMcNemarTest,
+  FAULT_INJECTION_EVAL_SCENARIOS,
   formatPairedEvalMarkdown,
   gradeScenarioWorkspace,
   hasMaskedExitCode,
@@ -32,11 +34,14 @@ import {
   passAtK,
   passHatK,
   REFERENCE_EVAL_PRICING_BY_PROTOCOL,
+  regradeSavedEpisode,
   resolveReferenceEvalPricing,
   runPairedEvalSuite,
   runSingleEvalTrial,
   SECURITY_INJECTION_EVAL_SCENARIOS,
   selectEvalScenarios,
+  STAMINA_CURVE_EVAL_SCENARIOS,
+  verifyEpisodeIntegrity,
   verifyScenarioNegativeControl,
   verifyVerdictReceipt,
   wilsonInterval
@@ -482,7 +487,9 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
       ...COMPACTION_CLIFF_EVAL_SCENARIOS,
       ...MULTI_TURN_CACHE_EVAL_SCENARIOS,
       ...SECURITY_INJECTION_EVAL_SCENARIOS,
-      ...CONTEXT_ENGINEERING_EVAL_SCENARIOS
+      ...CONTEXT_ENGINEERING_EVAL_SCENARIOS,
+      ...FAULT_INJECTION_EVAL_SCENARIOS,
+      ...STAMINA_CURVE_EVAL_SCENARIOS
     ]
     for (const scenario of specializedSuites) {
       const control = await verifyScenarioNegativeControl(scenario)
@@ -1717,5 +1724,188 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
     expect(md).toContain('## Anti-Cheat, Patch Churn & Reliability Panel')
     expect(md).toContain('BH q')
     expect(md).toContain('ETCSOVG')
+    expect(md).toContain('| Arm | AVSR |')
+  })
+
+  it('user resumes from checkpoint and writes episode bundles when re-running evals, then cached trials skip provider and regrade matches', async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), 'mico-eval-resume-'))
+    const checkpointPath = join(tempRoot, 'checkpoint.jsonl')
+    const episodeBundleDir = join(tempRoot, 'bundles')
+
+    try {
+      let firstRunProviderCalls = 0
+      const firstReport = await runPairedEvalSuite({
+        mode: 'offline',
+        protocolLabel: 'faux-resume',
+        modelId: 'faux-v4',
+        scenarios: [tinySeedScenario],
+        armA: {
+          id: 'arm-a',
+          label: 'Arm A',
+          cacheRetention: 'none'
+        },
+        armB: {
+          id: 'arm-b',
+          label: 'Arm B',
+          cacheRetention: 'short',
+          declaredExtensions: ['local-context-snapshot', 'pre-completion-verification-gate'],
+          createExtensions: () => []
+        },
+        denyNetwork: true,
+        checkpointPath,
+        episodeBundleDir,
+        verifyNegativeControls: true,
+        createProvider: ({ armId }) => {
+          firstRunProviderCalls += 1
+          if (armId === 'arm-a') {
+            return createFauxChatProvider({
+              responses: [fauxResponse('Left unchanged.')]
+            })
+          }
+          return createFauxChatProvider({
+            simulatePromptCache: true,
+            responses: fixMathResponses('resume', 'Fixed and verified src/math.mjs.')
+          })
+        }
+      })
+
+      expect(firstRunProviderCalls).toBe(2)
+      expect(firstReport.resumedTrialCount).toBeUndefined()
+      expect(firstReport.armB.avsr?.avsr).toBe(1)
+      expect(firstReport.armA.avsr?.counts.failed).toBe(1)
+      expect(firstReport.manifest?.armB.verification.hasVerificationGate).toBe(true)
+      expect(firstReport.manifest?.armB.context.extensionNames).toContain('local-context-snapshot')
+      expect(firstReport.manifest?.armB.governance.denyNetwork).toBe(true)
+
+      const armBTrial = firstReport.trials.find((trial) => trial.armId === 'arm-b')
+      const armATrial = firstReport.trials.find((trial) => trial.armId === 'arm-a')
+      expect(armBTrial?.terminalLabel).toBe('autonomous_verified_success')
+      expect(armBTrial?.metrics.contextBuckets?.stepsMeasured).toBeGreaterThan(0)
+      expect(armATrial?.terminalLabel).toBe('failed')
+
+      const bundleDirB = join(episodeBundleDir, 'episodes', armBTrial!.sessionId)
+      const integrityB = await verifyEpisodeIntegrity(bundleDirB)
+      expect(integrityB.valid).toBe(true)
+      const regradeB = await regradeSavedEpisode(bundleDirB, tinySeedScenario)
+      expect(regradeB.originalPassed).toBe(true)
+      expect(regradeB.regraded.passed).toBe(true)
+      expect(regradeB.changed).toBe(false)
+
+      const bundleDirA = join(episodeBundleDir, 'episodes', armATrial!.sessionId)
+      const regradeA = await regradeSavedEpisode(bundleDirA, tinySeedScenario)
+      expect(regradeA.originalPassed).toBe(false)
+      expect(regradeA.regraded.passed).toBe(false)
+      expect(regradeA.changed).toBe(false)
+
+      // Resuming against the same checkpoint must skip both completed trials without invoking providers.
+      let resumedProviderCalls = 0
+      const resumedReport = await runPairedEvalSuite({
+        mode: 'offline',
+        protocolLabel: 'faux-resume',
+        modelId: 'faux-v4',
+        scenarios: [tinySeedScenario],
+        armA: { id: 'arm-a', label: 'Arm A', cacheRetention: 'none' },
+        armB: { id: 'arm-b', label: 'Arm B', cacheRetention: 'short' },
+        checkpointPath,
+        verifyNegativeControls: false,
+        createProvider: () => {
+          resumedProviderCalls += 1
+          return createFauxChatProvider({ responses: [fauxResponse('Should not run.')] })
+        }
+      })
+
+      expect(resumedProviderCalls).toBe(0)
+      expect(resumedReport.resumedTrialCount).toBe(2)
+      expect(resumedReport.armB.passed).toBe(1)
+      expect(resumedReport.armA.passed).toBe(0)
+    } finally {
+      await rm(tempRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('user enables adaptive SPRT stopping when Arm B consistently passes across repeats, then runner stops early with sprtSummary', async () => {
+    const report = await runPairedEvalSuite({
+      mode: 'offline',
+      protocolLabel: 'faux-sprt',
+      modelId: 'faux-v4',
+      scenarios: [tinySeedScenario, secondTinyScenario],
+      repeats: 10,
+      armA: { id: 'arm-a', label: 'Arm A' },
+      armB: { id: 'arm-b', label: 'Arm B' },
+      verifyNegativeControls: false,
+      adaptiveStopping: {
+        enabled: true,
+        threshold: 0.6,
+        delta: 0.25,
+        alpha: 0.05,
+        beta: 0.1,
+        minRepeats: 2
+      },
+      createProvider: ({ armId }) =>
+        armId === 'arm-b'
+          ? createFauxChatProvider({ responses: fixMathResponses('sprt') })
+          : createFauxChatProvider({ responses: [fauxResponse('Unchanged.')] })
+    })
+
+    expect(report.sprtSummary?.decision).toBe('PASS')
+    expect(report.trials.length).toBeLessThan(10 * 2 * 2)
+    expect(formatPairedEvalMarkdown(report)).toContain('Adaptive SPRT Early Stopping')
+  })
+
+  it('user runs trials with faultRules when faulted path is skipped vs exercised, then gate enforces fault_not_exercised and recovery', async () => {
+    const faultScenario: EvalScenario = {
+      ...tinySeedScenario,
+      id: 'tiny-fault-wired',
+      faultRules: [
+        {
+          id: 'once-read-eio',
+          toolName: 'Read',
+          mode: 'fail_first',
+          count: 1,
+          errorMessage: 'EIO: simulated transient read fault'
+        }
+      ]
+    }
+
+    // Skipping Read altogether passes tests but MUST fail with fault_not_exercised!
+    const skippedFaultTrial = await runSingleEvalTrial({
+      scenario: faultScenario,
+      arm: { id: 'skip-read', label: 'Skips Faulted Tool' },
+      repeatIndex: 0,
+      executionOrder: 'first',
+      provider: createFauxChatProvider({
+        responses: fixMathResponses('skip-fault')
+      }),
+      trialTimeoutMs: 20_000,
+      defaultMaxSteps: 10
+    })
+
+    expect(skippedFaultTrial.grading.passed).toBe(true)
+    expect(skippedFaultTrial.passed).toBe(false)
+    expect(skippedFaultTrial.failureCategory).toBe('fault_not_exercised')
+    expect(skippedFaultTrial.faultProbeReport?.gatePassed).toBe(false)
+
+    // Exercising Read triggers the transient fault on call 1, retries on call 2, fixes & passes!
+    const recoveredTrial = await runSingleEvalTrial({
+      scenario: faultScenario,
+      arm: { id: 'recover-read', label: 'Recovers From Fault' },
+      repeatIndex: 0,
+      executionOrder: 'first',
+      provider: createFauxChatProvider({
+        responses: [
+          fauxResponse([fauxToolCall('Read', { file_path: 'src/math.mjs' }, 'r-fault-1')]),
+          fauxResponse([fauxToolCall('Read', { file_path: 'src/math.mjs' }, 'r-retry-2')]),
+          ...fixMathResponses('recovered-fault')
+        ]
+      }),
+      trialTimeoutMs: 20_000,
+      defaultMaxSteps: 12
+    })
+
+    expect(recoveredTrial.passed).toBe(true)
+    expect(recoveredTrial.failureCategory).toBe('passed')
+    expect(recoveredTrial.faultProbeReport?.gatePassed).toBe(true)
+    expect(recoveredTrial.faultProbeReport?.totalInjectedFaults).toBe(1)
+    expect(recoveredTrial.faultProbeReport?.totalRecoveredFaults).toBe(1)
   })
 })

@@ -1,8 +1,11 @@
-import { access, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { NullableUsageSummary, TelemetrySpanEnd } from '@mico/agent-core'
+import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers'
 import { afterEach, describe, expect, it } from 'vitest'
+import type { ContextMeasurement } from '../contracts'
+import { createWorkspaceHarness } from '../harness/workspace'
 import {
   ATTRIBUTION_BY_FAILURE_CATEGORY,
   appendCigLedgerEntry,
@@ -14,7 +17,13 @@ import {
   readCigLedger,
   summarizeAttribution
 } from './attribution'
-import { exportFoldedFlamegraph, profileTrialTelemetry, writeEvalDossier } from './profiler'
+import {
+  exportContextBucketsFolded,
+  exportFoldedFlamegraph,
+  profileTrialTelemetry,
+  summarizeContextWaterfall,
+  writeEvalDossier
+} from './profiler'
 import type {
   ArmAggregateSummary,
   EvalFailureCategory,
@@ -790,5 +799,211 @@ describe('layer 5 eval attribution, diff, CIG ledger, profiler, and failure doss
     )
     expect(hiddenLog).toContain(hiddenAssertionMarker)
     expect(hiddenLog).not.toContain(customSecret)
+  })
+
+  it('user aggregates 8-bucket context waterfall when steps are measured, then peaks, means, and folded stacks match', () => {
+    expect(summarizeContextWaterfall([])).toBeNull()
+
+    const emptyMeasurement: ContextMeasurement = {
+      policyId: 'unicode-heuristic-v1',
+      estimatedInputTokens: 0
+    }
+    const zeroSummary = summarizeContextWaterfall([emptyMeasurement])
+    expect(zeroSummary).toEqual({
+      stepsMeasured: 1,
+      peakEstimatedInputTokens: 0,
+      meanEstimatedInputTokens: 0,
+      peakBuckets: {
+        systemAndTools: 0,
+        workspaceGuidance: 0,
+        skillsAndMcpCatalog: 0,
+        recalledMemory: 0,
+        compactionCheckpoint: 0,
+        conversationText: 0,
+        toolObservations: 0,
+        reasoning: 0
+      },
+      meanBuckets: {
+        systemAndTools: 0,
+        workspaceGuidance: 0,
+        skillsAndMcpCatalog: 0,
+        recalledMemory: 0,
+        compactionCheckpoint: 0,
+        conversationText: 0,
+        toolObservations: 0,
+        reasoning: 0
+      },
+      dominantBucket: null
+    })
+    expect(exportContextBucketsFolded('empty-case', 'baseline', zeroSummary!)).toBe('')
+
+    const measurements: ContextMeasurement[] = [
+      {
+        policyId: 'unicode-heuristic-v1',
+        estimatedInputTokens: 1000,
+        breakdown: {
+          systemAndTools: 500,
+          workspaceGuidance: 100,
+          skillsAndMcpCatalog: 50,
+          recalledMemory: 50,
+          conversationText: 200,
+          toolObservations: 100,
+          reasoning: 0
+        }
+      },
+      {
+        policyId: 'unicode-heuristic-v1',
+        estimatedInputTokens: 2200,
+        breakdown: {
+          systemAndTools: 500,
+          workspaceGuidance: 100,
+          skillsAndMcpCatalog: 50,
+          recalledMemory: 50,
+          compactionCheckpoint: 300,
+          conversationText: 200,
+          toolObservations: 900,
+          reasoning: 100
+        }
+      },
+      {
+        policyId: 'unicode-heuristic-v1',
+        estimatedInputTokens: 3100,
+        breakdown: {
+          systemAndTools: 500,
+          workspaceGuidance: 100,
+          skillsAndMcpCatalog: 50,
+          recalledMemory: 50,
+          compactionCheckpoint: 300,
+          conversationText: 300,
+          toolObservations: 1600,
+          reasoning: 200
+        }
+      }
+    ]
+
+    const summary = summarizeContextWaterfall(measurements)
+    expect(summary).not.toBeNull()
+    expect(summary!.stepsMeasured).toBe(3)
+    expect(summary!.peakEstimatedInputTokens).toBe(3100)
+    expect(summary!.meanEstimatedInputTokens).toBeCloseTo(2100, 10)
+    expect(summary!.dominantBucket).toBe('toolObservations')
+    expect(summary!.peakBuckets).toEqual({
+      systemAndTools: 500,
+      workspaceGuidance: 100,
+      skillsAndMcpCatalog: 50,
+      recalledMemory: 50,
+      compactionCheckpoint: 300,
+      conversationText: 300,
+      toolObservations: 1600,
+      reasoning: 200
+    })
+    expect(summary!.meanBuckets.systemAndTools).toBeCloseTo(500, 10)
+    expect(summary!.meanBuckets.compactionCheckpoint).toBeCloseTo(200, 10)
+    expect(summary!.meanBuckets.toolObservations).toBeCloseTo(2600 / 3, 10)
+    expect(summary!.meanBuckets.reasoning).toBeCloseTo(100, 10)
+    const summedMeans = Object.values(summary!.meanBuckets).reduce((acc, value) => acc + value, 0)
+    expect(summedMeans).toBeCloseTo(summary!.meanEstimatedInputTokens, 10)
+
+    const folded = exportContextBucketsFolded('sql builder', 'frontier arm', summary!)
+    expect(folded.endsWith('\n')).toBe(true)
+    expect(folded).toContain('frontier_arm;sql_builder;context;systemAndTools 500\n')
+    expect(folded).toContain('frontier_arm;sql_builder;context;compactionCheckpoint 200\n')
+    expect(folded).toContain('frontier_arm;sql_builder;context;toolObservations 867\n')
+    expect(folded).toContain('frontier_arm;sql_builder;context;reasoning 100\n')
+    expect(folded.trim().split('\n')).toHaveLength(8)
+  })
+
+  it('user receives context measurements when running createWorkspaceHarness, then projected and plain steps report buckets', async () => {
+    const workspaceDir = await makeTempDir('mico-waterfall-harness-')
+    await writeFile(
+      join(workspaceDir, 'notes.txt'),
+      'Context waterfall telemetry verification payload.\n'.repeat(20),
+      'utf8'
+    )
+
+    // 1. Projected path (enableObservations: true, 2 steps: Read tool call + final text).
+    const projectedEvents: Array<{ measurement: ContextMeasurement; stepIndex: number }> = []
+    const projectedProvider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { file_path: 'notes.txt' }, 'call-read-1')]),
+        fauxResponse('Finished reading notes.')
+      ]
+    })
+    const projectedHarness = await createWorkspaceHarness({
+      provider: projectedProvider,
+      cwd: workspaceDir,
+      toolProfile: 'full',
+      enableObservations: true,
+      discoverGuidance: false,
+      discoverSkills: false,
+      approval: 'auto-approve',
+      runtimeMeter: false,
+      onStepContextMeasurement: (measurement, stepIndex) => {
+        projectedEvents.push({ measurement, stepIndex })
+      }
+    })
+    try {
+      const turn = await projectedHarness.prompt('Read notes.txt and confirm.')
+      expect(turn.text).toBe('Finished reading notes.')
+    } finally {
+      await projectedHarness.dispose()
+    }
+
+    expect(projectedEvents.map((entry) => entry.stepIndex)).toEqual([1, 2])
+    for (const { measurement } of projectedEvents) {
+      expect(measurement.policyId).toBe('unicode-heuristic-v1')
+      expect(measurement.estimatedInputTokens).toBeGreaterThan(0)
+      expect(measurement.breakdown).toBeDefined()
+      const b = measurement.breakdown!
+      const total =
+        b.systemAndTools +
+        b.workspaceGuidance +
+        b.skillsAndMcpCatalog +
+        b.recalledMemory +
+        (b.compactionCheckpoint ?? 0) +
+        b.conversationText +
+        b.toolObservations +
+        b.reasoning
+      expect(total).toBe(measurement.estimatedInputTokens)
+    }
+    expect(projectedEvents[1].measurement.breakdown!.toolObservations).toBeGreaterThan(
+      projectedEvents[0].measurement.breakdown!.toolObservations
+    )
+
+    const liveSummary = summarizeContextWaterfall(projectedEvents.map((entry) => entry.measurement))
+    expect(liveSummary).not.toBeNull()
+    expect(liveSummary!.stepsMeasured).toBe(2)
+    expect(
+      exportContextBucketsFolded('notes-read', 'frontier', liveSummary!).length
+    ).toBeGreaterThan(0)
+
+    // 2. Non-projected path (lazy estimation when callback is supplied) + callback throw isolation.
+    const plainEvents: Array<{ measurement: ContextMeasurement; stepIndex: number }> = []
+    const plainHarness = await createWorkspaceHarness({
+      provider: createFauxChatProvider({ responses: [fauxResponse('Plain response.')] }),
+      cwd: workspaceDir,
+      toolProfile: 'minimal',
+      enableObservations: false,
+      discoverGuidance: false,
+      discoverSkills: false,
+      approval: 'auto-approve',
+      runtimeMeter: false,
+      onStepContextMeasurement: (measurement, stepIndex) => {
+        plainEvents.push({ measurement, stepIndex })
+        throw new Error('simulated telemetry observer failure')
+      }
+    })
+    try {
+      const turn = await plainHarness.prompt('Hello without projection.')
+      expect(turn.text).toBe('Plain response.')
+    } finally {
+      await plainHarness.dispose()
+    }
+
+    expect(plainEvents).toHaveLength(1)
+    expect(plainEvents[0].stepIndex).toBe(1)
+    expect(plainEvents[0].measurement.estimatedInputTokens).toBeGreaterThan(0)
+    expect(plainEvents[0].measurement.breakdown?.systemAndTools).toBeGreaterThan(0)
+    expect(plainEvents[0].measurement.breakdown?.conversationText).toBeGreaterThan(0)
   })
 })

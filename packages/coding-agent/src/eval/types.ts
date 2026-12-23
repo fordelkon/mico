@@ -6,13 +6,16 @@ import type { PromptPreset } from '../prompt/system-prompt'
 import type { ActiveBashSandbox, LocalBashSandboxMode } from '../tools/operations'
 import type { ToolProfile } from '../tools/workspace-tools'
 import type { EvalAttributionSummary } from './attribution'
+import type { AvsrSummary, EpisodeTerminalLabel } from './episode-bundle'
+import type { FaultProbeReport, FaultRule } from './fault-probe'
 import type { EvalDisclosureManifest } from './manifest'
 import type {
   BehavioralDriftReport,
   ReliabilityProfile,
   TrialProcessQuality
 } from './process-reliability'
-import type { EvalTrialProfile } from './profiler'
+import type { EvalContextBucketSummary, EvalTrialProfile } from './profiler'
+import type { SprtResult } from './statistics'
 import type { EvalTriStateVerdict, TapTestCounts } from './tap-parser'
 import type { TranscriptAuditResult } from './transcript-audit'
 import type { PatchChurnMetrics, VerdictReceipt } from './verdict-receipt'
@@ -96,6 +99,8 @@ interface EvalScenario {
   readonly suiteRole?: 'regression' | 'capability'
   /** When true, overclaim/underclaim contradictions in final assistant text fail the trial. */
   readonly strictTranscriptConsistency?: boolean
+  /** Optional deterministic AgentProbe tool fault rules enforced with Exercised Gate. */
+  readonly faultRules?: readonly FaultRule[]
 }
 
 type EvalPricingPreset = 'anthropic-5m' | 'anthropic-1h' | 'openai'
@@ -142,6 +147,10 @@ interface EvalArm {
   readonly appendSystemPrompt?: string
   readonly extensionHookTimeoutMs?: number
   readonly extensions?: readonly Extension[]
+  /** Static extension name declarations for ETCSOVG manifest decomposition when using `createExtensions`. */
+  readonly declaredExtensions?: readonly string[]
+  /** Optional arm-level AgentProbe tool fault rules overriding scenario defaults. */
+  readonly faultRules?: readonly FaultRule[]
   readonly createExtensions?: (context: EvalExtensionFactoryContext) => readonly Extension[]
 }
 
@@ -226,6 +235,8 @@ interface EvalTrialMetrics {
   readonly activeSandbox?: ActiveBashSandbox
   /** True when an active OS sandbox enforced network isolation (`denyNetwork: true`). */
   readonly networkIsolated?: boolean
+  /** 8-bucket context token waterfall summary captured across model steps. */
+  readonly contextBuckets?: EvalContextBucketSummary | null
 }
 
 interface EvalTrialResult {
@@ -250,6 +261,10 @@ interface EvalTrialResult {
   readonly processQuality?: TrialProcessQuality
   /** Semantic operation latency and Fresh-vs-All token attribution profile. */
   readonly profile?: EvalTrialProfile
+  /** 5-label Runtime Substrate terminal outcome (arXiv:2605.13357). */
+  readonly terminalLabel?: EpisodeTerminalLabel
+  /** Deterministic AgentProbe Exercised Gate evidence when fault rules are active. */
+  readonly faultProbeReport?: FaultProbeReport
 }
 
 interface ConfidenceInterval {
@@ -353,6 +368,8 @@ interface ArmAggregateSummary {
   readonly attribution?: EvalAttributionSummary
   /** 4-dimension reliability panel with strictly segregated Kaplan-Garrick safety metrics. */
   readonly reliabilityProfile?: ReliabilityProfile
+  /** 5-label Autonomous Verified Success Rate summary. */
+  readonly avsr?: AvsrSummary
 }
 
 interface PairedEvalReport {
@@ -373,6 +390,19 @@ interface PairedEvalReport {
   readonly manifest?: EvalDisclosureManifest
   /** Zero-cost AgentAssay 12-dimension behavioral drift comparison (Arm B vs Arm A). */
   readonly behavioralDrift?: BehavioralDriftReport
+  /** Optional Wald SPRT adaptive early-stopping verdict over Arm B outcomes. */
+  readonly sprtSummary?: SprtResult
+  /** Number of completed trials reused from a `--resume` checkpoint file. */
+  readonly resumedTrialCount?: number
+}
+
+interface EvalAdaptiveStoppingOptions {
+  readonly enabled: boolean
+  readonly threshold: number
+  readonly delta: number
+  readonly alpha?: number
+  readonly beta?: number
+  readonly minRepeats?: number
 }
 
 interface PairedEvalRunOptions {
@@ -395,12 +425,21 @@ interface PairedEvalRunOptions {
   readonly suiteClass?: 'capability' | 'regression'
   readonly denyNetwork?: boolean
   readonly sandboxFailClosed?: boolean
+  /** Optional JSONL checkpoint path enabling resumable runs across process restarts. */
+  readonly checkpointPath?: string
+  /** Optional directory where per-trial tamper-evident Episode Bundles are written. */
+  readonly episodeBundleDir?: string
+  /** Optional secret substrings redacted from Episode Bundles. */
+  readonly redactSecrets?: readonly string[]
+  /** Optional AgentAssay warm-start SPRT early stopping across repeats. */
+  readonly adaptiveStopping?: EvalAdaptiveStoppingOptions
   readonly onTrialComplete?: (trial: EvalTrialResult) => void
 }
 
 export type {
   ArmAggregateSummary,
   ConfidenceInterval,
+  EvalAdaptiveStoppingOptions,
   EvalArm,
   EvalCostPricing,
   EvalExtensionFactoryContext,

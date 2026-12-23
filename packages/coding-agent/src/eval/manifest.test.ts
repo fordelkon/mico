@@ -397,6 +397,87 @@ describe('ETCSOVG eval disclosure manifest', () => {
     expect(markdown).toContain('| `context` | **CHANGED** |')
     expect(markdown).toContain('| `verification` | **CHANGED** |')
     expect(markdown).toContain('| `tool` | unchanged |')
+    expect(markdown).toContain('netIso=false')
     expect(markdown).toContain('$3.75')
+  })
+
+  it('user declares extensions for a dynamic factory when disclosing arms, then verification context and execution layers classify them', () => {
+    const dynamicArm = makeBaseArm({
+      id: 'frontier-factory',
+      extensions: [makeExtension('local-context-snapshot')],
+      createExtensions: () => [
+        makeExtension('pre-completion-verification-gate'),
+        makeExtension('spec-critic')
+      ]
+    })
+
+    const disclosed = discloseEvalArm(dynamicArm, {
+      protocolLabel: 'anthropic-compatible',
+      modelId: 'claude-sonnet-4',
+      activeAutoSandbox: 'seatbelt',
+      declaredExtensions: [
+        'pre-completion-verification-gate',
+        'spec-critic',
+        'local-context-snapshot',
+        'custom-runtime-hook'
+      ]
+    })
+
+    expect(disclosed.verification.hasVerificationGate).toBe(true)
+    expect(disclosed.verification.hasSpecCritic).toBe(true)
+    expect(disclosed.verification.extensionNames).toEqual([
+      'pre-completion-verification-gate',
+      'spec-critic'
+    ])
+    expect(disclosed.context.extensionNames).toEqual(['local-context-snapshot'])
+    expect(disclosed.execution.extensionNames).toEqual(['custom-runtime-hook'])
+
+    const manifest = buildEvalDisclosureManifest({
+      armA: makeBaseArm({ id: 'baseline' }),
+      armB: dynamicArm,
+      armBDeclaredExtensions: [
+        'pre-completion-verification-gate',
+        'spec-critic',
+        'local-context-snapshot',
+        'custom-runtime-hook'
+      ],
+      protocolLabel: 'anthropic-compatible',
+      modelId: 'claude-sonnet-4',
+      hostFingerprint: FIXED_HOST_FINGERPRINT
+    })
+
+    expect(manifest.armB.verification.hasVerificationGate).toBe(true)
+    expect(manifest.armB.verification.hasSpecCritic).toBe(true)
+    expect(manifest.layerDiff.verification).toBe(true)
+    expect(manifest.layerDiff.context).toBe(true)
+    expect(manifest.confoundingRisks.some((risk) => /createExtensions/i.test(risk))).toBe(false)
+
+    const markdown = formatEvalManifestMarkdown(manifest)
+    expect(markdown).toContain('gate=true, critic=true')
+  })
+
+  it('user enables denyNetwork in governance options or arm config when building a manifest, then netIso renders accurately', () => {
+    const defaultDisclosed = discloseEvalArm(makeBaseArm({ id: 'default-net' }), {
+      activeAutoSandbox: 'seatbelt'
+    })
+    expect(defaultDisclosed.governance.denyNetwork).toBe(false)
+
+    const suiteLevelManifest = buildEvalDisclosureManifest({
+      armA: makeBaseArm({ id: 'a', sandbox: 'auto' }),
+      armB: makeBaseArm({ id: 'b', sandbox: 'auto', denyNetwork: false }),
+      denyNetwork: true,
+      protocolLabel: 'anthropic-compatible',
+      modelId: 'claude-sonnet-4',
+      hostFingerprint: FIXED_HOST_FINGERPRINT
+    })
+
+    expect(suiteLevelManifest.armA.governance.denyNetwork).toBe(true)
+    expect(suiteLevelManifest.armB.governance.denyNetwork).toBe(false)
+    expect(suiteLevelManifest.changedLayers).toEqual(['governance'])
+    expect(suiteLevelManifest.singleVariableIsolated).toBe(true)
+
+    const markdown = formatEvalManifestMarkdown(suiteLevelManifest)
+    expect(markdown).toContain('netIso=true')
+    expect(markdown).toContain('netIso=false')
   })
 })

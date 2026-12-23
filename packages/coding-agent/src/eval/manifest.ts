@@ -114,6 +114,7 @@ type EtcsovgGovernanceLayer = {
   readonly approval: EtcsovgApprovalPolicyDisclosure
   readonly requestedSandbox: LocalBashSandboxMode
   readonly resolvedSandbox: ActiveBashSandbox
+  readonly denyNetwork: boolean
   readonly extensionNames: readonly string[]
 }
 
@@ -167,6 +168,10 @@ interface DiscloseEvalArmOptions {
   readonly modelId?: string
   readonly schedule?: string
   readonly activeAutoSandbox?: ActiveBashSandbox
+  /** Static extension names declared for dynamic `createExtensions` factories. */
+  readonly declaredExtensions?: readonly string[]
+  /** Default network-isolation toggle when `arm.denyNetwork` is not explicitly set. */
+  readonly denyNetwork?: boolean
 }
 
 interface BuildEvalDisclosureManifestOptions {
@@ -182,6 +187,12 @@ interface BuildEvalDisclosureManifestOptions {
   readonly armAProtocolLabel?: string
   /** Optional per-arm protocol override; defaults to `protocolLabel`. */
   readonly armBProtocolLabel?: string
+  /** Static extension names declared for Arm A when using `createExtensions`. */
+  readonly armADeclaredExtensions?: readonly string[]
+  /** Static extension names declared for Arm B when using `createExtensions`. */
+  readonly armBDeclaredExtensions?: readonly string[]
+  /** Suite-level network-isolation default applied when an arm omits `denyNetwork`. */
+  readonly denyNetwork?: boolean
   readonly pricing?: EvalCostPricing
   readonly schedule?: string
   readonly suiteClass?: string
@@ -215,7 +226,8 @@ const KNOWN_EXTENSION_LAYERS = new Map<string, EtcsovgLayerName>([
   ['edit-feedback-and-breaker', 'tool'],
   ['reasoning-sandwich', 'scheduling'],
   ['pre-completion-verification-gate', 'verification'],
-  ['l3-spec-critic', 'verification']
+  ['l3-spec-critic', 'verification'],
+  ['spec-critic', 'verification']
 ])
 
 function isCanonicalJsonArray(value: CanonicalJsonValue): value is readonly CanonicalJsonValue[] {
@@ -359,12 +371,24 @@ function discloseEvalArm(arm: EvalArm, options: DiscloseEvalArmOptions = {}): Et
     governance: []
   }
 
+  const seenExtensions = new Set<string>()
+  const addExtensionName = (rawName: string): void => {
+    const name = rawName.trim()
+    if (name.length === 0 || seenExtensions.has(name)) return
+    seenExtensions.add(name)
+    extensionsByLayer[classifyExtensionLayer(name)].push(name)
+  }
+
   for (const extension of arm.extensions ?? []) {
-    extensionsByLayer[classifyExtensionLayer(extension.name)].push(extension.name)
+    addExtensionName(extension.name)
+  }
+  for (const declaredName of options.declaredExtensions ?? []) {
+    addExtensionName(declaredName)
   }
 
   const requestedSandbox: LocalBashSandboxMode = arm.sandbox ?? 'none'
   const resolvedSandbox = resolveDisclosedSandbox(requestedSandbox, options.activeAutoSandbox)
+  const denyNetwork = arm.denyNetwork ?? options.denyNetwork ?? false
 
   const execution: EtcsovgExecutionLayer = {
     protocolLabel: options.protocolLabel ?? 'unspecified',
@@ -419,13 +443,16 @@ function discloseEvalArm(arm: EvalArm, options: DiscloseEvalArmOptions = {}): Et
     hasVerificationGate: extensionsByLayer.verification.includes(
       'pre-completion-verification-gate'
     ),
-    hasSpecCritic: extensionsByLayer.verification.includes('l3-spec-critic')
+    hasSpecCritic:
+      extensionsByLayer.verification.includes('l3-spec-critic') ||
+      extensionsByLayer.verification.includes('spec-critic')
   }
 
   const governance: EtcsovgGovernanceLayer = {
     approval: normalizeApprovalPolicy(arm.approval),
     requestedSandbox,
     resolvedSandbox,
+    denyNetwork,
     extensionNames: extensionsByLayer.governance
   }
 
@@ -498,13 +525,17 @@ function buildEvalDisclosureManifest(
     protocolLabel: effectiveProtocolA,
     modelId: effectiveModelA,
     schedule,
-    activeAutoSandbox: hostFingerprint.activeAutoSandbox
+    activeAutoSandbox: hostFingerprint.activeAutoSandbox,
+    declaredExtensions: options.armADeclaredExtensions,
+    denyNetwork: options.denyNetwork
   })
   const armB = discloseEvalArm(options.armB, {
     protocolLabel: effectiveProtocolB,
     modelId: effectiveModelB,
     schedule,
-    activeAutoSandbox: hostFingerprint.activeAutoSandbox
+    activeAutoSandbox: hostFingerprint.activeAutoSandbox,
+    declaredExtensions: options.armBDeclaredExtensions,
+    denyNetwork: options.denyNetwork
   })
 
   const layerDiff: EtcsovgLayerDiff = {
@@ -539,7 +570,11 @@ function buildEvalDisclosureManifest(
       `Multiple ETCSOVG layers changed simultaneously (${changedLayers.join(', ')}); results measure a bundled intervention rather than a single-variable ablation.`
     )
   }
-  if (armA.execution.hasDynamicExtensionFactory || armB.execution.hasDynamicExtensionFactory) {
+  const armAHasUndeclaredFactory =
+    armA.execution.hasDynamicExtensionFactory && options.armADeclaredExtensions === undefined
+  const armBHasUndeclaredFactory =
+    armB.execution.hasDynamicExtensionFactory && options.armBDeclaredExtensions === undefined
+  if (armAHasUndeclaredFactory || armBHasUndeclaredFactory) {
     confoundingRisks.push(
       'Dynamic createExtensions factory is present; static manifest hashing cannot decompose dynamically constructed extensions into individual ETCSOVG layers.'
     )
@@ -685,7 +720,8 @@ function summarizeLayer(arm: EtcsovgArmDisclosure, layer: EtcsovgLayerName): str
   }
   const parts = [
     `approval=${arm.governance.approval.mode}`,
-    `sandbox=${arm.governance.requestedSandbox}(active:${arm.governance.resolvedSandbox})`
+    `sandbox=${arm.governance.requestedSandbox}(active:${arm.governance.resolvedSandbox})`,
+    `netIso=${String(arm.governance.denyNetwork)}`
   ]
   if (arm.governance.extensionNames.length > 0) {
     parts.push(`ext=[${arm.governance.extensionNames.join(',')}]`)

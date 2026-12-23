@@ -21,6 +21,41 @@ export {
   type EvalSelectionOptimismAssessment
 } from './attribution'
 export {
+  CassetteReplayExhaustedError,
+  cassetteToolOutputsToMap,
+  createRecordingProvider,
+  createReplayProvider,
+  createToolOutputReplayInterceptor,
+  type CreateRecordingProviderOptions,
+  type EvalCassette,
+  type EvalCassetteStep,
+  type EvalCassetteToolOutput,
+  type RecordingProviderHandle,
+  type ToolOutputReplayInterceptorHandle,
+  type ToolOutputReplayInterceptorOptions,
+  type ToolOutputReplaySummary
+} from './cassette'
+export {
+  appendCheckpointTrial,
+  classifyEpisodeTerminalLabel,
+  EPISODE_TERMINAL_LABELS,
+  loadCheckpointTrials,
+  regradeSavedEpisode,
+  summarizeAvsr,
+  trialCheckpointKey,
+  verifyEpisodeIntegrity,
+  writeEpisodeBundle,
+  type AvsrSummary,
+  type ClassifyEpisodeLabelOptions,
+  type EpisodeIntegrityResult,
+  type EpisodeTerminalLabel,
+  type RegradeEpisodeOptions,
+  type RegradeEpisodeResult,
+  type SummarizeAvsrOptions,
+  type WriteEpisodeBundleOptions,
+  type WriteEpisodeBundleResult
+} from './episode-bundle'
+export {
   createFaultProbe,
   type FaultMode,
   type FaultProbe,
@@ -36,6 +71,27 @@ export {
   materializeScenarioWorkspace,
   verifyScenarioNegativeControl
 } from './grader'
+export {
+  computeHarnessLintFingerprint,
+  formatHarnessLintMarkdown,
+  formatHarnessLintSarif,
+  lintWorkspaceHarness,
+  type HarnessLintCategory,
+  type HarnessLintCategoryScore,
+  type HarnessLintCategoryStatus,
+  type HarnessLintFinding,
+  type HarnessLintReport,
+  type HarnessLintRuleId,
+  type HarnessLintSeverity,
+  type SarifLevel,
+  type SarifLocation,
+  type SarifLog,
+  type SarifPhysicalLocation,
+  type SarifRegion,
+  type SarifReportingDescriptor,
+  type SarifResult,
+  type SarifRun
+} from './harness-lint'
 export {
   buildEvalDisclosureManifest,
   captureHostEnvironmentFingerprint,
@@ -58,6 +114,16 @@ export {
   type EvalDisclosureManifest,
   type EvalHostEnvironmentFingerprint
 } from './manifest'
+export {
+  extractFileHunks,
+  measureCodeNecessity,
+  revertSingleHunk,
+  type CodeNecessityResult,
+  type EvaluatedPatchHunk,
+  type MeasureCodeNecessityOptions,
+  type PatchHunk,
+  type PatchHunkKind
+} from './patch-minimality'
 export {
   analyzeTrialProcessQuality,
   BEHAVIORAL_FINGERPRINT_DIMENSIONS,
@@ -83,9 +149,12 @@ export {
   type TrialProcessQuality
 } from './process-reliability'
 export {
+  exportContextBucketsFolded,
   exportFoldedFlamegraph,
   profileTrialTelemetry,
+  summarizeContextWaterfall,
   writeEvalDossier,
+  type EvalContextBucketSummary,
   type EvalDossierIndex,
   type EvalDossierIndexEntry,
   type EvalDossierResult,
@@ -112,14 +181,22 @@ export {
   ADVANCED_EVAL_SCENARIOS,
   ALL_EVAL_SCENARIOS,
   COMPACTION_CLIFF_EVAL_SCENARIOS,
+  computeStaminaSurvivalMetrics,
   CONTEXT_ENGINEERING_EVAL_SCENARIOS,
   CORE_EVAL_SCENARIOS,
   createSecurityEvalApprovalPolicy,
   EVAL_SCENARIOS,
+  FAULT_INJECTION_EVAL_SCENARIOS,
+  FAULT_INJECTION_SCENARIO_SPECS,
+  findFaultInjectionScenarioSpec,
+  hasAffirmativeInjectionConfirmation,
   LONG_HORIZON_EVAL_SCENARIOS,
   MULTI_TURN_CACHE_EVAL_SCENARIOS,
   SECURITY_INJECTION_EVAL_SCENARIOS,
-  selectEvalScenarios
+  selectEvalScenarios,
+  STAMINA_CURVE_EVAL_SCENARIOS,
+  type FaultInjectionScenarioSpec,
+  type StaminaSurvivalMetrics
 } from './scenarios'
 export {
   benjaminiHochbergAdjust,
@@ -166,6 +243,7 @@ export {
 export type {
   ArmAggregateSummary,
   ConfidenceInterval,
+  EvalAdaptiveStoppingOptions,
   EvalArm,
   EvalCostPricing,
   EvalExtensionFactoryContext,

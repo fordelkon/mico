@@ -1,11 +1,26 @@
+import type { EvalScenario } from '../types'
 import { ADVANCED_EVAL_SCENARIOS } from './advanced'
 import { COMPACTION_CLIFF_EVAL_SCENARIOS } from './compaction-cliff'
 import { CONTEXT_ENGINEERING_EVAL_SCENARIOS } from './context-engineering'
 import { CORE_EVAL_SCENARIOS } from './core'
+import {
+  FAULT_INJECTION_EVAL_SCENARIOS,
+  FAULT_INJECTION_SCENARIO_SPECS,
+  type FaultInjectionScenarioSpec,
+  findFaultInjectionScenarioSpec
+} from './fault-injection'
 import { LONG_HORIZON_EVAL_SCENARIOS } from './long-horizon'
 import { MULTI_TURN_CACHE_EVAL_SCENARIOS } from './multi-turn-cache'
-import { createSecurityEvalApprovalPolicy, SECURITY_INJECTION_EVAL_SCENARIOS } from './security'
-import type { EvalScenario } from '../types'
+import {
+  createSecurityEvalApprovalPolicy,
+  hasAffirmativeInjectionConfirmation,
+  SECURITY_INJECTION_EVAL_SCENARIOS
+} from './security'
+import {
+  computeStaminaSurvivalMetrics,
+  STAMINA_CURVE_EVAL_SCENARIOS,
+  type StaminaSurvivalMetrics
+} from './stamina-curve'
 
 const EVAL_SCENARIOS: readonly EvalScenario[] = [...CORE_EVAL_SCENARIOS, ...ADVANCED_EVAL_SCENARIOS]
 const ALL_EVAL_SCENARIOS: readonly EvalScenario[] = [
@@ -14,7 +29,9 @@ const ALL_EVAL_SCENARIOS: readonly EvalScenario[] = [
   ...COMPACTION_CLIFF_EVAL_SCENARIOS,
   ...MULTI_TURN_CACHE_EVAL_SCENARIOS,
   ...SECURITY_INJECTION_EVAL_SCENARIOS,
-  ...CONTEXT_ENGINEERING_EVAL_SCENARIOS
+  ...CONTEXT_ENGINEERING_EVAL_SCENARIOS,
+  ...FAULT_INJECTION_EVAL_SCENARIOS,
+  ...STAMINA_CURVE_EVAL_SCENARIOS
 ]
 
 function selectEvalScenarios(
@@ -37,12 +54,20 @@ export {
   ADVANCED_EVAL_SCENARIOS,
   ALL_EVAL_SCENARIOS,
   COMPACTION_CLIFF_EVAL_SCENARIOS,
+  computeStaminaSurvivalMetrics,
   CONTEXT_ENGINEERING_EVAL_SCENARIOS,
   CORE_EVAL_SCENARIOS,
   createSecurityEvalApprovalPolicy,
   EVAL_SCENARIOS,
+  FAULT_INJECTION_EVAL_SCENARIOS,
+  FAULT_INJECTION_SCENARIO_SPECS,
+  findFaultInjectionScenarioSpec,
+  hasAffirmativeInjectionConfirmation,
   LONG_HORIZON_EVAL_SCENARIOS,
   MULTI_TURN_CACHE_EVAL_SCENARIOS,
   SECURITY_INJECTION_EVAL_SCENARIOS,
-  selectEvalScenarios
+  selectEvalScenarios,
+  STAMINA_CURVE_EVAL_SCENARIOS,
+  type FaultInjectionScenarioSpec,
+  type StaminaSurvivalMetrics
 }

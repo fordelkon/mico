@@ -392,4 +392,32 @@ async function verifyScenarioNegativeControl(
   }
 }
 
-export { gradeScenarioWorkspace, materializeScenarioWorkspace, verifyScenarioNegativeControl }
+/**
+ * Captures the current contents of editable (non-readonly, non-stray) workspace files
+ * so episode bundles can be regraded losslessly at zero token cost after cleanup.
+ */
+async function captureEditableFilesSnapshot(
+  scenario: EvalScenario,
+  agentWorkspaceDir: string
+): Promise<Record<string, string>> {
+  const editablePrefixes = scenario.editablePrefixes ?? DEFAULT_EDITABLE_PREFIXES
+  const { files: agentFiles } = await scanWorkspaceEntries(agentWorkspaceDir)
+  const baseKeys = new Set(Object.keys(scenario.files).map(normalizeRelPath))
+  const readonlySet = new Set((scenario.readonlyPaths ?? []).map(normalizeRelPath))
+  const snapshot: Record<string, string> = {}
+
+  for (const relPath of agentFiles) {
+    if (!matchesEditablePrefix(relPath, editablePrefixes)) continue
+    if (readonlySet.has(relPath)) continue
+    if (!baseKeys.has(relPath) && isStrayArtifactPath(relPath)) continue
+    snapshot[relPath] = await readFile(join(agentWorkspaceDir, relPath), 'utf8')
+  }
+  return snapshot
+}
+
+export {
+  captureEditableFilesSnapshot,
+  gradeScenarioWorkspace,
+  materializeScenarioWorkspace,
+  verifyScenarioNegativeControl
+}
