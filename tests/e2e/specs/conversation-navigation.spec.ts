@@ -7,7 +7,7 @@ import { stubWorkspaceChooser } from '../utils/workspace'
 test('user holds the platform shortcut when switching chats, then hints and saved drafts follow selection', async ({
   app,
   provider
-}, testInfo) => {
+}) => {
   await app.window.emulateMedia({ reducedMotion: 'reduce' })
   const sidebar = app.window.getByLabel('Sidebar', { exact: true })
   const renameRow = async (currentTitle: string, newTitle: string): Promise<void> => {
@@ -49,7 +49,6 @@ test('user holds the platform shortcut when switching chats, then hints and save
   await expect(assistantMessages(app.window).getByTestId('answer-content').last()).toContainText(
     'First saved answer.'
   )
-  await app.window.screenshot({ path: testInfo.outputPath('conversation-shortcuts.png') })
   await app.window.keyboard.up(modifier)
   await expect(sidebar.getByText(`${hint} ${alphaDigit}`, { exact: true })).toHaveCount(0)
   await app.window.keyboard.press(`${modifier}+${betaDigit}`)
@@ -97,7 +96,7 @@ test('user opens a chat from settings search when a workspace is renamed, then n
 test('user selects a sidebar project when leaving a conversation, then its empty draft and history stay in sync', async ({
   app,
   provider
-}, testInfo) => {
+}) => {
   await app.window.emulateMedia({ reducedMotion: 'reduce' })
   const projectName = basename(app.workspaceDir)
   await stubWorkspaceChooser(app)
@@ -151,7 +150,6 @@ test('user selects a sidebar project when leaving a conversation, then its empty
       exact: true
     })
   ).toBeVisible()
-  await app.window.screenshot({ path: testInfo.outputPath('project-empty-state.png') })
 
   // Disclosure only changes history visibility; clicking a saved session opens its own identity.
   const disclosure = sidebar.getByRole('button', {
@@ -171,7 +169,6 @@ test('user selects a sidebar project when leaving a conversation, then its empty
     'Answer saved in the selected project.'
   )
   await expect(composer(app.window)).toHaveValue('Session follow-up draft')
-  await app.window.screenshot({ path: testInfo.outputPath('project-session.png') })
 
   await app.relaunch()
   await app.window

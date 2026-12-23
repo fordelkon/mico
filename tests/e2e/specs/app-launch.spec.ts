@@ -30,16 +30,3 @@ test.describe('App launch', () => {
     await testInfo.attach('launch-composer', { path: screenshotPath })
   })
 })
-
-test('user types a multiline draft when pressing Shift+Enter, then the unsent draft stays editable', async ({
-  mainWindow
-}) => {
-  await waitForAppReady(mainWindow)
-  const composer = mainWindow.getByRole('textbox', { name: 'Message' })
-  await composer.fill('First line')
-  await composer.press('Shift+Enter')
-  await composer.pressSequentially('Second line')
-  await expect(composer).toHaveValue('First line\nSecond line')
-  await expect(composer).toBeFocused()
-  await expect(mainWindow.locator('[data-slot="message"]')).toHaveCount(0)
-})

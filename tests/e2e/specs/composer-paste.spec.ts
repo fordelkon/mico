@@ -2,7 +2,6 @@ import { expect, test } from '../fixtures/local-provider.fixture'
 import { selectTheme } from '../utils/appearance'
 import { assistantMessages, composer, waitForReply } from '../utils/chat'
 import { editKeys } from '../utils/edit-keys'
-import { waitForAppReady } from '../utils/wait-helpers'
 
 /** Exercises the paste handler with synthetic clipboard data in Electron. */
 async function pasteText(page: import('@playwright/test').Page, text: string): Promise<void> {
@@ -19,11 +18,10 @@ async function pasteText(page: import('@playwright/test').Page, text: string): P
   }, text)
 }
 
-test('user pastes a long text when drafting, then the token collapses, undoes natively, copies expanded, and sends the full text', async ({
+test('user pastes long text when drafting, then collapse, undo, copy, label repair, and expanded send all work', async ({
   app,
   provider
 }) => {
-  await waitForAppReady(app.window)
   const longText = `error ${'x'.repeat(1_200)}`
   const input = composer(app.window)
   await input.click()
@@ -91,9 +89,33 @@ test('user pastes a long text when drafting, then the token collapses, undoes na
     })
   }
 
+  // Breaking the label keeps the payload in the draft, surfaces an actionable
+  // alert, and repairs through one native undoable edit transaction.
+  await input.evaluate((element) => {
+    if (!(element instanceof HTMLTextAreaElement))
+      throw new Error('The composer input is not a textarea.')
+    element.focus()
+    element.setSelectionRange(4, 4)
+  })
+  await input.pressSequentially('x')
+  expect(await input.inputValue()).not.toBe(label)
+  await expect(app.window.getByRole('alert').filter({ hasText: 'pasted text token' })).toBeVisible()
+  await expect(app.window.getByRole('button', { name: 'Send message' })).toBeEnabled()
+  await app.window.getByRole('button', { name: 'Restore pasted text' }).click()
+  await expect(input).toHaveValue(label)
+  await input.press(editKeys.undo)
+  expect(await input.inputValue()).not.toBe(label)
+  await app.window.getByRole('button', { name: 'Restore pasted text' }).click()
+  await expect(input).toHaveValue(label)
+
   // Sending expands the token: the provider receives the original text and
   // the draft clears with its token metadata.
-  await input.press('End')
+  await input.evaluate((element) => {
+    if (!(element instanceof HTMLTextAreaElement))
+      throw new Error('The composer input is not a textarea.')
+    element.focus()
+    element.setSelectionRange(element.value.length, element.value.length)
+  })
   await input.pressSequentially('Explain this log')
   const turn = provider.enqueue({ type: 'text', text: 'It is an error log.' })
   await app.window.getByRole('button', { name: 'Send message', exact: true }).click()
@@ -103,50 +125,5 @@ test('user pastes a long text when drafting, then the token collapses, undoes na
     content: `${longText}Explain this log`
   })
   await expect(input).toHaveValue('')
-  await waitForReply(app.window, assistantMessages(app.window).last())
-})
-
-test('user edits a paste token label when drafting, then sending is blocked until the original label returns', async ({
-  app,
-  provider
-}) => {
-  await waitForAppReady(app.window)
-  const input = composer(app.window)
-  await input.click()
-  await pasteText(app.window, 'a'.repeat(1_200))
-  const label = await input.inputValue()
-
-  // Breaking the label keeps the payload in the draft but blocks sending with
-  // an actionable error instead of silently dropping the original text.
-  // (Arrow keys jump atomically across tokens, so the caret is placed
-  // directly inside the label through the real selection API.)
-  await input.evaluate((element) => {
-    if (!(element instanceof HTMLTextAreaElement))
-      throw new Error('The composer input is not a textarea.')
-    element.setSelectionRange(4, 4)
-  })
-  // A collapsed insertion inside the label breaks it (Backspace would remove
-  // the whole token atomically, which is the retirement path instead).
-  await input.pressSequentially('x')
-  const broken = await input.inputValue()
-  expect(broken).not.toBe(label)
-  await expect(app.window.getByRole('alert').filter({ hasText: 'pasted text token' })).toBeVisible()
-  await expect(app.window.getByRole('button', { name: 'Send message' })).toBeEnabled()
-
-  // The repair applies through one native edit transaction; undoing the
-  // repair lands on the broken label again, still without payload loss.
-  await app.window.getByRole('button', { name: 'Restore pasted text' }).click()
-  await expect(input).toHaveValue(label)
-  await input.press(editKeys.undo)
-  const repairedUndo = await input.inputValue()
-  expect(repairedUndo).not.toBe(label)
-  await app.window.getByRole('button', { name: 'Restore pasted text' }).click()
-  await expect(input).toHaveValue(label)
-
-  // Intact tokens submit normally: the provider receives the full payload.
-  const turn = provider.enqueue({ type: 'text', text: 'done' })
-  await app.window.getByRole('button', { name: 'Send message', exact: true }).click()
-  const request = await turn.received
-  expect(request.messages.at(-1)).toMatchObject({ role: 'user', content: 'a'.repeat(1_200) })
   await waitForReply(app.window, assistantMessages(app.window).last())
 })

@@ -8,7 +8,7 @@ import { selectWorkspace } from '../utils/workspace'
 test('user enables one MCP tool when connecting a server, then only approved arguments reach it', async ({
   app,
   provider
-}, testInfo) => {
+}) => {
   test.slow()
   const calls: unknown[] = []
   const server = createServer(async (request, response) => {
@@ -77,7 +77,6 @@ test('user enables one MCP tool when connecting a server, then only approved arg
     await page.getByRole('button', { name: 'Discover tools' }).click()
     await page.getByRole('checkbox', { name: 'lookup', exact: true }).check()
     await page.getByRole('switch', { name: 'Enable server' }).check()
-    await page.screenshot({ path: testInfo.outputPath('mcp-settings.png'), scale: 'css' })
     await page.getByRole('button', { name: 'Save server' }).click()
     await expect(page.getByText('Build service', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Back', exact: true }).click()
@@ -115,7 +114,6 @@ test('user enables one MCP tool when connecting a server, then only approved arg
       await expect(approval.getByLabel('Tool arguments')).not.toContainText('serverId')
       await expect(approval).toContainText(build)
       expect(calls).toEqual([])
-      await page.screenshot({ path: testInfo.outputPath('mcp-approval.png'), scale: 'css' })
       await approval.getByRole('button', { name: decision, exact: true }).click()
       await waitForReply(page, assistantMessages(page).last())
     }
@@ -146,6 +144,6 @@ test('user enables one MCP tool when connecting a server, then only approved arg
     expect(calls).toHaveLength(1)
   } finally {
     server.closeAllConnections()
-    server.close()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
   }
 })

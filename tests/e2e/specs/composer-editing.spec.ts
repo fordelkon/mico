@@ -1,10 +1,9 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { DesktopApi } from '../../../src/shared/ipc/contracts'
-import { expect, test } from '../fixtures/local-provider.fixture'
+import { expect, test } from '../fixtures/electron.fixture'
 import { composer } from '../utils/chat'
 import { editKeys } from '../utils/edit-keys'
-import { waitForAppReady } from '../utils/wait-helpers'
 
 /** Reads the composer's mirror handoff state at the real browser boundary. */
 function readComposerState(page: import('@playwright/test').Page): Promise<{
@@ -27,7 +26,6 @@ function readComposerState(page: import('@playwright/test').Page): Promise<{
 test('user edits an invocation when drafting, then completion, atomic deletion, and undo behave natively', async ({
   app
 }) => {
-  await waitForAppReady(app.window)
   const defaultRoot = await app.window.evaluate(async () => {
     if (!('api' in window)) throw new Error('The renderer preload API is unavailable.')
     // SAFETY: The real preload exposes this public API at the checked window property.

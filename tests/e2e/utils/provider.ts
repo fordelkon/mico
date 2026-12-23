@@ -1,4 +1,5 @@
 import { expect, type Page } from '@playwright/test'
+import type { DesktopApi } from '../../../src/shared/ipc/contracts'
 
 export type ProviderEndpoint = {
   providerName: string
@@ -11,6 +12,58 @@ const apiFormatLabels = {
   'openai-compatible': 'Chat Completions (/chat/completions)',
   'anthropic-compatible': 'Anthropic Messages (v1/messages)'
 } as const
+
+/**
+ * Seed, enable, and select a provider and model through the real public
+ * preload API (validated by main-process Zod schemas and persisted to SQLite),
+ * then reload so the renderer hydrates with the selected model active.
+ */
+export async function seedLocalProvider(page: Page, endpoint: ProviderEndpoint): Promise<void> {
+  const { apiFormat, baseUrl, modelId, providerName } = endpoint
+  await page.evaluate(
+    async (config) => {
+      if (!('api' in window)) throw new Error('The renderer preload API is unavailable.')
+      // SAFETY: The real renderer preload exposes the public DesktopApi at the checked window property.
+      const api = window.api as DesktopApi
+      const current = await api.providers.getLibrary()
+      const providerId = crypto.randomUUID()
+      await api.providers.saveLibrary({
+        ...current,
+        customProviders: [
+          ...current.customProviders,
+          {
+            id: providerId,
+            name: config.providerName,
+            baseUrl: config.baseUrl,
+            apiFormat: config.apiFormat,
+            enabled: true,
+            headers: {},
+            icon: 'default'
+          }
+        ],
+        enabledProviderIds: [...new Set([...current.enabledProviderIds, providerId])],
+        selectedProviderId: providerId
+      })
+      const model = await api.providers.addModel({
+        provider: providerId,
+        modelId: config.modelId
+      })
+      const updated = await api.providers.getLibrary()
+      await api.providers.saveLibrary({
+        ...updated,
+        models: updated.models.map((entry) =>
+          entry.id === model.id ? { ...entry, enabled: true } : entry
+        ),
+        selectedModelId: model.id,
+        selectedProviderId: providerId
+      })
+    },
+    { apiFormat, baseUrl, modelId, providerName }
+  )
+
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await expect(page.getByRole('button', { name: modelId })).toBeVisible()
+}
 
 /**
  * Create, enable, and give a model to a real provider entry — everything the

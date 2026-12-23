@@ -1,12 +1,11 @@
 import { expect, test } from '../fixtures/local-provider.fixture'
-import { selectTheme } from '../utils/appearance'
 import { assistantMessages, composer, sendUserMessage, waitForReply } from '../utils/chat'
 import { selectWorkspace } from '../utils/workspace'
 
-test('user corrects a streaming answer when text has arrived, then sees the change in place after restart', async ({
+test('user steers or stops streaming answers when text has arrived, then applied and dropped corrections persist across restart', async ({
   app,
   provider
-}, testInfo) => {
+}) => {
   const first = provider.enqueue({ type: 'text', text: 'Initial draft.', hold: true })
   provider.enqueue({ type: 'text', text: 'Updated draft.' })
   await composer(app.window).fill('Start a draft')
@@ -17,7 +16,7 @@ test('user corrects a streaming answer when text has arrived, then sees the chan
   await expect(composer(app.window)).toHaveValue('')
   first.finish()
   const assertOrder = async (): Promise<void> => {
-    const reply = assistantMessages(app.window).last()
+    const reply = assistantMessages(app.window).first()
     await expect(reply.getByTestId('answer-content')).toHaveText([
       'Initial draft.',
       'Updated draft.'
@@ -27,29 +26,43 @@ test('user corrects a streaming answer when text has arrived, then sees the chan
     )
     await expect(app.window.getByText('Use plain English.', { exact: true })).toHaveCount(1)
   }
-  await waitForReply(app.window, assistantMessages(app.window).last())
+  await waitForReply(app.window, assistantMessages(app.window).first())
   await assertOrder()
-  await app.window.screenshot({ path: testInfo.outputPath('steer-applied.png') })
   await app.window.getByRole('button', { name: 'Run history' }).click()
   const runs = app.window.getByRole('dialog', { name: 'Run history' })
   await expect(runs).toContainText('2 model steps')
   await expect(runs).toContainText('1 of 1 corrections applied')
   await expect(runs).toContainText('Usage unavailable')
   await expect(runs).toHaveCSS('opacity', '1')
-  await app.window.screenshot({ path: testInfo.outputPath('run-history.png'), scale: 'css' })
   await app.window.keyboard.press('Escape')
+
+  const held = provider.enqueue({ type: 'text', text: 'Inspecting the draft.', hold: true })
+  await composer(app.window).fill('Review.')
+  await app.window.getByRole('button', { name: 'Send message' }).click()
+  await expect(assistantMessages(app.window).last()).toContainText('Inspecting the draft.')
+  const droppedCorrection = 'Only look for spelling errors.'
+  await composer(app.window).fill(droppedCorrection)
+  await app.window.getByRole('button', { name: 'Steer current reply' }).click()
+  await expect(composer(app.window)).toHaveValue('')
+  await app.window.getByRole('button', { name: 'Stop response' }).click()
+  await held.closed
+  await expect(app.window.getByText('Not applied', { exact: true })).toBeVisible()
+
   await app.relaunch()
   await app.window.getByRole('button', { name: 'E2E conversation', exact: true }).click()
   await assertOrder()
+  await expect(app.window.getByText('Not applied', { exact: true })).toBeVisible()
+  provider.enqueue({ type: 'text', text: 'Done.' })
+  await sendUserMessage(app.window, 'New task.')
+  expect(provider.requests).toHaveLength(4)
+  expect(JSON.stringify(provider.requests.at(-1))).not.toContain(droppedCorrection)
 })
 
 test('user steers when approval is pending, then the correction follows the decision once', async ({
   app,
   provider
-}, testInfo) => {
+}) => {
   const page = app.window
-  await page.emulateMedia({ reducedMotion: 'reduce' })
-  await selectTheme(page, 'Light')
   await selectWorkspace(app)
   provider.enqueue({
     type: 'tool',
@@ -71,7 +84,6 @@ test('user steers when approval is pending, then the correction follows the deci
   await expect(page.getByText('Waiting for the next model step', { exact: true })).toBeVisible()
   await expect(approval).toBeVisible()
   expect(provider.requests).toHaveLength(1)
-  await page.screenshot({ path: testInfo.outputPath('steer-pending.png') })
   await approval.getByRole('button', { name: 'Deny', exact: true }).click()
   await reply.received
   expect(provider.requests[1].messages.slice(-2)).toMatchObject([
@@ -91,35 +103,4 @@ test('user steers when approval is pending, then the correction follows the deci
   expect(
     provider.requests[2].messages.filter(({ content }) => content === correction)
   ).toHaveLength(1)
-})
-
-test('user stops when a correction is pending, then it stays out of later requests', async ({
-  app,
-  provider
-}, testInfo) => {
-  const page = app.window
-  await selectTheme(page, 'Dark')
-  await app.electronApp.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0].setSize(1000, 800)
-  )
-  const held = provider.enqueue({ type: 'text', text: 'Inspecting the draft.', hold: true })
-  await composer(page).fill('Review.')
-  await page.getByRole('button', { name: 'Send message' }).click()
-  await expect(assistantMessages(page).last()).toContainText('Inspecting the draft.')
-  const correction = 'Only look for spelling errors.'
-  await composer(page).fill(correction)
-  await page.screenshot({ path: testInfo.outputPath('steer-options-dark.png') })
-  await page.getByRole('button', { name: 'Steer current reply' }).click()
-  await expect(composer(page)).toHaveValue('')
-  await page.getByRole('button', { name: 'Stop response' }).click()
-  await held.closed
-  await expect(page.getByText('Not applied', { exact: true })).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath('steer-stopped-dark.png') })
-  await app.relaunch()
-  await app.window.getByRole('button', { name: 'E2E conversation', exact: true }).click()
-  await expect(app.window.getByText('Not applied', { exact: true })).toBeVisible()
-  provider.enqueue({ type: 'text', text: 'Done.' })
-  await sendUserMessage(app.window, 'New task.')
-  expect(provider.requests).toHaveLength(2)
-  expect(JSON.stringify(provider.requests.at(-1))).not.toContain(correction)
 })

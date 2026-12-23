@@ -1,7 +1,6 @@
 import type { Page } from '@playwright/test'
 
 import { expect, test } from '../fixtures/local-provider.fixture'
-import { selectTheme } from '../utils/appearance'
 import { assistantMessages, composer, sendUserMessage } from '../utils/chat'
 import type { startLocalProvider } from '../utils/local-provider'
 
@@ -32,7 +31,7 @@ const runCompactCommand = async (window: Page): Promise<void> => {
 test('user compacts and cancels context when a conversation is settled, then history stays intact', async ({
   app,
   provider
-}, testInfo) => {
+}) => {
   await prepareConversation(app.window, provider)
   const row = conversationRow(app.window)
   await row.hover()
@@ -69,7 +68,6 @@ test('user compacts and cancels context when a conversation is settled, then his
   ).toBeVisible()
   await expect(composer(app.window)).toBeDisabled()
   await expect(row.getByRole('status')).toHaveCount(0)
-  await app.window.screenshot({ path: testInfo.outputPath('summary-pending.png') })
   await app.window.getByRole('button', { name: 'New chat', exact: true }).click()
   await expect(main(app.window).getByText('Summarizing conversation…')).toHaveCount(0)
   await expect(row.getByRole('status')).toHaveCount(0)
@@ -84,7 +82,7 @@ test('user compacts and cancels context when a conversation is settled, then his
   await sendUserMessage(app.window, 'Send immediately after cancellation')
 })
 
-test('user runs /compact when the provider returns an empty summary, then the error shows and history is preserved', async ({
+test('user runs /compact when an empty summary falls back and a checkpoint succeeds, then drafts and restart context hold', async ({
   app,
   provider
 }) => {
@@ -97,13 +95,7 @@ test('user runs /compact when the provider returns an empty summary, then the er
   const replies = assistantMessages(app.window)
   await expect(replies).toHaveCount(1)
   await expect(replies.getByTestId('answer-content')).toHaveText('Original answer.')
-})
 
-test('user runs /compact when another draft exists, then the draft and confirmation survive a theme change', async ({
-  app,
-  provider
-}, testInfo) => {
-  await prepareConversation(app.window, provider)
   const row = conversationRow(app.window)
   await app.window.getByRole('button', { name: 'New chat', exact: true }).click()
   await expect(assistantMessages(app.window)).toHaveCount(0)
@@ -111,7 +103,9 @@ test('user runs /compact when another draft exists, then the draft and confirmat
   await composer(app.window).fill(draft)
   await row.getByRole('button', { name: 'E2E conversation', exact: true }).click()
   await expect(assistantMessages(app.window)).toHaveCount(1)
-  provider.enqueue({ type: 'text', text: 'The questions and answers are summarized.' })
+
+  const summaryText = 'The questions and answers are summarized.'
+  provider.enqueue({ type: 'text', text: summaryText })
   await runCompactCommand(app.window)
   await expect(main(app.window).getByRole('status')).toContainText('Context compacted.')
   await expect(composer(app.window)).toHaveValue('')
@@ -119,14 +113,31 @@ test('user runs /compact when another draft exists, then the draft and confirmat
   await expect(assistantMessages(app.window)).toHaveCount(1)
   await expect(row.getByRole('status')).toHaveCount(0)
   await expect(row.getByRole('alert')).toHaveCount(0)
-  await app.window.screenshot({ path: testInfo.outputPath('summary-accepted.png') })
-  await selectTheme(app.window, 'Dark')
-  await expect(app.window.locator('html')).toHaveClass(/dark/)
-  await expect(main(app.window).getByRole('status')).toContainText('Context compacted.')
-  await expect(app.window.locator('html')).not.toHaveAttribute('data-navigation-transition')
-  await app.window.screenshot({ path: testInfo.outputPath('summary-dark.png') })
   await main(app.window).getByRole('button', { name: 'Dismiss', exact: true }).click()
   await expect(main(app.window).getByRole('status')).toHaveCount(0)
   await app.window.getByRole('button', { name: 'New chat', exact: true }).click()
   await expect(composer(app.window)).toHaveValue(draft)
+
+  // Verify the accepted SQLite checkpoint survives restart and shapes the next outbound request.
+  await app.relaunch()
+  await conversationRow(app.window)
+    .getByRole('button', { name: 'E2E conversation', exact: true })
+    .click()
+  await expect(assistantMessages(app.window)).toHaveCount(1)
+  const nextTurn = provider.enqueue({ type: 'text', text: 'Continued from checkpoint.' })
+  await sendUserMessage(app.window, 'Continue after restart')
+  const request = await nextTurn.received
+  expect(request.messages).toContainEqual(
+    expect.objectContaining({
+      role: 'user',
+      content: expect.stringContaining(summaryText)
+    })
+  )
+  expect(request.messages.map(({ content }) => content ?? '').join('\n')).not.toContain(
+    'Original question'
+  )
+  expect(request.messages.at(-1)).toMatchObject({
+    role: 'user',
+    content: 'Continue after restart'
+  })
 })

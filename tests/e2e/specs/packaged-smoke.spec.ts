@@ -5,10 +5,13 @@ import { expect, test } from '../fixtures/local-provider.fixture'
 import { assistantMessages, sendUserMessage } from '../utils/chat'
 import { selectWorkspace } from '../utils/workspace'
 
+// Exercise the full Settings UI provider setup flow in the packaged binary.
+test.use({ providerSetup: 'ui' })
+
 test('user searches a workspace when using the packaged app, then chat and results survive restart', async ({
   app,
   provider
-}, testInfo) => {
+}) => {
   expect(await app.electronApp.evaluate(({ app }) => app.isPackaged)).toBe(true)
   await expect(app.window).toHaveURL(/app\.asar/)
   await writeFile(join(app.workspaceDir, 'packaged-smoke.txt'), 'MICO_PACKAGED_GREP\n')
@@ -36,7 +39,6 @@ test('user searches a workspace when using the packaged app, then chat and resul
     'packaged-smoke.txt:1:MICO_PACKAGED_GREP'
   )
   await expect(app.window.locator('.conversation-row__title')).toHaveText('E2E conversation')
-  await app.window.screenshot({ path: testInfo.outputPath('packaged-before-restart.png') })
 
   await app.relaunch()
   expect(await app.electronApp.evaluate(({ app }) => app.isPackaged)).toBe(true)
@@ -52,5 +54,4 @@ test('user searches a workspace when using the packaged app, then chat and resul
   await expect(app.window.getByRole('log', { name: 'Search results' })).toContainText(
     'packaged-smoke.txt:1:MICO_PACKAGED_GREP'
   )
-  await app.window.screenshot({ path: testInfo.outputPath('packaged-after-restart.png') })
 })

@@ -2,18 +2,13 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { expect, test } from '../fixtures/local-provider.fixture'
-import { selectTheme } from '../utils/appearance'
 import { assistantMessages, composer, waitForReply } from '../utils/chat'
 import { selectWorkspace } from '../utils/workspace'
 
 test('user denies then approves a write when reviewing operations, then only the approved file is created', async ({
   app,
   provider
-}, testInfo) => {
-  // The scenario spans two turns, an approval roundtrip, and a theme switch;
-  // the default timeout only fits the shorter scenarios.
-  test.slow()
-  await app.window.emulateMedia({ reducedMotion: 'reduce' })
+}) => {
   await selectWorkspace(app)
   provider.enqueue({
     type: 'tool',
@@ -28,28 +23,7 @@ test('user denies then approves a write when reviewing operations, then only the
   await expect(approval).toBeVisible()
   await expect(approval.getByLabel('Proposed file content')).toHaveText('not allowed')
   await expect(readFile(join(app.workspaceDir, 'denied.txt'), 'utf8')).rejects.toThrow('ENOENT')
-  await app.electronApp.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0].setSize(1000, 800)
-  )
-  await app.window.screenshot({ path: testInfo.outputPath('permission-pending.png') })
-  await selectTheme(app.window, 'Dark')
-  await app.window.evaluate(() =>
-    // Wait only for time-based animations: scroll-driven ones (animation-timeline:
-    // scroll()) finish solely when their scroll range completes, so their
-    // `finished` promise stays pending while the list rests above the bottom.
-    Promise.all(
-      document
-        .getAnimations()
-        .filter(
-          (animation) =>
-            animation.timeline === document.timeline &&
-            animation.effect?.getComputedTiming().iterations !== Infinity
-        )
-        .map((animation) => animation.finished.catch(() => undefined))
-    )
-  )
   await expect(approval.getByRole('button', { name: 'Deny', exact: true })).toBeVisible()
-  await app.window.screenshot({ path: testInfo.outputPath('permission-pending-dark.png') })
   expect(
     await app.window.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
   ).toBe(true)
@@ -82,7 +56,7 @@ test('user denies then approves a write when reviewing operations, then only the
 test('user stops a pending command when approval is required, then the command never runs', async ({
   app,
   provider
-}, testInfo) => {
+}) => {
   await selectWorkspace(app)
   provider.enqueue({
     type: 'tool',
@@ -98,7 +72,6 @@ test('user stops a pending command when approval is required, then the command n
   const sidebar = app.window.getByLabel('Sidebar', { exact: true })
   const marker = sidebar.getByRole('status', { name: /^Approval needed in / })
   await expect(marker).toBeVisible()
-  await app.window.screenshot({ path: testInfo.outputPath('approval-background.png') })
   await sidebar
     .getByRole('button')
     .filter({ has: app.window.getByRole('status', { name: /^Approval needed in / }) })

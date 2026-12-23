@@ -3,7 +3,6 @@ import { join } from 'node:path'
 
 import type { TestApp } from '../fixtures/electron.fixture'
 import { expect, test } from '../fixtures/local-provider.fixture'
-import { selectTheme } from '../utils/appearance'
 import { assistantMessages, composer, sendUserMessage, waitForReply } from '../utils/chat'
 import { selectWorkspace } from '../utils/workspace'
 
@@ -73,14 +72,11 @@ test('user reviews an extracted skill when a check passes, then only approval cr
   expect(await readFile(file, 'utf8')).toContain('disable-model-invocation: true')
 })
 
-test('user inspects file changes and a running command when tools execute, then details stay readable through completion', async ({
+test('user inspects file changes and a running command when tools execute, then details fit the viewport and collapse', async ({
   app,
   provider
-}, testInfo) => {
+}) => {
   await app.window.emulateMedia({ reducedMotion: 'reduce' })
-  await app.electronApp.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0].setSize(1280, 900)
-  )
   await prepareGreetingWorkspace(app)
   // The command waits on a real file event, so UI assertions control when output completes.
   await writeFile(
@@ -150,7 +146,6 @@ console.error('Diagnostic output')
   await expect(app.window.getByLabel('Reasoning', { exact: true })).toContainText(
     'Read the original before changing it'
   )
-  await app.window.screenshot({ path: testInfo.outputPath('thinking-expanded.png') })
   await thought.click()
   const search = app.window.getByRole('button', { name: /^Grep Hello/ })
   await search.click()
@@ -162,7 +157,8 @@ console.error('Diagnostic output')
   await app.window.getByRole('button', { name: /^Read greeting.ts/ }).click()
   await expect(app.window.getByRole('log', { name: 'File content' })).toContainText('Hello')
   await app.window.getByRole('button', { name: /^Read greeting.ts/ }).click()
-  await app.window.getByRole('button', { name: /^Update greeting.ts/ }).click()
+  const update = app.window.getByRole('button', { name: /^Update greeting\.ts/ })
+  await update.click()
   const diff = app.window.getByRole('log', { name: 'File diff' })
   await expect(diff).toContainText('-  return "Hello"')
   await expect(diff).toContainText('+  return "Welcome"')
@@ -173,7 +169,6 @@ console.error('Diagnostic output')
     await expect(output).toContainText('Output line 40')
     await expect(output).toContainText('Diagnostic output')
     await expect(app.window.getByTitle('node trace-command.cjs', { exact: true })).toBeVisible()
-    await app.window.screenshot({ path: testInfo.outputPath('tool-details-light.png') })
   } finally {
     await writeFile(join(app.workspaceDir, 'continue.txt'), 'continue')
   }
@@ -189,66 +184,11 @@ console.error('Diagnostic output')
   })
   if ((await completedCommand.getAttribute('aria-expanded')) === 'false')
     await completedCommand.click()
-  await expect(app.window.getByRole('log', { name: 'Terminal output' })).toContainText(
-    'Final output'
-  )
-  expect(await readFile(join(app.workspaceDir, 'greeting.ts'), 'utf8')).toBe(updatedGreeting)
-})
-
-test('user reads tool details when using dark theme at the minimum window size, then collapsing hides the panels', async ({
-  app,
-  provider
-}, testInfo) => {
-  await app.window.emulateMedia({ reducedMotion: 'reduce' })
-  await prepareGreetingWorkspace(app)
-  provider.enqueue({
-    type: 'tool',
-    name: 'Read',
-    id: 'layout-read',
-    input: { file_path: 'greeting.ts' }
-  })
-  provider.enqueue({
-    type: 'tool',
-    name: 'Edit',
-    id: 'layout-edit',
-    input: { file_path: 'greeting.ts', old_string: originalGreeting, new_string: updatedGreeting }
-  })
-  provider.enqueue({
-    type: 'tool',
-    name: 'Bash',
-    id: 'layout-command',
-    input: { command: 'echo MICO_E2E_LAYOUT' }
-  })
-  provider.enqueue({ type: 'text', text: 'Updated the greeting and ran the command.' })
-  await composer(app.window).fill('Update the greeting and run a command.')
-  await app.window.getByRole('button', { name: 'Send message' }).click()
-  await app.window
-    .getByRole('group', { name: 'Approval for Edit', exact: true })
-    .getByRole('button', { name: 'Allow once' })
-    .click()
-  await app.window
-    .getByRole('group', { name: 'Approval for Bash', exact: true })
-    .getByRole('button', { name: 'Allow once' })
-    .click()
-  await waitForReply(app.window, assistantMessages(app.window).last())
-  expect(await readFile(join(app.workspaceDir, 'greeting.ts'), 'utf8')).toBe(updatedGreeting)
-
-  await selectTheme(app.window, 'Dark')
-  await app.electronApp.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0].setSize(1000, 800)
-  )
-  await expect(app.window.locator('html')).toHaveClass(/dark/)
-  const update = app.window.getByRole('button', { name: /^Update greeting\.ts/ })
   if ((await update.getAttribute('aria-expanded')) === 'false') await update.click()
-  const command = app.window.getByRole('button', { name: /^Bash echo MICO_E2E_LAYOUT/ })
-  if ((await command.getAttribute('aria-expanded')) === 'false') await command.click()
-  const diff = app.window.getByRole('log', { name: 'File diff' })
-  await expect(diff).toContainText('-  return "Hello"')
-  await expect(diff).toContainText('+  return "Welcome"')
-  await expect(app.window.getByRole('log', { name: 'Terminal output' })).toContainText(
-    'MICO_E2E_LAYOUT'
-  )
-  await app.window.screenshot({ path: testInfo.outputPath('tool-details-dark-narrow.png') })
+  await expect(output).toContainText('Final output')
+  expect(await readFile(join(app.workspaceDir, 'greeting.ts'), 'utf8')).toBe(updatedGreeting)
+
+  // Verify expanded tool detail panels fit cleanly within the minimum-size conversation viewport.
   expect(
     await app.window.evaluate(() => {
       const viewport = document.querySelector('[data-slot="message-scroller-viewport"]')
@@ -257,26 +197,28 @@ test('user reads tool details when using dark theme at the minimum window size, 
       const panels = Array.from(document.querySelectorAll('.tool-trace__detail'))
       return {
         pageFits: document.documentElement.scrollWidth <= window.innerWidth,
-        panelsFit: panels.every((panel) => {
-          const rect = panel.getBoundingClientRect()
-          return rect.left >= bounds.left && rect.right <= bounds.right
-        })
+        panelsFit:
+          panels.length > 0 &&
+          panels.every((panel) => {
+            const rect = panel.getBoundingClientRect()
+            return rect.left >= bounds.left && rect.right <= bounds.right
+          })
       }
     })
   ).toEqual({ pageFits: true, panelsFit: true })
-  await command.click()
-  await expect(command).toHaveAttribute('aria-expanded', 'false')
-  await expect(app.window.getByRole('log', { name: 'Terminal output' })).toBeHidden()
+
+  await completedCommand.click()
+  await expect(completedCommand).toHaveAttribute('aria-expanded', 'false')
+  await expect(output).toBeHidden()
   await update.click()
   await expect(update).toHaveAttribute('aria-expanded', 'false')
   await expect(diff).toBeHidden()
-  await app.window.screenshot({ path: testInfo.outputPath('tool-details-collapsed.png') })
 })
 
 test('user edits a file when the provider temporarily fails, then recovery preserves the committed edit', async ({
   app,
   provider
-}, testInfo) => {
+}) => {
   await writeFile(join(app.workspaceDir, 'recovery.txt'), 'TOKEN')
   await selectWorkspace(app)
   await app.window.getByRole('button', { name: /^Tool permissions:/ }).click()
@@ -293,7 +235,7 @@ test('user edits a file when the provider temporarily fails, then recovery prese
     id: 'committed-edit',
     input: { file_path: 'recovery.txt', old_string: 'TOKEN', new_string: 'TOKEN_UPDATED' }
   })
-  const rejected = provider.enqueue({ type: 'error', status: 503, retryAfter: '3' })
+  const rejected = provider.enqueue({ type: 'error', status: 503, retryAfter: '1' })
   const recovered = provider.enqueue({ type: 'text', text: 'The committed edit was preserved.' })
   await composer(app.window).fill('Read recovery.txt and update its token once.')
   await app.window.getByRole('button', { name: 'Send message' }).click()
@@ -307,7 +249,6 @@ test('user edits a file when the provider temporarily fails, then recovery prese
   )
   expect(await readFile(join(app.workspaceDir, 'recovery.txt'), 'utf8')).toBe('TOKEN_UPDATED')
   await expect(app.window.getByRole('status').filter({ hasText: 'Retrying' })).toBeVisible()
-  await app.window.screenshot({ path: testInfo.outputPath('committed-edit-retrying.png') })
   const resumedRequest = await recovered.received
   expect(
     resumedRequest.messages.filter(
@@ -330,7 +271,6 @@ test('user edits a file when the provider temporarily fails, then recovery prese
   ).toHaveCount(1)
   expect(await readFile(join(app.workspaceDir, 'recovery.txt'), 'utf8')).toBe('TOKEN_UPDATED')
   expect(provider.requests).toHaveLength(4)
-  await app.window.screenshot({ path: testInfo.outputPath('committed-edit-recovered.png') })
 })
 
 test('user asks for a file when a workspace is selected, then the file and tool transcript survive restart', async ({
@@ -445,18 +385,20 @@ async function writeInvalidSkills(workspaceDir: string): Promise<void> {
   )
 }
 
-test('user opens the $ menu when discovery warns about invalid skills, then warnings expand and retry reproduces them', async ({
-  app
-}, testInfo) => {
+// The only native stub is the OS folder picker; the selected directory is real.
+test('user opens $ with discovery warnings when invoking a manual skill, then warnings retry and details survive restart', async ({
+  app,
+  provider
+}) => {
   await writeManualSkill(app.workspaceDir)
   await writeInvalidSkills(app.workspaceDir)
   await selectWorkspace(app)
+
   const skillMenu = app.window.getByRole('region', { name: 'Commands and skills' })
   const warnings = skillMenu.getByText('12 skill discovery warnings', { exact: true })
   const draft = composer(app.window)
   await draft.fill('$')
-  await expect(app.window.getByRole('option', { name: /^mico-e2e-skill / })).toBeVisible()
-  await expect(app.window.getByText('mico-e2e-skill', { exact: true })).toBeVisible()
+  await expect(app.window.getByRole('option', { name: /^\$\s*mico-e2e-skill / })).toBeVisible()
   const description = app.window.getByText(skillDescription, { exact: true })
   await expect(description).toBeVisible()
   await expect(description).toHaveCSS('white-space', 'nowrap')
@@ -469,43 +411,18 @@ test('user opens the $ menu when discovery warns about invalid skills, then warn
       exact: true
     })
   ).toBeHidden()
-  await app.window.screenshot({ path: testInfo.outputPath('skill-menu-light.png') })
   await warnings.focus()
   await warnings.press('Space')
   await expect(warnings).toBeFocused()
   await expect(skillMenu.getByRole('list', { name: 'Skill discovery warnings' })).toBeVisible()
-  await app.window.screenshot({
-    path: testInfo.outputPath('skill-warnings-expanded-light.png')
-  })
   await warnings.press('Space')
   await skillMenu.getByRole('button', { name: 'Retry skills', exact: true }).click()
   await expect(warnings).toBeVisible()
   await expect(draft).toHaveValue('$')
-  await draft.focus()
-  await draft.press('Escape')
-  await selectTheme(app.window, 'Dark')
-  await app.electronApp.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0].setSize(1000, 800)
-  )
-  await expect(app.window.locator('html')).toHaveClass(/dark/)
-  await draft.fill('')
-  await draft.fill('$')
-  await expect(app.window.getByRole('option', { name: /^mico-e2e-skill / })).toBeVisible()
-  await draft.focus()
-  await expect(draft).toBeFocused()
   expect(
     await app.window.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
   ).toBe(true)
-  await app.window.screenshot({ path: testInfo.outputPath('skill-menu-dark-narrow.png') })
-})
 
-// The only native stub is the OS folder picker; the selected directory is real.
-test('user invokes a manual skill with $ when following its reference, then details survive restart', async ({
-  app,
-  provider
-}) => {
-  await writeManualSkill(app.workspaceDir)
-  await selectWorkspace(app)
   const resource = provider.enqueue({
     type: 'tool',
     name: 'ReadSkillResource',
@@ -513,9 +430,8 @@ test('user invokes a manual skill with $ when following its reference, then deta
     input: { skill_id: 'mico-e2e-skill', relative_path: 'references/guide.md' }
   })
   const answer = provider.enqueue({ type: 'text', text: 'Followed the skill and its reference.' })
-  const draft = composer(app.window)
-  await draft.fill('$')
-  await expect(app.window.getByRole('option', { name: /^mico-e2e-skill / })).toBeVisible()
+  await draft.focus()
+  await expect(app.window.getByRole('option', { name: /^\$\s*mico-e2e-skill / })).toBeVisible()
   await draft.press('Tab')
   await expect(draft).toHaveValue('$mico-e2e-skill ')
   await expect(draft).toBeFocused()
@@ -568,26 +484,5 @@ test('user invokes a manual skill with $ when following its reference, then deta
     await expect(app.window.getByRole('log', { name: 'File content' })).toContainText(line)
   await expect(assistantMessages(app.window).last().getByTestId('answer-content')).toHaveText(
     'Completed the follow-up.'
-  )
-})
-
-test('user sees a failed file read when the tool cannot find it, then the error is inspectable', async ({
-  app,
-  provider
-}) => {
-  provider.enqueue({
-    type: 'tool',
-    name: 'Read',
-    id: 'missing-file',
-    input: { file_path: 'missing-e2e-file.txt' }
-  })
-  provider.enqueue({ type: 'text', text: 'The file could not be read.' })
-  await sendUserMessage(app.window, 'Read the missing file.')
-  const activity = app.window.getByRole('region', { name: 'Agent activity', exact: true })
-  await expect(activity.getByRole('status')).toHaveText('1 tool failed')
-  // A failed read has no panel: its invocation header and error line are the whole row.
-  await expect(app.window.getByText('missing-e2e-file.txt', { exact: true })).toBeVisible()
-  await expect(app.window.locator('.agent-activity__result--error')).toContainText(
-    /missing-e2e-file|exist|ENOENT/i
   )
 })

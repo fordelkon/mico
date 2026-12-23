@@ -1,13 +1,20 @@
 import { expect, test } from '../fixtures/local-provider.fixture'
 import { assistantMessages, composer, sendUserMessage } from '../utils/chat'
-import { waitForAppReady } from '../utils/wait-helpers'
 
 test.describe('Persistence across restart', () => {
-  test('user reads a partial reply when the connection ends, then failure survives restart', async ({
+  test('user sees completed and clean-EOF partial replies when restarting, then transcript and failure state persist', async ({
     app,
     provider
-  }, testInfo) => {
-    const response = provider.enqueue({
+  }) => {
+    provider.enqueue({ type: 'text', text: 'A complete persisted answer.' })
+    const completedPrompt = 'Reply with the single word: OK.'
+    await sendUserMessage(app.window, completedPrompt)
+
+    const rowTitle = app.window.locator('.conversation-row__title').first()
+    await expect(rowTitle).toBeVisible()
+    await expect(rowTitle).toHaveText('E2E conversation')
+
+    const partialResponse = provider.enqueue({
       type: 'text',
       text: 'An unfinished persisted answer.',
       hold: true
@@ -18,60 +25,46 @@ test.describe('Persistence across restart', () => {
     await expect(partial.getByTestId('answer-content')).toHaveText(
       'An unfinished persisted answer.'
     )
-    response.close()
-    await response.closed
+    partialResponse.close()
+    await partialResponse.closed
     await expect(app.window.getByRole('alert')).toBeVisible()
     await expect(app.window.getByRole('button', { name: 'Try again' })).toBeVisible()
     await expect(app.window.getByRole('button', { name: 'Stop response' })).toBeHidden()
     await expect(partial.getByRole('button', { name: 'Copy message' })).toHaveCount(0)
-    const title = await app.window.locator('.conversation-row__title').first().innerText()
-    await app.relaunch()
-    await app.window
-      .getByLabel('Sidebar', { exact: true })
-      .getByRole('button', { name: title, exact: true })
-      .click()
-    await expect(app.window.getByRole('alert')).toBeVisible()
-    await expect(app.window.getByRole('button', { name: 'Try again' })).toBeVisible()
-    const restored = assistantMessages(app.window).last()
-    await expect(restored.getByTestId('answer-content')).toHaveText(
-      'An unfinished persisted answer.'
-    )
-    await expect(restored.getByRole('button', { name: 'Copy message' })).toHaveCount(0)
-    await expect(
-      app.window.getByTestId('answer-content').filter({ hasText: 'Keep this incomplete answer' })
-    ).toHaveCount(1)
-    await app.window.screenshot({ path: testInfo.outputPath('partial-eof-failed-restored.png') })
-  })
-
-  test('user sees their conversation when the app restarts, then the transcript persists', async ({
-    app,
-    provider
-  }) => {
-    provider.enqueue({ type: 'text', text: 'A complete persisted answer.' })
-    const prompt = 'Reply with the single word: OK.'
-    await sendUserMessage(app.window, prompt)
-
-    const rowTitle = app.window.locator('.conversation-row__title').first()
-    await expect(rowTitle).toBeVisible()
-    await expect(rowTitle).toHaveText('E2E conversation')
-    const title = 'E2E conversation'
 
     const relaunchedWindow = await app.relaunch()
-    await waitForAppReady(relaunchedWindow)
-    await expect(relaunchedWindow.locator('.conversation-row__title').first()).toHaveText(title)
-
+    await expect(relaunchedWindow.locator('.conversation-row__title').first()).toHaveText(
+      'E2E conversation'
+    )
     // The title can coincide with a titlebar button's name, so scope the row
     // click to the conversation list inside the sidebar.
     await relaunchedWindow
       .getByLabel('Sidebar', { exact: true })
-      .getByRole('button', { name: title })
+      .getByRole('button', { name: 'E2E conversation', exact: true })
       .click()
-    const messages = relaunchedWindow.locator('[data-slot="message"]')
-    await expect(messages).toHaveCount(2)
-    await expect(relaunchedWindow.getByText(prompt)).toBeVisible()
-    await expect(messages.last().getByTestId('answer-content')).toHaveText(
+
+    await expect(relaunchedWindow.locator('[data-slot="message"]')).toHaveCount(4)
+    await expect(relaunchedWindow.getByText(completedPrompt, { exact: true })).toBeVisible()
+    const restoredReplies = assistantMessages(relaunchedWindow)
+    await expect(restoredReplies).toHaveCount(2)
+    await expect(restoredReplies.first().getByTestId('answer-content')).toHaveText(
       'A complete persisted answer.'
     )
-    await expect(messages.last().getByRole('button', { name: 'Copy message' })).toBeAttached()
+    await expect(
+      restoredReplies.first().getByRole('button', { name: 'Copy message' })
+    ).toBeAttached()
+    await expect(restoredReplies.last().getByTestId('answer-content')).toHaveText(
+      'An unfinished persisted answer.'
+    )
+    await expect(restoredReplies.last().getByRole('button', { name: 'Copy message' })).toHaveCount(
+      0
+    )
+    await expect(relaunchedWindow.getByRole('alert')).toBeVisible()
+    await expect(relaunchedWindow.getByRole('button', { name: 'Try again' })).toBeVisible()
+    await expect(
+      relaunchedWindow
+        .getByTestId('answer-content')
+        .filter({ hasText: 'Keep this incomplete answer' })
+    ).toHaveCount(1)
   })
 })

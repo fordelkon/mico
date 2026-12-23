@@ -11,7 +11,7 @@ export default defineConfig({
 
   expect: { timeout: 10_000 },
 
-  // Electron apps run sequentially to avoid userData and single-instance conflicts.
+  // Electron specs run sequentially because tests share the OS clipboard and foreground window focus.
   fullyParallel: false,
   workers: 1,
 
