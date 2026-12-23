@@ -1,0 +1,203 @@
+import type { JsonObject } from '@mico/ai-providers'
+import * as z from 'zod'
+import {
+  createEmptyTaskGraphSnapshot,
+  getReadyTaskNodes,
+  READ_TASK_GRAPH,
+  TaskGraphNodeSchema,
+  TaskGraphNodeStatusSchema,
+  TaskGraphNodeUpsertSchema,
+  TaskGraphSnapshotSchema,
+  TaskGraphUpdateInputSchema,
+  UPDATE_TASK_GRAPH,
+  validateAndApplyTaskGraphUpdate,
+  type TaskGraphErrorCode,
+  type TaskGraphNode,
+  type TaskGraphNodeStatus,
+  type TaskGraphNodeUpsert,
+  type TaskGraphSnapshot,
+  type TaskGraphUpdateInput,
+  type TaskGraphUpdateResult
+} from '../contracts/task-graph'
+import { defineAgentTool, ToolValidationError, type AgentTool } from './contract'
+
+const ReadTaskGraphInputSchema = z.strictObject({})
+type ReadTaskGraphInput = z.infer<typeof ReadTaskGraphInputSchema>
+
+interface TaskGraphStore {
+  read(): TaskGraphSnapshot | Promise<TaskGraphSnapshot>
+  update(input: TaskGraphUpdateInput): TaskGraphUpdateResult | Promise<TaskGraphUpdateResult>
+}
+
+interface SyncTaskGraphStore extends TaskGraphStore {
+  read(): TaskGraphSnapshot
+  update(input: TaskGraphUpdateInput): TaskGraphUpdateResult
+}
+
+function serializeSnapshotDetails(
+  snapshot: TaskGraphSnapshot,
+  readyNodeIds: readonly string[],
+  replannedNodeIds?: readonly string[]
+): JsonObject {
+  const details: JsonObject = {
+    graphRevision: snapshot.graphRevision,
+    nodes: snapshot.nodes.map((node) => {
+      const entry: JsonObject = {
+        nodeId: node.nodeId,
+        title: node.title,
+        status: node.status,
+        dependsOn: [...node.dependsOn],
+        scopeFiles: [...node.scopeFiles],
+        attemptCount: node.attemptCount
+      }
+      if (node.acceptanceCheck !== undefined) entry.acceptanceCheck = node.acceptanceCheck
+      if (node.evidenceReceiptId !== undefined) entry.evidenceReceiptId = node.evidenceReceiptId
+      if (node.notes !== undefined) entry.notes = node.notes
+      return entry
+    }),
+    readyNodeIds: [...readyNodeIds]
+  }
+  if (replannedNodeIds !== undefined) {
+    details.replannedNodeIds = [...replannedNodeIds]
+  }
+  return details
+}
+
+/**
+ * In-memory `TaskGraphStore` backed by the pure deterministic DAG validator.
+ * Suitable for headless harnesses and isolated tests.
+ */
+function createInMemoryTaskGraphStore(
+  initial: TaskGraphSnapshot = createEmptyTaskGraphSnapshot()
+): SyncTaskGraphStore {
+  let snapshot: TaskGraphSnapshot = {
+    graphRevision: initial.graphRevision,
+    nodes: initial.nodes.map((node) => ({
+      ...node,
+      dependsOn: [...node.dependsOn],
+      scopeFiles: [...node.scopeFiles]
+    }))
+  }
+
+  return {
+    read(): TaskGraphSnapshot {
+      return {
+        graphRevision: snapshot.graphRevision,
+        nodes: snapshot.nodes.map((node) => ({
+          ...node,
+          dependsOn: [...node.dependsOn],
+          scopeFiles: [...node.scopeFiles]
+        }))
+      }
+    },
+    update(input: TaskGraphUpdateInput): TaskGraphUpdateResult {
+      const result = validateAndApplyTaskGraphUpdate(snapshot, input)
+      if (!result.ok) return result
+      snapshot = result.snapshot
+      return result
+    }
+  }
+}
+
+/**
+ * Creates the paired `ReadTaskGraph` (read-only, concurrency-safe) and `UpdateTaskGraph`
+ * (serialized, CAS + DAG + Verification Gate enforced) tools for long-horizon planning.
+ */
+function createTaskGraphTools(
+  store: TaskGraphStore
+): [AgentTool<ReadTaskGraphInput>, AgentTool<TaskGraphUpdateInput>] {
+  const readTool = defineAgentTool({
+    name: READ_TASK_GRAPH,
+    description:
+      'Read the structured Task DAG for this session branch, including current graphRevision, all nodes, dependency edges, verification receipts, and readyNodeIds whose dependencies are all verified.',
+    promptSnippet:
+      'Inspect the structured Task DAG and identify ready nodes whose dependencies are verified.',
+    inputSchema: ReadTaskGraphInputSchema,
+    isConcurrencySafe: () => true,
+    operation: () => ({ kind: 'read-only' }),
+    async execute(_input, { signal }) {
+      signal.throwIfAborted()
+      const snapshot = await store.read()
+      signal.throwIfAborted()
+      const readyNodeIds = getReadyTaskNodes(snapshot).map((node) => node.nodeId)
+      const details = serializeSnapshotDetails(snapshot, readyNodeIds)
+      return {
+        output: JSON.stringify(details),
+        details
+      }
+    }
+  })
+
+  const updateTool = defineAgentTool({
+    name: UPDATE_TASK_GRAPH,
+    description:
+      'Atomically update the structured Task DAG using compare-and-swap (expectedGraphRevision). Enforces DAG acyclicity, blocks marking nodes with acceptanceCheck as verified without evidenceReceiptId, and supports localized replanning of a failed node via replanFailedNodeId while freezing verified upstream nodes.',
+    promptSnippet:
+      'Update Task DAG nodes, attach verification receipts, or locally replan a failed node.',
+    promptGuidelines: [
+      'Always read expectedGraphRevision via ReadTaskGraph before calling UpdateTaskGraph.',
+      'Supply an evidenceReceiptId from a completed verification check before marking any node with acceptanceCheck as verified.',
+      'Use replanFailedNodeId to locally reset a failed node and its unverified downstream dependents without disturbing verified upstream nodes.'
+    ],
+    inputSchema: TaskGraphUpdateInputSchema,
+    // Serialized so concurrent updates cannot interleave and following reads see committed state.
+    isConcurrencySafe: () => false,
+    operation: () => ({ kind: 'read-only' }),
+    async execute(input, { signal }) {
+      signal.throwIfAborted()
+      const current = await store.read()
+      signal.throwIfAborted()
+
+      const validated = validateAndApplyTaskGraphUpdate(current, input)
+      if (!validated.ok) {
+        throw new ToolValidationError(validated.message)
+      }
+
+      const applied = await store.update(input)
+      signal.throwIfAborted()
+      if (!applied.ok) {
+        throw new ToolValidationError(applied.message)
+      }
+
+      const details = serializeSnapshotDetails(
+        applied.snapshot,
+        applied.readyNodeIds,
+        applied.replannedNodeIds
+      )
+      return {
+        output: JSON.stringify(details),
+        details
+      }
+    }
+  })
+
+  return [readTool, updateTool]
+}
+
+export {
+  READ_TASK_GRAPH,
+  ReadTaskGraphInputSchema,
+  TaskGraphNodeSchema,
+  TaskGraphNodeStatusSchema,
+  TaskGraphNodeUpsertSchema,
+  TaskGraphSnapshotSchema,
+  TaskGraphUpdateInputSchema,
+  UPDATE_TASK_GRAPH,
+  createEmptyTaskGraphSnapshot,
+  createInMemoryTaskGraphStore,
+  createTaskGraphTools,
+  getReadyTaskNodes,
+  validateAndApplyTaskGraphUpdate
+}
+export type {
+  ReadTaskGraphInput,
+  SyncTaskGraphStore,
+  TaskGraphErrorCode,
+  TaskGraphNode,
+  TaskGraphNodeStatus,
+  TaskGraphNodeUpsert,
+  TaskGraphSnapshot,
+  TaskGraphStore,
+  TaskGraphUpdateInput,
+  TaskGraphUpdateResult
+}

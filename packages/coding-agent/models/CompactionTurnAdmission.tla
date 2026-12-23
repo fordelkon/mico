@@ -12,13 +12,14 @@ CONSTANT MaxTurns, MaxCompactions, MaxAutoFailures
 
 TurnIds == 1..MaxTurns
 Profiles == {1, 2}
-TurnPhases == {"idle", "admitting", "auto_compacting", "running"}
+TurnPhases == {"idle", "admitting", "auto_compacting", "running", "mid_turn_compacting"}
 CompPhases == {"idle", "running"}
-CompTriggers == {"none", "manual", "auto"}
+CompTriggers == {"none", "manual", "auto", "mid_turn"}
 
 VARIABLES sessionDeleted, shutdown,
           turnPhase, turnsAllocated, turnsCompleted, activeTurnId, failedTurnId,
           hasUnknownOutcome, turnPin,
+          midTurnCompacted, midTurnCheckpointCommitted,
           compPhase, compTrigger, compGateHeld, compAborted,
           compCapturedSeq, compCapturedProfile, compAttempts,
           attemptAccepted, attemptNotice,
@@ -27,6 +28,7 @@ VARIABLES sessionDeleted, shutdown,
 vars == <<sessionDeleted, shutdown,
           turnPhase, turnsAllocated, turnsCompleted, activeTurnId, failedTurnId,
           hasUnknownOutcome, turnPin,
+          midTurnCompacted, midTurnCheckpointCommitted,
           compPhase, compTrigger, compGateHeld, compAborted,
           compCapturedSeq, compCapturedProfile, compAttempts,
           attemptAccepted, attemptNotice,
@@ -42,6 +44,8 @@ Init ==
   /\ failedTurnId = 0
   /\ hasUnknownOutcome = FALSE
   /\ turnPin = [t \in TurnIds |-> 0]
+  /\ midTurnCompacted = FALSE
+  /\ midTurnCheckpointCommitted = FALSE
   /\ compPhase = "idle"
   /\ compTrigger = "none"
   /\ compGateHeld = FALSE
@@ -75,6 +79,7 @@ StartManualCompaction ==
   /\ attemptNotice' = FALSE
   /\ UNCHANGED <<sessionDeleted, shutdown, turnPhase, turnsAllocated, turnsCompleted,
                  activeTurnId, failedTurnId, hasUnknownOutcome, turnPin,
+                 midTurnCompacted, midTurnCheckpointCommitted,
                  latestCheckpointSeq, sessionProfile, autoFailures>>
 
 (* Turn admission begins before a SQLite run row exists; manual compaction & delete are blocked. *)
@@ -88,6 +93,7 @@ BeginTurnAdmission ==
   /\ turnPhase' = "admitting"
   /\ UNCHANGED <<sessionDeleted, shutdown, turnsAllocated, turnsCompleted,
                  activeTurnId, failedTurnId, hasUnknownOutcome, turnPin,
+                 midTurnCompacted, midTurnCheckpointCommitted,
                  compPhase, compTrigger, compGateHeld, compAborted,
                  compCapturedSeq, compCapturedProfile, compAttempts,
                  attemptAccepted, attemptNotice,
@@ -115,7 +121,85 @@ StartAutoCompaction ==
   /\ attemptNotice' = FALSE
   /\ UNCHANGED <<sessionDeleted, shutdown, turnsAllocated, turnsCompleted,
                  activeTurnId, failedTurnId, hasUnknownOutcome, turnPin,
+                 midTurnCompacted, midTurnCheckpointCommitted,
                  latestCheckpointSeq, sessionProfile, autoFailures>>
+
+(* Mid-turn durable compaction runs at most once per active running turn after all tool
+   calls have settled (~hasUnknownOutcome), reusing the active run's ownership so manual
+   compaction and session deletion remain strictly mutually exclusive. *)
+StartMidTurnCompaction ==
+  /\ ~sessionDeleted
+  /\ ~shutdown
+  /\ turnPhase = "running"
+  /\ activeTurnId > 0
+  /\ ~hasUnknownOutcome
+  /\ compPhase = "idle"
+  /\ ~compGateHeld
+  /\ ~midTurnCompacted
+  /\ autoFailures < MaxAutoFailures
+  /\ compAttempts < MaxCompactions
+  /\ turnPhase' = "mid_turn_compacting"
+  /\ compPhase' = "running"
+  /\ compTrigger' = "mid_turn"
+  /\ compGateHeld' = TRUE
+  /\ compAborted' = FALSE
+  /\ compCapturedSeq' = turnsCompleted
+  /\ compCapturedProfile' = sessionProfile
+  /\ compAttempts' = compAttempts + 1
+  /\ midTurnCompacted' = TRUE
+  /\ attemptAccepted' = FALSE
+  /\ attemptNotice' = FALSE
+  /\ UNCHANGED <<sessionDeleted, shutdown, turnsAllocated, turnsCompleted,
+                 activeTurnId, failedTurnId, hasUnknownOutcome, turnPin,
+                 midTurnCheckpointCommitted,
+                 latestCheckpointSeq, sessionProfile, autoFailures>>
+
+(* Commits a mid-turn durable checkpoint only if not aborted, no unknown tool outcomes,
+   and session source/profile did not drift; then resumes the active running turn. *)
+CommitMidTurnCompaction ==
+  /\ turnPhase = "mid_turn_compacting"
+  /\ compPhase = "running"
+  /\ compTrigger = "mid_turn"
+  /\ ~compAborted
+  /\ ~hasUnknownOutcome
+  /\ compCapturedSeq = turnsCompleted
+  /\ compCapturedProfile = sessionProfile
+  /\ latestCheckpointSeq' =
+       IF compCapturedSeq > latestCheckpointSeq THEN compCapturedSeq ELSE latestCheckpointSeq
+  /\ midTurnCheckpointCommitted' = TRUE
+  /\ attemptAccepted' = TRUE
+  /\ autoFailures' = 0
+  /\ compPhase' = "idle"
+  /\ compTrigger' = "none"
+  /\ compGateHeld' = FALSE
+  /\ turnPhase' = "running"
+  /\ UNCHANGED <<sessionDeleted, shutdown, turnsAllocated, turnsCompleted,
+                 activeTurnId, failedTurnId, hasUnknownOutcome, turnPin,
+                 midTurnCompacted,
+                 compAborted, compCapturedSeq, compCapturedProfile, compAttempts,
+                 attemptNotice, sessionProfile>>
+
+(* Aborts or fails mid-turn compaction, recording a durable notice, releasing the compaction
+   gate, and returning control to the active turn so it can continue or settle cleanly.
+   Cancellations do not trip the auto-compaction failure circuit breaker. *)
+AbortMidTurnCompaction ==
+  /\ turnPhase = "mid_turn_compacting"
+  /\ compPhase = "running"
+  /\ compTrigger = "mid_turn"
+  /\ attemptNotice' = TRUE
+  /\ autoFailures' =
+       IF compAborted
+       THEN autoFailures
+       ELSE IF autoFailures < MaxAutoFailures THEN autoFailures + 1 ELSE MaxAutoFailures
+  /\ compPhase' = "idle"
+  /\ compTrigger' = "none"
+  /\ compGateHeld' = FALSE
+  /\ turnPhase' = "running"
+  /\ UNCHANGED <<sessionDeleted, shutdown, turnsAllocated, turnsCompleted,
+                 activeTurnId, failedTurnId, hasUnknownOutcome, turnPin,
+                 midTurnCompacted, midTurnCheckpointCommitted,
+                 compAborted, compCapturedSeq, compCapturedProfile, compAttempts,
+                 attemptAccepted, latestCheckpointSeq, sessionProfile>>
 
 (* User switches session model profile while a compaction is generating a summary. *)
 SwitchProfile ==
@@ -126,6 +210,7 @@ SwitchProfile ==
   /\ sessionProfile' = IF sessionProfile = 1 THEN 2 ELSE 1
   /\ UNCHANGED <<sessionDeleted, shutdown, turnPhase, turnsAllocated, turnsCompleted,
                  activeTurnId, failedTurnId, hasUnknownOutcome, turnPin,
+                 midTurnCompacted, midTurnCheckpointCommitted,
                  compPhase, compTrigger, compGateHeld, compAborted,
                  compCapturedSeq, compCapturedProfile, compAttempts,
                  attemptAccepted, attemptNotice,
@@ -138,14 +223,16 @@ CompactionAbortSignal ==
   /\ compAborted' = TRUE
   /\ UNCHANGED <<sessionDeleted, shutdown, turnPhase, turnsAllocated, turnsCompleted,
                  activeTurnId, failedTurnId, hasUnknownOutcome, turnPin,
+                 midTurnCompacted, midTurnCheckpointCommitted,
                  compPhase, compTrigger, compGateHeld,
                  compCapturedSeq, compCapturedProfile, compAttempts,
                  attemptAccepted, attemptNotice,
                  latestCheckpointSeq, sessionProfile, autoFailures>>
 
-(* Accepts checkpoint only if not aborted, no unknown tool outcomes, and source/profile unchanged. *)
+(* Accepts manual/auto checkpoint only if not aborted, no unknown tool outcomes, and source/profile unchanged. *)
 CompactionAccept ==
   /\ compPhase = "running"
+  /\ compTrigger \in {"manual", "auto"}
   /\ ~compAborted
   /\ ~hasUnknownOutcome
   /\ compCapturedSeq = turnsCompleted
@@ -160,6 +247,7 @@ CompactionAccept ==
   /\ turnPhase' = IF turnPhase = "auto_compacting" THEN "admitting" ELSE turnPhase
   /\ UNCHANGED <<sessionDeleted, shutdown, turnsAllocated, turnsCompleted,
                  activeTurnId, failedTurnId, hasUnknownOutcome, turnPin,
+                 midTurnCompacted, midTurnCheckpointCommitted,
                  compAborted, compCapturedSeq, compCapturedProfile, compAttempts,
                  attemptNotice, sessionProfile>>
 
@@ -174,6 +262,7 @@ CompactionFailManual ==
   /\ compGateHeld' = FALSE
   /\ UNCHANGED <<sessionDeleted, shutdown, turnPhase, turnsAllocated, turnsCompleted,
                  activeTurnId, failedTurnId, hasUnknownOutcome, turnPin,
+                 midTurnCompacted, midTurnCheckpointCommitted,
                  compAborted, compCapturedSeq, compCapturedProfile, compAttempts,
                  attemptAccepted, latestCheckpointSeq, sessionProfile, autoFailures>>
 
@@ -190,6 +279,7 @@ CompactionFailAutoContinue ==
   /\ turnPhase' = "admitting"
   /\ UNCHANGED <<sessionDeleted, shutdown, turnsAllocated, turnsCompleted,
                  activeTurnId, failedTurnId, hasUnknownOutcome, turnPin,
+                 midTurnCompacted, midTurnCheckpointCommitted,
                  compAborted, compCapturedSeq, compCapturedProfile, compAttempts,
                  attemptAccepted, latestCheckpointSeq, sessionProfile>>
 
@@ -206,12 +296,14 @@ CompactionFailAutoReject ==
   /\ turnPhase' = "idle"
   /\ UNCHANGED <<sessionDeleted, shutdown, turnsAllocated, turnsCompleted,
                  activeTurnId, failedTurnId, hasUnknownOutcome, turnPin,
+                 midTurnCompacted, midTurnCheckpointCommitted,
                  compAborted, compCapturedSeq, compCapturedProfile, compAttempts,
                  attemptAccepted, latestCheckpointSeq, sessionProfile>>
 
-(* Cancelled compaction records a durable cancel notice without tripping the auto breaker. *)
+(* Cancelled manual/auto compaction records a durable cancel notice without tripping the auto breaker. *)
 CompactionSettleCancel ==
   /\ compPhase = "running"
+  /\ compTrigger \in {"manual", "auto"}
   /\ compAborted
   /\ attemptNotice' = TRUE
   /\ compPhase' = "idle"
@@ -220,6 +312,7 @@ CompactionSettleCancel ==
   /\ turnPhase' = IF turnPhase = "auto_compacting" THEN "idle" ELSE turnPhase
   /\ UNCHANGED <<sessionDeleted, shutdown, turnsAllocated, turnsCompleted,
                  activeTurnId, failedTurnId, hasUnknownOutcome, turnPin,
+                 midTurnCompacted, midTurnCheckpointCommitted,
                  compAborted, compCapturedSeq, compCapturedProfile, compAttempts,
                  attemptAccepted, latestCheckpointSeq, sessionProfile, autoFailures>>
 
@@ -236,6 +329,8 @@ CommitTurnStart ==
        /\ activeTurnId' = nextTurn
        /\ failedTurnId' = 0
        /\ hasUnknownOutcome' = FALSE
+       /\ midTurnCompacted' = FALSE
+       /\ midTurnCheckpointCommitted' = FALSE
        /\ turnPin' = [turnPin EXCEPT ![nextTurn] = latestCheckpointSeq]
        /\ turnPhase' = "running"
   /\ UNCHANGED <<sessionDeleted, shutdown, turnsCompleted,
@@ -249,6 +344,7 @@ CancelTurnAdmission ==
   /\ turnPhase' = "idle"
   /\ UNCHANGED <<sessionDeleted, shutdown, turnsAllocated, turnsCompleted,
                  activeTurnId, failedTurnId, hasUnknownOutcome, turnPin,
+                 midTurnCompacted, midTurnCheckpointCommitted,
                  compPhase, compTrigger, compGateHeld, compAborted,
                  compCapturedSeq, compCapturedProfile, compAttempts,
                  attemptAccepted, attemptNotice,
@@ -264,6 +360,8 @@ BeginRetryTurn ==
   /\ failedTurnId > 0
   /\ ~hasUnknownOutcome
   /\ activeTurnId' = failedTurnId
+  /\ midTurnCompacted' = FALSE
+  /\ midTurnCheckpointCommitted' = FALSE
   /\ turnPhase' = "running"
   /\ UNCHANGED <<sessionDeleted, shutdown, turnsAllocated, turnsCompleted,
                  failedTurnId, hasUnknownOutcome, turnPin,
@@ -279,6 +377,8 @@ CompleteTurn ==
   /\ activeTurnId' = 0
   /\ failedTurnId' = 0
   /\ hasUnknownOutcome' = FALSE
+  /\ midTurnCompacted' = FALSE
+  /\ midTurnCheckpointCommitted' = FALSE
   /\ UNCHANGED <<sessionDeleted, shutdown, turnsAllocated, turnPin,
                  compPhase, compTrigger, compGateHeld, compAborted,
                  compCapturedSeq, compCapturedProfile, compAttempts,
@@ -291,6 +391,8 @@ FailTurnClean ==
   /\ failedTurnId' = activeTurnId
   /\ activeTurnId' = 0
   /\ hasUnknownOutcome' = FALSE
+  /\ midTurnCompacted' = FALSE
+  /\ midTurnCheckpointCommitted' = FALSE
   /\ UNCHANGED <<sessionDeleted, shutdown, turnsAllocated, turnsCompleted, turnPin,
                  compPhase, compTrigger, compGateHeld, compAborted,
                  compCapturedSeq, compCapturedProfile, compAttempts,
@@ -303,6 +405,8 @@ FailTurnUnknown ==
   /\ failedTurnId' = activeTurnId
   /\ activeTurnId' = 0
   /\ hasUnknownOutcome' = TRUE
+  /\ midTurnCompacted' = FALSE
+  /\ midTurnCheckpointCommitted' = FALSE
   /\ UNCHANGED <<sessionDeleted, shutdown, turnsAllocated, turnsCompleted, turnPin,
                  compPhase, compTrigger, compGateHeld, compAborted,
                  compCapturedSeq, compCapturedProfile, compAttempts,
@@ -314,6 +418,8 @@ CancelRunningTurn ==
   /\ turnPhase' = "idle"
   /\ activeTurnId' = 0
   /\ failedTurnId' = 0
+  /\ midTurnCompacted' = FALSE
+  /\ midTurnCheckpointCommitted' = FALSE
   /\ UNCHANGED <<sessionDeleted, shutdown, turnsAllocated, turnsCompleted,
                  hasUnknownOutcome, turnPin,
                  compPhase, compTrigger, compGateHeld, compAborted,
@@ -330,6 +436,7 @@ DeleteSession ==
   /\ sessionDeleted' = TRUE
   /\ UNCHANGED <<shutdown, turnPhase, turnsAllocated, turnsCompleted,
                  activeTurnId, failedTurnId, hasUnknownOutcome, turnPin,
+                 midTurnCompacted, midTurnCheckpointCommitted,
                  compPhase, compTrigger, compGateHeld, compAborted,
                  compCapturedSeq, compCapturedProfile, compAttempts,
                  attemptAccepted, attemptNotice,
@@ -342,6 +449,7 @@ BeginShutdown ==
   /\ compAborted' = IF compPhase = "running" THEN TRUE ELSE compAborted
   /\ UNCHANGED <<sessionDeleted, turnPhase, turnsAllocated, turnsCompleted,
                  activeTurnId, failedTurnId, hasUnknownOutcome, turnPin,
+                 midTurnCompacted, midTurnCheckpointCommitted,
                  compPhase, compTrigger, compGateHeld,
                  compCapturedSeq, compCapturedProfile, compAttempts,
                  attemptAccepted, attemptNotice,
@@ -349,6 +457,8 @@ BeginShutdown ==
 
 CompactionSettle ==
   \/ CompactionAccept
+  \/ CommitMidTurnCompaction
+  \/ AbortMidTurnCompaction
   \/ CompactionFailManual
   \/ CompactionFailAutoContinue
   \/ CompactionFailAutoReject
@@ -368,6 +478,7 @@ Next ==
   \/ StartManualCompaction
   \/ BeginTurnAdmission
   \/ StartAutoCompaction
+  \/ StartMidTurnCompaction
   \/ SwitchProfile
   \/ CompactionAbortSignal
   \/ CompactionSettle
@@ -395,6 +506,8 @@ TypeInvariant ==
   /\ failedTurnId \in 0..turnsAllocated
   /\ hasUnknownOutcome \in BOOLEAN
   /\ \A t \in TurnIds : turnPin[t] \in 0..MaxTurns
+  /\ midTurnCompacted \in BOOLEAN
+  /\ midTurnCheckpointCommitted \in BOOLEAN
   /\ compPhase \in CompPhases
   /\ compTrigger \in CompTriggers
   /\ compGateHeld \in BOOLEAN
@@ -412,6 +525,9 @@ MutualExclusion ==
   /\ ~(compTrigger = "manual" /\ turnPhase # "idle")
   /\ ~(compPhase = "running" /\ turnPhase = "running")
   /\ (compTrigger = "auto") <=> (turnPhase = "auto_compacting")
+  /\ (compTrigger = "mid_turn") <=> (turnPhase = "mid_turn_compacting")
+  /\ (turnPhase = "mid_turn_compacting") => (activeTurnId > 0 /\ midTurnCompacted /\ ~hasUnknownOutcome)
+  /\ (midTurnCheckpointCommitted => midTurnCompacted)
   /\ compGateHeld <=> (compPhase = "running")
   /\ sessionDeleted => (turnPhase = "idle" /\ compPhase = "idle" /\ ~compGateHeld)
 
@@ -436,21 +552,33 @@ PinImmutability ==
   [][\A t \in TurnIds : t <= turnsAllocated => turnPin'[t] = turnPin[t]]_vars
 
 NoAcceptWithUnknown ==
-  [][hasUnknownOutcome => latestCheckpointSeq' = latestCheckpointSeq]_vars
+  [][hasUnknownOutcome =>
+      (latestCheckpointSeq' = latestCheckpointSeq /\
+       (midTurnCheckpointCommitted' => midTurnCheckpointCommitted))]_vars
 
 NoAcceptAfterAbort ==
-  [][compAborted => latestCheckpointSeq' = latestCheckpointSeq]_vars
+  [][compAborted =>
+      (latestCheckpointSeq' = latestCheckpointSeq /\
+       (midTurnCheckpointCommitted' => midTurnCheckpointCommitted))]_vars
 
 NoAcceptOnProfileDrift ==
   [][(compPhase = "running" /\ sessionProfile # compCapturedProfile) =>
-      latestCheckpointSeq' = latestCheckpointSeq]_vars
+      (latestCheckpointSeq' = latestCheckpointSeq /\
+       (midTurnCheckpointCommitted' => midTurnCheckpointCommitted))]_vars
 
 CircuitBlocksAutoCompaction ==
   [][autoFailures >= MaxAutoFailures =>
-      ~(compPhase = "idle" /\ compPhase' = "running" /\ compTrigger' = "auto")]_vars
+      ~(compPhase = "idle" /\ compPhase' = "running" /\ compTrigger' \in {"auto", "mid_turn"})]_vars
+
+MidTurnCompactionAtMostOncePerTurn ==
+  [][(midTurnCompacted /\ activeTurnId > 0 /\ activeTurnId' = activeTurnId) =>
+      ~(compPhase = "idle" /\ compPhase' = "running" /\ compTrigger' = "mid_turn")]_vars
 
 CompactionGateEventuallyReleases ==
   compGateHeld ~> ~compGateHeld
+
+MidTurnCompactionEventuallySettles ==
+  (turnPhase = "mid_turn_compacting") ~> (turnPhase = "running")
 
 RunningTurnEventuallySettles ==
   (turnPhase = "running") ~> (turnPhase = "idle")
