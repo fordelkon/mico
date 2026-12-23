@@ -1,25 +1,19 @@
-import type { ModelReasoningCapabilities, TurnStreamEvent } from '@mico/coding-agent/contracts'
+import type { ModelReasoningCapabilities } from '@mico/coding-agent/contracts'
 import {
   defaultChat,
   useReadingEditor
 } from '@renderer/components/settings/appearances/reading-preferences'
+import { FakeChatAPI } from '@renderer/test/fake-chat-api'
+import { stubWindowApi } from '@renderer/test/window-api'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-import type { ChatAPI, SessionsAPI, WorkspacesAPI } from '@shared/ipc/contracts'
+import type { SessionsAPI, WorkspacesAPI } from '@shared/ipc/contracts'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useChatWorkspaceState, useConversationTranscript } from '.'
 
 type FakeSessionsAPI = { -readonly [K in keyof SessionsAPI]: SessionsAPI[K] }
 
-class FakeChatAPI implements ChatAPI {
-  readonly steerTurn = vi.fn<ChatAPI['steerTurn']>()
-  readonly listSteering = vi.fn<ChatAPI['listSteering']>()
-  async getSkillCatalog(): Promise<Awaited<ReturnType<ChatAPI['getSkillCatalog']>>> {
-    return { skills: [], diagnostics: [] }
-  }
-  async respondToPermission(): Promise<void> {}
-  readonly startedRequests: Parameters<ChatAPI['startTurn']>[0][] = []
-  readonly listeners = new Set<Parameters<ChatAPI['onTurnEvent']>[0]>()
+class FakeWorkspaceChatAPI extends FakeChatAPI {
   readonly titleListeners = new Set<(update: { sessionId: string; title: string }) => void>()
   readonly compact = vi.fn<SessionsAPI['compact']>(async () => ({
     status: 'accepted',
@@ -88,46 +82,24 @@ class FakeChatAPI implements ChatAPI {
     }
   }
 
-  async abortTurn(): Promise<void> {}
-
-  async getCapabilities(): Promise<ModelReasoningCapabilities | null> {
-    return null
-  }
-
-  onTurnEvent(listener: Parameters<ChatAPI['onTurnEvent']>[0]): () => void {
-    this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
-  }
-
-  async startTurn(request: Parameters<ChatAPI['startTurn']>[0]): Promise<void> {
-    this.startedRequests.push(request)
-  }
-
-  emit(event: TurnStreamEvent): void {
-    for (const listener of this.listeners) listener(event)
-  }
-
   emitTitleUpdated(update: { sessionId: string; title: string }): void {
     for (const listener of this.titleListeners) listener(update)
   }
 }
 
-function exposeApi(chat: FakeChatAPI): void {
-  Object.defineProperty(window, 'api', {
-    configurable: true,
-    value: {
-      chat,
-      sessions: chat.sessions,
-      workspaces: {
-        addFromDialog: () => chat.addProjectFromDialog(),
-        list: async () => chat.workspaceProjects
-      }
+function exposeApi(chat: FakeWorkspaceChatAPI): void {
+  stubWindowApi({
+    chat,
+    sessions: chat.sessions,
+    workspaces: {
+      addFromDialog: () => chat.addProjectFromDialog(),
+      list: async () => chat.workspaceProjects
     }
   })
 }
 
-function renderWorkspaceState(configure?: (api: FakeChatAPI) => void) {
-  const api = new FakeChatAPI()
+function renderWorkspaceState(configure?: (api: FakeWorkspaceChatAPI) => void) {
+  const api = new FakeWorkspaceChatAPI()
   configure?.(api)
   const load = api.sessions.load
   api.sessions.load = async (id) => {
@@ -155,12 +127,8 @@ function renderWorkspaceState(configure?: (api: FakeChatAPI) => void) {
   return { api, ...rendered }
 }
 
-const originalApi = Object.getOwnPropertyDescriptor(window, 'api')
-
 afterEach(() => {
   vi.useRealTimers()
-  if (originalApi) Object.defineProperty(window, 'api', originalApi)
-  else Reflect.deleteProperty(window, 'api')
 })
 
 describe('useChatWorkspaceState', () => {

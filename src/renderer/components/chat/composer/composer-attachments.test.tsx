@@ -1,11 +1,10 @@
-import '@testing-library/jest-dom/vitest'
-
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import * as React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ChatDocumentPart } from '@mico/coding-agent/contracts'
+import { stubWindowApi } from '@renderer/test/window-api'
 
 import { ComposerAttachmentList, ComposerAttachments } from './composer-attachments'
 
@@ -13,10 +12,7 @@ const pickCodeDocuments = vi.fn<() => Promise<ChatDocumentPart[]>>()
 
 beforeEach(() => {
   pickCodeDocuments.mockReset().mockResolvedValue([])
-  Object.defineProperty(window, 'api', {
-    configurable: true,
-    value: { attachments: { pickCodeDocuments } }
-  })
+  stubWindowApi({ attachments: { pickCodeDocuments } })
 })
 
 function AttachmentHarness({ initial = [] }: { initial?: ChatDocumentPart[] }): React.JSX.Element {

@@ -1,5 +1,3 @@
-import '@testing-library/jest-dom/vitest'
-
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
@@ -122,5 +120,65 @@ describe('Markdown', () => {
     expect(document.querySelector('.katex')).toBeNull()
     expect(screen.getByText('$x^2$').closest('code')).toBeInTheDocument()
     expect(queryCodeBlock()).toHaveTextContent('$$x$$')
+  })
+
+  it('user sees block math render when the formula closes, then the expression appears', () => {
+    const { container } = render(<Markdown isStreaming={false} text="$$E = mc^2$$" />)
+
+    expect(container.querySelector('.katex')).toBeInTheDocument()
+  })
+
+  it('user sees an unclosed block formula as source when streaming, then it stays literal', () => {
+    const { container } = render(<Markdown isStreaming text="$$E = mc^2" />)
+
+    expect(container.querySelector('.katex')).toBeNull()
+    expect(container).toHaveTextContent('$$E = mc^2')
+  })
+
+  it('user sees currency stay literal when single-dollar math is qualified, then only real math renders', () => {
+    const { container } = render(
+      <Markdown isStreaming={false} text="$x^2$ costs $5 and uses $HOME" />
+    )
+
+    expect(container.querySelectorAll('.katex')).toHaveLength(1)
+    expect(container).toHaveTextContent('$5')
+    expect(container).toHaveTextContent('$HOME')
+  })
+
+  it('user sees raw source for unsupported languages when streaming, then the content stays readable', () => {
+    render(<Markdown isStreaming text={'```unknown-language\nplain content\n```'} />)
+
+    expect(queryCodeBlock()).toHaveTextContent('plain content')
+  })
+
+  it('user clicks footnote references across sibling replies when notes share numbers, then each reply jumps only to its own footnote', () => {
+    const markdownWithNotes = 'Claim[^1] and repeat[^1].\n\n[^1]: Scoped note.'
+    const { container } = render(
+      <>
+        <Markdown isStreaming={false} text={markdownWithNotes} />
+        <Markdown isStreaming={false} text={markdownWithNotes} />
+      </>
+    )
+
+    const wrappers = Array.from(container.querySelectorAll('.mico-markdown'))
+    expect(wrappers).toHaveLength(2)
+
+    const firstRef = wrappers[0].querySelector<HTMLAnchorElement>('a[data-footnote-ref]')
+    const secondRef = wrappers[1].querySelector<HTMLAnchorElement>('a[data-footnote-ref]')
+    if (!firstRef || !secondRef) throw new Error('Expected footnote references in both replies.')
+
+    expect(firstRef.id).not.toBe(secondRef.id)
+    expect(firstRef.hash).not.toBe(secondRef.hash)
+
+    const firstTarget = document.getElementById(firstRef.hash.slice(1))
+    expect(firstTarget).not.toBeNull()
+    expect(wrappers[0].contains(firstTarget)).toBe(true)
+
+    fireEvent.click(firstRef)
+    expect(firstTarget).toHaveFocus()
+
+    const auxClick = new MouseEvent('auxclick', { bubbles: true, cancelable: true })
+    firstRef.dispatchEvent(auxClick)
+    expect(auxClick.defaultPrevented).toBe(true)
   })
 })

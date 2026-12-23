@@ -1,5 +1,3 @@
-import '@testing-library/jest-dom/vitest'
-
 import type { McpDiscovery, McpSavedServer, McpServer } from '@shared/ipc/schemas/mcp'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'

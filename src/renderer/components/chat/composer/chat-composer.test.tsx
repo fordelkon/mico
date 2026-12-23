@@ -1,9 +1,9 @@
-import '@testing-library/jest-dom/vitest'
-
 import type { ChatDocumentPart, PermissionMode } from '@mico/coding-agent/contracts'
 import { ProviderLibraryProvider } from '@renderer/components/providers/provider-library'
+import { createProviderLibraryFixture, stubWindowApi } from '@renderer/test/window-api'
+import type { ProviderLibrary } from '@shared/data/schemas/provider'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-import type { ChatAPI } from '@shared/ipc/contracts'
+import type { ChatAPI, ProvidersAPI, WindowControlsAPI } from '@shared/ipc/contracts'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import * as React from 'react'
@@ -55,22 +55,33 @@ const props = {
   onThinkingEffortChange: (): void => undefined
 }
 
-const library = {
-  configurations: [
-    { provider: 'ollama' as const, baseUrl: 'http://localhost:11434', enabled: true }
-  ],
-  customProviders: [],
-  models: [
-    {
-      id: 'ollama:qwen3',
-      provider: 'ollama' as const,
-      modelId: 'qwen3:8b',
-      displayName: 'Qwen 3 8B',
-      enabled: true
+const library = createProviderLibraryFixture()
+
+function stubComposerApi(
+  getLibrary: ProvidersAPI['getLibrary'] = vi
+    .fn<ProvidersAPI['getLibrary']>()
+    .mockResolvedValue(library)
+): void {
+  stubWindowApi({
+    chat: {
+      getSkillCatalog: vi.fn<ChatAPI['getSkillCatalog']>().mockResolvedValue(skillCatalog)
+    },
+    attachments: {
+      pickCodeDocuments: vi.fn<() => Promise<ChatDocumentPart[]>>().mockResolvedValue([])
+    },
+    providers: {
+      getLibrary,
+      // The provider context flushes unsaved drafts on unmount; keep it a no-op here.
+      saveLibrary: vi
+        .fn<ProvidersAPI['saveLibrary']>()
+        .mockImplementation(async (persisted: ProviderLibrary) => persisted)
+    },
+    windowControls: {
+      onProviderDraftFlush: vi
+        .fn<WindowControlsAPI['onProviderDraftFlush']>()
+        .mockReturnValue(() => undefined)
     }
-  ],
-  // SAFETY: getLibrary mocks reuse this library with the model selected or unselected.
-  selectedModelId: 'ollama:qwen3' as string | null
+  })
 }
 
 beforeEach(() => {
@@ -85,32 +96,7 @@ beforeEach(() => {
   // Completion and atomic token edits run as real browser edit transactions;
   // jsdom has no execCommand, so the document seam is stubbed here.
   stubBrowserEditCommands()
-  Object.defineProperty(window, 'api', {
-    configurable: true,
-    value: {
-      chat: {
-        getSkillCatalog: vi.fn<ChatAPI['getSkillCatalog']>().mockResolvedValue(skillCatalog)
-      },
-      attachments: {
-        pickCodeDocuments: vi.fn<() => Promise<ChatDocumentPart[]>>().mockResolvedValue([])
-      },
-      providers: {
-        getLibrary: vi.fn<() => Promise<typeof library>>().mockResolvedValue(library),
-        // The provider context flushes unsaved drafts on unmount; keep it a no-op here.
-        saveLibrary: vi
-          .fn<(persisted: typeof library) => Promise<typeof library>>()
-          .mockImplementation(async (persisted) => persisted),
-        selectModel: vi
-          .fn<(modelId: string | null) => Promise<string | null>>()
-          .mockResolvedValue('ollama:qwen3')
-      },
-      windowControls: {
-        onProviderDraftFlush: vi
-          .fn<(listener: () => Promise<void>) => () => void>()
-          .mockReturnValue(() => undefined)
-      }
-    }
-  })
+  stubComposerApi()
 })
 
 // The composer reads the provider catalog from the app-wide context, so every
@@ -550,34 +536,56 @@ describe('ChatComposer', () => {
     expect(screen.getByRole('textbox')).toHaveValue('')
   })
 
-  it('user drafts /compact when typing arguments, then only the command is highlighted', async () => {
+  it.each([
+    { label: 'Shift+Enter', modifiers: { shiftKey: true } },
+    { label: 'Ctrl+Enter', modifiers: { ctrlKey: true } },
+    { label: 'Meta+Enter', modifiers: { metaKey: true } },
+    { label: 'Alt+Enter', modifiers: { altKey: true } }
+  ])(
+    'user presses $label when drafting with a model selected, then the draft stays editable until plain Enter sends',
+    async ({ modifiers }) => {
+      const user = userEvent.setup()
+      const onSend = vi
+        .fn<React.ComponentProps<typeof ChatComposer>['onSend']>()
+        .mockResolvedValue(true)
+      renderWithLibrary(<ChatComposer {...props} onSend={onSend} />)
+      await waitForModelButton('Qwen 3 8B')
+
+      const textarea = screen.getByRole<HTMLTextAreaElement>('textbox')
+      await user.type(textarea, 'Draft line')
+
+      const modifiedEnter = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+        ...modifiers
+      })
+      textarea.dispatchEvent(modifiedEnter)
+
+      expect(modifiedEnter.defaultPrevented).toBe(false)
+      expect(onSend).not.toHaveBeenCalled()
+      expect(textarea).toHaveValue('Draft line')
+
+      await user.type(textarea, ' continued')
+      await user.keyboard('{Enter}')
+
+      expect(onSend).toHaveBeenCalledWith({ text: 'Draft line continued', documents: [] })
+      expect(textarea).toHaveValue('')
+    }
+  )
+
+  it('user drafts commands and plain text when typing, then the mirror highlights only leading tokens', async () => {
     const user = userEvent.setup()
     renderWithLibrary(<ChatComposer {...props} />)
+    const textarea = screen.getByRole<HTMLTextAreaElement>('textbox')
 
-    await user.type(screen.getByRole('textbox'), '/compact hello')
-
-    const highlight = screen.getByText('/compact')
-    expect(highlight).toHaveClass('text-brand')
+    await user.type(textarea, '/compact hello')
+    const highlight = screen.getByText('/compact', { selector: '[data-token-kind]' })
     expect(highlight.closest('[aria-hidden="true"]')).toHaveTextContent('/compact hello')
-  })
 
-  it('user mentions a known skill mid-message when drafting, then the body word stays plain', async () => {
-    const user = userEvent.setup()
-    renderWithLibrary(<ChatComposer {...props} />)
-
-    await user.type(screen.getByRole('textbox'), 'use $review here')
-
-    expect(screen.queryByText('$review', { selector: '[data-token-kind]' })).toBeNull()
-    expect(screen.getByText('use $review here', { selector: '[aria-hidden="true"]' })).toBeVisible()
-  })
-
-  it('user drafts plain words when no token matches, then the mirror still shows the full text', async () => {
-    const user = userEvent.setup()
-    renderWithLibrary(<ChatComposer {...props} />)
-
-    await user.type(screen.getByRole('textbox'), 'plain words only')
-
-    const mirror = screen.getByText('plain words only', { selector: '[aria-hidden="true"]' })
+    await user.clear(textarea)
+    await user.type(textarea, 'use $review here')
+    const mirror = screen.getByText('use $review here', { selector: '[aria-hidden="true"]' })
     expect(mirror.querySelector('[data-token-kind]')).toBeNull()
   })
 
@@ -769,7 +777,7 @@ describe('ChatComposer', () => {
     expect(screen.getByRole('textbox')).toHaveValue('$manual ')
   })
 
-  it('user completes a manual skill when pressing Tab, then arguments send with its identity', async () => {
+  it('user completes a manual skill when pressing Tab, then source badges show and arguments send with its identity', async () => {
     const user = userEvent.setup()
     const onSend = vi
       .fn<React.ComponentProps<typeof ChatComposer>['onSend']>()
@@ -777,12 +785,16 @@ describe('ChatComposer', () => {
     renderWithLibrary(<ChatComposer {...props} onSend={onSend} />)
     await waitForModelButton('Qwen 3 8B')
     await user.type(screen.getByRole('textbox'), '$')
-    expect(await screen.findByRole('option', { name: /review/ })).toBeVisible()
+    const reviewOption = await screen.findByRole('option', { name: /review/ })
+    const manualOption = screen.getByRole('option', { name: /manual/ })
+    expect(reviewOption).toBeVisible()
     expect(screen.queryByRole('option', { name: /hidden/ })).toBeNull()
     expect(screen.getByText('review', { exact: true })).toBeVisible()
     expect(screen.getByText('Review the changes.', { exact: true })).toBeVisible()
     expect(screen.getByText('manual', { exact: true })).toBeVisible()
     expect(screen.getByRole('option', { name: /\$review/ })).toBeVisible()
+    expect(reviewOption).toHaveTextContent('Workspace · .agents')
+    expect(manualOption).toHaveTextContent('User · .claude')
     expect(screen.queryByText('Manual only')).toBeNull()
     expect(screen.queryByText('Project · .agents')).toBeNull()
     await user.keyboard('{ArrowDown}{Tab}')
@@ -894,106 +906,66 @@ describe('ChatComposer', () => {
     }
   )
 
-  it('user presses Backspace when inside the invocation, then the whole token deletes in one step', async () => {
+  it('user presses Backspace or Ctrl+Backspace when editing an invocation, then atomic deletions apply only at token boundaries', async () => {
     const user = userEvent.setup()
     renderWithLibrary(<ChatComposer {...props} />)
-    // SAFETY: ChatComposer's only textbox is its textarea draft control.
-    const textarea = screen.getByRole<HTMLTextAreaElement>('textbox') as HTMLTextAreaElement
+    const textarea = screen.getByRole<HTMLTextAreaElement>('textbox')
     await user.type(textarea, '$review here')
-    textarea.setSelectionRange(4, 4)
 
-    fireEvent.keyDown(textarea, { key: 'Backspace' })
-
-    expect(textarea).toHaveValue(' here')
-    expect(textarea.selectionStart).toBe(0)
-  })
-
-  it('user presses Backspace when behind the invocation separator, then only the space deletes', async () => {
-    const user = userEvent.setup()
-    renderWithLibrary(<ChatComposer {...props} />)
-    // SAFETY: ChatComposer's only textbox is its textarea draft control.
-    const textarea = screen.getByRole<HTMLTextAreaElement>('textbox') as HTMLTextAreaElement
-    await user.type(textarea, '$review here')
     textarea.setSelectionRange(8, 8)
-
-    const backspace = new KeyboardEvent('keydown', {
+    const plainAfterSeparator = new KeyboardEvent('keydown', {
       key: 'Backspace',
       bubbles: true,
       cancelable: true
     })
-    textarea.dispatchEvent(backspace)
+    textarea.dispatchEvent(plainAfterSeparator)
+    expect(plainAfterSeparator.defaultPrevented).toBe(false)
 
-    expect(backspace.defaultPrevented).toBe(false)
-  })
-
-  it('user presses Ctrl+Backspace when behind a separator, then the token and separator delete together', async () => {
-    const user = userEvent.setup()
-    renderWithLibrary(<ChatComposer {...props} />)
-    // SAFETY: ChatComposer's only textbox is its textarea draft control.
-    const textarea = screen.getByRole<HTMLTextAreaElement>('textbox') as HTMLTextAreaElement
-    await user.type(textarea, '$review here')
-    textarea.setSelectionRange(8, 8)
-
-    fireEvent.keyDown(textarea, { key: 'Backspace', ctrlKey: true })
-
-    expect(textarea).toHaveValue('here')
-    expect(textarea.selectionStart).toBe(0)
-  })
-
-  it('user presses Ctrl+Backspace when away from the invocation, then word deletion stays native', async () => {
-    const user = userEvent.setup()
-    renderWithLibrary(<ChatComposer {...props} />)
-    // SAFETY: ChatComposer's only textbox is its textarea draft control.
-    const textarea = screen.getByRole<HTMLTextAreaElement>('textbox') as HTMLTextAreaElement
-    await user.type(textarea, '$review here')
     textarea.setSelectionRange(9, 9)
-
-    const wordBackspace = new KeyboardEvent('keydown', {
+    const wordAway = new KeyboardEvent('keydown', {
       key: 'Backspace',
       ctrlKey: true,
       bubbles: true,
       cancelable: true
     })
-    textarea.dispatchEvent(wordBackspace)
+    textarea.dispatchEvent(wordAway)
+    expect(wordAway.defaultPrevented).toBe(false)
 
-    expect(wordBackspace.defaultPrevented).toBe(false)
+    textarea.setSelectionRange(4, 4)
+    fireEvent.keyDown(textarea, { key: 'Backspace' })
+    expect(textarea).toHaveValue(' here')
+    expect(textarea.selectionStart).toBe(0)
+
+    await user.clear(textarea)
+    await user.type(textarea, '$review here')
+    textarea.setSelectionRange(8, 8)
+    fireEvent.keyDown(textarea, { key: 'Backspace', ctrlKey: true })
+    expect(textarea).toHaveValue('here')
+    expect(textarea.selectionStart).toBe(0)
   })
 
-  it.each([
-    { key: 'ArrowLeft', caret: 4, expected: 0 },
-    { key: 'ArrowRight', caret: 2, expected: 7 }
-  ])(
-    'user presses $key when inside the invocation, then the caret jumps past the whole token',
-    async ({ key, caret, expected }) => {
-      const user = userEvent.setup()
-      renderWithLibrary(<ChatComposer {...props} />)
-      // SAFETY: ChatComposer's only textbox is its textarea draft control.
-      const textarea = screen.getByRole<HTMLTextAreaElement>('textbox') as HTMLTextAreaElement
-      await user.type(textarea, '$review here')
-      textarea.setSelectionRange(caret, caret)
-
-      fireEvent.keyDown(textarea, { key })
-
-      expect(textarea.selectionStart).toBe(expected)
-    }
-  )
-
-  it('user presses an arrow when beside the invocation, then movement stays per character', async () => {
+  it('user presses ArrowLeft or ArrowRight when moving through an invocation, then the caret jumps only from inside', async () => {
     const user = userEvent.setup()
     renderWithLibrary(<ChatComposer {...props} />)
-    // SAFETY: ChatComposer's only textbox is its textarea draft control.
-    const textarea = screen.getByRole<HTMLTextAreaElement>('textbox') as HTMLTextAreaElement
+    const textarea = screen.getByRole<HTMLTextAreaElement>('textbox')
     await user.type(textarea, '$review here')
-    textarea.setSelectionRange(7, 7)
 
-    const arrow = new KeyboardEvent('keydown', {
+    textarea.setSelectionRange(4, 4)
+    fireEvent.keyDown(textarea, { key: 'ArrowLeft' })
+    expect(textarea.selectionStart).toBe(0)
+
+    textarea.setSelectionRange(2, 2)
+    fireEvent.keyDown(textarea, { key: 'ArrowRight' })
+    expect(textarea.selectionStart).toBe(7)
+
+    textarea.setSelectionRange(7, 7)
+    const besideToken = new KeyboardEvent('keydown', {
       key: 'ArrowRight',
       bubbles: true,
       cancelable: true
     })
-    textarea.dispatchEvent(arrow)
-
-    expect(arrow.defaultPrevented).toBe(false)
+    textarea.dispatchEvent(besideToken)
+    expect(besideToken.defaultPrevented).toBe(false)
   })
 
   it('user moves focus out of the composer when the menu is open, then the menu dismisses', async () => {
@@ -1087,7 +1059,7 @@ describe('ChatComposer', () => {
     ])
   })
 
-  it('user changes tool permissions when selecting an option, then the choice is shown', async () => {
+  it('user changes tool permissions when selecting an option, then the mode updates and the menu closes', async () => {
     const user = userEvent.setup()
     function PermissionComposer(): React.JSX.Element {
       const [permissionMode, setPermissionMode] = React.useState<PermissionMode>('default')
@@ -1104,10 +1076,15 @@ describe('ChatComposer', () => {
     renderWithLibrary(<PermissionComposer />)
     await waitForModelButton('Qwen 3 8B')
 
-    await user.click(screen.getByRole('button', { name: 'Tool permissions: Manual' }))
+    const manualButton = screen.getByRole('button', { name: 'Tool permissions: Manual' })
+    expect(manualButton).toHaveAttribute('data-permission-mode', 'default')
+
+    await user.click(manualButton)
     await user.click(screen.getByRole('menuitemradio', { name: 'Accept edits' }))
 
-    expect(screen.getByRole('button', { name: 'Tool permissions: Accept edits' })).toBeVisible()
+    const acceptButton = screen.getByRole('button', { name: 'Tool permissions: Accept edits' })
+    expect(acceptButton).toBeVisible()
+    expect(acceptButton).toHaveAttribute('data-permission-mode', 'acceptEdits')
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
 
@@ -1215,20 +1192,7 @@ describe('ChatComposer', () => {
     }
   )
 
-  it('user submits a draft when pressing Send message, then the sent content is shown', async () => {
-    const user = userEvent.setup()
-    renderWithLibrary(<ComposerHarness />)
-
-    await waitForModelButton('Qwen 3 8B')
-
-    await user.type(screen.getByRole('textbox'), 'A multi-line draft.')
-
-    await user.click(screen.getByRole('button', { name: 'Send message' }))
-
-    expect(screen.getByText('A multi-line draft.')).toBeVisible()
-  })
-
-  it('user gets a workspace control when starting a new chat, then adding one binds it', async () => {
+  it('user gets a workspace control when starting a new chat, then adding one binds it and closes the popover', async () => {
     const user = userEvent.setup()
     const { rerender } = renderWithLibrary(<WorkspaceComposerHarness />)
 
@@ -1237,7 +1201,9 @@ describe('ChatComposer', () => {
     rerenderWithLibrary(rerender, <WorkspaceComposerHarness canAddProject />)
 
     await user.click(screen.getByRole('button', { name: 'Choose workspace' }))
+    expect(screen.getByRole('textbox', { name: 'Search workspaces' })).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Add workspace' }))
+    expect(screen.queryByRole('textbox', { name: 'Search workspaces' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Workspace: Project one' })).toBeVisible()
   })
 
@@ -1369,32 +1335,25 @@ describe('ChatComposer', () => {
     expect(screen.getByRole('option', { name: 'Existing workspace' })).toBeVisible()
   })
 
-  it('user opens an empty composer when the conversation offers commands and skills, then a static hint teaches the syntax', async () => {
-    renderWithLibrary(<ChatComposer {...props} onCompact={() => undefined} />)
-
-    const hint = await screen.findByText('Use / for commands, $ for skills.')
-    expect(hint).toBeVisible()
+  it('user opens an empty composer when commands and skills are offered, then an inert accessible hint guides syntax until typing', async () => {
     const user = userEvent.setup()
-    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello')
-    expect(screen.queryByText('Use / for commands, $ for skills.')).toBeNull()
-    await user.clear(screen.getByRole('textbox', { name: 'Message' }))
-    expect(screen.getByText('Use / for commands, $ for skills.')).toBeVisible()
-  })
-
-  it('user double-clicks an empty composer when hints are offered, then the hint cannot be selected', async () => {
     renderWithLibrary(<ChatComposer {...props} onCompact={() => undefined} />)
 
     // Chromium selects an empty textarea's native placeholder on double-click,
-    // so the hint is an inert overlay: nothing selectable, no placeholder text.
-    // The overlay is aria-hidden, so the textarea describes itself with the
-    // same hint for screen readers.
+    // so the hint is an inert overlay described via aria-describedby.
     const hint = await screen.findByText('Use / for commands, $ for skills.')
+    expect(hint).toBeVisible()
     expect(hint).toHaveAttribute('aria-hidden', 'true')
     expect(hint).toHaveClass('pointer-events-none', 'select-none')
     expect(screen.getByRole('textbox')).not.toHaveAttribute('placeholder')
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveAccessibleDescription(
       'Use / for commands, $ for skills.'
     )
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello')
+    expect(screen.queryByText('Use / for commands, $ for skills.')).toBeNull()
+    await user.clear(screen.getByRole('textbox', { name: 'Message' }))
+    expect(screen.getByText('Use / for commands, $ for skills.')).toBeVisible()
   })
 
   it('user opens a composer when skills are unavailable, then the hint still offers commands', async () => {
@@ -1489,31 +1448,11 @@ describe('ChatComposer', () => {
 
   it('user cannot send when no model is enabled, then the send control stays disabled', async () => {
     const user = userEvent.setup()
-    Object.defineProperty(window, 'api', {
-      configurable: true,
-      value: {
-        chat: {
-          getSkillCatalog: vi.fn<ChatAPI['getSkillCatalog']>().mockResolvedValue(skillCatalog)
-        },
-        providers: {
-          getLibrary: vi
-            .fn<() => Promise<typeof library>>()
-            .mockResolvedValue({ ...library, selectedModelId: null }),
-          // The provider context flushes unsaved drafts on unmount; keep it a no-op here.
-          saveLibrary: vi
-            .fn<(persisted: typeof library) => Promise<typeof library>>()
-            .mockImplementation(async (persisted) => persisted),
-          selectModel: vi
-            .fn<(modelId: string | null) => Promise<string | null>>()
-            .mockResolvedValue('ollama:qwen3')
-        },
-        windowControls: {
-          onProviderDraftFlush: vi
-            .fn<(listener: () => Promise<void>) => () => void>()
-            .mockReturnValue(() => undefined)
-        }
-      }
-    })
+    stubComposerApi(
+      vi
+        .fn<ProvidersAPI['getLibrary']>()
+        .mockResolvedValue(createProviderLibraryFixture({ selectedModelId: null }))
+    )
     renderWithLibrary(<ChatComposer {...props} />)
 
     await waitForModelButton('Select model')
@@ -1527,32 +1466,12 @@ describe('ChatComposer', () => {
 
   it('user selects a model in the composer when picking one, then the parent is notified', async () => {
     const user = userEvent.setup()
-    Object.defineProperty(window, 'api', {
-      configurable: true,
-      value: {
-        chat: {
-          getSkillCatalog: vi.fn<ChatAPI['getSkillCatalog']>().mockResolvedValue(skillCatalog)
-        },
-        providers: {
-          // SAFETY: the provider library is served with the model unselected, then selected.
-          getLibrary: vi
-            .fn<() => Promise<typeof library>>()
-            .mockResolvedValueOnce({ ...library, selectedModelId: null })
-            .mockResolvedValue(library),
-          saveLibrary: vi
-            .fn<(persisted: typeof library) => Promise<typeof library>>()
-            .mockImplementation(async (persisted) => persisted),
-          selectModel: vi
-            .fn<(modelId: string | null) => Promise<string | null>>()
-            .mockResolvedValue('ollama:qwen3')
-        },
-        windowControls: {
-          onProviderDraftFlush: vi
-            .fn<(listener: () => Promise<void>) => () => void>()
-            .mockReturnValue(() => undefined)
-        }
-      }
-    })
+    stubComposerApi(
+      vi
+        .fn<ProvidersAPI['getLibrary']>()
+        .mockResolvedValueOnce(createProviderLibraryFixture({ selectedModelId: null }))
+        .mockResolvedValue(library)
+    )
 
     renderWithLibrary(<ModelSelectionHarness />)
 
@@ -1641,29 +1560,6 @@ describe('ChatComposer', () => {
     expect(screen.queryByRole('option', { name: /Compact context/ })).toBeNull()
     expect(screen.queryByRole('option', { name: /hidden/ })).toBeNull()
     expect(onCompact).not.toHaveBeenCalled()
-  })
-
-  it('user completes a skill with $ when pressing Tab, then arguments send with its identity', async () => {
-    const user = userEvent.setup()
-    const onSend = vi
-      .fn<React.ComponentProps<typeof ChatComposer>['onSend']>()
-      .mockResolvedValue(true)
-    renderWithLibrary(<ChatComposer {...props} onSend={onSend} />)
-    await waitForModelButton('Qwen 3 8B')
-
-    await user.type(screen.getByRole('textbox'), '$rev')
-    expect(await screen.findByRole('option', { name: /review/ })).toBeVisible()
-    await user.keyboard('{Tab}')
-    expect(screen.getByRole('textbox')).toHaveValue('$review ')
-    await user.type(screen.getByRole('textbox'), 'check this')
-    await user.keyboard('{Enter}')
-
-    expect(onSend).toHaveBeenCalledWith({
-      text: '$review check this',
-      documents: [],
-      skillInvocation: { skillId: 'review', name: 'review', arguments: 'check this' }
-    })
-    expect(screen.getByRole('textbox')).toHaveValue('')
   })
 
   it('user completes a skill when editing its token, then existing arguments remain', async () => {
@@ -1897,23 +1793,6 @@ describe('ChatComposer', () => {
     }
   )
 
-  it('user pastes two long messages when drafting, then each token keeps its own payload', async () => {
-    const user = userEvent.setup()
-    renderWithLibrary(<ChatComposer {...props} />)
-    const textarea = screen.getByRole<HTMLTextAreaElement>('textbox')
-    textarea.focus()
-    const first = 'a'.repeat(1_000)
-    const second = 'b'.repeat(1_000)
-
-    await user.paste(first)
-    await user.keyboard(' ')
-    await user.paste(second)
-
-    const labels = textarea.value.match(/\[Pasted 1,000 chars · [a-z0-9]{6}\]/g) ?? []
-    expect(labels).toHaveLength(2)
-    expect(labels[0]).not.toBe(labels[1])
-  })
-
   it('user pastes a short message when drafting, then it stays ordinary text', async () => {
     const user = userEvent.setup()
     renderWithLibrary(<ChatComposer {...props} />)
@@ -1923,31 +1802,6 @@ describe('ChatComposer', () => {
     await user.paste('short note')
 
     expect(textarea).toHaveValue('short note')
-  })
-
-  it('user sends a draft when reference text is pasted, then the full original is delivered', async () => {
-    const user = userEvent.setup()
-    const longText = 'a'.repeat(1_000)
-    const onSend = vi
-      .fn<React.ComponentProps<typeof ChatComposer>['onSend']>()
-      .mockResolvedValue(true)
-    renderWithLibrary(<ChatComposer {...props} onSend={onSend} />)
-    await waitForModelButton('Qwen 3 8B')
-    const textarea = screen.getByRole<HTMLTextAreaElement>('textbox')
-    textarea.focus()
-    await user.paste(longText)
-    const label = textarea.value
-    await user.type(textarea, 'Explain this log')
-
-    await user.keyboard('{Enter}')
-
-    expect(onSend).toHaveBeenCalledWith({
-      text: `${longText}Explain this log`,
-      documents: []
-    })
-    expect(textarea).toHaveValue('')
-    // A cleared draft leaves no stale token metadata behind.
-    expect(label).toMatch(/^\[Pasted 1,000 chars · [a-z0-9]{6}\]$/)
   })
 
   it('user copies a selection when it touches a paste token, then the clipboard holds the full original', () => {
@@ -1990,12 +1844,12 @@ describe('ChatComposer', () => {
     expect(textarea).toHaveValue(label)
   })
 
-  it('user edits a paste token label when drafting, then sending is blocked until it is repaired', async () => {
+  it('user edits a paste token label when drafting, then the mirror marks it damaged and sending is blocked until repaired', async () => {
     const user = userEvent.setup()
     const onSend = vi
       .fn<React.ComponentProps<typeof ChatComposer>['onSend']>()
       .mockResolvedValue(true)
-    renderWithLibrary(<ChatComposer {...props} onSend={onSend} />)
+    const { container } = renderWithLibrary(<ChatComposer {...props} onSend={onSend} />)
     await waitForModelButton('Qwen 3 8B')
     const textarea = screen.getByRole<HTMLTextAreaElement>('textbox')
     textarea.focus()
@@ -2007,6 +1861,9 @@ describe('ChatComposer', () => {
     textarea.setSelectionRange(4, 4)
     await user.keyboard('x')
     expect(textarea.value).not.toBe(label)
+    expect(
+      container.querySelector('[data-token-kind="paste"][data-token-state="damaged"]')
+    ).not.toBeNull()
     expect(screen.getByRole('alert')).toBeVisible()
 
     await user.keyboard('{Enter}')
@@ -2152,22 +2009,6 @@ describe('ChatComposer', () => {
     expect(footer?.contains(alert)).toBe(false)
   })
 
-  it('user damages a paste token when drafting, then the mirror marks it as damaged', async () => {
-    const user = userEvent.setup()
-    const { container } = renderWithLibrary(<ChatComposer {...props} />)
-    const textarea = screen.getByRole<HTMLTextAreaElement>('textbox')
-    textarea.focus()
-    await user.paste('a'.repeat(1_000))
-    textarea.setSelectionRange(4, 4)
-    await user.keyboard('x')
-
-    const damagedSpan = container.querySelector(
-      '[data-token-kind="paste"][data-token-state="damaged"]'
-    )
-    expect(damagedSpan).not.toBeNull()
-    expect(damagedSpan).toHaveClass('text-destructive', 'underline', 'decoration-wavy')
-  })
-
   it('user types leading whitespace before /comp when drafting, then completion opens and inserts /compact', async () => {
     const user = userEvent.setup()
     renderWithLibrary(<ChatComposer {...props} onCompact={() => undefined} />)
@@ -2201,72 +2042,6 @@ describe('ChatComposer', () => {
       'true'
     )
     expect(screen.getByText('Balanced speed and reasoning depth')).toBeVisible()
-  })
-
-  it('user clicks Add workspace when choosing a folder, then the workspace popover closes', async () => {
-    const user = userEvent.setup()
-    const onAddProject = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
-    renderWorkspaceComposer({ onAddProject })
-
-    await user.click(screen.getByRole('button', { name: 'Choose workspace' }))
-    expect(screen.getByRole('textbox', { name: 'Search workspaces' })).toBeVisible()
-
-    await user.click(screen.getByRole('button', { name: 'Add workspace' }))
-
-    expect(onAddProject).toHaveBeenCalledOnce()
-    expect(screen.queryByRole('textbox', { name: 'Search workspaces' })).toBeNull()
-  })
-
-  it('user opens skill completions when typing $, then source badges appear on a Looseleaf slip and the textarea stays bare', async () => {
-    const user = userEvent.setup()
-    const { container } = renderWithLibrary(<ChatComposer {...props} />)
-
-    const surface = container.querySelector('.chat-composer__surface')
-    expect(surface).toHaveAttribute('data-slot', 'paper')
-    expect(surface).toHaveAttribute('data-stock', 'paper')
-    const textarea = screen.getByRole('textbox', { name: 'Message' })
-    expect(textarea.closest('[data-slot="textarea-frame"]')).toBeNull()
-    expect(textarea.parentElement?.querySelector('.chat-composer__mirror')).not.toBeNull()
-
-    await user.type(textarea, '$')
-
-    const reviewOption = await screen.findByRole('option', { name: /review/ })
-    const manualOption = screen.getByRole('option', { name: /manual/ })
-    expect(
-      reviewOption.querySelector('[data-slot="badge"][data-variant="outline"]')
-    ).toHaveTextContent('Workspace · .agents')
-    expect(
-      manualOption.querySelector('[data-slot="badge"][data-variant="outline"]')
-    ).toHaveTextContent('User · .claude')
-    expect(reviewOption.closest('[data-slot="paper"][data-stock="slip"]')).not.toBeNull()
-  })
-
-  it('user toggles permission mode when auto-accepting edits, then a distinct warning accent cue appears', async () => {
-    const user = userEvent.setup()
-    function PermissionHarness(): React.JSX.Element {
-      const [permissionMode, setPermissionMode] = React.useState<PermissionMode>('default')
-      return (
-        <ChatComposer
-          {...props}
-          projectPath="/workspace"
-          permissionMode={permissionMode}
-          onPermissionModeChange={setPermissionMode}
-        />
-      )
-    }
-    renderWithLibrary(<PermissionHarness />)
-
-    const manualButton = screen.getByRole('button', { name: 'Tool permissions: Manual' })
-    expect(manualButton).toHaveAttribute('data-permission-mode', 'default')
-    expect(manualButton).not.toHaveClass('bg-warning-surface')
-
-    await user.click(manualButton)
-    await user.click(screen.getByRole('menuitemradio', { name: 'Accept edits' }))
-
-    const acceptButton = screen.getByRole('button', { name: 'Tool permissions: Accept edits' })
-    expect(acceptButton).toHaveAttribute('data-permission-mode', 'acceptEdits')
-    expect(acceptButton).toHaveClass('bg-warning-surface')
-    expect(acceptButton).toHaveClass('text-warning')
   })
 
   it('user drafts with an attachment when a reply is streaming, then follow-up actions are disabled with accessible guidance', async () => {

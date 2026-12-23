@@ -1,5 +1,3 @@
-import '@testing-library/jest-dom/vitest'
-
 import { SidebarProvider } from '@mico/ui'
 import type { Conversation } from '@renderer/types/chat'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'

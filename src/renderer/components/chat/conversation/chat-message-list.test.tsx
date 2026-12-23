@@ -1,5 +1,3 @@
-import '@testing-library/jest-dom/vitest'
-
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type { RenderResult } from '@testing-library/react'
 import { act, render, screen } from '@testing-library/react'

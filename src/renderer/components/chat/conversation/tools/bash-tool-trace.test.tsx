@@ -9,10 +9,13 @@ afterEach(() => {
 })
 
 describe('Terminal output following', () => {
-  it('user expands terminal output when it contains formatting controls, then sees clean text', () => {
+  it('user expands terminal output when it contains formatting and OSC controls, then sees clean text', () => {
     render(
       <BashToolTrace
-        output={'\u001b[31merror\u001b(B\u001b[0m\nplain text'}
+        output={
+          '\u001b[31merror\u001b(B\u001b[0m\nplain text\n' +
+          '\u001b]8;;https://secret.example\u0007visible link\u001b]8;;\u001b\\\nfinished'
+        }
         stderr={'\u001b[33mwarning\u001b[0m'}
         isTruncated={false}
       />
@@ -20,7 +23,10 @@ describe('Terminal output following', () => {
 
     const viewport = screen.getByRole('log', { name: 'Terminal output' })
     expect(viewport).toHaveTextContent('errorplain text')
+    expect(viewport).toHaveTextContent('visible link')
+    expect(viewport).toHaveTextContent('finished')
     expect(viewport).toHaveTextContent('warning')
+    expect(viewport).not.toHaveTextContent('secret.example')
     expect(viewport).not.toHaveTextContent('\u001b')
     expect(viewport).not.toHaveTextContent('(B')
   })

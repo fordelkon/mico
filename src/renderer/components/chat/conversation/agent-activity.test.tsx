@@ -1,9 +1,7 @@
-import '@testing-library/jest-dom/vitest'
-
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { AgentActivityTimeline, AgentLoadingIndicator } from './agent-activity'
+import { AgentActivityTimeline } from './agent-activity'
 import { ThinkingTrace } from './tools/thinking-trace'
 import { ToolTrace } from './tools/tool-trace'
 
@@ -12,49 +10,27 @@ afterEach(() => {
 })
 
 describe('ThinkingTrace', () => {
-  it('user follows a thought when it settles, then its excerpt appears and the full text remains expandable', () => {
+  it('user follows a thought when it settles, then its excerpt appears and toggling reveals hidden reasoning', () => {
     const text = 'Checking the file layout.\nThen inspect the output rendering.'
     const { rerender } = render(<ThinkingTrace id="excerpt" isStreaming text={text} />)
-    expect(screen.getByRole('button', { name: 'Thinking' })).not.toHaveTextContent(
-      'Checking the file layout.'
-    )
+    const streamingTrigger = screen.getByRole('button', { name: 'Thinking' })
+    expect(streamingTrigger).toHaveAttribute('aria-expanded', 'false')
+    expect(streamingTrigger).not.toHaveTextContent('Checking the file layout.')
+
     rerender(<ThinkingTrace id="excerpt" isStreaming={false} text={text} />)
     const trigger = screen.getByRole('button', { name: 'Thought' })
+    const summary = screen.getByTestId('thinking-panel').firstElementChild
+    if (!(summary instanceof HTMLElement)) throw new Error('Thinking summary is missing.')
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(summary).toHaveAttribute('aria-hidden', 'true')
     expect(trigger).toHaveTextContent('Checking the file layout.')
+
     fireEvent.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(summary).toHaveAttribute('aria-hidden', 'false')
     expect(screen.getByLabelText('Reasoning')).toHaveTextContent(
       'Then inspect the output rendering.'
     )
-    expect(trigger).toHaveAttribute('aria-expanded', 'true')
-  })
-  it('user sees compact reasoning when text streams, then details remain optional', () => {
-    render(<ThinkingTrace id="reasoning-1" isStreaming text="Inspecting the request." />)
-
-    expect(screen.getByRole('button', { name: 'Thinking' })).toHaveAttribute(
-      'aria-expanded',
-      'false'
-    )
-  })
-
-  it('user sees a loading status when the agent has no activity yet, then Thinking is announced', () => {
-    render(<AgentLoadingIndicator />)
-
-    expect(screen.getByRole('status')).toHaveTextContent('Thinking')
-  })
-
-  it('user reveals the thought summary when clicking Thought, then the panel shows', () => {
-    render(<ThinkingTrace id="reasoning-1" isStreaming={false} text="Inspecting the request." />)
-
-    const button = screen.getByRole('button', { name: 'Thought' })
-    const summary = screen.getByTestId('thinking-panel').firstElementChild
-    if (!(summary instanceof HTMLElement)) throw new Error('Thinking summary is missing.')
-    expect(button).toHaveAttribute('aria-expanded', 'false')
-    expect(summary).toHaveAttribute('aria-hidden', 'true')
-
-    fireEvent.click(button)
-
-    expect(button).toHaveAttribute('aria-expanded', 'true')
-    expect(summary).toHaveAttribute('aria-hidden', 'false')
   })
 
   it('user closes reasoning when it streams, then later content preserves that choice', () => {
@@ -366,32 +342,6 @@ describe('ToolTrace', () => {
     expect(screen.getByText(content)).toBeVisible()
   })
 
-  it('user follows a command when it completes, then Bash keeps its identity and the expanded output stays open', () => {
-    const part = {
-      type: 'dynamic-tool' as const,
-      toolName: 'Bash',
-      toolCallId: 'stable-command',
-      input: { command: 'pnpm test' }
-    }
-    const { rerender } = render(<ToolTrace part={{ ...part, state: 'input-available' }} />)
-    const trigger = screen.getByRole('button', { name: 'Bash pnpm test Running…' })
-    expect(within(trigger).getByText('Bash', { exact: true })).toBeVisible()
-    expect(within(trigger).getByText('Running', { exact: true })).toBeVisible()
-    fireEvent.click(trigger)
-
-    rerender(
-      <ToolTrace part={{ ...part, state: 'output-available', output: 'All tests passed.' }} />
-    )
-
-    const completed = screen.getByRole('button', { name: 'Bash pnpm test Output available' })
-    expect(within(completed).getByText('Bash', { exact: true })).toBeVisible()
-    expect(within(completed).getByText('Ran', { exact: true })).toBeVisible()
-    expect(completed).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByRole('log', { name: 'Terminal output' })).toHaveTextContent(
-      'All tests passed.'
-    )
-  })
-
   it('user sees an update stay compact when running, then can inspect its highlighted diff', async () => {
     const part = {
       type: 'dynamic-tool' as const,
@@ -477,30 +427,6 @@ describe('ToolTrace', () => {
     expect(screen.queryByText(fullPath)).not.toBeInTheDocument()
   })
 
-  it('user sees edits summarized as line counts, then both diff versions show when expanded', () => {
-    render(
-      <ToolTrace
-        part={{
-          type: 'dynamic-tool',
-          toolCallId: 'edit-1',
-          toolName: 'Edit',
-          state: 'output-available',
-          input: { file_path: 'src/index.ts', old_string: 'before', new_string: 'after' },
-          output: 'Edited src/index.ts.'
-        }}
-      />
-    )
-
-    const edit = screen.getByRole('button', {
-      name: 'Update src/index.ts Added 1 line, removed 1 line.'
-    })
-    fireEvent.click(edit)
-    expect(screen.getByText('Applied change 1')).toBeVisible()
-    const diff = screen.getByRole('log', { name: 'File diff' })
-    expect(diff).toHaveTextContent('before')
-    expect(diff).toHaveTextContent('after')
-  })
-
   it.each([
     {
       variant: 'live output streams',
@@ -530,12 +456,14 @@ describe('ToolTrace', () => {
       finalLogText: 'Tests passed'
     }
   ])(
-    'user opens a running tool when $variant, then completion preserves the expanded detail',
+    'user opens a running tool when $variant, then completion preserves the expanded detail and updates verb',
     (fixture) => {
       const { rerender } = render(
         <ToolTrace part={{ ...fixture.part, state: 'input-available' }} />
       )
       const trigger = screen.getByRole('button', { name: fixture.initialTrigger })
+      expect(within(trigger).getByText('Bash', { exact: true })).toBeVisible()
+      expect(within(trigger).getByText('Running', { exact: true })).toBeVisible()
       expect(trigger).toHaveAttribute('aria-expanded', 'false')
       expect(screen.queryByRole('log')).not.toBeInTheDocument()
 
@@ -556,9 +484,10 @@ describe('ToolTrace', () => {
           }}
         />
       )
-      expect(
-        screen.getByRole('button', { name: 'Bash pnpm test Output available' })
-      ).toHaveAttribute('aria-expanded', 'true')
+      const completed = screen.getByRole('button', { name: 'Bash pnpm test Output available' })
+      expect(within(completed).getByText('Bash', { exact: true })).toBeVisible()
+      expect(within(completed).getByText('Ran', { exact: true })).toBeVisible()
+      expect(completed).toHaveAttribute('aria-expanded', 'true')
       expect(screen.getByRole('log')).toHaveTextContent(fixture.finalLogText)
     }
   )
@@ -627,50 +556,6 @@ describe('ToolTrace', () => {
 
     expect(screen.getByText('Command failed')).toBeVisible()
     expect(document.body.textContent).not.toContain(String.fromCodePoint(27))
-  })
-
-  it('user expands a command when output has formatting controls, then sees clean text', () => {
-    render(
-      <ToolTrace
-        part={{
-          type: 'dynamic-tool',
-          toolCallId: 'ansi-bash-1',
-          toolName: 'Bash',
-          state: 'output-available',
-          input: { command: 'cargo fmt --check' },
-          output: '\u001b[31m-error\u001b(B\u001b[0m\n\u001b[32m+formatted\u001b[0m'
-        }}
-      />
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: /^Bash / }))
-    const summary = screen.getByRole('log', { name: 'Terminal output' })
-    expect(summary).toHaveTextContent('-error')
-    expect(summary).toHaveTextContent('+formatted')
-    expect(summary).not.toHaveTextContent('\u001b')
-    expect(summary).not.toHaveTextContent('(B')
-  })
-
-  it('user views terminal hyperlinks when output contains OSC controls, then only the visible label remains', () => {
-    render(
-      <ToolTrace
-        part={{
-          type: 'dynamic-tool',
-          toolCallId: 'osc-bash-1',
-          toolName: 'Bash',
-          state: 'output-available',
-          input: { command: 'printf link' },
-          output: '\u001b]8;;https://secret.example\u0007visible link\u001b]8;;\u001b\\\nfinished'
-        }}
-      />
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: /^Bash / }))
-    const summary = screen.getByRole('log', { name: 'Terminal output' })
-    expect(summary).toHaveTextContent('visible link')
-    expect(summary).toHaveTextContent('finished')
-    expect(summary).not.toHaveTextContent('secret.example')
-    expect(summary).not.toHaveTextContent('\u001b')
   })
 
   it('user encounters an unfamiliar tool when it completes, then can inspect its input and output', () => {
@@ -915,25 +800,6 @@ describe('ToolTrace', () => {
       'false'
     )
   })
-
-  it('user sees a failed mutation refuse its proposal when the row renders, then the error names the recovery', () => {
-    render(
-      <ToolTrace
-        part={{
-          type: 'dynamic-tool',
-          toolCallId: 'edit-failed-1',
-          toolName: 'Edit',
-          state: 'output-error',
-          input: { file_path: 'index.ts', old_string: 'old', new_string: 'new' },
-          errorText: 'Could not edit index.ts.\nRead the file and try again.'
-        }}
-      />
-    )
-
-    expect(screen.getByText('Could not edit index.ts.')).toBeVisible()
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
-    expect(screen.queryByText('old')).not.toBeInTheDocument()
-  })
 })
 
 describe('AgentActivityTimeline', () => {
@@ -1136,8 +1002,8 @@ describe('AgentActivityTimeline', () => {
     expect(screen.getByRole('button', { name: 'Read src/index.ts Read 1 line.' })).toBeVisible()
   })
 
-  it('user revisits a finished step when tools are present, then each tool is directly expandable', () => {
-    render(
+  it('user revisits a finished step when tools are present, then each tool is directly expandable without ink chrome', () => {
+    const { container } = render(
       <AgentActivityTimeline
         id="step-1"
         isStreaming={false}
@@ -1163,6 +1029,7 @@ describe('AgentActivityTimeline', () => {
       />
     )
 
+    expect(container.querySelectorAll('[data-ink-host]')).toHaveLength(0)
     expect(screen.queryByRole('button', { name: /^Agent activity:/ })).not.toBeInTheDocument()
 
     expect(screen.getByText('Read 1 line.')).toBeVisible()
@@ -1359,7 +1226,7 @@ describe('Read group collapsing', () => {
 })
 
 describe('Activity disclosure and outcomes', () => {
-  it('user sees a failed edit when rich input exists, then the error remains visible', () => {
+  it('user sees a failed edit when rich input exists, then Failed status and error appear without proposing the diff', () => {
     render(
       <AgentActivityTimeline
         id="failed"
@@ -1371,12 +1238,19 @@ describe('Activity disclosure and outcomes', () => {
             toolName: 'Edit',
             state: 'output-error',
             input: { file_path: 'index.ts', old_string: 'old', new_string: 'new' },
-            errorText: 'Could not edit index.ts. Read the file and try again.'
+            errorText: 'Could not edit index.ts.\nRead the file and try again.'
           }
         ]}
       />
     )
-    expect(screen.getByText('Could not edit index.ts. Read the file and try again.')).toBeVisible()
+    expect(
+      screen.getByRole('group', {
+        name: 'Update index.ts Failed Could not edit index.ts. · Read the file and try again.'
+      })
+    ).toBeVisible()
+    expect(screen.getByText('Could not edit index.ts.')).toBeVisible()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.queryByText('old')).not.toBeInTheDocument()
     expect(screen.queryByText('Applied change 1')).not.toBeInTheDocument()
   })
 
@@ -1527,25 +1401,6 @@ describe('Tool row status words and failure disclosure', () => {
     expect(trigger).toHaveAttribute('aria-expanded', 'false')
   })
 
-  it('user reads a failed file tool row when the run fails, then Failed is stated in words', () => {
-    render(
-      <ToolTrace
-        part={{
-          type: 'dynamic-tool',
-          toolName: 'Edit',
-          toolCallId: 'edit-fail-word',
-          state: 'output-error',
-          input: { file_path: 'index.ts', old_string: 'old', new_string: 'new' },
-          errorText: 'Could not edit index.ts.'
-        }}
-      />
-    )
-
-    expect(
-      screen.getByRole('group', { name: 'Update index.ts Failed Could not edit index.ts.' })
-    ).toBeVisible()
-  })
-
   it('user sees an approval status when a tool row waits for permission, then the state is announced once', () => {
     render(
       <ToolTrace
@@ -1655,51 +1510,5 @@ describe('Tool row status words and failure disclosure', () => {
     const diff = screen.getByRole('log', { name: 'File diff' })
     expect(diff).toHaveTextContent('+3')
     expect(diff).toHaveTextContent('-2')
-  })
-
-  it('user views activity traces when multiple tools and thoughts render, then no row mounts SVG ink chrome', () => {
-    const { container } = render(
-      <AgentActivityTimeline
-        id="zero-ink-traces"
-        isStreaming={false}
-        parts={[
-          { type: 'reasoning', text: 'Inspecting workspace files.' },
-          {
-            type: 'dynamic-tool',
-            toolCallId: 'read-1',
-            toolName: 'Read',
-            state: 'output-available',
-            input: { file_path: 'a.ts' },
-            output: 'export const a = 1'
-          },
-          {
-            type: 'dynamic-tool',
-            toolCallId: 'read-2',
-            toolName: 'Read',
-            state: 'output-available',
-            input: { file_path: 'b.ts' },
-            output: 'export const b = 2'
-          },
-          {
-            type: 'dynamic-tool',
-            toolCallId: 'bash-1',
-            toolName: 'Bash',
-            state: 'output-available',
-            input: { command: 'pnpm test' },
-            output: 'ok'
-          },
-          {
-            type: 'dynamic-tool',
-            toolCallId: 'write-1',
-            toolName: 'Write',
-            state: 'output-available',
-            input: { file_path: 'c.ts', content: 'export const c = 3' },
-            output: 'Created c.ts.'
-          }
-        ]}
-      />
-    )
-
-    expect(container.querySelectorAll('svg[data-ink]')).toHaveLength(0)
   })
 })

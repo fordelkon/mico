@@ -1,6 +1,5 @@
-import '@testing-library/jest-dom/vitest'
-
 import { SidebarProvider } from '@mico/ui'
+import { stubWindowApi } from '@renderer/test/window-api'
 import type { Conversation } from '@renderer/types/chat'
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -32,19 +31,14 @@ const sidebarProps = {
 }
 
 let platform: 'darwin' | 'win32' | 'linux' = 'darwin'
-let apiDescriptor: PropertyDescriptor | undefined
 
 describe('AppSidebar', () => {
   beforeEach(() => {
     platform = 'darwin'
-    apiDescriptor = Object.getOwnPropertyDescriptor(window, 'api')
-    Object.defineProperty(window, 'api', {
-      configurable: true,
-      value: {
-        windowControls: {
-          get platform() {
-            return platform
-          }
+    stubWindowApi({
+      windowControls: {
+        get platform() {
+          return platform
         }
       }
     })
@@ -53,8 +47,6 @@ describe('AppSidebar', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
-    if (apiDescriptor) Object.defineProperty(window, 'api', apiDescriptor)
-    else Reflect.deleteProperty(window, 'api')
   })
 
   function renderSidebar(overrides: Partial<AppSidebarProps> = {}) {

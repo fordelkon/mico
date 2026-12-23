@@ -1,46 +1,10 @@
+import type { ThinkingSelection } from '@mico/coding-agent/contracts'
+import { FakeChatAPI } from '@renderer/test/fake-chat-api'
 import type { MicoUIMessage } from '@renderer/types/chat'
-import type { ThinkingSelection, TurnStreamEvent } from '@mico/coding-agent/contracts'
 import type { ChatAPI } from '@shared/ipc/contracts'
 import type { ChatTransport } from 'ai'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type ApprovalTransportEvent, ElectronChatTransport } from './electron-chat-transport'
-
-class FakeChatAPI implements ChatAPI {
-  readonly steerTurn = vi.fn<ChatAPI['steerTurn']>()
-  readonly listSteering = vi.fn<ChatAPI['listSteering']>()
-  async getSkillCatalog(): Promise<Awaited<ReturnType<ChatAPI['getSkillCatalog']>>> {
-    return { skills: [], diagnostics: [] }
-  }
-  async respondToPermission(): Promise<void> {}
-  readonly abortedRequestIds: string[] = []
-  readonly startedRequests: Parameters<ChatAPI['startTurn']>[0][] = []
-  readonly listeners = new Set<Parameters<ChatAPI['onTurnEvent']>[0]>()
-  unsubscribeCount = 0
-
-  async abortTurn(requestId: string): Promise<void> {
-    this.abortedRequestIds.push(requestId)
-  }
-
-  async getCapabilities(): Promise<null> {
-    return null
-  }
-
-  onTurnEvent(listener: Parameters<ChatAPI['onTurnEvent']>[0]): () => void {
-    this.listeners.add(listener)
-    return () => {
-      this.unsubscribeCount += 1
-      this.listeners.delete(listener)
-    }
-  }
-
-  async startTurn(request: Parameters<ChatAPI['startTurn']>[0]): Promise<void> {
-    this.startedRequests.push(request)
-  }
-
-  emit(event: TurnStreamEvent): void {
-    for (const listener of this.listeners) listener(event)
-  }
-}
 
 function createTransport(getThinkingEffort: () => ThinkingSelection = () => 'default') {
   const api = new FakeChatAPI()

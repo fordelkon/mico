@@ -1,5 +1,3 @@
-import '@testing-library/jest-dom/vitest'
-
 import type { SessionDiagnostics } from '@shared/ipc/schemas/diagnostics'
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'

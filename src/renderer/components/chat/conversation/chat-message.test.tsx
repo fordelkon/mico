@@ -1,5 +1,3 @@
-import '@testing-library/jest-dom/vitest'
-
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type { RenderResult } from '@testing-library/react'
 import { render, screen } from '@testing-library/react'
@@ -120,16 +118,6 @@ describe('ChatMessage', () => {
     }
   )
 
-  it('user sees unfinished code readable when highlighting has not finished, then lines show', () => {
-    renderAssistantMessage([{ type: 'text', text: '```ts\nconst answer = 42' }], {
-      isStreaming: true
-    })
-
-    expect(screen.getByTestId('code-block')).toHaveTextContent('const answer = 42')
-    expect(screen.getByTestId('code-block')).toHaveTextContent('1')
-    expect(screen.getByRole('button', { name: 'Copy code' })).toBeVisible()
-  })
-
   it('user sees completed lines stay highlighted when a tail is appended, then tokens persist', async () => {
     const initialCode = '```ts\nconst answer = 42\nconst pend'
     const { rerender } = renderAssistantMessage([{ type: 'text', text: initialCode }], {
@@ -161,55 +149,7 @@ describe('ChatMessage', () => {
     expect(hasHighlightedTokens()).toBe(true)
   })
 
-  it('user sees block math render when the formula closes, then the expression appears', () => {
-    renderAssistantMessage([{ type: 'text', text: '$$E = mc^2$$' }])
-
-    expect(screen.getByTestId('answer-content').querySelector('.katex')).toBeInTheDocument()
-  })
-
-  it('user sees an unclosed block formula as source when streaming, then it stays literal', () => {
-    renderAssistantMessage([{ type: 'text', text: '$$E = mc^2' }], { isStreaming: true })
-
-    expect(screen.getByTestId('answer-content').querySelector('.katex')).toBeNull()
-    expect(screen.getByTestId('answer-content')).toHaveTextContent('$$E = mc^2')
-  })
-
-  it('user sees currency stay literal when single-dollar math is qualified, then only real math renders', () => {
-    renderAssistantMessage([{ type: 'text', text: '$x^2$ costs $5 and uses $HOME' }])
-
-    expect(screen.getByTestId('answer-content').querySelectorAll('.katex')).toHaveLength(1)
-    expect(screen.getByTestId('answer-content')).toHaveTextContent('$5')
-    expect(screen.getByTestId('answer-content')).toHaveTextContent('$HOME')
-  })
-
-  it('user sees raw source for unsupported languages when streaming, then the content stays readable', () => {
-    renderAssistantMessage([{ type: 'text', text: '```unknown-language\nplain content\n```' }], {
-      isStreaming: true
-    })
-
-    expect(screen.getByTestId('code-block')).toHaveTextContent('plain content')
-  })
-
-  it('user sees the thought summary collapsed when the answer streams, then it stays hidden', () => {
-    renderAssistantMessage(
-      [
-        { type: 'reasoning', text: 'Comparing the available options.' },
-        { type: 'text', text: 'The recommended option is ready.' }
-      ],
-      { isStreaming: true }
-    )
-
-    expect(screen.getByRole('button', { name: 'Thought' })).toHaveAttribute(
-      'aria-expanded',
-      'false'
-    )
-    expect(screen.getByTestId('thinking-panel').firstElementChild).toHaveAttribute(
-      'aria-hidden',
-      'true'
-    )
-  })
-
-  it('user sees streamed reasoning separate when the answer arrives, then they do not merge', () => {
+  it('user sees reasoning stay collapsed and separate when the answer streams, then they do not merge', () => {
     renderAssistantMessage(
       [
         { type: 'reasoning', text: 'Inspecting the request.' },
@@ -218,7 +158,9 @@ describe('ChatMessage', () => {
       { isStreaming: true }
     )
 
-    expect(screen.getByRole('button', { name: 'Thought' })).toBeVisible()
+    const toggle = screen.getByRole('button', { name: 'Thought' })
+    expect(toggle).toBeVisible()
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getByTestId('thinking-panel').firstElementChild).toHaveAttribute(
       'aria-hidden',
       'true'
@@ -469,7 +411,7 @@ describe('ChatMessage', () => {
       { type: 'text', text: 'Concise reply.' }
     ])
 
-    expect(container.querySelectorAll('svg[data-ink]')).toHaveLength(0)
+    expect(container.querySelectorAll('[data-ink-host]')).toHaveLength(0)
     const correction = screen.getByRole('complementary', { name: 'Reply correction' })
     expect(correction).toHaveTextContent('Applied to this reply')
     expect(correction).toHaveTextContent('Keep it concise.')

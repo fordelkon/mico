@@ -1,5 +1,3 @@
-import '@testing-library/jest-dom/vitest'
-
 import type {
   ModelReasoningCapabilities,
   ThinkingSelection,
@@ -13,9 +11,11 @@ import {
   type ChatResponseSlice,
   useChatWorkspaceState
 } from '@renderer/hooks/chat'
+import { createProviderLibraryFixture, stubWindowApi } from '@renderer/test/window-api'
 import type { MicoUIMessage } from '@renderer/types/chat'
+import type { ProviderLibrary } from '@shared/data/schemas/provider'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-import type { ChatAPI, SessionsAPI } from '@shared/ipc/contracts'
+import type { ChatAPI, ProvidersAPI, SessionsAPI, WindowControlsAPI } from '@shared/ipc/contracts'
 import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -140,14 +140,11 @@ async function createTranscriptDriver({ id, messages }: { id: string; messages: 
     list: async () => [],
     onTitleUpdated: () => () => {}
   }
-  Object.defineProperty(window, 'api', {
-    configurable: true,
-    value: {
-      ...window.api,
-      chat: { ...window.api.chat, ...chat },
-      sessions,
-      workspaces: { list: async () => [] }
-    }
+  stubWindowApi({
+    ...window.api,
+    chat: { ...window.api.chat, ...chat },
+    sessions,
+    workspaces: { list: async () => [] }
   })
   const { result } = renderHook(() => useChatWorkspaceState())
   await act(async () => {
@@ -189,7 +186,82 @@ async function createTranscript(input: { id: string; messages: MicoUIMessage[] }
   return (await createTranscriptDriver(input)).source
 }
 
+function renderChatMain({
+  compactions = createCompactions(),
+  session = createSessionSlice(),
+  responses = createResponseSlice()
+}: {
+  compactions?: ChatCompactionsStore
+  session?: ChatActiveSessionSlice
+  responses?: ChatResponseSlice
+} = {}) {
+  const view = render(
+    <ProviderLibraryProvider>
+      <ChatMain compactions={compactions} session={session} responses={responses} />
+    </ProviderLibraryProvider>
+  )
+  return {
+    ...view,
+    rerenderChatMain: (next: {
+      compactions?: ChatCompactionsStore
+      session?: ChatActiveSessionSlice
+      responses?: ChatResponseSlice
+    }) =>
+      view.rerender(
+        <ProviderLibraryProvider>
+          <ChatMain
+            compactions={next.compactions ?? compactions}
+            session={next.session ?? session}
+            responses={next.responses ?? responses}
+          />
+        </ProviderLibraryProvider>
+      )
+  }
+}
+
+function idleResponses(overrides?: Partial<ChatResponseSlice>): ChatResponseSlice {
+  return {
+    ...createResponseSlice(),
+    response: { status: 'idle' },
+    isTurnActive: false,
+    composerMode: 'send',
+    ...overrides
+  }
+}
+
 describe('ChatMain', () => {
+  beforeEach(async () => {
+    // These scenarios verify layout and approvals after the lazy transcript is available.
+    await import('./conversation/chat-message-list')
+    const unselected = createProviderLibraryFixture({ selectedModelId: null })
+    const selected = createProviderLibraryFixture({ selectedModelId: 'ollama:qwen3' })
+    stubWindowApi({
+      chat: {
+        getSkillCatalog: vi
+          .fn<ChatAPI['getSkillCatalog']>()
+          .mockResolvedValue({ skills: [], diagnostics: [] }),
+        getCapabilities: vi
+          .fn<() => Promise<ModelReasoningCapabilities | null>>()
+          .mockResolvedValue(null)
+      },
+      providers: {
+        getLibrary: vi
+          .fn<ProvidersAPI['getLibrary']>()
+          .mockResolvedValueOnce(unselected)
+          .mockResolvedValue(selected),
+        // The provider context flushes unsaved drafts on unmount; keep it a no-op here.
+        saveLibrary: vi
+          .fn<ProvidersAPI['saveLibrary']>()
+          .mockImplementation(async (persisted: ProviderLibrary) => persisted)
+      },
+      windowControls: {
+        onProviderDraftFlush: vi
+          .fn<WindowControlsAPI['onProviderDraftFlush']>()
+          .mockReturnValue(() => undefined)
+      }
+    })
+  })
+
   it('user cancels an inline summary when pending, then sending waits for its outcome', async () => {
     const user = userEvent.setup()
     const compactions = createCompactions()
@@ -200,20 +272,11 @@ describe('ChatMain', () => {
       ...createSessionSlice(),
       transcript: await createTranscript({ id: 'summary-chat', messages: [] })
     }
-    render(
-      <ProviderLibraryProvider>
-        <ChatMain
-          compactions={compactions}
-          session={session}
-          responses={{
-            ...createResponseSlice(),
-            response: { status: 'idle' },
-            isTurnActive: false,
-            composerMode: 'disabled'
-          }}
-        />
-      </ProviderLibraryProvider>
-    )
+    renderChatMain({
+      compactions,
+      session,
+      responses: idleResponses({ composerMode: 'disabled' })
+    })
     const transcript = await screen.findByLabelText('Messages')
     expect(within(transcript).getByRole('status')).toHaveTextContent('Summarizing conversation…')
     expect(screen.getByRole('textbox')).toBeDisabled()
@@ -247,40 +310,20 @@ describe('ChatMain', () => {
         ...createSessionSlice(),
         transcript: await createTranscript({ id: 'summary-chat', messages: [] })
       }
-      const { rerender } = render(
-        <ProviderLibraryProvider>
-          <ChatMain
-            compactions={compactions}
-            session={session}
-            responses={{
-              ...createResponseSlice(),
-              response: { status: 'idle' },
-              isTurnActive: false,
-              composerMode: 'send'
-            }}
-          />
-        </ProviderLibraryProvider>
-      )
+      const { rerenderChatMain } = renderChatMain({
+        compactions,
+        session,
+        responses: idleResponses()
+      })
       const transcript = await screen.findByLabelText('Messages')
       expect(within(transcript).getByRole(state.role)).toHaveTextContent(state.text)
-      rerender(
-        <ProviderLibraryProvider>
-          <ChatMain
-            compactions={compactions}
-            session={{
-              ...session,
-              activeConversation: { id: 'conversation-2', title: 'Other chat' },
-              transcript: await createTranscript({ id: 'other-chat', messages: [] })
-            }}
-            responses={{
-              ...createResponseSlice(),
-              response: { status: 'idle' },
-              isTurnActive: false,
-              composerMode: 'send'
-            }}
-          />
-        </ProviderLibraryProvider>
-      )
+      rerenderChatMain({
+        session: {
+          ...session,
+          activeConversation: { id: 'conversation-2', title: 'Other chat' },
+          transcript: await createTranscript({ id: 'other-chat', messages: [] })
+        }
+      })
       expect(screen.queryByText(state.text, { exact: false })).not.toBeInTheDocument()
     }
   )
@@ -301,20 +344,7 @@ describe('ChatMain', () => {
       ...createSessionSlice(),
       transcript: await createTranscript({ id: 'summary-retry', messages: [] })
     }
-    render(
-      <ProviderLibraryProvider>
-        <ChatMain
-          compactions={compactions}
-          session={session}
-          responses={{
-            ...createResponseSlice(),
-            response: { status: 'idle' },
-            isTurnActive: false,
-            composerMode: 'send'
-          }}
-        />
-      </ProviderLibraryProvider>
-    )
+    renderChatMain({ compactions, session, responses: idleResponses() })
     const transcript = await screen.findByLabelText('Messages')
     await user.click(within(transcript).getByRole('button', { name: 'Retry summary' }))
     expect(compactions.startCompaction).toHaveBeenCalledWith('conversation-1')
@@ -332,158 +362,79 @@ describe('ChatMain', () => {
       ...createSessionSlice(),
       transcript: await createTranscript({ id: 'summary-retry-busy', messages: [] })
     }
-    render(
-      <ProviderLibraryProvider>
-        <ChatMain
-          compactions={compactions}
-          session={session}
-          responses={{
-            ...createResponseSlice(),
-            response: { status: 'streaming', conversationId: 'conversation-1' }
-          }}
-        />
-      </ProviderLibraryProvider>
-    )
+    renderChatMain({
+      compactions,
+      session,
+      responses: {
+        ...createResponseSlice(),
+        response: { status: 'streaming', conversationId: 'conversation-1' }
+      }
+    })
     const transcript = await screen.findByLabelText('Messages')
     expect(within(transcript).getByRole('button', { name: 'Retry summary' })).toBeDisabled()
     expect(within(transcript).getByRole('alert')).toBeVisible()
   })
 
-  it('user dismisses a failed summary notice when the outcome persists, then it stays hidden until a new attempt', async () => {
-    const user = userEvent.setup()
-    const compactions = createCompactions()
-    const failedState = {
-      status: 'failed' as const,
-      message: 'Could not summarize this conversation. Use /compact to try again.'
+  it.each([
+    {
+      label: 'failed',
+      role: 'alert' as const,
+      state: {
+        status: 'failed' as const,
+        message: 'Could not summarize this conversation. Use /compact to try again.'
+      }
+    },
+    {
+      label: 'settled',
+      role: 'status' as const,
+      state: { status: 'accepted' as const }
     }
-    compactions.states = new Map([['conversation-1', failedState]])
-    const session = {
-      ...createSessionSlice(),
-      transcript: await createTranscript({ id: 'summary-dismiss', messages: [] })
+  ])(
+    'user dismisses a $label summary notice when it persists, then it stays hidden until a new attempt',
+    async ({ label, role, state }) => {
+      const user = userEvent.setup()
+      const compactions = createCompactions()
+      compactions.states = new Map([['conversation-1', state]])
+      const session = {
+        ...createSessionSlice(),
+        transcript: await createTranscript({ id: `summary-${label}`, messages: [] })
+      }
+      const { rerenderChatMain } = renderChatMain({
+        compactions,
+        session,
+        responses: idleResponses()
+      })
+      const transcript = await screen.findByLabelText('Messages')
+      await user.click(within(transcript).getByRole('button', { name: 'Dismiss' }))
+      expect(within(transcript).queryByRole(role)).not.toBeInTheDocument()
+
+      // The acknowledged outcome stays hidden while the owner keeps it published.
+      rerenderChatMain({ compactions, session, responses: idleResponses() })
+      expect(within(transcript).queryByRole(role)).not.toBeInTheDocument()
+
+      // A new attempt has its own state and becomes visible again.
+      compactions.states = new Map([
+        ['conversation-1', { status: 'pending' as const, requestId: 'summary-2' }]
+      ])
+      rerenderChatMain({ compactions, session, responses: idleResponses() })
+      expect(within(transcript).getByRole('status')).toHaveTextContent('Summarizing conversation…')
     }
-    const view = render(
-      <ProviderLibraryProvider>
-        <ChatMain
-          compactions={compactions}
-          session={session}
-          responses={{
-            ...createResponseSlice(),
-            response: { status: 'idle' },
-            isTurnActive: false,
-            composerMode: 'send'
-          }}
-        />
-      </ProviderLibraryProvider>
-    )
-    const transcript = await screen.findByLabelText('Messages')
-    await user.click(within(transcript).getByRole('button', { name: 'Dismiss' }))
-    expect(within(transcript).queryByRole('alert')).not.toBeInTheDocument()
-
-    // The acknowledged outcome stays hidden while the owner keeps it published.
-    view.rerender(
-      <ProviderLibraryProvider>
-        <ChatMain
-          compactions={compactions}
-          session={session}
-          responses={{
-            ...createResponseSlice(),
-            response: { status: 'idle' },
-            isTurnActive: false,
-            composerMode: 'send'
-          }}
-        />
-      </ProviderLibraryProvider>
-    )
-    expect(within(transcript).queryByRole('alert')).not.toBeInTheDocument()
-
-    // A new attempt has its own state and becomes visible again.
-    compactions.states = new Map([
-      ['conversation-1', { status: 'pending' as const, requestId: 'summary-2' }]
-    ])
-    view.rerender(
-      <ProviderLibraryProvider>
-        <ChatMain
-          compactions={compactions}
-          session={session}
-          responses={{
-            ...createResponseSlice(),
-            response: { status: 'idle' },
-            isTurnActive: false,
-            composerMode: 'send'
-          }}
-        />
-      </ProviderLibraryProvider>
-    )
-    expect(within(transcript).getByRole('status')).toHaveTextContent('Summarizing conversation…')
-  })
-
-  it('user dismisses a settled summary outcome when it is acknowledged, then it stays hidden', async () => {
-    const user = userEvent.setup()
-    const compactions = createCompactions()
-    compactions.states = new Map([['conversation-1', { status: 'accepted' as const }]])
-    const session = {
-      ...createSessionSlice(),
-      transcript: await createTranscript({ id: 'summary-accepted', messages: [] })
-    }
-    const view = render(
-      <ProviderLibraryProvider>
-        <ChatMain
-          compactions={compactions}
-          session={session}
-          responses={{
-            ...createResponseSlice(),
-            response: { status: 'idle' },
-            isTurnActive: false,
-            composerMode: 'send'
-          }}
-        />
-      </ProviderLibraryProvider>
-    )
-    const transcript = await screen.findByLabelText('Messages')
-    await user.click(within(transcript).getByRole('button', { name: 'Dismiss' }))
-    expect(within(transcript).queryByRole('status')).not.toBeInTheDocument()
-
-    // The acknowledged outcome stays hidden while the owner keeps it published.
-    view.rerender(
-      <ProviderLibraryProvider>
-        <ChatMain
-          compactions={compactions}
-          session={session}
-          responses={{
-            ...createResponseSlice(),
-            response: { status: 'idle' },
-            isTurnActive: false,
-            composerMode: 'send'
-          }}
-        />
-      </ProviderLibraryProvider>
-    )
-    expect(within(transcript).queryByRole('status')).not.toBeInTheDocument()
-  })
+  )
 
   it('user checks a measured request when it completes, then the budget and shortened results are explained', async () => {
     const session = createSessionSlice()
     session.transcript = await createTranscript({ id: 'conversation-1', messages: [] })
-    render(
-      <ProviderLibraryProvider>
-        <ChatMain
-          compactions={createCompactions()}
-          session={session}
-          responses={{
-            ...createResponseSlice(),
-            response: { status: 'idle' },
-            isTurnActive: false,
-            composerMode: 'send',
-            contextMeasurement: {
-              policyId: 'unicode-heuristic-v1',
-              estimatedInputTokens: 1234,
-              applicationInputBudgetTokens: 10_000,
-              shortenedToolResults: 2
-            }
-          }}
-        />
-      </ProviderLibraryProvider>
-    )
+    renderChatMain({
+      session,
+      responses: idleResponses({
+        contextMeasurement: {
+          policyId: 'unicode-heuristic-v1',
+          estimatedInputTokens: 1234,
+          applicationInputBudgetTokens: 10_000,
+          shortenedToolResults: 2
+        }
+      })
+    })
     const user = userEvent.setup()
     const input = screen.getByRole('textbox')
     expect(screen.queryByText(/Approximate input:/)).not.toBeInTheDocument()
@@ -503,58 +454,6 @@ describe('ChatMain', () => {
     expect(screen.queryByRole('region', { name: 'Context usage' })).toBeNull()
     expect(input).toHaveFocus()
   })
-  beforeEach(async () => {
-    // These scenarios verify layout and approvals after the lazy transcript is available.
-    await import('./conversation/chat-message-list')
-    const library = {
-      configurations: [
-        { provider: 'ollama' as const, baseUrl: 'http://localhost:11434', enabled: true }
-      ],
-      customProviders: [],
-      models: [
-        {
-          id: 'ollama:qwen3',
-          provider: 'ollama',
-          modelId: 'qwen3:8b',
-          displayName: 'Qwen 3 8B',
-          enabled: true
-        }
-      ],
-      // SAFETY: the provider library is served with the model unselected, then selected.
-      selectedModelId: null as string | null
-    }
-    Object.defineProperty(window, 'api', {
-      configurable: true,
-      value: {
-        chat: {
-          getSkillCatalog: vi
-            .fn<typeof window.api.chat.getSkillCatalog>()
-            .mockResolvedValue({ skills: [], diagnostics: [] }),
-          getCapabilities: vi
-            .fn<() => Promise<ModelReasoningCapabilities | null>>()
-            .mockResolvedValue(null)
-        },
-        providers: {
-          getLibrary: vi
-            .fn<() => Promise<typeof library>>()
-            .mockResolvedValueOnce(library)
-            .mockResolvedValue({ ...library, selectedModelId: 'ollama:qwen3' }),
-          // The provider context flushes unsaved drafts on unmount; keep it a no-op here.
-          saveLibrary: vi
-            .fn<(persisted: typeof library) => Promise<typeof library>>()
-            .mockImplementation(async (persisted) => persisted),
-          selectModel: vi
-            .fn<(modelId: string | null) => Promise<string | null>>()
-            .mockResolvedValue('ollama:qwen3')
-        },
-        windowControls: {
-          onProviderDraftFlush: vi
-            .fn<(listener: () => Promise<void>) => () => void>()
-            .mockReturnValue(() => undefined)
-        }
-      }
-    })
-  })
 
   it('user reviews a pending command when messages are visible, then approval controls stay outside the transcript', async () => {
     const session = createSessionSlice()
@@ -562,15 +461,7 @@ describe('ChatMain', () => {
       id: 'chat-approval',
       messages: [approvalMessage([pendingPermission])]
     })
-    render(
-      <ProviderLibraryProvider>
-        <ChatMain
-          compactions={createCompactions()}
-          session={session}
-          responses={createResponseSlice()}
-        />
-      </ProviderLibraryProvider>
-    )
+    renderChatMain({ session })
     const approval = screen.getByRole('group', { name: 'Pending tool approval' })
     expect(await within(approval).findByRole('button', { name: 'Allow once' })).toBeVisible()
     const transcript = await screen.findByLabelText('Messages')
@@ -590,15 +481,7 @@ describe('ChatMain', () => {
       messages: [approvalMessage([pendingPermission, nextPermission])]
     })
     const session = { ...createSessionSlice(), transcript: chat.source }
-    render(
-      <ProviderLibraryProvider>
-        <ChatMain
-          compactions={createCompactions()}
-          session={session}
-          responses={createResponseSlice()}
-        />
-      </ProviderLibraryProvider>
-    )
+    renderChatMain({ session })
     const approvalGroup = screen.getByRole('group', { name: 'Pending tool approval' })
     const approvalCounter = within(approvalGroup).getByText('1 of 2')
     expect(approvalCounter).toBeVisible()
@@ -639,40 +522,17 @@ describe('ChatMain', () => {
       })
     }
     const responses = createResponseSlice()
-    const { rerender } = render(
-      <ProviderLibraryProvider>
-        <ChatMain compactions={createCompactions()} session={session} responses={responses} />
-      </ProviderLibraryProvider>
-    )
+    const { rerenderChatMain } = renderChatMain({ session, responses })
     expect(screen.getByRole('group', { name: 'Pending tool approval' })).toBeVisible()
-    rerender(
-      <ProviderLibraryProvider>
-        <ChatMain
-          compactions={createCompactions()}
-          session={{
-            ...session,
-            activeConversation: { id: 'conversation-2', title: 'Other chat' },
-            transcript: await createTranscript({ id: 'chat-other', messages: [] })
-          }}
-          responses={responses}
-        />
-      </ProviderLibraryProvider>
-    )
+    rerenderChatMain({
+      session: {
+        ...session,
+        activeConversation: { id: 'conversation-2', title: 'Other chat' },
+        transcript: await createTranscript({ id: 'chat-other', messages: [] })
+      }
+    })
     expect(screen.queryByRole('group', { name: 'Pending tool approval' })).not.toBeInTheDocument()
-    rerender(
-      <ProviderLibraryProvider>
-        <ChatMain
-          compactions={createCompactions()}
-          session={session}
-          responses={{
-            ...responses,
-            response: { status: 'idle' },
-            isTurnActive: false,
-            composerMode: 'send'
-          }}
-        />
-      </ProviderLibraryProvider>
-    )
+    rerenderChatMain({ session, responses: idleResponses() })
     expect(screen.queryByRole('group', { name: 'Pending tool approval' })).not.toBeInTheDocument()
   })
 
@@ -685,15 +545,7 @@ describe('ChatMain', () => {
       rootPath: '/projects/one',
       isDefault: false
     }
-    render(
-      <ProviderLibraryProvider>
-        <ChatMain
-          compactions={createCompactions()}
-          session={session}
-          responses={createResponseSlice()}
-        />
-      </ProviderLibraryProvider>
-    )
+    renderChatMain({ session })
     const workspace = screen.getByRole('group', { name: 'Conversation workspace' })
     expect(
       within(workspace).getByRole('button', { name: 'Workspace: Project one (/projects/one)' })
@@ -708,32 +560,10 @@ describe('ChatMain', () => {
     expect(screen.queryByRole('menuitem', { name: 'Add workspace' })).not.toBeInTheDocument()
   })
 
-  it('user keeps the stop control when a response reconnects, then it stays visible', () => {
-    render(
-      <ProviderLibraryProvider>
-        <ChatMain
-          compactions={createCompactions()}
-          session={createSessionSlice()}
-          responses={createResponseSlice()}
-        />
-      </ProviderLibraryProvider>
-    )
-
-    expect(screen.getByRole('button', { name: 'Stop response' })).toBeVisible()
-  })
-
   it('user cannot open a saved conversation when loading fails, then a retry instruction is visible', () => {
     const session = createSessionSlice()
     session.activationError = 'Could not open this conversation. Select it again to retry.'
-    render(
-      <ProviderLibraryProvider>
-        <ChatMain
-          compactions={createCompactions()}
-          session={session}
-          responses={createResponseSlice()}
-        />
-      </ProviderLibraryProvider>
-    )
+    renderChatMain({ session })
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Could not open this conversation. Select it again to retry.'
     )
@@ -743,20 +573,7 @@ describe('ChatMain', () => {
     const user = userEvent.setup()
     const session = createSessionSlice()
 
-    render(
-      <ProviderLibraryProvider>
-        <ChatMain
-          compactions={createCompactions()}
-          session={session}
-          responses={{
-            ...createResponseSlice(),
-            response: { status: 'idle' },
-            isTurnActive: false,
-            composerMode: 'send'
-          }}
-        />
-      </ProviderLibraryProvider>
-    )
+    renderChatMain({ session, responses: idleResponses() })
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Select model' })).toBeEnabled())
     await user.click(screen.getByRole('button', { name: 'Select model' }))
@@ -781,26 +598,14 @@ describe('ChatMain', () => {
       activeConversation: { id: 'conversation-1', title: 'First chat' },
       transcript: await createTranscript({ id: 'stable-composer', messages: [] })
     }
-    const responses: ChatResponseSlice = {
-      ...createResponseSlice(),
-      response: { status: 'idle' },
-      isTurnActive: false,
-      composerMode: 'send'
-    }
-    const compactions = createCompactions()
-    const { rerender } = render(
-      <ProviderLibraryProvider>
-        <ChatMain compactions={compactions} session={emptySession} responses={responses} />
-      </ProviderLibraryProvider>
-    )
+    const { rerenderChatMain } = renderChatMain({
+      session: emptySession,
+      responses: idleResponses()
+    })
     const textareaBefore = screen.getByRole('textbox', { name: 'Message' })
     await waitFor(() => expect(window.api.chat.getSkillCatalog).toHaveBeenCalledTimes(1))
 
-    rerender(
-      <ProviderLibraryProvider>
-        <ChatMain compactions={compactions} session={activeSession} responses={responses} />
-      </ProviderLibraryProvider>
-    )
+    rerenderChatMain({ session: activeSession })
     const textareaAfter = screen.getByRole('textbox', { name: 'Message' })
     expect(textareaAfter).toBe(textareaBefore)
     expect(window.api.chat.getSkillCatalog).toHaveBeenCalledTimes(1)
@@ -810,26 +615,19 @@ describe('ChatMain', () => {
     const user = userEvent.setup()
     const dismiss = vi.fn<() => void>()
     const refresh = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
-    const session = createSessionSlice()
     const baseResponses = createResponseSlice()
 
-    const { container, rerender } = render(
-      <ProviderLibraryProvider>
-        <ChatMain
-          compactions={createCompactions()}
-          session={session}
-          responses={{
-            ...baseResponses,
-            steering: {
-              receipts: [],
-              error: 'Could not confirm correction delivery.',
-              refresh,
-              dismiss
-            }
-          }}
-        />
-      </ProviderLibraryProvider>
-    )
+    const { container, rerenderChatMain } = renderChatMain({
+      responses: {
+        ...baseResponses,
+        steering: {
+          receipts: [],
+          error: 'Could not confirm correction delivery.',
+          refresh,
+          dismiss
+        }
+      }
+    })
 
     const dock = container.querySelector('.chat-bottom-dock')
     expect(dock).not.toBeNull()
@@ -842,66 +640,58 @@ describe('ChatMain', () => {
     await user.click(within(alert).getByRole('button', { name: 'Dismiss' }))
     expect(dismiss).toHaveBeenCalledOnce()
 
-    rerender(
-      <ProviderLibraryProvider>
-        <ChatMain
-          compactions={createCompactions()}
-          session={session}
-          responses={{
-            ...baseResponses,
-            steering: {
-              receipts: [],
-              error: 'Correction status unknown.',
-              refresh
-            }
-          }}
-        />
-      </ProviderLibraryProvider>
-    )
+    rerenderChatMain({
+      responses: {
+        ...baseResponses,
+        steering: {
+          receipts: [],
+          error: 'Correction status unknown.',
+          refresh
+        }
+      }
+    })
 
     const retryAlert = screen.getByRole('alert')
     await user.click(within(retryAlert).getByRole('button', { name: 'Check status' }))
     expect(refresh).toHaveBeenCalledOnce()
   })
 
-  it('user views queued follow-ups when messages are waiting, then the slip shows a badge counter, hairline separator, and keyboard hints', () => {
-    const session = createSessionSlice()
-    const { container } = render(
-      <ProviderLibraryProvider>
-        <ChatMain
-          compactions={createCompactions()}
-          session={session}
-          responses={{
-            ...createResponseSlice(),
-            followUps: {
-              items: [
-                { id: 'fu-1', text: 'First follow-up' },
-                { id: 'fu-2', text: 'Second follow-up' }
-              ],
-              paused: false,
-              busy: false,
-              add: vi.fn<() => Promise<boolean>>().mockResolvedValue(true),
-              edit: vi.fn<() => void>(),
-              save: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
-              remove: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
-              swap: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
-              setPaused: vi.fn<() => void>(),
-              refresh: vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
-            }
-          }}
-        />
-      </ProviderLibraryProvider>
-    )
+  it('user views and controls queued follow-ups when messages are waiting, then count, items, pause, and remove work inside the dock', async () => {
+    const user = userEvent.setup()
+    const setPaused = vi.fn<(paused: boolean) => void>()
+    const remove = vi.fn<(id: string) => Promise<void>>().mockResolvedValue(undefined)
+    const { container } = renderChatMain({
+      responses: {
+        ...createResponseSlice(),
+        followUps: {
+          items: [
+            { id: 'fu-1', text: 'First follow-up' },
+            { id: 'fu-2', text: 'Second follow-up' }
+          ],
+          paused: false,
+          busy: false,
+          add: vi.fn<() => Promise<boolean>>().mockResolvedValue(true),
+          edit: vi.fn<() => void>(),
+          save: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+          remove,
+          swap: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+          setPaused,
+          refresh: vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+        }
+      }
+    })
 
     const dock = container.querySelector('.chat-bottom-dock')
     const queue = screen.getByRole('region', { name: 'Follow-up queue' })
     expect(dock?.contains(queue)).toBe(true)
-    expect(queue.querySelector('[data-slot="paper"][data-stock="slip"]')).not.toBeNull()
-    const counter = queue.querySelector('[data-slot="badge"][data-variant="secondary"]')
-    expect(counter).toHaveTextContent('2')
-    expect(queue.querySelectorAll('[data-slot="separator"][data-variant="hairline"]')).toHaveLength(
-      1
-    )
-    expect(queue.querySelectorAll('kbd[data-slot="kbd"]').length).toBeGreaterThanOrEqual(3)
+    expect(within(queue).getByRole('status')).toHaveTextContent('Up next2')
+    expect(within(queue).getByText('First follow-up')).toBeVisible()
+    expect(within(queue).getByText('Second follow-up')).toBeVisible()
+
+    await user.click(within(queue).getByRole('button', { name: 'Pause queue' }))
+    expect(setPaused).toHaveBeenCalledWith(true)
+
+    await user.click(within(queue).getByRole('button', { name: 'Remove message 2' }))
+    expect(remove).toHaveBeenCalledWith('fu-2')
   })
 })

@@ -1,5 +1,3 @@
-import '@testing-library/jest-dom/vitest'
-
 import { ProviderLibraryProvider } from '@renderer/components/providers/provider-library'
 import type { ProviderLibrary } from '@shared/data/schemas/provider'
 import type { ChatAPI, ProvidersAPI, WindowControlsAPI } from '@shared/ipc/contracts'

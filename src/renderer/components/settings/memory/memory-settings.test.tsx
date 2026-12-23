@@ -1,4 +1,3 @@
-import '@testing-library/jest-dom/vitest'
 import type { MemoryRequest, MemoryView } from '@shared/ipc/schemas/memory'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'

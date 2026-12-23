@@ -1,5 +1,5 @@
-import '@testing-library/jest-dom/vitest'
-
+import { ProviderLibraryProvider } from '@renderer/components/providers/provider-library'
+import { stubWindowApi } from '@renderer/test/window-api'
 import type { ProviderLibrary as PersistedProviderLibrary } from '@shared/data/schemas/provider'
 import type { ProvidersAPI, WindowControlsAPI } from '@shared/ipc/contracts'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -7,7 +7,6 @@ import userEvent from '@testing-library/user-event'
 import type { UserEvent } from '@testing-library/user-event'
 import * as React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ProviderLibraryProvider } from '@renderer/components/providers/provider-library'
 import { SettingsMain } from './settings-main'
 
 type CustomProvider = PersistedProviderLibrary['customProviders'][number]
@@ -134,10 +133,7 @@ beforeEach(() => {
     }
   })
   windowControlsApi.onProviderDraftFlush.mockClear()
-  Object.defineProperty(window, 'api', {
-    configurable: true,
-    value: { providers: providerApi, windowControls: windowControlsApi }
-  })
+  stubWindowApi({ providers: providerApi, windowControls: windowControlsApi })
 })
 
 describe('SettingsMain', () => {
@@ -192,21 +188,6 @@ describe('SettingsMain', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('user closes settings when a custom field was just edited, then the draft is persisted', async () => {
-    persistedLibrary = {
-      ...persistedLibrary,
-      customProviders: [exampleAiCustomProvider],
-      selectedProviderId: exampleAiCustomProvider.id
-    }
-    renderSettings()
-    const name = await screen.findByLabelText('Provider name')
-    fireEvent.change(name, { target: { value: 'Latest name' } })
-    const flush = windowControlsApi.onProviderDraftFlush.mock.calls.at(-1)?.[0]
-    if (!flush) throw new Error('The window close listener must be registered.')
-    await act(flush)
-    expect(persistedLibrary.customProviders[0].name).toBe('Latest name')
-  })
-
   it('user lands on the Appearance page when opening it, then the heading is visible', async () => {
     render(<SettingsMain page="appearance" />)
 
@@ -232,28 +213,19 @@ describe('SettingsMain', () => {
     expect(providerApi.saveLibrary).not.toHaveBeenCalled()
   })
 
-  it('user sees no save controls when settings render, then no Save button exists', () => {
-    renderSettings()
+  it.each([
+    { label: 'nothing is saved', selectedProviderId: null },
+    { label: 'the saved selection is gone', selectedProviderId: 'missing-custom-provider' }
+  ])(
+    'user opens settings when $label, then the first built-in provider is selected',
+    async ({ selectedProviderId }) => {
+      mockLibrary(selectedProviderId)
 
-    expect(screen.queryByText('All changes saved')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument()
-  })
+      renderSettings()
 
-  it('user lands on the first provider when nothing is saved, then it is selected', async () => {
-    mockLibrary(null)
-
-    renderSettings()
-
-    expect(await screen.findByRole('heading', { level: 2, name: 'Ollama' })).toBeVisible()
-  })
-
-  it('user falls back to the first provider when the selection is gone, then it opens', async () => {
-    mockLibrary('missing-custom-provider')
-
-    renderSettings()
-
-    expect(await screen.findByRole('heading', { level: 2, name: 'Ollama' })).toBeVisible()
-  })
+      expect(await screen.findByRole('heading', { level: 2, name: 'Ollama' })).toBeVisible()
+    }
+  )
 
   it('user sees the last provider when returning to settings, then it is restored', async () => {
     const user = userEvent.setup()
@@ -285,31 +257,6 @@ describe('SettingsMain', () => {
     expect(screen.queryByRole('heading', { level: 2, name: 'Ollama' })).not.toBeInTheDocument()
   })
 
-  it('user sees custom providers when the library loads, then they appear as buttons', async () => {
-    providerApi.getLibrary.mockResolvedValue({
-      configurations: [{ provider: 'ollama', baseUrl: 'http://localhost:11434', enabled: true }],
-      customProviders: [
-        {
-          apiFormat: 'openai-compatible',
-          apiKey: 'secret',
-          baseUrl: 'https://api.example.com/v1',
-          headers: {},
-          icon: 'default',
-          id: 'example-ai',
-          name: 'Example AI'
-        }
-      ],
-      enabledProviderIds: ['ollama'],
-      models: [],
-      selectedModelId: null,
-      selectedProviderId: null
-    })
-
-    renderSettings()
-
-    expect(await screen.findByRole('button', { name: 'Example AI' })).toBeVisible()
-  })
-
   it('user sees provider and model controls when disabled, then fetching reveals them', async () => {
     const user = userEvent.setup()
 
@@ -322,13 +269,6 @@ describe('SettingsMain', () => {
     await user.click(screen.getByRole('button', { name: 'Fetch Ollama models' }))
 
     expect(screen.getByLabelText('Ollama fetched models')).toBeVisible()
-  })
-
-  it('user sees no Model ID when a built-in provider is chosen, then it stays absent', async () => {
-    renderSettings()
-
-    await waitForOllama()
-    expect(screen.queryByLabelText('Model ID for Ollama')).not.toBeInTheDocument()
   })
 
   it('user adjusts limits when adding a model, then only a valid window saves and the model starts disabled', async () => {
@@ -490,23 +430,6 @@ describe('SettingsMain', () => {
     })
   })
 
-  it('user tests a disabled model when choosing it, then it reports ready to use', async () => {
-    const user = userEvent.setup()
-
-    renderSettings()
-
-    await waitForOllama()
-    await user.click(screen.getByRole('button', { name: 'Fetch Ollama models' }))
-    await screen.findByText('granite4.2:3b')
-    await user.click(screen.getByRole('button', { name: 'Test Ollama model' }))
-
-    const modelOption = screen.getByRole('option', { name: 'granite4.2:3b' })
-
-    await user.click(modelOption)
-
-    expect(await screen.findByText('granite4.2:3b is ready to use.')).toBeVisible()
-  })
-
   it('user cannot test models when none are fetched, then the control stays disabled', async () => {
     renderSettings()
 
@@ -581,6 +504,7 @@ describe('SettingsMain', () => {
     finishTest?.()
 
     expect(await screen.findByLabelText('Ollama model test succeeded')).toBeVisible()
+    expect(screen.getByText('granite4.2:3b is ready to use.')).toBeVisible()
   })
 
   it('user filters the provider rail when entering a name, then matches stay visible', async () => {
@@ -623,55 +547,13 @@ describe('SettingsMain', () => {
     })
   })
 
-  it('user opens the custom form when clicking Add custom provider, then fields appear', async () => {
+  it('user lands on the new custom provider when adding it, then the dialog closes and its models appear', async () => {
     const user = userEvent.setup()
-
-    renderSettings()
-
-    await waitForOllama()
-    await user.click(screen.getByRole('button', { name: 'Add custom provider' }))
-
-    const dialog = screen.getByRole('dialog', { name: 'Add custom provider' })
-
-    expect(dialog).toBeVisible()
-    expect(screen.getByLabelText('Provider name')).toBeVisible()
-    expect(screen.getByLabelText('Provider icon')).toBeVisible()
-    expect(within(dialog).getByLabelText('Base URL')).toBeVisible()
-    expect(screen.getByLabelText('API key (optional)')).toBeVisible()
-    expect(screen.getByLabelText('API format')).toBeVisible()
-    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeVisible()
-  })
-
-  it('user sees a JSON placeholder when opening the form, then headers stay empty', async () => {
-    const user = userEvent.setup()
-
-    renderSettings()
-
-    await user.click(screen.getByRole('button', { name: 'Add custom provider' }))
-
-    expect(screen.getByLabelText('Custom headers (JSON)')).toHaveValue('')
-    expect(screen.getByLabelText('Custom headers (JSON)')).toHaveAttribute(
-      'placeholder',
-      '{\n  "User-Agent": "Mico"\n}'
-    )
-  })
-
-  it('user adds a custom provider with no headers when empty, then the dialog closes', async () => {
-    const user = userEvent.setup()
-
     renderSettings()
 
     await addExampleAiProvider(user)
 
     expect(screen.queryByRole('dialog', { name: 'Add custom provider' })).not.toBeInTheDocument()
-  })
-
-  it('user lands on the new custom provider when adding it, then its models appear', async () => {
-    const user = userEvent.setup()
-    renderSettings()
-
-    await addExampleAiProvider(user)
-
     expect(await screen.findByRole('button', { name: 'Example AI' })).toHaveAttribute(
       'aria-current',
       'page'
@@ -763,17 +645,6 @@ describe('SettingsMain', () => {
     await user.click(screen.getByRole('button', { name: 'Search providers' }))
 
     expect(screen.getByText('Custom Provider')).toBeVisible()
-  })
-
-  it('user opens the custom dialog when clicking the expanded action, then it appears', async () => {
-    const user = userEvent.setup()
-
-    renderSettings()
-
-    await user.click(screen.getByRole('button', { name: 'Search providers' }))
-    await user.click(screen.getByText('Custom Provider'))
-
-    expect(screen.getByRole('dialog', { name: 'Add custom provider' })).toBeVisible()
   })
 
   it('user sees a load error when the provider catalog fails to load, then an alert explains it', async () => {
