@@ -1,26 +1,19 @@
-import { ToolApprovals } from './approvals'
-import { CodingAgent } from '@mico/coding-agent'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ChatProvider } from '@mico/ai-providers'
+import { CodingAgent } from '@mico/coding-agent'
 import type { TurnStreamEvent } from '@mico/coding-agent/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionDatabase } from '@main/data/sessions/database'
-import { SqliteSessionStore } from './sqlite-session-store'
+import { ToolApprovals } from './approvals'
 import {
   createModels,
+  createSessionStore,
   createTemporaryWorkspace,
-  isTitleStream,
+  disableTitles,
+  isolatedSkillPreferences,
   removeTemporaryPaths
 } from './test-helpers'
 
-function deferred<T>() {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>((complete) => {
-    resolve = complete
-  })
-  return { promise, resolve }
-}
 const configuration = {
   provider: 'ollama' as const,
   baseUrl: 'http://localhost:11434',
@@ -29,32 +22,21 @@ const configuration = {
 const message = { role: 'user' as const, parts: [{ type: 'text' as const, text: 'request' }] }
 
 async function setup(provider: ChatProvider) {
-  const database = new SessionDatabase({ getUserDataPath: () => ':memory:' })
-  await database.initialize()
-  const runtime = new SqliteSessionStore({ database })
+  const { database, runtime } = await createSessionStore()
   const session = runtime.createSession({ title: 'Recovery', defaultProfile: null })
-  const models = await createModels(
-    () => ({
-      ...provider,
-      stream: (input) =>
-        isTitleStream(input)
-          ? Promise.resolve({ async *[Symbol.asyncIterator]() {} })
-          : provider.stream(input)
-    }),
-    configuration,
-    'original-entry'
-  )
+  const models = await createModels(() => provider, configuration, 'original-entry')
   return { database, runtime, session, models }
 }
 
 describe('TurnExecutor recovery', () => {
   afterEach(removeTemporaryPaths)
+
   it('user stops a live tool batch when one sibling settled, then its known result remains durable and displayed', async () => {
     const cwd = await createTemporaryWorkspace('mico-live-sibling-')
     await writeFile(join(cwd, 'known.txt'), 'known result')
     await writeFile(join(cwd, 'waiting.txt'), 'waiting result')
-    const waiting = deferred<void>()
-    const known = deferred<void>()
+    const waiting = Promise.withResolvers<void>()
+    const known = Promise.withResolvers<void>()
     const provider: ChatProvider = {
       getModelCapabilities: async () => null,
       stream: async () => ({
@@ -87,6 +69,8 @@ describe('TurnExecutor recovery', () => {
       requestApproval: new ToolApprovals().request,
       models,
       runtime,
+      getTitleOptions: disableTitles,
+      skillPreferences: isolatedSkillPreferences,
       operations: {
         read: {
           readWindow: async (targetPath, _offset, _limit, signal) => {
@@ -129,11 +113,11 @@ describe('TurnExecutor recovery', () => {
       .prepare("SELECT COUNT(*) AS count FROM runtime_events WHERE kind = 'tool_execution_settled'")
       .get()
     expect(settlements).toEqual({ count: 1 })
-    database.close()
   })
+
   it('user stops a pending response when sending again, then cancellation acknowledges durable settlement first', async () => {
-    const started = deferred<void>()
-    const released = deferred<void>()
+    const started = Promise.withResolvers<void>()
+    const released = Promise.withResolvers<void>()
     const provider: ChatProvider = {
       getModelCapabilities: async () => null,
       stream: async () => ({
@@ -148,7 +132,9 @@ describe('TurnExecutor recovery', () => {
     const executor = new CodingAgent({
       requestApproval: new ToolApprovals().request,
       models,
-      runtime
+      runtime,
+      getTitleOptions: disableTitles,
+      skillPreferences: isolatedSkillPreferences
     })
     const events: TurnStreamEvent[] = []
     executor.startTurn(
@@ -184,64 +170,10 @@ describe('TurnExecutor recovery', () => {
         profile: models.toProfile(configuration, 'original-entry', 'none')
       })
     ).not.toThrow()
-    database.close()
-  })
-  it('user replaces a request with the same identity when shutdown times out, then both old executions remain gated', async () => {
-    const streams = [deferred<AsyncIterable<never>>(), deferred<AsyncIterable<never>>()]
-    let calls = 0
-    const provider: ChatProvider = {
-      getModelCapabilities: async () => null,
-      stream: () => streams[calls++].promise
-    }
-    const { database, runtime, session, models } = await setup(provider)
-    const executor = new CodingAgent({
-      requestApproval: new ToolApprovals().request,
-      models,
-      runtime
-    })
-    vi.useFakeTimers()
-    try {
-      const request = {
-        ownerId: 'window',
-        request: { sessionId: session.id, requestId: 'same', userMessage: message }
-      }
-      const events: TurnStreamEvent[] = []
-      executor.startTurn(request, (event) => events.push(event))
-      await vi.advanceTimersByTimeAsync(0)
-      const second = runtime.createSession({ title: 'Second', defaultProfile: null })
-      executor.startTurn(
-        {
-          ...request,
-          request: { ...request.request, sessionId: second.id }
-        },
-        (event) => events.push(event)
-      )
-      await vi.advanceTimersByTimeAsync(0)
-      executor.dispose()
-      const drained = executor.drain(10)
-      await vi.advanceTimersByTimeAsync(10)
-      await drained
-      for (const stream of streams)
-        stream.resolve({
-          async *[Symbol.asyncIterator]() {
-            yield* []
-          }
-        })
-      await vi.advanceTimersByTimeAsync(0)
-      expect(events.filter((event) => event.type !== 'context-measurement')).toEqual([
-        { type: 'cancelled', requestId: 'same' },
-        { type: 'cancelled', requestId: 'same' }
-      ])
-      expect(vi.getTimerCount()).toBe(0)
-      expect(() => executor.startTurn(request, () => undefined)).toThrow('shutting down')
-      database.close()
-    } finally {
-      vi.useRealTimers()
-    }
   })
 
   it('user quits during model capability lookup when setup is pending, then no run is created after storage closes', async () => {
-    const capabilities = deferred<null>()
+    const capabilities = Promise.withResolvers<null>()
     const stream = vi.fn<ChatProvider['stream']>(async () => ({
       async *[Symbol.asyncIterator]() {}
     }))
@@ -252,7 +184,9 @@ describe('TurnExecutor recovery', () => {
     const executor = new CodingAgent({
       requestApproval: new ToolApprovals().request,
       models,
-      runtime
+      runtime,
+      getTitleOptions: disableTitles,
+      skillPreferences: isolatedSkillPreferences
     })
     vi.useFakeTimers()
     try {

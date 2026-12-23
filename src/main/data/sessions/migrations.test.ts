@@ -132,6 +132,149 @@ describe('Session migrations', () => {
     const differentBoundary = checkpointPayloadJson(2)
     insertCheckpoint.run('event-4', 4, differentBoundary, digest(differentBoundary))
   })
+
+  it('user keeps v6 events when the schema migrates, then the reopened log accepts journal events', async () => {
+    const userDataPath = await mkdtemp(join(tmpdir(), 'mico-session-migration-'))
+    paths.push(userDataPath)
+    let legacy: Database.Database | undefined
+    try {
+      legacy = new Database(join(userDataPath, 'sessions.db'))
+      legacy.exec(
+        'CREATE TABLE session_schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)'
+      )
+      for (const migration of sessionMigrations.slice(0, 6)) {
+        legacy.exec(migration.sql)
+        legacy
+          .prepare('INSERT INTO session_schema_migrations (id, applied_at) VALUES (?, ?)')
+          .run(migration.id, 1)
+      }
+      legacy
+        .prepare(
+          'INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at) VALUES (?, ?, ?, ?, ?)'
+        )
+        .run('session-1', 'Session', 1, 1, 1)
+      legacy
+        .prepare('INSERT INTO turns (id, session_id, ordinal, created_at) VALUES (?, ?, ?, ?)')
+        .run('turn-1', 'session-1', 1, 1)
+      legacy
+        .prepare(
+          'INSERT INTO runs (id, session_id, turn_id, attempt, status, started_at) VALUES (?, ?, ?, ?, ?, ?)'
+        )
+        .run('run-1', 'session-1', 'turn-1', 1, 'completed', 1)
+      const insert = legacy.prepare(
+        'INSERT INTO runtime_events (id, session_id, run_id, session_sequence, kind, payload_json, payload_digest, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      insert.run(
+        'legacy-event',
+        'session-1',
+        'run-1',
+        1,
+        'user_message_recorded',
+        '{"message":"kept"}',
+        'legacy-digest',
+        1
+      )
+      insert.run(
+        'legacy-step',
+        'session-1',
+        'run-1',
+        2,
+        'agent_step_recorded',
+        '{"step":{"index":1}}',
+        'step-digest',
+        2
+      )
+      insert.run(
+        'legacy-context',
+        'session-1',
+        'run-1',
+        3,
+        'turn_context_recorded',
+        '{"messages":[]}',
+        'context-digest',
+        3
+      )
+      legacy.close()
+
+      const first = new SessionDatabase({ getUserDataPath: () => userDataPath })
+      databases.push(first)
+      await first.initialize()
+
+      expect(
+        first.connection.prepare('SELECT * FROM runtime_events WHERE id = ?').get('legacy-event')
+      ).toEqual({
+        id: 'legacy-event',
+        session_id: 'session-1',
+        run_id: 'run-1',
+        session_sequence: 1,
+        kind: 'user_message_recorded',
+        payload_json: '{"message":"kept"}',
+        payload_digest: 'legacy-digest',
+        created_at: 1
+      })
+      first.connection
+        .prepare(
+          'INSERT INTO runtime_events (id, session_id, run_id, session_sequence, kind, payload_json, payload_digest, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        )
+        .run('event-1', 'session-1', 'run-1', 4, 'model_step_accepted', '{"index":1}', 'digest', 1)
+
+      expect(
+        first.connection
+          .prepare('SELECT kind FROM runtime_events WHERE id = ?')
+          .pluck()
+          .get('event-1')
+      ).toBe('model_step_accepted')
+      expect(
+        first.connection
+          .prepare('SELECT id FROM session_schema_migrations WHERE id = ?')
+          .pluck()
+          .get('0007_tool_execution_journal')
+      ).toBe('0007_tool_execution_journal')
+      first.close()
+
+      const reopened = new SessionDatabase({ getUserDataPath: () => userDataPath })
+      databases.push(reopened)
+      await reopened.initialize()
+      expect(
+        reopened.connection
+          .prepare(
+            "SELECT id,session_sequence,payload_json,payload_digest FROM runtime_events WHERE id IN ('legacy-step','legacy-context') ORDER BY session_sequence"
+          )
+          .all()
+      ).toEqual([
+        {
+          id: 'legacy-step',
+          session_sequence: 2,
+          payload_json: '{"step":{"index":1}}',
+          payload_digest: 'step-digest'
+        },
+        {
+          id: 'legacy-context',
+          session_sequence: 3,
+          payload_json: '{"messages":[]}',
+          payload_digest: 'context-digest'
+        }
+      ])
+      expect(() =>
+        reopened.connection
+          .prepare(
+            'INSERT INTO runtime_events (id,session_id,run_id,session_sequence,kind,payload_json,payload_digest,created_at) VALUES (?,?,?,?,?,?,?,?)'
+          )
+          .run(
+            'duplicate',
+            'session-1',
+            'run-1',
+            5,
+            'model_step_accepted',
+            '{"index":1}',
+            'digest',
+            1
+          )
+      ).toThrow(/UNIQUE/)
+    } finally {
+      if (legacy?.open) legacy.close()
+    }
+  })
 })
 
 function checkpointPayloadJson(throughSequence: number): string {

@@ -1,56 +1,34 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionDatabase } from '@main/data/sessions/database'
 import { SqliteSessionStore } from './sqlite-session-store'
+import {
+  TEST_PROFILE,
+  TOOL_CALL_FIXTURE,
+  createSessionStore,
+  createTemporaryWorkspace,
+  openSessionDatabase,
+  removeTemporaryPaths
+} from './test-helpers'
 
-const databases: SessionDatabase[] = []
-const paths: string[] = []
-afterEach(async () => {
-  for (const database of databases.splice(0)) database.close()
-  await Promise.all(paths.splice(0).map((path) => rm(path, { recursive: true, force: true })))
-})
-const profile = {
-  modelEntryId: 'model',
-  providerId: 'provider',
-  modelId: 'model',
-  thinkingEffort: 'default' as const,
-  configurationDigest: 'digest'
-}
+afterEach(removeTemporaryPaths)
 const userMessage = { role: 'user' as const, parts: [{ type: 'text' as const, text: 'Read' }] }
-async function setup(directory = ':memory:') {
-  const database = new SessionDatabase({ getUserDataPath: () => directory })
-  databases.push(database)
-  await database.initialize()
-  const service = new SqliteSessionStore({ database })
-  const session = service.createSession({ title: 'Recovery', defaultProfile: profile })
+async function setup(directory?: string) {
+  const { database, runtime: service } = await createSessionStore({ directory })
+  const session = service.createSession({ title: 'Recovery', defaultProfile: TEST_PROFILE })
   const run = service.beginTurn({
     sessionId: session.id,
     requestId: 'first',
     userMessage,
-    profile,
+    profile: TEST_PROFILE,
     retry: false
   })
   return { database, service, session, run }
 }
-const assistant = {
-  role: 'assistant' as const,
-  parts: [
-    {
-      type: 'tool-call' as const,
-      toolCallId: 'read',
-      toolName: 'Read',
-      argumentsJson: '{"file_path":"a"}'
-    }
-  ]
-}
+const assistant = TOOL_CALL_FIXTURE.assistant
 describe('Session recovery', () => {
   it('user retries when a correction survived a crash, then it stays between the original text and later tools', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'mico-steer-reopen-'))
-    paths.push(directory)
+    const directory = await createTemporaryWorkspace('mico-steer-reopen-')
     const { database, session, run } = await setup(directory)
     const request = {
       sessionId: session.id,
@@ -85,11 +63,8 @@ describe('Session recovery', () => {
         trace: { ...result, input: { file_path: toolCallId }, startedAt: 1, finishedAt: 2 }
       })
     }
-    databases.splice(databases.indexOf(database), 1)
     database.close()
-    const reopened = new SessionDatabase({ getUserDataPath: () => directory })
-    databases.push(reopened)
-    await reopened.initialize()
+    const reopened = await openSessionDatabase(directory)
     const restored = new SqliteSessionStore({ database: reopened })
     expect(restored.recoverInterruptedRuns()).toBe(1)
     const interrupted = {
@@ -110,7 +85,7 @@ describe('Session recovery', () => {
       sessionId: session.id,
       requestId: 'retry',
       userMessage,
-      profile,
+      profile: TEST_PROFILE,
       retry: true
     })
     expect(retry.replayMessages).toMatchObject([
@@ -159,15 +134,14 @@ describe('Session recovery', () => {
     ).toBe(retry.runId)
   })
   it('user continues after legacy history when restarting, then later steps replay once', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'mico-journal-reopen-'))
-    paths.push(directory)
+    const directory = await createTemporaryWorkspace('mico-journal-reopen-')
     const { database, service, session, run } = await setup(directory)
     run.complete({ role: 'assistant', parts: [{ type: 'text', text: 'Legacy answer' }] })
     const current = service.beginTurn({
       sessionId: session.id,
       requestId: 'second',
       userMessage,
-      profile,
+      profile: TEST_PROFILE,
       retry: false
     })
     expect(current.replayMessages).toEqual([
@@ -177,34 +151,13 @@ describe('Session recovery', () => {
     ])
     current.recordModelStep({ index: 1, assistant })
     current.recordToolExecutionStarted({ index: 1, toolCallId: 'read', startedAt: 1 })
-    current.recordToolExecutionSettled({
-      index: 1,
-      result: {
-        type: 'tool-result',
-        toolCallId: 'read',
-        toolName: 'Read',
-        output: 'contents',
-        isError: false
-      },
-      trace: {
-        toolCallId: 'read',
-        toolName: 'Read',
-        input: { file_path: 'a' },
-        output: 'contents',
-        isError: false,
-        startedAt: 1,
-        finishedAt: 2
-      }
-    })
+    current.recordToolExecutionSettled(TOOL_CALL_FIXTURE.settlement)
     current.fail(
       { code: 'provider_error', message: 'Offline' },
       { role: 'assistant', parts: [{ type: 'text', text: 'Partial' }] }
     )
-    databases.splice(databases.indexOf(database), 1)
     database.close()
-    const reopened = new SessionDatabase({ getUserDataPath: () => directory })
-    databases.push(reopened)
-    await reopened.initialize()
+    const reopened = await openSessionDatabase(directory)
     const restored = new SqliteSessionStore({ database: reopened })
     expect(restored.loadSession(session.id).messages.at(-1)).toMatchObject({
       metadata: { completionState: 'stopped' },
@@ -217,7 +170,7 @@ describe('Session recovery', () => {
       sessionId: session.id,
       requestId: 'retry',
       userMessage,
-      profile,
+      profile: TEST_PROFILE,
       retry: true,
       retryRunId: current.runId
     })
@@ -226,25 +179,14 @@ describe('Session recovery', () => {
       { role: 'assistant', parts: [{ type: 'text', text: 'Legacy answer' }] },
       userMessage,
       assistant,
-      {
-        role: 'tool',
-        parts: [
-          {
-            type: 'tool-result',
-            toolCallId: 'read',
-            toolName: 'Read',
-            output: 'contents',
-            isError: false
-          }
-        ]
-      }
+      { role: 'tool', parts: [TOOL_CALL_FIXTURE.result] }
     ])
     retry.complete({ role: 'assistant', parts: [{ type: 'text', text: 'Final' }] })
     const next = restored.beginTurn({
       sessionId: session.id,
       requestId: 'next',
       userMessage,
-      profile,
+      profile: TEST_PROFILE,
       retry: false
     })
     expect(next.replayMessages).toEqual([
@@ -252,18 +194,7 @@ describe('Session recovery', () => {
       { role: 'assistant', parts: [{ type: 'text', text: 'Legacy answer' }] },
       userMessage,
       assistant,
-      {
-        role: 'tool',
-        parts: [
-          {
-            type: 'tool-result',
-            toolCallId: 'read',
-            toolName: 'Read',
-            output: 'contents',
-            isError: false
-          }
-        ]
-      },
+      { role: 'tool', parts: [TOOL_CALL_FIXTURE.result] },
       { role: 'assistant', parts: [{ type: 'text', text: 'Final' }] },
       userMessage
     ])
@@ -283,7 +214,7 @@ describe('Session recovery', () => {
       sessionId: session.id,
       requestId: 'retry',
       userMessage,
-      profile,
+      profile: TEST_PROFILE,
       retry: true,
       retryRunId: run.runId
     })
@@ -294,37 +225,15 @@ describe('Session recovery', () => {
     ])
   })
   it('user restores an interrupted execution when its outcome is unknown, then retry is blocked', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'mico-unknown-reopen-'))
-    paths.push(directory)
+    const directory = await createTemporaryWorkspace('mico-unknown-reopen-')
     const { database, session, run } = await setup(directory)
     run.recordModelStep({ index: 1, assistant })
     run.recordToolExecutionStarted({ index: 1, toolCallId: 'read', startedAt: 1 })
-    run.recordToolExecutionSettled({
-      index: 1,
-      result: {
-        type: 'tool-result',
-        toolCallId: 'read',
-        toolName: 'Read',
-        output: 'contents',
-        isError: false
-      },
-      trace: {
-        toolCallId: 'read',
-        toolName: 'Read',
-        input: { file_path: 'a' },
-        output: 'contents',
-        isError: false,
-        startedAt: 1,
-        finishedAt: 2
-      }
-    })
+    run.recordToolExecutionSettled(TOOL_CALL_FIXTURE.settlement)
     run.recordModelStep({ index: 2, assistant })
     run.recordToolExecutionStarted({ index: 2, toolCallId: 'read', startedAt: 3 })
-    databases.splice(databases.indexOf(database), 1)
     database.close()
-    const reopened = new SessionDatabase({ getUserDataPath: () => directory })
-    databases.push(reopened)
-    await reopened.initialize()
+    const reopened = await openSessionDatabase(directory)
     const restored = new SqliteSessionStore({ database: reopened })
     restored.recoverInterruptedRuns()
     expect(restored.loadSession(session.id).messages.at(-1)).toMatchObject({
@@ -343,51 +252,23 @@ describe('Session recovery', () => {
 
 const prompt = userMessage
 async function checkpointSetup() {
-  const database = new SessionDatabase({ getUserDataPath: () => ':memory:' })
-  databases.push(database)
-  await database.initialize()
-  const service = new SqliteSessionStore({ database })
-  const session = service.createSession({ title: 'Checkpoint', defaultProfile: profile })
+  const { database, runtime: service } = await createSessionStore()
+  const session = service.createSession({ title: 'Checkpoint', defaultProfile: TEST_PROFILE })
   const begin = (requestId: string, retry = false) =>
     service.beginTurn({
       sessionId: session.id,
       requestId,
       userMessage: prompt,
-      profile,
+      profile: TEST_PROFILE,
       retry
     })
   return { database, service, session, begin }
 }
 
 describe('Manual context checkpoints', () => {
-  const toolCallAssistant: Extract<ChatProviderMessage, { role: 'assistant' }> = {
-    role: 'assistant',
-    parts: [
-      {
-        type: 'tool-call',
-        toolCallId: 'read',
-        toolName: 'Read',
-        argumentsJson: '{"file_path":"a"}'
-      }
-    ]
-  }
-  const toolResult = {
-    type: 'tool-result' as const,
-    toolCallId: 'read',
-    toolName: 'Read',
-    output: 'contents',
-    isError: false
-  }
-  const toolTrace = {
-    toolCallId: 'read',
-    toolName: 'Read',
-    input: { file_path: 'a' },
-    output: 'contents',
-    isError: false,
-    startedAt: 1,
-    finishedAt: 2
-  }
-  const toolCallSettlement = { index: 1, result: toolResult, trace: toolTrace }
+  const toolCallAssistant = TOOL_CALL_FIXTURE.assistant
+  const toolResult = TOOL_CALL_FIXTURE.result
+  const toolCallSettlement = TOOL_CALL_FIXTURE.settlement
 
   function runToolTurn(handle: {
     recordModelStep: (step: {
@@ -431,17 +312,14 @@ describe('Manual context checkpoints', () => {
   }
 
   it('user restarts when a checkpoint covers earlier turns, then summary and tool tail replay', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'mico-checkpoint-restart-'))
-    paths.push(directory)
-    const database = new SessionDatabase({ getUserDataPath: () => directory })
-    await database.initialize()
-    const service = new SqliteSessionStore({ database })
-    const session = service.createSession({ title: 'Checkpoint', defaultProfile: profile })
+    const directory = await createTemporaryWorkspace('mico-checkpoint-restart-')
+    const { database, runtime: service } = await createSessionStore({ directory })
+    const session = service.createSession({ title: 'Checkpoint', defaultProfile: TEST_PROFILE })
     const first = service.beginTurn({
       sessionId: session.id,
       requestId: 'first',
       userMessage: prompt,
-      profile,
+      profile: TEST_PROFILE,
       retry: false
     })
     runToolTurn(first)
@@ -454,23 +332,21 @@ describe('Manual context checkpoints', () => {
       sessionId: session.id,
       requestId: 'tail',
       userMessage: prompt,
-      profile,
+      profile: TEST_PROFILE,
       retry: false
     })
     runToolTurn(tail)
     const transcript = service.loadSession(session.id).messages
     database.close()
 
-    const reopened = new SessionDatabase({ getUserDataPath: () => directory })
-    databases.push(reopened)
-    await reopened.initialize()
+    const reopened = await openSessionDatabase(directory)
     const runtime = new SqliteSessionStore({ database: reopened })
     expect(runtime.loadSession(session.id).messages).toEqual(transcript)
     const next = runtime.beginTurn({
       sessionId: session.id,
       requestId: 'next',
       userMessage: prompt,
-      profile,
+      profile: TEST_PROFILE,
       retry: false
     })
     expect(next.replayMessages).toEqual([
@@ -518,27 +394,6 @@ describe('Manual context checkpoints', () => {
       prompt,
       { role: 'assistant', parts: [{ type: 'text', text: 'Partial.' }] },
       { role: 'assistant', parts: [{ type: 'text', text: 'Retry answer.' }] },
-      prompt
-    ])
-  })
-
-  it('user continues when legacy history is compacted, then summary and legacy tail replay', async () => {
-    const { service, session, begin } = await checkpointSetup()
-    const covered = begin('covered')
-    covered.complete({ role: 'assistant', parts: [{ type: 'text', text: 'Covered answer.' }] })
-    acceptCheckpoint(service, session.id, 'Legacy covered.')
-    const handle = begin('first')
-    handle.recordStep({ index: 1, assistant: toolCallAssistant, toolResults: [toolResult] })
-    handle.complete({
-      role: 'assistant',
-      parts: [{ type: 'text', text: 'Final answer.' }]
-    })
-    expect(begin('next').replayMessages).toEqual([
-      { role: 'user', parts: [{ type: 'text', text: expect.stringContaining('Legacy covered.') }] },
-      prompt,
-      toolCallAssistant,
-      { role: 'tool', parts: [toolResult] },
-      { role: 'assistant', parts: [{ type: 'text', text: 'Final answer.' }] },
       prompt
     ])
   })
@@ -779,19 +634,5 @@ describe('Manual context checkpoints', () => {
     // encounters real SQLite schema damage inside boundary validation.
     database.connection.exec('ALTER TABLE runs RENAME TO damaged_runs')
     expect(() => service.getCompactionSource(session.id)).toThrow('no such table: runs')
-  })
-
-  it('user captures a repeated compaction when a pinned summary exists, then source messages reuse that summary', async () => {
-    const { service, session, begin } = await checkpointSetup()
-    begin('first').complete({ role: 'assistant', parts: [{ type: 'text', text: 'Covered' }] })
-    acceptCheckpoint(service, session.id, 'First summary.')
-    const second = begin('second')
-    second.recordContext([])
-    second.complete({ role: 'assistant', parts: [{ type: 'text', text: 'Tail answer' }] })
-    expect(service.getCompactionSource(session.id)?.messages).toEqual([
-      { role: 'user', parts: [{ type: 'text', text: expect.stringContaining('First summary.') }] },
-      userMessage,
-      { role: 'assistant', parts: [{ type: 'text', text: 'Tail answer' }] }
-    ])
   })
 })

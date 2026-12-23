@@ -757,6 +757,13 @@ describe('Memories', () => {
     expect((await context.search({ query: 'policy-ttl' })).records[0]?.summary).toContain(
       '[Stale memory: underlying files changed: policy.ts]'
     )
+    expect(
+      (
+        await owner
+          .openContext({ projectId: 'project-a' })
+          .search({ query: 'policy-ttl' }, { cwd: workspace })
+      ).records[0]?.summary
+    ).toContain('[Stale memory: underlying files changed: policy.ts]')
 
     // Delete file: still annotated as stale.
     await rm(targetFile)

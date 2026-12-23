@@ -1,24 +1,13 @@
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-
-import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { ChatMessage, TurnFailure } from '@mico/coding-agent/contracts'
 import { type ChatProvider, type ChatProviderMessage, providerFinish } from '@mico/ai-providers'
 import { SessionDatabase } from '@main/data/sessions/database'
-import { sessionMigrations } from '@main/data/sessions/migrations'
 import { runModelLoop } from '@mico/agent-core'
-import { SqliteSessionStore, type ExecutionProfileSnapshot } from './sqlite-session-store'
+import { SqliteSessionStore } from './sqlite-session-store'
+import { TEST_PROFILE, createSessionStore, removeTemporaryPaths } from './test-helpers'
 
-const profile: ExecutionProfileSnapshot = {
-  modelEntryId: 'ollama:qwen3',
-  providerId: 'ollama',
-  modelId: 'qwen3:8b',
-  thinkingEffort: 'default',
-  configurationDigest: 'configuration-digest'
-}
+const profile = TEST_PROFILE
 
 const userMessage: ChatMessage = { role: 'user', parts: [{ type: 'text', text: 'first prompt' }] }
 const secondPrompt: ChatMessage = { role: 'user', parts: [{ type: 'text', text: 'second prompt' }] }
@@ -27,28 +16,17 @@ const assistantMessage: ChatMessage = {
   parts: [{ type: 'text', text: 'first answer' }]
 }
 
-const databases: SessionDatabase[] = []
-afterEach(() => {
-  for (const database of databases.splice(0)) database.close()
-})
+afterEach(removeTemporaryPaths)
 
 async function createService(): Promise<{
   database: SessionDatabase
   service: SqliteSessionStore
 }> {
-  const database = new SessionDatabase({ getUserDataPath: () => ':memory:' })
-  databases.push(database)
-  await database.initialize()
-  const service = new SqliteSessionStore({
-    createId: (() => {
-      let nextId = 0
-      return () => `id-${++nextId}`
-    })(),
-    database,
-    now: (() => {
-      let timestamp = 1_000
-      return () => ++timestamp
-    })()
+  let nextId = 0
+  let timestamp = 1_000
+  const { database, runtime: service } = await createSessionStore({
+    createId: () => `id-${++nextId}`,
+    now: () => ++timestamp
   })
   return { database, service }
 }
@@ -103,6 +81,14 @@ describe('SqliteSessionStore', () => {
     const receipt = run.steering.receive(request)
     const reopened = new SqliteSessionStore({ database })
     expect(reopened.recoverInterruptedRuns()).toBe(1)
+    expect(
+      database.connection.prepare('SELECT status FROM runs WHERE id = ?').get(run.runId)
+    ).toEqual({ status: 'interrupted' })
+    expect(
+      database.connection
+        .prepare("SELECT * FROM runtime_events WHERE run_id = ? AND kind = 'run_failed'")
+        .all(run.runId)
+    ).toHaveLength(1)
     expect(reopened.listSteering(session.id)).toEqual([{ ...receipt, status: 'expired' }])
     const retry = reopened.beginTurn({
       sessionId: session.id,
@@ -511,152 +497,6 @@ describe('SqliteSessionStore', () => {
     })
   })
 
-  it('user keeps v6 events when the schema migrates, then the reopened log accepts journal events', async () => {
-    const userDataPath = await mkdtemp(join(tmpdir(), 'mico-session-migration-'))
-    let legacy: Database.Database | undefined
-    let database: SessionDatabase | undefined
-    try {
-      legacy = new Database(join(userDataPath, 'sessions.db'))
-      legacy.exec(
-        'CREATE TABLE session_schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)'
-      )
-      for (const migration of sessionMigrations.slice(0, 6)) {
-        legacy.exec(migration.sql)
-        legacy
-          .prepare('INSERT INTO session_schema_migrations (id, applied_at) VALUES (?, ?)')
-          .run(migration.id, 1)
-      }
-      legacy
-        .prepare(
-          'INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at) VALUES (?, ?, ?, ?, ?)'
-        )
-        .run('session-1', 'Session', 1, 1, 1)
-      legacy
-        .prepare('INSERT INTO turns (id, session_id, ordinal, created_at) VALUES (?, ?, ?, ?)')
-        .run('turn-1', 'session-1', 1, 1)
-      legacy
-        .prepare(
-          'INSERT INTO runs (id, session_id, turn_id, attempt, status, started_at) VALUES (?, ?, ?, ?, ?, ?)'
-        )
-        .run('run-1', 'session-1', 'turn-1', 1, 'completed', 1)
-      legacy
-        .prepare(
-          'INSERT INTO runtime_events (id, session_id, run_id, session_sequence, kind, payload_json, payload_digest, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-        )
-        .run(
-          'legacy-event',
-          'session-1',
-          'run-1',
-          1,
-          'user_message_recorded',
-          '{"message":"kept"}',
-          'legacy-digest',
-          1
-        )
-      const insert = legacy.prepare(
-        'INSERT INTO runtime_events (id, session_id, run_id, session_sequence, kind, payload_json, payload_digest, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-      )
-      insert.run(
-        'legacy-step',
-        'session-1',
-        'run-1',
-        2,
-        'agent_step_recorded',
-        '{"step":{"index":1}}',
-        'step-digest',
-        2
-      )
-      insert.run(
-        'legacy-context',
-        'session-1',
-        'run-1',
-        3,
-        'turn_context_recorded',
-        '{"messages":[]}',
-        'context-digest',
-        3
-      )
-      legacy.close()
-
-      database = new SessionDatabase({ getUserDataPath: () => userDataPath })
-      await database.initialize()
-
-      expect(
-        database.connection.prepare('SELECT * FROM runtime_events WHERE id = ?').get('legacy-event')
-      ).toEqual({
-        id: 'legacy-event',
-        session_id: 'session-1',
-        run_id: 'run-1',
-        session_sequence: 1,
-        kind: 'user_message_recorded',
-        payload_json: '{"message":"kept"}',
-        payload_digest: 'legacy-digest',
-        created_at: 1
-      })
-      database.connection
-        .prepare(
-          'INSERT INTO runtime_events (id, session_id, run_id, session_sequence, kind, payload_json, payload_digest, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-        )
-        .run('event-1', 'session-1', 'run-1', 4, 'model_step_accepted', '{"index":1}', 'digest', 1)
-
-      expect(
-        database.connection
-          .prepare('SELECT kind FROM runtime_events WHERE id = ?')
-          .pluck()
-          .get('event-1')
-      ).toBe('model_step_accepted')
-      expect(
-        database.connection
-          .prepare('SELECT id FROM session_schema_migrations WHERE id = ?')
-          .pluck()
-          .get('0007_tool_execution_journal')
-      ).toBe('0007_tool_execution_journal')
-      database.close()
-      database = new SessionDatabase({ getUserDataPath: () => userDataPath })
-      await database.initialize()
-      expect(
-        database.connection
-          .prepare(
-            "SELECT id,session_sequence,payload_json,payload_digest FROM runtime_events WHERE id IN ('legacy-step','legacy-context') ORDER BY session_sequence"
-          )
-          .all()
-      ).toEqual([
-        {
-          id: 'legacy-step',
-          session_sequence: 2,
-          payload_json: '{"step":{"index":1}}',
-          payload_digest: 'step-digest'
-        },
-        {
-          id: 'legacy-context',
-          session_sequence: 3,
-          payload_json: '{"messages":[]}',
-          payload_digest: 'context-digest'
-        }
-      ])
-      expect(() =>
-        database?.connection
-          .prepare(
-            'INSERT INTO runtime_events (id,session_id,run_id,session_sequence,kind,payload_json,payload_digest,created_at) VALUES (?,?,?,?,?,?,?,?)'
-          )
-          .run(
-            'duplicate',
-            'session-1',
-            'run-1',
-            5,
-            'model_step_accepted',
-            '{"index":1}',
-            'digest',
-            1
-          )
-      ).toThrow(/UNIQUE/)
-    } finally {
-      database?.close()
-      if (legacy?.open) legacy.close()
-      await rm(userDataPath, { force: true, recursive: true })
-    }
-  })
-
   it('user sees the project context preserved when loading a project, then projectId and cwd return', async () => {
     const { service, session } = await createSession({
       title: 'Project chat',
@@ -685,33 +525,6 @@ describe('SqliteSessionStore', () => {
       service.renameSessionIfCurrentTitle(session.id, 'New chat', 'Generated title')
     ).toBeNull()
     expect(service.loadSession(session.id).title).toBe('Manual title')
-  })
-
-  it('user sees each turn appended in order when runs share a session, then the transcript builds in sequence', async () => {
-    const { service, session } = await createSession()
-    const firstRun = startTurn(service, session)
-    completeRun(service, firstRun)
-
-    startTurn(service, session, 'request-2', secondPrompt)
-
-    expect(service.loadSession(session.id).messages).toEqual([
-      userMessage,
-      assistantMessage,
-      secondPrompt
-    ])
-  })
-
-  it('user gets the accepted history replayed when a later prompt arrives, then replay has the history plus the prompt', async () => {
-    const { service, session } = await createSession()
-    const firstRun = startTurn(service, session)
-    completeRun(service, firstRun)
-    const secondRun = startTurn(service, session, 'request-2', secondPrompt)
-
-    expect(service.getReplayMessages(secondRun.runId)).toEqual([
-      userMessage,
-      assistantMessage,
-      { role: 'user', parts: [{ type: 'text', text: 'second prompt' }] }
-    ])
   })
 
   it('user gets a separate run when the same request ID repeats in another session, then identities stay scoped per session', async () => {
@@ -838,32 +651,6 @@ describe('SqliteSessionStore', () => {
     ).toHaveLength(1)
   })
 
-  it('user sees reasoning parts preserved when loading a transcript, then they remain in messages', async () => {
-    const { service, session } = await createSession()
-    const run = startTurn(service, session)
-    service.finishRun(run.runId, {
-      status: 'completed',
-      assistant: {
-        role: 'assistant',
-        parts: [
-          { type: 'reasoning', text: 'private chain of thought' },
-          { type: 'text', text: 'first answer' }
-        ]
-      }
-    })
-
-    expect(service.loadSession(session.id).messages).toEqual([
-      userMessage,
-      {
-        role: 'assistant',
-        parts: [
-          { type: 'reasoning', text: 'private chain of thought' },
-          { type: 'text', text: 'first answer' }
-        ]
-      }
-    ])
-  })
-
   it('user gets the session removed when deleting a completed session, then its turns and events go too', async () => {
     const { database, service, session } = await createSession()
     const run = startTurn(service, session)
@@ -963,23 +750,6 @@ describe('SqliteSessionStore', () => {
     })
   })
 
-  it('user sees surviving runs interrupted when recovery executes, then each run records a failure event', async () => {
-    const { database, service, session } = await createSession()
-    const run = startTurn(service, session)
-
-    expect(service.recoverInterruptedRuns()).toBe(1)
-    expect(
-      database.connection.prepare('SELECT status FROM runs WHERE id = ?').get(run.runId)
-    ).toEqual({
-      status: 'interrupted'
-    })
-    expect(
-      database.connection
-        .prepare("SELECT * FROM runtime_events WHERE run_id = ? AND kind = 'run_failed'")
-        .all(run.runId)
-    ).toHaveLength(1)
-  })
-
   it('user keeps the aborted prompt when no assistant text came, then the next turn includes only it', async () => {
     const { service, session } = await createSession()
     const cancelled = startTurn(service, session)
@@ -1019,6 +789,8 @@ describe('SqliteSessionStore', () => {
     ).toHaveLength(1)
     expect(retried.turnId).toBe(failed.turnId)
     expect(service.getReplayMessages(retried.runId)).toEqual([userMessage])
+    completeRun(service, retried)
+    expect(service.loadSession(session.id).messages).toEqual([userMessage, assistantMessage])
   })
 
   it('user gets the original retry when repeating a retry request ID, then changed input is rejected', async () => {
@@ -1046,21 +818,6 @@ describe('SqliteSessionStore', () => {
       })
     ).toThrow(/different user message/i)
     expect(database.connection.prepare('SELECT id FROM runs').all()).toHaveLength(2)
-  })
-
-  it('user sees one user message when retrying a failed turn, then the transcript is not duplicated', async () => {
-    const { service, session } = await createSession()
-    const failed = startTurn(service, session)
-    failRun(service, failed)
-
-    const retried = service.retryTurn({
-      sessionId: session.id,
-      requestId: 'request-2',
-      userMessage
-    })
-    completeRun(service, retried)
-
-    expect(service.loadSession(session.id).messages).toEqual([userMessage, assistantMessage])
   })
 
   it('user cannot retry an earlier failure when a later turn completed, then stale recovery is rejected', async () => {
@@ -1288,12 +1045,8 @@ describe('SqliteSessionStore', () => {
   })
 
   it('user cannot delete a session when pre-turn work is active, then deletion succeeds once idle', async () => {
-    const database = new SessionDatabase({ getUserDataPath: () => ':memory:' })
-    databases.push(database)
-    await database.initialize()
     const busySessions = new Set<string>()
-    const service = new SqliteSessionStore({
-      database,
+    const { runtime: service } = await createSessionStore({
       assertSessionIdle: (sessionId) => {
         if (busySessions.has(sessionId)) throw new Error('Session is busy preparing a turn.')
       }

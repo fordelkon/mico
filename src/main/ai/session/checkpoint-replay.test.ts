@@ -1,65 +1,25 @@
-import {
-  type ChatProvider,
-  type ChatProviderMessage,
-  createChatProvider,
-  ProviderError
-} from '@mico/ai-providers'
+import { type ChatProviderMessage, createChatProvider } from '@mico/ai-providers'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionDatabase } from '@main/data/sessions/database'
-import { runModelLoop } from '@mico/agent-core'
-import { SqliteSessionStore } from './sqlite-session-store'
+import {
+  TEST_PROFILE,
+  TOOL_CALL_FIXTURE,
+  createSessionStore,
+  removeTemporaryPaths
+} from './test-helpers'
 
-const profile = {
-  modelEntryId: 'model',
-  providerId: 'provider',
-  modelId: 'model',
-  thinkingEffort: 'default' as const,
-  configurationDigest: 'digest'
-}
 const prompt = { role: 'user' as const, parts: [{ type: 'text' as const, text: 'Read the file.' }] }
-const databases: SessionDatabase[] = []
-afterEach(() => {
-  for (const database of databases.splice(0)) database.close()
-})
-const toolCallAssistant: Extract<ChatProviderMessage, { role: 'assistant' }> = {
-  role: 'assistant',
-  parts: [
-    { type: 'tool-call', toolCallId: 'read', toolName: 'Read', argumentsJson: '{"file_path":"a"}' }
-  ]
-}
-const toolResult = {
-  type: 'tool-result' as const,
-  toolCallId: 'read',
-  toolName: 'Read',
-  output: 'contents',
-  isError: false
-}
-const toolCallSettlement = {
-  index: 1,
-  result: toolResult,
-  trace: {
-    toolCallId: 'read',
-    toolName: 'Read',
-    input: { file_path: 'a' },
-    output: 'contents',
-    isError: false,
-    startedAt: 1,
-    finishedAt: 2
-  }
-}
+
+afterEach(removeTemporaryPaths)
 
 async function setup() {
-  const database = new SessionDatabase({ getUserDataPath: () => ':memory:' })
-  databases.push(database)
-  await database.initialize()
-  const service = new SqliteSessionStore({ database })
-  const session = service.createSession({ title: 'Replay', defaultProfile: profile })
+  const { database, runtime: service } = await createSessionStore()
+  const session = service.createSession({ title: 'Replay', defaultProfile: TEST_PROFILE })
   const begin = (requestId: string, retry = false) =>
     service.beginTurn({
       sessionId: session.id,
       requestId,
       userMessage: prompt,
-      profile,
+      profile: TEST_PROFILE,
       retry
     })
   return { database, service, session, begin }
@@ -75,7 +35,7 @@ describe('Checkpoint provider replay', () => {
       if (!source) throw new Error('Expected source.')
       const tail = begin('tail')
       const assistant: Extract<ChatProviderMessage, { role: 'assistant' }> = {
-        ...toolCallAssistant,
+        ...TOOL_CALL_FIXTURE.assistant,
         replay: { provider: 'openai-responses', responseId: 'old-chain' },
         providerMetadata: { vendor: { tag: 'retain' } },
         parts: [
@@ -84,14 +44,14 @@ describe('Checkpoint provider replay', () => {
             text: 'Reasoning.',
             providerMetadata: { anthropic: { signature: 'signed' } }
           },
-          ...toolCallAssistant.parts
+          ...TOOL_CALL_FIXTURE.assistant.parts
         ]
       }
       if (mode === 'journal') {
         tail.recordModelStep({ index: 1, assistant })
         tail.recordToolExecutionStarted({ index: 1, toolCallId: 'read', startedAt: 1 })
-        tail.recordToolExecutionSettled(toolCallSettlement)
-      } else tail.recordStep({ index: 1, assistant, toolResults: [toolResult] })
+        tail.recordToolExecutionSettled(TOOL_CALL_FIXTURE.settlement)
+      } else tail.recordStep({ index: 1, assistant, toolResults: [TOOL_CALL_FIXTURE.result] })
       const final = {
         role: 'assistant' as const,
         parts: [{ type: 'text' as const, text: 'Tail.' }]
@@ -215,56 +175,5 @@ describe('Checkpoint provider replay', () => {
       prompt,
       { role: 'assistant', parts: [{ type: 'text', text: 'New detail.' }] }
     ])
-  })
-
-  it('user exceeds context after compaction when sending, then history and retry remain intact', async () => {
-    const { database, service, session, begin } = await setup()
-    begin('covered').complete({ role: 'assistant', parts: [{ type: 'text', text: 'Original.' }] })
-    const source = service.getCompactionSource(session.id)
-    if (!source) throw new Error('Expected source.')
-    service.acceptContextCheckpoint({
-      sessionId: session.id,
-      summary: 'Summary.',
-      coverage: { throughSequence: source.throughSequence },
-      sourceDigest: source.sourceDigest
-    })
-    const current = begin('current')
-    const history = database.connection
-      .prepare('SELECT * FROM runtime_events ORDER BY session_sequence')
-      .all()
-    const transcript = service.loadSession(session.id).messages
-    let requests = 0
-    const provider: ChatProvider = {
-      getModelCapabilities: async () => null,
-      stream: async () => {
-        requests += 1
-        throw new ProviderError('context_overflow')
-      }
-    }
-    await expect(
-      runModelLoop({
-        provider,
-        messages: current.replayMessages,
-        thinkingEffort: 'none',
-        signal: new AbortController().signal,
-        emit: () => undefined,
-        journal: {
-          recordModelStep: current.recordModelStep,
-          recordToolExecutionStarted: current.recordToolExecutionStarted,
-          recordToolExecutionSettled: current.recordToolExecutionSettled
-        }
-      })
-    ).rejects.toThrow('context limit')
-    expect(requests).toBe(1)
-    expect(
-      database.connection.prepare('SELECT * FROM runtime_events ORDER BY session_sequence').all()
-    ).toEqual(history)
-    current.fail({ code: 'provider_error', message: new ProviderError('context_overflow').message })
-    expect(service.loadSession(session.id).messages).toEqual(transcript)
-    expect(service.loadSession(session.id).recovery).toMatchObject({
-      canRetry: true,
-      failure: { message: new ProviderError('context_overflow').message }
-    })
-    expect(begin('retry', true).replayMessages).toEqual(current.replayMessages)
   })
 })

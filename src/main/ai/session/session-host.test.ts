@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { ChatProvider, ChatProviderStreamInput, ProviderStreamPart } from '@mico/ai-providers'
+import type { ChatProviderStreamInput, ProviderStreamPart } from '@mico/ai-providers'
 import {
   createFauxChatProvider,
   fauxResponse,
@@ -10,43 +10,29 @@ import {
 import {
   ToolPermissionDataSchema,
   TurnStreamEventSchema,
-  type TurnStartRequest,
-  type TurnStreamEvent
+  type TurnStartRequest
 } from '@mico/coding-agent/contracts'
 import { AgentSettingsSchema } from '@shared/ipc/schemas/agent-settings'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionHost } from './index'
+import { SessionHost, type SessionHostOptions } from './index'
 import { SqliteSessionStore } from './sqlite-session-store'
 import {
   createModels,
   createSessionStore,
   createTemporaryWorkspace,
-  isTitleStream,
-  removeTemporaryPaths
+  disableTitles,
+  isolatedSkillPreferences,
+  removeTemporaryPaths,
+  runTurn,
+  textReply
 } from './test-helpers'
 
-async function* response(text: string): AsyncIterable<ProviderStreamPart> {
-  yield { type: 'text-delta', id: 'answer', delta: text }
-  yield providerFinish({ reason: 'stop', usage: { inputTokens: 10, outputTokens: 2 } })
-}
-
-function runTurn(sessionHost: SessionHost, request: TurnStartRequest): Promise<TurnStreamEvent[]> {
-  return new Promise((resolve) => {
-    const events: TurnStreamEvent[] = []
-    sessionHost.agent.startTurn({ ownerId: 'window', request }, (event) => {
-      events.push(event)
-      if (event.type === 'finish' || event.type === 'error' || event.type === 'cancelled')
-        resolve(events)
-    })
+function createHost(options: SessionHostOptions): SessionHost {
+  return new SessionHost({
+    getTitleOptions: disableTitles,
+    skillPreferences: isolatedSkillPreferences,
+    ...options
   })
-}
-
-function deferred<T>() {
-  let resolve: (value: T) => void = () => undefined
-  const promise = new Promise<T>((complete) => {
-    resolve = complete
-  })
-  return { promise, resolve }
 }
 
 function isSummaryStream(input: ChatProviderStreamInput): boolean {
@@ -94,11 +80,10 @@ describe('SessionHost', () => {
     const models = await createModels(() => provider)
     const { database } = await createSessionStore()
     let settings = AgentSettingsSchema.parse({})
-    const host = new SessionHost({
+    const host = createHost({
       database,
       models,
       agentSettings: () => settings,
-      getTitleOptions: () => ({ enabled: false, instructions: '' }),
       mcp: {
         snapshot: () => [
           {
@@ -122,7 +107,7 @@ describe('SessionHost', () => {
     try {
       for (const toolAccess of ['default', 'read-only', 'none'] as const) {
         settings = { ...settings, toolAccess }
-        const events = await runTurn(host, {
+        const events = await runTurn(host.agent, {
           sessionId,
           requestId: toolAccess,
           permissionMode: 'acceptEdits',
@@ -148,10 +133,9 @@ describe('SessionHost', () => {
     const models = await createModels(() => ({
       getModelCapabilities: async () => null,
       stream: async (input) => {
-        if (isTitleStream(input)) return response('Notes')
         requests.push(input)
         if (requests.length === 2 || requests.length === 3) throw new Error('Unavailable')
-        if (requests.length > 1) return response('Revised')
+        if (requests.length > 1) return textReply('Revised')
         return (async function* (): AsyncIterable<ProviderStreamPart> {
           yield {
             type: 'tool-input-available',
@@ -170,7 +154,7 @@ describe('SessionHost', () => {
       }
     }))
     const { database } = await createSessionStore()
-    const sessionHost = new SessionHost({ database, models })
+    const sessionHost = createHost({ database, models })
     const sessionId = sessionHost.sessions.createSession({
       title: 'Read',
       defaultProfile: null,
@@ -179,20 +163,16 @@ describe('SessionHost', () => {
     }).id
     const requestId = 'read-and-write'
     const ownerId = 'window'
-    const approval = deferred<string>()
-    const done = deferred<void>()
-    const events: TurnStreamEvent[] = []
+    const approval = Promise.withResolvers<string>()
     const request = { sessionId, requestId, id: 'one', text: 'Only review the file.' }
-    sessionHost.agent.startTurn(
-      { ownerId, request: { sessionId, requestId, userMessage: userMessage('Copy notes') } },
+    const pendingTurn = runTurn(
+      sessionHost.agent,
+      { sessionId, requestId, userMessage: userMessage('Copy notes') },
       (event) => {
-        events.push(event)
         if (event.type === 'chunk' && event.chunk.type === 'data-tool-permission') {
           const data = ToolPermissionDataSchema.parse(event.chunk.data)
           if (data.state === 'pending') approval.resolve(data.approvalId)
         }
-        if (event.type === 'finish' || event.type === 'error' || event.type === 'cancelled')
-          done.resolve()
       }
     )
     try {
@@ -210,7 +190,7 @@ describe('SessionHost', () => {
       expect(sessionHost.sessions.listSteering(sessionId)).toEqual([received])
       expect(requests).toHaveLength(1)
       sessionHost.respondToPermission(ownerId, { approvalId, decision: 'deny' })
-      await done.promise
+      const events = await pendingTurn
       expect(events.at(-1)?.type).toBe('error')
       const applied = { ...received, status: 'applied' }
       expect(
@@ -220,7 +200,7 @@ describe('SessionHost', () => {
       expect(reopened.loadSession(sessionId).steering).toEqual([applied])
       for (const outcome of ['error', 'finish']) {
         const retryRunId = reopened.loadSession(sessionId).recovery?.runId
-        const retry = await runTurn(sessionHost, {
+        const retry = await runTurn(sessionHost.agent, {
           sessionId,
           requestId: 'retry-' + outcome,
           retryRunId,
@@ -269,28 +249,27 @@ describe('SessionHost', () => {
   })
 
   it('user steers when a text reply is streaming, then a retry includes the same corrections in order', async () => {
-    const started = deferred<void>()
-    const release = deferred<void>()
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
     const requests: ChatProviderStreamInput[] = []
     const models = await createModels(() => ({
       getModelCapabilities: async () => null,
       stream: async (input) => {
-        if (isTitleStream(input)) return response('Discussion')
         requests.push(input)
         if (requests.length === 2) throw new Error('Unavailable')
         started.resolve()
         await release.promise
-        return response('Draft')
+        return textReply('Draft')
       }
     }))
     const { database } = await createSessionStore()
-    const sessionHost = new SessionHost({ database, models })
+    const sessionHost = createHost({ database, models })
     const sessionId = sessionHost.sessions.createSession({
       title: 'Discussion',
       defaultProfile: null
     }).id
     const request = { sessionId, requestId: 'draft', userMessage: userMessage('Draft a plan') }
-    const pending = runTurn(sessionHost, request)
+    const pending = runTurn(sessionHost.agent, request)
     await started.promise
     const corrections = ['Focus on Windows', 'Include tests']
     for (const text of corrections)
@@ -301,10 +280,10 @@ describe('SessionHost', () => {
     release.resolve()
     expect((await pending).at(-1)?.type).toBe('error')
     await sessionHost.agent.drain()
-    const reopened = new SessionHost({ database, models })
+    const reopened = createHost({ database, models })
     const retryRunId = reopened.sessions.loadSession(sessionId).recovery?.runId
     expect(
-      (await runTurn(reopened, { ...request, requestId: 'retry', retryRunId })).at(-1)?.type
+      (await runTurn(reopened.agent, { ...request, requestId: 'retry', retryRunId })).at(-1)?.type
     ).toBe('finish')
     await reopened.agent.drain()
     const expected = [
@@ -320,21 +299,20 @@ describe('SessionHost', () => {
   it.each(['cancel', 'budget'] as const)(
     'user steers when a turn stops for $0, then unused text stays out of history',
     async (reason) => {
-      const started = deferred<void>()
-      const release = deferred<void>()
+      const started = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
       const requests: ChatProviderStreamInput[] = []
       const models = await createModels(() => ({
         getModelCapabilities: async () => null,
         stream: async (input) => {
-          if (isTitleStream(input)) return response('Discussion')
           requests.push(input)
           started.resolve()
           await release.promise
-          return response('Draft')
+          return textReply('Draft')
         }
       }))
       const { database } = await createSessionStore()
-      const sessionHost = new SessionHost({
+      const sessionHost = createHost({
         database,
         models,
         applicationInputBudgetTokens: 1000
@@ -344,7 +322,7 @@ describe('SessionHost', () => {
         defaultProfile: null
       }).id
       const requestId = 'draft'
-      const turn = runTurn(sessionHost, {
+      const turn = runTurn(sessionHost.agent, {
         sessionId,
         requestId,
         userMessage: userMessage('Draft a plan')
@@ -377,10 +355,10 @@ describe('SessionHost', () => {
   it('user quits when a follow-up is being admitted, then the message stays queued during draft saving', async () => {
     const models = await createModels(() => ({
       getModelCapabilities: async () => null,
-      stream: async () => response('Unexpected reply')
+      stream: async () => textReply('Unexpected reply')
     }))
     const { database } = await createSessionStore()
-    const sessionHost = new SessionHost({ database, models })
+    const sessionHost = createHost({ database, models })
     const sessionId = sessionHost.sessions.createSession({
       title: 'Session',
       defaultProfile: null
@@ -388,10 +366,10 @@ describe('SessionHost', () => {
     const item = { id: 'later', text: 'Review tests' }
     sessionHost.sessions.updateFollowUps({ sessionId, action: 'add', ...item })
     const request = { sessionId, requestId: 'follow-up:later', userMessage: userMessage(item.text) }
-    const turn = runTurn(sessionHost, request)
+    const turn = runTurn(sessionHost.agent, request)
     sessionHost.agent.beginShutdown()
     await turn
-    await expect(runTurn(sessionHost, request)).rejects.toThrow(/shutting down/)
+    await expect(runTurn(sessionHost.agent, request)).rejects.toThrow(/shutting down/)
     expect(sessionHost.sessions.loadSession(sessionId)).toMatchObject({
       messages: [],
       followUps: [item]
@@ -402,7 +380,7 @@ describe('SessionHost', () => {
   it('user sets a model window when chatting, then Mico reserves output space before dispatch', async () => {
     const models = await createModels(() => ({
       getModelCapabilities: async () => null,
-      stream: async () => response('Unexpected reply')
+      stream: async () => textReply('Unexpected reply')
     }))
     const library = models.getLibrary()
     await models.saveLibrary({
@@ -413,9 +391,9 @@ describe('SessionHost', () => {
       }))
     })
     const { database } = await createSessionStore()
-    const host = new SessionHost({ database, models })
+    const host = createHost({ database, models })
     const session = host.sessions.createSession({ title: 'Session', defaultProfile: null })
-    const events = await runTurn(host, {
+    const events = await runTurn(host.agent, {
       sessionId: session.id,
       requestId: 'window',
       userMessage: userMessage('x'.repeat(6000))
@@ -432,8 +410,7 @@ describe('SessionHost', () => {
     let calls = 0
     const models = await createModels(() => ({
       getModelCapabilities: async () => null,
-      stream: async (input) => {
-        if (isTitleStream(input)) return response('Discussion')
+      stream: async () => {
         calls += 1
         return (async function* (): AsyncIterable<ProviderStreamPart> {
           yield { type: 'text-delta', id: 'answer', delta: 'x'.repeat(5_000) }
@@ -442,13 +419,13 @@ describe('SessionHost', () => {
       }
     }))
     const { database } = await createSessionStore()
-    const sessionHost = new SessionHost({
+    const sessionHost = createHost({
       database,
       models,
       applicationInputBudgetTokens: 1_000
     })
     const session = sessionHost.sessions.createSession({ title: 'Session', defaultProfile: null })
-    const events = await runTurn(sessionHost, {
+    const events = await runTurn(sessionHost.agent, {
       sessionId: session.id,
       requestId: 'long-answer',
       userMessage: userMessage('Continue')
@@ -481,14 +458,13 @@ describe('SessionHost', () => {
       let providerCalls = 0
       const models = await createModels(() => ({
         getModelCapabilities: async () => null,
-        stream: async (input) => {
-          if (isTitleStream(input)) return response('Discussion')
+        stream: async () => {
           providerCalls += 1
-          return response('Answer')
+          return textReply('Answer')
         }
       }))
       const { database } = await createSessionStore()
-      const sessionHost = new SessionHost({
+      const sessionHost = createHost({
         database,
         models,
         applicationInputBudgetTokens: budget
@@ -497,7 +473,7 @@ describe('SessionHost', () => {
         title: 'Session',
         defaultProfile: null
       })
-      const events = await runTurn(sessionHost, {
+      const events = await runTurn(sessionHost.agent, {
         sessionId: session.id,
         requestId: 'first',
         userMessage: userMessage('A'.repeat(200))
@@ -517,18 +493,17 @@ describe('SessionHost', () => {
   ] satisfies InputBudgetScenario[])(
     'user switches models during capability lookup when admission ends with $outcome, then the newer choice survives',
     async ({ budget, outcome, calls }) => {
-      const started = deferred<void>()
-      const released = deferred<null>()
+      const started = Promise.withResolvers<void>()
+      const released = Promise.withResolvers<null>()
       const calledModels: string[] = []
       const models = await createModels((configuration) => ({
         getModelCapabilities: async () => {
           started.resolve()
           return released.promise
         },
-        stream: async (input) => {
-          if (isTitleStream(input)) return response('Model choice')
+        stream: async () => {
           calledModels.push(configuration.modelId)
-          return response('Answer')
+          return textReply('Answer')
         }
       }))
       await models.saveLibrary({
@@ -545,7 +520,7 @@ describe('SessionHost', () => {
         ]
       })
       const { database } = await createSessionStore()
-      const sessionHost = new SessionHost({
+      const sessionHost = createHost({
         database,
         models,
         applicationInputBudgetTokens: budget
@@ -555,7 +530,7 @@ describe('SessionHost', () => {
         defaultProfile: null
       })
       try {
-        const pending = runTurn(sessionHost, {
+        const pending = runTurn(sessionHost.agent, {
           sessionId: session.id,
           requestId: 'waiting-capabilities',
           userMessage: userMessage('A'.repeat(200))
@@ -588,19 +563,18 @@ describe('SessionHost', () => {
     const models = await createModels(() => ({
       getModelCapabilities: async () => null,
       stream: async (input) => {
-        if (isTitleStream(input)) return response('Long discussion')
         if (isSummaryStream(input)) {
           summaries.push(input)
           await writeFile(skillPath, `${skillHeader}Changed skill evidence`)
           await writeFile(join(cwd, 'AGENTS.md'), 'Changed project guidance')
-          return response('The earlier facts remain relevant.')
+          return textReply('The earlier facts remain relevant.')
         }
         requests.push(input)
-        return response(requests.length === 1 ? 'B'.repeat(120_000) : 'Reviewed')
+        return textReply(requests.length === 1 ? 'B'.repeat(120_000) : 'Reviewed')
       }
     }))
     const { database } = await createSessionStore()
-    const sessionHost = new SessionHost({ database, models })
+    const sessionHost = createHost({ database, models })
     const session = sessionHost.sessions.createSession({
       title: 'Session',
       defaultProfile: null,
@@ -609,14 +583,14 @@ describe('SessionHost', () => {
     })
     expect(
       (
-        await runTurn(sessionHost, {
+        await runTurn(sessionHost.agent, {
           sessionId: session.id,
           requestId: 'first',
           userMessage: userMessage('A'.repeat(120_000))
         })
       ).at(-1)?.type
     ).toBe('finish')
-    const events = await runTurn(sessionHost, {
+    const events = await runTurn(sessionHost.agent, {
       sessionId: session.id,
       requestId: 'pending',
       userMessage: {
@@ -673,14 +647,13 @@ describe('SessionHost', () => {
     const models = await createModels(() => ({
       getModelCapabilities: async () => null,
       stream: async (input) => {
-        if (isTitleStream(input)) return response('Discussion')
-        if (isSummaryStream(input)) return response('Earlier facts.')
+        if (isSummaryStream(input)) return textReply('Earlier facts.')
         turns += 1
-        return response(turns === 2 ? 'A'.repeat(4_000) : 'Continued.')
+        return textReply(turns === 2 ? 'A'.repeat(4_000) : 'Continued.')
       }
     }))
     const { database } = await createSessionStore()
-    const sessionHost = new SessionHost({
+    const sessionHost = createHost({
       database,
       models,
       applicationInputBudgetTokens: 1_000
@@ -688,7 +661,7 @@ describe('SessionHost', () => {
     const session = sessionHost.sessions.createSession({ title: 'Session', defaultProfile: null })
     try {
       for (const [index, text] of ['First', 'Second', 'Continue'].entries()) {
-        const events = await runTurn(sessionHost, {
+        const events = await runTurn(sessionHost.agent, {
           sessionId: session.id,
           requestId: `small-budget-${index}`,
           userMessage: userMessage(text)
@@ -707,23 +680,22 @@ describe('SessionHost', () => {
     const models = await createModels(() => ({
       getModelCapabilities: async () => null,
       stream: async (input) => {
-        if (isTitleStream(input)) return response('Discussion')
         if (isSummaryStream(input)) {
           summaryCount += 1
-          return response('Summary'.repeat(600))
+          return textReply('Summary'.repeat(600))
         }
         turnCount += 1
-        return response('B'.repeat(3_000))
+        return textReply('B'.repeat(3_000))
       }
     }))
     const { database } = await createSessionStore()
-    const sessionHost = new SessionHost({
+    const sessionHost = createHost({
       database,
       models,
       applicationInputBudgetTokens: 1_000
     })
     const session = sessionHost.sessions.createSession({ title: 'Session', defaultProfile: null })
-    await runTurn(sessionHost, {
+    await runTurn(sessionHost.agent, {
       sessionId: session.id,
       requestId: 'first',
       userMessage: userMessage('A'.repeat(2_000))
@@ -733,7 +705,7 @@ describe('SessionHost', () => {
       requestId: 'pending',
       userMessage: userMessage('Continue')
     }
-    const events = await runTurn(sessionHost, pending)
+    const events = await runTurn(sessionHost.agent, pending)
     expect(events.filter((event) => event.type === 'error')).toEqual([
       expect.objectContaining({ message: expect.stringMatching(/application input budget/i) })
     ])
@@ -742,7 +714,7 @@ describe('SessionHost', () => {
     expect(
       database.connection.prepare('SELECT id FROM turns WHERE session_id = ?').all(session.id)
     ).toHaveLength(1)
-    const repeated = await runTurn(sessionHost, { ...pending, requestId: 'repeated' })
+    const repeated = await runTurn(sessionHost.agent, { ...pending, requestId: 'repeated' })
     expect(repeated.at(-1)?.type).toBe('error')
     expect(summaryCount).toBe(1)
     expect(sessionHost.sessions.loadSession(session.id).messages).toHaveLength(2)
@@ -750,30 +722,29 @@ describe('SessionHost', () => {
   })
 
   it('user cancels admission when its summary is pending, then the durable notice releases the session', async () => {
-    const acquired = deferred<ChatProviderStreamInput>()
-    const release = deferred<void>()
+    const acquired = Promise.withResolvers<ChatProviderStreamInput>()
+    const release = Promise.withResolvers<void>()
     let turnCount = 0
     const models = await createModels(() => ({
       getModelCapabilities: async () => null,
       stream: async (input) => {
-        if (isTitleStream(input)) return response('Discussion')
         if (isSummaryStream(input)) {
           acquired.resolve(input)
           await release.promise
-          return response('Late summary')
+          return textReply('Late summary')
         }
         turnCount += 1
-        return response('B'.repeat(3_000))
+        return textReply('B'.repeat(3_000))
       }
     }))
     const { database } = await createSessionStore()
-    const sessionHost = new SessionHost({
+    const sessionHost = createHost({
       database,
       models,
       applicationInputBudgetTokens: 1_000
     })
     const session = sessionHost.sessions.createSession({ title: 'Session', defaultProfile: null })
-    await runTurn(sessionHost, {
+    await runTurn(sessionHost.agent, {
       sessionId: session.id,
       requestId: 'first',
       userMessage: userMessage('A'.repeat(2_000))
@@ -783,7 +754,7 @@ describe('SessionHost', () => {
       requestId: 'pending',
       userMessage: userMessage('Continue')
     }
-    const pending = runTurn(sessionHost, request)
+    const pending = runTurn(sessionHost.agent, request)
     const summary = await acquired.promise
     expect(() =>
       sessionHost.agent.startTurn(
@@ -831,28 +802,27 @@ describe('SessionHost', () => {
     const models = await createModels(() => ({
       getModelCapabilities: async () => null,
       stream: async (input) => {
-        if (isTitleStream(input)) return response('Retry')
         if (isSummaryStream(input)) {
           summaries += 1
-          return response('Checkpoint '.repeat(500))
+          return textReply('Checkpoint '.repeat(500))
         }
         requests.push(input)
         if (requests.length === 2 && fail) {
           fail = false
           throw new Error('External provider failure')
         }
-        return response('Answer')
+        return textReply('Answer')
       }
     }))
     const { database } = await createSessionStore()
-    const sessionHost = new SessionHost({
+    const sessionHost = createHost({
       database,
       models,
       maxAttempts: 1,
       applicationInputBudgetTokens: 1_000
     })
     const session = sessionHost.sessions.createSession({ title: 'Session', defaultProfile: null })
-    await runTurn(sessionHost, {
+    await runTurn(sessionHost.agent, {
       sessionId: session.id,
       requestId: 'prefix',
       userMessage: userMessage('Original prefix')
@@ -862,14 +832,14 @@ describe('SessionHost', () => {
       requestId: 'failed',
       userMessage: userMessage('Try this')
     }
-    expect((await runTurn(sessionHost, request)).at(-1)?.type).toBe('error')
+    expect((await runTurn(sessionHost.agent, request)).at(-1)?.type).toBe('error')
     const recovery = sessionHost.sessions.loadSession(session.id).recovery
     await expect(sessionHost.agent.compact(session.id)).resolves.toMatchObject({
       status: 'accepted'
     })
     expect(
       (
-        await runTurn(sessionHost, {
+        await runTurn(sessionHost.agent, {
           ...request,
           requestId: 'retry',
           retryRunId: recovery!.runId
@@ -887,93 +857,18 @@ describe('SessionHost', () => {
     await sessionHost.agent.drain()
   })
 
-  it('user summarizes completed turns when continuing a conversation, then replay uses the checkpoint and display keeps history', async () => {
-    const requests: ChatProviderStreamInput[] = []
-    const provider: ChatProvider = {
-      getModelCapabilities: async () => null,
-      stream: async (input) => {
-        if (isTitleStream(input)) return response('Recognize the conversation')
-        if (isSummaryStream(input)) return response('Checkpoint summary of the earlier turn.')
-        requests.push(input)
-        return response(`Answer ${requests.length}.`)
-      }
-    }
-    const models = await createModels(() => provider)
-    const { database } = await createSessionStore()
-    const sessionHost = new SessionHost({ database, models })
-    const session = sessionHost.sessions.createSession({ title: 'Session', defaultProfile: null })
-    for (const [index, text] of ['First question', 'Second question'].entries()) {
-      const events = await runTurn(sessionHost, {
-        sessionId: session.id,
-        requestId: `request-${index}`,
-        userMessage: userMessage(text)
-      })
-      expect(events.at(-1)?.type).toBe('finish')
-    }
-    expect(requests[1].messages).toEqual([
-      { role: 'user', parts: [{ type: 'text', text: 'First question' }] },
-      { role: 'assistant', parts: [{ type: 'text', text: 'Answer 1.' }] },
-      { role: 'user', parts: [{ type: 'text', text: 'Second question' }] }
-    ])
-    await expect(sessionHost.agent.compact(session.id)).resolves.toMatchObject({
-      status: 'accepted'
-    })
-    const continued = await runTurn(sessionHost, {
-      sessionId: session.id,
-      requestId: 'continued',
-      userMessage: userMessage('Continue')
-    })
-    expect(continued.at(-1)?.type).toBe('finish')
-    expect(requests[2].messages).toEqual([
-      {
-        role: 'user',
-        parts: [
-          {
-            type: 'text',
-            text: expect.stringMatching(
-              /^Historical conversation checkpoint:.*Checkpoint summary of the earlier turn\./s
-            )
-          }
-        ]
-      },
-      { role: 'user', parts: [{ type: 'text', text: 'Second question' }] },
-      { role: 'assistant', parts: [{ type: 'text', text: 'Answer 2.' }] },
-      { role: 'user', parts: [{ type: 'text', text: 'Continue' }] }
-    ])
-    expect(
-      sessionHost.sessions.loadSession(session.id).messages.map((message) => message.parts[0])
-    ).toEqual([
-      { type: 'text', text: 'First question' },
-      { type: 'text', text: 'Answer 1.' },
-      { type: 'text', text: 'Second question' },
-      { type: 'text', text: 'Answer 2.' },
-      { type: 'text', text: 'Continue' },
-      { type: 'text', text: 'Answer 3.' }
-    ])
-    const usage = database.connection
-      .prepare(
-        "SELECT json_extract(payload_json, '$.usage.inputTokens') AS inputTokens FROM runtime_events WHERE kind = 'model_step_accepted'"
-      )
-      .all()
-    expect(usage).toEqual([{ inputTokens: 10 }, { inputTokens: 10 }, { inputTokens: 10 }])
-    sessionHost.agent.stopCompactions()
-    await sessionHost.agent.drain()
-    sessionHost.agent.dispose()
-  })
-
   it('user retries when another session model is selected, then recovery keeps the original model and saved preference', async () => {
     const calledModels: string[] = []
     let fail = true
     const models = await createModels((configuration) => ({
       getModelCapabilities: async () => null,
-      stream: async (input) => {
-        if (isTitleStream(input)) return response('Retry the request')
+      stream: async () => {
         calledModels.push(configuration.modelId)
         if (fail) {
           fail = false
           throw new Error('External provider failure')
         }
-        return response('Recovered')
+        return textReply('Recovered')
       }
     }))
     const library = models.getLibrary()
@@ -992,19 +887,19 @@ describe('SessionHost', () => {
       ]
     })
     const { database } = await createSessionStore()
-    const sessionHost = new SessionHost({ database, models, maxAttempts: 1 })
+    const sessionHost = createHost({ database, models, maxAttempts: 1 })
     const session = sessionHost.sessions.createSession({ title: 'Session', defaultProfile: null })
     const request = {
       sessionId: session.id,
       requestId: 'first',
       userMessage: userMessage('Try this')
     }
-    expect((await runTurn(sessionHost, request)).at(-1)?.type).toBe('error')
+    expect((await runTurn(sessionHost.agent, request)).at(-1)?.type).toBe('error')
     const failed = sessionHost.sessions.loadSession(session.id).recovery
     expect(failed?.canRetry).toBe(true)
     sessionHost.agent.setSessionModelEntry(session.id, 'other')
     await models.saveLibrary({ ...models.getLibrary(), selectedModelId: 'other' })
-    const events = await runTurn(sessionHost, {
+    const events = await runTurn(sessionHost.agent, {
       ...request,
       requestId: 'retry',
       retryRunId: failed!.runId

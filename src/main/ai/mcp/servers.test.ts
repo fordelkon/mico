@@ -131,6 +131,14 @@ describe('MCP servers', () => {
                       type: 'object',
                       properties: { value: { type: 'number', 'x-mcp-header': 'Value' } }
                     }
+                  },
+                  {
+                    ...lookup,
+                    name: 'bad_props',
+                    inputSchema: {
+                      type: 'object',
+                      properties: { 'bad key': { type: 'string' } }
+                    }
                   }
                 ]
               }
@@ -142,7 +150,7 @@ describe('MCP servers', () => {
     await expect(servers.save(enabled)).rejects.toThrow(/test/i)
     expect(requests).toEqual([])
     const discovery = await servers.discover(server)
-    expect(discovery.excluded).toBe(3)
+    expect(discovery.excluded).toBe(4)
     expect(discovery.tools.map((tool) => tool.name)).toEqual(['write', 'lookup'])
     const { catalogId } = discovery
     await expect(servers.save({ ...enabled, catalogId: randomUUID() })).rejects.toThrow(/test/i)
@@ -632,36 +640,6 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
     await expect(call1).resolves.toBe('first')
     await expect(call3).resolves.toBe('third')
     expect(maxConcurrentCalls).toBe(1)
-  })
-
-  it('user discovers an MCP server when a tool has undeclarable schema property keys, then the tool is excluded cleanly', async () => {
-    const server = await listen(async (req, res) => {
-      let body = ''
-      for await (const chunk of req) body += chunk
-      const rpc = requestSchema.parse(JSON.parse(body))
-      const result =
-        rpc.method === 'server/discover'
-          ? modern
-          : {
-              tools: [
-                lookup,
-                {
-                  name: 'bad_props',
-                  description: 'Has spaces in property name',
-                  inputSchema: {
-                    type: 'object',
-                    properties: { 'bad key': { type: 'string' } }
-                  }
-                }
-              ]
-            }
-      res.writeHead(200, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }))
-    })
-
-    const discovery = await servers.discover(server)
-    expect(discovery.tools.map((tool) => tool.name)).toEqual(['lookup'])
-    expect(discovery.excluded).toBe(1)
   })
 
   it('user invokes a pooled stdio server when the worker crashes during pre-call listing, then host reconnects once', async () => {

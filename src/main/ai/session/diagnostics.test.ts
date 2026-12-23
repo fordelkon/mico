@@ -6,10 +6,12 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { SessionHost } from './session-host'
 import { SqliteSessionStore } from './sqlite-session-store'
 import {
+  TEST_PROFILE,
   createModels,
   createSessionStore,
   createTemporaryWorkspace,
   isTitleStream,
+  isolatedSkillPreferences,
   removeTemporaryPaths
 } from './test-helpers'
 
@@ -23,13 +25,7 @@ const assistant = {
   role: 'assistant' as const,
   parts: [{ type: 'text' as const, text: 'private answer' }]
 }
-const profile = {
-  modelEntryId: 'model',
-  providerId: 'provider',
-  modelId: 'model',
-  thinkingEffort: 'default' as const,
-  configurationDigest: 'digest'
-}
+const profile = TEST_PROFILE
 
 describe('Session diagnostics', () => {
   it('user inspects a run when tools repeat a denial, then counts and usage omit the private content', async () => {
@@ -73,7 +69,11 @@ describe('Session diagnostics', () => {
           yield providerFinish({ reason: 'stop', usage: { inputTokens: 5, outputTokens: 2 } })
         })()
     }))
-    const agent = new SessionHost({ database, models })
+    const agent = new SessionHost({
+      database,
+      models,
+      skillPreferences: isolatedSkillPreferences
+    })
     const sessionId = agent.sessions.createSession({
       title: 'private conversation',
       projectId: 'p',
@@ -143,9 +143,8 @@ describe('Session diagnostics', () => {
   })
 
   it('user reopens after a retry when records are oversized, then missing usage differs from zero', async () => {
-    const { database } = await createSessionStore()
     let now = 10
-    const runtime = new SqliteSessionStore({ database, now: () => now })
+    const { runtime } = await createSessionStore({ now: () => now })
     const sessionId = runtime.createSession({ title: 'one', defaultProfile: profile }).id
     const other = runtime.createSession({ title: 'two', defaultProfile: profile }).id
     const options = { sessionId, profile, userMessage, retry: false }

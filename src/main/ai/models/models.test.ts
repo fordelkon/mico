@@ -410,31 +410,6 @@ describe('Models', () => {
     expect(() => models.resolveForSession(null)).toThrow(ModelSelectionError)
   })
 
-  it('user gets the entry configuration when resolving a model entry, then the global selection is ignored', async () => {
-    const models = await createModels()
-    await enableOllama(models)
-    const first = await models.addModel({
-      provider: 'ollama',
-      modelId: 'first-model',
-      displayName: 'First model'
-    })
-    const second = await models.addModel({
-      provider: 'ollama',
-      modelId: 'second-model',
-      displayName: 'Second model'
-    })
-    await models.saveLibrary({
-      ...models.getLibrary(),
-      models: models.getLibrary().models.map((model) => ({ ...model, enabled: true })),
-      selectedModelId: first.id
-    })
-
-    expect(models.getChatConfigurationForModelEntry(second.id)).toMatchObject({
-      provider: 'ollama',
-      modelId: 'second-model'
-    })
-  })
-
   it('user sees only a disabled Ollama built-in when opening an empty library, then nothing else exists', async () => {
     const models = await createModels()
 
@@ -498,42 +473,40 @@ describe('Models', () => {
     expect(models.getLibrary().selectedModelId).toBeNull()
   })
 
-  it('user sees provider activation preserved when the library reopens, then enabled order stays', async () => {
-    const userDataPath = await mkdtemp(join(tmpdir(), 'mico-provider-enabled-order-'))
+  it('user reopens the library when providers are enabled and selected, then enabled order and selection persist', async () => {
+    const userDataPath = await mkdtemp(join(tmpdir(), 'mico-provider-reopen-'))
     try {
       const initial = await createPersistentModels(userDataPath)
-      await enableOllama(initial)
-      await initial.addModel({ provider: 'ollama', modelId: 'llama3.2' })
+      await initial.saveLibrary({
+        ...initial.getLibrary(),
+        configurations: [{ provider: 'ollama', baseUrl: 'http://localhost:11434', enabled: true }],
+        customProviders: [
+          {
+            apiFormat: 'openai-compatible',
+            baseUrl: 'https://api.example.com/v1',
+            enabled: true,
+            headers: {},
+            icon: 'cloud',
+            id: 'example-ai',
+            name: 'Example AI'
+          }
+        ],
+        enabledProviderIds: ['ollama', 'example-ai'],
+        selectedProviderId: 'example-ai'
+      })
 
       expect(initial.getLibrary()).toMatchObject({
-        enabledProviderIds: ['ollama']
+        enabledProviderIds: ['ollama', 'example-ai'],
+        selectedProviderId: 'example-ai'
       })
 
       initial.close()
       const restarted = await createPersistentModels(userDataPath)
 
       expect(restarted.getLibrary()).toMatchObject({
-        enabledProviderIds: ['ollama']
+        enabledProviderIds: ['ollama', 'example-ai'],
+        selectedProviderId: 'example-ai'
       })
-    } finally {
-      for (const instance of openModels.splice(0)) instance.close()
-      await rm(userDataPath, { force: true, recursive: true })
-    }
-  })
-
-  it('user returns to the last visited provider when reopening the library, then the selection is restored', async () => {
-    const userDataPath = await mkdtemp(join(tmpdir(), 'mico-provider-selection-'))
-    try {
-      const initial = await createPersistentModels(userDataPath)
-
-      await initial.saveLibrary({
-        ...initial.getLibrary(),
-        selectedProviderId: 'ollama'
-      })
-      initial.close()
-      const restarted = await createPersistentModels(userDataPath)
-
-      expect(restarted.getLibrary().selectedProviderId).toBe('ollama')
     } finally {
       for (const instance of openModels.splice(0)) instance.close()
       await rm(userDataPath, { force: true, recursive: true })

@@ -1,5 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   type ChatProvider,
@@ -8,40 +7,31 @@ import {
   providerFinish
 } from '@mico/ai-providers'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionDatabase } from '@main/data/sessions/database'
 import { createWorkspaceTools } from '@mico/coding-agent'
 import { runModelLoop } from '@mico/agent-core'
 import { SqliteSessionStore } from './sqlite-session-store'
+import {
+  TEST_PROFILE,
+  createSessionStore,
+  createTemporaryWorkspace,
+  openSessionDatabase,
+  removeTemporaryPaths
+} from './test-helpers'
 
-const profile = {
-  modelEntryId: 'model',
-  providerId: 'provider',
-  modelId: 'model',
-  thinkingEffort: 'default' as const,
-  configurationDigest: 'digest'
-}
 const prompt = { role: 'user' as const, parts: [{ type: 'text' as const, text: 'Read the file.' }] }
 const STEP_ONE_USAGE = { inputTokens: 100, outputTokens: 20, totalTokens: 120 }
 const STEP_TWO_USAGE = { inputTokens: 200, outputTokens: 50, reasoningTokens: 10, totalTokens: 260 }
-const databases: SessionDatabase[] = []
-const paths: string[] = []
-afterEach(async () => {
-  for (const database of databases.splice(0)) database.close()
-  await Promise.all(paths.splice(0).map((path) => rm(path, { recursive: true, force: true })))
-})
+afterEach(removeTemporaryPaths)
 
 async function setup() {
-  const database = new SessionDatabase({ getUserDataPath: () => ':memory:' })
-  databases.push(database)
-  await database.initialize()
-  const service = new SqliteSessionStore({ database })
-  const session = service.createSession({ title: 'Replay', defaultProfile: profile })
+  const { database, runtime: service } = await createSessionStore()
+  const session = service.createSession({ title: 'Replay', defaultProfile: TEST_PROFILE })
   const begin = (requestId: string, retry = false) =>
     service.beginTurn({
       sessionId: session.id,
       requestId,
       userMessage: prompt,
-      profile,
+      profile: TEST_PROFILE,
       retry
     })
   return { database, service, session, begin }
@@ -73,16 +63,15 @@ function response(
 describe('Session replay', () => {
   it('user redirects work when a handoff is saved, then only an applied update retires its reminder until refreshed', async () => {
     const { service } = await setup()
-    const cwd = await mkdtemp(join(tmpdir(), 'mico-handoff-'))
-    paths.push(cwd)
+    const cwd = await createTemporaryWorkspace('mico-handoff-')
     const { id: sessionId } = service.createSession({
       title: 'Handoff',
-      defaultProfile: profile,
+      defaultProfile: TEST_PROFILE,
       projectId: 'project',
       cwd
     })
     const begin = (requestId: string, retry = false) =>
-      service.beginTurn({ sessionId, requestId, userMessage: prompt, profile, retry })
+      service.beginTurn({ sessionId, requestId, userMessage: prompt, profile: TEST_PROFILE, retry })
     const answer = { role: 'assistant' as const, parts: [{ type: 'text' as const, text: 'Done.' }] }
     const checkpoint = () => {
       const source = service.getCompactionSource(sessionId)!
@@ -148,17 +137,14 @@ describe('Session replay', () => {
   })
 
   it('user retries after restart when context was accepted, then the original snapshot replays once', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'mico-context-'))
-    paths.push(directory)
-    const database = new SessionDatabase({ getUserDataPath: () => directory })
-    await database.initialize()
-    const service = new SqliteSessionStore({ database })
-    const session = service.createSession({ title: 'Context', defaultProfile: profile })
+    const directory = await createTemporaryWorkspace('mico-context-')
+    const { database, runtime: service } = await createSessionStore({ directory })
+    const session = service.createSession({ title: 'Context', defaultProfile: TEST_PROFILE })
     const first = service.beginTurn({
       sessionId: session.id,
       requestId: 'first',
       userMessage: prompt,
-      profile,
+      profile: TEST_PROFILE,
       retry: false
     })
     const context: Array<
@@ -172,15 +158,13 @@ describe('Session replay', () => {
     first.fail({ code: 'provider_error', message: 'Offline' })
     database.close()
 
-    const reopened = new SessionDatabase({ getUserDataPath: () => directory })
-    databases.push(reopened)
-    await reopened.initialize()
+    const reopened = await openSessionDatabase(directory)
     const runtime = new SqliteSessionStore({ database: reopened })
     const retry = runtime.beginTurn({
       sessionId: session.id,
       requestId: 'retry',
       userMessage: prompt,
-      profile,
+      profile: TEST_PROFILE,
       retry: true
     })
     expect(retry.contextMessages).toEqual(context)
@@ -196,7 +180,7 @@ describe('Session replay', () => {
       sessionId: session.id,
       requestId: 'next',
       userMessage: prompt,
-      profile,
+      profile: TEST_PROFILE,
       retry: false
     })
     expect(next.contextMessages).toBeUndefined()
@@ -240,8 +224,7 @@ describe('Session replay', () => {
 
   it('user continues after tools when starting another turn, then the final response identity remains', async () => {
     const { database, session, begin } = await setup()
-    const cwd = await mkdtemp(join(tmpdir(), 'mico-replay-'))
-    paths.push(cwd)
+    const cwd = await createTemporaryWorkspace('mico-replay-')
     await writeFile(join(cwd, 'a.txt'), 'contents')
     const handle = begin('first')
     let visibleText = ''
@@ -282,7 +265,7 @@ describe('Session replay', () => {
       sessionId: session.id,
       requestId: 'next',
       userMessage: prompt,
-      profile,
+      profile: TEST_PROFILE,
       retry: false
     })
     expect(next.replayMessages.map((message) => message.role)).toEqual([
@@ -403,31 +386,6 @@ describe('Session replay', () => {
     }
   )
 
-  it('user retries after two output limits when the run fails, then both responses replay once', async () => {
-    const { begin } = await setup()
-    const handle = begin('first')
-    await expect(
-      runModelLoop({
-        provider: scripted([response('One', 'one', 'length'), response('Two', 'two', 'length')]),
-        messages: handle.replayMessages,
-        thinkingEffort: 'none',
-        signal: new AbortController().signal,
-        emit: () => undefined,
-        onStep: handle.recordStep
-      })
-    ).rejects.toThrow('output token limit twice')
-    handle.fail({ code: 'token_limit', message: 'Output limit' })
-    const messages = begin('retry', true).replayMessages
-    expect(messages.map((message) => message.role)).toEqual([
-      'user',
-      'assistant',
-      'user',
-      'assistant'
-    ])
-    expect(messages[1]).toMatchObject({ replay: { responseId: 'one' } })
-    expect(messages[3]).toMatchObject({ replay: { responseId: 'two' } })
-  })
-
   it.each(['completed', 'cancelled'] as const)(
     'user continues a truncated %s reply when text was already recorded, then replay adds no duplicate',
     async (status) => {
@@ -522,21 +480,16 @@ describe('Session replay', () => {
   })
 
   it('user keeps per-step usage across a restart when a run spans tool and final steps, then each accepted step records its own usage', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'mico-usage-restart-'))
-    paths.push(directory)
-    const workspace = await mkdtemp(join(tmpdir(), 'mico-usage-workspace-'))
-    paths.push(workspace)
+    const directory = await createTemporaryWorkspace('mico-usage-restart-')
+    const workspace = await createTemporaryWorkspace('mico-usage-workspace-')
     await writeFile(join(workspace, 'a.txt'), 'contents')
-    const database = new SessionDatabase({ getUserDataPath: () => directory })
-    databases.push(database)
-    await database.initialize()
-    const service = new SqliteSessionStore({ database })
-    const session = service.createSession({ title: 'Usage', defaultProfile: profile })
+    const { database, runtime: service } = await createSessionStore({ directory })
+    const session = service.createSession({ title: 'Usage', defaultProfile: TEST_PROFILE })
     const handle = service.beginTurn({
       sessionId: session.id,
       requestId: 'first',
       userMessage: prompt,
-      profile,
+      profile: TEST_PROFILE,
       retry: false
     })
     await runModelLoop({
@@ -575,11 +528,8 @@ describe('Session replay', () => {
       parts: [{ type: 'text', text: 'Final answer.' }]
     })
 
-    databases.splice(databases.indexOf(database), 1)
     database.close()
-    const reopened = new SessionDatabase({ getUserDataPath: () => directory })
-    databases.push(reopened)
-    await reopened.initialize()
+    const reopened = await openSessionDatabase(directory)
     const runtime = new SqliteSessionStore({ database: reopened })
     const accepted = reopened.connection
       .prepare(
@@ -616,7 +566,7 @@ describe('Session replay', () => {
       sessionId: session.id,
       requestId: 'next',
       userMessage: prompt,
-      profile,
+      profile: TEST_PROFILE,
       retry: false
     })
     expect(next.replayMessages.map((message) => message.role)).toEqual([

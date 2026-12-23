@@ -12,14 +12,12 @@ import {
   createModels,
   createSessionStore,
   createTemporaryWorkspace,
-  isTitleStream,
-  removeTemporaryPaths
+  disableTitles,
+  isolatedSkillPreferences,
+  removeTemporaryPaths,
+  runTurn,
+  textReply
 } from './test-helpers'
-
-async function* answer(): AsyncIterable<ProviderStreamPart> {
-  yield { type: 'text-delta', id: 'answer', delta: 'Done.' }
-  yield providerFinish({ reason: 'stop' })
-}
 
 async function* remember(): AsyncIterable<ProviderStreamPart> {
   yield {
@@ -48,21 +46,15 @@ async function* forget(): AsyncIterable<ProviderStreamPart> {
 }
 
 function send(sessionHost: SessionHost, request: TurnStartRequest): Promise<TurnStreamEvent[]> {
-  return new Promise((resolve) => {
-    const events: TurnStreamEvent[] = []
-    sessionHost.agent.startTurn({ ownerId: 'window', request }, (event) => {
-      events.push(event)
-      if (event.type === 'chunk' && event.chunk.type === 'data-tool-permission') {
-        const permission = ToolPermissionDataSchema.parse(event.chunk.data)
-        if (permission.state === 'pending')
-          sessionHost.respondToPermission('window', {
-            approvalId: permission.approvalId,
-            decision: 'allow'
-          })
-      }
-      if (event.type === 'finish' || event.type === 'error' || event.type === 'cancelled')
-        resolve(events)
-    })
+  return runTurn(sessionHost.agent, request, (event) => {
+    if (event.type === 'chunk' && event.chunk.type === 'data-tool-permission') {
+      const permission = ToolPermissionDataSchema.parse(event.chunk.data)
+      if (permission.state === 'pending')
+        sessionHost.respondToPermission('window', {
+          approvalId: permission.approvalId,
+          decision: 'allow'
+        })
+    }
   })
 }
 
@@ -95,15 +87,20 @@ describe('Conversation memory', () => {
     const models = await createModels(() => ({
       getModelCapabilities: async () => null,
       stream: async (input) => {
-        if (isTitleStream(input)) return answer()
         inputs.push(input)
         calls += 1
         if (calls === 1) return remember()
         if (calls === 4) return forget()
-        return answer()
+        return textReply('Done.')
       }
     }))
-    const first = new SessionHost({ database, models, memories: new Memories({ directory }) })
+    const first = new SessionHost({
+      database,
+      models,
+      memories: new Memories({ directory }),
+      getTitleOptions: disableTitles,
+      skillPreferences: isolatedSkillPreferences
+    })
     const original = first.sessions.createSession({
       title: 'Learning',
       projectId: 'alpha',
@@ -125,7 +122,13 @@ describe('Conversation memory', () => {
       summary: 'Check the importer contract.',
       content: 'Full importer record stays on demand.'
     })
-    const reopened = new SessionHost({ database, models, memories })
+    const reopened = new SessionHost({
+      database,
+      models,
+      memories,
+      getTitleOptions: disableTitles,
+      skillPreferences: isolatedSkillPreferences
+    })
     try {
       const otherProject = reopened.sessions.createSession({
         title: 'Other project',

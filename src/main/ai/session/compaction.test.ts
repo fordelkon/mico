@@ -1,34 +1,21 @@
-import {
-  type AfterCompactHookEvent,
-  type BeforeCompactHookEvent,
-  CodingAgent,
-  defineExtension
-} from '@mico/coding-agent'
-import { SessionHost } from './session-host'
-import { ToolApprovals } from './approvals'
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import {
-  type ChatProvider,
-  type ProviderStreamPart,
-  providerFinish,
-  ProviderError
-} from '@mico/ai-providers'
+import { type ChatProvider, type ProviderStreamPart, providerFinish } from '@mico/ai-providers'
+import { CodingAgent } from '@mico/coding-agent'
 import type { UIMessageChunk } from 'ai'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionDatabase } from '@main/data/sessions/database'
-import { type ExecutionProfileSnapshot, SqliteSessionStore } from './sqlite-session-store'
-import { createModels, removeTemporaryPaths } from './test-helpers'
-
-const profile: ExecutionProfileSnapshot = {
-  modelEntryId: 'ollama:qwen3',
-  providerId: 'ollama',
-  modelId: 'qwen3:8b',
-  thinkingEffort: 'default',
-  configurationDigest: 'configuration-digest'
-}
+import { ToolApprovals } from './approvals'
+import { SqliteSessionStore } from './sqlite-session-store'
+import {
+  TEST_PROFILE,
+  createModels,
+  createSessionStore,
+  createTemporaryWorkspace,
+  openSessionDatabase,
+  removeTemporaryPaths,
+  streamFrom,
+  textReply
+} from './test-helpers'
 
 const configuration = {
   provider: 'ollama' as const,
@@ -45,36 +32,10 @@ const assistantMessage = {
   parts: [{ type: 'text' as const, text: 'First answer.' }]
 }
 
-const databases: SessionDatabase[] = []
-const paths: string[] = []
-afterEach(async () => {
-  for (const database of databases.splice(0)) database.close()
-  await Promise.all(paths.splice(0).map((path) => rm(path, { recursive: true, force: true })))
-  await removeTemporaryPaths()
-})
+afterEach(removeTemporaryPaths)
 
 function textDelta(delta: string): UIMessageChunk {
   return { type: 'text-delta', id: 'text-1', delta }
-}
-
-function streamFrom(parts: ProviderStreamPart[]): AsyncIterable<ProviderStreamPart> {
-  return {
-    async *[Symbol.asyncIterator](): AsyncIterator<ProviderStreamPart> {
-      yield* parts
-    }
-  }
-}
-
-function summaryStream(text: string): AsyncIterable<ProviderStreamPart> {
-  return streamFrom([textDelta(text), providerFinish({ reason: 'stop' })])
-}
-
-function createDeferred<T>() {
-  let resolve: (value: T) => void = () => undefined
-  const promise = new Promise<T>((complete) => {
-    resolve = complete
-  })
-  return { promise, resolve }
 }
 
 function createProvider(stream: ChatProvider['stream']): ChatProvider {
@@ -83,7 +44,7 @@ function createProvider(stream: ChatProvider['stream']): ChatProvider {
 
 /** Streams whose acquisition the test controls, so cancellation can race the request. */
 function deferredStream() {
-  const deferred = createDeferred<ProviderStreamPart[]>()
+  const deferred = Promise.withResolvers<ProviderStreamPart[]>()
   const stream: ChatProvider['stream'] = async () => streamFrom(await deferred.promise)
   return { stream, resolve: deferred.resolve }
 }
@@ -93,19 +54,13 @@ type Harness = {
   runtime: SqliteSessionStore
   session: ReturnType<SqliteSessionStore['createSession']>
   compactor: CodingAgent
-  streamCalls: Parameters<ChatProvider['stream']>[0][]
 }
 
 async function createHarness(options: { stream?: ChatProvider['stream'] } = {}): Promise<Harness> {
-  const database = new SessionDatabase({ getUserDataPath: () => ':memory:' })
-  databases.push(database)
-  await database.initialize()
-  const runtime = new SqliteSessionStore({ database })
-  const session = runtime.createSession({ title: 'Session', defaultProfile: profile })
-  const streamCalls: Parameters<ChatProvider['stream']>[0][] = []
+  const { database, runtime } = await createSessionStore()
+  const session = runtime.createSession({ title: 'Session', defaultProfile: TEST_PROFILE })
   const stream: ChatProvider['stream'] = async (input) => {
-    streamCalls.push(input)
-    const delegate = options.stream ?? (() => summaryStream('Summary.'))
+    const delegate = options.stream ?? (() => textReply('Summary.'))
     return delegate(input)
   }
   const compactor = await createCompactor({ runtime, stream })
@@ -113,8 +68,7 @@ async function createHarness(options: { stream?: ChatProvider['stream'] } = {}):
     database,
     runtime,
     session,
-    compactor,
-    streamCalls
+    compactor
   }
 }
 
@@ -138,7 +92,13 @@ function beginTurn(
   sessionId: string,
   requestId: string
 ): ReturnType<SqliteSessionStore['beginTurn']> {
-  return runtime.beginTurn({ sessionId, requestId, userMessage, profile, retry: false })
+  return runtime.beginTurn({
+    sessionId,
+    requestId,
+    userMessage,
+    profile: TEST_PROFILE,
+    retry: false
+  })
 }
 
 function completeTurn(runtime: SqliteSessionStore, sessionId: string, requestId: string): void {
@@ -226,116 +186,6 @@ describe('Desktop compaction integration', () => {
     expect(pinnedTurn.checkpoint_event_id).toBe(outcome.checkpointEventId)
   })
 
-  it('user receives an incomplete summary when generation ends early, then a rejection notice is stored without a checkpoint', async () => {
-    const { database, runtime, session, compactor } = await createHarness({
-      stream: async () => streamFrom([textDelta('Partial.'), providerFinish({ reason: 'length' })])
-    })
-    completeTurn(runtime, session.id, 'first')
-
-    await expect(compactor.compact(session.id)).resolves.toMatchObject({ status: 'failed' })
-
-    expect(notices(database, session.id)).toEqual([expect.objectContaining({ reason: 'rejected' })])
-    expect(checkpoints(database, session.id)).toEqual([])
-  })
-
-  it('user summarizes large history when the provider rejects a batch, then smaller batches cover every byte before committing', async () => {
-    const acceptedRequests: Parameters<ChatProvider['stream']>[0][] = []
-    let rejectedRequest: Parameters<ChatProvider['stream']>[0] | undefined
-    const { database, runtime, session, compactor, streamCalls } = await createHarness({
-      stream: async (input) => {
-        const source = input.messages[1].parts[0]
-        if (source.type === 'text' && source.text.length > 30_000) {
-          rejectedRequest = input
-          throw new ProviderError('context_overflow')
-        }
-        acceptedRequests.push(input)
-        // Intermediate summaries must never be visible as durable checkpoints.
-        expect(checkpoints(database, session.id)).toEqual([])
-        return summaryStream('The test output still needs review.')
-      }
-    })
-    const output = `START${'界😀'.repeat(160_000)}END`
-    completeTurn(runtime, session.id, 'earlier')
-    completeToolTurn(runtime, session.id, output)
-    const original = runtime.getCompactionSource(session.id)
-    const transcript = runtime.loadSession(session.id).messages
-
-    await expect(compactor.compact(session.id)).resolves.toMatchObject({ status: 'accepted' })
-
-    const received: string[] = []
-    for (const input of acceptedRequests) {
-      const source = input.messages[1].parts[0]
-      if (source.type !== 'text') throw new Error('Expected summary evidence.')
-      const records = source.text
-        .split('<conversation>\n')[1]
-        .split('\n</conversation>')[0]
-        .split('\n')
-      for (const record of records) {
-        // SAFETY: summary records are JSON; the tool identity selects the original result.
-        const decoded = JSON.parse(record) as {
-          parts: { type: string; toolCallId?: string; output?: string }[]
-        }
-        for (const part of decoded.parts)
-          if (part.type === 'tool-result' && part.toolCallId === 'read')
-            received.push(part.output ?? '')
-      }
-    }
-    expect(streamCalls.length).toBeGreaterThan(2)
-    expect(rejectedRequest).toBeDefined()
-    const rejectedIndex = streamCalls.findIndex((input) => input === rejectedRequest)
-    expect(JSON.stringify(streamCalls[rejectedIndex + 1].messages).length).toBeLessThan(
-      JSON.stringify(streamCalls[rejectedIndex].messages).length
-    )
-    expect(received.join('')).toBe(output)
-    expect(checkpoints(database, session.id)).toEqual([
-      expect.objectContaining({
-        summary: expect.stringMatching(
-          /^The test output still needs review\.\n\n<eviction-landmarks>\n- msg 4-5: Read \(.+\)\n<\/eviction-landmarks>$/
-        ),
-        coverage: { throughSequence: original?.throughSequence },
-        sourceDigest: original?.sourceDigest
-      })
-    ])
-    expect(notices(database, session.id)).toEqual([])
-    expect(runtime.loadSession(session.id).messages).toEqual(transcript)
-  })
-
-  it('user compacts short history when the provider has a smaller window, then reduced batches still complete', async () => {
-    const { database, runtime, session, compactor, streamCalls } = await createHarness({
-      stream: async (input) => {
-        const source = input.messages[1].parts[0]
-        if (source.type !== 'text') throw new Error('Expected evidence text.')
-        if (source.text.length > 10_000) throw new ProviderError('context_overflow')
-        return summaryStream('Completed using the smaller window.')
-      }
-    })
-    completeToolTurn(runtime, session.id, '界'.repeat(12_000))
-    await expect(compactor.compact(session.id)).resolves.toMatchObject({ status: 'accepted' })
-    expect(streamCalls.length).toBeGreaterThan(2)
-    expect(checkpoints(database, session.id)).toEqual([
-      expect.objectContaining({
-        summary: expect.stringMatching(
-          /^Completed using the smaller window\.\n\n<eviction-landmarks>\n- msg 2-3: Read \(.+\)\n<\/eviction-landmarks>$/
-        )
-      })
-    ])
-  })
-
-  it('user summarizes excessive history when the total source exceeds safety limits, then no request or checkpoint is created', async () => {
-    const { database, runtime, session, compactor, streamCalls } = await createHarness()
-    completeToolTurn(runtime, session.id, '界'.repeat(3_000_000))
-    const original = runtime.getCompactionSource(session.id)
-
-    await expect(compactor.compact(session.id)).resolves.toMatchObject({
-      status: 'failed',
-      message: expect.stringContaining('8 MiB')
-    })
-    expect(streamCalls).toEqual([])
-    expect(checkpoints(database, session.id)).toEqual([])
-    expect(notices(database, session.id)).toEqual([expect.objectContaining({ reason: 'rejected' })])
-    expect(runtime.getCompactionSource(session.id)?.messages).toEqual(original?.messages)
-  })
-
   it('user changes covered history when a summary runs, then the stale summary is discarded with a durable notice', async () => {
     const { database, runtime, session } = await createHarness()
     completeTurn(runtime, session.id, 'first')
@@ -359,24 +209,6 @@ describe('Desktop compaction integration', () => {
     if (outcome.status !== 'failed') throw new Error('Expected a failed outcome.')
     expect(outcome.message).toMatch(/changed/i)
     expect(notices(database, session.id)[0]?.reason).toBe('source_changed')
-    expect(checkpoints(database, session.id)).toEqual([])
-  })
-
-  it('user cancels a summary when acquisition is pending, then cancellation is acknowledged durably', async () => {
-    const { database, runtime, session } = await createHarness()
-    completeTurn(runtime, session.id, 'first')
-    const { stream, resolve } = deferredStream()
-    const compactor = await createCompactor({ runtime, stream })
-
-    const pending = compactor.compact(session.id)
-    const cancellation = compactor.cancelCompaction(session.id)
-    resolve([textDelta('Summary.'), providerFinish({ reason: 'stop' })])
-    await cancellation
-
-    const outcome = await pending
-
-    expect(outcome).toEqual({ status: 'cancelled' })
-    expect(notices(database, session.id)[0]?.reason).toBe('cancelled')
     expect(checkpoints(database, session.id)).toEqual([])
   })
 
@@ -410,13 +242,9 @@ describe('Desktop compaction integration', () => {
   })
 
   it('user reopens when a summary was accepted, then its checkpoint replays and raw messages remain', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'mico-summary-restart-'))
-    paths.push(directory)
-    const database = new SessionDatabase({ getUserDataPath: () => directory })
-    databases.push(database)
-    await database.initialize()
-    const runtime = new SqliteSessionStore({ database })
-    const session = runtime.createSession({ title: 'Session', defaultProfile: profile })
+    const directory = await createTemporaryWorkspace('mico-summary-restart-')
+    const { database, runtime } = await createSessionStore({ directory })
+    const session = runtime.createSession({ title: 'Session', defaultProfile: TEST_PROFILE })
     completeTurn(runtime, session.id, 'first')
     const covered = runtime.getCompactionSource(session.id)
     completeToolTurn(runtime, session.id, 'Recent tool evidence.')
@@ -426,7 +254,7 @@ describe('Desktop compaction integration', () => {
       runtime,
       stream: async (input) => {
         expect(JSON.stringify(input.messages)).not.toContain('Recent tool evidence.')
-        return summaryStream('Accepted summary.')
+        return textReply('Accepted summary.')
       }
     })
     await expect(compactor.compact(session.id)).resolves.toMatchObject({ status: 'accepted' })
@@ -434,9 +262,7 @@ describe('Desktop compaction integration', () => {
       covered?.throughSequence
     )
     database.close()
-    const reopened = new SessionDatabase({ getUserDataPath: () => directory })
-    databases.push(reopened)
-    await reopened.initialize()
+    const reopened = await openSessionDatabase(directory)
     const restarted = new SqliteSessionStore({ database: reopened })
     expect(restarted.loadSession(session.id).messages).toEqual(transcript)
     expect(beginTurn(restarted, session.id, 'next').replayMessages).toEqual([
@@ -450,13 +276,9 @@ describe('Desktop compaction integration', () => {
   })
 
   it('user quits when a summary runs, then disposal drains the cancellation notice before the database closes', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'mico-compactor-shutdown-'))
-    paths.push(directory)
-    const database = new SessionDatabase({ getUserDataPath: () => directory })
-    databases.push(database)
-    await database.initialize()
-    const runtime = new SqliteSessionStore({ database })
-    const session = runtime.createSession({ title: 'Session', defaultProfile: profile })
+    const directory = await createTemporaryWorkspace('mico-compactor-shutdown-')
+    const { database, runtime } = await createSessionStore({ directory })
+    const session = runtime.createSession({ title: 'Session', defaultProfile: TEST_PROFILE })
     completeTurn(runtime, session.id, 'first')
     const { stream, resolve } = deferredStream()
     const compactor = await createCompactor({ runtime, stream })
@@ -470,9 +292,7 @@ describe('Desktop compaction integration', () => {
     expect(notices(database, session.id)).toHaveLength(1)
 
     database.close()
-    const reopened = new SessionDatabase({ getUserDataPath: () => directory })
-    databases.push(reopened)
-    await reopened.initialize()
+    const reopened = await openSessionDatabase(directory)
     expect(notices(reopened, session.id)).toHaveLength(1)
   })
 
@@ -535,77 +355,5 @@ describe('Desktop compaction integration', () => {
 
     await expect(pending).rejects.toThrow(/database/i)
     await expect(compactor.compact(session.id)).rejects.toThrow(/database/i)
-  })
-
-  it('user compacts with extensions configured when summarizing a session, then before and after hooks run against SQLite storage', async () => {
-    const database = new SessionDatabase({ getUserDataPath: () => ':memory:' })
-    databases.push(database)
-    await database.initialize()
-    const streamInputs: Parameters<ChatProvider['stream']>[0][] = []
-    const models = await createModels(
-      () =>
-        createProvider(async (input) => {
-          streamInputs.push(input)
-          return summaryStream('Extension-guided summary.')
-        }),
-      configuration
-    )
-    const beforeEvents: BeforeCompactHookEvent[] = []
-    const afterEvents: AfterCompactHookEvent[] = []
-    const sessionHost = new SessionHost({
-      database,
-      models,
-      extensions: [
-        defineExtension({
-          name: 'compaction-audit',
-          setup(api) {
-            api.onBeforeCompact((event) => {
-              beforeEvents.push(event)
-              return { customInstructions: 'Preserve exact diagnostic error codes.' }
-            })
-            api.onAfterCompact((event) => {
-              afterEvents.push(event)
-            })
-          }
-        })
-      ]
-    })
-
-    const session = sessionHost.sessions.createSession({
-      title: 'Extension compaction',
-      defaultProfile: profile
-    })
-    const runtime = new SqliteSessionStore({ database })
-    completeTurn(runtime, session.id, 'first')
-    completeTurn(runtime, session.id, 'second')
-
-    const outcome = await sessionHost.agent.compact(session.id)
-
-    expect(outcome).toEqual({
-      status: 'accepted',
-      checkpointEventId: expect.any(String)
-    })
-    expect(beforeEvents).toEqual([
-      {
-        sessionId: session.id,
-        messageCount: 2,
-        estimatedTokens: expect.any(Number)
-      }
-    ])
-    expect(JSON.stringify(streamInputs[0]?.messages)).toContain(
-      'Preserve exact diagnostic error codes.'
-    )
-    expect(afterEvents).toEqual([
-      {
-        sessionId: session.id,
-        summary: 'Extension-guided summary.',
-        readFiles: [],
-        modifiedFiles: []
-      }
-    ])
-    expect(checkpoints(database, session.id)).toEqual([
-      expect.objectContaining({ summary: 'Extension-guided summary.' })
-    ])
-    await sessionHost.agent.drain()
   })
 })

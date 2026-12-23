@@ -53,4 +53,45 @@ describe('permission requests', () => {
       requests.respond('owner-1', { approvalId: events[0].approvalId, decision: 'allow' })
     ).toThrow('not pending')
   })
+
+  it('user starts an approval when the turn signal is already aborted, then it rejects without prompting', () => {
+    const requests = new ToolApprovals()
+    const controller = new AbortController()
+    controller.abort(new Error('Already aborted'))
+    const events: ToolPermissionData[] = []
+
+    expect(() =>
+      requests.request(request, controller.signal, (event) => events.push(event))
+    ).toThrow('Already aborted')
+    expect(events).toEqual([])
+  })
+
+  it('user loses the approval channel when prompting or settling, then pending state clears and execution rejects', async () => {
+    const requests = new ToolApprovals()
+    let pendingId = ''
+
+    const failedPrompt = requests.request(request, new AbortController().signal, (event) => {
+      pendingId = event.approvalId
+      throw new Error('Channel closed')
+    })
+    await expect(failedPrompt).rejects.toThrow(
+      'Could not request tool approval. The operation was not executed.'
+    )
+    expect(() => requests.respond('owner-1', { approvalId: pendingId, decision: 'allow' })).toThrow(
+      'not pending'
+    )
+
+    const delivered: ToolPermissionData[] = []
+    const failedSettlement = requests.request(request, new AbortController().signal, (event) => {
+      delivered.push(event)
+      if (event.state !== 'pending') throw new Error('Renderer gone')
+    })
+    requests.respond('owner-1', { approvalId: delivered[0].approvalId, decision: 'allow' })
+    await expect(failedSettlement).rejects.toThrow(
+      'Could not deliver the approval decision. The operation was not executed.'
+    )
+    expect(() =>
+      requests.respond('owner-1', { approvalId: delivered[0].approvalId, decision: 'allow' })
+    ).toThrow('not pending')
+  })
 })
