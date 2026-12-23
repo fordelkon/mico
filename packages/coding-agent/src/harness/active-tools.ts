@@ -1,4 +1,5 @@
 import type { ToolBatchRequest, ToolExecutionPort } from '@mico/agent-core'
+import type { ChatProvider } from '@mico/ai-providers'
 import * as z from 'zod'
 import type { TurnObservations } from '../context/observations'
 import type { McpToolAnnotations } from '../contracts/mcp'
@@ -6,6 +7,10 @@ import type { ExtensionRunner } from '../extensions/runner'
 import { buildSystemPrompt } from '../prompt/system-prompt'
 import type { SkillSnapshot } from '../skills/snapshot'
 import { registerTool, type RegisteredAgentTool } from '../tools/contract'
+import type {
+  DelegateResearchToolOptions,
+  ResearchForkContext
+} from '../tools/delegate-research-tool'
 import type { McpTool } from '../tools/mcp-tools'
 import type { ToolApprovalRequest } from '../tools/permissions'
 import { createReadToolResult } from '../tools/read-tool-result'
@@ -111,6 +116,9 @@ interface HarnessToolsConfig {
   projectGuidance?: string
   mcpTools?: readonly McpTool[]
   resolveMcpToolAnnotations?: McpToolAnnotationLookup
+  researchProvider?: ChatProvider
+  researchLimits?: DelegateResearchToolOptions['limits']
+  getResearchForkContext?: () => ResearchForkContext | undefined
 }
 
 /** The cached declaration set can outlive an execution gate or a turn's denial cache. */
@@ -125,6 +133,8 @@ function createHarnessTools(
   const approvalPolicy: HarnessApprovalPolicy = options.approval ?? 'auto-approve'
   const isCustomApprovalFunction =
     approvalPolicy !== 'auto-approve' && approvalPolicy !== 'deny-all'
+  const effectiveResearchProvider =
+    config.researchProvider ?? (toolProfile === 'full' ? options.provider : undefined)
   let activeToolNames: readonly string[] | null = null
   let prefixToolNames: readonly string[] | null = null
   let gatedActiveToolNames: ReadonlySet<string> | null = null
@@ -192,6 +202,18 @@ function createHarnessTools(
     }
     if (options.telemetry !== undefined) {
       workspaceToolOptions.telemetry = options.telemetry
+    }
+    if (options.cacheRetention !== undefined) {
+      workspaceToolOptions.cacheRetention = options.cacheRetention
+    }
+    if (effectiveResearchProvider !== undefined) {
+      workspaceToolOptions.researchProvider = effectiveResearchProvider
+    }
+    if (config.researchLimits !== undefined) {
+      workspaceToolOptions.researchLimits = config.researchLimits
+    }
+    if (config.getResearchForkContext !== undefined) {
+      workspaceToolOptions.getResearchForkContext = config.getResearchForkContext
     }
 
     const activeToolGate: ToolInterceptors | undefined = hasAnyExecutionGate()
@@ -278,7 +300,9 @@ function createHarnessTools(
     getMcpAnnotationGate: (): McpAnnotationGate | null => activeMcpGate?.gate ?? null,
     rebuild: rebuildAllRegistries,
     beginTurn() {
-      if (isCustomApprovalFunction) refreshExecutionRegistry()
+      if (isCustomApprovalFunction || effectiveResearchProvider !== undefined) {
+        refreshExecutionRegistry()
+      }
     },
     reset() {
       hasRunFirstStep = false

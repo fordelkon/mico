@@ -11,7 +11,7 @@ import {
   type ToolExecutionPort,
   type ToolExecutionTrace
 } from '@mico/agent-core'
-import type { ChatProviderMessage, ProviderUsage } from '@mico/ai-providers'
+import type { ChatProvider, ChatProviderMessage, ProviderUsage } from '@mico/ai-providers'
 import type { ContextMeasurement } from '../contracts'
 import { estimatePreparedContextTokens } from '../context/context-estimator'
 import {
@@ -27,6 +27,10 @@ import { createExtensionRunner, ExtensionRunner } from '../extensions/runner'
 import { buildAttributedContextMessages } from '../prompt/system-prompt'
 import { SessionTree } from '../session/session-tree'
 import type { SkillSnapshot } from '../skills/snapshot'
+import type {
+  DelegateResearchToolOptions,
+  ResearchForkContext
+} from '../tools/delegate-research-tool'
 import { createHarnessTools } from './active-tools'
 import type { HotCacheCompactionContext } from '../context/compaction/summarizer'
 import type {
@@ -133,6 +137,9 @@ interface HarnessRuntimeConfig {
   skillsSummary?: string
   suggestSkills?: (request: string) => string
   projectGuidance?: string
+  researchProvider?: ChatProvider
+  researchLimits?: DelegateResearchToolOptions['limits']
+  getResearchForkContext?: () => ResearchForkContext | undefined
   enableObservations?: boolean
   enableScopedGuidance?: boolean
   useTurnInputProjection?: boolean
@@ -174,7 +181,15 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
     observations: enableObservations ? new TurnObservations() : undefined
   }
   let projection = new StepProjection(session.id)
-  const tools = createHarnessTools(options, config, session)
+  let latestForkContext: ResearchForkContext | undefined
+  const tools = createHarnessTools(
+    options,
+    {
+      ...config,
+      getResearchForkContext: config.getResearchForkContext ?? (() => latestForkContext)
+    },
+    session
+  )
   let extensionsInitialized =
     config.initialExtensionRunner !== undefined || !options.extensions?.length
   let workspaceGeneration = 0
@@ -257,6 +272,7 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
       lastCacheHitRate = undefined
       lastReclaimedObservationTokens = 0
       latestExtensionPrefix = []
+      latestForkContext = undefined
       activity.clearGuidance()
       latchedScopedGuidance.length = 0
       activity.clearModifications()
@@ -301,6 +317,7 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
       currentPromptText = text ?? ''
       skillHint = undefined
       beforeTurnCompleted = false
+      latestForkContext = undefined
       activity.clearModifications()
       projection.reset()
       await ensureExtensions()
@@ -431,6 +448,29 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
           }
         }
       }
+
+      // Snapshot settled warm prefix before appending any transient tail runtime meter so
+      // forked read-only research workers inherit parent KV-cache bytes without parent meter noise.
+      const nextForkContext: ResearchForkContext = {
+        messages: [...prepared.messages],
+        cacheRetention: effectiveCacheRetention,
+        idleTtlExpired
+      }
+      if (prepared.tools !== undefined) {
+        nextForkContext.tools = prepared.tools
+      }
+      if (session.id) {
+        nextForkContext.sessionId = session.id
+      }
+      if (
+        config.applicationInputBudgetTokens !== undefined &&
+        config.applicationInputBudgetTokens !== false &&
+        config.applicationInputBudgetTokens > 0
+      ) {
+        nextForkContext.inputBudgetTokens = config.applicationInputBudgetTokens
+      }
+      latestForkContext = nextForkContext
+
       if (options.runtimeMeter !== false) {
         appendRuntimeMeter(prepared, measurement, {
           history,
@@ -500,6 +540,7 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
     },
     onAfterRun: async (afterContext) => {
       currentRunSignal = undefined
+      latestForkContext = undefined
       projection.reset()
       if (!beforeTurnCompleted) return
       beforeTurnCompleted = false
@@ -624,6 +665,7 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
       lastStepAtMs = undefined
       lastCacheHitRate = undefined
       lastReclaimedObservationTokens = 0
+      latestForkContext = undefined
       activity.clearModifications()
     },
     clearScopedGuidance: () => {

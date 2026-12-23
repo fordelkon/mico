@@ -6,6 +6,7 @@ import {
   fauxResponse,
   fauxToolCall,
   isProviderFinish,
+  providerFinish,
   type ChatProvider,
   type ChatProviderMessage,
   type ChatProviderStreamInput,
@@ -16,6 +17,15 @@ import {
 } from '@mico/ai-providers'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { estimatePreparedContextTokens } from '../context/context-estimator'
+import { createWorkspaceHarness } from '../harness/workspace'
+import { registerTool } from './contract'
+import {
+  createDelegateResearchTool,
+  type DelegateResearchToolOptions
+} from './delegate-research-tool'
+import { createReadTool } from './filesystem/read-tool'
+import { createGlobTool, createGrepTool } from './filesystem/search-tool'
+import { ToolRegistry } from './registry'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 import { createWorkspaceTools, type ResearchForkContext } from './workspace-tools'
 import type { ToolApprovalRequest } from './permissions'
@@ -101,7 +111,7 @@ describe('Delegated research', () => {
     await writeFile(join(cwd, 'notes.txt'), 'first' + 'Ψ'.repeat(2_000) + 'last')
     const inputs: ChatProviderStreamInput[] = []
     const registry = createWorkspaceTools(cwd, {
-      projectInstructions: 'Ψ'.repeat(30_000),
+      projectInstructions: 'Ψ'.repeat(28_000),
       researchProvider: provider(async (input) => {
         inputs.push(input)
         const message = input.messages.find((entry) => entry.role === 'tool')
@@ -176,7 +186,13 @@ describe('Delegated research', () => {
       }
     ])
     for (const input of inputs) {
-      expect(input.tools?.map((tool) => tool.name)).toEqual(['Read', 'Glob', 'Grep'])
+      expect(input.tools?.map((tool) => tool.name)).toEqual([
+        'Read',
+        'Glob',
+        'Grep',
+        'ReadToolResult',
+        'RunToolProgram'
+      ])
       expect(input.messages[1]).toMatchObject({
         role: 'user',
         parts: [{ text: 'Project guidance from AGENTS.md' }]
@@ -698,8 +714,17 @@ describe('Delegated research', () => {
       new AbortController().signal
     )
     expect(coldResult.result.isError).toBe(false)
-    expect(coldResult.trace.details).toMatchObject({ mode: 'isolated' })
-    expect(coldInputs[0].tools?.map((tool) => tool.name)).toEqual(['Read', 'Glob', 'Grep'])
+    expect(coldResult.trace.details).toMatchObject({
+      mode: 'isolated',
+      forkFallbackReason: 'cold_cache'
+    })
+    expect(coldInputs[0].tools?.map((tool) => tool.name)).toEqual([
+      'Read',
+      'Glob',
+      'Grep',
+      'ReadToolResult',
+      'RunToolProgram'
+    ])
     expect(coldInputs[0].sessionId).toBe('research-parent')
     expect(coldInputs[0].messages[0]).toMatchObject({
       role: 'system',
@@ -719,8 +744,17 @@ describe('Delegated research', () => {
       new AbortController().signal
     )
     expect(missingResult.result.isError).toBe(false)
-    expect(missingResult.trace.details).toMatchObject({ mode: 'isolated' })
-    expect(missingInputs[0].tools?.map((tool) => tool.name)).toEqual(['Read', 'Glob', 'Grep'])
+    expect(missingResult.trace.details).toMatchObject({
+      mode: 'isolated',
+      forkFallbackReason: 'missing_context'
+    })
+    expect(missingInputs[0].tools?.map((tool) => tool.name)).toEqual([
+      'Read',
+      'Glob',
+      'Grep',
+      'ReadToolResult',
+      'RunToolProgram'
+    ])
     expect(missingInputs[0].sessionId).toBe('research-parent')
   })
 
@@ -893,5 +927,688 @@ describe('Delegated research', () => {
     expect(childStep).toBeDefined()
     expect(childStep?.traceId).toBe('parent-trace-1')
     expect(childStep?.parentSpanId).toBe(childTurn?.spanId)
+  })
+
+  it('user delegates repeated large reads when worker invokes ReadToolResult, then folded observations resolve without error', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-read-obs-')
+    const largePayload = `START_MARKER:${'Z'.repeat(900)}:END_MARKER`
+    await writeFile(join(cwd, 'big.txt'), largePayload)
+
+    let step = 0
+    const registry = createWorkspaceTools(cwd, {
+      researchProvider: provider(async (input) => {
+        step += 1
+        if (step === 1) {
+          return response({
+            type: 'tool-input-available',
+            toolCallId: 'read-1',
+            toolName: 'Read',
+            input: { file_path: 'big.txt' }
+          })
+        }
+        if (step === 2) {
+          return response({
+            type: 'tool-input-available',
+            toolCallId: 'read-2',
+            toolName: 'Read',
+            input: { file_path: 'big.txt' }
+          })
+        }
+        if (step === 3) {
+          const toolMessages = input.messages.filter((message) => message.role === 'tool')
+          const foldedOutput =
+            toolMessages[1]?.role === 'tool' ? (toolMessages[1].parts[0]?.output ?? '') : ''
+          const match = /ReadToolResult handle=([a-f0-9]{24})/.exec(foldedOutput)
+          return response({
+            type: 'tool-input-available',
+            toolCallId: 'recover-obs',
+            toolName: 'ReadToolResult',
+            input: { handle: match?.[1] ?? '000000000000000000000000', offset: 0, limit: 64 }
+          })
+        }
+        const lastTool = input.messages.filter((message) => message.role === 'tool').at(-1)
+        const recovered =
+          lastTool?.role === 'tool'
+            ? `${lastTool.parts[0]?.isError}:${lastTool.parts[0]?.output}`
+            : 'missing'
+        return answer(recovered)
+      })
+    })
+
+    const execution = await registry.execute(
+      delegate(['Inspect big.txt twice and recover handle']),
+      new AbortController().signal
+    )
+
+    expect(execution.result.isError).toBe(false)
+    const report: string = JSON.parse(execution.result.output)[0].report
+    expect(report.startsWith('false:')).toBe(true)
+    expect(report).toContain('START_MARKER:')
+  })
+
+  it('user delegates multi-file lookups when worker runs RunToolProgram, then chained reads succeed and enforce approvals', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-tool-program-')
+    await writeFile(join(cwd, 'alpha.txt'), 'alpha-secret-line')
+    await writeFile(join(cwd, 'beta.txt'), 'beta-denied-line')
+
+    const approvalCalls: string[] = []
+    let step = 0
+    const registry = createWorkspaceTools(cwd, {
+      researchProvider: provider(async (input) => {
+        step += 1
+        if (step === 1) {
+          return response(
+            {
+              type: 'tool-input-available',
+              toolCallId: 'prog-ok',
+              toolName: 'RunToolProgram',
+              input: {
+                steps: [
+                  { tool: 'Glob', input: { pattern: 'alpha*.txt' }, select: { skip: 1, take: 1 } },
+                  { tool: 'Read', input: { file_path: { from_step: 1 } } }
+                ]
+              }
+            },
+            {
+              type: 'tool-input-available',
+              toolCallId: 'prog-denied',
+              toolName: 'RunToolProgram',
+              input: {
+                steps: [{ tool: 'Read', input: { file_path: 'beta.txt' } }]
+              }
+            }
+          )
+        }
+        const lastTool = input.messages.at(-1)
+        const outputs =
+          lastTool?.role === 'tool'
+            ? lastTool.parts.map((part) => `${part.toolCallId}:${part.isError}:${part.output}`)
+            : []
+        return answer(outputs.join('\n'))
+      }),
+      requestApproval: async (request) => {
+        approvalCalls.push(`${request.toolCallId}:${request.toolName}`)
+        return false
+      },
+      interceptors: {
+        beforeToolCall: async ({ toolName, input }) =>
+          toolName === 'Read' && input.file_path === 'beta.txt'
+            ? { action: 'ask', reason: 'Approve beta read.' }
+            : undefined
+      }
+    })
+
+    const execution = await registry.execute(
+      delegate(['Find alpha and attempt beta via RunToolProgram']),
+      new AbortController().signal
+    )
+
+    expect(execution.result.isError).toBe(false)
+    const report: string = JSON.parse(execution.result.output)[0].report
+    expect(report).toContain('prog-ok:false:alpha-secret-line')
+    expect(report).toContain('prog-denied:true:')
+    expect(report).toContain('Permission denied')
+    expect(report).not.toContain('beta-denied-line')
+    expect(approvalCalls).toEqual(['parent:Read'])
+  })
+
+  it('user forks research with ReadToolResult and RunToolProgram when delegating, then Token-0 stays intact and writes reject', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-fork-program-')
+    await writeFile(join(cwd, 'spec.txt'), 'forked-spec-evidence')
+
+    const parentTools: ChatProviderTool[] = [
+      { name: 'Read', description: 'Read file.', inputSchema: { type: 'object' } },
+      { name: 'Write', description: 'Write file.', inputSchema: { type: 'object' } }
+    ]
+    const faux = createFauxChatProvider({
+      simulatePromptCache: true,
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'RunToolProgram',
+            {
+              steps: [{ tool: 'Read', input: { file_path: 'spec.txt' } }]
+            },
+            'fork-prog'
+          ),
+          fauxToolCall('Write', { file_path: 'out.txt', content: 'nope' }, 'fork-write')
+        ]),
+        (input) => {
+          const lastTool = input.messages.at(-1)
+          const lines =
+            lastTool?.role === 'tool'
+              ? lastTool.parts.map((part) => `${part.toolName}:${part.isError}:${part.output}`)
+              : []
+          return fauxResponse(lines.join('\n'))
+        }
+      ]
+    })
+
+    const registry = createWorkspaceTools(cwd, {
+      researchProvider: faux,
+      getResearchForkContext: () => ({
+        messages: [
+          { role: 'system', parts: [{ type: 'text', text: 'Parent policy.' }] },
+          { role: 'user', parts: [{ type: 'text', text: 'Inspect spec.txt.' }] }
+        ],
+        tools: parentTools,
+        sessionId: 'fork-program-session'
+      })
+    })
+
+    const execution = await registry.execute(
+      delegate(['Read spec.txt via RunToolProgram'], 'fork'),
+      new AbortController().signal
+    )
+
+    expect(execution.result.isError).toBe(false)
+    const report: string = JSON.parse(execution.result.output)[0].report
+    expect(report).toContain('RunToolProgram:false:forked-spec-evidence')
+    expect(report).toContain('Write:true:Tool "Write" is unavailable.')
+    const requests = faux.getState().requests
+    expect(requests).toHaveLength(2)
+    expect(requests[0].tools).toEqual(parentTools)
+    expect(requests[1].tools).toEqual(parentTools)
+  })
+
+  it('user delegates memory premises when worker omits Premise Verdicts, then one synthesis turn appends verdicts cleanly', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-verdict-repair-')
+    const requests: ChatProviderStreamInput[] = []
+    const registry = createWorkspaceTools(cwd, {
+      researchProvider: provider(async (input) => {
+        requests.push(input)
+        if (requests.length === 1) {
+          return answer('Checked auth.ts: tokens expire in 30 minutes.')
+        }
+        return answer(
+          'Premise Verdicts:\n- [memory: project/auth-ttl]: contradicted (auth.ts sets 30m)\n- [memory: project/issuer]: confirmed'
+        )
+      })
+    })
+
+    const execution = await registry.execute(
+      {
+        toolName: 'DelegateResearch',
+        toolCallId: 'parent-repair',
+        input: {
+          tasks: ['Verify [memory: project/auth-ttl] and [memory: project/issuer] in auth.ts.']
+        }
+      },
+      new AbortController().signal
+    )
+
+    expect(execution.result.isError).toBe(false)
+    expect(requests).toHaveLength(2)
+    expect(requests[1].toolChoice).toBe('none')
+    expect(requests[1].tools).toEqual(requests[0].tools)
+    expect(requests[1].messages.at(-1)).toMatchObject({
+      role: 'user',
+      parts: [{ text: expect.stringContaining('[memory: project/auth-ttl]') }]
+    })
+    const parsed = JSON.parse(execution.result.output)
+    expect(parsed[0].report).toContain('Premise Verdicts:')
+    expect(parsed[0].report).toContain('[memory: project/auth-ttl]: contradicted')
+    expect(parsed[0].unverifiedPremises).toBeUndefined()
+    expect(execution.trace.details).not.toHaveProperty('unverifiedPremises')
+  })
+
+  it('user delegates memory premises when budget ends without verdicts, then unverifiedPremises surfaces in output and details', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-verdict-unverified-')
+    const singleStepRequests: ChatProviderStreamInput[] = []
+    const exhaustedRegistry = createWorkspaceTools(cwd, {
+      researchLimits: {
+        maxTasks: 6,
+        maxSteps: 1,
+        timeoutMs: 120_000,
+        allowFork: true
+      },
+      researchProvider: provider(async (input) => {
+        singleStepRequests.push(input)
+        return answer('Summary without any verdict section.')
+      })
+    })
+
+    const exhaustedExec = await exhaustedRegistry.execute(
+      {
+        toolName: 'DelegateResearch',
+        toolCallId: 'parent-unverified-budget',
+        input: {
+          tasks: ['Check [memory: project/cache-ttl] against cache.ts.']
+        }
+      },
+      new AbortController().signal
+    )
+
+    expect(exhaustedExec.result.isError).toBe(false)
+    expect(singleStepRequests).toHaveLength(1)
+    const exhaustedParsed = JSON.parse(exhaustedExec.result.output)
+    expect(exhaustedParsed[0].unverifiedPremises).toEqual(['[memory: project/cache-ttl]'])
+    expect(exhaustedExec.trace.details).toMatchObject({
+      unverifiedPremises: ['[memory: project/cache-ttl]']
+    })
+
+    const stillMissingRegistry = createWorkspaceTools(cwd, {
+      researchProvider: provider(async () => answer('Still omitted the verdict list.'))
+    })
+    const stillMissingExec = await stillMissingRegistry.execute(
+      {
+        toolName: 'DelegateResearch',
+        toolCallId: 'parent-unverified-followup',
+        input: {
+          tasks: ['Verify auth rules.'],
+          premises: [
+            { kind: 'memory', source: 'project/auth-alg', claim: 'Uses EdDSA.' },
+            { kind: 'memory', source: 'project/clock-skew', claim: 'Allows 30s skew.' }
+          ]
+        }
+      },
+      new AbortController().signal
+    )
+    expect(stillMissingExec.result.isError).toBe(false)
+    const missingParsed = JSON.parse(stillMissingExec.result.output)
+    expect(missingParsed[0].unverifiedPremises).toEqual([
+      '[memory: project/auth-alg]',
+      '[memory: project/clock-skew]'
+    ])
+    expect(stillMissingExec.trace.details).toMatchObject({
+      unverifiedPremises: ['[memory: project/auth-alg]', '[memory: project/clock-skew]']
+    })
+  })
+
+  it('user selects per-task roles and json output when delegating, then workers route roles and merge JSON premiseVerdicts', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-roles-json-')
+    const readRegistryFactory = () =>
+      new ToolRegistry(cwd, [
+        registerTool(createReadTool()),
+        registerTool(createGlobTool()),
+        registerTool(createGrepTool())
+      ])
+
+    const explorerRequests: ChatProviderStreamInput[] = []
+    const auditorRequests: ChatProviderStreamInput[] = []
+    const explorerProvider = createFauxChatProvider({
+      simulatePromptCache: true,
+      responses: [
+        (input) => {
+          explorerRequests.push(input)
+          return fauxResponse(JSON.stringify({ findings: ['router.ts uses zod'] }))
+        },
+        (input) => {
+          explorerRequests.push(input)
+          return fauxResponse(
+            JSON.stringify({ premiseVerdicts: { 'project/router': 'confirmed' } })
+          )
+        }
+      ]
+    })
+    const auditorProvider = createFauxChatProvider({
+      simulatePromptCache: true,
+      responses: [
+        (input) => {
+          auditorRequests.push(input)
+          return fauxResponse('Audit complete: no bypass found.')
+        }
+      ]
+    })
+
+    const options: DelegateResearchToolOptions = {
+      roles: [
+        {
+          id: 'explorer',
+          name: 'Fast Explorer',
+          instructions: 'Map symbols quickly.',
+          modelKey: 'fast-model',
+          thinkingEffort: 'low'
+        },
+        {
+          id: 'auditor',
+          name: 'Security Auditor',
+          instructions: 'Check trust boundaries rigorously.',
+          modelKey: 'deep-model',
+          thinkingEffort: 'high'
+        }
+      ],
+      resolveProvider: (roleId) => {
+        if (roleId === 'explorer') {
+          return { provider: explorerProvider, modelKey: 'fast-model', thinkingEffort: 'low' }
+        }
+        if (roleId === 'auditor') {
+          return { provider: auditorProvider, modelKey: 'deep-model', thinkingEffort: 'high' }
+        }
+        return undefined
+      }
+    }
+
+    const registry = new ToolRegistry(cwd, [
+      registerTool(
+        createDelegateResearchTool(
+          createFauxChatProvider({ responses: [] }),
+          readRegistryFactory,
+          'Root AGENTS guidance.',
+          options
+        )
+      )
+    ])
+
+    const execution = await registry.execute(
+      {
+        toolName: 'DelegateResearch',
+        toolCallId: 'parent-roles',
+        input: {
+          tasks: [
+            'Check [memory: project/router] in router.ts.',
+            'Audit auth checks in middleware.ts.'
+          ],
+          taskRoles: ['explorer', 'auditor'],
+          taskOutputFormats: ['json', 'markdown']
+        }
+      },
+      new AbortController().signal
+    )
+
+    expect(execution.result.isError).toBe(false)
+    expect(explorerRequests).toHaveLength(2)
+    expect(explorerRequests[0].thinkingEffort).toBe('low')
+    expect(explorerRequests[1].toolChoice).toBe('none')
+    expect(auditorRequests).toHaveLength(1)
+    expect(auditorRequests[0].thinkingEffort).toBe('high')
+    expect(JSON.stringify(auditorRequests[0].messages)).toContain('Security Auditor')
+
+    const parsed = JSON.parse(execution.result.output)
+    expect(parsed[0]).toMatchObject({
+      status: 'completed',
+      roleUsed: 'explorer',
+      outputFormat: 'json'
+    })
+    expect(parsed[0].unverifiedPremises).toBeUndefined()
+    expect(JSON.parse(parsed[0].report)).toEqual({
+      findings: ['router.ts uses zod'],
+      premiseVerdicts: { 'project/router': 'confirmed' }
+    })
+    expect(parsed[1]).toMatchObject({
+      status: 'completed',
+      roleUsed: 'auditor',
+      outputFormat: 'markdown',
+      report: 'Audit complete: no bypass found.'
+    })
+    expect(execution.trace.details).toMatchObject({
+      completedTasks: 2,
+      failedTasks: 0,
+      workerUsage: { stepsWithUsage: 3 },
+      taskDetails: [
+        { taskIndex: 0, roleUsed: 'explorer', workerUsage: { stepsWithUsage: 2 } },
+        { taskIndex: 1, roleUsed: 'auditor', workerUsage: { stepsWithUsage: 1 } }
+      ]
+    })
+  })
+
+  it('user requests fork mode when role resolves a different model, then worker falls back to isolated with heterogeneous_model', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-hetero-fork-')
+    const readRegistryFactory = () =>
+      new ToolRegistry(cwd, [
+        registerTool(createReadTool()),
+        registerTool(createGlobTool()),
+        registerTool(createGrepTool())
+      ])
+
+    const fastProvider = createFauxChatProvider({
+      simulatePromptCache: true,
+      responses: [fauxResponse('Isolated fast-model findings.')]
+    })
+    const parentTools: ChatProviderTool[] = [
+      { name: 'Write', description: 'Parent write tool.', inputSchema: { type: 'object' } }
+    ]
+    const registry = new ToolRegistry(cwd, [
+      registerTool(
+        createDelegateResearchTool(
+          createFauxChatProvider({ responses: [] }),
+          readRegistryFactory,
+          'Project instructions.',
+          {
+            parentModelKey: 'anthropic:claude-opus',
+            roles: [
+              {
+                id: 'scout',
+                name: 'Fast Scout',
+                instructions: 'Skim quickly.',
+                modelKey: 'anthropic:claude-haiku',
+                thinkingEffort: 'low'
+              }
+            ],
+            resolveProvider: (roleId) =>
+              roleId === 'scout'
+                ? {
+                    provider: fastProvider,
+                    modelKey: 'anthropic:claude-haiku',
+                    thinkingEffort: 'low'
+                  }
+                : undefined,
+            getForkContext: () => ({
+              messages: [
+                { role: 'system', parts: [{ type: 'text', text: 'PARENT_KV_PREFIX_SECRET' }] },
+                { role: 'user', parts: [{ type: 'text', text: 'Parent turn context.' }] }
+              ],
+              tools: parentTools,
+              sessionId: 'parent-warm-session'
+            })
+          }
+        )
+      )
+    ])
+
+    const execution = await registry.execute(
+      {
+        toolName: 'DelegateResearch',
+        toolCallId: 'parent-hetero',
+        input: { tasks: ['Inspect module layout.'], mode: 'fork', role: 'scout' }
+      },
+      new AbortController().signal
+    )
+
+    expect(execution.result.isError).toBe(false)
+    const fastRequest = fastProvider.getState().requests[0]
+    expect(JSON.stringify(fastRequest.messages)).not.toContain('PARENT_KV_PREFIX_SECRET')
+    expect(fastRequest.tools?.map((tool) => tool.name)).toEqual([
+      'Read',
+      'Glob',
+      'Grep',
+      'ReadToolResult',
+      'RunToolProgram'
+    ])
+    expect(fastRequest.sessionId).toBe('research-parent-hetero')
+    expect(fastRequest.thinkingEffort).toBe('low')
+
+    const parsed = JSON.parse(execution.result.output)
+    expect(parsed[0]).toMatchObject({
+      status: 'completed',
+      roleUsed: 'scout',
+      forkFallbackReason: 'heterogeneous_model'
+    })
+    expect(execution.trace.details).toMatchObject({
+      mode: 'isolated',
+      forkFallbackReason: 'heterogeneous_model',
+      workerUsage: { stepsWithUsage: 1 }
+    })
+  })
+
+  it('user sets maxTotalWorkerTokens when cumulative worker usage hits budget, then subsequent delegations are rejected', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-token-budget-')
+    const readRegistryFactory = () =>
+      new ToolRegistry(cwd, [
+        registerTool(createReadTool()),
+        registerTool(createGlobTool()),
+        registerTool(createGrepTool())
+      ])
+
+    const stream = vi.fn<ChatProvider['stream']>(async () =>
+      response(
+        { type: 'text-delta', id: 'r', delta: 'Budgeted report.' },
+        providerFinish({
+          reason: 'stop',
+          usage: { inputTokens: 600, outputTokens: 200, totalTokens: 800 }
+        })
+      )
+    )
+    const registry = new ToolRegistry(cwd, [
+      registerTool(
+        createDelegateResearchTool(provider(stream), readRegistryFactory, undefined, {
+          maxTotalWorkerTokens: 750
+        })
+      )
+    ])
+
+    const first = await registry.execute(
+      { toolName: 'DelegateResearch', toolCallId: 'tok-1', input: { tasks: ['First lookup'] } },
+      new AbortController().signal
+    )
+    expect(first.result.isError).toBe(false)
+    expect(first.trace.details).toMatchObject({
+      workerUsage: { totalTokens: 800, stepsWithUsage: 1 },
+      totalTurnWorkerTokens: 800
+    })
+
+    const second = await registry.execute(
+      { toolName: 'DelegateResearch', toolCallId: 'tok-2', input: { tasks: ['Second lookup'] } },
+      new AbortController().signal
+    )
+    expect(second.result.isError).toBe(true)
+    expect(second.result.output).toContain('research token budget')
+    expect(stream).toHaveBeenCalledTimes(1)
+  })
+
+  it('user sets maxConsecutiveFailures when workers hit identical errors, then circuit breaker stops further calls', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-circuit-breaker-')
+    const readRegistryFactory = () =>
+      new ToolRegistry(cwd, [
+        registerTool(createReadTool()),
+        registerTool(createGlobTool()),
+        registerTool(createGrepTool())
+      ])
+
+    let callIndex = 0
+    const stream = vi.fn<ChatProvider['stream']>(async () => {
+      callIndex += 1
+      if (callIndex === 2) return answer('Recovered once')
+      throw new Error('upstream 503 overloaded')
+    })
+    const registry = new ToolRegistry(cwd, [
+      registerTool(
+        createDelegateResearchTool(provider(stream), readRegistryFactory, undefined, {
+          maxConsecutiveFailures: 2
+        })
+      )
+    ])
+    const signal = new AbortController().signal
+
+    // Failure 1 -> Success (resets consecutive failure counter) -> Failure 2 -> Failure 3 (opens breaker).
+    const firstFail = await registry.execute(
+      { toolName: 'DelegateResearch', toolCallId: 'cb-1', input: { tasks: ['Task 1'] } },
+      signal
+    )
+    expect(firstFail.result.isError).toBe(true)
+
+    const recovery = await registry.execute(
+      { toolName: 'DelegateResearch', toolCallId: 'cb-2', input: { tasks: ['Task 2'] } },
+      signal
+    )
+    expect(recovery.result.isError).toBe(false)
+
+    const secondFail = await registry.execute(
+      { toolName: 'DelegateResearch', toolCallId: 'cb-3', input: { tasks: ['Task 3'] } },
+      signal
+    )
+    expect(secondFail.result.isError).toBe(true)
+
+    const thirdFail = await registry.execute(
+      { toolName: 'DelegateResearch', toolCallId: 'cb-4', input: { tasks: ['Task 4'] } },
+      signal
+    )
+    expect(thirdFail.result.isError).toBe(true)
+    expect(stream).toHaveBeenCalledTimes(4)
+
+    const blocked = await registry.execute(
+      { toolName: 'DelegateResearch', toolCallId: 'cb-5', input: { tasks: ['Task 5'] } },
+      signal
+    )
+    expect(blocked.result.isError).toBe(true)
+    expect(blocked.result.output).toContain('circuit breaker')
+    expect(stream).toHaveBeenCalledTimes(4)
+  })
+
+  it('user enables full profile on createWorkspaceHarness when delegating research, then isolated and forked calls succeed', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-l3-harness-')
+    await writeFile(join(cwd, 'guide.txt'), 'headless-l3-fact', 'utf8')
+
+    const faux = createFauxChatProvider({
+      simulatePromptCache: true,
+      responses: [
+        // Turn 1 Step 1 (parent): delegates a forked investigation.
+        fauxResponse([
+          fauxToolCall(
+            'DelegateResearch',
+            { tasks: ['Read guide.txt and report its content.'], mode: 'fork' },
+            'l3-delegate-fork'
+          )
+        ]),
+        // Forked worker Step 1: reads guide.txt.
+        fauxResponse([fauxToolCall('Read', { file_path: 'guide.txt' }, 'l3-worker-read')]),
+        // Forked worker Step 2: reports findings.
+        (input) => {
+          const toolMessage = input.messages.at(-1)
+          const output =
+            toolMessage?.role === 'tool' ? (toolMessage.parts[0]?.output ?? '') : 'missing'
+          return fauxResponse(`Found: ${output}`)
+        },
+        // Turn 1 Step 2 (parent): finishes turn.
+        fauxResponse('Turn 1 complete using forked research.'),
+        // Turn 2 Step 1 (parent): delegates an isolated investigation (confirming per-turn budget reset).
+        fauxResponse([
+          fauxToolCall(
+            'DelegateResearch',
+            { tasks: ['Summarize layout.'], mode: 'isolated' },
+            'l3-delegate-isolated'
+          )
+        ]),
+        // Isolated worker Step 1.
+        fauxResponse('Isolated worker summary.'),
+        // Turn 2 Step 2 (parent): finishes turn.
+        fauxResponse('Turn 2 complete using isolated research.')
+      ]
+    })
+
+    const harness = await createWorkspaceHarness({
+      provider: faux,
+      cwd,
+      toolProfile: 'full',
+      discoverGuidance: false,
+      discoverSkills: false,
+      cacheRetention: 'short'
+    })
+
+    try {
+      expect(harness.getActiveTools()).toContain('DelegateResearch')
+
+      const turn1 = await harness.prompt('Investigate guide.txt with forked research.')
+      expect(turn1.text).toBe('Turn 1 complete using forked research.')
+      const forkTrace = turn1.toolTraces.find((trace) => trace.toolName === 'DelegateResearch')
+      expect(forkTrace?.isError).toBe(false)
+      expect(forkTrace?.output).toContain('headless-l3-fact')
+      expect(forkTrace?.details).toMatchObject({ mode: 'fork', completedTasks: 1 })
+
+      // Forked worker Step 1 inherited the parent's exact Token-0 tools and warm prefix.
+      const requests = faux.getState().requests
+      expect(requests[1].tools).toEqual(requests[0].tools)
+      expect(requests[1].messages.slice(0, requests[0].messages.length)).toEqual(
+        requests[0].messages
+      )
+
+      const turn2 = await harness.prompt('Now run an isolated summary.')
+      expect(turn2.text).toBe('Turn 2 complete using isolated research.')
+      const isolatedTrace = turn2.toolTraces.find((trace) => trace.toolName === 'DelegateResearch')
+      expect(isolatedTrace?.isError).toBe(false)
+      expect(isolatedTrace?.details).toMatchObject({ mode: 'isolated', completedTasks: 1 })
+    } finally {
+      await harness.dispose()
+    }
   })
 })
