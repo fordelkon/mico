@@ -1,9 +1,12 @@
 import 'dotenv/config'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { createServer } from 'vite'
-import { runContextOffline } from './context-offline.mjs'
 import { runContextLive } from './context-live.mjs'
+import { runContextOffline } from './context-offline.mjs'
+import { runMcpOffline } from './mcp-offline.mjs'
+import { runMemoryPlanfenceOffline } from './memory-planfence-offline.mjs'
+import { runSkillsOffline } from './skills-offline.mjs'
 
 function parseCliArgs(argv) {
   const args = {
@@ -17,7 +20,15 @@ function parseCliArgs(argv) {
     thinkingEffort: 'none',
     outDir: undefined,
     specCritic: false,
-    reasoningSandwich: false
+    reasoningSandwich: false,
+    diffBase: undefined,
+    diffCandidate: undefined,
+    exportFolded: false,
+    dossier: false,
+    dossierScope: 'failures',
+    redactHidden: false,
+    denyNetwork: false,
+    sandboxPolicy: undefined
   }
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]
@@ -26,6 +37,24 @@ function parseCliArgs(argv) {
       args.specCritic = true
     } else if (token === '--reasoning-sandwich') {
       args.reasoningSandwich = true
+    } else if (token === '--export-folded') {
+      args.exportFolded = true
+    } else if (token === '--dossier') {
+      args.dossier = true
+    } else if (token === '--redact-hidden') {
+      args.redactHidden = true
+    } else if (token === '--deny-network') {
+      args.denyNetwork = true
+    } else if (token === '--diff' && next && argv[index + 2]) {
+      args.diffBase = next
+      args.diffCandidate = argv[index + 2]
+      index += 2
+    } else if (token === '--dossier-scope' && next) {
+      args.dossierScope = next
+      index += 1
+    } else if (token === '--sandbox-policy' && next) {
+      args.sandboxPolicy = next
+      index += 1
     } else if (token === '--protocol' && next) {
       args.protocol = next
       index += 1
@@ -175,7 +204,12 @@ const PAIRED_SUITES = new Set([
 async function main() {
   const args = parseCliArgs(process.argv.slice(2))
   const server = await createServer({
-    resolve: { alias: { '@shared': resolve('src/shared') } },
+    resolve: {
+      alias: {
+        '@shared': resolve('src/shared'),
+        '@main': resolve('src/main')
+      }
+    },
     server: { middlewareMode: true, hmr: false, ws: false },
     appType: 'custom',
     logLevel: 'error'
@@ -184,6 +218,26 @@ async function main() {
   try {
     const providersMod = await server.ssrLoadModule('/packages/ai-providers/src/index.ts')
     const codingMod = await server.ssrLoadModule('/packages/coding-agent/src/index.ts')
+    if (args.diffBase && args.diffCandidate) {
+      const [baseRaw, candidateRaw] = await Promise.all([
+        readFile(resolve(args.diffBase), 'utf8'),
+        readFile(resolve(args.diffCandidate), 'utf8')
+      ])
+      const diff = codingMod.compareEvalReports(JSON.parse(baseRaw), JSON.parse(candidateRaw))
+      const md = codingMod.formatEvalDiffMarkdown(diff)
+      console.log(md)
+      if (args.outDir) {
+        await mkdir(resolve(args.outDir), { recursive: true })
+        await writeFile(resolve(args.outDir, 'eval-diff.md'), `${md}\n`, 'utf8')
+        await writeFile(
+          resolve(args.outDir, 'eval-diff.json'),
+          `${JSON.stringify(diff, null, 2)}\n`,
+          'utf8'
+        )
+      }
+      if (!diff.gatePassed) process.exitCode = 1
+      return
+    }
     if (args.suite === 'context-live') {
       const memory = await server.ssrLoadModule('/src/main/ai/memory/recall.ts')
       const core = await server.ssrLoadModule('/packages/agent-core/src/index.ts')
@@ -226,6 +280,80 @@ async function main() {
         await mkdir(resolve(args.outDir), { recursive: true })
         await writeFile(
           resolve(args.outDir, 'context-offline.json'),
+          JSON.stringify(report, null, 2) + '\n'
+        )
+      }
+      return
+    }
+    if (args.suite === 'skills-offline') {
+      const report = await runSkillsOffline(codingMod)
+      console.log(JSON.stringify(report, null, 2))
+      if (args.outDir) {
+        await mkdir(resolve(args.outDir), { recursive: true })
+        await writeFile(
+          resolve(args.outDir, 'skills-offline.json'),
+          JSON.stringify(report, null, 2) + '\n'
+        )
+      }
+      return
+    }
+    if (args.suite === 'memory-planfence-offline') {
+      const memory = await server.ssrLoadModule('/src/main/ai/memory/index.ts')
+      const memoryDbMod = await server.ssrLoadModule('/src/main/data/memory/database.ts')
+      const report = await runMemoryPlanfenceOffline({ coding: codingMod, memory, memoryDbMod })
+      console.log(JSON.stringify(report, null, 2))
+      if (args.outDir) {
+        await mkdir(resolve(args.outDir), { recursive: true })
+        await writeFile(
+          resolve(args.outDir, 'memory-planfence-offline.json'),
+          JSON.stringify(report, null, 2) + '\n'
+        )
+      }
+      return
+    }
+    if (args.suite === 'mcp-offline') {
+      const mcpToolsMod = await server.ssrLoadModule(
+        '/packages/coding-agent/src/tools/mcp-tools.ts'
+      )
+      const activeToolsMod = await server.ssrLoadModule(
+        '/packages/coding-agent/src/harness/active-tools.ts'
+      )
+      const report = await runMcpOffline(codingMod, mcpToolsMod, activeToolsMod)
+      console.log(JSON.stringify(report, null, 2))
+      if (args.outDir) {
+        await mkdir(resolve(args.outDir), { recursive: true })
+        await writeFile(
+          resolve(args.outDir, 'mcp-offline.json'),
+          JSON.stringify(report, null, 2) + '\n'
+        )
+      }
+      return
+    }
+    if (args.suite === 'subsystem-offline') {
+      const [memoryRecall, memoryMod, memoryDbMod, estimator, mcpToolsMod, activeToolsMod] =
+        await Promise.all([
+          server.ssrLoadModule('/src/main/ai/memory/recall.ts'),
+          server.ssrLoadModule('/src/main/ai/memory/index.ts'),
+          server.ssrLoadModule('/src/main/data/memory/database.ts'),
+          server.ssrLoadModule('/packages/coding-agent/src/context/context-estimator.ts'),
+          server.ssrLoadModule('/packages/coding-agent/src/tools/mcp-tools.ts'),
+          server.ssrLoadModule('/packages/coding-agent/src/harness/active-tools.ts')
+        ])
+      const report = {
+        context: await runContextOffline(codingMod, providersMod, memoryRecall, estimator),
+        skills: await runSkillsOffline(codingMod),
+        memoryPlanfence: await runMemoryPlanfenceOffline({
+          coding: codingMod,
+          memory: memoryMod,
+          memoryDbMod
+        }),
+        mcp: await runMcpOffline(codingMod, mcpToolsMod, activeToolsMod)
+      }
+      console.log(JSON.stringify(report, null, 2))
+      if (args.outDir) {
+        await mkdir(resolve(args.outDir), { recursive: true })
+        await writeFile(
+          resolve(args.outDir, 'subsystem-offline.json'),
           JSON.stringify(report, null, 2) + '\n'
         )
       }
@@ -418,17 +546,26 @@ async function main() {
         console.log(
           `\n=== ${suiteHeading} · ${target.label} · ${target.config.modelId} (${scenarios.length} scenarios × ${args.repeats}) ===`
         )
+        const sandboxOverride =
+          args.sandboxPolicy === 'fail-closed' || args.sandboxPolicy === 'auto'
+            ? 'auto'
+            : args.sandboxPolicy === 'none'
+              ? 'none'
+              : undefined
+        const sandboxFailClosed = args.sandboxPolicy === 'fail-closed'
         const report = await codingMod.runPairedEvalSuite({
           mode: 'live',
           protocolLabel: target.label,
           modelId: target.config.modelId,
           scenarios,
-          armA,
-          armB,
+          armA: sandboxOverride !== undefined ? { ...armA, sandbox: sandboxOverride } : armA,
+          armB: sandboxOverride !== undefined ? { ...armB, sandbox: sandboxOverride } : armB,
           repeats: args.repeats,
           trialTimeoutMs: args.timeoutMs,
           maxSteps: args.maxSteps,
           pricing,
+          denyNetwork: args.denyNetwork,
+          sandboxFailClosed,
           createProvider: () => providersMod.createChatProvider(target.config),
           onTrialComplete: (trial) => {
             const u = trial.metrics.usage
@@ -448,6 +585,31 @@ async function main() {
           await mkdir(dirname(mdPath), { recursive: true })
           await writeFile(mdPath, redactSecret(markdown), 'utf8')
           await writeFile(jsonPath, redactSecret(JSON.stringify(report, null, 2)), 'utf8')
+          if (args.exportFolded) {
+            const folded = codingMod.exportFoldedFlamegraph(report)
+            await writeFile(
+              resolve(args.outDir, `${filePrefix}-${target.label}.folded`),
+              `${folded}\n`,
+              'utf8'
+            )
+          }
+          if (args.dossier) {
+            const diffsBySessionId = new Map()
+            for (const trial of report.trials) {
+              if (trial.grading.unifiedDiff) {
+                diffsBySessionId.set(trial.sessionId, trial.grading.unifiedDiff)
+              }
+            }
+            const secrets = process.env.MICO_E2E_API_KEY ? [process.env.MICO_E2E_API_KEY] : []
+            await codingMod.writeEvalDossier({
+              report,
+              outDir: resolve(args.outDir, `${filePrefix}-${target.label}`),
+              scope: args.dossierScope === 'all' ? 'all' : 'failures',
+              redactHidden: args.redactHidden,
+              redactSecrets: secrets,
+              diffsBySessionId
+            })
+          }
         }
         continue
       }
