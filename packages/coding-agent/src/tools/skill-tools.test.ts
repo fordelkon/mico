@@ -134,16 +134,15 @@ describe('skill tools', () => {
     const snapshot = await createSkillSnapshot(cwd, home)
     const registry = createWorkspaceTools(cwd, { skills: snapshot })
     const signal = new AbortController().signal
-    const loaded = await registry.execute(
-      { toolCallId: 'load', toolName: 'LoadSkill', input: { skill_id: 'user-agents:review' } },
-      signal
-    )
-    const resource = await registry.execute(
-      {
-        toolCallId: 'resource',
-        toolName: 'ReadSkillResource',
-        input: { skill_id: 'user-agents:review', relative_path: 'reference.md' }
-      },
+    const [loaded, resource] = await registry.executeBatch(
+      [
+        { toolCallId: 'load', toolName: 'LoadSkill', input: { skill_id: 'user-agents:review' } },
+        {
+          toolCallId: 'resource',
+          toolName: 'ReadSkillResource',
+          input: { skill_id: 'user-agents:review', relative_path: 'reference.md' }
+        }
+      ],
       signal
     )
     const generic = await registry.execute(

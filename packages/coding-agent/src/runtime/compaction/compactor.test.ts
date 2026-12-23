@@ -10,30 +10,19 @@ import {
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ExecutionProfileSnapshot, TurnStreamEvent } from '../../contracts'
 import { toProviderCheckpointContext } from '../../context/provider-messages'
 import { defineExtension, type AfterCompactHookEvent } from '../../extensions'
 import { InMemorySessionStore } from '../../session'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
 import { CodingAgent } from '../coding-agent'
+import { createTestModels, runAgentTurn, TEST_CONFIGURATION, TEST_PROFILE } from '../test-helpers'
 import { ContextBudgetExceeded } from '../turn/failure'
 import { compactPendingContext } from './automatic'
-import {
-  MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
-  SessionCompactor,
-  type CompactionRetentionDetails
-} from './compactor'
-import type { SessionModels } from '../../models/model-profile'
+import { SessionCompactor, type CompactionRetentionDetails } from './compactor'
 
 type Dependencies = ConstructorParameters<typeof SessionCompactor>[0]
 const sessionId = 'session'
-const profile: ExecutionProfileSnapshot = {
-  modelEntryId: 'model',
-  providerId: 'ollama',
-  modelId: 'qwen3',
-  thinkingEffort: 'default',
-  configurationDigest: 'configuration'
-}
+const profile = TEST_PROFILE
 
 async function* summaryStream(text = 'Summary.'): AsyncIterable<ProviderStreamPart> {
   yield { type: 'text-delta', id: 'summary', delta: text }
@@ -76,7 +65,7 @@ function setup(
     resolveForSession: vi.fn<Dependencies['modelProfile']['resolveForSession']>(() => ({
       provider,
       modelEntryId: profile.modelEntryId,
-      configuration: { provider: 'ollama', baseUrl: 'http://localhost:11434', modelId: 'qwen3' }
+      configuration: TEST_CONFIGURATION
     })),
     toProfile: vi.fn<Dependencies['modelProfile']['toProfile']>(
       (_configuration, _modelEntryId, thinkingEffort) => ({ ...profile, thinkingEffort })
@@ -375,99 +364,6 @@ describe('SessionCompactor', () => {
     await expect(compactor.drain()).resolves.toBeUndefined()
   })
 
-  it('user compacts turns with file tool calls when space permits, then read and modified file sections are appended', async () => {
-    const { compactor, runtime } = setup({
-      stream: async () => summaryStream('Summary of edits.')
-    })
-    runtime.getCompactionSource.mockReturnValue({
-      throughSequence: 6,
-      sourceDigest: 'source-files',
-      messages: [
-        { role: 'user', parts: [{ type: 'text', text: 'Inspect and update the workspace' }] },
-        {
-          role: 'assistant',
-          parts: [
-            {
-              type: 'tool-call',
-              toolCallId: 'c1',
-              toolName: 'Read',
-              argumentsJson: JSON.stringify({ file_path: 'src/index.ts' })
-            },
-            {
-              type: 'tool-call',
-              toolCallId: 'c2',
-              toolName: 'Edit',
-              argumentsJson: JSON.stringify({
-                file_path: 'src/app.ts',
-                old_string: 'a',
-                new_string: 'b'
-              })
-            },
-            {
-              type: 'tool-call',
-              toolCallId: 'c3',
-              toolName: 'Write',
-              argumentsJson: JSON.stringify({ file_path: 'src/new.ts', content: 'hi' })
-            }
-          ]
-        }
-      ]
-    })
-    runtime.acceptContextCheckpoint.mockReturnValue({ checkpointEventId: 'checkpoint-files' })
-
-    const outcome = await compactor.compact(sessionId)
-
-    expect(outcome).toEqual({ status: 'accepted', checkpointEventId: 'checkpoint-files' })
-    expect(runtime.acceptContextCheckpoint).toHaveBeenCalledWith(
-      expect.objectContaining({
-        summary: [
-          'Summary of edits.',
-          '',
-          '<read-files>',
-          'src/index.ts',
-          '</read-files>',
-          '',
-          '<modified-files>',
-          'src/app.ts',
-          'src/new.ts',
-          '</modified-files>'
-        ].join('\n')
-      })
-    )
-  })
-
-  it('user compacts turns with file tool calls when maxSummaryChars is tight, then the summary stays within the limit', async () => {
-    const { compactor, runtime } = setup({
-      maxSummaryChars: 24,
-      stream: async () => summaryStream('Short summary.')
-    })
-    runtime.getCompactionSource.mockReturnValue({
-      throughSequence: 6,
-      sourceDigest: 'source-tight',
-      messages: [
-        {
-          role: 'assistant',
-          parts: [
-            {
-              type: 'tool-call',
-              toolCallId: 'c1',
-              toolName: 'Read',
-              argumentsJson: JSON.stringify({ file_path: 'src/very-long-file-path-name.ts' })
-            }
-          ]
-        }
-      ]
-    })
-    runtime.acceptContextCheckpoint.mockReturnValue({ checkpointEventId: 'checkpoint-tight' })
-
-    const outcome = await compactor.compact(sessionId)
-
-    expect(outcome).toEqual({ status: 'accepted', checkpointEventId: 'checkpoint-tight' })
-    expect(runtime.acceptContextCheckpoint).toHaveBeenCalledWith(
-      expect.objectContaining({ summary: 'Short summary.' })
-    )
-  })
-
   it('user runs a second compaction when prior checkpoint lists files, then prior file ops carry forward without duplicate XML blocks', async () => {
     const firstSummary = [
       'First compaction summary.',
@@ -555,14 +451,12 @@ describe('SessionCompactor', () => {
     })
     runtime.acceptContextCheckpoint.mockReturnValue({ checkpointEventId: 'recovered' })
 
-    expect(MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES).toBe(3)
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       await expect(compactor.compact(sessionId, { trigger: 'auto' })).resolves.toMatchObject({
         status: 'failed'
       })
-      expect(compactor.getConsecutiveAutoFailures(sessionId)).toBe(attempt)
+      expect(compactor.isAutoCompactionCircuitOpen(sessionId)).toBe(attempt === 3)
     }
-    expect(compactor.isAutoCompactionCircuitOpen(sessionId)).toBe(true)
     expect(stream).toHaveBeenCalledTimes(3)
 
     // 4th automatic attempt is short-circuited without spending another provider request.
@@ -580,7 +474,30 @@ describe('SessionCompactor', () => {
     })
     expect(stream).toHaveBeenCalledTimes(4)
     expect(compactor.isAutoCompactionCircuitOpen(sessionId)).toBe(false)
-    expect(compactor.getConsecutiveAutoFailures(sessionId)).toBe(0)
+
+    // Subsequent auto attempt runs again because the breaker was reset.
+    await expect(compactor.compact(sessionId, { trigger: 'auto' })).resolves.toEqual({
+      status: 'accepted',
+      checkpointEventId: 'recovered'
+    })
+    expect(stream).toHaveBeenCalledTimes(5)
+  })
+
+  it('user commits a checkpoint when onCompacted throws, then outcome stays accepted with no failure notice', async () => {
+    const { compactor, runtime } = setup({
+      stream: async () => summaryStream('Committed checkpoint.'),
+      onCompacted: () => {
+        throw new Error('post-commit observer failure')
+      }
+    })
+    runtime.acceptContextCheckpoint.mockReturnValue({ checkpointEventId: 'ckpt-safe' })
+
+    await expect(compactor.compact(sessionId)).resolves.toEqual({
+      status: 'accepted',
+      checkpointEventId: 'ckpt-safe'
+    })
+    expect(runtime.recordCompactionNotice).not.toHaveBeenCalled()
+    expect(compactor.isAutoCompactionCircuitOpen(sessionId)).toBe(false)
   })
 
   it('user compacts history with observation handles when accepted, then onCompacted receives retainedHandles cleanly', async () => {
@@ -703,43 +620,8 @@ describe('CodingAgent compaction extensions', () => {
     await removeTemporaryPaths()
   })
 
-  function createModelsFor(provider: ChatProvider): SessionModels {
-    const configuration = {
-      provider: 'ollama' as const,
-      baseUrl: 'http://localhost:11434',
-      modelId: 'qwen3'
-    }
-    return {
-      resolveForSession: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
-      resolveForProfile: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
-      getCapabilities: provider.getModelCapabilities,
-      getChatConfigurationForModelEntry: () => configuration,
-      toProfile: (_cfg, _entryId, thinkingEffort) => ({ ...profile, thinkingEffort })
-    }
-  }
-
-  async function runTurn(agent: CodingAgent, sid: string, requestId: string, text: string) {
-    const done = Promise.withResolvers<void>()
-    const events: TurnStreamEvent[] = []
-    agent.startTurn(
-      {
-        ownerId: 'window-1',
-        request: {
-          sessionId: sid,
-          requestId,
-          userMessage: { role: 'user', parts: [{ type: 'text', text }] }
-        }
-      },
-      (event) => {
-        events.push(event)
-        if (event.type === 'finish' || event.type === 'error' || event.type === 'cancelled') {
-          done.resolve()
-        }
-      }
-    )
-    await done.promise
-    return events
-  }
+  const createModelsFor = createTestModels
+  const runTurn = runAgentTurn
 
   it('user compacts a CodingAgent session with extensions when hooks run, then custom instructions and afterCompact file ops apply', async () => {
     const cwd = await createTemporaryWorkspace('mico-agent-compact-ext-')

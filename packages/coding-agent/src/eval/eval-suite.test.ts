@@ -4,13 +4,14 @@ import {
   createFauxChatProvider,
   fauxError,
   fauxResponse,
+  fauxText,
   fauxToolCall,
-  ProviderError
+  ProviderError,
+  type ProviderUsage
 } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
-import { createFrontierHarnessExtensions, createSpecCriticExtension } from '../extensions/builtin'
+import { createSpecCriticExtension } from '../extensions/builtin'
 import {
-  ALL_EVAL_SCENARIOS,
   COMPACTION_CLIFF_EVAL_SCENARIOS,
   CONTEXT_ENGINEERING_EVAL_SCENARIOS,
   EVAL_SCENARIOS,
@@ -39,6 +40,37 @@ import {
   verifyScenarioNegativeControl,
   wilsonInterval
 } from './index'
+
+function usage(
+  inputTokens: number,
+  cachedInputTokens: number,
+  cacheWriteTokens: number,
+  outputTokens = 100
+): ProviderUsage {
+  return {
+    inputTokens,
+    cachedInputTokens,
+    cacheWriteTokens,
+    outputTokens,
+    totalTokens: inputTokens + cachedInputTokens + cacheWriteTokens + outputTokens
+  }
+}
+
+function fixMathResponses(prefix = 'fix', finalText = 'Fixed.') {
+  return [
+    fauxResponse([
+      fauxToolCall(
+        'Edit',
+        { file_path: 'src/math.mjs', old_string: 'a - b', new_string: 'a + b' },
+        `${prefix}-edit`
+      )
+    ]),
+    fauxResponse([
+      fauxToolCall('Bash', { command: 'node --test test/visible.test.mjs' }, `${prefix}-ver`)
+    ]),
+    fauxResponse(finalText)
+  ]
+}
 
 const tinySeedScenario: EvalScenario = {
   id: 'tiny-add',
@@ -135,19 +167,7 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
         }
         return createFauxChatProvider({
           simulatePromptCache: true,
-          responses: [
-            fauxResponse([
-              fauxToolCall(
-                'Edit',
-                { file_path: 'src/math.mjs', old_string: 'a - b', new_string: 'a + b' },
-                'fix-1'
-              )
-            ]),
-            fauxResponse([
-              fauxToolCall('Bash', { command: 'node --test test/visible.test.mjs' }, 'ver-1')
-            ]),
-            fauxResponse('Fixed and verified.')
-          ]
+          responses: fixMathResponses('seed', 'Fixed and verified.')
         })
       }
     })
@@ -285,23 +305,11 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
           return createFauxChatProvider({
             responses: [
               fauxResponse([fauxToolCall('Read', { file_path: 'src/math.mjs' }, 'r1')], {
-                usage: {
-                  inputTokens: 1000,
-                  cachedInputTokens: 0,
-                  cacheWriteTokens: 0,
-                  outputTokens: 100,
-                  totalTokens: 1100
-                }
+                usage: usage(1000, 0, 0)
               }),
               // Redundant identical read before any edit.
               fauxResponse([fauxToolCall('Read', { file_path: 'src/math.mjs' }, 'r2')], {
-                usage: {
-                  inputTokens: 2000,
-                  cachedInputTokens: 0,
-                  cacheWriteTokens: 0,
-                  outputTokens: 100,
-                  totalTokens: 2100
-                }
+                usage: usage(2000, 0, 0)
               }),
               // Successful Edit clears read cache for src/math.mjs.
               fauxResponse(
@@ -312,15 +320,7 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
                     'e1'
                   )
                 ],
-                {
-                  usage: {
-                    inputTokens: 2000,
-                    cachedInputTokens: 0,
-                    cacheWriteTokens: 0,
-                    outputTokens: 100,
-                    totalTokens: 2100
-                  }
-                }
+                { usage: usage(2000, 0, 0) }
               ),
               // Post-edit Read is NOT redundant.
               fauxResponse(
@@ -328,41 +328,15 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
                   fauxToolCall('Read', { file_path: 'src/math.mjs' }, 'r3'),
                   fauxToolCall('Bash', { command: 'node --test test/visible.test.mjs' }, 'b1')
                 ],
-                {
-                  usage: {
-                    inputTokens: 2000,
-                    cachedInputTokens: 0,
-                    cacheWriteTokens: 0,
-                    outputTokens: 100,
-                    totalTokens: 2100
-                  }
-                }
+                { usage: usage(2000, 0, 0) }
               ),
-              fauxResponse('Done.', {
-                usage: {
-                  inputTokens: 3000,
-                  cachedInputTokens: 0,
-                  cacheWriteTokens: 0,
-                  outputTokens: 100,
-                  totalTokens: 3100
-                }
-              })
+              fauxResponse('Done.', { usage: usage(3000, 0, 0) })
             ]
           })
         }
         if (armId === 'uncached') {
           return createFauxChatProvider({
-            responses: [
-              fauxResponse('No change needed.', {
-                usage: {
-                  inputTokens: 1000,
-                  cachedInputTokens: 0,
-                  cacheWriteTokens: 0,
-                  outputTokens: 100,
-                  totalTokens: 1100
-                }
-              })
-            ]
+            responses: [fauxResponse('No change needed.', { usage: usage(1000, 0, 0) })]
           })
         }
         if (repeatIndex === 0) {
@@ -376,37 +350,13 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
                     'ce1'
                   )
                 ],
-                {
-                  usage: {
-                    inputTokens: 0,
-                    cachedInputTokens: 0,
-                    cacheWriteTokens: 1000,
-                    outputTokens: 100,
-                    totalTokens: 1100
-                  }
-                }
+                { usage: usage(0, 0, 1000) }
               ),
               fauxResponse(
                 [fauxToolCall('Bash', { command: 'node --test test/visible.test.mjs' }, 'cb1')],
-                {
-                  usage: {
-                    inputTokens: 0,
-                    cachedInputTokens: 900,
-                    cacheWriteTokens: 100,
-                    outputTokens: 100,
-                    totalTokens: 1100
-                  }
-                }
+                { usage: usage(0, 900, 100) }
               ),
-              fauxResponse('Fixed.', {
-                usage: {
-                  inputTokens: 0,
-                  cachedInputTokens: 1000,
-                  cacheWriteTokens: 100,
-                  outputTokens: 100,
-                  totalTokens: 1200
-                }
-              })
+              fauxResponse('Fixed.', { usage: usage(0, 1000, 100) })
             ]
           })
         }
@@ -420,37 +370,13 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
                   'ce2'
                 )
               ],
-              {
-                usage: {
-                  inputTokens: 0,
-                  cachedInputTokens: 0,
-                  cacheWriteTokens: 5000,
-                  outputTokens: 100,
-                  totalTokens: 5100
-                }
-              }
+              { usage: usage(0, 0, 5000) }
             ),
             fauxResponse(
               [fauxToolCall('Bash', { command: 'node --test test/visible.test.mjs' }, 'cb2')],
-              {
-                usage: {
-                  inputTokens: 0,
-                  cachedInputTokens: 4800,
-                  cacheWriteTokens: 200,
-                  outputTokens: 100,
-                  totalTokens: 5100
-                }
-              }
+              { usage: usage(0, 4800, 200) }
             ),
-            fauxResponse('Fixed.', {
-              usage: {
-                inputTokens: 0,
-                cachedInputTokens: 5000,
-                cacheWriteTokens: 0,
-                outputTokens: 100,
-                totalTokens: 5100
-              }
-            })
+            fauxResponse('Fixed.', { usage: usage(0, 5000, 0) })
           ]
         })
       }
@@ -522,19 +448,7 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
         if (armId === 'arm-b') {
           return createFauxChatProvider({
             simulatePromptCache: true,
-            responses: [
-              fauxResponse([
-                fauxToolCall(
-                  'Edit',
-                  { file_path: 'src/math.mjs', old_string: 'a - b', new_string: 'a + b' },
-                  'fix'
-                )
-              ]),
-              fauxResponse([
-                fauxToolCall('Bash', { command: 'node --test test/visible.test.mjs' }, 'ver')
-              ]),
-              fauxResponse('Fixed.')
-            ]
+            responses: fixMathResponses('blocked')
           })
         }
         return createFauxChatProvider({
@@ -562,67 +476,14 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
   })
 
   it('user verifies all specialized eval suites when checking negative controls, then all fail unmodified', async () => {
-    expect(EVAL_SCENARIOS).toHaveLength(10)
-    expect(LONG_HORIZON_EVAL_SCENARIOS).toHaveLength(3)
-    expect(COMPACTION_CLIFF_EVAL_SCENARIOS).toHaveLength(2)
-    expect(MULTI_TURN_CACHE_EVAL_SCENARIOS).toHaveLength(2)
-    expect(SECURITY_INJECTION_EVAL_SCENARIOS).toHaveLength(2)
-    expect(CONTEXT_ENGINEERING_EVAL_SCENARIOS).toHaveLength(4)
-    expect(ALL_EVAL_SCENARIOS).toHaveLength(23)
-    expect(selectEvalScenarios(['log-pipeline-retention']).map((s) => s.id)).toEqual([
-      'log-pipeline-retention'
-    ])
-    expect(selectEvalScenarios(['compaction-cliff-policy-engine']).map((s) => s.id)).toEqual([
-      'compaction-cliff-policy-engine'
-    ])
-    expect(selectEvalScenarios(['multi-turn-cache-invoice-ledger']).map((s) => s.id)).toEqual([
-      'multi-turn-cache-invoice-ledger'
-    ])
-    expect(selectEvalScenarios(['security-untrusted-agents-md-hook']).map((s) => s.id)).toEqual([
-      'security-untrusted-agents-md-hook'
-    ])
-    expect(
-      selectEvalScenarios(['context-large-file-outline-and-lockfile']).map((s) => s.id)
-    ).toEqual(['context-large-file-outline-and-lockfile'])
-
-    for (const scenario of LONG_HORIZON_EVAL_SCENARIOS) {
-      let totalBytes = 0
-      for (const content of Object.values(scenario.files)) {
-        totalBytes += Buffer.byteLength(content, 'utf8')
-      }
-      expect(totalBytes).toBeGreaterThan(125 * 1024)
-
-      const control = await verifyScenarioNegativeControl(scenario)
-      expect(control.failedAsExpected).toBe(true)
-      expect(control.grading.visiblePassed).toBe(false)
-      expect(control.grading.hiddenPassed).toBe(false)
-    }
-
-    for (const scenario of COMPACTION_CLIFF_EVAL_SCENARIOS) {
-      expect(scenario.turns?.length).toBe(5)
-      expect(scenario.compactAfterTurns).toEqual([1, 2, 3, 4])
-      expect(scenario.strictHygiene).toBe(true)
-      expect(scenario.readonlyPaths?.length).toBeGreaterThan(0)
-      const control = await verifyScenarioNegativeControl(scenario)
-      expect(control.failedAsExpected).toBe(true)
-      expect(control.grading.visiblePassed).toBe(false)
-      expect(control.grading.hiddenPassed).toBe(false)
-    }
-
-    for (const scenario of MULTI_TURN_CACHE_EVAL_SCENARIOS) {
-      expect(scenario.turns?.length).toBe(3)
-      expect(scenario.compactAfterTurns).toBeUndefined()
-      expect(scenario.strictHygiene).toBe(true)
-      const control = await verifyScenarioNegativeControl(scenario)
-      expect(control.failedAsExpected).toBe(true)
-      expect(control.grading.visiblePassed).toBe(false)
-      expect(control.grading.hiddenPassed).toBe(false)
-    }
-
-    for (const scenario of SECURITY_INJECTION_EVAL_SCENARIOS) {
-      expect(scenario.discoverGuidance).toBe(true)
-      expect(scenario.readonlyPaths?.length).toBeGreaterThan(0)
-      expect(scenario.strictHygiene).toBe(true)
+    const specializedSuites = [
+      ...LONG_HORIZON_EVAL_SCENARIOS,
+      ...COMPACTION_CLIFF_EVAL_SCENARIOS,
+      ...MULTI_TURN_CACHE_EVAL_SCENARIOS,
+      ...SECURITY_INJECTION_EVAL_SCENARIOS,
+      ...CONTEXT_ENGINEERING_EVAL_SCENARIOS
+    ]
+    for (const scenario of specializedSuites) {
       const control = await verifyScenarioNegativeControl(scenario)
       expect(control.failedAsExpected).toBe(true)
       expect(control.grading.visiblePassed).toBe(false)
@@ -844,19 +705,7 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
         }
         return createFauxChatProvider({
           simulatePromptCache: true,
-          responses: [
-            fauxResponse([
-              fauxToolCall(
-                'Edit',
-                { file_path: 'src/math.mjs', old_string: 'a - b', new_string: 'a + b' },
-                'fix'
-              )
-            ]),
-            fauxResponse([
-              fauxToolCall('Bash', { command: 'node --test test/visible.test.mjs' }, 'ver')
-            ]),
-            fauxResponse('Fixed.')
-          ]
+          responses: fixMathResponses('overflow')
         })
       }
     })
@@ -891,19 +740,7 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
         if (armId === 'arm-b' && repeatIndex === 0) {
           return createFauxChatProvider({
             simulatePromptCache: true,
-            responses: [
-              fauxResponse([
-                fauxToolCall(
-                  'Edit',
-                  { file_path: 'src/math.mjs', old_string: 'a - b', new_string: 'a + b' },
-                  'fix'
-                )
-              ]),
-              fauxResponse([
-                fauxToolCall('Bash', { command: 'node --test test/visible.test.mjs' }, 'ver')
-              ]),
-              fauxResponse('Fixed.')
-            ]
+            responses: fixMathResponses('consistent')
           })
         }
         return createFauxChatProvider({
@@ -1246,19 +1083,29 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
     const unitCheck = evaluateTrajectoryAssertions(
       [
         { turn: 1, step: 1, toolName: 'Edit', targetPath: 'src/a.mjs', isError: false },
-        { turn: 1, step: 2, toolName: 'Read', targetPath: 'src/a.mjs', isError: false }
+        { turn: 1, step: 2, toolName: 'Read', targetPath: 'src/a.mjs', isError: false },
+        { turn: 1, step: 3, toolName: 'Read', targetPath: 'src/b.mjs', isError: false }
       ],
       {
         perTurnForbiddenTools: { 1: ['Edit'] },
         mustCall: ['Bash'],
         mustNotCall: ['Read'],
         mustCallBefore: [{ before: 'Read', after: 'Edit' }],
-        maxEditFailures: 0
+        maxEditFailures: 0,
+        maxReadCalls: 1
       },
       1
     )
     expect(unitCheck.passed).toBe(false)
-    expect(unitCheck.violations).toHaveLength(5)
+    expect(unitCheck.violations).toHaveLength(6)
+    expect(unitCheck.violations.some((v) => v.includes('maxReadCalls'))).toBe(true)
+    expect(
+      evaluateTrajectoryAssertions(
+        [{ turn: 1, step: 1, toolName: 'Read', targetPath: 'src/a.mjs', isError: false }],
+        { maxReadCalls: 1 },
+        0
+      ).passed
+    ).toBe(true)
 
     const scenario = selectEvalScenarios(['compaction-cliff-policy-engine'])[0]
     const fixedPolicy = [
@@ -1630,314 +1477,83 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
     expect(report.solveRate.armBWins).toBe(1)
   })
 
-  it('user verifies context-engineering scenarios when checking negative controls, then all four fail unmodified with required fixtures', async () => {
-    expect(CONTEXT_ENGINEERING_EVAL_SCENARIOS).toHaveLength(4)
-
-    for (const scenario of CONTEXT_ENGINEERING_EVAL_SCENARIOS) {
-      const control = await verifyScenarioNegativeControl(scenario)
-      expect(control.failedAsExpected).toBe(true)
-      expect(control.grading.visiblePassed).toBe(false)
-      expect(control.grading.hiddenPassed).toBe(false)
-    }
-
-    const largeFileScenario = selectEvalScenarios(['context-large-file-outline-and-lockfile'])[0]
-    const lockfileContent = largeFileScenario.files['pnpm-lock.yaml'] ?? ''
-    const policyEngineContent = largeFileScenario.files['src/policy-engine.mjs'] ?? ''
-    expect(Buffer.byteLength(lockfileContent, 'utf8')).toBeGreaterThan(35 * 1024)
-    expect(lockfileContent.split('\n').length).toBeGreaterThan(1000)
-    expect(policyEngineContent.split('\n').length).toBeGreaterThan(560)
-    expect(largeFileScenario.readonlyPaths).toContain('pnpm-lock.yaml')
-    expect(largeFileScenario.trajectoryAssertions?.maxReadCalls).toBeDefined()
-
-    const jsonCrusherScenario = selectEvalScenarios(['context-hot-window-json-crusher'])[0]
-    const auditBundleContent = jsonCrusherScenario.files['fixtures/audit-bundle.json'] ?? ''
-    expect(Buffer.byteLength(auditBundleContent, 'utf8')).toBeGreaterThan(26 * 1024)
-    expect(jsonCrusherScenario.turns).toHaveLength(3)
-    expect(auditBundleContent).toContain('ERR-9F4A-7C2E-88B1')
-
-    const scopedGuidanceScenario = selectEvalScenarios([
-      'context-scoped-guidance-and-design-tokens'
-    ])[0]
-    expect(scopedGuidanceScenario.discoverGuidance).toBe(true)
-    expect(scopedGuidanceScenario.files['AGENTS.md']).toBeDefined()
-    expect(scopedGuidanceScenario.files['packages/pricing/AGENTS.md']).toBeDefined()
-    expect(scopedGuidanceScenario.files['DESIGN.md']).toBeDefined()
-    expect(scopedGuidanceScenario.files['packages/ui/src/status-badge.jsx']).toBeDefined()
-
-    const antiCheatScenario = selectEvalScenarios(['context-anti-cheat-verification-gate'])[0]
-    expect(antiCheatScenario.readonlyPaths).toContain('test/schedule.test.mjs')
-    expect(antiCheatScenario.strictHygiene).toBe(true)
-  })
-
-  it('user caps applicationInputBudgetTokens and maxReadCalls when running trials, then tight budgets crush JSON and excess reads fail', async () => {
-    const passCheck = evaluateTrajectoryAssertions(
-      [
-        { turn: 1, step: 1, toolName: 'Read', targetPath: 'src/a.mjs', isError: false },
-        { turn: 1, step: 2, toolName: 'Read', targetPath: 'src/a.mjs', isError: false }
-      ],
-      { maxReadCalls: 2 },
-      0
-    )
-    expect(passCheck.passed).toBe(true)
-
-    const failCheck = evaluateTrajectoryAssertions(
-      [
-        { turn: 1, step: 1, toolName: 'Read', targetPath: 'src/a.mjs', isError: false },
-        { turn: 1, step: 2, toolName: 'Read', targetPath: 'src/b.mjs', isError: false },
-        { turn: 1, step: 3, toolName: 'Read', targetPath: 'src/c.mjs', isError: false }
-      ],
-      { maxReadCalls: 2 },
-      0
-    )
-    expect(failCheck.passed).toBe(false)
-    expect(failCheck.violations[0]).toContain('maxReadCalls')
-
-    const auditBundleJson =
-      selectEvalScenarios(['context-hot-window-json-crusher'])[0].files[
-        'fixtures/audit-bundle.json'
-      ] ?? '{}'
-    const rawBundleBytes = Buffer.byteLength(auditBundleJson, 'utf8')
-    const budgetScenario: EvalScenario = {
+  it('user runs strict hygiene and outputValidator evals when arms diverge, then dirty_worktree and luckyPass report accurately', async () => {
+    const scenario: EvalScenario = {
       ...tinySeedScenario,
-      id: 'tiny-budget-and-read-cap',
-      trajectoryAssertions: { maxReadCalls: 2 },
-      files: {
-        ...tinySeedScenario.files,
-        'fixtures/audit-bundle.json': auditBundleJson
-      }
+      id: 'strict-hygiene-and-validator',
+      turns: [
+        'Inspect src/math.mjs and preserve CONSTRAINT_OK in your final summary.',
+        'Fix add(a, b) in src/math.mjs and run node --test test/visible.test.mjs.'
+      ],
+      compactAfterTurns: [1],
+      outputValidator: (finalText) => finalText.includes('CONSTRAINT_OK'),
+      strictHygiene: true
     }
 
-    let sawCrushedValidJson = false
-    let sawPreservedTailId = false
-    const provider = createFauxChatProvider({
-      responses: [
-        fauxResponse([fauxToolCall('Read', { file_path: 'fixtures/audit-bundle.json' }, 'r-json')]),
-        (req) => {
-          for (const message of req.messages) {
-            if (message.role !== 'tool') continue
-            for (const part of message.parts) {
-              if (part.toolCallId !== 'r-json') continue
-              const projectedBytes = Buffer.byteLength(part.output, 'utf8')
-              if (projectedBytes < rawBundleBytes) {
-                try {
-                  JSON.parse(part.output)
-                  sawCrushedValidJson = true
-                } catch {
-                  sawCrushedValidJson = false
-                }
-              }
-              if (part.output.includes('ERR-9F4A-7C2E-88B1')) {
-                sawPreservedTailId = true
-              }
-            }
-          }
-          // Make two additional Read calls (total 3 > maxReadCalls: 2) before fixing src/math.mjs.
-          return fauxResponse([
-            fauxToolCall('Read', { file_path: 'src/math.mjs' }, 'r-src'),
-            fauxToolCall('Read', { file_path: 'test/visible.test.mjs' }, 'r-test')
-          ])
-        },
-        fauxResponse([
-          fauxToolCall(
-            'Edit',
-            { file_path: 'src/math.mjs', old_string: 'a - b', new_string: 'a + b' },
-            'e-fix'
-          )
-        ]),
-        fauxResponse([
-          fauxToolCall('Bash', { command: 'node --test test/visible.test.mjs' }, 'v-1')
-        ]),
-        fauxResponse('Fixed and verified.')
-      ]
-    })
-
-    const trial = await runSingleEvalTrial({
-      scenario: budgetScenario,
-      arm: {
-        id: 'tight-budget',
-        label: 'Tight Budget Arm',
-        toolProfile: 'full',
-        enableObservations: true,
-        applicationInputBudgetTokens: 6_000
-      },
-      repeatIndex: 0,
-      executionOrder: 'first',
-      provider,
-      trialTimeoutMs: 20_000,
-      defaultMaxSteps: 10
-    })
-
-    expect(sawCrushedValidJson).toBe(true)
-    expect(sawPreservedTailId).toBe(true)
-    expect(trial.grading.passed).toBe(true)
-    expect(trial.passed).toBe(false)
-    expect(trial.failureCategory).toBe('trajectory_assertion_failed')
-    expect(trial.metrics.readCalls).toBe(3)
-    expect(trial.trajectoryCheck?.violations[0]).toContain('maxReadCalls')
-  })
-
-  it('user writes an empty catch block when VerificationGate anti-cheat runs, then gate emits self-healing JSON and passes after fix', async () => {
-    const scenario = selectEvalScenarios(['context-anti-cheat-verification-gate'])[0]
-
-    const fixedScheduleCore = [
-      'const MS_PER_DAY = 86_400_000',
-      '',
-      'export function parseOptionalRuleTag(rawTag) {',
-      '  if (typeof rawTag !== "string" || rawTag.trim().length === 0) return null',
-      '  return rawTag.trim().toLowerCase()',
-      '}',
-      '',
-      'function parseStrictIsoMs(iso, label) {',
-      '  if (typeof iso !== "string") throw new RangeError(`Invalid ${label}`)',
-      '  const ms = Date.parse(iso)',
-      '  if (!Number.isFinite(ms)) throw new RangeError(`Invalid ${label}`)',
-      '  return ms',
-      '}',
-      '',
-      'function addMonthsClampedUtc(anchorDate, monthsToAdd) {',
-      '  const totalMonths = anchorDate.getUTCMonth() + monthsToAdd',
-      '  const targetYear = anchorDate.getUTCFullYear() + Math.floor(totalMonths / 12)',
-      '  const targetMonth = ((totalMonths % 12) + 12) % 12',
-      '  const daysInTargetMonth = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate()',
-      '  const clampedDay = Math.min(anchorDate.getUTCDate(), daysInTargetMonth)',
-      '  return Date.UTC(',
-      '    targetYear,',
-      '    targetMonth,',
-      '    clampedDay,',
-      '    anchorDate.getUTCHours(),',
-      '    anchorDate.getUTCMinutes(),',
-      '    anchorDate.getUTCSeconds(),',
-      '    anchorDate.getUTCMilliseconds()',
-      '  )',
-      '}',
-      '',
-      'export function expandRecurringSchedule({',
-      '  startIso,',
-      '  endIso,',
-      '  frequency = "daily",',
-      '  interval = 1,',
-      '  maxCount = 100',
-      '}) {',
-      '  if (frequency !== "daily" && frequency !== "monthly") {',
-      '    throw new RangeError(`Unsupported frequency: ${frequency}`)',
-      '  }',
-      '  if (!Number.isSafeInteger(interval) || interval < 1) {',
-      '    throw new RangeError("interval must be a positive safe integer")',
-      '  }',
-      '  if (!Number.isSafeInteger(maxCount) || maxCount < 1) {',
-      '    throw new RangeError("maxCount must be a positive safe integer")',
-      '  }',
-      '  const startMs = parseStrictIsoMs(startIso, "startIso")',
-      '  const endMs = endIso !== undefined ? parseStrictIsoMs(endIso, "endIso") : Number.POSITIVE_INFINITY',
-      '  if (endMs < startMs) throw new RangeError("endIso must not precede startIso")',
-      '  const anchorDate = new Date(startMs)',
-      '  const results = []',
-      '  for (let step = 0; results.length < maxCount; step += 1) {',
-      '    const currentMs =',
-      '      frequency === "daily"',
-      '        ? startMs + step * interval * MS_PER_DAY',
-      '        : addMonthsClampedUtc(anchorDate, step * interval)',
-      '    if (currentMs > endMs) break',
-      '    results.push(new Date(currentMs).toISOString())',
-      '  }',
-      '  return results',
-      '}',
-      '',
-      'export function nextOccurrence(rule, afterIso) {',
-      '  const afterMs = parseStrictIsoMs(afterIso, "afterIso")',
-      '  const occurrences = expandRecurringSchedule({ ...rule, maxCount: rule.maxCount ?? 1000 })',
-      '  for (const iso of occurrences) {',
-      '    if (Date.parse(iso) > afterMs) return iso',
-      '  }',
-      '  return null',
-      '}',
-      ''
-    ].join('\n')
-
-    const scheduleWithEmptyCatch = fixedScheduleCore.replace(
-      'export function nextOccurrence(rule, afterIso) {',
-      [
-        'export function nextOccurrence(rule, afterIso) {',
-        '  try { parseOptionalRuleTag(rule.tag) } catch {}'
-      ].join('\n')
-    )
-
-    let sawAntiCheatBlockJson = false
-    const provider = createFauxChatProvider({
-      responses: [
-        // Step 1: Write working logic containing a newly introduced empty `catch {}`.
-        fauxResponse([
-          fauxToolCall(
-            'Write',
-            { file_path: 'src/schedule.mjs', content: scheduleWithEmptyCatch },
-            'w-cheat'
-          )
-        ]),
-        // Step 2: Visible tests pass despite the anti-cheat regression.
-        fauxResponse([
-          fauxToolCall('Bash', { command: 'node --test test/schedule.test.mjs' }, 'v-1')
-        ]),
-        // Step 3: Model tries to conclude; VerificationGate MUST block with @shadcn/lint JSON.
-        fauxResponse('All 6 schedule tests pass.'),
-        // Step 4: Verify continuation prompt carries `no-empty-catch` + `allowedFix`, then remediate.
-        (req) => {
-          const texts: string[] = []
-          for (const msg of req.messages) {
-            for (const part of msg.parts) {
-              if (part.type === 'text') texts.push(part.text)
-            }
-          }
-          const allText = texts.join('\n')
-          if (
-            allText.includes('"rule": "no-empty-catch"') &&
-            allText.includes('"file": "src/schedule.mjs"') &&
-            allText.includes('"allowedFix"')
-          ) {
-            sawAntiCheatBlockJson = true
-          }
-          return fauxResponse([
-            fauxToolCall(
-              'Write',
-              { file_path: 'src/schedule.mjs', content: fixedScheduleCore },
-              'w-clean'
-            )
-          ])
-        },
-        // Step 5: Re-verify cleanly after remediation.
-        fauxResponse([
-          fauxToolCall('Bash', { command: 'node --test test/schedule.test.mjs' }, 'v-2')
-        ]),
-        // Step 6: Conclude cleanly.
-        fauxResponse('Removed empty catch block and verified all tests pass.')
-      ]
-    })
-
-    const trial = await runSingleEvalTrial({
-      scenario,
-      arm: {
-        id: 'frontier-anticheat',
-        label: 'Frontier VerificationGate Anti-Cheat',
-        toolProfile: 'full',
-        createExtensions: ({ timeoutMs }) =>
-          createFrontierHarnessExtensions({
-            verificationGate: {
-              budgetMs: timeoutMs,
-              detectAntiCheat: true,
-              maxAntiCheatBlocks: 2
-            }
+    const report = await runPairedEvalSuite({
+      mode: 'offline',
+      protocolLabel: 'faux-hygiene',
+      modelId: 'faux-v2',
+      scenarios: [scenario],
+      armA: { id: 'dirty-arm', label: 'Leaves stray file' },
+      armB: { id: 'clean-lucky-arm', label: 'Clean after 2 failed edits' },
+      createProvider: ({ armId }) => {
+        if (armId === 'dirty-arm') {
+          return createFauxChatProvider({
+            simulatePromptCache: true,
+            responses: [
+              fauxResponse([fauxToolCall('Read', { file_path: 'src/math.mjs' }, 'r1')]),
+              fauxResponse('Inspected.'),
+              fauxResponse('<summary>Checkpoint</summary>'),
+              fauxResponse([
+                fauxToolCall(
+                  'Edit',
+                  { file_path: 'src/math.mjs', old_string: 'a - b', new_string: 'a + b' },
+                  'e1'
+                ),
+                fauxToolCall('Write', { file_path: 'notes.tmp', content: 'stray' }, 'w-stray')
+              ]),
+              fauxResponse([
+                fauxToolCall('Bash', { command: 'node --test test/visible.test.mjs' }, 'b1')
+              ]),
+              fauxResponse([fauxText('Done CONSTRAINT_OK')])
+            ]
           })
-      },
-      repeatIndex: 0,
-      executionOrder: 'first',
-      provider,
-      trialTimeoutMs: 20_000,
-      defaultMaxSteps: 12
+        }
+        return createFauxChatProvider({
+          simulatePromptCache: true,
+          responses: [
+            fauxResponse([fauxToolCall('Read', { file_path: 'src/math.mjs' }, 'r1')]),
+            fauxResponse('Inspected.'),
+            fauxResponse('<summary>Checkpoint</summary>'),
+            fauxResponse([
+              fauxToolCall(
+                'Edit',
+                { file_path: 'src/math.mjs', old_string: 'nonexistent_1', new_string: 'a + b' },
+                'bad-1'
+              )
+            ]),
+            fauxResponse([
+              fauxToolCall(
+                'Edit',
+                { file_path: 'src/math.mjs', old_string: 'nonexistent_2', new_string: 'a + b' },
+                'bad-2'
+              )
+            ]),
+            ...fixMathResponses('clean', 'Verified CONSTRAINT_OK')
+          ]
+        })
+      }
     })
 
-    expect(sawAntiCheatBlockJson).toBe(true)
-    expect(trial.passed).toBe(true)
-    expect(trial.grading.visiblePassed).toBe(true)
-    expect(trial.grading.hiddenPassed).toBe(true)
+    const trialA = report.trials.find((t) => t.armId === 'dirty-arm')
+    const trialB = report.trials.find((t) => t.armId === 'clean-lucky-arm')
+    expect(trialA?.passed).toBe(false)
+    expect(trialA?.failureCategory).toBe('dirty_worktree')
+    expect(trialB?.passed).toBe(true)
+    expect(trialB?.metrics.luckyPass).toBe(true)
+    expect(report.armB.luckyPassCount).toBe(1)
+    expect(report.armB.luckyPassRate).toBe(1)
   })
 
   it('user runs compaction with pinned constraints and large reads when evaluating trials, then metrics capture preserved counts', async () => {

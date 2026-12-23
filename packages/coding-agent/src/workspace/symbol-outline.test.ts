@@ -4,8 +4,7 @@ import {
   extractExportOutline,
   extractSymbolOutline,
   extractSymbolSourceBlock,
-  isOutlineSourceExtension,
-  OUTLINE_EXTENSIONS
+  isOutlineSourceExtension
 } from './symbol-outline'
 
 describe('symbol-outline', () => {
@@ -435,7 +434,6 @@ describe('symbol-outline', () => {
     expect(isOutlineSourceExtension('.TS')).toBe(true)
     expect(isOutlineSourceExtension('.rs')).toBe(true)
     expect(isOutlineSourceExtension('.md')).toBe(false)
-    expect(OUTLINE_EXTENSIONS.size).toBe(11)
 
     const manyExports = Array.from(
       { length: 10 },
@@ -466,5 +464,77 @@ describe('symbol-outline', () => {
       'load',
       'save'
     ])
+
+    const typedExports = [
+      'export interface Config { enabled: boolean }',
+      "export type Mode = 'fast' | 'safe'",
+      'export const enum Flag { None = 0 }',
+      'export let retries = 3'
+    ].join('\n')
+    expect(extractExportOutline(typedExports, '.ts')).toEqual([
+      'let retries',
+      'enum Flag',
+      'interface Config',
+      'type Mode'
+    ])
+
+    const groupedModule = [
+      'function helper() { return 1 }',
+      'function internalBar() { return 2 }',
+      'function mainDefault() { return 3 }',
+      'type HiddenType = string',
+      'export {',
+      '  // grouped bottom exports',
+      '  helper,',
+      '  internalBar as baz,',
+      '  /* alias default keeps original identifier */',
+      '  mainDefault as default,',
+      '  type HiddenType',
+      '}'
+    ].join('\n')
+    const groupedOutline = extractExportOutline(groupedModule, '.ts')
+    expect(groupedOutline).toEqual(['helper', 'baz', 'mainDefault', 'type HiddenType'])
+    expect(groupedOutline).not.toContain('internalBar')
+
+    expect(
+      extractExportOutline(
+        [
+          "export { alpha, beta as gamma } from './source'",
+          "export type { Delta } from './source'"
+        ].join('\n'),
+        '.ts'
+      )
+    ).toEqual(['alpha', 'gamma', 'type Delta'])
+
+    expect(
+      extractExportOutline(
+        [
+          'export declare function parseToken(src: string): void',
+          'export declare const VERSION: string',
+          'export const multiLineConfig: {',
+          '  host: string',
+          '  port: number',
+          '} = { host: "localhost", port: 8080 }',
+          "export * from './shared'",
+          "export * as helpers from './helpers'"
+        ].join('\n'),
+        '.mts'
+      )
+    ).toEqual([
+      'fn parseToken(src: string)',
+      'const VERSION',
+      'const multiLineConfig',
+      "* from './shared'",
+      '* as helpers'
+    ])
+    expect(
+      extractExportOutline(
+        'const load = () => 1\nmodule.exports = { load, save: () => 2 }\n',
+        '.cts'
+      )
+    ).toEqual(['load', 'save'])
+    expect(
+      extractExportOutline('export function Button(props) { return props }\n', '.jsx')
+    ).toEqual(['fn Button(props)'])
   })
 })

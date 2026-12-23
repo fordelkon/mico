@@ -1,13 +1,5 @@
-import { createFauxChatProvider, fauxResponse, fauxText } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
-import type {
-  ChatMessage,
-  ChatUserMessage,
-  ExecutionProfileSnapshot,
-  TurnStreamEvent
-} from '../contracts'
-import { CodingAgent } from '../runtime/coding-agent'
-import type { SessionModels } from '../models/model-profile'
+import type { ChatMessage, ChatUserMessage, ExecutionProfileSnapshot } from '../contracts'
 import { toProviderCheckpointContext } from '../context/provider-messages'
 import { RECORD_TASK_PROGRESS, type TaskProgress } from '../contracts/task-progress'
 import { InMemorySessionStore } from './memory-session-store'
@@ -399,7 +391,12 @@ describe('InMemorySessionStore', () => {
     const store = createStore()
     const session = store.createSession({ cwd: '/workspace/app' })
 
-    const runSimpleTurn = (requestId: string, prompt: string, reply: string): void => {
+    const runSimpleTurn = (
+      requestId: string,
+      prompt: string,
+      reply: string,
+      responseId?: string
+    ): void => {
       const handle = store.beginTurn({
         sessionId: session.id,
         requestId,
@@ -409,7 +406,15 @@ describe('InMemorySessionStore', () => {
       })
       handle.recordModelStep({
         index: 1,
-        assistant: { role: 'assistant', parts: [{ type: 'text', text: reply }] }
+        assistant: responseId
+          ? {
+              role: 'assistant',
+              provider: 'openai-responses',
+              replay: { provider: 'openai-responses', responseId },
+              providerMetadata: { custom: { note: requestId } },
+              parts: [{ type: 'text', text: reply }]
+            }
+          : { role: 'assistant', parts: [{ type: 'text', text: reply }] }
       })
       handle.complete(assistantChat(reply))
     }
@@ -417,8 +422,8 @@ describe('InMemorySessionStore', () => {
     expect(store.getCompactionSource(session.id)).toBeNull()
     expect(store.getLatestCheckpointCoverage(session.id)).toBe(0)
 
-    runSimpleTurn('req-1', 'Turn 1', 'Answer 1')
-    runSimpleTurn('req-2', 'Turn 2', 'Answer 2')
+    runSimpleTurn('req-1', 'Turn 1', 'Answer 1', 'resp-turn-1')
+    runSimpleTurn('req-2', 'Turn 2', 'Answer 2', 'resp-turn-2')
 
     const latest = store.getCompactionSource(session.id)
     expect(latest).not.toBeNull()
@@ -464,21 +469,32 @@ describe('InMemorySessionStore', () => {
 
     expect(accepted.checkpointEventId).toBeTruthy()
     expect(store.getLatestCheckpointCoverage(session.id)).toBe(previous!.throughSequence)
+    // Retained Turn 2 strips pre-checkpoint OpenAI Responses replay while preserving metadata.
+    const retainedAssistant = {
+      role: 'assistant' as const,
+      provider: 'openai-responses' as const,
+      providerMetadata: { custom: { note: 'req-2' } },
+      parts: [{ type: 'text' as const, text: 'Answer 2' }]
+    }
     expect(store.getTree(session.id).buildReplayMessages()).toEqual([
       toProviderCheckpointContext('Summary of turn 1'),
       { role: 'user', parts: [{ type: 'text', text: 'Turn 2' }] },
-      { role: 'assistant', parts: [{ type: 'text', text: 'Answer 2' }] }
+      retainedAssistant
     ])
+    const previewAfterCompact = store.previewTurn(session.id, 'req-preview', userChat('Next'))
+    expect('replay' in previewAfterCompact.replayMessages[2]).toBe(false)
 
-    // Chained second compaction sees Turn 2 under the first checkpoint without resurrecting Turn 1.
+    // Chained second compaction sees Turn 2 under the first checkpoint without resurrecting Turn 1
+    // and keeps the pre-checkpoint continuation ID stripped.
     const nextSource = store.getCompactionSource(session.id)
     expect(nextSource).not.toBeNull()
     expect(nextSource!.throughSequence).toBe(latest!.throughSequence)
     expect(nextSource!.messages).toEqual([
       toProviderCheckpointContext('Summary of turn 1'),
       { role: 'user', parts: [{ type: 'text', text: 'Turn 2' }] },
-      { role: 'assistant', parts: [{ type: 'text', text: 'Answer 2' }] }
+      retainedAssistant
     ])
+    expect('replay' in nextSource!.messages[2]).toBe(false)
 
     store.acceptContextCheckpoint({
       sessionId: session.id,
@@ -640,204 +656,6 @@ describe('InMemorySessionStore', () => {
       assistantChat('Reply B')
     ])
     expect(store.getTree(session.id).getLeaves()).toHaveLength(2)
-  })
-
-  it('user runs CodingAgent turns and manual compaction when backed by InMemorySessionStore, then turns and summary succeed without SQLite', async () => {
-    const store = createStore()
-    const session = store.createSession({ title: 'New chat' })
-    const provider = createFauxChatProvider({
-      responses: [
-        fauxResponse([fauxText('First reply')]),
-        fauxResponse([fauxText('Greeting title')]),
-        fauxResponse([fauxText('Second reply')]),
-        fauxResponse([fauxText('Compacted conversation summary')])
-      ]
-    })
-    const configuration = {
-      provider: 'ollama' as const,
-      baseUrl: 'http://localhost:11434',
-      modelId: 'qwen3'
-    }
-    const models: SessionModels = {
-      resolveForSession: () => ({
-        provider,
-        configuration,
-        modelEntryId: baseProfile.modelEntryId
-      }),
-      resolveForProfile: () => ({
-        provider,
-        configuration,
-        modelEntryId: baseProfile.modelEntryId
-      }),
-      getCapabilities: provider.getModelCapabilities,
-      getChatConfigurationForModelEntry: () => configuration,
-      toProfile: (_configuration, _modelEntryId, thinkingEffort) => ({
-        ...baseProfile,
-        thinkingEffort
-      })
-    }
-    const agent = new CodingAgent({
-      runtime: store,
-      models,
-      requestApproval: async () => false
-    })
-
-    const runTurn = async (requestId: string, text: string): Promise<TurnStreamEvent[]> => {
-      const events: TurnStreamEvent[] = []
-      const done = Promise.withResolvers<void>()
-      agent.startTurn(
-        {
-          ownerId: 'cli',
-          request: { sessionId: session.id, requestId, userMessage: userChat(text) }
-        },
-        (event) => {
-          events.push(event)
-          if (event.type === 'finish' || event.type === 'error' || event.type === 'cancelled') {
-            done.resolve()
-          }
-        }
-      )
-      await done.promise
-      return events
-    }
-
-    const events1 = await runTurn('req-1', 'Hello')
-    expect(events1.at(-1)).toEqual({ type: 'finish', requestId: 'req-1' })
-
-    const events2 = await runTurn('req-2', 'Follow up')
-    expect(events2.at(-1)).toEqual({ type: 'finish', requestId: 'req-2' })
-
-    const outcome = await agent.compact(session.id)
-    expect(outcome.status).toBe('accepted')
-    expect(store.getLatestCheckpointCoverage(session.id)).toBeGreaterThan(0)
-    expect(store.getDisplayMessages(session.id)).toHaveLength(4)
-
-    await agent.drain()
-  })
-
-  it('user compacts turns with OpenAI Responses continuations when retaining a tail, then replay and chained compaction clear old IDs', () => {
-    const store = createStore()
-    const session = store.createSession({ cwd: '/workspace/app' })
-
-    const turn1 = store.beginTurn({
-      sessionId: session.id,
-      requestId: 'req-1',
-      userMessage: userChat('Turn 1'),
-      profile: baseProfile,
-      retry: false
-    })
-    turn1.recordModelStep({
-      index: 1,
-      assistant: {
-        role: 'assistant',
-        provider: 'openai-responses',
-        replay: { provider: 'openai-responses', responseId: 'resp-turn-1' },
-        parts: [{ type: 'text', text: 'Answer 1' }]
-      }
-    })
-    turn1.complete(assistantChat('Answer 1'))
-
-    const turn2 = store.beginTurn({
-      sessionId: session.id,
-      requestId: 'req-2',
-      userMessage: userChat('Turn 2'),
-      profile: baseProfile,
-      retry: false
-    })
-    turn2.recordModelStep({
-      index: 1,
-      assistant: {
-        role: 'assistant',
-        provider: 'openai-responses',
-        replay: { provider: 'openai-responses', responseId: 'resp-turn-2' },
-        providerMetadata: { custom: { note: 'retained-meta' } },
-        parts: [
-          {
-            type: 'reasoning',
-            text: 'thinking',
-            signature: 'sig-turn-2',
-            providerMetadata: { openai: { itemId: 'rs-2' } }
-          },
-          { type: 'text', text: 'Answer 2' }
-        ]
-      }
-    })
-    turn2.complete(assistantChat('Answer 2'))
-
-    const latestBeforeCompact = store.getCompactionSource(session.id)
-    expect(latestBeforeCompact).not.toBeNull()
-    const firstTurnSource = store.getCompactionSource(session.id, {
-      beforeSequence: latestBeforeCompact!.throughSequence
-    })
-    expect(firstTurnSource).not.toBeNull()
-
-    store.acceptContextCheckpoint({
-      sessionId: session.id,
-      coverage: { throughSequence: firstTurnSource!.throughSequence },
-      sourceDigest: firstTurnSource!.sourceDigest,
-      summary: 'Summary of turn 1',
-      trigger: 'auto'
-    })
-
-    const turn3 = store.beginTurn({
-      sessionId: session.id,
-      requestId: 'req-3',
-      userMessage: userChat('Turn 3'),
-      profile: baseProfile,
-      retry: false
-    })
-    turn3.recordModelStep({
-      index: 1,
-      assistant: {
-        role: 'assistant',
-        provider: 'openai-responses',
-        replay: { provider: 'openai-responses', responseId: 'resp-turn-3' },
-        parts: [{ type: 'text', text: 'Answer 3' }]
-      }
-    })
-    turn3.complete(assistantChat('Answer 3'))
-
-    const preview = store.previewTurn(session.id, 'req-4', userChat('Turn 4'))
-    expect(preview.replayMessages).toEqual([
-      toProviderCheckpointContext('Summary of turn 1'),
-      { role: 'user', parts: [{ type: 'text', text: 'Turn 2' }] },
-      {
-        role: 'assistant',
-        provider: 'openai-responses',
-        providerMetadata: { custom: { note: 'retained-meta' } },
-        parts: [
-          {
-            type: 'reasoning',
-            text: 'thinking',
-            signature: 'sig-turn-2',
-            providerMetadata: { openai: { itemId: 'rs-2' } }
-          },
-          { type: 'text', text: 'Answer 2' }
-        ]
-      },
-      { role: 'user', parts: [{ type: 'text', text: 'Turn 3' }] },
-      {
-        role: 'assistant',
-        provider: 'openai-responses',
-        replay: { provider: 'openai-responses', responseId: 'resp-turn-3' },
-        parts: [{ type: 'text', text: 'Answer 3' }]
-      },
-      { role: 'user', parts: [{ type: 'text', text: 'Turn 4' }] }
-    ])
-    expect('replay' in preview.replayMessages[2]).toBe(false)
-
-    // Chained compaction covering the retained Turn 2 boundary reuses SessionTree bindings
-    // and strips the pre-checkpoint continuation ID there too.
-    const chainedSource = store.getCompactionSource(session.id, {
-      beforeSequence: store.getCompactionSource(session.id)!.throughSequence
-    })
-    expect(chainedSource).not.toBeNull()
-    expect(chainedSource!.messages).toHaveLength(3)
-    expect('replay' in chainedSource!.messages[2]).toBe(false)
-    expect(chainedSource!.messages[2]).toMatchObject({
-      role: 'assistant',
-      providerMetadata: { custom: { note: 'retained-meta' } }
-    })
   })
 
   it('user branches away before retrying a failed turn when recovering, then the retry commits onto the turn base leaf', () => {

@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
@@ -11,20 +10,13 @@ import type {
   MemorySearchInput
 } from '../memory/schema'
 import { extractSymbolSourceBlock } from '../workspace/symbol-outline'
+import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 import { createWorkspaceTools } from './workspace-tools'
 
 describe('Memory workspace tools', () => {
-  const dirs: string[] = []
+  afterEach(removeTemporaryPaths)
 
-  afterEach(async () => {
-    await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
-  })
-
-  async function createTempDir(prefix: string): Promise<string> {
-    const dir = await mkdtemp(join(tmpdir(), prefix))
-    dirs.push(dir)
-    return dir
-  }
+  const createTempDir = createTemporaryWorkspace
 
   function createSpyMemory() {
     const rememberSpy = vi.fn<MemoryContext['remember']>(async (input: MemoryRememberInput) => ({

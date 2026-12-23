@@ -160,4 +160,27 @@ describe('summary evidence batches', () => {
     const batch = plan.next(cursor, undefined, 1_000, new AbortController().signal)
     expect(plan.hasRemaining(batch.next)).toBe(false)
   })
+
+  it('user summarizes excessive history when the total source exceeds 8 MiB safety limits, then planning refuses before issuing requests', () => {
+    expect(
+      () =>
+        new SummaryInputPlan(
+          [
+            {
+              role: 'tool',
+              parts: [
+                {
+                  type: 'tool-result',
+                  toolCallId: 'huge',
+                  toolName: 'Read',
+                  output: '界'.repeat(3_000_000),
+                  isError: false
+                }
+              ]
+            }
+          ],
+          'Summarize.'
+        )
+    ).toThrow(/8 MiB/)
+  })
 })

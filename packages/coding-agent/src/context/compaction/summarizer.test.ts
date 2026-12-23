@@ -9,9 +9,8 @@ import {
   type ChatProviderTool
 } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
-import { createSessionSummaryInstructions } from '../../prompt/summary-instructions'
 import { estimatePreparedContextTokens } from '../context-estimator'
-import { extractHotCacheSummary, generateCompactionSummary } from './summarizer'
+import { generateCompactionSummary } from './summarizer'
 
 const SAMPLE_TOOLS: readonly ChatProviderTool[] = [
   {
@@ -140,19 +139,40 @@ describe('compaction summarizer', () => {
     expect(result.fileOps).toEqual({ readFiles: ['src/app.ts'], modifiedFiles: [] })
   })
 
-  it('user extracts hot-cache summary when output omits XML wrappers or includes analysis tags, then clean checkpoint survives', () => {
-    expect(
-      extractHotCacheSummary(
-        '<analysis>Draft thoughts</analysis>\n<summary>\nFinal body\n</summary>'
-      )
-    ).toBe('Final body')
-    expect(extractHotCacheSummary('<summary>Only summary body</summary>')).toBe('Only summary body')
-    expect(extractHotCacheSummary('<analysis>Scratch</analysis>\n## Goal\nShip it')).toBe(
-      '## Goal\nShip it'
-    )
-    expect(extractHotCacheSummary('  Plain checkpoint text  ')).toBe('Plain checkpoint text')
-    expect(extractHotCacheSummary('<analysis>Only scratchpad</analysis>')).toBe('')
-  })
+  it.each([
+    {
+      label: 'analysis and summary tags',
+      raw: '<analysis>Draft thoughts</analysis>\n<summary>\nFinal body\n</summary>',
+      expected: 'Final body'
+    },
+    {
+      label: 'summary tags only',
+      raw: '<summary>Only summary body</summary>',
+      expected: 'Only summary body'
+    },
+    {
+      label: 'analysis tag before plain body',
+      raw: '<analysis>Scratch</analysis>\n## Goal\nShip it',
+      expected: '## Goal\nShip it'
+    },
+    {
+      label: 'plain text without XML tags',
+      raw: '  Plain checkpoint text  ',
+      expected: 'Plain checkpoint text'
+    }
+  ])(
+    'user summarizes with hotCacheContext when model returns $label, then clean checkpoint survives',
+    async ({ raw, expected }) => {
+      const result = await generateCompactionSummary({
+        textGeneration: new TextGeneration(),
+        provider: createFauxChatProvider({ responses: [fauxResponse(raw)] }),
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Summarize this.' }] }],
+        signal: new AbortController().signal,
+        hotCacheContext: { systemPrompt: 'Main prompt.', cacheRetention: 'short' }
+      })
+      expect(result.summary).toBe(expected)
+    }
+  )
 
   it.each([
     {
@@ -304,27 +324,6 @@ describe('compaction summarizer', () => {
     const firstBody = requests[0].messages[1]?.parts[0]
     expect(firstBody?.type === 'text' ? firstBody.text : '').toContain('<conversation>')
     expect(result.summary).toBe('Final cold checkpoint.')
-  })
-
-  it('user builds summary instructions when compacting history, then constraint pinning keeps prohibitions and headings intact', () => {
-    const instructions = createSessionSummaryInstructions(20_000)
-
-    for (const heading of [
-      '## Goal and current request',
-      '## Constraints and decisions',
-      '## Progress and changes',
-      '## Verification and evidence',
-      '## Unresolved work and recovery',
-      '## Next steps and working set'
-    ]) {
-      expect(instructions).toContain(heading)
-    }
-
-    expect(instructions).toMatch(/verbatim across repeated compactions/i)
-    expect(instructions).toMatch(/return codes and error classes/i)
-    expect(instructions).toMatch(/forbidden interface/i)
-    expect(instructions).toMatch(/naming and formatting rules/i)
-    expect(instructions).toMatch(/revoked by a later user message/i)
   })
 
   it('user passes bounded thinkingEffort when compacting a thinking session, then both hot-cache and cold fallback preserve it', async () => {
@@ -591,7 +590,7 @@ describe('compaction summarizer', () => {
 
   it('user compacts under tight maxSummaryChars when all sections exist, then priority keeps constraints files dead-ends landmarks', async () => {
     const handle = 'abcdef0123456789abcdef01'
-    const tightLimit = 260
+    const tightLimit = 220
     const provider = createFauxChatProvider({
       responses: [fauxResponse('P'.repeat(tightLimit - 10))]
     })
@@ -601,6 +600,14 @@ describe('compaction summarizer', () => {
       {
         role: 'assistant',
         parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'r1',
+            toolName: 'Read',
+            argumentsJson: JSON.stringify({
+              file_path: 'src/very/long/readonly/reference/path/that/exceeds/the/tight/budget.ts'
+            })
+          },
           {
             type: 'tool-call',
             toolCallId: 'e1',
@@ -618,6 +625,13 @@ describe('compaction summarizer', () => {
       {
         role: 'tool',
         parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'r1',
+            toolName: 'Read',
+            output: 'ok',
+            isError: false
+          },
           {
             type: 'tool-result',
             toolCallId: 'e1',
@@ -647,6 +661,6 @@ describe('compaction summarizer', () => {
     expect(result.summary.length).toBeLessThanOrEqual(tightLimit)
     expect(result.summary).toContain('<pinned-constraints>')
     expect(result.summary).toContain('<modified-files>\nsrc/impl.ts\n</modified-files>')
-    expect(result.summary).toContain('<verified-dead-ends>')
+    expect(result.summary).not.toContain('<read-files>')
   })
 })

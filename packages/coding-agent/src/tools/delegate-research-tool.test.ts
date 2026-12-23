@@ -746,19 +746,4 @@ describe('Delegated research', () => {
       'Completed over warm 35k parent prefix'
     )
   })
-
-  it('user inspects DelegateResearch definition when registering tools, then description documents fork mode and premise-guard', async () => {
-    const cwd = await createTemporaryWorkspace('mico-delegate-')
-    const registry = createWorkspaceTools(cwd, {
-      researchProvider: provider(async () => answer('Done'))
-    })
-    const definition = registry.definitions.find((tool) => tool.name === 'DelegateResearch')
-    expect(definition?.description).toContain('[verified: path:line]')
-    expect(definition?.description).toContain('[hypothesis]')
-    expect(definition?.description).toContain('<=3-step')
-    expect(definition?.description).toContain("'isolated'")
-    expect(definition?.description).toContain("'fork'")
-    expect(JSON.stringify(definition?.inputSchema)).toContain('"isolated"')
-    expect(JSON.stringify(definition?.inputSchema)).toContain('"fork"')
-  })
 })

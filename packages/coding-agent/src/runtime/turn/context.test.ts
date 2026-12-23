@@ -1,6 +1,7 @@
 import {
   createFauxChatProvider,
   fauxResponse,
+  fauxToolCall,
   type ChatProviderMessage,
   type JsonObject
 } from '@mico/ai-providers'
@@ -13,39 +14,19 @@ import { ToolTraceInputSchema, ToolTraceSourceInputSchema } from '../../contract
 import type { ContextTokenBreakdown } from '../../contracts/context-measurement'
 import { createExtensionRunner, defineExtension } from '../../extensions'
 import type { MemoryContext, MemoryQueryOptions, MemoryRecord } from '../../memory/schema'
+import { InMemorySessionStore } from '../../session'
 import { defineAgentTool, registerTool } from '../../tools/contract'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
 import type { TurnRunHandle } from '../../session/session-store'
+import { CodingAgent } from '../coding-agent'
 import { createSessionTurnState, SessionRuntime } from '../session-runtime'
+import { createMockTurnHandle, createTestModels, runAgentTurn } from '../test-helpers'
 import { captureTurnContext, resolveTransformedBoundary } from './context'
 import { SkillInvocationError } from './failure'
 
 afterEach(removeTemporaryPaths)
 
-function createMockHandle(cwd: string | null): TurnRunHandle {
-  return {
-    cwd,
-    projectId: cwd ? 'project' : null,
-    replayMessages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect files' }] }],
-    contextMessages: undefined,
-    profile: {
-      modelEntryId: 'model',
-      providerId: 'ollama',
-      modelId: 'qwen3',
-      thinkingEffort: 'none',
-      configurationDigest: 'cfg'
-    },
-    shouldGenerateTitle: false,
-    recordModelStep: vi.fn<TurnRunHandle['recordModelStep']>(),
-    recordToolExecutionStarted: vi.fn<TurnRunHandle['recordToolExecutionStarted']>(),
-    recordToolExecutionSettled: vi.fn<TurnRunHandle['recordToolExecutionSettled']>(),
-    recordContext: vi.fn<TurnRunHandle['recordContext']>(),
-    recordStep: vi.fn<TurnRunHandle['recordStep']>(),
-    complete: vi.fn<TurnRunHandle['complete']>(),
-    fail: vi.fn<TurnRunHandle['fail']>(),
-    cancel: vi.fn<TurnRunHandle['cancel']>()
-  }
-}
+const createMockHandle = createMockTurnHandle
 
 describe('Turn context skill admission', () => {
   it('user selects a skill manually when discovery is off, then only the invoked skill is available', async () => {
@@ -1232,5 +1213,124 @@ describe('Turn context skill admission', () => {
     expect(state.lastReportedInputTokens).toBeUndefined()
     expect(state.lastReclaimedObservationTokens).toBeUndefined()
     expect(state.loadedScopedGuidanceKeys.size).toBe(0)
+  })
+
+  it('user revises one file repeatedly when no check intervenes, then a verification reminder appears only at the third mutation', async () => {
+    const cwd = await createTemporaryWorkspace('mico-repeated-edits-')
+    const store = new InMemorySessionStore()
+    const session = store.createSession({ title: 'Edits', projectId: 'p', cwd })
+    const reminders: boolean[] = []
+    const provider = createFauxChatProvider({
+      responses: [
+        (input) => {
+          reminders.push(JSON.stringify(input.messages.at(-1)).includes('Repeated file changes'))
+          return fauxResponse([
+            fauxToolCall('Write', { file_path: 'file.txt', content: '1' }, 'save-1')
+          ])
+        },
+        (input) => {
+          reminders.push(JSON.stringify(input.messages.at(-1)).includes('Repeated file changes'))
+          return fauxResponse([
+            fauxToolCall('Write', { file_path: 'file.txt', content: '2' }, 'save-2')
+          ])
+        },
+        (input) => {
+          reminders.push(JSON.stringify(input.messages.at(-1)).includes('Repeated file changes'))
+          return fauxResponse([
+            fauxToolCall('Write', { file_path: 'file.txt', content: '3' }, 'save-3')
+          ])
+        },
+        (input) => {
+          reminders.push(JSON.stringify(input.messages.at(-1)).includes('Repeated file changes'))
+          return fauxResponse('Done.')
+        }
+      ]
+    })
+    const agent = new CodingAgent({
+      runtime: store,
+      models: createTestModels(provider),
+      requestApproval: async () => true
+    })
+    try {
+      const events = await runAgentTurn(agent, session.id, 'req-edits', 'Update file.txt')
+      expect(events.at(-1)?.type).toBe('finish')
+      expect(await readFile(join(cwd, 'file.txt'), 'utf8')).toBe('3')
+      expect(reminders).toEqual([false, false, false, true])
+      expect(JSON.stringify(store.getCompactionSource(session.id)?.messages)).not.toContain(
+        'Repeated file changes'
+      )
+    } finally {
+      agent.dispose()
+      await agent.drain()
+    }
+  })
+
+  it('user resumes after a checkpoint with task progress when ReadTaskProgress runs, then latched handoff prefix stays immutable across steps', async () => {
+    const cwd = await createTemporaryWorkspace('mico-latched-handoff-')
+    const signal = new AbortController().signal
+    const progress = {
+      goal: 'Ship parser',
+      completed: ['Parser unit tests pass'],
+      next: ['Test the importer'],
+      blockers: []
+    }
+    const captured = await captureTurnContext(
+      { role: 'user', parts: [{ type: 'text', text: 'Resume work' }] },
+      { cwd, projectId: 'project', contextMessages: undefined },
+      { sessionId: 'sess-handoff', toolProfile: 'minimal', runtimeMeter: false },
+      signal
+    )
+    const prepared = captured.accept({
+      ...createMockHandle(cwd),
+      replayMessages: [{ role: 'user', parts: [{ type: 'text', text: 'Resume work' }] }],
+      turnContextEnd: 1,
+      checkpointTaskProgress: progress
+    })
+
+    const step1 = prepared.prepareStep(prepared.history, 'none', true)
+    const step1Texts = step1.request.messages.flatMap((m) =>
+      m.parts.flatMap((p) => (p.type === 'text' ? [p.text] : []))
+    )
+    expect(step1Texts.some((text) => text.includes(JSON.stringify(progress)))).toBe(true)
+
+    const step2History: ChatProviderMessage[] = [
+      ...prepared.history,
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'read-tp',
+            toolName: 'ReadTaskProgress',
+            argumentsJson: '{}'
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'read-tp',
+            toolName: 'ReadTaskProgress',
+            output: JSON.stringify(progress),
+            isError: false
+          }
+        ]
+      }
+    ]
+    const step2 = prepared.prepareStep(step2History, 'none', true)
+    expect(step2.request.messages.slice(0, step1.request.messages.length)).toEqual(
+      step1.request.messages
+    )
+
+    // Without checkpointTaskProgress, no task handoff is injected.
+    const noProgressPrepared = captured.accept({
+      ...createMockHandle(cwd),
+      replayMessages: [{ role: 'user', parts: [{ type: 'text', text: 'Fresh start' }] }],
+      turnContextEnd: 1
+    })
+    const freshStep = noProgressPrepared.prepareStep(noProgressPrepared.history, 'none', true)
+    expect(JSON.stringify(freshStep.request.messages)).not.toContain('Historical task progress')
   })
 })

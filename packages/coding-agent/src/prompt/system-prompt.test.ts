@@ -5,7 +5,6 @@ import {
   buildAttributedContextMessages,
   buildSystemPrompt,
   buildSystemPromptSections,
-  diffPromptSections,
   type ToolPromptInfo
 } from './system-prompt'
 
@@ -227,27 +226,5 @@ describe('buildSystemPrompt', () => {
 
     expect(rememberOnly.map((section) => section.id)).toContain('memory')
     expect(staleToolName.map((section) => section.id)).not.toContain('memory')
-  })
-
-  it('user gets exact additions, updates, and removals when diffing prompt sections, then unchanged sections are omitted', () => {
-    const previous = [
-      { id: 'identity', heading: 'Identity', content: 'Agent in /repo' },
-      { id: 'tools', heading: 'Tools', content: '- Read: read files' },
-      { id: 'memory', heading: 'Memory', content: 'Remember preferences' },
-      { id: 'toString', content: 'Prototype-safe key' }
-    ]
-    const next = [
-      { id: 'identity', heading: 'Identity', content: 'Agent in /repo' },
-      { id: 'tools', heading: 'Tools', content: '- Read: read files\n- Bash: run commands' },
-      { id: 'mcp', heading: 'External tools', content: 'Use SearchMcpTools.' },
-      { id: 'toString', content: 'Prototype-safe key' }
-    ]
-
-    expect(diffPromptSections(previous, previous)).toEqual({})
-    expect(diffPromptSections(previous, next)).toEqual({
-      tools: '# Tools\n- Read: read files\n- Bash: run commands',
-      mcp: '# External tools\nUse SearchMcpTools.',
-      memory: null
-    })
   })
 })

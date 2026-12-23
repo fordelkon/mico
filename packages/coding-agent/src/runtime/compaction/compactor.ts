@@ -199,14 +199,6 @@ class SessionCompactor {
     )
   }
 
-  getConsecutiveAutoFailures(sessionId: string): number {
-    return this.consecutiveAutoFailures.get(sessionId) ?? 0
-  }
-
-  resetAutoCompactionCircuit(sessionId: string): void {
-    this.consecutiveAutoFailures.delete(sessionId)
-  }
-
   compact(sessionId: string, options: CompactionOptions = {}): Promise<SessionCompactionOutcome> {
     if (this.isDisposed)
       return Promise.reject(new Error('The application is shutting down. Summaries cannot start.'))
@@ -305,6 +297,15 @@ class SessionCompactor {
         throw new CompactionRefused('No new completed turns are available since the last summary.')
       const source = this.selectSource(sessionId, latest, options.canRetainTail)
       const capturedProfile = this.dependencies.runtime.getDefaultProfile(sessionId)
+      let committed:
+        | {
+            checkpointEventId: string
+            summary: string
+            fileOps: SerializedFileOperations
+            retainedObservationHandles: string[] | undefined
+            extensionRunner: ExtensionRunner | undefined
+          }
+        | undefined
       try {
         const pendingRunner = this.dependencies.getExtensionRunner?.()
         const extensionRunner = pendingRunner
@@ -384,20 +385,13 @@ class SessionCompactor {
           coverage: { throughSequence: source.throughSequence },
           sourceDigest: source.sourceDigest
         })
-        // Any accepted compaction (auto or manual /compact) resets the auto-compaction breaker.
-        this.consecutiveAutoFailures.delete(sessionId)
-        this.dependencies.onCompacted?.(sessionId, {
-          retainedHandles: retainedObservationHandles ?? []
-        })
-        if (extensionRunner) {
-          await extensionRunner.runAfterCompact({
-            sessionId,
-            summary,
-            readFiles: fileOps.readFiles,
-            modifiedFiles: fileOps.modifiedFiles
-          })
+        committed = {
+          checkpointEventId,
+          summary,
+          fileOps,
+          retainedObservationHandles,
+          extensionRunner
         }
-        return { status: 'accepted', checkpointEventId }
       } catch (error) {
         if (error instanceof CompactionPersistenceFailed) throw error
         return this.settleFailure(
@@ -410,6 +404,24 @@ class SessionCompactor {
           options.trigger ?? 'manual'
         )
       }
+      // Once the checkpoint is committed, post-commit observers must not settle a failure notice.
+      this.consecutiveAutoFailures.delete(sessionId)
+      try {
+        this.dependencies.onCompacted?.(sessionId, {
+          retainedHandles: committed.retainedObservationHandles ?? []
+        })
+      } catch {
+        // Ignore post-commit observer errors so the accepted checkpoint remains authoritative.
+      }
+      if (committed.extensionRunner) {
+        await committed.extensionRunner.runAfterCompact({
+          sessionId,
+          summary: committed.summary,
+          readFiles: committed.fileOps.readFiles,
+          modifiedFiles: committed.fileOps.modifiedFiles
+        })
+      }
+      return { status: 'accepted', checkpointEventId: committed.checkpointEventId }
     } finally {
       this.dependencies.runtime.endCompaction(sessionId)
     }

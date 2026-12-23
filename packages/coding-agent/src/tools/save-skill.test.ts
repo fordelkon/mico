@@ -1,0 +1,130 @@
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { ToolRegistry } from './registry'
+import { createSaveSkillTool } from './save-skill'
+import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
+
+afterEach(removeTemporaryPaths)
+
+describe('SaveSkill write protections', () => {
+  const validInput = {
+    name: 'deploy-check',
+    description: 'Verify deployment migrations before release',
+    steps: '1. Run pnpm test\n2. Check migration status'
+  }
+
+  function createRegistry(
+    cwd: string,
+    eligible: () => boolean,
+    requestApproval: () => Promise<boolean> = async () => true
+  ) {
+    return new ToolRegistry(cwd, [createSaveSkillTool(eligible)], { requestApproval })
+  }
+
+  it('user saves a skill when SKILL.md already exists, then exclusive wx write refuses overwriting existing content', async () => {
+    const cwd = await createTemporaryWorkspace('mico-save-skill-wx-')
+    const skillDir = join(cwd, '.agents', 'skills', 'learned-deploy-check')
+    const skillFile = join(skillDir, 'SKILL.md')
+    await mkdir(skillDir, { recursive: true })
+    await writeFile(skillFile, 'ORIGINAL_SKILL_CONTENT\n', 'utf8')
+
+    const registry = createRegistry(cwd, () => true)
+    const { result } = await registry.execute(
+      { toolCallId: 'save-wx', toolName: 'SaveSkill', input: validInput },
+      new AbortController().signal
+    )
+
+    expect(result.isError).toBe(true)
+    expect(result.output).toMatch(/EEXIST|already exists/i)
+    await expect(readFile(skillFile, 'utf8')).resolves.toBe('ORIGINAL_SKILL_CONTENT\n')
+  })
+
+  it('user saves a skill when .agents/skills is symlinked inside or outside workspace, then redirect is rejected before approval', async () => {
+    const cwd = await createTemporaryWorkspace('mico-save-skill-symlink-')
+    const outside = await createTemporaryWorkspace('mico-save-skill-outside-')
+    const localTarget = join(cwd, 'redirected-skills')
+    await mkdir(localTarget, { recursive: true })
+    await mkdir(join(cwd, '.agents'), { recursive: true })
+    await symlink(localTarget, join(cwd, '.agents', 'skills'))
+
+    let approvalCount = 0
+    const localRegistry = createRegistry(
+      cwd,
+      () => true,
+      async () => {
+        approvalCount += 1
+        return true
+      }
+    )
+    const localOutcome = await localRegistry.execute(
+      { toolCallId: 'save-local-link', toolName: 'SaveSkill', input: validInput },
+      new AbortController().signal
+    )
+    expect(localOutcome.result.isError).toBe(true)
+    expect(localOutcome.result.output).toContain('redirected')
+    expect(approvalCount).toBe(0)
+
+    const escapingCwd = await createTemporaryWorkspace('mico-save-skill-escape-')
+    await mkdir(join(escapingCwd, '.agents'), { recursive: true })
+    await symlink(outside, join(escapingCwd, '.agents', 'skills'))
+    const escapingRegistry = createRegistry(
+      escapingCwd,
+      () => true,
+      async () => {
+        approvalCount += 1
+        return true
+      }
+    )
+    const escapeOutcome = await escapingRegistry.execute(
+      { toolCallId: 'save-escape', toolName: 'SaveSkill', input: validInput },
+      new AbortController().signal
+    )
+    expect(escapeOutcome.result.isError).toBe(true)
+    expect(escapeOutcome.result.output).toContain('Path must be inside the session workspace.')
+    expect(approvalCount).toBe(0)
+  })
+
+  it.each([
+    ['traversal name', '../escape'],
+    ['uppercase name', 'DeployCheck'],
+    ['leading digit', '1check'],
+    ['empty name', ''],
+    ['overlong name', `a${'b'.repeat(55)}`]
+  ])(
+    'user submits %s when proposing SaveSkill, then schema validation rejects invalid skill names',
+    async (_label, name) => {
+      const cwd = await createTemporaryWorkspace('mico-save-skill-name-')
+      const registry = createRegistry(cwd, () => true)
+      const { result } = await registry.execute(
+        { toolCallId: 'save-name', toolName: 'SaveSkill', input: { ...validInput, name } },
+        new AbortController().signal
+      )
+      expect(result.isError).toBe(true)
+      expect(result.output).toContain('Invalid')
+    }
+  )
+
+  it('user loses eligibility during approval wait when TOCTOU occurs, then execute blocks writing the file', async () => {
+    const cwd = await createTemporaryWorkspace('mico-save-skill-toctou-')
+    let isEligible = true
+    const registry = createRegistry(
+      cwd,
+      () => isEligible,
+      async () => {
+        isEligible = false
+        return true
+      }
+    )
+
+    const { result } = await registry.execute(
+      { toolCallId: 'save-toctou', toolName: 'SaveSkill', input: validInput },
+      new AbortController().signal
+    )
+    expect(result.isError).toBe(true)
+    expect(result.output).toContain('changed')
+    await expect(
+      readFile(join(cwd, '.agents', 'skills', 'learned-deploy-check', 'SKILL.md'), 'utf8')
+    ).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+})

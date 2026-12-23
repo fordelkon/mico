@@ -250,9 +250,4 @@ async function resolveWorkspacePath(
   }
 }
 
-export {
-  isSensitiveCredentialPath,
-  normalizePolicySegment,
-  resolveWorkspacePath,
-  type WorkspacePath
-}
+export { isSensitiveCredentialPath, resolveWorkspacePath, type WorkspacePath }

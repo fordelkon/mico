@@ -29,9 +29,10 @@ describe('spec-critic', () => {
         )
       ]
     })
+    const boilerLines = Array.from({ length: 40 }, (_, idx) => `export const line${idx} = ${idx}`)
     const testHarness = await createTestHarness({
       files: {
-        'src/calc.mjs': 'export const add = (a, b) => a - b\n',
+        'src/calc.mjs': `${boilerLines.join('\n')}\nexport const add = (a, b) => a - b\n`,
         'test/calc.test.mjs':
           'import test from "node:test"\nimport assert from "node:assert/strict"\nimport { add } from "../src/calc.mjs"\ntest("adds", () => assert.equal(add(1, 2), 3))\n'
       },
@@ -59,7 +60,12 @@ describe('spec-critic', () => {
     try {
       const result = await testHarness.prompt('Fix add for positive and negative inputs.')
       expect(result.text).toBe('Fixed critic gap.')
-      expect(criticProvider.getState().requests).toHaveLength(1)
+      const criticRequests = criticProvider.getState().requests
+      expect(criticRequests).toHaveLength(1)
+      const criticPrompt = criticRequests[0]?.messages[1]?.parts[0]
+      const criticText = criticPrompt?.type === 'text' ? criticPrompt.text : ''
+      expect(criticText).toContain('(unified diff, +1/-1)')
+      expect(criticText).not.toContain('export const line0 = 0')
       const continuations = testHarness.eventsOfType('continuation_injected')
       expect(continuations).toHaveLength(1)
       expect(continuations[0].text).toContain('Handle negative inputs')

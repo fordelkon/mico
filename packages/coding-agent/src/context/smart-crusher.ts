@@ -363,7 +363,5 @@ export {
   SMART_CRUSHER_HIGH_ENTROPY_THRESHOLD,
   SMART_CRUSHER_MAX_IDENTIFIER_CHARS,
   SMART_CRUSHER_MIN_BUDGET_BYTES,
-  crushStructuredJsonObservation,
-  isHighEntropyIdentifier,
-  shannonEntropyBitsPerChar
+  crushStructuredJsonObservation
 }

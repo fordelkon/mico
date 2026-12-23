@@ -1,19 +1,15 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
+import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
 import { RECOMMENDED_GUIDANCE_MAX_BYTES } from './project-guidance'
 import { prepareWorkspaceSources } from './sources'
 
 describe('prepareWorkspaceSources', () => {
-  const directories: string[] = []
-  afterEach(async () => {
-    await Promise.all(directories.splice(0).map((cwd) => rm(cwd, { recursive: true, force: true })))
-  })
+  afterEach(removeTemporaryPaths)
 
   it('user selects a private home when one source is disabled, then the other remains available', async () => {
-    const cwd = await mkdtemp(join(tmpdir(), 'mico-sources-'))
-    directories.push(cwd)
+    const cwd = await createTemporaryWorkspace('mico-sources-')
     const userHome = join(cwd, 'home')
     const base = join(userHome, '.agents', 'skills', 'review')
     await mkdir(base, { recursive: true })
@@ -32,8 +28,7 @@ describe('prepareWorkspaceSources', () => {
   })
 
   it('user supplies guidance when empty or outside a workspace, then discovery respects the override', async () => {
-    const cwd = await mkdtemp(join(tmpdir(), 'mico-sources-'))
-    directories.push(cwd)
+    const cwd = await createTemporaryWorkspace('mico-sources-')
     await writeFile(join(cwd, 'AGENTS.md'), 'Project guidance')
     const empty = await prepareWorkspaceSources(cwd, { projectGuidance: '', discoverSkills: false })
     expect(empty.projectInstructions).toBe('')
@@ -47,8 +42,7 @@ describe('prepareWorkspaceSources', () => {
   })
 
   it('user changes guidance when a snapshot exists, then its captured sources remain stable', async () => {
-    const cwd = await mkdtemp(join(tmpdir(), 'mico-sources-'))
-    directories.push(cwd)
+    const cwd = await createTemporaryWorkspace('mico-sources-')
     const base = join(cwd, '.agents', 'skills', 'review')
     await mkdir(base, { recursive: true })
     const path = join(base, 'SKILL.md')
@@ -77,8 +71,7 @@ describe('prepareWorkspaceSources', () => {
   })
 
   it('user selects a stale name when a skill is model-only, then invocation stays forbidden', async () => {
-    const cwd = await mkdtemp(join(tmpdir(), 'mico-sources-'))
-    directories.push(cwd)
+    const cwd = await createTemporaryWorkspace('mico-sources-')
     const base = join(cwd, '.agents', 'skills', 'hidden')
     await mkdir(base, { recursive: true })
     await writeFile(
@@ -92,8 +85,7 @@ describe('prepareWorkspaceSources', () => {
   })
 
   it('user invokes a stale identity when a turn starts, then names cannot select another skill', async () => {
-    const cwd = await mkdtemp(join(tmpdir(), 'mico-sources-'))
-    directories.push(cwd)
+    const cwd = await createTemporaryWorkspace('mico-sources-')
     const base = join(cwd, '.agents', 'skills', 'review')
     await mkdir(base, { recursive: true })
     await writeFile(
@@ -109,8 +101,7 @@ describe('prepareWorkspaceSources', () => {
   })
 
   it('user prepares workspace sources when guidance exceeds 32 KiB, then root guidance byte diagnostics are reported', async () => {
-    const cwd = await mkdtemp(join(tmpdir(), 'mico-sources-'))
-    directories.push(cwd)
+    const cwd = await createTemporaryWorkspace('mico-sources-')
     const compact = 'Compact map'
     await writeFile(join(cwd, 'AGENTS.md'), compact)
 

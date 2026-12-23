@@ -1,25 +1,15 @@
 import { existsSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { afterEach, describe, expect, it } from 'vitest'
 import { toProviderCheckpointContext } from '../context/provider-messages'
+import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
 import { JsonlSessionStore } from './jsonl-session-store'
 
-const tempDirs: string[] = []
+const createTempDir = (): Promise<string> => createTemporaryWorkspace('mico-jsonl-session-')
 
-async function createTempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'mico-jsonl-session-'))
-  tempDirs.push(dir)
-  return dir
-}
-
-afterEach(async () => {
-  for (const dir of tempDirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true })
-  }
-})
+afterEach(removeTemporaryPaths)
 
 function userMsg(text: string): ChatProviderMessage {
   return { role: 'user', parts: [{ type: 'text', text }] }

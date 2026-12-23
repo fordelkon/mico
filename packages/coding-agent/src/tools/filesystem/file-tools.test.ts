@@ -69,17 +69,54 @@ describe('workspace file tools', () => {
     )
   })
 
-  it('user gets an error when an edit is ambiguous, then the file is unchanged', async () => {
+  it('user gets an error when an edit is ambiguous or misses nearby lines, then line diagnostics aid recovery without modifying the file', async () => {
     const context = await createContext()
-    await writeFile(join(context.cwd, 'a.txt'), 'same\nsame\n')
+    const original = 'const alpha = 1\nconst beta = 2\nconst alpha = 1\n'
+    await writeFile(join(context.cwd, 'code.ts'), original)
 
     await expect(
       createEditTool().execute(
-        { file_path: 'a.txt', old_string: 'same', new_string: 'new' },
+        { file_path: 'code.ts', old_string: 'const alpha = 1', new_string: 'const alpha = 9' },
         context
       )
-    ).rejects.toThrow('must match exactly once')
-    await expect(readFile(join(context.cwd, 'a.txt'), 'utf8')).resolves.toBe('same\nsame\n')
+    ).rejects.toThrow(/must match exactly once.*Found 2 matches at line\(s\) 1, 3/)
+
+    await expect(
+      createEditTool().execute(
+        { file_path: 'code.ts', old_string: '  const beta = 2\n  missing', new_string: 'x' },
+        context
+      )
+    ).rejects.toThrow(/Closest candidate starts near line 2/)
+
+    await expect(readFile(join(context.cwd, 'code.ts'), 'utf8')).resolves.toBe(original)
+  })
+
+  it('user applies additional_edits atomically and writes invalid JS when editing, then diff counts and syntax errors surface inline', async () => {
+    const context = await createContext()
+    await writeFile(join(context.cwd, 'mod.mjs'), 'export const a = 1\nexport const b = 2\n')
+
+    const multi = await createEditTool().execute(
+      {
+        file_path: 'mod.mjs',
+        old_string: 'const a = 1',
+        new_string: 'const a = 10',
+        additional_edits: [{ old_string: 'const b = 2', new_string: 'const b = 20' }]
+      },
+      context
+    )
+    expect(multi.output).toContain('Successfully applied 2 edit(s)')
+    expect(multi.details).toMatchObject({ editsApplied: 2, replacements: 2 })
+
+    const broken = await createEditTool().execute(
+      {
+        file_path: 'mod.mjs',
+        old_string: 'export const b = 20',
+        new_string: 'export const b = ((('
+      },
+      context
+    )
+    expect(broken.output).toContain('[Syntax error detected in mod.mjs]')
+    expect(broken.details).toHaveProperty('syntaxError')
   })
 
   it('user gets a recovery hint when an edit changes nothing, then the tool refuses before writing', async () => {

@@ -949,7 +949,6 @@ function shouldTriggerCompaction(input: ShouldTriggerCompactionInput): boolean {
 }
 
 export type {
-  CompactionEconomicsDecision,
   CompactionEconomicsInput,
   CutPointResult,
   EvictionLandmarksResult,
@@ -960,11 +959,9 @@ export {
   MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
   MAX_EVICTION_LANDMARKS,
   MAX_PINNED_CONSTRAINT_CHARS,
-  MAX_PINNED_CONSTRAINTS,
   MAX_VERIFIED_DEAD_ENDS,
   MIN_COMPACTION_ROI_REMAINING_STEPS,
   estimateMessageTokens,
-  evaluateCompactionEconomics,
   extractEvictionLandmarks,
   extractFileOperations,
   extractPinnedConstraints,
@@ -974,7 +971,6 @@ export {
   formatFileOperationsSection,
   formatPinnedConstraintsSection,
   formatVerifiedDeadEndsSection,
-  isValidCutPoint,
   parseEvictionLandmarksSection,
   parseFileOperationsSection,
   parsePinnedConstraintsSection,

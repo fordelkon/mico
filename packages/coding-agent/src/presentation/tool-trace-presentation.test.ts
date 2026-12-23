@@ -1,3 +1,4 @@
+import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -203,199 +204,198 @@ describe('persisted tool previews', () => {
     ).toBeUndefined()
   })
 
-  it('user writes a file when structured write details are present, then summary and preview prefer details over output text', () => {
-    const createdByFlag = toStoredToolTrace({
-      toolCallId: 'write-flag-created',
+  it.each<{
+    label: string
+    toolName: string
+    input: JsonObject
+    output: string
+    details?: JsonValue
+    summary: string
+    operation: 'created' | 'replaced' | 'unknown'
+  }>([
+    {
+      label: 'write created flag',
       toolName: 'Write',
       input: { file_path: 'notes.md', content: 'hello' },
       output: 'Saved notes.md.',
       details: { created: true },
-      isError: false,
-      startedAt: 1,
-      finishedAt: 2
-    })
-    const replacedByFlag = toStoredToolTrace({
-      toolCallId: 'write-flag-replaced',
+      summary: 'Created notes.md.',
+      operation: 'created'
+    },
+    {
+      label: 'write replaced flag',
       toolName: 'Write',
       input: { file_path: 'notes.md', content: 'updated' },
       output: 'Saved notes.md.',
       details: { created: false },
-      isError: false,
-      startedAt: 1,
-      finishedAt: 2
-    })
-    const createdByOp = toStoredToolTrace({
-      toolCallId: 'write-op-created',
+      summary: 'Replaced notes.md.',
+      operation: 'replaced'
+    },
+    {
+      label: 'write operation created',
       toolName: 'Write',
       input: { file_path: 'notes.md', content: 'hello' },
       output: 'Done.',
       details: { path: 'notes.md', operation: 'created', bytesWritten: 5 },
-      isError: false,
-      startedAt: 1,
-      finishedAt: 2
-    })
-    const replacedByOp = toStoredToolTrace({
-      toolCallId: 'write-op-replaced',
+      summary: 'Created notes.md.',
+      operation: 'created'
+    },
+    {
+      label: 'write operation replaced',
       toolName: 'Write',
       input: { file_path: 'notes.md', content: 'updated' },
       output: 'Done.',
       details: { path: 'notes.md', operation: 'replaced', bytesWritten: 7 },
-      isError: false,
-      startedAt: 1,
-      finishedAt: 2
-    })
-    const legacyCreated = toStoredToolTrace({
-      toolCallId: 'write-legacy-created',
+      summary: 'Replaced notes.md.',
+      operation: 'replaced'
+    },
+    {
+      label: 'write legacy created text',
       toolName: 'Write',
       input: { file_path: 'notes.md', content: 'hello' },
       output: 'Created notes.md.',
-      isError: false,
-      startedAt: 1,
-      finishedAt: 2
-    })
-    const legacyReplaced = toStoredToolTrace({
-      toolCallId: 'write-legacy-replaced',
+      details: undefined,
+      summary: 'Created notes.md.',
+      operation: 'created'
+    },
+    {
+      label: 'write legacy replaced text',
       toolName: 'Write',
       input: { file_path: 'notes.md', content: 'updated' },
       output: 'Replaced notes.md.',
-      isError: false,
-      startedAt: 1,
-      finishedAt: 2
-    })
-    const legacyGeneric = toStoredToolTrace({
-      toolCallId: 'write-legacy-generic',
+      details: undefined,
+      summary: 'Replaced notes.md.',
+      operation: 'replaced'
+    },
+    {
+      label: 'write legacy generic text',
       toolName: 'Write',
       input: { file_path: 'notes.md', content: 'updated' },
       output: 'Successfully wrote notes.md.',
-      isError: false,
-      startedAt: 1,
-      finishedAt: 2
-    })
+      details: undefined,
+      summary: 'Wrote notes.md.',
+      operation: 'unknown'
+    }
+  ])(
+    'user writes a file when $label is stored, then summary and preview operation match',
+    ({ label, toolName, input, output, details, summary, operation }) => {
+      const stored = toStoredToolTrace({
+        toolCallId: label,
+        toolName,
+        input,
+        output,
+        details,
+        isError: false,
+        startedAt: 1,
+        finishedAt: 2
+      })
+      expect(stored.summary).toBe(summary)
+      expect(stored.presentation).toMatchObject({ type: 'write', operation })
+    }
+  )
 
-    expect(createdByFlag.summary).toBe('Created notes.md.')
-    expect(createdByFlag.presentation).toMatchObject({ type: 'write', operation: 'created' })
-    expect(replacedByFlag.summary).toBe('Replaced notes.md.')
-    expect(replacedByFlag.presentation).toMatchObject({ type: 'write', operation: 'replaced' })
-    expect(createdByOp.summary).toBe('Created notes.md.')
-    expect(createdByOp.presentation).toMatchObject({ type: 'write', operation: 'created' })
-    expect(replacedByOp.summary).toBe('Replaced notes.md.')
-    expect(replacedByOp.presentation).toMatchObject({ type: 'write', operation: 'replaced' })
-    expect(legacyCreated.summary).toBe('Created notes.md.')
-    expect(legacyReplaced.summary).toBe('Replaced notes.md.')
-    expect(legacyGeneric.summary).toBe('Wrote notes.md.')
-  })
-
-  it('user reads a file when structured read details are present, then line count comes from details before output parsing', () => {
-    const singleLine = toStoredToolTrace({
-      toolCallId: 'read-one',
+  it.each<{
+    label: string
+    toolName: string
+    input: JsonObject
+    output: string
+    details?: JsonValue
+    summary: string
+  }>([
+    {
+      label: 'Read single line detail',
       toolName: 'Read',
       input: { file_path: 'notes.md' },
       output: 'line 1\n\nline 2',
       details: { linesReturned: 1 },
-      isError: false,
-      startedAt: 1,
-      finishedAt: 2
-    })
-    const multiLine = toStoredToolTrace({
-      toolCallId: 'read-many',
+      summary: 'Read 1 line.'
+    },
+    {
+      label: 'Read multi-line detail',
       toolName: 'Read',
       input: { file_path: 'notes.md' },
       output: 'only one non-blank line',
       details: { linesReturned: 4, hasMore: true },
-      isError: false,
-      startedAt: 1,
-      finishedAt: 2
-    })
-    const emptyRead = toStoredToolTrace({
-      toolCallId: 'read-empty',
+      summary: 'Read 4 lines.'
+    },
+    {
+      label: 'Read zero lines detail',
       toolName: 'Read',
       input: { file_path: 'notes.md' },
       output: '',
       details: { linesReturned: 0 },
-      isError: false,
-      startedAt: 1,
-      finishedAt: 2
-    })
-    const legacyRead = toStoredToolTrace({
-      toolCallId: 'read-legacy',
+      summary: 'Read 0 lines.'
+    },
+    {
+      label: 'Read legacy output parsing',
       toolName: 'Read',
       input: { file_path: 'notes.md' },
       output: 'alpha\n\nbeta\n[More content available. Use offset=4.]',
-      isError: false,
-      startedAt: 1,
-      finishedAt: 2
-    })
-
-    expect(singleLine.summary).toBe('Read 1 line.')
-    expect(multiLine.summary).toBe('Read 4 lines.')
-    expect(emptyRead.summary).toBe('Read 0 lines.')
-    expect(legacyRead.summary).toBe('Read 2 lines.')
-  })
-
-  it('user edits a file when replacement details are present, then summary prefers replacements while preserving fallbacks', () => {
-    const withDetailsAndPath = toStoredToolTrace({
-      toolCallId: 'edit-details-path',
+      details: undefined,
+      summary: 'Read 2 lines.'
+    },
+    {
+      label: 'Edit details with path and replacements',
       toolName: 'Edit',
       input: { file_path: 'notes.md', old_string: 'old', new_string: 'new' },
       output: 'Successfully replaced 3 occurrence(s) in notes.md.',
       details: { path: 'notes.md', replacements: 3 },
-      isError: false,
-      startedAt: 1,
-      finishedAt: 2
-    })
-    const withDetailsNoEditCount = toStoredToolTrace({
-      toolCallId: 'edit-details-no-count',
+      summary: 'Edited notes.md · 3 changes.'
+    },
+    {
+      label: 'Edit details without old_string count',
       toolName: 'Edit',
       input: { file_path: 'notes.md' },
       output: 'Updated file.',
       details: { replacements: 2 },
-      isError: false,
-      startedAt: 1,
-      finishedAt: 2
-    })
-    const withDetailsNoPath = toStoredToolTrace({
-      toolCallId: 'edit-details-no-path',
+      summary: 'Edited notes.md · 2 changes.'
+    },
+    {
+      label: 'Edit details without path',
       toolName: 'Edit',
       input: {},
       output: 'Updated file.',
       details: { replacements: 2 },
-      isError: false,
-      startedAt: 1,
-      finishedAt: 2
-    })
-    const legacyWithEditCount = toStoredToolTrace({
-      toolCallId: 'edit-legacy-count',
+      summary: 'Edited file · 2 changes.'
+    },
+    {
+      label: 'Edit legacy with editCount',
       toolName: 'Edit',
       input: { file_path: 'notes.md', old_string: 'old', new_string: 'new' },
       output: 'Updated file.',
-      isError: false,
-      startedAt: 1,
-      finishedAt: 2
-    })
-    const legacyPathOnly = toStoredToolTrace({
-      toolCallId: 'edit-legacy-path',
+      details: undefined,
+      summary: 'Edited notes.md · 1 changes.'
+    },
+    {
+      label: 'Edit legacy with path only',
       toolName: 'Edit',
       input: { file_path: 'notes.md' },
       output: 'Updated file.',
-      isError: false,
-      startedAt: 1,
-      finishedAt: 2
-    })
-    const legacyNoPath = toStoredToolTrace({
-      toolCallId: 'edit-legacy-no-path',
+      details: undefined,
+      summary: 'Edited notes.md.'
+    },
+    {
+      label: 'Edit legacy without path',
       toolName: 'Edit',
       input: { old_string: 'old', new_string: 'new' },
       output: 'Updated file.',
-      isError: false,
-      startedAt: 1,
-      finishedAt: 2
-    })
-
-    expect(withDetailsAndPath.summary).toBe('Edited notes.md · 3 changes.')
-    expect(withDetailsNoEditCount.summary).toBe('Edited notes.md · 2 changes.')
-    expect(withDetailsNoPath.summary).toBe('Edited file · 2 changes.')
-    expect(legacyWithEditCount.summary).toBe('Edited notes.md · 1 changes.')
-    expect(legacyPathOnly.summary).toBe('Edited notes.md.')
-    expect(legacyNoPath.summary).toBe('Edited file.')
-  })
+      details: undefined,
+      summary: 'Edited file.'
+    }
+  ])(
+    'user stores $label when summarizing tool trace, then summary prefers details and preserves fallbacks',
+    ({ label, toolName, input, output, details, summary }) => {
+      const stored = toStoredToolTrace({
+        toolCallId: label,
+        toolName,
+        input,
+        output,
+        details,
+        isError: false,
+        startedAt: 1,
+        finishedAt: 2
+      })
+      expect(stored.summary).toBe(summary)
+    }
+  )
 })

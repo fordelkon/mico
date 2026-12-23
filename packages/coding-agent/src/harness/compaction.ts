@@ -402,9 +402,6 @@ function createHarnessCompaction(options: WorkspaceHarnessOptions, session: Comp
     compact: (input?: HarnessCompactOptions) => compactInternal('manual', input),
     dispose: () => textGeneration.dispose(),
     drain: () => textGeneration.drain(),
-    isAutoCompactionCircuitOpen: () =>
-      consecutiveAutoFailures >= MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
-    getConsecutiveAutoFailures: () => consecutiveAutoFailures,
     onObservationTokensReclaimed: (tokens: number) => {
       lastReclaimedObservationTokens = Number.isFinite(tokens) && tokens > 0 ? tokens : 0
     },

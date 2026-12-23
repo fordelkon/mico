@@ -362,38 +362,12 @@ function buildAttributedContextMessages(input: AttributedContextInput): ChatProv
   return messages
 }
 
-/**
- * Computes a minimal cache-friendly section patch between two prompt snapshots:
- * added or modified section IDs map to their new rendered text, removed IDs map
- * to `null`, and unchanged sections are omitted.
- */
-function diffPromptSections(
-  previous: readonly PromptSection[],
-  next: readonly PromptSection[]
-): Record<string, string | null> {
-  const previousMap = new Map<string, string>()
-  for (const section of previous) previousMap.set(section.id, renderPromptSection(section))
-
-  const nextMap = new Map<string, string>()
-  for (const section of next) nextMap.set(section.id, renderPromptSection(section))
-
-  const entries: Array<[string, string | null]> = []
-  for (const [id, rendered] of nextMap) {
-    if (previousMap.get(id) !== rendered) entries.push([id, rendered])
-  }
-  for (const id of previousMap.keys()) {
-    if (!nextMap.has(id)) entries.push([id, null])
-  }
-  return Object.fromEntries(entries)
-}
-
 export {
   type AttributedContextInput,
   buildAttributedContextMessages,
   type BuildSystemPromptOptions,
   buildSystemPrompt,
   buildSystemPromptSections,
-  diffPromptSections,
   type PromptPreset,
   type PromptSection,
   type ToolPromptInfo

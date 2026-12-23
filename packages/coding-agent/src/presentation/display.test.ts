@@ -67,4 +67,49 @@ describe('TurnDisplayAssembler', () => {
       { type: 'tool-trace', state: 'output-error', errorText: 'Tool execution failed.' }
     ])
   })
+
+  it('user streams assistant text past maxAssistantTextChars when assembling display, then overflow truncates with an ellipsis', () => {
+    const assembler = new TurnDisplayAssembler(6)
+    expect(assembler.observeChunk({ type: 'text-delta', id: 'p1', delta: 'abcd' })).toEqual({
+      type: 'text-delta',
+      id: 'p1',
+      delta: 'abcd'
+    })
+    expect(assembler.observeChunk({ type: 'text-delta', id: 'p1', delta: 'efgh' })).toEqual({
+      type: 'text-delta',
+      id: 'p1',
+      delta: 'e\u2026'
+    })
+    expect(assembler.observeChunk({ type: 'text-delta', id: 'p1', delta: 'ignored' })).toBeNull()
+    expect(assembler.buildMessage('complete')).toEqual({
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'abcde\u2026' }],
+      metadata: { completionState: 'complete' }
+    })
+  })
+
+  it('user streams a chunk exactly filling maxAssistantTextChars when more text follows, then later deltas drop without an ellipsis', () => {
+    const assembler = new TurnDisplayAssembler(6)
+    expect(assembler.observeChunk({ type: 'text-delta', id: 'p1', delta: 'abcdef' })).toEqual({
+      type: 'text-delta',
+      id: 'p1',
+      delta: 'abcdef'
+    })
+    expect(assembler.observeChunk({ type: 'text-delta', id: 'p1', delta: 'g' })).toBeNull()
+    expect(assembler.buildMessage('complete')).toEqual({
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'abcdef' }],
+      metadata: { completionState: 'complete' }
+    })
+  })
+
+  it('user finishes or stops when no assistant parts arrived, then complete persists an empty text part and stopped returns undefined', () => {
+    const assembler = new TurnDisplayAssembler(1000)
+    expect(assembler.buildMessage('stopped')).toBeUndefined()
+    expect(assembler.buildMessage('complete')).toEqual({
+      role: 'assistant',
+      parts: [{ type: 'text', text: '' }],
+      metadata: { completionState: 'complete' }
+    })
+  })
 })

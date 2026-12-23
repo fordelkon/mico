@@ -9,14 +9,21 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
-import type { ExecutionProfileSnapshot, TurnStartRequest, TurnStreamEvent } from '../../contracts'
+import type { TurnStartRequest, TurnStreamEvent } from '../../contracts'
 import { defineExtension } from '../../extensions'
 import { InMemorySessionStore } from '../../session'
 import { defineAgentTool, registerTool } from '../../tools/contract'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
 import { CodingAgent } from '../coding-agent'
-import { SessionModelProfile, type SessionModels } from '../../models/model-profile'
+import { SessionModelProfile } from '../../models/model-profile'
 import type { SessionStore, TurnRunHandle } from '../../session/session-store'
+import {
+  collectTurnEvents,
+  createMockTurnHandle,
+  createTestModels,
+  runAgentTurn,
+  TEST_PROFILE
+} from '../test-helpers'
 import { TurnExecutor, type TurnExecutorOptions } from './executor'
 
 const request: TurnStartRequest = {
@@ -25,13 +32,7 @@ const request: TurnStartRequest = {
   userMessage: { role: 'user', parts: [{ type: 'text', text: 'Hello' }] }
 }
 const textChunk = { type: 'text-delta' as const, id: 'part-1', delta: 'Hi' }
-const profile: ExecutionProfileSnapshot = {
-  modelEntryId: 'model',
-  providerId: 'ollama',
-  modelId: 'qwen3',
-  thinkingEffort: 'default',
-  configurationDigest: 'configuration'
-}
+const profile = TEST_PROFILE
 const executors: TurnExecutor[] = []
 const agents: CodingAgent[] = []
 afterEach(async () => {
@@ -50,31 +51,15 @@ async function* streamFrom(parts: ProviderStreamPart[]): AsyncIterable<ProviderS
   yield* parts
 }
 
-function collectEvents() {
-  const events: TurnStreamEvent[] = []
-  const terminal = Promise.withResolvers<void>()
-  return {
-    events,
-    terminal: terminal.promise,
-    emit: (event: TurnStreamEvent): void => {
-      events.push(event)
-      if (event.type === 'cancelled' || event.type === 'error' || event.type === 'finish')
-        terminal.resolve()
-    }
-  }
-}
+const collectEvents = collectTurnEvents
 
-function createExecutor(
-  provider: ChatProvider,
-  options: Pick<
-    TurnExecutorOptions,
-    'maxAttempts' | 'retryDelayMs' | 'extensions' | 'extensionHookTimeoutMs'
-  > = {},
-  cancel?: TurnRunHandle['cancel']
+function createMockRuntime(
+  overrides: {
+    cancel?: TurnRunHandle['cancel']
+    recordContinuationPrompt?: TurnRunHandle['recordContinuationPrompt']
+  } = {}
 ) {
-  // Host callbacks acknowledge execution facts; no transcript or SQL semantics are
-  // simulated here. Desktop integration tests own persistence and recovery.
-  const runtime = {
+  return {
     previewTurn: vi.fn<SessionStore['previewTurn']>((_sessionId, _requestId, userMessage) => ({
       existing: false,
       profile: undefined,
@@ -93,22 +78,18 @@ function createExecutor(
         }
       ]
     })),
-    beginTurn: vi.fn<SessionStore['beginTurn']>((input) => ({
-      cwd: null,
-      projectId: null,
-      contextMessages: undefined,
-      replayMessages: [{ role: 'user', parts: [{ type: 'text', text: 'Hello' }] }],
-      profile: input.profile,
-      shouldGenerateTitle: false,
-      recordContext: vi.fn<TurnRunHandle['recordContext']>(),
-      recordStep: vi.fn<TurnRunHandle['recordStep']>(),
-      recordModelStep: vi.fn<TurnRunHandle['recordModelStep']>(),
-      recordToolExecutionStarted: vi.fn<TurnRunHandle['recordToolExecutionStarted']>(),
-      recordToolExecutionSettled: vi.fn<TurnRunHandle['recordToolExecutionSettled']>(),
-      complete: vi.fn<TurnRunHandle['complete']>(),
-      fail: vi.fn<TurnRunHandle['fail']>(),
-      cancel: cancel ?? vi.fn<TurnRunHandle['cancel']>()
-    })),
+    beginTurn: vi.fn<SessionStore['beginTurn']>((input) => {
+      const handle: TurnRunHandle = {
+        ...createMockTurnHandle(null),
+        replayMessages: [{ role: 'user', parts: [{ type: 'text', text: 'Hello' }] }],
+        profile: input.profile,
+        cancel: overrides.cancel ?? vi.fn<TurnRunHandle['cancel']>()
+      }
+      if (overrides.recordContinuationPrompt) {
+        handle.recordContinuationPrompt = overrides.recordContinuationPrompt
+      }
+      return handle
+    }),
     renameSessionIfCurrentTitle: vi.fn<SessionStore['renameSessionIfCurrentTitle']>(),
     getRetryProfile: vi.fn<SessionStore['getRetryProfile']>(() => profile),
     getCompactionSource: vi.fn<SessionStore['getCompactionSource']>(),
@@ -117,18 +98,20 @@ function createExecutor(
     updateDefaultProfile: vi.fn<SessionStore['updateDefaultProfile']>(),
     updateDefaultProfileIfCurrent: vi.fn<SessionStore['updateDefaultProfileIfCurrent']>()
   }
-  const configuration = {
-    provider: 'ollama' as const,
-    baseUrl: 'http://localhost:11434',
-    modelId: 'qwen3'
-  }
-  const models = {
-    resolveForSession: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
-    resolveForProfile: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
-    getCapabilities: provider.getModelCapabilities,
-    getChatConfigurationForModelEntry: () => configuration,
-    toProfile: (_configuration, _modelEntryId, thinkingEffort) => ({ ...profile, thinkingEffort })
-  } satisfies SessionModels
+}
+
+function createExecutor(
+  provider: ChatProvider,
+  options: Pick<
+    TurnExecutorOptions,
+    'maxAttempts' | 'retryDelayMs' | 'extensions' | 'extensionHookTimeoutMs'
+  > = {},
+  cancel?: TurnRunHandle['cancel']
+) {
+  // Host callbacks acknowledge execution facts; no transcript or SQL semantics are
+  // simulated here. Desktop integration tests own persistence and recovery.
+  const runtime = createMockRuntime({ cancel })
+  const models = createTestModels(provider)
   const executor = new TurnExecutor({
     profiles: new SessionModelProfile({ models, runtime }),
     runtime,
@@ -422,42 +405,18 @@ describe('TurnExecutor event delivery', () => {
         fauxResponse('Should never reach step 3')
       ]
     })
-    const configuration = {
-      provider: 'ollama' as const,
-      baseUrl: 'http://localhost:11434',
-      modelId: 'qwen3'
-    }
-    const models: SessionModels = {
-      resolveForSession: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
-      resolveForProfile: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
-      getCapabilities: provider.getModelCapabilities,
-      getChatConfigurationForModelEntry: () => configuration,
-      toProfile: (_cfg, _entryId, thinkingEffort) => ({ ...profile, thinkingEffort })
-    }
     const agent = new CodingAgent({
       runtime: store,
-      models,
+      models: createTestModels(provider),
       requestApproval: async () => true,
       toolProfile: 'minimal',
       maxSteps: 1
     })
     agents.push(agent)
 
-    const recorded = collectEvents()
-    agent.startTurn(
-      {
-        ownerId: 'window-1',
-        request: {
-          sessionId: session.id,
-          requestId: 'req-step-limit',
-          userMessage: { role: 'user', parts: [{ type: 'text', text: 'Read a.txt repeatedly' }] }
-        }
-      },
-      recorded.emit
-    )
-    await recorded.terminal
+    const events = await runAgentTurn(agent, session.id, 'req-step-limit', 'Read a.txt repeatedly')
 
-    const terminal = recorded.events.at(-1)
+    const terminal = events.at(-1)
     expect(terminal).toEqual({
       type: 'error',
       requestId: 'req-step-limit',
@@ -522,21 +481,9 @@ describe('TurnExecutor event delivery', () => {
         fauxResponse('Done using Echo.')
       ]
     })
-    const configuration = {
-      provider: 'ollama' as const,
-      baseUrl: 'http://localhost:11434',
-      modelId: 'qwen3'
-    }
-    const models: SessionModels = {
-      resolveForSession: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
-      resolveForProfile: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
-      getCapabilities: provider.getModelCapabilities,
-      getChatConfigurationForModelEntry: () => configuration,
-      toProfile: (_cfg, _entryId, thinkingEffort) => ({ ...profile, thinkingEffort })
-    }
     const agent = new CodingAgent({
       runtime: store,
-      models,
+      models: createTestModels(provider),
       requestApproval: async () => true,
       toolProfile: 'minimal',
       promptPreset: 'minimal',
@@ -545,21 +492,9 @@ describe('TurnExecutor event delivery', () => {
     })
     agents.push(agent)
 
-    const recorded = collectEvents()
-    agent.startTurn(
-      {
-        ownerId: 'window-1',
-        request: {
-          sessionId: session.id,
-          requestId: 'req-ext',
-          userMessage: { role: 'user', parts: [{ type: 'text', text: 'Run tools' }] }
-        }
-      },
-      recorded.emit
-    )
-    await recorded.terminal
+    const events = await runAgentTurn(agent, session.id, 'req-ext', 'Run tools')
 
-    expect(recorded.events.at(-1)).toEqual({ type: 'finish', requestId: 'req-ext' })
+    expect(events.at(-1)).toEqual({ type: 'finish', requestId: 'req-ext' })
     const firstRequest = provider.getState().requests[0]
     expect(firstRequest?.cacheRetention).toBe('short')
     expect(firstRequest?.sessionId).toBe(session.id)
@@ -620,56 +555,19 @@ describe('TurnExecutor event delivery', () => {
         fauxResponse('Turn 2 complete.')
       ]
     })
-    const configuration = {
-      provider: 'ollama' as const,
-      baseUrl: 'http://localhost:11434',
-      modelId: 'qwen3'
-    }
-    const models: SessionModels = {
-      resolveForSession: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
-      resolveForProfile: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
-      getCapabilities: provider.getModelCapabilities,
-      getChatConfigurationForModelEntry: () => configuration,
-      toProfile: (_cfg, _entryId, thinkingEffort) => ({ ...profile, thinkingEffort })
-    }
     const agent = new CodingAgent({
       runtime: store,
-      models,
+      models: createTestModels(provider),
       requestApproval: async () => true,
       toolProfile: 'minimal',
       extensions: [extension]
     })
     agents.push(agent)
 
-    const turn1 = collectEvents()
-    agent.startTurn(
-      {
-        ownerId: 'window-1',
-        request: {
-          sessionId: session.id,
-          requestId: 'req-b-1',
-          userMessage: { role: 'user', parts: [{ type: 'text', text: 'First turn' }] }
-        }
-      },
-      turn1.emit
-    )
-    await turn1.terminal
+    await runAgentTurn(agent, session.id, 'req-b-1', 'First turn')
+    const turn2Events = await runAgentTurn(agent, session.id, 'req-b-2', 'Second turn')
 
-    const turn2 = collectEvents()
-    agent.startTurn(
-      {
-        ownerId: 'window-1',
-        request: {
-          sessionId: session.id,
-          requestId: 'req-b-2',
-          userMessage: { role: 'user', parts: [{ type: 'text', text: 'Second turn' }] }
-        }
-      },
-      turn2.emit
-    )
-    await turn2.terminal
-
-    expect(turn2.events.at(-1)).toEqual({ type: 'finish', requestId: 'req-b-2' })
+    expect(turn2Events.at(-1)).toEqual({ type: 'finish', requestId: 'req-b-2' })
     const step2Request = provider.getState().requests[2]
     const step2Messages = step2Request?.messages ?? []
     const guidanceIndex = step2Messages.findIndex(
@@ -755,21 +653,9 @@ describe('TurnExecutor event delivery', () => {
     const provider = createFauxChatProvider({
       responses: [fauxResponse('Reply 1.'), fauxResponse('Reply 2.')]
     })
-    const configuration = {
-      provider: 'ollama' as const,
-      baseUrl: 'http://localhost:11434',
-      modelId: 'qwen3'
-    }
-    const models: SessionModels = {
-      resolveForSession: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
-      resolveForProfile: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
-      getCapabilities: provider.getModelCapabilities,
-      getChatConfigurationForModelEntry: () => configuration,
-      toProfile: (_cfg, _entryId, thinkingEffort) => ({ ...profile, thinkingEffort })
-    }
     const agent = new CodingAgent({
       runtime: store,
-      models,
+      models: createTestModels(provider),
       requestApproval: async () => true,
       toolProfile: 'minimal',
       extensions: [extension],
@@ -777,33 +663,8 @@ describe('TurnExecutor event delivery', () => {
     })
     agents.push(agent)
 
-    const turn1 = collectEvents()
-    agent.startTurn(
-      {
-        ownerId: 'window-1',
-        request: {
-          sessionId: session.id,
-          requestId: 'req-cache-1',
-          userMessage: { role: 'user', parts: [{ type: 'text', text: 'Turn one' }] }
-        }
-      },
-      turn1.emit
-    )
-    await turn1.terminal
-
-    const turn2 = collectEvents()
-    agent.startTurn(
-      {
-        ownerId: 'window-1',
-        request: {
-          sessionId: session.id,
-          requestId: 'req-cache-2',
-          userMessage: { role: 'user', parts: [{ type: 'text', text: 'Turn two' }] }
-        }
-      },
-      turn2.emit
-    )
-    await turn2.terminal
+    await runAgentTurn(agent, session.id, 'req-cache-1', 'Turn one')
+    await runAgentTurn(agent, session.id, 'req-cache-2', 'Turn two')
 
     expect(setupCount).toBe(1)
     expect(seenTurnCounts).toEqual([1, 2])
@@ -848,42 +709,18 @@ describe('TurnExecutor event delivery', () => {
         fauxResponse('Tools disabled; summarizing blocker.')
       ]
     })
-    const configuration = {
-      provider: 'ollama' as const,
-      baseUrl: 'http://localhost:11434',
-      modelId: 'qwen3'
-    }
-    const models: SessionModels = {
-      resolveForSession: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
-      resolveForProfile: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
-      getCapabilities: provider.getModelCapabilities,
-      getChatConfigurationForModelEntry: () => configuration,
-      toProfile: (_cfg, _entryId, thinkingEffort) => ({ ...profile, thinkingEffort })
-    }
     const agent = new CodingAgent({
       runtime: store,
-      models,
+      models: createTestModels(provider),
       requestApproval: async () => true,
       toolProfile: 'minimal',
       extensions: [extension]
     })
     agents.push(agent)
 
-    const recorded = collectEvents()
-    agent.startTurn(
-      {
-        ownerId: 'window-1',
-        request: {
-          sessionId: session.id,
-          requestId: 'req-repeat-fail',
-          userMessage: { role: 'user', parts: [{ type: 'text', text: 'Try failing tool' }] }
-        }
-      },
-      recorded.emit
-    )
-    await recorded.terminal
+    const events = await runAgentTurn(agent, session.id, 'req-repeat-fail', 'Try failing tool')
 
-    expect(recorded.events.at(-1)).toEqual({ type: 'finish', requestId: 'req-repeat-fail' })
+    expect(events.at(-1)).toEqual({ type: 'finish', requestId: 'req-repeat-fail' })
     expect(observedSteps).toEqual([
       { step: 1, toolsAllowed: true },
       { step: 2, toolsAllowed: true },
@@ -922,64 +759,20 @@ describe('TurnExecutor event delivery', () => {
         })()
       }
     }
-    const configuration = {
-      provider: 'ollama' as const,
-      baseUrl: 'http://localhost:11434',
-      modelId: 'qwen3'
-    }
-    const models: SessionModels = {
-      resolveForSession: () => ({
-        provider: observingProvider,
-        configuration,
-        modelEntryId: profile.modelEntryId
-      }),
-      resolveForProfile: () => ({
-        provider: observingProvider,
-        configuration,
-        modelEntryId: profile.modelEntryId
-      }),
-      getCapabilities: observingProvider.getModelCapabilities,
-      getChatConfigurationForModelEntry: () => configuration,
-      toProfile: (_cfg, _entryId, thinkingEffort) => ({ ...profile, thinkingEffort })
-    }
     const agent = new CodingAgent({
       runtime: store,
-      models,
+      models: createTestModels(observingProvider),
       requestApproval: async () => true,
       toolProfile: 'minimal',
       cacheRetention: 'short'
     })
     agents.push(agent)
 
-    const turn1 = collectEvents()
-    agent.startTurn(
-      {
-        ownerId: 'window-1',
-        request: {
-          sessionId: session.id,
-          requestId: 'req-kv-1',
-          userMessage: { role: 'user', parts: [{ type: 'text', text: 'First question' }] }
-        }
-      },
-      turn1.emit
-    )
-    await turn1.terminal
-    expect(turn1.events.at(-1)).toEqual({ type: 'finish', requestId: 'req-kv-1' })
+    const turn1Events = await runAgentTurn(agent, session.id, 'req-kv-1', 'First question')
+    expect(turn1Events.at(-1)).toEqual({ type: 'finish', requestId: 'req-kv-1' })
 
-    const turn2 = collectEvents()
-    agent.startTurn(
-      {
-        ownerId: 'window-1',
-        request: {
-          sessionId: session.id,
-          requestId: 'req-kv-2',
-          userMessage: { role: 'user', parts: [{ type: 'text', text: 'Second question' }] }
-        }
-      },
-      turn2.emit
-    )
-    await turn2.terminal
-    expect(turn2.events.at(-1)).toEqual({ type: 'finish', requestId: 'req-kv-2' })
+    const turn2Events = await runAgentTurn(agent, session.id, 'req-kv-2', 'Second question')
+    expect(turn2Events.at(-1)).toEqual({ type: 'finish', requestId: 'req-kv-2' })
 
     const requests = provider.getState().requests
     expect(requests).toHaveLength(2)
@@ -1005,62 +798,10 @@ describe('TurnExecutor event delivery', () => {
     const provider = createFauxChatProvider({
       responses: [fauxResponse('Initial draft.'), fauxResponse('Verified final answer.')]
     })
-    const configuration = {
-      provider: 'ollama' as const,
-      baseUrl: 'http://localhost:11434',
-      modelId: 'qwen3'
-    }
-    const runtime = {
-      previewTurn: vi.fn<SessionStore['previewTurn']>((_sid, _rid, userMessage) => ({
-        existing: false,
-        profile: undefined,
-        cwd: null,
-        projectId: null,
-        contextMessages: undefined,
-        replayMessages: [
-          {
-            role: 'user',
-            parts: [
-              {
-                type: 'text',
-                text: userMessage.parts[0].type === 'text' ? userMessage.parts[0].text : ''
-              }
-            ]
-          }
-        ]
-      })),
-      beginTurn: vi.fn<SessionStore['beginTurn']>((input) => ({
-        cwd: null,
-        projectId: null,
-        contextMessages: undefined,
-        replayMessages: [{ role: 'user', parts: [{ type: 'text', text: 'Hello' }] }],
-        profile: input.profile,
-        shouldGenerateTitle: false,
-        recordContext: vi.fn<TurnRunHandle['recordContext']>(),
-        recordStep: vi.fn<TurnRunHandle['recordStep']>(),
-        recordModelStep: vi.fn<TurnRunHandle['recordModelStep']>(),
-        recordToolExecutionStarted: vi.fn<TurnRunHandle['recordToolExecutionStarted']>(),
-        recordToolExecutionSettled: vi.fn<TurnRunHandle['recordToolExecutionSettled']>(),
-        recordContinuationPrompt: (step) => continuationRecords.push(step),
-        complete: vi.fn<TurnRunHandle['complete']>(),
-        fail: vi.fn<TurnRunHandle['fail']>(),
-        cancel: vi.fn<TurnRunHandle['cancel']>()
-      })),
-      renameSessionIfCurrentTitle: vi.fn<SessionStore['renameSessionIfCurrentTitle']>(),
-      getRetryProfile: vi.fn<SessionStore['getRetryProfile']>(() => profile),
-      getCompactionSource: vi.fn<SessionStore['getCompactionSource']>(),
-      getLatestCheckpointCoverage: vi.fn<SessionStore['getLatestCheckpointCoverage']>(),
-      getDefaultProfile: vi.fn<SessionStore['getDefaultProfile']>(() => null),
-      updateDefaultProfile: vi.fn<SessionStore['updateDefaultProfile']>(),
-      updateDefaultProfileIfCurrent: vi.fn<SessionStore['updateDefaultProfileIfCurrent']>()
-    }
-    const models: SessionModels = {
-      resolveForSession: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
-      resolveForProfile: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
-      getCapabilities: provider.getModelCapabilities,
-      getChatConfigurationForModelEntry: () => configuration,
-      toProfile: (_cfg, _entryId, thinkingEffort) => ({ ...profile, thinkingEffort })
-    }
+    const runtime = createMockRuntime({
+      recordContinuationPrompt: (step) => continuationRecords.push(step)
+    })
+    const models = createTestModels(provider)
     const executor = new TurnExecutor({
       profiles: new SessionModelProfile({ models, runtime }),
       runtime,
@@ -1091,65 +832,85 @@ describe('TurnExecutor event delivery', () => {
         fauxResponse('Read complete.')
       ]
     })
-    const configuration = {
-      provider: 'ollama' as const,
-      baseUrl: 'http://localhost:11434',
-      modelId: 'qwen3'
-    }
-    const models: SessionModels = {
-      resolveForSession: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
-      resolveForProfile: () => ({ provider, configuration, modelEntryId: profile.modelEntryId }),
-      getCapabilities: provider.getModelCapabilities,
-      getChatConfigurationForModelEntry: () => configuration,
-      toProfile: (_cfg, _entryId, thinkingEffort) => ({ ...profile, thinkingEffort })
-    }
     const agent = new CodingAgent({
       runtime: store,
-      models,
+      models: createTestModels(provider),
       requestApproval: async () => true,
       toolProfile: 'minimal',
       cacheRetention: 'short'
     })
     agents.push(agent)
 
-    const turn1 = collectEvents()
-    agent.startTurn(
-      {
-        ownerId: 'window-1',
-        request: {
-          sessionId: session.id,
-          requestId: 'req-cache-rate-1',
-          userMessage: { role: 'user', parts: [{ type: 'text', text: 'Inspect a.txt' }] }
-        }
-      },
-      turn1.emit
-    )
-    await turn1.terminal
+    const turn1Events = await runAgentTurn(agent, session.id, 'req-cache-rate-1', 'Inspect a.txt')
 
-    expect(turn1.events.at(-1)).toEqual({ type: 'finish', requestId: 'req-cache-rate-1' })
-    const measurements = turn1.events.filter((event) => event.type === 'context-measurement')
+    expect(turn1Events.at(-1)).toEqual({ type: 'finish', requestId: 'req-cache-rate-1' })
+    const measurements = turn1Events.filter((event) => event.type === 'context-measurement')
     expect(measurements).toHaveLength(2)
     expect(measurements[0]?.measurement.cacheHitRate).toBeUndefined()
     // Step 1 reports 0% cache hit (cold write), so Step 2 measurement carries cacheHitRate = 0.
     expect(measurements[1]?.measurement.cacheHitRate).toBe(0)
 
     provider.appendResponses([fauxResponse('Turn 2 cached reply.')])
-    const turn2 = collectEvents()
-    agent.startTurn(
-      {
-        ownerId: 'window-1',
-        request: {
-          sessionId: session.id,
-          requestId: 'req-cache-rate-2',
-          userMessage: { role: 'user', parts: [{ type: 'text', text: 'Follow up' }] }
-        }
-      },
-      turn2.emit
-    )
-    await turn2.terminal
-    const turn2Measurements = turn2.events.filter((event) => event.type === 'context-measurement')
+    const turn2Events = await runAgentTurn(agent, session.id, 'req-cache-rate-2', 'Follow up')
+    const turn2Measurements = turn2Events.filter((event) => event.type === 'context-measurement')
     expect(turn2Measurements).toHaveLength(1)
     // Turn 1 Step 2 hit the warm prompt cache, so Turn 2 Step 1 reports cacheHitRate > 0.
     expect(turn2Measurements[0]?.measurement.cacheHitRate).toBeGreaterThan(0)
+  })
+
+  it('user replaces a request with the same identity when shutdown drain times out, then both old executions remain gated', async () => {
+    const streams = [
+      Promise.withResolvers<AsyncIterable<ProviderStreamPart>>(),
+      Promise.withResolvers<AsyncIterable<ProviderStreamPart>>()
+    ]
+    let calls = 0
+    const provider: ChatProvider = {
+      getModelCapabilities: async () => null,
+      stream: () => streams[calls++].promise
+    }
+    const store = new InMemorySessionStore()
+    const first = store.createSession({ title: 'First' })
+    const second = store.createSession({ title: 'Second' })
+    const agent = new CodingAgent({
+      requestApproval: async () => false,
+      models: createTestModels(provider),
+      runtime: store
+    })
+    vi.useFakeTimers()
+    try {
+      const sameRequest = {
+        ownerId: 'window',
+        request: {
+          sessionId: first.id,
+          requestId: 'same',
+          userMessage: request.userMessage
+        }
+      }
+      const events: TurnStreamEvent[] = []
+      agent.startTurn(sameRequest, (event) => events.push(event))
+      await vi.advanceTimersByTimeAsync(0)
+      agent.startTurn(
+        {
+          ...sameRequest,
+          request: { ...sameRequest.request, sessionId: second.id }
+        },
+        (event) => events.push(event)
+      )
+      await vi.advanceTimersByTimeAsync(0)
+      agent.dispose()
+      const drained = agent.drain(10)
+      await vi.advanceTimersByTimeAsync(10)
+      await drained
+      for (const stream of streams) stream.resolve(streamFrom([]))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(events.filter((event) => event.type !== 'context-measurement')).toEqual([
+        { type: 'cancelled', requestId: 'same' },
+        { type: 'cancelled', requestId: 'same' }
+      ])
+      expect(vi.getTimerCount()).toBe(0)
+      expect(() => agent.startTurn(sameRequest, () => undefined)).toThrow('shutting down')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

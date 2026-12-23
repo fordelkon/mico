@@ -2,7 +2,6 @@ import type { ChatProviderMessage } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
 import {
   estimateMessageTokens,
-  evaluateCompactionEconomics,
   extractEvictionLandmarks,
   extractFileOperations,
   extractPinnedConstraints,
@@ -11,8 +10,6 @@ import {
   formatEvictionLandmarksSection,
   formatFileOperationsSection,
   formatVerifiedDeadEndsSection,
-  isValidCutPoint,
-  MAX_PINNED_CONSTRAINTS,
   parseEvictionLandmarksSection,
   parseFileOperationsSection,
   parseVerifiedDeadEndsSection,
@@ -59,53 +56,51 @@ function toolResultMsg(
   }
 }
 
-describe('isValidCutPoint', () => {
-  it('user inspects cut-point eligibility when checking each role, then tool messages are rejected and others are valid', () => {
-    expect(isValidCutPoint(userMsg('hello'))).toBe(true)
-    expect(isValidCutPoint(assistantTextMsg('hi'))).toBe(true)
-    expect(isValidCutPoint(systemMsg('sys'))).toBe(true)
-    expect(isValidCutPoint(toolResultMsg('call-1', 'Read', 'content'))).toBe(false)
-  })
-})
-
 describe('findSafeCutPoint', () => {
-  it('user compacts an empty history when no messages exist, then an empty cut result is returned', () => {
-    expect(findSafeCutPoint([], { keepRecentTokens: 100 })).toEqual({
+  it.each<{
+    label: string
+    messages: ChatProviderMessage[]
+    keepRecentTokens: number
+    cutIndex: number
+    summarizeCount: number
+    keepCount: number
+  }>([
+    {
+      label: 'empty history',
+      messages: [],
+      keepRecentTokens: 100,
       cutIndex: 0,
-      toSummarize: [],
-      toKeep: [],
-      isSplitTurn: false,
-      turnPrefix: []
-    })
-  })
-
-  it('user compacts short history when all messages fit within the token budget, then nothing is summarized', () => {
-    const messages = [userMsg('first'), assistantTextMsg('second')]
-
-    const result = findSafeCutPoint(messages, { keepRecentTokens: 10_000 })
-
-    expect(result).toEqual({
+      summarizeCount: 0,
+      keepCount: 0
+    },
+    {
+      label: 'history fitting within budget',
+      messages: [userMsg('first'), assistantTextMsg('second')],
+      keepRecentTokens: 10_000,
       cutIndex: 0,
-      toSummarize: [],
-      toKeep: messages,
-      isSplitTurn: false,
-      turnPrefix: []
-    })
-  })
-
-  it('user compacts history when keepRecentTokens is zero, then every message moves into toSummarize', () => {
-    const messages = [userMsg('hello'), assistantTextMsg('world')]
-
-    const result = findSafeCutPoint(messages, { keepRecentTokens: 0 })
-
-    expect(result).toEqual({
+      summarizeCount: 0,
+      keepCount: 2
+    },
+    {
+      label: 'zero keepRecentTokens',
+      messages: [userMsg('hello'), assistantTextMsg('world')],
+      keepRecentTokens: 0,
       cutIndex: 2,
-      toSummarize: messages,
-      toKeep: [],
-      isSplitTurn: false,
-      turnPrefix: []
-    })
-  })
+      summarizeCount: 2,
+      keepCount: 0
+    }
+  ])(
+    'user compacts $label when cutting history, then summary and kept slices match the boundary',
+    ({ messages, keepRecentTokens, cutIndex, summarizeCount, keepCount }) => {
+      expect(findSafeCutPoint(messages, { keepRecentTokens })).toEqual({
+        cutIndex,
+        toSummarize: messages.slice(0, summarizeCount),
+        toKeep: messages.slice(messages.length - keepCount),
+        isSplitTurn: false,
+        turnPrefix: []
+      })
+    }
+  )
 
   it('user compacts multi-turn history when budget lands cleanly on a user turn, then older turns summarize without split turn', () => {
     const u1 = userMsg('a'.repeat(80))
@@ -217,6 +212,65 @@ describe('extractFileOperations and formatFileOperationsSection', () => {
     })
   })
 
+  it('user compacts history after a failed Edit when extracting file operations, then failed edits stay out of modifiedFiles', () => {
+    const ops = extractFileOperations([
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'ok-read',
+            toolName: 'Read',
+            argumentsJson: '{"file_path":"src/ok.ts"}'
+          },
+          {
+            type: 'tool-call',
+            toolCallId: 'bad-edit',
+            toolName: 'Edit',
+            argumentsJson: '{"file_path":"src/ok.ts"}'
+          },
+          {
+            type: 'tool-call',
+            toolCallId: 'good-write',
+            toolName: 'Write',
+            argumentsJson: '{"file_path":"src/saved.ts"}'
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'ok-read',
+            toolName: 'Read',
+            output: 'x',
+            isError: false
+          },
+          {
+            type: 'tool-result',
+            toolCallId: 'bad-edit',
+            toolName: 'Edit',
+            output: 'denied',
+            isError: true
+          },
+          {
+            type: 'tool-result',
+            toolCallId: 'good-write',
+            toolName: 'Write',
+            output: 'ok',
+            isError: false
+          }
+        ]
+      }
+    ])
+
+    expect(ops).toEqual({
+      readFiles: ['src/ok.ts'],
+      modifiedFiles: ['src/saved.ts']
+    })
+  })
+
   it('user merges prior file operations when compacting again, then prior reads promoted to modified move into modifiedFiles', () => {
     const messages: ChatProviderMessage[] = [
       assistantToolCallMsg('c1', 'Edit', '{"file_path":"src/earlier-read.ts"}'),
@@ -305,108 +359,103 @@ describe('extractFileOperations and formatFileOperationsSection', () => {
 })
 
 describe('shouldTriggerCompaction', () => {
-  it('user checks compaction when provider reports higher input tokens than estimate, then the larger token count governs', () => {
-    expect(
-      shouldTriggerCompaction({
-        estimatedTokens: 10_000,
-        lastReportedInputTokens: 49_000,
-        budgetTokens: 48_000
-      })
-    ).toBe(true)
-
-    expect(
-      shouldTriggerCompaction({
-        estimatedTokens: 10_000,
-        lastReportedInputTokens: -5,
-        budgetTokens: 48_000
-      })
-    ).toBe(false)
-  })
-
-  it('user runs an 8K model when no output limit is set, then three quarters of the window remain available', () => {
-    const settings = { contextWindow: 8192, budgetTokens: false } as const
-    expect(shouldTriggerCompaction({ ...settings, estimatedTokens: 6144 })).toBe(false)
-    expect(shouldTriggerCompaction({ ...settings, estimatedTokens: 6145 })).toBe(true)
-  })
-
-  it('user checks compaction when both contextWindow and budgetTokens are set, then the stricter positive limit triggers', () => {
-    // contextWindow 64_000 - explicit reserve 16_384 = 47_616 (stricter than budget 50_000)
-    expect(
-      shouldTriggerCompaction({
+  it.each([
+    {
+      label: 'provider reported tokens exceed budget',
+      input: { estimatedTokens: 10_000, lastReportedInputTokens: 49_000, budgetTokens: 48_000 },
+      expected: true
+    },
+    {
+      label: 'negative provider reported tokens are ignored',
+      input: { estimatedTokens: 10_000, lastReportedInputTokens: -5, budgetTokens: 48_000 },
+      expected: false
+    },
+    {
+      label: '8K window within default three-quarters threshold',
+      input: { estimatedTokens: 6144, contextWindow: 8192, budgetTokens: false as const },
+      expected: false
+    },
+    {
+      label: '8K window above default three-quarters threshold',
+      input: { estimatedTokens: 6145, contextWindow: 8192, budgetTokens: false as const },
+      expected: true
+    },
+    {
+      label: 'window minus reserve exceeds stricter limit',
+      input: {
         estimatedTokens: 47_617,
         contextWindow: 64_000,
         reserveTokens: 16_384,
         budgetTokens: 50_000
-      })
-    ).toBe(true)
-
-    expect(
-      shouldTriggerCompaction({
+      },
+      expected: true
+    },
+    {
+      label: 'window minus reserve equals stricter limit',
+      input: {
         estimatedTokens: 47_616,
         contextWindow: 64_000,
         reserveTokens: 16_384,
         budgetTokens: 50_000
-      })
-    ).toBe(false)
-
-    // budgetTokens 30_000 is stricter than contextWindow 128_000 - 16_384
-    expect(
-      shouldTriggerCompaction({
-        estimatedTokens: 30_001,
-        contextWindow: 128_000,
-        budgetTokens: 30_000
-      })
-    ).toBe(true)
-  })
-
-  it('user checks compaction when budgetTokens is disabled and contextWindow is absent, then compaction never triggers', () => {
-    expect(
-      shouldTriggerCompaction({
-        estimatedTokens: 1_000_000,
-        budgetTokens: false
-      })
-    ).toBe(false)
-  })
-
-  it('user checks compaction when contextWindow is smaller than reserveTokens, then windowLimit clamps to one', () => {
-    expect(
-      shouldTriggerCompaction({
+      },
+      expected: false
+    },
+    {
+      label: 'budgetTokens stricter than contextWindow',
+      input: { estimatedTokens: 30_001, contextWindow: 128_000, budgetTokens: 30_000 },
+      expected: true
+    },
+    {
+      label: 'budget disabled and contextWindow absent',
+      input: { estimatedTokens: 1_000_000, budgetTokens: false as const },
+      expected: false
+    },
+    {
+      label: 'contextWindow smaller than reserve clamps to 1 (above)',
+      input: {
         estimatedTokens: 2,
         contextWindow: 4_096,
-        budgetTokens: false,
+        budgetTokens: false as const,
         reserveTokens: 16_384
-      })
-    ).toBe(true)
-
-    expect(
-      shouldTriggerCompaction({
+      },
+      expected: true
+    },
+    {
+      label: 'contextWindow smaller than reserve clamps to 1 (at bound)',
+      input: {
         estimatedTokens: 1,
         contextWindow: 4_096,
-        budgetTokens: false,
+        budgetTokens: false as const,
         reserveTokens: 16_384
-      })
-    ).toBe(false)
-  })
-
-  it('user reclaims observation tokens when provider watermark is stale, then shouldTriggerCompaction subtracts reclaimed tokens', () => {
-    expect(
-      shouldTriggerCompaction({
+      },
+      expected: false
+    },
+    {
+      label: 'reclaimed observation tokens pull stale watermark under budget',
+      input: {
         estimatedTokens: 38_000,
         lastReportedInputTokens: 50_000,
         reclaimedObservationTokens: 12_000,
         budgetTokens: 48_000
-      })
-    ).toBe(false)
-
-    expect(
-      shouldTriggerCompaction({
+      },
+      expected: false
+    },
+    {
+      label: 'partial reclaimed tokens still leave watermark above budget',
+      input: {
         estimatedTokens: 38_000,
         lastReportedInputTokens: 50_000,
         reclaimedObservationTokens: 1_000,
         budgetTokens: 48_000
-      })
-    ).toBe(true)
-  })
+      },
+      expected: true
+    }
+  ])(
+    'user checks compaction when $label, then trigger decision is $expected',
+    ({ input, expected }) => {
+      expect(shouldTriggerCompaction(input)).toBe(expected)
+    }
+  )
 
   it('user resolves cache write-read ratios when checking protocols, then Anthropic OpenAI and Ollama multipliers match', () => {
     expect(resolveCacheWriteReadRatio('anthropic-compatible', 'short')).toBe(12.5)
@@ -420,14 +469,20 @@ describe('shouldTriggerCompaction', () => {
   })
 
   it('user reaches soft budget at run tail or negative ROI when checking compaction, then soft skips while hard window triggers', () => {
+    // Tail-of-run guard (remainingSteps <= 2) suppresses soft compaction.
     expect(
-      evaluateCompactionEconomics({
-        cacheWriteReadRatio: 12.5,
-        remainingSteps: 2,
-        estimatedPostCompactPrefixTokens: 10_000,
-        estimatedEvictedTokens: 30_000
+      shouldTriggerCompaction({
+        estimatedTokens: 50_000,
+        budgetTokens: 48_000,
+        contextWindow: 200_000,
+        economics: {
+          cacheWriteReadRatio: 12.5,
+          remainingSteps: 2,
+          estimatedPostCompactPrefixTokens: 10_000,
+          estimatedEvictedTokens: 30_000
+        }
       })
-    ).toMatchObject({ worthCompacting: false, reason: 'tail_of_run' })
+    ).toBe(false)
 
     // Anthropic short ratio 12.5 * 12_000 prefix = 150_000 rebuild cost > 5 * 20_000 = 100_000 savings -> negative ROI.
     expect(
@@ -554,18 +609,15 @@ describe('extractPinnedConstraints', () => {
   })
 
   it('user adds constraints past slot capacity when turns accumulate, then newest constraints evict oldest without silent lockout', () => {
-    const messages: ChatProviderMessage[] = Array.from(
-      { length: MAX_PINNED_CONSTRAINTS + 3 },
-      (_, index) => userMsg(`Rule ${index + 1}: must not modify file-${index + 1}.ts.`)
+    const messages: ChatProviderMessage[] = Array.from({ length: 15 }, (_, index) =>
+      userMsg(`Rule ${index + 1}: must not modify file-${index + 1}.ts.`)
     )
 
     const extracted = extractPinnedConstraints(messages)
 
-    expect(extracted).toHaveLength(MAX_PINNED_CONSTRAINTS)
+    expect(extracted).toHaveLength(12)
     expect(extracted[0]).toBe('Rule 4: must not modify file-4.ts.')
-    expect(extracted.at(-1)).toBe(
-      `Rule ${MAX_PINNED_CONSTRAINTS + 3}: must not modify file-${MAX_PINNED_CONSTRAINTS + 3}.ts.`
-    )
+    expect(extracted.at(-1)).toBe('Rule 15: must not modify file-15.ts.')
   })
 
   it('user writes positive procedural imperatives and Ticket 7 attributed blocks when extracting constraints, then only user rules survive', () => {

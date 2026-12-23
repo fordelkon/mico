@@ -475,7 +475,6 @@ async function generateCompactionSummary(
 export {
   DEFAULT_HOT_CACHE_MAX_INPUT_TOKENS,
   DEFAULT_MAX_SUMMARY_CHARS,
-  extractHotCacheSummary,
   generateCompactionSummary,
   MAX_OVERFLOW_RETRIES,
   MAX_SUMMARY_REQUESTS,

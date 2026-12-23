@@ -313,7 +313,8 @@ describe('createWorkspaceHarness', () => {
         fauxResponse('Turn 1 complete.'),
         fauxResponse('Turn 2 complete with kept tail.'),
         fauxResponse('Compact checkpoint summary.'),
-        fauxResponse('Continued after compaction.')
+        fauxResponse('Continued after compaction.'),
+        fauxResponse('Second checkpoint summary.')
       ]
     })
 
@@ -326,7 +327,7 @@ describe('createWorkspaceHarness', () => {
       extensions: [compactExt]
     })
 
-    await harness.prompt('Read alpha and edit beta')
+    await harness.prompt('Read alpha and edit beta. Must never modify legacy/schema.sql.')
     await harness.prompt('Follow up note')
 
     const compactResult = await harness.compact({
@@ -356,6 +357,11 @@ describe('createWorkspaceHarness', () => {
 
     const nextResult = await harness.prompt('Continue work')
     expect(nextResult.text).toBe('Continued after compaction.')
+    const secondCompact = await harness.compact()
+    expect(secondCompact.compacted).toBe(true)
+    expect(secondCompact.pinnedConstraints).toEqual(['Must never modify legacy/schema.sql.'])
+    expect(secondCompact.readFiles).toEqual(['alpha.ts'])
+    expect(secondCompact.modifiedFiles).toEqual(['beta.ts'])
     await harness.dispose()
 
     const reloaded = await createWorkspaceHarness({
@@ -367,7 +373,7 @@ describe('createWorkspaceHarness', () => {
     })
     const reloadedFirst = reloaded.getMessages()[0]?.parts[0]
     expect(reloadedFirst?.type === 'text' ? reloadedFirst.text : '').toContain(
-      'Compact checkpoint summary.'
+      'Second checkpoint summary.'
     )
     await reloaded.dispose()
   })
@@ -1232,6 +1238,39 @@ describe('createWorkspaceHarness', () => {
 
       // KV cache hits stayed active across steps.
       expect(result.usage.cachedInputTokens).toBeGreaterThan(0)
+    } finally {
+      await harness.dispose()
+    }
+  })
+
+  it('user compacts mid-turn while steering is queued when autoCompaction triggers, then pending steering still reaches the next step', async () => {
+    const cwd = await createTemporaryWorkspace('mico-ws-compact-steer-')
+    await writeFile(join(cwd, 'file.txt'), 'line '.repeat(400), 'utf8')
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { file_path: 'file.txt' }, 'r1')]),
+        fauxResponse('Summary of read file.'),
+        fauxResponse('Applied steering after compaction.')
+      ]
+    })
+    const harness = await createWorkspaceHarness({
+      provider,
+      cwd,
+      discoverGuidance: false,
+      discoverSkills: false,
+      autoCompaction: { enabled: true, budgetTokens: 300, midTurn: true, keepRecentTokens: 0 }
+    })
+
+    try {
+      harness.subscribe((event) => {
+        if (event.type === 'tool_execution_end') {
+          harness.steer('PRIORITY_STEER_NOTE')
+        }
+      })
+      const result = await harness.prompt('Read file.txt and summarize.')
+      expect(result.text).toBe('Applied steering after compaction.')
+      const lastRequest = provider.getState().requests.at(-1)
+      expect(JSON.stringify(lastRequest?.messages ?? [])).toContain('PRIORITY_STEER_NOTE')
     } finally {
       await harness.dispose()
     }

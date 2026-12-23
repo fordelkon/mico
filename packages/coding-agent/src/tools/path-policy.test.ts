@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { normalizePolicySegment, resolveWorkspacePath } from './path-policy'
+import { resolveWorkspacePath } from './path-policy'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 
 describe('resolveWorkspacePath', () => {
@@ -15,56 +15,85 @@ describe('resolveWorkspacePath', () => {
     return workspace
   }
 
-  it('user cannot read a file when a path escapes the workspace, then it is rejected', async () => {
-    const workspace = await createWorkspace()
+  it.each([
+    {
+      label: 'lexical parent traversal',
+      setup: async () => ({ requestedPath: '../secret.txt', allowMissing: false })
+    },
+    {
+      label: 'file symlink escaping workspace',
+      setup: async (workspace: string) => {
+        const outside = join(workspace, '..', 'outside.txt')
+        await writeFile(outside, 'secret')
+        await symlink(outside, join(workspace, 'outside-link'))
+        return { requestedPath: 'outside-link', allowMissing: false }
+      }
+    },
+    {
+      label: 'parent directory symlink escaping workspace',
+      setup: async (workspace: string) => {
+        const outsideDirectory = join(workspace, '..', 'outside')
+        await mkdir(outsideDirectory)
+        await symlink(outsideDirectory, join(workspace, 'linked-directory'))
+        return { requestedPath: 'linked-directory/new.txt', allowMissing: true }
+      }
+    },
+    {
+      label: 'dangling symlink pointing outside workspace',
+      setup: async (workspace: string) => {
+        const outsideDirectory = join(workspace, '..', 'outside')
+        await mkdir(outsideDirectory)
+        await symlink(join(outsideDirectory, 'new.txt'), join(workspace, 'alias.txt'))
+        return { requestedPath: 'alias.txt', allowMissing: true }
+      }
+    },
+    {
+      label: 'relative symlink with parent traversal escaping workspace',
+      setup: async (workspace: string) => {
+        const outsideDirectory = join(workspace, '..', 'outside')
+        await mkdir(join(outsideDirectory, 'child'), { recursive: true })
+        await symlink(join(outsideDirectory, 'child'), join(workspace, 'pivot'))
+        await symlink('pivot/../new.txt', join(workspace, 'alias.txt'))
+        return { requestedPath: 'alias.txt', allowMissing: true }
+      }
+    },
+    {
+      label: 'outside alias pointing back into workspace on read',
+      setup: async (workspace: string) => {
+        const outsideAlias = join(workspace, '..', 'outside-alias')
+        await writeFile(join(workspace, 'file.txt'), 'contents')
+        await symlink(workspace, outsideAlias, process.platform === 'win32' ? 'junction' : 'dir')
+        return { requestedPath: join(outsideAlias, 'file.txt'), allowMissing: false }
+      }
+    },
+    {
+      label: 'outside alias pointing back into workspace on create',
+      setup: async (workspace: string) => {
+        const outsideAlias = join(workspace, '..', 'outside-alias')
+        await symlink(workspace, outsideAlias, process.platform === 'win32' ? 'junction' : 'dir')
+        return { requestedPath: join(outsideAlias, 'new.txt'), allowMissing: true }
+      }
+    },
+    {
+      label: 'chained parent traversals after dangling symlink',
+      setup: async (workspace: string) => {
+        const outsideRoot = join(workspace, '..', 'outside-chain')
+        await symlink(join(outsideRoot, 'missing', 'deep'), join(workspace, 'dangling-pivot'))
+        await symlink('dangling-pivot/../../escape.txt', join(workspace, 'alias.txt'))
+        return { requestedPath: 'alias.txt', allowMissing: true }
+      }
+    }
+  ])(
+    'user resolves $label when accessing workspace paths, then escape is rejected',
+    async ({ setup }) => {
+      const workspace = await createWorkspace()
+      const { requestedPath, allowMissing } = await setup(workspace)
 
-    await expect(resolveWorkspacePath(workspace, '../secret.txt')).rejects.toThrow(
-      'Path must be inside the session workspace.'
-    )
-  })
-
-  it('user cannot read a symlink when it escapes the workspace, then it is rejected', async () => {
-    const workspace = await createWorkspace()
-    const outside = join(workspace, '..', 'outside.txt')
-    await writeFile(outside, 'secret')
-    await symlink(outside, join(workspace, 'outside-link'))
-
-    await expect(resolveWorkspacePath(workspace, 'outside-link')).rejects.toThrow(
-      'Path must be inside the session workspace.'
-    )
-  })
-
-  it('user cannot create a file when a parent symlink escapes, then it is rejected', async () => {
-    const workspace = await createWorkspace()
-    const outsideDirectory = join(workspace, '..', 'outside')
-    await mkdir(outsideDirectory)
-    await symlink(outsideDirectory, join(workspace, 'linked-directory'))
-
-    await expect(
-      resolveWorkspacePath(workspace, 'linked-directory/new.txt', { allowMissing: true })
-    ).rejects.toThrow('Path must be inside the session workspace.')
-  })
-
-  it('user creates through a dangling symlink when its target is outside, then the path is rejected', async () => {
-    const workspace = await createWorkspace()
-    const outsideDirectory = join(workspace, '..', 'outside')
-    await mkdir(outsideDirectory)
-    await symlink(join(outsideDirectory, 'new.txt'), join(workspace, 'alias.txt'))
-    await expect(
-      resolveWorkspacePath(workspace, 'alias.txt', { allowMissing: true })
-    ).rejects.toThrow('Path must be inside the session workspace.')
-  })
-
-  it('user follows a relative symlink with parent traversal when writing, then outside targets are rejected', async () => {
-    const workspace = await createWorkspace()
-    const outsideDirectory = join(workspace, '..', 'outside')
-    await mkdir(join(outsideDirectory, 'child'), { recursive: true })
-    await symlink(join(outsideDirectory, 'child'), join(workspace, 'pivot'))
-    await symlink('pivot/../new.txt', join(workspace, 'alias.txt'))
-    await expect(
-      resolveWorkspacePath(workspace, 'alias.txt', { allowMissing: true })
-    ).rejects.toThrow('Path must be inside the session workspace.')
-  })
+      await expect(
+        resolveWorkspacePath(workspace, requestedPath, { allowMissing })
+      ).rejects.toThrow('Path must be inside the session workspace.')
+    }
+  )
 
   it('user opens an absolute path when workspace uses an alias, then the equivalent path is accepted', async () => {
     const root = await createTemporaryWorkspace('mico-tool-path-')
@@ -80,46 +109,19 @@ describe('resolveWorkspacePath', () => {
     })
   })
 
-  it('user reads an outside alias when it points into workspace, then lexical escape is rejected', async () => {
-    const root = await createTemporaryWorkspace('mico-tool-path-')
-    const workspace = join(root, 'workspace')
-    const outsideAlias = join(root, 'outside-alias')
-    await mkdir(workspace)
-    await writeFile(join(workspace, 'file.txt'), 'contents')
-    await symlink(workspace, outsideAlias, process.platform === 'win32' ? 'junction' : 'dir')
-
-    await expect(resolveWorkspacePath(workspace, join(outsideAlias, 'file.txt'))).rejects.toThrow(
-      'Path must be inside the session workspace.'
-    )
-  })
-
-  it('user creates through an outside alias when it points into workspace, then lexical escape is rejected', async () => {
-    const root = await createTemporaryWorkspace('mico-tool-path-')
-    const workspace = join(root, 'workspace')
-    const outsideAlias = join(root, 'outside-alias')
-    await mkdir(workspace)
-    await symlink(workspace, outsideAlias, process.platform === 'win32' ? 'junction' : 'dir')
-
-    await expect(
-      resolveWorkspacePath(workspace, join(outsideAlias, 'new.txt'), { allowMissing: true })
-    ).rejects.toThrow('Path must be inside the session workspace.')
-  })
-
-  it('user follows chained parent traversals after a dangling symlink when writing, then outside targets are rejected', async () => {
-    const workspace = await createWorkspace()
-    const outsideRoot = join(workspace, '..', 'outside-chain')
-    await symlink(join(outsideRoot, 'missing', 'deep'), join(workspace, 'dangling-pivot'))
-    await symlink('dangling-pivot/../../escape.txt', join(workspace, 'alias.txt'))
-
-    await expect(
-      resolveWorkspacePath(workspace, 'alias.txt', { allowMissing: true })
-    ).rejects.toThrow('Path must be inside the session workspace.')
-  })
-
   it('user accesses ADS-suffixed or skill-root paths when resolving policy, then protected and credential flags hold', async () => {
     const workspace = await createWorkspace()
-    expect(normalizePolicySegment('AGENTS.md:$DATA')).toBe('agents.md')
-    expect(normalizePolicySegment('.npmrc :stream')).toBe('.npmrc')
+
+    const adsAgents = await resolveWorkspacePath(workspace, 'AGENTS.md:$DATA', {
+      allowMissing: true
+    })
+    expect(adsAgents.isProtected).toBe(true)
+
+    const adsNpmrc = await resolveWorkspacePath(workspace, '.npmrc :stream', {
+      allowMissing: true
+    })
+    expect(adsNpmrc.isProtected).toBe(true)
+    expect(adsNpmrc.isSensitiveCredential).toBe(true)
 
     const adsProtected = await resolveWorkspacePath(workspace, 'package.json:$DATA', {
       allowMissing: true

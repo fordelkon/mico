@@ -4,8 +4,6 @@ import { parseToolTracePayload, toStoredToolTrace } from '../presentation/tool-t
 import { McpCallResultSchema, McpSearchResultsSchema } from '../contracts/mcp'
 import {
   MAX_MCP_INLINE_BYTES,
-  MCP_DEFERRED_SCHEMA_BYTES_THRESHOLD,
-  MCP_DEFERRED_TOOL_COUNT_THRESHOLD,
   presentMcpCallOutput,
   shouldDeferMcpSchemas,
   type McpTool
@@ -313,8 +311,6 @@ describe('MCP tools', () => {
     )
     expect(tokenZeroBytes).toBeLessThan(expandedBytes * 0.2)
 
-    expect(MCP_DEFERRED_TOOL_COUNT_THRESHOLD).toBe(16)
-    expect(MCP_DEFERRED_SCHEMA_BYTES_THRESHOLD).toBe(12 * 1024)
     expect(shouldDeferMcpSchemas(fiftyTools)).toBe(true)
     expect(shouldDeferMcpSchemas(fiftyTools.slice(0, 16))).toBe(false)
     expect(

@@ -125,11 +125,13 @@ describe('task progress tools', () => {
       context
     )
     stored = JSON.parse(recorded.output)
+    expect(findStaleTaskDependencies(stored!, cwd)).toEqual([])
     const freshResult = await readTool.execute({}, context)
     expect(JSON.parse(freshResult.output)).toEqual(stored)
 
-    // Mutate tracked file and verify ReadTaskProgress reports staleDependencies + warning.
+    // Mutate tracked file and verify sync and async checks report staleDependencies + warning.
     await writeFile(join(cwd, 'index.ts'), 'export const v = 2\n', 'utf8')
+    expect(findStaleTaskDependencies(stored!, cwd)).toEqual(['index.ts (modified)'])
     const staleResult = await readTool.execute({}, context)
     const parsedStale = JSON.parse(staleResult.output)
     expect(parsedStale.staleDependencies).toEqual(['index.ts (modified)'])

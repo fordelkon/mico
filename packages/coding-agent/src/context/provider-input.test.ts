@@ -1,13 +1,9 @@
 import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
 import { estimatePreparedContextTokens } from './context-estimator'
-import { HOT_OBSERVATION_MIN_BYTES, HOT_WINDOW_STEPS, TurnObservations } from './observations'
+import { TurnObservations } from './observations'
 import { prepareTextInput, prepareTurnInput, ProviderInputLimitExceeded } from './provider-input'
-import {
-  crushStructuredJsonObservation,
-  isHighEntropyIdentifier,
-  shannonEntropyBitsPerChar
-} from './smart-crusher'
+import { crushStructuredJsonObservation } from './smart-crusher'
 
 describe('tool history projection', () => {
   it.each([
@@ -803,8 +799,6 @@ describe('tool history projection', () => {
       snapshots.push(prepared.request.messages)
     }
 
-    expect(HOT_WINDOW_STEPS).toBe(2)
-    expect(HOT_OBSERVATION_MIN_BYTES).toBe(10 * 1024)
     for (let step = 1; step < snapshots.length; step += 1) {
       expect(snapshots[step].slice(0, snapshots[step - 1].length)).toEqual(snapshots[step - 1])
     }
@@ -970,9 +964,23 @@ describe('tool history projection', () => {
     expect(parsed.items[3]).toContain(`ReadToolResult handle=${handle}`)
     expect(parsed.items[4].id).toBe(24)
 
-    expect(shannonEntropyBitsPerChar('aaaaaaaaaa')).toBe(0)
-    expect(isHighEntropyIdentifier(uuid)).toBe(true)
-    expect(isHighEntropyIdentifier('a'.repeat(40))).toBe(false)
+    // Tight budget (300B) forces profile 4 (maxStringChars=32): UUID, hex SHA, and high-entropy
+    // tokens stay intact while 50-char low-entropy padding is truncated.
+    const highEntropyToken = 'Kx9mPq2vRt7wYz4bNc8fHj3dLs6gMn1pQr5sTv'
+    const tightPayload = JSON.stringify({
+      id: uuid,
+      sha: commitSha,
+      tok: highEntropyToken,
+      pad: 'a'.repeat(50),
+      extra: 'b'.repeat(200)
+    })
+    const tightCrushed = crushStructuredJsonObservation(tightPayload, 300, handle)
+    expect(tightCrushed).not.toBeNull()
+    const tightParsed = JSON.parse(tightCrushed ?? '{}')
+    expect(tightParsed.id).toBe(uuid)
+    expect(tightParsed.sha).toBe(commitSha)
+    expect(tightParsed.tok).toBe(highEntropyToken)
+    expect(tightParsed.pad.length).toBeLessThan(50)
   })
 
   it('user crushes wide JSON under tight budget or passes non-JSON when calling SmartCrusher, then envelope stays valid and non-JSON returns null', () => {
@@ -1070,6 +1078,39 @@ describe('tool history projection', () => {
     expect(observations.getFirstSeenStep(r1)).toBeUndefined()
     expect(observations.isResponseIdInvalidated('resp-1')).toBe(false)
   })
+
+  it.each(['LoadSkill', 'ReadSkillResource'])(
+    'user loads an 88 KiB skill result via %s when historyBudgets grant 256 KiB, then full instructions reach the model intact',
+    (toolName) => {
+      const body = 'y'.repeat(88 * 1024)
+      const { request } = prepareTurnInput({
+        history: [
+          {
+            role: 'tool',
+            parts: [
+              { type: 'tool-result', toolCallId: 's1', toolName, output: body, isError: false }
+            ]
+          }
+        ],
+        prepareMessages: (messages) => [...messages],
+        toolContext: {
+          definitions: [],
+          historyBudgets: new Map([
+            ['LoadSkill', 256 * 1024],
+            ['ReadSkillResource', 256 * 1024]
+          ]),
+          observations: new TurnObservations()
+        },
+        thinkingEffort: 'none',
+        signal: new AbortController().signal
+      })
+
+      const msg = request.messages[0]
+      const output = msg?.role === 'tool' ? msg.parts[0]?.output : undefined
+      expect(output).toBe(body)
+      expect(output).not.toContain('[Tool output shortened')
+    }
+  )
 })
 
 describe('summary resource policy', () => {

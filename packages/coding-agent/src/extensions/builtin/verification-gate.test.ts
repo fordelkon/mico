@@ -11,14 +11,16 @@ import { createTestHarness } from '../../harness/test'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+const CALC_FILES = {
+  'src/calc.mjs': 'export const add = (a, b) => a - b\n',
+  'test/calc.test.mjs':
+    'import test from "node:test"\nimport assert from "node:assert/strict"\nimport { add } from "../src/calc.mjs"\ntest("adds", () => assert.equal(add(1, 2), 3))\n'
+}
+
 describe('verification-gate', () => {
   it('user finishes after editing when VerificationGate is enabled, then gate forces tests and one bounded spec audit', async () => {
     const testHarness = await createTestHarness({
-      files: {
-        'src/calc.mjs': 'export const add = (a, b) => a - b\n',
-        'test/calc.test.mjs':
-          'import test from "node:test"\nimport assert from "node:assert/strict"\nimport { add } from "../src/calc.mjs"\ntest("adds", () => assert.equal(add(1, 2), 3))\n'
-      },
+      files: CALC_FILES,
       extensions: [
         createVerificationGateExtension({ maxUnverifiedNudges: 2, requireSpecAudit: true })
       ],
@@ -56,11 +58,7 @@ describe('verification-gate', () => {
 
   it('user verifies after editing when VerificationGate uses default settings, then no extra audit turn runs', async () => {
     const testHarness = await createTestHarness({
-      files: {
-        'src/calc.mjs': 'export const add = (a, b) => a - b\n',
-        'test/calc.test.mjs':
-          'import test from "node:test"\nimport assert from "node:assert/strict"\nimport { add } from "../src/calc.mjs"\ntest("adds", () => assert.equal(add(1, 2), 3))\n'
-      },
+      files: CALC_FILES,
       extensions: [createVerificationGateExtension()],
       responses: [
         fauxResponse([
@@ -80,41 +78,6 @@ describe('verification-gate', () => {
       expect(result.text).toBe('Fixed and verified cleanly.')
       expect(result.steps).toHaveLength(3)
       expect(testHarness.eventsOfType('continuation_injected')).toHaveLength(0)
-    } finally {
-      await testHarness.cleanup()
-    }
-  })
-
-  it('user pipes a test command when VerificationGate runs, then masked exit code does not clear dirty state', async () => {
-    const testHarness = await createTestHarness({
-      files: {
-        'src/calc.mjs': 'export const add = (a, b) => a - b\n',
-        'test/calc.test.mjs':
-          'import test from "node:test"\nimport assert from "node:assert/strict"\nimport { add } from "../src/calc.mjs"\ntest("adds", () => assert.equal(add(1, 2), 3))\n'
-      },
-      extensions: [createVerificationGateExtension({ maxUnverifiedNudges: 1 })],
-      responses: [
-        fauxResponse([
-          fauxToolCall(
-            'Edit',
-            { file_path: 'src/calc.mjs', old_string: 'a - b', new_string: 'a + b' },
-            'e1'
-          )
-        ]),
-        fauxResponse([
-          fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs | cat' }, 'b1')
-        ]),
-        fauxResponse('Done prematurely after piped test.'),
-        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'b2')]),
-        fauxResponse('Done after direct test.')
-      ]
-    })
-
-    try {
-      const result = await testHarness.prompt('Fix add.')
-      expect(result.text).toBe('Done after direct test.')
-      expect(testHarness.getToolTraces()[1].output).toContain('piped or masked command')
-      expect(testHarness.eventsOfType('continuation_injected')).toHaveLength(1)
     } finally {
       await testHarness.cleanup()
     }
@@ -389,11 +352,7 @@ describe('verification-gate', () => {
 
   it('user runs masked or no-op verification commands when VerificationGate is active, then dirty state stays until real tests pass', async () => {
     const testHarness = await createTestHarness({
-      files: {
-        'src/calc.mjs': 'export const add = (a, b) => a - b\n',
-        'test/calc.test.mjs':
-          'import test from "node:test"\nimport assert from "node:assert/strict"\nimport { add } from "../src/calc.mjs"\ntest("adds", () => assert.equal(add(1, 2), 3))\n'
-      },
+      files: CALC_FILES,
       extensions: [createVerificationGateExtension({ maxUnverifiedNudges: 3 })],
       responses: [
         fauxResponse([
@@ -462,11 +421,7 @@ describe('verification-gate', () => {
 
   it('user runs a direct node test file after editing when VerificationGate is active, then verification clears without nudges', async () => {
     const testHarness = await createTestHarness({
-      files: {
-        'src/calc.mjs': 'export const add = (a, b) => a - b\n',
-        'test/calc.test.mjs':
-          'import test from "node:test"\nimport assert from "node:assert/strict"\nimport { add } from "../src/calc.mjs"\ntest("adds", () => assert.equal(add(1, 2), 3))\n'
-      },
+      files: CALC_FILES,
       extensions: [createVerificationGateExtension({ maxUnverifiedNudges: 2 })],
       responses: [
         fauxResponse([
@@ -685,6 +640,11 @@ describe('verification-gate', () => {
   })
 
   it('user ignores anti-cheat errors when maxAntiCheatBlocks is reached, then VerificationGate allows safe completion', async () => {
+    expect(createFrontierHarnessExtensions().map((ext) => ext.name)).toEqual([
+      'local-context-snapshot',
+      'edit-feedback-and-breaker',
+      'pre-completion-verification-gate'
+    ])
     const testHarness = await createTestHarness({
       files: {},
       extensions: createFrontierHarnessExtensions({
