@@ -1,102 +1,155 @@
 /**
- * Persistent document schema for user and project memory stores.
+ * Pure V1 MVCC SQLite memory store constants, enums, and version record contracts.
  *
  * Architectural rationale:
- * - Active records (`MAX_MEMORY_RECORDS = 200`) and deleted tombstones
- *   (`MAX_MEMORY_TOMBSTONES = 1_000`) carry independent quotas following
- *   `QuoteMem` and `evolving-profile`, so forgetting outdated lessons frees
- *   active capacity while retaining revision guards and `rejectedFingerprint`
- *   hashes to prevent silently relearning a previously rejected conclusion.
- * - Keeps `version: 1` and accepts legacy `deleted: true` entries inside
- *   `records` on read so older stores migrate cleanly into `tombstones` on the
- *   next write without breaking existing documents.
+ * - MVCC SQLite (`memory.db`) enforces a high per-scope safety cap
+ *   (`MAX_SQLITE_ACTIVE_RECORDS_PER_SCOPE = 10_000`) while prompt projection
+ *   stays strictly bounded to 8 KiB (`MAX_MEMORY_PREFERENCES_BYTES`) with a
+ *   dedicated 2.5 KiB Slot 0 reservation (`MAX_SLOT0_GUARDRAIL_BYTES`) for
+ *   pinned constraints and hard guardrails.
  */
-import * as z from 'zod'
-import { MemoryRememberInputSchema } from '@mico/coding-agent'
 
+import type { MemoryContext, MemoryRecord, MemoryScope } from '@mico/coding-agent'
 import { MAX_MEMORY_RECORDS } from '@shared/ipc/schemas/memory'
+import * as z from 'zod'
+
 const MAX_MEMORY_TOMBSTONES = 1_000
-const MAX_MEMORY_DOCUMENT_BYTES = 2 * 1024 * 1024
 const MAX_MEMORY_PREFERENCES_BYTES = 8 * 1024
+const MAX_SLOT0_GUARDRAIL_BYTES = 2_560
+const MAX_SQLITE_ACTIVE_RECORDS_PER_SCOPE = 10_000
 
-const lifecycle = {
-  revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-  updatedAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
-}
-const optionalMetadata = {
-  createdAt: z.string().min(1).max(64).optional(),
-  lastVerifiedAt: z.string().min(1).max(64).optional()
-}
-const ActiveRecordSchema = MemoryRememberInputSchema.pick({
-  key: true,
-  category: true,
-  summary: true,
-  content: true,
-  evidence: true,
-  provenance: true,
-  verificationState: true
-}).extend({ ...lifecycle, ...optionalMetadata, deleted: z.literal(false) })
+type MemoryCategory = MemoryRecord['category']
+type MemoryKnowledgeClass = NonNullable<MemoryRecord['knowledgeClass']>
+type MemoryEnforcement = NonNullable<MemoryRecord['enforcement']>
+type MemoryDriftState = NonNullable<MemoryRecord['driftState']>
+type MemoryTaintLevel = NonNullable<MemoryRecord['taintLevel']>
+type MemoryEvidence = NonNullable<MemoryRecord['evidence']>[number]
+type MemoryProvenance = NonNullable<MemoryRecord['provenance']>
+type MemoryQueryOptions = NonNullable<Parameters<MemoryContext['preferences']>[1]>
+type MemoryTaskPhase = NonNullable<MemoryQueryOptions['taskPhase']>
+type MemoryRevisionDependency = Parameters<NonNullable<MemoryContext['checkRevisions']>>[0][number]
+type MemoryRevisionCheckResult = Awaited<
+  ReturnType<NonNullable<MemoryContext['checkRevisions']>>
+>[number]
 
-const MemoryTombstoneSchema = MemoryRememberInputSchema.pick({ key: true }).extend({
-  ...lifecycle,
-  rejectedFingerprint: z
-    .string()
-    .regex(/^[a-f0-9]{64}$/)
-    .optional(),
-  deleted: z.literal(true)
-})
-
-const StoredRecordSchema = z.discriminatedUnion('deleted', [
-  ActiveRecordSchema,
-  MemoryTombstoneSchema
+const MemoryCategoryEnumSchema: z.ZodType<MemoryCategory> = z.enum([
+  'user',
+  'feedback',
+  'project',
+  'reference'
+])
+const MemoryKnowledgeClassEnumSchema: z.ZodType<MemoryKnowledgeClass> = z.enum([
+  'constraint',
+  'procedural',
+  'belief',
+  'preference',
+  'episodic'
+])
+const MemoryEnforcementEnumSchema: z.ZodType<MemoryEnforcement> = z.enum([
+  'hard_guardrail',
+  'default_policy',
+  'soft_style'
+])
+const MemoryDriftStateEnumSchema: z.ZodType<MemoryDriftState> = z.enum([
+  'fresh',
+  'moved',
+  'changed',
+  'unresolved',
+  'missing',
+  'unverified'
+])
+const MemoryTaintLevelEnumSchema: z.ZodType<MemoryTaintLevel> = z.enum([
+  'clean',
+  'untrusted_context'
 ])
 
-const MemoryDocumentSchema = z
-  .strictObject({
-    version: z.literal(1),
-    records: z.array(StoredRecordSchema).max(MAX_MEMORY_RECORDS + MAX_MEMORY_TOMBSTONES),
-    tombstones: z.array(MemoryTombstoneSchema).max(MAX_MEMORY_TOMBSTONES).optional()
-  })
-  .refine(
-    (document) => document.records.filter((entry) => !entry.deleted).length <= MAX_MEMORY_RECORDS,
-    {
-      message: `Active memory records must not exceed ${MAX_MEMORY_RECORDS} per scope.`
-    }
-  )
-  .refine(
-    (document) =>
-      document.records.filter((entry) => entry.deleted).length +
-        (document.tombstones?.length ?? 0) <=
-      MAX_MEMORY_TOMBSTONES,
-    {
-      message: `Memory tombstones must not exceed ${MAX_MEMORY_TOMBSTONES} per scope.`
-    }
-  )
-  .refine(
-    (document) => {
-      const keys = [
-        ...document.records.map(({ key }) => key),
-        ...(document.tombstones ?? []).map(({ key }) => key)
-      ]
-      return new Set(keys).size === keys.length
-    },
-    {
-      message: 'Memory keys must be unique across active records and tombstones within a scope.'
-    }
-  )
+const CATEGORY_DEFAULT_CLASS = {
+  feedback: 'constraint',
+  user: 'preference',
+  project: 'procedural',
+  reference: 'belief'
+} satisfies Record<MemoryCategory, MemoryKnowledgeClass>
 
-type ActiveRecord = z.infer<typeof ActiveRecordSchema>
-type MemoryTombstone = z.infer<typeof MemoryTombstoneSchema>
-type MemoryDocument = z.infer<typeof MemoryDocumentSchema>
-type StoredRecord = z.infer<typeof StoredRecordSchema>
+const CATEGORY_DEFAULT_ENFORCEMENT = {
+  feedback: 'default_policy',
+  user: 'soft_style',
+  project: 'default_policy',
+  reference: 'soft_style'
+} satisfies Record<MemoryCategory, MemoryEnforcement>
 
+interface KnowledgeDefaults {
+  knowledgeClass: MemoryKnowledgeClass
+  enforcement: MemoryEnforcement
+}
+
+/** Resolves default `knowledgeClass` and `enforcement` from legacy `category` when omitted. */
+function resolveKnowledgeDefaults(
+  category: MemoryCategory,
+  knowledgeClass?: MemoryKnowledgeClass,
+  enforcement?: MemoryEnforcement
+): KnowledgeDefaults {
+  return {
+    knowledgeClass: knowledgeClass ?? CATEGORY_DEFAULT_CLASS[category],
+    enforcement: enforcement ?? CATEGORY_DEFAULT_ENFORCEMENT[category]
+  }
+}
+
+interface MemoryVersionRecord {
+  versionId: string
+  entryId: string
+  scope: MemoryScope
+  projectId?: string
+  key: string
+  revision: number
+  commitSeq: number
+  category: MemoryCategory
+  knowledgeClass: MemoryKnowledgeClass
+  enforcement: MemoryEnforcement
+  summary: string
+  content: string
+  contentSha256: string
+  conditions?: string[]
+  exceptions?: string[]
+  verificationState?: MemoryRecord['verificationState']
+  provenance?: MemoryProvenance
+  sourceEventSeq?: number
+  sourceQuote?: string
+  taintLevel: MemoryTaintLevel
+  validFromAt: number
+  validToAt: number | null
+  recordedAt: number
+  supersededByVer: string | null
+  supersededCommitSeq: number | null
+  lastVerifiedAt: number | null
+  evidence?: MemoryEvidence[]
+}
+
+export type {
+  MemoryCategory,
+  MemoryDriftState,
+  MemoryEnforcement,
+  MemoryEvidence,
+  MemoryKnowledgeClass,
+  MemoryProvenance,
+  MemoryQueryOptions,
+  MemoryRevisionCheckResult,
+  MemoryRevisionDependency,
+  MemoryTaintLevel,
+  MemoryTaskPhase,
+  MemoryVersionRecord
+}
 export {
-  ActiveRecordSchema,
-  MAX_MEMORY_DOCUMENT_BYTES,
+  CATEGORY_DEFAULT_CLASS,
+  CATEGORY_DEFAULT_ENFORCEMENT,
   MAX_MEMORY_PREFERENCES_BYTES,
   MAX_MEMORY_RECORDS,
   MAX_MEMORY_TOMBSTONES,
-  MemoryDocumentSchema,
-  MemoryTombstoneSchema
+  MAX_SLOT0_GUARDRAIL_BYTES,
+  MAX_SQLITE_ACTIVE_RECORDS_PER_SCOPE,
+  MemoryCategoryEnumSchema,
+  MemoryDriftStateEnumSchema,
+  MemoryEnforcementEnumSchema,
+  MemoryKnowledgeClassEnumSchema,
+  MemoryTaintLevelEnumSchema,
+  resolveKnowledgeDefaults
 }
-export type { ActiveRecord, MemoryDocument, MemoryTombstone, StoredRecord }

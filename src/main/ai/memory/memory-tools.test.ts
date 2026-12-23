@@ -1,20 +1,18 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-
-import { afterEach, describe, expect, it } from 'vitest'
-import type { JsonObject } from '@mico/ai-providers'
-import * as z from 'zod'
-
-import { Memories } from './index'
 import type { ToolExecution } from '@mico/agent-core'
+import type { JsonObject } from '@mico/ai-providers'
 import {
   createWorkspaceTools,
-  type ToolApprovalRequest,
   type MemoryContext,
-  type MemoryRememberInput
+  type MemoryRememberInput,
+  type ToolApprovalRequest
 } from '@mico/coding-agent'
 import type { PermissionMode } from '@mico/coding-agent/contracts'
+import { afterEach, describe, expect, it } from 'vitest'
+import * as z from 'zod'
+import { Memories } from './index'
 
 const preference = {
   scope: 'user',
@@ -31,8 +29,10 @@ function outputOf(execution: ToolExecution): JsonObject {
 
 describe('Memory tools', () => {
   const directories: string[] = []
+  const owners: Memories[] = []
 
   afterEach(async () => {
+    for (const owner of owners.splice(0)) owner.close()
     await Promise.all(
       directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true }))
     )
@@ -46,6 +46,7 @@ describe('Memory tools', () => {
     const directory = await mkdtemp(join(tmpdir(), 'mico-memory-tools-'))
     directories.push(directory)
     const owner = new Memories({ directory })
+    owners.push(owner)
     return { owner, directory, memory: owner.openContext({ projectId: 'project-a' }) }
   }
 
@@ -111,11 +112,14 @@ describe('Memory tools', () => {
       revision: 3,
       deleted: true
     })
-    expect(outputOf(results[5])).toEqual({
+    expect(outputOf(results[5])).toMatchObject({
       records: [],
       truncated: false,
       abstained: true,
-      unmatchedTerms: ['chinese']
+      unmatchedTerms: ['chinese'],
+      corpusMissing: ['chinese'],
+      termFrequencies: { chinese: 0 },
+      hints: expect.arrayContaining([expect.stringContaining('chinese')])
     })
     expect(approvals.map(({ toolName }) => toolName)).toEqual([
       'RememberMemory',
@@ -123,7 +127,9 @@ describe('Memory tools', () => {
       'ForgetMemory'
     ])
     expect(approvals.every(({ reason }) => reason.includes('persistent user memory'))).toBe(true)
-    const reopened = new Memories({ directory }).openContext({})
+    const reopenedOwner = new Memories({ directory })
+    owners.push(reopenedOwner)
+    const reopened = reopenedOwner.openContext({})
     expect(await reopened.preferences()).toBe('')
     await expect(reopened.remember(preference)).rejects.toThrow('current revision 3')
   })
@@ -168,7 +174,9 @@ describe('Memory tools', () => {
         results.every(({ result }) => result.output.includes('Permission denied by the user'))
       ).toBe(true)
       expect(approvals).toHaveLength(3)
-      const reopened = new Memories({ directory }).openContext({})
+      const reopenedOwner = new Memories({ directory })
+      owners.push(reopenedOwner)
+      const reopened = reopenedOwner.openContext({})
       expect((await reopened.search({ query: 'Chinese' })).records).toMatchObject([
         { key: preference.key, content: preference.content, revision: 1 }
       ])
@@ -212,11 +220,14 @@ describe('Memory tools', () => {
       new AbortController().signal
     )
 
-    expect(outputOf(results[0])).toEqual({
+    expect(outputOf(results[0])).toMatchObject({
       records: [],
       truncated: false,
       abstained: true,
-      unmatchedTerms: ['confidential']
+      unmatchedTerms: ['confidential'],
+      corpusMissing: ['confidential'],
+      termFrequencies: { confidential: 0 },
+      hints: expect.arrayContaining([expect.stringContaining('confidential')])
     })
     expect(results[1].result).toMatchObject({
       isError: true,

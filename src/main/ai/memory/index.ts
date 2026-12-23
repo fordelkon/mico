@@ -1,1 +1,2 @@
-export { Memories } from './memories'
+export { Memories, type MemoriesOptions, type MemoryBinding } from './memories'
+export type { MemoryVersionRecord } from './schema'

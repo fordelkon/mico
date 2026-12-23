@@ -1,6 +1,11 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import type { ChatMessage } from '../contracts'
-import { type MemoryContext, type MemoryQueryOptions, MemoryVersionSchema } from './schema'
+import {
+  type MemoryContext,
+  type MemoryQueryOptions,
+  type MemoryTaintLevel,
+  MemoryVersionSchema
+} from './schema'
 
 function version(text: string) {
   try {
@@ -39,8 +44,15 @@ function currentMemoryReference(index: string, history: readonly ChatProviderMes
     .join('\n')
 }
 
+interface TurnMemoryBinding {
+  projectId: string | null
+  cwd?: string | null
+  sessionId?: string | null
+  taintLevel?: MemoryTaintLevel
+}
+
 interface TurnMemory {
-  openContext(binding: { projectId: string | null; cwd?: string | null }): MemoryContext
+  openContext(binding: TurnMemoryBinding): MemoryContext
 }
 
 /**
@@ -87,4 +99,4 @@ async function captureMemoryReference(
   }
 }
 
-export { captureMemoryReference, type TurnMemory }
+export { captureMemoryReference, type TurnMemory, type TurnMemoryBinding }

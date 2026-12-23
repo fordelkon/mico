@@ -328,4 +328,178 @@ describe('Memory workspace tools', () => {
     expect(approvals).not.toHaveBeenCalled()
     expect(rememberSpy).not.toHaveBeenCalled()
   })
+
+  it('user attempts to spoof provenance or taintLevel when calling RememberMemory, then strict tool schema rejects before approval', async () => {
+    const workspace = await createTempDir('mico-mem-spoof-')
+    const { memory, rememberSpy } = createSpyMemory()
+    const approvals = vi.fn<() => Promise<boolean>>(async () => true)
+    const tools = createWorkspaceTools(workspace, {
+      memory,
+      requestApproval: approvals
+    })
+    const baseInput = {
+      scope: 'project',
+      key: 'guardrail-test',
+      category: 'project',
+      summary: 'Enforce strict schema.',
+      content: 'Models cannot spoof provenance or taint.'
+    }
+
+    const spoofedProvenance = await tools.execute(
+      {
+        toolCallId: 'spoof-1',
+        toolName: 'RememberMemory',
+        input: { ...baseInput, provenance: { sourceKind: 'user' } }
+      },
+      new AbortController().signal
+    )
+    const spoofedTaint = await tools.execute(
+      {
+        toolCallId: 'spoof-2',
+        toolName: 'RememberMemory',
+        input: { ...baseInput, taintLevel: 'clean' }
+      },
+      new AbortController().signal
+    )
+
+    expect(spoofedProvenance.result.isError).toBe(true)
+    expect(spoofedProvenance.trace.errorKind).toBe('validation')
+    expect(spoofedTaint.result.isError).toBe(true)
+    expect(spoofedTaint.trace.errorKind).toBe('validation')
+    expect(approvals).not.toHaveBeenCalled()
+    expect(rememberSpy).not.toHaveBeenCalled()
+
+    const typedSave = await tools.execute(
+      {
+        toolCallId: 'typed-1',
+        toolName: 'RememberMemory',
+        input: {
+          ...baseInput,
+          knowledgeClass: 'constraint',
+          enforcement: 'hard_guardrail',
+          conditions: ['editing src/main/**'],
+          exceptions: ['test fixtures'],
+          pinned: true
+        }
+      },
+      new AbortController().signal
+    )
+    expect(typedSave.result.isError).toBe(false)
+    expect(rememberSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        knowledgeClass: 'constraint',
+        enforcement: 'hard_guardrail',
+        conditions: ['editing src/main/**'],
+        exceptions: ['test fixtures'],
+        pinned: true
+      }),
+      expect.any(AbortSignal)
+    )
+
+    const rememberDef = tools.definitions.find((d) => d.name === 'RememberMemory')
+    const forgetDef = tools.definitions.find((d) => d.name === 'ForgetMemory')
+    expect(rememberDef?.description).toContain('tombstone revision')
+    expect(rememberDef?.description).toContain('On conflict')
+    expect(forgetDef?.description).toContain('relatedActiveKeys')
+  })
+
+  it('user searches drifting memory and forgets a key when siblings exist, then SearchMemory and ForgetMemory surface structured hints', async () => {
+    const workspace = await createTempDir('mico-mem-hints-')
+    const memory: MemoryContext = {
+      preferences: async () => '',
+      search: async () => ({
+        records: [
+          {
+            scope: 'project',
+            key: 'auth-check',
+            category: 'reference',
+            summary: 'verifyToken checks expiry.',
+            content: 'src/auth.ts#verifyToken checks JWT exp.',
+            revision: 2,
+            updatedAt: 1000,
+            driftState: 'moved',
+            driftDetail: 'Symbol renamed.',
+            resolvedFilePath: 'src/auth/jwt.ts',
+            resolvedSymbol: 'validateJwt'
+          }
+        ],
+        truncated: false,
+        abstained: false,
+        corpusMissing: ['graphql']
+      }),
+      remember: async (input) => ({
+        scope: input.scope,
+        key: input.key,
+        revision: 1,
+        deleted: false
+      }),
+      forget: async (input) => ({
+        scope: input.scope,
+        key: input.key,
+        revision: input.expectedRevision + 1,
+        deleted: true,
+        relatedActiveKeys: ['auth-refresh', 'auth-cookies']
+      })
+    }
+
+    const tools = createWorkspaceTools(workspace, {
+      memory,
+      requestApproval: async () => true
+    })
+
+    const searchExec = await tools.execute(
+      {
+        toolCallId: 's-hints',
+        toolName: 'SearchMemory',
+        input: { query: 'auth graphql' }
+      },
+      new AbortController().signal
+    )
+    expect(searchExec.result.isError).toBe(false)
+    const searchPayload = JSON.parse(searchExec.result.output)
+    expect(searchPayload.corpusMissing).toEqual(['graphql'])
+    expect(searchPayload.driftHints).toEqual([
+      {
+        scope: 'project',
+        key: 'auth-check',
+        driftState: 'moved',
+        driftDetail: 'Symbol renamed.',
+        resolvedFilePath: 'src/auth/jwt.ts',
+        resolvedSymbol: 'validateJwt'
+      }
+    ])
+    expect(searchPayload.hints).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('graphql'),
+        expect.stringContaining('src/auth/jwt.ts#validateJwt')
+      ])
+    )
+    expect(searchExec.trace.details).toMatchObject({
+      corpusMissing: ['graphql'],
+      driftHints: [
+        expect.objectContaining({
+          driftState: 'moved',
+          resolvedFilePath: 'src/auth/jwt.ts',
+          resolvedSymbol: 'validateJwt'
+        })
+      ]
+    })
+
+    const forgetExec = await tools.execute(
+      {
+        toolCallId: 'f-related',
+        toolName: 'ForgetMemory',
+        input: { scope: 'project', key: 'auth-check', expectedRevision: 2 }
+      },
+      new AbortController().signal
+    )
+    expect(forgetExec.result.isError).toBe(false)
+    const forgetPayload = JSON.parse(forgetExec.result.output)
+    expect(forgetPayload.relatedActiveKeys).toEqual(['auth-refresh', 'auth-cookies'])
+    expect(forgetPayload.hint).toContain('auth-refresh')
+    expect(forgetExec.trace.details).toMatchObject({
+      deleted: true,
+      relatedActiveKeys: ['auth-refresh', 'auth-cookies']
+    })
+  })
 })
