@@ -1,6 +1,6 @@
-import { Button, Spinner } from '@mico/ui'
+import { Button } from '@mico/ui'
 import type * as React from 'react'
-import { SettingsAlert } from './settings-shell'
+import { SettingsAlert, SettingsRowsSkeleton, SettingsSectionCard } from './settings-shell'
 import type { useSystemSettings } from './use-system-settings'
 
 function SystemFeedback({
@@ -25,10 +25,9 @@ function SystemFeedback({
   }
   if (state.busy && !state.data) {
     return (
-      <div className="flex justify-center py-12" role="status">
-        <Spinner className="size-5 text-text-tertiary" />
-        <span className="sr-only">Loading</span>
-      </div>
+      <SettingsSectionCard aria-label="Loading settings" padded={false}>
+        <SettingsRowsSkeleton label="Loading" />
+      </SettingsSectionCard>
     )
   }
   if (state.notice) {
@@ -41,20 +40,29 @@ function SystemFeedback({
   return null
 }
 
-function StatList({
-  items
-}: {
-  items: readonly (readonly [string, React.ReactNode])[]
-}): React.JSX.Element {
+type StatListItemOptions = {
+  mono?: boolean
+}
+
+type StatListItem =
+  readonly [string, React.ReactNode] | readonly [string, React.ReactNode, StatListItemOptions?]
+
+function StatList({ items }: { items: readonly StatListItem[] }): React.JSX.Element {
   return (
     <dl className="divide-y divide-border-hairline text-sm">
-      {items.map(([label, value]) => (
+      {items.map(([label, value, options]) => (
         <div
           className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 first:pt-0 last:pb-0"
           key={label}
         >
           <dt className="text-[13.5px] text-text-secondary">{label}</dt>
-          <dd className="min-w-0 font-mono text-xs text-text-primary wrap-anywhere tabular-nums">
+          <dd
+            className={
+              options?.mono
+                ? 'min-w-0 font-mono text-xs text-text-primary wrap-anywhere tabular-nums'
+                : 'min-w-0 text-[13px] text-text-primary wrap-anywhere tabular-nums'
+            }
+          >
             {value}
           </dd>
         </div>
@@ -63,4 +71,4 @@ function StatList({
   )
 }
 
-export { StatList, SystemFeedback }
+export { StatList, type StatListItem, type StatListItemOptions, SystemFeedback }

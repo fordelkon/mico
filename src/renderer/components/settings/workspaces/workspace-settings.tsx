@@ -13,31 +13,14 @@ import {
   EmptyContent,
   EmptyDescription,
   EmptyHeader,
-  EmptyMedia,
   EmptyTitle,
   IconTooltipButton,
   Input,
-  Spinner,
   Toggle,
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger
+  TooltipProvider
 } from '@mico/ui'
 import { usePreferences } from '@renderer/hooks/use-preferences'
-import {
-  Archive,
-  BookOpen,
-  Check,
-  Folder,
-  FolderOpen,
-  FolderOutput,
-  Pencil,
-  Pin,
-  PlusIcon,
-  StarIcon,
-  X
-} from 'lucide-react'
+import { Archive, Check, FolderOutput, Pencil, Pin, PlusIcon, StarIcon, X } from 'lucide-react'
 import * as React from 'react'
 
 import {
@@ -50,6 +33,7 @@ import {
   SettingsAdvancedDisclosure,
   SettingsAlert,
   SettingsPageShell,
+  SettingsRowsSkeleton,
   SettingsSectionCard
 } from '../settings-shell'
 import { PinnedReferences } from './pinned-references'
@@ -63,6 +47,8 @@ const PROJECT_GUIDANCE_OPTIONS: readonly SegmentedOption<ProjectGuidanceChoice>[
   { value: 'on', label: 'Always load' },
   { value: 'off', label: 'Off' }
 ]
+
+const WORKSPACES_VISIBLE_CAP = 10
 
 function WorkspaceSettings(): React.JSX.Element {
   const {
@@ -92,6 +78,9 @@ function WorkspaceSettings(): React.JSX.Element {
 
   const showHeaderAction = isLoading || projects.length > 0
   const [pinProject, setPinProject] = React.useState<(typeof projects)[number]>()
+  const [showAllProjects, setShowAllProjects] = React.useState(false)
+  const [showAllOverrides, setShowAllOverrides] = React.useState(false)
+  const guidanceToggleId = React.useId()
 
   const perProjectOverrides = React.useMemo(
     () =>
@@ -101,6 +90,11 @@ function WorkspaceSettings(): React.JSX.Element {
       }).length,
     [projects, workspacePreferences]
   )
+
+  const visibleProjects = showAllProjects ? projects : projects.slice(0, WORKSPACES_VISIBLE_CAP)
+  const hiddenProjectsCount = projects.length - visibleProjects.length
+  const visibleOverrides = showAllOverrides ? projects : projects.slice(0, WORKSPACES_VISIBLE_CAP)
+  const hiddenOverridesCount = projects.length - visibleOverrides.length
 
   return (
     <>
@@ -116,19 +110,17 @@ function WorkspaceSettings(): React.JSX.Element {
               variant="default"
             >
               <PlusIcon aria-hidden="true" />
-              Add Workspace
+              Add workspace
             </Button>
           ) : undefined
         }
-        description="Local project folders available for conversations and workspace skills."
-        icon={<FolderOpen />}
         title="Workspaces"
       >
         {error ? <SettingsAlert variant="destructive">{error}</SettingsAlert> : null}
         {isLoading ? (
-          <div className="flex min-h-40 items-center justify-center">
-            <Spinner className="size-5 text-text-tertiary" />
-          </div>
+          <SettingsSectionCard aria-label="Loading workspaces" padded={false}>
+            <SettingsRowsSkeleton label="Loading workspaces" />
+          </SettingsSectionCard>
         ) : projects.length ? (
           <TooltipProvider delayDuration={350}>
             <SettingsSectionCard
@@ -136,24 +128,18 @@ function WorkspaceSettings(): React.JSX.Element {
               contentClassName="divide-y divide-border-hairline overflow-hidden rounded-xl"
               padded={false}
             >
-              {projects.map((project) => {
+              {visibleProjects.map((project) => {
                 const bookmarkLabel = project.isDefault
                   ? `${project.name} is the default workspace`
                   : `Set ${project.name} as default`
-                const showDefaultBadge =
-                  project.isDefault && project.name.trim().toLowerCase() !== 'default'
                 const refCount =
                   workspacePreferences?.projects.find((item) => item.id === project.id)?.references
                     .length ?? 0
 
                 return (
-                  <section
-                    className="px-4 py-3.5 transition-colors duration-150 ease-out hover:bg-surface-hover motion-reduce:transition-none"
-                    key={project.id}
-                  >
+                  <section className="px-4 py-3.5" key={project.id}>
                     {renamingId === project.id ? (
                       <div className="flex items-center gap-2">
-                        <Folder aria-hidden="true" className="size-4 shrink-0 text-brand" />
                         <Input
                           aria-label="Workspace name"
                           autoFocus
@@ -190,65 +176,36 @@ function WorkspaceSettings(): React.JSX.Element {
                     ) : (
                       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
                         <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                aria-label={bookmarkLabel}
-                                aria-pressed={project.isDefault}
+                          <IconTooltipButton
+                            aria-pressed={project.isDefault}
+                            className={
+                              project.isDefault
+                                ? 'shrink-0 rounded-lg text-brand hover:bg-brand-surface hover:text-brand'
+                                : 'shrink-0 rounded-lg text-text-tertiary/60 hover:bg-surface-hover hover:text-brand'
+                            }
+                            icon={
+                              <StarIcon
+                                aria-hidden="true"
                                 className={
-                                  project.isDefault
-                                    ? 'shrink-0 rounded-lg text-brand hover:bg-brand-surface hover:text-brand'
-                                    : 'shrink-0 rounded-lg text-text-tertiary/60 hover:bg-surface-hover hover:text-brand'
+                                  project.isDefault ? 'size-4 fill-brand text-brand' : 'size-4'
                                 }
-                                ink={false}
-                                onClick={() => {
-                                  if (!project.isDefault) void setDefault(project.id)
-                                }}
-                                size="icon-sm"
-                                type="button"
-                                variant="ghost"
-                              >
-                                <StarIcon
-                                  aria-hidden="true"
-                                  className={
-                                    project.isDefault ? 'size-4 fill-brand text-brand' : 'size-4'
-                                  }
-                                />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent side="top">{bookmarkLabel}</TooltipContent>
-                          </Tooltip>
-                          <span
-                            aria-hidden="true"
-                            className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-well text-text-secondary"
-                          >
-                            <Folder className="size-4" />
-                          </span>
+                              />
+                            }
+                            ink={false}
+                            label={bookmarkLabel}
+                            onClick={() => {
+                              if (!project.isDefault) void setDefault(project.id)
+                            }}
+                            size="icon-sm"
+                            tooltip={bookmarkLabel}
+                            type="button"
+                            variant="ghost"
+                          />
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <h3 className="truncate text-sm font-medium text-text-primary">
                                 {project.name}
                               </h3>
-                              {showDefaultBadge ? (
-                                <Badge
-                                  className="border-0 bg-brand-surface font-medium text-brand"
-                                  ink={false}
-                                  size="sm"
-                                  variant="secondary"
-                                >
-                                  Default
-                                </Badge>
-                              ) : null}
-                              {refCount > 0 ? (
-                                <Badge
-                                  className="border-border-hairline bg-surface-well font-mono text-[11px] text-text-secondary tabular-nums"
-                                  ink={false}
-                                  size="sm"
-                                  variant="outline"
-                                >
-                                  {refCount} pinned
-                                </Badge>
-                              ) : null}
                               {project.available === false ? (
                                 <Badge ink={false} size="sm" variant="warning">
                                   Unavailable
@@ -328,22 +285,28 @@ function WorkspaceSettings(): React.JSX.Element {
                   </section>
                 )
               })}
+              {projects.length > WORKSPACES_VISIBLE_CAP ? (
+                <div className="flex justify-center px-4 py-2">
+                  <Button
+                    ink={false}
+                    onClick={() => setShowAllProjects((prev) => !prev)}
+                    size="xs"
+                    type="button"
+                    variant="ghost"
+                  >
+                    {showAllProjects ? 'Show less' : `Show more (${hiddenProjectsCount})`}
+                  </Button>
+                </div>
+              ) : null}
             </SettingsSectionCard>
           </TooltipProvider>
         ) : (
           <SettingsSectionCard aria-label="Empty workspaces" padded={false}>
             <Empty className="rounded-xl border-0 bg-transparent py-12" ink={false}>
               <EmptyHeader>
-                <EmptyMedia
-                  className="size-10 rounded-xl bg-surface-well text-text-tertiary"
-                  ink={false}
-                  variant="icon"
-                >
-                  <Folder aria-hidden="true" />
-                </EmptyMedia>
                 <EmptyTitle>No workspaces yet</EmptyTitle>
                 <EmptyDescription>
-                  Add a local folder to start a workspace for project conversations and skills.
+                  Add a local folder to start a workspace for conversations and skills.
                 </EmptyDescription>
               </EmptyHeader>
               <EmptyContent>
@@ -355,7 +318,7 @@ function WorkspaceSettings(): React.JSX.Element {
                   type="button"
                 >
                   <PlusIcon aria-hidden="true" />
-                  Add Workspace
+                  Add workspace
                 </Button>
               </EmptyContent>
             </Empty>
@@ -365,19 +328,19 @@ function WorkspaceSettings(): React.JSX.Element {
         {workspacePreferences ? (
           <SettingsSectionCard
             contentClassName={settingsRowListClass}
-            description="Control automatic loading of repository instructions such as AGENTS.md, CLAUDE.md, and DESIGN.md."
-            icon={<BookOpen />}
             padded={false}
-            title="Workspace context & guidance"
+            title="Workspace guidance"
           >
             <SettingsRow
-              help="Discover and inject workspace guidance files on new turns."
+              htmlFor={guidanceToggleId}
               title="Auto-load repository guidance"
+              tooltip="Discover and include repository guidance files such as AGENTS.md, CLAUDE.md, and DESIGN.md on new turns."
             >
               <Toggle
                 aria-label="Auto-load repository guidance"
                 checked={workspacePreferences.discoverGuidance}
                 disabled={savingWorkspacePrefs}
+                id={guidanceToggleId}
                 ink={false}
                 onCheckedChange={(discoverGuidance) =>
                   void patchWorkspacePrefs({ discoverGuidance })
@@ -400,17 +363,16 @@ function WorkspaceSettings(): React.JSX.Element {
                 }}
                 resetDisabled={savingWorkspacePrefs}
                 resetLabel="Reset overrides"
-                summary="Follow global default"
-                title="Per-workspace guidance overrides"
+                title="Per-workspace overrides"
               >
-                {projects.map((project) => {
+                {visibleOverrides.map((project) => {
                   const savedOverride = workspacePreferences.projects.find(
                     (entry) => entry.id === project.id
                   )?.discoverGuidance
                   const choice: ProjectGuidanceChoice =
                     savedOverride === undefined ? 'inherit' : savedOverride ? 'on' : 'off'
                   return (
-                    <SettingsRow help={project.rootPath} key={project.id} title={project.name}>
+                    <SettingsRow key={project.id} title={project.name} tooltip={project.rootPath}>
                       <SettingsSegmentedControl
                         aria-label={`Guidance discovery for ${project.name}`}
                         disabled={savingWorkspacePrefs}
@@ -429,6 +391,19 @@ function WorkspaceSettings(): React.JSX.Element {
                     </SettingsRow>
                   )
                 })}
+                {projects.length > WORKSPACES_VISIBLE_CAP ? (
+                  <div className="flex justify-center px-4 py-2">
+                    <Button
+                      ink={false}
+                      onClick={() => setShowAllOverrides((prev) => !prev)}
+                      size="xs"
+                      type="button"
+                      variant="ghost"
+                    >
+                      {showAllOverrides ? 'Show less' : `Show more (${hiddenOverridesCount})`}
+                    </Button>
+                  </div>
+                ) : null}
               </SettingsAdvancedDisclosure>
             ) : null}
           </SettingsSectionCard>

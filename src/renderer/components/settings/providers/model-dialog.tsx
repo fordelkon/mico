@@ -20,7 +20,7 @@ import { ModelParametersSchema, type ProviderConfiguration } from '@shared/data/
 import { Trash2Icon } from 'lucide-react'
 import * as React from 'react'
 
-import { SettingsAlert } from '../settings-shell'
+import { SettingsAlert, SettingsHelpTip } from '../settings-shell'
 import '../settings-controls.css'
 
 const contextPresets = [
@@ -35,7 +35,7 @@ const contextPresets = [
 
 type ModelEditor = {
   model?: CatalogModel
-  trigger: HTMLButtonElement
+  trigger?: HTMLButtonElement
 }
 
 function ModelDialog({
@@ -142,7 +142,7 @@ function ModelDialog({
         className="flex max-h-[calc(100dvh-3rem)] min-h-0 flex-col gap-0 [--dialog-p:1.5rem] font-sans sm:max-w-120"
         onCloseAutoFocus={(event) => {
           event.preventDefault()
-          trigger.focus()
+          trigger?.focus()
         }}
       >
         <DialogHeader className="pb-4">
@@ -191,7 +191,7 @@ function ModelDialog({
                   <Field>
                     <FieldLabel htmlFor="model-context">Context window</FieldLabel>
                     <Input
-                      className="settings-number-bare font-mono tabular-nums"
+                      className="settings-number-bare tabular-nums"
                       id="model-context"
                       ink={false}
                       name="contextWindow"
@@ -205,7 +205,7 @@ function ModelDialog({
                   <Field>
                     <FieldLabel htmlFor="model-output">Max output</FieldLabel>
                     <Input
-                      className="settings-number-bare font-mono tabular-nums"
+                      className="settings-number-bare tabular-nums"
                       id="model-output"
                       ink={false}
                       name="maxTokens"
@@ -241,36 +241,48 @@ function ModelDialog({
                       {label}
                     </Button>
                   ))}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    ink={false}
-                    className="h-6 text-xs"
-                    onClick={() => {
-                      setContext('')
-                      setOutput('')
-                      setError(null)
-                    }}
-                  >
-                    Reset limits
-                  </Button>
+                  {context || output ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      ink={false}
+                      className="h-6 text-xs"
+                      onClick={() => {
+                        setContext('')
+                        setOutput('')
+                        setError(null)
+                      }}
+                    >
+                      Reset limits
+                    </Button>
+                  ) : null}
                 </div>
-                <p
-                  aria-live="polite"
-                  className="text-xs leading-relaxed text-text-secondary tabular-nums"
-                >
-                  {inputTokens !== undefined
-                    ? `${inputTokens.toLocaleString('en-US')} input tokens · ${(windowTokens - inputTokens).toLocaleString('en-US')} reserved for output`
-                    : context
-                      ? 'Enter a valid context window larger than the output limit.'
-                      : 'Leave limits blank to use model defaults.'}
-                </p>
+                {inputTokens !== undefined || context ? (
+                  <p
+                    aria-live="polite"
+                    className="text-xs leading-relaxed text-text-secondary tabular-nums"
+                  >
+                    {inputTokens !== undefined
+                      ? `${inputTokens.toLocaleString('en-US')} input tokens, ${(windowTokens - inputTokens).toLocaleString('en-US')} reserved for output`
+                      : 'Enter a valid context window larger than the output limit.'}
+                  </p>
+                ) : null}
               </div>
               <Field>
-                <FieldLabel htmlFor="model-temperature">Temperature</FieldLabel>
+                <div className="flex items-center gap-1.5">
+                  <FieldLabel htmlFor="model-temperature">Temperature</FieldLabel>
+                  <SettingsHelpTip
+                    content={
+                      protocol !== 'ollama'
+                        ? 'Lower values give more consistent answers. Set Thinking depth to Off in Chat to send temperature with your request.'
+                        : 'Lower values give more consistent answers.'
+                    }
+                    label="About temperature"
+                  />
+                </div>
                 <Input
-                  className="settings-number-bare font-mono tabular-nums"
+                  className="settings-number-bare tabular-nums"
                   id="model-temperature"
                   name="temperature"
                   type="number"
@@ -281,11 +293,6 @@ function ModelDialog({
                   placeholder={`Default (0–${maxTemperature})`}
                   defaultValue={model?.parameters?.temperature}
                 />
-                <p className="text-xs leading-relaxed text-text-secondary">
-                  Lower values give more consistent answers.{' '}
-                  {protocol !== 'ollama' &&
-                    'Set Thinking depth to Off in Chat to send temperature with your request.'}
-                </p>
               </Field>
             </fieldset>
           </DialogBody>
@@ -334,7 +341,7 @@ function ModelDialog({
             </Button>
             {!confirmingDelete ? (
               <Button type="submit" size="sm" disabled={saving || !modelId.trim()} ink={true}>
-                {saving ? 'Saving…' : model ? 'Save changes' : 'Add model'}
+                {saving ? 'Saving…' : model ? 'Save model' : 'Add model'}
               </Button>
             ) : null}
           </DialogFooter>

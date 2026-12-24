@@ -146,18 +146,78 @@ it('user adjusts custom input budget cap when opening advanced context settings,
 
   await user.click(await screen.findByRole('button', { name: /Advanced context & caching/ }))
   const budgetInput = screen.getByRole('spinbutton', {
-    name: 'Custom input budget cap in tokens'
+    name: 'Input token limit in tokens'
   })
   expect(budgetInput).toHaveValue('')
 
-  await user.click(
-    screen.getByRole('button', { name: 'Increase Custom input budget cap in tokens' })
-  )
+  await user.click(screen.getByRole('button', { name: 'Increase Input token limit in tokens' }))
   expect(currentPrefs.desktop.applicationInputBudgetTokens).toBe(48_000)
   expect(budgetInput).toHaveValue('48000')
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
 
-  await user.click(screen.getByRole('button', { name: 'Reset input budget cap to Auto' }))
+  await user.click(screen.getByRole('button', { name: 'Reset input token limit to Auto' }))
   expect(currentPrefs.desktop.applicationInputBudgetTokens).toBeNull()
   expect(budgetInput).toHaveValue('')
+})
+
+it('user opens chat settings when model lacks reasoning support, then thinking depth hides and file edits remain configurable', async () => {
+  const user = userEvent.setup()
+  let currentPrefs = PreferencesSchema.parse({
+    desktop: {},
+    skills: {},
+    agents: {},
+    workspace: {}
+  })
+  const preferences: PreferencesAPI = {
+    get: vi.fn<PreferencesAPI['get']>(async () => currentPrefs),
+    update: vi.fn<PreferencesAPI['update']>(async (patch) => {
+      currentPrefs = PreferencesSchema.parse({
+        desktop: { ...currentPrefs.desktop, ...patch.desktop },
+        skills: { ...currentPrefs.skills, ...patch.skills },
+        agents: { ...currentPrefs.agents, ...patch.agents },
+        workspace: { ...currentPrefs.workspace, ...patch.workspace }
+      })
+      return currentPrefs
+    }),
+    migrateLegacy: vi.fn<PreferencesAPI['migrateLegacy']>(async () => currentPrefs),
+    onChange: vi.fn<PreferencesAPI['onChange']>(() => () => undefined)
+  }
+  const library: ProviderLibrary = {
+    configurations: [{ provider: 'ollama', baseUrl: 'http://localhost:11434', enabled: true }],
+    customProviders: [],
+    enabledProviderIds: ['ollama'],
+    models: [{ provider: 'ollama', id: 'a', modelId: 'a', displayName: 'First', enabled: true }],
+    selectedModelId: 'a',
+    selectedProviderId: null
+  }
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: {
+      chat: {
+        getCapabilities: vi.fn<ChatAPI['getCapabilities']>().mockResolvedValue(null)
+      },
+      preferences,
+      providers: {
+        getLibrary: vi.fn<ProvidersAPI['getLibrary']>().mockResolvedValue(library),
+        saveLibrary: vi.fn<ProvidersAPI['saveLibrary']>().mockResolvedValue(library)
+      },
+      windowControls: {
+        onProviderDraftFlush: vi.fn<WindowControlsAPI['onProviderDraftFlush']>(
+          () => () => undefined
+        )
+      }
+    }
+  })
+
+  render(
+    <ProviderLibraryProvider>
+      <ChatSettings />
+    </ProviderLibraryProvider>
+  )
+
+  const acceptEdits = await screen.findByRole('button', { name: 'Accept edits' })
+  await user.click(acceptEdits)
+  expect(currentPrefs.agents.defaultPermissionMode).toBe('acceptEdits')
+  expect(screen.queryByRole('button', { name: 'Thinking depth' })).toBeNull()
+  expect(screen.queryByText('Not supported')).toBeNull()
 })

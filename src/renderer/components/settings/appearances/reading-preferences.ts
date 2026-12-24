@@ -154,19 +154,19 @@ function stripLegacyReadingHostKeys(): void {
   }
 }
 
-const fonts = {
+const readingInterfaceFonts = {
   default: '',
   system: 'system-ui, sans-serif',
   noto: '"Noto Sans SC", system-ui, sans-serif'
-}
-const codeFonts = {
+} as const
+const readingCodeFonts = {
   jetbrains: '',
   system: 'ui-monospace, monospace',
   menlo: 'Menlo, ui-monospace, monospace',
   consolas: 'Consolas, ui-monospace, monospace'
-}
-const widths = { narrow: '38rem', standard: '48rem', wide: '64rem', full: '100%' }
-const leading = { compact: '1.5', normal: '1.75', loose: '2' }
+} as const
+const readingWidths = { narrow: '38rem', standard: '48rem', wide: '64rem', full: '100%' } as const
+const readingLineHeights = { compact: '1.5', normal: '1.75', loose: '2' } as const
 
 function useReadingLayout(): ReadingPreferences['density'] {
   const { interfaceFont, codeFont, replyFont, fontSize, lineHeight, width, density } =
@@ -174,11 +174,11 @@ function useReadingLayout(): ReadingPreferences['density'] {
   React.useLayoutEffect(() => {
     const { style } = document.documentElement
     const values = {
-      '--font-family-sans': fonts[interfaceFont],
-      '--font-family-mono': codeFonts[codeFont],
-      '--chat-column-max-width': widths[width],
+      '--font-family-sans': readingInterfaceFonts[interfaceFont],
+      '--font-family-mono': readingCodeFonts[codeFont],
+      '--chat-column-max-width': readingWidths[width],
       '--chat-reply-size': `${fontSize}px`,
-      '--chat-reply-leading': leading[lineHeight],
+      '--chat-reply-leading': readingLineHeights[lineHeight],
       '--chat-reply-font': `var(--font-${replyFont})`
     }
     for (const [name, value] of Object.entries(values)) style.setProperty(name, value)
@@ -192,10 +192,14 @@ function useReadingLayout(): ReadingPreferences['density'] {
 export {
   defaultChat,
   defaultReading,
+  type ReadingPreferences,
+  readingCodeFonts,
+  readingInterfaceFonts,
+  readingLineHeights,
+  readingWidths,
   readLegacyReadingHostMigration,
   stripLegacyReadingHostKeys,
   useReadingEditor,
   useReadingLayout,
-  useReadingPreferences,
-  type ReadingPreferences
+  useReadingPreferences
 }

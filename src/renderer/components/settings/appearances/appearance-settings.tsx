@@ -1,22 +1,20 @@
 import { RadioCardItem, RadioGroup } from '@mico/ui'
 import {
   type Appearance,
-  getCodeThemes,
   getThemePresets,
   isThemePresetId,
   type ThemePreset
 } from '@shared/theme/theme-registry'
-import { Monitor, Moon, Palette, Sun } from 'lucide-react'
+import { Monitor, Moon, Sun } from 'lucide-react'
 import * as React from 'react'
 
 import { useAppearance } from '../../appearance-provider'
 import { SettingsSegmentedControl } from '../settings-controls'
 import { SettingsAlert, SettingsPageShell, SettingsSectionCard } from '../settings-shell'
-import { CodeThemeMenu } from './code-theme-menu'
 import { ReadingSettings } from './reading-settings'
 import './appearance-settings.css'
 
-const modeLabels = { dark: 'Dark Mode Theme', light: 'Light Mode Theme' } as const
+const modeLabels = { dark: 'Dark theme', light: 'Light theme' } as const
 const appearanceOptions = [
   { icon: Sun, label: 'Light', value: 'light' },
   { icon: Moon, label: 'Dark', value: 'dark' },
@@ -157,9 +155,7 @@ function ThemePreferenceSection(): React.JSX.Element {
   return (
     <SettingsSectionCard
       className="appearance-settings__panel"
-      description="Choose how Mico matches your preferred appearance."
       headingId="theme-heading"
-      icon={<Palette />}
       surface="plain"
       title="Theme"
     >
@@ -199,17 +195,12 @@ function ThemePreferenceSection(): React.JSX.Element {
             value={value}
           >
             <AppearanceModePreview mode={value} />
-            <span className="flex w-full min-w-0 items-center justify-between gap-2 px-0.5">
-              <span className="appearance-settings__theme-label min-w-0">
-                <Icon
-                  aria-hidden="true"
-                  className="size-3.5 shrink-0 text-text-secondary transition-colors duration-150 motion-reduce:transition-none"
-                />
-                <span className="truncate">{label}</span>
-              </span>
-              {preference === value ? (
-                <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-brand" />
-              ) : null}
+            <span className="appearance-settings__theme-label w-full min-w-0 px-0.5">
+              <Icon
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-text-secondary transition-colors duration-150 motion-reduce:transition-none"
+              />
+              <span className="truncate">{label}</span>
             </span>
           </RadioCardItem>
         ))}
@@ -220,82 +211,44 @@ function ThemePreferenceSection(): React.JSX.Element {
 
 function AppearanceSection({
   appearance,
-  activeAppearance,
   onSelectAppearance
 }: {
   appearance: Appearance
-  activeAppearance: Appearance
   onSelectAppearance: (next: Appearance) => void
 }): React.JSX.Element {
   const { setThemePreferences, theme } = useAppearance()
-  const codeThemeLabelId = React.useId()
   const keyboardNavPendingRef = React.useRef(false)
   const presets = getThemePresets(appearance)
   const selectedPreset = appearance === 'light' ? theme.themePresetLight : theme.themePresetDark
-  const selectedCodeTheme = appearance === 'light' ? theme.codeThemeLight : theme.codeThemeDark
 
-  const update = (
-    change: Partial<
-      Pick<
-        typeof theme,
-        'codeThemeDark' | 'codeThemeLight' | 'themePresetDark' | 'themePresetLight'
-      >
-    >
-  ): void => {
+  const selectPreset = (presetId: (typeof presets)[number]['id']): void => {
     void setThemePreferences({
       appearancePreference: theme.appearancePreference,
       codeThemeDark: theme.codeThemeDark,
       codeThemeLight: theme.codeThemeLight,
-      themePresetDark: theme.themePresetDark,
-      themePresetLight: theme.themePresetLight,
-      ...change
+      themePresetDark: appearance === 'dark' ? presetId : theme.themePresetDark,
+      themePresetLight: appearance === 'light' ? presetId : theme.themePresetLight
     })
-  }
-  const selectCodeTheme = (value: string): void => {
-    const codeTheme = getCodeThemes(appearance).find((id) => id === value) ?? 'auto'
-    update(appearance === 'light' ? { codeThemeLight: codeTheme } : { codeThemeDark: codeTheme })
-  }
-  const selectPreset = (presetId: (typeof presets)[number]['id']): void => {
-    update(appearance === 'light' ? { themePresetLight: presetId } : { themePresetDark: presetId })
   }
 
   return (
     <SettingsSectionCard
       action={
-        <div className="flex flex-wrap items-center gap-3">
-          <SettingsSegmentedControl
-            aria-label="Edit scheme for mode"
-            onValueChange={onSelectAppearance}
-            options={[
-              { value: 'light', label: activeAppearance === 'light' ? 'Light •' : 'Light' },
-              { value: 'dark', label: activeAppearance === 'dark' ? 'Dark •' : 'Dark' }
-            ]}
-            value={appearance}
-          />
-          <div className="appearance-settings__code-theme">
-            <span className="text-xs font-medium text-text-tertiary" id={codeThemeLabelId}>
-              Code theme
-            </span>
-            <CodeThemeMenu
-              appearance={appearance}
-              codeThemes={getCodeThemes(appearance)}
-              labelledBy={codeThemeLabelId}
-              onValueChange={selectCodeTheme}
-              value={selectedCodeTheme}
-            />
-          </div>
-        </div>
+        <SettingsSegmentedControl
+          aria-label="Edit scheme for mode"
+          onValueChange={onSelectAppearance}
+          options={[
+            { value: 'light', label: 'Light' },
+            { value: 'dark', label: 'Dark' }
+          ]}
+          value={appearance}
+        />
       }
       className="appearance-settings__panel"
-      description={
-        appearance === activeAppearance
-          ? `Select a color scheme for ${appearance} mode.`
-          : `Editing ${appearance} mode scheme — applies automatically when ${appearance} mode is active.`
-      }
       headingId={`${appearance}-theme-heading`}
-      icon={appearance === 'light' ? <Sun /> : <Moon />}
       surface="plain"
       title={modeLabels[appearance]}
+      tooltip="Choose color schemes separately for light and dark mode."
     >
       <RadioGroup
         aria-label={`${appearance} themes`}
@@ -333,13 +286,8 @@ function AppearanceSection({
             value={preset.id}
           >
             <PresetSheetPreview appearance={appearance} preset={preset} />
-            <span className="flex w-full min-w-0 items-center justify-between gap-2 px-0.5">
-              <span className="appearance-settings__preset-label truncate text-[13px] font-medium text-text-primary">
-                {preset.label}
-              </span>
-              {selectedPreset === preset.id ? (
-                <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-brand" />
-              ) : null}
+            <span className="appearance-settings__preset-label w-full min-w-0 truncate px-0.5 text-[13px] font-medium text-text-primary">
+              {preset.label}
             </span>
           </RadioCardItem>
         ))}
@@ -361,20 +309,14 @@ function AppearanceSettings(): React.JSX.Element {
       : resolvedAppearance
 
   return (
-    <SettingsPageShell
-      contentClassName="min-w-0"
-      description="Choose your theme, typography and conversation layout."
-      icon={<Palette />}
-      title="Appearance"
-    >
+    <SettingsPageShell contentClassName="min-w-0" title="Appearance">
       {error ? <SettingsAlert variant="destructive">{error}</SettingsAlert> : null}
       <ThemePreferenceSection />
       <AppearanceSection
-        activeAppearance={resolvedAppearance}
         appearance={editingAppearance}
         onSelectAppearance={(target) => setEditingOverride({ base: resolvedAppearance, target })}
       />
-      <ReadingSettings />
+      <ReadingSettings appearance={editingAppearance} />
     </SettingsPageShell>
   )
 }

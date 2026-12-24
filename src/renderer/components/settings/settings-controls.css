@@ -149,7 +149,7 @@
   background: transparent;
   padding: 0;
   color: var(--text-primary);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.75rem;
   font-weight: 500;
   line-height: 1.25;
@@ -171,10 +171,11 @@
 .settings-number__unit {
   flex-shrink: 0;
   color: var(--text-tertiary);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.6875rem;
   font-weight: 400;
   line-height: 1;
+  font-variant-numeric: tabular-nums;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -284,14 +285,14 @@
 @media (hover: hover) and (pointer: fine) {
   .settings-range:not(:disabled):hover::-webkit-slider-thumb {
     transform: scale(1.08);
-    box-shadow: 0 0 0 3px var(--brand-surface);
+    border-color: color-mix(in srgb, var(--brand) 82%, var(--text-primary));
   }
 }
 
 .settings-range:not(:disabled):active::-webkit-slider-thumb {
   cursor: grabbing;
   transform: scale(0.96);
-  box-shadow: 0 0 0 4px var(--brand-border);
+  border-color: color-mix(in srgb, var(--brand) 76%, var(--text-primary));
 }
 
 .settings-range:focus-visible::-webkit-slider-thumb {
@@ -329,14 +330,14 @@
 @media (hover: hover) and (pointer: fine) {
   .settings-range:not(:disabled):hover::-moz-range-thumb {
     transform: scale(1.08);
-    box-shadow: 0 0 0 3px var(--brand-surface);
+    border-color: color-mix(in srgb, var(--brand) 82%, var(--text-primary));
   }
 }
 
 .settings-range:not(:disabled):active::-moz-range-thumb {
   cursor: grabbing;
   transform: scale(0.96);
-  box-shadow: 0 0 0 4px var(--brand-border);
+  border-color: color-mix(in srgb, var(--brand) 76%, var(--text-primary));
 }
 
 .settings-range:focus-visible::-moz-range-thumb {

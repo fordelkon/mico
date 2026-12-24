@@ -20,7 +20,7 @@ type WorkspaceSettingsState = {
   confirmArchive: () => Promise<void>
 }
 
-const loadErrorMessage = 'Workspaces could not be loaded. Try opening Workspace Settings again.'
+const loadErrorMessage = 'Workspaces could not be loaded. Try opening Workspaces again.'
 
 /** Owns workspace settings state and the renderer-to-main workspace seam. */
 function useWorkspaceSettings(): WorkspaceSettingsState {

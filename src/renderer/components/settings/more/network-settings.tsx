@@ -1,12 +1,8 @@
-import { Badge, Button, Spinner } from '@mico/ui'
-import {
-  DEFAULT_TIMEOUTS,
-  type NetworkPreferences,
-  NetworkSettingsSchema
-} from '@shared/ipc/schemas/system-settings'
-import { GlobeIcon, ListFilterIcon, RadioIcon, RotateCcwIcon, TimerIcon } from 'lucide-react'
-import * as React from 'react'
-import { SettingsNumberField, settingsRowListClass } from '../settings-controls'
+import { Button } from '@mico/ui'
+import { DEFAULT_TIMEOUTS, type NetworkPreferences } from '@shared/ipc/schemas/system-settings'
+import { RotateCcwIcon } from 'lucide-react'
+import type * as React from 'react'
+import { SettingsNumberInput, settingsRowListClass } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
 import {
   SettingsAdvancedDisclosure,
@@ -21,261 +17,172 @@ type TimeoutKey = 'discovery' | 'firstResponse' | 'idle'
 interface TimeoutFieldSpec {
   key: TimeoutKey
   title: string
-  description: string
-  icon: React.ReactNode
+  tooltip: string
+  emptyStartValue: number
 }
 
 const fields: readonly TimeoutFieldSpec[] = [
   {
     key: 'discovery',
     title: 'Model discovery',
-    description: 'Time to fetch the model list or probe Ollama capabilities.',
-    icon: <ListFilterIcon />
+    tooltip: 'Maximum time to fetch available models and provider capabilities (1–3,600 seconds).',
+    emptyStartValue: 30
   },
   {
     key: 'firstResponse',
     title: 'First response',
-    description: 'Time from sending a request to receiving the first part of a reply.',
-    icon: <TimerIcon />
+    tooltip:
+      'Time from sending a request to receiving the first part of a reply (1–3,600 seconds).',
+    emptyStartValue: 60
   },
   {
     key: 'idle',
     title: 'Stream idle',
-    description: 'Maximum gap between parts of a streaming reply.',
-    icon: <RadioIcon />
+    tooltip: 'Maximum gap between parts of a streaming reply (1–3,600 seconds).',
+    emptyStartValue: 60
   }
 ]
 
-type NetworkDraft = {
-  discovery: number | string
-  firstResponse: number | string
-  idle: number | string
-  retry: {
-    maxAttempts: number | string
-    retryDelayMs: number | string
-  }
-}
-
-function TimeoutForm({
+function NetworkForm({
   saved,
   busy,
   save
 }: {
   saved: NetworkPreferences
   busy: boolean
-  save: (settings: NetworkPreferences) => void
+  save: (settings: NetworkPreferences, notice?: string) => Promise<void>
 }): React.JSX.Element {
-  const [values, setValues] = React.useState<NetworkDraft>({
-    discovery: saved.discovery,
-    firstResponse: saved.firstResponse,
-    idle: saved.idle,
-    retry: {
-      maxAttempts: saved.retry.maxAttempts,
-      retryDelayMs: saved.retry.retryDelayMs
-    }
-  })
-
-  const parsed = NetworkSettingsSchema.safeParse(values)
-  const invalidPaths = new Set(
-    parsed.success ? [] : parsed.error.issues.map((issue) => issue.path.join('.'))
-  )
-  const changed =
-    fields.some(({ key }) => values[key] !== saved[key]) ||
-    values.retry.maxAttempts !== saved.retry.maxAttempts ||
-    values.retry.retryDelayMs !== saved.retry.retryDelayMs
   const atDefaults =
-    fields.every(({ key }) => values[key] === DEFAULT_TIMEOUTS[key]) &&
-    values.retry.maxAttempts === DEFAULT_TIMEOUTS.retry.maxAttempts &&
-    values.retry.retryDelayMs === DEFAULT_TIMEOUTS.retry.retryDelayMs
+    fields.every(({ key }) => saved[key] === DEFAULT_TIMEOUTS[key]) &&
+    saved.retry.maxAttempts === DEFAULT_TIMEOUTS.retry.maxAttempts &&
+    saved.retry.retryDelayMs === DEFAULT_TIMEOUTS.retry.retryDelayMs
+
   const retryCustomizedCount =
-    (values.retry.maxAttempts !== DEFAULT_TIMEOUTS.retry.maxAttempts ? 1 : 0) +
-    (values.retry.retryDelayMs !== DEFAULT_TIMEOUTS.retry.retryDelayMs ? 1 : 0)
+    (saved.retry.maxAttempts !== DEFAULT_TIMEOUTS.retry.maxAttempts ? 1 : 0) +
+    (saved.retry.maxAttempts > 1 && saved.retry.retryDelayMs !== DEFAULT_TIMEOUTS.retry.retryDelayMs
+      ? 1
+      : 0)
+
+  const commit = async (next: NetworkPreferences, notice?: string): Promise<boolean> => {
+    await save(next, notice)
+    return true
+  }
 
   return (
-    <form
-      className="space-y-6"
-      onSubmit={(event) => {
-        event.preventDefault()
-        if (parsed.success && changed && !busy) save(parsed.data)
-      }}
-    >
+    <div className="space-y-4">
       <SettingsSectionCard
         contentClassName={settingsRowListClass}
-        description="Choose 0–3,600 seconds. Zero leaves the provider and system defaults in effect."
-        icon={<TimerIcon />}
         padded={false}
         title="Provider timeouts & retries"
+        tooltip="Leave a timeout empty to use provider and system defaults. Changes apply to new requests."
       >
-        {fields.map(({ key, title, description, icon }) => {
+        {fields.map(({ key, title, tooltip, emptyStartValue }) => {
           const inputId = `network-timeout-${key}`
-          const currentValue = values[key]
-          const invalid = invalidPaths.has(key)
+          const currentValue = saved[key]
 
           return (
-            <SettingsRow
-              badge={
-                currentValue === 0 ? (
-                  <Badge ink={false} size="sm" variant="secondary">
-                    Default
-                  </Badge>
-                ) : undefined
-              }
-              help={description}
-              htmlFor={inputId}
-              icon={icon}
-              key={key}
-              title={title}
-            >
-              <SettingsNumberField
+            <SettingsRow htmlFor={inputId} key={key} title={title} tooltip={tooltip}>
+              <SettingsNumberInput
                 aria-label={`${title} in seconds`}
+                clearLabel={`Reset ${title.toLowerCase()} timeout to default`}
                 coarseStep={30}
                 disabled={busy}
+                emptyStartValue={emptyStartValue}
                 id={inputId}
-                invalid={invalid}
                 max={3600}
-                min={0}
-                onValueChange={(raw) => {
-                  const trimmed = raw.trim()
-                  if (trimmed === '') {
-                    setValues({ ...values, [key]: '' })
-                    return
-                  }
-                  const num = /^\d+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : Number.NaN
-                  setValues({ ...values, [key]: Number.isSafeInteger(num) ? num : raw })
-                }}
+                min={1}
+                nullable
+                onCommit={(next) => commit({ ...saved, [key]: next ?? 0 })}
+                placeholder="Default"
                 step={5}
                 unit="sec"
-                value={String(currentValue)}
+                value={currentValue === 0 ? null : currentValue}
               />
             </SettingsRow>
           )
         })}
 
         <SettingsAdvancedDisclosure
-          title="Retries"
           customizedCount={retryCustomizedCount}
+          onReset={() => void commit({ ...saved, retry: { ...DEFAULT_TIMEOUTS.retry } })}
           resetDisabled={busy}
-          onReset={() =>
-            setValues({
-              ...values,
-              retry: { ...DEFAULT_TIMEOUTS.retry }
-            })
-          }
+          resetLabel="Reset retries"
+          title="Retries"
         >
           <SettingsRow
-            badge={
-              values.retry.maxAttempts === 1 ? (
-                <Badge ink={false} size="sm" variant="secondary">
-                  No retries
-                </Badge>
-              ) : undefined
-            }
-            help="Total attempts per model step (1–10) for transient network, timeout, and rate-limit errors. Set 1 to disable automatic retries."
             htmlFor="network-retry-attempts"
             title="Max attempts"
+            tooltip="Total attempts per model step (1–10) for transient network, timeout, and rate-limit errors. Set to 1 to disable retries."
           >
-            <SettingsNumberField
+            <SettingsNumberInput
               aria-label="Max attempts"
               coarseStep={5}
               disabled={busy}
               id="network-retry-attempts"
-              invalid={invalidPaths.has('retry.maxAttempts')}
               max={10}
               min={1}
-              onValueChange={(raw) => {
-                const trimmed = raw.trim()
-                if (trimmed === '') {
-                  setValues({ ...values, retry: { ...values.retry, maxAttempts: '' } })
-                  return
-                }
-                const num = /^\d+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : Number.NaN
-                setValues({
-                  ...values,
-                  retry: {
-                    ...values.retry,
-                    maxAttempts: Number.isSafeInteger(num) ? num : raw
-                  }
-                })
+              onCommit={(next) => {
+                if (next === null) return undefined
+                return commit({ ...saved, retry: { ...saved.retry, maxAttempts: next } })
               }}
               step={1}
               unit="tries"
-              value={String(values.retry.maxAttempts)}
+              value={saved.retry.maxAttempts}
             />
           </SettingsRow>
 
-          <SettingsRow
-            help="Initial delay (0–30,000 ms) before retrying transient network or rate-limit errors; subsequent retries back off exponentially."
-            htmlFor="network-retry-delay"
-            title="Base retry backoff"
-          >
-            <SettingsNumberField
-              aria-label="Base retry backoff in milliseconds"
-              coarseStep={1000}
-              disabled={busy || values.retry.maxAttempts === 1}
-              id="network-retry-delay"
-              invalid={invalidPaths.has('retry.retryDelayMs')}
-              max={30_000}
-              min={0}
-              onValueChange={(raw) => {
-                const trimmed = raw.trim()
-                if (trimmed === '') {
-                  setValues({ ...values, retry: { ...values.retry, retryDelayMs: '' } })
-                  return
-                }
-                const num = /^\d+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : Number.NaN
-                setValues({
-                  ...values,
-                  retry: {
-                    ...values.retry,
-                    retryDelayMs: Number.isSafeInteger(num) ? num : raw
-                  }
-                })
-              }}
-              step={100}
-              unit="ms"
-              value={String(values.retry.retryDelayMs)}
-            />
-          </SettingsRow>
+          {saved.retry.maxAttempts > 1 ? (
+            <SettingsRow
+              htmlFor="network-retry-delay"
+              title="Initial retry delay"
+              tooltip="Initial wait (0–30,000 ms) before retrying transient network or rate-limit errors; subsequent retries back off exponentially."
+            >
+              <SettingsNumberInput
+                aria-label="Initial retry delay in milliseconds"
+                coarseStep={1000}
+                disabled={busy}
+                id="network-retry-delay"
+                max={30_000}
+                min={0}
+                onCommit={(next) => {
+                  if (next === null) return undefined
+                  return commit({ ...saved, retry: { ...saved.retry, retryDelayMs: next } })
+                }}
+                step={100}
+                unit="ms"
+                value={saved.retry.retryDelayMs}
+              />
+            </SettingsRow>
+          ) : null}
         </SettingsAdvancedDisclosure>
       </SettingsSectionCard>
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex justify-end px-0.5">
         <Button
           disabled={busy || atDefaults}
           ink={false}
-          onClick={() => setValues(DEFAULT_TIMEOUTS)}
+          onClick={() => void commit(DEFAULT_TIMEOUTS, 'Network defaults restored.')}
           size="sm"
           type="button"
-          variant="ghost"
+          variant="outline"
         >
           <RotateCcwIcon />
           Restore defaults
         </Button>
-        <Button disabled={busy || !changed || !parsed.success} ink={true} size="sm" type="submit">
-          {busy ? <Spinner /> : null}
-          Save changes
-        </Button>
       </div>
-    </form>
+    </div>
   )
 }
 
 function NetworkSettings(): React.JSX.Element {
   const state = useSystemSettings('network')
   return (
-    <SettingsPageShell
-      description="Control provider timeouts and automatic retry policy. Changes apply to new requests."
-      icon={<GlobeIcon />}
-      title="Network"
-    >
+    <SettingsPageShell title="Network">
       <SystemFeedback state={state} />
       {state.data?.kind === 'network' ? (
-        <TimeoutForm
+        <NetworkForm
           busy={state.busy}
-          key={`${state.data.settings.discovery}-${state.data.settings.firstResponse}-${state.data.settings.idle}-${state.data.settings.retry.maxAttempts}-${state.data.settings.retry.retryDelayMs}`}
-          save={(settings) =>
-            void state.run({ action: 'save-network', settings }, 'Network settings saved.')
-          }
+          save={(settings, notice = '') => state.run({ action: 'save-network', settings }, notice)}
           saved={state.data.settings}
         />
       ) : null}

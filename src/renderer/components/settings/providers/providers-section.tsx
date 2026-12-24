@@ -7,12 +7,12 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  AlertDialogTrigger,
   Badge,
   Button,
   Field,
   FieldError,
   FieldLabel,
+  IconTooltipButton,
   Input,
   InputGroup,
   InputGroupAddon,
@@ -44,10 +44,8 @@ import type { SecretEntry } from '@shared/ipc/schemas/secrets'
 import {
   ArrowRightIcon,
   CheckCircle2Icon,
-  CircleXIcon,
   EyeIcon,
   EyeOffIcon,
-  KeyRoundIcon,
   PlusIcon,
   Trash2Icon,
   XIcon
@@ -59,11 +57,10 @@ import { useSettingsNavigation } from '../settings-main'
 import {
   SettingsAdvancedDisclosure,
   SettingsAlert,
-  SettingsDetails,
+  SettingsHelpTip,
   SettingsSectionCard
 } from '../settings-shell'
-import { ProviderIconPicker, customProviderApiFormats } from './custom-provider-dialog'
-import { GlidingRadioSelect } from './gliding-radio-select'
+import { customProviderApiFormats, ProviderIconPicker } from './custom-provider-dialog'
 import { ProviderModelsSection } from './provider-models-section'
 import { ProviderTestMenu, type ProviderTestState } from './provider-test-menu'
 
@@ -146,12 +143,12 @@ function SecretHeadersEditor({
   return (
     <div className="space-y-2.5 border-t border-border-hairline pt-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
+        <div className="flex items-center gap-1.5">
           <p className="text-xs font-medium text-text-primary">Secret headers</p>
-          <p className="text-[11px] leading-relaxed text-text-tertiary">
-            Inject credentials from your Secrets vault into request headers without storing raw
-            tokens in provider config.
-          </p>
+          <SettingsHelpTip
+            content="Inject credentials from your Secrets vault into request headers without storing raw tokens in provider config."
+            label="About secret headers"
+          />
         </div>
         {onManageSecrets ? (
           <Button ink={false} onClick={onManageSecrets} size="xs" type="button" variant="ghost">
@@ -162,26 +159,21 @@ function SecretHeadersEditor({
       </div>
 
       {secretHeaders.length > 0 ? (
-        <div className="space-y-1.5">
+        <div className="divide-y divide-border-hairline">
           {secretHeaders.map((item) => {
             const secretName = secretById.get(item.secretId)
             return (
               <div
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-hairline bg-surface-primary px-2.5 py-1.5 text-xs"
+                className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
                 key={item.name}
               >
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
                   <code className="font-mono text-text-primary">{item.name}</code>
                   {item.prefix ? (
-                    <Badge ink={false} size="sm" variant="secondary">
-                      {item.prefix.trim()}
-                    </Badge>
+                    <span className="text-text-tertiary">{item.prefix.trim()}</span>
                   ) : null}
                   {secretName ? (
-                    <Badge ink={false} size="sm" variant="outline">
-                      <KeyRoundIcon aria-hidden="true" className="size-2.5" />
-                      {secretName}
-                    </Badge>
+                    <span className="truncate text-text-secondary">{secretName}</span>
                   ) : (
                     <Badge ink={false} size="sm" variant="warning">
                       Missing secret
@@ -248,7 +240,7 @@ function SecretHeadersEditor({
           variant="outline"
         >
           <PlusIcon aria-hidden="true" />
-          Add
+          Add header
         </Button>
       </div>
       {error ? (
@@ -274,7 +266,7 @@ function ProvidersSection({
     useProviderLibraryActions()
   const { library, saveError } = useProviderLibraryState()
   const [isApiKeyVisible, setIsApiKeyVisible] = React.useState(false)
-  const [hasFetchedModels, setHasFetchedModels] = React.useState(false)
+  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = React.useState(false)
   const [isTestingModel, setIsTestingModel] = React.useState(false)
   const [testState, setTestState] = React.useState<ProviderTestState>('idle')
   const [secrets, setSecrets] = React.useState<SecretEntry[]>([])
@@ -316,7 +308,7 @@ function ProvidersSection({
     headers: {}
   }
   const models = library.models.filter((model) => model.providerId === providerId)
-  const hasModels = hasFetchedModels || models.length > 0
+  const hasModels = models.length > 0
 
   const activeHeaders = customProvider ? customProvider.headers : (configuration.headers ?? {})
   const activeSecretHeaders = customProvider
@@ -366,7 +358,7 @@ function ProvidersSection({
         modelId,
         parameters
       })
-      setStatus({ kind: 'success', message: `${modelId} is ready to use.`, metrics })
+      setStatus({ kind: 'success', message: `${modelId} ready`, metrics })
       setTestState('success')
     } catch (error) {
       setStatus({
@@ -479,112 +471,51 @@ function ProvidersSection({
   return (
     <section aria-label="Provider configuration" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-3xl px-6 py-5 sm:px-8">
-        <header className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex min-w-0 flex-1 items-start gap-3.5">
-            <span
-              aria-hidden="true"
-              className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border border-border-hairline bg-surface-well text-text-secondary"
-            >
-              <ProviderIcon
-                className="size-5 rounded-sm"
-                customIcon={customProvider?.icon}
-                providerId={providerId}
-              />
-            </span>
-            <div className="min-w-0 flex-1">
-              <h2 className="truncate font-serif text-xl leading-tight font-semibold tracking-heading text-text-primary">
-                {providerLabel}
-              </h2>
-              <p className="mt-1 text-xs text-text-tertiary">
-                {models.filter((model) => model.enabled).length} of {models.length}{' '}
-                {models.length === 1 ? 'model' : 'models'} enabled
-              </p>
-              {status ? (
-                <div className="mt-3 flex flex-wrap items-center gap-1.5" role="status">
-                  {status.kind === 'success' ? (
-                    <>
-                      <Badge ink={false} size="default" variant="success">
-                        <CheckCircle2Icon aria-hidden="true" />
-                        {status.message}
-                      </Badge>
-                      {status.metrics ? (
-                        <>
-                          <Badge
-                            className="font-mono text-[11px] tabular-nums"
-                            ink={false}
-                            size="sm"
-                            variant="secondary"
-                          >
-                            {formatDuration(status.metrics.durationMs)}
-                          </Badge>
-                          {status.metrics.timeToFirstTokenMs !== undefined ? (
-                            <Badge
-                              className="font-mono text-[11px] tabular-nums"
-                              ink={false}
-                              size="sm"
-                              variant="outline"
-                            >
-                              TTFT {formatDuration(status.metrics.timeToFirstTokenMs)}
-                            </Badge>
-                          ) : null}
-                          {status.metrics.tokensPerSecond !== undefined ? (
-                            <Badge
-                              className="font-mono text-[11px] tabular-nums"
-                              ink={false}
-                              size="sm"
-                              variant="outline"
-                            >
-                              {status.metrics.tokensPerSecond.toFixed(1)} tok/s
-                            </Badge>
-                          ) : null}
-                        </>
-                      ) : null}
-                    </>
-                  ) : (
-                    <Badge ink={false} size="default" variant="destructive">
-                      <CircleXIcon aria-hidden="true" />
-                      {status.message}
-                    </Badge>
-                  )}
-                </div>
-              ) : null}
-            </div>
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <ProviderIcon
+              className="size-6 shrink-0 rounded-md"
+              customIcon={customProvider?.icon}
+              providerId={providerId}
+            />
+            <h2 className="min-w-0 truncate font-serif text-xl leading-tight font-semibold tracking-heading text-text-primary">
+              {providerLabel}
+            </h2>
           </div>
           <div className="flex h-9 shrink-0 items-center gap-2.5">
             {customProvider ? (
-              <AlertDialog>
-                <AlertDialogTrigger asChild>
-                  <Button
-                    aria-label={`Delete ${providerLabel}`}
-                    className="rounded-lg text-text-tertiary transition-[background-color,color,transform] duration-150 ease-out hover:bg-danger-surface hover:text-danger active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
-                    ink={false}
-                    size="icon-sm"
-                    title={`Delete ${providerLabel}`}
-                    type="button"
-                    variant="ghost"
-                  >
-                    <Trash2Icon aria-hidden="true" />
-                  </Button>
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>Delete {providerLabel}?</AlertDialogTitle>
-                    <AlertDialogDescription>
-                      This removes the provider and its fetched models from Mico.
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel ink={false}>Cancel</AlertDialogCancel>
-                    <AlertDialogAction
-                      ink={false}
-                      onClick={() => void deleteCustomProvider()}
-                      variant="destructive"
-                    >
-                      Delete provider
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
+              <>
+                <IconTooltipButton
+                  className="rounded-lg text-text-tertiary transition-[background-color,color,transform] duration-150 ease-out hover:bg-danger-surface hover:text-danger active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+                  icon={<Trash2Icon aria-hidden="true" />}
+                  ink={false}
+                  label={`Delete ${providerLabel}`}
+                  onClick={() => setIsDeleteDialogOpen(true)}
+                  size="icon-sm"
+                  type="button"
+                  variant="ghost"
+                />
+                <AlertDialog onOpenChange={setIsDeleteDialogOpen} open={isDeleteDialogOpen}>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>Delete {providerLabel}?</AlertDialogTitle>
+                      <AlertDialogDescription>
+                        This removes the provider and its fetched models from Mico.
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel ink={false}>Cancel</AlertDialogCancel>
+                      <AlertDialogAction
+                        ink={false}
+                        onClick={() => void deleteCustomProvider()}
+                        variant="destructive"
+                      >
+                        Delete provider
+                      </AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
+              </>
             ) : null}
             {configuration.enabled ? (
               <ProviderTestMenu
@@ -607,6 +538,32 @@ function ProvidersSection({
             />
           </div>
         </header>
+        {status?.kind === 'success' ? (
+          <div
+            className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums"
+            role="status"
+          >
+            <span className="inline-flex items-center gap-1.5 font-medium text-success">
+              <CheckCircle2Icon aria-hidden="true" className="size-3.5 shrink-0" />
+              {status.message}
+            </span>
+            {status.metrics ? (
+              <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-0.5 text-text-tertiary">
+                <span>{formatDuration(status.metrics.durationMs)}</span>
+                {status.metrics.timeToFirstTokenMs !== undefined ? (
+                  <span>{formatDuration(status.metrics.timeToFirstTokenMs)} first token</span>
+                ) : null}
+                {status.metrics.tokensPerSecond !== undefined ? (
+                  <span>{status.metrics.tokensPerSecond.toFixed(1)} tokens/sec</span>
+                ) : null}
+              </span>
+            ) : null}
+          </div>
+        ) : status?.kind === 'error' ? (
+          <SettingsAlert className="mt-4" variant="destructive">
+            {status.message}
+          </SettingsAlert>
+        ) : null}
         {saveError ? (
           <SettingsAlert
             action={
@@ -685,7 +642,7 @@ function ProvidersSection({
                 <>
                   <Field>
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <FieldLabel htmlFor={`${providerId}-api-key`}>API Key (Optional)</FieldLabel>
+                      <FieldLabel htmlFor={`${providerId}-api-key`}>API key (optional)</FieldLabel>
                       <SettingsSegmentedControl
                         aria-label="API key source"
                         onValueChange={switchKeyMode}
@@ -769,42 +726,17 @@ function ProvidersSection({
                   </Field>
                   <fieldset aria-label="API format" className="space-y-1.5">
                     <legend className="text-sm font-medium text-foreground">API format</legend>
-                    <GlidingRadioSelect
+                    <RadioSelect
+                      align="start"
                       aria-label="API format"
+                      ink={false}
                       onValueChange={(apiFormat) => saveCustomProvider({ apiFormat })}
                       options={customProviderApiFormats}
                       value={customProvider.apiFormat}
                     />
                   </fieldset>
                 </>
-              ) : (
-                <SettingsDetails title="Set up Ollama">
-                  <div className="space-y-2 text-xs leading-relaxed text-text-secondary">
-                    <p>
-                      <a
-                        className="font-medium text-brand underline underline-offset-4"
-                        href="https://ollama.com/download"
-                        rel="noreferrer"
-                        target="_blank"
-                      >
-                        Install Ollama
-                      </a>{' '}
-                      and start it locally with{' '}
-                      <code className="rounded bg-inline-code px-1.5 py-0.5 font-mono text-[11px]">
-                        ollama serve
-                      </code>
-                      .
-                    </p>
-                    <p>
-                      Download a model with{' '}
-                      <code className="rounded bg-inline-code px-1.5 py-0.5 font-mono text-[11px]">
-                        ollama pull llama3.2
-                      </code>
-                      , then select Fetch below.
-                    </p>
-                  </div>
-                </SettingsDetails>
-              )}
+              ) : null}
             </div>
 
             <SettingsAdvancedDisclosure
@@ -817,11 +749,16 @@ function ProvidersSection({
                 applySecretHeaders([])
               }}
               resetLabel="Clear headers"
-              summary="Optional"
               title="Custom headers & secrets"
             >
               <Field invalid={Boolean(fieldErrors.headers)}>
-                <FieldLabel htmlFor={`${providerId}-headers`}>Custom headers (JSON)</FieldLabel>
+                <div className="flex items-center gap-1.5">
+                  <FieldLabel htmlFor={`${providerId}-headers`}>Custom headers</FieldLabel>
+                  <SettingsHelpTip
+                    content="Provide a JSON object mapping header names to string values."
+                    label="About custom headers"
+                  />
+                </div>
                 <Textarea
                   aria-invalid={Boolean(fieldErrors.headers) || undefined}
                   className="min-h-24 font-mono text-xs"
@@ -873,7 +810,6 @@ function ProvidersSection({
               setStatus(null)
               setTestState('idle')
             }}
-            onModelsFetched={() => setHasFetchedModels(true)}
             onStatusChange={setStatus}
             providerConfiguration={providerConfiguration}
             providerId={providerId}

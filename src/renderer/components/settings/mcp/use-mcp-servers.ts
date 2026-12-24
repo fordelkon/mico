@@ -1,4 +1,4 @@
-import { type McpSavedServer, McpServerSchema, type McpServer } from '@shared/ipc/schemas/mcp'
+import { type McpSavedServer, type McpServer, McpServerSchema } from '@shared/ipc/schemas/mcp'
 import * as React from 'react'
 
 type McpServersState = {
@@ -11,8 +11,7 @@ type McpServersState = {
   toggleEnabled: (server: McpSavedServer, enabled: boolean) => Promise<boolean>
 }
 
-const loadErrorMessage =
-  'Could not load MCP servers. Check mcp-servers.json in your application data folder, then reopen Mico.'
+const loadErrorMessage = 'Could not load MCP servers. Restart Mico and try again.'
 
 /** Owns the MCP server catalog lifecycle and its renderer-to-main seam. */
 function useMcpServers(): McpServersState {
@@ -90,4 +89,4 @@ function useMcpServers(): McpServersState {
   return { servers, busy, error, reload, accept, remove, toggleEnabled }
 }
 
-export { useMcpServers, type McpServersState }
+export { type McpServersState, useMcpServers }

@@ -1,6 +1,5 @@
 import type { ThinkingSelection } from '@mico/coding-agent/contracts'
 import {
-  Badge,
   Button,
   Dialog,
   DialogBody,
@@ -10,7 +9,6 @@ import {
   DialogHeader,
   DialogTitle,
   Field,
-  FieldDescription,
   FieldLabel,
   IconTooltipButton,
   Input,
@@ -27,28 +25,22 @@ import {
   type PromptPresetSetting,
   type ResearchRole
 } from '@shared/ipc/schemas/agent-settings'
-import {
-  BotIcon,
-  CheckIcon,
-  GaugeIcon,
-  PencilIcon,
-  PlusIcon,
-  ShieldCheckIcon,
-  SparklesIcon,
-  TelescopeIcon,
-  Trash2Icon
-} from 'lucide-react'
+import { PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react'
 import * as React from 'react'
 import { BackgroundModel } from '../background-model'
 import {
   type SegmentedOption,
-  SettingsNumberField,
   SettingsNumberInput,
   SettingsSegmentedControl,
   settingsRowListClass
 } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
-import { SettingsAdvancedDisclosure, SettingsAlert, SettingsSectionCard } from '../settings-shell'
+import {
+  SettingsAdvancedDisclosure,
+  SettingsAlert,
+  SettingsHelpTip,
+  SettingsSectionCard
+} from '../settings-shell'
 import { PolicyPage, type PolicyPatch } from './policy-page'
 
 type Research = AgentSettings['research']
@@ -58,13 +50,13 @@ type ResearchLimitKey = 'tasks' | 'steps' | 'timeout'
 interface LimitSpec<K extends string> {
   key: K
   label: string
-  hint: string
+  tooltip: string
   min: number
   max: number
   step: number
   coarseStep?: number
+  emptyStartValue?: number
   unit: string
-  allowUnlimited?: boolean
 }
 
 const DEFAULT_AGENTS = AgentSettingsSchema.parse({})
@@ -73,35 +65,35 @@ const EXECUTION_LIMITS: readonly LimitSpec<ExecutionLimitKey>[] = [
   {
     key: 'maxSteps',
     label: 'Model steps per turn',
-    hint: 'Stop before the next model request. Up to 500 steps.',
-    min: 0,
+    tooltip: 'Stop before the next model request. Up to 500 steps.',
+    min: 1,
     max: 500,
     step: 10,
     coarseStep: 50,
-    unit: 'steps',
-    allowUnlimited: true
+    emptyStartValue: 20,
+    unit: 'steps'
   },
   {
     key: 'maxTools',
     label: 'Tool calls per turn',
-    hint: 'Block further calls after this many attempts, including nested reads. Up to 1,000.',
-    min: 0,
+    tooltip: 'Block further calls after this many attempts, including nested reads. Up to 1,000.',
+    min: 1,
     max: 1000,
     step: 25,
     coarseStep: 100,
-    unit: 'calls',
-    allowUnlimited: true
+    emptyStartValue: 50,
+    unit: 'calls'
   },
   {
     key: 'maxMinutes',
     label: 'Minutes per turn',
-    hint: 'Finish the current model step and its tools before stopping. Up to 1,440 minutes.',
-    min: 0,
+    tooltip: 'Finish the current model step and its tools before stopping. Up to 1,440 minutes.',
+    min: 1,
     max: 1440,
     step: 5,
     coarseStep: 30,
-    unit: 'min',
-    allowUnlimited: true
+    emptyStartValue: 15,
+    unit: 'min'
   }
 ]
 
@@ -109,7 +101,7 @@ const RESEARCH_LIMITS: readonly LimitSpec<ResearchLimitKey>[] = [
   {
     key: 'tasks',
     label: 'Workers per turn',
-    hint: '1–6 in total, with up to three per delegation.',
+    tooltip: '1–6 workers in total, with up to three per delegation.',
     min: 1,
     max: 6,
     step: 1,
@@ -118,7 +110,7 @@ const RESEARCH_LIMITS: readonly LimitSpec<ResearchLimitKey>[] = [
   {
     key: 'steps',
     label: 'Steps per worker',
-    hint: '2–5 steps, including the final report.',
+    tooltip: '2–5 steps, including the final report.',
     min: 2,
     max: 5,
     step: 1,
@@ -127,7 +119,7 @@ const RESEARCH_LIMITS: readonly LimitSpec<ResearchLimitKey>[] = [
   {
     key: 'timeout',
     label: 'Seconds per worker',
-    hint: '5–120 seconds for each assignment.',
+    tooltip: '5–120 seconds for each assignment.',
     min: 5,
     max: 120,
     step: 5,
@@ -152,7 +144,7 @@ const EFFORT_OPTIONS: readonly { value: ThinkingSelection; label: string }[] = [
   { value: 'max', label: 'Max' }
 ]
 
-const CRITIC_EFFORT_OPTIONS: readonly SegmentedOption<ThinkingSelection>[] = [
+const REVIEWER_EFFORT_OPTIONS: readonly SegmentedOption<ThinkingSelection>[] = [
   { value: 'low', label: 'Low' },
   { value: 'medium', label: 'Medium' },
   { value: 'high', label: 'High' }
@@ -161,81 +153,24 @@ const CRITIC_EFFORT_OPTIONS: readonly SegmentedOption<ThinkingSelection>[] = [
 const MAX_INSTRUCTIONS_LENGTH = 2000
 const MAX_APPEND_PROMPT_LENGTH = 4000
 const MAX_PROFILES = 20
-
-function parseLimitInt(raw: string, min: number, max: number): number | null {
-  const trimmed = raw.trim()
-  if (!/^\d+$/.test(trimmed)) return null
-  const num = Number.parseInt(trimmed, 10)
-  if (!Number.isSafeInteger(num) || num < min || num > max) return null
-  return num
-}
-
-function LimitRow<K extends string>({
-  spec,
-  rawValue,
-  invalid,
-  disabled,
-  onChange
-}: {
-  spec: LimitSpec<K>
-  rawValue: string
-  invalid: boolean
-  disabled?: boolean
-  onChange: (nextValue: string) => void
-}): React.JSX.Element {
-  const inputId = React.useId()
-  const parsed = parseLimitInt(rawValue, spec.min, spec.max)
-  const isUnlimited = Boolean(spec.allowUnlimited && parsed === 0)
-
-  return (
-    <SettingsRow
-      badge={
-        isUnlimited ? (
-          <Badge ink={false} size="sm" variant="secondary">
-            Unlimited
-          </Badge>
-        ) : undefined
-      }
-      help={spec.hint}
-      htmlFor={inputId}
-      title={spec.label}
-    >
-      <SettingsNumberField
-        aria-label={`${spec.label} (${spec.unit})`}
-        coarseStep={spec.coarseStep}
-        disabled={disabled}
-        id={inputId}
-        invalid={invalid}
-        max={spec.max}
-        min={spec.min}
-        onValueChange={onChange}
-        step={spec.step}
-        unit={spec.unit}
-        value={rawValue}
-      />
-    </SettingsRow>
-  )
-}
+const PROFILES_VISIBLE_CAP = 8
 
 function ResearchLimitRow({
   spec,
   value,
-  disabled,
   onCommit
 }: {
   spec: LimitSpec<ResearchLimitKey>
   value: number
-  disabled?: boolean
   onCommit: (nextValue: number) => Promise<boolean>
 }): React.JSX.Element {
   const inputId = React.useId()
 
   return (
-    <SettingsRow help={spec.hint} htmlFor={inputId} title={spec.label}>
+    <SettingsRow htmlFor={inputId} title={spec.label} tooltip={spec.tooltip}>
       <SettingsNumberInput
         aria-label={`${spec.label} (${spec.unit})`}
         coarseStep={spec.coarseStep}
-        disabled={disabled}
         id={inputId}
         max={spec.max}
         min={spec.min}
@@ -279,12 +214,10 @@ function ResearchLimitsDisclosure({
       onReset={handleResetDefaults}
       resetDisabled={saving}
       resetLabel="Reset worker limits"
-      summary="6 workers · 5 steps · 120s"
       title="Worker limits"
     >
       {RESEARCH_LIMITS.map((spec) => (
         <ResearchLimitRow
-          disabled={!research.enabled}
           key={spec.key}
           onCommit={(nextValue) => onSave({ [spec.key]: nextValue })}
           spec={spec}
@@ -295,7 +228,42 @@ function ResearchLimitsDisclosure({
   )
 }
 
-function TurnBudgetsForm({
+function ExecutionLimitRow({
+  spec,
+  value,
+  disabled,
+  onCommit
+}: {
+  spec: LimitSpec<ExecutionLimitKey>
+  value: number
+  disabled?: boolean
+  onCommit: (nextValue: number) => Promise<boolean>
+}): React.JSX.Element {
+  const inputId = React.useId()
+
+  return (
+    <SettingsRow htmlFor={inputId} title={spec.label} tooltip={spec.tooltip}>
+      <SettingsNumberInput
+        aria-label={`${spec.label} (${spec.unit})`}
+        clearLabel={`Set ${spec.label.toLowerCase()} to unlimited`}
+        coarseStep={spec.coarseStep}
+        disabled={disabled}
+        emptyStartValue={spec.emptyStartValue}
+        id={inputId}
+        max={spec.max}
+        min={spec.min}
+        nullable
+        onCommit={(next) => onCommit(next ?? 0)}
+        placeholder="Unlimited"
+        step={spec.step}
+        unit={spec.unit}
+        value={value === 0 ? null : value}
+      />
+    </SettingsRow>
+  )
+}
+
+function TurnBudgetsSection({
   value,
   patch,
   saving
@@ -304,114 +272,23 @@ function TurnBudgetsForm({
   patch: PolicyPatch
   saving: boolean
 }): React.JSX.Element {
-  const saved = {
-    maxSteps: String(value.maxSteps),
-    maxTools: String(value.maxTools),
-    maxMinutes: String(value.maxMinutes)
-  }
-  const [draft, setDraft] = React.useState<Record<ExecutionLimitKey, string> | null>(null)
-  const [statusMessage, setStatusMessage] = React.useState<string | null>(null)
-
-  const current = draft ?? saved
-
-  const parsedMap = {
-    maxSteps: parseLimitInt(current.maxSteps, 0, 500),
-    maxTools: parseLimitInt(current.maxTools, 0, 1000),
-    maxMinutes: parseLimitInt(current.maxMinutes, 0, 1440)
-  }
-
-  const invalidSpec = EXECUTION_LIMITS.find((spec) => parsedMap[spec.key] === null)
-  const isDirty = EXECUTION_LIMITS.some((spec) => {
-    const parsed = parsedMap[spec.key]
-    if (parsed === null) return current[spec.key] !== saved[spec.key]
-    return String(parsed) !== saved[spec.key]
-  })
-
-  const handleFieldChange = (key: ExecutionLimitKey, nextValue: string): void => {
-    setStatusMessage(null)
-    setDraft((prev) => ({ ...(prev ?? saved), [key]: nextValue }))
-  }
-
-  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault()
-    if (
-      parsedMap.maxSteps === null ||
-      parsedMap.maxTools === null ||
-      parsedMap.maxMinutes === null
-    ) {
-      return
-    }
-
-    if (
-      await patch({
-        maxSteps: parsedMap.maxSteps,
-        maxTools: parsedMap.maxTools,
-        maxMinutes: parsedMap.maxMinutes
-      })
-    ) {
-      setDraft(null)
-      setStatusMessage('Turn budgets saved.')
-    }
-  }
-
   return (
-    <form className="flex flex-col gap-3" onSubmit={(event) => void handleSubmit(event)}>
-      <SettingsSectionCard
-        contentClassName={settingsRowListClass}
-        description="Zero leaves a turn limit unset. Each new attempt starts a fresh budget."
-        icon={<GaugeIcon />}
-        padded={false}
-        title="Turn budgets"
-      >
-        {EXECUTION_LIMITS.map((spec) => (
-          <LimitRow
-            invalid={parsedMap[spec.key] === null}
-            key={spec.key}
-            onChange={(nextValue) => handleFieldChange(spec.key, nextValue)}
-            rawValue={current[spec.key]}
-            spec={spec}
-          />
-        ))}
-      </SettingsSectionCard>
-
-      <div className="flex flex-wrap items-center justify-between gap-3 px-0.5">
-        <div className="min-w-0 flex-1">
-          {invalidSpec ? (
-            <p className="text-xs text-danger" role="alert">
-              {invalidSpec.label} must be a whole number between {invalidSpec.min.toLocaleString()}{' '}
-              and {invalidSpec.max.toLocaleString()}.
-            </p>
-          ) : statusMessage ? (
-            <p className="text-xs text-success" role="status">
-              {statusMessage}
-            </p>
-          ) : null}
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <Button
-            disabled={saving || !isDirty}
-            ink={false}
-            onClick={() => {
-              setDraft(null)
-              setStatusMessage(null)
-            }}
-            size="sm"
-            type="button"
-            variant="ghost"
-          >
-            Reset
-          </Button>
-          <Button
-            disabled={saving || !isDirty || Boolean(invalidSpec)}
-            ink={true}
-            size="sm"
-            type="submit"
-          >
-            Save limits
-          </Button>
-        </div>
-      </div>
-    </form>
+    <SettingsSectionCard
+      contentClassName={settingsRowListClass}
+      padded={false}
+      title="Turn budgets"
+      tooltip="Leave a field empty for no limit. Each new turn starts a fresh budget."
+    >
+      {EXECUTION_LIMITS.map((spec) => (
+        <ExecutionLimitRow
+          disabled={saving}
+          key={spec.key}
+          onCommit={(nextValue) => patch({ [spec.key]: nextValue })}
+          spec={spec}
+          value={value[spec.key]}
+        />
+      ))}
+    </SettingsSectionCard>
   )
 }
 
@@ -449,45 +326,6 @@ function countAdvancedHarnessCustomizations(value: AgentSettings): number {
   return count
 }
 
-function SmallNumberControl({
-  ariaLabel,
-  value,
-  min,
-  max,
-  step = 1,
-  coarseStep,
-  unit,
-  disabled,
-  onCommit
-}: {
-  ariaLabel: string
-  value: number
-  min: number
-  max: number
-  step?: number
-  coarseStep?: number
-  unit: string
-  disabled?: boolean
-  onCommit: (next: number) => void | Promise<boolean>
-}): React.JSX.Element {
-  return (
-    <SettingsNumberInput
-      aria-label={ariaLabel}
-      coarseStep={coarseStep}
-      disabled={disabled}
-      max={max}
-      min={min}
-      onCommit={(next) => {
-        if (next !== null) return onCommit(next)
-        return undefined
-      }}
-      step={step}
-      unit={unit}
-      value={value}
-    />
-  )
-}
-
 function CodingHarnessSection({
   value,
   patch,
@@ -502,6 +340,24 @@ function CodingHarnessSection({
   const [appendNotice, setAppendNotice] = React.useState<string | null>(null)
   const appendText = appendDraft ?? value.appendSystemPrompt
   const appendDirty = appendText.trim() !== value.appendSystemPrompt
+  const showAppendCount = appendText.length >= Math.floor(MAX_APPEND_PROMPT_LENGTH * 0.8)
+
+  const editFeedbackId = React.useId()
+  const snapshotId = React.useId()
+  const verifyId = React.useId()
+  const phaseThinkingId = React.useId()
+  const escalateId = React.useId()
+  const budgetModeId = React.useId()
+  const antiCheatId = React.useId()
+  const citationsId = React.useId()
+  const specAuditId = React.useId()
+  const unverifiedRemindersId = React.useId()
+  const repeatLimitId = React.useId()
+  const oscillationId = React.useId()
+  const readLimitId = React.useId()
+  const reviewerId = React.useId()
+  const reviewDiffId = React.useId()
+  const reviewerTimeoutId = React.useId()
   const appendId = React.useId()
 
   const updateHarness = (
@@ -540,20 +396,16 @@ function CodingHarnessSection({
   }
 
   return (
-    <SettingsSectionCard
-      contentClassName={settingsRowListClass}
-      description="Built-in coding harness extensions that verify edits, prevent stalls, and tune reasoning across turns."
-      icon={<ShieldCheckIcon />}
-      padded={false}
-      title="Coding harness & quality"
-    >
+    <SettingsSectionCard contentClassName={settingsRowListClass} padded={false} title="Code checks">
       <SettingsRow
-        help="Validate edit targets before retrying failed patches and break repetitive edit loops."
-        title="Edit feedback & retry breaker"
+        htmlFor={editFeedbackId}
+        title="Retry failed edits"
+        tooltip="Validate edit targets before retrying failed changes and break repetitive loops."
       >
         <Toggle
-          aria-label="Edit feedback & retry breaker"
+          aria-label="Retry failed edits"
           checked={harness.editFeedback}
+          id={editFeedbackId}
           ink={false}
           onCheckedChange={(editFeedback) =>
             updateHarness((current) => ({ ...current, editFeedback }))
@@ -561,12 +413,14 @@ function CodingHarnessSection({
         />
       </SettingsRow>
       <SettingsRow
-        help="Inject a compact snapshot of git status, project layout, and tooling at turn start."
-        title="Workspace snapshot on turn start"
+        htmlFor={snapshotId}
+        title="Include workspace summary"
+        tooltip="Include git status, project layout, and tooling at the start of each turn."
       >
         <Toggle
-          aria-label="Workspace snapshot on turn start"
+          aria-label="Include workspace summary"
           checked={harness.localContextSnapshot}
+          id={snapshotId}
           ink={false}
           onCheckedChange={(localContextSnapshot) =>
             updateHarness((current) => ({ ...current, localContextSnapshot }))
@@ -574,12 +428,14 @@ function CodingHarnessSection({
         />
       </SettingsRow>
       <SettingsRow
-        help="Require fresh test or check evidence after code edits and guard against test-bypass shortcuts."
-        title="Pre-completion verification gate"
+        htmlFor={verifyId}
+        title="Verify before finishing"
+        tooltip="Require fresh test or check results after code edits before completing a turn."
       >
         <Toggle
-          aria-label="Pre-completion verification gate"
+          aria-label="Verify before finishing"
           checked={harness.verificationGate.enabled}
+          id={verifyId}
           ink={false}
           onCheckedChange={(enabled) =>
             updateHarness((current) => ({
@@ -594,17 +450,18 @@ function CodingHarnessSection({
         customizedCount={advancedCount}
         onReset={handleResetAdvanced}
         resetDisabled={saving}
-        resetLabel="Reset harness advanced"
-        summary="Reasoning sandwich, critic, prompt & tools"
+        resetLabel="Reset advanced"
         title="Advanced"
       >
         <SettingsRow
-          help="Vary reasoning depth by phase: high for planning and verification, lighter during implementation."
-          title="Adaptive reasoning effort (Reasoning Sandwich)"
+          htmlFor={phaseThinkingId}
+          title="Adjust thinking by phase"
+          tooltip="Use deeper thinking for planning and verification, and lighter thinking while writing code."
         >
           <Toggle
-            aria-label="Adaptive reasoning effort"
+            aria-label="Adjust thinking by phase"
             checked={harness.reasoningSandwich.enabled}
+            id={phaseThinkingId}
             ink={false}
             onCheckedChange={(enabled) =>
               updateHarness((current) => ({
@@ -617,10 +474,7 @@ function CodingHarnessSection({
 
         {harness.reasoningSandwich.enabled ? (
           <>
-            <SettingsRow
-              help="Reasoning effort during the initial planning steps."
-              title="Planning effort"
-            >
+            <SettingsRow title="Planning effort" tooltip="Thinking effort during initial planning.">
               <RadioSelect
                 align="end"
                 aria-label="Planning effort"
@@ -636,8 +490,8 @@ function CodingHarnessSection({
               />
             </SettingsRow>
             <SettingsRow
-              help="Reasoning effort while writing code and applying edits."
               title="Implementation effort"
+              tooltip="Thinking effort while writing code and applying edits."
             >
               <RadioSelect
                 align="end"
@@ -654,8 +508,8 @@ function CodingHarnessSection({
               />
             </SettingsRow>
             <SettingsRow
-              help="Reasoning effort when verifying results before completion."
               title="Verification effort"
+              tooltip="Thinking effort when verifying results before finishing."
             >
               <RadioSelect
                 align="end"
@@ -672,33 +526,45 @@ function CodingHarnessSection({
               />
             </SettingsRow>
             <SettingsRow
-              help="Step up implementation effort after this many verification failures (0 disables escalation)."
-              title="Escalate after verify failures"
+              htmlFor={escalateId}
+              title="Step up after failed checks"
+              tooltip="Raise implementation effort after this many failed checks. Leave empty to turn off."
             >
-              <SmallNumberControl
-                ariaLabel="Escalate after verify failures"
+              <SettingsNumberInput
+                aria-label="Step up after failed checks"
+                clearLabel="Turn off step up after failed checks"
+                emptyStartValue={1}
+                id={escalateId}
                 max={5}
-                min={0}
-                onCommit={(escalateAfterVerifyFailures) =>
+                min={1}
+                nullable
+                onCommit={(next) =>
                   updateHarness((current) => ({
                     ...current,
                     reasoningSandwich: {
                       ...current.reasoningSandwich,
-                      escalateAfterVerifyFailures
+                      escalateAfterVerifyFailures: next ?? 0
                     }
                   }))
                 }
+                placeholder="Off"
                 unit="fails"
-                value={harness.reasoningSandwich.escalateAfterVerifyFailures}
+                value={
+                  harness.reasoningSandwich.escalateAfterVerifyFailures === 0
+                    ? null
+                    : harness.reasoningSandwich.escalateAfterVerifyFailures
+                }
               />
             </SettingsRow>
             <SettingsRow
-              help="Also apply effort scheduling to models using token-budget thinking rather than native effort levels."
-              title="Allow budget-mode models"
+              htmlFor={budgetModeId}
+              title="Apply to token-budget models"
+              tooltip="Also vary thinking on models that use token budgets instead of effort levels."
             >
               <Toggle
-                aria-label="Allow budget-mode models"
+                aria-label="Apply to token-budget models"
                 checked={harness.reasoningSandwich.allowBudgetMode}
+                id={budgetModeId}
                 ink={false}
                 onCheckedChange={(allowBudgetMode) =>
                   updateHarness((current) => ({
@@ -711,139 +577,185 @@ function CodingHarnessSection({
           </>
         ) : null}
 
-        <SettingsRow
-          help="Block edits that skip tests, silence assertions, or weaken lint checks while the verification gate is active."
-          title="Anti-cheat guard"
-        >
-          <Toggle
-            aria-label="Anti-cheat guard"
-            checked={harness.verificationGate.detectAntiCheat}
-            disabled={!harness.verificationGate.enabled}
-            ink={false}
-            onCheckedChange={(detectAntiCheat) =>
-              updateHarness((current) => ({
-                ...current,
-                verificationGate: { ...current.verificationGate, detectAntiCheat }
-              }))
-            }
-          />
-        </SettingsRow>
-        <SettingsRow
-          help="Check that cited file paths and line numbers exist before concluding."
-          title="Verify file:line citations"
-        >
-          <Toggle
-            aria-label="Verify file:line citations"
-            checked={harness.verificationGate.verifyCitations}
-            disabled={!harness.verificationGate.enabled}
-            ink={false}
-            onCheckedChange={(verifyCitations) =>
-              updateHarness((current) => ({
-                ...current,
-                verificationGate: { ...current.verificationGate, verifyCitations }
-              }))
-            }
-          />
-        </SettingsRow>
-        <SettingsRow
-          help="Prompt the agent to audit its changes against your original request before finishing."
-          title="Pre-completion spec audit"
-        >
-          <Toggle
-            aria-label="Pre-completion spec audit"
-            checked={harness.verificationGate.requireSpecAudit}
-            disabled={!harness.verificationGate.enabled}
-            ink={false}
-            onCheckedChange={(requireSpecAudit) =>
-              updateHarness((current) => ({
-                ...current,
-                verificationGate: { ...current.verificationGate, requireSpecAudit }
-              }))
-            }
-          />
-        </SettingsRow>
-        <SettingsRow
-          help="Maximum follow-up nudges when edits finish without a verification pass (0–5)."
-          title="Max unverified nudges"
-        >
-          <SmallNumberControl
-            ariaLabel="Max unverified nudges"
-            disabled={!harness.verificationGate.enabled}
-            max={5}
-            min={0}
-            onCommit={(maxUnverifiedNudges) =>
-              updateHarness((current) => ({
-                ...current,
-                verificationGate: { ...current.verificationGate, maxUnverifiedNudges }
-              }))
-            }
-            unit="nudges"
-            value={harness.verificationGate.maxUnverifiedNudges}
-          />
-        </SettingsRow>
-        <SettingsRow
-          help="Nudge the agent if it repeats the same failing tool call this many times (0 disables)."
-          title="Stall repeat threshold"
-        >
-          <SmallNumberControl
-            ariaLabel="Stall repeat threshold"
-            disabled={!harness.verificationGate.enabled}
-            max={10}
-            min={0}
-            onCommit={(stallRepeatThreshold) =>
-              updateHarness((current) => ({
-                ...current,
-                verificationGate: { ...current.verificationGate, stallRepeatThreshold }
-              }))
-            }
-            unit="repeats"
-            value={harness.verificationGate.stallRepeatThreshold}
-          />
-        </SettingsRow>
-        <SettingsRow
-          help="Detect back-and-forth revert edits on the same file and steer the agent out of the loop."
-          title="Detect edit oscillation"
-        >
-          <Toggle
-            aria-label="Detect edit oscillation"
-            checked={harness.verificationGate.detectOscillation}
-            disabled={!harness.verificationGate.enabled}
-            ink={false}
-            onCheckedChange={(detectOscillation) =>
-              updateHarness((current) => ({
-                ...current,
-                verificationGate: { ...current.verificationGate, detectOscillation }
-              }))
-            }
-          />
-        </SettingsRow>
-        <SettingsRow
-          help="Nudge after this many consecutive read-only calls without progress (0 disables)."
-          title="Read drift threshold"
-        >
-          <SmallNumberControl
-            ariaLabel="Read drift threshold"
-            disabled={!harness.verificationGate.enabled}
-            max={30}
-            min={0}
-            onCommit={(readDriftThreshold) =>
-              updateHarness((current) => ({
-                ...current,
-                verificationGate: { ...current.verificationGate, readDriftThreshold }
-              }))
-            }
-            unit="reads"
-            value={harness.verificationGate.readDriftThreshold}
-          />
-        </SettingsRow>
+        {harness.verificationGate.enabled ? (
+          <>
+            <SettingsRow
+              htmlFor={antiCheatId}
+              title="Block test shortcuts"
+              tooltip="Block edits that skip tests, silence assertions, or weaken lint checks."
+            >
+              <Toggle
+                aria-label="Block test shortcuts"
+                checked={harness.verificationGate.detectAntiCheat}
+                id={antiCheatId}
+                ink={false}
+                onCheckedChange={(detectAntiCheat) =>
+                  updateHarness((current) => ({
+                    ...current,
+                    verificationGate: { ...current.verificationGate, detectAntiCheat }
+                  }))
+                }
+              />
+            </SettingsRow>
+            <SettingsRow
+              htmlFor={citationsId}
+              title="Check cited file paths"
+              tooltip="Confirm that cited file paths and line numbers exist before finishing."
+            >
+              <Toggle
+                aria-label="Check cited file paths"
+                checked={harness.verificationGate.verifyCitations}
+                id={citationsId}
+                ink={false}
+                onCheckedChange={(verifyCitations) =>
+                  updateHarness((current) => ({
+                    ...current,
+                    verificationGate: { ...current.verificationGate, verifyCitations }
+                  }))
+                }
+              />
+            </SettingsRow>
+            <SettingsRow
+              htmlFor={specAuditId}
+              title="Review against request"
+              tooltip="Prompt the agent to check its final changes against your original request."
+            >
+              <Toggle
+                aria-label="Review against request"
+                checked={harness.verificationGate.requireSpecAudit}
+                id={specAuditId}
+                ink={false}
+                onCheckedChange={(requireSpecAudit) =>
+                  updateHarness((current) => ({
+                    ...current,
+                    verificationGate: { ...current.verificationGate, requireSpecAudit }
+                  }))
+                }
+              />
+            </SettingsRow>
+            <SettingsRow
+              htmlFor={unverifiedRemindersId}
+              title="Unverified check reminders"
+              tooltip="Maximum follow-up reminders when edits finish without a check pass (1–5). Leave empty to turn off."
+            >
+              <SettingsNumberInput
+                aria-label="Unverified check reminders"
+                clearLabel="Turn off unverified check reminders"
+                emptyStartValue={1}
+                id={unverifiedRemindersId}
+                max={5}
+                min={1}
+                nullable
+                onCommit={(next) =>
+                  updateHarness((current) => ({
+                    ...current,
+                    verificationGate: {
+                      ...current.verificationGate,
+                      maxUnverifiedNudges: next ?? 0
+                    }
+                  }))
+                }
+                placeholder="Off"
+                unit="times"
+                value={
+                  harness.verificationGate.maxUnverifiedNudges === 0
+                    ? null
+                    : harness.verificationGate.maxUnverifiedNudges
+                }
+              />
+            </SettingsRow>
+            <SettingsRow
+              htmlFor={repeatLimitId}
+              title="Repeated failure limit"
+              tooltip="Intervene when the same failing tool call repeats this many times (1–10). Leave empty to turn off."
+            >
+              <SettingsNumberInput
+                aria-label="Repeated failure limit"
+                clearLabel="Turn off repeated failure limit"
+                emptyStartValue={3}
+                id={repeatLimitId}
+                max={10}
+                min={1}
+                nullable
+                onCommit={(next) =>
+                  updateHarness((current) => ({
+                    ...current,
+                    verificationGate: {
+                      ...current.verificationGate,
+                      stallRepeatThreshold: next ?? 0
+                    }
+                  }))
+                }
+                placeholder="Off"
+                unit="repeats"
+                value={
+                  harness.verificationGate.stallRepeatThreshold === 0
+                    ? null
+                    : harness.verificationGate.stallRepeatThreshold
+                }
+              />
+            </SettingsRow>
+            <SettingsRow
+              htmlFor={oscillationId}
+              title="Catch back-and-forth edits"
+              tooltip="Detect repeated revert edits on the same file and steer out of the loop."
+            >
+              <Toggle
+                aria-label="Catch back-and-forth edits"
+                checked={harness.verificationGate.detectOscillation}
+                id={oscillationId}
+                ink={false}
+                onCheckedChange={(detectOscillation) =>
+                  updateHarness((current) => ({
+                    ...current,
+                    verificationGate: { ...current.verificationGate, detectOscillation }
+                  }))
+                }
+              />
+            </SettingsRow>
+            <SettingsRow
+              htmlFor={readLimitId}
+              title="Consecutive read limit"
+              tooltip="Intervene after this many read-only calls without progress (1–30). Leave empty to turn off."
+            >
+              <SettingsNumberInput
+                aria-label="Consecutive read limit"
+                clearLabel="Turn off consecutive read limit"
+                emptyStartValue={10}
+                id={readLimitId}
+                max={30}
+                min={1}
+                nullable
+                onCommit={(next) =>
+                  updateHarness((current) => ({
+                    ...current,
+                    verificationGate: {
+                      ...current.verificationGate,
+                      readDriftThreshold: next ?? 0
+                    }
+                  }))
+                }
+                placeholder="Off"
+                unit="reads"
+                value={
+                  harness.verificationGate.readDriftThreshold === 0
+                    ? null
+                    : harness.verificationGate.readDriftThreshold
+                }
+              />
+            </SettingsRow>
+          </>
+        ) : null}
 
         <SettingsRow
-          help="Run an independent second-pass review against your original specification before completing code edits."
-          title="Independent Spec Critic"
+          htmlFor={reviewerId}
+          title="Second-pass reviewer"
+          tooltip="Run an independent review of code changes against your request before finishing."
         >
           <Toggle
-            aria-label="Independent Spec Critic"
+            aria-label="Second-pass reviewer"
             checked={harness.specCritic.enabled}
+            id={reviewerId}
             ink={false}
             onCheckedChange={(enabled) =>
               updateHarness((current) => ({
@@ -857,29 +769,29 @@ function CodingHarnessSection({
           <>
             <BackgroundModel
               disabled={saving}
-              help="Model used to audit changes before completion."
               onChange={(model) =>
                 updateHarness((current) => ({
                   ...current,
                   specCritic: { ...current.specCritic, model }
                 }))
               }
-              title="Spec Critic model"
+              title="Reviewer model"
+              tooltip="Model used for the second-pass review."
               value={harness.specCritic.model}
             />
             <SettingsRow
-              help="Reasoning effort used for the Spec Critic pass."
-              title="Spec Critic thinking effort"
+              title="Reviewer thinking"
+              tooltip="Thinking effort used for the second-pass review."
             >
               <SettingsSegmentedControl
-                aria-label="Spec Critic thinking effort"
+                aria-label="Reviewer thinking"
                 onValueChange={(thinkingEffort) =>
                   updateHarness((current) => ({
                     ...current,
                     specCritic: { ...current.specCritic, thinkingEffort }
                   }))
                 }
-                options={CRITIC_EFFORT_OPTIONS}
+                options={REVIEWER_EFFORT_OPTIONS}
                 value={
                   harness.specCritic.thinkingEffort === 'medium' ||
                   harness.specCritic.thinkingEffort === 'high'
@@ -889,12 +801,14 @@ function CodingHarnessSection({
               />
             </SettingsRow>
             <SettingsRow
-              help="Send the git diff to the critic instead of raw tool logs whenever git is available."
-              title="Prefer git diff review"
+              htmlFor={reviewDiffId}
+              title="Review git diff"
+              tooltip="Send the git diff instead of raw tool output when git is available."
             >
               <Toggle
-                aria-label="Prefer git diff review"
+                aria-label="Review git diff"
                 checked={harness.specCritic.preferDiff}
+                id={reviewDiffId}
                 ink={false}
                 onCheckedChange={(preferDiff) =>
                   updateHarness((current) => ({
@@ -905,20 +819,25 @@ function CodingHarnessSection({
               />
             </SettingsRow>
             <SettingsRow
-              help="Fail open and accept the turn if the critic exceeds this timeout (5–120 sec)."
-              title="Spec Critic timeout"
+              htmlFor={reviewerTimeoutId}
+              title="Reviewer timeout"
+              tooltip="Accept the turn automatically if the review exceeds this time (5–120 seconds)."
             >
-              <SmallNumberControl
-                ariaLabel="Spec Critic timeout"
+              <SettingsNumberInput
+                aria-label="Reviewer timeout (sec)"
                 coarseStep={15}
+                id={reviewerTimeoutId}
                 max={120}
                 min={5}
-                onCommit={(criticTimeoutSeconds) =>
-                  updateHarness((current) => ({
-                    ...current,
-                    specCritic: { ...current.specCritic, criticTimeoutSeconds }
-                  }))
-                }
+                onCommit={(next) => {
+                  if (next !== null) {
+                    return updateHarness((current) => ({
+                      ...current,
+                      specCritic: { ...current.specCritic, criticTimeoutSeconds: next }
+                    }))
+                  }
+                  return undefined
+                }}
                 step={5}
                 unit="sec"
                 value={harness.specCritic.criticTimeoutSeconds}
@@ -928,11 +847,11 @@ function CodingHarnessSection({
         ) : null}
 
         <SettingsRow
-          help="Choose the base system prompt style used on new turns."
-          title="System prompt preset"
+          title="System prompt style"
+          tooltip="Base instruction style used on new turns."
         >
           <SettingsSegmentedControl
-            aria-label="System prompt preset"
+            aria-label="System prompt style"
             onValueChange={(promptPreset) => void patch({ promptPreset })}
             options={PROMPT_PRESET_OPTIONS}
             value={value.promptPreset}
@@ -940,19 +859,30 @@ function CodingHarnessSection({
         </SettingsRow>
 
         <div className="space-y-2 px-4 py-3.5">
-          <div className="flex items-baseline justify-between gap-2">
-            <label className="text-[13.5px] font-medium text-text-primary" htmlFor={appendId}>
-              Custom system prompt addendum
-            </label>
-            <span className="font-mono text-[11px] text-text-tertiary tabular-nums">
-              {appendText.length.toLocaleString()} / {MAX_APPEND_PROMPT_LENGTH.toLocaleString()}
-            </span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <label className="text-[13.5px] font-medium text-text-primary" htmlFor={appendId}>
+                Extra system instructions
+              </label>
+              <SettingsHelpTip
+                content="Appended to the system prompt on every new turn across all workspaces."
+                label="About extra system instructions"
+              />
+            </div>
+            {showAppendCount ? (
+              <span
+                className={
+                  appendText.length >= MAX_APPEND_PROMPT_LENGTH - 200
+                    ? 'text-xs text-warning tabular-nums'
+                    : 'text-xs text-text-tertiary tabular-nums'
+                }
+              >
+                {appendText.length.toLocaleString()} / {MAX_APPEND_PROMPT_LENGTH.toLocaleString()}
+              </span>
+            ) : null}
           </div>
-          <p className="text-xs leading-relaxed text-text-tertiary">
-            Appended to the system prompt on every new turn across all workspaces.
-          </p>
           <Textarea
-            className="min-h-24 font-mono text-xs"
+            className="min-h-24 text-[13px]"
             id={appendId}
             ink={false}
             maxLength={MAX_APPEND_PROMPT_LENGTH}
@@ -960,70 +890,62 @@ function CodingHarnessSection({
               setAppendNotice(null)
               setAppendDraft(event.target.value)
             }}
-            placeholder="Optional persistent instructions appended to every turn..."
+            placeholder="Optional instructions appended to every turn…"
             value={appendText}
           />
-          <div className="flex items-center justify-between gap-2 pt-0.5">
-            <span className="text-xs text-success" role="status">
-              {appendNotice ?? ''}
-            </span>
-            <div className="flex items-center gap-2">
-              <Button
-                disabled={saving || !appendDirty}
-                ink={false}
-                onClick={() => {
-                  setAppendDraft(null)
-                  setAppendNotice(null)
-                }}
-                size="xs"
-                type="button"
-                variant="ghost"
-              >
-                Discard
-              </Button>
-              <Button
-                disabled={saving || !appendDirty}
-                ink={false}
-                onClick={() => {
-                  const trimmed = appendText.trim()
-                  void patch({ appendSystemPrompt: trimmed }).then((ok) => {
-                    if (ok) {
+          {appendDirty || appendNotice ? (
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <span className="text-xs text-success" role="status">
+                {appendNotice ?? ''}
+              </span>
+              {appendDirty ? (
+                <div className="flex items-center gap-2">
+                  <Button
+                    disabled={saving}
+                    ink={false}
+                    onClick={() => {
                       setAppendDraft(null)
-                      setAppendNotice(trimmed ? 'Addendum saved.' : 'Addendum cleared.')
-                    }
-                  })
-                }}
-                size="xs"
-                type="button"
-                variant="outline"
-              >
-                Save addendum
-              </Button>
+                      setAppendNotice(null)
+                    }}
+                    size="xs"
+                    type="button"
+                    variant="ghost"
+                  >
+                    Discard
+                  </Button>
+                  <Button
+                    disabled={saving}
+                    ink={false}
+                    onClick={() => {
+                      const trimmed = appendText.trim()
+                      void patch({ appendSystemPrompt: trimmed }).then((ok) => {
+                        if (ok) {
+                          setAppendDraft(null)
+                          setAppendNotice(trimmed ? 'Instructions saved.' : 'Instructions cleared.')
+                        }
+                      })
+                    }}
+                    size="xs"
+                    type="button"
+                    variant="outline"
+                  >
+                    Save instructions
+                  </Button>
+                </div>
+              ) : null}
             </div>
-          </div>
+          ) : null}
         </div>
 
         <div className="space-y-2.5 px-4 py-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="text-[13.5px] font-medium text-text-primary">Exclude built-in tools</p>
-              <p className="mt-0.5 text-xs leading-relaxed text-text-tertiary">
-                Remove specific tools from the model schema on new turns. Excluded tools cannot be
-                called even when permitted.
-              </p>
-            </div>
-            {value.excludeTools.length > 0 ? (
-              <Badge
-                className="font-mono text-[11px] tabular-nums"
-                ink={false}
-                size="sm"
-                variant="warning"
-              >
-                {value.excludeTools.length} excluded
-              </Badge>
-            ) : null}
+          <div className="flex items-center gap-1.5">
+            <p className="text-[13.5px] font-medium text-text-primary">Exclude built-in tools</p>
+            <SettingsHelpTip
+              content="Remove specific tools from new turns. Excluded tools cannot be called even when permitted."
+              label="About excluding built-in tools"
+            />
           </div>
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Exclude built-in tools">
+          <div aria-label="Exclude built-in tools" className="flex flex-wrap gap-1.5" role="group">
             {EXCLUDABLE_TOOL_NAMES.map((tool) => {
               const excluded = value.excludeTools.includes(tool)
               return (
@@ -1076,6 +998,7 @@ function AgentEditor({
   const trimmedName = role.name.trim()
   const trimmedInstructions = role.instructions.trim()
   const canSave = Boolean(trimmedName && trimmedInstructions)
+  const showCharCount = role.instructions.length >= Math.floor(MAX_INSTRUCTIONS_LENGTH * 0.8)
   const remainingChars = MAX_INSTRUCTIONS_LENGTH - role.instructions.length
 
   const commit = async (): Promise<void> => {
@@ -1117,12 +1040,12 @@ function AgentEditor({
               ? 'Delete research profile?'
               : exists
                 ? 'Edit research profile'
-                : 'New research profile'}
+                : 'Add research profile'}
           </DialogTitle>
           <DialogDescription>
             {removing
-              ? 'Turns using this profile will fall back to the built-in Researcher. This cannot be undone.'
-              : 'Workers receive these instructions with each assignment. They use the conversation model and can only read and search.'}
+              ? 'Turns using this profile fall back to Researcher. This cannot be undone.'
+              : 'Read-only workers receive these instructions with each assignment.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -1145,28 +1068,27 @@ function AgentEditor({
                   placeholder="Code reviewer"
                   value={role.name}
                 />
-                <FieldDescription>
-                  A short role title shown in your research profile list.
-                </FieldDescription>
               </Field>
 
               <Field>
                 <div className="flex items-baseline justify-between gap-2">
                   <FieldLabel htmlFor={instructionsId}>Instructions</FieldLabel>
-                  <span
-                    aria-live="polite"
-                    className={
-                      remainingChars <= 150
-                        ? 'font-mono text-[11px] text-warning tabular-nums'
-                        : 'font-mono text-[11px] text-text-tertiary tabular-nums'
-                    }
-                  >
-                    {role.instructions.length.toLocaleString()} /{' '}
-                    {MAX_INSTRUCTIONS_LENGTH.toLocaleString()}
-                  </span>
+                  {showCharCount ? (
+                    <span
+                      aria-live="polite"
+                      className={
+                        remainingChars <= 150
+                          ? 'text-xs text-warning tabular-nums'
+                          : 'text-xs text-text-tertiary tabular-nums'
+                      }
+                    >
+                      {role.instructions.length.toLocaleString()} /{' '}
+                      {MAX_INSTRUCTIONS_LENGTH.toLocaleString()}
+                    </span>
+                  ) : null}
                 </div>
                 <Textarea
-                  className="min-h-36"
+                  className="min-h-36 text-[13px]"
                   id={instructionsId}
                   ink={false}
                   maxLength={MAX_INSTRUCTIONS_LENGTH}
@@ -1174,9 +1096,6 @@ function AgentEditor({
                   placeholder="Check for regressions, inspect edge cases, and cite affected files with line numbers."
                   value={role.instructions}
                 />
-                <FieldDescription>
-                  Keep instructions focused on what workers should look for and how to report back.
-                </FieldDescription>
               </Field>
             </div>
           )}
@@ -1223,7 +1142,7 @@ function AgentEditor({
             type="button"
             variant={removing ? 'destructive' : 'default'}
           >
-            {removing ? 'Delete profile' : exists ? 'Save changes' : 'Save and select'}
+            {removing ? 'Delete profile' : exists ? 'Save profile' : 'Create profile'}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -1234,16 +1153,12 @@ function AgentEditor({
 function ProfileRow({
   name,
   description,
-  icon,
-  builtIn = false,
   active,
   onSelect,
   onEdit
 }: {
   name: string
   description: string
-  icon: React.ReactNode
-  builtIn?: boolean
   active: boolean
   onSelect: () => void
   onEdit?: () => void
@@ -1252,13 +1167,17 @@ function ProfileRow({
     <div
       className={
         active
-          ? 'flex items-start justify-between gap-3 bg-brand-surface px-4 py-3 transition-[background-color] duration-150 ease-out motion-reduce:transition-none'
-          : 'flex items-start justify-between gap-3 px-4 py-3 transition-[background-color] duration-150 ease-out hover:bg-surface-hover motion-reduce:transition-none'
+          ? 'flex cursor-pointer items-start justify-between gap-3 bg-brand-surface/55 px-4 py-3 transition-[background-color] duration-150 ease-ll-out motion-reduce:transition-none'
+          : 'flex cursor-pointer items-start justify-between gap-3 px-4 py-3 transition-[background-color] duration-150 ease-ll-out hover:bg-surface-hover/60 motion-reduce:transition-none'
       }
+      onClick={(event) => {
+        if (event.target instanceof Element && event.target.closest('button')) return
+        if (!active) onSelect()
+      }}
     >
       <button
         aria-pressed={active}
-        className="group/profile-row flex min-w-0 flex-1 cursor-pointer items-start gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        className="group/profile-row flex min-w-0 flex-1 cursor-pointer items-start gap-3 rounded-md text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         onClick={() => {
           if (!active) onSelect()
         }}
@@ -1268,42 +1187,17 @@ function ProfileRow({
           aria-hidden="true"
           className={
             active
-              ? 'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-brand-surface text-brand [&_svg]:size-3.5'
-              : 'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface-well text-text-secondary [&_svg]:size-3.5'
+              ? 'mt-1 flex size-4 shrink-0 items-center justify-center rounded-full border-2 border-brand'
+              : 'mt-1 flex size-4 shrink-0 items-center justify-center rounded-full border border-border-default transition-colors duration-150 ease-ll-out group-hover/profile-row:border-text-tertiary motion-reduce:transition-none'
           }
         >
-          {icon}
+          {active ? <span className="size-2 rounded-full bg-brand" /> : null}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="flex flex-wrap items-center gap-2">
-            <span className="text-[13.5px] leading-snug font-medium text-text-primary wrap-anywhere">
-              {name}
-            </span>
-            {builtIn ? (
-              <Badge ink={false} size="sm" variant="secondary">
-                Built-in
-              </Badge>
-            ) : null}
-            {active ? (
-              <Badge
-                className="border-brand-border bg-brand-surface text-brand"
-                ink={false}
-                size="sm"
-                variant="outline"
-              >
-                <CheckIcon aria-hidden="true" />
-                Active
-              </Badge>
-            ) : (
-              <span
-                aria-hidden="true"
-                className="text-xs font-medium text-text-tertiary opacity-0 transition-opacity duration-150 group-hover/profile-row:opacity-100 group-focus-visible/profile-row:opacity-100 motion-reduce:transition-none"
-              >
-                Select
-              </span>
-            )}
+          <span className="block text-[13.5px] leading-snug font-medium text-text-primary wrap-anywhere">
+            {name}
           </span>
-          <span className="mt-1 line-clamp-2 block text-xs leading-relaxed text-text-tertiary">
+          <span className="mt-0.5 line-clamp-2 block text-xs leading-relaxed text-text-tertiary">
             {description}
           </span>
         </span>
@@ -1328,111 +1222,123 @@ function ProfileRow({
 
 function AgentsSettings(): React.JSX.Element {
   const [editing, setEditing] = React.useState<ResearchRole>()
+  const [showAllProfiles, setShowAllProfiles] = React.useState(false)
+  const delegationId = React.useId()
+  const sharedContextId = React.useId()
 
   return (
-    <PolicyPage
-      description="Configure research delegation, coding harness extensions, and turn budgets. Changes apply to new turns."
-      icon={<BotIcon />}
-      title="Agents"
-    >
+    <PolicyPage title="Agents">
       {(value, _update, saving, error, patch) => {
         const { research } = value
-        const profileCount = research.roles.length + 1
         const changeResearch = (delta: Partial<Research>): Promise<boolean> =>
           patch((current) => ({ research: { ...current.research, ...delta } }))
+        const visibleRoles = showAllProfiles
+          ? research.roles
+          : research.roles.slice(0, PROFILES_VISIBLE_CAP)
+        const hiddenCount = research.roles.length - visibleRoles.length
 
         return (
           <>
             <SettingsSectionCard
               contentClassName={settingsRowListClass}
-              description="Read-only workers use the chat model to investigate workspace questions."
-              icon={<TelescopeIcon />}
               padded={false}
               title="Research workers"
+              tooltip="Read-only workers use the chat model to investigate workspace questions."
             >
               <SettingsRow
-                help="Allow Mico to send assignments to research workers."
+                htmlFor={delegationId}
                 title="Enable delegation"
+                tooltip="Allow Mico to send read-only research assignments to parallel workers."
               >
                 <Toggle
                   aria-label="Enable delegation"
                   checked={research.enabled}
+                  id={delegationId}
                   ink={false}
                   onCheckedChange={(enabled) => void changeResearch({ enabled })}
                 />
               </SettingsRow>
-              <SettingsRow
-                help="Workers can inherit the conversation history. Turn this off to send only the assignment, profile, and project guidance."
-                title="Allow shared context"
-              >
-                <Toggle
-                  aria-label="Allow shared context"
-                  checked={research.allowFork}
-                  disabled={!research.enabled}
-                  ink={false}
-                  onCheckedChange={(allowFork) => void changeResearch({ allowFork })}
-                />
-              </SettingsRow>
-              <ResearchLimitsDisclosure
-                onSave={changeResearch}
-                research={research}
-                saving={saving}
-              />
+              {research.enabled ? (
+                <>
+                  <SettingsRow
+                    htmlFor={sharedContextId}
+                    title="Allow shared context"
+                    tooltip="Workers inherit conversation history. Turn off to send only the assignment, profile, and workspace guidance."
+                  >
+                    <Toggle
+                      aria-label="Allow shared context"
+                      checked={research.allowFork}
+                      id={sharedContextId}
+                      ink={false}
+                      onCheckedChange={(allowFork) => void changeResearch({ allowFork })}
+                    />
+                  </SettingsRow>
+                  <ResearchLimitsDisclosure
+                    onSave={changeResearch}
+                    research={research}
+                    saving={saving}
+                  />
+                </>
+              ) : null}
             </SettingsSectionCard>
 
-            <SettingsSectionCard
-              action={
-                <Button
-                  disabled={research.roles.length >= MAX_PROFILES}
-                  ink={false}
-                  onClick={() =>
-                    setEditing({ id: crypto.randomUUID(), name: '', instructions: '' })
-                  }
-                  size="sm"
-                  type="button"
-                  variant="outline"
-                >
-                  <PlusIcon />
-                  New profile
-                </Button>
-              }
-              contentClassName={settingsRowListClass}
-              description="Choose the instructions sent to read-only workers. Up to 20 custom profiles."
-              icon={<BotIcon />}
-              padded={false}
-              title={
-                <span className="inline-flex flex-wrap items-center gap-2">
-                  <span>Research profiles</span>
-                  <Badge className="tabular-nums" ink={false} size="sm" variant="secondary">
-                    {profileCount} {profileCount === 1 ? 'profile' : 'profiles'}
-                  </Badge>
-                </span>
-              }
-            >
-              <ProfileRow
-                active={research.selected === null}
-                builtIn
-                description="Default read-only workspace investigator using the conversation model."
-                icon={<BotIcon />}
-                name="Researcher"
-                onSelect={() => void changeResearch({ selected: null })}
-              />
-              {research.roles.map((role) => (
+            {research.enabled ? (
+              <SettingsSectionCard
+                action={
+                  <Button
+                    disabled={research.roles.length >= MAX_PROFILES}
+                    ink={false}
+                    onClick={() =>
+                      setEditing({ id: crypto.randomUUID(), name: '', instructions: '' })
+                    }
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    <PlusIcon />
+                    Add profile
+                  </Button>
+                }
+                contentClassName={settingsRowListClass}
+                padded={false}
+                title="Research profiles"
+                tooltip="Instructions sent to read-only workers. Up to 20 custom profiles."
+              >
                 <ProfileRow
-                  active={research.selected === role.id}
-                  description={role.instructions}
-                  icon={<SparklesIcon />}
-                  key={role.id}
-                  name={role.name}
-                  onEdit={() => setEditing(role)}
-                  onSelect={() => void changeResearch({ selected: role.id })}
+                  active={research.selected === null}
+                  description="Default read-only workspace investigator using the conversation model."
+                  name="Researcher"
+                  onSelect={() => void changeResearch({ selected: null })}
                 />
-              ))}
-            </SettingsSectionCard>
+                {visibleRoles.map((role) => (
+                  <ProfileRow
+                    active={research.selected === role.id}
+                    description={role.instructions}
+                    key={role.id}
+                    name={role.name}
+                    onEdit={() => setEditing(role)}
+                    onSelect={() => void changeResearch({ selected: role.id })}
+                  />
+                ))}
+                {research.roles.length > PROFILES_VISIBLE_CAP ? (
+                  <div className="flex justify-center px-4 py-2">
+                    <Button
+                      ink={false}
+                      onClick={() => setShowAllProfiles((prev) => !prev)}
+                      size="xs"
+                      type="button"
+                      variant="ghost"
+                    >
+                      {showAllProfiles ? 'Show less' : `Show more (${hiddenCount})`}
+                    </Button>
+                  </div>
+                ) : null}
+              </SettingsSectionCard>
+            ) : null}
 
             <CodingHarnessSection patch={patch} saving={saving} value={value} />
 
-            <TurnBudgetsForm patch={patch} saving={saving} value={value} />
+            <TurnBudgetsSection patch={patch} saving={saving} value={value} />
 
             {editing ? (
               <AgentEditor

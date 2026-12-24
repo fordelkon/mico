@@ -1,8 +1,8 @@
-import { Badge, Button } from '@mico/ui'
-import { CheckIcon, CopyIcon, FeatherIcon, InfoIcon, ScaleIcon } from 'lucide-react'
+import { Button } from '@mico/ui'
+import { CheckIcon, CopyIcon } from 'lucide-react'
 import * as React from 'react'
 import { SettingsPageShell, SettingsSectionCard } from '../settings-shell'
-import { StatList, SystemFeedback } from '../system-feedback'
+import { StatList, type StatListItemOptions, SystemFeedback } from '../system-feedback'
 import { useSystemSettings } from '../use-system-settings'
 
 function AboutSettings(): React.JSX.Element {
@@ -21,19 +21,15 @@ function AboutSettings(): React.JSX.Element {
 
   const data = state.data?.kind === 'about' ? state.data : undefined
   const sandboxLabel =
-    data?.bashSandbox === 'seatbelt'
-      ? 'macOS Seatbelt'
-      : data?.bashSandbox === 'bwrap'
-        ? 'Linux Bubblewrap (bwrap)'
-        : 'Unavailable'
-  const items: readonly (readonly [string, string])[] = data
+    data?.bashSandbox === 'seatbelt' || data?.bashSandbox === 'bwrap' ? 'Active' : 'Unavailable'
+  const items: readonly (readonly [string, string, StatListItemOptions?])[] = data
     ? [
-        ['Mico', data.version],
-        ['Platform', data.platform],
-        ['Bash sandbox', sandboxLabel],
-        ['Electron', data.electron],
-        ['Chromium', data.chrome],
-        ['Node.js', data.node]
+        ['Mico', data.version, { mono: true }],
+        ['Platform', data.platform, { mono: true }],
+        ['Command sandbox', sandboxLabel],
+        ['Electron', data.electron, { mono: true }],
+        ['Chromium', data.chrome, { mono: true }],
+        ['Node.js', data.node, { mono: true }]
       ]
     : []
 
@@ -59,41 +55,14 @@ function AboutSettings(): React.JSX.Element {
   }
 
   return (
-    <SettingsPageShell
-      description="Runtime details and license information for this installation."
-      icon={<InfoIcon />}
-      title="About"
-    >
+    <SettingsPageShell title="About">
       <SystemFeedback state={state} />
 
-      <SettingsSectionCard
-        aria-label="About Mico"
-        contentClassName="flex flex-wrap items-center gap-4 sm:flex-nowrap"
-      >
-        <div
-          aria-hidden="true"
-          className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-brand-border bg-brand-surface text-brand"
-        >
-          <FeatherIcon className="size-5" />
-        </div>
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="font-serif text-xl leading-tight font-semibold tracking-heading text-text-primary">
-              Mico
-            </h2>
-            {data ? (
-              <Badge className="font-mono tabular-nums" ink={false} size="sm" variant="secondary">
-                v{data.version}
-              </Badge>
-            ) : null}
-            <Badge ink={false} size="sm" variant="outline">
-              <ScaleIcon />
-              AGPL-3.0
-            </Badge>
-          </div>
-          <p className="text-sm leading-relaxed text-text-secondary">
-            Desktop workspace for conversations, code and agent tools.
-          </p>
+      <SettingsSectionCard aria-label="About Mico">
+        <div className="space-y-1">
+          <h2 className="font-serif text-xl leading-tight font-semibold tracking-heading text-text-primary">
+            Mico
+          </h2>
           <p className="text-xs text-text-tertiary">
             Licensed under GNU Affero General Public License v3.0
           </p>

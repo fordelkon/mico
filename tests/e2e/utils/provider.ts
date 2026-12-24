@@ -9,8 +9,8 @@ export type ProviderEndpoint = {
 }
 
 const apiFormatLabels = {
-  'openai-compatible': 'Chat Completions (/chat/completions)',
-  'anthropic-compatible': 'Anthropic Messages (v1/messages)'
+  'openai-compatible': 'OpenAI Chat Completions',
+  'anthropic-compatible': 'Anthropic Messages'
 } as const
 
 /**
@@ -96,7 +96,7 @@ export async function configureProvider(
 ): Promise<void> {
   await page.getByRole('button', { name: 'Settings' }).click()
   await expect(page.getByRole('heading', { name: 'Ollama' })).toBeVisible()
-  await page.getByRole('button', { name: 'Add custom provider' }).click()
+  await page.getByRole('button', { name: 'Add provider' }).click()
 
   // The ollama section behind the dialog has its own "Base URL" field, so
   // scope every dialog field to the dialog itself.
@@ -119,10 +119,10 @@ export async function configureProvider(
 
   if (endpoint.apiFormat !== 'openai-compatible') {
     // The dialog defaults to Chat Completions; switch the radio for Anthropic.
-    await dialog.getByRole('button', { name: apiFormatLabels['openai-compatible'] }).click()
+    await dialog.getByRole('button', { name: 'API format' }).click()
     await page.getByRole('menuitemradio', { name: apiFormatLabels[endpoint.apiFormat] }).click()
   }
-  await dialog.getByRole('button', { name: 'Add Provider' }).click()
+  await dialog.getByRole('button', { name: 'Add provider' }).click()
 
   await expect(page.getByRole('heading', { name: endpoint.providerName })).toBeVisible()
   await page.getByRole('switch', { name: `Enable ${endpoint.providerName}` }).click()

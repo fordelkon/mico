@@ -20,10 +20,8 @@ import {
   EmptyContent,
   EmptyDescription,
   EmptyHeader,
-  EmptyMedia,
   EmptyTitle,
   Field,
-  FieldDescription,
   FieldError,
   FieldLabel,
   IconTooltipButton,
@@ -33,17 +31,7 @@ import {
 } from '@mico/ui'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import { type HookRule, HookRuleSchema, matchesHook } from '@shared/ipc/schemas/agent-settings'
-import {
-  BanIcon,
-  CheckCircle2Icon,
-  FlaskConicalIcon,
-  FolderIcon,
-  PencilIcon,
-  PlusIcon,
-  ShieldAlertIcon,
-  Trash2Icon,
-  WebhookIcon
-} from 'lucide-react'
+import { ChevronRightIcon, PlusIcon, Trash2Icon } from 'lucide-react'
 import * as React from 'react'
 import { PolicyPage } from '../agents/policy-page'
 import {
@@ -51,11 +39,12 @@ import {
   SettingsSegmentedControl,
   settingsRowListClass
 } from '../settings-controls'
-import { SettingsAlert, SettingsSectionCard } from '../settings-shell'
+import { SettingsAlert, SettingsHelpTip, SettingsSectionCard } from '../settings-shell'
 import { projectOptions } from '../workspaces/project-options'
 import { useWorkspaceSettings } from '../workspaces/use-workspace-settings'
 
 const MAX_HOOK_RULES = 100
+const HOOKS_VISIBLE_CAP = 10
 const TOOL_PRESETS = ['*', 'Bash', 'Edit', 'Write', 'Read', 'Grep', 'Glob', 'CallMcpTool'] as const
 const TEST_TOOL_PRESETS = ['Bash', 'Edit', 'Write', 'Read', 'Grep', 'Glob', 'CallMcpTool'] as const
 
@@ -86,15 +75,19 @@ function createEmptyRule(): HookRule {
   }
 }
 
-function workspaceLabel(projectId: string | null, projects: readonly WorkspaceProject[]): string {
-  if (projectId === null) return 'All workspaces'
+function scopedWorkspaceName(
+  projectId: string | null,
+  projects: readonly WorkspaceProject[]
+): string | null {
+  if (projectId === null) return null
   const match = projects.find((project) => project.id === projectId)
   return match ? match.name : 'Archived workspace'
 }
 
 function conditionSummary(rule: HookRule): string {
-  if (rule.field === 'always') return `Tool: ${rule.tool} · always`
-  return `Tool: ${rule.tool} · ${rule.field} contains "${rule.contains}"`
+  if (rule.field === 'always') return `${rule.tool} (any input)`
+  const fieldLabel = rule.field === 'file_path' ? 'file path' : 'command'
+  return `${rule.tool}, ${fieldLabel} contains "${rule.contains}"`
 }
 
 function HookRuleRow({
@@ -110,65 +103,65 @@ function HookRuleRow({
   onEdit: () => void
   onDelete: () => void
 }): React.JSX.Element {
-  const scope = workspaceLabel(rule.projectId, projects)
+  const scope = scopedWorkspaceName(rule.projectId, projects)
 
   return (
-    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 px-4 py-3.5 transition-[background-color] duration-150 ease-out hover:bg-surface-hover motion-reduce:transition-none">
-      <div
+    <div
+      className="group/hook-row flex cursor-pointer items-center justify-between gap-3 px-4 py-3 transition-colors duration-150 ease-ll-out hover:bg-surface-hover/60 motion-reduce:transition-none"
+      onClick={(event) => {
+        if (event.target instanceof Element && event.target.closest('button, [role="switch"]')) {
+          return
+        }
+        onEdit()
+      }}
+    >
+      <button
+        aria-label={`Edit ${rule.name}`}
         className={
           rule.enabled
-            ? 'min-w-0 flex-[1_1_16rem] space-y-1.5'
-            : 'min-w-0 flex-[1_1_16rem] space-y-1.5 opacity-60'
+            ? 'flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
+            : 'flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-left opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
         }
+        onClick={onEdit}
+        type="button"
       >
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[13.5px] leading-snug font-medium text-text-primary wrap-anywhere">
-            {rule.name}
+        <span className="min-w-0 flex-1 space-y-1">
+          <span className="flex flex-wrap items-center gap-2">
+            <span className="text-[13.5px] leading-snug font-medium text-text-primary wrap-anywhere">
+              {rule.name}
+            </span>
+            <Badge
+              ink={false}
+              size="sm"
+              variant={rule.action === 'block' ? 'destructive' : 'warning'}
+            >
+              {rule.action === 'block' ? 'Block' : 'Ask'}
+            </Badge>
+            {scope ? (
+              <span className="max-w-40 truncate text-xs text-text-tertiary">{scope}</span>
+            ) : null}
           </span>
-          <Badge
-            ink={false}
-            size="sm"
-            variant={rule.action === 'block' ? 'destructive' : 'warning'}
-          >
-            {rule.action === 'block' ? (
-              <BanIcon aria-hidden="true" />
-            ) : (
-              <ShieldAlertIcon aria-hidden="true" />
-            )}
-            {rule.action === 'block' ? 'Block' : 'Ask'}
-          </Badge>
-          <Badge ink={false} size="sm" variant="outline">
-            <FolderIcon aria-hidden="true" />
-            <span className="max-w-40 truncate">{scope}</span>
-          </Badge>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <code className="inline-flex max-w-full items-center rounded-md border border-border-hairline bg-surface-well px-2 py-0.5 font-mono text-[11px] leading-relaxed text-text-secondary wrap-anywhere">
+          <span className="block font-mono text-xs leading-relaxed text-text-secondary wrap-anywhere">
             {conditionSummary(rule)}
-          </code>
-        </div>
+          </span>
+          {rule.reason ? (
+            <span className="block text-xs leading-relaxed text-text-tertiary wrap-anywhere">
+              {rule.reason}
+            </span>
+          ) : null}
+        </span>
+        <ChevronRightIcon
+          aria-hidden="true"
+          className="size-3.5 shrink-0 text-text-tertiary transition-colors duration-150 ease-ll-out group-hover/hook-row:text-text-secondary motion-reduce:transition-none"
+        />
+      </button>
 
-        {rule.reason ? (
-          <p className="text-xs leading-relaxed text-text-tertiary wrap-anywhere">{rule.reason}</p>
-        ) : null}
-      </div>
-
-      <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
+      <div className="flex shrink-0 items-center gap-1.5">
         <Toggle
           aria-label={`Enable ${rule.name}`}
           checked={rule.enabled}
           ink={false}
           onCheckedChange={onToggle}
-        />
-        <IconTooltipButton
-          className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-          icon={<PencilIcon />}
-          ink={false}
-          label={`Edit ${rule.name}`}
-          onClick={onEdit}
-          size="icon-sm"
-          tooltip="Edit rule"
         />
         <IconTooltipButton
           className="rounded-lg text-text-secondary hover:bg-danger-surface hover:text-danger"
@@ -274,11 +267,10 @@ function HookRuleDialog({
       <DialogContent className="flex max-h-[calc(100dvh-3rem)] min-h-0 flex-col gap-0 [--dialog-p:1.5rem] sm:max-w-lg">
         <DialogHeader className="pb-4">
           <DialogTitle className="font-serif text-xl font-semibold tracking-heading text-text-primary">
-            {isExisting ? 'Edit hook rule' : 'New hook rule'}
+            {isExisting ? 'Edit hook rule' : 'Add hook rule'}
           </DialogTitle>
           <DialogDescription>
-            Evaluate tool calls before execution. Matching rules require approval or block the call
-            outright.
+            Matching rules ask for approval or block tool calls before they run.
           </DialogDescription>
         </DialogHeader>
 
@@ -317,7 +309,13 @@ function HookRuleDialog({
             </Field>
 
             <Field invalid={Boolean(validationErrors.tool)}>
-              <FieldLabel htmlFor={toolId}>Tool</FieldLabel>
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor={toolId}>Tool</FieldLabel>
+                <SettingsHelpTip
+                  content='Use "*" to match every tool, or enter an exact tool name.'
+                  label="About tool matching"
+                />
+              </div>
               <Input
                 aria-invalid={Boolean(validationErrors.tool) || undefined}
                 className="font-mono text-xs"
@@ -352,10 +350,6 @@ function HookRuleDialog({
                   )
                 })}
               </div>
-              <FieldDescription>
-                Use <code className="font-mono">*</code> to match every tool, or choose an exact
-                tool name.
-              </FieldDescription>
               <FieldError ink={false}>{validationErrors.tool}</FieldError>
             </Field>
 
@@ -390,7 +384,17 @@ function HookRuleDialog({
 
             {rule.field !== 'always' ? (
               <Field invalid={Boolean(validationErrors.contains)}>
-                <FieldLabel htmlFor={containsId}>Contains text</FieldLabel>
+                <div className="flex items-center gap-1.5">
+                  <FieldLabel htmlFor={containsId}>Contains text</FieldLabel>
+                  <SettingsHelpTip
+                    content={
+                      rule.field === 'file_path'
+                        ? 'Literal substring match against the file or search path.'
+                        : 'Literal substring match against the shell command text.'
+                    }
+                    label="About text matching"
+                  />
+                </div>
                 <Input
                   aria-invalid={Boolean(validationErrors.contains) || undefined}
                   className="font-mono text-xs"
@@ -404,17 +408,12 @@ function HookRuleDialog({
                   placeholder={rule.field === 'file_path' ? '.env' : 'rm -rf'}
                   value={rule.contains}
                 />
-                <FieldDescription>
-                  {rule.field === 'file_path'
-                    ? 'Literal substring match against file_path (Read, Edit, Write) or path (Grep, Glob). Paths are not resolved.'
-                    : 'Literal substring match against the tool command input. Shell syntax is not parsed.'}
-                </FieldDescription>
                 <FieldError ink={false}>{validationErrors.contains}</FieldError>
               </Field>
             ) : null}
 
             <Field invalid={Boolean(validationErrors.reason)}>
-              <FieldLabel htmlFor={reasonId}>Reason shown to model/user</FieldLabel>
+              <FieldLabel htmlFor={reasonId}>Reason</FieldLabel>
               <Input
                 aria-invalid={Boolean(validationErrors.reason) || undefined}
                 id={reasonId}
@@ -424,7 +423,7 @@ function HookRuleDialog({
                   clearFieldError('reason')
                   setRule({ ...rule, reason: event.target.value })
                 }}
-                placeholder="Optional explanation shown when this rule triggers"
+                placeholder="Optional note shown when this rule triggers"
                 value={rule.reason}
               />
               <FieldError ink={false}>{validationErrors.reason}</FieldError>
@@ -509,9 +508,8 @@ function HookTester({
   return (
     <SettingsSectionCard
       contentClassName="space-y-4"
-      description="Check locally which enabled rules match a sample tool call. Nothing is executed."
-      icon={<FlaskConicalIcon />}
       title="Test a tool call"
+      tooltip="Check locally which enabled rules match a sample tool call without running anything."
     >
       <div className="grid gap-3.5 sm:grid-cols-2">
         <Field>
@@ -578,41 +576,28 @@ function HookTester({
         </Field>
       </div>
 
-      <div
-        aria-live="polite"
-        className="rounded-xl border border-border-hairline bg-surface-well p-3.5"
-        role="status"
-      >
+      <div aria-live="polite" className="border-t border-border-hairline pt-3.5" role="status">
         {verdict === 'idle' ? (
           <p className="text-xs text-text-tertiary">
             Enter a tool name above to test matching rules.
           </p>
         ) : (
           <div className="space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                {verdict === 'blocked' ? (
-                  <Badge ink={false} size="sm" variant="destructive">
-                    <BanIcon aria-hidden="true" />
-                    Blocked
-                  </Badge>
-                ) : verdict === 'ask' ? (
-                  <Badge ink={false} size="sm" variant="warning">
-                    <ShieldAlertIcon aria-hidden="true" />
-                    Requires approval
-                  </Badge>
-                ) : (
-                  <Badge ink={false} size="sm" variant="success">
-                    <CheckCircle2Icon aria-hidden="true" />
-                    Allowed
-                  </Badge>
-                )}
-                <span className="text-xs text-text-secondary">
-                  {matchedRules.length === 0
-                    ? 'No enabled hook rules match. Standard permission settings still apply.'
-                    : `${matchedRules.length} ${matchedRules.length === 1 ? 'rule' : 'rules'} matched.`}
-                </span>
-              </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {verdict === 'blocked' ? (
+                <Badge ink={false} size="sm" variant="destructive">
+                  Blocked
+                </Badge>
+              ) : verdict === 'ask' ? (
+                <Badge ink={false} size="sm" variant="warning">
+                  Requires approval
+                </Badge>
+              ) : null}
+              <span className="text-xs text-text-secondary">
+                {matchedRules.length === 0
+                  ? 'No enabled hook rules match. Standard permission settings still apply.'
+                  : `${matchedRules.length} ${matchedRules.length === 1 ? 'rule' : 'rules'} matched.`}
+              </span>
             </div>
 
             {matchedRules.length > 0 ? (
@@ -645,13 +630,10 @@ function HooksSettings(): React.JSX.Element {
   const { projects, error: projectsError } = useWorkspaceSettings()
   const [editing, setEditing] = React.useState<{ rule: HookRule; isExisting: boolean } | null>(null)
   const [deleting, setDeleting] = React.useState<HookRule | null>(null)
+  const [showAllHooks, setShowAllHooks] = React.useState(false)
 
   return (
-    <PolicyPage
-      description="Intercept tool calls before execution to require approval or block matching actions."
-      icon={<WebhookIcon />}
-      title="Hooks"
-    >
+    <PolicyPage title="Hooks">
       {(value, _update, saving, error, patch) => {
         const openNewRule = (): void => {
           setEditing({ rule: createEmptyRule(), isExisting: false })
@@ -684,6 +666,9 @@ function HooksSettings(): React.JSX.Element {
           }
         }
 
+        const visibleHooks = showAllHooks ? value.hooks : value.hooks.slice(0, HOOKS_VISIBLE_CAP)
+        const hiddenHooksCount = value.hooks.length - visibleHooks.length
+
         return (
           <>
             {projectsError ? (
@@ -708,32 +693,16 @@ function HooksSettings(): React.JSX.Element {
                 ) : undefined
               }
               contentClassName={value.hooks.length > 0 ? settingsRowListClass : undefined}
-              description="Enabled rules run before matching tool calls across new turns."
-              icon={<WebhookIcon />}
               padded={false}
-              title={
-                <span className="inline-flex flex-wrap items-center gap-2">
-                  <span>Pre-tool rules</span>
-                  <Badge className="tabular-nums" ink={false} size="sm" variant="secondary">
-                    {value.hooks.length} / {MAX_HOOK_RULES} rules
-                  </Badge>
-                </span>
-              }
+              title="Pre-tool rules"
+              tooltip="Enabled rules run before matching tool calls across new turns."
             >
               {value.hooks.length === 0 ? (
                 <Empty className="border-0 px-6 py-10" ink={false}>
                   <EmptyHeader>
-                    <EmptyMedia
-                      className="size-10 rounded-xl bg-surface-well text-text-tertiary"
-                      ink={false}
-                      variant="icon"
-                    >
-                      <WebhookIcon />
-                    </EmptyMedia>
                     <EmptyTitle>No hook rules configured</EmptyTitle>
                     <EmptyDescription>
-                      Create pre-tool rules to ask for approval or block specific files and shell
-                      commands.
+                      Create rules to ask for approval or block specific files and shell commands.
                     </EmptyDescription>
                   </EmptyHeader>
                   <EmptyContent>
@@ -744,20 +713,35 @@ function HooksSettings(): React.JSX.Element {
                   </EmptyContent>
                 </Empty>
               ) : (
-                value.hooks.map((rule) => (
-                  <HookRuleRow
-                    key={rule.id}
-                    onDelete={() => setDeleting(rule)}
-                    onEdit={() => setEditing({ rule, isExisting: true })}
-                    onToggle={(enabled) => toggleRule(rule.id, enabled)}
-                    projects={projects}
-                    rule={rule}
-                  />
-                ))
+                <>
+                  {visibleHooks.map((rule) => (
+                    <HookRuleRow
+                      key={rule.id}
+                      onDelete={() => setDeleting(rule)}
+                      onEdit={() => setEditing({ rule, isExisting: true })}
+                      onToggle={(enabled) => toggleRule(rule.id, enabled)}
+                      projects={projects}
+                      rule={rule}
+                    />
+                  ))}
+                  {value.hooks.length > HOOKS_VISIBLE_CAP ? (
+                    <div className="flex justify-center px-4 py-2">
+                      <Button
+                        ink={false}
+                        onClick={() => setShowAllHooks((prev) => !prev)}
+                        size="xs"
+                        type="button"
+                        variant="ghost"
+                      >
+                        {showAllHooks ? 'Show less' : `Show more (${hiddenHooksCount})`}
+                      </Button>
+                    </div>
+                  ) : null}
+                </>
               )}
             </SettingsSectionCard>
 
-            <HookTester projects={projects} rules={value.hooks} />
+            {value.hooks.length > 0 ? <HookTester projects={projects} rules={value.hooks} /> : null}
 
             {editing ? (
               <HookRuleDialog

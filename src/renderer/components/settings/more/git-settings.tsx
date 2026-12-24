@@ -1,24 +1,17 @@
-import {
-  Button,
-  Field,
-  FieldLabel,
-  Input,
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-  RadioSelect,
-  Spinner,
-  Textarea,
-  Toggle
-} from '@mico/ui'
+import { Button, Field, FieldLabel, Input, RadioSelect, Textarea, Toggle } from '@mico/ui'
 import { usePreferences } from '@renderer/hooks/use-preferences'
 import type { GitPreferences } from '@shared/ipc/schemas/workspace-settings'
-import { Check, Copy, GitBranch, GitCommitHorizontal, Terminal } from 'lucide-react'
+import { Check, Copy } from 'lucide-react'
 import * as React from 'react'
 
 import { SettingsSegmentedControl, settingsRowListClass } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
-import { SettingsAlert, SettingsPageShell, SettingsSectionCard } from '../settings-shell'
+import {
+  SettingsAlert,
+  SettingsPageShell,
+  SettingsRowsSkeleton,
+  SettingsSectionCard
+} from '../settings-shell'
 import { projectOptions, withProjectSettings } from '../workspaces/project-options'
 import { useWorkspaceSettings } from '../workspaces/use-workspace-settings'
 
@@ -30,7 +23,7 @@ const formats = [
 
 function WorktreeCommand(): React.JSX.Element {
   const [name, setName] = React.useState('')
-  const [feedback, setFeedback] = React.useState('')
+  const [copyError, setCopyError] = React.useState('')
   const [copied, setCopied] = React.useState(false)
   const copyTimerRef = React.useRef<number | null>(null)
 
@@ -50,7 +43,7 @@ function WorktreeCommand(): React.JSX.Element {
     try {
       await navigator.clipboard.writeText(command)
       setCopied(true)
-      setFeedback('Copied to clipboard.')
+      setCopyError('')
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current)
       }
@@ -60,37 +53,32 @@ function WorktreeCommand(): React.JSX.Element {
       }, 2000)
     } catch {
       setCopied(false)
-      setFeedback('Could not copy. Select the command and copy it manually.')
+      setCopyError('Could not copy. Select the command and copy it manually.')
     }
   }
 
   return (
     <SettingsSectionCard
       contentClassName="space-y-3.5"
-      description="Prepare a command for a new branch in a sibling folder. Review and run it from your repository root."
-      icon={<GitBranch />}
       title="Worktree"
+      tooltip="Generate a command for a new branch in a sibling folder to run from your repository root."
     >
       <Field>
         <FieldLabel htmlFor="worktree-name">Branch and folder name</FieldLabel>
-        <InputGroup className="border-border-subtle bg-surface-primary shadow-none" ink={false}>
-          <InputGroupAddon>
-            <GitBranch aria-hidden="true" className="size-3.5 text-text-tertiary" />
-          </InputGroupAddon>
-          <InputGroupInput
-            className="font-mono text-xs"
-            id="worktree-name"
-            maxLength={64}
-            onChange={(event) => {
-              setName(event.target.value)
-              setFeedback('')
-              setCopied(false)
-            }}
-            placeholder="feature-search"
-            spellCheck={false}
-            value={name}
-          />
-        </InputGroup>
+        <Input
+          className="font-mono text-xs"
+          id="worktree-name"
+          ink={false}
+          maxLength={64}
+          onChange={(event) => {
+            setName(event.target.value)
+            setCopyError('')
+            setCopied(false)
+          }}
+          placeholder="feature-search"
+          spellCheck={false}
+          value={name}
+        />
       </Field>
       {name && !valid ? (
         <p className="text-xs text-danger" role="alert">
@@ -98,8 +86,7 @@ function WorktreeCommand(): React.JSX.Element {
         </p>
       ) : null}
       {command ? (
-        <div className="flex items-center gap-2.5 rounded-lg border border-border-hairline bg-surface-well px-3.5 py-2.5">
-          <Terminal aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
+        <div className="flex items-center gap-2.5 rounded-lg bg-surface-well px-3.5 py-2.5">
           <code className="min-w-0 flex-1 select-text font-mono text-xs text-text-primary wrap-anywhere">
             {command}
           </code>
@@ -116,13 +103,13 @@ function WorktreeCommand(): React.JSX.Element {
             ) : (
               <Copy aria-hidden="true" className="size-3.5" />
             )}
-            {copied ? 'Copied' : 'Copy'}
+            {copied ? 'Copied' : 'Copy command'}
           </Button>
         </div>
       ) : null}
-      {feedback ? (
-        <p className="text-xs text-text-secondary" role="status">
-          {feedback}
+      {copyError ? (
+        <p className="text-xs text-danger" role="alert">
+          {copyError}
         </p>
       ) : null}
     </SettingsSectionCard>
@@ -158,11 +145,7 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
   }
 
   return (
-    <SettingsPageShell
-      description="Guide the model when it drafts commit messages. These preferences leave your Git configuration untouched."
-      icon={<GitBranch />}
-      title="Git"
-    >
+    <SettingsPageShell title="Git">
       {projectsError ? <SettingsAlert>{projectsError}</SettingsAlert> : null}
       {error ? (
         <SettingsAlert
@@ -178,9 +161,9 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
         </SettingsAlert>
       ) : null}
       {isLoading || (!value && !error) ? (
-        <div className="flex min-h-40 items-center justify-center">
-          <Spinner aria-label="Loading Git settings" />
-        </div>
+        <SettingsSectionCard aria-label="Loading Git settings" padded={false}>
+          <SettingsRowsSkeleton label="Loading Git settings" />
+        </SettingsSectionCard>
       ) : settings ? (
         <SettingsSectionCard
           action={
@@ -198,16 +181,15 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
             />
           }
           contentClassName={settingsRowListClass}
-          description="Applies to new turns in project conversations."
-          icon={<GitCommitHorizontal />}
           padded={false}
           title="Commit messages"
+          tooltip="Guide drafted commit messages without modifying your Git configuration."
         >
           {projectId ? (
             <SettingsRow
-              help="Inherit commit format, language, and instructions from global settings."
               htmlFor="inherit-git"
               title="Use global preferences"
+              tooltip="Inherit commit format, language, and instructions from global settings."
             >
               <Toggle
                 aria-label="Use global preferences"
@@ -223,10 +205,7 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
             className={`min-w-0 ${settingsRowListClass} disabled:opacity-60`}
             disabled={inherited || saving}
           >
-            <SettingsRow
-              help="Subject line convention used when drafting commit messages."
-              title="Commit format"
-            >
+            <SettingsRow title="Commit format">
               <SettingsSegmentedControl
                 aria-label="Commit format"
                 disabled={inherited || saving}
@@ -236,9 +215,9 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
               />
             </SettingsRow>
             <SettingsRow
-              help="Leave blank to match the repository's existing history."
               htmlFor="commit-language"
               title="Language"
+              tooltip="Leave blank to match the repository's existing history."
             >
               <Input
                 className="w-56 max-w-full"
@@ -246,7 +225,7 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
                 ink={false}
                 maxLength={64}
                 onChange={(event) => edit({ ...settings, language: event.target.value })}
-                placeholder="Follow the repository"
+                placeholder="Follow repository"
                 value={settings.language}
               />
             </SettingsRow>
@@ -268,38 +247,44 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
               </Field>
             </div>
           </fieldset>
-          <div className="flex flex-wrap items-center justify-end gap-2 rounded-b-xl border-t border-border-hairline bg-surface-well px-4 py-3">
-            {saved ? (
-              <span
-                className="mr-auto inline-flex items-center gap-1.5 text-xs text-success"
-                role="status"
-              >
-                <Check aria-hidden="true" className="size-3.5" />
-                Preferences saved.
-              </span>
-            ) : draft !== undefined ? (
-              <span className="mr-auto text-xs text-text-tertiary">Unsaved changes</span>
-            ) : null}
-            <Button
-              disabled={saving || draft === undefined}
-              ink={false}
-              onClick={() => setDraft(undefined)}
-              size="sm"
-              type="button"
-              variant="ghost"
-            >
-              Discard changes
-            </Button>
-            <Button
-              disabled={saving || draft === undefined}
-              ink={true}
-              onClick={() => void save()}
-              size="sm"
-              type="button"
-            >
-              Save preferences
-            </Button>
-          </div>
+          {draft !== undefined || saved ? (
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-hairline bg-surface-well px-4 py-3">
+              {saved ? (
+                <span
+                  className="mr-auto inline-flex items-center gap-1.5 text-xs text-success"
+                  role="status"
+                >
+                  <Check aria-hidden="true" className="size-3.5" />
+                  Preferences saved.
+                </span>
+              ) : (
+                <span className="mr-auto text-xs text-text-tertiary">Unsaved changes</span>
+              )}
+              {draft !== undefined ? (
+                <>
+                  <Button
+                    disabled={saving}
+                    ink={false}
+                    onClick={() => setDraft(undefined)}
+                    size="sm"
+                    type="button"
+                    variant="ghost"
+                  >
+                    Discard changes
+                  </Button>
+                  <Button
+                    disabled={saving}
+                    ink={true}
+                    onClick={() => void save()}
+                    size="sm"
+                    type="button"
+                  >
+                    Save preferences
+                  </Button>
+                </>
+              ) : null}
+            </div>
+          ) : null}
         </SettingsSectionCard>
       ) : null}
       <WorktreeCommand />

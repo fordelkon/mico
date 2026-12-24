@@ -5,41 +5,26 @@ import {
   Empty,
   EmptyDescription,
   EmptyHeader,
-  EmptyMedia,
   EmptyTitle,
   IconTooltipButton,
   RadioSelect
 } from '@mico/ui'
 import type { SessionCacheDiagnostics } from '@shared/ipc/schemas/diagnostics'
 import type { UsagePeriod, UsageRow } from '@shared/ipc/schemas/system-settings'
-import {
-  ActivityIcon,
-  AlertTriangleIcon,
-  ChartNoAxesCombinedIcon,
-  DownloadIcon,
-  GaugeIcon,
-  LayersIcon,
-  PieChartIcon,
-  RefreshCwIcon,
-  SparklesIcon,
-  WrenchIcon,
-  ZapIcon
-} from 'lucide-react'
+import { DownloadIcon, RefreshCwIcon } from 'lucide-react'
 import * as React from 'react'
-import {
-  MetricTile,
-  SegmentedBar,
-  type SegmentedBarItem,
-  SettingsSegmentedControl
-} from '../settings-controls'
+import { SettingsSegmentedControl } from '../settings-controls'
 import {
   SettingsAdvancedDisclosure,
   SettingsAlert,
   SettingsPageShell,
+  SettingsRowsSkeleton,
   SettingsSectionCard
 } from '../settings-shell'
-import { StatList, SystemFeedback } from '../system-feedback'
+import { StatList, type StatListItem, SystemFeedback } from '../system-feedback'
 import { useSystemSettings } from '../use-system-settings'
+
+const DISTRIBUTION_VISIBLE_CAP = 8
 
 const periods = [
   { label: 'Last 7 days', value: '7' },
@@ -80,41 +65,57 @@ function Distribution({
 }: {
   items: readonly (readonly [string, number | null])[]
 }): React.JSX.Element {
+  const [expanded, setExpanded] = React.useState(false)
   const total = items.reduce((acc, [, value]) => acc + (value ?? 0), 0)
+  const visibleItems = expanded ? items : items.slice(0, DISTRIBUTION_VISIBLE_CAP)
+  const hiddenCount = items.length - visibleItems.length
 
   return (
-    <dl className="space-y-4">
-      {items.map(([name, value]) => {
-        const share = formatShare(value, total)
-        const widthPct =
-          total > 0 && value !== null && value > 0 ? Math.max(1.5, (value / total) * 100) : 0
+    <div className="space-y-4">
+      <dl className="space-y-4">
+        {visibleItems.map(([name, value]) => {
+          const share = formatShare(value, total)
+          const widthPct =
+            total > 0 && value !== null && value > 0 ? Math.max(1.5, (value / total) * 100) : 0
 
-        return (
-          <div className="space-y-1.5" key={name}>
-            <div className="flex items-baseline justify-between gap-3">
-              <dt className="min-w-0 flex-1 text-sm text-text-secondary wrap-anywhere">{name}</dt>
-              <dd className="flex shrink-0 items-baseline gap-2.5">
-                {share ? (
-                  <span className="text-xs text-text-tertiary tabular-nums">{share}</span>
-                ) : null}
-                <span className="font-mono text-xs font-medium text-text-primary tabular-nums">
-                  {formatCount(value)}
-                </span>
-              </dd>
-            </div>
-            <div
-              aria-hidden="true"
-              className="h-2 overflow-hidden rounded-full bg-surface-well-strong"
-            >
+          return (
+            <div className="space-y-1.5" key={name}>
+              <div className="flex items-baseline justify-between gap-3">
+                <dt className="min-w-0 flex-1 text-sm text-text-secondary wrap-anywhere">{name}</dt>
+                <dd className="flex shrink-0 items-baseline gap-2.5 tabular-nums">
+                  {share ? <span className="text-xs text-text-tertiary">{share}</span> : null}
+                  <span className="text-xs font-medium text-text-primary">
+                    {formatCount(value)}
+                  </span>
+                </dd>
+              </div>
               <div
-                className="h-full rounded-full bg-brand/85 transition-[width] duration-200 ease-out motion-reduce:transition-none"
-                style={{ width: `${widthPct}%` }}
-              />
+                aria-hidden="true"
+                className="h-1.5 overflow-hidden rounded-none bg-surface-well-strong"
+              >
+                <div
+                  className="h-full rounded-none bg-brand/85 transition-[width] duration-200 ease-ll-out motion-reduce:transition-none"
+                  style={{ width: `${widthPct}%` }}
+                />
+              </div>
             </div>
-          </div>
-        )
-      })}
-    </dl>
+          )
+        })}
+      </dl>
+      {items.length > DISTRIBUTION_VISIBLE_CAP ? (
+        <div className="flex justify-center">
+          <Button
+            ink={false}
+            onClick={() => setExpanded((prev) => !prev)}
+            size="xs"
+            type="button"
+            variant="ghost"
+          >
+            {expanded ? 'Show less' : `Show more (${hiddenCount})`}
+          </Button>
+        </div>
+      ) : null}
+    </div>
   )
 }
 
@@ -123,16 +124,9 @@ function UsageReport({ rows }: { rows: UsageRow[] }): React.JSX.Element {
 
   if (rows.length === 0) {
     return (
-      <SettingsSectionCard icon={<ActivityIcon />} title="Activity">
+      <SettingsSectionCard title="Activity">
         <Empty className="rounded-none border-0 bg-transparent py-8" ink={false}>
           <EmptyHeader>
-            <EmptyMedia
-              className="size-10 rounded-xl bg-surface-well text-text-tertiary"
-              ink={false}
-              variant="icon"
-            >
-              <ChartNoAxesCombinedIcon />
-            </EmptyMedia>
             <EmptyTitle>No runs in this period</EmptyTitle>
             <EmptyDescription>
               Start a conversation or choose a longer period to review usage activity.
@@ -169,53 +163,27 @@ function UsageReport({ rows }: { rows: UsageRow[] }): React.JSX.Element {
   const cacheWriteCount = cacheWrite ?? 0
   const cacheDenominator = inputCount + cacheReadCount + cacheWriteCount
   const cacheHitRate =
-    cacheDenominator > 0 ? `${Math.round((cacheReadCount / cacheDenominator) * 100)}%` : '—'
+    cacheDenominator > 0 ? `${Math.round((cacheReadCount / cacheDenominator) * 100)}%` : null
 
-  const tokenBreakdownSegments: SegmentedBarItem[] = [
-    { id: 'input', label: 'Uncached input', value: input ?? 0, colorVar: 'var(--brand)' },
-    { id: 'output', label: 'Output', value: output ?? 0, colorVar: 'var(--ll-sky)' },
-    { id: 'cacheRead', label: 'Cache reads', value: cacheRead ?? 0, colorVar: 'var(--ll-grass)' },
-    {
-      id: 'cacheWrite',
-      label: 'Cache writes',
-      value: cacheWrite ?? 0,
-      colorVar: 'var(--ll-tangerine)'
-    }
+  const activityItems: StatListItem[] = [
+    ['Reported tokens', formatCount(tokens)],
+    ['Runs', formatCount(runs)],
+    ['Model steps', formatCount(steps)]
   ]
-  const tokenBreakdownTotal = tokenBreakdownSegments.reduce((acc, item) => acc + item.value, 0)
+  if (calls !== null && calls > 0) activityItems.push(['Tool calls', formatCount(calls)])
+  if (cacheHitRate) activityItems.push(['Cache hit rate', cacheHitRate])
+  if (failed !== null && failed > 0) activityItems.push(['Failed runs', formatCount(failed)])
+  if (checkpoints > 0) activityItems.push(['Checkpoints', checkpoints.toLocaleString()])
+
+  const activityTooltip =
+    reportedSteps !== null && steps !== null
+      ? `${reportedSteps.toLocaleString()} of ${steps.toLocaleString()} model steps reported token counts.`
+      : undefined
 
   return (
     <>
-      <SettingsSectionCard
-        description={`${formatCount(reportedSteps)} of ${formatCount(steps)} model steps reported usage across saved conversations.`}
-        icon={<ActivityIcon />}
-        title="Activity"
-      >
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          <MetricTile
-            icon={<SparklesIcon />}
-            label="Reported tokens"
-            tone="brand"
-            value={formatCount(tokens)}
-          />
-          <MetricTile icon={<ActivityIcon />} label="Runs" value={formatCount(runs)} />
-          <MetricTile icon={<WrenchIcon />} label="Tool calls" value={formatCount(calls)} />
-          <MetricTile
-            caption="Reads / all prompt input"
-            icon={<ZapIcon />}
-            label="Cache hit rate"
-            tone="success"
-            value={cacheHitRate}
-          />
-          <MetricTile icon={<LayersIcon />} label="Model steps" value={formatCount(steps)} />
-          <MetricTile
-            caption={`${checkpoints.toLocaleString()} ${checkpoints === 1 ? 'checkpoint' : 'checkpoints'}`}
-            icon={<AlertTriangleIcon />}
-            label="Failed runs"
-            tone={(failed ?? 0) > 0 ? 'danger' : 'default'}
-            value={formatCount(failed)}
-          />
-        </div>
+      <SettingsSectionCard title="Activity" tooltip={activityTooltip}>
+        <StatList items={activityItems} />
       </SettingsSectionCard>
 
       <SettingsSectionCard
@@ -230,25 +198,15 @@ function UsageReport({ rows }: { rows: UsageRow[] }): React.JSX.Element {
             value={group}
           />
         }
-        icon={<SparklesIcon />}
         title="Reported tokens"
       >
-        <Distribution items={distributionItems} />
+        <Distribution items={distributionItems} key={group} />
       </SettingsSectionCard>
 
       <SettingsSectionCard
-        contentClassName="space-y-5"
-        description="Counters vary by provider. A dash means no data was reported."
-        icon={<PieChartIcon />}
         title="Token breakdown"
+        tooltip="Counters vary by provider. A dash means no data was reported."
       >
-        {tokenBreakdownTotal > 0 ? (
-          <SegmentedBar
-            aria-label="Token breakdown"
-            items={tokenBreakdownSegments}
-            total={tokenBreakdownTotal}
-          />
-        ) : null}
         <StatList
           items={[
             ['Uncached input', formatCount(input)],
@@ -266,161 +224,98 @@ function ContextInspector({
   measurement
 }: {
   measurement?: ContextMeasurement
-}): React.JSX.Element {
-  const breakdown = measurement?.breakdown
-  const budget = measurement?.applicationInputBudgetTokens
-  const rawPct =
-    measurement && budget && budget > 0 ? (measurement.estimatedInputTokens / budget) * 100 : 0
+}): React.JSX.Element | null {
+  if (!measurement) return null
+
+  const breakdown = measurement.breakdown
+  const budget = measurement.applicationInputBudgetTokens
+  const rawPct = budget && budget > 0 ? (measurement.estimatedInputTokens / budget) * 100 : 0
   const utilizationPct = Math.round(rawPct)
   const budgetStatus = rawPct > 95 ? 'danger' : rawPct > 80 ? 'warning' : 'normal'
 
   const budgetBarClass =
     budgetStatus === 'danger' ? 'bg-danger' : budgetStatus === 'warning' ? 'bg-warning' : 'bg-brand'
 
-  const budgetBadgeClass =
-    budgetStatus === 'danger'
-      ? 'border-danger/40 bg-danger-surface text-danger font-mono tabular-nums'
-      : 'font-mono tabular-nums'
-
-  const budgetBadgeVariant =
-    budgetStatus === 'danger' ? 'outline' : budgetStatus === 'warning' ? 'warning' : 'secondary'
-
-  const breakdownSegments: SegmentedBarItem[] = breakdown
-    ? [
-        {
-          id: 'systemAndTools',
-          label: 'System & tools',
-          value: breakdown.systemAndTools,
-          colorVar: 'var(--ll-sky)'
-        },
-        {
-          id: 'workspaceGuidance',
-          label: 'Workspace guidance',
-          value: breakdown.workspaceGuidance,
-          colorVar: 'var(--ll-teal)'
-        },
-        {
-          id: 'skillsAndMcpCatalog',
-          label: 'Skills & MCP',
-          value: breakdown.skillsAndMcpCatalog,
-          colorVar: 'var(--ll-grape)'
-        },
-        {
-          id: 'recalledMemory',
-          label: 'Recalled memory',
-          value: breakdown.recalledMemory,
-          colorVar: 'var(--ll-grass)'
-        },
-        {
-          id: 'compactionCheckpoint',
-          label: 'Compaction checkpoint',
-          value: breakdown.compactionCheckpoint ?? 0,
-          colorVar: 'var(--ll-lemon)'
-        },
-        {
-          id: 'conversationText',
-          label: 'Conversation',
-          value: breakdown.conversationText,
-          colorVar: 'var(--brand)'
-        },
-        {
-          id: 'toolObservations',
-          label: 'Tool observations',
-          value: breakdown.toolObservations,
-          colorVar: 'var(--ll-tangerine)'
-        },
-        {
-          id: 'reasoning',
-          label: 'Reasoning',
-          value: breakdown.reasoning,
-          colorVar: 'var(--ll-bubblegum)'
-        }
-      ]
-    : []
+  const items: StatListItem[] = [
+    ['Estimated input', `${measurement.estimatedInputTokens.toLocaleString()} tokens`],
+    ['Input limit', budget ? `${budget.toLocaleString()} tokens` : '—']
+  ]
+  if (breakdown) {
+    const breakdownRows: readonly [string, number | undefined][] = [
+      ['System & tools', breakdown.systemAndTools],
+      ['Workspace guidance', breakdown.workspaceGuidance],
+      ['Skills & MCP', breakdown.skillsAndMcpCatalog],
+      ['Recalled memory', breakdown.recalledMemory],
+      ['Conversation summary', breakdown.compactionCheckpoint],
+      ['Conversation', breakdown.conversationText],
+      ['Tool outputs', breakdown.toolObservations],
+      ['Reasoning', breakdown.reasoning]
+    ]
+    for (const [label, value] of breakdownRows) {
+      if (value && value > 0) {
+        items.push([label, `${value.toLocaleString()} tokens`])
+      }
+    }
+  }
+  if ((measurement.shortenedToolResults ?? 0) > 0) {
+    items.push(['Shortened tool results', (measurement.shortenedToolResults ?? 0).toLocaleString()])
+  }
+  if ((measurement.archivedToolInputs ?? 0) > 0) {
+    items.push(['Archived tool inputs', (measurement.archivedToolInputs ?? 0).toLocaleString()])
+  }
 
   return (
     <SettingsSectionCard
-      description="Estimated input for the latest request in the active conversation. This estimate is independent of the date filter."
-      icon={<GaugeIcon />}
       title="Context inspector"
+      tooltip="Estimated input for the latest request in the active conversation. Independent of the date filter."
     >
-      {measurement ? (
-        <div className="space-y-5">
-          {budget ? (
-            <div className="space-y-2 rounded-xl border border-border-hairline bg-surface-well p-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium text-text-secondary">Budget utilization</span>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-xs text-text-tertiary tabular-nums">
-                    {measurement.estimatedInputTokens.toLocaleString()} / {budget.toLocaleString()}{' '}
-                    tokens
-                  </span>
-                  <Badge
-                    className={budgetBadgeClass}
-                    ink={false}
-                    size="sm"
-                    variant={budgetBadgeVariant}
-                  >
+      <div className="space-y-5">
+        {budget ? (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-text-secondary">Input usage</span>
+              <div className="flex items-center gap-2 text-xs tabular-nums">
+                <span className="text-text-tertiary">
+                  {measurement.estimatedInputTokens.toLocaleString()} / {budget.toLocaleString()}{' '}
+                  tokens
+                </span>
+                {budgetStatus === 'danger' ? (
+                  <Badge ink={false} size="sm" variant="destructive">
                     {utilizationPct}%
                   </Badge>
-                </div>
-              </div>
-              <div
-                aria-label={`Context budget utilization: ${utilizationPct}%`}
-                aria-valuemax={100}
-                aria-valuemin={0}
-                aria-valuenow={Math.min(100, Math.max(0, utilizationPct))}
-                className="h-2 w-full overflow-hidden rounded-full bg-surface-well-strong"
-                role="progressbar"
-              >
-                <div
-                  className={`h-full rounded-full transition-[width] duration-200 ease-out motion-reduce:transition-none ${budgetBarClass}`}
-                  style={{ width: `${Math.min(100, Math.max(0, rawPct))}%` }}
-                />
+                ) : budgetStatus === 'warning' ? (
+                  <Badge ink={false} size="sm" variant="warning">
+                    {utilizationPct}%
+                  </Badge>
+                ) : (
+                  <span className="font-medium text-text-secondary">{utilizationPct}%</span>
+                )}
               </div>
             </div>
-          ) : null}
-
-          {breakdown ? (
-            <SegmentedBar
-              aria-label="Context token breakdown"
-              items={breakdownSegments}
-              total={measurement.estimatedInputTokens}
-            />
-          ) : null}
-
-          <StatList
-            items={[
-              ['Estimated input', `${measurement.estimatedInputTokens.toLocaleString()} tokens`],
-              ['Application budget', budget ? `${budget.toLocaleString()} tokens` : '—'],
-              ['Shortened tool results', (measurement.shortenedToolResults ?? 0).toLocaleString()],
-              ['Archived tool inputs', (measurement.archivedToolInputs ?? 0).toLocaleString()]
-            ]}
-          />
-
-          {measurement.guidanceDiagnostics?.exceedsRecommendedBytes ? (
-            <SettingsAlert variant="warning">
-              Workspace guidance exceeds the recommended size. Review the project’s AGENTS.md file.
-            </SettingsAlert>
-          ) : null}
-        </div>
-      ) : (
-        <Empty className="rounded-none border-0 bg-transparent py-8" ink={false}>
-          <EmptyHeader>
-            <EmptyMedia
-              className="size-10 rounded-xl bg-surface-well text-text-tertiary"
-              ink={false}
-              variant="icon"
+            <div
+              aria-label={`Context input usage: ${utilizationPct}%`}
+              aria-valuemax={100}
+              aria-valuemin={0}
+              aria-valuenow={Math.min(100, Math.max(0, utilizationPct))}
+              className="h-1.5 w-full overflow-hidden rounded-none bg-surface-well-strong"
+              role="progressbar"
             >
-              <GaugeIcon />
-            </EmptyMedia>
-            <EmptyTitle>No active request measured yet</EmptyTitle>
-            <EmptyDescription>
-              Send a message in any conversation to inspect its token breakdown here.
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      )}
+              <div
+                className={`h-full rounded-none transition-[width] duration-200 ease-ll-out motion-reduce:transition-none ${budgetBarClass}`}
+                style={{ width: `${Math.min(100, Math.max(0, rawPct))}%` }}
+              />
+            </div>
+          </div>
+        ) : null}
+
+        <StatList items={items} />
+
+        {measurement.guidanceDiagnostics?.exceedsRecommendedBytes ? (
+          <SettingsAlert variant="warning">
+            Workspace guidance exceeds the recommended size. Review the project’s AGENTS.md file.
+          </SettingsAlert>
+        ) : null}
+      </div>
     </SettingsSectionCard>
   )
 }
@@ -465,22 +360,22 @@ function SessionCacheCoverage({
   const hitRate =
     denom > 0 && cache?.cachedInputTokens !== null && cache?.cachedInputTokens !== undefined
       ? `${Math.round((cache.cachedInputTokens / denom) * 100)}%`
-      : '—'
+      : null
 
   return (
     <SettingsAdvancedDisclosure
+      contentClassName={cache || error ? 'divide-y-0 p-4' : 'divide-y-0'}
       defaultOpen={false}
       placement="standalone"
-      summary={cache ? `${hitRate} hit rate` : 'Active session'}
+      summary={hitRate ? `${hitRate} hit rate` : undefined}
       title="Session cache coverage"
-      contentClassName="divide-y-0 p-4"
     >
       {error ? (
         <SettingsAlert>{error}</SettingsAlert>
       ) : cache ? (
         <StatList
           items={[
-            ['Session cache hit rate', hitRate],
+            ['Session cache hit rate', hitRate ?? '—'],
             [
               'Cached model steps',
               `${cache.cachedSteps.toLocaleString()} / ${cache.tokenSteps.toLocaleString()}`
@@ -491,7 +386,7 @@ function SessionCacheCoverage({
           ]}
         />
       ) : (
-        <p className="text-xs text-text-tertiary">Loading session cache diagnostics…</p>
+        <SettingsRowsSkeleton label="Loading session cache diagnostics" rows={3} />
       )}
     </SettingsAdvancedDisclosure>
   )
@@ -532,8 +427,6 @@ function UsageSettings({
           />
         </>
       }
-      description="Review runs that started in the selected period across saved conversations."
-      icon={<ChartNoAxesCombinedIcon />}
       title="Usage"
     >
       <SystemFeedback state={state} />
@@ -541,7 +434,7 @@ function UsageSettings({
       {current && current.rows.length > 0 ? (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="min-w-40 flex-1 text-xs text-text-secondary">
-            Includes model names, workspace folder names and usage counts.
+            Includes model names, workspace folder names, and usage counts.
           </p>
           <Button
             disabled={state.busy}

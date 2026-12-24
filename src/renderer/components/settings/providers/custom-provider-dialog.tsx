@@ -3,7 +3,6 @@ import {
   Dialog,
   DialogBody,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -16,6 +15,7 @@ import {
   Field,
   FieldLabel,
   Input,
+  RadioSelect,
   Textarea
 } from '@mico/ui'
 import lmStudioIcon from '@renderer/assets/providers/lmstudio.svg'
@@ -34,8 +34,7 @@ import {
 import { BoxesIcon, ChevronDownIcon, CloudIcon, ServerIcon, TerminalIcon } from 'lucide-react'
 import * as React from 'react'
 
-import { SettingsAlert, SettingsDetails } from '../settings-shell'
-import { GlidingRadioSelect } from './gliding-radio-select'
+import { SettingsAdvancedDisclosure, SettingsAlert } from '../settings-shell'
 
 type CustomProviderIcon = {
   id: string
@@ -44,9 +43,9 @@ type CustomProviderIcon = {
 }
 
 const customProviderApiFormats = [
-  { label: 'Chat Completions (/chat/completions)', value: 'openai-compatible' },
-  { label: 'Responses (/responses)', value: 'openai-responses' },
-  { label: 'Anthropic Messages (v1/messages)', value: 'anthropic-compatible' }
+  { label: 'OpenAI Chat Completions', value: 'openai-compatible' },
+  { label: 'OpenAI Responses', value: 'openai-responses' },
+  { label: 'Anthropic Messages', value: 'anthropic-compatible' }
 ] as const
 
 const customProviderIcons = [
@@ -292,9 +291,6 @@ function CustomProviderDialog({
   const [customProviderApiFormat, setCustomProviderApiFormat] = React.useState('openai-compatible')
   const [customProviderHeaders, setCustomProviderHeaders] = React.useState('')
   const [customProviderError, setCustomProviderError] = React.useState<string | null>(null)
-  const selectedCustomProviderApiFormat =
-    customProviderApiFormats.find(({ value }) => value === customProviderApiFormat) ??
-    customProviderApiFormats[0]
 
   const setApiFormat = (apiFormat: string): void => {
     setCustomProviderApiFormat(apiFormat)
@@ -376,9 +372,6 @@ function CustomProviderDialog({
           <DialogTitle className="font-serif text-xl font-semibold tracking-heading text-text-primary">
             Add custom provider
           </DialogTitle>
-          <DialogDescription className="text-[13px] text-text-tertiary">
-            Configure an OpenAI-compatible or Anthropic-compatible provider.
-          </DialogDescription>
         </DialogHeader>
         <DialogBody className="-mx-(--dialog-p) overflow-x-hidden px-(--dialog-p) py-1">
           <div className="space-y-4">
@@ -427,30 +420,33 @@ function CustomProviderDialog({
             </Field>
             <fieldset aria-label="API format" className="space-y-1.5">
               <legend className="text-sm font-medium text-foreground">API format</legend>
-              <GlidingRadioSelect
-                aria-label={selectedCustomProviderApiFormat.label}
+              <RadioSelect
+                align="start"
+                aria-label="API format"
+                className="w-full justify-between"
+                ink={false}
                 onValueChange={setApiFormat}
                 options={customProviderApiFormats}
                 value={customProviderApiFormat}
               />
             </fieldset>
-            <SettingsDetails
+            <SettingsAdvancedDisclosure
+              customizedCount={customProviderHeaders.trim() ? 1 : 0}
+              defaultOpen={false}
+              placement="dialog"
               title="Custom headers"
-              summary={customProviderHeaders.trim() ? 'Configured' : 'Optional'}
             >
-              <Field>
-                <FieldLabel htmlFor="custom-provider-headers">Custom headers (JSON)</FieldLabel>
-                <Textarea
-                  className="min-h-24 font-mono"
-                  id="custom-provider-headers"
-                  ink={false}
-                  onChange={(event) => setCustomProviderHeaders(event.target.value)}
-                  placeholder={'{\n  "User-Agent": "Mico"\n}'}
-                  spellCheck={false}
-                  value={customProviderHeaders}
-                />
-              </Field>
-            </SettingsDetails>
+              <Textarea
+                aria-label="Custom headers"
+                className="min-h-24 font-mono text-xs"
+                id="custom-provider-headers"
+                ink={false}
+                onChange={(event) => setCustomProviderHeaders(event.target.value)}
+                placeholder={'{\n  "User-Agent": "Mico"\n}'}
+                spellCheck={false}
+                value={customProviderHeaders}
+              />
+            </SettingsAdvancedDisclosure>
           </div>
         </DialogBody>
         {customProviderError ? (
@@ -475,7 +471,7 @@ function CustomProviderDialog({
             size="sm"
             type="button"
           >
-            Add Provider
+            Add provider
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -483,4 +479,4 @@ function CustomProviderDialog({
   )
 }
 
-export { CustomProviderDialog, ProviderIconPicker, customProviderApiFormats }
+export { CustomProviderDialog, customProviderApiFormats, ProviderIconPicker }

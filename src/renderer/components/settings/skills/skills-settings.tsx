@@ -9,7 +9,6 @@ import {
   EmptyContent,
   EmptyDescription,
   EmptyHeader,
-  EmptyMedia,
   EmptyTitle,
   IconTooltipButton,
   InputGroup,
@@ -17,24 +16,13 @@ import {
   InputGroupButton,
   InputGroupInput,
   RadioSelect,
-  Spinner,
   Toggle,
   TooltipProvider
 } from '@mico/ui'
 import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
 import { usePreferences } from '@renderer/hooks/use-preferences'
 import type { SkillSettings, SkillTrustPolicy } from '@shared/ipc/schemas/skill-settings'
-import {
-  AlertTriangle,
-  ChevronRight,
-  Folder,
-  RefreshCw,
-  ScrollText,
-  Search,
-  Star,
-  User,
-  X
-} from 'lucide-react'
+import { AlertTriangle, ChevronRight, RefreshCw, Search, Star, X } from 'lucide-react'
 import * as React from 'react'
 
 import { type SegmentedOption, SettingsSegmentedControl } from '../settings-controls'
@@ -44,8 +32,10 @@ import {
   SettingsAlert,
   SettingsCardAlert,
   SettingsPageShell,
+  SettingsRowsSkeleton,
   SettingsSectionCard
 } from '../settings-shell'
+import { projectOptions } from '../workspaces/project-options'
 import { SkillDetailDialog } from './skill-detail-dialog'
 import { sourceLabels } from './skill-presentation'
 import { useSkillsCatalog } from './use-skills-catalog'
@@ -53,20 +43,21 @@ import './skills-settings.css'
 
 type Skill = SkillCatalog['skills'][number]
 
+const SKILLS_PER_SOURCE_CAP = 10
+
 const TRUST_POLICY_OPTIONS: readonly SegmentedOption<SkillTrustPolicy>[] = [
   { value: 'reject-only', label: 'Reject only' },
-  { value: 'block-unsafe', label: 'Block Unsafe' },
+  { value: 'block-unsafe', label: 'Block unsafe' },
   { value: 'safe-only', label: 'Safe only' }
 ]
 
-const TRUST_GRADE_META = {
-  SAFE: { label: 'Safe', variant: 'success' },
+const EXCEPTION_TRUST_BADGE = {
   CAUTION: { label: 'Caution', variant: 'warning' },
   UNSAFE: { label: 'Unsafe', variant: 'destructive' },
   REJECT: { label: 'Reject', variant: 'destructive' }
 } as const satisfies Record<
-  SkillTrustGrade,
-  { label: string; variant: 'success' | 'warning' | 'destructive' }
+  Exclude<SkillTrustGrade, 'SAFE'>,
+  { label: string; variant: 'warning' | 'destructive' }
 >
 
 function isBlockedByTrustPolicy(
@@ -99,13 +90,13 @@ function changeMembership<T extends string>(values: T[], item: T, included: bool
 
 function sourceDisplayName(source: SkillSource): string {
   const label = sourceLabels[source]
-  const separatorIndex = label.indexOf(' · ')
-  return separatorIndex === -1 ? label : label.slice(separatorIndex + 3)
+  const openIndex = label.indexOf('(')
+  const closeIndex = label.lastIndexOf(')')
+  return openIndex !== -1 && closeIndex > openIndex ? label.slice(openIndex + 1, closeIndex) : label
 }
 
 interface SourceGroupProps {
   title: string
-  icon: React.ReactNode
   items: readonly SkillSource[]
   disabledSources: readonly SkillSource[]
   saving: boolean
@@ -114,28 +105,15 @@ interface SourceGroupProps {
 
 function SourceGroup({
   title,
-  icon,
   items,
   disabledSources,
   saving,
   onToggle
 }: SourceGroupProps): React.JSX.Element {
-  const enabledCount = items.filter((item) => !disabledSources.includes(item)).length
-
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between gap-2 px-0.5">
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-eyebrow text-text-tertiary uppercase">
-          <span aria-hidden="true" className="[&_svg]:size-3">
-            {icon}
-          </span>
-          {title}
-        </span>
-        <span className="font-mono text-[11px] text-text-tertiary tabular-nums">
-          {enabledCount}/{items.length}
-        </span>
-      </div>
-      <div className="grid gap-1.5 sm:grid-cols-2">
+      <div className="px-0.5 text-xs font-medium text-text-secondary">{title}</div>
+      <div className="grid gap-1 sm:grid-cols-2">
         {items.map((item) => {
           const enabled = !disabledSources.includes(item)
           const toggleId = `skill-source-${item}`
@@ -143,8 +121,8 @@ function SourceGroup({
             <div
               className={
                 enabled
-                  ? 'flex items-center justify-between gap-2.5 rounded-lg border border-border-hairline bg-surface-well px-3 py-2 transition-[background-color,border-color,opacity] duration-150 ease-ll-out hover:bg-surface-hover motion-reduce:transition-none'
-                  : 'flex items-center justify-between gap-2.5 rounded-lg border border-border-hairline bg-surface-well/60 px-3 py-2 opacity-75 transition-[background-color,border-color,opacity] duration-150 ease-ll-out hover:bg-surface-hover hover:opacity-100 motion-reduce:transition-none'
+                  ? 'flex items-center justify-between gap-2.5 rounded-lg bg-surface-well/55 px-3 py-2 transition-[background-color,opacity] duration-150 ease-ll-out hover:bg-surface-hover motion-reduce:transition-none'
+                  : 'flex items-center justify-between gap-2.5 rounded-lg bg-surface-well/35 px-3 py-2 opacity-75 transition-[background-color,opacity] duration-150 ease-ll-out hover:bg-surface-hover hover:opacity-100 motion-reduce:transition-none'
               }
               key={item}
             >
@@ -182,6 +160,9 @@ function SkillsList({
   update
 }: SkillsListProps): React.JSX.Element {
   const { containerProps, getItemProps, highlightProps } = useGlidingHighlight<HTMLDivElement>()
+  const [expanded, setExpanded] = React.useState(false)
+  const visibleSkills = expanded ? skills : skills.slice(0, SKILLS_PER_SOURCE_CAP)
+  const hiddenCount = skills.length - visibleSkills.length
 
   return (
     <TooltipProvider delayDuration={350}>
@@ -190,7 +171,7 @@ function SkillsList({
           {...highlightProps}
           className={`${highlightProps.className} inset-x-2 rounded-lg bg-surface-hover`}
         />
-        {skills.map((skill) => {
+        {visibleSkills.map((skill) => {
           const favorite = Boolean(preferences?.favorites.includes(skill.id))
           const disabledSource = Boolean(preferences?.disabledSources.includes(skill.source))
           const trustPolicy = preferences?.trustPolicy ?? 'reject-only'
@@ -199,19 +180,22 @@ function SkillsList({
             disabledSource ||
             trustBlocked ||
             Boolean(preferences?.disabledSkills.includes(skill.id))
-          const trustMeta = skill.trustGrade ? TRUST_GRADE_META[skill.trustGrade] : undefined
-          const lintCount = skill.lintWarnings?.length ?? 0
-          const collisionCount = skill.collisions?.length ?? 0
+          const trustMeta =
+            skill.trustGrade && skill.trustGrade !== 'SAFE'
+              ? EXCEPTION_TRUST_BADGE[skill.trustGrade]
+              : undefined
+          const needsReview =
+            (skill.lintWarnings?.length ?? 0) > 0 || (skill.collisions?.length ?? 0) > 0
 
           return (
             <div
               {...getItemProps(skill.id)}
-              className="relative z-10 flex min-w-0 items-start gap-2 rounded-lg pr-2"
+              className="group/skill-row relative z-10 flex min-w-0 items-center gap-2 rounded-lg pr-2"
               key={skill.id}
             >
               <button
                 aria-label={`View ${skill.name}`}
-                className="flex min-w-0 flex-1 cursor-pointer items-start rounded-lg py-2 pr-2 pl-4 text-left focus-visible:outline-2 focus-visible:outline-ring"
+                className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg py-2 pr-1 pl-4 text-left focus-visible:outline-2 focus-visible:outline-ring"
                 onClick={(event) => onSelect(skill, event.currentTarget)}
                 type="button"
               >
@@ -231,29 +215,9 @@ function SkillsList({
                         {trustMeta.label}
                       </Badge>
                     ) : null}
-                    {skill.domain ? (
-                      <Badge
-                        className="border-border-hairline bg-surface-well text-text-secondary"
-                        ink={false}
-                        size="sm"
-                        variant="outline"
-                      >
-                        {skill.domain}
-                      </Badge>
-                    ) : null}
-                    {lintCount > 0 ? (
-                      <Badge
-                        className="font-mono text-[11px] tabular-nums"
-                        ink={false}
-                        size="sm"
-                        variant="warning"
-                      >
-                        {lintCount} lint
-                      </Badge>
-                    ) : null}
-                    {collisionCount > 0 ? (
+                    {needsReview ? (
                       <Badge ink={false} size="sm" variant="warning">
-                        Overlap
+                        Needs review
                       </Badge>
                     ) : null}
                     {trustBlocked ? (
@@ -261,24 +225,18 @@ function SkillsList({
                         Blocked by policy
                       </Badge>
                     ) : null}
-                    {!skill.userInvocable ? (
-                      <Badge ink={false} size="sm" variant="secondary">
-                        Model only
-                      </Badge>
-                    ) : null}
-                    {skill.disableModelInvocation ? (
-                      <Badge ink={false} size="sm" variant="secondary">
-                        Model-disabled
-                      </Badge>
-                    ) : null}
                   </span>
                   <span className="line-clamp-2 text-xs leading-relaxed text-text-secondary wrap-anywhere">
                     {skill.description}
                   </span>
                 </span>
+                <ChevronRight
+                  aria-hidden="true"
+                  className="size-3.5 shrink-0 text-text-tertiary transition-colors duration-150 ease-ll-out group-hover/skill-row:text-text-secondary motion-reduce:transition-none"
+                />
               </button>
               {preferences ? (
-                <div className="mt-1 flex shrink-0 items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1.5">
                   <IconTooltipButton
                     aria-pressed={favorite}
                     className="rounded-lg text-text-tertiary transition-[background-color,color] duration-150 ease-ll-out hover:bg-surface-hover hover:text-text-primary aria-pressed:bg-brand-surface aria-pressed:text-brand aria-pressed:hover:bg-brand-surface motion-reduce:transition-none"
@@ -329,6 +287,19 @@ function SkillsList({
             </div>
           )
         })}
+        {skills.length > SKILLS_PER_SOURCE_CAP ? (
+          <div className="flex justify-center pt-1">
+            <Button
+              ink={false}
+              onClick={() => setExpanded((prev) => !prev)}
+              size="xs"
+              type="button"
+              variant="ghost"
+            >
+              {expanded ? 'Show less' : `Show more (${hiddenCount})`}
+            </Button>
+          </div>
+        ) : null}
       </div>
     </TooltipProvider>
   )
@@ -352,6 +323,17 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
   const [selection, setSelection] = React.useState<{ projectId: string; skill: Skill } | null>(null)
   const selectedSkill = selection && selection.projectId === projectId ? selection.skill : null
   const selectedButton = React.useRef<HTMLButtonElement | null>(null)
+
+  const workspaceSelectOptions = React.useMemo(
+    () =>
+      projectOptions(projects)
+        .slice(1)
+        .map((option) => ({
+          value: option.value,
+          label: <span className="block max-w-40 truncate">{option.label}</span>
+        })),
+    [projects]
+  )
 
   const normalizedQuery = query.trim().toLocaleLowerCase()
   const skills = (current?.catalog?.skills ?? []).filter(
@@ -415,7 +397,7 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
       <SettingsPageShell
         actions={
           <>
-            {activeProject && projects.length > 1 ? (
+            {activeProject && workspaceSelectOptions.length > 1 ? (
               <RadioSelect
                 align="end"
                 aria-label="Skills workspace"
@@ -424,10 +406,7 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
                   setSelection(null)
                   selectProject(nextId)
                 }}
-                options={projects.map((candidate) => ({
-                  value: candidate.id,
-                  label: <span className="block max-w-40 truncate">{candidate.name}</span>
-                }))}
+                options={workspaceSelectOptions}
                 value={activeProject.id}
               />
             ) : null}
@@ -444,17 +423,6 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
             </Button>
           </>
         }
-        description={
-          activeProject ? (
-            <>
-              Workspace and user skills for{' '}
-              <span className="font-medium text-text-secondary">{activeProject.name}</span>.
-            </>
-          ) : (
-            'Browse workspace and user skills available in conversations.'
-          )
-        }
-        icon={<ScrollText />}
         title="Skills"
       >
         {error ? (
@@ -473,35 +441,28 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
             contentClassName="overflow-hidden divide-y divide-border-hairline"
             padded={false}
           >
-            <Collapsible className="px-4 py-3.5">
+            <Collapsible className="px-4 py-3">
               <CollapsibleTrigger asChild>
                 <button
-                  className="flex w-full cursor-pointer items-center gap-2 rounded-md text-left text-sm font-medium text-text-primary transition-colors duration-150 ease-ll-out hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-md text-left text-[13px] font-medium text-text-secondary transition-colors duration-150 ease-ll-out hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
                   type="button"
                 >
                   <ChevronRight
                     aria-hidden="true"
-                    className="size-4 shrink-0 text-text-tertiary transition-transform duration-150 ease-ll-out group-data-[state=open]/collapsible-trigger:rotate-90 motion-reduce:transition-none"
+                    className="size-3.5 shrink-0 text-text-tertiary transition-transform duration-150 ease-ll-out group-data-[state=open]/collapsible-trigger:rotate-90 motion-reduce:transition-none"
                   />
                   <span>Skill sources</span>
-                  <Badge
-                    className="ml-auto border-border-hairline bg-surface-well font-mono text-[11px] text-text-secondary tabular-nums"
-                    ink={false}
-                    size="sm"
-                    variant="outline"
-                  >
-                    {sources.length - value.disabledSources.length} / {sources.length} on
-                  </Badge>
+                  {value.disabledSources.length > 0 ? (
+                    <span className="ml-auto text-xs font-normal text-text-tertiary tabular-nums">
+                      {value.disabledSources.length} off
+                    </span>
+                  ) : null}
                 </button>
               </CollapsibleTrigger>
               <CollapsibleContent className="pt-3.5" ink={false}>
                 <div className="space-y-4 border-t border-border-hairline pt-3.5">
-                  <p className="text-xs leading-relaxed text-text-secondary">
-                    Source changes apply to new turns in all workspaces. Files stay on disk.
-                  </p>
                   <SourceGroup
                     disabledSources={value.disabledSources}
-                    icon={<Folder />}
                     items={workspaceSources}
                     onToggle={toggleSource}
                     saving={saving}
@@ -510,7 +471,6 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
                   <div className="border-t border-border-hairline pt-3.5">
                     <SourceGroup
                       disabledSources={value.disabledSources}
-                      icon={<User />}
                       items={userSources}
                       onToggle={toggleSource}
                       saving={saving}
@@ -531,12 +491,11 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
               }
               resetDisabled={saving}
               resetLabel="Reset policy"
-              summary="Reject only · extraction off"
               title="Trust & extraction policy"
             >
               <SettingsRow
-                help="Control which skill trust grades may load on new turns. Rejected skills are always disabled."
                 title="Skill trust policy"
+                tooltip="Control which skill trust grades may load on new turns. Rejected skills are always disabled."
               >
                 <SettingsSegmentedControl
                   aria-label="Skill trust policy"
@@ -548,17 +507,20 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
               </SettingsRow>
               <SettingsRow
                 help={
-                  <span id="extraction-help">
-                    {value.disabledSources.includes('project-agents')
-                      ? 'Enable Workspace · .agents in Skill sources to use this feature.'
-                      : 'After checks pass, Mico can propose a workflow for review. Approved skills stay in that project and run only when you select them.'}
-                  </span>
+                  value.disabledSources.includes('project-agents') ? (
+                    <span id="extraction-help">
+                      Enable Workspace (.agents) in Skill sources to use this feature.
+                    </span>
+                  ) : undefined
                 }
                 htmlFor="skills-suggest-extraction"
                 title="Suggest reusable skills"
+                tooltip="After checks pass, Mico can propose a workflow for review. Approved skills stay in that workspace and run only when you select them."
               >
                 <Toggle
-                  aria-describedby="extraction-help"
+                  aria-describedby={
+                    value.disabledSources.includes('project-agents') ? 'extraction-help' : undefined
+                  }
                   aria-label="Suggest reusable skills"
                   checked={value.suggestExtraction ?? false}
                   disabled={saving || value.disabledSources.includes('project-agents')}
@@ -601,7 +563,7 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
                     setCollapsedSources([])
                   }
                 }}
-                placeholder="Search skills..."
+                placeholder="Search skills…"
                 value={query}
               />
               {query ? (
@@ -659,16 +621,6 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
               type="button"
               variant="ghost"
             />
-            {current?.catalog ? (
-              <Badge
-                className="border-border-hairline bg-surface-primary font-mono text-[11px] text-text-secondary tabular-nums"
-                ink={false}
-                size="sm"
-                variant="outline"
-              >
-                {skills.length} {skills.length === 1 ? 'skill' : 'skills'}
-              </Badge>
-            ) : null}
           </section>
           {value && visible.length > 0 ? (
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline px-4 py-2">
@@ -707,9 +659,7 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
             </div>
           ) : null}
           {!currentWorkspaces ? (
-            <div className="flex min-h-40 items-center justify-center">
-              <Spinner aria-label="Loading workspaces" />
-            </div>
+            <SettingsRowsSkeleton label="Loading workspaces" />
           ) : currentWorkspaces.error ? (
             <SettingsCardAlert
               action={
@@ -724,23 +674,12 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
           ) : !projectId ? (
             <Empty className="rounded-none border-0 bg-transparent py-12" ink={false}>
               <EmptyHeader>
-                <EmptyMedia
-                  className="size-10 rounded-xl bg-surface-well text-text-tertiary"
-                  ink={false}
-                  variant="icon"
-                >
-                  <ScrollText aria-hidden="true" />
-                </EmptyMedia>
                 <EmptyTitle>No workspace selected</EmptyTitle>
-                <EmptyDescription>
-                  Add a workspace in Workspace Settings to browse skills.
-                </EmptyDescription>
+                <EmptyDescription>Add a workspace in Workspaces to browse skills.</EmptyDescription>
               </EmptyHeader>
             </Empty>
           ) : !current ? (
-            <div className="flex min-h-40 items-center justify-center">
-              <Spinner aria-label="Loading skills" />
-            </div>
+            <SettingsRowsSkeleton label="Loading skills" />
           ) : current.error ? (
             <SettingsCardAlert
               action={
@@ -756,7 +695,6 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
             <div className="divide-y divide-border-hairline">
               {groups.map(({ source: item, skills: groupSkills }) => {
                 const sourceOff = value?.disabledSources.includes(item)
-                const SourceIcon = workspaceSources.includes(item) ? Folder : User
                 return (
                   <Collapsible
                     key={item}
@@ -773,14 +711,11 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
                         aria-hidden="true"
                         className="size-3.5 shrink-0 transition-transform duration-150 ease-ll-out group-data-[state=open]/collapsible-trigger:rotate-90 motion-reduce:transition-none"
                       />
-                      <SourceIcon aria-hidden="true" className="size-3.5 shrink-0" />
                       <span>{sourceLabels[item]}</span>
                       {sourceOff ? (
-                        <Badge ink={false} size="sm" variant="secondary">
-                          Source off
-                        </Badge>
+                        <span className="text-xs font-normal text-text-tertiary">Source off</span>
                       ) : null}
-                      <span className="ml-auto font-mono text-text-tertiary tabular-nums">
+                      <span className="ml-auto text-xs text-text-tertiary tabular-nums">
                         {groupSkills.length}
                       </span>
                     </CollapsibleTrigger>
@@ -803,20 +738,13 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
           ) : (
             <Empty className="rounded-none border-0 bg-transparent py-12" ink={false}>
               <EmptyHeader>
-                <EmptyMedia
-                  className="size-10 rounded-xl bg-surface-well text-text-tertiary"
-                  ink={false}
-                  variant="icon"
-                >
-                  <ScrollText aria-hidden="true" />
-                </EmptyMedia>
                 <EmptyTitle>
-                  {current.catalog?.skills.length ? 'No results' : 'Add your first skill'}
+                  {current.catalog?.skills.length ? 'No matching skills' : 'No skills found'}
                 </EmptyTitle>
                 <EmptyDescription>
                   {current.catalog?.skills.length
-                    ? 'No matching skills.'
-                    : 'Open Skill sources to find an enabled folder. Add a skill there, then select Refresh.'}
+                    ? 'No skills match the current filters.'
+                    : 'Add a skill folder in an enabled source, then refresh.'}
                 </EmptyDescription>
               </EmptyHeader>
               {normalizedQuery || source !== 'all' || favoritesOnly ? (
@@ -842,7 +770,7 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
         </SettingsSectionCard>
         {current?.catalog?.diagnostics.length ? (
           <SettingsSectionCard contentClassName="overflow-hidden" padded={false}>
-            <Collapsible className="px-4 py-3.5">
+            <Collapsible className="px-4 py-3">
               <CollapsibleTrigger asChild>
                 <button
                   className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-md text-left text-sm font-medium text-text-primary transition-colors duration-150 ease-ll-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
@@ -856,22 +784,25 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
                     <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-warning" />
                     <span>Discovery notices</span>
                   </span>
-                  <Badge ink={false} size="sm" variant="warning">
+                  <span className="text-xs font-medium text-warning tabular-nums">
                     {current.catalog.diagnostics.length}
-                  </Badge>
+                  </span>
                 </button>
               </CollapsibleTrigger>
               <CollapsibleContent className="pt-3.5" ink={false}>
-                <ul className="flex flex-col gap-3 border-t border-border-hairline pt-3.5">
+                <ul className="divide-y divide-border-hairline border-t border-border-hairline">
                   {current.catalog.diagnostics.map(
                     ({ path, source: diagnosticSource, message }, index) => (
                       <li
-                        className="text-xs text-text-secondary wrap-anywhere"
+                        className="py-2.5 text-xs text-text-secondary wrap-anywhere first:pt-3 last:pb-0"
                         key={`${path}:${index}`}
                       >
-                        <p className="font-mono font-medium text-text-primary">
-                          {sourceLabels[diagnosticSource]} · {path}
-                        </p>
+                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                          <span className="font-medium text-text-primary">
+                            {sourceLabels[diagnosticSource]}
+                          </span>
+                          <span className="font-mono text-[11px] text-text-tertiary">{path}</span>
+                        </div>
                         <p className="mt-1 leading-relaxed">{message}</p>
                       </li>
                     )

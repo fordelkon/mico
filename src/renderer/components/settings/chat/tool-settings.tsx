@@ -1,11 +1,10 @@
-import { Button, Spinner } from '@mico/ui'
+import { Button } from '@mico/ui'
 import { usePreferences } from '@renderer/hooks/use-preferences'
-import { WrenchIcon } from 'lucide-react'
 import type * as React from 'react'
 
 import { SettingsSegmentedControl, settingsRowListClass } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
-import { SettingsCardAlert, SettingsSectionCard } from '../settings-shell'
+import { SettingsCardAlert, SettingsRowsSkeleton, SettingsSectionCard } from '../settings-shell'
 
 const toolHelp = {
   default: 'Use the tools enabled for this workspace. Permissions and hooks still apply.',
@@ -13,7 +12,7 @@ const toolHelp = {
   none: 'Reply without calling tools. Project instructions and saved context still apply.'
 }
 
-function SkillSelection({ restricted }: { restricted: boolean }): React.JSX.Element {
+function SkillSelection(): React.JSX.Element {
   const { value, saving, error, update, reload } = usePreferences('skills')
   if (error)
     return (
@@ -27,25 +26,16 @@ function SkillSelection({ restricted }: { restricted: boolean }): React.JSX.Elem
         {error}
       </SettingsCardAlert>
     )
-  if (!value)
-    return (
-      <div className="flex min-h-20 items-center justify-center">
-        <Spinner aria-label="Loading skill selection" />
-      </div>
-    )
+  if (!value) return <SettingsRowsSkeleton label="Loading skill selection" rows={1} />
   return (
     <SettingsRow
       title="Skill selection"
-      help={
-        restricted
-          ? 'Only Default tools can discover skills. Use $ to include a skill yourself.'
-          : 'Auto shares the skill catalog and suggests matches. In Manual, use $ to include a skill.'
-      }
+      tooltip="Auto shares the skill catalog and suggests matches. In Manual, use $ to include a skill."
     >
       <SettingsSegmentedControl
         aria-label="Skill selection"
-        disabled={saving || restricted}
-        value={restricted || value.manualOnly ? 'manual' : 'auto'}
+        disabled={saving}
+        value={value.manualOnly ? 'manual' : 'auto'}
         options={[
           { value: 'auto', label: 'Auto' },
           { value: 'manual', label: 'Manual' }
@@ -61,13 +51,12 @@ function ToolSettings(): React.JSX.Element {
   return (
     <SettingsSectionCard
       contentClassName={settingsRowListClass}
-      description="Changes apply to the next turn in every chat."
-      icon={<WrenchIcon />}
       padded={false}
       title="Tools"
+      tooltip="Changes apply to the next turn in every chat."
     >
       {value ? (
-        <SettingsRow help={toolHelp[value.toolAccess]} title="Available tools">
+        <SettingsRow title="Available tools" tooltip={toolHelp[value.toolAccess]}>
           <SettingsSegmentedControl
             aria-label="Available tools"
             disabled={saving}
@@ -81,11 +70,9 @@ function ToolSettings(): React.JSX.Element {
           />
         </SettingsRow>
       ) : !error ? (
-        <div className="flex min-h-20 items-center justify-center">
-          <Spinner aria-label="Loading tools" />
-        </div>
+        <SettingsRowsSkeleton label="Loading tools" rows={2} />
       ) : null}
-      {value && <SkillSelection restricted={value.toolAccess !== 'default'} />}
+      {value && value.toolAccess === 'default' ? <SkillSelection /> : null}
       {error && (
         <SettingsCardAlert
           action={

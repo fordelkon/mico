@@ -1,12 +1,12 @@
 import {
   Button,
+  EnsureTooltipProvider,
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
   InputGroupInput,
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger
 } from '@mico/ui'
 import { ProviderIcon } from '@renderer/components/providers/provider-icon'
@@ -91,7 +91,7 @@ function ProvidersSidebar({
   }, [isExpanded])
 
   return (
-    <TooltipProvider delayDuration={350}>
+    <EnsureTooltipProvider>
       <aside
         className="providers-sidebar flex h-full shrink-0 flex-col overflow-hidden border-r border-border-hairline bg-surface-well transition-[width] duration-200 ease-out motion-reduce:transition-none"
         onBlurCapture={collapseWhenFocusLeavesRail}
@@ -174,7 +174,7 @@ function ProvidersSidebar({
                       {...highlightItemProps}
                       aria-current={isActive ? 'page' : undefined}
                       aria-label={provider.label}
-                      className="providers-sidebar__item relative z-10 h-10 w-full justify-start rounded-lg px-2.5 text-text-secondary transition-[background-color,color,box-shadow,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow) data-[active=true]:hover:bg-sidebar-row-active data-[active=true]:after:absolute data-[active=true]:after:top-2 data-[active=true]:after:bottom-2 data-[active=true]:after:-left-1.5 data-[active=true]:after:w-[2.5px] data-[active=true]:after:rounded-full data-[active=true]:after:bg-brand dark:data-[active=true]:bg-surface-primary/85 dark:data-[active=true]:ring-1 dark:data-[active=true]:ring-inset dark:data-[active=true]:ring-border-subtle/80 dark:data-[active=true]:hover:bg-surface-primary/85"
+                      className="providers-sidebar__item relative z-10 h-10 w-full justify-start rounded-lg px-2.5 font-medium text-text-secondary transition-[background-color,color,box-shadow,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 data-[active=true]:bg-sidebar-row-active data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow) data-[active=true]:hover:bg-sidebar-row-active dark:data-[active=true]:bg-surface-primary/85 dark:data-[active=true]:ring-1 dark:data-[active=true]:ring-inset dark:data-[active=true]:ring-border-subtle/80 dark:data-[active=true]:hover:bg-surface-primary/85"
                       data-active={isActive}
                       ink={false}
                       onClick={() => onSelect(provider.id)}
@@ -202,7 +202,7 @@ function ProvidersSidebar({
                       {isEnabled ? (
                         <span
                           aria-hidden="true"
-                          className="providers-sidebar__label ml-auto size-1.5 shrink-0 rounded-full bg-success ring-2 ring-success/20"
+                          className="providers-sidebar__label ml-auto size-1.5 shrink-0 rounded-full bg-success"
                         />
                       ) : null}
                     </Button>
@@ -230,7 +230,7 @@ function ProvidersSidebar({
             >
               <TooltipTrigger asChild>
                 <Button
-                  aria-label="Add custom provider"
+                  aria-label="Add provider"
                   className="h-10 w-full justify-start gap-0 overflow-hidden rounded-lg px-2.5 text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
                   ink={false}
                   variant="ghost"
@@ -239,18 +239,18 @@ function ProvidersSidebar({
                     <PlusIcon aria-hidden="true" className="size-4" />
                   </span>
                   <span className="providers-sidebar__label ml-2.5 text-[13px] whitespace-nowrap">
-                    Custom Provider
+                    Add provider
                   </span>
                 </Button>
               </TooltipTrigger>
             </CustomProviderDialog>
             {!isExpanded && !isAddProviderDialogOpen ? (
-              <TooltipContent side="right">Add custom provider</TooltipContent>
+              <TooltipContent side="right">Add provider</TooltipContent>
             ) : null}
           </Tooltip>
         </div>
       </aside>
-    </TooltipProvider>
+    </EnsureTooltipProvider>
   )
 }
 

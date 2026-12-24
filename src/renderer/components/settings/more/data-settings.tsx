@@ -8,21 +8,12 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-  Badge,
   Button,
   IconTooltipButton
 } from '@mico/ui'
-import {
-  ArchiveIcon,
-  DatabaseIcon,
-  DownloadIcon,
-  FolderOpenIcon,
-  HardDriveIcon,
-  RefreshCwIcon,
-  Trash2Icon
-} from 'lucide-react'
+import { DownloadIcon, FolderOpenIcon, RefreshCwIcon } from 'lucide-react'
 import type * as React from 'react'
-import { SegmentedBar, type SegmentedBarItem, settingsRowListClass } from '../settings-controls'
+import { settingsRowListClass } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
 import { SettingsPageShell, SettingsSectionCard } from '../settings-shell'
 import { StatList, SystemFeedback } from '../system-feedback'
@@ -30,9 +21,9 @@ import { useSystemSettings } from '../use-system-settings'
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes.toLocaleString()} B`
-  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KiB`
-  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MiB`
-  return `${(bytes / 1024 ** 3).toFixed(1)} GiB`
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`
+  return `${(bytes / 1024 ** 3).toFixed(1)} GB`
 }
 
 function DataSettings(): React.JSX.Element {
@@ -46,46 +37,6 @@ function DataSettings(): React.JSX.Element {
       data.catalogBytes +
       data.cacheBytes
     : 0
-
-  const storageSegments: SegmentedBarItem[] = data
-    ? [
-        {
-          id: 'conversations',
-          label: 'Conversations',
-          value: data.sessionBytes,
-          colorVar: 'var(--brand)',
-          formattedValue: formatBytes(data.sessionBytes)
-        },
-        {
-          id: 'providers',
-          label: 'Providers',
-          value: data.providerBytes,
-          colorVar: 'var(--ll-sky)',
-          formattedValue: formatBytes(data.providerBytes)
-        },
-        {
-          id: 'memory',
-          label: 'Memory',
-          value: data.memoryBytes,
-          colorVar: 'var(--ll-grass)',
-          formattedValue: formatBytes(data.memoryBytes)
-        },
-        {
-          id: 'catalog',
-          label: 'Search index',
-          value: data.catalogBytes,
-          colorVar: 'var(--ll-grape)',
-          formattedValue: formatBytes(data.catalogBytes)
-        },
-        {
-          id: 'cache',
-          label: 'HTTP cache',
-          value: data.cacheBytes,
-          colorVar: 'var(--ll-tangerine)',
-          formattedValue: formatBytes(data.cacheBytes)
-        }
-      ]
-    : []
 
   return (
     <SettingsPageShell
@@ -101,8 +52,6 @@ function DataSettings(): React.JSX.Element {
           Open folder
         </Button>
       }
-      description="Manage local conversations, stored preferences and cached web content."
-      icon={<DatabaseIcon />}
       title="Data"
     >
       <SystemFeedback state={state} />
@@ -110,61 +59,44 @@ function DataSettings(): React.JSX.Element {
         <>
           <SettingsSectionCard
             action={
-              <>
-                <Badge
-                  className="border-border-hairline bg-surface-well font-mono text-[11px] text-text-secondary tabular-nums"
-                  ink={false}
-                  size="sm"
-                  variant="outline"
-                >
-                  {formatBytes(totalBytes)}
-                </Badge>
-                <IconTooltipButton
-                  className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-                  disabled={state.busy}
-                  icon={<RefreshCwIcon />}
-                  ink={false}
-                  label="Refresh storage"
-                  onClick={state.reload}
-                  size="icon-sm"
-                  variant="ghost"
-                />
-              </>
+              <IconTooltipButton
+                className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                disabled={state.busy}
+                icon={<RefreshCwIcon />}
+                ink={false}
+                label="Refresh storage"
+                onClick={state.reload}
+                size="icon-sm"
+                variant="ghost"
+              />
             }
-            contentClassName="space-y-5"
-            icon={<HardDriveIcon />}
             title="Local storage"
           >
-            <SegmentedBar
-              aria-label="Local storage breakdown"
-              items={storageSegments}
-              total={totalBytes}
-            />
             <StatList
               items={[
                 [
-                  `Conversations (${data.sessions.toLocaleString()}) and tool history`,
+                  data.sessions > 0
+                    ? `Conversations (${data.sessions.toLocaleString()})`
+                    : 'Conversations',
                   formatBytes(data.sessionBytes)
                 ],
-                ['Provider database (providers.db)', formatBytes(data.providerBytes)],
-                ['Memory database (memory.db)', formatBytes(data.memoryBytes)],
-                ['Search index (catalog.db)', formatBytes(data.catalogBytes)],
-                ['HTTP cache', formatBytes(data.cacheBytes)]
+                ['Providers', formatBytes(data.providerBytes)],
+                ['Memory', formatBytes(data.memoryBytes)],
+                ['Search index', formatBytes(data.catalogBytes)],
+                ['Web cache', formatBytes(data.cacheBytes)],
+                ['Total', formatBytes(totalBytes)]
               ]}
             />
           </SettingsSectionCard>
 
           <SettingsSectionCard
             contentClassName={settingsRowListClass}
-            description="Back up conversation databases or clear cached web resources stored on this device."
-            icon={<ArchiveIcon />}
             padded={false}
-            title="Maintenance & backups"
+            title="Backups & cache"
           >
             <SettingsRow
-              help="Save an unencrypted SQLite snapshot of your conversations, tool activity and session history. Choose a new file in a private folder."
-              icon={<DownloadIcon />}
               title="Conversation backup"
+              tooltip="Save an unencrypted backup of your conversations and history to a local folder."
             >
               <Button
                 disabled={state.busy || !data.sessions}
@@ -181,21 +113,8 @@ function DataSettings(): React.JSX.Element {
             </SettingsRow>
 
             <SettingsRow
-              badge={
-                data.cacheBytes > 0 ? (
-                  <Badge
-                    className="font-mono tabular-nums"
-                    ink={false}
-                    size="sm"
-                    variant="secondary"
-                  >
-                    {formatBytes(data.cacheBytes)}
-                  </Badge>
-                ) : undefined
-              }
-              help="Clear downloaded web resources. Your messages and provider settings stay on this device."
-              icon={<Trash2Icon />}
-              title="HTTP cache"
+              title="Web cache"
+              tooltip="Clear cached web resources. Your conversations and settings stay on this device."
             >
               <AlertDialog>
                 <AlertDialogTrigger asChild>
@@ -210,7 +129,7 @@ function DataSettings(): React.JSX.Element {
                 </AlertDialogTrigger>
                 <AlertDialogContent>
                   <AlertDialogHeader>
-                    <AlertDialogTitle>Clear the HTTP cache?</AlertDialogTitle>
+                    <AlertDialogTitle>Clear web cache?</AlertDialogTitle>
                     <AlertDialogDescription>
                       Mico may need to download web resources again the next time you use them.
                     </AlertDialogDescription>
@@ -220,7 +139,7 @@ function DataSettings(): React.JSX.Element {
                     <AlertDialogAction
                       ink={false}
                       onClick={() =>
-                        void state.run({ action: 'clear-cache' }, 'HTTP cache cleared.')
+                        void state.run({ action: 'clear-cache' }, 'Web cache cleared.')
                       }
                       variant="destructive"
                     >

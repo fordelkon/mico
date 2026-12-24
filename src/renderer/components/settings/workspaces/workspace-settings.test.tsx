@@ -1,8 +1,7 @@
+import type { WorkspacesAPI } from '@shared/ipc/contracts'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-
-import type { WorkspacesAPI } from '@shared/ipc/contracts'
 
 import { WorkspaceSettings } from './workspace-settings'
 

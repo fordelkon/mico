@@ -2,11 +2,11 @@ import {
   DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS,
   resolveModelInputLimit
 } from '@mico/coding-agent/contracts'
-import { Badge, Button, Spinner, Toggle } from '@mico/ui'
+import { Button, Toggle } from '@mico/ui'
 import { useProviderLibraryState } from '@renderer/components/providers/provider-library'
 import { usePreferences } from '@renderer/hooks/use-preferences'
 import { ProviderIdSchema } from '@shared/data/schemas/provider'
-import { LayersIcon, SlidersHorizontalIcon } from 'lucide-react'
+import { SlidersHorizontalIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { BackgroundModel } from '../background-model'
@@ -20,48 +20,45 @@ import { SettingsRow } from '../settings-row'
 import {
   SettingsAdvancedDisclosure,
   SettingsCardAlert,
+  SettingsRowsSkeleton,
   SettingsSectionCard
 } from '../settings-shell'
 import { CompactionSetting } from './compaction-setting'
+
+const compactTokens = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
 
 function ModelLimits(): React.JSX.Element | null {
   const { library, isLoaded } = useProviderLibraryState()
   const [trigger, setTrigger] = React.useState<HTMLButtonElement | null>(null)
   const model = library.models.find(({ id }) => id === library.selectedModelId)
-  if (!isLoaded) return null
-  if (!model)
-    return (
-      <p className="px-4 py-3 text-xs text-text-secondary">
-        Select a model in New chats to adjust its context window.
-      </p>
-    )
+  if (!isLoaded || !model) return null
+
   const custom = library.customProviders.find(({ id }) => id === model.providerId)
   const protocol = custom?.apiFormat ?? ProviderIdSchema.safeParse(model.providerId).data
   const { contextWindow, maxTokens, temperature } = model.parameters ?? {}
   const input = resolveModelInputLimit(contextWindow, maxTokens)
   const reserved = contextWindow && input ? contextWindow - input : maxTokens
+  const metrics: string[] = [
+    contextWindow ? `${compactTokens.format(contextWindow)} window` : 'Window not set',
+    `${compactTokens.format(input ?? DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS)} ${input ? 'input' : 'default input'}`,
+    reserved ? `${compactTokens.format(reserved)} output` : 'Auto output'
+  ]
+  if (temperature !== undefined) {
+    metrics.push(`Temperature ${temperature}`)
+  }
+
   return (
     <>
       <SettingsRow
-        title={model.name}
         help={
-          <>
-            <div className="tabular-nums text-text-secondary">
-              {contextWindow
-                ? `${contextWindow.toLocaleString('en-US')}-token window`
-                : 'Window not set'}
-              {' · '}
-              {(input ?? DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS).toLocaleString('en-US')}{' '}
-              {input ? 'input' : 'default input'}
-              {' · '}
-              {reserved
-                ? `${reserved.toLocaleString('en-US')} ${input ? 'reserved for output' : 'max output'}`
-                : 'Auto output'}
-              {temperature !== undefined && ` · Temp ${temperature}`}
-            </div>
-            Limits apply to all chats using this model.
-          </>
+          <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-text-secondary tabular-nums">
+            {metrics.map((metric) => (
+              <span key={metric}>{metric}</span>
+            ))}
+          </div>
         }
+        title={model.name}
+        tooltip="Applies to all chats using this model."
       >
         <Button
           disabled={!protocol}
@@ -102,7 +99,6 @@ function ContextSettings(): React.JSX.Element {
   return (
     <SettingsSectionCard
       contentClassName={settingsRowListClass}
-      icon={<LayersIcon />}
       padded={false}
       title="Context & compaction"
     >
@@ -113,7 +109,7 @@ function ContextSettings(): React.JSX.Element {
           <BackgroundModel
             key={value.compactionModel}
             title="Compaction model"
-            help="Manual and automatic summaries send completed chat history, including tool results, to this model."
+            tooltip="Manual and automatic summaries send completed chat history, including tool results, to this model."
             value={value.compactionModel}
             disabled={saving}
             onChange={(compactionModel) => void patch({ compactionModel })}
@@ -132,7 +128,7 @@ function ContextSettings(): React.JSX.Element {
           >
             <SettingsRow
               title="Prompt cache retention"
-              help="Reuse stable prompt prefixes across turns. Anthropic Long uses 1h TTL; OpenAI Responses uses 24h; unsupported proxies fall back cleanly."
+              tooltip="Reuses stable prompt prefixes across turns. Short keeps cache for 5 minutes; Long keeps cache for 1 hour on Anthropic and 24 hours on OpenAI Responses."
             >
               <SettingsSegmentedControl
                 aria-label="Prompt cache retention"
@@ -140,29 +136,22 @@ function ContextSettings(): React.JSX.Element {
                 value={value.cacheRetention}
                 onValueChange={(cacheRetention) => void patch({ cacheRetention })}
                 options={[
-                  { value: 'short', label: 'Short (5m)' },
-                  { value: 'long', label: 'Long (1h)' },
+                  { value: 'short', label: 'Short' },
+                  { value: 'long', label: 'Long' },
                   { value: 'none', label: 'Off' }
                 ]}
               />
             </SettingsRow>
 
             <SettingsRow
-              badge={
-                value.applicationInputBudgetTokens === null ? (
-                  <Badge ink={false} size="sm" variant="secondary">
-                    Auto
-                  </Badge>
-                ) : undefined
-              }
-              help="Optional ceiling (4,096–2,000,000 tokens) to narrow the application input budget below the model window. Leave blank for automatic model limits."
               htmlFor="context-input-budget-cap"
-              title="Custom input budget cap"
+              title="Input token limit"
+              tooltip="Optional ceiling (4,096–2,000,000 tokens) to narrow the application input budget below the model window. Leave blank for automatic model limits."
             >
               <SettingsNumberInput
-                aria-label="Custom input budget cap in tokens"
+                aria-label="Input token limit in tokens"
                 className="w-48"
-                clearLabel="Reset input budget cap to Auto"
+                clearLabel="Reset input token limit to Auto"
                 coarseStep={32_768}
                 emptyStartValue={DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS}
                 id="context-input-budget-cap"
@@ -178,12 +167,12 @@ function ContextSettings(): React.JSX.Element {
             </SettingsRow>
 
             <SettingsRow
-              help="Inject a lightweight transient runtime meter near step or budget ceilings so the agent knows when to wrap up or fold context."
               htmlFor="context-runtime-meter"
-              title="Runtime meter"
+              title="Limit reminders"
+              tooltip="Reminds the assistant when it approaches step or context limits so it can wrap up or compact cleanly."
             >
               <Toggle
-                aria-label="Runtime meter"
+                aria-label="Limit reminders"
                 checked={value.runtimeMeter}
                 disabled={saving}
                 id="context-runtime-meter"
@@ -194,9 +183,7 @@ function ContextSettings(): React.JSX.Element {
           </SettingsAdvancedDisclosure>
         </>
       ) : !error ? (
-        <div className="flex min-h-20 items-center justify-center">
-          <Spinner aria-label="Loading compaction settings" />
-        </div>
+        <SettingsRowsSkeleton label="Loading compaction settings" rows={2} />
       ) : null}
       {error && (
         <SettingsCardAlert

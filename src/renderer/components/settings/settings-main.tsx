@@ -1,9 +1,9 @@
 import type { ContextMeasurement } from '@mico/coding-agent/contracts'
-import { Spinner } from '@mico/ui'
 import * as React from 'react'
 
 import { ProvidersSettings } from './providers/providers-settings'
 import type { SettingsPage } from './settings-catalog'
+import { SettingsPageSkeleton } from './settings-shell'
 
 const SettingsNavigationContext = React.createContext<((page: SettingsPage) => void) | undefined>(
   undefined
@@ -95,11 +95,7 @@ const WorkspaceSettings = React.lazy(async () => {
 })
 
 function SettingsPageFallback(): React.JSX.Element {
-  return (
-    <div className="flex min-h-0 flex-1 items-center justify-center">
-      <Spinner className="size-5 text-text-tertiary" />
-    </div>
-  )
+  return <SettingsPageSkeleton />
 }
 
 function renderSettingsPage(

@@ -1,8 +1,8 @@
+import type { ThemePreferences, ThemeState } from '@shared/data/schemas/theme'
+import type { AppearanceAPI } from '@shared/ipc/contracts'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ThemePreferences, ThemeState } from '@shared/data/schemas/theme'
-import type { AppearanceAPI } from '@shared/ipc/contracts'
 
 import { AppearanceProvider } from '../../appearance-provider'
 import { AppearanceSettings } from './appearance-settings'
@@ -90,7 +90,7 @@ describe('AppearanceSettings', () => {
     const user = userEvent.setup()
     appearanceApi.setPreference.mockRejectedValueOnce(new Error('Storage unavailable'))
     renderAppearanceSettings()
-    await screen.findByRole('heading', { name: 'Dark Mode Theme' })
+    await screen.findByRole('heading', { name: 'Dark theme' })
     await user.click(screen.getByRole('radio', { name: 'Light' }))
     expect(screen.getByRole('alert')).toHaveTextContent('Could not save appearance settings')
     expect(screen.getByRole('radio', { name: 'System' })).toHaveAttribute('aria-checked', 'true')
@@ -111,8 +111,8 @@ describe('AppearanceSettings', () => {
   it('user sees one mode theme when preference is system, then the other is absent', async () => {
     renderAppearanceSettings()
 
-    expect(await screen.findByRole('heading', { name: 'Dark Mode Theme' })).toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Light Mode Theme' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Dark theme' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Light theme' })).not.toBeInTheDocument()
   })
 
   it('user navigates theme radios with arrow keys when focused, then roving tabindex and selection update', async () => {

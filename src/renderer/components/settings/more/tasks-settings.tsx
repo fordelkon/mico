@@ -16,16 +16,17 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
   Empty,
   EmptyContent,
   EmptyDescription,
   EmptyHeader,
-  EmptyMedia,
   EmptyTitle,
   Field,
-  FieldDescription,
   FieldError,
   FieldLabel,
+  IconMenuButton,
   IconTooltipButton,
   Input,
   RadioSelect,
@@ -39,26 +40,21 @@ import {
   ScheduledTaskInputSchema,
   type ScheduledTaskView,
   type TaskCadence,
-  type TaskExecutionMode,
-  type TaskRunStatus
+  type TaskExecutionMode
 } from '@shared/ipc/schemas/tasks'
-import type * as z from 'zod'
 import {
   ArrowUpRightIcon,
-  BellIcon,
-  CalendarClockIcon,
   CheckIcon,
-  ClockIcon,
   CopyIcon,
-  FolderIcon,
+  MoreHorizontalIcon,
   PencilIcon,
   PlayIcon,
   PlusIcon,
   RefreshCwIcon,
-  SparklesIcon,
   Trash2Icon
 } from 'lucide-react'
 import * as React from 'react'
+import type * as z from 'zod'
 import {
   type SegmentedOption,
   SettingsSegmentedControl,
@@ -67,11 +63,15 @@ import {
 import {
   SettingsAdvancedDisclosure,
   SettingsAlert,
+  SettingsHelpTip,
   SettingsPageShell,
+  SettingsRowsSkeleton,
   SettingsSectionCard
 } from '../settings-shell'
 import { projectOptions } from '../workspaces/project-options'
 import { useWorkspaceSettings } from '../workspaces/use-workspace-settings'
+
+const TASKS_VISIBLE_CAP = 10
 
 const CADENCE_OPTIONS: readonly SegmentedOption<TaskCadence>[] = [
   { value: 'daily', label: 'Daily' },
@@ -101,16 +101,6 @@ const CADENCE_LABELS = {
   weekly: 'Weekly',
   manual: 'Manual'
 } as const satisfies Record<TaskCadence, string>
-
-const STATUS_BADGES = {
-  reminded: { label: 'Reminded', variant: 'secondary' },
-  completed: { label: 'Completed', variant: 'success' },
-  failed: { label: 'Failed', variant: 'destructive' },
-  skipped: { label: 'Skipped', variant: 'warning' }
-} as const satisfies Record<
-  TaskRunStatus,
-  { label: string; variant: 'secondary' | 'success' | 'destructive' | 'warning' }
->
 
 interface StarterTemplate {
   id: string
@@ -197,10 +187,23 @@ function formatDateTime(timestamp: number): string {
   })
 }
 
-function workspaceName(projectId: string | null, projects: readonly WorkspaceProject[]): string {
-  if (projectId === null) return 'Default workspace'
+function scopedWorkspaceName(
+  projectId: string | null,
+  projects: readonly WorkspaceProject[]
+): string | null {
+  if (projectId === null) return null
   const match = projects.find((project) => project.id === projectId)
   return match ? match.name : 'Archived workspace'
+}
+
+function formatSchedule(task: Pick<ScheduledTaskView, 'cadence' | 'time' | 'dayOfWeek'>): string {
+  if (task.cadence === 'manual') return 'Manual'
+  const dayLabel = DAY_OF_WEEK_OPTIONS[task.dayOfWeek]?.label
+  const cadenceLabel =
+    task.cadence === 'weekly' && dayLabel
+      ? `Weekly (${dayLabel.slice(0, 3)})`
+      : CADENCE_LABELS[task.cadence]
+  return `${cadenceLabel} at ${task.time}`
 }
 
 function TaskRow({
@@ -228,80 +231,62 @@ function TaskRow({
   onEdit: () => void
   onDelete: () => void
 }): React.JSX.Element {
-  const scope = workspaceName(task.projectId, projects)
-  const dayLabel = DAY_OF_WEEK_OPTIONS[task.dayOfWeek]?.label
-  const lastStatus = task.lastRunStatus ? STATUS_BADGES[task.lastRunStatus] : null
+  const scope = scopedWorkspaceName(task.projectId, projects)
+  const exceptionStatus =
+    task.lastRunStatus === 'failed'
+      ? { label: 'Failed', variant: 'destructive' as const }
+      : task.lastRunStatus === 'skipped'
+        ? { label: 'Skipped', variant: 'warning' as const }
+        : null
 
   return (
-    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 px-4 py-3.5 transition-[background-color] duration-150 ease-out hover:bg-surface-hover motion-reduce:transition-none">
+    <div
+      className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 px-4 py-3.5 transition-colors duration-150 ease-ll-out hover:bg-surface-hover/60 motion-reduce:transition-none"
+      onClick={(event) => {
+        if (
+          event.target instanceof Element &&
+          event.target.closest('button, [role="switch"], [role="menu"], [role="menuitem"]')
+        ) {
+          return
+        }
+        if (!disabled) onEdit()
+      }}
+    >
       <div
         className={
           task.enabled
-            ? 'min-w-0 flex-[1_1_16rem] space-y-1.5'
-            : 'min-w-0 flex-[1_1_16rem] space-y-1.5 opacity-60'
+            ? 'min-w-0 flex-[1_1_16rem] cursor-pointer space-y-1.5'
+            : 'min-w-0 flex-[1_1_16rem] cursor-pointer space-y-1.5 opacity-60'
         }
       >
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="text-[13.5px] leading-snug font-medium text-text-primary wrap-anywhere">
             {task.title}
           </span>
-          <Badge ink={false} size="sm" variant="secondary">
-            {task.cadence === 'weekly' && dayLabel
-              ? `${CADENCE_LABELS[task.cadence]} (${dayLabel.slice(0, 3)})`
-              : CADENCE_LABELS[task.cadence]}
-          </Badge>
-          {task.cadence !== 'manual' ? (
-            <span className="inline-flex items-center gap-1 rounded-md border border-border-hairline bg-surface-well px-1.5 py-0.5 font-mono text-[11px] text-text-secondary tabular-nums">
-              <ClockIcon aria-hidden="true" className="size-3 text-text-tertiary" />
-              {task.time}
-            </span>
+          {exceptionStatus ? (
+            <Badge ink={false} size="sm" variant={exceptionStatus.variant}>
+              {exceptionStatus.label}
+            </Badge>
           ) : null}
-          <Badge
-            className="border-border-hairline bg-surface-well text-text-secondary"
-            ink={false}
-            size="sm"
-            variant="outline"
-          >
-            {task.mode === 'run-readonly' ? (
-              <SparklesIcon aria-hidden="true" className="size-2.5 text-brand" />
-            ) : (
-              <BellIcon aria-hidden="true" className="size-2.5" />
-            )}
-            {task.mode === 'run-readonly' ? 'Read-only background' : 'Notification'}
-          </Badge>
-          <Badge ink={false} size="sm" variant="outline">
-            <FolderIcon aria-hidden="true" />
-            <span className="max-w-40 truncate">{scope}</span>
-          </Badge>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-text-tertiary tabular-nums">
+          <span>{formatSchedule(task)}</span>
+          <span>{task.mode === 'run-readonly' ? 'Read-only background' : 'Notification'}</span>
+          {scope ? <span className="max-w-44 truncate">{scope}</span> : null}
+          {task.nextRunAt ? (
+            <span>Next: {formatDateTime(task.nextRunAt)}</span>
+          ) : task.cadence !== 'manual' ? (
+            <span>Paused</span>
+          ) : null}
+          {task.lastRunAt ? <span>Last: {formatDateTime(task.lastRunAt)}</span> : null}
         </div>
 
         <p className="line-clamp-2 text-xs leading-relaxed text-text-secondary">{task.prompt}</p>
 
-        {task.notes ? (
-          <p className="line-clamp-1 text-[11px] text-text-tertiary">Notes: {task.notes}</p>
+        {task.lastError ? (
+          <p className="text-xs text-danger wrap-anywhere">{task.lastError}</p>
         ) : null}
-
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5 text-[11px] text-text-tertiary tabular-nums">
-          {task.nextRunAt ? (
-            <span>Next run: {formatDateTime(task.nextRunAt)}</span>
-          ) : (
-            <span>{task.cadence === 'manual' ? 'Manual only' : 'Paused'}</span>
-          )}
-          {task.lastRunAt && lastStatus ? (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1.5">
-                <span>Last run: {formatDateTime(task.lastRunAt)}</span>
-                <Badge ink={false} size="sm" variant={lastStatus.variant}>
-                  {lastStatus.label}
-                </Badge>
-              </span>
-            </>
-          ) : null}
-          {task.lastError ? (
-            <span className="text-danger wrap-anywhere">({task.lastError})</span>
-          ) : null}
-        </div>
       </div>
 
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 pt-0.5">
@@ -331,15 +316,6 @@ function TaskRow({
           {running ? <Spinner /> : <PlayIcon className="size-3" />}
           Run now
         </Button>
-        <IconTooltipButton
-          className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-          icon={copied ? <CheckIcon className="text-success" /> : <CopyIcon />}
-          ink={false}
-          label={`Copy prompt for ${task.title}`}
-          onClick={onCopy}
-          size="icon-sm"
-          tooltip={copied ? 'Copied' : 'Copy prompt'}
-        />
         <Toggle
           aria-label={`Enable ${task.title}`}
           checked={task.enabled}
@@ -347,26 +323,33 @@ function TaskRow({
           ink={false}
           onCheckedChange={onToggle}
         />
-        <IconTooltipButton
+        <IconMenuButton
           className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
           disabled={disabled}
-          icon={<PencilIcon />}
+          icon={<MoreHorizontalIcon className="size-4" />}
           ink={false}
-          label={`Edit ${task.title}`}
-          onClick={onEdit}
+          label={`More actions for ${task.title}`}
+          menuAlign="end"
           size="icon-sm"
-          tooltip="Edit task"
-        />
-        <IconTooltipButton
-          className="rounded-lg text-text-secondary hover:bg-danger-surface hover:text-danger"
-          disabled={disabled}
-          icon={<Trash2Icon />}
-          ink={false}
-          label={`Delete ${task.title}`}
-          onClick={onDelete}
-          size="icon-sm"
-          tooltip="Delete task"
-        />
+        >
+          <DropdownMenuItem onSelect={onEdit}>
+            <PencilIcon className="size-3.5" />
+            Edit task
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={onCopy}>
+            {copied ? (
+              <CheckIcon className="size-3.5 text-success" />
+            ) : (
+              <CopyIcon className="size-3.5" />
+            )}
+            {copied ? 'Copied prompt' : 'Copy prompt'}
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={onDelete} variant="destructive">
+            <Trash2Icon className="size-3.5" />
+            Delete task
+          </DropdownMenuItem>
+        </IconMenuButton>
       </div>
     </div>
   )
@@ -462,8 +445,7 @@ function TaskEditorDialog({
             {isExisting ? 'Edit task' : 'New scheduled task'}
           </DialogTitle>
           <DialogDescription>
-            Schedule a desktop notification reminder or a bounded read-only background check while
-            Mico is running.
+            Schedule a notification reminder or a read-only background check while Mico is open.
           </DialogDescription>
         </DialogHeader>
 
@@ -478,7 +460,7 @@ function TaskEditorDialog({
               <Textarea
                 aria-invalid={Boolean(errors.prompt) || undefined}
                 autoFocus
-                className="min-h-28"
+                className="min-h-28 text-[13px]"
                 disabled={saving}
                 id={promptId}
                 ink={false}
@@ -523,8 +505,8 @@ function TaskEditorDialog({
               {mode === 'run-readonly' ? (
                 <SettingsAlert className="mt-2" role="note" variant="info">
                   Background turns run in a new conversation with built-in read-only tools only
-                  (Read, Grep, Glob), no shell or write access, fail-closed approvals, and a hard
-                  12-step / 3-minute cap.
+                  (Read, Grep, Glob), no shell or write access, no approval prompts, and a 12-step /
+                  3-minute limit.
                 </SettingsAlert>
               ) : null}
             </Field>
@@ -541,23 +523,25 @@ function TaskEditorDialog({
             </Field>
 
             <div className="grid gap-3.5 sm:grid-cols-2">
-              <Field disabled={saving || task.cadence === 'manual'} invalid={Boolean(errors.time)}>
-                <FieldLabel htmlFor={timeId}>Time</FieldLabel>
-                <Input
-                  aria-invalid={Boolean(errors.time) || undefined}
-                  className="font-mono text-xs tabular-nums"
-                  disabled={saving || task.cadence === 'manual'}
-                  id={timeId}
-                  ink={false}
-                  onChange={(event) => {
-                    clearError('time')
-                    setTask({ ...task, time: event.target.value })
-                  }}
-                  type="time"
-                  value={task.time}
-                />
-                <FieldError ink={false}>{errors.time}</FieldError>
-              </Field>
+              {task.cadence !== 'manual' ? (
+                <Field disabled={saving} invalid={Boolean(errors.time)}>
+                  <FieldLabel htmlFor={timeId}>Time</FieldLabel>
+                  <Input
+                    aria-invalid={Boolean(errors.time) || undefined}
+                    className="text-xs tabular-nums"
+                    disabled={saving}
+                    id={timeId}
+                    ink={false}
+                    onChange={(event) => {
+                      clearError('time')
+                      setTask({ ...task, time: event.target.value })
+                    }}
+                    type="time"
+                    value={task.time}
+                  />
+                  <FieldError ink={false}>{errors.time}</FieldError>
+                </Field>
+              ) : null}
 
               {task.cadence === 'weekly' ? (
                 <Field disabled={saving}>
@@ -611,14 +595,19 @@ function TaskEditorDialog({
               placement="dialog"
               resetDisabled={saving}
               resetLabel="Clear notes"
-              summary="Optional checklist & notes"
               title="Checklist & notes"
             >
               <Field invalid={Boolean(errors.notes)}>
-                <FieldLabel htmlFor={notesId}>Checklist &amp; notes</FieldLabel>
+                <div className="flex items-center gap-1.5">
+                  <FieldLabel htmlFor={notesId}>Checklist &amp; notes</FieldLabel>
+                  <SettingsHelpTip
+                    content="Appended below the prompt when this task runs or is copied."
+                    label="About checklist and notes"
+                  />
+                </div>
                 <Textarea
                   aria-invalid={Boolean(errors.notes) || undefined}
-                  className="min-h-20"
+                  className="min-h-20 text-[13px]"
                   disabled={saving}
                   id={notesId}
                   ink={false}
@@ -630,9 +619,6 @@ function TaskEditorDialog({
                   placeholder="Verification steps, target files, or output formatting guidance."
                   value={notesValue}
                 />
-                <FieldDescription>
-                  Appended below the prompt when this task runs or when copied into a chat.
-                </FieldDescription>
                 <FieldError ink={false}>{errors.notes}</FieldError>
               </Field>
             </SettingsAdvancedDisclosure>
@@ -675,6 +661,7 @@ function TasksSettings({
   const [dialogError, setDialogError] = React.useState<string | null>(null)
   const [notice, setNotice] = React.useState<string | null>(null)
   const [copiedId, setCopiedId] = React.useState<string | null>(null)
+  const [showAllTasks, setShowAllTasks] = React.useState(false)
   const [editing, setEditing] = React.useState<{
     task: NormalizedTaskInput
     isExisting: boolean
@@ -856,6 +843,8 @@ function TasksSettings({
   }
 
   const list = tasks ?? []
+  const visibleTasks = showAllTasks ? list : list.slice(0, TASKS_VISIBLE_CAP)
+  const hiddenTasksCount = list.length - visibleTasks.length
 
   return (
     <SettingsPageShell
@@ -884,16 +873,8 @@ function TasksSettings({
           ) : null}
         </>
       }
-      description="Schedule local notifications or read-only background runs managed by the desktop host while Mico is running."
-      icon={<CalendarClockIcon />}
       title="Scheduled tasks"
     >
-      <SettingsAlert role="note" variant="info">
-        Scheduled tasks run locally inside Mico’s desktop host while the app is open (including when
-        minimized to the tray). Background runs are strictly read-only — shell commands, file
-        writes, and external MCP tools are never auto-approved unattended.
-      </SettingsAlert>
-
       {projectsError ? (
         <SettingsAlert role="note" variant="warning">
           {projectsError}
@@ -919,65 +900,46 @@ function TasksSettings({
       ) : null}
 
       {!tasks && busy ? (
-        <div className="flex min-h-40 items-center justify-center" role="status">
-          <Spinner className="size-5 text-text-tertiary" />
-          <span className="sr-only">Loading scheduled tasks</span>
-        </div>
+        <SettingsSectionCard aria-label="Loading scheduled tasks" padded={false}>
+          <SettingsRowsSkeleton label="Loading scheduled tasks" />
+        </SettingsSectionCard>
       ) : tasks ? (
         <SettingsSectionCard
           contentClassName={list.length > 0 ? settingsRowListClass : undefined}
-          description="Toggle schedules, trigger any task immediately, or inspect the last background run."
-          icon={<CalendarClockIcon />}
           padded={false}
-          title={
-            <span className="inline-flex flex-wrap items-center gap-2">
-              <span>Host schedule</span>
-              <Badge className="tabular-nums" ink={false} size="sm" variant="secondary">
-                {list.length} / {MAX_SCHEDULED_TASKS} tasks
-              </Badge>
-            </span>
-          }
+          title="Tasks"
+          tooltip="Tasks run locally while Mico is open (including when minimized to the tray). Background runs use read-only tools only."
         >
           {list.length === 0 ? (
             <Empty className="border-0 px-6 py-10" ink={false}>
               <EmptyHeader>
-                <EmptyMedia
-                  className="size-10 rounded-xl bg-surface-well text-text-tertiary"
-                  ink={false}
-                  variant="icon"
-                >
-                  <CalendarClockIcon />
-                </EmptyMedia>
                 <EmptyTitle>No scheduled tasks yet</EmptyTitle>
                 <EmptyDescription>
-                  Create a scheduled reminder or a bounded read-only background check, or start from
-                  a template.
+                  Create a scheduled reminder or a read-only background check, or start from a
+                  template.
                 </EmptyDescription>
               </EmptyHeader>
-              <EmptyContent className="max-w-md gap-4">
+              <EmptyContent className="gap-4">
                 <Button disabled={busy} ink={true} onClick={openNewTask} size="sm" type="button">
                   <PlusIcon />
                   New task
                 </Button>
                 <div className="w-full space-y-2 border-t border-border-hairline pt-4 text-left">
-                  <p className="text-center text-[11px] font-medium text-text-tertiary">
-                    Starter templates
-                  </p>
+                  <p className="text-center text-xs text-text-tertiary">Starter templates</p>
                   <div className="grid gap-2 sm:grid-cols-2">
                     {STARTER_TEMPLATES.map((template) => (
                       <button
-                        className="flex flex-col items-start gap-1 rounded-lg border border-border-hairline bg-surface-well p-3 text-left transition-[background-color,border-color] duration-150 ease-out hover:border-border-default hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none motion-reduce:transition-none"
+                        className="flex cursor-pointer flex-col items-start gap-1 rounded-lg bg-surface-well p-3 text-left transition-colors duration-150 ease-ll-out hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none"
                         disabled={busy}
                         key={template.id}
                         onClick={() => void addTemplate(template)}
                         type="button"
                       >
-                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-text-primary">
-                          <SparklesIcon aria-hidden="true" className="size-3 text-brand" />
+                        <span className="text-xs font-medium text-text-primary">
                           {template.title}
                         </span>
-                        <span className="font-mono text-[11px] text-text-tertiary tabular-nums">
-                          {CADENCE_LABELS[template.cadence]} · {template.time} ·{' '}
+                        <span className="text-xs text-text-tertiary tabular-nums">
+                          {formatSchedule(template)},{' '}
                           {template.mode === 'run-readonly' ? 'Read-only' : 'Reminder'}
                         </span>
                       </button>
@@ -987,25 +949,40 @@ function TasksSettings({
               </EmptyContent>
             </Empty>
           ) : (
-            list.map((task) => (
-              <TaskRow
-                copied={copiedId === task.id}
-                disabled={busy}
-                key={task.id}
-                onCopy={() => void copyPrompt(task)}
-                onDelete={() => setDeleting(task)}
-                onEdit={() => {
-                  setDialogError(null)
-                  setEditing({ task: toTaskInput(task), isExisting: true })
-                }}
-                onOpenSession={onOpenSession}
-                onRunNow={() => void runTaskNow(task)}
-                onToggle={(enabled) => void toggleTask(task.id, enabled)}
-                projects={projects}
-                running={runningId === task.id}
-                task={task}
-              />
-            ))
+            <>
+              {visibleTasks.map((task) => (
+                <TaskRow
+                  copied={copiedId === task.id}
+                  disabled={busy}
+                  key={task.id}
+                  onCopy={() => void copyPrompt(task)}
+                  onDelete={() => setDeleting(task)}
+                  onEdit={() => {
+                    setDialogError(null)
+                    setEditing({ task: toTaskInput(task), isExisting: true })
+                  }}
+                  onOpenSession={onOpenSession}
+                  onRunNow={() => void runTaskNow(task)}
+                  onToggle={(enabled) => void toggleTask(task.id, enabled)}
+                  projects={projects}
+                  running={runningId === task.id}
+                  task={task}
+                />
+              ))}
+              {list.length > TASKS_VISIBLE_CAP ? (
+                <div className="flex justify-center px-4 py-2">
+                  <Button
+                    ink={false}
+                    onClick={() => setShowAllTasks((prev) => !prev)}
+                    size="xs"
+                    type="button"
+                    variant="ghost"
+                  >
+                    {showAllTasks ? 'Show less' : `Show more (${hiddenTasksCount})`}
+                  </Button>
+                </div>
+              ) : null}
+            </>
           )}
         </SettingsSectionCard>
       ) : null}
@@ -1036,8 +1013,7 @@ function TasksSettings({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete scheduled task?</AlertDialogTitle>
             <AlertDialogDescription>
-              Remove “{deleting?.title}” from the desktop host schedule? Existing chats created by
-              previous runs are kept.
+              Remove “{deleting?.title}”? Existing chats created by previous runs are kept.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

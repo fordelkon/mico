@@ -148,16 +148,17 @@ function SpeechSettings(): React.JSX.Element {
       <SettingsRow
         help={
           voices.length
-            ? 'Read completed replies aloud using a local voice. Markdown syntax and fenced code blocks are simplified for speech.'
+            ? undefined
             : !settled
               ? 'Checking on-device voices…'
               : 'No on-device voices are available. Install a system voice and reopen Mico.'
         }
         htmlFor="chat-read-aloud"
-        title="Show playback controls"
+        title="Read replies aloud"
+        tooltip="Reads completed replies aloud using a local voice. Markdown syntax and fenced code blocks are simplified for speech."
       >
         <Toggle
-          aria-label="Show playback controls"
+          aria-label="Read replies aloud"
           checked={preferences.readAloud}
           disabled={!voices.length && !preferences.readAloud}
           id="chat-read-aloud"
@@ -199,14 +200,15 @@ function VoiceSettings({
           ink={false}
           onValueChange={(voice) => save({ voice })}
           options={[
-            { label: 'First local voice', value: '' },
+            { label: 'System default', value: '' },
             ...(settled && !selected && preferences.voice
               ? [{ label: 'Unavailable', value: preferences.voice }]
               : []),
             ...voices.map((voice) => ({
               label: (
-                <span className="truncate">
-                  {voice.name} · {voice.lang}
+                <span className="flex w-full min-w-0 items-center justify-between gap-3">
+                  <span className="truncate">{voice.name}</span>
+                  <span className="shrink-0 text-xs text-text-tertiary">{voice.lang}</span>
                 </span>
               ),
               value: voice.voiceURI

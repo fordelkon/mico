@@ -15,12 +15,12 @@ function CompactionSetting({
   return (
     <SettingsRow
       title="Auto-compaction"
-      help={
+      tooltip={
         value.autoCompaction === 'off'
           ? 'Use /compact to summarize completed turns. Requests over budget will stop.'
           : value.autoCompaction === 'default'
-            ? 'Summarize older turns when estimated or reported input exceeds the budget.'
-            : 'Summarize older turns before a new reply when estimated input reaches this share of the budget.'
+            ? 'Summarizes older turns when estimated or reported input exceeds the budget.'
+            : 'Summarizes older turns before a new reply when estimated input reaches this share of the budget.'
       }
     >
       <RadioSelect

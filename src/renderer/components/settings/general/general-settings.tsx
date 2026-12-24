@@ -1,6 +1,5 @@
 import { Button, RadioSelect, Spinner, Textarea, Toggle } from '@mico/ui'
 import { usePreferences } from '@renderer/hooks/use-preferences'
-import { Coffee, Monitor, PanelBottomClose, Power, Settings2, Sparkles } from 'lucide-react'
 import * as React from 'react'
 
 import { BackgroundModel } from '../background-model'
@@ -10,9 +9,9 @@ import {
   SettingsAdvancedDisclosure,
   SettingsAlert,
   SettingsPageShell,
+  SettingsPageSkeleton,
   SettingsSectionCard
 } from '../settings-shell'
-import { DefaultPermissionSetting } from './default-permission'
 
 const MAX_TITLE_INSTRUCTIONS_LENGTH = 500
 
@@ -20,6 +19,12 @@ function GeneralSettings(): React.JSX.Element {
   const { value, saving, error, patch, reload } = usePreferences('desktop')
   const [instructionsDraft, setInstructionsDraft] = React.useState<string | null>(null)
   const [instructionsSaved, setInstructionsSaved] = React.useState(false)
+
+  const isMac = window.api?.windowControls?.platform === 'darwin'
+  const closeToTrayTitle = isMac ? 'Keep running in menu bar' : 'Close to system tray'
+  const closeToTrayTooltip = isMac
+    ? 'Keep Mico running in the menu bar when you close the window.'
+    : 'Keep Mico running in the system tray when you close the window.'
 
   const currentInstructions = instructionsDraft ?? value?.titleInstructions ?? ''
   const isInstructionsDirty =
@@ -43,12 +48,12 @@ function GeneralSettings(): React.JSX.Element {
 
   const hasCustomInstructions = Boolean(value?.titleInstructions.trim())
 
+  if (!value && !error) {
+    return <SettingsPageSkeleton label="Loading general settings" />
+  }
+
   return (
-    <SettingsPageShell
-      description="Configure chat title generation and desktop window behavior."
-      icon={<Settings2 />}
-      title="General"
-    >
+    <SettingsPageShell title="General">
       {error ? (
         <SettingsAlert
           action={
@@ -63,24 +68,14 @@ function GeneralSettings(): React.JSX.Element {
         </SettingsAlert>
       ) : null}
 
-      {!value && !error ? (
-        <div className="flex items-center justify-center gap-2.5 py-12 text-xs text-text-tertiary">
-          <Spinner aria-label="Loading general settings" />
-          <span>Loading general settings…</span>
-        </div>
-      ) : value ? (
+      {value ? (
         <>
           <SettingsSectionCard
             contentClassName={settingsRowListClass}
-            icon={<Sparkles />}
             padded={false}
             title="Chat titles"
           >
-            <SettingsRow
-              help="Name new chats using the first message."
-              htmlFor="general-generate-titles"
-              title="Auto-generate chat titles"
-            >
+            <SettingsRow htmlFor="general-generate-titles" title="Auto-generate chat titles">
               <Toggle
                 aria-label="Auto-generate chat titles"
                 checked={value.generateTitles}
@@ -98,14 +93,14 @@ function GeneralSettings(): React.JSX.Element {
                 <BackgroundModel
                   key={value.titleModel}
                   title="Title generation model"
-                  help="This model receives the first message to name the chat. Unavailable models automatically fall back to your conversation model."
+                  tooltip="Sends the first message to this model to name the chat. Unavailable models fall back to your conversation model."
                   disabled={saving}
                   value={value.titleModel}
                   onChange={(titleModel) => void patch({ titleModel })}
                 />
                 <SettingsRow
                   title="Title thinking depth"
-                  help="Applies only to title generation. Unsupported levels use the model default."
+                  tooltip="Applies only to title generation. Unsupported levels use the model default."
                 >
                   <RadioSelect
                     align="end"
@@ -127,7 +122,7 @@ function GeneralSettings(): React.JSX.Element {
                 <SettingsAdvancedDisclosure
                   title="Title instructions"
                   customizedCount={hasCustomInstructions ? 1 : 0}
-                  summary={isInstructionsDirty ? 'Unsaved changes' : 'Default'}
+                  summary={isInstructionsDirty ? 'Unsaved changes' : undefined}
                   onReset={() => {
                     setInstructionsDraft(null)
                     setInstructionsSaved(false)
@@ -154,9 +149,11 @@ function GeneralSettings(): React.JSX.Element {
                     />
                     <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5">
-                        <span className="font-mono text-[11px] text-text-tertiary tabular-nums">
-                          {currentInstructions.length} / {MAX_TITLE_INSTRUCTIONS_LENGTH}
-                        </span>
+                        {currentInstructions.length >= 400 ? (
+                          <span className="text-xs text-text-tertiary tabular-nums">
+                            {currentInstructions.length} / {MAX_TITLE_INSTRUCTIONS_LENGTH}
+                          </span>
+                        ) : null}
                         {instructionsSaved && !isInstructionsDirty ? (
                           <span className="text-xs text-text-tertiary" role="status">
                             Instructions saved.
@@ -194,19 +191,16 @@ function GeneralSettings(): React.JSX.Element {
 
           <SettingsSectionCard
             contentClassName={settingsRowListClass}
-            icon={<Monitor />}
             padded={false}
             title="Behavior"
           >
-            <DefaultPermissionSetting />
             <SettingsRow
-              help="Keep Mico running in the menu bar or tray when you close the window."
               htmlFor="general-close-to-tray"
-              icon={<PanelBottomClose />}
-              title="Close to system tray"
+              title={closeToTrayTitle}
+              tooltip={closeToTrayTooltip}
             >
               <Toggle
-                aria-label="Close to system tray"
+                aria-label={closeToTrayTitle}
                 checked={value.closeToTray}
                 disabled={saving}
                 id="general-close-to-tray"
@@ -218,10 +212,9 @@ function GeneralSettings(): React.JSX.Element {
             </SettingsRow>
 
             <SettingsRow
-              help="Prevent system sleep while an agent turn is running."
               htmlFor="general-keep-awake"
-              icon={<Coffee />}
               title="Keep computer awake while working"
+              tooltip="Prevents system sleep while a reply is running."
             >
               <Toggle
                 aria-label="Keep computer awake while working"
@@ -236,10 +229,9 @@ function GeneralSettings(): React.JSX.Element {
             </SettingsRow>
 
             <SettingsRow
-              help="Always ask before quitting Mico. When off, Mico still asks if an agent turn or summary is actively running."
               htmlFor="general-confirm-quit"
-              icon={<Power />}
               title="Confirm before quitting"
+              tooltip="Always ask before quitting Mico. When off, Mico still asks if a reply or summary is actively running."
             >
               <Toggle
                 aria-label="Confirm before quitting"

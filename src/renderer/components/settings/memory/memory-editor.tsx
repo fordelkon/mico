@@ -13,7 +13,6 @@ import {
   DialogHeader,
   DialogTitle,
   Field,
-  FieldDescription,
   FieldLabel,
   Input,
   RadioSelect,
@@ -21,11 +20,10 @@ import {
   Toggle
 } from '@mico/ui'
 import type { MemoryItem, MemoryRequest } from '@shared/ipc/schemas/memory'
-import { FileCode2, Link2 } from 'lucide-react'
 import * as React from 'react'
 
 import { type SegmentedOption, SettingsSegmentedControl } from '../settings-controls'
-import { SettingsAdvancedDisclosure, SettingsAlert } from '../settings-shell'
+import { SettingsAdvancedDisclosure, SettingsAlert, SettingsHelpTip } from '../settings-shell'
 
 const MAX_CONTENT_BYTES = 4096
 const MAX_CLAUSES = 8
@@ -37,26 +35,26 @@ const categories = [
   { value: 'reference', label: 'Reference' }
 ] as const
 
-const verificationOptions: readonly SegmentedOption<MemoryVerificationState>[] = [
+const statusOptions: readonly SegmentedOption<MemoryVerificationState>[] = [
   { value: 'verified', label: 'Verified' },
   { value: 'unverified', label: 'Unverified' },
   { value: 'rejected', label: 'Rejected' }
 ]
 
-const knowledgeClassOptions: readonly { value: '' | MemoryKnowledgeClass; label: string }[] = [
-  { value: '', label: 'Auto (from category)' },
-  { value: 'constraint', label: 'Constraint' },
-  { value: 'procedural', label: 'Procedural' },
-  { value: 'belief', label: 'Belief / Fact' },
+const memoryTypeOptions: readonly { value: '' | MemoryKnowledgeClass; label: string }[] = [
+  { value: '', label: 'Auto' },
+  { value: 'constraint', label: 'Rule' },
+  { value: 'procedural', label: 'Workflow' },
+  { value: 'belief', label: 'Fact' },
   { value: 'preference', label: 'Preference' },
-  { value: 'episodic', label: 'Episodic' }
+  { value: 'episodic', label: 'Event' }
 ]
 
-const enforcementOptions: readonly { value: '' | MemoryEnforcement; label: string }[] = [
+const ruleStrengthOptions: readonly { value: '' | MemoryEnforcement; label: string }[] = [
   { value: '', label: 'Auto' },
-  { value: 'hard_guardrail', label: 'Hard guardrail' },
-  { value: 'default_policy', label: 'Default policy' },
-  { value: 'soft_style', label: 'Soft style' }
+  { value: 'hard_guardrail', label: 'Strict rule' },
+  { value: 'default_policy', label: 'Default rule' },
+  { value: 'soft_style', label: 'Gentle preference' }
 ]
 
 function parseClauses(raw: string): string[] {
@@ -111,6 +109,7 @@ function MemoryEditor({
   const contentBytes = React.useMemo(() => new TextEncoder().encode(content).length, [content])
   const overLimit = contentBytes > MAX_CONTENT_BYTES
   const byteRatio = Math.min(100, (contentBytes / MAX_CONTENT_BYTES) * 100)
+  const showByteMeter = overLimit || byteRatio >= 80
   const nearLimit = !overLimit && byteRatio >= 85
   const hasMetadata = Boolean(item?.evidence?.length || item?.provenance?.sourceSessionId)
   const canSubmit =
@@ -162,8 +161,8 @@ function MemoryEditor({
           </DialogTitle>
           <DialogDescription>
             {item
-              ? 'Saving creates a new revision and preserves your knowledge classification and guardrails.'
-              : 'User memories apply across workspaces. Project memories stay in the selected workspace.'}
+              ? 'Saving keeps previous versions available in history.'
+              : 'User memories apply across workspaces. Project memories stay in this workspace.'}
           </DialogDescription>
         </DialogHeader>
         <form className="flex min-h-0 flex-1 flex-col" onSubmit={handleSubmit}>
@@ -209,7 +208,15 @@ function MemoryEditor({
             </div>
 
             <Field>
-              <FieldLabel htmlFor="memory-key">Key</FieldLabel>
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor="memory-key">Key</FieldLabel>
+                {!item ? (
+                  <SettingsHelpTip
+                    content="Unique lowercase name. A project key overrides the same user key during recall."
+                    label="About memory key"
+                  />
+                ) : null}
+              </div>
               <Input
                 className={
                   item
@@ -228,12 +235,6 @@ function MemoryEditor({
                 title="Start with a lowercase letter or number. Use lowercase letters, numbers, periods, underscores, or hyphens."
                 value={key}
               />
-              {!item ? (
-                <FieldDescription>
-                  Choose a unique lowercase name. A project key overrides the same user key during
-                  recall.
-                </FieldDescription>
-              ) : null}
             </Field>
 
             <Field>
@@ -251,71 +252,79 @@ function MemoryEditor({
             </Field>
 
             <Field invalid={overLimit}>
-              <FieldLabel htmlFor="memory-content">Content</FieldLabel>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <FieldLabel htmlFor="memory-content">Content</FieldLabel>
+                  <SettingsHelpTip
+                    content="Keep passwords and API keys out of memory."
+                    label="About memory content"
+                  />
+                </div>
+                {showByteMeter ? (
+                  <span
+                    className={
+                      overLimit
+                        ? 'text-xs text-danger tabular-nums'
+                        : nearLimit
+                          ? 'text-xs text-warning tabular-nums'
+                          : 'text-xs text-text-tertiary tabular-nums'
+                    }
+                    id="memory-size"
+                  >
+                    {contentBytes.toLocaleString()} / {MAX_CONTENT_BYTES.toLocaleString()} bytes
+                  </span>
+                ) : null}
+              </div>
               <Textarea
-                aria-describedby="memory-size"
+                aria-describedby={showByteMeter ? 'memory-size' : undefined}
                 aria-invalid={overLimit}
-                className="min-h-28 leading-relaxed"
+                className="min-h-28 text-[13px] leading-relaxed"
                 disabled={busy}
                 id="memory-content"
                 ink={false}
                 onChange={(event) => setContent(event.target.value)}
-                placeholder="Write durable context, preferences, or project conventions..."
+                placeholder="Write durable context, preferences, or project conventions…"
                 required
                 value={content}
               />
-              <div className="space-y-1.5 pt-0.5">
+              {showByteMeter ? (
                 <div
                   aria-label={`Memory content size: ${contentBytes.toLocaleString()} of ${MAX_CONTENT_BYTES.toLocaleString()} bytes`}
                   aria-valuemax={MAX_CONTENT_BYTES}
                   aria-valuemin={0}
                   aria-valuenow={Math.min(contentBytes, MAX_CONTENT_BYTES)}
-                  className="h-1.5 w-full overflow-hidden rounded-full bg-surface-well-strong"
+                  className="h-1.5 w-full overflow-hidden rounded-none bg-surface-well-strong"
                   role="progressbar"
                 >
                   <div
                     className={
                       overLimit
-                        ? 'h-full rounded-full bg-danger transition-[width,background-color] duration-150 ease-out motion-reduce:transition-none'
+                        ? 'h-full rounded-none bg-danger transition-[width,background-color] duration-150 ease-ll-out motion-reduce:transition-none'
                         : nearLimit
-                          ? 'h-full rounded-full bg-warning transition-[width,background-color] duration-150 ease-out motion-reduce:transition-none'
-                          : 'h-full rounded-full bg-brand/75 transition-[width,background-color] duration-150 ease-out motion-reduce:transition-none'
+                          ? 'h-full rounded-none bg-warning transition-[width,background-color] duration-150 ease-ll-out motion-reduce:transition-none'
+                          : 'h-full rounded-none bg-brand/75 transition-[width,background-color] duration-150 ease-ll-out motion-reduce:transition-none'
                     }
                     style={{ width: `${byteRatio}%` }}
                   />
                 </div>
-                <FieldDescription
-                  className="flex flex-wrap items-center justify-between gap-2"
-                  id="memory-size"
-                >
-                  <span>Keep passwords and API keys out of memory.</span>
-                  <span
-                    className={
-                      overLimit
-                        ? 'font-mono text-[11px] font-medium text-danger tabular-nums'
-                        : 'font-mono text-[11px] text-text-tertiary tabular-nums'
-                    }
-                  >
-                    {contentBytes.toLocaleString()} / {MAX_CONTENT_BYTES.toLocaleString()} bytes
-                  </span>
-                </FieldDescription>
-              </div>
+              ) : null}
             </Field>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-hairline bg-surface-well px-3.5 py-2.5">
-              <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-3 border-t border-border-hairline pt-3.5">
+              <div className="flex items-center gap-1.5">
                 <label
                   className="cursor-pointer text-[13px] font-medium text-text-primary"
                   htmlFor={pinnedToggleId}
                 >
-                  Pinned guardrail
+                  Always include
                 </label>
-                <p className="text-xs text-text-tertiary">
-                  Always recall this memory ahead of topic-matched entries.
-                </p>
+                <SettingsHelpTip
+                  content="Always include this memory ahead of topic-matched entries."
+                  label="About always include"
+                />
               </div>
               <Toggle
-                aria-label="Pinned guardrail"
+                aria-label="Always include"
                 checked={pinned}
                 disabled={busy}
                 id={pinnedToggleId}
@@ -325,12 +334,12 @@ function MemoryEditor({
             </div>
 
             <Field>
-              <FieldLabel>Verification state</FieldLabel>
+              <FieldLabel>Status</FieldLabel>
               <SettingsSegmentedControl
-                aria-label="Verification state"
+                aria-label="Status"
                 disabled={busy}
                 onValueChange={setVerificationState}
-                options={verificationOptions}
+                options={statusOptions}
                 value={verificationState}
               />
             </Field>
@@ -346,32 +355,31 @@ function MemoryEditor({
               }}
               placement="dialog"
               resetDisabled={busy}
-              resetLabel="Reset metadata"
-              summary="Classification, guardrails & conditions"
-              title="Knowledge metadata"
+              resetLabel="Reset details"
+              title="Details & rules"
             >
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Field disabled={busy}>
-                  <FieldLabel>Knowledge class</FieldLabel>
+                  <FieldLabel>Memory type</FieldLabel>
                   <RadioSelect
-                    aria-label="Knowledge class"
+                    aria-label="Memory type"
                     className="w-full max-w-full justify-between [&_span]:truncate"
                     disabled={busy}
                     ink={false}
                     onValueChange={setKnowledgeClass}
-                    options={knowledgeClassOptions}
+                    options={memoryTypeOptions}
                     value={knowledgeClass}
                   />
                 </Field>
                 <Field disabled={busy}>
-                  <FieldLabel>Enforcement</FieldLabel>
+                  <FieldLabel>Rule strength</FieldLabel>
                   <RadioSelect
-                    aria-label="Enforcement"
+                    aria-label="Rule strength"
                     className="w-full max-w-full justify-between [&_span]:truncate"
                     disabled={busy}
                     ink={false}
                     onValueChange={setEnforcement}
-                    options={enforcementOptions}
+                    options={ruleStrengthOptions}
                     value={enforcement}
                   />
                 </Field>
@@ -380,12 +388,12 @@ function MemoryEditor({
               <Field>
                 <FieldLabel htmlFor={conditionsId}>Conditions (one per line, up to 8)</FieldLabel>
                 <Textarea
-                  className="min-h-16 font-mono text-xs"
+                  className="min-h-16 text-[13px]"
                   disabled={busy}
                   id={conditionsId}
                   ink={false}
                   onChange={(event) => setConditionsText(event.target.value)}
-                  placeholder="Only when modifying SQLite migrations"
+                  placeholder="Only when modifying database migrations"
                   value={conditionsText}
                 />
               </Field>
@@ -393,7 +401,7 @@ function MemoryEditor({
               <Field>
                 <FieldLabel htmlFor={exceptionsId}>Exceptions (one per line, up to 8)</FieldLabel>
                 <Textarea
-                  className="min-h-16 font-mono text-xs"
+                  className="min-h-16 text-[13px]"
                   disabled={busy}
                   id={exceptionsId}
                   ink={false}
@@ -411,23 +419,17 @@ function MemoryEditor({
                   ink={false}
                   maxLength={320}
                   onChange={(event) => setSourceQuote(event.target.value)}
-                  placeholder="Exact user instruction or policy quote"
+                  placeholder="Exact instruction or policy quote"
                   value={sourceQuote}
                 />
               </Field>
             </SettingsAdvancedDisclosure>
 
             {hasMetadata ? (
-              <div className="space-y-2 rounded-lg border border-border-hairline bg-surface-well px-3.5 py-2.5 text-xs text-text-secondary">
+              <div className="space-y-2 border-t border-border-hairline pt-3 text-xs text-text-secondary">
                 {item?.evidence?.length ? (
                   <div className="space-y-1.5">
-                    <div className="flex items-center gap-1.5 font-medium text-text-secondary">
-                      <FileCode2
-                        aria-hidden="true"
-                        className="size-3.5 shrink-0 text-text-tertiary"
-                      />
-                      <span>Linked files</span>
-                    </div>
+                    <p className="font-medium text-text-secondary">Linked files</p>
                     <div className="flex flex-wrap gap-1.5">
                       {item.evidence.map((source, index) => {
                         const reference = source.symbol
@@ -435,7 +437,7 @@ function MemoryEditor({
                           : source.filePath
                         return (
                           <span
-                            className="rounded border border-border-hairline bg-surface-primary px-1.5 py-0.5 font-mono text-[11px] text-text-secondary wrap-anywhere"
+                            className="rounded bg-surface-well px-1.5 py-0.5 font-mono text-[11px] text-text-secondary wrap-anywhere"
                             key={`${reference}:${index}`}
                           >
                             {reference}
@@ -447,10 +449,7 @@ function MemoryEditor({
                 ) : null}
                 {item?.provenance?.sourceSessionId ? (
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className="inline-flex items-center gap-1.5 font-medium text-text-secondary">
-                      <Link2 aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
-                      <span>Source session</span>
-                    </span>
+                    <span className="font-medium text-text-secondary">Source session</span>
                     <span className="font-mono text-[11px] text-text-tertiary wrap-anywhere">
                       {item.provenance.sourceSessionId}
                     </span>

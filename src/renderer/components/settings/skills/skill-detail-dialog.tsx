@@ -1,4 +1,4 @@
-import type { SkillCatalog, SkillDocument } from '@mico/coding-agent/contracts'
+import type { SkillCatalog, SkillDocument, SkillTrustGrade } from '@mico/coding-agent/contracts'
 import {
   Badge,
   Button,
@@ -7,13 +7,13 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  Spinner,
+  Skeleton,
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger
 } from '@mico/ui'
-import { Check, Copy, FileText, ScrollText } from 'lucide-react'
+import { Check, Copy } from 'lucide-react'
 import * as React from 'react'
 
 import { Markdown } from '../../markdown/markdown'
@@ -21,12 +21,14 @@ import { SettingsAlert, SettingsDetails } from '../settings-shell'
 import { loadError, sourceLabels } from './skill-presentation'
 import './skills-settings.css'
 
-const trustBadgeVariants = {
-  SAFE: { label: 'Safe', variant: 'success' },
+const exceptionTrustVariants = {
   CAUTION: { label: 'Caution', variant: 'warning' },
   UNSAFE: { label: 'Unsafe', variant: 'destructive' },
   REJECT: { label: 'Reject', variant: 'destructive' }
-} as const
+} as const satisfies Record<
+  Exclude<SkillTrustGrade, 'SAFE'>,
+  { label: string; variant: 'warning' | 'destructive' }
+>
 
 interface SkillDetailDialogProps {
   projectId: string
@@ -54,6 +56,7 @@ function SkillDetailDialog({
     document?: SkillDocument
     error?: string
   } | null>(null)
+
   React.useLayoutEffect(() => {
     const element = descriptionRef.current
     if (!element) return
@@ -67,6 +70,7 @@ function SkillDetailDialog({
     observer.observe(element)
     return () => observer.disconnect()
   }, [skill.description])
+
   React.useEffect(() => {
     return () => {
       if (copyTimeoutRef.current !== null) {
@@ -74,6 +78,7 @@ function SkillDetailDialog({
       }
     }
   }, [])
+
   React.useEffect(() => {
     let active = true
     void window.api.skills.readDocument({ projectId, skillId: skill.id }).then(
@@ -92,7 +97,12 @@ function SkillDetailDialog({
       active = false
     }
   }, [projectId, revision, skill.id])
+
   const current = result?.revision === revision ? result : null
+  const trustMeta =
+    skill.trustGrade && skill.trustGrade !== 'SAFE'
+      ? exceptionTrustVariants[skill.trustGrade]
+      : undefined
 
   const copySource = async (): Promise<void> => {
     const content = current?.document?.content
@@ -112,6 +122,19 @@ function SkillDetailDialog({
     }
   }
 
+  const invocationText = skill.userInvocable
+    ? skill.disableModelInvocation
+      ? `Invoke with $${skill.name} in the composer. Requires explicit invocation.`
+      : `Invoke with $${skill.name} in the composer.`
+    : 'Available to the model only.'
+
+  const diagnosticsSummary = [
+    skill.lintWarnings?.length ? `${skill.lintWarnings.length} lint` : undefined,
+    skill.collisions?.length ? `${skill.collisions.length} overlap` : undefined
+  ]
+    .filter(Boolean)
+    .join(', ')
+
   return (
     <Dialog
       open
@@ -124,192 +147,113 @@ function SkillDetailDialog({
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogHeader className="min-w-0 shrink-0">
-          <div className="flex items-start gap-3">
-            <span
-              aria-hidden="true"
-              className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-brand-surface text-brand"
-            >
-              <ScrollText className="size-4" />
-            </span>
-            <div className="min-w-0 flex-1">
+          <div className="min-w-0 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
               <DialogTitle className="wrap-break-word font-serif text-xl font-semibold tracking-heading text-text-primary">
                 {skill.name}
               </DialogTitle>
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                <Badge
-                  className="border-border-hairline bg-surface-well text-text-secondary"
-                  ink={false}
-                  size="sm"
-                  variant="outline"
-                >
-                  {sourceLabels[skill.source]}
+              {trustMeta ? (
+                <Badge ink={false} size="sm" variant={trustMeta.variant}>
+                  {trustMeta.label}
                 </Badge>
-                {skill.trustGrade ? (
-                  <Badge
-                    ink={false}
-                    size="sm"
-                    variant={trustBadgeVariants[skill.trustGrade].variant}
-                  >
-                    {trustBadgeVariants[skill.trustGrade].label}
-                  </Badge>
-                ) : null}
-                {skill.domain ? (
-                  <Badge
-                    className="border-border-hairline bg-surface-well text-text-secondary"
-                    ink={false}
-                    size="sm"
-                    variant="outline"
-                  >
-                    {skill.domain}
-                  </Badge>
-                ) : null}
-                {skill.bodyLines !== undefined ? (
-                  <Badge
-                    className="border-border-hairline bg-surface-well font-mono text-[11px] text-text-tertiary tabular-nums"
-                    ink={false}
-                    size="sm"
-                    variant="outline"
-                  >
-                    {skill.bodyLines} lines
-                  </Badge>
-                ) : null}
-                {skill.tags?.slice(0, 6).map((tag) => (
-                  <Badge
-                    className="border-border-hairline bg-surface-well font-mono text-[11px] text-text-secondary"
-                    ink={false}
-                    key={tag}
-                    size="sm"
-                    variant="outline"
-                  >
-                    #{tag}
-                  </Badge>
-                ))}
-                {disabled ? (
-                  <Badge ink={false} size="sm" variant="secondary">
-                    Disabled
-                  </Badge>
-                ) : null}
-                {!skill.userInvocable ? (
-                  <Badge
-                    className="border-border-hairline bg-surface-well text-text-secondary"
-                    ink={false}
-                    size="sm"
-                    variant="outline"
-                  >
-                    Model only
-                  </Badge>
-                ) : null}
-                {skill.disableModelInvocation ? (
-                  <Badge
-                    className="border-border-hairline bg-surface-well text-text-secondary"
-                    ink={false}
-                    size="sm"
-                    variant="outline"
-                  >
-                    Model-disabled
-                  </Badge>
-                ) : null}
-              </div>
-              <DialogDescription
-                className="mt-3 max-h-[min(20dvh,8rem)] overflow-y-auto wrap-break-word whitespace-pre-line text-sm text-text-secondary focus-visible:outline-2 focus-visible:outline-ring"
-                ref={descriptionRef}
-                tabIndex={descriptionScrollable ? 0 : undefined}
-              >
-                {skill.description}
-              </DialogDescription>
-              <p className="mt-2 text-xs text-text-tertiary">
-                {skill.userInvocable
-                  ? `Invoke it with $${skill.name} in the composer.`
-                  : 'Model only · not invocable from the composer.'}
-                {skill.disableModelInvocation ? ' Requires explicit invocation.' : ''}
-              </p>
-              {skill.whenToUse ||
-              skill.whenNotToUse ||
-              skill.excludes?.length ||
-              skill.lintWarnings?.length ||
-              skill.collisions?.length ? (
-                <div className="mt-3 rounded-lg border border-border-hairline bg-surface-well px-3 py-2">
-                  <SettingsDetails
-                    summary={
-                      [
-                        skill.lintWarnings?.length
-                          ? `${skill.lintWarnings.length} lint`
-                          : undefined,
-                        skill.collisions?.length ? `${skill.collisions.length} overlap` : undefined
-                      ]
-                        .filter(Boolean)
-                        .join(' · ') || 'Routing hints'
-                    }
-                    title="Routing & diagnostics"
-                  >
-                    <div className="space-y-2.5 text-xs leading-relaxed text-text-secondary">
-                      {skill.whenToUse ? (
-                        <div>
-                          <p className="font-medium text-text-primary">When to use</p>
-                          <p className="mt-0.5 whitespace-pre-wrap">{skill.whenToUse}</p>
-                        </div>
-                      ) : null}
-                      {skill.whenNotToUse ? (
-                        <div>
-                          <p className="font-medium text-text-primary">When not to use</p>
-                          <p className="mt-0.5 whitespace-pre-wrap">{skill.whenNotToUse}</p>
-                        </div>
-                      ) : null}
-                      {skill.excludes?.length ? (
-                        <div>
-                          <p className="font-medium text-text-primary">Excludes</p>
-                          <p className="mt-0.5 font-mono text-[11px]">
-                            {skill.excludes.join(', ')}
-                          </p>
-                        </div>
-                      ) : null}
-                      {skill.lintWarnings?.length ? (
-                        <div className="space-y-1">
-                          <p className="font-medium text-text-primary">Lint findings</p>
-                          <ul className="space-y-1">
-                            {skill.lintWarnings.map((warning, index) => (
-                              <li
-                                className="flex flex-wrap items-baseline gap-1.5"
-                                key={`${warning.rule}:${index}`}
-                              >
-                                <Badge
-                                  ink={false}
-                                  size="sm"
-                                  variant={warning.severity === 'error' ? 'destructive' : 'warning'}
-                                >
-                                  {warning.rule}
-                                </Badge>
-                                <span className="wrap-anywhere">{warning.message}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      ) : null}
-                      {skill.collisions?.length ? (
-                        <div className="space-y-1">
-                          <p className="font-medium text-text-primary">Description overlap</p>
-                          <ul className="space-y-1">
-                            {skill.collisions.map((collision) => (
-                              <li
-                                className="flex items-center gap-2 font-mono text-[11px]"
-                                key={collision.otherSkillId}
-                              >
-                                <span className="text-text-primary">
-                                  {collision.otherSkillName}
-                                </span>
-                                <span className="text-text-tertiary tabular-nums">
-                                  {Math.round(collision.similarity * 100)}% similar
-                                </span>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      ) : null}
-                    </div>
-                  </SettingsDetails>
-                </div>
+              ) : null}
+              {disabled ? (
+                <Badge ink={false} size="sm" variant="secondary">
+                  Disabled
+                </Badge>
               ) : null}
             </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-tertiary tabular-nums">
+              <span>{sourceLabels[skill.source]}</span>
+              {skill.domain ? <span>{skill.domain}</span> : null}
+              {skill.bodyLines !== undefined ? <span>{skill.bodyLines} lines</span> : null}
+              {skill.tags?.length ? (
+                <span className="truncate">{skill.tags.slice(0, 6).join(', ')}</span>
+              ) : null}
+            </div>
+            <DialogDescription
+              className="max-h-[min(20dvh,8rem)] overflow-y-auto wrap-break-word whitespace-pre-line text-sm text-text-secondary focus-visible:outline-2 focus-visible:outline-ring"
+              ref={descriptionRef}
+              tabIndex={descriptionScrollable ? 0 : undefined}
+            >
+              {skill.description}
+            </DialogDescription>
+            <p className="text-xs text-text-tertiary">{invocationText}</p>
+            {skill.whenToUse ||
+            skill.whenNotToUse ||
+            skill.excludes?.length ||
+            skill.lintWarnings?.length ||
+            skill.collisions?.length ? (
+              <div className="border-t border-border-hairline pt-2">
+                <SettingsDetails
+                  summary={diagnosticsSummary || undefined}
+                  title="Routing & diagnostics"
+                >
+                  <div className="space-y-2.5 text-xs leading-relaxed text-text-secondary">
+                    {skill.whenToUse ? (
+                      <div>
+                        <p className="font-medium text-text-primary">When to use</p>
+                        <p className="mt-0.5 whitespace-pre-wrap">{skill.whenToUse}</p>
+                      </div>
+                    ) : null}
+                    {skill.whenNotToUse ? (
+                      <div>
+                        <p className="font-medium text-text-primary">When not to use</p>
+                        <p className="mt-0.5 whitespace-pre-wrap">{skill.whenNotToUse}</p>
+                      </div>
+                    ) : null}
+                    {skill.excludes?.length ? (
+                      <div>
+                        <p className="font-medium text-text-primary">Excludes</p>
+                        <p className="mt-0.5 font-mono text-[11px]">{skill.excludes.join(', ')}</p>
+                      </div>
+                    ) : null}
+                    {skill.lintWarnings?.length ? (
+                      <div className="space-y-1">
+                        <p className="font-medium text-text-primary">Lint findings</p>
+                        <ul className="space-y-1">
+                          {skill.lintWarnings.map((warning, index) => (
+                            <li
+                              className="flex flex-wrap items-baseline gap-1.5"
+                              key={`${warning.rule}:${index}`}
+                            >
+                              <Badge
+                                ink={false}
+                                size="sm"
+                                variant={warning.severity === 'error' ? 'destructive' : 'warning'}
+                              >
+                                {warning.rule}
+                              </Badge>
+                              <span className="wrap-anywhere">{warning.message}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+                    {skill.collisions?.length ? (
+                      <div className="space-y-1">
+                        <p className="font-medium text-text-primary">Description overlap</p>
+                        <ul className="space-y-1">
+                          {skill.collisions.map((collision) => (
+                            <li
+                              className="flex items-center gap-2 text-xs"
+                              key={collision.otherSkillId}
+                            >
+                              <span className="font-medium text-text-primary">
+                                {collision.otherSkillName}
+                              </span>
+                              <span className="text-text-tertiary tabular-nums">
+                                {Math.round(collision.similarity * 100)}% similar
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+                  </div>
+                </SettingsDetails>
+              </div>
+            ) : null}
           </div>
         </DialogHeader>
         <Tabs
@@ -323,9 +267,8 @@ function SkillDetailDialog({
           value={mode}
         >
           <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-hairline bg-code-header px-4 py-1.5">
-            <span className="flex min-w-0 items-center gap-2 font-mono text-xs font-medium text-text-secondary">
-              <FileText aria-hidden="true" className="size-3.5 shrink-0 text-brand" />
-              <span className="truncate">SKILL.md</span>
+            <span className="truncate font-mono text-xs font-medium text-text-secondary">
+              SKILL.md
             </span>
             <div className="flex shrink-0 items-center gap-2">
               <TabsList variant="segmented">
@@ -352,8 +295,12 @@ function SkillDetailDialog({
             </div>
           </div>
           {!current ? (
-            <div className="flex min-h-40 flex-1 items-center justify-center">
-              <Spinner aria-label="Loading SKILL.md" />
+            <div className="flex flex-1 flex-col gap-3 p-5 sm:p-6" role="status">
+              <span className="sr-only">Loading SKILL.md</span>
+              <Skeleton className="h-5 w-48 rounded-sm" />
+              <Skeleton className="h-3.5 w-full rounded-sm" />
+              <Skeleton className="h-3.5 w-5/6 rounded-sm" />
+              <Skeleton className="h-3.5 w-2/3 rounded-sm" />
             </div>
           ) : current.error ? (
             <div className="p-5">

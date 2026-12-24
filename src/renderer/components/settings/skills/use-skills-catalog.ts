@@ -1,6 +1,7 @@
 import type { SkillCatalog } from '@mico/coding-agent/contracts'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import * as React from 'react'
+import { loadError } from './skill-presentation'
 
 type SkillsCatalogResult = {
   projectId: string
@@ -24,9 +25,6 @@ type SkillsCatalogState = {
   current: SkillsCatalogResult | null
   refresh: () => void
 }
-
-const loadError = (message: string, subject: string): string =>
-  message || `${subject} could not be loaded. Try refreshing.`
 
 /** Coordinates workspace and skill catalog reads behind one settings seam. */
 function useSkillsCatalog(initialProjectId?: string): SkillsCatalogState {
@@ -111,4 +109,4 @@ function useSkillsCatalog(initialProjectId?: string): SkillsCatalogState {
   }
 }
 
-export { useSkillsCatalog, type SkillsCatalogState }
+export { type SkillsCatalogState, useSkillsCatalog }

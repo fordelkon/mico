@@ -1,5 +1,4 @@
 import { Button, RadioSelect, Toggle } from '@mico/ui'
-import { KeyboardIcon, MessageCircleIcon, Volume2Icon } from 'lucide-react'
 import type * as React from 'react'
 
 import { defaultChat, useReadingEditor } from '../appearances/reading-preferences'
@@ -12,48 +11,56 @@ import {
   SettingsSectionCard
 } from '../settings-shell'
 import { ContextSettings } from './context-settings'
-import { ToolSettings } from './tool-settings'
 import { NewChatSettings } from './new-chat-settings'
 import { SpeechSettings } from './speech'
+import { ToolSettings } from './tool-settings'
 
 function ChatSettings(): React.JSX.Element {
   const { preferences, save, error } = useReadingEditor()
   const shortcut = window.api?.windowControls?.platform === 'darwin' ? '⌘ Enter' : 'Ctrl + Enter'
+
+  const composerCustomized =
+    preferences.sendKey !== defaultChat.sendKey || preferences.followUp !== defaultChat.followUp
 
   const activityCustomizedCount =
     (preferences.reasoning !== defaultChat.reasoning ? 1 : 0) +
     (preferences.tools !== defaultChat.tools ? 1 : 0) +
     (preferences.foldTimeline !== defaultChat.foldTimeline ? 1 : 0)
 
+  const responsesCustomized =
+    preferences.markdown !== defaultChat.markdown || activityCustomizedCount > 0
+
+  const speechCustomized =
+    preferences.readAloud !== defaultChat.readAloud ||
+    preferences.voice !== defaultChat.voice ||
+    preferences.rate !== defaultChat.rate
+
   return (
-    <SettingsPageShell
-      actions={
-        <Button
-          ink={false}
-          onClick={() => save(defaultChat)}
-          size="sm"
-          variant="outline"
-          title="Reset composer, responses and read aloud. Keep model, context and tool access settings."
-        >
-          Reset chat preferences
-        </Button>
-      }
-      description="Choose models, context limits, tools and reply preferences."
-      icon={<MessageCircleIcon />}
-      title="Chat"
-    >
+    <SettingsPageShell title="Chat">
       {error ? <SettingsAlert>{error}</SettingsAlert> : null}
       <NewChatSettings />
       <ContextSettings />
       <ToolSettings />
 
       <SettingsSectionCard
+        action={
+          composerCustomized ? (
+            <Button
+              ink={false}
+              onClick={() => save({ sendKey: defaultChat.sendKey, followUp: defaultChat.followUp })}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              Reset defaults
+            </Button>
+          ) : undefined
+        }
         contentClassName={settingsRowListClass}
-        icon={<KeyboardIcon />}
         padded={false}
         title="Composer"
       >
-        <SettingsRow help="Shift + Enter always starts a new line." title="Send message">
+        <SettingsRow title="Send message" tooltip="Shift + Enter always starts a new line.">
           <SettingsSegmentedControl
             aria-label="Send message shortcut"
             onValueChange={(sendKey) => save({ sendKey })}
@@ -66,15 +73,15 @@ function ChatSettings(): React.JSX.Element {
         </SettingsRow>
 
         <SettingsRow
-          help={
+          title="Follow-up while replying"
+          tooltip={
             preferences.followUp === 'queue'
               ? `${shortcut} queues your message for the next turn.`
               : `${shortcut} sends a correction to the current reply.`
           }
-          title="During a reply"
         >
           <SettingsSegmentedControl
-            aria-label="During a reply"
+            aria-label="Follow-up while replying"
             onValueChange={(followUp) => save({ followUp })}
             options={[
               { value: 'queue', label: 'Queue' },
@@ -86,8 +93,27 @@ function ChatSettings(): React.JSX.Element {
       </SettingsSectionCard>
 
       <SettingsSectionCard
+        action={
+          responsesCustomized ? (
+            <Button
+              ink={false}
+              onClick={() =>
+                save({
+                  markdown: defaultChat.markdown,
+                  reasoning: defaultChat.reasoning,
+                  tools: defaultChat.tools,
+                  foldTimeline: defaultChat.foldTimeline
+                })
+              }
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              Reset defaults
+            </Button>
+          ) : undefined
+        }
         contentClassName={settingsRowListClass}
-        icon={<MessageCircleIcon />}
         padded={false}
         title="Responses"
       >
@@ -103,7 +129,6 @@ function ChatSettings(): React.JSX.Element {
 
         <SettingsAdvancedDisclosure
           title="Agent activity"
-          summary="Reasoning and tool details"
           customizedCount={activityCustomizedCount}
           onReset={() =>
             save({
@@ -144,9 +169,9 @@ function ChatSettings(): React.JSX.Element {
           </SettingsRow>
 
           <SettingsRow
-            help="Summarize long, successful runs unless you opened a step."
             htmlFor="chat-fold-timeline"
             title="Fold completed activity"
+            tooltip="Summarizes long, successful runs unless you opened a step."
           >
             <Toggle
               aria-label="Fold completed activity"
@@ -160,8 +185,26 @@ function ChatSettings(): React.JSX.Element {
       </SettingsSectionCard>
 
       <SettingsSectionCard
+        action={
+          speechCustomized ? (
+            <Button
+              ink={false}
+              onClick={() =>
+                save({
+                  readAloud: defaultChat.readAloud,
+                  voice: defaultChat.voice,
+                  rate: defaultChat.rate
+                })
+              }
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              Reset defaults
+            </Button>
+          ) : undefined
+        }
         contentClassName={settingsRowListClass}
-        icon={<Volume2Icon />}
         padded={false}
         title="Read aloud"
       >

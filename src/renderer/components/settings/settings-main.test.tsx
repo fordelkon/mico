@@ -3,8 +3,8 @@ import { stubWindowApi } from '@renderer/test/window-api'
 import type { ProviderLibrary as PersistedProviderLibrary } from '@shared/data/schemas/provider'
 import type { ProvidersAPI, WindowControlsAPI } from '@shared/ipc/contracts'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
 import type { UserEvent } from '@testing-library/user-event'
+import userEvent from '@testing-library/user-event'
 import * as React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SettingsMain } from './settings-main'
@@ -41,11 +41,11 @@ function mockLibrary(selectedProviderId: string | null): void {
 }
 
 async function addExampleAiProvider(user: UserEvent): Promise<void> {
-  await user.click(screen.getByRole('button', { name: 'Add custom provider' }))
+  await user.click(await screen.findByRole('button', { name: 'Add provider' }))
   const dialog = screen.getByRole('dialog', { name: 'Add custom provider' })
   await user.type(within(dialog).getByLabelText('Provider name'), 'Example AI')
   await user.type(within(dialog).getByLabelText('Base URL'), 'https://api.example.com/v1')
-  await user.click(within(dialog).getByRole('button', { name: 'Add Provider' }))
+  await user.click(within(dialog).getByRole('button', { name: 'Add provider' }))
 }
 
 async function waitForOllama(): Promise<void> {
@@ -269,10 +269,13 @@ describe('SettingsMain', () => {
 
     await waitForOllama()
     expect(screen.getByLabelText('Base URL')).toBeVisible()
-    expect(screen.getByRole('searchbox', { name: 'Search Ollama models' })).toBeVisible()
+    expect(
+      screen.queryByRole('searchbox', { name: 'Search Ollama models' })
+    ).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Fetch Ollama models' }))
 
+    expect(await screen.findByRole('searchbox', { name: 'Search Ollama models' })).toBeVisible()
     expect(screen.getByLabelText('Ollama fetched models')).toBeVisible()
   })
 
@@ -340,8 +343,9 @@ describe('SettingsMain', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Edit Local')
     await user.keyboard('{Enter}')
     await user.clear(screen.getByLabelText('Context window'))
-    await user.click(screen.getByRole('button', { name: 'Save changes' }))
-    expect(await screen.findByText(/Provider defaults/)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Save model' }))
+    await waitFor(() => expect(screen.queryByText(/128K context/)).not.toBeInTheDocument())
+    expect(screen.queryByText(/Provider defaults/)).not.toBeInTheDocument()
     await waitFor(() => expect(trigger).toHaveFocus())
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
     await user.tab()
@@ -515,7 +519,10 @@ describe('SettingsMain', () => {
     finishTest?.({ durationMs: 55, timeToFirstTokenMs: 20, tokensPerSecond: 40 })
 
     expect(await screen.findByLabelText('Ollama model test succeeded')).toBeVisible()
-    expect(screen.getByText('granite4.2:3b is ready to use.')).toBeVisible()
+    expect(screen.getByText('granite4.2:3b ready')).toBeVisible()
+    expect(screen.getByText('55 ms')).toBeVisible()
+    expect(screen.getByText('20 ms first token')).toBeVisible()
+    expect(screen.getByText('40.0 tokens/sec')).toBeVisible()
   })
 
   it('user filters the provider rail when entering a name, then matches stay visible', async () => {
@@ -523,7 +530,7 @@ describe('SettingsMain', () => {
 
     renderSettings()
 
-    await user.click(screen.getByRole('button', { name: 'Search providers' }))
+    await user.click(await screen.findByRole('button', { name: 'Search providers' }))
     await user.type(screen.getByRole('searchbox', { name: 'Search providers' }), 'ollama')
 
     expect(screen.getByRole('button', { name: 'Ollama' })).toBeVisible()
@@ -534,7 +541,7 @@ describe('SettingsMain', () => {
 
     renderSettings()
 
-    await user.hover(screen.getByRole('navigation', { name: 'Providers' }))
+    await user.hover(await screen.findByRole('navigation', { name: 'Providers' }))
 
     expect(screen.queryByRole('searchbox', { name: 'Search providers' })).not.toBeInTheDocument()
 
@@ -548,7 +555,7 @@ describe('SettingsMain', () => {
 
     renderSettings()
 
-    const rail = screen.getByRole('navigation', { name: 'Providers' })
+    const rail = await screen.findByRole('navigation', { name: 'Providers' })
     await user.click(screen.getByRole('button', { name: 'Search providers' }))
     await user.unhover(rail)
     await user.click(screen.getByLabelText('Base URL'))
@@ -581,13 +588,13 @@ describe('SettingsMain', () => {
 
     await addExampleAiProvider(user)
 
-    const apiKey = screen.getByLabelText('API Key (Optional)')
+    const apiKey = screen.getByLabelText('API key (optional)')
     expect(apiKey).toHaveAttribute('type', 'password')
     expect(apiKey).toHaveValue('')
     expect(screen.getByRole('button', { name: 'API format' })).toBeVisible()
 
     await user.click(screen.getByRole('button', { name: /Custom headers & secrets/ }))
-    expect(screen.getByLabelText('Custom headers (JSON)')).toHaveValue('')
+    expect(screen.getByLabelText('Custom headers')).toHaveValue('')
 
     await user.click(screen.getByRole('button', { name: 'Show API key' }))
 
@@ -612,7 +619,7 @@ describe('SettingsMain', () => {
 
     renderSettings()
 
-    await user.click(screen.getByRole('button', { name: 'Add custom provider' }))
+    await user.click(await screen.findByRole('button', { name: 'Add provider' }))
     await user.click(screen.getByRole('button', { name: 'Default icon' }))
 
     const lmStudioOption = screen.getByRole('menuitemradio', { name: 'LM Studio' })
@@ -628,11 +635,14 @@ describe('SettingsMain', () => {
 
     renderSettings()
 
-    await user.click(screen.getByRole('button', { name: 'Add custom provider' }))
-    await user.click(screen.getByRole('button', { name: 'Chat Completions (/chat/completions)' }))
-    await user.click(screen.getByRole('menuitemradio', { name: 'Responses (/responses)' }))
+    await user.click(await screen.findByRole('button', { name: 'Add provider' }))
+    const dialog = screen.getByRole('dialog', { name: 'Add custom provider' })
+    await user.click(within(dialog).getByRole('button', { name: 'API format' }))
+    await user.click(screen.getByRole('menuitemradio', { name: 'OpenAI Responses' }))
 
-    expect(screen.getByRole('button', { name: 'Responses (/responses)' })).toBeVisible()
+    expect(within(dialog).getByRole('button', { name: 'API format' })).toHaveTextContent(
+      'OpenAI Responses'
+    )
   })
 
   it('user sees an icon name when hovering it, then a tooltip reveals the name', async () => {
@@ -640,7 +650,7 @@ describe('SettingsMain', () => {
 
     renderSettings()
 
-    await user.click(screen.getByRole('button', { name: 'Add custom provider' }))
+    await user.click(await screen.findByRole('button', { name: 'Add provider' }))
     await user.click(screen.getByRole('button', { name: 'Default icon' }))
 
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
@@ -655,9 +665,9 @@ describe('SettingsMain', () => {
 
     renderSettings()
 
-    await user.click(screen.getByRole('button', { name: 'Search providers' }))
+    await user.click(await screen.findByRole('button', { name: 'Search providers' }))
 
-    expect(screen.getByText('Custom Provider')).toBeVisible()
+    expect(screen.getByText('Add provider')).toBeVisible()
   })
 
   it('user sees a load error when the provider catalog fails to load, then an alert explains it', async () => {
@@ -701,15 +711,15 @@ describe('SettingsMain', () => {
     const user = userEvent.setup()
     renderSettings()
 
-    await user.click(screen.getByRole('button', { name: 'Add custom provider' }))
+    await user.click(await screen.findByRole('button', { name: 'Add provider' }))
     const dialog = screen.getByRole('dialog', { name: 'Add custom provider' })
     await user.type(within(dialog).getByLabelText('Provider name'), 'Draft Provider')
     await user.type(within(dialog).getByLabelText('Base URL'), 'not-valid')
-    await user.click(within(dialog).getByRole('button', { name: 'Add Provider' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Add provider' }))
     expect(within(dialog).getByRole('alert')).toBeVisible()
 
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
-    await user.click(screen.getByRole('button', { name: 'Add custom provider' }))
+    await user.click(screen.getByRole('button', { name: 'Add provider' }))
     const reopened = screen.getByRole('dialog', { name: 'Add custom provider' })
 
     expect(within(reopened).getByLabelText('Provider name')).toHaveValue('')
@@ -741,10 +751,10 @@ describe('SettingsMain', () => {
     const claudeButton = screen.getByRole('button', { name: 'Claude Provider' })
 
     await waitFor(() => {
-      const openAiImg = openAiButton.querySelector('img')
+      const openAiLogo = openAiButton.querySelector('[data-provider-logo="monochrome"]')
       const claudeImg = claudeButton.querySelector('img')
 
-      expect(openAiImg).toHaveClass('dark:invert')
+      expect(openAiLogo).not.toBeNull()
       expect(claudeImg).not.toBeNull()
       expect(claudeImg).not.toHaveClass('dark:invert')
     })

@@ -50,6 +50,7 @@ describe('ProviderTestMenu', () => {
     )
 
     const trigger = screen.getByRole('button', { name: 'Test Ollama model' })
+    expect(trigger).toHaveTextContent('Test')
     expect(trigger).toBeDisabled()
 
     await user.click(trigger)

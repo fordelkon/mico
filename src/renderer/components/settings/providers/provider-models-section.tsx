@@ -1,10 +1,9 @@
 import {
-  Badge,
   Button,
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
-  EmptyMedia,
   EmptyTitle,
   IconTooltipButton,
   InputGroup,
@@ -14,7 +13,7 @@ import {
   Spinner,
   Toggle
 } from '@mico/ui'
-import { modelSummary } from '@renderer/components/providers/model-summary'
+import { formatModelSummary, modelSummaryParts } from '@renderer/components/providers/model-summary'
 import {
   useProviderLibraryActions,
   useProviderLibraryState
@@ -22,24 +21,18 @@ import {
 import { useListReorderAnimation } from '@renderer/hooks/use-list-reorder-animation'
 import { sortByEnabledOrder } from '@renderer/utils/enabled-order'
 import type { ModelProvider, ProviderConfiguration } from '@shared/data/schemas/provider'
-import {
-  CpuIcon,
-  DownloadIcon,
-  PlusIcon,
-  SearchIcon,
-  SlidersHorizontalIcon,
-  XIcon
-} from 'lucide-react'
+import { DownloadIcon, PlusIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from 'lucide-react'
 import * as React from 'react'
 
-import { SettingsSectionCard } from '../settings-shell'
+import { SettingsRowsSkeleton, SettingsSectionCard } from '../settings-shell'
 import { ModelDialog, type ModelEditor } from './model-dialog'
+
+const INITIAL_VISIBLE_MODELS = 8
 
 type ProviderStatus = { kind: 'error' | 'success'; message: string } | null
 
 function ProviderModelsSection({
   isCustomProvider,
-  onModelsFetched,
   onFetchStart,
   onStatusChange,
   providerConfiguration,
@@ -48,7 +41,6 @@ function ProviderModelsSection({
 }: {
   isCustomProvider: boolean
   onFetchStart: () => void
-  onModelsFetched: () => void
   onStatusChange: (status: ProviderStatus) => void
   providerConfiguration: ProviderConfiguration
   providerId: ModelProvider
@@ -56,12 +48,12 @@ function ProviderModelsSection({
 }): React.JSX.Element {
   const { syncModels, toggleModel } = useProviderLibraryActions()
   const { library } = useProviderLibraryState()
-  const [hasFetchedModels, setHasFetchedModels] = React.useState(false)
   const [isFetchingModels, setIsFetchingModels] = React.useState(false)
   const [modelsSearch, setModelsSearch] = React.useState('')
+  const [showAllModels, setShowAllModels] = React.useState(false)
   const [editor, setEditor] = React.useState<ModelEditor | null>(null)
   const models = library.models.filter((model) => model.providerId === providerId)
-  const hasModels = hasFetchedModels || models.length > 0
+  const hasModels = models.length > 0
   const query = modelsSearch.trim().toLowerCase()
   const filteredModels = models.filter(
     (model) =>
@@ -72,7 +64,12 @@ function ProviderModelsSection({
     library.enabledModelIds,
     (model) => model.id
   )
-  const modelOrderKey = sortedModels
+  const canCollapseModels = !query && sortedModels.length > INITIAL_VISIBLE_MODELS
+  const visibleModels =
+    canCollapseModels && !showAllModels
+      ? sortedModels.slice(0, INITIAL_VISIBLE_MODELS)
+      : sortedModels
+  const modelOrderKey = visibleModels
     .map((model) => `${model.id}:${model.enabled ? '1' : '0'}`)
     .join('\0')
   const modelReorderAnimation = useListReorderAnimation(modelOrderKey)
@@ -85,8 +82,6 @@ function ProviderModelsSection({
       const discoveredModels = await window.api.providers.discoverModels(providerConfiguration)
       const manualCount = models.filter((model) => model.manual).length
       await syncModels(providerId, discoveredModels)
-      setHasFetchedModels(true)
-      onModelsFetched()
       if (manualCount > 0) {
         onStatusChange({
           kind: 'success',
@@ -106,196 +101,242 @@ function ProviderModelsSection({
   return (
     <SettingsSectionCard
       action={
-        <>
-          {isCustomProvider && (
+        hasModels ? (
+          <>
+            {isCustomProvider ? (
+              <Button
+                aria-label={`Add ${providerLabel} model`}
+                disabled={isFetchingModels}
+                ink={false}
+                onClick={(event) => setEditor({ trigger: event.currentTarget })}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                <PlusIcon aria-hidden="true" />
+                Add model
+              </Button>
+            ) : null}
             <Button
-              aria-label={`Add ${providerLabel} model`}
+              aria-label={`Fetch ${providerLabel} models`}
               disabled={isFetchingModels}
               ink={false}
-              onClick={(event) => setEditor({ trigger: event.currentTarget })}
+              onClick={() => void fetchModels()}
               size="sm"
               type="button"
               variant="outline"
             >
-              <PlusIcon aria-hidden="true" /> Add model
+              {isFetchingModels ? (
+                <Spinner aria-hidden="true" className="size-3.5 motion-reduce:animate-none" />
+              ) : (
+                <DownloadIcon aria-hidden="true" />
+              )}
+              {isFetchingModels ? 'Fetching…' : 'Fetch models'}
             </Button>
-          )}
-          <Button
-            aria-label={`Fetch ${providerLabel} models`}
-            disabled={isFetchingModels}
-            ink={false}
-            onClick={() => void fetchModels()}
-            size="sm"
-            type="button"
-            variant="outline"
-          >
-            {isFetchingModels ? (
-              <Spinner aria-hidden="true" className="size-3.5 motion-reduce:animate-none" />
-            ) : (
-              <DownloadIcon aria-hidden="true" />
-            )}
-            {isFetchingModels ? 'Fetching' : 'Fetch'}
-          </Button>
-        </>
+          </>
+        ) : undefined
       }
       contentClassName="overflow-hidden"
       headingId="models-heading"
       headingLevel="h3"
-      icon={<CpuIcon />}
       padded={false}
-      title={
-        <span className="inline-flex items-center gap-2">
-          <span>Models</span>
-          {models.length > 0 ? (
-            <Badge
-              className="border-border-hairline bg-surface-well font-mono text-[11px] text-text-secondary tabular-nums"
-              ink={false}
-              size="sm"
-              variant="outline"
-            >
-              {models.length}
-            </Badge>
-          ) : null}
-        </span>
-      }
+      title="Models"
     >
-      <div className="border-b border-border-hairline bg-surface-well px-4 py-3">
-        <InputGroup className="border-border-subtle bg-surface-primary shadow-none" ink={false}>
-          <InputGroupAddon>
-            <SearchIcon aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
-          </InputGroupAddon>
-          <InputGroupInput
-            aria-label={`Search ${providerLabel} models`}
-            className="[&::-webkit-search-cancel-button]:appearance-none"
-            disabled={!hasModels}
-            onChange={(event) => setModelsSearch(event.target.value)}
-            placeholder="Search models"
-            type="search"
-            value={modelsSearch}
-          />
-          {modelsSearch ? (
-            <InputGroupAddon align="inline-end">
-              <InputGroupButton
-                aria-label="Clear search"
-                onClick={() => setModelsSearch('')}
-                size="icon-xs"
-              >
-                <XIcon aria-hidden="true" className="size-3" />
-              </InputGroupButton>
+      {hasModels ? (
+        <div className="border-b border-border-hairline bg-surface-well px-4 py-3">
+          <InputGroup className="border-border-subtle bg-surface-primary shadow-none" ink={false}>
+            <InputGroupAddon>
+              <SearchIcon aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
             </InputGroupAddon>
-          ) : null}
-        </InputGroup>
-      </div>
+            <InputGroupInput
+              aria-label={`Search ${providerLabel} models`}
+              className="[&::-webkit-search-cancel-button]:appearance-none"
+              onChange={(event) => setModelsSearch(event.target.value)}
+              placeholder="Search models"
+              type="search"
+              value={modelsSearch}
+            />
+            {modelsSearch ? (
+              <InputGroupAddon align="inline-end">
+                <InputGroupButton
+                  aria-label="Clear search"
+                  onClick={() => setModelsSearch('')}
+                  size="icon-xs"
+                >
+                  <XIcon aria-hidden="true" className="size-3" />
+                </InputGroupButton>
+              </InputGroupAddon>
+            ) : null}
+          </InputGroup>
+        </div>
+      ) : null}
       <div
         aria-label={`${providerLabel} fetched models`}
         className={
-          hasModels && filteredModels.length > 0
-            ? 'max-h-56 divide-y divide-border-hairline overflow-y-auto'
+          !isFetchingModels && hasModels && visibleModels.length > 0
+            ? 'divide-y divide-border-hairline'
             : undefined
         }
       >
         {isFetchingModels ? (
-          <div className="flex items-center justify-center gap-2 px-3 py-9">
-            <Spinner
-              aria-hidden="true"
-              className="size-4 text-text-secondary motion-reduce:animate-none"
-            />
-            <span className="text-sm text-text-secondary">Loading Models</span>
-          </div>
+          <SettingsRowsSkeleton label="Loading models" rows={4} />
         ) : hasModels ? (
-          filteredModels.length === 0 ? (
-            <Empty className="rounded-none border-0 bg-transparent py-9" ink={false}>
+          visibleModels.length === 0 ? (
+            <Empty className="rounded-none border-0 bg-transparent py-8" ink={false}>
               <EmptyHeader>
-                <EmptyMedia
-                  className="size-9 rounded-lg border border-border-hairline bg-surface-well text-text-tertiary"
-                  ink={false}
-                  variant="icon"
-                >
-                  <SearchIcon aria-hidden="true" />
-                </EmptyMedia>
                 <EmptyTitle>No matching models</EmptyTitle>
                 <EmptyDescription>No models match your search.</EmptyDescription>
               </EmptyHeader>
             </Empty>
           ) : (
-            sortedModels.map((model) => (
-              <div
-                className="flex items-center justify-between gap-3 px-4 py-3 transition-[background-color] duration-150 ease-out hover:bg-surface-hover motion-reduce:transition-none"
-                key={model.id}
-                ref={modelReorderAnimation.itemRef(model.id)}
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span
-                      className={
-                        model.enabled
-                          ? 'truncate text-[13px] font-medium text-text-primary'
-                          : 'truncate text-[13px] text-text-secondary'
-                      }
-                      title={model.name}
-                    >
-                      {model.name}
-                    </span>
-                    {model.manual ? (
-                      <Badge
-                        className="shrink-0 font-normal text-text-secondary"
-                        ink={false}
-                        size="sm"
-                        variant="secondary"
-                      >
-                        Manual
-                      </Badge>
-                    ) : null}
-                  </div>
+            <>
+              {visibleModels.map((model) => {
+                const summaryParts = modelSummaryParts(model)
+                return (
                   <div
-                    className="mt-0.5 truncate text-xs text-text-tertiary tabular-nums"
-                    title={modelSummary(model)}
+                    className="group/model flex cursor-pointer items-center justify-between gap-3 px-4 py-3 transition-[background-color] duration-150 ease-out hover:bg-surface-hover motion-reduce:transition-none"
+                    key={model.id}
+                    onClick={(event) => {
+                      if (window.getSelection()?.toString()) return
+                      if (
+                        event.target instanceof Element &&
+                        event.target.closest('button, [role="switch"]')
+                      ) {
+                        return
+                      }
+                      const editButton = event.currentTarget.querySelector<HTMLButtonElement>(
+                        '[data-slot="model-edit-trigger"]'
+                      )
+                      setEditor({ model, trigger: editButton ?? undefined })
+                    }}
+                    ref={modelReorderAnimation.itemRef(model.id)}
                   >
-                    {modelSummary(model)}
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className={`truncate text-[13px] font-medium ${
+                          model.enabled ? 'text-text-primary' : 'text-text-secondary'
+                        }`}
+                        title={model.name}
+                      >
+                        {model.name}
+                      </div>
+                      {summaryParts.length > 0 ? (
+                        <div
+                          className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-text-tertiary tabular-nums"
+                          title={formatModelSummary(model)}
+                        >
+                          {summaryParts.map((part) => (
+                            <span className="truncate" key={part}>
+                              {part}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                    <IconTooltipButton
+                      className="rounded-lg text-text-tertiary transition-colors group-hover/model:text-text-primary hover:bg-surface-hover hover:text-text-primary"
+                      data-slot="model-edit-trigger"
+                      icon={<SlidersHorizontalIcon aria-hidden="true" />}
+                      ink={false}
+                      label={`Edit ${model.name}`}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        setEditor({ model, trigger: event.currentTarget })
+                      }}
+                      size="icon-sm"
+                      variant="ghost"
+                    />
+                    <div onClick={(event) => event.stopPropagation()}>
+                      <Toggle
+                        aria-label={`Enable ${model.name}`}
+                        checked={model.enabled}
+                        ink={false}
+                        onCheckedChange={(enabled) => {
+                          modelReorderAnimation.capture()
+                          void toggleModel(model, enabled)
+                        }}
+                      />
+                    </div>
                   </div>
+                )
+              })}
+              {canCollapseModels ? (
+                <div className="flex items-center justify-center px-4 py-2">
+                  <Button
+                    ink={false}
+                    onClick={() => setShowAllModels((expanded) => !expanded)}
+                    size="xs"
+                    type="button"
+                    variant="ghost"
+                  >
+                    {showAllModels ? 'Show fewer' : `Show all ${sortedModels.length} models`}
+                  </Button>
                 </div>
-                <IconTooltipButton
-                  className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-                  icon={<SlidersHorizontalIcon aria-hidden="true" />}
-                  label={`Edit ${model.name}`}
-                  size="icon-sm"
-                  variant="ghost"
-                  ink={false}
-                  onClick={(event) => setEditor({ model, trigger: event.currentTarget })}
-                />
-                <Toggle
-                  aria-label={`Enable ${model.name}`}
-                  checked={model.enabled}
-                  ink={false}
-                  onCheckedChange={(enabled) => {
-                    modelReorderAnimation.capture()
-                    void toggleModel(model, enabled)
-                  }}
-                />
-              </div>
-            ))
+              ) : null}
+            </>
           )
         ) : (
-          <Empty className="rounded-none border-0 bg-transparent py-9" ink={false}>
+          <Empty className="rounded-none border-0 bg-transparent py-8" ink={false}>
             <EmptyHeader>
-              <EmptyMedia
-                className="size-9 rounded-lg border border-border-hairline bg-surface-well text-text-tertiary"
-                ink={false}
-                variant="icon"
-              >
-                <DownloadIcon aria-hidden="true" />
-              </EmptyMedia>
               <EmptyTitle>No models yet</EmptyTitle>
               <EmptyDescription>
-                {isCustomProvider
-                  ? 'Add a model by ID or fetch the provider list.'
-                  : 'Fetch models to get started.'}
+                {isCustomProvider ? (
+                  'Add a model by ID or fetch available models from this provider.'
+                ) : (
+                  <>
+                    <a
+                      className="font-medium text-brand underline underline-offset-4"
+                      href="https://ollama.com/download"
+                      rel="noreferrer"
+                      target="_blank"
+                    >
+                      Install Ollama
+                    </a>
+                    , run{' '}
+                    <code className="rounded bg-inline-code px-1.5 py-0.5 font-mono text-[11px] text-text-primary">
+                      ollama serve
+                    </code>{' '}
+                    and{' '}
+                    <code className="rounded bg-inline-code px-1.5 py-0.5 font-mono text-[11px] text-text-primary">
+                      ollama pull llama3.2
+                    </code>
+                    , then fetch your local models.
+                  </>
+                )}
               </EmptyDescription>
             </EmptyHeader>
+            <EmptyContent className="flex-row flex-wrap justify-center gap-2">
+              {isCustomProvider ? (
+                <Button
+                  aria-label={`Add ${providerLabel} model`}
+                  disabled={isFetchingModels}
+                  ink={false}
+                  onClick={(event) => setEditor({ trigger: event.currentTarget })}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  <PlusIcon aria-hidden="true" />
+                  Add model
+                </Button>
+              ) : null}
+              <Button
+                aria-label={`Fetch ${providerLabel} models`}
+                disabled={isFetchingModels}
+                ink={false}
+                onClick={() => void fetchModels()}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                <DownloadIcon aria-hidden="true" />
+                Fetch models
+              </Button>
+            </EmptyContent>
           </Empty>
         )}
       </div>
-      {editor && (
+      {editor ? (
         <ModelDialog
           editor={editor}
           models={models}
@@ -306,11 +347,10 @@ function ProviderModelsSection({
           onSaved={() => {
             setEditor(null)
             onFetchStart()
-            onModelsFetched()
             if (!editor.model) setModelsSearch('')
           }}
         />
-      )}
+      ) : null}
     </SettingsSectionCard>
   )
 }

@@ -1,5 +1,4 @@
 import {
-  Badge,
   Button,
   Dialog,
   DialogBody,
@@ -116,8 +115,7 @@ function ImportServers({
             Import MCP servers
           </DialogTitle>
           <DialogDescription>
-            Paste a configuration without secrets. Preview it locally, then choose one server to
-            review. Discovery starts only when you request it.
+            Paste a configuration without secrets to preview and review each server.
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="-mx-(--dialog-p) space-y-3 px-(--dialog-p) py-1">
@@ -134,23 +132,13 @@ function ImportServers({
           />
           {error ? <SettingsAlert>{error}</SettingsAlert> : null}
           {servers.length ? (
-            <div className="divide-y divide-border-hairline rounded-xl border border-border-hairline bg-surface-well">
+            <div className="divide-y divide-border-hairline border-t border-border-hairline pt-1">
               {servers.map((server) => (
-                <div className="flex items-center gap-3 px-4 py-3" key={server.id}>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-sm font-medium text-text-primary wrap-anywhere">
-                        {server.name}
-                      </p>
-                      <Badge
-                        className="border-border-hairline bg-surface-primary font-mono text-[10px] text-text-secondary"
-                        ink={false}
-                        size="sm"
-                        variant="outline"
-                      >
-                        {server.transport === 'http' ? 'HTTP' : 'stdio'}
-                      </Badge>
-                    </div>
+                <div className="flex items-center gap-3 py-3 first:pt-2 last:pb-0" key={server.id}>
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p className="text-sm font-medium text-text-primary wrap-anywhere">
+                      {server.name}
+                    </p>
                     <p className="font-mono text-xs text-text-tertiary wrap-anywhere" dir="ltr">
                       {server.transport === 'http'
                         ? server.url
@@ -190,7 +178,7 @@ function ImportServers({
           </Button>
           {!servers.length ? (
             <Button disabled={!text.trim()} ink={true} onClick={preview} size="sm" type="button">
-              Preview
+              Preview servers
             </Button>
           ) : null}
         </DialogFooter>

@@ -57,7 +57,7 @@ function createPreferencesFake(initial?: Partial<Preferences>) {
 }
 
 describe('Settings alignment UI', () => {
-  it('user configures coding harness and advanced options when visiting Agents, then host preferences persist', async () => {
+  it('user configures code checks and turn budgets when visiting Agents, then host preferences persist', async () => {
     const user = userEvent.setup()
     const { preferences, getState } = createPreferencesFake()
     stubWindowApi({ preferences })
@@ -65,21 +65,24 @@ describe('Settings alignment UI', () => {
     render(<AgentsSettings />)
 
     const verifyGate = await screen.findByRole('switch', {
-      name: 'Pre-completion verification gate'
+      name: 'Verify before finishing'
     })
     expect(verifyGate).toBeChecked()
 
     await user.click(screen.getByRole('button', { name: /Advanced/ }))
-    const sandwich = await screen.findByRole('switch', { name: 'Adaptive reasoning effort' })
-    await user.click(sandwich)
+    const phaseThinking = await screen.findByRole('switch', { name: 'Adjust thinking by phase' })
+    await user.click(phaseThinking)
     expect(getState().agents.harness.reasoningSandwich.enabled).toBe(true)
 
     await user.click(screen.getByRole('button', { name: 'Bash' }))
     expect(getState().agents.excludeTools).toEqual(['Bash'])
 
-    await user.click(screen.getByRole('button', { name: 'Reset harness advanced' }))
+    await user.click(screen.getByRole('button', { name: 'Reset advanced' }))
     expect(getState().agents.harness.reasoningSandwich.enabled).toBe(false)
     expect(getState().agents.excludeTools).toEqual([])
+
+    await user.click(screen.getByRole('button', { name: 'Increase Model steps per turn (steps)' }))
+    expect(getState().agents.maxSteps).toBe(20)
   })
 
   it('user configures sandbox and safe allowlist when visiting Permissions, then live status and settings update', async () => {
@@ -100,9 +103,11 @@ describe('Settings alignment UI', () => {
 
     render(<PermissionsSettings />)
 
-    expect(await screen.findByText('Seatbelt active')).toBeVisible()
-
-    const autoAllow = screen.getByRole('switch', { name: 'Auto-allow safe read and test commands' })
+    const autoAllow = await screen.findByRole('switch', {
+      name: 'Auto-allow safe read and test commands'
+    })
+    expect(screen.queryByText('Seatbelt active')).not.toBeInTheDocument()
+    expect(screen.queryByText('Sandbox unavailable')).not.toBeInTheDocument()
     await user.click(autoAllow)
     expect(getState().agents.permissions.autoAllowSafeCommands).toBe(true)
 

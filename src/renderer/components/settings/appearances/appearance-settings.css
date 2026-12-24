@@ -44,29 +44,6 @@
   transform: scale(0.985);
 }
 
-.appearance-settings__theme-card[data-state="checked"]:not(:focus-visible),
-.appearance-settings__preset-card[data-state="checked"]:not(:focus-visible) {
-  border-color: var(--brand);
-  background-color: var(--brand-surface);
-  box-shadow:
-    0 0 0 2px var(--brand-border),
-    var(--shadow-hairline);
-}
-
-.dark .appearance-settings__theme-card[data-state="checked"]:not(:focus-visible),
-.dark .appearance-settings__preset-card[data-state="checked"]:not(:focus-visible) {
-  border-color: var(--brand);
-  background-color: var(--brand-surface);
-  box-shadow:
-    0 0 0 2px var(--brand-border),
-    var(--surface-chamfer);
-}
-
-.appearance-settings__theme-card[data-state="checked"] .appearance-settings__theme-label,
-.appearance-settings__preset-card[data-state="checked"] .appearance-settings__preset-label {
-  font-weight: 600;
-}
-
 .appearance-settings__theme-card[data-state="checked"] .appearance-settings__theme-label svg {
   color: var(--brand);
 }
@@ -321,19 +298,6 @@
   border-radius: var(--radius-pill);
 }
 
-.appearance-settings__code-theme {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  color: var(--text-tertiary);
-  font-size: 0.8125rem;
-}
-
-.appearance-settings__code-theme [data-slot="button"] {
-  min-width: 8.5rem;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .appearance-settings__theme-card,
   .appearance-settings__preset-card {
@@ -367,10 +331,5 @@
 @container appearance-panel (max-width: 28rem) {
   .appearance-settings__cards {
     grid-template-columns: 1fr;
-  }
-
-  .appearance-settings__code-theme {
-    width: 100%;
-    justify-content: space-between;
   }
 }

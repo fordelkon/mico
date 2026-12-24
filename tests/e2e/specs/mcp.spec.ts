@@ -139,7 +139,7 @@ test('user enables one MCP tool when connecting a server, then only approved arg
     await expect(restored.getByRole('checkbox', { name: 'lookup', exact: true })).toHaveCount(0)
     await restored.getByRole('button', { name: 'Cancel', exact: true }).click()
     await restored.getByRole('button', { name: 'Remove Build service' }).click()
-    await restored.getByRole('button', { name: 'Confirm removal' }).click()
+    await restored.getByRole('button', { name: 'Remove server' }).click()
     await expect(restored.getByText('Build service', { exact: true })).toHaveCount(0)
     expect(calls).toHaveLength(1)
   } finally {

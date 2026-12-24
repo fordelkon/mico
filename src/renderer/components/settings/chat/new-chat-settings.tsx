@@ -1,5 +1,5 @@
 import type { ModelReasoningCapabilities } from '@mico/coding-agent/contracts'
-import { Button, RadioSelect, Spinner } from '@mico/ui'
+import { Button, RadioSelect, Skeleton } from '@mico/ui'
 import {
   ChatModelSelector,
   getEligibleModels
@@ -10,14 +10,15 @@ import {
   useProviderLibraryState
 } from '@renderer/components/providers/provider-library'
 import { usePreferences } from '@renderer/hooks/use-preferences'
-import { BoxesIcon } from 'lucide-react'
 import * as React from 'react'
 
+import { DefaultPermissionSetting } from '../general/default-permission'
 import { settingsRowListClass } from '../settings-controls'
+import { useSettingsNavigation } from '../settings-main'
 import { SettingsRow } from '../settings-row'
 import { SettingsCardAlert, SettingsSectionCard } from '../settings-shell'
 
-function ThinkingDepthSetting(): React.JSX.Element {
+function ThinkingDepthSetting(): React.JSX.Element | null {
   const { value: desktop, saving, error, patch } = usePreferences('desktop')
   const { commitProviderDrafts } = useProviderLibraryActions()
   const [capabilities, setCapabilities] = React.useState<ModelReasoningCapabilities | null>()
@@ -49,7 +50,8 @@ function ThinkingDepthSetting(): React.JSX.Element {
     depth !== 'last' &&
     depth !== 'default' &&
     !capabilities.selectableEfforts.includes(depth)
-  if (modelError)
+
+  if (modelError) {
     return (
       <SettingsCardAlert
         action={
@@ -69,23 +71,25 @@ function ThinkingDepthSetting(): React.JSX.Element {
         {modelError}
       </SettingsCardAlert>
     )
+  }
+
+  if (capabilities === null) return null
+
+  const tooltip = unavailable
+    ? 'This model uses its default depth. Your choice still applies to compatible models.'
+    : depth === 'last' && desktop?.lastThinkingEffort && desktop.lastThinkingEffort !== 'default'
+      ? `Last used depth (${thinkingEffortLabels[desktop.lastThinkingEffort]}) persists across restarts.`
+      : 'Applies to new chats. Existing chats keep their own setting.'
+
   return (
     <>
-      <SettingsRow
-        help={
-          unavailable
-            ? 'This model uses its default depth. Your choice still applies to compatible models.'
-            : depth === 'last' &&
-                desktop?.lastThinkingEffort &&
-                desktop.lastThinkingEffort !== 'default'
-              ? `Last used depth (${thinkingEffortLabels[desktop.lastThinkingEffort]}) persists across restarts. Existing chats keep their own settings.`
-              : 'Existing chats keep their own settings.'
-        }
-        title="Thinking depth"
-      >
+      <SettingsRow title="Thinking depth" tooltip={tooltip}>
         {capabilities === undefined ? (
-          <Spinner aria-label="Loading thinking options" />
-        ) : capabilities ? (
+          <div role="status">
+            <span className="sr-only">Loading thinking options</span>
+            <Skeleton aria-hidden="true" className="h-9 w-36 rounded-lg" />
+          </div>
+        ) : (
           <RadioSelect
             align="end"
             aria-label="Thinking depth"
@@ -104,8 +108,6 @@ function ThinkingDepthSetting(): React.JSX.Element {
             ]}
             value={unavailable ? 'default' : depth}
           />
-        ) : (
-          <span className="text-xs text-text-tertiary">Not supported</span>
         )}
       </SettingsRow>
       {error ? <SettingsCardAlert>{error}</SettingsCardAlert> : null}
@@ -114,42 +116,61 @@ function ThinkingDepthSetting(): React.JSX.Element {
 }
 
 function NewChatSettings(): React.JSX.Element {
+  const navigate = useSettingsNavigation()
   const { library, isLoaded, loadError, saveError } = useProviderLibraryState()
   const { selectModel } = useProviderLibraryActions()
   const { selectedModelId } = library
   const [selectionError, setSelectionError] = React.useState<string>()
   const problem = loadError ?? saveError ?? selectionError
+  const hasEligibleModels = getEligibleModels(library).length > 0
+
   return (
-    <SettingsSectionCard
-      contentClassName={settingsRowListClass}
-      icon={<BoxesIcon />}
-      padded={false}
-      title="New chats"
-    >
+    <SettingsSectionCard contentClassName={settingsRowListClass} padded={false} title="New chats">
       <SettingsRow
         help={
-          isLoaded && !getEligibleModels(library).length
-            ? 'Enable a model in Providers to start chatting.'
-            : 'Changing the model in an empty chat also updates this selection.'
+          isLoaded && !hasEligibleModels
+            ? navigate
+              ? 'Enable a model to start chatting.'
+              : 'Enable a model in Providers to start chatting.'
+            : undefined
         }
         title="Model"
+        tooltip={
+          !isLoaded || hasEligibleModels
+            ? 'Changing the model in an empty chat also updates this selection.'
+            : undefined
+        }
       >
-        <ChatModelSelector
-          disabled={!isLoaded}
-          library={library}
-          onSelect={(id) => {
-            setSelectionError(undefined)
-            void selectModel(id).catch(() =>
-              setSelectionError('Could not select this model. Check Providers and try again.')
-            )
-          }}
-        />
+        {isLoaded && !hasEligibleModels && navigate ? (
+          <Button
+            ink={false}
+            onClick={() => navigate('providers')}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            Configure in Providers
+          </Button>
+        ) : (
+          <ChatModelSelector
+            disabled={!isLoaded}
+            library={library}
+            triggerVariant="outline"
+            onSelect={(id) => {
+              setSelectionError(undefined)
+              void selectModel(id).catch(() =>
+                setSelectionError('Could not select this model. Check Providers and try again.')
+              )
+            }}
+          />
+        )}
       </SettingsRow>
       {problem ? (
         <SettingsCardAlert>{problem}</SettingsCardAlert>
       ) : selectedModelId ? (
         <ThinkingDepthSetting key={selectedModelId} />
       ) : null}
+      <DefaultPermissionSetting />
     </SettingsSectionCard>
   )
 }

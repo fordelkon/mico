@@ -1,12 +1,12 @@
-import { Badge, Button, RadioSelect, Spinner } from '@mico/ui'
+import { Button, RadioSelect, Spinner } from '@mico/ui'
 import { getEligibleModels } from '@renderer/components/chat/composer/chat-model-selector'
+import { ProviderIcon } from '@renderer/components/providers/provider-icon'
 import { useProviderLibraryState } from '@renderer/components/providers/provider-library'
 import {
   toBuiltinOllamaConfiguration,
   toCustomProviderConfiguration
 } from '@shared/data/schemas/provider'
 import type { ProviderTestResult } from '@shared/ipc/schemas/providers'
-import { FlaskConicalIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { SettingsRow } from './settings-row'
@@ -15,19 +15,23 @@ function formatDuration(ms: number): string {
   return ms >= 1_000 ? `${(ms / 1_000).toFixed(2)} s` : `${Math.round(ms)} ms`
 }
 
+type BackgroundModelProps = {
+  title: string
+  tooltip?: React.ReactNode
+  help?: React.ReactNode
+  value: string | null
+  disabled: boolean
+  onChange: (modelId: string | null) => void
+}
+
 function BackgroundModel({
   title,
+  tooltip,
   help,
   value,
   disabled,
   onChange
-}: {
-  title: string
-  help: string
-  value: string | null
-  disabled: boolean
-  onChange: (modelId: string | null) => void
-}): React.JSX.Element {
+}: BackgroundModelProps): React.JSX.Element {
   const { library, isLoaded, loadError } = useProviderLibraryState()
   const models = getEligibleModels(library)
   const selected = library.models.find((model) => model.id === value)
@@ -53,15 +57,13 @@ function BackgroundModel({
       value: model.id,
       label: (
         <span className="inline-flex min-w-0 items-center gap-2">
+          <ProviderIcon
+            className="size-3.5 shrink-0 rounded-sm"
+            customIcon={model.providerIcon}
+            providerId={model.provider}
+          />
           <span className="truncate">{model.displayName}</span>
-          <Badge
-            className="shrink-0 font-normal text-text-secondary"
-            ink={false}
-            size="sm"
-            variant="secondary"
-          >
-            {model.providerLabel}
-          </Badge>
+          <span className="shrink-0 text-xs text-text-tertiary">{model.providerLabel}</span>
         </span>
       )
     })
@@ -82,40 +84,49 @@ function BackgroundModel({
       setTest({ status: 'failed' })
     }
   }
+
+  const availabilityAlert = loadError ? (
+    <p role="alert" className="text-danger">
+      {loadError}
+    </p>
+  ) : isLoaded && unavailable ? (
+    <p role="alert" className="text-warning">
+      Enable the saved model in Providers or choose another model.
+    </p>
+  ) : null
+
+  const testFeedback =
+    test.status === 'ok' ? (
+      <p
+        role="status"
+        className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-success tabular-nums"
+      >
+        <span>Ready</span>
+        <span>{formatDuration(test.metrics.durationMs)}</span>
+        {test.metrics.timeToFirstTokenMs !== undefined ? (
+          <span>{formatDuration(test.metrics.timeToFirstTokenMs)} first token</span>
+        ) : null}
+        {test.metrics.tokensPerSecond !== undefined ? (
+          <span>{test.metrics.tokensPerSecond.toFixed(1)} tokens/sec</span>
+        ) : null}
+      </p>
+    ) : test.status === 'failed' ? (
+      <p role="alert" className="text-danger">
+        Test failed. Check the connection in Providers and try again.
+      </p>
+    ) : null
+
+  const resolvedHelp =
+    help || availabilityAlert || testFeedback ? (
+      <>
+        {help}
+        {availabilityAlert}
+        {testFeedback}
+      </>
+    ) : undefined
+
   return (
-    <SettingsRow
-      title={title}
-      help={
-        <>
-          {help}
-          {loadError ? (
-            <p role="alert" className="text-danger">
-              {loadError}
-            </p>
-          ) : isLoaded && unavailable ? (
-            <p role="alert" className="text-warning">
-              Enable the saved model in Providers or choose another model.
-            </p>
-          ) : null}
-          {test.status === 'ok' && (
-            <p role="status" className="font-mono text-[11px] text-success tabular-nums">
-              Model responded · {formatDuration(test.metrics.durationMs)}
-              {test.metrics.timeToFirstTokenMs !== undefined
-                ? ` · TTFT ${formatDuration(test.metrics.timeToFirstTokenMs)}`
-                : ''}
-              {test.metrics.tokensPerSecond !== undefined
-                ? ` · ${test.metrics.tokensPerSecond.toFixed(1)} tok/s`
-                : ''}
-            </p>
-          )}
-          {test.status === 'failed' && (
-            <p role="alert" className="text-danger">
-              Test failed. Check the connection in Providers and try again.
-            </p>
-          )}
-        </>
-      }
-    >
+    <SettingsRow title={title} tooltip={tooltip} help={resolvedHelp}>
       <RadioSelect
         align="end"
         aria-label={title}
@@ -133,16 +144,17 @@ function BackgroundModel({
           disabled={disabled || test.status === 'testing'}
           ink={false}
           onClick={() => void testModel()}
-          size="icon-sm"
+          size="sm"
           title="Send a short test prompt to this provider"
           type="button"
           variant="outline"
         >
-          {test.status === 'testing' ? <Spinner /> : <FlaskConicalIcon aria-hidden="true" />}
+          {test.status === 'testing' ? <Spinner className="size-3.5" /> : null}
+          Test
         </Button>
       )}
     </SettingsRow>
   )
 }
 
-export { BackgroundModel }
+export { BackgroundModel, type BackgroundModelProps }

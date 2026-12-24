@@ -20,16 +20,16 @@ test('user configures model limits, chat settings, and dark theme when restartin
   await expect(page.getByRole('button', { name: 'Title thinking depth' })).toHaveText('Low')
   provider.enqueue({ type: 'text', text: 'OK' })
   await page.getByRole('button', { name: 'Test title generation model' }).click()
-  await expect(page.getByText(/Model responded/)).toBeVisible()
+  await expect(page.getByText(/^Ready$/)).toBeVisible()
 
   await page.getByRole('button', { name: 'Chat', exact: true }).click()
   await page.getByRole('button', { name: 'Edit limits' }).click()
   const limitsDialog = page.getByRole('dialog', { name: 'Edit model' })
   await limitsDialog.getByRole('button', { name: 'Context window 200K' }).click()
   await expect(limitsDialog.getByLabel('Context window', { exact: true })).toHaveValue('200000')
-  await limitsDialog.getByRole('button', { name: 'Save changes' }).click()
+  await limitsDialog.getByRole('button', { name: 'Save model' }).click()
   await expect(page.getByRole('button', { name: 'Edit limits' })).toBeFocused()
-  await expect(page.getByText(/183,616 input/)).toBeVisible()
+  await expect(page.getByText(/183\.6K input/)).toBeVisible()
 
   await page.getByRole('button', { name: 'Auto-compaction' }).click()
   await page.getByRole('menuitemradio', { name: '80%' }).click()
@@ -62,7 +62,7 @@ test('user configures model limits, chat settings, and dark theme when restartin
   await modelDialog.getByLabel('Context window', { exact: true }).fill('65536')
   await modelDialog.getByLabel('Max output').fill('4096')
   await modelDialog.getByLabel('Temperature').fill('0')
-  await modelDialog.getByRole('button', { name: 'Save changes' }).click()
+  await modelDialog.getByRole('button', { name: 'Save model' }).click()
   await expect(modelDialog).toBeHidden()
   await expect(edit).toBeFocused()
   await expect(page.getByRole('tooltip')).toHaveCount(0)
@@ -96,7 +96,7 @@ test('user configures model limits, chat settings, and dark theme when restartin
     'true'
   )
   await expect(app.window.getByRole('button', { name: 'Thinking depth' })).toHaveText('Off')
-  await expect(app.window.getByText(/61,440 input/)).toBeVisible()
+  await expect(app.window.getByText(/61\.4K input/)).toBeVisible()
   await app.window.getByRole('button', { name: 'Default', exact: true }).click()
   await expect(app.window.getByRole('button', { name: 'Manual', exact: true })).toBeEnabled()
   await expect(app.window.getByRole('button', { name: 'Manual', exact: true })).toHaveAttribute(

@@ -1,10 +1,4 @@
-import {
-  MAX_MCP_ALLOWED_TOOLS,
-  MAX_MCP_SERVERS,
-  type McpDiscovery,
-  type McpSavedServer,
-  type McpServer
-} from '@shared/ipc/schemas/mcp'
+import { type McpDiscovery, type McpSavedServer, type McpServer } from '@shared/ipc/schemas/mcp'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -60,7 +54,7 @@ describe('McpSettings', () => {
     await user.paste(
       JSON.stringify({ mcpServers: { Local: { command: 'node', env: { KEY: 'value' } } } })
     )
-    await user.click(screen.getByRole('button', { name: 'Preview' }))
+    await user.click(screen.getByRole('button', { name: 'Preview servers' }))
     expect(screen.getByRole('alert')).toHaveTextContent('Remove headers')
     await user.clear(json)
     await user.paste(
@@ -71,7 +65,7 @@ describe('McpSettings', () => {
         }
       })
     )
-    await user.click(screen.getByRole('button', { name: 'Preview' }))
+    await user.click(screen.getByRole('button', { name: 'Preview servers' }))
     await user.click(screen.getByRole('button', { name: 'Review Local' }))
     expect(screen.getByLabelText('Executable')).toHaveValue('node')
     expect(screen.getByLabelText('Arguments, one per line')).toHaveValue('my server.js')
@@ -130,7 +124,6 @@ describe('McpSettings', () => {
     render(<McpSettings />)
 
     expect(await screen.findByText('No servers configured')).toBeVisible()
-    expect(screen.getByText(`0 / ${MAX_MCP_SERVERS} servers`)).toBeVisible()
 
     await user.click(screen.getByRole('button', { name: 'Add server' }))
     await user.type(screen.getByLabelText('Server name'), 'Build service')
@@ -143,7 +136,6 @@ describe('McpSettings', () => {
     await user.click(screen.getByRole('button', { name: 'Select all' }))
     expect(screen.getByRole('checkbox', { name: 'lookup' })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'deploy' })).toBeChecked()
-    expect(screen.getByText(`2 / ${MAX_MCP_ALLOWED_TOOLS} tools`)).toBeVisible()
 
     await user.click(screen.getByRole('switch', { name: 'Enable server' }))
     expect(screen.getByRole('switch', { name: 'Enable server' })).toHaveAttribute(
@@ -163,9 +155,11 @@ describe('McpSettings', () => {
     await user.click(screen.getByRole('button', { name: 'Save server' }))
 
     expect(await screen.findByText('Build service')).toBeVisible()
-    expect(screen.getByText('Enabled')).toBeVisible()
-    expect(screen.getByText(`1 / ${MAX_MCP_SERVERS} servers`)).toBeVisible()
-    expect(screen.getByText(`1 / ${MAX_MCP_ALLOWED_TOOLS} tools`)).toBeVisible()
+    expect(screen.getByRole('switch', { name: 'Enable Build service' })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    )
+    expect(screen.queryByText('Disabled')).not.toBeInTheDocument()
   })
 
   it('user toggles and removes a saved server when confirming in the dialog, then the list clears', async () => {
@@ -183,7 +177,7 @@ describe('McpSettings', () => {
 
     await user.click(screen.getByRole('button', { name: 'Remove Build service' }))
     const dialog = screen.getByRole('alertdialog')
-    await user.click(within(dialog).getByRole('button', { name: 'Confirm removal' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Remove server' }))
 
     expect(await screen.findByText('No servers configured')).toBeVisible()
     expect(mcpApi.remove).toHaveBeenCalledWith(savedServer.id)

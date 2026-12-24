@@ -1,6 +1,5 @@
-import { ShieldCheck } from 'lucide-react'
-import type * as React from 'react'
 import { usePreferences } from '@renderer/hooks/use-preferences'
+import type * as React from 'react'
 
 import { SettingsSegmentedControl } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
@@ -11,9 +10,8 @@ function DefaultPermissionSetting(): React.JSX.Element {
   return (
     <>
       <SettingsRow
-        help="Ask before editing files or accept ordinary workspace edits automatically. Protected files and shell commands still require approval."
-        icon={<ShieldCheck />}
         title="File edits in new chats"
+        tooltip="Ask before editing files or accept ordinary workspace edits automatically. Protected files and shell commands still require approval."
       >
         <SettingsSegmentedControl
           aria-label="File edits in new chats"

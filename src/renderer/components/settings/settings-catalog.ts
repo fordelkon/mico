@@ -3,6 +3,7 @@ import {
   Bot,
   Brain,
   CalendarClock,
+  Cpu,
   Database,
   FolderOpen,
   Gauge,
@@ -17,7 +18,6 @@ import {
   ScrollText,
   Settings2,
   ShieldCheck,
-  Sparkles,
   SquareTerminal,
   Webhook
 } from 'lucide-react'
@@ -66,7 +66,7 @@ const primarySettings = [
     group: 'Workspace',
     page: 'agents',
     label: 'Agents',
-    Icon: Sparkles,
+    Icon: Cpu,
     keywords:
       'research delegation limits budget steps subagents harness edit feedback retry breaker snapshot verification gate anti-cheat adaptive reasoning sandwich effort citations spec audit critic system prompt preset frontier minimal addendum exclude tools'
   },

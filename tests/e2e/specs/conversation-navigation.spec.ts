@@ -77,7 +77,7 @@ test('user opens a chat from settings search when a workspace is renamed, then n
     app.window.getByRole('heading', { name: 'Renamed workspace', exact: true })
   ).toBeVisible()
 
-  await app.window.getByRole('button', { name: 'Search threads', exact: true }).click()
+  await app.window.getByRole('button', { name: 'Search chats', exact: true }).click()
   await app.window.getByRole('combobox').fill('E2E conversation')
   await app.window.getByRole('combobox').press('Enter')
 
@@ -102,7 +102,7 @@ test('user selects a sidebar project when leaving a conversation, then its empty
   await stubWorkspaceChooser(app)
   await app.window.getByRole('button', { name: 'Settings', exact: true }).click()
   await app.window.getByRole('button', { name: 'Workspaces', exact: true }).click()
-  await app.window.getByRole('button', { name: 'Add Workspace', exact: true }).click()
+  await app.window.getByRole('button', { name: 'Add workspace', exact: true }).click()
   await expect(app.window.getByRole('heading', { name: projectName, exact: true })).toBeVisible()
   await app.window.getByRole('button', { name: 'Back', exact: true }).click()
 

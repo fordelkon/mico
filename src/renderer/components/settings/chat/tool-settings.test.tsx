@@ -40,6 +40,11 @@ it('user selects read-only when shell access is blocked, then the saved policy k
     })
   })
   expect(readOnly).toHaveAttribute('aria-pressed', 'true')
-  expect(auto).toBeDisabled()
-  expect(screen.getByRole('button', { name: 'Manual' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.queryByRole('button', { name: 'Auto' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Manual' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Default' }))
+  expect(await screen.findByRole('button', { name: 'Auto' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  )
 })
