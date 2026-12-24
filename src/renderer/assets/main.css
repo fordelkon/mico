@@ -45,16 +45,26 @@ body {
 }
 
 .home-workspace {
+  --workspace-header-safe-left: 0px;
+  --workspace-header-safe-right: 0px;
+  --settings-header-gutter: 1.5rem;
+
   position: relative;
-  width: calc(100% - 16px);
-  height: calc(100% - 16px);
+  width: 100%;
+  height: 100%;
   min-width: 0;
   min-height: 0;
-  margin: 8px;
+  margin: 0;
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
-  border-radius: 16px;
+  border: 0;
+  border-radius: 0;
   background: var(--sidebar);
+}
+
+@media (min-width: 640px) {
+  .home-workspace {
+    --settings-header-gutter: 2rem;
+  }
 }
 
 .home-workspace__content {
@@ -116,16 +126,37 @@ body {
   -webkit-app-region: no-drag;
 }
 
-.home-workspace[data-state="collapsed"] .workspace-header-safe {
-  padding-left: 6.5rem;
+.home-workspace[data-state="collapsed"] {
+  --workspace-header-safe-left: 6.5rem;
 }
 
-.home-workspace[data-platform="darwin"][data-state="collapsed"] .workspace-header-safe {
-  padding-left: 11.25rem;
+.home-workspace[data-platform="darwin"][data-state="collapsed"] {
+  --workspace-header-safe-left: 11.25rem;
+}
+
+.home-workspace[data-platform="win32"] {
+  --workspace-header-safe-right: 7.75rem;
+}
+
+.home-workspace[data-state="collapsed"] .workspace-header-safe {
+  padding-left: var(--workspace-header-safe-left);
 }
 
 .home-workspace[data-platform="win32"] .workspace-header-safe {
-  padding-right: 7.5rem;
+  padding-right: var(--workspace-header-safe-right);
+}
+
+/* Keep centered SettingsPageShell headers aligned on the same max-w-3xl axis as their content cards. */
+.home-workspace
+  .home-workspace__content[data-page="settings"]
+  .workspace-header-safe:has(> .max-w-3xl) {
+  padding-left: max(var(--workspace-header-safe-left), var(--settings-header-gutter), 50% - 24rem);
+  padding-right: max(
+    var(--workspace-header-safe-right),
+    var(--settings-header-gutter),
+    50% -
+    24rem
+  );
 }
 
 .home-workspace[data-resizing] .workspace-header-safe {
@@ -134,14 +165,9 @@ body {
 
 .paper-canvas {
   background-color: var(--chat-canvas);
-  background-image:
-    var(--chat-paper-sheen), radial-gradient(circle, var(--chat-paper-dot) 1px, transparent 1px);
-  background-size:
-    100% 100%,
-    22px 22px;
-  background-position:
-    0 0,
-    11px 11px;
+  background-image: radial-gradient(circle, var(--chat-paper-dot) 1px, transparent 1px);
+  background-size: 22px 22px;
+  background-position: 11px 11px;
 }
 
 html[data-navigation-transition="settings"]::view-transition-old(root),
@@ -175,15 +201,6 @@ html[data-navigation-transition="settings"]::view-transition-new(workspace-conte
   display: none;
 }
 
-.home-workspace[data-platform="win32"],
-.home-workspace[data-platform="darwin"] {
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  border: 0;
-  border-radius: 0;
-}
-
 .home-workspace[data-platform="win32"] .home-workspace__titlebar {
   position: absolute;
   top: env(titlebar-area-y, 0);
@@ -209,16 +226,20 @@ html[data-navigation-transition="settings"]::view-transition-new(workspace-conte
 }
 
 @media (max-width: 767px) {
+  .home-workspace {
+    --workspace-header-safe-left: 6.5rem;
+  }
+
+  .home-workspace[data-platform="darwin"] {
+    --workspace-header-safe-left: 11.25rem;
+  }
+
   .home-workspace__content {
     margin-left: 8px;
   }
 
   .home-workspace .workspace-header-safe {
-    padding-left: 6.5rem;
-  }
-
-  .home-workspace[data-platform="darwin"] .workspace-header-safe {
-    padding-left: 11.25rem;
+    padding-left: var(--workspace-header-safe-left);
   }
 }
 

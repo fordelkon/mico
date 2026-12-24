@@ -1,5 +1,12 @@
 import { useReadingLayout } from './components/settings/appearances/reading-preferences'
-import { InkProvider, SidebarInset, SidebarProvider, Spinner, TooltipProvider } from '@mico/ui'
+import {
+  InkProvider,
+  Separator,
+  SidebarInset,
+  SidebarProvider,
+  Skeleton,
+  TooltipProvider
+} from '@mico/ui'
 import { runPaperTransition } from '@renderer/utils/paper-transition'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import * as React from 'react'
@@ -8,7 +15,7 @@ import {
   ProviderLibraryProvider,
   useProviderLibraryActions
 } from './components/providers/provider-library'
-import type { SettingsPage } from './components/settings/settings-main'
+import { settingsItems, type SettingsPage } from './components/settings/settings-catalog'
 import { AppSidebar } from './components/sidebar/app-sidebar'
 import {
   readPersistedSidebarWidth,
@@ -20,11 +27,73 @@ import { runLegacyStorageMigrations } from './hooks/use-preferences'
 
 const SettingsMain = React.lazy(() => import('./components/settings/settings-main'))
 
+const ACTIVE_PAGE_STORAGE_KEY = 'mico:active-page'
+const SETTINGS_PAGE_STORAGE_KEY = 'mico:settings-page'
+
+function readPersistedActivePage(): 'chat' | 'settings' {
+  try {
+    return window.sessionStorage?.getItem(ACTIVE_PAGE_STORAGE_KEY) === 'settings'
+      ? 'settings'
+      : 'chat'
+  } catch {
+    return 'chat'
+  }
+}
+
+function readPersistedSettingsPage(): SettingsPage {
+  try {
+    const stored = window.sessionStorage?.getItem(SETTINGS_PAGE_STORAGE_KEY)
+    const matched = settingsItems.find((item) => item.page === stored)
+    if (matched) return matched.page
+  } catch {
+    // Ignore restricted or unavailable sessionStorage.
+  }
+  return 'providers'
+}
+
+function writeSessionStorage(key: string, value: string): void {
+  try {
+    window.sessionStorage?.setItem(key, value)
+  } catch {
+    // Ignore restricted or unavailable sessionStorage.
+  }
+}
+
+function SettingsMainSkeleton(): React.JSX.Element {
+  return (
+    <div aria-busy="true" className="paper-canvas flex min-h-0 flex-1 flex-col overflow-hidden">
+      <header className="workspace-header-safe shrink-0 px-6 py-3 sm:px-8 sm:py-4">
+        <div className="mx-auto flex w-full max-w-3xl items-start gap-3">
+          <Skeleton className="mt-0.5 size-8 shrink-0 rounded-lg" />
+          <div className="min-w-0 flex-1 space-y-2">
+            <Skeleton className="h-5 w-40" />
+            <Skeleton className="h-3.5 w-72 max-w-full" />
+          </div>
+        </div>
+      </header>
+      <Separator className="opacity-50" variant="pencil" />
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5 sm:px-8">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+          <div className="space-y-3 rounded-xl border border-border-hairline bg-surface-primary/60 p-5">
+            <Skeleton className="h-4 w-32" />
+            <Skeleton className="h-10 w-full rounded-lg" />
+            <Skeleton className="h-10 w-full rounded-lg" />
+          </div>
+          <div className="space-y-3 rounded-xl border border-border-hairline bg-surface-primary/60 p-5">
+            <Skeleton className="h-4 w-28" />
+            <Skeleton className="h-10 w-full rounded-lg" />
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function AppContent(): React.JSX.Element {
   const workspace = useChatWorkspaceState()
   const { commitProviderDrafts } = useProviderLibraryActions()
-  const [activePage, setActivePage] = React.useState<'chat' | 'settings'>('chat')
-  const [settingsPage, setSettingsPage] = React.useState<SettingsPage>('providers')
+  const [activePage, setActivePage] = React.useState<'chat' | 'settings'>(readPersistedActivePage)
+  const [settingsPage, setSettingsPage] = React.useState<SettingsPage>(readPersistedSettingsPage)
   const [sidebarResize] = React.useState(() => ({
     ...SIDEBAR_RESIZE_BOUNDS,
     defaultWidth: readPersistedSidebarWidth()
@@ -33,7 +102,12 @@ function AppContent(): React.JSX.Element {
 
   React.useEffect(() => {
     activePageRef.current = activePage
+    writeSessionStorage(ACTIVE_PAGE_STORAGE_KEY, activePage)
   }, [activePage])
+
+  React.useEffect(() => {
+    writeSessionStorage(SETTINGS_PAGE_STORAGE_KEY, settingsPage)
+  }, [settingsPage])
 
   React.useEffect(() => {
     void runLegacyStorageMigrations()
@@ -159,6 +233,7 @@ function AppContent(): React.JSX.Element {
         compactingConversationIds={workspace.compactions.compactingConversationIds}
         activeConversationId={workspace.session.activeConversation?.id ?? null}
         conversations={workspace.conversations}
+        isLoading={workspace.isLoadingConversations}
         projects={workspace.session.projects}
         respondingConversationIds={workspace.responses.respondingConversationIds}
         onDeleteConversation={workspace.deleteConversation}
@@ -178,13 +253,7 @@ function AppContent(): React.JSX.Element {
         data-page={activePage}
       >
         {activePage === 'settings' ? (
-          <React.Suspense
-            fallback={
-              <div className="flex min-h-0 flex-1 items-center justify-center">
-                <Spinner className="size-5 text-text-tertiary" />
-              </div>
-            }
-          >
+          <React.Suspense fallback={<SettingsMainSkeleton />}>
             <SettingsMain
               page={settingsPage}
               contextMeasurement={workspace.responses.contextMeasurement}

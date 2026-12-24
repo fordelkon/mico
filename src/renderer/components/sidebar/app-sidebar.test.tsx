@@ -162,7 +162,7 @@ describe('AppSidebar', () => {
     })
     expect(screen.queryByRole('button', { name: 'Research outline' })).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Search threads' }))
+    await user.click(screen.getByRole('button', { name: 'Search chats' }))
     await user.type(screen.getByRole('combobox'), 'University')
     await user.keyboard('{Enter}')
 
@@ -223,7 +223,7 @@ describe('AppSidebar', () => {
       conversations: [{ id: 'conversation-1', title: 'First conversation', projectId: 'mico' }]
     })
     await user.click(screen.getByRole('button', { name: 'Toggle mico conversations' }))
-    await user.click(screen.getByRole('button', { name: 'Search threads' }))
+    await user.click(screen.getByRole('button', { name: 'Search chats' }))
     await user.type(screen.getByRole('combobox'), 'First conversation')
     await user.keyboard('{Enter}')
 
@@ -529,7 +529,7 @@ describe('AppSidebar', () => {
       const onSelectSettingsPage = vi.fn<NonNullable<AppSidebarProps['onSelectSettingsPage']>>()
       renderSidebar({ onOpenSettings, onSelectSettingsPage, settingsActive: false })
 
-      await user.click(screen.getByRole('button', { name: 'Search threads' }))
+      await user.click(screen.getByRole('button', { name: 'Search chats' }))
       await user.type(screen.getByRole('combobox'), label)
       await user.click(screen.getByRole('option', { name: label }))
 
@@ -544,7 +544,7 @@ describe('AppSidebar', () => {
     const onNewChat = vi.fn<() => void>()
     renderSidebar({ onNewChat })
 
-    await user.click(screen.getByRole('button', { name: 'Search threads' }))
+    await user.click(screen.getByRole('button', { name: 'Search chats' }))
     await user.type(screen.getByRole('combobox'), 'New chat')
     await user.click(screen.getByRole('option', { name: /New chat/ }))
 
@@ -569,7 +569,7 @@ describe('AppSidebar', () => {
       projects: [project]
     })
 
-    expect(screen.getByText('No chats in this project')).toBeVisible()
+    expect(screen.getByText('No chats in this workspace')).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'New chat in mico' }))
 
     expect(onSelectProject).toHaveBeenCalledWith(project)
@@ -582,7 +582,67 @@ describe('AppSidebar', () => {
       projects: []
     })
 
-    expect(screen.getByText('No conversations yet')).toBeVisible()
+    expect(screen.getByText('No chats yet')).toBeVisible()
+    expect(screen.queryByRole('banner')).not.toBeInTheDocument()
+    expect(screen.getByRole('toolbar', { name: 'Sidebar actions' })).toBeVisible()
+  })
+
+  it('user opens the sidebar when chats are still loading, then skeletons appear instead of an empty state', () => {
+    renderSidebar({
+      activeConversationId: null,
+      conversations: [],
+      isLoading: true,
+      projects: []
+    })
+
+    expect(screen.getByRole('list', { name: 'Loading chats' })).toHaveAttribute('aria-busy', 'true')
+    expect(screen.queryByText('No chats yet')).not.toBeInTheDocument()
+  })
+
+  it('user views a long chat list when more than eight chats exist, then active chat stays visible until expanded', async () => {
+    const user = userEvent.setup()
+    const conversations = Array.from({ length: 10 }, (_, index) => ({
+      id: `chat-${index + 1}`,
+      title: `Chat ${index + 1}`,
+      lastActivityAt: 100 - index
+    }))
+    renderSidebar({
+      activeConversationId: 'chat-10',
+      conversations
+    })
+
+    expect(screen.getByRole('button', { name: 'Chat 1' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Chat 7' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Chat 10' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Chat 8' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Chat 9' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Show more' }))
+    expect(screen.getByRole('button', { name: 'Chat 8' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Chat 9' })).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Show less' }))
+    expect(screen.queryByRole('button', { name: 'Chat 8' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Chat 10' })).toBeVisible()
+  })
+
+  it('user opens command search when many chats exist, then six show until filtering reveals older matches', async () => {
+    const user = userEvent.setup()
+    const conversations = Array.from({ length: 8 }, (_, index) => ({
+      id: `chat-${index + 1}`,
+      title: `Thread item ${index + 1}`,
+      lastActivityAt: 100 - index
+    }))
+    renderSidebar({ conversations })
+
+    await user.click(screen.getByRole('button', { name: 'Search chats' }))
+
+    expect(screen.getByRole('option', { name: /Thread item 1/ })).toBeVisible()
+    expect(screen.getByRole('option', { name: /Thread item 6/ })).toBeVisible()
+    expect(screen.queryByRole('option', { name: /Thread item 8/ })).not.toBeInTheDocument()
+
+    await user.type(screen.getByRole('combobox'), 'Thread item 8')
+    expect(screen.getByRole('option', { name: /Thread item 8/ })).toBeVisible()
   })
 
   it('user resizes the sidebar when storage is available, then the clamped width persists', async () => {

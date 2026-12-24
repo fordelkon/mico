@@ -12,6 +12,8 @@ type AppearanceContextValue = {
   setThemePreferences: (preferences: ThemePreferences) => Promise<void>
 }
 
+const LAST_APPEARANCE_STORAGE_KEY = 'mico:last-appearance'
+
 const defaultTheme: ThemeState = {
   activeThemePreset: 'mico-default',
   appearance: 'light',
@@ -22,6 +24,30 @@ const defaultTheme: ThemeState = {
   themePresetDark: 'mico-default',
   themePresetLight: 'mico-default'
 }
+
+function readInitialAppearance(): Appearance {
+  try {
+    const stored = window.localStorage?.getItem(LAST_APPEARANCE_STORAGE_KEY)
+    if (stored === 'dark' || stored === 'light') return stored
+  } catch {
+    // Ignore restricted or unavailable storage in sandboxed/test environments.
+  }
+
+  try {
+    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  } catch {
+    return 'light'
+  }
+}
+
+function persistLastAppearance(appearance: Appearance): void {
+  try {
+    window.localStorage?.setItem(LAST_APPEARANCE_STORAGE_KEY, appearance)
+  } catch {
+    // Ignore restricted or unavailable storage.
+  }
+}
+
 const AppearanceContext = React.createContext<AppearanceContextValue>({
   appearance: 'light',
   preference: 'system',
@@ -39,9 +65,17 @@ function applyTheme(root: HTMLElement, theme: ThemeState): void {
 }
 
 function AppearanceProvider({ children }: React.PropsWithChildren): React.JSX.Element {
-  const [theme, setTheme] = React.useState<ThemeState>(defaultTheme)
+  const [theme, setTheme] = React.useState<ThemeState>(() => ({
+    ...defaultTheme,
+    appearance: readInitialAppearance()
+  }))
   const [error, setError] = React.useState<string | null>(null)
   const revision = React.useRef(0)
+
+  const commitTheme = React.useCallback((nextTheme: ThemeState): void => {
+    persistLastAppearance(nextTheme.appearance)
+    setTheme(nextTheme)
+  }, [])
 
   // Subscribe before the initial read completes so a concurrent main-process update is not lost.
   React.useEffect(() => {
@@ -50,17 +84,17 @@ function AppearanceProvider({ children }: React.PropsWithChildren): React.JSX.El
     const unsubscribeTheme = window.api.appearance.onThemeChange((nextTheme) => {
       if (!active) return
       revision.current += 1
-      setTheme(nextTheme)
+      commitTheme(nextTheme)
       setError(null)
     })
 
     void window.api.appearance.getThemeState().then(
       (nextTheme) => {
-        if (active && revision.current === initialRevision) setTheme(nextTheme)
+        if (active && revision.current === initialRevision) commitTheme(nextTheme)
       },
       () => {
         if (active && revision.current === initialRevision)
-          setError('Could not load appearance settings. Reopen Mico to try again.')
+          setError('Could not load appearance settings.')
       }
     )
 
@@ -69,27 +103,28 @@ function AppearanceProvider({ children }: React.PropsWithChildren): React.JSX.El
       revision.current += 1
       unsubscribeTheme()
     }
-  }, [])
+  }, [commitTheme])
 
   // Apply before paint to avoid briefly rendering controls in the previous appearance.
   React.useLayoutEffect(() => {
     applyTheme(document.documentElement, theme)
   }, [theme])
 
-  const save = React.useCallback(async (commit: () => Promise<ThemeState>): Promise<void> => {
-    const atRevision = ++revision.current
-    try {
-      const nextTheme = await commit()
-      if (revision.current !== atRevision) return
-      setTheme(nextTheme)
-      setError(null)
-    } catch {
-      if (revision.current === atRevision)
-        setError(
-          'Could not save appearance settings. Your previous theme is still active. Try selecting the theme again.'
-        )
-    }
-  }, [])
+  const save = React.useCallback(
+    async (commit: () => Promise<ThemeState>): Promise<void> => {
+      const atRevision = ++revision.current
+      try {
+        const nextTheme = await commit()
+        if (revision.current !== atRevision) return
+        commitTheme(nextTheme)
+        setError(null)
+      } catch {
+        if (revision.current === atRevision)
+          setError('Could not save appearance settings. Try again.')
+      }
+    },
+    [commitTheme]
+  )
   const setPreference = React.useCallback(
     (nextPreference: AppearancePreference): Promise<void> =>
       save(() => window.api.appearance.setPreference(nextPreference)),

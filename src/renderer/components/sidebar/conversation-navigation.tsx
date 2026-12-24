@@ -1,26 +1,14 @@
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  Badge,
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
   IconTooltipButton,
   Separator,
   SidebarGroupLabel,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarMenuSkeleton,
   Spinner
 } from '@mico/ui'
 import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
@@ -28,7 +16,27 @@ import type { Conversation } from '@renderer/types/chat'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import { ChevronRight, FolderOpen, Plus } from 'lucide-react'
 import * as React from 'react'
-import { ApprovalIndicator, ConversationRow } from './conversation-row'
+import { ApprovalIndicator, ConversationRow, DeleteChatDialog } from './conversation-row'
+
+const DEFAULT_VISIBLE_CONVERSATIONS = 8
+const LOADING_SKELETON_ROWS = 5
+
+function getVisibleConversations(
+  conversations: Conversation[],
+  activeConversationId: string | null,
+  expanded: boolean
+): Conversation[] {
+  if (expanded || conversations.length <= DEFAULT_VISIBLE_CONVERSATIONS) {
+    return conversations
+  }
+  const capped = conversations.slice(0, DEFAULT_VISIBLE_CONVERSATIONS)
+  if (!activeConversationId || capped.some(({ id }) => id === activeConversationId)) {
+    return capped
+  }
+  const active = conversations.find(({ id }) => id === activeConversationId)
+  if (!active) return capped
+  return [...conversations.slice(0, DEFAULT_VISIBLE_CONVERSATIONS - 1), active]
+}
 
 type ConversationGroup = {
   id: string
@@ -46,11 +54,14 @@ type ConversationNavigationProps = {
   // conversations have a pending summary so deletion can stay protected.
   compactingConversationIds?: ReadonlySet<string>
   groups: ConversationGroup[]
+  isLoading?: boolean
   recent: Conversation[]
   activeConversationId: string | null
   respondingConversationIds: ReadonlySet<string>
   commandKeyPressed: boolean
+  expandedListIds?: ReadonlySet<string>
   isGroupOpen: (group: ConversationGroup) => boolean
+  onToggleExpandedList?: (listId: string) => void
   onToggleGroup: (group: ConversationGroup) => void
   shortcutIndexes: ReadonlyMap<string, number>
   onDeleteConversation: (id: string) => Promise<void>
@@ -127,6 +138,8 @@ type ConversationListProps = {
   activeConversationId: string | null
   respondingConversationIds: ReadonlySet<string>
   commandKeyPressed: boolean
+  expanded?: boolean
+  onToggleExpanded?: () => void
   onDeleteConversation: (id: string) => Promise<void>
   onRenameConversation: (id: string, title: string) => Promise<void>
   onRequestDelete: (conversation: Conversation, confirm: () => void) => void
@@ -141,20 +154,31 @@ function ConversationList({
   activeConversationId,
   respondingConversationIds,
   commandKeyPressed,
+  expanded: controlledExpanded,
+  onToggleExpanded,
   onDeleteConversation,
   onRenameConversation,
   onRequestDelete,
   onSelectConversation,
   shortcutIndexes
 }: ConversationListProps): React.JSX.Element {
+  const [uncontrolledExpanded, setUncontrolledExpanded] = React.useState(false)
+  const expanded = controlledExpanded ?? uncontrolledExpanded
+  const toggleExpanded = onToggleExpanded ?? (() => setUncontrolledExpanded((current) => !current))
   const highlight = useGlidingHighlight<HTMLLIElement>()
+  const visibleConversations = React.useMemo(
+    () => getVisibleConversations(conversations, activeConversationId, expanded),
+    [activeConversationId, conversations, expanded]
+  )
+  const hasOverflow = conversations.length > DEFAULT_VISIBLE_CONVERSATIONS
+
   return (
     <SidebarMenu className="relative" {...highlight.containerProps}>
       <span
         {...highlight.highlightProps}
-        className={`${highlight.highlightProps.className} app-sidebar__gliding-highlight inset-x-1.5 rounded-lg bg-sidebar-row-hover`}
+        className={`${highlight.highlightProps.className} inset-x-1.5 rounded-lg bg-sidebar-row-hover`}
       />
-      {conversations.map((conversation) => (
+      {visibleConversations.map((conversation) => (
         <ConversationRow
           key={conversation.id}
           conversation={conversation}
@@ -170,6 +194,16 @@ function ConversationList({
           glidingHighlightItemProps={highlight.getItemProps(conversation.id)}
         />
       ))}
+      {hasOverflow && (
+        <SidebarMenuItem className="relative z-10 mx-1.5 my-px">
+          <SidebarMenuButton
+            className="h-7 rounded-lg px-2.5 text-xs font-normal text-text-tertiary transition-[background-color,color] duration-150 ease-out hover:bg-sidebar-row-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 motion-reduce:transition-none"
+            onClick={toggleExpanded}
+          >
+            <span>{expanded ? 'Show less' : 'Show more'}</span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      )}
     </SidebarMenu>
   )
 }
@@ -192,7 +226,6 @@ function ProjectConversations({
   const awaitingApproval = group.conversations.some(({ id }) =>
     listProps.awaitingApprovalIds?.has(id)
   )
-  const hasCollapsedStatus = !open && (awaitingApproval || responding)
   const project = group.project
 
   return (
@@ -225,7 +258,6 @@ function ProjectConversations({
               <SidebarMenuButton
                 aria-label={group.name}
                 className="project-group__main h-8.5 min-w-0 flex-1 rounded-l-none rounded-r-lg px-2 text-[13px] font-medium text-text-primary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent active:scale-[0.99] active:bg-transparent motion-reduce:transition-none motion-reduce:active:scale-100"
-                data-has-status={hasCollapsedStatus || undefined}
                 onClick={() => {
                   if (project) onSelectProject(project)
                   else onToggle()
@@ -241,16 +273,7 @@ function ProjectConversations({
                     aria-label={`Generating response in ${group.name}`}
                     className="size-3.5 shrink-0 text-text-tertiary"
                   />
-                ) : (
-                  <Badge
-                    className="project-group__count h-4 min-w-5 px-1 text-[11px] font-normal text-text-tertiary tabular-nums hover:bg-transparent"
-                    ink={false}
-                    size="sm"
-                    variant="ghost"
-                  >
-                    {group.conversations.length}
-                  </Badge>
-                )}
+                ) : null}
               </SidebarMenuButton>
               {project && (
                 <div className="project-group__new-chat">
@@ -268,18 +291,13 @@ function ProjectConversations({
             </div>
           </SidebarMenuItem>
         </SidebarMenu>
-        <CollapsibleContent className="ml-[19.5px] border-l border-border-hairline pl-1">
+        <CollapsibleContent className="pl-5">
           {group.conversations.length ? (
             <ConversationList {...listProps} conversations={group.conversations} />
           ) : (
-            <Empty
-              ink={false}
-              className="items-start gap-0.5 rounded-none border-0 px-2.5 py-2 text-left"
-            >
-              <EmptyDescription className="text-[11px] leading-snug text-text-tertiary">
-                No chats in this project
-              </EmptyDescription>
-            </Empty>
+            <p className="px-2.5 py-2 text-[11px] leading-snug text-text-tertiary">
+              No chats in this workspace
+            </p>
           )}
         </CollapsibleContent>
       </section>
@@ -288,9 +306,12 @@ function ProjectConversations({
 }
 
 function ConversationNavigation({
+  expandedListIds,
   groups,
+  isLoading = false,
   recent,
   isGroupOpen,
+  onToggleExpandedList,
   onToggleGroup,
   onSelectProject,
   ...listProps
@@ -310,18 +331,20 @@ function ConversationNavigation({
   return (
     <>
       {groups.length > 0 && (
-        <SidebarGroupLabel className="px-4 text-[10.5px] font-semibold tracking-eyebrow text-text-tertiary/85 uppercase">
-          Projects
+        <SidebarGroupLabel className="px-4 text-xs font-medium text-text-tertiary">
+          Workspaces
         </SidebarGroupLabel>
       )}
       {groups.map((group) => (
         <ProjectConversations
           key={group.id}
           {...listProps}
+          expanded={expandedListIds?.has(group.id)}
           group={group}
           onRequestDelete={handleRequestDelete}
           onSelectProject={onSelectProject}
           onToggle={() => onToggleGroup(group)}
+          onToggleExpanded={onToggleExpandedList ? () => onToggleExpandedList(group.id) : undefined}
           open={isGroupOpen(group)}
         />
       ))}
@@ -332,62 +355,51 @@ function ConversationNavigation({
               <Separator className="bg-border-hairline" ink={false} variant="hairline" />
             </div>
           )}
-          <SidebarGroupLabel className="px-4 text-[10.5px] font-semibold tracking-eyebrow text-text-tertiary/85 uppercase">
+          <SidebarGroupLabel className="px-4 text-xs font-medium text-text-tertiary">
             Recent chats
           </SidebarGroupLabel>
           <ConversationList
             {...listProps}
             conversations={recent}
+            expanded={expandedListIds?.has('recent')}
             onRequestDelete={handleRequestDelete}
+            onToggleExpanded={
+              onToggleExpandedList ? () => onToggleExpandedList('recent') : undefined
+            }
           />
         </>
       )}
-      {!groups.length && !recent.length && (
-        <Empty
-          ink={false}
-          className="mx-1.5 my-2 gap-1.5 rounded-lg border border-dashed border-border-subtle px-3 py-5 text-center"
-        >
-          <EmptyHeader className="gap-1">
-            <EmptyTitle className="font-serif text-[13px] font-medium text-text-secondary">
-              No conversations yet
-            </EmptyTitle>
-            <EmptyDescription className="text-[11px] leading-relaxed text-text-tertiary">
-              Start a new chat to begin a fresh page.
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+      {!groups.length && !recent.length && isLoading && (
+        <SidebarMenu aria-busy="true" aria-label="Loading chats">
+          {Array.from({ length: LOADING_SKELETON_ROWS }, (_, index) => (
+            <SidebarMenuItem key={index} className="mx-1.5 my-px">
+              <SidebarMenuSkeleton className="h-8.5 px-2.5" />
+            </SidebarMenuItem>
+          ))}
+        </SidebarMenu>
       )}
-      <AlertDialog
-        open={pendingDelete !== null}
+      {!groups.length && !recent.length && !isLoading && (
+        <p className="px-4 py-6 text-xs text-text-tertiary">No chats yet</p>
+      )}
+      <DeleteChatDialog
+        chatTitle={pendingDelete?.conversation.title}
+        onConfirm={() => {
+          const target = pendingDelete
+          setPendingDelete(null)
+          target?.confirm()
+        }}
         onOpenChange={(open) => {
           if (!open) setPendingDelete(null)
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete conversation?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This permanently deletes &ldquo;{pendingDelete?.conversation.title}&rdquo; and its
-              messages.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => {
-                const target = pendingDelete
-                setPendingDelete(null)
-                target?.confirm()
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        open={pendingDelete !== null}
+      />
     </>
   )
 }
 
-export { type ConversationGroup, ConversationNavigation, groupSidebarConversations }
+export {
+  type ConversationGroup,
+  ConversationNavigation,
+  getVisibleConversations,
+  groupSidebarConversations
+}

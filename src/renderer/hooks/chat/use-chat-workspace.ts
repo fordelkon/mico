@@ -45,6 +45,7 @@ type ChatResponseSlice = {
 type ChatWorkspace = {
   awaitingApprovalIds: ReadonlySet<string>
   conversations: ReturnType<typeof useConversationList>['conversations']
+  isLoadingConversations: boolean
   renameConversation: (conversationId: string, title: string) => Promise<void>
   deleteConversation: (conversationId: string) => Promise<void>
   compactions: ChatCompactionsStore
@@ -74,12 +75,32 @@ function useChatWorkspaceState(): ChatWorkspace {
     addConversation,
     applyConversationTitle,
     conversations,
+    isLoading: isLoadingConversationList,
     removeConversation,
     touchConversationActivity
   } = conversationList
   const { getSession, updateConversationTitle } = sessions.actions
   const activeSessionSlice = useActiveSession({ sessions: sessions.actions })
-  const { activeSession, createNewSession, closeSessionIfActive } = activeSessionSlice
+  const { activeSession, createNewSession, closeSessionIfActive, refreshProjects } =
+    activeSessionSlice
+  const [isLoadingProjects, setIsLoadingProjects] = React.useState(true)
+
+  React.useEffect(() => {
+    let active = true
+    void refreshProjects().then(
+      () => {
+        if (active) setIsLoadingProjects(false)
+      },
+      () => {
+        if (active) setIsLoadingProjects(false)
+      }
+    )
+    return () => {
+      active = false
+    }
+  }, [refreshProjects])
+
+  const isLoadingConversations = isLoadingConversationList || isLoadingProjects
   const activeConversation = React.useMemo(
     () =>
       activeSession
@@ -167,10 +188,7 @@ function useChatWorkspaceState(): ChatWorkspace {
         applyConversationTitle(conversationId, summary.title)
         updateConversationTitle(conversationId, summary.title)
       } catch (error) {
-        throw new Error(
-          'Could not rename this conversation. Your title was not saved. Try renaming it again.',
-          { cause: error }
-        )
+        throw new Error('Could not rename chat. Try again.', { cause: error })
       }
     },
     [applyConversationTitle, updateConversationTitle]
@@ -183,10 +201,7 @@ function useChatWorkspaceState(): ChatWorkspace {
         removeConversation(conversationId)
         closeSessionIfActive(conversationId)
       } catch (error) {
-        throw new Error(
-          'Could not delete this conversation. It remains in your history. Try deleting it again.',
-          { cause: error }
-        )
+        throw new Error('Could not delete chat. Try again.', { cause: error })
       }
     },
     [closeSessionIfActive, deleteSession, removeConversation]
@@ -261,6 +276,7 @@ function useChatWorkspaceState(): ChatWorkspace {
     () => ({
       awaitingApprovalIds: sessions.awaitingApprovalIds,
       conversations,
+      isLoadingConversations,
       compactions: sessions.compactions,
       renameConversation,
       deleteConversation,
@@ -270,6 +286,7 @@ function useChatWorkspaceState(): ChatWorkspace {
     [
       sessions.awaitingApprovalIds,
       conversations,
+      isLoadingConversations,
       sessions.compactions,
       renameConversation,
       deleteConversation,

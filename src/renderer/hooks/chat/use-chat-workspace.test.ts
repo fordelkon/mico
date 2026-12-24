@@ -1154,8 +1154,8 @@ describe('useChatWorkspaceState', () => {
             : result.current.deleteConversation('session-1')
         await expect(change).rejects.toThrow(
           operation === 'rename'
-            ? 'Could not rename this conversation. Your title was not saved. Try renaming it again.'
-            : 'Could not delete this conversation. It remains in your history. Try deleting it again.'
+            ? 'Could not rename chat. Try again.'
+            : 'Could not delete chat. Try again.'
         )
       })
       expect(result.current.conversations).toMatchObject([{ id: 'session-1', title: 'Saved chat' }])
@@ -1178,6 +1178,36 @@ describe('useChatWorkspaceState', () => {
       )
     }
   )
+
+  it('user checks workspace state when initial lists are loading, then loading clears once both settle', async () => {
+    const sessions = Promise.withResolvers<Awaited<ReturnType<SessionsAPI['list']>>>()
+    const workspaces = Promise.withResolvers<WorkspaceProject[]>()
+    const api = new FakeWorkspaceChatAPI()
+    api.sessions.list = () => sessions.promise
+    stubWindowApi({
+      chat: api,
+      preferences: api.preferences,
+      sessions: api.sessions,
+      workspaces: {
+        addFromDialog: () => api.addProjectFromDialog(),
+        list: () => workspaces.promise
+      }
+    })
+    const { result } = renderHook(() => useChatWorkspaceState())
+    expect(result.current.isLoadingConversations).toBe(true)
+
+    await act(async () => {
+      sessions.resolve([])
+      await sessions.promise
+    })
+    expect(result.current.isLoadingConversations).toBe(true)
+
+    await act(async () => {
+      workspaces.resolve([])
+      await workspaces.promise
+    })
+    await waitFor(() => expect(result.current.isLoadingConversations).toBe(false))
+  })
 
   it('user keeps documents when regenerating, then the retry sends the original', async () => {
     const { api, result } = renderWorkspaceState((api) => {
@@ -1885,7 +1915,7 @@ describe('useChatWorkspaceState compaction', () => {
         await result.current.responses.sendMessage({ text: 'Still blocked', documents: [] })
       ).toBe(false)
       await expect(result.current.deleteConversation('session-1')).rejects.toThrow(
-        'remains in your history'
+        'Could not delete chat. Try again.'
       )
     })
     await act(async () => {

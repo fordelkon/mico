@@ -1,5 +1,5 @@
 .window-control-group {
-  right: 12px;
+  right: 18px;
 }
 
 .window-control-group .titlebar-button {
@@ -28,12 +28,12 @@
 
 .window-control-group .window-control-group__close[data-hovered="true"] {
   background: var(--window-control-close-hover);
-  color: white;
+  color: var(--window-control-close-foreground);
 }
 
 .window-control-group .window-control-group__close:active {
   background: var(--window-control-close-active);
-  color: white;
+  color: var(--window-control-close-foreground);
 }
 
 .window-control-group[data-platform="darwin"] {
@@ -45,6 +45,7 @@
 }
 
 .window-control-group[data-platform="darwin"] .window-control-group__traffic-light {
+  position: relative;
   width: 12px;
   height: 12px;
   padding: 0;
@@ -57,6 +58,13 @@
   transition:
     box-shadow 40ms linear,
     filter 40ms linear;
+}
+
+/* Expand 12px traffic light circles to 20px hit targets without altering visual geometry. */
+.window-control-group[data-platform="darwin"] .window-control-group__traffic-light::after {
+  position: absolute;
+  inset: -4px;
+  content: "";
 }
 
 .window-control-group[data-platform="darwin"] .window-control-group__traffic-light svg {

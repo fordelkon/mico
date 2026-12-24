@@ -50,6 +50,39 @@ type ConversationRowProps = {
   glidingHighlightItemProps?: GlidingHighlightItemProps<HTMLLIElement>
 }
 
+type DeleteChatDialogProps = {
+  open: boolean
+  chatTitle?: string
+  onOpenChange: (open: boolean) => void
+  onConfirm: () => void
+}
+
+function DeleteChatDialog({
+  open,
+  chatTitle,
+  onOpenChange,
+  onConfirm
+}: DeleteChatDialogProps): React.JSX.Element {
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Delete chat?</AlertDialogTitle>
+          <AlertDialogDescription>
+            This permanently deletes &ldquo;{chatTitle}&rdquo; and its messages.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" onClick={onConfirm}>
+            Delete chat
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
+
 function ApprovalIndicator({ name }: { name: string }): React.JSX.Element {
   return (
     <Badge
@@ -180,11 +213,7 @@ function ConversationRowComponent({
       await onRenameConversation(conversation.id, title)
       setEditing(false)
     } catch (error) {
-      setActionError(
-        error instanceof Error
-          ? error.message
-          : 'Could not rename this conversation. Try renaming it again.'
-      )
+      setActionError(error instanceof Error ? error.message : 'Could not rename chat. Try again.')
       inputRef.current?.focus()
     } finally {
       renamePendingRef.current = false
@@ -209,11 +238,7 @@ function ConversationRowComponent({
       await onDeleteConversation(conversation.id)
     } catch (error) {
       setDeleting(false)
-      setActionError(
-        error instanceof Error
-          ? error.message
-          : 'Could not delete this conversation. Try deleting it again.'
-      )
+      setActionError(error instanceof Error ? error.message : 'Could not delete chat. Try again.')
     } finally {
       deletePendingRef.current = false
     }
@@ -322,18 +347,22 @@ function ConversationRowComponent({
               aria-current={selected ? 'page' : undefined}
               aria-label={awaitingApproval ? conversation.title : undefined}
               title={awaitingApproval ? 'Approval needed' : undefined}
-              className="relative h-8.5 rounded-lg pr-9.5 pl-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 data-[active=true]:bg-sidebar-row-active data-[active=true]:font-medium data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow) motion-reduce:transition-none motion-reduce:active:scale-100"
+              className="relative h-8.5 rounded-lg pr-9.5 pl-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 data-active:font-normal data-[active=true]:bg-sidebar-row-active data-[active=true]:font-normal data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow) motion-reduce:transition-none motion-reduce:active:scale-100"
               data-title-overflowing={titleOverflow > 0 || undefined}
               disabled={deleting}
               isActive={selected}
               onClick={() => onSelectConversation(conversation.id)}
               onDoubleClick={handleDoubleClick}
               style={titleStyle}
-              tooltip={conversation.title}
             >
               {awaitingApproval && <ApprovalIndicator name={conversation.title} />}
               <span className="conversation-row__title-viewport" ref={titleViewportRef}>
-                <span className="conversation-row__title">{conversation.title}</span>
+                <span
+                  className="conversation-row__title"
+                  title={titleOverflow > 0 ? conversation.title : undefined}
+                >
+                  {conversation.title}
+                </span>
               </span>
               {shortcutNumber !== undefined && (
                 <Kbd className="conversation-row__shortcut" ink={false}>
@@ -382,22 +411,12 @@ function ConversationRowComponent({
             </p>
           )}
           {!onRequestDelete ? (
-            <AlertDialog open={deleteConfirmationOpen} onOpenChange={setDeleteConfirmationOpen}>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Delete conversation?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    This permanently deletes &ldquo;{conversation.title}&rdquo; and its messages.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction variant="destructive" onClick={confirmDelete}>
-                    Delete
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
+            <DeleteChatDialog
+              chatTitle={conversation.title}
+              onConfirm={confirmDelete}
+              onOpenChange={setDeleteConfirmationOpen}
+              open={deleteConfirmationOpen}
+            />
           ) : null}
         </SidebarMenuItem>
       </ContextMenuTrigger>
@@ -418,4 +437,4 @@ function ConversationRowComponent({
 
 const ConversationRow = React.memo(ConversationRowComponent)
 
-export { ApprovalIndicator, ConversationRow }
+export { ApprovalIndicator, ConversationRow, DeleteChatDialog }

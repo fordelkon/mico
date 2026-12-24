@@ -199,7 +199,7 @@ describe('ConversationRow', () => {
       const requestDelete = async (): Promise<void> => {
         await user.click(screen.getByRole('button', { name: 'More actions' }))
         await user.click(await screen.findByRole('menuitem', { name: 'Delete' }))
-        await user.click(screen.getByRole('button', { name: 'Delete' }))
+        await user.click(screen.getByRole('button', { name: 'Delete chat' }))
         if (!reducedMotion) {
           // jsdom lacks AnimationEvent, so React listens for the WebKit-prefixed completion.
           // Deliver the named keyframe event explicitly; jsdom does not execute CSS animations.
@@ -298,7 +298,7 @@ describe('ConversationRow', () => {
 
     await user.click(screen.getByRole('button', { name: 'More actions' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Delete' }))
-    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    await user.click(screen.getByRole('button', { name: 'Delete chat' }))
 
     expect(remove).not.toHaveBeenCalled()
 

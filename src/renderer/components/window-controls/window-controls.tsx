@@ -20,7 +20,9 @@ function WindowControls(): React.JSX.Element | null {
   // Frameless controls can retain CSS hover after tray restore, so visual hover uses fresh pointer events.
   const [hoveredControl, setHoveredControl] = React.useState<WindowControl | null>(null)
   const [groupHovered, setGroupHovered] = React.useState(false)
-  const [isWindowFocused, setIsWindowFocused] = React.useState(false)
+  const [isWindowFocused, setIsWindowFocused] = React.useState(
+    () => globalThis.document?.hasFocus() ?? true
+  )
 
   React.useEffect(() => {
     if (!isMac && !isWindows) return undefined

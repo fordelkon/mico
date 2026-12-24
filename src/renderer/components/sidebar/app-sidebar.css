@@ -108,11 +108,6 @@
   transition-delay: 0ms;
 }
 
-.app-sidebar__gliding-highlight {
-  border-radius: var(--radius-lg);
-  background: var(--sidebar-row-hover);
-}
-
 .project-group__bar {
   position: relative;
   transition: background-color 150ms ease-out;
@@ -124,38 +119,25 @@
   }
 }
 
+/* Reserve consistent trailing space for the quick new-chat action so hovering never shifts names or status icons. */
+.project-group__bar:has(.project-group__new-chat) .project-group__main {
+  padding-right: 36px;
+}
+
 .project-group__new-chat {
   position: absolute;
   top: 50%;
   right: 6px;
   z-index: 2;
   transform: translateY(-50%);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 150ms ease-out;
-}
-
-.project-group__count {
+  opacity: 0.55;
+  pointer-events: auto;
   transition: opacity 150ms ease-out;
 }
 
 .project-group__bar:hover .project-group__new-chat,
 .project-group__bar:focus-within .project-group__new-chat {
   opacity: 1;
-  pointer-events: auto;
-}
-
-.project-group__bar:has(.project-group__new-chat):hover .project-group__count,
-.project-group__bar:has(.project-group__new-chat):focus-within .project-group__count {
-  opacity: 0;
-}
-
-/* Keep collapsed status indicators clear of the hover/focus new-chat trigger. */
-.project-group__bar:has(.project-group__new-chat):hover
-  .project-group__main[data-has-status="true"],
-.project-group__bar:has(.project-group__new-chat):focus-within
-  .project-group__main[data-has-status="true"] {
-  padding-right: 32px;
 }
 
 .app-sidebar__resize-handle {
@@ -281,12 +263,11 @@
 
 .app-sidebar__search-command-dialog [data-slot="command-group"] [cmdk-group-heading] {
   padding: 6px 10px 4px;
-  color: color-mix(in oklab, var(--text-tertiary) 88%, transparent);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
+  color: var(--text-tertiary);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: normal;
   line-height: 1.4;
-  text-transform: uppercase;
 }
 
 .app-sidebar__search-command-dialog [data-slot="command-separator"] {
@@ -347,63 +328,6 @@
   box-shadow: var(--shadow-hairline);
 }
 
-.app-sidebar__search-command-badge {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding-inline: 6px;
-  border: 1px solid var(--border-hairline);
-  border-radius: 5px;
-  background: var(--surface-well);
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1;
-  letter-spacing: 0;
-}
-
-.app-sidebar__search-command-footer,
-.app-sidebar__search-command-hint,
-.app-sidebar__search-command-key-pair {
-  display: flex;
-  align-items: center;
-}
-
-.app-sidebar__search-command-footer {
-  min-height: 34px;
-  gap: 16px;
-  padding: 6px 14px;
-  background: var(--surface-well);
-  color: var(--text-tertiary);
-  font-size: 11px;
-}
-
-.app-sidebar__search-command-hint {
-  gap: 5px;
-  white-space: nowrap;
-}
-
-.app-sidebar__search-command-key-pair {
-  gap: 3px;
-}
-
-.app-sidebar__search-command-footer [data-slot="kbd"] {
-  min-width: 20px;
-  height: 20px;
-  padding-inline: 5px;
-  color: var(--text-secondary);
-  font-size: 10px;
-  font-weight: 500;
-  line-height: 1;
-}
-
-.app-sidebar__search-command-footer [data-slot="kbd"]:not([data-ink-ready]) {
-  border: 1px solid var(--border-default);
-  border-radius: 5px;
-  background: var(--surface-primary);
-  box-shadow: var(--shadow-hairline);
-}
-
 .home-workspace[data-resize-edge] .app-sidebar__resize-handle::after {
   background: var(--sidebar-resize-hint);
 }
@@ -454,8 +378,7 @@
   .app-sidebar__search-command-dialog [data-slot="command-item"],
   .app-sidebar__search-command-dialog [data-slot="command-item"] svg:not([data-ink]),
   .project-group__bar,
-  .project-group__new-chat,
-  .project-group__count {
+  .project-group__new-chat {
     transition: none;
   }
 

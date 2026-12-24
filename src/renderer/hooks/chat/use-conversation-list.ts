@@ -4,6 +4,7 @@ import type { Conversation } from '@renderer/types/chat'
 
 type ConversationListStore = {
   conversations: Conversation[]
+  isLoading: boolean
   /** Adopts the persisted list the first time it loads, without clobbering newer state. */
   seedConversations: (loaded: Conversation[]) => void
   addConversation: (conversation: Conversation) => void
@@ -15,6 +16,7 @@ type ConversationListStore = {
 /** Owns the workspace's conversation list: bootstrap, ordering metadata, and title updates. */
 function useConversationList(): ConversationListStore {
   const [conversations, setConversations] = React.useState<Conversation[]>([])
+  const [isLoading, setIsLoading] = React.useState(true)
 
   const seedConversations = React.useCallback((loaded: Conversation[]): void => {
     setConversations((current) => (current.length ? current : loaded))
@@ -70,9 +72,13 @@ function useConversationList(): ConversationListStore {
             lastActivityAt
           }))
         )
+        setIsLoading(false)
       },
       () => {
-        if (active) setConversations([])
+        if (active) {
+          setConversations([])
+          setIsLoading(false)
+        }
       }
     )
 
@@ -83,6 +89,7 @@ function useConversationList(): ConversationListStore {
 
   return {
     conversations,
+    isLoading,
     seedConversations,
     addConversation,
     removeConversation,

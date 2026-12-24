@@ -16,20 +16,13 @@
   --surface-inline-code: color-mix(in oklab, var(--text-primary) 6%, transparent);
   --chat-canvas: var(--background);
   --chat-paper-dot: color-mix(in srgb, var(--text-primary) 5.5%, transparent);
-  --chat-paper-sheen: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--surface-primary) 42%, transparent) 0%,
-    transparent 96px
-  );
   --chat-composer: var(--surface-primary);
-  --chat-border: var(--border-subtle);
   --chat-diff-added: var(--success);
   --chat-diff-added-surface: color-mix(in srgb, var(--chat-diff-added) 10%, transparent);
   --chat-diff-removed: var(--destructive);
   --chat-diff-removed-surface: color-mix(in srgb, var(--chat-diff-removed) 10%, transparent);
   --chat-stderr-surface: color-mix(in srgb, var(--destructive) 6%, transparent);
   --chat-stderr-border: color-mix(in srgb, var(--destructive) 32%, transparent);
-  --chat-stderr-accent: color-mix(in srgb, var(--destructive) 72%, transparent);
   --chat-user: var(--surface-user-message);
   --chat-user-foreground: var(--text-primary);
   --chat-thinking-active-foreground: color-mix(in oklab, var(--foreground) 58%, transparent);
@@ -51,9 +44,6 @@
   --sidebar-row-active: color-mix(in oklab, var(--sidebar) 89%, var(--sidebar-foreground));
   --sidebar-row-active-shadow: 0 1px 2px rgb(var(--ll-shade) / 0.06);
   --sidebar-row-action: color-mix(in oklab, var(--sidebar-row-active) 78%, var(--sidebar));
-  --sidebar-row-delete-dust-muted: color-mix(in oklab, var(--text-tertiary) 42%, transparent);
-  --sidebar-row-delete-dust-active: color-mix(in oklab, var(--sidebar-row-active) 72%, transparent);
-  --sidebar-row-delete-dust-subtle: color-mix(in oklab, var(--text-tertiary) 34%, transparent);
   --sidebar-toolbar-foreground: color-mix(in oklab, var(--sidebar-foreground) 70%, transparent);
   --sidebar-resize-hint: color-mix(in oklab, var(--sidebar-border) 82%, var(--sidebar-foreground));
   --sidebar-resize-active: color-mix(
@@ -61,10 +51,11 @@
     var(--sidebar-border) 58%,
     var(--sidebar-foreground)
   );
-  --sidebar-search-kbd-border: color-mix(in srgb, var(--border) 70%, transparent);
 
+  /* OS-native window chrome uses fixed platform colors (Windows close red and macOS traffic lights). */
   --window-control-hover: color-mix(in srgb, var(--foreground) 10%, transparent);
   --window-control-active: color-mix(in srgb, var(--foreground) 15%, transparent);
+  --window-control-close-foreground: #ffffff;
   --window-control-close-hover: #e81123;
   --window-control-close-active: #c50e1f;
   --window-traffic-light-border: rgb(0 0 0 / 12%);
@@ -115,30 +106,25 @@
   --surface-code-body: color-mix(in srgb, var(--surface-tertiary) 76%, var(--surface-secondary));
   --surface-code-header: color-mix(in srgb, var(--surface-tertiary) 45%, var(--surface-primary));
   --surface-inline-code: color-mix(in oklab, var(--text-primary) 9%, transparent);
-  --workspace-panel-shadow: var(--surface-chamfer), 0 1px 3px rgb(0 0 0 / 0.28);
+  --workspace-panel-shadow: var(--surface-chamfer), 0 1px 3px rgb(var(--ll-shade) / 0.28);
   --chat-paper-dot: color-mix(in srgb, var(--text-primary) 3%, transparent);
-  --chat-paper-sheen: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--text-primary) 2%, transparent) 0%,
-    transparent 96px
-  );
   --chat-diff-added: var(--success);
   --chat-diff-added-surface: color-mix(in srgb, var(--chat-diff-added) 10%, transparent);
   --chat-diff-removed: var(--destructive);
   --chat-diff-removed-surface: color-mix(in srgb, var(--chat-diff-removed) 10%, transparent);
   --chat-stderr-surface: color-mix(in srgb, var(--destructive) 6%, transparent);
   --chat-stderr-border: color-mix(in srgb, var(--destructive) 32%, transparent);
-  --chat-stderr-accent: color-mix(in srgb, var(--destructive) 72%, transparent);
   --chat-composer-shadow:
-    var(--surface-chamfer), 0 2px 6px rgb(0 0 0 / 0.28), 0 12px 28px -8px rgb(0 0 0 / 0.4);
+    var(--surface-chamfer), 0 2px 6px rgb(var(--ll-shade) / 0.28),
+    0 12px 28px -8px rgb(var(--ll-shade) / 0.4);
   --chat-composer-shadow-hover:
-    inset 0 1px 0 rgb(255 255 255 / 0.08), 0 4px 10px rgb(0 0 0 / 0.32),
-    0 14px 32px -8px rgb(0 0 0 / 0.46);
+    inset 0 1px 0 rgb(255 255 255 / 0.08), 0 4px 10px rgb(var(--ll-shade) / 0.32),
+    0 14px 32px -8px rgb(var(--ll-shade) / 0.46);
   --chat-composer-shadow-focus:
-    inset 0 1px 0 rgb(255 255 255 / 0.1), 0 4px 12px rgb(0 0 0 / 0.34),
-    0 14px 32px -8px rgb(0 0 0 / 0.5);
+    inset 0 1px 0 rgb(255 255 255 / 0.1), 0 4px 12px rgb(var(--ll-shade) / 0.34),
+    0 14px 32px -8px rgb(var(--ll-shade) / 0.5);
 
-  --sidebar-row-active-shadow: var(--surface-chamfer), 0 1px 2px rgb(0 0 0 / 0.22);
+  --sidebar-row-active-shadow: var(--surface-chamfer), 0 1px 2px rgb(var(--ll-shade) / 0.22);
 }
 
 @theme inline {
@@ -147,7 +133,6 @@
   --color-inline-code: var(--surface-inline-code);
   --color-chat-canvas: var(--chat-canvas);
   --color-chat-composer: var(--chat-composer);
-  --color-chat-border: var(--chat-border);
   --color-chat-user: var(--chat-user);
   --color-chat-user-foreground: var(--chat-user-foreground);
   --color-sidebar-row-hover: var(--sidebar-row-hover);
